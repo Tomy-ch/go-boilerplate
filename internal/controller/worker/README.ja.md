@@ -37,8 +37,8 @@ engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `
 - A5：Permanent は設定した `FailureHandler` が成功してから Ack する。未設定なら Ack せずブローカーの redrive に委ねる。Fatal はエンジンを停止する。
 - A6：1 メッセージの panic を recover し engine を巻き込まない。
 - B1/B2/B3：同時数上限 / in-flight 上限 / `PartitionKey` 直列化。
-- B4：サーキットブレーカ（Open で intake 停止、Half-open で回復）。
-- SIGTERM/SIGINT で in-flight を drain、未完は `Ack` しない（再配送）。
+- B4：サーキットブレーカ（Open で intake 停止、Half-open で試行の全件が成功すると回復。[worker.ja.md](../../../docs/design/worker.ja.md) §2.2 を参照）。
+- SIGTERM/SIGINT で受信を止め、未着手のものは（poll loop と同じ key の先行が終わった後に）遅延なしの `Nack` を試みる。処理中の Handle は `DrainTimeout` まで続けて確定させる。その後は新しい確定の呼び出しを始めず、確定していないものは再配送され得る。
 - D1–D3：traceparent 継続 / engine 所有 metric / 構造化ログ。
 
 ## ファイル

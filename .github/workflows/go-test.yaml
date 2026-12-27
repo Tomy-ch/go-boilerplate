@@ -183,7 +183,7 @@ jobs:
           GEN_DIR: internal/infrastructure/rdb/gormpoc/gen
         run: |
           set +e
-          rm -f "$GEN_DIR"/model/*.go "$GEN_DIR"/query/*.go
+          rm -f "$GEN_DIR"/model/*.go "$GEN_DIR"/query/*.go "$GEN_DIR"/pg/model/*.go "$GEN_DIR"/pg/query/*.go
           make gen-gormpoc-ci
           code=$?
           if [ "$code" -eq 0 ]; then
@@ -299,6 +299,88 @@ jobs:
           fi
           if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
             echo "tx ownership PoC evidence: not stored (outcome '${UPLOAD_OUTCOME-}')"
+            failed=1
+          fi
+          exit "$failed"
+
+      # Expected violations and build errors do not fail this step: it stores them for the PoC tests
+      # below to compare with what each negative declares.
+      - name: Type-check PostgreSQL feature PoC DAO
+        id: pgpoc-typecheck
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        env:
+          GORMPOC_DB_TEST: ${{ env.DB }}
+          GORMPOC_DB_NAME_TEST: ${{ env.DB }}
+        run: |
+          set +e
+          make gormpoc-typecheck-ci gormpoc-typecheck-cover-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      # A failing test does not skip the verification. A case left without a record counts as unverified.
+      - name: Run PostgreSQL feature PoC tests
+        id: pgpoc-test
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make go-test-pgpoc-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Verify PostgreSQL feature PoC records
+        id: pgpoc-verify
+        if: always() && steps.pgpoc-test.outputs.exit_code != ''
+        shell: bash
+        env:
+          PGPOC_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          PGPOC_TESTED_COMMIT: ${{ github.sha }}
+        run: |
+          set +e
+          make pgpoc-verify-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          if jq -e --arg sha "$PGPOC_TESTED_COMMIT" '.testedCommit == $sha' tmp/pgpoc/verified.json > /dev/null 2>&1; then
+            echo "written=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+
+      # The verify step deletes an earlier report first, and the verifier writes none when a raw record
+      # or a failed test's name holds a secret. The raw records and the test log stay on the runner.
+      - name: Upload verified PostgreSQL feature PoC records
+        id: pgpoc-upload
+        if: always() && steps.pgpoc-verify.outputs.written == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pgpoc-evidence
+          path: tmp/pgpoc/verified.json
+          if-no-files-found: error
+
+      - name: Fail if PostgreSQL feature PoC failed
+        if: always()
+        shell: bash
+        env:
+          TYPECHECK_CODE: ${{ steps.pgpoc-typecheck.outputs.exit_code }}
+          TEST_CODE: ${{ steps.pgpoc-test.outputs.exit_code }}
+          VERIFY_CODE: ${{ steps.pgpoc-verify.outputs.exit_code }}
+          UPLOAD_OUTCOME: ${{ steps.pgpoc-upload.outcome }}
+        run: |
+          failed=0
+          if [ "${TYPECHECK_CODE-}" != "0" ]; then
+            echo "PostgreSQL feature PoC DAO: not type-checked, or the checker is below its coverage threshold (exit '${TYPECHECK_CODE-}')"
+            failed=1
+          fi
+          if [ "${TEST_CODE-}" != "0" ]; then
+            echo "PostgreSQL feature PoC tests: failed (exit '${TEST_CODE-}')"
+            failed=1
+          fi
+          if [ "${VERIFY_CODE-}" != "0" ]; then
+            echo "PostgreSQL feature PoC records: incomplete or unsatisfied (exit '${VERIFY_CODE-}'; the verify step's log has the reason)"
+            failed=1
+          fi
+          if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
+            echo "PostgreSQL feature PoC records: not stored (outcome '${UPLOAD_OUTCOME-}')"
             failed=1
           fi
           exit "$failed"

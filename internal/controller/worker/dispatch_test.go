@@ -20,7 +20,7 @@ func Test_newKeyedDispatcher(t *testing.T) {
 		t.Run("runner を 1 つも持たない状態で生成される", func(t *testing.T) {
 			t.Parallel()
 
-			kd := newKeyedDispatcher(3, func(context.Context, bw.Message) {})
+			kd := newKeyedDispatcher(3, func(context.Context, delivery) {})
 
 			assert.NotNil(t, kd.runners)
 			assert.Empty(t, kd.runners)
@@ -32,12 +32,12 @@ func Test_newKeyedDispatcher(t *testing.T) {
 
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
-			kd := newKeyedDispatcher(3, func(context.Context, bw.Message) {
+			kd := newKeyedDispatcher(3, func(context.Context, delivery) {
 				entered <- struct{}{}
 				<-release
 			})
 
-			kd.dispatch(context.Background(), bw.Message{ID: "a", PartitionKey: "k"})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "a", PartitionKey: "k"}})
 			select {
 			case <-entered:
 			case <-time.After(eventually):

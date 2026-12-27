@@ -6,6 +6,7 @@ import (
 	"go-boilerplate/internal/config"
 	objectstorage "go-boilerplate/internal/infrastructure/objectstorage"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	objectstoragebd "go-boilerplate/internal/usecase/boundary/objectstorage"
 
 	"go.uber.org/fx"
@@ -25,7 +26,7 @@ func objectStorageModule() fx.Option {
 func provideObjectStorage(
 	cfg *config.ObjectStorageConfig,
 	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (objectstoragebd.Storage, error) {
 	return objectstorage.New(context.Background(), cfg, epCfg, outbound, tf)

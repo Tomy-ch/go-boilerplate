@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/pkg/xerrors"
@@ -35,7 +35,7 @@ type client struct {
 // New は、resilient な外部 HTTP 通信の substrate を生成します。
 // transport は observability が計装した不透明な outbound transport で、公開 API に net/http 型を露出しません。
 func New(
-	transport *observability.HTTPClientTransport,
+	transport *otelhttpclient.HTTPClientTransport,
 	sleeper clock.Sleeper,
 	clk clock.Clock,
 	registry Registry,
@@ -184,8 +184,8 @@ func (c *client) canRetryWithin(overallDeadline time.Time, backoff time.Duration
 func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*Response, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, profile.PerAttemptTimeout)
 	defer cancel()
-	attemptCtx = observability.ContextWithTracePropagation(attemptCtx, profile.PropagateTrace)
-	attemptCtx = observability.ContextWithAllowPrivateNetwork(attemptCtx, profile.AllowPrivateNetwork)
+	attemptCtx = otelhttpclient.ContextWithTracePropagation(attemptCtx, profile.PropagateTrace)
+	attemptCtx = otelhttpclient.ContextWithAllowPrivateNetwork(attemptCtx, profile.AllowPrivateNetwork)
 
 	httpReq, err := buildRequest(attemptCtx, req)
 	if err != nil {

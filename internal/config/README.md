@@ -7,7 +7,7 @@ This directory defines configuration files used across the entire application.
 This package is responsible for reading application settings from environment variables and providing them as typed structures across the entire application. The main implementation flow is as follows.
 
 - Environment variables are parsed into a `Loader` (including a test `Loader`) and values are loaded using `env.ParseAs[Loader]()` (implementation files: `loader.go` / `envspec.go`).
-- The loaded values in `Loader` are validated (`validateConfig()`) and then converted into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
+- The loaded values in `Loader` are validated (`validateConfig()`) and then built into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
 - The generated `*Config` is treated as immutable (no setters exposed) and is obtained through a setup function (`SetUpConfig`). The command in `cmd/` calls it once and passes the result to the DI container (DI related: `internal/di/module/config.go`).
 
 Design points:
@@ -46,7 +46,7 @@ flowchart TB
   - Returns an error at startup if there is invalid configuration.
 
 - **Config struct**
-  - Converts `Loader` values into internal structures (`model.go`).
+  - Each SubConfig (`model.go`) keeps its category's input struct in an unexported field, and its getters read from it. Only a value that needs conversion, such as the parsed CIDR, is held separately.
   - Treated as an **immutable configuration object**: it has no exported fields and no setters, and nothing changes it after it is built.
 
 - **SubConfig Provider**
@@ -107,14 +107,12 @@ The following describes importance and expected impact in real-world operations.
 
 ### How to Add a New Category (e.g., AWS or GCP)
 
-1. Add a new exported struct with unexported fields for the category in `model.go` (e.g., `AWSConfig` or `GCPConfig`).  
+1. Add a new exported struct for the category in `model.go` (e.g., `AWSConfig` or `GCPConfig`) that keeps the input struct of step 3 in an unexported field.  
     - Example:
 
     ```go
     type AWSConfig struct {
-        accessKey string
-        secretKey string
-        region    string
+        env awsEnv
     }
     ```
 
@@ -128,32 +126,33 @@ The following describes importance and expected impact in real-world operations.
     }
     ```
 
-3. Define the new category struct in `envspec.go`.
+3. Define the input struct of the new category in `envspec.go`, unexported and named `<category>Env`.
     - Add `env` tags to each field and specify `required`, `envSeparator`, etc. as needed.
-    - This struct is for loading and is separate from the one in `model.go`. Its fields are exported so that the environment parser can write them.
+    - Its fields are exported so that the environment parser can write them. The type itself stays unexported, because nothing outside this package names it.
     - Example:
 
     ```go
-    type AWS struct {
+    type awsEnv struct {
         AccessKey string `env:"ACCESS_KEY,required"`
         SecretKey string `env:"SECRET_KEY,required"`
         Region    string `env:"REGION,required"`
     }
     ```
 
-4. Add the new category struct as a field in the `Loader` struct.
+4. Add the input struct as a field in the `Loader` struct.
     - Example:
 
     ```go
     type Loader struct {
-        Server Server `envPrefix:"SERVER_"`
-        AWS    AWS    `envPrefix:"AWS_"` // add new category
+        Server serverEnv `envPrefix:"SERVER_"`
+        AWS    awsEnv    `envPrefix:"AWS_"` // add new category
     }
     ```
 
 5. In the `New` function of `config.go`, call `env.ParseAs[Loader]()` to automatically bind values from environment variables into `Loader`.
     - Implement validation for the added category inside the `validateConfig()` function if necessary.
-    - Finally, add the category to `buildConfig()`, which converts from `Loader` to `Config`. Copy a slice, map or pointer instead of assigning it (`slices.Clone`), so that the input and the `Config` share nothing.
+    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`, `maps.Clone`, or a new pointer to the value after a nil check). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, as a reminder: list it there after you copy it, and check in `TestConfigIndependence` that changing the input or a returned value does not reach the `Config`.
+    - The excerpt below leaves out the existing categories. Add the `aws` line to the existing literal; do not replace the function.
 
     ```go
     func New() (*Config, error) {
@@ -179,19 +178,15 @@ The following describes importance and expected impact in real-world operations.
     }
 
     func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+        security := cfg.Security
+        security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
+        security.CIDR = ""
+
         return &Config{
-            server: ServerConfig{
-                host: cfg.Server.Host,
-                port: cfg.Server.Port,
-            },
-            security: SecurityConfig{
-                cidr: cloneIPNet(cidr),
-            },
-            aws: AWSConfig{
-                accessKey: cfg.AWS.AccessKey,
-                secretKey: cfg.AWS.SecretKey,
-                region:    cfg.AWS.Region,
-            },
+            server:   ServerConfig{env: cfg.Server},
+            security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
+            aws:      AWSConfig{env: cfg.AWS}, // add new category
+            // ... the other categories stay as they are
         }
     }
     ```
@@ -201,16 +196,18 @@ The following describes importance and expected impact in real-world operations.
     - Example:
 
     ```go
-    func (a *AWSConfig) AccessKey() string { return a.accessKey }
+    func (a *AWSConfig) AccessKey() string { return a.env.AccessKey }
 
-    func (a *AWSConfig) SecretKey() string { return a.secretKey }
+    func (a *AWSConfig) SecretKey() string { return a.env.SecretKey }
 
-    func (a *AWSConfig) Region() string { return a.region }
+    func (a *AWSConfig) Region() string { return a.env.Region }
     ```
 
 7. Add tests for the added category.
     - Put the expected values in `config_testing_fixtures.go`, and add them to both `setEnvVarsForTesting()` and `mockLoader()`.
     - Add the category to the expected values of `TestNew`, `TestMockConfigForTest` and `Test_mockLoader`, and the environment variables to `Test_setEnvVarsForTesting`.
+    - Add `"AWS": NewAWSConfig(cfg)` to `subConfigs` in `unreadFields` (`loader_test.go`), so that `TestGetterReadsItsOwnField` covers the category.
+    - Add the variables without a default to the files under `env/` as `env/README.md` describes; `TestEmbeddedEnvConsistency` fails when `env/.env` lacks one.
     - Give `NewAWSConfig` and each getter a test of its own. Example:
 
     ```go

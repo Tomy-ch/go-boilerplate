@@ -197,6 +197,37 @@ func TestV1Campaigns_Integration(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, actual.StatusCode)
 		})
 
+		t.Run("適用範囲が指す対象が存在しない場合は 404 を返し、完了を記録しない", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			targetID := uuidtestkit.NewTestFromSalt(t, "integration_missing_product")
+			reqBody := newBody()
+			reqBody.Scope = campaignsgen.CouponScopeInput{
+				Kind:     campaignsgen.CouponScopeInputKindProduct,
+				TargetId: new(targetID.ToPrimitive()),
+			}
+			mockUC := mock_campaign.NewMockUsecase(gomock.NewController(t))
+			mockUC.EXPECT().DefineCampaign(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(
+					_ context.Context, _ *auth.Authn, params campaignuc.DefineCampaignParams,
+				) (campaignuc.CampaignView, error) {
+					assert.Equal(t, "product", params.ScopeKind)
+					assert.Equal(t, &targetID, params.ScopeTargetID)
+
+					return campaignuc.CampaignView{}, apperror.ErrNotFound
+				},
+			)
+
+			campaigns.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC, newIdempotencyDeps(t, 1, 0))
+
+			actual := StartServer(t, e).
+				DoJSON(http.MethodPost, campaignsPath, reqBody, availableAdmin(t, e, "define-missing-target"))
+
+			AssertErrorResponse(t, actual, http.StatusNotFound)
+		})
+
 		t.Run("Idempotency-Key を欠く場合は 400 を返す", func(t *testing.T) {
 			t.Parallel()
 

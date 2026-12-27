@@ -140,10 +140,10 @@ DB 操作全般を扱うターゲット群です。
 | `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` を実行します。 |
 | `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
 | `make db-reinit` | `DB` が指すデータベースを `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
-| `make db-local-reinit` | 共有 `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `DB=$(DB_LOCAL)`。 |
-| `make db-test-reinit` | 共有 `test` データベースを同じ手順で再構築します。 | `DB=$(DB_TEST)`。 |
+| `make db-local-reinit` | この checkout が所有する `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `$(DB_LOCAL)` を使います。別のデータベースを指す `DB` は、無視せず断ります。`db-local-*` / `db-test-*` のすべてで同じです。 |
+| `make db-test-reinit` | この checkout が所有する `test` データベースを同じ手順で再構築します。 | `$(DB_TEST)` を使います。 |
 | `make db-drop-tables` | `public` の全テーブルを削除します（拡張は残します）。 | `database/maintenance/drop-all-tables.sql` を `ON_ERROR_STOP=1` 付きの `psql` へ流します。`migrate-down` が使えない状況の保守用です。データベースの所有を必要とします。 |
-| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git 実行ファイルが無い場合と git リポジトリでない場合は素通り、git リポジトリではあるのに構成を読み取れない場合は失敗します。 |
+| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git リポジトリでない場合は素通り、git リポジトリなのに git 実行ファイルが無いか構成を読み取れない場合は失敗します。`DB` を受け取るターゲットは、レシピの中でも、書き込みの直前にその名前を確かめます。確認の失敗を無視して進む `make -i` は断ります。 |
 
 ### DB マイグレーション関連
 
@@ -154,7 +154,7 @@ DB 操作全般を扱うターゲット群です。
 | `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。 |
 | `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
 | `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。 |
-| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | 例: `make db-migrate-up DB=local` |
+| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | スロットの無い主 checkout での例: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | 指定した DB に対して、現在位置から指定段数だけマイグレーションを適用します。 | 例: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | 指定した DB に対して、全マイグレーションを初期状態までダウングレードします。 | なし |
 | `make db-migrate-down-<steps> DB=<database>` | 指定した DB に対して、指定段数だけダウングレードします。 | なし |
@@ -230,9 +230,9 @@ make merge-dml-core type="repository" work-dir="/app"
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。両者は `db-reinit` という共通の前提条件を持つため、1 回の呼び出しにまとめると `db-reinit` が一度しか実行されず、2 つ目のデータベースが手つかずで残ります。 |
+| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。`make` は 1 回の呼び出しの中で同じターゲットを一度しか実行しないため、まとめると `db-reinit` が一度しか走らず、2 つ目のデータベースが手つかずで残ります。 |
 | `make slot-free` | 保持中のスロットだけを解放します。worktree は残します。 | データベースは保持されるため、取り直しは warm な状態から始まります。 |
-| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | 主 checkout では実行を拒否します。`--git-dir` と `--git-common-dir` を比較し、一致する場合は非ゼロで終了します。 |
+| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | `db-slot env` がリンク worktree と答えたときだけ実行します。解放に失敗したか、停止が時間の上限に達したときは、worktree を削除しません。 |
 | `make slot-status` | スロットプールの現在の占有状況を表示します。 | `slot-acquire` が失敗した後に有用です。再構築が失敗していても、貸与自体は成功していることが多いためです。 |
 
 ## `.makefiles/sql` 系
@@ -333,7 +333,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | 変数 | 既定 | 説明 |
 | --- | --- | --- |
 | `INFRA_PROJECT` | `gobp-shared` | 共有インフラの唯一のインスタンスを置く固定 compose プロジェクト。 |
-| `APP_PROJECT` | `gobp-app-$(notdir $(CURDIR))` | app 層の checkout 毎 compose プロジェクト。DB スロット保持時は `SERVE_PROJECT`（`gobp-wt-N`）になります。 |
+| `APP_PROJECT` | DB スロットの無い主 checkout では `gobp-app-<ディレクトリ名>` | app 層の checkout 毎 compose プロジェクト。`db-slot env` が解決します。DB スロット保持時は `gobp-wt-N`、スロットの無いリンク worktree では空になり、`COMPOSE_APP` が止まります。 |
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | 固定ポートでしか動けないため共有するサービス。 |
 | `APP_SERVICES` | `api_server mock_auth_server` | checkout 毎に起動するサービス。 |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | infra 層向けの compose 呼び出し。 |
@@ -437,10 +437,14 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
 | `make go-test-cover-ci` | カバレッジ付きでテストを実行します。 | CI 用ターゲットで、`coverage.out` を出力します。 |
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
-| `make gen-gormpoc` | この checkout が所有するスロットの test データベースから、PoC の GORM Gen の model と DAO（`idempotency_keys`、`outbox`）を逆生成します。解決した `DB_TEST` がスロットの `DB_NAME_TEST` と一致しなければ、接続する前に止まります。 | ホストで生成器を実行し、`localhost:5432` に接続します（`.makefiles/go/gormpoc.mk`）。`make slot-acquire` が必要です。 |
-| `make gen-gormpoc-ci` | `GORMPOC_DB_TEST` と `GORMPOC_DB_NAME_TEST` の両方が指すデータベースから、`internal/infrastructure/rdb/gormpoc/gen/` を上書きします。ホスト、`current_database()`、2 つのテーブルの確認が済むまで何も書きません。 | CI 用ターゲットです。CI は、結果がコミットした内容と一致することを求めます。 |
+| `make gen-gormpoc` | この checkout が所有するスロットの test データベースから、PoC の GORM Gen の model と DAO を逆生成します。`idempotency_keys` と `outbox` はマイグレーション済みの表から、`gen/pg/` は `txpoc/testdata/pg/schema.sql` が一時のスキーマに作る表から生成します。解決した `DB_TEST` がスロットの `DB_NAME_TEST` と一致しなければ、接続する前に止まります。 | ホストで生成器を実行し、`localhost:5432` に接続します（`.makefiles/go/gormpoc.mk`）。`make slot-acquire` が必要です。 |
+| `make gen-gormpoc-ci` | `GORMPOC_DB_TEST` と `GORMPOC_DB_NAME_TEST` の両方が指すデータベースから、`internal/infrastructure/rdb/gormpoc/gen/` を上書きします。`gen/model/` と `gen/query/` は、ホスト、`current_database()`、2 つのテーブルの確認が済むまで書きません。`gen/pg/` は一時のスキーマから生成し、そのスキーマは後で削除します。`GORMPOC_PG_DROPPED_OUT` を指定すると、代わりに、列を 1 つ落とした表の DAO だけを、`gen/` の外に先に作っておいた空のディレクトリへ書きます。 | CI 用ターゲットです。CI は、結果がコミットした内容と一致することを求めます。 |
 | `make go-test-txpoc-ci` | tx 所有権の PoC の実測（`internal/infrastructure/rdb/txpoc` と `internal/di/module` の `^TestTxPoC`）を `-json` で実行し、生の証跡を `TXPOC_RAW_DIR`（既定 `tmp/txpoc/raw`）へ書きます。続けて、`go-test-cover-ci` が除外する `internal/apperror` のテストと、`gormpoc/dbguard` のテストを実行します。 | CI 用ターゲットです（`.makefiles/go/gormpoc.mk`）。生の証跡はアップロードしません。 |
 | `make txpoc-evidence-verify-ci` | PoC の生の証跡を `txpoc/testdata/expectations.json` と照合します。必須のケースがすべてあり、予定外のものが無く、どの生のファイルにも秘匿の値が無いときだけ、許可した項目を `TXPOC_VERIFIED`（既定 `tmp/txpoc/verified.json`）へ写します。照合器自身は、不足なら 2、秘匿の値を見つけたら 3 で終わります。`make` はどの失敗も 2 と報告するため、理由はログで確かめてください。 | CI 用ターゲットで、`go-test-txpoc-ci` の後に実行します。 |
+| `make gormpoc-typecheck-ci` | PostgreSQL 固有機能の PoC の DAO を使う 2 つのテストのファイルに `scripts/lint/gormpoc-typecheck` を掛けます。また、わざと誤らせた見本（`txpoc/testdata/pgneg`）をビルドし検査した結果を、`PGPOC_BUILD_DIR`（既定 `tmp/pgpoc/build`）へ書きます。列を 1 つ落として生成した DAO に対するビルドも含みます。失敗するのは、2 つのファイルに違反があるときと、手順を実行できなかったときだけです。見本の合否は実測が比べます。`PGPOC_BUILD_DIR` が既にあれば止まります。 | CI 用ターゲットで（`.makefiles/go/gormpoc.mk`）、`go-test-pgpoc-ci` の前に実行します。`gen-gormpoc-ci` と同じ変数を読み、`jq` が必要です。 |
+| `make gormpoc-typecheck-cover-ci` | `scripts/lint/gormpoc-typecheck` だけのカバレッジが `SCRIPTS_COVERAGE_THRESHOLD` を下回ったら失敗します。 | CI 用ターゲットです（`.makefiles/go/gormpoc.mk`）。`cover-scripts` は全ツールの合計を測るので、この検査だけの低下が隠れます。 |
+| `make go-test-pgpoc-ci` | PostgreSQL 固有機能の PoC の実測（`internal/infrastructure/rdb/txpoc` の `^TestPgPoC`）を `-json` で実行し、生の記録を `PGPOC_RAW_DIR`（既定 `tmp/pgpoc/raw`）へ、試験のログを `PGPOC_TEST_LOG`（既定 `tmp/pgpoc/go-test.json`）へ書きます。見本の結果は `PGPOC_BUILD_DIR` から読みます。 | CI 用ターゲットです（`.makefiles/go/gormpoc.mk`）。生の記録はアップロードしません。 |
+| `make pgpoc-verify-ci` | 生の記録と試験のログから、`txpoc/testdata/pg_expectations.json` のすべてのケースを、成立（`satisfied`）・条件付き（`conditional`）・不成立（`failed`）・未検証（`unverified`）に分け、結果を `PGPOC_VERIFIED`（既定 `tmp/pgpoc/verified.json`）へ書きます。照合器自身は、不成立か未検証があれば 2、生のファイルに秘匿の値を見つけたら何も書かずに 3 で終わります。`make` はどの失敗も 2 と報告するため、理由はログで確かめてください。 | CI 用ターゲットで、`go-test-pgpoc-ci` が失敗したときも、その後に実行します。 |
 | `make go-test-auditpoc-ci` | SQL の監査の PoC（`internal/infrastructure/rdb/txpoc` の `^TestAuditPoC`）を実行し、ライブラリの動きの実測を `AUDITPOC_RAW_DIR`（既定 `tmp/auditpoc/raw`）へ、監査する区間ごとの記録を `AUDITPOC_RECORDS_DIR`（既定 `tmp/auditpoc/records`）へ書きます。 | CI 用ターゲットです（`.makefiles/go/gormpoc.mk`）。標準出力と標準エラーは、どちらも画面に出さず、生のフォルダの隣のファイルへ書きます。 |
 | `make auditpoc-records-verify-ci` | 秘匿のケースが入れた値がどれかの出力ファイルに残っていれば失敗します。次に、記録を `txpoc/testdata/audit_expectations.json` と照合し、すべて一致したときだけ `AUDITPOC_VERIFIED`（既定 `tmp/auditpoc/verified.json`）を書きます。食い違いは理由と場所だけを出し、観測した値は出しません。 | CI 用ターゲットで、`go-test-auditpoc-ci` の後に実行します。 |
 | `make go-test-txpoc-traced-ci` | `go-test-txpoc-ci` の実測を、本番のクエリの tracer を付けてもう一度実行し、同じ期待値と照合します。出力は `AUDITPOC_TRACED_DIR`（既定 `tmp/auditpoc/traced`）へ書きます。 | CI 用ターゲットです。自分で接続を作る実測は、tracer を付けずに動きます。 |

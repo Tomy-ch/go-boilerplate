@@ -94,8 +94,10 @@ methods:
 ```yaml
 - campaign.Repository  # Create / FindList / CountAll / LockByCode / LockByID / CountClaims / RecordClaim / UpdateSuspended
 - coupon.Repository    # Create（受け取りが生むクーポン 1 枚）
+- product.Repository   # FindByID（適用範囲の対象確認）
+- category.Repository  # FindByID（適用範囲の対象確認）
 - clock.Clock          # 定義・受け取り・停止の日時、および配布期間の判定
-- tx.Manager           # 受け取りと停止のトランザクション境界
+- tx.Manager           # 定義・受け取り・停止のトランザクション境界
 - authz.Authorizer     # ActionCampaignDefine / ActionCampaignList / ActionCampaignSuspend
 ```
 
@@ -103,13 +105,15 @@ methods:
 
 ```yaml
 - name: DefineCampaign
-  tx_required: false
+  tx_required: true
   calls:
     - authz.Authorizer.Authorize   # ActionCampaignDefine（admin のみ）
     - campaign.NewCode
     - campaign.NewTemplate
     - resolveTemplate              # 私有関数。定義時にテンプレートを解決してみる
     - campaign.New
+    - category.Repository.FindByID   # 適用範囲がカテゴリのときだけ
+    - product.Repository.FindByID    # 適用範囲が商品のときだけ
     - campaign.Repository.Create
   behavior: |
     admin がコード配布を 1 件定義し、定義したキャンペーンを返す。定義直後は 1 枚も配っておらず、
@@ -117,10 +121,16 @@ methods:
 
     **テンプレートが実際にクーポンへ解決できるかを定義時に確かめる。** ここで確かめないと、
     定義は通ったのに誰も受け取れないキャンペーンが作れてしまう。解決には受け取りと同じ
-    ドメインサービスを使う。
+    私有関数を使う。
 
-    コードは正規化して保存する（前後の空白を落とし大文字へ揃える）。書くのは campaigns の 1 行だけで、
-    トランザクションを開かない。
+    適用範囲がカテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にすると、
+    受け取れても誰にも使えないクーポンを配ることになるため。
+
+    受け取った日時はマイクロ秒未満を切り捨ててから検証する。保存できる精度がマイクロ秒で、
+    切り捨てずに検証すると、作成は通ったのに読み戻せないキャンペーンが作れてしまうため。
+
+    コードは正規化して保存する（前後の空白を落とし大文字へ揃える）。対象の存在確認と書き込みは、
+    同じトランザクションで行う（クーポンの発行と同じ）。
   invariants:
     - 配るクーポンの有効期限は配布期間の終了より後（campaign.New が課す）
     - 1 人あたり上限は総枚数上限以下（同上）
@@ -128,6 +138,7 @@ methods:
   errors:
     - 未認証: 401
     - 非 admin: 403
+    - 適用範囲が指すカテゴリ・商品が存在しない: 404
     - コードの形式が不正 / 期間や上限が不正 / 種別が既知でない: 422
     - コードが既に使われている: 409
 

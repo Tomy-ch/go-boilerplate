@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/infrastructure/queue/sqs"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 )
 
@@ -50,7 +51,7 @@ func resolveWithdrawalArchiveQueue(t *testing.T, edit func(in *config.Loader)) (
 		config.NewConsumerQueueConfig(cfg),
 		config.NewWorkerConfig(cfg),
 		config.NewEndpointConfig(cfg),
-		observability.NewDisabledOutboundHTTPClient(true),
+		otelhttpclient.NewDisabledOutboundHTTPClient(true),
 	)
 }
 
@@ -61,7 +62,7 @@ func newWithdrawalArchiveQueueForTest(t *testing.T) withdrawalArchiveQueue {
 		newConsumerQueueConfig(t, testConsumerQueueURL, "us-east-1"),
 		config.NewWorkerConfig(config.MockConfigForTest(t)),
 		config.NewEndpointConfig(config.MockConfigForTest(t)),
-		observability.NewDisabledOutboundHTTPClient(true),
+		otelhttpclient.NewDisabledOutboundHTTPClient(true),
 	)
 	require.NoError(t, err)
 	return queue
@@ -80,7 +81,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 				newConsumerQueueConfig(t, testConsumerQueueURL, "us-east-1"),
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 
 			require.NoError(t, err)
@@ -130,7 +131,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 				newConsumerQueueConfig(t, "", "us-east-1"),
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 
 			require.ErrorIs(t, err, ErrInvalidConsumerQueue)
@@ -145,7 +146,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 				newConsumerQueueConfig(t, testConsumerQueueURL, ""),
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 
 			require.ErrorIs(t, err, ErrInvalidConsumerQueue)
@@ -216,7 +217,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 				cfg,
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 
 			require.ErrorIs(t, err, awsclient.ErrInvalidCredentials)
@@ -259,7 +260,7 @@ func Test_provideWithdrawalArchiveWorker(t *testing.T) {
 				cfg,
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			require.NoError(t, err)
 

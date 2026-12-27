@@ -7,6 +7,7 @@ package messages
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/labstack/echo/v5"
 
@@ -81,9 +82,8 @@ func (s *server) PostInquiriesMeMessages(
 	result, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated,
 		func(ctx context.Context) (inquiryuc.MessageView, error) {
 			return s.uc.AppendMessage(ctx, inquiryuc.AppendMessageParams{
-				UserID:  userID,
-				Subject: authn.Subject(),
-				Body:    request.Body.Body,
+				UserID: userID,
+				Body:   request.Body.Body,
 			})
 		})
 	if err != nil {
@@ -103,7 +103,7 @@ func toHistoryResponse(view *inquiryuc.HistoryView) gen.InquiryHistoryResponse {
 	response := gen.InquiryHistoryResponse{
 		Messages:          messages,
 		NextAfterSequence: view.NextAfterSequence,
-		StreamCursor:      view.StreamCursor,
+		StreamCursor:      strconv.FormatInt(view.StreamCursor, 10),
 	}
 	if !view.InquiryID.IsNil() {
 		id := view.InquiryID.ToPrimitive()

@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/objectstorage/s3"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	boundary "go-boilerplate/internal/usecase/boundary/objectstorage"
 )
 
@@ -17,7 +18,7 @@ func New(
 	ctx context.Context,
 	cfg *config.ObjectStorageConfig,
 	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (boundary.Storage, error) {
 	return s3.New(ctx, s3.Config{

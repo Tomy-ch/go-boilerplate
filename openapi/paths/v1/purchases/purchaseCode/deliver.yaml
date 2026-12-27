@@ -34,3 +34,5 @@ patch:
       $ref: '../../../../components/schemas/errors/Conflict409.yaml'
     '500':
       $ref: '../../../../components/schemas/errors/InternalServerError500.yaml'
+    '503':
+      $ref: '../../../../components/schemas/errors/ServiceUnavailable503.yaml'

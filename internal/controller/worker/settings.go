@@ -39,11 +39,11 @@ type Settings struct {
 	Concurrency int
 	// MaxInFlight は、受信済み・未確定（Ack/Nack 前）の最大メッセージ数です（B2）。
 	MaxInFlight int
-	// BatchSize は、1 回の Receive で取得する最大件数です。
+	// BatchSize は、サーキットが Closed のときに 1 回の Receive で取得する最大件数です。
 	BatchSize int
-	// ExtendInterval は、長時間処理中に Extend を呼ぶ周期です（0 以下で無効）（A3）。
+	// ExtendInterval は、受信から確定の直前まで Extend を呼ぶ周期です（0 以下で無効）（A3）。
 	ExtendInterval time.Duration
-	// DrainTimeout は、停止時に in-flight の完了を待つ上限です。
+	// DrainTimeout は、停止時に in-flight の完了を待つ上限です。過ぎると、処理中の Handle の context をキャンセルします。
 	DrainTimeout time.Duration
 	// ReceiveCountWarnThreshold は、この回数以上の再配送で warn する閾値です（0 以下で無効）（A7）。
 	ReceiveCountWarnThreshold int

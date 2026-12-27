@@ -1,0 +1,2005 @@
+{
+  "baseCommit": "ec479ea11f23",
+  "fixedVersions": {
+    "go": "1.27.5",
+    "pgx": "v5.13.0",
+    "postgresql": "18.4",
+    "gorm": "v1.31.2",
+    "gen": "v0.3.29",
+    "gormPostgres": "v1.6.3",
+    "dbresolver": "v1.6.2"
+  },
+  "conditions": {
+    "fixture": "テストごとに専用スキーマを作り、testdata/pg の DDL を流す。ID は記号（p1 など）で証跡に写す",
+    "attempts": "Manager の MaxAttempts は 1",
+    "parallelism": "専用のステップは -parallel 2。2 本の tx を重ねる子だけ HoldSuiteSerialization を使う",
+    "cache": "go test -count=1。GORM の PrepareStmt は false",
+    "returnLimit": "2s",
+    "poolForCopyFailures": "maxConns=1",
+    "roundTrips": "1 本の接続で順に実行し、温めた後の値。COPY では出さない"
+  },
+  "events": {
+    "kinds": ["sent", "result", "txBegin", "txCommit", "txRollback", "copyAccepted", "copyData", "copyDone"],
+    "fields": [
+      "caseId",
+      "subCaseId",
+      "attempt",
+      "txSeq",
+      "connSeq",
+      "opSeq",
+      "eventSeq",
+      "kind",
+      "sqlShape",
+      "bindCount",
+      "rowsAffected",
+      "rowsReturned",
+      "businessCount",
+      "sqlState"
+    ]
+  },
+  "compare": "contract は、値と JSON の型の両方が一致すること。NUMERIC は文字列で持つ。requiredEvents は 1 回以上、absentEvents は 0 回",
+  "classification": [
+    {"when": "子の記録が無い、または注入点に届いていない", "result": "unverified"},
+    {"when": "contract・イベントが合わない、禁じた書き方か一覧に無い書き方を使った、または試験が失敗した", "result": "failed"},
+    {"when": "試験の pass の記録が無い", "result": "unverified"},
+    {"when": "すべて合い、使った書き方の条件が null", "result": "satisfied"},
+    {"when": "すべて合い、使った書き方に条件がある", "result": "conditional"}
+  ],
+  "formConditions": {
+    "typecheck": "DAO のファイルに型の検査を必ず掛け、許した書き方だけを使う",
+    "raw-fixed": "SQL は固定のファイルに置き、型の検査の代わりに DB の試験で守る",
+    "db-now-form": "DB の時刻は、列を持たない式で書く。型の検査を必ず掛ける",
+    "copy-entry": "COPY は、組込み型だけの専用の入口から行う"
+  },
+  "cases": [
+    {
+      "id": "PG-O01",
+      "criterion": 0,
+      "track": "both",
+      "subCases": [
+        {
+          "id": "simple",
+          "setup": "引数の無い SELECT を 1 回。温めた後の 1 本の接続で測る",
+          "contract": {"statements": 1, "binds": [0], "roundTrips": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "bound",
+          "setup": "引数 3 個の SELECT を 1 回。同上",
+          "contract": {"statements": 1, "binds": [3], "roundTrips": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "pair",
+          "setup": "引数 2 個の UPDATE と引数 1 個の SELECT を順に 1 回ずつ。同上",
+          "contract": {"statements": 2, "binds": [2, 1], "roundTrips": 2},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-A01",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "create",
+          "setup": "商品を 1 行作って確定",
+          "contract": {
+            "rowsAffected": 1,
+            "visibleInTx": true,
+            "visibleBeforeCommit": false,
+            "visibleAfterEnd": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "get",
+          "setup": "ID で 1 行を取る",
+          "contract": {"rowsReturned": 1, "valuesMatch": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "update",
+          "setup": "version 1 の行を version 付きで更新して確定",
+          "contract": {
+            "rowsAffected": 1,
+            "returnedVersion": 2,
+            "othersUnchanged": true,
+            "visibleInTx": true,
+            "visibleBeforeCommit": false,
+            "visibleAfterEnd": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": ["raw", "dynamic"]
+          }
+        },
+        {
+          "id": "delete",
+          "setup": "1 行を消して確定",
+          "contract": {
+            "rowsAffected": 1,
+            "othersUnchanged": true,
+            "visibleInTx": true,
+            "visibleBeforeCommit": false,
+            "visibleAfterEnd": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "rollback",
+          "setup": "1 行を作った後、Do に決まったエラーを返す",
+          "contract": {"visibleInTx": true, "visibleAfterEnd": false},
+          "requiredEvents": ["txBegin", "sent", "result", "txRollback"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-A02",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "add-filter",
+          "setup": "5 行のうち p2 と p4 だけが合う条件を、一覧に足す",
+          "contract": {"ids": ["p2", "p4"], "schemaChanged": false, "generatedChanged": false},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-N01",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "eq",
+          "setup": "型付きの Eq に別の型の値を渡す",
+          "contract": {"buildSucceeded": false, "diagnosticAtMarkedLine": true, "diagnostic": "type-mismatch"},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "value",
+          "setup": "型付きの Value に別の型の値を渡す",
+          "contract": {"buildSucceeded": false, "diagnosticAtMarkedLine": true, "diagnostic": "type-mismatch"},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "uuid-decimal",
+          "setup": "UUID の列に decimal を渡す",
+          "contract": {"buildSucceeded": false, "diagnosticAtMarkedLine": true, "diagnostic": "type-mismatch"},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "control",
+          "setup": "正しい型の同じ呼び出し",
+          "contract": {"buildSucceeded": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-N02",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "dropped-column",
+          "setup": "列を 1 つ落として生成し直し、その列を使う呼び出しをビルドする",
+          "contract": {"buildSucceeded": false, "diagnosticAtMarkedLine": true, "diagnostic": "undefined"},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "control",
+          "setup": "落としていない生成物で、同じ呼び出しをビルドする",
+          "contract": {"buildSucceeded": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-N03",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "update",
+          "setup": "Where の無い更新",
+          "contract": {"error": "ErrMissingWhereClause", "statements": 0, "rowsUnchanged": true},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "delete",
+          "setup": "Where の無い削除",
+          "contract": {"error": "ErrMissingWhereClause", "statements": 0, "rowsUnchanged": true},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-N04",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "update-any",
+          "setup": "Update(列, any) に別の型の値",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "compare-columns",
+          "setup": "型の違う列同士の比較",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "set-column",
+          "setup": "型の違う列での SetCol",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "on-conflict-value",
+          "setup": "衝突時の更新に別の型の値",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "method-variable",
+          "setup": "メソッドを変数に入れて呼ぶ",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "column-variable",
+          "setup": "列を変数に入れて比べる",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "zero-columns",
+          "setup": "更新する列が 0 個",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "column-reassigned",
+          "setup": "DAO の列に別の列を代入してから使う",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "dao-replaced",
+          "setup": "埋め込まれた DO を別の表のものに差し替える",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "interface-call",
+          "setup": "独自のインターフェースに入れて呼ぶ",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "helper-function",
+          "setup": "DAO か列を補助の関数に渡す",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "update-other-table",
+          "setup": "別の表の同じ名前の列を、更新する列に使う",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "on-conflict-other-table",
+          "setup": "別の表の同じ名前で型の違う列の値を、衝突時の更新に渡す",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "on-conflict-form",
+          "setup": "UpdateAll など、許していない衝突時の指定",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "expression-type",
+          "setup": "date の列に NOW() を入れる",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "untyped-nil",
+          "setup": "NULL を許す列に型の無い nil",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "empty-not-in",
+          "setup": "引数の無い NotIn",
+          "contract": {"buildSucceeded": true, "checkPassed": false, "violationsMatch": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "scope/no-operation",
+          "setup": "片方のファイルに DAO の操作が無い",
+          "contract": {"checkPassed": false, "failedAsScope": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "scope/missing-file",
+          "setup": "片方のファイルがビルドの条件で外れている",
+          "contract": {"checkPassed": false, "failedAsScope": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "scope/other-file",
+          "setup": "対象でないファイルが、import せずに DAO を使う",
+          "contract": {"checkPassed": false, "failedAsScope": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "scope/untagged-column",
+          "setup": "type: の無い列がある",
+          "contract": {"checkPassed": false, "failedAsScope": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "scope/load-error",
+          "setup": "型情報が欠けている",
+          "contract": {"checkPassed": false, "failedAsScope": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "dao-files",
+          "setup": "試験で実際に使う DAO のファイル",
+          "contract": {"buildSucceeded": true, "checkPassed": true, "violations": 0, "inspectedFiles": 2},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-N05",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "foreign-table",
+          "setup": "結合していない別の表の列を条件に使う",
+          "contract": {"sqlState": "42P01", "rowsUnchanged": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-N06",
+      "criterion": 1,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "always-true",
+          "setup": "NOT NULL の列に IS NOT NULL",
+          "contract": {"buildSucceeded": true, "checkPassed": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "same-type-column",
+          "setup": "型の同じ別の列との比較",
+          "contract": {"buildSucceeded": true, "checkPassed": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "partial-update",
+          "setup": "更新する 3 列のうち 1 列の書き忘れ",
+          "contract": {"buildSucceeded": true, "checkPassed": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "empty-slice-not-in",
+          "setup": "空のスライスを展開した NotIn",
+          "contract": {"buildSucceeded": true, "checkPassed": true},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-T01",
+      "criterion": 2,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "uuid",
+          "setup": "UUID",
+          "contract": {
+            "genRead": "00000000-0000-4000-8000-000000000001",
+            "independentRead": "00000000-0000-4000-8000-000000000001"
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "numeric",
+          "setup": "NUMERIC(38,18)。文字列として比べる",
+          "contract": {
+            "genRead": "12345678901234567890.123456789012345678",
+            "independentRead": "12345678901234567890.123456789012345678"
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "timestamptz",
+          "setup": "マイクロ秒まで。UTC の RFC 3339 で比べる",
+          "contract": {
+            "genRead": "2026-01-02T03:04:05.123456Z",
+            "independentRead": "2026-01-02T03:04:05.123456Z"
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "enum",
+          "setup": "試験の表の enum",
+          "contract": {"genRead": "active", "independentRead": "active"},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "jsonb",
+          "setup": "入れ子・配列・null を含む文書。意味で比べる",
+          "contract": {"genReadEqual": true, "independentReadEqual": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "bytea-value",
+          "setup": "00 と ff を含む 4 バイト。16 進で比べる",
+          "contract": {"genRead": "00ff10ab", "independentRead": "00ff10ab"},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "bytea-empty",
+          "setup": "長さ 0。NULL と区別する",
+          "contract": {"genRead": "", "independentRead": ""},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "bytea-null",
+          "setup": "NULL",
+          "contract": {"genRead": null, "independentRead": null},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-T02",
+      "criterion": 2,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "uuid/order-duplicate",
+          "setup": "順序と重複",
+          "contract": {"genRead": ["u2", "u1", "u2"], "independentRead": ["u2", "u1", "u2"], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "uuid/null-element",
+          "setup": "要素の NULL",
+          "contract": {"genRead": ["u1", null, "u2"], "independentRead": ["u1", null, "u2"], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "uuid/empty",
+          "setup": "空の配列",
+          "contract": {"genRead": [], "independentRead": [], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "uuid/null",
+          "setup": "配列全体の NULL",
+          "contract": {"genRead": null, "independentRead": null, "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/order-duplicate",
+          "setup": "順序と重複",
+          "contract": {"genRead": ["b", "a", "b"], "independentRead": ["b", "a", "b"], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/null-element",
+          "setup": "要素の NULL",
+          "contract": {"genRead": ["a", null, "b"], "independentRead": ["a", null, "b"], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/empty",
+          "setup": "空の配列",
+          "contract": {"genRead": [], "independentRead": [], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/null",
+          "setup": "配列全体の NULL",
+          "contract": {"genRead": null, "independentRead": null, "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "smallint/order-duplicate",
+          "setup": "順序と重複",
+          "contract": {"genRead": [32767, -32768, 32767], "independentRead": [32767, -32768, 32767], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "smallint/null-element",
+          "setup": "要素の NULL",
+          "contract": {"genRead": [-32768, null, 32767], "independentRead": [-32768, null, 32767], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "smallint/empty",
+          "setup": "空の配列",
+          "contract": {"genRead": [], "independentRead": [], "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "smallint/null",
+          "setup": "配列全体の NULL",
+          "contract": {"genRead": null, "independentRead": null, "binds": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/special",
+          "setup": "空文字・区切り・波括弧・引用符・逆斜線・文字列の NULL・空白",
+          "contract": {
+            "genRead": ["", "a,b", "{x}", "\"q\"", "\\", "NULL", " 空白 "],
+            "independentRead": ["", "a,b", "{x}", "\"q\"", "\\", "NULL", " 空白 "],
+            "binds": 1
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-T03",
+      "criterion": 2,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "integer/zero",
+          "setup": "0 値を指すポインタ",
+          "contract": {"columnSent": true, "stored": 0},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "integer/null",
+          "setup": "ポインタの nil",
+          "contract": {"columnSent": true, "stored": null},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "integer/omitted",
+          "setup": "列を Omit で省く。既定値は DB が決める",
+          "contract": {"columnSent": false, "stored": 7},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "boolean/zero",
+          "setup": "0 値を指すポインタ",
+          "contract": {"columnSent": true, "stored": false},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "boolean/null",
+          "setup": "ポインタの nil",
+          "contract": {"columnSent": true, "stored": null},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "boolean/omitted",
+          "setup": "列を Omit で省く。既定値は DB が決める",
+          "contract": {"columnSent": false, "stored": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/zero",
+          "setup": "0 値を指すポインタ",
+          "contract": {"columnSent": true, "stored": ""},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/null",
+          "setup": "ポインタの nil",
+          "contract": {"columnSent": true, "stored": null},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "text/omitted",
+          "setup": "列を Omit で省く。既定値は DB が決める",
+          "contract": {"columnSent": false, "stored": "default"},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-T04",
+      "criterion": 2,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "insert",
+          "setup": "列を省き、DB の既定値で入れる",
+          "contract": {"equalsTxNow": true, "appTimeSent": false},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "update",
+          "setup": "NOW() で更新する",
+          "contract": {"equalsTxNow": true, "appTimeSent": false},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-T05",
+      "criterion": 2,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "insert",
+          "setup": "元の列だけを入れる",
+          "contract": {"generatedColumnSent": false, "followsSource": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "update-source",
+          "setup": "元の列を更新する",
+          "contract": {"generatedColumnSent": false, "followsSource": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "explicit-update",
+          "setup": "生成列を DAO で更新する",
+          "contract": {"sqlState": "428C9", "rowsUnchanged": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-Z01",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "found",
+          "setup": "対象の行がある",
+          "contract": {"result": "row", "rowsReturned": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "zero-rows",
+          "setup": "対象の行が無い",
+          "contract": {"result": "notFound", "rowsReturned": 0, "sourceError": "ErrRecordNotFound"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-Z02",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "found",
+          "setup": "対象の行がある",
+          "contract": {"result": "version", "returnedVersion": 2, "rowsAffected": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": ["raw", "dynamic"]
+          }
+        },
+        {
+          "id": "zero-rows",
+          "setup": "対象の行が無い",
+          "contract": {"result": "conflict", "rowsAffected": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": ["raw", "dynamic"]
+          }
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {
+            "predicted": "gen",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": ["raw", "dynamic"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PG-Z03",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "claimed",
+          "setup": "キーが無い",
+          "contract": {"result": true, "rowsAffected": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "already-exists",
+          "setup": "同じ scope とキーの行がある",
+          "contract": {"result": false, "rowsAffected": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "lock-timeout",
+          "setup": "別の tx が同じキーを未確定で持つ。PG-L04/timeout と同じ実測",
+          "contract": {"result": "ErrLockTimeout", "sqlState": "55P03"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "other-constraint",
+          "setup": "衝突の対象ではない主キーの重複",
+          "contract": {"result": "normalizedError", "sqlState": "23505"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "PG-Z04",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "found",
+          "setup": "対象の行がある",
+          "contract": {"result": "record", "rowsReturned": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "zero-rows",
+          "setup": "対象の行が無い",
+          "contract": {"result": "nil,nil", "rowsReturned": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-Z05",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "found",
+          "setup": "対象の行がある",
+          "contract": {"result": "ok", "rowsAffected": 1},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "zero-rows",
+          "setup": "対象の行が無い",
+          "contract": {"result": "internalError", "rowsAffected": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-Z06",
+      "criterion": 3,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "found",
+          "setup": "対象の行がある",
+          "contract": {"result": "position,true,nil", "position": 5},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "zero-rows",
+          "setup": "対象の行が無い",
+          "contract": {"result": "0,false,nil", "position": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "db-error",
+          "setup": "専用スキーマの対象の表を消してから呼ぶ",
+          "contract": {"result": "normalizedError", "sqlState": "42P01"},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+        }
+      ]
+    },
+    {
+      "id": "PG-S01",
+      "criterion": 4,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "coupon",
+          "setup": "販促の対象者が 0 人",
+          "contract": {"businessStatements": 1, "insertStatements": 0, "insertedRows": 0},
+          "requiredEvents": ["sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue",
+          "setup": "廃番の対象者が 0 人",
+          "contract": {"businessStatements": 2, "insertStatements": 0, "insertedRows": 0},
+          "requiredEvents": ["sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "PG-S02",
+      "criterion": 4,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "coupon/1",
+          "setup": "販促の対象者が 1 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 2, "insertStatements": 1, "insertBinds": 8, "insertedRows": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "coupon/3",
+          "setup": "販促の対象者が 3 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 2, "insertStatements": 1, "insertBinds": 8, "insertedRows": 3},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "coupon/8192",
+          "setup": "販促の対象者が 8192 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 2, "insertStatements": 1, "insertBinds": 8, "insertedRows": 8192},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "coupon/invariance",
+          "setup": "販促の 1・3・8,192 人の記録を比べる",
+          "contract": {
+            "statementsEqual": true,
+            "bindsPerStatementEqual": true,
+            "bindTotalEqual": true,
+            "roundTripsEqual": true
+          },
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "discontinue/1",
+          "setup": "廃番の対象者が 1 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 3, "insertStatements": 1, "insertBinds": 8, "insertedRows": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue/3",
+          "setup": "廃番の対象者が 3 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 3, "insertStatements": 1, "insertBinds": 8, "insertedRows": 3},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue/8192",
+          "setup": "廃番の対象者が 8192 人。同じ接続で 1 回温めた後の値",
+          "contract": {"businessStatements": 3, "insertStatements": 1, "insertBinds": 8, "insertedRows": 8192},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue/invariance",
+          "setup": "廃番の 1・3・8,192 人の記録を比べる",
+          "contract": {
+            "statementsEqual": true,
+            "bindsPerStatementEqual": true,
+            "bindTotalEqual": true,
+            "roundTripsEqual": true
+          },
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "bind-overflow",
+          "setup": "行ごとに 8 個の bind で 8,192 行の SQL を組み立てる。送らない",
+          "contract": {"builtBinds": 65536, "statements": 0},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-S03",
+      "criterion": 4,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "coupon/3",
+          "setup": "販促の 3 人。n 番目の ID と n 番目の利用者の組",
+          "contract": {"pairsMatch": true, "matchedPairs": 3, "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "coupon/8192",
+          "setup": "販促の 8192 人。n 番目の ID と n 番目の利用者の組",
+          "contract": {"pairsMatch": true, "matchedPairs": 8192, "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue/3",
+          "setup": "廃番の 3 人。n 番目の ID と n 番目の利用者の組",
+          "contract": {"pairsMatch": true, "matchedPairs": 3, "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "discontinue/8192",
+          "setup": "廃番の 8192 人。n 番目の ID と n 番目の利用者の組",
+          "contract": {"pairsMatch": true, "matchedPairs": 8192, "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+raw",
+            "allowed": {"gen+raw": "raw-fixed", "raw": "raw-fixed"},
+            "forbidden": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "PG-S04",
+      "criterion": 4,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "current-sql",
+          "setup": "ID が 3 個、利用者が 2 人",
+          "contract": {"insertedRows": 2, "error": null},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "guarded",
+          "setup": "同じ入力を送信前に確かめる",
+          "contract": {"error": "lengthMismatch", "statements": 0, "insertedRows": 0},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-I01",
+      "criterion": 5,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "empty",
+          "setup": "残す画像が空。生存 3・削除済み 1・別の商品 1",
+          "contract": {"rowsAffected": 3, "remaining": [], "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "partial",
+          "setup": "3 枚のうち i2 を残す",
+          "contract": {"rowsAffected": 2, "remaining": ["i2"], "othersUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen", "allowed": {"gen": "db-now-form"}, "forbidden": ["raw", "dynamic"]}
+        },
+        {
+          "id": "nil",
+          "setup": "nil の配列",
+          "contract": {"error": "invalidInput", "statements": 0, "rowsUnchanged": true},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "null-element",
+          "setup": "NULL の要素を含む配列",
+          "contract": {"error": "invalidInput", "statements": 0, "rowsUnchanged": true},
+          "requiredEvents": [],
+          "absentEvents": ["sent"],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-I02",
+      "criterion": 5,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "new",
+          "setup": "新しい画像を 3 枚",
+          "contract": {"rowsAffected": 3, "displaySorts": [1, 2, 3]},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "existing-id",
+          "setup": "既にある ID を 1 枚",
+          "contract": {"rowsAffected": 0, "rowsUnchanged": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "duplicate-sort",
+          "setup": "同じ商品で並び順が重なる",
+          "contract": {"sqlState": "23505", "rowsUnchanged": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "short-sorts",
+          "setup": "display_sorts だけが 1 つ短い",
+          "contract": {"sqlState": "23502", "rowsUnchanged": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-K01",
+      "criterion": 5,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "absent",
+          "setup": "カートの無い利用者で作成",
+          "contract": {"returnedRow": "new", "cartRows": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "existing",
+          "setup": "カートのある利用者で作成",
+          "contract": {"returnedRow": "existing", "cartRows": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "blocks-update",
+          "setup": "作成した tx の確定の前に、別の tx が同じ行を更新する",
+          "contract": {
+            "distinctTx": true,
+            "overlapped": true,
+            "blockedByFirst": true,
+            "completedAfterCommit": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-L01",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "order",
+          "setup": "ID の逆順で入力した 3 行を、JOIN を付けてロックする",
+          "contract": {"ids": ["p1", "p2", "p3"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "target-only",
+          "setup": "別の tx から、対象・JOIN の相手・対象外を更新する",
+          "contract": {"targetBlocked": true, "joinedUpdated": true, "othersUpdated": true},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        },
+        {
+          "id": "no-deadlock",
+          "setup": "逆順の入力の 2 本を重ねる。再試行はしない",
+          "contract": {
+            "distinctTx": true,
+            "overlapped": true,
+            "blockedByFirst": true,
+            "attempts": [1, 1],
+            "deadlocks": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {
+            "predicted": "gen+clause",
+            "allowed": {"gen": "typecheck", "gen+clause": "typecheck"},
+            "forbidden": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "PG-L02",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "disjoint",
+          "setup": "順序の鍵が違う 4 件を 2 件ずつ、2 本の tx で取る",
+          "contract": {
+            "distinctTx": true,
+            "overlapped": true,
+            "first": ["o1", "o2"],
+            "second": ["o3", "o4"],
+            "secondBlocked": false
+          },
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "columns",
+          "setup": "現行と同じ 9 列",
+          "contract": {"columns": 9, "valuesMatch": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "after-release",
+          "setup": "1 本目を rollback した後に取る",
+          "contract": {"ids": ["o1", "o2"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-L03",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "nowait",
+          "setup": "別の tx がロックした行を、lock_timeout 0 で取る",
+          "contract": {"sqlState": "55P03", "lockTimeout": "0", "distinctTx": true, "overlapped": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-L04",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "claimed",
+          "setup": "新しいキー。Claim の後の値",
+          "contract": {
+            "duringClaim": "200ms",
+            "afterClaimEqualsDefault": true,
+            "resetStatements": 1,
+            "afterTxEqualsDefault": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+raw", "allowed": {"gen+raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "existing",
+          "setup": "既にあるキー。Claim の後の値",
+          "contract": {
+            "duringClaim": "200ms",
+            "afterClaimEqualsDefault": true,
+            "resetStatements": 1,
+            "afterTxEqualsDefault": true
+          },
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+raw", "allowed": {"gen+raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "timeout",
+          "setup": "別の tx が同じキーを未確定で持つ",
+          "contract": {
+            "sqlState": "55P03",
+            "resetStatements": 0,
+            "afterTxEqualsDefault": true,
+            "sameConnection": true
+          },
+          "requiredEvents": ["sent", "result", "txRollback"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "gen+raw", "allowed": {"gen+raw": "raw-fixed"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-L05",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "pending",
+          "setup": "上限 1 件。o1 と同じ鍵の o2、別の鍵の o3 があり、o1 は pending",
+          "contract": {"ids": ["o1"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "dead",
+          "setup": "o1 は dead、o2 は同じ鍵、o3 は別の鍵",
+          "contract": {"ids": ["o3"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "backoff",
+          "setup": "o1 は待ち時間中、o2 は同じ鍵、o3 は別の鍵",
+          "contract": {"ids": ["o3"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "locked",
+          "setup": "o1 は別の tx がロック中、o2 は同じ鍵、o3 は別の鍵",
+          "contract": {"ids": ["o3"], "blocked": false, "distinctTx": true, "overlapped": true},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "published",
+          "setup": "o1 は published、o2 は同じ鍵、o3 は別の鍵",
+          "contract": {"ids": ["o2", "o3"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "null-key",
+          "setup": "o1 と o2 は鍵が NULL で、o1 は待ち時間中",
+          "contract": {"ids": ["o2"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-Q01",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "first",
+          "setup": "行の無いストリーム",
+          "contract": {"sequence": 1},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "second",
+          "setup": "1 の次",
+          "contract": {"sequence": 2},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "concurrent",
+          "setup": "1 本目が 2 を持って未確定の間に、2 本目が採番する",
+          "contract": {"distinctTx": true, "overlapped": true, "blockedByFirst": true, "first": 2, "second": 3},
+          "requiredEvents": ["txBegin", "sent", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        },
+        {
+          "id": "rollback",
+          "setup": "1 本目が 2 を持って rollback し、2 本目が採番する",
+          "contract": {"blockedByFirst": true, "first": 2, "second": 2},
+          "requiredEvents": ["sent", "result", "txRollback", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "gen+clause", "allowed": {"gen+clause": "typecheck"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-L06",
+      "criterion": 6,
+      "track": "sql",
+      "subCases": [
+        {
+          "id": "same-time",
+          "setup": "同じ時刻の購入 b1・b2・b3 を、時刻と ID の降順で",
+          "contract": {"ids": ["b3", "b2", "b1"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "line-order",
+          "setup": "1 件の購入の明細",
+          "contract": {"lines": ["l1", "l2", "l3"]},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        },
+        {
+          "id": "page-boundary",
+          "setup": "2 件ずつ。境が同じ時刻の間に来る",
+          "contract": {"pages": [["b3", "b2"], ["b1"]], "duplicates": 0, "missing": 0},
+          "requiredEvents": ["sent", "result"],
+          "absentEvents": [],
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-C01",
+      "criterion": 7,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "pipeline",
+          "setup": "Gen → Raw → COPY → Gen。COPY の前に、借りた接続の SELECT で Gen の行を読む",
+          "contract": {
+            "stages": 4,
+            "samePid": true,
+            "sameXact": true,
+            "copiedRows": 2,
+            "copyReadByGen": true,
+            "genReadByBorrowedConn": true
+          },
+          "requiredEvents": ["txBegin", "sent", "copyAccepted", "copyData", "copyDone", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-C02",
+      "criterion": 7,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "rollback",
+          "setup": "PG-C01 の 4 段の後、Do に決まったエラーを返す",
+          "contract": {"visibleInTx": 4, "visibleAfterEnd": 0},
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData", "copyDone", "txRollback"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "commit",
+          "setup": "PG-C01 の 4 段の後、確定する",
+          "contract": {"visibleInTx": 4, "visibleBeforeCommit": 0, "visibleAfterEnd": 4},
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData", "copyDone", "txCommit"],
+          "absentEvents": ["txRollback"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-C03",
+      "criterion": 7,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "out-of-range",
+          "setup": "integer の列に、範囲外の整数",
+          "contract": {
+            "copyError": "postgres",
+            "sqlState": "57014",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 0,
+            "samePid": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "txRollback"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "unique-violation",
+          "setup": "2 行目が一意制約に当たる",
+          "contract": {
+            "copyError": "postgres",
+            "sqlState": "23505",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 0,
+            "samePid": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData", "txRollback"],
+          "absentEvents": ["txCommit"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-C04",
+      "criterion": 7,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "open-rows",
+          "setup": "未読の Rows を残して COPY",
+          "contract": {
+            "copyError": "busy",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 0,
+            "samePid": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "txRollback"],
+          "absentEvents": ["txCommit", "copyAccepted"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "closed-rows",
+          "setup": "Rows を閉じてから COPY",
+          "contract": {
+            "copyError": null,
+            "copiedRows": 2,
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 0,
+            "samePid": true,
+            "nextTxSucceeded": true
+          },
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData", "copyDone", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-R01",
+      "criterion": 8,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "panic",
+          "setup": "コールバックの中で panic",
+          "contract": {
+            "outcome": "panic",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "result"],
+          "absentEvents": ["txCommit", "txRollback"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "goexit",
+          "setup": "コールバックの中で Goexit",
+          "contract": {
+            "outcome": "goexit",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "result"],
+          "absentEvents": ["txCommit", "txRollback"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "bad-conn",
+          "setup": "driver.ErrBadConn を返す",
+          "contract": {
+            "outcome": "ErrBadConn",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "result"],
+          "absentEvents": ["txCommit", "txRollback"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "wrapped-bad-conn",
+          "setup": "包んだ driver.ErrBadConn を返す",
+          "contract": {
+            "outcome": "ErrBadConn",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "sent", "result"],
+          "absentEvents": ["txCommit", "txRollback"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-R02",
+      "criterion": 8,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "cancel",
+          "setup": "COPY のデータが届いた後、要求を取り消す",
+          "contract": {
+            "outcome": "canceled",
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData"],
+          "absentEvents": ["copyDone", "txCommit"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        },
+        {
+          "id": "terminate",
+          "setup": "COPY のデータが届いた後、admin が接続を 1 回だけ切る",
+          "contract": {
+            "outcome": "connectionLost",
+            "terminations": 1,
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 1,
+            "samePid": false,
+            "oldBackendGone": true,
+            "nextTxSucceeded": true,
+            "seedVisibleBeforeInjection": true,
+            "seedRowsAfter": 0,
+            "copyRowsAfter": 0
+          },
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData"],
+          "absentEvents": ["copyDone", "txCommit"],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-R03",
+      "criterion": 8,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "goroutine",
+          "setup": "別の goroutine が、COPY の間に同じ tx で SELECT を送る",
+          "contract": {
+            "waitedForCopy": true,
+            "otherSucceeded": true,
+            "copiedRows": 2,
+            "returnedWithinLimit": true,
+            "acquiredConns": 0,
+            "sqlInUse": 0,
+            "newConns": 0,
+            "samePid": true,
+            "nextTxSucceeded": true
+          },
+          "requiredEvents": ["txBegin", "copyAccepted", "copyData", "copyDone", "result", "txCommit"],
+          "absentEvents": [],
+          "forms": {"predicted": "copy", "allowed": {"copy": "copy-entry"}, "forbidden": []}
+        }
+      ]
+    },
+    {
+      "id": "PG-R04",
+      "criterion": 8,
+      "track": "copy",
+      "subCases": [
+        {
+          "id": "panic",
+          "setup": "取り消しをしない panic。子プロセス",
+          "contract": {"reachedInjection": true, "stoppedBy": "deadline", "exitedEarly": false},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "goexit",
+          "setup": "取り消しをしない Goexit。子プロセス",
+          "contract": {"reachedInjection": true, "stoppedBy": "deadline", "exitedEarly": false},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "bad-conn",
+          "setup": "取り消しをしない ErrBadConn。子プロセス",
+          "contract": {"reachedInjection": true, "stoppedBy": "deadline", "exitedEarly": false},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        },
+        {
+          "id": "reentry",
+          "setup": "コールバックの中で同じ tx を使う。子プロセス",
+          "contract": {"reachedInjection": true, "stoppedBy": "deadline", "exitedEarly": false},
+          "requiredEvents": [],
+          "absentEvents": [],
+          "forms": {"predicted": "none", "allowed": {"none": null}, "forbidden": []}
+        }
+      ]
+    }
+  ]
+}

@@ -69,7 +69,7 @@ type ErrorResponseWithDetails struct {
 }
 
 // InquiryHistoryResponse 問い合わせの履歴 1 ページ。
-// streamCursor はこのページを読んだ時点の stream の現在位置で、messages はこれ以下の位置だけを含む。
+// streamCursor はメッセージを読む前の stream の現在位置で、messages はこれ以下の位置だけを含む。まだ 1 通も無ければ "0"。
 // 購読を始めるときにこの値を開始位置として渡せば、履歴の取得と購読の間の event を取りこぼさない。
 type InquiryHistoryResponse struct {
 	// InquiryId 対象の問い合わせ。まだ問い合わせを持たない利用者では null。
@@ -85,10 +85,12 @@ type InquiryHistoryResponse struct {
 	// Example: 20
 	NextAfterSequence *int64 `json:"nextAfterSequence"`
 
-	// StreamCursor このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
+	// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+	// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
 	//
-	// Example: 12
-	StreamCursor int64 `json:"streamCursor"`
+	//
+	// Example: 1001
+	StreamCursor StreamCursor `json:"streamCursor"`
 }
 
 // InquiryMessage 問い合わせメッセージ 1 通。作成後に編集も取り消しもされない。
@@ -148,6 +150,12 @@ type InquiryMessageResponse struct {
 	Message InquiryMessage `json:"message"`
 }
 
+// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
+//
+// Example: 1001
+type StreamCursor = string
+
 // AfterSequenceParam Example: 12
 type AfterSequenceParam = int64
 
@@ -162,6 +170,9 @@ type InquiryIdParam = openapi_types.UUID
 
 // BadRequest400 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type BadRequest400 = ErrorResponse
+
+// Conflict409 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type Conflict409 = ErrorResponse
 
 // Forbidden403 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type Forbidden403 = ErrorResponse

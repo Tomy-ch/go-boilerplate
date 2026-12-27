@@ -50,7 +50,7 @@ const (
 	errJobUnread         checkError = "中を確かめられない workflow を呼び出しています"
 	errJobTolerant       checkError = "失敗しても成功になる job があります"
 	errSkipUnused        checkError = "要らない skippableJobs があります"
-	errConcurrency       checkError = "古い run を取り消す concurrency がありません"
+	errConcurrency       checkError = "古い run を取り消す concurrency がありません（group に ${{ github.ref }} を入れ、cancel-in-progress を true にしてください）"
 	errGit               checkError = "git の読み取りに失敗しました"
 	errAPI               checkError = "GitHub API の応答が不正です"
 	errRunList           checkError = "workflow run の一覧がそろいません"

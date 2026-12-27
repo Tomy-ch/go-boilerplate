@@ -89,10 +89,10 @@ All three are needed: dropping the first would leave the application at the clus
 
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
-|OBS_TRACES_EXPORTER|Trace OTLP exporter (`otlp` to enable; empty/`none` to disable)|string|otlp|Empty disables tracing (lightweight). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
-|OBS_METRICS_EXPORTER|Metric OTLP exporter (`otlp` to enable; empty/`none` to disable)|string|otlp|Empty disables metrics (lightweight). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
-|OBS_LOGS_EXPORTER|Log OTLP exporter (`otlp` to enable; empty/`none` to disable)|string|otlp|Empty disables log export (zap stdout only). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
-|OBS_OTLP_PROTOCOL|OTLP protocol (`http/protobuf` or `grpc`)|string|http/protobuf|Code default `http/protobuf`|
+|OBS_TRACES_EXPORTER|Trace OTLP exporter (`otlp` to enable; empty/`none` to disable; case-insensitive; any other value, surrounding spaces included, stops startup)|string|otlp|Empty disables tracing (lightweight). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
+|OBS_METRICS_EXPORTER|Metric OTLP exporter (`otlp` to enable; empty/`none` to disable; case-insensitive; any other value, surrounding spaces included, stops startup)|string|otlp|Empty disables metrics (lightweight). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
+|OBS_LOGS_EXPORTER|Log OTLP exporter (`otlp` to enable; empty/`none` to disable; case-insensitive; any other value, surrounding spaces included, stops startup)|string|otlp|Empty disables log export (zap stdout only). Per-environment value — only `local` runs the compose observability stack, so every other environment leaves it empty until a collector is wired|
+|OBS_OTLP_PROTOCOL|OTLP protocol (`http/protobuf` or `grpc`; empty means `http/protobuf`; any other value stops startup while a signal is enabled)|string|http/protobuf|Code default `http/protobuf`|
 |OBS_MASKED_DB_QUERY_ARGS|Mask DB parameters|bool|false|Security critical. Per-environment value — `false` only in local / ci / dast, where seeing the raw SQL arguments is the point while debugging a query, a failing test, or a scan finding; `true` from `dev` onward so real payloads never reach the trace backend. Never align the upper environments down to the local value|
 |OBS_TARGET_STATUS_CODES|Target status codes for tracing|csv|400,401,403,404,405,409,410,422,429,500,501,503|For error monitoring. Per-environment value — the set narrows monotonically as the environment gets closer to production, so a mismatch between files is the intent rather than a propagation miss. `local` / `ci` / `dast` monitor the full set for development and test visibility; `dev` / `stg` drop `429`; `prd` additionally drops `403` / `404` / `405` / `410`, keeping production monitoring on server-side and contract failures rather than on client-driven noise that dominates at production traffic volume. A lower environment never monitors a code its upper environment ignores. `TestEnvTargetStatusCodesPolicy` (`internal/architest`) enforces the policy, so adding a code to some env files but not others fails the build; excluding a new code from an environment on purpose requires updating the policy declaration in that test as well|
 
@@ -155,14 +155,14 @@ Engine-core settings for the worker engine (broker-agnostic).
 |---|---|---|---|---|
 |WORKER_CONCURRENCY|Max number of Handle executions running concurrently|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|Max received-but-unsettled messages|int|8|Code default `8`|
-|WORKER_BATCH_SIZE|Max messages fetched per Receive|int|4|Code default `4`|
-|WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
-|WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup|
+|WORKER_BATCH_SIZE|Max messages fetched per Receive while the circuit is Closed; in Half-open `WORKER_CIRCUIT_HALF_OPEN_PROBE` applies instead|int|4|Code default `4`|
+|WORKER_EXTEND_INTERVAL|Interval for calling Extend on every received message until just before Ack / Nack (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
+|WORKER_DRAIN_TIMEOUT|Upper bound for running handlers to finish and settle at shutdown, counted from the end of the poll loop; their context is cancelled when it elapses|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup. The platform's own kill grace must be longer than `APP_SHUTDOWN_TIMEOUT`|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|Redelivery-count warning threshold (`<= 0` disables)|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|Consecutive failures that open the circuit (`<= 0` disables)|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Initial cooldown while the circuit is Open|duration|1s|Code default `1s`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_MAX|Max cooldown while the circuit is Open|duration|30s|Code default `30s`|
-|WORKER_CIRCUIT_HALF_OPEN_PROBE|Max probes attempted in Half-open|int|1|Code default `1`|
+|WORKER_CIRCUIT_HALF_OPEN_PROBE|Max probes attempted in Half-open|int|1|Code default `1`. The circuit closes only when every probe received succeeds; one failure reopens it. See [worker.md](../docs/design/worker.md)|
 |WORKER_HEALTH_LISTEN_ADDR|Listen address for the liveness/readiness health listener|string|:8081|Code default `:8081`|
 |WORKER_PROGRESS_STALE_AFTER|Time after which readiness treats progress as stale|duration|60s|Code default `60s`|
 |WORKER_NACK_BACKOFF_INITIAL|Initial per-message redelivery backoff on retryable failure|duration|1s|Code default `1s`|
@@ -189,7 +189,7 @@ startup check would otherwise fail there.
 |CONSUMER_QUEUE_SECRET_ACCESS_KEY|Static credential secret access key|string|local-dummy-secret-key|Code default empty. Must be set together with the access key ID — setting exactly one fails startup, because it reads as neither an explicit credential nor a hand-off to the chain|
 |CONSUMER_QUEUE_MAX_MESSAGES|Max messages fetched per receive|int|10|Code default `10`, which is SQS's own ceiling|
 |CONSUMER_QUEUE_WAIT_TIME_SECONDS|Long-poll wait seconds (0–20)|int|20|Code default `20`. The maximum minimises empty-poll round trips. `0` leaves the wait to the queue's own setting. A value outside the range fails startup|
-|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. A handler that runs longer than this without `WORKER_EXTEND_INTERVAL` heartbeats gets its message redelivered. `0` leaves it to the queue's own setting; otherwise 1–43200. A value outside the range fails startup|
+|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. Without `WORKER_EXTEND_INTERVAL` heartbeats, a message becomes eligible for redelivery when waiting (for a slot or an earlier message with the same key), handling and settling together take longer than this. `0` uses the queue's own setting; otherwise 1–43200. A value outside the range fails startup|
 
 ### Outbox
 
@@ -257,7 +257,7 @@ Where this deployment connects. "Where do we point" is an axis of its own — it
 
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
-|ENDPOINT_OTLP|OTLP export endpoint URL|string|`http://observability:4318`|Used when an exporter is enabled. Per-environment value — the collector of each environment; empty where no exporter is enabled|
+|ENDPOINT_OTLP|Base URL of the OTLP destination (`http(s)://host[:port][/path]`)|string|`http://observability:4318`|Required while an exporter is enabled: empty or any other form stops startup. For `http/protobuf`, `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended, so a URL that already ends with one of them stops startup; `grpc` does not use the path. A user name, password, query or fragment also stops startup, because it would never be sent; authentication belongs in the collector. Per-environment value — the collector of each environment; empty where no exporter is enabled|
 |ENDPOINT_JWKS|JWKS endpoint URL override; when empty the `jwks_uri` is derived from `AUTH_ISSUER` via OIDC discovery|string|`http://mock_auth_server:4000/default/jwks`|Code default empty. Per-environment value — only `local` overrides it with the compose-internal service URL; everywhere else keeps the empty default and derives the `jwks_uri` from `AUTH_ISSUER` via OIDC discovery|
 |ENDPOINT_OBJECT_STORAGE|S3-compatible endpoint URL; empty means SDK default resolution (AWS S3)|string|`http://garage:3900`|`required` (empty allowed). Per-environment value — `local` points at the Garage compose service; every other environment leaves it empty so the SDK resolves AWS S3|
 |ENDPOINT_REALTIME|DynamoDB-compatible endpoint URL for the Realtime Delivery store; empty means SDK default resolution (AWS DynamoDB)|string|`http://dynamodb_local:8000`|`required` (empty allowed). Per-environment value — `local` points at the DynamoDB Local compose service, `ci` and `dast` at the service container on `localhost:8000`; every other environment leaves it empty so the SDK resolves AWS DynamoDB|

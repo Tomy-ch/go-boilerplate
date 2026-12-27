@@ -1,0 +1,501 @@
+package main
+
+import (
+	"go/ast"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_checker_isChain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DAO のメソッドの呼び出しだけを操作とみなす", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.WithContext(ctx)", "o.ID.Desc()", "gen.Exists(nil)", "fmt.Sprint()")
+			got := verdicts(es, func(e ast.Expr) bool { return c.isChain(callOf(t, e)) })
+			assert.Equal(t, []bool{true, false, false, false}, got)
+		})
+	})
+}
+
+func Test_checker_chain(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.chain(callOf(t, e)) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("終わりのメソッドまで続く操作の表を返し、操作として数える", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.WithContext(ctx).Limit(1).Find")
+			s, ok := es[0].(*ast.SelectorExpr)
+			require.True(t, ok)
+			got, finished := c.chain(&ast.CallExpr{Fun: s})
+			assert.Same(t, c.tableRef(selectorOf(t, selectorOf(t, s.X).X).X), got)
+			assert.True(t, finished)
+			assert.Equal(t, 1, c.operations)
+			assert.Empty(t, c.rules())
+		})
+
+		t.Run("途中までの操作は、終わっていないと返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.WithContext(ctx).Limit(1)")
+			_, finished := c.chain(callOf(t, es[0]))
+			assert.False(t, finished)
+			assert.Zero(t, c.operations)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表を作り替えた始まり", ruled(check, `q.Outbox.Table("x").WithContext(ctx)`, "position"))
+		t.Run("別の DAO の表から始まる操作", ruled(check, `old.Outbox.WithContext(ctx).UpdateSimple(o.Status.Value("x"))`, "position"))
+		t.Run("WithContext を通らない始まり", ruled(check, `o.Columns(o.ID)`, "position method"))
+		t.Run("許していないメソッド", ruled(check, `o.WithContext(ctx).Debug()`, "method"))
+
+		t.Run("表を決められない操作は、数えない", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "old.Outbox.WithContext(ctx).UpdateSimple()")
+			c.chain(callOf(t, es[0]))
+			assert.Zero(t, c.operations)
+		})
+
+		t.Run("関数の値を呼ぶ形は、操作として扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			got, finished := c.chain(&ast.CallExpr{Fun: ast.NewIdent("f")})
+			assert.Nil(t, got)
+			assert.False(t, finished)
+		})
+	})
+}
+
+func Test_checker_walkAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての式を調べる", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "name", "o.ID", "p.ID")
+			c.walkAll(es)
+			assert.Equal(t, []string{rulePosition, rulePosition}, c.rules())
+		})
+	})
+}
+
+func Test_checker_step(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		assert.True(t, c.step(callOf(t, e), selectorOf(t, e).Sel, outboxOf(t, c)))
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("選ぶ列", ruled(check, `o.WithContext(ctx).Select(o.ID)`, ""))
+		t.Run("除く列", ruled(check, `o.WithContext(ctx).Omit(o.ID)`, ""))
+		t.Run("並び", ruled(check, `o.WithContext(ctx).Order(o.ID)`, ""))
+		t.Run("条件", ruled(check, `o.WithContext(ctx).Where(o.ID.Eq(1))`, ""))
+		t.Run("否定の条件", ruled(check, `o.WithContext(ctx).Not(o.ID.Eq(1))`, ""))
+		t.Run("結び付け", ruled(check, `o.WithContext(ctx).Join(p, p.ID.EqCol(o.MessageID))`, ""))
+		t.Run("句", ruled(check, `o.WithContext(ctx).Clauses(clause.Returning{})`, ""))
+		t.Run("行の数", ruled(check, `o.WithContext(ctx).Limit(1)`, ""))
+		t.Run("返す列", ruled(check, `o.WithContext(ctx).Returning(row, "id")`, ""))
+		t.Run("追加", ruled(check, `o.WithContext(ctx).Create(row)`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("選ぶ列に式", ruled(check, `o.WithContext(ctx).Select(o.ID.Desc())`, "position"))
+		t.Run("除く列に ALL", ruled(check, `o.WithContext(ctx).Omit(o.ALL)`, "position"))
+		t.Run("並びに ALL", ruled(check, `o.WithContext(ctx).Order(o.ALL)`, "position"))
+		t.Run("許していない条件", ruled(check, `o.WithContext(ctx).Where(o.Status.Like("x"))`, "method"))
+		t.Run("型の違う結び付け", ruled(check, `o.WithContext(ctx).Join(p, p.ID.EqCol(o.ID))`, "col-type"))
+		t.Run("許していない句", ruled(check, `o.WithContext(ctx).Clauses(clause.Limit{})`, "clause"))
+		t.Run("行の無い追加", ruled(check, `o.WithContext(ctx).Create()`, "empty"))
+	})
+}
+
+func Test_checker_notEmpty(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.notEmpty(callOf(t, e), selectorOf(t, e).Sel) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数がある", ruled(check, `p.Name.In("a")`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数が無い", ruled(check, `p.Name.In()`, "empty"))
+	})
+}
+
+func Test_checker_refuse(t *testing.T) {
+	t.Parallel()
+
+	check := func(_ *testing.T, c *checker, e ast.Expr) { c.refuse(e, rulePosition) }
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("式の位置に違反を残す", ruled(check, `p.Name`, "position"))
+	})
+}
+
+func Test_checker_wantColumn(t *testing.T) {
+	t.Parallel()
+
+	check := func(_ *testing.T, c *checker, e ast.Expr) { c.wantColumn(e) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別名の列", ruled(check, `p.Name`, ""))
+		t.Run("表の列", ruled(check, `q.Product.Name`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表", ruled(check, `p`, "position"))
+		t.Run("すべての列", ruled(check, `p.ALL`, "position"))
+		t.Run("ただの変数", ruled(check, `name`, "position"))
+	})
+}
+
+func Test_checker_order(t *testing.T) {
+	t.Parallel()
+
+	check := func(_ *testing.T, c *checker, e ast.Expr) { c.order(e) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列", ruled(check, `p.Name`, ""))
+		t.Run("降順", ruled(check, `p.Name.Desc()`, ""))
+		t.Run("昇順", ruled(check, `p.Name.Asc()`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("式", ruled(check, `p.Name.Lower()`, "position"))
+		t.Run("式の降順", ruled(check, `p.Name.Lower().Desc()`, "position"))
+	})
+}
+
+func Test_checker_join(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.join(callOf(t, e).Args) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の表と条件", ruled(check, `o.WithContext(ctx).Join(p, p.ID.EqCol(o.MessageID))`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表でないものと、型の違う条件", ruled(check, `o.WithContext(ctx).Join(row, p.ID.EqCol(p.Price))`, "position col-type"))
+	})
+}
+
+func Test_checker_columnCall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("式のメソッドの呼び出しだけを返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "p.Name.Lower()", "p.Name", "fmt.Sprint()", `field.NewString("", "")`)
+			call, s := c.columnCall(es[0])
+			assert.Same(t, es[0], call)
+			assert.Equal(t, "Lower", s.Sel.Name)
+			for _, e := range es[1:] {
+				call, s := c.columnCall(e)
+				assert.Nil(t, call)
+				assert.Nil(t, s)
+			}
+		})
+	})
+}
+
+func Test_checker_condition(t *testing.T) {
+	t.Parallel()
+
+	check := func(_ *testing.T, c *checker, e ast.Expr) { c.condition(e) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列どうしの比較", ruled(check, `p.ID.EqCol(p.CategoryID)`, ""))
+		t.Run("値との比較", ruled(check, `p.ID.Eq(id)`, ""))
+		t.Run("値の並び", ruled(check, `p.Name.In("a", "b")`, ""))
+		t.Run("NULL の検査", ruled(check, `p.Name.IsNotNull()`, ""))
+		t.Run("EXISTS", ruled(check, `gen.Exists(o.WithContext(ctx))`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("OR", ruled(check, `field.Or(p.ID.Eq(id))`, "position"))
+		t.Run("式の比較", ruled(check, `p.LockVersion.Add(1).Eq(1)`, "position"))
+		t.Run("許していない比較", ruled(check, `p.CreatedAt.GtCol(p.UpdatedAt)`, "method"))
+		t.Run("空の並び", ruled(check, `p.Name.NotIn()`, "empty"))
+		t.Run("型の違う値", ruled(check, `t.Uuids.Eq(v)`, "value-type"))
+	})
+}
+
+func Test_checker_exists(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("問い合わせをその場に書いた EXISTS を通す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "gen.Exists(o.WithContext(ctx))")
+			assert.True(t, c.exists(es[0]))
+			assert.Empty(t, c.rules())
+		})
+
+		t.Run("ほかの式は、EXISTS でないと返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "p.ID", "fmt.Sprint(1)", "p.ID.Desc()")
+			assert.NotContains(t, verdicts(es, c.exists), true)
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("その場に書いていない問い合わせを違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "gen.Exists(nil)")
+			assert.True(t, c.exists(es[0]))
+			assert.Equal(t, []string{rulePosition}, c.rules())
+		})
+	})
+}
+
+func Test_checker_compare(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		s := selectorOf(t, e)
+		c.compare(callOf(t, e).Args[0], s, c.columnRef(s.X))
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB の型が同じ列", ruled(check, `p.CreatedAt.LtCol(p.UpdatedAt)`, ""))
+		t.Run("足した値との一致", ruled(check, `p.LockVersion.EqCol(p.LockVersion.Add(1))`, ""))
+		t.Run("負の数を足した値より小さい", ruled(check, `p.LockVersion.LtCol(p.LockVersion.Add(-1))`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB の型が違う列", ruled(check, `p.ID.EqCol(p.Price)`, "col-type"))
+		t.Run("同じ列", ruled(check, `p.ID.EqCol(p.ID)`, "tautology"))
+		t.Run("正の数を足した値より小さい", ruled(check, `p.LockVersion.LtCol(p.LockVersion.Add(1))`, "tautology"))
+		t.Run("型を決められない式", ruled(check, `p.ID.EqCol(field.NewField("", "id"))`, "position"))
+	})
+}
+
+func Test_checker_sameColumn(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		if c.sameColumn(selectorOf(t, e).X, callOf(t, e).Args[0]) {
+			c.report(e.Pos(), "same", "")
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の列", ruled(check, `p.ID.EqCol(p.CategoryID)`, ""))
+		t.Run("別の別名", ruled(check, `o.ID.EqCol(earlier.ID)`, ""))
+		t.Run("別名と、別名の無い表", ruled(check, `p.ID.EqCol(q.Product.ID)`, ""))
+		t.Run("列でない式", ruled(check, `p.CreatedAt.LtCol(field.NewTime("", "").Now())`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の入口の変数", ruled(check, `q.Product.ID.EqCol(r.Product.ID)`, "same"))
+		t.Run("同じ名前の別名", ruled(check, `p.ID.EqCol(again.ID)`, "same"))
+		t.Run("表の名前と同じ別名", ruled(check, `q.Product.ID.EqCol(products.ID)`, "same"))
+		t.Run("括弧", ruled(check, `(p).ID.EqCol(p.ID)`, "same"))
+	})
+}
+
+func Test_checker_expression(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		db, from, ok := c.expression(e)
+		if ok {
+			c.report(e.Pos(), db, "")
+		}
+		assert.Equal(t, ok && db != timestamptz, from != nil)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列", ruled(check, `p.Price`, "numeric"))
+		t.Run("列への足し算", ruled(check, `p.LockVersion.Add(1)`, "integer"))
+		t.Run("DB の時刻", ruled(check, `field.NewTime("", "").Now()`, "timestamp with time zone"))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ただの変数", ruled(check, `name`, "position"))
+		t.Run("許していない式", ruled(check, `p.Name.Lower()`, "method"))
+		t.Run("時刻への足し算", ruled(check, `p.CreatedAt.Add(time.Second)`, "method"))
+		t.Run("列を持たない式", ruled(check, `field.NewString("", "").Lower()`, "position"))
+	})
+}
+
+func Test_checker_isAddition(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("数の列への足し算だけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "p.LockVersion.Add(1)", "p.LockVersion.Sub(1)", "p.LockVersion.Mul(1)", "p.CreatedAt.Add(time.Second)")
+			got := verdicts(es, func(e ast.Expr) bool {
+				s := selectorOf(t, e)
+				return c.isAddition(s, c.columnRef(s.X))
+			})
+			assert.Equal(t, []bool{true, false, false, false}, got)
+		})
+	})
+}
+
+func Test_checker_isBlankTime(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列の名前を持たない NewTime だけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t,
+				`field.NewTime("", "")`, `field.NewTime("p", "")`, `field.NewTime("", name)`, `field.NewString("", "")`, "p.CreatedAt",
+			)
+			got := verdicts(es, c.isBlankTime)
+			assert.Equal(t, []bool{true, false, false, false, false}, got)
+		})
+	})
+}
+
+func Test_checker_assignment(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.assignment(e, outboxOf(t, c)) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値", ruled(check, `o.Status.Value("x")`, ""))
+		t.Run("足し算", ruled(check, `o.Attempts.Add(1)`, ""))
+		t.Run("列", ruled(check, `o.CreatedAt.SetCol(o.NextAttemptAt)`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("代入でない列", ruled(check, `o.Status`, "position"))
+		t.Run("列を持たない式", ruled(check, `field.NewString("", "x").Value("x")`, "position"))
+		t.Run("別の表の列", ruled(check, `p.Name.Value("x")`, "table"))
+		t.Run("型の違う列", ruled(check, `o.CreatedAt.SetCol(o.Status)`, "col-type"))
+		t.Run("NULL", ruled(check, `o.Status.Null()`, "method"))
+		t.Run("ゼロ値", ruled(check, `o.Status.Zero()`, "method"))
+	})
+}
+
+func Test_checker_values(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		c.values(callOf(t, e), c.columnRef(selectorOf(t, e).X))
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ型の値", ruled(check, `p.Name.In("a", name)`, ""))
+		t.Run("同じ型の並びの展開", ruled(check, `p.Name.In([]string{name}...)`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("違う型の値", ruled(check, `t.Uuids.Eq(v)`, "value-type"))
+		t.Run("違う型の並びの展開", ruled(check, `t.Uuids.In([]driver.Valuer{v}...)`, "value-type"))
+		t.Run("並びの中の DAO の値", ruled(check, `p.Name.In([]string{fmt.Sprint(p.ID)}...)`, "position"))
+	})
+}
+
+func Test_checker_value(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("モデルの型と、NULL を許す列のポインタを外した型を通す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "name", "row.LastError", `"x"`)
+			col := outboxOf(t, c).columns["last_error"]
+			for _, e := range es {
+				c.value(e, col)
+			}
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("NULL を許さない列へのポインタ、違う型、型の無い nil、中に現れた DAO の値を違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "row.LastError", "n", "1", "nil", "fmt.Sprint(o.ID)")
+			col := outboxOf(t, c).columns["status"]
+			for _, e := range es {
+				c.value(e, col)
+			}
+			assert.Equal(t, []string{ruleValueType, ruleValueType, ruleValueType, ruleNil, rulePosition}, c.rules())
+		})
+	})
+}
