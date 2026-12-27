@@ -46,7 +46,7 @@ fields:
   - name: createdAt
     type: time.Time         # New ではゼロ値（DB 既定 NOW()）。Reconstruct で設定
   - name: updatedAt
-    type: time.Time         # 最後にメッセージが追加された時刻。Reconstruct で設定
+    type: time.Time         # 最後にメッセージが追加された時刻。後退しない。Reconstruct で設定
 ```
 
 ```yaml
@@ -89,11 +89,11 @@ fields:
   signature: AppendMessage(id uuid.UUID, attrs MessageAttributes, now time.Time) (*Message, error)
   behavior: |
     問い合わせへ 1 通追加し、updatedAt を now へ進める。メッセージの生成入口はここだけで、Root を経由しない生成経路は
-    持たない（internal/domain/README.md § Aggregate consistency）。now が既存の updatedAt より前なら ErrInvalidTime を、
-    メッセージの検証に失敗すればその検証エラーを返し、いずれの場合も updatedAt は進めない。連番（sequence）は機構が
-    採番した値を呼び出し側が渡す。
+    持たない（internal/domain/README.md § Aggregate consistency）。now が既存の updatedAt より前なら、
+    メッセージは追加し、updatedAt は据え置く（サーバーの時計の遅れを、送り手の誤りとして扱わない）。メッセージの検証に
+    失敗すればその検証エラーを返し、updatedAt は進めない。連番（sequence）は機構が採番した値を呼び出し側が渡す。
   invariants:
-    - updatedAt は単調に進む
+    - updatedAt は後退しない（同じ値にとどまることはある）
     - メッセージの検証を通らない限り updatedAt は進まない
 ```
 
@@ -146,12 +146,14 @@ fields:
 - name: FindActiveByUserID
   signature: FindActiveByUserID(ctx context.Context, userID uuid.UUID) (*Inquiry, error)
   behavior: 利用者の active な問い合わせを読み出す（利用者ごとに最大 1 件。UNIQUE 制約で保証）。無ければ apperror.ErrNotFound。
-- name: Create
-  signature: Create(ctx context.Context, inquiry *Inquiry) error
+- name: LockByID
+  signature: LockByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
+  behavior: 問い合わせを 1 件、排他ロックして読み出す。存在しなければ apperror.ErrNotFound。
+- name: CreateIfAbsent
+  signature: CreateIfAbsent(ctx context.Context, inquiry *Inquiry) (*Inquiry, error)
   behavior: |
-    問い合わせを作成する。同じ利用者の active な問い合わせが既にあれば UNIQUE 違反を apperror.ErrConflict に正規化して返す
-    （最初の投稿の競合）。UNIQUE 違反は transaction 自体を中断させるため、呼び出し側は同じ transaction の中で読み直せない
-    （usecase spec の AppendMessage を参照。`docs/spec/usecase/cart.md` の SetItem と同じ扱い）。
+    利用者の active な問い合わせが無ければ作り、既にあればその問い合わせを返す（並行した競合を含む）。
+    返した行は、その文が排他ロックを取っている。
 - name: Update
   signature: Update(ctx context.Context, inquiry *Inquiry) error
   behavior: updatedAt を永続化する（AppendMessage が進めた値）。
