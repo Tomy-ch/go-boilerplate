@@ -42,8 +42,9 @@ not treated alike: a directory that is no repository passes through, since it ca
 while a directory that *is* a repository fails when `git` is not installed or will not report its
 layout — a worktree cannot be ruled out there, and falling back silently is precisely what this guard
 exists to prevent. `db-migrate-ci-down` and `db-migrate-ci-down-%` also run in the tool-runner
-containers, which have no `git`, so they pass `--allow-no-git`; the target that starts the container
-has already made the check.
+containers, which have no `git`. The target that starts the container makes the check first and only
+then passes `--allow-no-git` into it; called directly on a host, the two fail without `git` like the
+rest.
 
 The targets that take `DB` also pass that name to the check, inside the recipe, and stop unless it is
 one of the databases this checkout owns. A prerequisite runs once per `make` invocation and `make`
