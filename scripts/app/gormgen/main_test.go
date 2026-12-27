@@ -62,6 +62,60 @@ func Test_run(t *testing.T) {
 	})
 }
 
+func Test_selectGenerator(t *testing.T) {
+	t.Parallel()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "target_db" }))
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+	echo := func(name string) ([]byte, error) {
+		if name == "" {
+			return nil, errRead
+		}
+		return []byte(name), nil
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行き先の指定が無ければ、コアの表と pg の表を生成する", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, _ string) error {
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+			require.NoError(t, selectGenerator(env(nil), recordCalls(&calls, nil), pg, echo)("target_db", dbCfg, "out"))
+			assert.Len(t, calls, 2)
+		})
+
+		t.Run("行き先の指定があれば、指定した DDL の表だけをそこへ生成する", func(t *testing.T) {
+			t.Parallel()
+			var core, calls []generateCall
+			var gotDDL string
+			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+				gotDDL = ddl
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+			getenv := env(map[string]string{pgOutEnv: "elsewhere", pgDDLEnv: "x.sql"})
+			require.NoError(t, selectGenerator(getenv, recordCalls(&core, nil), pg, echo)("target_db", dbCfg, "out"))
+			assert.Empty(t, core)
+			assert.Equal(t, []generateCall{{name: "target_db", dbName: "target_db", outDir: "elsewhere"}}, calls)
+			assert.Equal(t, "x.sql", gotDDL)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行き先だけを指定して DDL が無ければ、何も生成しない", func(t *testing.T) {
+			t.Parallel()
+			getenv := env(map[string]string{pgOutEnv: "elsewhere"})
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, "out"), errRead)
+		})
+	})
+}
+
 func Test_withPG(t *testing.T) {
 	t.Parallel()
 

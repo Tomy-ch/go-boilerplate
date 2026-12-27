@@ -19,6 +19,8 @@ const (
 	outDir   = "internal/infrastructure/rdb/gormpoc/gen"
 	pgOutDir = "pg"
 	pgSchema = "internal/infrastructure/rdb/txpoc/testdata/pg/schema.sql"
+	pgDDLEnv = "GORMPOC_PG_DDL"
+	pgOutEnv = "GORMPOC_PG_OUT"
 )
 
 // 原因には設定の値が入り得るため、含めません。
@@ -30,7 +32,7 @@ type (
 )
 
 func main() {
-	os.Exit(run(os.Getenv, os.Stderr, withPG(daogen.Run, daogen.RunPG, os.ReadFile)))
+	os.Exit(run(os.Getenv, os.Stderr, selectGenerator(os.Getenv, daogen.Run, daogen.RunPG, os.ReadFile)))
 }
 
 func run(getenv func(string) string, stderr io.Writer, generate generator) int {
@@ -39,6 +41,23 @@ func run(getenv func(string) string, stderr io.Writer, generate generator) int {
 		return 1
 	}
 	return 0
+}
+
+// selectGenerator は、pgOutEnv があれば、pgDDLEnv のファイルの表だけをそこへ生成し、commit する場所には触れません。
+func selectGenerator(
+	getenv func(string) string, core generator, pg pgGenerator, readFile func(string) ([]byte, error),
+) generator {
+	out := getenv(pgOutEnv)
+	if out == "" {
+		return withPG(core, pg, readFile)
+	}
+	return func(name string, dbCfg *config.DatabaseConfig, _ string) error {
+		ddl, err := readFile(getenv(pgDDLEnv))
+		if err != nil {
+			return xerrors.Wrap(err, "failed to read ddl")
+		}
+		return pg(rand.Reader, name, dbCfg, out, string(ddl))
+	}
 }
 
 // withPG は、core の後に、PostgreSQL 固有機能の PoC の表を outDir の下の pg へ生成します。
