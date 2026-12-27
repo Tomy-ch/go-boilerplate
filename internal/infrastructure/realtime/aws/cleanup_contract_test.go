@@ -1,6 +1,7 @@
 package aws_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,8 @@ import (
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/xerrors"
 )
+
+var errResponseLost = xerrors.New("response lost")
 
 // cleanupFixture は、実 GoAWS に 1 instance ぶんの受信先を作り、実 DynamoDB Local に lease を置いた状態です。
 type cleanupFixture struct {
@@ -79,6 +82,54 @@ func (f *cleanupFixture) crash(t *testing.T, id rt.InstanceID) {
 		HeartbeatAt: f.crashedAt,
 		ExpiresAt:   f.crashedAt.Add(ucrealtime.LeaseExpiry),
 	}))
+}
+
+// lostResponseSQS は、queue を作った後に、作成の応答だけを失わせます。
+type lostResponseSQS struct {
+	aws.SQSAPI
+}
+
+func (l lostResponseSQS) CreateQueue(
+	ctx context.Context, in *sqs.CreateQueueInput, opts ...func(*sqs.Options),
+) (*sqs.CreateQueueOutput, error) {
+	if _, err := l.SQSAPI.CreateQueue(ctx, in, opts...); err != nil {
+		return nil, err
+	}
+
+	return nil, errResponseLost
+}
+
+// lostResponseSNS は、購読を登録した後に、登録の応答だけを失わせます。
+type lostResponseSNS struct {
+	aws.SNSAPI
+}
+
+func (l lostResponseSNS) Subscribe(
+	ctx context.Context, in *sns.SubscribeInput, opts ...func(*sns.Options),
+) (*sns.SubscribeOutput, error) {
+	if _, err := l.SNSAPI.Subscribe(ctx, in, opts...); err != nil {
+		return nil, err
+	}
+
+	return nil, errResponseLost
+}
+
+// failStart は、id の instance が、作成の応答を失って起動に失敗した状態を作ります。
+func (f *cleanupFixture) failStart(t *testing.T, id rt.InstanceID, snsAPI aws.SNSAPI, sqsAPI aws.SQSAPI) {
+	t.Helper()
+
+	sub := aws.NewInstanceSubscription(
+		snsAPI, sqsAPI, aws.SubscriptionTarget{TopicARN: f.topicARN, QueuePrefix: f.prefix},
+		local.NewQueueAttributes(), observability.NewNoopTracerFactory(t),
+	)
+	require.NoError(t, f.leases.Heartbeat(t.Context(), rt.InstanceLease{
+		InstanceID:  id,
+		HeartbeatAt: f.crashedAt,
+		ExpiresAt:   f.crashedAt.Add(ucrealtime.LeaseExpiry),
+	}))
+	require.ErrorIs(t, sub.Provision(t.Context(), id), errResponseLost)
+	require.Error(t, sub.Teardown(t.Context()), "失敗を返さないと、呼び出し側が lease を消す")
+	require.True(t, f.leaseExists(t, id))
 }
 
 // sweeper は、owner の名前で掃除する OrphanSweeper を返します。
@@ -185,9 +236,6 @@ func (f *cleanupFixture) leaseExists(t *testing.T, id rt.InstanceID) bool {
 	return false
 }
 
-// TestOrphanCleanupContract は、crash した instance の受信先と lease が実 substrate 上で回収されること、
-// 同時に走った掃除役のうち 1 つだけが引き受けること、繰り返し実行しても同じ状態に収束することを確かめる。
-// 親 issue の受入基準「crash 後の queue / subscription を安全に回収する」に対応する。
 func TestOrphanCleanupContract(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +257,37 @@ func TestOrphanCleanupContract(t *testing.T) {
 			assert.False(t, f.queueExists(t, "i-crashed"))
 			assert.Equal(t, 0, f.subscriptionCount(t, "i-crashed"))
 			assert.False(t, f.leaseExists(t, "i-crashed"))
+		})
+
+		t.Run("queue 作成の応答を失った instance の queue を、残った lease から回収する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newCleanupFixture(t)
+			f.failStart(t, "i-lost-queue", f.clients.SNS, lostResponseSQS{SQSAPI: f.clients.SQS})
+			require.True(t, f.queueExists(t, "i-lost-queue"))
+
+			got, err := f.sweeper(t, "job-a").Sweep(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ucrealtime.SweepResult{Detected: 1, Claimed: 1, Reclaimed: 1}, got)
+
+			assert.False(t, f.queueExists(t, "i-lost-queue"))
+			assert.False(t, f.leaseExists(t, "i-lost-queue"))
+		})
+
+		t.Run("購読の応答を失った instance の購読を、残った lease から回収する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newCleanupFixture(t)
+			f.failStart(t, "i-lost-subscription", lostResponseSNS{SNSAPI: f.clients.SNS}, f.clients.SQS)
+			require.False(t, f.queueExists(t, "i-lost-subscription"))
+			require.Equal(t, 1, f.subscriptionCount(t, "i-lost-subscription"))
+
+			got, err := f.sweeper(t, "job-a").Sweep(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ucrealtime.SweepResult{Detected: 1, Claimed: 1, Reclaimed: 1}, got)
+
+			assert.Equal(t, 0, f.subscriptionCount(t, "i-lost-subscription"))
+			assert.False(t, f.leaseExists(t, "i-lost-subscription"))
 		})
 
 		t.Run("2 つの掃除役が同時に走っても 1 つしか引き受けない", func(t *testing.T) {
