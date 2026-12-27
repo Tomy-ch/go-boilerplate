@@ -46,7 +46,7 @@ namespace: `rdb` / subsystem: `query`
 
 ラベルの意味（低カーディナリティを保ち、秘匿情報は含めません）:
 
-- `query_name`: アプリ側で管理する安定名。`driver.WithQueryName(ctx, "user.find_by_id")` で設定します。未設定は `unknown`。
+- `query_name`: sqlc のクエリ名（例: `ListActiveUsers`）。自動で付きます。sqlc を通らない SQL には `driver.WithQueryName(ctx, "user.find_by_id")` で名前を付けます。自動の名前の上書きにも使えます。渡すのは固定の文字列だけです。どちらも無ければ `unknown`。
 - `operation`: SQL 先頭トークンのみから正規化（`select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`）。
 - `status`: `success` / `error`。
 - `error_class`: `constraint` / `timeout` / `retryable` / `connection` / `unknown`。`pgerror` の正規化を用いて分類します。`retryable` は `serialization_failure` (40001) / `deadlock_detected` (40P01)、すなわちリトライ可能なトランザクション競合を表します。
