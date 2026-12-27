@@ -303,6 +303,21 @@ jobs:
           fi
           exit "$failed"
 
+      # Expected violations and build errors do not fail this step: it stores them for the PoC tests
+      # below to compare with what each negative declares.
+      - name: Type-check PostgreSQL feature PoC DAO
+        id: pgpoc-typecheck
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        env:
+          GORMPOC_DB_TEST: ${{ env.DB }}
+          GORMPOC_DB_NAME_TEST: ${{ env.DB }}
+        run: |
+          set +e
+          make gormpoc-typecheck-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
       # Every case that has no record yet counts as unverified and fails the last of these steps, so
       # the job stays red until the PoC covers all of them. A failing test does not skip the
       # verification: its record is what says which case failed.
@@ -348,11 +363,16 @@ jobs:
         if: always()
         shell: bash
         env:
+          TYPECHECK_CODE: ${{ steps.pgpoc-typecheck.outputs.exit_code }}
           TEST_CODE: ${{ steps.pgpoc-test.outputs.exit_code }}
           VERIFY_CODE: ${{ steps.pgpoc-verify.outputs.exit_code }}
           UPLOAD_OUTCOME: ${{ steps.pgpoc-upload.outcome }}
         run: |
           failed=0
+          if [ "${TYPECHECK_CODE-}" != "0" ]; then
+            echo "PostgreSQL feature PoC DAO: not type-checked (exit '${TYPECHECK_CODE-}')"
+            failed=1
+          fi
           if [ "${TEST_CODE-}" != "0" ]; then
             echo "PostgreSQL feature PoC tests: failed (exit '${TEST_CODE-}')"
             failed=1

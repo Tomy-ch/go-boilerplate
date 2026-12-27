@@ -3,6 +3,7 @@
 .PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を逆生成して上書きする（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
+.PHONY: gormpoc-typecheck-ci ## CI用: PostgreSQL 固有機能の PoC の DAO の書き方を型まで調べ、負例のビルドと検査の結果を実測テストの前に書く
 .PHONY: go-test-pgpoc-ci ## CI用: PostgreSQL 固有機能の PoC の実測テストを実行
 .PHONY: pgpoc-verify-ci ## CI用: PostgreSQL 固有機能の PoC の記録を期待値と照合し、区分を付けた JSON を書く
 
@@ -12,6 +13,7 @@ TXPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/expectations.js
 PGPOC_RAW_DIR ?= tmp/pgpoc/raw
 PGPOC_TEST_LOG ?= tmp/pgpoc/go-test.json
 PGPOC_VERIFIED ?= tmp/pgpoc/verified.json
+PGPOC_BUILD_DIR ?= tmp/pgpoc/build
 PGPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/pg_expectations.json
 
 # 子の make を挟むと、呼び出し側がコマンドラインで渡した同名の変数が照合済みの値に勝つため、生成器を直接起動する。
@@ -37,10 +39,56 @@ txpoc-evidence-verify-ci:
 	@mkdir -p $(dir $(TXPOC_VERIFIED))
 	go run ./internal/infrastructure/rdb/txpoc/cmd/txpocverify $(TXPOC_EXPECTATIONS) $(TXPOC_RAW_DIR) $(TXPOC_VERIFIED)
 
+TYPECHECK_MODULE := go-boilerplate
+TYPECHECK_DAO := internal/infrastructure/rdb/txpoc
+TYPECHECK_NEG := $(TYPECHECK_DAO)/testdata/pgneg
+TYPECHECK_GEN := internal/infrastructure/rdb/gormpoc/gen
+TYPECHECK_CMD = go run ./scripts/lint/gormpoc-typecheck
+TYPECHECK_PG_CMD = $(TYPECHECK_CMD) -query $(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query
+TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
+
+# 前の実行の結果を読まないよう、置き場所が既にあれば止まる。
+# 先頭が - の行は、失敗して終わるのが正しい負例。合否は、書いた JSON を読む実測テストが決める。
+# 列を落とした DAO は、別の場所へ生成し、-overlay で commit 済みのものと差し替えてビルドする。
+gormpoc-typecheck-ci:
+	@mkdir -p $(dir $(PGPOC_BUILD_DIR)) && mkdir $(PGPOC_BUILD_DIR) $(PGPOC_BUILD_DIR)/dropped
+	go list -race -export -deps -test -json ./$(TYPECHECK_DAO) > $(PGPOC_BUILD_DIR)/dao.json
+	go list -test -json ./... > $(PGPOC_BUILD_DIR)/imports.json
+	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
+	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
+		$(PGPOC_BUILD_DIR)/neg.json > $(PGPOC_BUILD_DIR)/neg-noexport.json
+	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/check -out $(PGPOC_BUILD_DIR)/check.json \
+		-files $$(cd $(TYPECHECK_NEG)/check && ls *.go | paste -s -d , -)
+	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/nooperation \
+		-out $(PGPOC_BUILD_DIR)/no-operation.json -files dao.go,idle.go
+	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/missingfile \
+		-out $(PGPOC_BUILD_DIR)/missing-file.json -files dao.go,excluded.go
+	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/otherfile \
+		-out $(PGPOC_BUILD_DIR)/other-file.json -files dao.go
+	-@$(TYPECHECK_CMD) -query $(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/query -list $(PGPOC_BUILD_DIR)/neg.json \
+		-target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/untagged \
+		-out $(PGPOC_BUILD_DIR)/untagged-column.json -files dao.go
+	-@$(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg-noexport.json \
+		-target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/nooperation \
+		-out $(PGPOC_BUILD_DIR)/load-error.json -files dao.go
+	-@go build -json ./$(TYPECHECK_NEG)/n01/... ./$(TYPECHECK_NEG)/n02 > $(PGPOC_BUILD_DIR)/build.json
+	cat $(TYPECHECK_DAO)/testdata/pg/schema.sql $(TYPECHECK_DAO)/testdata/pg/drop_column.sql > $(PGPOC_BUILD_DIR)/dropped/schema.sql
+	GORMPOC_PG_DDL=$(PGPOC_BUILD_DIR)/dropped/schema.sql GORMPOC_PG_OUT=$(PGPOC_BUILD_DIR)/dropped go run ./scripts/app/gormgen
+	perl -pi -e 's{$(TYPECHECK_MODULE)/\Q$(PGPOC_BUILD_DIR)\E/dropped/}{$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/}' \
+		$(PGPOC_BUILD_DIR)/dropped/query/*.go
+	jq -n --arg gen "$(CURDIR)/$(TYPECHECK_GEN)/pg/" --arg out "$(abspath $(PGPOC_BUILD_DIR))/dropped/" \
+		'{Replace: ([$$ARGS.positional[] | {key: ($$gen + .), value: ($$out + .)}] | from_entries)}' \
+		--args $$(cd $(PGPOC_BUILD_DIR)/dropped && ls model/*.go query/*.go) > $(PGPOC_BUILD_DIR)/overlay.json
+	-@go build -json -overlay $(PGPOC_BUILD_DIR)/overlay.json ./$(TYPECHECK_NEG)/n02 > $(PGPOC_BUILD_DIR)/build-dropped.json
+	$(TYPECHECK_PG_CMD) -imports $(PGPOC_BUILD_DIR)/imports.json \
+		-list $(PGPOC_BUILD_DIR)/dao.json -target $(TYPECHECK_MODULE)/$(TYPECHECK_DAO) \
+		-out $(PGPOC_BUILD_DIR)/dao-files.json -files pg_dao_test.go,pg_clause_test.go
+
 go-test-pgpoc-ci:
 	@rm -rf $(PGPOC_RAW_DIR) && mkdir -p $(PGPOC_RAW_DIR) $(dir $(PGPOC_TEST_LOG))
 	go test -race -count=1 -parallel 2 -json -run '^TestPgPoC' ./internal/infrastructure/rdb/txpoc/ \
-		-args -txpoc.pg-evidence-dir=$(abspath $(PGPOC_RAW_DIR)) > $(PGPOC_TEST_LOG)
+		-args -txpoc.pg-evidence-dir=$(abspath $(PGPOC_RAW_DIR)) \
+			-txpoc.pg-build-dir=$(abspath $(PGPOC_BUILD_DIR)) > $(PGPOC_TEST_LOG)
 
 pgpoc-verify-ci:
 	@rm -f $(PGPOC_VERIFIED) && mkdir -p $(dir $(PGPOC_VERIFIED))

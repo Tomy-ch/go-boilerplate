@@ -13,6 +13,7 @@ tx 所有権の PoC（#1830）のために生成した、GORM Gen の model と 
 |`daogen/`|生成器。入口は `scripts/app/gormgen/` で、設定を読み込んで渡す|
 |`dbguard/`|生成器が、指定された DB に接続しているかの照合|
 |`gen/model/`、`gen/query/`|生成器の出力。手では編集しない|
+|`gen/pg/model/`、`gen/pg/query/`|PostgreSQL 固有機能の PoC のための、生成器の出力。手では編集しない|
 
 Manager、束縛（`OpenGorm`、`GormFromContext`）、実測は、隣の `txpoc` パッケージにあります。PostgreSQL 固有機能の
 PoC（#1832）も同じ場所にあり、`pg_*` のファイル、`pgverify/`、`cmd/pgpocverify/` です。
@@ -25,12 +26,15 @@ make gen-gormpoc
 make slot-free
 ```
 
-生成器が `gen/` を上書きするのは、接続先の照合と 2 つのテーブルの読み取りが済んだ後だけです。ファイルは削除しません。
+生成器が `gen/model/` と `gen/query/` を上書きするのは、接続先の照合と 2 つのテーブルの読み取りが済んだ後だけです。
+`gen/pg/` は、`txpoc/testdata/pg/schema.sql` から専用のスキーマに表を作って生成し、そのスキーマは後で削除します。
+ファイルは削除しません。
 テーブルを生成の対象から外すときは、そのテーブルのファイルを手で消してください。
 
 出力は次の入力で決まります。
 
 - `database/migrations/` が作るスキーマ（テーブル `idempotency_keys` と `outbox`）
+- `gen/pg/` については、`txpoc/testdata/pg/schema.sql`
 - 生成器のソース（`gen.Config` を含む）
 - Go の版と、`go.mod` にある `gorm.io/gorm`、`gorm.io/gen`、`gorm.io/driver/postgres` の版
 
@@ -46,7 +50,9 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 - `Query.Transaction` と `Query.Begin` は呼ばない。tx の所有者は Manager だけ。GORM に tx を開かせる実測は負の
   ケースで、名前にそう書いてある。
 - Manager から受け取った `*gorm.DB` は、それを渡した `Do` の試行の中でだけ有効。
-- 実測はそれぞれ専用のスキーマ `txpoc_<乱数>` を作り、そのスキーマだけを削除する。途中で強制終了した試験はスキーマを
+- `gen/pg/query` を使うのは `pg_dao_test.go` と `pg_clause_test.go` だけで、`scripts/lint/gormpoc-typecheck` が許す形に
+  限る。この検査が見つけられないものは、`PG-N06` のケースに挙げてある。
+- 実測と `gen/pg/` の生成は、それぞれ専用のスキーマ `txpoc_<乱数>` を作り、そのスキーマだけを削除する。途中で強制終了したプロセスはスキーマを
   残す。名前は乱数なので、後の実行とは衝突しない。残ったものは
   `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` で一覧し、試験が動いていないことを確かめてから
   手で削除する。
@@ -62,6 +68,6 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 ## 撤去
 
 GORM を採用しないとき、または採用した結線がこの PoC を置き換えるときは、このディレクトリを、`scripts/app/gormgen/` と
-`scripts/app/` の README のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
+`scripts/app/` の README のその行、`scripts/lint/gormpoc-typecheck/` と `scripts/lint/` の README のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
 その行、`txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、
 `scripts/setup/replace-module` の例外（`gormDAODir`）、`go.mod` の GORM のモジュールと一緒に削除します。
