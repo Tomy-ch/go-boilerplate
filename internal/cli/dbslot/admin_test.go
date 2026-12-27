@@ -199,11 +199,15 @@ func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 		})
 
 		t.Run("問い合わせ自身の接続は数えない", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			require.NoError(t, a.EnsureDatabase(ctx, name))
+			// 前のケースが閉じた接続は、サーバー側にしばらく残り得る。
+			const own = "dbslot_it_connected_self"
+			dropTestDB(t, a, own)
+			t.Cleanup(func() { dropTestDB(t, a, own) })
+			require.NoError(t, a.EnsureDatabase(ctx, own))
 
-			names, err := NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", name).ConnectedDatabases(ctx)
+			names, err := NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", own).ConnectedDatabases(ctx)
 			require.NoError(t, err)
-			assert.NotContains(t, names, name)
+			assert.NotContains(t, names, own)
 		})
 	})
 

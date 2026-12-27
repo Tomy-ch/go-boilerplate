@@ -364,6 +364,19 @@ func TestRegistry_LiveOthers(t *testing.T) {
 			assert.Equal(t, "/w/live", got[0].Owner)
 		})
 
+		t.Run("取得の途中のスロットがあれば、読めたリースと一緒にエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/live", 1, now)
+			acquireFresh(t, r, 2)
+
+			got, err := r.LiveOthers()
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.Len(t, got, 1)
+			assert.Equal(t, "/w/live", got[0].Owner)
+		})
+
 		t.Run("番号として大きすぎる名前はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 

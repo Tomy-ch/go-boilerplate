@@ -44,6 +44,7 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o700)) //nolint:gosec // 起動するスタブなので実行権限が要る
 	t.Setenv("PATH", bin)
 	t.Setenv("GOBP_DB_POOL_DIR", poolDir)
+	t.Setenv("GOBP_DB_POOL_TTL", "3600")
 	t.Chdir(t.TempDir())
 	root, err := os.Getwd()
 	require.NoError(t, err)
