@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,6 +49,8 @@ type envOptions struct {
 	cleanupTimeout time.Duration
 	txOptions      *sql.TxOptions
 	maxConns       int32
+	tracer         pgx.QueryTracer
+	statementLog   pgconn.NoticeHandler
 }
 
 type pocEnv struct {
@@ -113,6 +116,7 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
 		Schema: schema, ApplicationName: schema, RelayAddr: relay.Addr(),
+		Tracer: opts.tracer, StatementLog: opts.statementLog,
 	})
 	require.NoError(t, err)
 
