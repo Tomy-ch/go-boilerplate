@@ -22,7 +22,7 @@ const (
 	maxVisibilityTimeout        = maxVisibilityTimeoutSeconds * time.Second
 )
 
-// ErrInvalidConfig は、SQS が扱えない設定であることを示すエラーです。
+// ErrInvalidConfig は、[Config.Validate] が検出した設定の不整合を示すエラーです。
 var ErrInvalidConfig = xerrors.Wrap(apperror.ErrInvalidArgument, "invalid sqs config")
 
 // Config は、SQS Consumer の adapter 固有設定です（engine-core の WorkerConfig とは分離）。
@@ -39,10 +39,10 @@ type Config struct {
 	VisibilityTimeout int32
 }
 
-// Validate は、SQS が扱えない設定なら [ErrInvalidConfig] を返します。
-// extendInterval は可視性を延長する周期（0 以下で延長無効）、extendFactor は延長で要求する長さの周期に対する倍率です。
+// Validate は、待機・可視性・延長の周期が SQS の範囲に合わなければ [ErrInvalidConfig] を返します。
+// extendInterval は可視性を延長する周期（0 以下で延長無効）、extendFactor は延長で要求する長さの周期に対する倍率（1 以上）です。
 //
-// 延長について見るのは、最初の 1 回が期限と 12 時間の上限に収まることだけです。
+// 延長について見るのは、処理待ちや通信の遅れを除いた、最初の 1 回の必要条件だけです。
 // VisibilityTimeout が 0 のときは可視性の長さが分からないため、周期との大小は検証しません。
 func (c Config) Validate(extendInterval time.Duration, extendFactor int) error {
 	if c.WaitTimeSeconds < 0 || c.WaitTimeSeconds > maxWaitTimeSeconds {
@@ -74,10 +74,10 @@ func (c Config) Validate(extendInterval time.Duration, extendFactor int) error {
 	return nil
 }
 
-// extendable は、最初の延長が受信から 12 時間の上限に収まるかを返します。
 func extendable(interval time.Duration, factor int) bool {
-	if interval >= maxVisibilityTimeout {
-		return false // 巨大な周期の乗算が桁あふれして上限を通り抜けるのを防ぐ
+	// 乗算が桁あふれすると上限を通り抜けるため、先に除算で確かめる。
+	if factor > int((maxVisibilityTimeout-1)/interval) {
+		return false
 	}
 	extension := time.Duration(visibilitySeconds(interval*time.Duration(factor))) * time.Second
 	return interval+extension < maxVisibilityTimeout

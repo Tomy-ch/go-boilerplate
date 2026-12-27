@@ -14,7 +14,7 @@ import (
 )
 
 // ExtendVisibilityFactor は、Extend で延長する可視性を ExtendInterval の何倍にするかの係数です。
-// ハートビート周期より長く延長して、tick 間に lease 切れ（早期再配送）が起きないようにします。
+// 1 以下にすると、次の Extend の前に可視性が切れます。
 const ExtendVisibilityFactor = 2
 
 // run は、Engine.Run 1 回ぶんの実行状態です。

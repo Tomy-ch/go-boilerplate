@@ -36,7 +36,6 @@ func newConsumerQueueConfig(t *testing.T, url, region string) *config.ConsumerQu
 	return cfg
 }
 
-// resolveWithdrawalArchiveQueue は、正常な設定に edit を加えた設定で provideWithdrawalArchiveQueue を呼びます。
 func resolveWithdrawalArchiveQueue(t *testing.T, edit func(in *config.Loader)) (withdrawalArchiveQueue, error) {
 	t.Helper()
 
@@ -96,7 +95,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 			assert.Equal(t, cfg.VisibilityTimeout(), got.cfg.VisibilityTimeout)
 		})
 
-		t.Run("待機と可視性が 0 ならキュー側の設定に委ねて通す", func(t *testing.T) {
+		t.Run("待機と可視性の 0 はそのまま adapter 設定へ写す", func(t *testing.T) {
 			t.Parallel()
 
 			got, err := resolveWithdrawalArchiveQueue(t, func(in *config.Loader) {
@@ -142,7 +141,7 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 
 		t.Run("region が空なら起動時点で弾く", func(t *testing.T) {
 			t.Parallel()
-			// 空のまま署名すると不一致になり、受信時まで失敗が顕在化しない。
+
 			got, err := provideWithdrawalArchiveQueue(
 				newConsumerQueueConfig(t, testConsumerQueueURL, ""),
 				config.NewWorkerConfig(config.MockConfigForTest(t)),
@@ -151,6 +150,18 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, ErrInvalidConsumerQueue)
+			assert.Nil(t, got.api)
+		})
+
+		t.Run("資格情報も不正なら待機の範囲の外を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := resolveWithdrawalArchiveQueue(t, func(in *config.Loader) {
+				in.ConsumerQueue.WaitTimeSeconds = 21
+				in.ConsumerQueue.SecretAccessKey = ""
+			})
+
+			require.ErrorIs(t, err, sqs.ErrInvalidConfig)
 			assert.Nil(t, got.api)
 		})
 

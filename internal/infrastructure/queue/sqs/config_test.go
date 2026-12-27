@@ -140,6 +140,14 @@ func TestConfig_Validate(t *testing.T) {
 			require.ErrorContains(t, err, "extension")
 		})
 
+		t.Run("渡された倍率で 12 時間に届く周期だとErrInvalidConfigを返す", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := Config{VisibilityTimeout: 43200}
+			require.NoError(t, cfg.Validate(3*time.Hour, testExtendFactor))
+			require.ErrorIs(t, cfg.Validate(3*time.Hour, testExtendFactor+1), ErrInvalidConfig)
+		})
+
 		t.Run("可視性が 0 でも周期が巨大ならErrInvalidConfigを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -179,10 +187,10 @@ func Test_extendable(t *testing.T) {
 			assert.False(t, extendable(6171*time.Second+400*time.Millisecond, 6))
 		})
 
-		t.Run("周期だけで 12 時間に達するなら false を返す", func(t *testing.T) {
+		t.Run("倍率との乗算が桁あふれする組でも false を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, extendable(12*time.Hour, 0))
+			assert.False(t, extendable(1<<34, 1<<30))
 		})
 	})
 }

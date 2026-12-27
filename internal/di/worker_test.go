@@ -13,6 +13,7 @@ import (
 
 	config "go-boilerplate/internal/config"
 	workerengine "go-boilerplate/internal/controller/worker"
+	diworker "go-boilerplate/internal/di/worker"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 )
@@ -101,6 +102,15 @@ func TestRunWorker(t *testing.T) {
 			require.False(t, ok)
 
 			require.NoError(t, stop(context.Background()))
+		})
+
+		t.Run("start: drain が 0 の設定だと ErrInvalidShutdownGrace を返す", func(t *testing.T) {
+			t.Setenv("WORKER_DRAIN_TIMEOUT", "0s")
+
+			start, _ := RunWorker(loadConfig(t))
+			require.NotNil(t, start)
+
+			require.ErrorIs(t, <-start(context.Background(), "no-worker"), diworker.ErrInvalidShutdownGrace)
 		})
 
 		//nolint:paralleltest // t.Setenv を使用するため並列化不可

@@ -46,7 +46,7 @@ func Test_validateShutdownGrace(t *testing.T) {
 		t.Run("drainがgrace未満なら成功する", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, validateShutdownGrace(30*time.Second, 45*time.Second))
+			require.NoError(t, validateShutdownGrace(45*time.Second-time.Nanosecond, 45*time.Second))
 		})
 
 		t.Run("drainが正の最小値でも成功する", func(t *testing.T) {
