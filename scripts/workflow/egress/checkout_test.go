@@ -90,7 +90,7 @@ func Test_checkoutsWithoutEmail(t *testing.T) {
 		t.Run("checkout を呼ばないステップとコメントは見ない", func(t *testing.T) {
 			t.Parallel()
 			body := checkoutHead + "      # uses: actions/checkout@x\n      - uses: actions/checkout-other@x\n" +
-				"      - run: echo 'uses: actions/checkout@x'\n"
+				"      - run: |\n          uses: actions/checkout@x\n"
 			assert.Empty(t, checkoutsWithoutEmail(mustParseWorkflow(t, body)))
 		})
 	})
