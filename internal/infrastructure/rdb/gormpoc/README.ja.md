@@ -61,6 +61,6 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 ## 撤去
 
 GORM を採用しないとき、または採用した結線がこの PoC を置き換えるときは、このディレクトリを、`scripts/app/gormgen/` と
-`scripts/app/` の `README.md`・`README.ja.md` のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
+`scripts/app/` の README のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
 その行、`txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、
 `scripts/setup/replace-module` の例外（`gormDAODir`）、`go.mod` の GORM のモジュールと一緒に削除します。
