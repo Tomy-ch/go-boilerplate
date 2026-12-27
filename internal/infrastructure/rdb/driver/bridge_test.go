@@ -45,26 +45,26 @@ func openBridge(t *testing.T, db DatabaseDriver) *bridgeFixture {
 
 	sqlDB, err := OpenSharedSQLDB(db)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	conn, err := sqlDB.Conn(context.Background())
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
 	txCtx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	tx, err := conn.BeginTx(txCtx, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = tx.Rollback()
-		cancel()
-		_ = conn.Close()
-		_ = sqlDB.Close()
-	})
 
 	return &bridgeFixture{db: db, conn: conn, tx: tx, bridge: NewBridge(conn, cancel), txErr: txCtx.Err}
 }
 
-// openTracedBridge は、送った SQL を sent で数えられる専用の pool で橋渡しを開きます。
+// openTracedBridge は、送った SQL を sent で数えられる、上限 1 本の専用の pool で橋渡しを開きます。
 func openTracedBridge(t *testing.T) *bridgeFixture {
 	t.Helper()
 
-	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Database.Host = "localhost"
+		in.DBConnection.MaxConns = 1
+	})
 	sent := &recordingQueryTracer{}
 	db, err := NewTracedDB(
 		config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), sent,
@@ -82,10 +82,12 @@ func onBoth[T any](t *testing.T, run func(q DBTX) T) (T, T) {
 	t.Helper()
 
 	db := sharedTestDriver(t)
-	tx, err := db.Begin(context.Background())
-	require.NoError(t, err)
-	direct := run(tx)
-	require.NoError(t, tx.Rollback(context.Background()))
+	direct := func() T {
+		tx, err := db.Begin(context.Background())
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		return run(tx)
+	}()
 
 	return direct, run(openBridge(t, db).bridge)
 }
@@ -106,11 +108,10 @@ func requirePgCode(t *testing.T, err error, code string) {
 }
 
 // requireRefusedUnsent は、橋渡しの 3 つの入口が want を返し、SQL を 1 つも送らないことを確かめます。
-func requireRefusedUnsent(t *testing.T, f *bridgeFixture, want error) {
+func requireRefusedUnsent(ctx context.Context, t *testing.T, f *bridgeFixture, want error) {
 	t.Helper()
 
 	before := f.sent.started.Load()
-	ctx := context.Background()
 	_, err := f.bridge.Exec(ctx, "SELECT 1")
 	require.ErrorIs(t, err, want)
 	rows, err := f.bridge.Query(ctx, "SELECT 1")
@@ -168,15 +169,48 @@ func TestWithBridge(t *testing.T) {
 func TestBridge_End(t *testing.T) {
 	t.Parallel()
 
-	t.Run("異常系", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("実行中の呼び出しが終わるまで待つ", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			executed, ended := make(chan error, 1), make(chan struct{})
+			go func() {
+				_, err := f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
+					close(entered)
+					<-release
+					return nil
+				}})
+				executed <- err
+			}()
+			<-entered
+			go func() {
+				defer close(ended)
+				f.bridge.End()
+			}()
+			returnedEarly := false
+			select {
+			case <-ended:
+				returnedEarly = true
+			case <-time.After(100 * time.Millisecond):
+			}
+			close(release)
+			require.NoError(t, <-executed)
+			<-ended
+			assert.False(t, returnedEarly)
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
+			require.NoError(t, f.tx.Commit())
+		})
 
 		t.Run("tx がまだ開いていても、終わりを告げた後は SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
 			f.bridge.End()
-			requireRefusedUnsent(t, f, ErrBridgeEnded)
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
 			require.NoError(t, f.tx.Commit())
 		})
 	})
@@ -262,19 +296,6 @@ func TestBridge_Query(t *testing.T) {
 				return []string{errText(err), errText(rows.Err())}
 			})
 			assert.Equal(t, direct, bridged)
-		})
-
-		t.Run("終わっている ctx では、そのエラーが返り、tx は続けられる", func(t *testing.T) {
-			t.Parallel()
-
-			f := openBridge(t, sharedTestDriver(t))
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			rows, err := f.bridge.Query(ctx, "SELECT 1")
-			rows.Close()
-			require.ErrorIs(t, xerrors.Join(err, rows.Err()), context.Canceled)
-			_, err = f.bridge.Exec(context.Background(), "SELECT 1")
-			require.NoError(t, err)
 		})
 	})
 }
@@ -363,8 +384,6 @@ func TestBridge_use(t *testing.T) {
 			rows.Close()
 			requirePgCode(t, rows.Err(), pgErrAdminShutdown)
 
-			_, err = f.bridge.Exec(context.Background(), "SELECT 1")
-			require.Error(t, err)
 			require.True(t, finishes(func() {
 				_ = f.tx.Rollback()
 				_ = f.conn.Close()
@@ -375,7 +394,7 @@ func TestBridge_use(t *testing.T) {
 	})
 }
 
-func TestBridge_usable(t *testing.T) {
+func Test_usablePgxConn(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -386,7 +405,7 @@ func TestBridge_usable(t *testing.T) {
 
 			f := openBridge(t, sharedTestDriver(t))
 			require.NoError(t, f.conn.Raw(func(dc any) error {
-				got, err := f.bridge.usable(dc)
+				got, err := usablePgxConn(context.Background(), dc)
 				require.NoError(t, err)
 				want, ok := dc.(*stdlib.Conn)
 				require.True(t, ok)
@@ -402,8 +421,29 @@ func TestBridge_usable(t *testing.T) {
 		t.Run("pgx の接続でなければエラー", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewBridge(nil, nil).usable(struct{}{})
+			_, err := usablePgxConn(context.Background(), struct{}{})
 			require.ErrorIs(t, err, errBridgeNotPgx)
+		})
+
+		t.Run("ctx が終わっていれば SQL を送らずにそのエラーを返し、tx は続けられる", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			requireRefusedUnsent(ctx, t, f, context.Canceled)
+			_, err := f.bridge.Exec(context.Background(), "SELECT 1")
+			require.NoError(t, err)
+			require.NoError(t, f.tx.Commit())
+		})
+
+		t.Run("接続が切れていれば、SQL を送らずにエラー", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			_, err := f.bridge.Exec(context.Background(), "SELECT pg_terminate_backend(pg_backend_pid())")
+			requirePgCode(t, err, pgErrAdminShutdown)
+			requireRefusedUnsent(context.Background(), t, f, pgconn.ErrConnClosed)
 		})
 
 		t.Run("終わりを告げ忘れても、確定した後の接続では SQL を送らない", func(t *testing.T) {
@@ -412,7 +452,7 @@ func TestBridge_usable(t *testing.T) {
 			f := openTracedBridge(t)
 			require.NoError(t, f.tx.Commit())
 			require.NoError(t, f.conn.PingContext(context.Background()))
-			requireRefusedUnsent(t, f, ErrBridgeEnded)
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
 		})
 
 		t.Run("終わりを告げ忘れても、取り消した後の接続では SQL を送らない", func(t *testing.T) {
@@ -421,7 +461,7 @@ func TestBridge_usable(t *testing.T) {
 			f := openTracedBridge(t)
 			require.NoError(t, f.tx.Rollback())
 			require.NoError(t, f.conn.PingContext(context.Background()))
-			requireRefusedUnsent(t, f, ErrBridgeEnded)
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
 		})
 
 		t.Run("接続を返した後は、pool の別の接続を使わずにエラー", func(t *testing.T) {
@@ -430,7 +470,7 @@ func TestBridge_usable(t *testing.T) {
 			f := openTracedBridge(t)
 			require.NoError(t, f.tx.Rollback())
 			require.NoError(t, f.conn.Close())
-			requireRefusedUnsent(t, f, sql.ErrConnDone)
+			requireRefusedUnsent(context.Background(), t, f, sql.ErrConnDone)
 		})
 
 		t.Run("開いたままの行があれば断り、その行は最後まで読め、閉じれば続けられる", func(t *testing.T) {
@@ -447,7 +487,7 @@ func TestBridge_usable(t *testing.T) {
 			defer func() { _ = open.Close() }()
 			require.True(t, open.Next())
 
-			requireRefusedUnsent(t, f, ErrBridgeRowsOpen)
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeRowsOpen)
 
 			got := []int{}
 			for more := true; more; more = open.Next() {

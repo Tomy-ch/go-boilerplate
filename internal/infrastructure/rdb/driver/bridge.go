@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
-	"sync/atomic"
+	"sync"
 
 	"go-boilerplate/pkg/xerrors"
 
@@ -33,7 +33,9 @@ type bridgeKey struct{}
 type Bridge struct {
 	conn     *sql.Conn
 	cancelTx context.CancelFunc
-	ended    atomic.Bool
+
+	mu    sync.RWMutex
+	ended bool
 }
 
 // NewBridge は、conn で開いている tx の橋渡しを返します。
@@ -47,13 +49,18 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 	return context.WithValue(ctx, bridgeKey{}, b)
 }
 
-// End は、橋渡しを終わらせます。COMMIT か ROLLBACK の前に呼びます。
-func (b *Bridge) End() { b.ended.Store(true) }
+// End は、橋渡しを終わらせます。実行中の呼び出しが終わるのを待ち、その後の呼び出しは ErrBridgeEnded を返します。
+// COMMIT か ROLLBACK の前に呼びます。
+func (b *Bridge) End() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ended = true
+}
 
 // Exec は、query を実行し、コマンドタグを返します。
 func (b *Bridge) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	var tag pgconn.CommandTag
-	err := b.use(func(c *pgx.Conn) error {
+	err := b.use(ctx, func(c *pgx.Conn) error {
 		var err error
 		tag, err = c.Exec(ctx, query, args...)
 		return err
@@ -64,7 +71,7 @@ func (b *Bridge) Exec(ctx context.Context, query string, args ...any) (pgconn.Co
 // Query は、query の結果を読み切り、貯めた行を返します。読む途中のエラーは、行を読み終えるか閉じた後の Err で分かります。
 func (b *Bridge) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
 	var rows *bufferedRows
-	err := b.use(func(c *pgx.Conn) error {
+	err := b.use(ctx, func(c *pgx.Conn) error {
 		src, err := c.Query(ctx, query, args...)
 		if err != nil {
 			return err
@@ -88,7 +95,12 @@ func (b *Bridge) QueryRow(ctx context.Context, query string, args ...any) pgx.Ro
 // use は、panic か Goexit で抜けるときと driver.ErrBadConn を返すときに、先に tx を取り消します。
 // Raw はその後に接続を閉じ、閉じる処理は tx の終わりを待つためです。
 // run の間は接続のロックを持っているので、引数の変換やトレーサーから同じ tx を使うと、戻りません。
-func (b *Bridge) use(run func(*pgx.Conn) error) error {
+func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.ended {
+		return ErrBridgeEnded
+	}
 	return b.conn.Raw(func(dc any) (err error) {
 		finished := false
 		defer func() {
@@ -96,7 +108,7 @@ func (b *Bridge) use(run func(*pgx.Conn) error) error {
 				b.cancelTx()
 			}
 		}()
-		c, err := b.usable(dc)
+		c, err := usablePgxConn(ctx, dc)
 		if err == nil {
 			err = run(c)
 		}
@@ -105,19 +117,25 @@ func (b *Bridge) use(run func(*pgx.Conn) error) error {
 	})
 }
 
-// TxStatus はサーバーから受け取った最後の状態なので、COMMIT を始めた tx は、End の印で見分けます。
+// TxStatus と IsBusy は、切れた接続でも最後の状態のままなので、IsClosed も見ます。
 // pgx は、使用中と分かる前に読みかけの結果を上書きすることがあるので、IsBusy は pgx を呼ぶ前に見ます。
-func (b *Bridge) usable(dc any) (*pgx.Conn, error) {
+func usablePgxConn(ctx context.Context, dc any) (*pgx.Conn, error) {
 	sc, ok := dc.(*stdlib.Conn)
 	if !ok {
 		return nil, errBridgeNotPgx
 	}
 	pc := sc.Conn().PgConn()
-	if b.ended.Load() || pc.TxStatus() == txStatusIdle {
+	if pc.IsClosed() {
+		return nil, pgconn.ErrConnClosed
+	}
+	if pc.TxStatus() == txStatusIdle {
 		return nil, ErrBridgeEnded
 	}
 	if pc.IsBusy() {
 		return nil, ErrBridgeRowsOpen
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return sc.Conn(), nil
 }

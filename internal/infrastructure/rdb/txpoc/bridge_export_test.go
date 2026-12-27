@@ -24,3 +24,10 @@ func Bridged(fn func(ctx context.Context) error) func(ctx context.Context) error
 		return fn(driver.WithBridge(context.WithValue(ctx, bridgedKey{}, borrowed.conn), b))
 	}
 }
+
+// CancelBorrowed は、ctx の試行の tx を外から取り消します。橋渡しが取り消さずに止まった試験を、終わらせるために使います。
+func CancelBorrowed(ctx context.Context) {
+	if borrowed, ok := ctx.Value(connKey{}).(txConn); ok {
+		borrowed.cancel()
+	}
+}

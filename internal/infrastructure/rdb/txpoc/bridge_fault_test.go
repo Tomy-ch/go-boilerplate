@@ -32,6 +32,8 @@ type bridgeFault struct {
 	err       error
 	recovered any
 	returned  bool
+	pid       int
+	nextPID   int
 }
 
 func (a bridgeArg) Value() (sqldriver.Value, error) { return "", a() }
@@ -43,30 +45,45 @@ func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX)
 	key := uniqueKey(t)
 
 	var got bridgeFault
+	unblock := make(chan func(), 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer func() { got.recovered = recover() }()
 		got.err = e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+			unblock <- func() { txpoc.CancelBorrowed(ctx) }
 			if err := newClaimKey(ctx, key); err != nil {
 				return err
 			}
 			if err := e.oldInsertOutbox(ctx, key); err != nil {
 				return err
 			}
-			return fault(ctx, driver.New(ctx, e.measured))
+			q := driver.New(ctx, e.measured)
+			if err := q.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&got.pid); err != nil {
+				return err
+			}
+			return fault(ctx, q)
 		}))
 		got.returned = true
 	}()
 	select {
 	case <-done:
 	case <-time.After(bridgeFaultLimit):
+		select {
+		case cancel := <-unblock:
+			cancel()
+		default:
+		}
 		require.Fail(t, "Do が期限の中で終わらない")
 	}
+	require.NotZero(t, got.pid, "fault に届いていない")
 
 	require.Eventually(t, func() bool { return e.acquiredConns() == 0 }, bridgeFaultLimit, hangPoll)
 	e.requireBoth(t, key, 0)
 	require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+		if err := driver.New(ctx, e.measured).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&got.nextPID); err != nil {
+			return err
+		}
 		return e.oldInsertOutbox(ctx, key)
 	})))
 	assert.Equal(t, 1, e.outboxRows(t, key))
@@ -123,7 +140,8 @@ func TestBridgeFault(t *testing.T) {
 				_, err := q.Exec(ctx, "SELECT pg_terminate_backend(pg_backend_pid())")
 				return err
 			})
-			require.Error(t, got.err)
+			requireSQLState(t, got.err, "57P01")
+			assert.NotEqual(t, got.pid, got.nextPID)
 		})
 
 		t.Run("引数の変換から同じ tx を使うと、戻らない", func(t *testing.T) {

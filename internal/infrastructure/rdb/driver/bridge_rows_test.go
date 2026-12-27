@@ -139,25 +139,35 @@ func Test_bufferRows(t *testing.T) {
 			assert.Equal(t, direct, bridged)
 		})
 
-		t.Run("接続を返した後に別の利用者が同じ接続を使っても、行を変換できる", func(t *testing.T) {
+		t.Run("接続を返した後に同じ接続で別の問い合わせをしても、列と行は変わらない", func(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			rows, err := f.bridge.Query(context.Background(), "SELECT ARRAY[1, 2]::int4[]")
+			rows, err := f.bridge.Query(context.Background(), "SELECT pg_backend_pid() AS pid, 'before'::text AS word")
 			require.NoError(t, err)
 			require.NoError(t, f.tx.Rollback())
 			require.NoError(t, f.conn.Close())
 
-			done := make(chan error, 1)
-			go func() {
-				_, err := scanRow[[]int32](f.db, "SELECT ARRAY[3]::int4[]")
-				done <- err
-			}()
-			var got []int32
+			var reusedPID int
+			for range 3 {
+				var number int64
+				var words []string
+				require.NoError(t, f.db.QueryRow(context.Background(),
+					"SELECT 7::bigint AS number, ARRAY['overwritten', 'overwritten']::text[] AS words, pg_backend_pid() AS other",
+				).Scan(&number, &words, &reusedPID))
+			}
+
+			require.Len(t, rows.FieldDescriptions(), 2)
+			assert.Equal(t, "pid", rows.FieldDescriptions()[0].Name)
+			assert.Equal(t, uint32(pgtype.Int4OID), rows.FieldDescriptions()[0].DataTypeOID)
+			assert.Equal(t, "word", rows.FieldDescriptions()[1].Name)
+			assert.Equal(t, uint32(pgtype.TextOID), rows.FieldDescriptions()[1].DataTypeOID)
+			var pid int
+			var word string
 			require.True(t, rows.Next())
-			require.NoError(t, rows.Scan(&got))
-			require.NoError(t, <-done)
-			assert.Equal(t, []int32{1, 2}, got)
+			require.NoError(t, rows.Scan(&pid, &word))
+			assert.Equal(t, reusedPID, pid)
+			assert.Equal(t, "before", word)
 		})
 	})
 
@@ -373,6 +383,20 @@ func Test_bufferedRows_Values(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("行へ進む前に呼ぶと、pgx の tx と同じく、行を閉じてエラーが残る", func(t *testing.T) {
+			t.Parallel()
+
+			direct, bridged := onBoth(t, func(q DBTX) bool {
+				rows := queryRows(t, q, threeRowsSQL)
+				_, err := rows.Values()
+				require.Error(t, err)
+				require.ErrorIs(t, rows.Err(), err)
+				return rows.Next()
+			})
+			assert.False(t, direct)
+			assert.Equal(t, direct, bridged)
+		})
+
 		t.Run("閉じた後はエラー", func(t *testing.T) {
 			t.Parallel()
 
@@ -418,7 +442,7 @@ func Test_bufferedRows_TypeMap(t *testing.T) {
 
 	f := openBridge(t, sharedTestDriver(t))
 	rows := queryRows(t, f.bridge, threeRowsSQL)
-	require.NoError(t, f.bridge.use(func(c *pgx.Conn) error {
+	require.NoError(t, f.bridge.use(context.Background(), func(c *pgx.Conn) error {
 		assert.NotSame(t, c.TypeMap(), rows.TypeMap())
 		return nil
 	}))
@@ -428,15 +452,39 @@ func Test_bufferedRows_TypeMap(t *testing.T) {
 func Test_bufferedRows_decode(t *testing.T) {
 	t.Parallel()
 
-	r := &bufferedRows{typeMap: pgtype.NewMap()}
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
 
-	known, err := r.decode(pgconn.FieldDescription{DataTypeOID: pgtype.Int4OID, Format: pgtype.TextFormatCode}, []byte("7"))
-	require.NoError(t, err)
-	assert.Equal(t, int32(7), known)
+		t.Run("型の対応がある列は、その型の値になる", func(t *testing.T) {
+			t.Parallel()
 
-	unknown, err := r.decode(pgconn.FieldDescription{DataTypeOID: 1, Format: pgtype.TextFormatCode}, []byte("7"))
-	require.NoError(t, err)
-	assert.Equal(t, "7", unknown)
+			r := &bufferedRows{typeMap: pgtype.NewMap()}
+			got, err := r.decode(pgconn.FieldDescription{DataTypeOID: pgtype.Int4OID, Format: pgtype.TextFormatCode}, []byte("7"))
+			require.NoError(t, err)
+			assert.Equal(t, int32(7), got)
+		})
+
+		t.Run("型の対応が無いテキストの列は、文字列になる", func(t *testing.T) {
+			t.Parallel()
+
+			r := &bufferedRows{typeMap: pgtype.NewMap()}
+			got, err := r.decode(pgconn.FieldDescription{DataTypeOID: 1, Format: pgtype.TextFormatCode}, []byte("7"))
+			require.NoError(t, err)
+			assert.Equal(t, "7", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型の対応も形式も分からない列は、エラー", func(t *testing.T) {
+			t.Parallel()
+
+			r := &bufferedRows{typeMap: pgtype.NewMap()}
+			_, err := r.decode(pgconn.FieldDescription{DataTypeOID: 1, Format: 9}, []byte("7"))
+			require.ErrorIs(t, err, errUnknownFormat)
+		})
+	})
 }
 
 func Test_bufferedRows_fail(t *testing.T) {

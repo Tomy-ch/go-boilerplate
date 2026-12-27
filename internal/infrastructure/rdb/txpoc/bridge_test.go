@@ -2,7 +2,6 @@ package txpoc_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -100,10 +99,10 @@ func (e *pocEnv) requireUnseen(ctx context.Context, t *testing.T, key string) {
 }
 
 // requireUnusable には、有効な ctx を渡します。ctx の取り消しで断られた場合と区別するためです。
-func (e *pocEnv) requireUnusable(ctx context.Context, t *testing.T, ended *gen.Queries, key string, want error) {
+func (e *pocEnv) requireUnusable(ctx context.Context, t *testing.T, ended func() *gen.Queries, key string) {
 	t.Helper()
 	before := len(e.relay.Events())
-	require.ErrorIs(t, insertOutboxBy(ctx, ended, key), want)
+	require.ErrorIs(t, insertOutboxBy(ctx, ended(), key), driver.ErrBridgeEnded)
 	assert.Len(t, e.relay.Events(), before)
 }
 
@@ -188,8 +187,11 @@ func TestBridgeSharedTx(t *testing.T) {
 			err := e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				require.NoError(t, newInsertOutbox(ctx, key))
 				require.NoError(t, e.oldClaimKey(ctx, key))
-				_, err := driver.New(ctx, e.measured).Exec(ctx, "SELECT 1 / 0")
-				requireSQLState(t, err, "22012")
+				_, err := e.oldDAO(ctx).InsertOutbox(ctx, &gen.InsertOutboxParams{
+					AggregateType: "txpoc", AggregateID: key, EventType: "txpoc.v1",
+					Payload: []byte("{"), Headers: []byte("{}"), DeliveryChannel: "http",
+				})
+				requireSQLState(t, err, "22P02")
 				return err
 			}))
 			require.Error(t, err)
@@ -213,6 +215,24 @@ func TestBridgeSharedTx(t *testing.T) {
 			assert.Zero(t, e.relay.Counts().Commit)
 			e.requireBoth(t, key, 0)
 		})
+
+		t.Run("新しい DAO の後に古い DAO が書いた場合も、親が取り消されたら COMMIT を送らず、両方消える", func(t *testing.T) {
+			t.Parallel()
+
+			e := newBridgeEnv(t, envOptions{})
+			key := uniqueKey(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := e.mgr.Do(ctx, txpoc.Bridged(func(ctx context.Context) error {
+				require.NoError(t, newInsertOutbox(ctx, key))
+				require.NoError(t, e.oldClaimKey(ctx, key))
+				cancel()
+				return nil
+			}))
+			require.Error(t, err)
+			assert.Zero(t, e.relay.Counts().Commit)
+			e.requireBoth(t, key, 0)
+		})
 	})
 }
 
@@ -227,12 +247,12 @@ func TestBridgeAfterTx(t *testing.T) {
 
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			var ended *gen.Queries
+			var ended func() *gen.Queries
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				ended = e.oldDAO(ctx)
+				ended = func() *gen.Queries { return e.oldDAO(ctx) }
 				return e.oldInsertOutbox(ctx, key)
 			})))
-			e.requireUnusable(context.Background(), t, ended, key, sql.ErrConnDone)
+			e.requireUnusable(context.Background(), t, ended, key)
 			assert.Equal(t, 1, e.outboxRows(t, key))
 		})
 
@@ -241,13 +261,13 @@ func TestBridgeAfterTx(t *testing.T) {
 
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			var ended *gen.Queries
+			var ended func() *gen.Queries
 			require.ErrorIs(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				ended = e.oldDAO(ctx)
+				ended = func() *gen.Queries { return e.oldDAO(ctx) }
 				require.NoError(t, e.oldInsertOutbox(ctx, key))
 				return errBridgeInjected
 			})), errBridgeInjected)
-			e.requireUnusable(context.Background(), t, ended, key, sql.ErrConnDone)
+			e.requireUnusable(context.Background(), t, ended, key)
 			assert.Zero(t, e.outboxRows(t, key))
 		})
 
@@ -257,12 +277,12 @@ func TestBridgeAfterTx(t *testing.T) {
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			require.NoError(t, e.mgr.Do(context.Background(), func(ctx context.Context) error {
-				var ended *gen.Queries
+				var ended func() *gen.Queries
 				require.NoError(t, txpoc.Bridged(func(ctx context.Context) error {
-					ended = e.oldDAO(ctx)
+					ended = func() *gen.Queries { return e.oldDAO(ctx) }
 					return e.oldInsertOutbox(ctx, key)
 				})(ctx))
-				e.requireUnusable(ctx, t, ended, key, driver.ErrBridgeEnded)
+				e.requireUnusable(ctx, t, ended, key)
 				return nil
 			}))
 			assert.Equal(t, 1, e.outboxRows(t, key))
@@ -273,20 +293,24 @@ func TestBridgeAfterTx(t *testing.T) {
 
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			attempts := []*gen.Queries{}
+			first, second := uniqueKey(t), uniqueKey(t)
+			attempts := []func() *gen.Queries{}
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				attempts = append(attempts, e.oldDAO(ctx))
+				attempts = append(attempts, func() *gen.Queries { return e.oldDAO(ctx) })
 				require.NoError(t, newClaimKey(ctx, key))
-				require.NoError(t, e.oldInsertOutbox(ctx, key))
 				if len(attempts) == 2 {
-					e.requireUnusable(ctx, t, attempts[0], key, sql.ErrConnDone)
+					require.NoError(t, e.oldInsertOutbox(ctx, second))
+					e.requireUnusable(ctx, t, attempts[0], key)
 					return nil
 				}
+				require.NoError(t, e.oldInsertOutbox(ctx, first))
 				_, err := driver.New(ctx, e.measured).Exec(ctx, "DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '40001'; END $$")
 				return err
 			})))
 			assert.Len(t, attempts, 2)
-			e.requireBoth(t, key, 1)
+			assert.Equal(t, 1, e.idempotencyRows(t, key))
+			assert.Zero(t, e.outboxRows(t, first))
+			assert.Equal(t, 1, e.outboxRows(t, second))
 		})
 	})
 }
@@ -415,6 +439,7 @@ func TestBridgeSingleConn(t *testing.T) {
 
 			e := newBridgeEnv(t, envOptions{maxConns: 1})
 			outer, inner := uniqueKey(t), uniqueKey(t)
+			acquired := e.measured.Stats().AcquireCount()
 			ctx, cancel := context.WithTimeout(context.Background(), bridgeFaultLimit)
 			defer cancel()
 			require.NoError(t, e.mgr.Do(ctx, txpoc.Bridged(func(ctx context.Context) error {
@@ -424,7 +449,7 @@ func TestBridgeSingleConn(t *testing.T) {
 				})))
 				return e.oldClaimKey(ctx, outer)
 			})))
-			assert.Equal(t, int64(1), e.mgr.Counters().ConnCalls)
+			assert.Equal(t, acquired+1, e.measured.Stats().AcquireCount())
 			assert.Zero(t, e.acquiredConns())
 			e.requireBoth(t, outer, 1)
 			e.requireBoth(t, inner, 1)

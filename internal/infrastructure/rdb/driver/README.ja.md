@@ -127,7 +127,7 @@ func New(ctx context.Context, db DatabaseDriver) DBTX
 
 ```mermaid
 flowchart TB
-    HasBridge["context に橋渡しがある（移行の間だけ）"] --> ReturnBridge["Bridge を返す"]
+    HasBridge["context に橋渡しがある（移行の間だけ。最優先）"] --> ReturnBridge["Bridge を返す"]
     HasTx["context に Tx がある"] --> ReturnTx["pgx.Tx を返す"]
     NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
 ```
@@ -142,15 +142,18 @@ flowchart TB
 
 ```go
 b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
-err := fn(driver.WithBridge(ctx, b))
-b.End()
+err := func() error {
+    defer b.End() // waits for running calls
+    return fn(driver.WithBridge(ctx, b))
+}()
 // COMMIT / ROLLBACK
 ```
 
-- トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool へは
-  戻しません。
+- トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool の
+  別の接続で実行し直すことはありません。
 - `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
 - `Rows.Conn()` は nil を返します。
+- 行の変換は、文が終わった後に行います。そのため、変換のエラーは、SQL の trace にもクエリのメトリクスにも残りません。
 - **文を実行している間、橋渡しは接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから同じトランザクションを使うと、
   そのロックを待ち続けて戻りません。
 

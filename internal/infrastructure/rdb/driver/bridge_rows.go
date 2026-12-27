@@ -13,6 +13,8 @@ import (
 
 var (
 	errRowsClosed    = xerrors.New("rows is closed")
+	errNoCurrentRow  = xerrors.New("number of field descriptions must equal number of values")
+	errUnknownFormat = xerrors.New("unknown format code")
 	errScanDriverRaw = xerrors.New("cannot scan into *pgtype.DriverBytes from QueryRow")
 
 	_ pgx.Rows = (*bufferedRows)(nil)
@@ -95,6 +97,9 @@ func (r *bufferedRows) Values() ([]any, error) {
 	if r.closed {
 		return nil, errRowsClosed
 	}
+	if len(r.fields) != len(r.current) {
+		return nil, r.fail(errNoCurrentRow)
+	}
 	values := make([]any, len(r.current))
 	for i, raw := range r.current {
 		if raw == nil {
@@ -119,10 +124,14 @@ func (r *bufferedRows) decode(fd pgconn.FieldDescription, raw []byte) (any, erro
 	if dt, ok := r.typeMap.TypeForOID(fd.DataTypeOID); ok {
 		return dt.Codec.DecodeValue(r.typeMap, fd.DataTypeOID, fd.Format, raw)
 	}
-	if fd.Format == pgtype.TextFormatCode {
+	switch fd.Format {
+	case pgtype.TextFormatCode:
 		return string(raw), nil
+	case pgtype.BinaryFormatCode:
+		return bytes.Clone(raw), nil
+	default:
+		return nil, errUnknownFormat
 	}
-	return bytes.Clone(raw), nil
 }
 
 func (r *bufferedRows) fail(err error) error {
