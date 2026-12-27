@@ -70,7 +70,12 @@ func Test_selectGenerator(t *testing.T) {
 	env := func(values map[string]string) func(string) string {
 		return func(key string) string { return values[key] }
 	}
-	echo := func(name string) ([]byte, error) { return []byte(name + ";"), nil }
+	echo := func(name string) ([]byte, error) {
+		if name == "" {
+			return nil, errGenerate
+		}
+		return []byte(name + ";"), nil
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()

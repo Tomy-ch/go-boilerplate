@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	exitPassed = iota
-	exitViolated
-	exitScope
+	exitPassed   = 0
+	exitViolated = 1
+	exitScope    = 2
 
 	reportPerm = 0o600
 )
@@ -118,7 +118,7 @@ func check(o options) ([]violation, error) {
 }
 
 func readList(path string) (map[string]listed, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // 引数で渡された go list の出力
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to open package list")
 	}
@@ -131,7 +131,7 @@ func writeResult(path string, res result) error {
 	if err != nil {
 		return xerrors.Wrap(err, "failed to encode result")
 	}
-	if err := os.WriteFile(path, append(b, '\n'), reportPerm); err != nil {
+	if err := os.WriteFile(path, append(b, '\n'), reportPerm); err != nil { //nolint:gosec // 引数で渡された書き出し先
 		return xerrors.Wrap(err, "failed to write result")
 	}
 	return nil

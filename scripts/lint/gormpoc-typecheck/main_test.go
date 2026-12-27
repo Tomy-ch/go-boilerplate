@@ -21,7 +21,7 @@ func writeFile(t *testing.T, path, body string) {
 func fixtureOptions(t *testing.T, name string) options {
 	t.Helper()
 	dir := t.TempDir()
-	list, err := os.Create(filepath.Join(dir, "list.json"))
+	list, err := os.Create(filepath.Join(dir, "list.json")) //nolint:gosec // テストの一時ファイル
 	require.NoError(t, err)
 	defer func() { require.NoError(t, list.Close()) }()
 	enc := json.NewEncoder(list)

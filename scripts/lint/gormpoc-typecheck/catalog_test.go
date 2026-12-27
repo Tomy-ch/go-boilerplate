@@ -35,7 +35,7 @@ func refused(old, replacement string, want error) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		pkg := miniPackage(t, old, replacement)
-		require.ErrorIs(t, emptyCatalog().add(pkg, lookupField(t, pkg, "Product")), want)
+		require.ErrorIs(t, emptyCatalog().add(pkg, productField(t, pkg)), want)
 	}
 }
 
@@ -44,14 +44,14 @@ func noModel(old, replacement string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		pkg := miniPackage(t, old, replacement)
-		model, _ := modelOf(pkg, lookupField(t, pkg, "Product"))
+		model, _ := modelOf(pkg, productField(t, pkg))
 		assert.Nil(t, model)
 	}
 }
 
-func lookupField(t *testing.T, pkg *types.Package, name string) *types.Var {
+func productField(t *testing.T, pkg *types.Package) *types.Var {
 	t.Helper()
-	obj, _, _ := types.LookupFieldOrMethod(pkg.Scope().Lookup("Query").Type(), true, pkg, name)
+	obj, _, _ := types.LookupFieldOrMethod(pkg.Scope().Lookup("Query").Type(), true, pkg, "Product")
 	v, ok := obj.(*types.Var)
 	require.True(t, ok)
 	return v
@@ -148,8 +148,8 @@ func Test_catalog_add(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
 			cat := emptyCatalog()
-			require.NoError(t, cat.add(pkg, lookupField(t, pkg, "Product")))
-			got := cat.tables[lookupField(t, pkg, "Product")]
+			require.NoError(t, cat.add(pkg, productField(t, pkg)))
+			got := cat.tables[productField(t, pkg)]
 			assert.Equal(t, "Product", got.name)
 			assert.Equal(t, &column{table: got, db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
 		})
@@ -177,7 +177,7 @@ func Test_modelOf(t *testing.T) {
 		t.Run("Create の引数のモデルを返す", func(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
-			model, table := modelOf(pkg, lookupField(t, pkg, "Product"))
+			model, table := modelOf(pkg, productField(t, pkg))
 			assert.Same(t, structOf(pkg.Scope().Lookup("M")), model)
 			assert.Equal(t, "ms", table)
 		})

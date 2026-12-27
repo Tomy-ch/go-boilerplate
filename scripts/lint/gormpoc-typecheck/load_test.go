@@ -159,7 +159,7 @@ func Test_loadUnit(t *testing.T) {
 			pkgs := maps.Clone(fixtureList(t))
 			delete(pkgs, queryPath)
 			_, err := loadUnit(pkgs, pkgs[fixtureRoot+"good"])
-			require.ErrorContains(t, err, errNoExport.Error()+": "+queryPath)
+			require.ErrorContains(t, err, queryPath+": "+errNoExport.Error())
 		})
 
 		t.Run("構文が壊れていれば失敗する", func(t *testing.T) {

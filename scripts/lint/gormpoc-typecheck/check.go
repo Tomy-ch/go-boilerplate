@@ -59,6 +59,7 @@ type (
 	checker struct {
 		*unit
 		*catalog
+
 		query      string
 		queries    map[types.Object]bool
 		aliases    map[types.Object]alias

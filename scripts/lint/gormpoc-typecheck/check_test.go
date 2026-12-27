@@ -28,12 +28,12 @@ func fixtureUnits(t *testing.T, name string) []*unit {
 // requireWanted は、fixture の「// want 規則」と violations を、行と規則の組で、過不足なく比べます。
 func requireWanted(t *testing.T, path string, violations []violation) {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // repo 内の見本
 	require.NoError(t, err)
-	var want, got []string
+	want, got := []string{}, make([]string, 0, len(violations))
 	for i, line := range strings.Split(string(b), "\n") {
 		if m := wantComment.FindStringSubmatch(line); m != nil {
-			for _, rule := range strings.Fields(m[1]) {
+			for rule := range strings.FieldsSeq(m[1]) {
 				want = append(want, fmt.Sprintf("%s:%d %s", filepath.Base(path), i+1, rule))
 			}
 		}

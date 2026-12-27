@@ -130,7 +130,7 @@ func Test_checker_onConflict(t *testing.T) {
 		t.Run("対象が無い", ruled(check, `clause.OnConflict{DoNothing: true}`, "clause"))
 		t.Run("動作が無い", ruled(check, `clause.OnConflict{OnConstraint: "x"}`, "clause"))
 		t.Run("対象が 2 つ", ruled(check, `clause.OnConflict{OnConstraint: "x", Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, "clause"))
-		t.Run("動作が 2 つ", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: true, DoUpdates: clause.Set{}}`, "clause clause"))
+		t.Run("動作が 2 つ", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: true, DoUpdates: clause.Set{}}`, "clause"+" clause"))
 		t.Run("空の列の並び", ruled(check, `clause.OnConflict{Columns: []clause.Column{}, DoNothing: true}`, "empty"))
 		t.Run("空の制約の名前", ruled(check, `clause.OnConflict{OnConstraint: "", DoNothing: true}`, "clause"))
 		t.Run("偽の DoNothing", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: false}`, "clause"))
@@ -169,15 +169,15 @@ func Test_checker_returning(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ表のモデルと列", ruled(check, `o.Returning(row, "id", "attempts")`, ""))
+		t.Run("同じ表のモデルと列", ruled(check, `o.WithContext(ctx).Returning(row, "id", "attempts")`, ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ポインタでない", ruled(check, `o.Returning(*row, "id")`, "value-type"))
-		t.Run("別の表のモデル", ruled(check, `o.Returning(&model.Product{}, "id")`, "value-type"))
-		t.Run("モデルでない値と変数の名前", ruled(check, `o.Returning(o, name)`, "position value-type column"))
+		t.Run("ポインタでない", ruled(check, `o.WithContext(ctx).Returning(*row, "id")`, "value-type"))
+		t.Run("別の表のモデル", ruled(check, `o.WithContext(ctx).Returning(&model.Product{}, "id")`, "value-type"))
+		t.Run("モデルでない値と変数の名前", ruled(check, `o.WithContext(ctx).Returning(o, name)`, "position value-type column"))
 	})
 }
 

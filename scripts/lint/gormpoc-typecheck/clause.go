@@ -186,22 +186,21 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 		return
 	}
 	source := c.excludedColumn(v, t)
-	if source == nil {
-		if !c.touches(v, fieldPath) {
-			if call, ok := ast.Unparen(v).(*ast.CallExpr); c.info.Types[v].Value != nil && (!ok || !c.info.Types[call.Fun].IsType()) {
-				c.report(v.Pos(), ruleValueType, "any へ渡す定数を、型への変換の形で書いていない")
-			} else {
-				c.value(v, col)
-			}
-			return
+	if source == nil && !c.touches(v, fieldPath) {
+		if call, ok := ast.Unparen(v).(*ast.CallExpr); c.info.Types[v].Value != nil && (!ok || !c.info.Types[call.Fun].IsType()) {
+			c.report(v.Pos(), ruleValueType, "any へ渡す定数を、型への変換の形で書いていない")
+		} else {
+			c.value(v, col)
 		}
+		return
+	}
+	if source == nil {
 		db, from, ok := c.expression(v)
 		if !ok {
 			return
 		}
-		source = &column{table: t, db: db}
-		if from != nil {
-			source = from
+		if source = from; from == nil {
+			source = &column{table: t, db: db}
 		}
 	}
 	switch {
