@@ -1,7 +1,7 @@
 // Package main は、boilerplate を自分のリポジトリとして初期化する際の
 // git / gh 操作を担うツール。
 //
-//	preflight           初期化してよい状態かを確かめる（v0.0.0 タグがあれば中止）
+//	preflight           初期化してよい状態かを確かめる（v0.0.0 タグがあるか、ci-gate が結果を読まない設定なら中止）
 //	bootstrap           タグを作り直し、develop / staging / production を用意してデフォルトブランチを移す
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する
 //
@@ -32,6 +32,10 @@ const (
 	defaultBranch = "production"
 	// releaseNoteDir は、リリースノートの置き場所。
 	releaseNoteDir = ".github/release"
+	// gateFile は、必須の検査にする workflow。
+	gateFile = ".github/workflows/ci-gate.yaml"
+	// gateSwitch は、gateFile が検査の結果を読まずに成功する間だけ在る設定。
+	gateSwitch = "READ_RESULTS"
 	// stepsPerTag は、タグ 1 件あたりの削除手順数（ローカル + リモート）。
 	stepsPerTag = 2
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。
@@ -43,6 +47,8 @@ var (
 	managedBranches = []string{"develop", "staging", defaultBranch}
 	// errInitialTagExists は、初期タグが既に在り初期化してはいけないことを表す。
 	errInitialTagExists = xerrors.New("があります。初期化を停止します")
+	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
+	errGateReadsNothing = xerrors.New("が検査の結果を読まない設定のままです。先に make setup-verify を実行してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: repo-setup <preflight|bootstrap|prune-release-notes>")
 	// errUnknownSubcommand は、未知のサブコマンドが指定されたことを表す。
@@ -210,6 +216,15 @@ func runPreflight() error {
 
 	if tagExists(initialTag) {
 		return xerrors.Wrap(errInitialTagExists, "❌ タグ 【"+initialTag+"】")
+	}
+
+	gate, err := os.ReadFile(gateFile)
+	if err != nil && !xerrors.Is(err, os.ErrNotExist) {
+		return xerrors.Wrap(err, "❌ "+gateFile)
+	}
+
+	if strings.Contains(string(gate), gateSwitch) {
+		return xerrors.Wrap(errGateReadsNothing, "❌ "+gateFile)
 	}
 
 	log.Printf("✅ 初期化を開始します")

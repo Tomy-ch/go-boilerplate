@@ -575,6 +575,14 @@ func Test_runPreflight(t *testing.T) {
 
 			require.NoError(t, runPreflight())
 		})
+
+		t.Run("ci-gate が検査を待つ形なら初期化を許可する", func(t *testing.T) {
+			t.Chdir(initRepo(t))
+			require.NoError(t, os.MkdirAll(filepath.Dir(gateFile), 0o750))
+			require.NoError(t, os.WriteFile(gateFile, []byte("run: go run ./scripts/workflow/pr-checks gate\n"), 0o600))
+
+			require.NoError(t, runPreflight())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -585,6 +593,21 @@ func Test_runPreflight(t *testing.T) {
 
 			err := runPreflight()
 			require.ErrorIs(t, err, errInitialTagExists)
+		})
+
+		t.Run("ci-gate が検査の結果を読まない設定のままなら初期化を止める", func(t *testing.T) {
+			t.Chdir(initRepo(t))
+			require.NoError(t, os.MkdirAll(filepath.Dir(gateFile), 0o750))
+			require.NoError(t, os.WriteFile(gateFile, []byte("env:\n  READ_RESULTS: \"false\"\n"), 0o600))
+
+			require.ErrorIs(t, runPreflight(), errGateReadsNothing)
+		})
+
+		t.Run("ci-gate をファイルとして読めなければ初期化を止める", func(t *testing.T) {
+			t.Chdir(initRepo(t))
+			require.NoError(t, os.MkdirAll(gateFile, 0o750))
+
+			require.ErrorContains(t, runPreflight(), gateFile)
 		})
 	})
 }

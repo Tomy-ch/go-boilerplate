@@ -460,10 +460,17 @@ func Test_checkGate(t *testing.T) {
 			assert.Equal(t, gate, read(t, root, gateFile))
 		})
 
-		t.Run("このリポジトリの ci-gate を通す", func(t *testing.T) {
+		t.Run("このリポジトリの ci-gate を通し、印を外しても検査を待つ step が残る", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, checkGate(repository(t)))
+			root := repository(t)
+			require.NoError(t, checkGate(root))
+
+			gate, err := markers.Strip(read(t, root, gateFile), localizationMarker)
+			require.NoError(t, err)
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks check\n")
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks gate\n")
+			assert.NotContains(t, gate.Content, "        if: env.")
 		})
 
 		t.Run("ci-gate が無ければ通す", func(t *testing.T) {
