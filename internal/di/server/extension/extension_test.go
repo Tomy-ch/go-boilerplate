@@ -56,19 +56,6 @@ func TestApplyPreMiddlewares(t *testing.T) {
 			require.NoError(t, ApplyPreMiddlewares(e, logging.NewTestLogger(t), mws))
 			assert.Equal(t, []string{"A", "B"}, serveRootAndOrder(t, e))
 		})
-
-		t.Run("適用のログのcallerはApplyPreMiddlewaresを指す", func(t *testing.T) {
-			t.Parallel()
-
-			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
-			mws := []PreMiddleware{{Name: "A", Priority: 1, Middleware: noopMiddleware}}
-
-			require.NoError(t, ApplyPreMiddlewares(echo.New(), logger, mws))
-			require.Equal(t, 2, logs.Len())
-			for _, entry := range logs.All() {
-				assert.Regexp(t, `/extension\.ApplyPreMiddlewares$`, entry.Caller.Function)
-			}
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -106,19 +93,6 @@ func TestApplyUseMiddlewares(t *testing.T) {
 
 			require.NoError(t, ApplyUseMiddlewares(e, logging.NewTestLogger(t), mws))
 			assert.Equal(t, []string{"A", "B"}, serveRootAndOrder(t, e))
-		})
-
-		t.Run("適用のログのcallerはApplyUseMiddlewaresを指す", func(t *testing.T) {
-			t.Parallel()
-
-			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
-			mws := []UseMiddleware{{Name: "A", Priority: 1, Middleware: noopMiddleware}}
-
-			require.NoError(t, ApplyUseMiddlewares(echo.New(), logger, mws))
-			require.Equal(t, 2, logs.Len())
-			for _, entry := range logs.All() {
-				assert.Regexp(t, `/extension\.ApplyUseMiddlewares$`, entry.Caller.Function)
-			}
 		})
 	})
 
@@ -196,6 +170,26 @@ func TestApplyExtends(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("PreとUseの適用のログのcallerは種別ごとの公開関数を指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+			_, err := ApplyExtends(echo.New(), logger, ServerExtends{
+				PreList: []PreMiddleware{{Name: "pre", Priority: 1, Middleware: noopMiddleware}},
+				UseList: []UseMiddleware{{Name: "use", Priority: 1, Middleware: noopMiddleware}},
+			})
+			require.NoError(t, err)
+
+			callers := make([]string, 0, logs.Len())
+			for _, entry := range logs.FilterMessageSnippet("middleware").All() {
+				callers = append(callers, entry.Message+": "+entry.Caller.Function[strings.LastIndex(entry.Caller.Function, ".")+1:])
+			}
+			assert.Equal(t, []string{
+				"Applying pre middleware: ApplyPreMiddlewares", "Applying pre middleware: ApplyPreMiddlewares",
+				"Applying use middleware: ApplyUseMiddlewares", "Applying use middleware: ApplyUseMiddlewares",
+			}, callers)
+		})
 
 		t.Run("Pre/Use/Cfgが統合的に適用される", func(t *testing.T) {
 			t.Parallel()
