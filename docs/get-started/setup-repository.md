@@ -71,6 +71,7 @@ Removing it later costs the same as removing it now, so adopting the standard co
 Start the application locally and confirm it works without issues.
 
 ```sh
+make vendor-sync
 make infra-up
 make db-init
 make serve
@@ -490,7 +491,7 @@ Use the automated command. It deletes the sample API (`user` / `product` / `orde
 
 ```bash
 # 0. Start the DB container
-docker compose up -d database
+make infra-start
 
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api

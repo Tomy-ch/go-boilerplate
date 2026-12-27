@@ -73,7 +73,7 @@ further away, in a test that looks unrelated to the DB.
 ### `make gen-query` fails with `connection refused`
 
 `gen-query` dumps the **live** schema with `pg_dump` before generating, so the database container has
-to be running. Start it (`docker compose up -d database`, or `make serve`) and re-run.
+to be running. Start it (`make infra-start`) and re-run.
 
 ### `CREATE DATABASE` fails with a collation version mismatch
 

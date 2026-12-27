@@ -91,6 +91,7 @@ make install-tools
 make activate-tools
 
 # 3. ローカル起動（API + PostgreSQL + otel-lgtm）と DB 初期化。
+make vendor-sync
 make infra-up
 make db-init
 make serve

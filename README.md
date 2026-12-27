@@ -94,6 +94,7 @@ make install-tools
 make activate-tools
 
 # 3. Start locally (API + PostgreSQL + otel-lgtm) and initialize the DBs.
+make vendor-sync
 make infra-up
 make db-init
 make serve
