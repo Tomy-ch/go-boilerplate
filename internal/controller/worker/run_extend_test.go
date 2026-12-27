@@ -168,13 +168,14 @@ func runLoopDoesNotExtendWhileReturningUnstarted(t *testing.T) {
 		h.receive(bw.Message{ID: "a"})
 		h.receive(bw.Message{ID: "b"})
 
-		after(5 * time.Second)
+		after(15 * time.Second)
 		h.stop()
-		after(30 * time.Second)
+		settledAtStop := h.settled()
+		after(15 * time.Second)
 
-		assert.Equal(t, []string{"nack:b"}, h.settled())
-		assert.Empty(t, h.extendedAt("b"))
-		assert.Len(t, h.extendedAt("a"), 3)
+		assert.Equal(t, []string{"nack:b"}, settledAtStop)
+		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("b"))
+		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second}, h.extendedAt("a"))
 	})
 }
 
