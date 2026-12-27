@@ -593,6 +593,14 @@ func Test_runPreflight(t *testing.T) {
 
 			require.NoError(t, runPreflight())
 		})
+
+		t.Run("手元の環境ブランチが HEAD と同じなら初期化を許可する", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop")
+
+			require.NoError(t, runPreflight())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -626,6 +634,76 @@ func Test_runPreflight(t *testing.T) {
 			t.Chdir(t.TempDir())
 
 			require.ErrorContains(t, runPreflight(), "git ls-tree")
+		})
+
+		t.Run("手元の環境ブランチが HEAD と違えば、その名前を全部出して初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop")
+			git(t, dir, "branch", defaultBranch)
+			git(t, dir, "commit", "--allow-empty", "-m", "initialized")
+			git(t, dir, "branch", "staging")
+
+			err := runPreflight()
+			require.ErrorIs(t, err, errBranchNotAtHead)
+			assert.Contains(t, err.Error(), "【develop, production】")
+		})
+	})
+}
+
+func Test_branchesNotAtHead(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("手元に環境ブランチが無ければ空を返す", func(t *testing.T) {
+			t.Chdir(initRepo(t))
+
+			got, err := branchesNotAtHead()
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("HEAD より先に進んだブランチも返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "switch", "-c", "staging")
+			git(t, dir, "commit", "--allow-empty", "-m", "ahead")
+			git(t, dir, "switch", "--detach", "HEAD~1")
+
+			got, err := branchesNotAtHead()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"staging"}, got)
+		})
+
+		t.Run("同名のタグとリモート追跡ブランチは見ない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "tag", "develop")
+			git(t, dir, "update-ref", "refs/remotes/origin/production", "HEAD")
+			git(t, dir, "commit", "--allow-empty", "-m", "initialized")
+
+			got, err := branchesNotAtHead()
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("同名の古いタグがあってもブランチの先端で比べる", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "tag", "develop")
+			git(t, dir, "commit", "--allow-empty", "-m", "initialized")
+			git(t, dir, "branch", "develop")
+
+			got, err := branchesNotAtHead()
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("HEAD を読めなければエラーを返す", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := branchesNotAtHead()
+			require.ErrorContains(t, err, "HEAD^{commit}")
 		})
 	})
 }

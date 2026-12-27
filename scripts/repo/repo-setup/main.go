@@ -1,7 +1,8 @@
 // Package main は、boilerplate を自分のリポジトリとして初期化する際の
 // git / gh 操作を担うツール。
 //
-//	preflight           初期化してよい状態かを確かめる（v0.0.0 タグがあるか、ci-gate が結果を読まない設定なら中止）
+//	preflight           初期化してよい状態かを確かめる（v0.0.0 タグがあるか、ci-gate が結果を読まない設定か、
+//	                    手元の develop / staging / production が HEAD と違えば中止）
 //	bootstrap           タグを作り直し、develop / staging / production を用意してデフォルトブランチを移す
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する
 //
@@ -49,6 +50,9 @@ var (
 	errInitialTagExists = xerrors.New("があります。初期化を停止します")
 	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
 	errGateReadsNothing = xerrors.New("が検査の結果を読まない設定のままです。make setup-verify を実行し、変更を commit してください")
+	// errBranchNotAtHead は、手元の managedBranches に HEAD と違うコミットを指すものがあることを表す。
+	errBranchNotAtHead = xerrors.New("が HEAD と違うコミットを指しています。" +
+		"中身を確かめ、要らなければ手元のブランチを削除してから、もう一度実行してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: repo-setup <preflight|bootstrap|prune-release-notes>")
 	// errUnknownSubcommand は、未知のサブコマンドが指定されたことを表す。
@@ -235,9 +239,44 @@ func runPreflight() error {
 		}
 	}
 
+	stale, err := branchesNotAtHead()
+	if err != nil {
+		return err
+	}
+
+	if len(stale) > 0 {
+		return xerrors.Wrap(errBranchNotAtHead, "❌ ブランチ 【"+strings.Join(stale, ", ")+"】")
+	}
+
 	log.Printf("✅ 初期化を開始します")
 
 	return nil
+}
+
+func branchesNotAtHead() ([]string, error) {
+	head, err := output("git", "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+
+	stale := make([]string, 0)
+
+	for _, b := range managedBranches {
+		if !branchExists(b) {
+			continue
+		}
+
+		tip, err := output("git", "rev-parse", "--verify", "refs/heads/"+b+"^{commit}")
+		if err != nil {
+			return nil, err
+		}
+
+		if tip != head {
+			stale = append(stale, b)
+		}
+	}
+
+	return stale, nil
 }
 
 func runBootstrap(r runner) error {
