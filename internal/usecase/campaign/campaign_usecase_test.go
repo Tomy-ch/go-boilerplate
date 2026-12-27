@@ -77,12 +77,10 @@ func newTestUsecase(t *testing.T) (*usecase, *testDeps) {
 // inTxKey は、トランザクションの中で渡された ctx であることを表す印のキーです。
 type inTxKey struct{}
 
-// runInMarkedTx は、fn へ渡す ctx に印を付けます。
 func runInMarkedTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return fn(context.WithValue(ctx, inTxKey{}, true))
 }
 
-// assertInTx は、ctx が [runInMarkedTx] の渡したものであることを確かめます。
 func assertInTx(ctx context.Context, t *testing.T) {
 	t.Helper()
 
@@ -357,7 +355,11 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, saved)
-			assert.Equal(t, toCampaignView(saved), got)
+			require.NotNil(t, saved.Template().UsableFrom())
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), *saved.Template().UsableFrom())
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), saved.StartsAt())
+			assert.Equal(t, testStartsAt.Add(2*time.Microsecond), saved.EndsAt())
+			assert.Equal(t, testStartsAt.Add(3*time.Microsecond), saved.Template().ExpiresAt())
 			require.NotNil(t, got.UsableFrom)
 			assert.Equal(t, testStartsAt.Add(time.Microsecond), *got.UsableFrom)
 			assert.Equal(t, testStartsAt.Add(time.Microsecond), got.StartsAt)
@@ -376,8 +378,10 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			deps.authorizer.EXPECT().
 				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(apperror.ErrPermissionDenied)
+			params := newDefineParams(t)
+			params.Code = "SHORT"
 
-			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, newDefineParams(t))
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
@@ -562,8 +566,6 @@ func Test_usecase_ensureScopeTargetExists(t *testing.T) {
 			t.Parallel()
 
 			u, _ := newTestUsecase(t)
-			// カテゴリ・商品のいずれも引かないことを、EXPECT を置かないことで表す。
-
 			require.NoError(t, u.ensureScopeTargetExists(t.Context(), coupon.NewAllScope()))
 		})
 

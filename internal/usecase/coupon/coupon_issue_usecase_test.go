@@ -158,7 +158,9 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, saved)
-			assert.Equal(t, toCouponView(saved), view)
+			require.NotNil(t, saved.UsableFrom())
+			assert.Equal(t, testNow.Add(time.Microsecond), *saved.UsableFrom())
+			assert.Equal(t, testNow.Add(2*time.Microsecond), saved.ExpiresAt())
 			require.NotNil(t, view.UsableFrom)
 			assert.Equal(t, testNow.Add(time.Microsecond), *view.UsableFrom)
 			assert.Equal(t, testNow.Add(2*time.Microsecond), view.ExpiresAt)

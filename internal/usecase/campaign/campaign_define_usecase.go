@@ -117,7 +117,6 @@ func (u *usecase) DefineCampaign(
 	return toCampaignView(c), nil
 }
 
-// ensureScopeTargetExists は、適用範囲が指す対象の存在を確かめます。
 func (u *usecase) ensureScopeTargetExists(ctx context.Context, scope coupon.Scope) error {
 	targetID := scope.TargetID()
 	if targetID == nil {
