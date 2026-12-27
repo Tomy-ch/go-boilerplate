@@ -11,8 +11,6 @@ import (
 type AppendMessageParams struct {
 	// UserID は、認証済みの内部ユーザー ID です。
 	UserID uuid.UUID
-	// Subject は、Realtime Delivery へ渡す feature 非依存の principal 識別子です。
-	Subject string
 	// Body は、本文です。
 	Body string
 }

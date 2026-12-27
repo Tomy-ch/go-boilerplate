@@ -82,9 +82,8 @@ func (s *server) PostInquiriesMeMessages(
 	result, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated,
 		func(ctx context.Context) (inquiryuc.MessageView, error) {
 			return s.uc.AppendMessage(ctx, inquiryuc.AppendMessageParams{
-				UserID:  userID,
-				Subject: authn.Subject(),
-				Body:    request.Body.Body,
+				UserID: userID,
+				Body:   request.Body.Body,
 			})
 		})
 	if err != nil {
