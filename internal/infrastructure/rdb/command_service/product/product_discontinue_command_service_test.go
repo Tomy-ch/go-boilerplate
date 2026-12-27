@@ -16,6 +16,7 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -122,10 +123,12 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targ
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
+	var failures error
 	for _, target := range targets {
 		_, err := db.Exec(ctx, target.deleteSQL, target.id)
-		assert.NoError(t, err)
+		failures = xerrors.Join(failures, err)
 	}
+	require.NoError(t, failures)
 }
 
 // commitRecipientCart は、対象商品と、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。

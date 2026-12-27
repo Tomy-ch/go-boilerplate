@@ -2,6 +2,8 @@ package product
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -26,12 +29,12 @@ const (
 	seedCompletedStatusID = "1904bf76-7d37-4288-bc15-359d2512ac91"
 )
 
-// interleavingDB は、2 本目の問い合わせの直前に interleave を 1 回だけ実行する DB です。
+// interleavingDB は、問い合わせのたびに、それより前に実行した SQL を before へ渡す DB です。
 type interleavingDB struct {
 	driver.DatabaseDriver
 
-	queries    int
-	interleave func()
+	executed []string
+	before   func(executed []string)
 }
 
 // committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
@@ -85,22 +88,20 @@ func insertDiscontinueCart(
 }
 
 func (d *interleavingDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	d.beforeQuery()
+	d.record(sql)
 
 	return d.DatabaseDriver.Query(ctx, sql, args...)
 }
 
 func (d *interleavingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	d.beforeQuery()
+	d.record(sql)
 
 	return d.DatabaseDriver.QueryRow(ctx, sql, args...)
 }
 
-func (d *interleavingDB) beforeQuery() {
-	d.queries++
-	if d.queries == 2 {
-		d.interleave()
-	}
+func (d *interleavingDB) record(sql string) {
+	d.before(d.executed)
+	d.executed = append(d.executed, sql)
 }
 
 // setCartExpiry は、カートの有効期限を書き換えます。
@@ -116,10 +117,12 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targ
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
+	var failures error
 	for _, target := range targets {
 		_, err := db.Exec(ctx, target.deleteSQL, target.id)
-		assert.NoError(t, err)
+		failures = xerrors.Join(failures, err)
 	}
+	require.NoError(t, failures)
 }
 
 // insertImpactProduct は、廃番対象となる商品を挿入します。
@@ -398,8 +401,13 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 					uuidtestkit.NewTestFromSalt(t, "impact_race_item"), cartID, productID)
 				require.NoError(t, ierr)
 			})
+			addItemAfterCartQuery := func(executed []string) {
+				if slices.ContainsFunc(executed, func(sql string) bool { return strings.Contains(sql, "cart_items") }) {
+					addItem()
+				}
+			}
 			racing := &discontinueImpactService{
-				db:     &interleavingDB{DatabaseDriver: testDB, interleave: addItem},
+				db:     &interleavingDB{DatabaseDriver: testDB, before: addItemAfterCartQuery},
 				tracer: observability.NewMockInfraLayerTracer(t),
 			}
 
@@ -435,13 +443,17 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			interrupted := &interleavingDB{DatabaseDriver: testDB, interleave: cancel}
+			interrupted := &interleavingDB{DatabaseDriver: testDB, before: func(executed []string) {
+				if len(executed) == 1 {
+					cancel()
+				}
+			}}
 			canceling := &discontinueImpactService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
 
 			_, err := canceling.EstimateDiscontinueImpact(ctx, uuidtestkit.NewTestFromSalt(t, "impact_second_canceled"), now)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
-			assert.Equal(t, 2, interrupted.queries)
+			assert.Len(t, interrupted.executed, 2)
 		})
 	})
 }

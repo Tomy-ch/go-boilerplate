@@ -1,7 +1,7 @@
 type: object
 description: |
   商品廃番の実行結果。何が起きたかを件数で返します。
-  affectedCartCount と affectedUserCount は一致しません。カートは所有者が確定していなくても持てるため、
+  affectedCartCount と affectedUserCount は一致するとは限りません。カートは所有者が確定していなくても持てるため、
   ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
   期限切れのカートは、どちらにも数えません。
 required:

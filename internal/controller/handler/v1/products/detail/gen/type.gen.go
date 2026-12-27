@@ -67,7 +67,7 @@ type ProductCategoryRef struct {
 // ProductDiscontinueImpactResponse 商品を廃番にしたときの影響の見積もり。押す前に規模を見せるための読み取りです。
 // **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
 // 実際に何が起きたかは実行の応答が返します。
-// affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
+// affectedCartCount と affectedUserCount が一致するとは限らないのは実行時と同じ理由で、ゲストのカートは
 // 影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueImpactResponse struct {
 	// AffectedCartCount この商品の明細を持つカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
@@ -104,7 +104,7 @@ type ProductDiscontinuePostRequest struct {
 }
 
 // ProductDiscontinueResponse 商品廃番の実行結果。何が起きたかを件数で返します。
-// affectedCartCount と affectedUserCount は一致しません。カートは所有者が確定していなくても持てるため、
+// affectedCartCount と affectedUserCount は一致するとは限りません。カートは所有者が確定していなくても持てるため、
 // ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
 // 期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueResponse struct {
