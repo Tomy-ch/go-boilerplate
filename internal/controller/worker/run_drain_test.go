@@ -1,0 +1,354 @@
+package worker
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"go-boilerplate/internal/apperror"
+	bw "go-boilerplate/internal/usecase/boundary/worker"
+	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
+)
+
+// drainTest は、処理の結果を 1 つずつ進めながら、停止をまたいで loop を動かします。synctest の bubble の中で使います。
+type drainTest struct {
+	r         *run
+	feed      chan []bw.Message
+	gate      chan struct{} // nil でなければ、キャンセルされた Receive は、閉じるまで戻らない
+	late      []bw.Message  // キャンセルされた Receive が、エラーの代わりに返すもの
+	onHandle  func(ctx context.Context)
+	onExtend  func(ctx context.Context) error
+	ignoreCtx bool // 処理が context のキャンセルに応じない
+	results   map[string]chan error
+
+	mu      sync.Mutex
+	started []string // 処理が始まった ID。始まった順
+	calls   []string // 確定の呼び出し（"ack:ID" など）。呼ばれた順。キャンセル済みの context なら "canceled:" が付く
+
+	cancel context.CancelFunc
+	done   chan error
+	wait   func() error // loop の戻り値を待つ
+}
+
+func newDrainTest(t *testing.T, edit func(*Settings), ids ...string) *drainTest {
+	t.Helper()
+	h := &drainTest{feed: make(chan []bw.Message), results: map[string]chan error{}, done: make(chan error, 1)}
+	h.wait = sync.OnceValue(func() error { return <-h.done })
+	for _, id := range ids {
+		h.results[id] = make(chan error, 1)
+	}
+
+	ctrl := gomock.NewController(t)
+	mc, fh := mock_worker.NewMockConsumer(ctrl), mock_worker.NewMockFailureHandler(ctrl)
+	mc.EXPECT().Receive(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(h.receiveNext)
+	mc.EXPECT().Ack(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, m bw.Message) error { return h.record(ctx, "ack:"+m.ID) },
+	)
+	mc.EXPECT().Nack(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, m bw.Message) error { return h.record(ctx, "nack:"+m.ID) },
+	)
+	mc.EXPECT().NackWithBackoff(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, m bw.Message, _ time.Duration) error { return h.record(ctx, "backoff:"+m.ID) },
+	)
+	mc.EXPECT().Extend(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, _ bw.Message, _ time.Duration) error { return h.onExtend(ctx) },
+	)
+	fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, m bw.Message, _ error) error { return h.record(ctx, "fail:"+m.ID) },
+	)
+
+	set := Settings{Concurrency: 4, MaxInFlight: 8, BatchSize: 8, DrainTimeout: 10 * time.Second}
+	edit(&set)
+	w := testWorker{name: "w", cons: mc, failure: fh, handler: handlerFunc(h.handle)}
+	h.r = newRun(newTestEngine(t, set, w), w)
+	return h
+}
+
+func defaultDrainSettings(*Settings) {}
+
+// singleSlot は、同時に 1 件だけ処理する設定にします。
+func singleSlot(set *Settings) { set.Concurrency = 1 }
+
+func (h *drainTest) receiveNext(ctx context.Context, _ int) ([]bw.Message, error) {
+	select {
+	case msgs := <-h.feed:
+		return msgs, nil
+	case <-ctx.Done():
+	}
+	if h.gate != nil {
+		<-h.gate
+	}
+	if h.late != nil {
+		return h.late, nil
+	}
+	return nil, ctx.Err()
+}
+
+func (h *drainTest) handle(ctx context.Context, m bw.Message) error {
+	h.mu.Lock()
+	h.started = append(h.started, m.ID)
+	h.mu.Unlock()
+	if h.onHandle != nil {
+		h.onHandle(ctx)
+	}
+	if h.ignoreCtx {
+		return <-h.results[m.ID]
+	}
+	select {
+	case err := <-h.results[m.ID]:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *drainTest) record(ctx context.Context, call string) error {
+	if ctx.Err() != nil {
+		call = "canceled:" + call
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, call)
+	return ctx.Err()
+}
+
+// start は、loop を別 goroutine で始め、最初の Receive まで進めます。
+func (h *drainTest) start(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
+	h.cancel = cancel
+	go func() { h.done <- h.r.loop(ctx) }()
+	synctest.Wait()
+}
+
+// close は、loop を止めて、処理中のものがすべて終わるまで進めます。
+func (h *drainTest) close() {
+	h.cancel()
+	_ = h.wait()
+	for _, result := range h.results {
+		close(result)
+	}
+	synctest.Wait()
+}
+
+// receive は、待っている Receive に msgs を渡し、次に待つ所まで進めます。
+func (h *drainTest) receive(msgs ...bw.Message) {
+	h.feed <- msgs
+	synctest.Wait()
+}
+
+// stop は、停止の合図を出し、次に待つ所まで進めます。
+func (h *drainTest) stop() {
+	h.cancel()
+	synctest.Wait()
+}
+
+// finish は、処理中の id を err で終わらせ、次に待つ所まで進めます。
+func (h *drainTest) finish(id string, err error) {
+	h.results[id] <- err
+	synctest.Wait()
+}
+
+func (h *drainTest) startedIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.started)
+}
+
+func (h *drainTest) settled() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.calls)
+}
+
+func runLoopHandleContextLivesUntilDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		type ctxKey struct{}
+		h := newDrainTest(t, defaultDrainSettings, "a")
+		var handling context.Context
+		h.onHandle = func(ctx context.Context) { handling = ctx }
+		parent, cancelParent := context.WithTimeout(context.WithValue(context.Background(), ctxKey{}, "value"), time.Minute)
+		defer cancelParent()
+		h.start(parent)
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		require.NotNil(t, handling)
+		assert.Equal(t, "value", handling.Value(ctxKey{}))
+		_, hasDeadline := handling.Deadline()
+		assert.False(t, hasDeadline)
+
+		h.stop()
+		time.Sleep(h.r.e.set.DrainTimeout - time.Millisecond)
+		synctest.Wait()
+		require.NoError(t, handling.Err())
+
+		time.Sleep(time.Millisecond)
+		require.NoError(t, h.wait())
+		synctest.Wait()
+		require.ErrorIs(t, handling.Err(), context.Canceled)
+		assert.Empty(t, h.settled())
+	})
+}
+
+func runLoopSettlesWhileDraining(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, defaultDrainSettings, "ok", "retry", "bad")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "ok"}, bw.Message{ID: "retry"}, bw.Message{ID: "bad"})
+		h.stop()
+		stopped := time.Now()
+
+		h.finish("ok", nil)
+		h.finish("retry", apperror.ErrRetryable)
+		h.finish("bad", apperror.ErrPermanent)
+
+		require.NoError(t, h.wait())
+		assert.Equal(t, []string{"ack:ok", "backoff:retry", "fail:bad", "ack:bad"}, h.settled())
+		assert.Zero(t, time.Since(stopped))
+	})
+}
+
+func runLoopReturnsMessageWaitingForSlot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, singleSlot, "a", "b")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		h.receive(bw.Message{ID: "b"})
+
+		h.stop()
+		assert.Equal(t, []string{"nack:b"}, h.settled())
+
+		h.finish("a", nil)
+		require.NoError(t, h.wait())
+		assert.Equal(t, []string{"nack:b", "ack:a"}, h.settled())
+		assert.Equal(t, []string{"a"}, h.startedIDs())
+	})
+}
+
+func runLoopReturnsSameKeyAfterEarlierSettles(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, defaultDrainSettings, "a", "b")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a", PartitionKey: "k"}, bw.Message{ID: "b", PartitionKey: "k"})
+
+		h.stop()
+		assert.Empty(t, h.settled())
+
+		h.finish("a", apperror.ErrRetryable)
+		require.NoError(t, h.wait())
+		assert.Equal(t, []string{"backoff:a", "nack:b"}, h.settled())
+		assert.Equal(t, []string{"a"}, h.startedIDs())
+	})
+}
+
+func runLoopLeavesSameKeyAfterDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, defaultDrainSettings, "a", "b")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a", PartitionKey: "k"}, bw.Message{ID: "b", PartitionKey: "k"})
+
+		h.stop()
+		require.NoError(t, h.wait())
+		synctest.Wait()
+
+		assert.Empty(t, h.settled())
+		assert.Equal(t, []string{"a"}, h.startedIDs())
+		assert.Empty(t, h.r.inflight)
+	})
+}
+
+func runLoopReturnsUnstartedAfterReceiveEnds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, singleSlot, "a", "b", "late")
+		h.gate = make(chan struct{})
+		h.late = []bw.Message{{ID: "late"}}
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		h.receive(bw.Message{ID: "b"})
+
+		h.stop()
+		settledBeforeReceiveEnds := h.settled()
+		close(h.gate)
+		synctest.Wait()
+
+		assert.Empty(t, settledBeforeReceiveEnds)
+		assert.ElementsMatch(t, []string{"nack:b", "nack:late"}, h.settled())
+		assert.Equal(t, []string{"a"}, h.startedIDs())
+	})
+}
+
+func runLoopFatalLetsOthersFinish(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) { set.Concurrency = 2 }, "fatal", "other", "waiting")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "fatal"}, bw.Message{ID: "other"})
+		h.receive(bw.Message{ID: "waiting"})
+
+		h.finish("fatal", apperror.ErrFatal)
+		assert.Equal(t, []string{"nack:waiting"}, h.settled())
+
+		h.finish("other", nil)
+		require.ErrorIs(t, h.wait(), apperror.ErrFatal)
+		assert.Equal(t, []string{"nack:waiting", "ack:other"}, h.settled())
+		assert.ElementsMatch(t, []string{"fatal", "other"}, h.startedIDs())
+	})
+}
+
+func runLoopFatalStopsDespiteHungExtend(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) { set.ExtendInterval = time.Second }, "a")
+		h.onExtend = func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		h.finish("a", apperror.ErrFatal)
+		failed := time.Now()
+
+		require.ErrorIs(t, h.wait(), apperror.ErrFatal)
+		assert.Equal(t, h.r.e.set.DrainTimeout, time.Since(failed))
+	})
+}
+
+func runLoopRecordsFatalAfterDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, defaultDrainSettings, "a")
+		h.ignoreCtx = true
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+
+		h.stop()
+		require.NoError(t, h.wait())
+		h.finish("a", apperror.ErrFatal)
+
+		require.ErrorIs(t, h.r.fatalErr(), apperror.ErrFatal)
+		assert.Empty(t, h.settled())
+	})
+}

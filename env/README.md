@@ -157,7 +157,7 @@ Engine-core settings for the worker engine (broker-agnostic).
 |WORKER_MAX_IN_FLIGHT|Max received-but-unsettled messages|int|8|Code default `8`|
 |WORKER_BATCH_SIZE|Max messages fetched per Receive while the circuit is Closed; in Half-open `WORKER_CIRCUIT_HALF_OPEN_PROBE` applies instead|int|4|Code default `4`|
 |WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
-|WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup|
+|WORKER_DRAIN_TIMEOUT|Upper bound for running handlers to finish and settle at shutdown, counted from the end of the poll loop; their context is cancelled when it elapses|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup. The platform's own kill grace must be longer than `APP_SHUTDOWN_TIMEOUT`|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|Redelivery-count warning threshold (`<= 0` disables)|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|Consecutive failures that open the circuit (`<= 0` disables)|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Initial cooldown while the circuit is Open|duration|1s|Code default `1s`|

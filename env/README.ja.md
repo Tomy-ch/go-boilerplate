@@ -157,7 +157,7 @@ worker engine の engine-core 設定（broker 非依存）。
 |WORKER_MAX_IN_FLIGHT|受信済み・未確定の最大メッセージ数|int|8|Code default `8`|
 |WORKER_BATCH_SIZE|サーキットが Closed のときに 1 回の Receive で取得する最大件数。Half-open では代わりに `WORKER_CIRCUIT_HALF_OPEN_PROBE` を使う|int|4|Code default `4`|
 |WORKER_EXTEND_INTERVAL|Extend を呼ぶ周期（`0` 以下で無効）|duration|0s|Code default `0s`。SQS の adapter では、正の値は `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` より短く（それが `0` のときを除く）、かつ 4 時間未満でなければ、worker の起動が失敗する|
-|WORKER_DRAIN_TIMEOUT|停止時に in-flight の完了を待つ上限|duration|30s|Code default `30s`。正の値で、`APP_SHUTDOWN_TIMEOUT` より短くなければ、worker の起動が失敗する|
+|WORKER_DRAIN_TIMEOUT|停止時に、処理中の Handle が終わって確定するのを待つ上限。poll loop が終わった時から数え、過ぎると Handle の context をキャンセルする|duration|30s|Code default `30s`。正の値で、`APP_SHUTDOWN_TIMEOUT` より短くなければ、worker の起動が失敗する。実行環境が強制終了するまでの猶予は、`APP_SHUTDOWN_TIMEOUT` より長くする|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|再配送回数の警告閾値（`0` 以下で無効）|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|サーキットを Open にする連続失敗数（`0` 以下で無効）|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Open の初回 cooldown|duration|1s|Code default `1s`|

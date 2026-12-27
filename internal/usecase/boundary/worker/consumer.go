@@ -8,8 +8,10 @@ import (
 )
 
 // Consumer は、pull-ack クラスのキューに対する seam です。
+// Ack / Nack / NackWithBackoff / Extend は、キャンセル済みの ctx では送り始めず、送信中もキャンセルに応じて戻ります。
 type Consumer interface {
 	// Receive は long-poll で最大 limit 件を取得します。ctx 完了 or メッセージ到着までブロックします。
+	// engine の停止は、ctx の完了で戻ることに頼ります。
 	Receive(ctx context.Context, limit int) ([]Message, error)
 	// Ack は処理成功後にのみ呼びます（process → ack を厳守）。
 	Ack(ctx context.Context, m Message) error

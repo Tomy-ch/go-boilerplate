@@ -713,7 +713,7 @@ func TestEngine_drain(t *testing.T) {
 			r.wg.Add(1) // 完了しない in-flight を模す
 
 			start := time.Now()
-			r.drain()
+			r.drain(start.Add(set.DrainTimeout))
 			elapsed := time.Since(start)
 			r.wg.Done() // drain 用 goroutine をリークさせないため後始末
 

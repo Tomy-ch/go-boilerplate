@@ -43,7 +43,7 @@ type Settings struct {
 	BatchSize int
 	// ExtendInterval は、長時間処理中に Extend を呼ぶ周期です（0 以下で無効）（A3）。
 	ExtendInterval time.Duration
-	// DrainTimeout は、停止時に in-flight の完了を待つ上限です。
+	// DrainTimeout は、停止時に in-flight の完了を待つ上限です。過ぎると、処理中の Handle の context をキャンセルします。
 	DrainTimeout time.Duration
 	// ReceiveCountWarnThreshold は、この回数以上の再配送で warn する閾値です（0 以下で無効）（A7）。
 	ReceiveCountWarnThreshold int
