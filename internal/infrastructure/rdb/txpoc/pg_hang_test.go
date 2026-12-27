@@ -7,6 +7,7 @@ import (
 	"flag"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,10 +16,16 @@ import (
 	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const hangLimit = 2 * time.Second
+const (
+	hangLimit         = 2 * time.Second
+	hangWait          = 30 * time.Second
+	hangPoll          = 10 * time.Millisecond
+	hangBlockedSuffix = ".blocked"
+)
 
 var (
 	hangMode   = flag.String("txpoc.hang-mode", "", "injection that the hang child runs")
@@ -34,6 +41,7 @@ type (
 	hangTx        struct{}
 	hangResult    struct {
 		reached     bool
+		blocked     bool
 		exitedEarly bool
 	}
 )
@@ -54,7 +62,20 @@ func (hangTx) Commit() error { return nil }
 
 func (hangTx) Rollback() error { return nil }
 
+// blockedInRaw は、sql.Conn.Raw から戻れず、sync の待ちに入っている goroutine があるかを返します。
+func blockedInRaw() bool {
+	buf := make([]byte, 1<<20)
+	for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		head, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(head, "[sync.") && strings.Contains(g, "database/sql.(*Conn).Raw(") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestPgPoCHangChild(t *testing.T) {
+	t.Parallel()
 	if *hangMode == "" {
 		return
 	}
@@ -64,6 +85,11 @@ func TestPgPoCHangChild(t *testing.T) {
 	require.NoError(t, err)
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
+	time.AfterFunc(hangLimit, func() {
+		if blockedInRaw() {
+			_ = pkgfs.OS{}.WriteFile(*hangMarker+hangBlockedSuffix, []byte(*hangMode), 0o600)
+		}
+	})
 	_ = conn.Raw(func(any) error {
 		if err := (pkgfs.OS{}).WriteFile(*hangMarker, []byte(*hangMode), 0o600); err != nil {
 			return err
@@ -87,7 +113,6 @@ func runHangChild(t *testing.T, mode string) hangResult {
 	t.Helper()
 	marker := filepath.Join(t.TempDir(), "reached")
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
@@ -96,42 +121,49 @@ func runHangChild(t *testing.T, mode string) hangResult {
 			"-txpoc.hang-mode=" + mode, "-txpoc.hang-marker=" + marker,
 		})
 	}()
+	defer func() {
+		cancel()
+		<-exited
+	}()
 
-	var res hangResult
-	deadline := time.After(30 * time.Second)
-	for !res.reached {
-		select {
-		case <-exited:
-			res.exitedEarly = true
-		case <-deadline:
-			return res
-		case <-time.After(10 * time.Millisecond):
-		}
-		_, err := pkgfs.OS{}.ReadFile(marker)
-		res.reached = err == nil
-		if res.exitedEarly {
-			return res
-		}
-	}
+	reached := waitForMarker(marker, exited)
+	blocked := reached && waitForMarker(marker+hangBlockedSuffix, exited)
+	res := hangResult{reached: reached, blocked: blocked}
 	select {
 	case <-exited:
 		res.exitedEarly = true
-	case <-time.After(hangLimit):
-		cancel()
-		<-exited
+	default:
 	}
 	return res
+}
+
+// waitForMarker は、子が印を書くか、終わるか、hangWait が過ぎるまで待ち、印があるかを返します。
+func waitForMarker(path string, exited <-chan struct{}) bool {
+	deadline := time.After(hangWait)
+	for {
+		if _, err := (pkgfs.OS{}).ReadFile(path); err == nil {
+			return true
+		}
+		select {
+		case <-exited:
+			_, err := pkgfs.OS{}.ReadFile(path)
+			return err == nil
+		case <-deadline:
+			return false
+		case <-time.After(hangPoll):
+		}
+	}
 }
 
 func requireHang(t *testing.T, mode string) {
 	t.Helper()
 	res := runHangChild(t, mode)
 	stoppedBy := "exit"
-	if res.reached && !res.exitedEarly {
+	if res.blocked && !res.exitedEarly {
 		stoppedBy = "deadline"
 	}
 	recordPg(t, "PG-R04/"+mode, pgverify.Record{
-		Reached: res.reached, Form: "none",
+		Reached: res.reached && res.blocked, Form: "none",
 		Observed: map[string]any{"reachedInjection": res.reached, "exitedEarly": res.exitedEarly, "stoppedBy": stoppedBy},
 	})
 }
@@ -144,7 +176,7 @@ func TestPgPoCHang(t *testing.T) {
 
 		t.Run("注入の後に終わる子プロセスは、停止と数えない", func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, hangResult{reached: true, exitedEarly: true}, runHangChild(t, "none"))
+			assert.Equal(t, hangResult{reached: true, exitedEarly: true}, runHangChild(t, "none"))
 		})
 	})
 

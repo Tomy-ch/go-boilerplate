@@ -3,23 +3,29 @@ package pgverify
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 const (
 	actionPass = "pass"
 	actionFail = "fail"
+
+	actionStart = "start"
+	actionRun   = "run"
 )
 
 // TestLog は、go test -json の出力から読んだ、試験とパッケージごとの結果です。
 type TestLog struct {
 	tests    map[string]string
+	owners   map[string]string
 	packages map[string]string
 	broken   bool
 }
 
-// ParseTestLog は b を読みます。読めない行があっても残りを読み、そのログの Healthy は false になります。
+// ParseTestLog は b を読みます。読めない行や、2 つのパッケージに同じ名前の試験があっても残りを読み、そのログの
+// Healthy は false になります。
 func ParseTestLog(b []byte) TestLog {
-	log := TestLog{tests: map[string]string{}, packages: map[string]string{}}
+	log := TestLog{tests: map[string]string{}, owners: map[string]string{}, packages: map[string]string{}}
 	for raw := range bytes.Lines(b) {
 		var line struct {
 			Action  string `json:"Action"`
@@ -45,15 +51,33 @@ func (l TestLog) Healthy() bool {
 	return len(l.packages) > 0 && !l.broken
 }
 
-func (l TestLog) add(pkg, test, action string) {
+func (l TestLog) failed() []string {
+	var names []string
+	for name, action := range l.tests {
+		if action == actionFail {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func (l *TestLog) add(pkg, test, action string) {
 	if pkg == "" {
 		return
 	}
 	results, name := l.packages, pkg
 	if test != "" {
 		results, name = l.tests, test
+		if owner, ok := l.owners[test]; ok && owner != pkg {
+			l.broken = true
+		}
+		l.owners[test] = pkg
 	}
 	last := results[name]
+	if last == actionPass && (action == actionStart || action == actionRun) {
+		last = ""
+	}
 	if action == actionFail || (action == actionPass && last != actionFail) {
 		last = action
 	}

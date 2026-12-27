@@ -313,11 +313,7 @@ jobs:
         run: |
           set +e
           make go-test-pgpoc-ci
-          code=$?
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" -ne 0 ] && [ -f tmp/pgpoc/go-test.json ]; then
-            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/pgpoc/go-test.json || true
-          fi
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           exit 0
 
       - name: Verify PostgreSQL feature PoC records
@@ -326,17 +322,21 @@ jobs:
         shell: bash
         env:
           PGPOC_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          PGPOC_TESTED_COMMIT: ${{ github.sha }}
         run: |
           set +e
           make pgpoc-verify-ci
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          if jq -e '.cases | length > 0' tmp/pgpoc/verified.json > /dev/null 2>&1; then
+            echo "written=true" >> "$GITHUB_OUTPUT"
+          fi
           exit 0
 
-      # The verifier writes no file when a raw record holds a secret, so the upload finds nothing to
-      # store. The raw records stay on the runner.
+      # The verify step deletes an earlier report first, and the verifier writes none when a raw record
+      # or a failed test's name holds a secret. The raw records and the test log stay on the runner.
       - name: Upload verified PostgreSQL feature PoC records
         id: pgpoc-upload
-        if: always() && steps.pgpoc-verify.outputs.exit_code != ''
+        if: always() && steps.pgpoc-verify.outputs.written == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

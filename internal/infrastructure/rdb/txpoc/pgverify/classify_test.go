@@ -254,9 +254,98 @@ func Test_keepObserved(t *testing.T) {
 		t.Run("期待にある項目と、真偽値と数値だけを写す", func(t *testing.T) {
 			t.Parallel()
 			got := keepObserved(map[string]any{"want": "x"}, map[string]any{
-				"want": "y", "flag": false, "count": json.Number("3"), "text": "z", "list": []any{"z"},
+				"want": "x", "flag": false, "count": json.Number("3"), "text": "z", "list": []any{"z"},
 			})
-			assert.Equal(t, map[string]any{"want": "y", "flag": false, "count": json.Number("3")}, got)
+			assert.Equal(t, map[string]any{"want": "x", "flag": false, "count": json.Number("3")}, got)
+		})
+
+		t.Run("期待と違う値は、コードと数の並びだけを残し、文章やオブジェクトは写さない", func(t *testing.T) {
+			t.Parallel()
+			want := map[string]any{"state": "23505", "binds": []any{json.Number("1")}, "text": "x", "object": json.Number("1")}
+			got := keepObserved(want, map[string]any{
+				"state": "42P01", "binds": []any{json.Number("2")}, "text": "host=db",
+				"object": map[string]any{"mail": "someone@example.invalid"},
+			})
+			assert.Equal(t, map[string]any{"state": "42P01", "binds": []any{json.Number("2")}}, got)
+		})
+	})
+}
+
+func Test_checkOwner(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("受け持ちの試験の子なら、結果を変えない", func(t *testing.T) {
+			t.Parallel()
+			got := checkOwner(Result{Class: ClassSatisfied}, &Record{TestName: "TestA/子"}, "TestA")
+			assert.Equal(t, Result{Class: ClassSatisfied}, got)
+		})
+
+		t.Run("記録が無ければ、結果を変えない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, Result{Class: ClassUnverified}, checkOwner(Result{Class: ClassUnverified}, nil, "TestA"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の先頭が同じだけの別の試験は未検証", func(t *testing.T) {
+			t.Parallel()
+			got := checkOwner(Result{Class: ClassSatisfied}, &Record{TestName: "TestAB/子"}, "TestA")
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.NotEmpty(t, got.Reasons)
+		})
+
+		t.Run("受け持ちの試験が決まっていなければ未検証", func(t *testing.T) {
+			t.Parallel()
+			got := checkOwner(Result{Class: ClassSatisfied}, &Record{}, "")
+			assert.Equal(t, ClassUnverified, got.Class)
+		})
+
+		t.Run("不成立は未検証に弱めない", func(t *testing.T) {
+			t.Parallel()
+			got := checkOwner(Result{Class: ClassFailed}, &Record{TestName: "TestB"}, "TestA")
+			assert.Equal(t, ClassFailed, got.Class)
+		})
+	})
+}
+
+func Test_isScalar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("真偽値と数だけが真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isScalar(true))
+			assert.True(t, isScalar(json.Number("1")))
+			assert.False(t, isScalar("1"))
+			assert.False(t, isScalar(nil))
+		})
+	})
+}
+
+func Test_isCodeOrList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQLSTATE の形の文字列と、数の並びは真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isCodeOrList("42P01"))
+			assert.True(t, isCodeOrList([]any{json.Number("1"), true}))
+		})
+
+		t.Run("文章、文章を含む並び、オブジェクトは偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isCodeOrList("42P01 host=db"))
+			assert.False(t, isCodeOrList([]any{json.Number("1"), "text"}))
+			assert.False(t, isCodeOrList(map[string]any{"a": true}))
 		})
 	})
 }

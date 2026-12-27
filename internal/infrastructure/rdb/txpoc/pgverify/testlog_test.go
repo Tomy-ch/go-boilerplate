@@ -30,6 +30,16 @@ func TestParseTestLog(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("別のパッケージに同じ名前の試験があれば異常とする", func(t *testing.T) {
+			t.Parallel()
+			log := ParseTestLog([]byte(`{"Action":"run","Package":"p","Test":"TestA"}
+{"Action":"pass","Package":"q","Test":"TestA"}
+{"Action":"pass","Package":"p"}
+{"Action":"pass","Package":"q"}
+`))
+			assert.False(t, log.Healthy())
+		})
+
 		t.Run("途中で切れた行があれば、読めた分を残して異常とする", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog([]byte("{\"Action\":\"pass\",\"Package\":\"p\",\"Test\":\"TestA\"}\n{\"Action\":\"pa"))
@@ -92,6 +102,17 @@ func TestTestLog_add(t *testing.T) {
 			assert.Equal(t, actionFail, log.tests["T"])
 		})
 
+		t.Run("成功の後にもう一度始まれば、終わるまで成功としない", func(t *testing.T) {
+			t.Parallel()
+			log := ParseTestLog(nil)
+			log.add("p", "T", actionPass)
+			log.add("p", "T", actionRun)
+			log.add("p", "", actionPass)
+			log.add("p", "", actionStart)
+			assert.Empty(t, log.tests["T"])
+			assert.False(t, log.Healthy())
+		})
+
 		t.Run("成功と失敗のほかの行は、結果を変えない", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog(nil)
@@ -106,6 +127,20 @@ func TestTestLog_add(t *testing.T) {
 			log.add("", "T", actionPass)
 			assert.Empty(t, log.tests)
 			assert.Empty(t, log.packages)
+		})
+	})
+}
+
+func TestTestLog_failed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失敗した試験だけを名前の順に返す", func(t *testing.T) {
+			t.Parallel()
+			log := TestLog{tests: map[string]string{"B": actionFail, "A": actionFail, "C": actionPass, "D": ""}}
+			assert.Equal(t, []string{"A", "B"}, log.failed())
 		})
 	})
 }

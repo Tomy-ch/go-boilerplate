@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,12 +38,12 @@ func TestPgPoCObserver(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引数の無い SELECT は、文 1・bind 0・往復 1 と数える", func(t *testing.T) {
+		t.Run("単純問い合わせの SELECT は、文 1・bind 0・往復 1 と数える", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
 			w := observeWarm(t, env, func(ctx context.Context, conn *sql.Conn) error {
 				var n int
-				return conn.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+				return conn.QueryRowContext(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol).Scan(&n)
 			})
 			recordObserver(t, "PG-O01/simple", w)
 		})

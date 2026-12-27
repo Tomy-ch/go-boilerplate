@@ -4,15 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+const copyWait = 10 * time.Second
 
 var (
 	errTapRollback = xerrors.New("roll back")
@@ -39,7 +43,25 @@ func copyProbe(ctx context.Context, conn *sql.Conn, rows [][]any) error {
 	})
 }
 
-func TestPGTap(t *testing.T) {
+func requireSQLState(t *testing.T, err error, want string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, want, pgErr.Code)
+}
+
+func awaitCopy(t *testing.T, gate *txpoc.PGCopyGate, done <-chan error) {
+	t.Helper()
+	select {
+	case <-gate.Forwarded:
+	case err := <-done:
+		require.Fail(t, "COPY が止まる前に終わった", "%v", err)
+	case <-time.After(copyWait):
+		require.Fail(t, "COPY のデータが DB へ送られない")
+	}
+}
+
+func TestPgPoCTap(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -56,7 +78,7 @@ func TestPGTap(t *testing.T) {
 			}))
 
 			w := env.tap.Since(mark)
-			assert.Equal(t, []string{"txBegin", "sent", "result", "txCommit"}, eventKinds(w))
+			require.Equal(t, []string{"txBegin", "sent", "result", "txCommit"}, eventKinds(w))
 			for _, e := range w.Events {
 				assert.Equal(t, w.Events[0].TxSeq, e.TxSeq)
 				assert.NotZero(t, e.TxSeq)
@@ -83,21 +105,52 @@ func TestPGTap(t *testing.T) {
 			defer func() { _ = conn.Close() }()
 			require.NoError(t, copyProbe(ctx, conn, [][]any{{2, 20}}))
 
-			gate := env.tap.HoldCopy()
+			defer func() { _ = env.tap.Close() }()
+			gate, err := env.tap.HoldCopy()
+			require.NoError(t, err)
 			mark := env.tap.Mark()
 			done := make(chan error, 1)
 			go func() { done <- copyProbe(ctx, conn, [][]any{{3, 30}, {4, 40}}) }()
-			<-gate.Forwarded
+			awaitCopy(t, gate, done)
 			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyDone")
 			close(gate.Release)
 			require.NoError(t, <-done)
 
 			w := env.tap.Since(mark)
 			kinds := eventKinds(w)
+			require.GreaterOrEqual(t, len(kinds), 3)
 			assert.Equal(t, []string{"copyAccepted", "copyData", "copyDone"}, kinds[len(kinds)-3:])
 			last := w.Events[len(w.Events)-1]
 			require.NotNil(t, last.RowsAffected)
 			assert.Equal(t, int64(2), *last.RowsAffected)
+		})
+
+		t.Run("初めての文は、準備の往復が 1 回増え、文の数は増えない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
+			ctx := context.Background()
+			conn, err := env.sqlDB.Conn(ctx)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+
+			mark := env.tap.Mark()
+			var n int
+			require.NoError(t, conn.QueryRowContext(ctx, "SELECT $1::int4", 1).Scan(&n))
+			w := env.tap.Since(mark)
+			assert.Equal(t, 2, w.RoundTrips)
+			assert.Equal(t, 1, w.Statements())
+			assert.Equal(t, []int{1}, w.Binds())
+		})
+
+		t.Run("文に埋め込まれた値は、出来事に残らない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
+			mark := env.tap.Mark()
+			_, err := env.sqlDB.ExecContext(context.Background(), "SELECT 'it''s hidden', 42")
+			require.NoError(t, err)
+			w := env.tap.Since(mark)
+			require.NotEmpty(t, w.Events)
+			assert.Equal(t, "SELECT ?, ?", w.Events[0].SQLShape)
 		})
 	})
 
@@ -109,13 +162,12 @@ func TestPGTap(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
 			mark := env.tap.Mark()
 			_, err := env.sqlDB.ExecContext(context.Background(), "UPDATE no_such_table SET n = $1", 1)
-			require.Error(t, err)
+			requireSQLState(t, err, "42P01")
 
 			w := env.tap.Since(mark)
-			require.NotEmpty(t, w.Events)
-			last := w.Events[len(w.Events)-1]
-			assert.Equal(t, "result", last.Kind)
-			assert.Equal(t, "42P01", last.SQLState)
+			require.Equal(t, []string{"sent", "result"}, eventKinds(w))
+			assert.Zero(t, w.Statements())
+			assert.Equal(t, "42P01", w.Events[1].SQLState)
 		})
 
 		t.Run("実行で失敗した文は、SQLSTATE を持つ結果として見える", func(t *testing.T) {
@@ -123,12 +175,52 @@ func TestPGTap(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{maxConns: 1, ddl: []string{"observer.sql"}})
 			mark := env.tap.Mark()
 			_, err := env.sqlDB.ExecContext(context.Background(), "INSERT INTO observer_probe (id, n) VALUES ($1, $2)", 1, 1)
-			require.Error(t, err)
+			requireSQLState(t, err, "23505")
 
 			w := env.tap.Since(mark)
-			last := w.Events[len(w.Events)-1]
+			require.Equal(t, []string{"sent", "result"}, eventKinds(w))
 			assert.Equal(t, []int{2}, w.Binds())
-			assert.Equal(t, "23505", last.SQLState)
+			assert.Equal(t, "23505", w.Events[1].SQLState)
+		})
+
+		t.Run("断られた COPY は止めず、エラーと次の文がそのまま届く", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1, ddl: []string{"observer.sql"}})
+			ctx := context.Background()
+			conn, err := env.sqlDB.Conn(ctx)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+			_, err = conn.ExecContext(ctx, "SET default_transaction_read_only = on")
+			require.NoError(t, err)
+
+			gate, err := env.tap.HoldCopy()
+			require.NoError(t, err)
+			requireSQLState(t, copyProbe(ctx, conn, [][]any{{5, 50}}), "25006")
+			var n int
+			require.NoError(t, conn.QueryRowContext(ctx, "SELECT 1").Scan(&n))
+			select {
+			case <-gate.Forwarded:
+				assert.Fail(t, "断られた COPY のデータを、受け入れたものとして止めた")
+			default:
+			}
+		})
+
+		t.Run("止めたまま観測器を閉じても、待ち続けない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1, ddl: []string{"observer.sql"}})
+			ctx := context.Background()
+			conn, err := env.sqlDB.Conn(ctx)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+
+			defer func() { _ = env.tap.Close() }()
+			gate, err := env.tap.HoldCopy()
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() { done <- copyProbe(ctx, conn, [][]any{{6, 60}}) }()
+			awaitCopy(t, gate, done)
+			require.NoError(t, env.tap.Close())
+			require.Error(t, <-done)
 		})
 	})
 }

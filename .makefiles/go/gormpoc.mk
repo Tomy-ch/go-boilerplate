@@ -43,6 +43,6 @@ go-test-pgpoc-ci:
 		-args -txpoc.pg-evidence-dir=$(abspath $(PGPOC_RAW_DIR)) > $(PGPOC_TEST_LOG)
 
 pgpoc-verify-ci:
-	@mkdir -p $(dir $(PGPOC_VERIFIED))
+	@rm -f $(PGPOC_VERIFIED) && mkdir -p $(dir $(PGPOC_VERIFIED))
 	go run ./internal/infrastructure/rdb/txpoc/cmd/pgpocverify \
 		$(PGPOC_EXPECTATIONS) $(PGPOC_TEST_LOG) $(PGPOC_RAW_DIR) $(PGPOC_VERIFIED)

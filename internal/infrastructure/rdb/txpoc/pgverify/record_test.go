@@ -2,6 +2,7 @@ package pgverify
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -146,6 +147,13 @@ func Test_loadRecords(t *testing.T) {
 			require.ErrorContains(t, err, "failed to read a.json")
 		})
 
+		t.Run("名前の違う 2 つのファイルに同じ ID の記録があれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			body := []byte(`{"caseId":"PG-A01","subCaseId":"get"}`)
+			_, _, err := loadRecords(fstest.MapFS{"a.json": {Data: body}, "z.json": {Data: body}})
+			require.ErrorIs(t, err, ErrDuplicate)
+		})
+
 		t.Run("JSON でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, _, err := loadRecords(fstest.MapFS{"a.json": {Data: []byte("{")}})
@@ -171,10 +179,44 @@ func Test_decodeExact(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("値の後に続きがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			var got any
+			require.ErrorIs(t, decodeExact([]byte(`{} {`), &got), errTrailingData)
+		})
+
 		t.Run("途中で切れた JSON は失敗する", func(t *testing.T) {
 			t.Parallel()
 			var got any
 			require.Error(t, decodeExact([]byte(`{"a":`), &got))
+		})
+	})
+}
+
+func Test_rejectDuplicateKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別のオブジェクトにある同じ名前は重複としない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, rejectDuplicateKeys(json.NewDecoder(strings.NewReader(`{"a":[{"b":1},{"b":2}],"b":"a"}`))))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("大文字と小文字だけが違う項目も重複とする", func(t *testing.T) {
+			t.Parallel()
+			err := rejectDuplicateKeys(json.NewDecoder(strings.NewReader(`{"r":{"reached":false,"Reached":true}}`)))
+			require.ErrorIs(t, err, errDuplicateKey)
+		})
+
+		t.Run("途中で切れていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, rejectDuplicateKeys(json.NewDecoder(strings.NewReader(`{"a":[1`))))
 		})
 	})
 }

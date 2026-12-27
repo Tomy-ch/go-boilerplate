@@ -14,5 +14,6 @@ func main() {
 		Files:  pkgfs.OS{},
 		DirFS:  os.DirFS,
 		Stderr: os.Stderr,
+		Tests:  pgverify.CaseTests,
 	}))
 }

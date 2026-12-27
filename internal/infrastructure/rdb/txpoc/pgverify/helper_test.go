@@ -88,9 +88,13 @@ func getRecord() Record {
 
 func copyRecord(sub string) Record {
 	return Record{
-		CaseID: "PG-R01", SubCaseID: sub, TestName: "Test" + sub, Reached: true, Form: "none",
+		CaseID: "PG-R01", SubCaseID: sub, TestName: "TestRaw/" + sub, Reached: true, Form: "none",
 		Observed: map[string]any{"returned": true},
 	}
+}
+
+func miniTests() map[string]string {
+	return map[string]string{"PG-A01": "TestGet", "PG-R01": "TestRaw", "PG-S02": "TestRaw"}
 }
 
 func allRecords() []Record {
@@ -99,7 +103,7 @@ func allRecords() []Record {
 
 func passedLog() TestLog {
 	return TestLog{
-		tests:    map[string]string{"TestGet": actionPass, "Testpanic": actionPass, "Testgoexit": actionPass},
+		tests:    map[string]string{"TestGet": actionPass, "TestRaw/panic": actionPass, "TestRaw/goexit": actionPass},
 		packages: map[string]string{"pkg": actionPass},
 	}
 }

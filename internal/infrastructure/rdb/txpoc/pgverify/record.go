@@ -4,6 +4,8 @@ package pgverify
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -21,10 +23,13 @@ const (
 	pathSeparator = "__"
 )
 
-// Write が、何も書かずに返すエラーです。
+// ErrInvalidID は ID の形の違いを、ErrDuplicate は同じ ID の記録が 2 つあることを示します。
 var (
 	ErrInvalidID = xerrors.New("invalid case id")
 	ErrDuplicate = xerrors.New("record already exists")
+
+	errDuplicateKey = xerrors.New("duplicate key in a JSON object")
+	errTrailingData = xerrors.New("unexpected data after the JSON value")
 )
 
 var idPattern = regexp.MustCompile(`^PG-[A-Z][0-9]{2}(/[a-z0-9]+(-[a-z0-9]+)*)+$`)
@@ -57,7 +62,7 @@ type Record struct {
 	Observers []string       `json:"observers"`
 }
 
-// Recorder は、子ケースごとに 1 つのファイルへ記録を書きます。並行に使えます。
+// Recorder は、子ケースごとに 1 つのファイルへ記録を書きます。並行に使えますが、1 つの保存先に使う Recorder は 1 つだけです。
 type Recorder struct {
 	mu    sync.Mutex
 	files pkgfs.FS
@@ -101,26 +106,76 @@ func loadRecords(fsys fs.FS) ([]Record, [][]byte, error) {
 	}
 	var records []Record
 	var sources [][]byte
+	seen := map[string]bool{}
 	for _, e := range entries {
 		if e.IsDir() || path.Ext(e.Name()) != recordExt {
 			continue
 		}
 		b, err := fs.ReadFile(fsys, e.Name())
 		if err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to read "+e.Name())
+			return nil, nil, xerrors.Wrap(err, "failed to read a record")
 		}
 		var r Record
 		if err := decodeExact(b, &r); err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to parse "+e.Name())
+			return nil, nil, xerrors.Wrap(err, "failed to parse a record")
 		}
+		if !idPattern.MatchString(r.ID()) {
+			return nil, nil, ErrInvalidID
+		}
+		if seen[r.ID()] {
+			return nil, nil, xerrors.Wrap(ErrDuplicate, r.ID())
+		}
+		seen[r.ID()] = true
 		records = append(records, r)
 		sources = append(sources, b)
 	}
 	return records, sources, nil
 }
 
+// decodeExact は、b がちょうど 1 つの JSON の値のときだけ、数値の桁を落とさずに v へ読みます。
 func decodeExact(b []byte, v any) error {
+	if err := rejectDuplicateKeys(json.NewDecoder(bytes.NewReader(b))); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
+		return errTrailingData
+	}
+	return nil
+}
+
+// rejectDuplicateKeys は、dec の次の値を読み、同じオブジェクトに同じ名前の項目が 2 つあれば失敗します。
+// encoding/json は項目の名前の大文字と小文字を区別しないので、ここでも区別しません。
+func rejectDuplicateKeys(dec *json.Decoder) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	open, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name := strings.ToLower(fmt.Sprint(key))
+			if seen[name] {
+				return errDuplicateKey
+			}
+			seen[name] = true
+		}
+		if err := rejectDuplicateKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
 }

@@ -74,17 +74,19 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 	})
 	tap, err := txpoc.StartPGTap(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = tap.Close() })
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
 		Schema: schema, ApplicationName: schema, RelayAddr: tap.Addr(),
 	})
 	require.NoError(t, err)
+	t.Cleanup(func() {
+		// 貸し出し中の接続が残っていても pool を閉じられるよう、先に通信を切る。
+		_ = tap.Close()
+		_ = measured.Close()
+	})
 	sqlDB, err := driver.OpenSharedSQLDB(measured)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-		_ = measured.Close()
-		_ = tap.Close()
-	})
+	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	mgr := txpoc.NewManager(sqlDB, txpoc.Options{
 		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: testCommitTimeout, CleanupTimeout: testCleanupTimeout,

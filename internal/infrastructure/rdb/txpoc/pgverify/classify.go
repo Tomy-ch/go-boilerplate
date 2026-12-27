@@ -3,8 +3,10 @@ package pgverify
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // 子ケースと親ケースの区分です。
@@ -14,6 +16,8 @@ const (
 	ClassUnverified  Class = "unverified"
 	ClassFailed      Class = "failed"
 )
+
+var sqlStatePattern = regexp.MustCompile(`^[0-9A-Z]{5}$`)
 
 // Class は、照合の結果の区分です。
 type Class string
@@ -69,6 +73,19 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 	return res
 }
 
+// checkOwner は、rec を測った試験が、その親ケースを受け持つ試験 owner でなければ、res を未検証にします。
+func checkOwner(res Result, rec *Record, owner string) Result {
+	if rec == nil {
+		return res
+	}
+	name, _, _ := strings.Cut(rec.TestName, "/")
+	if owner == "" || name != owner {
+		res.Class = worse(res.Class, ClassUnverified)
+		res.Reasons = append(res.Reasons, "not measured by the test of this case")
+	}
+	return res
+}
+
 func worse(a, b Class) Class {
 	order := []Class{ClassSatisfied, ClassConditional, ClassUnverified, ClassFailed}
 	if slices.Index(order, a) > slices.Index(order, b) {
@@ -120,14 +137,29 @@ func eventMismatches(sub SubCase, events []Event) []string {
 func keepObserved(contract, observed map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, value := range observed {
-		_, listed := contract[key]
-		switch value.(type) {
-		case bool, json.Number:
-			listed = true
-		}
-		if listed {
+		want, listed := contract[key]
+		if isScalar(value) || (listed && (sameJSON(want, value) || isCodeOrList(value))) {
 			out[key] = value
 		}
 	}
 	return out
+}
+
+func isScalar(value any) bool {
+	switch value.(type) {
+	case bool, json.Number:
+		return true
+	}
+	return false
+}
+
+// isCodeOrList は、期待と違っていても結果に残してよい値かを返します。SQLSTATE の形の文字列と、数か真偽値だけの並びです。
+func isCodeOrList(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return sqlStatePattern.MatchString(v)
+	case []any:
+		return !slices.ContainsFunc(v, func(e any) bool { return !isScalar(e) })
+	}
+	return false
 }

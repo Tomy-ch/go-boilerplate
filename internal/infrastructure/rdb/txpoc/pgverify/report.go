@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"runtime"
+	"strings"
 
 	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
@@ -24,9 +26,17 @@ const (
 	runArgs = 4
 )
 
-// Report は、照合の結果の全体です。
+// CaseTests は、親ケースごとの、受け持ちの試験の関数名です。
+var CaseTests = map[string]string{
+	"PG-O01": "TestPgPoCObserver",
+	"PG-R04": "TestPgPoCHang",
+}
+
+// Report は、照合の結果の全体です。Commit は変更の先頭を、TestedCommit は実際に動かした版を表します。
 type Report struct {
 	Commit             string            `json:"commit"`
+	TestedCommit       string            `json:"testedCommit"`
+	GoMaxProcs         int               `json:"goMaxProcs"`
 	BaseCommit         string            `json:"baseCommit"`
 	ExpectationsSHA256 string            `json:"expectationsSha256"`
 	FixedVersions      map[string]string `json:"fixedVersions"`
@@ -51,16 +61,17 @@ type CaseResult struct {
 	SubCases  []Result `json:"subCases"`
 }
 
-// Env は、Run が使う環境です。
+// Env は、Run が使う環境です。Tests は CaseTests と同じ形で、無い親ケースの記録は未検証になります。
 type Env struct {
 	Getenv func(string) string
 	Files  pkgfs.FS
 	DirFS  func(string) fs.FS
 	Stderr io.Writer
+	Tests  map[string]string
 }
 
-// Verify は、すべての期待値を記録と照合します。期待値に無い記録は Unexpected に挙げます。
-func Verify(exp Expectations, records []Record, log TestLog) Report {
+// Verify は、すべての期待値を記録と照合します。tests の受け持ちと違う試験の記録は、合っていても未検証にします。期待値に無い記録は Unexpected に挙げます。
+func Verify(exp Expectations, records []Record, log TestLog, tests map[string]string) Report {
 	rep := Report{
 		BaseCommit: exp.BaseCommit, FixedVersions: exp.FixedVersions, TestsHealthy: log.Healthy(),
 		Tracks: map[string]*Track{
@@ -77,7 +88,7 @@ func Verify(exp Expectations, records []Record, log TestLog) Report {
 		res := CaseResult{ID: c.ID, Criterion: c.Criterion, Track: c.Track, Class: ClassSatisfied}
 		for _, s := range c.SubCases {
 			id := c.ID + "/" + s.ID
-			sub := Classify(s, byID[id], log)
+			sub := checkOwner(Classify(s, byID[id], log), byID[id], tests[c.ID])
 			delete(byID, id)
 			res.SubCases = append(res.SubCases, sub)
 			res.Class = worse(res.Class, sub.Class)
@@ -136,7 +147,7 @@ func Run(args []string, env Env) int {
 		_, _ = fmt.Fprintln(env.Stderr, "usage: pgpocverify <expectations.json> <go-test.json> <raw-dir> <verified.json>")
 		return ExitUsage
 	}
-	rep, sources, err := verifyFiles(args, env)
+	rep, sources, failed, err := verifyFiles(args, env)
 	if err != nil {
 		_, _ = fmt.Fprintln(env.Stderr, err)
 		return ExitFailure
@@ -147,7 +158,7 @@ func Run(args []string, env Env) int {
 		return ExitFailure
 	}
 	secrets := []string{env.Getenv("DB_PASSWORD"), "postgres://", "postgresql://"}
-	if containsSecret(append(sources, out), secrets) {
+	if containsSecret(append(sources, out, []byte(strings.Join(failed, "\n"))), secrets) {
 		_, _ = fmt.Fprintln(env.Stderr, "secret found in the records; nothing was written")
 		return ExitSecret
 	}
@@ -155,38 +166,51 @@ func Run(args []string, env Env) int {
 		_, _ = fmt.Fprintln(env.Stderr, err)
 		return ExitFailure
 	}
-	summarize(env.Stderr, rep)
+	summarize(env.Stderr, rep, failed)
 	if !rep.Complete() {
 		return ExitIncomplete
 	}
 	return ExitOK
 }
 
-func verifyFiles(args []string, env Env) (Report, [][]byte, error) {
+// verifyFiles は、照合の結果のほかに、秘匿の検査に掛ける本文と、失敗した試験の名前を返します。
+func verifyFiles(args []string, env Env) (Report, [][]byte, []string, error) {
 	b, err := env.Files.ReadFile(args[0])
 	if err != nil {
-		return Report{}, nil, xerrors.Wrap(err, "failed to read expectations")
+		return Report{}, nil, nil, xerrors.Wrap(err, "failed to read expectations")
 	}
 	exp, err := LoadExpectations(b)
 	if err != nil {
-		return Report{}, nil, err
+		return Report{}, nil, nil, err
 	}
 	raw, err := env.Files.ReadFile(args[1])
 	if err != nil {
-		return Report{}, nil, xerrors.Wrap(err, "failed to read test log")
+		return Report{}, nil, nil, xerrors.Wrap(err, "failed to read test log")
 	}
 	records, sources, err := loadRecords(env.DirFS(args[2]))
 	if err != nil {
-		return Report{}, nil, err
+		return Report{}, nil, nil, err
 	}
-	rep := Verify(exp, records, ParseTestLog(raw))
+	log := ParseTestLog(raw)
+	rep := Verify(exp, records, log, env.Tests)
 	sum := sha256.Sum256(b)
 	rep.ExpectationsSHA256 = hex.EncodeToString(sum[:])
-	rep.Commit = env.Getenv("PGPOC_COMMIT")
-	return rep, sources, nil
+	rep.Commit, rep.TestedCommit = env.Getenv("PGPOC_COMMIT"), env.Getenv("PGPOC_TESTED_COMMIT")
+	rep.GoMaxProcs = runtime.GOMAXPROCS(0)
+	for _, r := range records {
+		decoded, err := json.Marshal(r)
+		if err != nil {
+			return Report{}, nil, nil, xerrors.Wrap(err, "failed to normalize a record")
+		}
+		sources = append(sources, decoded)
+	}
+	return rep, sources, log.failed(), nil
 }
 
-func summarize(w io.Writer, rep Report) {
+func summarize(w io.Writer, rep Report, failed []string) {
+	for _, name := range failed {
+		_, _ = fmt.Fprintln(w, "FAIL", name)
+	}
 	for _, name := range []string{trackSQL, trackCopy} {
 		_, _ = fmt.Fprintf(w, "%s: %v stopsAdoption=%t\n", name, rep.Tracks[name].Counts, rep.Tracks[name].StopsAdoption)
 	}
