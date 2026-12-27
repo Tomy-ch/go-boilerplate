@@ -1,0 +1,147 @@
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	opBatch         = "batch"
+	prepareAny      = "any"
+	defaultNotices  = 1
+	unspecifiedConn = 0
+)
+
+// ErrInvalidSpec は、期待値のファイルが照合に使えないことを示します。
+var ErrInvalidSpec = xerrors.New("invalid audit expectations")
+
+// Spec は、手で固定した期待値です。
+type Spec struct {
+	FixedVersions     map[string]string `json:"fixedVersions"`
+	RequiredObservers []string          `json:"requiredObservers"`
+	LibraryFacts      []LibraryFact     `json:"libraryFacts"`
+	Limits            []string          `json:"limits"`
+	Shapes            map[string]string `json:"shapes"`
+	Cases             []CaseSpec        `json:"cases"`
+}
+
+// LibraryFact は、正しい動きではなく、その版で見られる事実です。
+type LibraryFact struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Status    string `json:"status"`
+	Statement string `json:"statement"`
+}
+
+// CaseSpec は、1 つのケースの期待値です。
+type CaseSpec struct {
+	ID       string        `json:"id"`
+	SubCases []SubCaseSpec `json:"subCases"`
+}
+
+// SubCaseSpec は、1 つの区間の期待値です。
+type SubCaseSpec struct {
+	ID       string         `json:"id"`
+	Decision string         `json:"decision"`
+	Rows     map[string]int `json:"rows"`
+	Facts    map[string]any `json:"facts"`
+	Ops      []OpSpec       `json:"ops"`
+}
+
+// StatementSpec は、1 つの文の期待値です。Shape は Spec.Shapes の名前です。
+type StatementSpec struct {
+	Shape            string   `json:"shape"`
+	Bind             int      `json:"bind"`
+	Evidence         []string `json:"evidence"`
+	OptionalEvidence []string `json:"optionalEvidence"`
+	Outcome          string   `json:"outcome"`
+	SQLState         string   `json:"sqlState"`
+	RowsAffected     *int64   `json:"rowsAffected"`
+	RowsReturned     *int64   `json:"rowsReturned"`
+	BusinessCount    *int64   `json:"businessCount"`
+}
+
+// OpSpec は、1 つの操作の期待値です。ConnSeq を省くと接続の番号を照合せず、EndNotices を省くと 1 回です。
+type OpSpec struct {
+	StatementSpec
+
+	OpSeq          int         `json:"opSeq"`
+	Attempt        int         `json:"attempt"`
+	TxSeq          int         `json:"txSeq"`
+	ConnSeq        int         `json:"connSeq"`
+	Op             string      `json:"op"`
+	Tx             string      `json:"tx"`
+	Prepare        string      `json:"prepare"`
+	PrepareShape   string      `json:"prepareShape"`
+	EndNotices     *int        `json:"endNotices"`
+	SpanUnfinished bool        `json:"spanUnfinished"`
+	Batch          []BatchSpec `json:"batch"`
+}
+
+// BatchSpec は、Batch の中の 1 つの文の期待値です。
+type BatchSpec struct {
+	StatementSpec
+
+	BatchSeq int  `json:"batchSeq"`
+	NoSpan   bool `json:"noSpan"`
+}
+
+// LoadSpec は、期待値を読みます。ケースが無い、区間が重なる、または文の名前が一覧に無ければ ErrInvalidSpec を返します。
+func LoadSpec(b []byte) (Spec, error) {
+	var s Spec
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Spec{}, xerrors.Join(ErrInvalidSpec, err)
+	}
+	if len(s.Cases) == 0 {
+		return Spec{}, xerrors.Wrap(ErrInvalidSpec, "no cases")
+	}
+	seen := map[string]bool{}
+	for _, c := range s.Cases {
+		for _, sub := range c.SubCases {
+			id := recordID(c.ID, sub.ID)
+			if seen[id] {
+				return Spec{}, xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
+			}
+			seen[id] = true
+			for _, op := range sub.Ops {
+				if !s.knowsShapes(op) {
+					return Spec{}, xerrors.Wrap(ErrInvalidSpec, "unknown shape in "+id)
+				}
+			}
+		}
+	}
+	return s, nil
+}
+
+func (s Spec) knowsShapes(op OpSpec) bool {
+	names := []string{op.Shape}
+	if op.Op == opBatch {
+		names = nil
+	}
+	if op.PrepareShape != "" {
+		names = append(names, op.PrepareShape)
+	}
+	for _, b := range op.Batch {
+		names = append(names, b.Shape)
+	}
+	for _, name := range names {
+		if _, ok := s.Shapes[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func recordID(caseID, subCaseID string) string { return caseID + "/" + subCaseID }
+
+func decodeRecord(b []byte) (Record, error) {
+	var r Record
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return Record{}, xerrors.Wrap(err, "failed to parse record")
+	}
+	return r, nil
+}

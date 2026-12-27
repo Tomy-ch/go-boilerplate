@@ -1,0 +1,28 @@
+{
+  "requiredObservers": ["driverTracer", "statementLog", "spanRecorder"],
+  "shapes": {"begin": "begin", "commit": "commit", "write": "INSERT INTO t VALUES ($1)", "read": "SELECT $1::text", "bad": "SELEC $1"},
+  "cases": [
+    {"id": "T1", "subCases": [{"id": "main", "decision": "committed", "rows": {"t": 2}, "ops": [
+      {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+      {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "write", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+      {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "write", "bind": 1, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+      {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown"}
+    ]}]},
+    {"id": "T2", "subCases": [
+      {"id": "ok", "decision": "none", "facts": {"statementsWhileClosing": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "outcome": "ok", "batch": [
+          {"batchSeq": 1, "shape": "read", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"},
+          {"batchSeq": 2, "shape": "read", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"}
+        ]}
+      ]},
+      {"id": "prepareFailed", "decision": "none", "ops": [
+        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "evidence": ["serverError"], "outcome": "error", "sqlState": "42601", "endNotices": 2, "batch": [
+          {"batchSeq": 1, "shape": "bad", "bind": 1, "outcome": "notExecuted", "noSpan": true}
+        ]}
+      ]}
+    ]},
+    {"id": "T3", "subCases": [{"id": "main", "decision": "failed", "ops": [
+      {"opSeq": 1, "attempt": 1, "op": "query", "shape": "read", "bind": 1, "prepare": "any", "evidence": ["activity"], "optionalEvidence": ["statementLog"], "outcome": "unknown"}
+    ]}]}
+  ]
+}

@@ -1,0 +1,139 @@
+// Package audit は、SQL の実行の記録を、手で固定した期待値と照合します。
+package audit
+
+// イベントの種類です。
+const (
+	KindCall       = "call"
+	KindPrepare    = "prepare"
+	KindReached    = "reached"
+	KindResult     = "result"
+	KindTxBegin    = "txBegin"
+	KindTxCommit   = "txCommit"
+	KindTxRollback = "txRollback"
+)
+
+// 文の結果です。
+const (
+	OutcomeOK          = "ok"
+	OutcomeError       = "error"
+	OutcomeNotSent     = "notSent"
+	OutcomeNotExecuted = "notExecuted"
+	OutcomeUnknown     = "unknown"
+)
+
+// DB に届いた証拠の種類です。
+const (
+	EvidenceStatementLog = "statementLog"
+	EvidenceServerError  = "serverError"
+	EvidenceActivity     = "activity"
+)
+
+// span の種類と、直接の親です。
+const (
+	SpanOp         = "op"
+	SpanPrepare    = "prepare"
+	SpanBatchQuery = "batchQuery"
+	ParentRequest  = "request"
+	ParentOp       = "op"
+	ParentOther    = "other"
+)
+
+var txControl = map[string]bool{"begin": true, "commit": true, "rollback": true}
+
+// Event は、1 つの操作について観測した 1 つの事実です。取れなかった件数は nil です。
+type Event struct {
+	CaseID        string `json:"caseId"`
+	SubCaseID     string `json:"subCaseId"`
+	Attempt       int    `json:"attempt"`
+	TxSeq         int    `json:"txSeq,omitempty"`
+	ConnSeq       int    `json:"connSeq"`
+	OpSeq         int    `json:"opSeq"`
+	BatchSeq      int    `json:"batchSeq,omitempty"`
+	EventSeq      int    `json:"eventSeq"`
+	Kind          string `json:"kind"`
+	SQLShape      string `json:"sqlShape,omitempty"`
+	BindCount     int    `json:"bindCount,omitempty"`
+	RowsAffected  *int64 `json:"rowsAffected,omitempty"`
+	RowsReturned  *int64 `json:"rowsReturned,omitempty"`
+	BusinessCount *int64 `json:"businessCount,omitempty"`
+	SQLState      string `json:"sqlState,omitempty"`
+	Outcome       string `json:"outcome,omitempty"`
+	Evidence      string `json:"evidence,omitempty"`
+}
+
+// Span は、操作に対応する span です。
+type Span struct {
+	OpSeq    int    `json:"opSeq"`
+	BatchSeq int    `json:"batchSeq,omitempty"`
+	Kind     string `json:"kind"`
+	Parent   string `json:"parent"`
+	Ended    bool   `json:"ended"`
+}
+
+// EndNotice は、ドライバーが 1 つの操作の終わりを通知した回数です。操作の数には使いません。
+type EndNotice struct {
+	OpSeq int `json:"opSeq"`
+	Count int `json:"count"`
+}
+
+// Record は、1 つの区間で観測したものです。
+type Record struct {
+	CaseID     string         `json:"caseId"`
+	SubCaseID  string         `json:"subCaseId"`
+	Observers  []string       `json:"observers"`
+	Events     []Event        `json:"events"`
+	Spans      []Span         `json:"spans"`
+	EndNotices []EndNotice    `json:"endNotices"`
+	Decision   string         `json:"decision"`
+	Rows       map[string]int `json:"rows,omitempty"`
+	Facts      map[string]any `json:"facts,omitempty"`
+}
+
+// Counts は、互いに混ぜない数え方ごとの件数です。
+type Counts struct {
+	Calls        int `json:"calls"`
+	Reached      int `json:"reached"`
+	Executed     int `json:"executed"`
+	Business     int `json:"business"`
+	Undetermined int `json:"undetermined"`
+}
+
+type position struct{ op, batch int }
+
+// CountOf は、events を数えます。届いた証拠が無い文は、結果が不明でも Reached と Executed に入れず、
+// 送っていないと言えるものを除いて Undetermined に数えます。
+func CountOf(events []Event) Counts {
+	var c Counts
+	statements := map[position]bool{}
+	reached := map[position]bool{}
+	excused := map[position]bool{}
+	for _, e := range events {
+		at := position{e.OpSeq, e.BatchSeq}
+		switch e.Kind {
+		case KindCall:
+			if e.BatchSeq == 0 {
+				c.Calls++
+			}
+			if e.SQLShape != "" {
+				statements[at] = true
+				if !txControl[e.SQLShape] {
+					c.Business++
+				}
+			}
+		case KindReached:
+			reached[at] = true
+			if e.Evidence == EvidenceStatementLog {
+				c.Executed++
+			}
+		case KindResult:
+			excused[at] = e.Outcome == OutcomeNotSent || e.Outcome == OutcomeNotExecuted
+		}
+	}
+	c.Reached = len(reached)
+	for at := range statements {
+		if !reached[at] && !excused[at] {
+			c.Undetermined++
+		}
+	}
+	return c
+}
