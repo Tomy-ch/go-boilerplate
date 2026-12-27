@@ -107,7 +107,8 @@ func TestConfigIsLoadedOnlyByEntrypoints(t *testing.T) {
 
 // TestConfigIsPassedByValue は、設定の公開の型（Config と、名前が Config で終わる型）の名前の直前に * を書いた所が、
 // config と、それを使う production code に無いことを機械検証する。
-// 字句だけを見るため、型の別名や括弧を挟んだポインタと、型を書かずに作るポインタ（&cfg）は見つけられない。
+// 字句だけを見るため、型の別名や括弧を挟んだポインタ、型を書かずに作るポインタ（&cfg）、cmd と scripts で config を
+// 別名で import したファイルは見つけられない。逆に、同じ名前の変数の参照外しも違反に数える。
 func TestConfigIsPassedByValue(t *testing.T) {
 	t.Parallel()
 
@@ -138,7 +139,8 @@ func TestConfigIsPassedByValue(t *testing.T) {
 }
 
 // TestConfigGettersReturnNoMap は、config の公開のメソッドの戻り値の型に map と書かれていないことを機械検証する。
-// 字句だけを見るため、map に名前を付けた型を返すメソッドは見つけられない。
+// 引数の後から最初の { までの字句だけを見るため、map に名前を付けた型と、無名の struct や interface より後ろの map は
+// 見つけられない。逆に、map を受け取る関数を返すメソッドも違反に数える。
 func TestConfigGettersReturnNoMap(t *testing.T) {
 	t.Parallel()
 
