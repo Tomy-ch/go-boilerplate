@@ -199,34 +199,37 @@ type usecase struct {
 	discontinueImpactQuery query.DiscontinueImpactQueryService
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	Txm                    tx.Manager
+	Repo                   product.Repository
+	CategoryRepo           category.Repository
+	StatusRepo             status.Repository
+	Storage                objectstorage.Storage
+	Authorizer             authz.Authorizer
+	Clock                  clock.Clock
+	MaxUploadBytes         int64
+	PurchaseRepo           purchase.Repository
+	DiscontinueCmd         command.CommandService
+	DiscontinueImpactQuery query.DiscontinueImpactQueryService
+	Tracer                 observability.TracerFactory
+}
+
 // New は、商品に関するユースケース実装を生成します。
-func New(
-	txm tx.Manager,
-	repo product.Repository,
-	categoryRepo category.Repository,
-	statusRepo status.Repository,
-	storage objectstorage.Storage,
-	authorizer authz.Authorizer,
-	clk clock.Clock,
-	maxUploadBytes int64,
-	purchaseRepo purchase.Repository,
-	discontinueCmd command.CommandService,
-	discontinueImpactQuery query.DiscontinueImpactQueryService,
-	tf observability.TracerFactory,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		tracer:                 tf.Usecase(),
-		txm:                    txm,
-		repo:                   repo,
-		categoryRepo:           categoryRepo,
-		statusRepo:             statusRepo,
-		storage:                storage,
-		authorizer:             authorizer,
-		clock:                  clk,
-		maxUploadBytes:         maxUploadBytes,
-		purchaseRepo:           purchaseRepo,
-		discontinueCmd:         discontinueCmd,
-		discontinueImpactQuery: discontinueImpactQuery,
+		tracer:                 deps.Tracer.Usecase(),
+		txm:                    deps.Txm,
+		repo:                   deps.Repo,
+		categoryRepo:           deps.CategoryRepo,
+		statusRepo:             deps.StatusRepo,
+		storage:                deps.Storage,
+		authorizer:             deps.Authorizer,
+		clock:                  deps.Clock,
+		maxUploadBytes:         deps.MaxUploadBytes,
+		purchaseRepo:           deps.PurchaseRepo,
+		discontinueCmd:         deps.DiscontinueCmd,
+		discontinueImpactQuery: deps.DiscontinueImpactQuery,
 	}
 }
 

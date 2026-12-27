@@ -129,10 +129,20 @@ func TestNew(t *testing.T) {
 			discontinueCmd:         discontinueCmd,
 			discontinueImpactQuery: impactQuery,
 		}
-		actual := New(
-			txm, repo, categoryRepo, statusRepo, storage, authorizer, clk, 5242880,
-			purchaseRepo, discontinueCmd, impactQuery, tf,
-		)
+		actual := New(Deps{
+			Txm:                    txm,
+			Repo:                   repo,
+			CategoryRepo:           categoryRepo,
+			StatusRepo:             statusRepo,
+			Storage:                storage,
+			Authorizer:             authorizer,
+			Clock:                  clk,
+			MaxUploadBytes:         5242880,
+			PurchaseRepo:           purchaseRepo,
+			DiscontinueCmd:         discontinueCmd,
+			DiscontinueImpactQuery: impactQuery,
+			Tracer:                 tf,
+		})
 
 		assert.Equal(t, expected, actual)
 	})

@@ -224,32 +224,35 @@ type purchaseDraft struct {
 	productIDs []uuid.UUID
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	Txm         tx.Manager
+	Repo        purchase.Repository
+	ProductRepo product.Repository
+	CouponRepo  coupon.Repository
+	UserLock    user.LockRepository
+	DetailQS    query.PurchaseDetailQueryService
+	FeedQS      query.PurchaseFeedQueryService
+	Emit        outbox.EmitUsecase
+	Clock       clock.Clock
+	Authorizer  authz.Authorizer
+	Tracer      observability.TracerFactory
+}
+
 // New は、購入ユースケースを生成します。
-func New(
-	txm tx.Manager,
-	repo purchase.Repository,
-	productRepo product.Repository,
-	couponRepo coupon.Repository,
-	userLock user.LockRepository,
-	detailQS query.PurchaseDetailQueryService,
-	feedQS query.PurchaseFeedQueryService,
-	emit outbox.EmitUsecase,
-	clock clock.Clock,
-	authorizer authz.Authorizer,
-	tf observability.TracerFactory,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		tracer:      tf.Usecase(),
-		txm:         txm,
-		repo:        repo,
-		productRepo: productRepo,
-		couponRepo:  couponRepo,
-		userLock:    userLock,
-		detailQS:    detailQS,
-		feedQS:      feedQS,
-		emit:        emit,
-		clock:       clock,
-		authorizer:  authorizer,
+		tracer:      deps.Tracer.Usecase(),
+		txm:         deps.Txm,
+		repo:        deps.Repo,
+		productRepo: deps.ProductRepo,
+		couponRepo:  deps.CouponRepo,
+		userLock:    deps.UserLock,
+		detailQS:    deps.DetailQS,
+		feedQS:      deps.FeedQS,
+		emit:        deps.Emit,
+		clock:       deps.Clock,
+		authorizer:  deps.Authorizer,
 	}
 }
 
