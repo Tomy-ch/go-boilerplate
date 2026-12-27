@@ -15,8 +15,14 @@ import (
 
 const loggerName = "job.Hooks"
 
+// StopGrace は、プロセスの停止の猶予のうち、ジョブの起動が使う部分です。
+type StopGrace interface {
+	// StopRequested は、停止を求められていれば、ジョブを開始せずに片付ける理由を返します。求められていなければ nil です。
+	StopRequested() error
+}
+
 // RegisterJobHooks は、起動時にジョブを開始し、停止時に実行 context をキャンセルして
-// 停止の猶予の範囲で完了を待つフックを登録します。
+// 停止の猶予の範囲で完了を待つフックを登録します。開始の直前に停止を求められていれば、ジョブを開始せず、その理由を返します。
 func RegisterJobHooks(
 	reg lifecycle.Registrar,
 	sd shutdowner.Shutdowner,
@@ -24,9 +30,11 @@ func RegisterJobHooks(
 	logger logging.Logger,
 	osCfg config.OperatingSystemConfig,
 	state job.State,
+	grace StopGrace,
 ) {
 	lifecycle.SupervisedRunner{
-		Body: func(ctx context.Context) { runJobAndShutdown(ctx, sd, runner, logger, osCfg, state) },
+		OnStartAux: func(context.Context) error { return grace.StopRequested() },
+		Body:       func(ctx context.Context) { runJobAndShutdown(ctx, sd, runner, logger, osCfg, state) },
 	}.Register(reg)
 }
 
@@ -60,7 +68,7 @@ func runJobAndShutdown(
 	shutdown(jobCtx, sd, logger)
 }
 
-// shutdown は、ジョブ完了後のアプリ停止を要求し、失敗時はジョブ系のログ様式に合わせて記録します。
+// shutdown は、アプリ停止を要求し、失敗時はジョブ系のログ様式に合わせて記録します。
 func shutdown(ctx context.Context, sd shutdowner.Shutdowner, logger logging.Logger) {
 	if err := sd.Shutdown(); err != nil {
 		logger.Named(loggerName).Error(
