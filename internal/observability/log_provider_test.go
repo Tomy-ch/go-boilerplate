@@ -247,7 +247,7 @@ func Test_ensureOTLPPath(t *testing.T) {
 
 // correlations は、記録ごとの本文、標準の相関欄、相関に関わる属性を、受け取った順に返します。
 func correlations(rendered string) [][]string {
-	records := strings.Split(rendered, "scope=")[1:]
+	records := strings.Split("\n"+rendered, "\nscope=")[1:]
 	got := make([][]string, 0, len(records))
 	for _, record := range records {
 		var parts []string
@@ -317,7 +317,9 @@ func TestLogCoreCorrelation(t *testing.T) {
 
 			var nilCtx context.Context
 			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
-			field := logging.Any("other", withFlags(ctx, trace.FlagsRandom))
+			field := logging.Any("other", trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+				TraceID: trace.TraceID{15: 2}, SpanID: trace.SpanID{7: 3}, TraceFlags: trace.FlagsRandom,
+			})))
 			l.Info(ctx, "span", field)
 			l.Info(context.Background(), "no span", field)
 			l.Info(nilCtx, "nil", field)
@@ -325,7 +327,7 @@ func TestLogCoreCorrelation(t *testing.T) {
 			assert.Equal(t, [][]string{
 				{"span", sampled, traceAttr, spanAttr},
 				{"no span", noSpan},
-				{"nil", ids + "02"},
+				{"nil", "trace_id=00000000000000000000000000000002 span_id=0000000000000003 flags=02"},
 			}, correlations(rec.Render()))
 		})
 
@@ -345,7 +347,8 @@ func TestLogCoreCorrelation(t *testing.T) {
 
 			_, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
 			lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(
-				rec, sdklog.WithMaxQueueSize(1), sdklog.WithExportMaxBatchSize(1),
+				rec, sdklog.WithMaxQueueSize(2), sdklog.WithExportMaxBatchSize(2),
+				sdklog.WithExportInterval(time.Hour), sdklog.WithExportTimeout(10*time.Second),
 			)))
 			t.Cleanup(func() { shutdownLoggerProvider(t, lp) })
 			base, _ := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, logTime())

@@ -148,6 +148,8 @@ func TestWithCore(t *testing.T) {
 			require.Equal(t, 1, extraLogs.Len())
 			assert.Equal(t, want, baseLogs.All()[0].Context)
 			assert.Equal(t, want, extraLogs.All()[0].Context)
+			assert.Same(t, ctx, baseLogs.All()[0].Context[1].Interface)
+			assert.Same(t, ctx, extraLogs.All()[0].Context[1].Interface)
 		})
 
 		t.Run("coreがnilなら元のcoreへctxを渡さない", func(t *testing.T) {
@@ -166,8 +168,9 @@ func TestWithCore(t *testing.T) {
 			got := renderWithCore(t, newJSONLogger, nil, zapcore.NewNopCore())
 
 			assert.Contains(t, got[0], "項目なし")
+			assert.Contains(t, got[0], "項目と自動のstacktraceあり")
 			assert.Contains(t, got[0], `"key":"value"`)
-			assert.Contains(t, got[0], "logging.renderWithCore")
+			assert.Contains(t, got[0], `"stacktrace":["go-boilerplate/internal/logging.renderWithCore",`)
 			assert.Equal(t, got[0], got[1])
 		})
 
@@ -177,8 +180,8 @@ func TestWithCore(t *testing.T) {
 			got := renderWithCore(t, newConsoleLogger, nil, zapcore.NewNopCore())
 
 			assert.Contains(t, got[0], "項目なし")
-			assert.Contains(t, got[0], `{"key": "value"}`)
-			assert.Contains(t, got[0], "logging.renderWithCore")
+			assert.Contains(t, got[0], "項目と自動のstacktraceあり")
+			assert.Contains(t, got[0], "{\"key\": \"value\"}\ngo-boilerplate/internal/logging.renderWithCore\n")
 			assert.Equal(t, got[0], got[1])
 		})
 	})

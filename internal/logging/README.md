@@ -85,7 +85,8 @@ A `Logger` with an additional core also passes the `ctx` of each log call, as a 
 cores that write the entry. The JSON and console encoders ignore that field, so their output does
 not change, but a core that reads the fields directly can see the values in the `ctx`. The
 `otelzap` core uses it to fill the standard trace fields of the OTLP record (trace ID, span ID,
-trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`.
+trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`; if it
+has no span, those fields stay empty.
 
 This is the connection point for OpenTelemetry log export: `internal/observability`
 provides `NewLogCore`, which returns an `otelzap` core bridging zap logs to OTLP when

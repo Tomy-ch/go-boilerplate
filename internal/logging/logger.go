@@ -148,7 +148,7 @@ func (l *logger) Error(ctx context.Context, msg string, fields ...*Field) {
 }
 
 // fieldsForWrite は、core へ渡す項目を組み立てる。
-// otelzap は最後に見つけた ctx を使うため、呼び出しの ctx は fields より後ろに置く。
+// otelzap は項目の値のうち最後の context.Context を使うため、呼び出しの ctx は fields より後ろに置く。
 func (l *logger) fieldsForWrite(ctx context.Context, fields []*Field) []zap.Field {
 	zfs := l.convertFields(l.injectTrace(ctx, fields))
 	if !l.passCtx {
