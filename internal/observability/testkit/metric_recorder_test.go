@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -65,6 +66,31 @@ func TestMetricRecorder_MeterProvider(t *testing.T) {
 
 			assert.Equal(t, "scope count Sum[int64] monotonic=true CumulativeTemporality unit=\"\" desc=\"\"\n"+
 				"  {} value=2\n", rec.Render(t))
+		})
+	})
+}
+
+// TestMetricRecorder_InstallGlobal は、OTel の global を差し替えるため直列に実行します。
+func TestMetricRecorder_InstallGlobal(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("終了までglobalへの計上を受け取り、終了後に元へ戻す", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			PreserveGlobalProviders(t)
+			before := otel.GetMeterProvider()
+
+			installed := t.Run("差し替え", func(t *testing.T) {
+				t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+				rec := NewMetricRecorder(t)
+				rec.InstallGlobal(t)
+				c, err := otel.GetMeterProvider().Meter("scope").Int64Counter("count")
+				require.NoError(t, err)
+				c.Add(context.Background(), 2)
+
+				assert.Contains(t, rec.Render(t), "  {} value=2\n")
+			})
+
+			require.True(t, installed)
+			assert.Equal(t, before, otel.GetMeterProvider())
 		})
 	})
 }

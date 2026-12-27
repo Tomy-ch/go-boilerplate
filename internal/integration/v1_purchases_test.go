@@ -123,8 +123,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 			status, spans := post(t, 0, "invalid key")
 
 			require.Equal(t, http.StatusBadRequest, status)
-			assert.Equal(t, `1 "POST /v1/purchases" kind=server `+
-				`status=Error:"Idempotency-Key must contain only printable ASCII characters: invalid argument" `+
+			assert.Equal(t, `1 "POST /v1/purchases" kind=server status=Unset:"" `+
 				`scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none`+"\n", spans)
 		})
 	})

@@ -16,9 +16,11 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/handler/health"
 	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
+	"go-boilerplate/internal/controller/httpstack/errorhandler"
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
+	mock_redmetrics "go-boilerplate/internal/controller/httpstack/redmetrics/mock"
 	"go-boilerplate/internal/di/server/extension"
 	"go-boilerplate/internal/di/server/extension/inbound"
 	"go-boilerplate/internal/di/server/extension/instrumentation"
@@ -62,9 +64,13 @@ var (
 
 type failingBinder struct{}
 
+type exposeDetails struct{}
+
 func (failingBinder) Bind(*echo.Context, any) error {
 	return echo.NewHTTPError(http.StatusBadRequest, "synthetic bind failure")
 }
+
+func (exposeDetails) Allows(*http.Request) bool { return true }
 
 // tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
 func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *testkit.SpanRecorder) {
@@ -277,6 +283,97 @@ func TestSignInSpans(t *testing.T) {
 
 			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 			assert.Equal(t, expandSizes(signInPanicSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
+		})
+	})
+}
+
+// TestErrorResponseStatus は、OTel の global を差し替えるため直列に実行します。
+func TestErrorResponseStatus(t *testing.T) {
+	const path = "/example"
+	recorded := regexp.MustCompile(
+		`(?m)^\S+ (http\.server\.\S+) .*\n  \{.*http\.response\.status_code=INT64:"(\d+)".*\} count=1 `,
+	)
+	serve := func(t *testing.T, failure error, status int, statusClass string) (*http.Response, string) {
+		t.Helper()
+
+		spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
+		spans.InstallGlobal(t, observability.NewTextMapPropagator())
+		metrics.InstallGlobal(t)
+		red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+		red.EXPECT().Observe(http.MethodPost, path, status, statusClass, gomock.Any())
+		spec, err := validator.GetValidator()
+		require.NoError(t, err)
+		cfg := config.MockConfigForTest(t)
+		obsCfg, lf := config.NewObservabilityConfig(cfg), logging.NewTestLogFieldBuilder(t)
+		logger, logs := logging.NewObservedTestLogger(t)
+
+		e := echo.New()
+		require.NoError(t, extension.ApplyPreMiddlewares(e, logger, []extension.PreMiddleware{
+			inbound.TimeoutPreMiddleware(config.NewServerConfig(cfg)).Middleware,
+		}))
+		UseAppErrorHandlerWithLogger(t, e, logger,
+			instrumentation.LoggingMiddleware(logger, lf, redaction.FromSpec(spec)).Middleware,
+			instrumentation.HTTPRedMetricsMiddleware(red).Middleware,
+			instrumentation.ObservabilityMiddleware(obsCfg).Middleware,
+		)
+		errorhandler.New(e, errorhandler.NewPolicies(exposeDetails{}, nil, redaction.FromSpec(spec)), logger, lf, obsCfg)
+		e.POST(path, func(*echo.Context) error { return failure })
+		srv := StartServer(t, e)
+
+		res := srv.Do(http.MethodPost, path, http.NoBody, echo.MIMEApplicationJSON, nil)
+
+		handled := logs.FilterMessage("request handled").All()
+		require.Len(t, handled, 1)
+		assert.EqualValues(t, status, handled[0].ContextMap()[logging.StatusKey])
+		code := strconv.Itoa(status)
+		measured := metrics.Render(t, "http.server.request.duration")
+		assert.Equal(t, 3, strings.Count(measured, "\n  {"))
+		points := map[string]string{}
+		for _, m := range recorded.FindAllStringSubmatch(measured, -1) {
+			points[m[1]] = m[2]
+		}
+		assert.Equal(t, map[string]string{
+			"http.server.request.duration":   code,
+			"http.server.request.body.size":  code,
+			"http.server.response.body.size": code,
+		}, points)
+		rendered := spans.Render()
+		assert.Contains(t, rendered, `http.response.status_code=INT64:"`+code+`"`)
+
+		return res, rendered
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("4xxのステータスが全信号で一致し応答の内容を保つ", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			meta := apperror.NewMeta("EXAMPLE_CONFLICT", "exampleField").WithMessage("example message")
+
+			res, spans := serve(t, apperror.WithMeta(apperror.ErrConflict, meta), http.StatusConflict, "4xx")
+
+			body := AssertErrorResponseBody(t, res, http.StatusConflict)
+			assert.Equal(t, "EXAMPLE_CONFLICT", body.Code)
+			assert.Equal(t, "example message", body.Message)
+			require.NotNil(t, body.Details)
+			assert.Equal(t, []string{"exampleField"}, *body.Details)
+			assert.Contains(t, spans, ` kind=server status=Unset:"" `)
+		})
+
+		t.Run("5xxのステータスが全信号で一致する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+
+			res, spans := serve(t, apperror.ErrUnavailable, http.StatusServiceUnavailable, "5xx")
+
+			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
+			assert.Contains(t, spans, ` kind=server status=Error:"service unavailable" `)
+		})
+
+		t.Run("deadline超過の503が全信号で一致する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+
+			res, spans := serve(t, context.DeadlineExceeded, http.StatusServiceUnavailable, "5xx")
+
+			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
+			assert.Contains(t, spans, ` kind=server status=Error:"context deadline exceeded" `)
 		})
 	})
 }
