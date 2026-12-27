@@ -11,6 +11,7 @@ import (
 	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -25,7 +26,7 @@ type EngineIn struct {
 	Workers []workerboundary.Worker `group:"workers"`
 	Config  *config.WorkerConfig
 	TF      observability.TracerFactory
-	Metrics *observability.WorkerMetrics
+	Metrics *otelmetrics.WorkerMetrics
 	Logger  logging.Logger
 }
 

@@ -334,6 +334,8 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 func Test_usecase_GetDiscontinueImpact(t *testing.T) {
 	t.Parallel()
 
+	now := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -347,8 +349,9 @@ func Test_usecase_GetDiscontinueImpact(t *testing.T) {
 				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
 				Return(nil)
 			deps.repo.EXPECT().FindByID(gomock.Any(), entity.ID()).Return(entity, nil)
+			deps.clock.EXPECT().Now().Return(now)
 			deps.impactQuery.EXPECT().
-				EstimateDiscontinueImpact(gomock.Any(), entity.ID()).
+				EstimateDiscontinueImpact(gomock.Any(), entity.ID(), now).
 				Return(query.DiscontinueImpactReadModel{
 					AffectedCartCount: 12, AffectedUserCount: 9, InProgressPurchaseCount: 2,
 				}, nil)
@@ -405,8 +408,9 @@ func Test_usecase_GetDiscontinueImpact(t *testing.T) {
 				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
 				Return(nil)
 			deps.repo.EXPECT().FindByID(gomock.Any(), entity.ID()).Return(entity, nil)
+			deps.clock.EXPECT().Now().Return(now)
 			deps.impactQuery.EXPECT().
-				EstimateDiscontinueImpact(gomock.Any(), entity.ID()).
+				EstimateDiscontinueImpact(gomock.Any(), entity.ID(), now).
 				Return(query.DiscontinueImpactReadModel{}, apperror.ErrCanceled)
 
 			_, err := u.GetDiscontinueImpact(t.Context(), &auth.Authn{}, entity.ID())

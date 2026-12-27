@@ -24,6 +24,7 @@ import (
 	"go-boilerplate/internal/infrastructure/realtimesecret"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -102,7 +103,7 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 	seedEvents(log, 1)
 
 	registry := stream.NewRegistry(ucrealtime.NewReplayer(log, tf), newSSESleeper(), logger, tf,
-		observability.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(log), stream.Settings{})
+		otelmetrics.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(log), stream.Settings{})
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,

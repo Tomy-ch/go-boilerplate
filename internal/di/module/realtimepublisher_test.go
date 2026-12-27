@@ -9,6 +9,7 @@ import (
 	gomock "go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 )
@@ -52,5 +53,5 @@ func Test_provideRealtimePublisher(t *testing.T) {
 
 	log := mock_realtime.NewMockEventLogStore(gomock.NewController(t))
 	assert.NotNil(t, provideRealtimePublisher(log, testFanout(t),
-		observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t)))
+		observability.NewNoopTracerFactory(t), otelmetrics.NewNoopRealtimeMetrics(t)))
 }

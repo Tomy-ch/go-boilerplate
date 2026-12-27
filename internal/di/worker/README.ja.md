@@ -37,7 +37,7 @@ flowchart TB
 
 ```go
 fx.Provide(
-    observability.NewWorkerMetrics,
+    otelmetrics.NewWorkerMetrics,
     worker.ProvideEngine,
     workercontroller.NewState,
     provideQueueStatsCollector,           // queue depth / DLQ メトリクス収集器

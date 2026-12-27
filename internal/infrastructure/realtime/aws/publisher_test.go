@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	mock_aws "go-boilerplate/internal/infrastructure/realtime/aws/mock"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
@@ -26,7 +27,7 @@ func newPublisher(t *testing.T) (publisherbndry.Publisher, *mock_realtime.MockEv
 	log := mock_realtime.NewMockEventLogStore(ctrl)
 	snsAPI := mock_aws.NewMockSNSAPI(ctrl)
 
-	return NewPublisher(log, snsAPI, testTopicARN, observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t)), log, snsAPI
+	return NewPublisher(log, snsAPI, testTopicARN, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopRealtimeMetrics(t)), log, snsAPI
 }
 
 // outboxMessage は、eventID の event を payload に持つ outbox message を返します。eventID が空なら payload の eventId を省きます。
@@ -256,14 +257,14 @@ func Test_appendResult(t *testing.T) {
 			t.Parallel()
 
 			// 「既に誰かが書いた」を substrate の失敗と混ぜると、再送の冪等成功が障害に見える。
-			assert.Equal(t, observability.RealtimeResultConflict, appendResult(rt.ErrSequenceConflict))
+			assert.Equal(t, otelmetrics.RealtimeResultConflict, appendResult(rt.ErrSequenceConflict))
 		})
 
 		t.Run("それ以外の失敗は error として数える", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, observability.RealtimeResultError, appendResult(rt.ErrInvalidEvent))
-			assert.Equal(t, observability.RealtimeResultError, appendResult(apperror.ErrUnavailable))
+			assert.Equal(t, otelmetrics.RealtimeResultError, appendResult(rt.ErrInvalidEvent))
+			assert.Equal(t, otelmetrics.RealtimeResultError, appendResult(apperror.ErrUnavailable))
 		})
 	})
 }

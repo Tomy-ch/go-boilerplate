@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/evidence"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
 	pkgfs "go-boilerplate/pkg/fs"
@@ -138,7 +139,7 @@ func observeAdapters(t *testing.T, env *txpocAdapterEnv, err error) adapterObser
 	w := txpocWorker{cons: f, handler: txpocHandler(func(context.Context, bw.Message) error { return err })}
 	eng, nerr := controllerworker.New([]bw.Worker{w},
 		controllerworker.Settings{Concurrency: 1, MaxInFlight: 1, BatchSize: 1, DrainTimeout: time.Second},
-		observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logging.NewTestLogger(t))
+		observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logging.NewTestLogger(t))
 	require.NoError(t, nerr)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

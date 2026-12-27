@@ -14,6 +14,7 @@ import (
 	mock_ctrlrealtime "go-boilerplate/internal/controller/realtime/mock"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
@@ -90,7 +91,7 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		Sleeper:     m.sleeper,
 		Logging:     log,
 		Tracer:      observability.NewNoopTracerFactory(t),
-		Metrics:     observability.NewNoopRealtimeMetrics(t),
+		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
 	}, set), m
 }
 
@@ -129,7 +130,7 @@ func TestNewEngine(t *testing.T) {
 				Sleeper:     mock_clock.NewMockSleeper(ctrl),
 				Logging:     logging.NewTestLogger(t),
 				Tracer:      observability.NewNoopTracerFactory(t),
-				Metrics:     observability.NewNoopRealtimeMetrics(t),
+				Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
 			}
 
 			e := NewEngine(deps, Settings{})

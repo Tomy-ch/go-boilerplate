@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/instancelease"
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/uuid"
@@ -26,7 +27,7 @@ func RealtimeCleanupModule() fx.Option {
 	return fx.Module("realtime-cleanup",
 		fx.Provide(
 			// 計装は MeterProvider だけを要求するので、Realtime の substrate を graph に載せません。
-			observability.NewRealtimeMetrics,
+			otelmetrics.NewRealtimeMetrics,
 			provideOrphanSweeperFactory,
 		),
 		provideJobs(orphancleanup.New),

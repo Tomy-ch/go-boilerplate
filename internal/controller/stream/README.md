@@ -110,7 +110,7 @@ head row is visible to the relay, not to a connection.
 negative value falls back to the default, so a graph that builds `Settings` itself still gets a bounded
 instance.
 
-The package records the connection, replay and delivery halves of `observability.RealtimeMetrics`
+The package records the connection, replay and delivery halves of `otelmetrics.RealtimeMetrics`
 (`realtime.connections.*`, `realtime.replay.*`, `realtime.delivery.latency_ms`). Two counts that look
 interchangeable are deliberately separate: `active` follows membership of the index, while `accepted`
 counts only connections whose response was committed — a connection can enter the index and still be
@@ -169,7 +169,7 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
 - **The instrumentation call sites are pinned here, not left to an integration test.** This package
   decides *when* a Realtime metric is recorded and *with which* label — the refusal reason, the
   replay trigger, the connection counted at registration versus at commit — and those are contracts
-  of this layer. `observability.NewObservedRealtimeMetrics` reads the recorded values back, so a
+  of this layer. `otelmetrics.NewObservedRealtimeMetrics` reads the recorded values back, so a
   subtest asserts the label and the count directly; `CounterValue` returns `-1` for an absent series
   so "never recorded" stays distinguishable from "recorded zero". An integration test sees only the
   aggregate and cannot tell a missing call from one made with the wrong reason.

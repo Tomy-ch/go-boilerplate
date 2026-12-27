@@ -1,19 +1,19 @@
 {
-  "baseCommit": "ec479ea11f23",
+  "baseCommit": "100413b57dd5",
   "source": "database/dml/**/*.sql",
   "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
   "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
   "comparisonFacts": {
-    "sqlFiles": 114,
-    "namedQueries": 152,
+    "sqlFiles": 112,
+    "namedQueries": 150,
     "byArea": {
-      "command_service": 4,
-      "query_service": 17,
+      "command_service": 3,
+      "query_service": 16,
       "repository": 115,
       "system_cqrs": 16
     },
     "byCategory": {
-      "M1": 136,
+      "M1": 134,
       "M2": 16
     },
     "note": "件数は比較元の事実であり、合格条件ではない。合格条件は再抽出した (file, name) との双方向の差分 0 件・重複 0 件"
@@ -34,15 +34,8 @@
       "category": "M1"
     },
     {
-      "file": "database/dml/command_service/product/count_discontinue_affected_carts.sql",
-      "name": "CountDiscontinueAffectedCarts",
-      "kind": ":one",
-      "area": "command_service",
-      "category": "M1"
-    },
-    {
-      "file": "database/dml/command_service/product/select_discontinue_coupon_recipients.sql",
-      "name": "SelectDiscontinueCouponRecipients",
+      "file": "database/dml/command_service/product/select_discontinue_affected_carts.sql",
+      "name": "SelectDiscontinueAffectedCarts",
       "kind": ":many",
       "area": "command_service",
       "category": "M1"
@@ -62,8 +55,8 @@
       "category": "M1"
     },
     {
-      "file": "database/dml/query_service/product/count_discontinue_impact_carts.sql",
-      "name": "CountDiscontinueImpactCarts",
+      "file": "database/dml/query_service/product/count_discontinue_impact_carts_and_users.sql",
+      "name": "CountDiscontinueImpactCartsAndUsers",
       "kind": ":one",
       "area": "query_service",
       "category": "M1"
@@ -71,13 +64,6 @@
     {
       "file": "database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql",
       "name": "CountDiscontinueImpactInProgressPurchases",
-      "kind": ":one",
-      "area": "query_service",
-      "category": "M1"
-    },
-    {
-      "file": "database/dml/query_service/product/count_discontinue_impact_users.sql",
-      "name": "CountDiscontinueImpactUsers",
       "kind": ":one",
       "area": "query_service",
       "category": "M1"

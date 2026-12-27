@@ -13,6 +13,7 @@ import (
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
 )
 
@@ -24,7 +25,7 @@ func newTestEngine(t *testing.T, log logging.Logger) *workerengine.Engine {
 		nil,
 		workerengine.Settings{},
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopWorkerMetrics(t),
+		otelmetrics.NewNoopWorkerMetrics(t),
 		log,
 	)
 	require.NoError(t, err)
