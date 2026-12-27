@@ -861,7 +861,6 @@ func Test_client_doWithRetry(t *testing.T) {
 
 			initial := min(retryBudgetMaxTokens, retryBudgetInitialTokens+profile.RetryBudgetRatio)
 			retriesPerformed := hits.Load() - 1
-			// 残量 = 初期在庫 - 実施 retry 数。旧実装は打ち切り分も消費して残量が 1 少なくなる。
 			assert.InDelta(t, initial-float64(retriesPerformed)*retryBudgetRetryCost, c.budget.tokens[ds], 1e-9)
 		})
 
