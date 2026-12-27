@@ -16,7 +16,7 @@ import (
 // 注入後スライスの容量見積もりに使う。
 const traceFieldCount = 2
 
-// ownCallerSkip は、Logger の出力メソッド自身の 1 フレーム分。
+// ownCallerSkip は、出力メソッド自身のフレーム数。出力メソッドと zap の Check の間に関数を挟むと、この数もずれる。
 const ownCallerSkip = 1
 
 // LogCore は、Logger に追加で Tee できるログ core の型です。

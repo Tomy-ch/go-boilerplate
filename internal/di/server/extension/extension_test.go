@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -173,10 +174,16 @@ func TestApplyConfigurators(t *testing.T) {
 
 			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
 
-			ApplyConfigurators(echo.New(), logger, []SrvCfg{{Name: "cfg", Config: func(*echo.Echo) {}}})
+			cfgs := []SrvCfg{{Name: "cfg", Config: func(*echo.Echo) {}}}
+
+			_, file, line, ok := runtime.Caller(0)
+			require.True(t, ok)
+			ApplyConfigurators(echo.New(), logger, cfgs)
+
 			require.Equal(t, 2, logs.Len())
 			for _, entry := range logs.All() {
-				assert.Regexp(t, `/extension\.TestApplyConfigurators\.`, entry.Caller.Function)
+				assert.Equal(t, file, entry.Caller.File)
+				assert.Equal(t, line+2, entry.Caller.Line)
 			}
 		})
 	})

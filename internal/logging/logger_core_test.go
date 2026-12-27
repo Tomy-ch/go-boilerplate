@@ -19,10 +19,15 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-var (
-	jsonPosition    = regexp.MustCompile(`"caller":"([^"]+)","msg":"([^"]+)"`)
-	consolePosition = regexp.MustCompile(`\t(\S+\.go:\d+)\t(\S+\.go:\d+)`)
-)
+// consoleEntry は、console の 1 行からレベル、caller、msg を取り出します。
+var consoleEntry = regexp.MustCompile(`(?m)^\S+\t\x1b\[\d+m([A-Z]+)\x1b\[0m\t(?:child\t)?(\S+)\t(.+)$`)
+
+// loggedEntry は、出力から取り出した 1 件のログです。
+type loggedEntry struct {
+	Level  string `json:"level"`
+	Caller string `json:"caller"`
+	Msg    string `json:"msg"`
+}
 
 // sourceLine は、これを呼び出した行を、ログの caller と同じ表記で返します。
 func sourceLine() string {
@@ -35,32 +40,36 @@ func infoThroughWrapper(l Logger, msg string) { l.CallerSkip(1).Info(context.Bac
 
 func infoThroughTwoWrappers(l Logger, msg string) { infoThroughWrapper(l.CallerSkip(1), msg) }
 
-// logPositions は、呼び出した行を msg に入れたログを、レベルと派生の仕方を変えて出し、件数を返します。
-func logPositions(l Logger) int {
+// logPositions は、レベルと派生の仕方を変えて、呼び出した行と経路の名前を msg に入れたログを出します。
+func logPositions(l Logger) {
 	ctx := context.Background()
 
-	l.Debug(ctx, sourceLine())
-	l.Info(ctx, sourceLine())
-	l.Warn(ctx, sourceLine())
-	l.Error(ctx, sourceLine())
-	l.Named("child").Info(ctx, sourceLine())
-	infoThroughWrapper(l, sourceLine())
-	infoThroughTwoWrappers(l.Named("child"), sourceLine())
-	WithCore(l, zapcore.NewNopCore()).Info(ctx, sourceLine())
-	infoThroughWrapper(WithCore(l, zapcore.NewNopCore()).Named("child"), sourceLine())
-
-	return 9
+	l.Debug(ctx, sourceLine()+" debug")
+	l.Info(ctx, sourceLine()+" info")
+	l.Warn(ctx, sourceLine()+" warn")
+	l.Error(ctx, sourceLine()+" error")
+	l.Named("child").Info(ctx, sourceLine()+" named")
+	infoThroughWrapper(l, sourceLine()+" wrapper")
+	infoThroughTwoWrappers(l.Named("child"), sourceLine()+" two wrappers")
+	WithCore(l, zapcore.NewNopCore()).Info(ctx, sourceLine()+" core")
+	infoThroughWrapper(WithCore(l, zapcore.NewNopCore()).Named("child"), sourceLine()+" core wrapper")
 }
 
-// assertPositions は、pattern が拾う caller と msg の組が want 件あり、すべて同じ行を指すことを検証します。
-func assertPositions(t *testing.T, pattern *regexp.Regexp, out string, want int) {
+// assertPositions は、logPositions の全経路が 1 件ずつ期待するレベルで出て、caller がログを出した行を指すことを検証します。
+func assertPositions(t *testing.T, got []loggedEntry) {
 	t.Helper()
 
-	got := pattern.FindAllStringSubmatch(out, -1)
-	require.Len(t, got, want, out)
-	for _, m := range got {
-		assert.Equal(t, m[2], m[1])
+	routes := make([]string, 0, len(got))
+	for _, e := range got {
+		line, route, ok := strings.Cut(e.Msg, " ")
+		require.True(t, ok, e.Msg)
+		assert.Equal(t, line, e.Caller, route)
+		routes = append(routes, strings.ToLower(e.Level)+": "+route)
 	}
+	assert.Equal(t, []string{
+		"debug: debug", "info: info", "warn: warn", "error: error", "info: named",
+		"info: wrapper", "info: two wrappers", "info: core", "info: core wrapper",
+	}, routes)
 }
 
 func Test_mustOpenSink(t *testing.T) {
@@ -200,9 +209,15 @@ func Test_newJSONLogger(t *testing.T) {
 			t.Parallel()
 
 			var buf bytes.Buffer
-			want := logPositions(newJSONLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
+			logPositions(newJSONLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
 
-			assertPositions(t, jsonPosition, buf.String(), want)
+			var got []loggedEntry
+			for dec := json.NewDecoder(&buf); dec.More(); {
+				var e loggedEntry
+				require.NoError(t, dec.Decode(&e))
+				got = append(got, e)
+			}
+			assertPositions(t, got)
 		})
 	})
 }
@@ -228,9 +243,13 @@ func Test_newConsoleLogger(t *testing.T) {
 			t.Parallel()
 
 			var buf bytes.Buffer
-			want := logPositions(newConsoleLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
+			logPositions(newConsoleLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
 
-			assertPositions(t, consolePosition, buf.String(), want)
+			var got []loggedEntry
+			for _, m := range consoleEntry.FindAllStringSubmatch(buf.String(), -1) {
+				got = append(got, loggedEntry{Level: m[1], Caller: m[2], Msg: m[3]})
+			}
+			assertPositions(t, got)
 		})
 	})
 }

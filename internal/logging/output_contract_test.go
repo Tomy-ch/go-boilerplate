@@ -49,6 +49,8 @@ func correlate(context.Context) (string, string, bool) {
 	return "0102030405060708090a0b0c0d0e0f10", "0102030405060708", true
 }
 
+func errorThroughWrapper(ctx context.Context, l logging.Logger) { l.CallerSkip(1).Error(ctx, "stack") }
+
 // renderContract は、出力を期待値と比べる形へ描画します。ログを出した行の番号だけを伏せます。
 func renderContract(t *testing.T, out string) string {
 	t.Helper()
@@ -145,6 +147,16 @@ func TestLoggerOutputContract(t *testing.T) {
 			assert.True(t, strings.HasPrefix(lines[5],
 				`stacktrace=["go-boilerplate/internal/logging_test.TestLoggerOutputContract.`), lines[5])
 			assert.Equal(t, "---", lines[6])
+		})
+
+		t.Run("包みの段数を渡すと自動で付くstacktraceも包みを呼んだ関数から始まる", func(t *testing.T) {
+			t.Parallel()
+
+			l, out := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, contractTime())
+			errorThroughWrapper(ctx, l)
+
+			assert.Contains(t, renderContract(t, out()),
+				"\n"+`stacktrace=["go-boilerplate/internal/logging_test.TestLoggerOutputContract.`)
 		})
 
 		t.Run("無効なレベルは何も出さず相関IDの抽出も呼ばない", func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,15 +27,13 @@ var (
 	//go:embed testdata/log_core_builder.golden
 	logCoreBuilderGolden string
 
-	logSourcePath = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/observability/)`)
-	logSourceLine = regexp.MustCompile(`(code\.line\.number=INT64:")\d+`)
-	logSourceFunc = regexp.MustCompile(`(code\.function\.name=STRING:"[^"]*\.TestNewLogCore)[^"]*"`)
-	logStack      = regexp.MustCompile(
-		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability\.TestNewLogCore\..*"`,
+	logSource = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/observability/log_provider_test\.go"\n` +
+		`  code\.line\.number=INT64:")\d+("\n  code\.function\.name=STRING:"[^"]*\.TestNewLogCore)\.func[\d.]+"`)
+	logStack = regexp.MustCompile(
+		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability\.TestNewLogCore\.func[\d.]+\\n.*"`,
 	)
-	logPosition = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?` +
-		`  code\.file\.path=STRING:"([^"]+)"\n  code\.line\.number=INT64:"(\d+)"\n  code\.function\.name=STRING:"([^"]+)"`)
-	logStackTop = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
+	logSeverityBody = regexp.MustCompile(`severity=(\d+) .* body=STRING:"(.+)"\n`)
+	logStackTop     = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
 )
 
 // plainError は、書式化の拡張を持たない最小のエラーです。
@@ -55,11 +54,14 @@ func logTime() time.Time {
 	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
 }
 
-// sourcePosition は、これを呼び出したファイル、行、関数の名前を返します。
+// sourcePosition は、これを呼び出したファイル、行、関数の名前を、記録の位置の属性と同じ表記で返します。
 func sourcePosition() string {
 	pc, file, line, _ := runtime.Caller(1)
 
-	return fmt.Sprintf("%s:%d %s", file, line, runtime.FuncForPC(pc).Name())
+	return fmt.Sprintf(
+		"  code.file.path=STRING:%q\n  code.line.number=INT64:\"%d\"\n  code.function.name=STRING:%q\n",
+		file, line, runtime.FuncForPC(pc).Name(),
+	)
 }
 
 func infoThroughWrapper(ctx context.Context, l logging.Logger, msg string) {
@@ -85,9 +87,7 @@ func newRecordedLogger(t *testing.T, level logging.Level) (logging.Logger, conte
 
 // maskLogSource は、実行環境や行の移動で変わるソース位置と自動の stacktrace を伏せます。
 func maskLogSource(rendered string) string {
-	masked := logSourcePath.ReplaceAllString(rendered, "${1}<root>${2}")
-	masked = logSourceLine.ReplaceAllString(masked, "${1}<line>")
-	masked = logSourceFunc.ReplaceAllString(masked, `${1}<closure>"`)
+	masked := logSource.ReplaceAllString(rendered, `${1}<root>${2}<line>${3}<closure>"`)
 
 	return logStack.ReplaceAllString(masked, `${1}<stack>"`)
 }
@@ -316,18 +316,29 @@ func TestNewLogCore(t *testing.T) {
 			t.Parallel()
 
 			l, ctx, rec := newRecordedLogger(t, logging.LevelDebug())
-			l.Debug(ctx, sourcePosition())
-			l.Info(ctx, sourcePosition())
-			l.Warn(ctx, sourcePosition())
-			l.Error(ctx, sourcePosition())
-			l.Named("component").Info(ctx, sourcePosition())
-			infoThroughWrapper(ctx, l, sourcePosition())
+			at := map[string]string{}
+			mark := func(route, position string) string {
+				at[route] = position
 
-			got := logPosition.FindAllStringSubmatch(rec.Render(), -1)
-			require.Len(t, got, 6)
-			for _, m := range got {
-				assert.Equal(t, m[1], m[2]+":"+m[3]+" "+m[4])
+				return route
 			}
+			l.Debug(ctx, mark("debug", sourcePosition()))
+			l.Info(ctx, mark("info", sourcePosition()))
+			l.Warn(ctx, mark("warn", sourcePosition()))
+			l.Error(ctx, mark("error", sourcePosition()))
+			l.Named("component").Info(ctx, mark("named", sourcePosition()))
+			infoThroughWrapper(ctx, l, mark("wrapper", sourcePosition()))
+
+			records := strings.Split(rec.Render(), "\nscope=")
+			routes := make([]string, 0, len(records))
+			for _, record := range records {
+				m := logSeverityBody.FindStringSubmatch(record)
+				require.NotNil(t, m, record)
+				require.Contains(t, at, m[2])
+				assert.Contains(t, record, at[m[2]])
+				routes = append(routes, m[1]+": "+m[2])
+			}
+			assert.Equal(t, []string{"5: debug", "9: info", "13: warn", "17: error", "9: named", "9: wrapper"}, routes)
 		})
 
 		t.Run("自動のstacktraceはログを出した関数から始まる", func(t *testing.T) {
