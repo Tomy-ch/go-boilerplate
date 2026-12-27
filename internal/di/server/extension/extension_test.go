@@ -181,6 +181,8 @@ func TestApplyConfigurators(t *testing.T) {
 			ApplyConfigurators(echo.New(), logger, cfgs)
 
 			require.Equal(t, 2, logs.Len())
+			assert.Equal(t, map[string]any{"count": int64(1)}, logs.All()[0].ContextMap())
+			assert.Equal(t, map[string]any{"configurator": "cfg"}, logs.All()[1].ContextMap())
 			for _, entry := range logs.All() {
 				assert.Equal(t, file, entry.Caller.File)
 				assert.Equal(t, line+2, entry.Caller.Line)

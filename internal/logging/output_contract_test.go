@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -153,10 +154,13 @@ func TestLoggerOutputContract(t *testing.T) {
 			t.Parallel()
 
 			l, out := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, contractTime())
+			pc, file, line, ok := runtime.Caller(0)
+			require.True(t, ok)
 			errorThroughWrapper(ctx, l)
 
-			assert.Contains(t, renderContract(t, out()),
-				"\n"+`stacktrace=["go-boilerplate/internal/logging_test.TestLoggerOutputContract.`)
+			rendered := logging.RenderJSONLog(t, out())
+			assert.Contains(t, rendered, fmt.Sprintf("caller=\"logging/output_contract_test.go:%d\"\n", line+2))
+			assert.Contains(t, rendered, fmt.Sprintf("\nstacktrace=[%q,\"%s:%d\"", runtime.FuncForPC(pc).Name(), file, line+2))
 		})
 
 		t.Run("無効なレベルは何も出さず相関IDの抽出も呼ばない", func(t *testing.T) {

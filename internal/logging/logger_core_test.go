@@ -245,8 +245,9 @@ func Test_newConsoleLogger(t *testing.T) {
 			var buf bytes.Buffer
 			logPositions(newConsoleLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
 
-			var got []loggedEntry
-			for _, m := range consoleEntry.FindAllStringSubmatch(buf.String(), -1) {
+			matches := consoleEntry.FindAllStringSubmatch(buf.String(), -1)
+			got := make([]loggedEntry, 0, len(matches))
+			for _, m := range matches {
 				got = append(got, loggedEntry{Level: m[1], Caller: m[2], Msg: m[3]})
 			}
 			assertPositions(t, got)

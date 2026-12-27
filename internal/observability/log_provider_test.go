@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ var (
 	logStack = regexp.MustCompile(
 		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability\.TestNewLogCore\.func[\d.]+\\n.*"`,
 	)
+	logPosition     = regexp.MustCompile(`(?m)^  code\.(file\.path|line\.number|function\.name)=\w+:"([^"]*)"$`)
 	logSeverityBody = regexp.MustCompile(`severity=(\d+) .* body=STRING:"(.+)"\n`)
 	logStackTop     = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
 )
@@ -54,14 +56,13 @@ func logTime() time.Time {
 	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
 }
 
-// sourcePosition は、これを呼び出したファイル、行、関数の名前を、記録の位置の属性と同じ表記で返します。
-func sourcePosition() string {
+// sourcePosition は、これを呼び出した位置を、記録の位置の属性と同じキーと表記で返します。
+func sourcePosition() map[string]string {
 	pc, file, line, _ := runtime.Caller(1)
 
-	return fmt.Sprintf(
-		"  code.file.path=STRING:%q\n  code.line.number=INT64:\"%d\"\n  code.function.name=STRING:%q\n",
-		file, line, runtime.FuncForPC(pc).Name(),
-	)
+	return map[string]string{
+		"file.path": file, "line.number": strconv.Itoa(line), "function.name": runtime.FuncForPC(pc).Name(),
+	}
 }
 
 func infoThroughWrapper(ctx context.Context, l logging.Logger, msg string) {
@@ -316,8 +317,8 @@ func TestNewLogCore(t *testing.T) {
 			t.Parallel()
 
 			l, ctx, rec := newRecordedLogger(t, logging.LevelDebug())
-			at := map[string]string{}
-			mark := func(route, position string) string {
+			at := map[string]map[string]string{}
+			mark := func(route string, position map[string]string) string {
 				at[route] = position
 
 				return route
@@ -335,7 +336,11 @@ func TestNewLogCore(t *testing.T) {
 				m := logSeverityBody.FindStringSubmatch(record)
 				require.NotNil(t, m, record)
 				require.Contains(t, at, m[2])
-				assert.Contains(t, record, at[m[2]])
+				attrs := logPosition.FindAllStringSubmatch(record, -1)
+				require.Len(t, attrs, len(at[m[2]]), record)
+				for _, attr := range attrs {
+					assert.Equal(t, at[m[2]][attr[1]], attr[2], m[2])
+				}
 				routes = append(routes, m[1]+": "+m[2])
 			}
 			assert.Equal(t, []string{"5: debug", "9: info", "13: warn", "17: error", "9: named", "9: wrapper"}, routes)
