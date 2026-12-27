@@ -28,18 +28,22 @@ const (
 
 	tapInt16Size    = 2
 	tapClientBuffer = 1024
-	tapDialTimeout  = 5 * time.Second
+
+	// pgxpool が、しばらく使っていない接続を貸し出す前に送る文です。
+	poolPing       = "-- ping"
+	tapDialTimeout = 5 * time.Second
 )
 
 var (
 	errCopyHeld = xerrors.New("a COPY is already waiting to be held")
-	dollarQuote = regexp.MustCompile(`\$(?:[A-Za-z_]\w*)?\$`)
-	sqlLiteral  = regexp.MustCompile(`'(?:[^']|'')*'|\$\d+|\b\d+(?:\.\d+)?\b`)
+	dollarQuote = regexp.MustCompile(`\$(?:\D|$)`)
+	sqlLiteral  = regexp.MustCompile(`'(?:[^']|'')*'|\$\d+|\b\d[\w.]*`)
 )
 
 // PGTap は、測定用の接続と DB の間に入り、双方向の通信から文・結果・tx の出来事を数えます。
 // 1 回の単純問い合わせに複数の文を入れたものは、1 つの文と数えます。
-// 返事を待たずに次の文を送る使い方（pgx の Pipeline と Batch）には使えません。database/sql はこの使い方をしません。
+// 返事を待たずに次の文を送る使い方（pgx の Pipeline と Batch）には使えません。
+// database/sql は文をこの形で送らず、無効になった準備済みの文を閉じるときだけ使うので、往復が 1 回増えます。
 type PGTap struct {
 	upstream string
 	ln       net.Listener
@@ -160,7 +164,8 @@ func (p *PGTap) Conns() int {
 }
 
 // HoldCopy は、どの接続のものでも、次の COPY を 1 回だけ止めます。接続を 1 本に絞った環境で使います。
-// 前に頼んだ分がまだ使われていなければ失敗します。
+// 前に頼んだ分がまだ使われていなければ失敗します。止めている間に切断に気づけるのは、溜まった送信が
+// tapClientBuffer 通までの COPY です。
 func (p *PGTap) HoldCopy() (*PGCopyGate, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -282,7 +287,7 @@ func (p *PGTap) serve(client net.Conn) {
 	<-reading
 }
 
-// readClient は、クライアントの送信を messages へ渡し続けます。COPY を止めている間も、切断を left で知らせるためです。
+// readClient は、クライアントの送信を messages へ渡し続けます。COPY を止めている間も、切断と終了の通知を left で知らせるためです。
 func (c *tapConn) readClient(messages chan<- tapMessage) {
 	defer close(messages)
 	defer close(c.left)
@@ -293,6 +298,9 @@ func (c *tapConn) readClient(messages chan<- tapMessage) {
 		}
 		select {
 		case messages <- tapMessage{typ: typ, raw: msg}:
+			if typ == 'X' {
+				return
+			}
 		case <-c.gone:
 			return
 		case <-c.tap.stopped:
@@ -329,14 +337,9 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 				}
 			}
 		}
-		if typ != 'd' {
-			c.observeClient(typ, msg[messageHeaderLen:])
-		}
+		c.observeClient(typ, msg[messageHeaderLen:])
 		if _, err := c.server.Write(msg); err != nil {
 			return
-		}
-		if typ == 'd' {
-			c.observeClient(typ, msg[messageHeaderLen:])
 		}
 		if gate != nil {
 			close(gate.Forwarded)
@@ -348,7 +351,12 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 func (c *tapConn) wait(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
-		return true
+		select {
+		case <-c.left:
+			return false
+		default:
+			return true
+		}
 	case <-c.left:
 		return false
 	case <-c.gone:
@@ -465,9 +473,12 @@ func (c *tapConn) start(op tapOp) {
 	c.tap.opSeq++
 	op.seq, op.batch = c.tap.opSeq, c.sent
 	c.pending = append(c.pending, op)
+	if op.sql == poolPing {
+		return
+	}
 	switch classifySQL(op.sql) {
 	case CommandBegin, CommandCommit, CommandRollback:
-		if !strings.Contains(strings.TrimRight(op.sql, "; \n"), ";") {
+		if !strings.Contains(strings.TrimRight(op.sql, "; \t\r\n"), ";") {
 			return
 		}
 	case CommandOther, CommandSavepoint, CommandExecute:
@@ -475,7 +486,7 @@ func (c *tapConn) start(op tapOp) {
 	c.emit(tapKindSent, op, func(e *pgverify.Event) { e.BindCount = &op.binds })
 }
 
-// reportCopyData は、DB が COPY を受け入れ、データも DB へ渡ったときに、1 回だけ出来事にします。
+// reportCopyData は、DB が COPY を受け入れ、データの転送も始まったときに、1 回だけ出来事にします。
 // pgx は受け入れの返事を待たずにデータを送るので、断られた COPY でもデータは届きます。
 func (c *tapConn) reportCopyData() {
 	if c.copyAccepted && c.copyForwarded && !c.copyReported {

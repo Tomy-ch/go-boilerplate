@@ -101,7 +101,7 @@ func (w *Recorder) Write(r Record) error {
 	return w.files.WriteFile(name, b, recordPerm)
 }
 
-// loadRecords は、記録と、その元の本文を返します。エラーには、秘匿の検査の前なので、ファイル名も本文も載せません。
+// loadRecords は、記録と、その元の本文を返します。エラーには、秘匿の検査の前なので、ファイル名も本文も ID も載せません。
 func loadRecords(fsys fs.FS) ([]Record, [][]byte, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -126,7 +126,7 @@ func loadRecords(fsys fs.FS) ([]Record, [][]byte, error) {
 			return nil, nil, ErrInvalidID
 		}
 		if seen[r.ID()] {
-			return nil, nil, xerrors.Wrap(ErrDuplicate, r.ID())
+			return nil, nil, ErrDuplicate
 		}
 		seen[r.ID()] = true
 		records = append(records, r)

@@ -167,11 +167,18 @@ func TestPgPoCTap(t *testing.T) {
 			assert.Equal(t, "SELECT ?, ?", w.Events[0].SQLShape)
 
 			mark = env.tap.Mark()
-			_, err = env.sqlDB.ExecContext(context.Background(), "SELECT $$hidden$$")
+			_, err = env.sqlDB.ExecContext(context.Background(), "SELECT $値$hidden$値$")
 			require.NoError(t, err)
 			w = env.tap.Since(mark)
 			require.NotEmpty(t, w.Events)
 			assert.Equal(t, "?", w.Events[0].SQLShape)
+
+			mark = env.tap.Mark()
+			_, err = env.sqlDB.ExecContext(context.Background(), "SELECT 1.5, 2e9")
+			require.NoError(t, err)
+			w = env.tap.Since(mark)
+			require.NotEmpty(t, w.Events)
+			assert.Equal(t, "SELECT ?, ?", w.Events[0].SQLShape)
 		})
 	})
 
