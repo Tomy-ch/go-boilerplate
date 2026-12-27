@@ -129,6 +129,43 @@ func TestV1PurchasesSpans(t *testing.T) {
 	})
 }
 
+// claimOfPurchase は、同じキーと本文の購入を path へ送り、冪等性ストアに渡った claim を返します。
+func claimOfPurchase(t *testing.T, userID uuid.UUID, path string) idempotencybndry.ClaimParams {
+	t.Helper()
+
+	e := echo.New()
+	ctrl := gomock.NewController(t)
+	checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+	checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+			return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
+				return checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil
+			})
+		},
+	)
+	var claim idempotencybndry.ClaimParams
+	store := mock_idempotency.NewMockStore(ctrl)
+	store.EXPECT().Claim(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params idempotencybndry.ClaimParams) (bool, error) {
+			claim = params
+			return true, nil
+		},
+	)
+	store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil)
+	txm := mock_tx.NewMockManager(ctrl)
+	txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+	)
+	clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	v1purchases.BindHandler(e, observability.NewNoopTracerFactory(t), nil, checkout, idempotency.Deps{Txm: txm, Store: store, Clock: clk})
+
+	headers := MakeAvailableUserID(t, e, userID)
+	headers.Set("Idempotency-Key", "integration-key-claim")
+	res := StartServer(t, e).DoJSON(http.MethodPost, path, purchaseRequestBody(t), headers)
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+	return claim
+}
+
 func TestV1Purchases_Integration(t *testing.T) {
 	t.Parallel()
 
@@ -194,6 +231,24 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var body gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
 			assert.Equal(t, "int-code", body.Code)
+		})
+
+		t.Run("Idempotency-Keyの指紋はdisplayCurrencyの有無で変わり、scopeは利用者ごとに変わる", func(t *testing.T) {
+			t.Parallel()
+
+			otherUser := uuidtestkit.NewTestFromSalt(t, "another_purchase_user")
+			owner, err := uuid.Parse("b7f64798-7321-242b-e4ff-115f6a0b7810")
+			require.NoError(t, err)
+
+			plain := claimOfPurchase(t, owner, "/v1/purchases")
+			again := claimOfPurchase(t, owner, "/v1/purchases")
+			withCurrency := claimOfPurchase(t, owner, "/v1/purchases?displayCurrency=JPY")
+			other := claimOfPurchase(t, otherUser, "/v1/purchases")
+
+			assert.Equal(t, plain.Fingerprint, again.Fingerprint)
+			assert.NotEqual(t, plain.Fingerprint, withCurrency.Fingerprint)
+			assert.Equal(t, plain.Scope, withCurrency.Scope)
+			assert.NotEqual(t, plain.Scope, other.Scope)
 		})
 
 		t.Run("displayCurrency指定時はreferenceAmountを含める", func(t *testing.T) {

@@ -135,15 +135,21 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表示通貨が未指定なら、保存済みの結果も為替も見ずに購入だけを返す", func(t *testing.T) {
+		t.Run("表示通貨が未指定なら、保存済みの結果も為替も見ずに、runOnceの中で購入だけを行う", func(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t)
 			f.purchase.EXPECT().CreatePurchase(gomock.Any(), purchaseuc.CreatePurchaseParams{
 				UserID: params.UserID, Details: params.Details, CouponID: params.CouponID,
-			}).Return(created, nil)
+			}).DoAndReturn(func(ctx context.Context, _ purchaseuc.CreatePurchaseParams) (purchaseuc.PurchaseView, error) {
+				assert.Equal(t, true, ctx.Value(insideRunOnce{}))
+				return created, nil
+			})
 
-			view, err := f.uc.CreatePurchase(keyedContext("same"), params, passThrough)
+			view, err := f.uc.CreatePurchase(keyedContext("same"), params,
+				func(ctx context.Context, fn func(context.Context) (PurchaseView, error)) (PurchaseView, error) {
+					return fn(context.WithValue(ctx, insideRunOnce{}, true))
+				})
 
 			require.NoError(t, err)
 			assert.Equal(t, PurchaseView{Purchase: created}, view)
@@ -248,6 +254,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, again.ReferenceAmount)
 			assert.Equal(t, "first", again.Purchase.Code)
+			assert.Equal(t, "JPY", again.ReferenceAmount.Currency)
 			assert.Equal(t, int64(15050), again.ReferenceAmount.Amount)
 			assert.Equal(t, "150.5", again.ReferenceAmount.Rate.String())
 			assert.Equal(t, "2026-07-21", again.ReferenceAmount.RateDate)
@@ -326,19 +333,19 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 
-		t.Run("取得の間に要求の期限が切れたら、購入を始めずにErrUnavailableと元のエラーを返す", func(t *testing.T) {
+		t.Run("取得の間に要求の期限が切れたら、取得のエラーの種類によらず購入を始めずにErrUnavailableを返す", func(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t)
 			ctx, cancel := context.WithDeadline(context.Background(), time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
 			t.Cleanup(cancel)
-			f.gateway.EXPECT().GetRate(gomock.Any(), "USD", "JPY").Return(nil, apperror.ErrInternal)
+			f.gateway.EXPECT().GetRate(gomock.Any(), "USD", "JPY").Return(nil, apperror.ErrNotFound)
 
 			_, err := f.uc.CreatePurchase(ctx, withJPY, passThrough)
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.ErrorIs(t, err, apperror.ErrInternal)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
 		})
 
 		t.Run("キーが別の要求に使われていれば、為替も購入も呼ばずにErrKeyReusedを返す", func(t *testing.T) {
@@ -362,13 +369,15 @@ func Test_interrupted(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取り消しはErrCanceledにし、ErrUnavailableにはしない", func(t *testing.T) {
+		t.Run("取り消しはErrCanceledにし、取得のエラーは文言だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			err := interrupted(context.Canceled, nil)
+			err := interrupted(context.Canceled, apperror.ErrNotFound)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
-			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+			require.ErrorContains(t, err, apperror.ErrNotFound.Error())
 		})
 
 		t.Run("期限切れはErrUnavailableにし、ErrCanceledにはしない", func(t *testing.T) {
@@ -388,15 +397,15 @@ func Test_referenceAmount(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("セントの合計を基軸通貨へ戻し、四捨五入した整数で返す", func(t *testing.T) {
+		t.Run("セントの合計を基軸通貨へ戻し、端数を切り上げ側に丸めた整数で返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual := referenceAmount(jpyRate(t, "150.5"), 101)
+			actual := referenceAmount(jpyRate(t, "150.5"), 100)
 
-			// 1.01 USD × 150.5 = 152.005 JPY
+			// 1.00 USD × 150.5 = 150.5 JPY
 			require.NotNil(t, actual)
 			assert.Equal(t, "JPY", actual.Currency)
-			assert.Equal(t, int64(152), actual.Amount)
+			assert.Equal(t, int64(151), actual.Amount)
 			assert.Equal(t, "150.5", actual.Rate.String())
 			assert.Equal(t, "2026-07-21", actual.RateDate)
 		})

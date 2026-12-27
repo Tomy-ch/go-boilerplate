@@ -127,11 +127,16 @@ func (u *usecase) CreatePurchase(
 }
 
 // interrupted は、要求が打ち切られたことを表すエラーを返します。取り消しは apperror.ErrCanceled、期限切れは apperror.ErrUnavailable です。
+// fetchErr は文言だけを残し、応答の分類には加えません。
 func interrupted(ctxErr, fetchErr error) error {
+	kind := apperror.ErrUnavailable
 	if xerrors.Is(ctxErr, context.Canceled) {
-		return xerrors.Join(apperror.ErrCanceled, ctxErr, fetchErr)
+		kind = apperror.ErrCanceled
 	}
-	return xerrors.Join(apperror.ErrUnavailable, ctxErr, fetchErr)
+	if fetchErr != nil {
+		kind = xerrors.Wrap(kind, fetchErr.Error())
+	}
+	return xerrors.Join(kind, ctxErr)
 }
 
 // referenceAmount は、合計金額（基軸通貨のセント）の参考換算額を算出します。
