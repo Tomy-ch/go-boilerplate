@@ -419,6 +419,55 @@ func Test_breaker_record(t *testing.T) {
 	})
 }
 
+func Test_breaker_recordProbe(t *testing.T) {
+	t.Parallel()
+
+	base := time.Unix(1000, 0)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("成功は回復に必要な数へ足す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBreaker(testBreakerConfig()) // HalfOpenProbes=2
+			b.toHalfOpen()
+
+			b.recordProbe(attemptSucceeded, base)
+			require.Equal(t, breakerHalfOpen, b.state)
+			b.recordProbe(attemptSucceeded, base)
+
+			assert.Equal(t, breakerClosed, b.state)
+		})
+
+		t.Run("失敗はその時刻でopenへ戻す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBreaker(testBreakerConfig())
+			b.toHalfOpen()
+
+			b.recordProbe(attemptFailed, base)
+
+			assert.Equal(t, breakerOpen, b.state)
+			assert.Equal(t, base, b.openedAt)
+		})
+
+		t.Run("判定なしは枠だけを1つ返す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBreaker(testBreakerConfig())
+			b.toHalfOpen()
+			b.halfOpenProbes = 2
+
+			b.recordProbe(attemptIgnored, base)
+
+			assert.Equal(t, breakerHalfOpen, b.state)
+			assert.Equal(t, 1, b.halfOpenProbes)
+			assert.Zero(t, b.halfOpenSuccess)
+		})
+	})
+}
+
 func Test_breaker_shouldOpen(t *testing.T) {
 	t.Parallel()
 

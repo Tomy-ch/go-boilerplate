@@ -278,6 +278,19 @@ func Test_client_attempt(t *testing.T) {
 		return newClientWith(t, otelhttpclient.NewGuardedHTTPClientTransport(t))
 	}
 
+	// newStallingBodyServer は、本文の一部を送って onFlushed を呼び、残りを送らずに切断を待つ server を返します。
+	newStallingBodyServer := func(t *testing.T, onFlushed func()) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("partial"))
+			_ = http.NewResponseController(w).Flush()
+			onFlushed()
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
 	// newHeaderCapturingServer は、受信したリクエストヘッダを保持する httptest サーバーを返します。
 	newHeaderCapturingServer := func(t *testing.T) (*httptest.Server, *atomic.Pointer[http.Header]) {
 		t.Helper()
@@ -428,9 +441,10 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.MaxResponseBytes = 1
 
-			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+			resp, outcome, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.ErrorIs(t, err, errResponseTooLarge)
+			assert.Equal(t, attemptSucceeded, outcome)
 			assert.Nil(t, resp)
 		})
 
@@ -453,11 +467,38 @@ func Test_client_attempt(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			resp, outcome, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, errResponseTooLarge) // 上限超過ではなく read 失敗として扱う
+			assert.Equal(t, attemptFailed, outcome)
 			assert.Nil(t, resp)
+		})
+
+		t.Run("ボディの途中で呼び出し元がキャンセルした場合は判定なしにする", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			srv := newStallingBodyServer(t, cancel)
+
+			_, outcome, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+
+			require.Error(t, err)
+			assert.Equal(t, attemptIgnored, outcome)
+		})
+
+		t.Run("ボディの途中で PerAttemptTimeout を超えた場合は失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			srv := newStallingBodyServer(t, func() {})
+			profile := DefaultProfile()
+			profile.PerAttemptTimeout = 200 * time.Millisecond
+
+			_, outcome, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, attemptFailed, outcome)
 		})
 
 		t.Run("エラーステータスは Response を保ったまま対応するアプリエラーを返す", func(t *testing.T) {
@@ -510,10 +551,6 @@ func Test_unansweredOutcome(t *testing.T) {
 
 			assert.Equal(t, attemptIgnored, unansweredOutcome(ctx, ctx.Err()))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("ctx が終わっていない transport 失敗は失敗にする", func(t *testing.T) {
 			t.Parallel()
@@ -616,8 +653,30 @@ func Test_client_doWithRetry(t *testing.T) {
 		return srv, arrived
 	}
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("retry を 1 回始めると budget と計測が 1 回分だけ動く", func(t *testing.T) {
+			t.Parallel()
+
+			profile := retryingProfile()
+			profile.MaxAttempts = 2
+			var c *client
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(context.Context, time.Duration) error {
+					assert.InDelta(t, initialTokens-retryBudgetRetryCost, c.budget.tokens[breakerDS], 1e-9, "待つ前に引く")
+					return nil
+				})
+			c, rec, hits, url := newRetryClient(t, sleeper, clocktestkit.NewStepClock(time.Now(), 0), profile)
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, int32(2), hits.Load())
+			assert.InDelta(t, initialTokens-retryBudgetRetryCost, c.budget.tokens[breakerDS], 1e-9)
+			assert.Regexp(t, `httpclient\.retries .*\n  \{downstream=STRING:"breaker"\} value=1\n`, rec.Render(t))
+		})
 
 		t.Run("始めた retry の数だけ budget と計測が動く", func(t *testing.T) {
 			t.Parallel()
@@ -642,8 +701,11 @@ func Test_client_doWithRetry(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			go func() {
-				<-arrived
-				cancel()
+				select {
+				case <-arrived:
+					cancel()
+				case <-ctx.Done():
+				}
 			}()
 
 			_, err := c.Do(ctx, NewRequest(MethodGet(), breakerDS, srv.URL))
@@ -698,10 +760,6 @@ func Test_client_doWithRetry(t *testing.T) {
 
 			assert.Equal(t, breakerHalfOpen, br.currentState())
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("待機中に中断された retry は budget と計測に残らない", func(t *testing.T) {
 			t.Parallel()
@@ -997,9 +1055,11 @@ func Test_client_canRetryWithin(t *testing.T) {
 		t.Run("呼び出し元の期限は注入した時計ではなく実時刻で比べる", func(t *testing.T) {
 			t.Parallel()
 
-			deadline := retryDeadline{overall: base.Add(time.Hour), caller: time.Now().Add(time.Hour)}
+			ahead := time.Now().Add(24 * time.Hour)
+			c := &client{clk: clocktestkit.NewStepClock(ahead, 0)}
+			deadline := retryDeadline{overall: ahead.Add(time.Hour), caller: time.Now().Add(time.Hour)}
 
-			assert.True(t, newFixedClockClient().canRetryWithin(deadline, time.Minute))
+			assert.True(t, c.canRetryWithin(deadline, time.Minute))
 		})
 	})
 
@@ -1030,6 +1090,50 @@ func Test_client_canRetryWithin(t *testing.T) {
 			deadline := retryDeadline{overall: base.Add(time.Hour), caller: time.Now().Add(time.Minute)}
 
 			assert.False(t, newFixedClockClient().canRetryWithin(deadline, 2*time.Minute))
+		})
+	})
+}
+
+func Test_client_sleepBeforeRetry(t *testing.T) {
+	t.Parallel()
+
+	newSleepingClient := func(t *testing.T, sleepErr error) *client {
+		t.Helper()
+		sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+		sleeper.EXPECT().Sleep(gomock.Any(), time.Second).Return(sleepErr)
+		return &client{sleeper: sleeper}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待機が終わり ctx が続いていれば nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, newSleepingClient(t, nil).sleepBeforeRetry(context.Background(), time.Second))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待機のエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := newSleepingClient(t, context.DeadlineExceeded).sleepBeforeRetry(context.Background(), time.Second)
+
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("待機が成功しても ctx が終わっていればそのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := newSleepingClient(t, nil).sleepBeforeRetry(ctx, time.Second)
+
+			require.ErrorIs(t, err, context.Canceled)
 		})
 	})
 }

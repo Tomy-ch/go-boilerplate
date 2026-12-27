@@ -294,6 +294,19 @@ func TestWithHeader(t *testing.T) {
 			assert.Equal(t, httpclient.Header{"X-Api-Key": {"original"}}, req.Header())
 		})
 
+		t.Run("同じオプションを使い回すと生成した時点の値をそれぞれ持つ", func(t *testing.T) {
+			t.Parallel()
+
+			header := httpclient.Header{"X-Api-Key": {"first"}}
+			opt := httpclient.WithHeader(header)
+			first := httpclient.NewRequest(httpclient.MethodGet(), "rates", "https://example.com/rates", opt)
+			header["X-Api-Key"][0] = "second"
+			second := httpclient.NewRequest(httpclient.MethodGet(), "rates", "https://example.com/rates", opt)
+
+			assert.Equal(t, []string{"first"}, first.Header()["X-Api-Key"])
+			assert.Equal(t, []string{"second"}, second.Header()["X-Api-Key"])
+		})
+
 		t.Run("nilのヘッダはnilのまま空のヘッダは空のまま保つ", func(t *testing.T) {
 			t.Parallel()
 
@@ -348,6 +361,19 @@ func TestWithBody(t *testing.T) {
 			copy(body, "CHANGED!")
 
 			assert.Equal(t, []byte("original"), req.Body())
+		})
+
+		t.Run("同じオプションを使い回すと生成した時点の値をそれぞれ持つ", func(t *testing.T) {
+			t.Parallel()
+
+			body := []byte("1st")
+			opt := httpclient.WithBody(body)
+			first := httpclient.NewRequest(httpclient.MethodPost(), "pay", "https://example.com/charge", opt)
+			copy(body, "2nd")
+			second := httpclient.NewRequest(httpclient.MethodPost(), "pay", "https://example.com/charge", opt)
+
+			assert.Equal(t, []byte("1st"), first.Body())
+			assert.Equal(t, []byte("2nd"), second.Body())
 		})
 
 		t.Run("nilのボディはnilのまま空のボディは空のまま保つ", func(t *testing.T) {

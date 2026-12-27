@@ -592,12 +592,13 @@ func Test_client_Do_Retry(t *testing.T) {
 			var (
 				mu       sync.Mutex
 				received []string
+				readErrs []error
 			)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
-				assert.NoError(t, err)
 				mu.Lock()
 				defer mu.Unlock()
+				readErrs = append(readErrs, err)
 				received = append(received, strings.Join(r.Header.Values("X-Tag"), ",")+"|"+string(body))
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
@@ -627,6 +628,9 @@ func Test_client_Do_Retry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			mu.Lock()
 			defer mu.Unlock()
+			for _, readErr := range readErrs {
+				require.NoError(t, readErr)
+			}
 			assert.Equal(t, []string{"v1|original", "v1|original", "v1|original"}, received)
 		})
 	})
