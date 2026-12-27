@@ -101,9 +101,12 @@ For runtime verification in a worktree with an owned DB slot, use
 This preapproval covers the operations above. Endpoint mutations and shared infrastructure
 maintenance follow their existing authorization procedures.
 
-Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
-The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
-uses a merge commit under GitHub's branch protection.
+Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER HEAD_SHA` for a requested GBP pull request merge,
+where `HEAD_SHA` is the full SHA of the head that was approved. The script requires a GBP checkout
+with GBP as its `origin`, and uses a merge commit under GitHub's branch protection. It runs
+`make ci-verdict` first and merges only the approved head: it stops when the verdict does not pass,
+when the head has moved, or when the makefiles or `scripts/workflow/pr-checks` of the checkout differ
+from the pull request's base, because the verdict runs that code.
 After GitHub confirms the merge, the wrapper surfaces operations explicitly approved in at least
 two distinct work items for review under [`CODEX.md`](../CODEX.md#approval-review).
 

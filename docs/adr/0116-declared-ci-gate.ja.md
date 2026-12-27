@@ -95,7 +95,7 @@ pull request で確かめます。ファイルの改名は、宣言を読む検�
   <!-- boilerplate-only:begin -->
 - **上流のボイラープレートでは、すべての検査。** 上流の gate は何も読まずにすぐ成功するので、検査が落ちた PR も
   GitHub の画面から merge できる。見つけるのは、merge の前に実行する `make ci-verdict` だけである。理由は
-  [boilerplate-only conventions](../get-started/boilerplate-only-conventions.md) にある。
+  [boilerplate-only conventions](../get-started/boilerplate-only-conventions.ja.md) にある。
   <!-- boilerplate-only:end -->
 
 ## 検討した代替案
