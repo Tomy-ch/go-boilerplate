@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -39,6 +40,17 @@ func NewMetricRecorder(t *testing.T) *MetricRecorder {
 
 // MeterProvider は、計装へ注入する MeterProvider を返します。
 func (r *MetricRecorder) MeterProvider() *sdkmetric.MeterProvider { return r.provider }
+
+// InstallGlobal は、この記録器を OTel の global の MeterProvider に据え、テスト終了時に呼び出し時点の値へ戻します。
+// 先に PreserveGlobalProviders か SpanRecorder の InstallGlobal を呼びます。後から呼ぶと、この記録器が外れます。
+// 並列実行の制約は PreserveGlobalProviders と同じです。
+func (r *MetricRecorder) InstallGlobal(t *testing.T) {
+	t.Helper()
+
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(r.provider)
+	t.Cleanup(func() { otel.SetMeterProvider(previous) })
+}
 
 // Render は、計上済みの全メトリクスを、スコープ・名前・ラベルの順に並べて描画します。
 // measured に名前を挙げた histogram は実測値を伏せ、最小値が未設定または負なら <invalid> を描画します。

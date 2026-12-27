@@ -10,7 +10,13 @@ import (
 // server.address / server.port は Request.Host から解決させるため Config.ServerName は空のままにします
 // （ServerName はサーバの正式ホスト名であり、サービス名は OTel の Resource が持ちます）。
 func Middleware() echo.MiddlewareFunc {
-	return echootel.NewMiddlewareWithConfig(echootel.Config{})
+	trace := echootel.NewMiddlewareWithConfig(echootel.Config{})
+
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		traced := trace(func(c *echo.Context) error { return withResponseStatus(c, next(c)) })
+
+		return func(c *echo.Context) error { return withoutResponseStatus(traced(c)) }
+	}
 }
 
 // PassthroughMiddleware は、リクエストを次のハンドラへそのまま渡す素通しミドルウェアを返します。

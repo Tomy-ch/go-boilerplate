@@ -255,6 +255,10 @@ name := observability.BuildSpanName("usecase", "user", "CreateUser")
 // => "usecase.user.CreateUser"
 ```
 
+### 7. ErrorType
+
+エラーについて計装が `error.type` 属性に記録する値を返します。OTel を import できないパッケージのためのものです。
+
 ## Span / ログ相関
 
 `LayerTracer` は **span のみを生成**し、ログ行自体は出力しません。各 span は
