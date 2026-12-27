@@ -307,6 +307,7 @@ func (e *pgEnv) issueOnce(ctx context.Context, t *testing.T, route issueRoute) (
 	require.NoError(t, e.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
 		var err error
 		out, err = route.run(ctx, db)
+		assert.Zero(t, e.countRows(ctx, t, "coupons"), "確定の前に、別の接続から見えた")
 		return err
 	}))
 	return out, e.tap.Since(mark)
@@ -327,6 +328,7 @@ func (r *issueRun) measure(t *testing.T) {
 			if _, err := r.route.run(ctx, db); err != nil {
 				return err
 			}
+			assert.Zero(t, env.countRows(ctx, t, "coupons"))
 			return errPgRollback
 		}), errPgRollback)
 		r.cold = env.tap.Since(mark).RoundTrips
@@ -334,7 +336,7 @@ func (r *issueRun) measure(t *testing.T) {
 		r.out, r.window = env.issueOnce(ctx, t, r.route)
 		assert.Equal(t, r.n, env.countRows(ctx, t, "coupons"))
 		r.route.check(ctx, t, env)
-		r.measured = true
+		r.measured = !t.Failed()
 	})
 	require.True(t, r.measured, "%s の %d 人の測定が、先に失敗した", r.route.name, r.n)
 }

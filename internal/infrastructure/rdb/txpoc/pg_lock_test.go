@@ -77,7 +77,7 @@ func (r *claimRun) measure(t *testing.T) claimContention {
 	t.Helper()
 	r.once.Do(func() {
 		r.result = contendClaim(t)
-		r.measured = true
+		r.measured = !t.Failed()
 	})
 	require.True(t, r.measured, "時間切れの測定が、先に失敗した")
 	return r.result
@@ -645,7 +645,7 @@ func contendClaim(t *testing.T) claimContention {
 	require.NoError(t, err)
 	res.window, res.claimWindow = env.tap.Since(mark), env.tap.Since(claimMark)
 	assert.False(t, res.claimed)
-	assert.True(t, blocked, "登録が、キーを持つ tx を待っていない")
+	assert.True(t, blocked, "登録が、キーを持つ tx を待つところを観測できなかった（結果: %v）", res.err)
 	res.after = env.connState(ctx, t)
 
 	require.NoError(t, holder.Rollback(ctx))

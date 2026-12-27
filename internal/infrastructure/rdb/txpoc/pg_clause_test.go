@@ -199,13 +199,16 @@ func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
 func (e *pgEnv) recordSequence(t *testing.T, id string) {
 	t.Helper()
 	var got int64
-	mark := e.tap.Mark()
-	require.NoError(t, e.inTx(context.Background(), func(ctx context.Context, db *gorm.DB) error {
+	ref := rowRef{table: "realtime_stream_sequences", cond: "p.stream_id = $1", args: []any{"s1"}}
+	before, err := e.storedRow(context.Background(), ref)
+	require.NoError(t, err)
+	res := e.observeRow(t, ref, func(ctx context.Context, db *gorm.DB) error {
 		var err error
 		got, err = nextSequence(ctx, db, "s1")
 		return err
-	}))
-	w := e.tap.Since(mark)
+	}, nil)
+	assertCommitted(t, before, res)
+	w := res.window
 	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"sequence": got}))
 	assert.Equal(t, got, e.storedSequence(t))
 	// 初回は、送る値も返る値も 1 なので、値だけでは RETURNING で受け取ったと言えない。
