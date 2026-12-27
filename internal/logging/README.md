@@ -387,9 +387,9 @@ If necessary, apply **masking processing**.
 
 ## Test Strategy
 
-Logging is a sealed layer — everything else depends on it and nothing here may leak zap into a caller — so its tests verify the *structured* output, never a formatted line.
+Logging is a sealed layer — everything else depends on it and nothing here may leak zap into a caller — so its tests verify the *structured* output. Encoded output is compared only where the encoding itself is the contract.
 
-- **Assert fields, not strings** — drive the subject through `NewObservedTestLogger` and assert on the observed entry's message and `ContextMap()` keys/values. Matching a rendered log line couples the test to the encoder and passes even when a key is wrong.
+- **Assert fields, not strings** — drive the subject through `NewObservedTestLogger` and assert on the observed entry's message and `ContextMap()` keys/values. Matching a rendered log line couples the test to the encoder and passes even when a key is wrong. Three checks go further, because `ContextMap()` cannot see what they pin: the constructor tests compare the `zap.Field` handed to a core; the output contract tests compare the rendered JSON (order, duplicate keys, number format; caller line numbers masked) against `testdata/*.golden`; and the `WithCore` tests compare the JSON and console text with and without the extra core.
 - **One `TestXxx` per `Field` constructor** — `String` / `Strings` / `Int` / `Int64` / `Float64` / `Bool` / `Time` / `DurationMs` / `Error` / `Stacktrace` / `Any` each get their own test asserting the produced key **and** the value type. These are the primitives every other layer's log assertions rest on.
 - **Builders emit the documented key set** — `LogFieldBuilder`'s HTTP request / response and SQL builders are asserted against the key constants, so renaming a key without updating consumers fails here rather than silently changing a dashboard query.
 - **Level gating** — a message below the configured level produces no entry; assert the absence, not just the presence at higher levels.
