@@ -1304,6 +1304,23 @@ func TestResolver_inspectGit(t *testing.T) {
 	})
 }
 
+func TestGitBranch(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("主 checkout を指す GIT_DIR があっても、root のブランチ名を返す", func(t *testing.T) {
+			main, linked := newLinkedWorktree(t)
+			t.Setenv("GIT_DIR", filepath.Join(main, ".git"))
+
+			assert.Equal(t, "linked", GitBranch(t.Context(), linked))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
+		t.Run("リポジトリでなければ - を返す", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
+			assert.Equal(t, "-", GitBranch(t.Context(), t.TempDir()))
+		})
+	})
+}
+
 func Test_realGitProbe(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("3 つの依存をすべて結線して返す", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可

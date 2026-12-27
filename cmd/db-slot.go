@@ -4,9 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
-	"strings"
 	"time"
 
 	"go-boilerplate/internal/cli/dbslot"
@@ -175,7 +173,7 @@ func newSlotRegistry(ctx context.Context, root string) *dbslot.Registry {
 	return dbslot.NewRegistry(
 		poolDir(),
 		root,
-		gitBranch(ctx),
+		dbslot.GitBranch(ctx, root),
 		time.Duration(envInt("GOBP_DB_POOL_TTL", defaultPoolTTLSeconds))*time.Second,
 		envInt("GOBP_DB_POOL_MAX", defaultPoolMaxSlots),
 		nil,
@@ -230,14 +228,6 @@ func poolDir() string {
 		cache = home + "/.cache"
 	}
 	return cache + "/gobp-db-pool"
-}
-
-func gitBranch(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil {
-		return "-"
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func envStr(key, def string) string {

@@ -473,6 +473,20 @@ func RenderValues(v Values) string {
 	return sb.String()
 }
 
+// GitBranch は、root で checkout 中のブランチ名を返します。読み取れなければ "-" を返します。
+func GitBranch(ctx context.Context, root string) string {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = root
+	cmd.Env = withoutGitRedirects(os.Environ())
+
+	out, err := cmd.Output()
+	if err != nil {
+		return "-"
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
 // realGitProbe は、ホストの git を使う GitProbe を返します。
 func realGitProbe() GitProbe {
 	return GitProbe{
