@@ -44,6 +44,16 @@ type cleanupFixture struct {
 	sweepAt time.Time
 }
 
+// lostResponseSQS は、queue を作った後に、作成の応答だけを失わせます。
+type lostResponseSQS struct {
+	aws.SQSAPI
+}
+
+// lostResponseSNS は、購読を登録した後に、登録の応答だけを失わせます。
+type lostResponseSNS struct {
+	aws.SNSAPI
+}
+
 func newCleanupFixture(t *testing.T) *cleanupFixture {
 	t.Helper()
 
@@ -84,11 +94,6 @@ func (f *cleanupFixture) crash(t *testing.T, id rt.InstanceID) {
 	}))
 }
 
-// lostResponseSQS は、queue を作った後に、作成の応答だけを失わせます。
-type lostResponseSQS struct {
-	aws.SQSAPI
-}
-
 func (l lostResponseSQS) CreateQueue(
 	ctx context.Context, in *sqs.CreateQueueInput, opts ...func(*sqs.Options),
 ) (*sqs.CreateQueueOutput, error) {
@@ -97,11 +102,6 @@ func (l lostResponseSQS) CreateQueue(
 	}
 
 	return nil, errResponseLost
-}
-
-// lostResponseSNS は、購読を登録した後に、登録の応答だけを失わせます。
-type lostResponseSNS struct {
-	aws.SNSAPI
 }
 
 func (l lostResponseSNS) Subscribe(
