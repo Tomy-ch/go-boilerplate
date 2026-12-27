@@ -122,7 +122,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 			t.Setenv(tracesSamplerEnv, "always_on")
 			e, rec := tracedEcho(t)
 			ctrl := gomock.NewController(t)
-			received, executed := make(chan context.Context, 2), make(chan context.Context, 2)
+			received, transacted, executed := make(chan context.Context, 2), make(chan context.Context, 2), make(chan context.Context, 2)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
 			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
@@ -137,7 +137,11 @@ func TestV1PurchasesSpans(t *testing.T) {
 			).Times(2)
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+				func(ctx context.Context, fn func(context.Context) error) error {
+					transacted <- ctx
+
+					return fn(ctx)
+				},
 			).Times(2)
 			clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
 			v1purchases.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), nil, checkout,
@@ -157,6 +161,9 @@ func TestV1PurchasesSpans(t *testing.T) {
 			require.Len(t, received, 2)
 			assert.Equal(t, "1.1", spanOf(<-received))
 			assert.Equal(t, "2.1", spanOf(<-received))
+			require.Len(t, transacted, 2)
+			assert.Equal(t, "1.1", spanOf(<-transacted))
+			assert.Equal(t, "2.1", spanOf(<-transacted))
 			require.Len(t, executed, 1)
 			assert.Equal(t, "1.1", spanOf(<-executed))
 			assert.Equal(t, []string{
