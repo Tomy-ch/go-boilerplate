@@ -36,6 +36,7 @@
     {
       "name": "app-di-startup-check",
       "workflow": "app-di-startup-check.yaml",
+      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
       "paths": [
         ".github/workflows/app-di-startup-check.yaml",
         "scripts/app/app-boot-check/**",
@@ -243,6 +244,27 @@
       ]
     },
     {
+      "name": "entrypoint-boot-check",
+      "workflow": "entrypoint-boot-check.yaml",
+      "paths": [
+        ".github/workflows/entrypoint-boot-check.yaml",
+        "scripts/app/app-boot-check/**",
+        "scripts/app/bounded-run/**",
+        "scripts/app/entrypoint-boot-check/**",
+        "scripts/app/relay-boot-check/**",
+        "cmd/**.go",
+        "internal/**.go",
+        "pkg/**.go",
+        "*.go",
+        "env/.env.ci",
+        "env/.env",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
       "name": "eslint",
       "workflow": "eslint.yaml",
       "skipUnfilteredRun": "所見が出ても失敗しない",
@@ -424,6 +446,7 @@
     {
       "name": "job-boot-check",
       "workflow": "job-boot-check.yaml",
+      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
       "paths": [
         ".github/workflows/job-boot-check.yaml",
         "scripts/app/entrypoint-boot-check/**",
@@ -571,6 +594,7 @@
     {
       "name": "outbox-relay-boot-check",
       "workflow": "outbox-relay-boot-check.yaml",
+      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
       "paths": [
         ".github/workflows/outbox-relay-boot-check.yaml",
         "cmd/**.go",
@@ -878,6 +902,7 @@
     {
       "name": "worker-boot-check",
       "workflow": "worker-boot-check.yaml",
+      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
       "paths": [
         ".github/workflows/worker-boot-check.yaml",
         "scripts/app/entrypoint-boot-check/**",
