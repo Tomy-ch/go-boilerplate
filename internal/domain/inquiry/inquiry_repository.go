@@ -24,7 +24,7 @@ type Repository interface {
 	// FindByID は、問い合わせを 1 件取得します。存在しない場合は NotFound を返します。
 	FindByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
 
-	// LockByID は、メッセージの追加のために問い合わせを悲観ロックして取得します。
+	// LockByID は、問い合わせを悲観ロックして取得します。
 	// 存在しない場合は NotFound を返します。
 	LockByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
 

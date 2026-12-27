@@ -44,7 +44,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*inquiry.Inqui
 	return reconstruct(row.Inquiries)
 }
 
-// LockByID は、行を FOR UPDATE で 1 行読み、行が無いことを pgerror が NotFound へ正規化します。
+// LockByID は、問い合わせを悲観ロックして取得します。存在しない場合は NotFound を返します。
 func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()

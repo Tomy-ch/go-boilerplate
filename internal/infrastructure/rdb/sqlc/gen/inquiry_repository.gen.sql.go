@@ -306,7 +306,7 @@ type TouchInquiryParams struct {
 }
 
 // === source: database/dml/repository/inquiry/update_inquiry.sql ===
-// 最後にメッセージが追加された日時を書き込む。後退させない判断はドメインが行う。
+// 追加後の集約の更新日時を書き込む。後退させない判断はドメインが行う。
 //
 //	UPDATE inquiries
 //	SET updated_at = $1

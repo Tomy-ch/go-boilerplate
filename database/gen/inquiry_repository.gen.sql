@@ -78,7 +78,7 @@ WHERE im.author_subject_id = ANY(sqlc.arg('user_ids')::UUID[]);
 
 -- === source: database/dml/repository/inquiry/update_inquiry.sql ===
 -- name: TouchInquiry :exec
--- 最後にメッセージが追加された日時を書き込む。後退させない判断はドメインが行う。
+-- 追加後の集約の更新日時を書き込む。後退させない判断はドメインが行う。
 UPDATE inquiries
 SET updated_at = sqlc.arg('updated_at')
 WHERE id = sqlc.arg('id');

@@ -48,7 +48,7 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 	return candidate
 }
 
-// appendAt は、i へ 1 通追加し、進んだ更新日時とともに永続化します。
+// appendAt は、i へ 1 通追加し、追加後の更新日時とともに永続化します。
 func appendAt(ctx context.Context, t *testing.T, repo *repository, i *domaininquiry.Inquiry, sequence int64, now time.Time) error {
 	t.Helper()
 
