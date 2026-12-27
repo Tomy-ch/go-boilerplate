@@ -690,13 +690,17 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 		total := countPlans(ctx, t, tx, x.name)
 		ran := planCounts{generic: total.generic - planned[x.name].generic, custom: total.custom - planned[x.name].custom}
 		// 頼んだ種類でない計画の時間を、その種類の結果として残さない。
-		assert.Equal(t, want, ran, "%s %s %s", query, mode, x.name)
+		if !assert.Equal(t, want, ran, "%s %s %s", query, mode, x.name) {
+			continue
+		}
 		slices.Sort(x.took)
 		medians[x.name] = (x.took[searchRuns/2-1] + x.took[searchRuns/2]) / 2
 		t.Logf("search-plan query=%s mode=%s engine=%s trigram=%v median=%s min=%s max=%s generic=%d custom=%d nodes=%v", query, mode, x.name,
 			used(plans[x.name], indexes), medians[x.name], x.took[0], x.took[searchRuns-1], ran.generic, ran.custom, planNodes(t, plans[x.name]))
 	}
-	t.Logf("search-plan query=%s mode=%s gorm/sqlc=%.2f", query, mode, float64(medians["gorm"])/float64(medians["sqlc"]))
+	if len(medians) == len(timings) {
+		t.Logf("search-plan query=%s mode=%s gorm/sqlc=%.2f", query, mode, float64(medians["gorm"])/float64(medians["sqlc"]))
+	}
 }
 
 // planNodes は、計画の節の種類、索引の名前、索引の条件を、外側から順に返します。

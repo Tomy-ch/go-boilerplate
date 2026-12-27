@@ -100,8 +100,8 @@ To let conditions be built outside the chain, the check has a separate mode, `-s
   declares one slice, appends to it, under `if` where needed, and returns it. Its result goes straight into `Where` or `Order`
 - The DAO's chain is written in one expression. It cannot be kept in a variable and extended later
 - Table aliases, `gen.Exists` and `Not` are refused
-- `field.Or` and `field.And` take two or more conditions, and `field.And` only appears inside `field.Or`. GORM joins an
-  `Or` of one condition to the previous one with `OR`
+- `field.Or` and `field.And` take two or more conditions, each written as its own argument, and `field.And` only appears
+  inside `field.Or`. GORM joins an `Or` of one condition to the previous one with `OR`
 - `ILIKE`, which Gen does not have, is written as one fixed expression
 
 The trial's verdict is that this check does not fit in the size set for it. It does not notice:

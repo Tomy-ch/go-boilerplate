@@ -40,8 +40,11 @@ func violatedFunctions(t *testing.T, res checkResult, file string) ([]string, []
 		if m == nil {
 			continue
 		}
-		length := slices.IndexFunc(lines[i:], func(l string) bool { return strings.HasSuffix(l, "{}") || l == "}" })
-		require.GreaterOrEqual(t, length, 0, m[1])
+		length := 0
+		if !strings.HasSuffix(line, "{}") {
+			length = slices.Index(lines[i:], "}")
+			require.Positive(t, length, m[1])
+		}
 		if slices.ContainsFunc(res.Violations, func(v checkViolation) bool {
 			return v.File == file && i < v.Line && v.Line <= i+length+1
 		}) {
