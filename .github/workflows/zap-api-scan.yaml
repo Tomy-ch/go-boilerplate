@@ -456,7 +456,7 @@ jobs:
 
       # Never print the raw ZAP log or JVM crash report: either can hold the scan credential.
       - name: Report why ZAP stopped
-        if: always() && steps.zap.outcome == 'failure'
+        if: always() && steps.zap.outcome != 'skipped' && (steps.zap.outcome == 'failure' || hashFiles('report_json.json') == '')
         run: |
           set +e -uo pipefail
           work="$(mktemp -d)" || { echo "no temporary directory"; exit 0; }
