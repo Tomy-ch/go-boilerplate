@@ -37,7 +37,7 @@ retry is disabled: `MaxAttempts = 1` in `NewDownstreamProfile` (D10).
 
 ### Positive Consequences
 
-- Retry behaviour is deterministic: exactly one transport attempt per poll cycle.
+- Retry behaviour of the HTTP delivery is deterministic: exactly one transport attempt per poll cycle.
 - A single delivery failure does not stall the relay loop or block other rows.
 - `attempts` and `last_error` provide direct, unambiguous observability of what failed
   and how many times.
