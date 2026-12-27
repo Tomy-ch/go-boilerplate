@@ -60,9 +60,11 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	drained := false
+	grace := &fakeGrace{calls: &callLog{}}
 	RegisterHTTPServerHooks(HTTPServerHooksIn{
 		Srv: srv, Reg: mockReg, Log: mockLogger, AppCfg: appCfg, SecCfg: secCfg, SrvCfg: srvCfg, OSCfg: osCfg,
 		Applied: &extension.AppliedServerExtends{},
+		Grace:   grace,
 		Startup: []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
 		Drainers: []Drainer{{Name: "sse", Drain: func(context.Context) error {
 			drained = true
@@ -73,11 +75,12 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	require.NotNil(t, startFn)
 	require.NotNil(t, shutdownFn)
 
-	// 登録されたのが参加者を含む serveLifecycle の start / stop であること: start は到達確認の失敗で止まり、
-	// stop は drain を通ってから HTTP shutdown へ進む。
+	// 登録されたのが参加者を含む serveLifecycle の start / stop であることを、到達確認の失敗と drain の実行で確かめる。
 	require.ErrorIs(t, startFn(t.Context()), errParticipant)
 	require.NoError(t, shutdownFn(t.Context()))
 	assert.True(t, drained)
+	require.Len(t, grace.notified, 1, "渡した通知先が起動の失敗を受け取る")
+	require.ErrorIs(t, grace.notified[0], errParticipant)
 }
 
 func Test_newStartServerFunc(t *testing.T) {
@@ -162,6 +165,27 @@ func Test_newStartServerFunc(t *testing.T) {
 			err = fn(context.Background())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "failed to listen on port")
+		})
+
+		t.Run("context が終わっていれば、待ち受けを閉じてその理由を返すこと", func(t *testing.T) {
+			t.Parallel()
+
+			port := freePort(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
+			srvCfg := config.NewServerConfig(cfg)
+			_, srv := newTestHTTPServer(t, srvCfg)
+			fn := newStartServerFunc(
+				srv, mock_logging.NewMockLogger(gomock.NewController(t)), config.NewApplicationConfig(cfg),
+				config.NewSecurityConfig(cfg), srvCfg, config.NewOperatingSystemConfig(cfg),
+			)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, fn(ctx), context.Canceled)
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":"+strconv.Itoa(port))
+			require.NoError(t, err)
+			require.NoError(t, ln.Close())
 		})
 	})
 }

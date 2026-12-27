@@ -104,7 +104,7 @@ top-level entrypoint (a separate `cmd/*` subcommand) that assembles its own
 
 |Profile|Command|Entrypoint|Core function(s)|Purpose|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg)` + `NewApplicationServer(app)`|HTTP / Web API (long-running)|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API (long-running)|
 |Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / batch (one-shot)|
 |Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|Queue consumer engine (long-running)|
 |Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`; `RunOutboxReplay(ctx, cfg, messageID)` for one-shot replay|Transactional-outbox relay (long-running) + dead-row replay|

@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"testing"
+	"time"
 
+	cliserver "go-boilerplate/internal/cli/server"
 	"go-boilerplate/internal/config"
 
 	"github.com/labstack/echo/v5"
@@ -50,13 +52,13 @@ func TestHookModule(t *testing.T) {
 
 		t.Run("HookModule が nil でないこと", func(t *testing.T) {
 			t.Parallel()
-			opt := HookModule()
+			opt := HookModule(cliserver.NewStopGrace(time.Minute))
 			require.NotNil(t, opt)
 		})
 
 		t.Run("HookModule を fx.New に渡せること", func(t *testing.T) {
 			t.Parallel()
-			app := fx.New(HookModule())
+			app := fx.New(HookModule(cliserver.NewStopGrace(time.Minute)))
 			require.NotNil(t, app)
 		})
 	})
