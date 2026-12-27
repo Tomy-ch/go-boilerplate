@@ -43,7 +43,9 @@ stateDiagram-v2
       未登録 name の場合は即 ErrUnknownWorker で Stopped
     end note
     note right of Draining
-      未完メッセージは Ack しない＝再配送に委ねる
+      受信は止まっている。処理中の Handle の context は DrainTimeout まで有効
+      未着手のものは、poll loop と同じ key の先行が終わった後に、遅延なしで Nack する
+      DrainTimeout で Handle をキャンセルし、以後は新しい Ack / Nack / Fail を始めない。確定していないものは再配送され得る
     end note
 ```
 
@@ -81,21 +83,31 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Received: Receive で取得（in-flight トークン取得）
-    Received --> Skipped: ctx 完了で conc 取得前に離脱（Ack/Nack せず＝再配送）
-    Received --> Handling: concurrency セマフォ取得 → Handle（Extend ハートビート併走）
+    Received --> Returned: Handle を始める前に engine が停止 → Nack（すぐ再配送の対象になる）
+    Received --> AwaitRedelivery: 先に DrainTimeout を過ぎた、または Nack に失敗した
+    Received --> Handling: concurrency セマフォ取得 → Handle
     Handling --> Acked: 成功(nil) → Ack（A1） / circuit.onSuccess
-    Handling --> Nacked: Retryable / panic recover → Nack＝再配送（A2/A6） / circuit.onFailure
+    Handling --> Nacked: Retryable / panic recover → NackWithBackoff（A2/A6） / circuit.onFailure
     Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent の退避先未設定 / circuit.onSuccess
     Handling --> AwaitRedelivery: FailureHandler 失敗 / circuit.onFailure
+    Handling --> AwaitRedelivery: 確定の前に DrainTimeout を過ぎた（Fail が成功してから Ack するまでの間も含む）
     Handling --> EngineStop: Fatal → triggerFatal（engine 停止、当該は Ack しない）
     Acked --> [*]
     Nacked --> [*]
     DeadLettered --> [*]
     AwaitRedelivery --> [*]
-    Skipped --> [*]
+    Returned --> [*]
     EngineStop --> [*]
 
+    note right of Received
+      Extend ハートビートは、受信から Ack / Nack の直前まで続く。concurrency の待ち、
+      同じ key の先行の待ち、FailureHandler の呼び出し、drain の間も含む。
+      Ack も Nack もしないメッセージは、処理が終わると延長を止める。
+      Ack / Nack の通信中は延長しない。Extend は毎回、その時点から周期の 2 倍を求めるので、
+      残りより短くなることがある。adapter が丸めることもある。
+      SQS の上限は受信から 12 時間で、超える分の要求は上限の前でも失敗し得る。
+    end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable、
       未分類は Retryable 既定（消さない側）。
@@ -185,12 +197,12 @@ sequenceDiagram
     C->>Q: ReceiveMessage(long-poll)
     Q-->>C: messages
     C-->>E: []Message (ReceiveCount/PartitionKey/traceparent/handle 正規化)
-    E->>E: dispatch（空 key=並列 / 非空=key 直列）+ in-flight 計上
-    E->>H: Handle(ctx, m)  // span 継続, Extend ハートビート併走
+    E->>E: in-flight 計上 → Extend ハートビート開始 → dispatch（空 key=並列 / 非空=key 直列）
+    E->>H: Handle(ctx, m)  // span 継続
     alt 成功(nil)
         E->>C: Ack（=DeleteMessage）
     else Retryable / panic
-        E->>C: Nack（=可視性0, 再配送）
+        E->>C: NackWithBackoff（=可視性 d, 再配送）
     else Permanent で FailureHandler が設定済み
         E->>F: Fail（=DLQ SendMessage）
         opt FailureHandler 成功
@@ -202,6 +214,8 @@ sequenceDiagram
         E->>E: triggerFatal → engine 停止
     end
 ```
+
+停止中は、Handle を始めていないメッセージには代わりに Nack（=可視性 0）を使う。DrainTimeout の後は Ack / Nack / Fail / Extend を新しく始めないため、1 件のメッセージが退避と再配送の両方になり得る。
 
 ---
 
@@ -264,7 +278,7 @@ flowchart LR
 | **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
 | **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / その SQS 実装 / dead-letter queue。 |
 | **redrive** | SQS が `maxReceiveCount` 超で自動的に DLQ へ送る IaC 設定。app の一般経路は FailureHandler。 |
-| **drain（`DrainTimeout`）** | 停止時に in-flight を期限まで待つ。未完は Ack しない＝再配送。 |
+| **drain（`DrainTimeout`）** | 停止時は、まず受信を終える。未着手のメッセージは、poll loop と同じ key の先行が終わり次第、遅延なしの Nack を試みる。処理中の Handle は期限まで続け、通常どおり確定する。期限で Handle の context をキャンセルし、新しい確定の呼び出しは始めないため、確定していないものは再配送され得る。期限の前に始めた呼び出しは、broker に届いたかどうかが分からないことがある。キャンセルした long-poll を少しの間続ける broker では、差し戻したメッセージがそこへ渡ることがあり、そのメッセージは可視性が切れるのを待つ。 |
 | **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。 |
 | **Settings** | engine-core の挙動設定（engine-local struct）。`config.WorkerConfig` から DI でマッピング。 |
 | **WorkerConfig** | engine-core 設定（broker 非依存、`WORKER_*`・`default` タグ付き）。broker 固有は adapter `Config`。 |

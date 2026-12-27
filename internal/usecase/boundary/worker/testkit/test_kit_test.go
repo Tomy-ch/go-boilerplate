@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -132,6 +133,71 @@ func TestFake_Receive(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Nil(t, got)
 		})
+
+		t.Run("キャンセル済みの ctx では、投入済みのメッセージも注入したエラーも消費しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			injected := xerrors.New("boom")
+			f.FailReceiveOnce(injected)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, err := f.Receive(ctx, 1)
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, 1, f.QueueLen())
+
+			_, err = f.Receive(context.Background(), 1)
+			require.ErrorIs(t, err, injected)
+		})
+
+		t.Run("空のキューで待っている間のキャンセルで、何も返さずに終わる", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := NewFake()
+				ctx, cancel := context.WithCancel(context.Background())
+				var got []worker.Message
+				done := make(chan error, 1)
+				go func() {
+					var err error
+					got, err = f.Receive(ctx, 1)
+					done <- err
+				}()
+				synctest.Wait()
+
+				cancel()
+
+				require.ErrorIs(t, <-done, context.Canceled)
+				assert.Nil(t, got)
+			})
+		})
+
+		t.Run("待っている間に投入とキャンセルが重なっても、メッセージを消費しない", func(t *testing.T) {
+			t.Parallel()
+
+			for range 100 { // 投入の起床とキャンセルの、どちらが選ばれても同じになることを確かめる
+				synctest.Test(t, func(t *testing.T) {
+					f := NewFake()
+					ctx, cancel := context.WithCancel(context.Background())
+					done := make(chan error, 1)
+					go func() {
+						_, err := f.Receive(ctx, 1)
+						done <- err
+					}()
+					synctest.Wait()
+
+					f.mu.Lock() // 起床した Receive が、キャンセルより先に進まないようにする
+					f.queue = append(f.queue, worker.Message{ID: "a"})
+					f.signal()
+					cancel()
+					f.mu.Unlock()
+
+					require.ErrorIs(t, <-done, context.Canceled)
+					assert.Equal(t, 1, f.QueueLen())
+				})
+			}
+		})
 	})
 }
 
@@ -153,6 +219,28 @@ func TestFake_Ack(t *testing.T) {
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Equal(t, 0, f.InflightLen())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みの ctx では、記録も状態の変更もせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			got, err := f.Receive(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, f.Ack(ctx, got[0]), context.Canceled)
+
+			assert.Empty(t, f.AckedIDs())
+			assert.Equal(t, 1, f.InflightLen())
+			assert.Zero(t, f.QueueLen())
 		})
 	})
 }
@@ -179,6 +267,28 @@ func TestFake_Nack(t *testing.T) {
 			assert.Equal(t, []string{"a"}, f.NackedIDs())
 			assert.Equal(t, "a", second[0].ID)
 			assert.Equal(t, 2, second[0].ReceiveCount)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みの ctx では、記録も状態の変更もせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			got, err := f.Receive(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, f.Nack(ctx, got[0]), context.Canceled)
+
+			assert.Empty(t, f.NackedIDs())
+			assert.Equal(t, 1, f.InflightLen())
+			assert.Zero(t, f.QueueLen())
 		})
 	})
 }
@@ -213,6 +323,29 @@ func TestFake_NackWithBackoff(t *testing.T) {
 			f := NewFake()
 			assert.False(t, f.NackBackoffApplied("missing"))
 			assert.Equal(t, time.Duration(0), f.NackBackoffOf("missing"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みの ctx では、記録も状態の変更もせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			got, err := f.Receive(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, f.NackWithBackoff(ctx, got[0], time.Second), context.Canceled)
+
+			assert.Empty(t, f.NackedIDs())
+			assert.False(t, f.NackBackoffApplied("a"))
+			assert.Equal(t, 1, f.InflightLen())
+			assert.Zero(t, f.QueueLen())
 		})
 	})
 }
@@ -252,6 +385,24 @@ func TestFake_Extend(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 			assert.Equal(t, 1, f.ExtendCount("a"))
 		})
+
+		t.Run("キャンセル済みの ctx では、記録も状態の変更もせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			got, err := f.Receive(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, f.Extend(ctx, got[0], time.Second), context.Canceled)
+
+			assert.Zero(t, f.ExtendCount("a"))
+			assert.Equal(t, 1, f.InflightLen())
+			assert.Zero(t, f.QueueLen())
+		})
 	})
 }
 
@@ -274,6 +425,28 @@ func TestFake_Fail(t *testing.T) {
 			require.Len(t, failed, 1)
 			assert.Equal(t, "a", failed[0].Message.ID)
 			require.ErrorIs(t, failed[0].Cause, cause)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みの ctx では、記録も状態の変更もせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := NewFake()
+			f.Enqueue(worker.Message{ID: "a"})
+			got, err := f.Receive(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, f.Fail(ctx, got[0], xerrors.New("boom")), context.Canceled)
+
+			assert.Empty(t, f.Failed())
+			assert.Equal(t, 1, f.InflightLen())
+			assert.Zero(t, f.QueueLen())
 		})
 	})
 }

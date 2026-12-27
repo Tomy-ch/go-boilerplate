@@ -8,7 +8,8 @@
 
 `NewFake() *Fake` は `worker.Consumer` と `worker.FailureHandler` の両方を実装
 します。in-memory のキュー・in-flight 集合・ID ごとの配送回数カウンタを保持し、
-すべての Ack / Nack / Extend / Fail 呼び出しを検証用に記録します。
+すべての Ack / Nack / Extend / Fail 呼び出しを検証用に記録します。キャンセル済みの
+context での呼び出しは、そのエラーを返し、何も記録しません。
 
 ### seam メソッド（`Consumer` / `FailureHandler`）
 
