@@ -177,12 +177,17 @@ func TestRegisterWorkerHooks(t *testing.T) {
 			}))
 			startHook, stopHook := captureWorkerHooks(t, engine, state, wc, log)
 			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			provide := func() (cliworker.StartFunc, cliworker.StopFunc) {
 				start := func(ctx context.Context, name string) <-chan error {
 					done := make(chan error, 1)
 					state.Set(name, done)
-					assert.NoError(t, startHook(ctx))
-					<-w.receiving
+					require.NoError(t, startHook(ctx))
+					select {
+					case <-w.receiving:
+					case <-time.After(10 * time.Second):
+						assert.Fail(t, "処理中のまま次の Receive に入らなかった")
+					}
 					cancel()
 					return done
 				}

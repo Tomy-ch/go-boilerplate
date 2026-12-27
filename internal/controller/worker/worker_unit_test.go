@@ -1366,6 +1366,7 @@ func Test_run_poll(t *testing.T) {
 			r := newRun(newTestEngine(t, set, w), w)
 
 			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			pollDone := make(chan struct{})
 			go func() {
 				r.poll(ctx)
@@ -1385,6 +1386,7 @@ func Test_run_poll(t *testing.T) {
 			case <-time.After(eventually):
 				t.Fatal("ctx キャンセルで poll が終了しなかった")
 			}
+			r.drain()
 		})
 
 		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {

@@ -258,7 +258,10 @@ func Test_awaitResult(t *testing.T) {
 			ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
 			defer cancel()
 
-			require.ErrorIs(t, awaitResult(ctx, make(chan error)), errResultTimeout)
+			err := awaitResult(ctx, make(chan error))
+
+			require.ErrorIs(t, err, errResultTimeout)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 	})
 }
