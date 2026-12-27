@@ -357,7 +357,8 @@ jobs:
           export PATH="${PG_BIN_DIR}:${PATH}"
           set -o pipefail
           normalize() {
-            awk '/^--/ { next } head == "" { head = $0 } { end = /;$/; sub(/,$/, ""); print head "\t" $0; if (end) head = "" }' "$1" | LC_ALL=C sort
+            local dump="$1"
+            awk '/^--/ { next } head == "" { head = $0 } { end = /;$/; sub(/,$/, ""); print head "\t" $0; if (end) head = "" }' "$dump" | LC_ALL=C sort
           }
           make materialize-env
           for (( applied = TOTAL - 1; applied >= FIRST; applied-- )); do
