@@ -7,11 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/embedded"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
@@ -55,35 +52,6 @@ func TestNewOutboxMetrics(t *testing.T) {
 
 			assert.Equal(t, testkit.ExpandModule(outboxMetricsGolden), rec.Render(t))
 		})
-
-		t.Run("outbox 固有の全 metric が登録され記録できる", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
-
-			om.SetLagSeconds(ctx, "http", 42)
-			om.IncDead(ctx, "http")
-			om.SetBlockedStreams(ctx, "http", 1)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			names := map[string]bool{}
-			for _, sm := range rm.ScopeMetrics {
-				for _, m := range sm.Metrics {
-					names[m.Name] = true
-				}
-			}
-
-			for _, want := range []string{"outbox.lag_seconds", "outbox.dead", "outbox.blocked_streams"} {
-				assert.Contains(t, names, want)
-			}
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -100,18 +68,15 @@ func TestNewOutboxMetrics(t *testing.T) {
 	})
 }
 
-// metricByName は、ResourceMetrics から指定名の metric を 1 件取り出します。
-func metricByName(t *testing.T, rm metricdata.ResourceMetrics, name string) metricdata.Metrics {
+// newRecordedOutboxMetrics は、計上した点を読み出せる OutboxMetrics を返します。
+func newRecordedOutboxMetrics(t *testing.T) (*metrics.OutboxMetrics, *testkit.MetricRecorder) {
 	t.Helper()
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name == name {
-				return m
-			}
-		}
-	}
-	t.Fatalf("metric %s not found", name)
-	return metricdata.Metrics{}
+
+	rec := testkit.NewMetricRecorder(t)
+	om, err := metrics.NewOutboxMetrics(rec.MeterProvider())
+	require.NoError(t, err)
+
+	return om, rec
 }
 
 func TestOutboxMetrics_IncDead(t *testing.T) {
@@ -120,48 +85,30 @@ func TestOutboxMetrics_IncDead(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("outbox.dead を Sum[int64] として 1 加算する", func(t *testing.T) {
+		t.Run("outbox.dead のみへ channel を付与して 1 加算する", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
+			om.IncDead(context.Background(), "http")
 
-			om.IncDead(ctx, "http")
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			// Sum[int64] への型アサートで、型誤実装（Gauge 化等）を検出可能にする。
-			s, ok := metricByName(t, rm, "outbox.dead").Data.(metricdata.Sum[int64])
-			require.True(t, ok)
-			require.NotEmpty(t, s.DataPoints)
-			assert.Equal(t, int64(1), s.DataPoints[0].Value)
-			assert.Equal(t, "http", attributeOf(t, rm, "outbox.dead", "channel"))
-			assert.False(t, metricPresent(rm, "outbox.lag_seconds"))
+			assert.Equal(t, `outbox.dead
+  {channel=STRING:"http"} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 
 		t.Run("複数回の計上は累積する", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
+			om.IncDead(context.Background(), "http")
+			om.IncDead(context.Background(), "http")
+			om.IncDead(context.Background(), "http")
 
-			om.IncDead(ctx, "http")
-			om.IncDead(ctx, "http")
-			om.IncDead(ctx, "http")
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			assert.Equal(t, int64(3), counterValueOf(t, rm, "outbox.dead"))
+			assert.Equal(t, `outbox.dead
+  {channel=STRING:"http"} value=3
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -172,51 +119,44 @@ func TestOutboxMetrics_SetLagSeconds(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("outbox.lag_seconds を Gauge[int64] として値を記録する", func(t *testing.T) {
+		t.Run("outbox.lag_seconds のみへ channel を付与して値を記録する", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
+			om.SetLagSeconds(context.Background(), "http", 42)
 
-			om.SetLagSeconds(ctx, "http", 42)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			// Gauge[int64] への型アサートで、型誤実装（Sum 化等）を検出可能にする。
-			g, ok := metricByName(t, rm, "outbox.lag_seconds").Data.(metricdata.Gauge[int64])
-			require.True(t, ok)
-			require.NotEmpty(t, g.DataPoints)
-			assert.Equal(t, int64(42), g.DataPoints[0].Value)
-			assert.Equal(t, "http", attrOfAny(t, rm, "outbox.lag_seconds", "channel"))
-			assert.False(t, metricPresent(rm, "outbox.dead"))
+			assert.Equal(t, `outbox.lag_seconds
+  {channel=STRING:"http"} value=42
+`, metrics.RenderPoints(t, rec))
 		})
 
 		t.Run("後の記録で上書きされ累積しない", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
-
-			om.SetLagSeconds(ctx, "http", 42)
 			// pending 無しは 0 を記録する運用のため、直近値へ落ちることを固定する。
-			om.SetLagSeconds(ctx, "http", 0)
+			om.SetLagSeconds(context.Background(), "http", 42)
+			om.SetLagSeconds(context.Background(), "http", 0)
 
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
+			assert.Equal(t, `outbox.lag_seconds
+  {channel=STRING:"http"} value=0
+`, metrics.RenderPoints(t, rec))
+		})
 
-			g, ok := metricByName(t, rm, "outbox.lag_seconds").Data.(metricdata.Gauge[int64])
-			require.True(t, ok)
-			require.NotEmpty(t, g.DataPoints)
-			assert.Equal(t, int64(0), g.DataPoints[0].Value)
+		t.Run("チャネルごとに独立した系列として記録する", func(t *testing.T) {
+			t.Parallel()
+
+			om, rec := newRecordedOutboxMetrics(t)
+
+			om.SetLagSeconds(context.Background(), "http", 42)
+			om.SetLagSeconds(context.Background(), "realtime", 7)
+
+			assert.Equal(t, `outbox.lag_seconds
+  {channel=STRING:"http"} value=42
+  {channel=STRING:"realtime"} value=7
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -227,95 +167,29 @@ func TestOutboxMetrics_SetBlockedStreams(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("outbox.blocked_streams を Gauge[int64] として値を記録する", func(t *testing.T) {
+		t.Run("outbox.blocked_streams のみへ channel を付与して値を記録する", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
+			om.SetBlockedStreams(context.Background(), "realtime", 2)
 
-			om.SetBlockedStreams(ctx, "realtime", 2)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			// Gauge[int64] への型アサートで、型誤実装（Sum 化等）を検出可能にする。
-			g, ok := metricByName(t, rm, "outbox.blocked_streams").Data.(metricdata.Gauge[int64])
-			require.True(t, ok)
-			require.NotEmpty(t, g.DataPoints)
-			assert.Equal(t, int64(2), g.DataPoints[0].Value)
-			assert.Equal(t, "realtime", attrOfAny(t, rm, "outbox.blocked_streams", "channel"))
+			assert.Equal(t, `outbox.blocked_streams
+  {channel=STRING:"realtime"} value=2
+`, metrics.RenderPoints(t, rec))
 		})
 
 		t.Run("後の記録で上書きされ累積しない", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			om, rec := newRecordedOutboxMetrics(t)
 
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
+			om.SetBlockedStreams(context.Background(), "realtime", 2)
+			om.SetBlockedStreams(context.Background(), "realtime", 0)
 
-			om.SetBlockedStreams(ctx, "realtime", 2)
-			om.SetBlockedStreams(ctx, "realtime", 0)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			g, ok := metricByName(t, rm, "outbox.blocked_streams").Data.(metricdata.Gauge[int64])
-			require.True(t, ok)
-			require.NotEmpty(t, g.DataPoints)
-			assert.Equal(t, int64(0), g.DataPoints[0].Value)
-		})
-	})
-}
-
-// lagSecondsOfChannel は、channel 属性で該当するデータ点の値を返します。
-// 単一系列前提の DataPoints[0] 読みでは、複数チャネルが同時に記録されたときに
-// 系列が混ざる退行（属性を落として 1 系列へ潰す等）を検出できません。
-func lagSecondsOfChannel(t *testing.T, rm metricdata.ResourceMetrics, channel string) int64 {
-	t.Helper()
-
-	g, ok := metricByName(t, rm, "outbox.lag_seconds").Data.(metricdata.Gauge[int64])
-	require.True(t, ok)
-	for _, dp := range g.DataPoints {
-		v, found := dp.Attributes.Value(attribute.Key("channel"))
-		if found && v.AsString() == channel {
-			return dp.Value
-		}
-	}
-	t.Fatalf("channel %s のデータ点が見つかりません", channel)
-	return 0
-}
-
-func TestOutboxMetrics_SetLagSeconds_channelSeries(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("チャネルごとに独立した系列として記録する", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-
-			om, err := metrics.NewOutboxMetrics(provider)
-			require.NoError(t, err)
-
-			om.SetLagSeconds(ctx, "http", 42)
-			om.SetLagSeconds(ctx, "realtime", 7)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			assert.Equal(t, int64(42), lagSecondsOfChannel(t, rm, "http"))
-			assert.Equal(t, int64(7), lagSecondsOfChannel(t, rm, "realtime"))
+			assert.Equal(t, `outbox.blocked_streams
+  {channel=STRING:"realtime"} value=0
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
