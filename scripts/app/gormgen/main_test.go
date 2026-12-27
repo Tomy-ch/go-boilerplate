@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"testing"
 
@@ -13,7 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errGenerate = xerrors.New("generate failed")
+var (
+	errGenerate = xerrors.New("generate failed")
+	errRead     = xerrors.New("read failed")
+)
 
 type generateCall struct {
 	name   string
@@ -54,6 +58,61 @@ func Test_run(t *testing.T) {
 			var stderr bytes.Buffer
 			assert.Equal(t, 1, run(targetEnv("wt1_test"), &stderr, recordCalls(&calls, errGenerate)))
 			assert.Equal(t, "generate failed\n", stderr.String())
+		})
+	})
+}
+
+func Test_withPG(t *testing.T) {
+	t.Parallel()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "target_db" }))
+	readDDL := func(string) ([]byte, error) { return []byte("CREATE TABLE t ()"), nil }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コアの表の後に、読んだ DDL の表を pg の下へ生成する", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			var gotDDL string
+			pg := func(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+				require.NotNil(t, random)
+				gotDDL = ddl
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+
+			require.NoError(t, withPG(recordCalls(&calls, nil), pg, readDDL)("target_db", dbCfg, "out"))
+
+			assert.Equal(t, []generateCall{
+				{name: "target_db", dbName: "target_db", outDir: "out"},
+				{name: "target_db", dbName: "target_db", outDir: "out/pg"},
+			}, calls)
+			assert.Equal(t, "CREATE TABLE t ()", gotDDL)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DDL を読めなければ、何も生成しない", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			readFail := func(string) ([]byte, error) { return nil, errRead }
+			require.ErrorIs(t, withPG(recordCalls(&calls, nil), nil, readFail)("target_db", dbCfg, "out"), errRead)
+			assert.Empty(t, calls)
+		})
+
+		t.Run("コアの表の生成に失敗したら、pg を生成せずに返す", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			require.ErrorIs(t, withPG(recordCalls(&calls, errGenerate), nil, readDDL)("target_db", dbCfg, "out"), errGenerate)
+		})
+
+		t.Run("pg の生成の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			pg := func(io.Reader, string, *config.DatabaseConfig, string, string) error { return errGenerate }
+			require.ErrorIs(t, withPG(recordCalls(&calls, nil), pg, readDDL)("target_db", dbCfg, "out"), errGenerate)
 		})
 	})
 }

@@ -183,7 +183,7 @@ jobs:
           GEN_DIR: internal/infrastructure/rdb/gormpoc/gen
         run: |
           set +e
-          rm -f "$GEN_DIR"/model/*.go "$GEN_DIR"/query/*.go
+          rm -f "$GEN_DIR"/model/*.go "$GEN_DIR"/query/*.go "$GEN_DIR"/pg/model/*.go "$GEN_DIR"/pg/query/*.go
           make gen-gormpoc-ci
           code=$?
           if [ "$code" -eq 0 ]; then
