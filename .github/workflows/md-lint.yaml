@@ -174,6 +174,6 @@ jobs:
       # A removal marker can be added to any file, so the count is compared in a job that every pull
       # request starts. It runs even after a lint failure, so one run reports both.
       - name: Compare the removal markers with the baseline
-        if: ${{ !cancelled() && inputs.check == 'pull-request' }}
+        if: always() && inputs.check == 'pull-request'
         run: go run ./scripts/lint/marker-baseline
       # boilerplate-only:end

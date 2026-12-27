@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	triggerIndent = 2
-	titleFormat   = "pr={0} base={1} action={2}"
-	runNameLine   = "run-name: ${{ github.event.pull_request && format('" + titleFormat + "', " +
+	triggerIndent    = 2
+	pullRequestEvent = "pull_request"
+	titleFormat      = "pr={0} base={1} action={2}"
+	runNameLine      = "run-name: ${{ github.event.pull_request && format('" + titleFormat + "', " +
 		"github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}"
 )
 
@@ -105,15 +106,23 @@ func (w workflow) trigger() (span, bool, error) {
 			continue
 		}
 		started = true
-		event := eventRe.FindStringSubmatch(line)
-		if event == nil || event[1] == "pull_request" && !strings.HasSuffix(line, "pull_request:") {
+		event, readable := readEvent(line)
+		if !readable {
 			return span{}, false, &detailError{errTriggerForm, w.name + ": " + strings.TrimSpace(line)}
 		}
-		if event[1] == "pull_request" {
+		if event == pullRequestEvent {
 			trigger, found = w.triggerBody(i+1, on.end), true
 		}
 	}
 	return trigger, found, nil
+}
+
+func readEvent(line string) (string, bool) {
+	event := eventRe.FindStringSubmatch(line)
+	if event == nil {
+		return "", false
+	}
+	return event[1], event[1] != pullRequestEvent || strings.HasSuffix(line, pullRequestEvent+":")
 }
 
 func (w workflow) block(key string) (span, bool) {

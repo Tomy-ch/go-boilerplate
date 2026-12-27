@@ -128,7 +128,7 @@ func Test_pullRequestTrigger(t *testing.T) {
 
 			index := slices.IndexFunc(job.Steps, comparesMarkers)
 			require.GreaterOrEqual(t, index, 0)
-			assert.Equal(t, "${{ !cancelled() && inputs.check == 'pull-request' }}", job.Steps[index].Field("if").Text())
+			assert.Equal(t, "always() && inputs.check == 'pull-request'", job.Steps[index].Field("if").Text())
 			assert.False(t, job.Steps[index].Field("continue-on-error").Exists())
 		})
 

@@ -297,6 +297,44 @@ func Test_workflow_trigger(t *testing.T) {
 	})
 }
 
+func Test_readEvent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("イベントの名前を返す", func(t *testing.T) {
+			t.Parallel()
+			event, readable := readEvent("  pull_request:")
+			assert.True(t, readable)
+			assert.Equal(t, "pull_request", event)
+		})
+
+		t.Run("別のイベントは、値を同じ行に書いていても読む", func(t *testing.T) {
+			t.Parallel()
+			event, readable := readEvent("  workflow_dispatch: {}")
+			assert.True(t, readable)
+			assert.Equal(t, "workflow_dispatch", event)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値を同じ行に書いた pull_request は読めない", func(t *testing.T) {
+			t.Parallel()
+			_, readable := readEvent("  pull_request: {}")
+			assert.False(t, readable)
+		})
+
+		t.Run("キーの形でない行は読めない", func(t *testing.T) {
+			t.Parallel()
+			_, readable := readEvent("  ? pull_request")
+			assert.False(t, readable)
+		})
+	})
+}
+
 func Test_workflow_block(t *testing.T) {
 	t.Parallel()
 
