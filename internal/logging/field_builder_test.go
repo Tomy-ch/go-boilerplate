@@ -20,7 +20,10 @@ func TestNewLogFields(t *testing.T) {
 		t.Run("生成したLogFieldBuilderが渡した設定を保持する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.OS.Timezone = "America/New_York"
+				in.Observability.TargetStatusCodes = []int{418}
+			})
 			obsCfg := config.NewObservabilityConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 

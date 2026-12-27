@@ -114,7 +114,7 @@ setter は選択肢に出さない。別の値が要るテストは `MockConfigF
 
 Config 子構造体（例: `ApplicationConfig`）は入力の構造体を `env` フィールドに丸ごと持つため、新しいフィールドは要らない。例外は、解析した CIDR のように変換が要る値で、変換後の値を持つ private フィールドを別に足す。
 
-同じ子構造体の既存 getter の並びに getter を追加: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`。名前は入力のフィールドに合わせる。既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）。スライス・map・ポインタは複製して返す。複製しないと、呼び出し側が確定後の `Config` を書き換えられる。
+同じ子構造体の既存 getter の並びに getter を追加: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`。名前は入力のフィールドに合わせる。既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）。スライスとポインタは複製して返す。複製しないと、呼び出し側が確定後の `Config` を書き換えられる。map は複製でも返さず、`IsTargetStatusCode` のように、引いた結果だけを返す（map を返す getter は `internal/architest` がビルドを落とす）。
 
 ### `config.go`
 

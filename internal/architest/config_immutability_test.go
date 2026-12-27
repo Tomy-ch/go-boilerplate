@@ -105,9 +105,9 @@ func TestConfigIsLoadedOnlyByEntrypoints(t *testing.T) {
 		"internal が設定を読み込んでいる。cmd が 1 回だけ読み込み、引数で渡すこと。")
 }
 
-// TestConfigIsPassedByValue は、設定の公開の型（Config と、名前が Config で終わる型）へのポインタを、
-// config の宣言も、それを受け取る production code も書かないことを機械検証する。
-// 型を書かずに作るポインタ（&cfg）は見ない。受け取る側は型を書くため、そちらで見つかる。
+// TestConfigIsPassedByValue は、設定の公開の型（Config と、名前が Config で終わる型）の名前の直前に * を書いた所が、
+// config と、それを使う production code に無いことを機械検証する。
+// 字句だけを見るため、型の別名や括弧を挟んだポインタと、型を書かずに作るポインタ（&cfg）は見つけられない。
 func TestConfigIsPassedByValue(t *testing.T) {
 	t.Parallel()
 
@@ -137,7 +137,8 @@ func TestConfigIsPassedByValue(t *testing.T) {
 		"設定をポインタで渡している。1 か所の代入が全員に届くため、値で渡すこと。")
 }
 
-// TestConfigGettersReturnNoMap は、config の公開のメソッドが map を返さないことを機械検証する。
+// TestConfigGettersReturnNoMap は、config の公開のメソッドの戻り値の型に map と書かれていないことを機械検証する。
+// 字句だけを見るため、map に名前を付けた型を返すメソッドは見つけられない。
 func TestConfigGettersReturnNoMap(t *testing.T) {
 	t.Parallel()
 

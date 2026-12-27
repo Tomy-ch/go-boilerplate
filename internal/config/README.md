@@ -48,7 +48,7 @@ flowchart TB
 - **Config struct**
   - Each SubConfig (`model.go`) keeps its category's input struct in an unexported field, and its getters read from it. Only a value that needs conversion, such as the parsed CIDR, is held separately.
   - Treated as an **immutable configuration object**: it has no exported fields and no setters, and nothing changes it after it is built.
-  - Passed by value, together with each SubConfig: assigning to a received value changes only the receiver's own copy. `internal/architest` fails the build when a declaration in `internal/config`, or production code that receives a config type, writes a pointer to one.
+  - Passed by value, together with each SubConfig: assigning to a received value changes only the receiver's own copy. `internal/architest` fails the build when production code writes `*` in front of the name of a config type.
 
 - **SubConfig Provider**
   - Through functions such as `NewServerConfig` and `NewDatabaseConfig`
@@ -192,7 +192,7 @@ The following describes importance and expected impact in real-world operations.
     }
     ```
 
-6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice, map or pointer.
+6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice or pointer. Do not return a map, not even a copy; return the result of a lookup, as `IsTargetStatusCode` does.
     - Creating setter methods is prohibited. The purpose of config.go is limited to retrieving and binding values from environment variables, and modifying configuration values is not intended.
     - Example:
 

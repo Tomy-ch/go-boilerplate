@@ -48,7 +48,7 @@ flowchart TB
 - **Config struct**
   - 各 SubConfig（`model.go`）は、自分のカテゴリの入力の構造体を非公開のフィールドに持ち、getter はそこから読みます。解析した CIDR のように変換が要る値だけを別に持ちます。
   - **immutable な設定オブジェクト**として扱います。公開のフィールドと setter は無く、組み立てた後に変更しません。
-  - 各 SubConfig と一緒に、値で渡します。受け取った値に代入しても、変わるのは受け取った側の写しだけです。`internal/config` の宣言か、設定の型を受け取る production code がそのポインタを書くと、`internal/architest` がビルドを落とします。
+  - 各 SubConfig と一緒に、値で渡します。受け取った値に代入しても、変わるのは受け取った側の写しだけです。production code が設定の型の名前の前に `*` を書くと、`internal/architest` がビルドを落とします。
 
 - **SubConfig Provider**
   - `NewServerConfig` や `NewDatabaseConfig` などの関数を通じて
@@ -192,7 +192,7 @@ flowchart TB
     }
     ```
 
-6. 必要に応じて、カテゴリごとのgetterメソッドを実装し、外部から値を取得できるようにしてください。スライス・map・ポインタは、複製して返します。
+6. 必要に応じて、カテゴリごとのgetterメソッドを実装し、外部から値を取得できるようにしてください。スライスとポインタは、複製して返します。map は複製でも返さず、`IsTargetStatusCode` のように、引いた結果だけを返します。
     - setterメソッドの作成は禁止です。config.goの目的は、環境変数からの値の取得とバインドに限定されているため、設定値を変更することは想定されていません。
     - 例:
 

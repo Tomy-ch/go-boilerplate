@@ -122,7 +122,7 @@ Field type matches the Go type (`string` / `int` / `bool` / `time.Duration` / `[
 
 The Config sub-struct (e.g., `ApplicationConfig`) holds the whole input struct in its `env` field, so it needs no new field. The exception is a value that needs conversion, like the parsed CIDR: add a separate private field for the converted value.
 
-Add the getter next to the existing getters of the same sub-struct: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`. Name it after the input field. Use them as the formatting template (single-line or multi-line, doc comment style). A slice, map or pointer is returned as a copy; otherwise the caller can change the finished `Config` through it.
+Add the getter next to the existing getters of the same sub-struct: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`. Name it after the input field. Use them as the formatting template (single-line or multi-line, doc comment style). A slice or pointer is returned as a copy; otherwise the caller can change the finished `Config` through it. A map is never returned, not even as a copy: return the result of a lookup, as `IsTargetStatusCode` does (`internal/architest` fails the build on a getter that returns a map).
 
 ### `config.go`
 

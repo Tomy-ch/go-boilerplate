@@ -13,9 +13,11 @@ func TestSetUpConfig(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("正常に設定が読み込まれることを確認する", func(t *testing.T) {
+			t.Setenv("APP_NAME", "given-app")
+
 			cfg, err := SetUpConfig()
 			require.NoError(t, err)
-			assert.Equal(t, EnvCI, NewApplicationConfig(cfg).Env())
+			assert.Equal(t, "given-app", NewApplicationConfig(cfg).Name())
 		})
 	})
 
