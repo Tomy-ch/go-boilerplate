@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func Test_hintRetryAfter(t *testing.T) {
+func TestHintRetryAfter(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -23,7 +23,7 @@ func Test_hintRetryAfter(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			rec := httptest.NewRecorder()
 
-			hintRetryAfter(e.NewContext(req, rec))
+			HintRetryAfter(e.NewContext(req, rec))
 
 			assert.Equal(t, "5", rec.Header().Get("Retry-After"))
 		})

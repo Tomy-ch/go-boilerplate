@@ -2,10 +2,12 @@ package module
 
 import (
 	"context"
+	"time"
 
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"go.uber.org/fx"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/dynamodbclient"
 	"go-boilerplate/internal/infrastructure/realtimesecret"
@@ -14,6 +16,14 @@ import (
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
+	"go-boilerplate/pkg/xerrors"
+)
+
+// ErrIssueRequestTimeoutOutOfRange は、ticket を発行する要求の制限時間が許す範囲に無いことを示すエラーです。
+var ErrIssueRequestTimeoutOutOfRange = xerrors.Wrap(
+	apperror.ErrInvalidArgument,
+	"SERVER_REQUEST_TIMEOUT must be positive and at most "+ucrealtime.MaxIssueRequestTimeout.String()+
+		" when stream tickets are issued",
 )
 
 // RealtimeAdapterModule は、feature の realtime adapter が要る最小の seam——ticket を発行するまでの
@@ -59,8 +69,26 @@ func provideRealtimeSecretGenerator() rt.SecretGenerator {
 	return realtimesecret.New()
 }
 
+// provideTicketIssuer は、ticket の発行を組み立てます。要求の制限時間が正でないか
+// ucrealtime.MaxIssueRequestTimeout を超える設定では失敗します。
 func provideTicketIssuer(
-	store rt.StreamTicketStore, secrets rt.SecretGenerator, clk clock.Clock, tf observability.TracerFactory,
-) ucrealtime.TicketIssuer {
-	return ucrealtime.NewTicketIssuer(store, secrets, clk, tf)
+	srvCfg *config.ServerConfig,
+	store rt.StreamTicketStore,
+	secrets rt.SecretGenerator,
+	clk clock.Clock,
+	tf observability.TracerFactory,
+) (ucrealtime.TicketIssuer, error) {
+	if err := validateIssueRequestTimeout(srvCfg.RequestTimeout()); err != nil {
+		return nil, err
+	}
+
+	return ucrealtime.NewTicketIssuer(store, secrets, clk, tf), nil
+}
+
+func validateIssueRequestTimeout(timeout time.Duration) error {
+	if timeout <= 0 || timeout > ucrealtime.MaxIssueRequestTimeout {
+		return ErrIssueRequestTimeoutOutOfRange
+	}
+
+	return nil
 }

@@ -29,6 +29,18 @@ type StreamTicket struct {
 	ExpiresAt time.Time
 }
 
+// TicketRevocation は、subject × destination の失効の記録です。
+type TicketRevocation struct {
+	// Subject は、権利を失った subject です。
+	Subject string
+	// Destination は、購読できなくなった stream です。
+	Destination StreamID
+	// RevokedUntil は、無効にする発行時刻の上限です。この時刻ちょうどに発行された ticket も無効です。
+	RevokedUntil time.Time
+	// ExpiresAt は、記録を保持する期限です。
+	ExpiresAt time.Time
+}
+
 // StreamGrant は、検証を通った ticket が接続に与える束縛です。生値は含まず、ticket と違い保存もされません。
 // InitialCursor は開始位置であって認可の下限ではありません（design/realtime-delivery.md §2.3）。
 type StreamGrant struct {
@@ -46,10 +58,11 @@ type StreamGrant struct {
 type StreamTicketStore interface {
 	// Save は、ticket を保存します。同じ Hash への再保存は上書きです。
 	Save(ctx context.Context, ticket StreamTicket) error
-	// Find は、hash に対応する ticket を返します。無い、または asOf 時点で ExpiresAt を過ぎている
-	// ものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
-	Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)
-	// Invalidate は、subject × destination に発行された ticket をすべて無効にします。
-	// 該当が無くてもエラーになりません。
-	Invalidate(ctx context.Context, subject string, destination StreamID) error
+	// Find は、hash に対応する ticket を返します。無い、destination が違う、asOf 時点で ExpiresAt に達している、
+	// または失効しているものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
+	// 失効を確かめられなければエラーを返しますが、それより前に ok=false と決まるものはエラーにしません。
+	Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)
+	// Invalidate は、revocation の subject × destination に RevokedUntil までに発行された ticket を無効にします。
+	// 呼び出しの後に保存されたものも含みます。RevokedUntil が同じか新しい記録が既にあれば、それを残して成功します。
+	Invalidate(ctx context.Context, revocation TicketRevocation) error
 }

@@ -125,6 +125,7 @@ type inquiryUsecaseIn struct {
 	Txm        txbd.Manager
 	Clock      clockbd.Clock
 	Repo       domaininquiry.Repository
+	UserRepo   domainuser.Repository
 	Sequences  rtbd.SequenceAllocator
 	Emit       outbox.EmitUsecase
 	Tickets    ucrealtime.TicketIssuer
@@ -251,6 +252,7 @@ func provideInquiryUsecase(in inquiryUsecaseIn) inquiryuc.Usecase {
 		Txm:        in.Txm,
 		Clock:      in.Clock,
 		Repo:       in.Repo,
+		UserRepo:   in.UserRepo,
 		Sequences:  in.Sequences,
 		Emit:       in.Emit,
 		Tickets:    in.Tickets,

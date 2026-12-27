@@ -137,6 +137,7 @@ output:
 - name: tx.Manager                        # 投稿 / 回答の業務 tx（採番 + 追加 + emit）。履歴も同じ tx 境界で読む
 - name: clock                             # boundary.Clock（updatedAt / createdAt）
 - name: inquiry.Repository                # FindByID / FindActiveByUserID / Create / Update / CreateMessage / ListMessages / ListForOperator
+- name: user.Repository                   # FindByID（ticket の発行の前に、退会していないことを確かめる）
 - name: realtime.SequenceAllocator        # boundary/realtime。Allocate(streamID)（行ロックを commit まで保持）/ Current(streamID)（現在位置の読み出し）
 - name: outbox.EmitUsecase                # 2 行 emit（realtime channel、ordering_key / ordering_sequence 付き）
 - name: realtime.TicketIssuer             # internal/usecase/realtime（機構の usecase）。subject × destination × scope × expiry に bind した ticket を発行し boundary/realtime.StreamTicketStore へ保存する
@@ -198,10 +199,12 @@ output:
   tx_required: false
   steps:
     - "inquiryRepo.FindActiveByUserID(UserID)。無ければ ErrNotFound（購読する問い合わせが無い）"
+    - "userRepo.FindByID(UserID)。退会していれば ErrNotFound（問い合わせを見つけた後に確かめる）"
     - "ticket = ticketIssuer.Issue(subject=Subject, destination=inquiry.ID, scope=inquiry:read)"
     - TicketView（生値・StreamID・ExpiresAt）へ写像して返す。生値は log / trace に出さない
   calls:
     - inquiry.Repository.FindActiveByUserID
+    - user.Repository.FindByID
     - realtime.TicketIssuer.Issue
   errors:
     - ErrNotFound → 404
