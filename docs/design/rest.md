@@ -34,9 +34,12 @@ Design principles (invariants):
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore(cfg) → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) + ApplyExtends (sort & apply middleware) + RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
+    Wired --> RollingBack: the serve start hook fails
+    RollingBack --> [*]: started participants, then fx OnStop hooks → process exits with the errors
+    Wired --> Draining: SIGINT/SIGTERM during startup → startup finishes first
     Listening --> Serving: request → middleware chain → handler → response (resident)
     Serving --> Listening: response sent
     Listening --> Draining: SIGINT/SIGTERM → ctx.Done() in RunServer
@@ -44,10 +47,10 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop done → process exits
 
     note right of Draining
-      stopCtx is a fresh context timed from shutdown start (not consumed by uptime).
+      One shutdown grace starts when RunServer observes the signal or the serve start hook fails, whichever comes first (not consumed by uptime), and never restarts. A signal during startup lets startup finish first. The rest of startup, the rollback and the shutdown share the grace; if it runs out, the process may exit before cleanup completes.
     end note
     note right of Building
-      a metrics server is started in non-production mode only (ResolveMetricsStop).
+      a metrics server is started in non-production mode only (StartMetricsAndResolveStop).
     end note
 ```
 
@@ -126,7 +129,7 @@ flowchart TD
         CMD["cmd/serve.go<br/>newServeCommand / config + signals + RunServer"]
     end
     subgraph cliL["internal/cli/server"]
-        CLI["server.go: RunServer / ResolveMetricsStop<br/>start → wait signal → graceful stop"]
+        CLI["server.go: RunServer / StartMetricsAndResolveStop<br/>start → wait signal → graceful stop"]
     end
     subgraph diL["internal/di"]
         DIA["server.go: NewApplicationCore / NewApplicationServer (fx.App)"]
@@ -255,7 +258,7 @@ flowchart LR
 | **extension engine** (`ApplyExtends`) | Collects `Pre`/`Use`/`SrvCfg` providers, sorts by priority, and applies them to Echo; also applies non-middleware configurators (IP extractor, error handler). |
 | **error handler** | `HTTPErrorHandler` set on Echo; normalizes `apperror` and status-carrying errors (`echo.HTTPError`, OpenAPI validation failures) into a unified `HTTPErrorResponse` with the mapped status + code. |
 | **apperror** | The framework-agnostic error taxonomy; the error handler maps it to HTTP status (e.g. `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400). |
-| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` stops accepting and calls `srv.Shutdown(stopCtx)` to drain in-flight within `shutdownTimeout` (timed from shutdown start). |
+| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` stops accepting and calls `srv.Shutdown(stopCtx)` to drain in-flight within `shutdownTimeout` (timed from the signal). |
 | **lifecycle / Registrar** | The fx hook seam: `RegisterHTTPServerHooks` registers OnStart (listen + serve) and OnStop (shutdown). |
 | **ServerConfig** | Host / port / read-header / read / write / idle timeouts (`SERVER_*`). Injected into `NewHTTPServer`. |
 | **idempotency middleware** | A `StrictMiddleware` slot adopting handlers add to make non-idempotent writes safe. See [idempotency.md](idempotency.md). |
