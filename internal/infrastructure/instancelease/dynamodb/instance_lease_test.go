@@ -2,16 +2,15 @@ package dynamodb
 
 import (
 	"context"
-	"encoding/json"
 	"io"
-	"net/http"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	smithymiddleware "github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +27,19 @@ var (
 	margin  = 5 * time.Minute
 	leaseOK = realtime.InstanceLease{InstanceID: "i-1", HeartbeatAt: now, ExpiresAt: expiry}
 )
+
+type scanStep struct {
+	wantStart string
+	out       *dynamodb.ScanOutput
+	before    func()
+}
+
+// scriptedScan は、Scan の応答を送信せずに台本の順で返します。
+type scriptedScan struct {
+	t     *testing.T
+	steps []scanStep
+	calls int
+}
 
 func newStore(t *testing.T) *store {
 	t.Helper()
@@ -46,25 +58,14 @@ func missingStore(t *testing.T) *store {
 	return &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
 }
 
-type scanStep struct {
-	wantStart string
-	body      string
-	before    func()
-}
-
-// scriptedScan は、Scan の応答を台本の順に返す HTTP クライアントです。
-type scriptedScan struct {
-	t     *testing.T
-	steps []scanStep
-	calls int
-}
-
-func (s *scriptedScan) Do(req *http.Request) (*http.Response, error) {
+func (s *scriptedScan) handle(
+	ctx context.Context, in smithymiddleware.InitializeInput, _ smithymiddleware.InitializeHandler,
+) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
 	s.calls++
 	if s.calls > len(s.steps) {
 		s.t.Errorf("台本に無い %d 回目の Scan", s.calls)
 
-		return nil, io.ErrUnexpectedEOF
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, io.ErrUnexpectedEOF
 	}
 
 	step := s.steps[s.calls-1]
@@ -72,51 +73,45 @@ func (s *scriptedScan) Do(req *http.Request) (*http.Response, error) {
 		step.before()
 	}
 
-	if err := req.Context().Err(); err != nil {
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, err
 	}
 
-	var in struct {
-		ExclusiveStartKey map[string]struct{ S string }
-	}
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		return nil, err
+	scan, ok := in.Parameters.(*dynamodb.ScanInput)
+	if !ok {
+		s.t.Errorf("Scan ではない要求 %T", in.Parameters)
+
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, io.ErrUnexpectedEOF
 	}
 
-	assert.Equal(s.t, step.wantStart, in.ExclusiveStartKey[attrInstanceID].S)
+	assert.Equal(s.t, step.wantStart, dynamodbclient.StringAttr(scan.ExclusiveStartKey, attrInstanceID))
 
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/x-amz-json-1.0"}},
-		Body:       io.NopCloser(strings.NewReader(step.body)),
-		Request:    req,
-	}, nil
+	return smithymiddleware.InitializeOutput{Result: step.out}, smithymiddleware.Metadata{}, nil
 }
 
 func scriptedStore(t *testing.T, steps ...scanStep) (*store, *scriptedScan) {
 	t.Helper()
 
 	script := &scriptedScan{t: t, steps: steps}
-	c, err := dynamodbclient.New(t.Context(), dynamodbclient.Config{
-		Endpoint: "http://dynamodb.invalid", Region: "us-east-1",
-		AccessKeyID: "dummy", SecretAccessKey: "dummy", HTTPClient: script,
+	c := dynamodb.New(dynamodb.Options{
+		APIOptions: []func(*smithymiddleware.Stack) error{func(stack *smithymiddleware.Stack) error {
+			return stack.Initialize.Add(
+				smithymiddleware.InitializeMiddlewareFunc("scripted", script.handle), smithymiddleware.Before,
+			)
+		}},
 	})
-	require.NoError(t, err)
 
 	return &store{c: c, table: "scripted", tracer: observability.NewNoopTracerFactory(t).Infra()}, script
 }
 
-// scanPage は、id の lease を 1 件持つ Scan の応答です。lastKey は LastEvaluatedKey の JSON で、空なら最後のページです。
-func scanPage(id, lastKey string) string {
-	page := `{"Items":[{"instance_id":{"S":"` + id + `"},"heartbeat_at":{"N":"1"},"expires_at":{"N":"2"}}]`
-	if lastKey != "" {
-		page += `,"LastEvaluatedKey":` + lastKey
-	}
+// scanPage は、id の lease を 1 件持つ Scan の応答です。last が nil なら最後のページです。
+func scanPage(id realtime.InstanceID, last map[string]types.AttributeValue) *dynamodb.ScanOutput {
+	item := key(id)
+	item[attrHeartbeatAt] = nano(now)
+	item[attrExpiresAt] = nano(expiry)
 
-	return page + "}"
+	return &dynamodb.ScanOutput{Items: []map[string]types.AttributeValue{item}, LastEvaluatedKey: last}
 }
-
-func instanceKey(id string) string { return `{"instance_id":{"S":"` + id + `"}}` }
 
 // claimAt は、asOf 時点で id の回収を owner が引き受ける要求です（expiry + margin を過ぎたものだけ）。
 func claimAt(id realtime.InstanceID, owner string, asOf time.Time) realtime.CleanupClaim {
@@ -258,9 +253,9 @@ func Test_store_ListExpired(t *testing.T) {
 			t.Parallel()
 
 			s, script := scriptedStore(t,
-				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
-				scanStep{wantStart: "i-1", body: `{"Items":[],"LastEvaluatedKey":` + instanceKey("i-2") + `}`},
-				scanStep{wantStart: "i-2", body: scanPage("i-3", "")},
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: &dynamodb.ScanOutput{LastEvaluatedKey: key("i-2")}},
+				scanStep{wantStart: "i-2", out: scanPage("i-3", nil)},
 			)
 
 			got, err := s.ListExpired(t.Context(), now)
@@ -279,8 +274,8 @@ func Test_store_ListExpired(t *testing.T) {
 			t.Parallel()
 
 			s, script := scriptedStore(t,
-				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
-				scanStep{wantStart: "i-1", body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: scanPage("i-1", key("i-1"))},
 			)
 
 			got, err := s.ListExpired(t.Context(), now)
@@ -294,9 +289,9 @@ func Test_store_ListExpired(t *testing.T) {
 			t.Parallel()
 
 			s, script := scriptedStore(t,
-				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
-				scanStep{wantStart: "i-1", body: scanPage("i-2", instanceKey("i-2"))},
-				scanStep{wantStart: "i-2", body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: scanPage("i-2", key("i-2"))},
+				scanStep{wantStart: "i-2", out: scanPage("i-1", key("i-1"))},
 			)
 
 			got, err := s.ListExpired(t.Context(), now)
@@ -310,7 +305,7 @@ func Test_store_ListExpired(t *testing.T) {
 			t.Parallel()
 
 			s, script := scriptedStore(t,
-				scanStep{body: scanPage("i-1", `{"instance_id":{"N":"1"}}`)},
+				scanStep{out: scanPage("i-1", map[string]types.AttributeValue{attrInstanceID: nano(now)})},
 			)
 
 			got, err := s.ListExpired(t.Context(), now)
@@ -327,7 +322,7 @@ func Test_store_ListExpired(t *testing.T) {
 			defer cancel()
 
 			s, script := scriptedStore(t,
-				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{out: scanPage("i-1", key("i-1"))},
 				scanStep{wantStart: "i-1", before: cancel},
 			)
 
