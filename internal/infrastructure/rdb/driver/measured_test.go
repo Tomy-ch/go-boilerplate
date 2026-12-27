@@ -434,9 +434,11 @@ func Test_enableStatementLog(t *testing.T) {
 		t.Run("元の接続後の検査が拒んだ接続は受け入れない", func(t *testing.T) {
 			t.Parallel()
 			poolCfg := newStatementLogPoolConfig(t, "txpoc_unused")
+			errRefused := xerrors.New("refused")
+			poolCfg.AfterConnect = func(context.Context, *pgx.Conn) error { return errRefused }
+			enableStatementLog(poolCfg, func(*pgconn.PgConn, *pgconn.Notice) {})
 
-			err := poolCfg.AfterConnect(context.Background(), connectStatementLog(t, nil))
-			assert.True(t, xerrors.Is(err, ErrUnexpectedSearchPath))
+			require.ErrorIs(t, poolCfg.AfterConnect(context.Background(), connectStatementLog(t, nil)), errRefused)
 		})
 	})
 }
