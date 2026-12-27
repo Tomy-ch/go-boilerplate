@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -133,7 +132,7 @@ func auditCopies(t *testing.T) {
 		_, copyErr = c.CopyFrom(badCtx, pgx.Identifier{"outbox"}, []string{"no_such_column"}, pgx.CopyFromRows([][]any{{"x"}}))
 		return nil
 	}))
-	assert.Error(t, copyErr)
+	require.Error(t, copyErr)
 	env.shutdown(t)
 	env.verify(t, ok, badSec.Record(decisionNone, nil, nil))
 }
