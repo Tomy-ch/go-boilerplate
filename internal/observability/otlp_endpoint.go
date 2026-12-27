@@ -93,11 +93,14 @@ func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.E
 	}
 
 	base, err := url.Parse(epCfg.OTLP())
-	if err != nil || !isHTTPBase(base) {
+	if err != nil {
 		return "", errInvalidOTLPEndpoint
 	}
 	if base.User != nil || base.ForceQuery || base.RawQuery != "" || strings.Contains(epCfg.OTLP(), "#") {
 		return "", errOTLPEndpointHasUnsentParts
+	}
+	if !isHTTPBase(base) {
+		return "", errInvalidOTLPEndpoint
 	}
 
 	if protocol == protocolGRPC {

@@ -39,8 +39,8 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 ```mermaid
 stateDiagram-v2
     [*] --> Checking: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
-    Checking --> Invalid: 有効なシグナルのどれかが送出できない (3 つとも検査)
-    Checking --> Deciding: 有効なシグナルはすべて正しい
+    Checking --> Invalid: 有効なシグナルのどれかの設定に誤りがある
+    Checking --> Deciding: 有効なシグナルの設定はすべて正しい
     Invalid --> [*]: 起動エラー
     Deciding --> Exporting: <Signal>Enabled()  (OBS_*_EXPORTER active)
     Deciding --> NoOp: disabled (empty / none)

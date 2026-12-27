@@ -220,6 +220,11 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/otlp#"), errOTLPEndpointHasUnsentParts)
 		})
+
+		t.Run("ポートが空でもユーザー情報があれば認証の置き場所を示すエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://user@collector:/otlp"), errOTLPEndpointHasUnsentParts)
+		})
 	})
 }
 

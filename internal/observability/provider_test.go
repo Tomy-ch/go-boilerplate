@@ -202,7 +202,7 @@ func Test_newSpanExporter(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("http/protobuf 指定で HTTP exporter を構築する", func(t *testing.T) {
+		t.Run("http/protobuf 指定で exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolHTTP })
@@ -214,16 +214,17 @@ func Test_newSpanExporter(t *testing.T) {
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
-		t.Run("grpc 指定で HTTP/2 の接続を開いて送る", func(t *testing.T) {
+		t.Run("grpc 指定で HTTP/2 の接続の先頭を送る", func(t *testing.T) {
 			t.Parallel()
 
-			const http2Preface = "PRI * HTTP/2.0"
+			const (
+				http2Preface = "PRI * HTTP/2.0"
+				limit        = 10 * time.Second
+			)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-
-			listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
 
 			received := make(chan string, 1)
 			go func() {
@@ -234,6 +235,7 @@ func Test_newSpanExporter(t *testing.T) {
 					return
 				}
 				defer func() { _ = conn.Close() }()
+				_ = conn.SetReadDeadline(time.Now().Add(limit))
 
 				head := make([]byte, len(http2Preface))
 				if _, readErr := io.ReadFull(conn, head); readErr == nil {
@@ -244,25 +246,31 @@ func Test_newSpanExporter(t *testing.T) {
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "http://" + listener.Addr().String() })
 
-			exp, err := newSpanExporter(ctx, obsCfg, epCfg)
+			exp, err := newSpanExporter(t.Context(), obsCfg, epCfg)
 			require.NoError(t, err)
 
-			tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithSampler(sdktrace.AlwaysSample()))
-			_, span := tp.Tracer("test").Start(ctx, "op")
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()), sdktrace.WithBatcher(exp))
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+				defer cancel()
+
+				_ = tp.Shutdown(ctx)
+			})
+
+			_, span := tp.Tracer("test").Start(t.Context(), "op")
 			span.End()
 
-			flushed := make(chan struct{})
-			go func() {
-				defer close(flushed)
-				_ = tp.ForceFlush(ctx)
-			}()
-			context.AfterFunc(ctx, func() { _ = listener.Close() })
+			flushCtx, cancelFlush := context.WithTimeout(t.Context(), limit)
+			defer cancelFlush()
 
-			assert.Equal(t, http2Preface, <-received)
+			go func() { _ = tp.ForceFlush(flushCtx) }()
 
-			cancel()
-			<-flushed
-			_ = tp.Shutdown(ctx)
+			select {
+			case got := <-received:
+				assert.Equal(t, http2Preface, got)
+			case <-flushCtx.Done():
+				assert.Fail(t, "期限までに接続の先頭が届かない")
+			}
 		})
 
 		t.Run("途中のパスを残して信号のパスへ送る", func(t *testing.T) {
