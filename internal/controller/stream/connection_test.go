@@ -427,7 +427,11 @@ func Test_connection_wake(t *testing.T) {
 			assert.Equal(t, rt.Sequence(3), conn.backlog.take().upTo, "batch を跨いだ通知が最大値へ畳まれること")
 
 			// 合図は cap 1 で、溢れた分は捨てる。queue されると engine の loop が詰まる。
-			<-conn.signal
+			select {
+			case <-conn.signal:
+			default:
+				t.Fatal("合図が送られていない")
+			}
 			select {
 			case <-conn.signal:
 				t.Fatal("合図が queue されている")

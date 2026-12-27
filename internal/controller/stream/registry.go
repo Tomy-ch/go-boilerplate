@@ -331,7 +331,7 @@ func (r *Registry) unregister(ctx context.Context, conn *connection) {
 // admit は、初回 replay の枠を有界時間だけ待って確保します。
 // 確保できなければ接続を閉じ、最初に閉じた理由に対応するエラーを返します。
 func (r *Registry) admit(ctx context.Context, conn *connection) error {
-	waitCtx, cancel := context.WithTimeoutCause(ctx, admissionWait, ErrReplayAdmission)
+	waitCtx, cancel := context.WithTimeoutCause(ctx, admissionWait, errAdmissionWaitElapsed)
 	defer cancel()
 
 	go func() {
@@ -343,11 +343,7 @@ func (r *Registry) admit(ctx context.Context, conn *connection) error {
 	}()
 
 	if err := r.sem.Acquire(waitCtx, 1); err != nil {
-		reason := closeReasonCanceled
-		if xerrors.Is(context.Cause(waitCtx), ErrReplayAdmission) {
-			reason = rejectReasonAdmission
-		}
-		conn.close(reason)
+		conn.close(waitEndReason(waitCtx))
 
 		return closedBeforeCommit(conn)
 	}
@@ -395,6 +391,15 @@ func (r *Registry) startDraining() []*connection {
 	}
 
 	return conns
+}
+
+// waitEndReason は、枠を取れずに終わった待ちを、接続を閉じる理由に写します。
+func waitEndReason(waitCtx context.Context) string {
+	if xerrors.Is(context.Cause(waitCtx), errAdmissionWaitElapsed) {
+		return rejectReasonAdmission
+	}
+
+	return closeReasonCanceled
 }
 
 // closedBeforeCommit は、確定前に閉じた接続を断るエラーを返します。conn が閉じた後に呼びます。

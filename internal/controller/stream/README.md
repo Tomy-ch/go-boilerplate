@@ -172,10 +172,11 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
 - `sse_test.go`, `registry_test.go` and `connection_test.go` cover the post-commit half. Two rules
   shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
   through `clock.Sleeper`, and the tests supply one that blocks until the test names which tick to
-  release, so a scheduling decision is asserted rather than timed. A wait bounded by `context` instead
-  — the initial-replay slot — and the catch-up lag run under
-  `testing/synctest`, whose clock is virtual. **Anything that flushes or sets a write deadline runs over `httptest.Server`**: `httptest.ResponseRecorder` implements neither, so a
-  recorder-based test of the writer would assert against a writer the production path never uses.
+  release, so a scheduling decision is asserted rather than timed. A wait bounded by `context` — the
+  initial-replay slot — and the catch-up lag run under `testing/synctest`, whose clock is virtual.
+  **Anything that flushes or sets a write deadline runs over `httptest.Server`**:
+  `httptest.ResponseRecorder` has no write deadline, so a recorder-based test of the writer would
+  assert against a writer the production path never uses.
 - **The instrumentation call sites are pinned here, not left to an integration test.** This package
   decides *when* a Realtime metric is recorded and *with which* label — the refusal reason, the
   replay trigger, the connection counted at registration versus at commit — and those are contracts

@@ -871,9 +871,9 @@ func TestRegistry_admit(t *testing.T) {
 
 			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
 			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
 			conn := testConn()
 			conn.close(closeReasonRevoked)
+			cancel()
 
 			require.ErrorIs(t, reg.admit(ctx, conn), ucrealtime.ErrTicketInvalid)
 			assert.Equal(t, closeReasonRevoked, requireClosed(t, conn))
@@ -945,9 +945,9 @@ func TestRegistry_confirmSlot(t *testing.T) {
 			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
 			require.True(t, reg.sem.TryAcquire(1))
 			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
 			conn := testConn()
 			conn.close(closeReasonRevoked)
+			cancel()
 
 			require.ErrorIs(t, reg.confirmSlot(ctx, conn), ucrealtime.ErrTicketInvalid)
 			assertOneFreeSlot(t, reg)
@@ -985,6 +985,38 @@ func TestRegistry_refuseAdmission(t *testing.T) {
 			assert.Empty(t, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 			assert.Empty(t, metricPoints(t, rec, "realtime.connections.rejected"))
 			assert.Empty(t, c.Response().Header().Get("Retry-After"))
+		})
+	})
+}
+
+func Test_waitEndReason(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("時間切れが先なら、その後に要求が終わっても枠不足になる", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				waitCtx, stop := context.WithTimeoutCause(ctx, admissionWait, errAdmissionWaitElapsed)
+				defer stop()
+				<-waitCtx.Done()
+				cancel()
+
+				assert.Equal(t, rejectReasonAdmission, waitEndReason(waitCtx))
+			})
+		})
+
+		t.Run("要求の終わりなら、独自の原因が ErrReplayAdmission でも取り消しになる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(ErrReplayAdmission)
+
+			assert.Equal(t, closeReasonCanceled, waitEndReason(ctx))
 		})
 	})
 }

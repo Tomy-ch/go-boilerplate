@@ -152,8 +152,9 @@ client へ書き出す 1 件ごとに short span を開き、親はこの接続�
 - `sse_test.go`・`registry_test.go`・`connection_test.go` は確定後の半分を覆う。これらを形づくる規則が 2 つある。
   **どのテストも実時間を待たない**: heartbeat も寿命も catch-up もすべて `clock.Sleeper` を通し、テストは「どの tick を
   解放するか」をテスト側が指名するまでブロックする Sleeper を渡す。時間を測るのではなくスケジュールの判断を検証する
-  ため。`context` で区切る待ち（初回 replay の枠）と catch-up の遅れの計測は、時計が仮想の `testing/synctest` の中で走らせる。**flush と write deadline に触れるものは `httptest.Server` の上で走らせる**: `httptest.ResponseRecorder` は
-  どちらも実装していないので、recorder ベースで writer をテストしても、本番経路が使わない writer を検証することになる。
+  ため。`context` で区切る待ち（初回 replay の枠）と catch-up の遅れの計測は、時計が仮想の `testing/synctest` の中で
+  走らせる。**flush と write deadline に触れるものは `httptest.Server` の上で走らせる**: `httptest.ResponseRecorder` には
+  write deadline が無いので、recorder ベースで writer をテストしても、本番経路が使わない writer を検証することになる。
 - `internal/integration` は本物の validator → scheme → handler → registry の連鎖を HTTP 越しに通す: 確定前の拒否は
   401 / 400 / 410 / 200、接続そのものについては接続上限、初回 replay の飽和、`after` と `Last-Event-ID` 双方での再開、
   wakeup 無しの catch-up による配送、失効、drain。`sse_client_test.go` は設計が求める Go の reference client —
