@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,13 +16,16 @@ import (
 const (
 	listedSQL = "SELECT $1::text"
 	setupSQL  = "SELECT current_schemas(false)"
+
+	listedCopy = `copy "t" ( "a", "b" ) from stdin binary;`
 )
 
 type spanKey struct{}
 
 type fakeSpan struct {
-	id   string
-	open bool
+	id       string
+	open     bool
+	children []bool
 }
 
 type fakeTracer struct {
@@ -28,6 +33,8 @@ type fakeTracer struct {
 
 	queries  []pgx.TraceQueryStartData
 	prepares []pgx.TracePrepareStartData
+	batches  []*pgx.Batch
+	copies   []pgx.TraceCopyFromStartData
 	errs     []error
 	acquired int
 }
@@ -56,6 +63,34 @@ func (f *fakeTracer) TraceAcquireEnd(context.Context, *pgxpool.Pool, pgxpool.Tra
 	f.acquired++
 }
 
+func (f *fakeTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	f.batches = append(f.batches, d.Batch)
+	return context.WithValue(ctx, spanKey{}, &fakeSpan{id: "batch", open: true})
+}
+
+func (f *fakeTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, d pgx.TraceBatchQueryData) {
+	f.queries = append(f.queries, pgx.TraceQueryStartData{SQL: d.SQL, Args: d.Args})
+	f.errs = append(f.errs, d.Err)
+	if s, ok := ctx.Value(spanKey{}).(*fakeSpan); ok {
+		s.children = append(s.children, true)
+	}
+}
+
+func (f *fakeTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceBatchEndData) {
+	f.errs = append(f.errs, d.Err)
+	closeSpan(ctx)
+}
+
+func (f *fakeTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceCopyFromStartData) context.Context {
+	f.copies = append(f.copies, d)
+	return context.WithValue(ctx, spanKey{}, &fakeSpan{id: "copy", open: true})
+}
+
+func (f *fakeTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceCopyFromEndData) {
+	f.errs = append(f.errs, d.Err)
+	closeSpan(ctx)
+}
+
 func closeSpan(ctx context.Context) {
 	if s, ok := ctx.Value(spanKey{}).(*fakeSpan); ok {
 		s.open = false
@@ -74,13 +109,19 @@ func fakeProbe() SpanProbe {
 			s, ok := ctx.Value(spanKey{}).(*fakeSpan)
 			return ok && s.open
 		},
+		BatchQueries: func(ctx context.Context) []bool {
+			if s, ok := ctx.Value(spanKey{}).(*fakeSpan); ok {
+				return s.children
+			}
+			return nil
+		},
 	}
 }
 
 func newFakeCollector() (*Collector, *fakeTracer) {
 	inner := &fakeTracer{}
 	return NewCollector(inner, Options{
-		Probe: fakeProbe(), Shapes: []string{"begin", "commit", listedSQL}, Setup: []string{setupSQL}, Observers: allObservers(),
+		Probe: fakeProbe(), Shapes: []string{"begin", "commit", listedSQL, listedCopy}, Setup: []string{setupSQL}, Observers: allObservers(),
 	}), inner
 }
 
@@ -406,6 +447,247 @@ func Test_bindCount(t *testing.T) {
 			assert.Equal(t, 2, bindCount([]any{
 				pgx.QueryResultFormatsByOID{}, pgx.QueryResultFormats{1}, pgx.QueryExecModeExec, "a", nil,
 			}))
+		})
+	})
+}
+
+func TestCollector_Stop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("止めた後の文は、包んだ tracer にだけ届き、欠けた記録として残らない", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: listedSQL})
+			c.Stop()
+			c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: "begin"})
+			c.OnNotice(conn.PgConn(), &pgconn.Notice{Message: "statement: begin"})
+			assert.Len(t, sec.Record("", nil, nil).Events, 1)
+			assert.Len(t, inner.queries, 2)
+			assert.Equal(t, Health{}, c.Health())
+		})
+	})
+}
+
+func TestCollector_TraceBatchStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("包んだ tracer には、件数を保ち、引数と一覧に無い文を除いた写しを渡す", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			b := &pgx.Batch{}
+			b.Queue(listedSQL, canary)
+			b.Queue("SELECT '" + canary + "'")
+			c.TraceBatchStart(ctx, conn, pgx.TraceBatchStartData{Batch: b})
+			require.Len(t, inner.batches, 1)
+			require.Equal(t, 2, inner.batches[0].Len())
+			assert.Equal(t, listedSQL, inner.batches[0].QueuedQueries[0].SQL)
+			assert.Empty(t, inner.batches[0].QueuedQueries[0].Arguments)
+			assert.Equal(t, unlistedShape, inner.batches[0].QueuedQueries[1].SQL)
+			assert.Equal(t, []any{canary}, b.QueuedQueries[0].Arguments)
+			assert.Len(t, sec.Record("", nil, nil).Events, 3)
+		})
+	})
+}
+
+func TestCollector_TraceBatchQuery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("増えた子の span をその文に結び、引数とエラー文は渡さない", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			b := &pgx.Batch{}
+			b.Queue(listedSQL, canary)
+			b.Queue(listedSQL, canary)
+			opCtx := c.TraceBatchStart(ctx, conn, pgx.TraceBatchStartData{Batch: b})
+			c.OnNotice(conn.PgConn(), &pgconn.Notice{Message: "execute s: " + listedSQL})
+			c.TraceBatchQuery(opCtx, conn, pgx.TraceBatchQueryData{SQL: listedSQL, Args: []any{canary}})
+			c.TraceBatchQuery(opCtx, conn, pgx.TraceBatchQueryData{SQL: listedSQL, Err: xerrors.New(canary)})
+			assert.Equal(t, []pgx.TraceQueryStartData{{SQL: listedSQL}, {SQL: listedSQL}}, inner.queries)
+			assert.NotContains(t, inner.errs[1].Error(), canary)
+			assert.Equal(t, []Span{
+				{OpSeq: 1, Kind: SpanOp, Parent: ParentRequest},
+				{OpSeq: 1, BatchSeq: 1, Kind: SpanBatchQuery, Parent: ParentOp, Ended: true},
+				{OpSeq: 1, BatchSeq: 2, Kind: SpanBatchQuery, Parent: ParentOp, Ended: true},
+			}, sec.Record("", nil, nil).Spans)
+		})
+	})
+}
+
+func TestCollector_TraceBatchEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 回の終わりを通知の回数にだけ残す", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			b := &pgx.Batch{}
+			b.Queue(listedSQL, 1)
+			opCtx := c.TraceBatchStart(ctx, conn, pgx.TraceBatchStartData{Batch: b})
+			for range 2 {
+				c.TraceBatchEnd(opCtx, conn, pgx.TraceBatchEndData{Err: &pgconn.PgError{Severity: "ERROR", Code: "42601", Message: canary}})
+			}
+			assert.Len(t, inner.errs, 2)
+			assert.NotContains(t, inner.errs[0].Error(), canary)
+			assert.Equal(t, []EndNotice{{OpSeq: 1, Count: 2}}, sec.Record("", nil, nil).EndNotices)
+			assert.Nil(t, c.connectionOf(conn.PgConn()).current)
+		})
+	})
+}
+
+func TestCollector_TraceCopyFromStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧に無い COPY の表と列は、包んだ tracer に渡さない", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			listed := pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"t"}, ColumnNames: []string{"a", "b"}}
+			c.TraceCopyFromStart(ctx, conn, listed)
+			c.TraceCopyFromStart(ctx, conn, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{canary}, ColumnNames: []string{canary}})
+			assert.Equal(t, []pgx.TraceCopyFromStartData{listed, {TableName: pgx.Identifier{unlistedShape}}}, inner.copies)
+			events := sec.Record("", nil, nil).Events
+			assert.Equal(t, listedCopy, events[0].SQLShape)
+			assert.Equal(t, unlistedShape, events[1].SQLShape)
+		})
+	})
+}
+
+func TestCollector_TraceCopyFromEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実行の記録と影響行数を COPY に結ぶ", func(t *testing.T) {
+			t.Parallel()
+			c, inner := newFakeCollector()
+			conn := &pgx.Conn{}
+			lend(c, conn)
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			opCtx := c.TraceCopyFromStart(ctx, conn, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"t"}, ColumnNames: []string{"a", "b"}})
+			c.OnNotice(conn.PgConn(), &pgconn.Notice{Message: "statement: " + listedCopy})
+			c.TraceCopyFromEnd(opCtx, conn, pgx.TraceCopyFromEndData{CommandTag: pgconn.NewCommandTag("COPY 2")})
+			assert.Equal(t, []error{nil}, inner.errs)
+			r := sec.Record("", nil, nil)
+			assert.Equal(t, []string{KindCall, KindReached + ":" + EvidenceStatementLog, KindResult}, kindsOf(r))
+			assert.Equal(t, new(int64(2)), r.Events[2].RowsAffected)
+		})
+	})
+}
+
+func TestCollector_assign(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区間の無い ctx の操作は、結ばずに数える", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newFakeCollector()
+			assert.Nil(t, c.assign(context.Background(), nil, "begin", "begin", 0))
+			assert.Equal(t, 1, c.Health().Unassigned)
+		})
+	})
+}
+
+func TestCollector_attach(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("操作が無くても、同じ形の ctx を返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newFakeCollector()
+			op, ok := c.attach(context.Background(), nil, "").Value(operationKey{}).(*operation)
+			assert.True(t, ok)
+			assert.Nil(t, op)
+		})
+	})
+}
+
+func TestCollector_release(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実行中の操作が替わっていれば外さない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newFakeCollector()
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			first := sec.start(nil, "begin", "begin", 0)
+			second := c.assign(ctx, nil, "commit", "commit", 0)
+			c.release(nil, first)
+			assert.Same(t, second, c.connectionOf(nil).current)
+			c.release(nil, second)
+			assert.Nil(t, c.connectionOf(nil).current)
+		})
+	})
+}
+
+func TestCollector_checkPrepares(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数のある文は、接続ごとに初めの 1 回だけ準備を求める", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newFakeCollector()
+			sec := newSection()
+			run := func(binds, prepares int) int {
+				op := sec.start(nil, "a", "a", binds)
+				for range prepares {
+					sec.finishPrepare(op, "a", nil)
+				}
+				before := c.Health().PrepareMismatch
+				c.checkPrepares(nil, op)
+				return c.Health().PrepareMismatch - before
+			}
+			assert.Equal(t, []int{0, 0, 1}, []int{run(1, 1), run(1, 0), run(1, 1)})
+			assert.Equal(t, 0, run(0, 0))
+		})
+	})
+}
+
+func Test_copyStatement(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表と列を、サーバーへ送る形にそろえる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, listedCopy, copyStatement(pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"t"}, ColumnNames: []string{"a", "b"}}))
 		})
 	})
 }

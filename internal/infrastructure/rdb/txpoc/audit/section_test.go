@@ -27,6 +27,26 @@ func newSection() *Section {
 	return &Section{caseID: "T1", subCaseID: "main", attempt: 1, rootSpanID: "root", conns: map[*pgconn.PgConn]int{}}
 }
 
+func newBatch(sec *Section, wires ...string) *operation {
+	op := sec.start(nil, "", "", 0)
+	statements := make([]batchStatement, 0, len(wires))
+	for _, wire := range wires {
+		statements = append(statements, batchStatement{wire: wire, base: Event{SQLShape: wire, BindCount: 1}})
+	}
+	sec.queue(op, statements)
+	return op
+}
+
+func batchOutcomes(r Record) map[int]string {
+	outcomes := map[int]string{}
+	for _, e := range r.Events {
+		if e.Kind == KindResult {
+			outcomes[e.BatchSeq] = e.Outcome
+		}
+	}
+	return outcomes
+}
+
 func kindsOf(r Record) []string {
 	kinds := make([]string, 0, len(r.Events))
 	for _, e := range r.Events {
@@ -126,11 +146,20 @@ func TestSection_SetRowsReturned(t *testing.T) {
 			t.Parallel()
 			sec := newSection()
 			op := sec.start(nil, "a", "a", 0)
-			sec.SetRowsReturned(9)
-			sec.finish(op, pgconn.CommandTag{}, nil)
+			sec.SetRowsReturned(2)
+			sec.finish(op, pgconn.NewCommandTag("SELECT 2"), nil)
 			assert.Nil(t, op.result.RowsReturned)
 			sec.SetRowsReturned(2)
 			assert.Equal(t, new(int64(2)), op.result.RowsReturned)
+		})
+
+		t.Run("サーバーの札と違う行数は書かない", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := sec.start(nil, "a", "a", 0)
+			sec.finish(op, pgconn.NewCommandTag("SELECT 2"), nil)
+			sec.SetRowsReturned(1)
+			assert.Nil(t, op.result.RowsReturned)
 		})
 	})
 }
@@ -284,8 +313,8 @@ func TestSection_reach(t *testing.T) {
 			t.Parallel()
 			sec := newSection()
 			op := sec.start(nil, "a", "a", 0)
-			sec.reach(op, EvidenceStatementLog)
-			sec.reach(op, EvidenceStatementLog)
+			sec.reach(op.base, EvidenceStatementLog)
+			sec.reach(op.base, EvidenceStatementLog)
 			assert.Len(t, sec.events, 3)
 		})
 	})
@@ -384,6 +413,246 @@ func Test_txKindOf(t *testing.T) {
 			}
 			assert.Equal(t, map[string]string{
 				"BEGIN": KindTxBegin, "COMMIT": KindTxCommit, "ROLLBACK": KindTxRollback, "INSERT 0 1": "", "": "",
+			}, got)
+		})
+	})
+}
+
+func TestSection_SetBusinessCount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("終わった最後の操作にだけ付ける", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := sec.start(nil, "a", "a", 0)
+			sec.SetBusinessCount(1)
+			sec.finish(op, pgconn.CommandTag{}, nil)
+			assert.Nil(t, op.result.BusinessCount)
+			sec.SetBusinessCount(1)
+			assert.Equal(t, new(int64(1)), op.result.BusinessCount)
+		})
+	})
+}
+
+func TestSection_StatementsWhileClosing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読まれなかった文の実行の記録は、文に結ばずに数える", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "a")
+			assert.True(t, sec.executed(op, "a"))
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, xerrors.New("scan"), nil)
+			assert.True(t, sec.executed(op, "a"))
+			sec.start(nil, "b", "b", 0)
+			assert.Equal(t, 1, sec.StatementsWhileClosing())
+		})
+	})
+}
+
+func TestSection_queue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Batch の本体には文を書かず、中の文に 1 から番号を付ける", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			newBatch(sec, "a", "b")
+			events := sec.Record("", nil, nil).Events
+			assert.Equal(t, []string{KindCall, KindCall, KindCall}, kindsOf(sec.Record("", nil, nil)))
+			assert.Empty(t, events[0].SQLShape)
+			assert.Equal(t, "b", events[2].SQLShape)
+			assert.Equal(t, 2, events[2].BatchSeq)
+			assert.Equal(t, 1, events[2].BindCount)
+		})
+	})
+}
+
+func TestSection_executed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Batch では、次に結果を読む文に結ぶ", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "a")
+			assert.True(t, sec.executed(op, "a"))
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, nil, nil)
+			assert.True(t, sec.executed(op, "a"))
+			var at []int
+			for _, e := range sec.Record("", nil, nil).Events {
+				if e.Kind == KindReached {
+					at = append(at, e.BatchSeq)
+				}
+			}
+			assert.Equal(t, []int{1, 2}, at)
+		})
+
+		t.Run("違う文の記録は、どちらの形でも結ばない", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			assert.False(t, sec.executed(sec.start(nil, "a", "a", 0), "b"))
+			assert.False(t, sec.executed(newBatch(sec, "a"), "b"))
+		})
+	})
+}
+
+func TestSection_finishBatchQuery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文の拒否は文に、結果は Batch にも付け、証拠は文にだけ残す", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "b", "c")
+			sec.finishBatchQuery(op, pgconn.NewCommandTag("SELECT 1"), nil, []bool{true})
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, &pgconn.PgError{Severity: "ERROR", Code: "22012"}, []bool{true})
+			sec.finish(op, pgconn.CommandTag{}, &pgconn.PgError{Severity: "ERROR", Code: "22012"})
+			r := sec.Record("", nil, nil)
+			assert.Equal(t, map[int]string{0: OutcomeError, 1: OutcomeOK, 2: OutcomeError, 3: OutcomeNotExecuted}, batchOutcomes(r))
+			assert.Equal(t, 1, CountOf(r.Events).Rejected)
+			assert.Len(t, r.Spans, 2)
+		})
+
+		t.Run("文の数を超えた通知は記録しない", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a")
+			for range 2 {
+				sec.finishBatchQuery(op, pgconn.CommandTag{}, nil, nil)
+			}
+			assert.Equal(t, map[int]string{1: OutcomeOK}, batchOutcomes(sec.Record("", nil, nil)))
+		})
+	})
+}
+
+func TestSection_settle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("COPY の準備の失敗は、終わりの通知が無くても操作の失敗になる", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := sec.start(nil, "copy", "copy", 0)
+			op.copying = true
+			sec.finishPrepare(op, "select", &pgconn.PgError{Severity: "ERROR", Code: "42703"})
+			r := sec.Record("", nil, nil)
+			assert.Equal(t, []string{KindCall, KindPrepare, KindReached + ":" + EvidenceServerError, KindResult}, kindsOf(r))
+			assert.Equal(t, []EndNotice{{OpSeq: 1}}, r.EndNotices)
+			assert.Equal(t, 1, CountOf(r.Events).Rejected)
+		})
+	})
+}
+
+func TestSection_settleBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元の失敗の後の文は、実行していないとは言わず不明にする", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "b")
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, xerrors.New("scan"), nil)
+			sec.finish(op, pgconn.CommandTag{}, xerrors.New("scan"))
+			assert.Equal(t, map[int]string{0: OutcomeUnknown, 1: OutcomeUnknown, 2: OutcomeUnknown}, batchOutcomes(sec.Record("", nil, nil)))
+		})
+
+		t.Run("準備の拒否は Batch の証拠にし、終わりが 2 回来ても 1 件のまま", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "b")
+			for range 2 {
+				sec.finish(op, pgconn.CommandTag{}, &pgconn.PgError{Severity: "ERROR", Code: "22012"})
+			}
+			r := sec.Record("", nil, nil)
+			assert.Equal(t, map[int]string{0: OutcomeError, 1: OutcomeNotExecuted, 2: OutcomeNotExecuted}, batchOutcomes(r))
+			assert.Equal(t, 1, CountOf(r.Events).Rejected)
+			assert.Equal(t, []EndNotice{{OpSeq: 1, Count: 2}}, r.EndNotices)
+		})
+	})
+}
+
+func TestSection_conclude(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("COPY の札からも影響行数を取る", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			assert.Equal(t, new(int64(2)), sec.conclude(Event{OpSeq: 1}, pgconn.NewCommandTag("COPY 2"), nil).RowsAffected)
+			assert.Nil(t, sec.conclude(Event{OpSeq: 1}, pgconn.NewCommandTag("COPY 2"), xerrors.New("lost")).RowsAffected)
+		})
+	})
+}
+
+func TestSection_preparation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("準備の回数は、準備の通知だけで数える", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := sec.start(nil, "a", "a", 2)
+			sec.finishPrepare(op, "a", nil)
+			binds, prepared := sec.preparation(op)
+			assert.Equal(t, 2, binds)
+			assert.Equal(t, 1, prepared)
+		})
+	})
+}
+
+func TestSection_lastFinished(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最後の操作が終わっていなければ nil", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			assert.Nil(t, sec.lastFinished())
+			op := sec.start(nil, "a", "a", 0)
+			assert.Nil(t, sec.lastFinished())
+			sec.finish(op, pgconn.CommandTag{}, nil)
+			assert.Same(t, op, sec.lastFinished())
+		})
+	})
+}
+
+func Test_writes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書込みと COPY の札だけを影響行数の元にする", func(t *testing.T) {
+			t.Parallel()
+			got := map[string]bool{}
+			for _, tag := range []string{"INSERT 0 1", "UPDATE 1", "DELETE 1", "COPY 1", "SELECT 1", "BEGIN"} {
+				got[tag] = writes(pgconn.NewCommandTag(tag))
+			}
+			assert.Equal(t, map[string]bool{
+				"INSERT 0 1": true, "UPDATE 1": true, "DELETE 1": true, "COPY 1": true, "SELECT 1": false, "BEGIN": false,
 			}, got)
 		})
 	})

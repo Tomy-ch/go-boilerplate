@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,14 +19,18 @@ const (
 	tagBegin      = "BEGIN"
 	tagCommit     = "COMMIT"
 	tagRollback   = "ROLLBACK"
+	tagCopy       = "COPY"
+	noRows        = -1
 )
 
 var _ retry.Sleeper = AttemptSleeper{}
 
 // SpanProbe は、ctx の span を読む口です。ID は span が無ければ空文字を返します。
+// BatchQueries は、ctx の span を直接の親とする Batch の文の span を開始順に並べ、それぞれが終了したかを返します。
 type SpanProbe struct {
-	ID        func(context.Context) string
-	Recording func(context.Context) bool
+	ID           func(context.Context) string
+	Recording    func(context.Context) bool
+	BatchQueries func(context.Context) []bool
 }
 
 // Section は、1 つの要求の区間で観測したものを集めます。並行する要求ごとに分け、ctx に載せて渡します。
@@ -53,10 +58,29 @@ type operation struct {
 	section  *Section
 	base     Event
 	wire     string
+	binds    int
 	span     *tracedSpan
 	prepares []*tracedSpan
 	result   *Event
 	ends     int
+	copying  bool
+	selected int64
+	prepared int
+	batch    *batchProgress
+}
+
+type batchProgress struct {
+	statements []batchStatement
+	spans      []Span
+	next       int
+	broken     bool
+	rejected   bool
+	closing    int
+}
+
+type batchStatement struct {
+	wire string
+	base Event
 }
 
 type tracedSpan struct {
@@ -83,7 +107,7 @@ func (s *Section) ConfirmActivity() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.ops) > 0 {
-		s.reach(s.ops[len(s.ops)-1], EvidenceActivity)
+		s.reach(s.ops[len(s.ops)-1].base, EvidenceActivity)
 	}
 }
 
@@ -100,12 +124,35 @@ func (s *Section) ProveNotSent(opSeq int) {
 }
 
 // SetRowsReturned は、最後の操作について、呼び出し側が最後まで受け取った行の数を記録します。
+// サーバーが返した札の行数と違うときは記録しません。
 func (s *Section) SetRowsReturned(n int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.ops) > 0 && s.ops[len(s.ops)-1].result != nil {
-		s.ops[len(s.ops)-1].result.RowsReturned = new(n)
+	if op := s.lastFinished(); op != nil && op.selected == n {
+		op.result.RowsReturned = new(n)
 	}
+}
+
+// SetBusinessCount は、最後の操作について、呼び出し側が数えた業務の件数を記録します。
+func (s *Section) SetBusinessCount(n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if op := s.lastFinished(); op != nil {
+		op.result.BusinessCount = new(n)
+	}
+}
+
+// StatementsWhileClosing は、Batch のどの文の結果も読まれないまま届いた、実行の記録の数を返します。
+func (s *Section) StatementsWhileClosing() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, op := range s.ops {
+		if op.batch != nil {
+			total += op.batch.closing
+		}
+	}
+	return total
 }
 
 // Record は、集めたものを 1 つの記録にします。接続を閉じ、すべての操作が終わった後に呼びます。
@@ -127,6 +174,9 @@ func (s *Section) Record(decision string, rows map[string]int, facts map[string]
 			}
 			r.Spans = append(r.Spans, p.toSpan(op.base.OpSeq, SpanPrepare, parent, ParentOp))
 		}
+		if op.batch != nil {
+			r.Spans = append(r.Spans, op.batch.spans...)
+		}
 		r.EndNotices = append(r.EndNotices, EndNotice{OpSeq: op.base.OpSeq, Count: op.ends})
 	}
 	for _, e := range s.events {
@@ -145,7 +195,7 @@ func (s *Section) start(conn *pgconn.PgConn, wire, shape string, binds int) *ope
 		s.txCount++
 		s.txSeq = s.txCount
 	}
-	op := &operation{section: s, wire: wire, base: Event{
+	op := &operation{section: s, wire: wire, binds: binds, selected: noRows, base: Event{
 		CaseID: s.caseID, SubCaseID: s.subCaseID, Attempt: s.attempt, TxSeq: s.txSeq, ConnSeq: s.conns[conn], OpSeq: len(s.ops) + 1,
 	}}
 	s.ops = append(s.ops, op)
@@ -158,45 +208,151 @@ func (s *Section) start(conn *pgconn.PgConn, wire, shape string, binds int) *ope
 	return op
 }
 
+func (s *Section) queue(op *operation, statements []batchStatement) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op.batch = &batchProgress{statements: statements}
+	for i := range op.batch.statements {
+		statement := &op.batch.statements[i]
+		call := op.base
+		call.BatchSeq = i + 1
+		call.Kind, call.SQLShape, call.BindCount = KindCall, statement.base.SQLShape, statement.base.BindCount
+		s.add(call)
+		statement.base = op.base
+		statement.base.BatchSeq = i + 1
+	}
+}
+
 func (s *Section) finishPrepare(op *operation, shape string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	op.prepared++
 	e := op.base
 	e.Kind, e.SQLShape = KindPrepare, shape
 	e.Outcome, e.SQLState, _ = outcomeOf(err)
 	s.add(e)
+	if op.copying && err != nil {
+		s.settle(op, pgconn.CommandTag{}, err)
+	}
+}
+
+func (s *Section) executed(op *operation, sql string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := op.batch
+	switch {
+	case b == nil && op.wire == sql:
+		s.reach(op.base, EvidenceStatementLog)
+	case b == nil:
+		return false
+	case b.broken || b.next == len(b.statements):
+		b.closing++
+	case b.statements[b.next].wire == sql:
+		s.reach(b.statements[b.next].base, EvidenceStatementLog)
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *Section) finishBatchQuery(op *operation, tag pgconn.CommandTag, err error, spans []bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := op.batch
+	if b == nil || b.next == len(b.statements) {
+		return
+	}
+	base := b.statements[b.next].base
+	b.next++
+	for _, ended := range spans {
+		b.spans = append(b.spans, Span{
+			OpSeq: base.OpSeq, BatchSeq: base.BatchSeq, Kind: SpanBatchQuery, Parent: ParentOp, Ended: ended,
+		})
+	}
+	result := s.conclude(base, tag, err)
+	b.broken = err != nil
+	b.rejected = result.SQLState != ""
 }
 
 func (s *Section) finish(op *operation, tag pgconn.CommandTag, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	op.ends++
-	if op.result != nil {
+	if op.result == nil {
+		s.settle(op, tag, err)
+	}
+}
+
+func (s *Section) settle(op *operation, tag pgconn.CommandTag, err error) {
+	if op.batch != nil {
+		s.settleBatch(op, err)
 		return
 	}
-	result := op.base
-	result.Kind = KindResult
-	var lost *pgconn.PgError
-	result.Outcome, result.SQLState, lost = outcomeOf(err)
-	if lost != nil {
-		s.lost = append(s.lost, ConnectionError{OpSeq: op.base.OpSeq, SQLState: lost.Code, Severity: severityOf(lost)})
+	op.result = s.conclude(op.base, tag, err)
+	if err != nil {
+		return
 	}
-	if result.SQLState != "" {
-		s.reach(op, EvidenceServerError)
+	if tag.Select() {
+		op.selected = tag.RowsAffected()
 	}
-	if err == nil && (tag.Insert() || tag.Update() || tag.Delete()) {
-		result.RowsAffected = new(tag.RowsAffected())
-	}
-	op.result = s.add(result)
-	if kind := txKindOf(tag); err == nil && kind != "" {
+	if kind := txKindOf(tag); kind != "" {
 		end := op.base
 		end.Kind = kind
 		s.add(end)
 	}
 }
 
-func (s *Section) reach(op *operation, evidence string) {
-	e := op.base
+func (s *Section) settleBatch(op *operation, err error) {
+	if op.batch.rejected {
+		result := op.base
+		result.Kind = KindResult
+		result.Outcome, result.SQLState, _ = outcomeOf(err)
+		op.result = s.add(result)
+	} else {
+		op.result = s.conclude(op.base, pgconn.CommandTag{}, err)
+	}
+	for _, statement := range op.batch.statements[op.batch.next:] {
+		rest := statement.base
+		rest.Kind, rest.Outcome = KindResult, OutcomeUnknown
+		if op.result.SQLState != "" {
+			rest.Outcome = OutcomeNotExecuted
+		}
+		s.add(rest)
+	}
+}
+
+func (s *Section) conclude(base Event, tag pgconn.CommandTag, err error) *Event {
+	result := base
+	result.Kind = KindResult
+	var lost *pgconn.PgError
+	result.Outcome, result.SQLState, lost = outcomeOf(err)
+	if lost != nil {
+		s.lost = append(s.lost, ConnectionError{OpSeq: base.OpSeq, SQLState: lost.Code, Severity: severityOf(lost)})
+	}
+	if result.SQLState != "" {
+		s.reach(base, EvidenceServerError)
+	}
+	if err == nil && writes(tag) {
+		result.RowsAffected = new(tag.RowsAffected())
+	}
+	return s.add(result)
+}
+
+func (s *Section) preparation(op *operation) (int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return op.binds, op.prepared
+}
+
+func (s *Section) lastFinished() *operation {
+	if len(s.ops) == 0 || s.ops[len(s.ops)-1].result == nil {
+		return nil
+	}
+	return s.ops[len(s.ops)-1]
+}
+
+func (s *Section) reach(base Event, evidence string) {
+	e := base
 	e.Kind, e.Evidence = KindReached, evidence
 	s.add(e)
 }
@@ -234,6 +390,10 @@ func outcomeOf(err error) (string, string, *pgconn.PgError) {
 	default:
 		return OutcomeUnknown, "", nil
 	}
+}
+
+func writes(tag pgconn.CommandTag) bool {
+	return tag.Insert() || tag.Update() || tag.Delete() || strings.HasPrefix(tag.String(), tagCopy)
 }
 
 func txKindOf(tag pgconn.CommandTag) string {
