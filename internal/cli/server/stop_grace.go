@@ -8,8 +8,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-var errStopRequested = xerrors.New("stop requested before http was opened")
-
 // StopGrace は、プロセスに 1 つだけ持つ停止の猶予です。最初の Begin か Fail で期限が決まり、以後は延びません。
 // 起動の残り・起動失敗後の巻き戻し・停止が、この 1 つの期限を分け合います。
 type StopGrace struct {
@@ -20,6 +18,11 @@ type StopGrace struct {
 	deadline time.Time
 	failures []error
 }
+
+// stopRequestedError は、停止の求めで起動をやめた理由です。文言が同じだけの別のエラーと一致しないよう、専用の型にします。
+type stopRequestedError struct{}
+
+func (stopRequestedError) Error() string { return "stop requested before http was opened" }
 
 // NewStopGrace は、長さ timeout の、まだ始まっていない猶予を返します。
 func NewStopGrace(timeout time.Duration) *StopGrace {
@@ -52,7 +55,7 @@ func (g *StopGrace) StopRequested() error {
 		return nil
 	}
 
-	return errStopRequested
+	return stopRequestedError{}
 }
 
 // Expired は、いま期限に達していれば context.DeadlineExceeded を含むエラーを返します。

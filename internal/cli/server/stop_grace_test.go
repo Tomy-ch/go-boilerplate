@@ -142,7 +142,21 @@ func TestStopGrace_StopRequested(t *testing.T) {
 			grace := NewStopGrace(testGrace)
 			grace.Begin()
 
-			require.ErrorIs(t, grace.StopRequested(), errStopRequested)
+			require.ErrorIs(t, grace.StopRequested(), stopRequestedError{})
+		})
+	})
+}
+
+func Test_stopRequestedError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("HTTP を開く前に停止を求められたことを述べる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "stop requested before http was opened", stopRequestedError{}.Error())
 		})
 	})
 }

@@ -92,9 +92,7 @@ func TestNewApplicationCore(t *testing.T) {
 			grace := cliserver.NewStopGrace(time.Minute)
 			grace.Begin()
 
-			err := startOnOccupiedPort(t, grace)
-			require.ErrorIs(t, err, grace.StopRequested())
-			require.NotErrorIs(t, err, syscall.EADDRINUSE)
+			assert.Equal(t, grace.StopRequested(), startOnOccupiedPort(t, grace))
 		})
 	})
 }
@@ -108,7 +106,7 @@ func startOnOccupiedPort(t *testing.T, grace *cliserver.StopGrace) error {
 
 	ctrl := gomock.NewController(t)
 	mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-	mockDB.EXPECT().Close().Return(nil).AnyTimes()
+	mockDB.EXPECT().Close().Return(nil).Times(1)
 	mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
 	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
@@ -436,17 +434,41 @@ func TestServeStopGrace(t *testing.T) {
 			})
 		})
 
-		t.Run("起動の途中のシグナルで起動をやめた後の Fx の停止フックの失敗を返す", func(t *testing.T) {
+		t.Run("起動の途中のシグナルで起動をやめた後の、参加者の片付けと Fx の停止フックの失敗をどちらも返す", func(t *testing.T) {
 			t.Parallel()
 
 			stopGrace := cliserver.NewStopGrace(grace)
 			app := newApp(t, stopGrace, func(context.Context) error { return errClose }, hook.Provisioner{
 				Name:      "inbox",
 				Provision: func(context.Context) error { stopGrace.Begin(); return nil },
-				Teardown:  func(context.Context) error { return nil },
+				Teardown:  func(context.Context) error { return errTeardown },
 			})
+			err := run(t.Context(), stopGrace, app)
 
-			require.ErrorIs(t, run(t.Context(), stopGrace, app), errClose)
+			require.ErrorIs(t, err, errTeardown)
+			require.ErrorIs(t, err, errClose)
+		})
+
+		t.Run("起動の途中のシグナルで起動をやめた後に Fx の停止フックが詰まっても、シグナルから猶予 1 回分で返る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				release := make(chan struct{})
+				begin := time.Now()
+				stopGrace := cliserver.NewStopGrace(grace)
+				app := newApp(t, stopGrace, func(context.Context) error { <-release; return nil }, hook.Provisioner{
+					Name:      "inbox",
+					Provision: func(context.Context) error { signal(); time.Sleep(startup); return nil },
+					Teardown:  func(context.Context) error { return nil },
+				})
+				err := run(ctx, stopGrace, app)
+				elapsed := time.Since(begin)
+				close(release)
+
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, grace, elapsed)
+			})
 		})
 
 		t.Run("片付けで時間を使った後に Fx の巻き戻しが詰まっても、失敗から猶予 1 回分で返る", func(t *testing.T) {

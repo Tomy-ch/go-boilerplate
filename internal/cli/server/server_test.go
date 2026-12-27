@@ -281,6 +281,15 @@ func Test_startWithinGrace(t *testing.T) {
 			assert.False(t, started)
 		})
 
+		t.Run("起動をやめた理由と文言が同じだけの失敗は、失敗として返す", func(t *testing.T) {
+			t.Parallel()
+
+			lookalike := xerrors.New(stopRequestedError{}.Error())
+
+			_, err := startWithinGrace(t.Context(), NewStopGrace(testGrace), func(context.Context) error { return lookalike })
+			require.ErrorIs(t, err, lookalike)
+		})
+
 		t.Run("起動をやめた理由だけが返っても、記録済みの失敗があればそれを返す", func(t *testing.T) {
 			t.Parallel()
 

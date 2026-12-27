@@ -33,7 +33,9 @@ type fakeGrace struct {
 	// notified は、Fail が受け取ったエラーです。
 	notified      []error
 	stopRequested error
-	expired       error
+	// afterAsk は、StopRequested に 1 回答えた直後に stopRequested になる値です。
+	afterAsk error
+	expired  error
 }
 
 // fixture は、テスト対象の serveLifecycle と、呼び出し順・ログ件数・通知の記録を持ちます。
@@ -71,7 +73,14 @@ func (g *fakeGrace) Fail(err error) {
 	g.notified = append(g.notified, err)
 }
 
-func (g *fakeGrace) StopRequested() error { return g.stopRequested }
+func (g *fakeGrace) StopRequested() error {
+	answer := g.stopRequested
+	if g.afterAsk != nil {
+		g.stopRequested = g.afterAsk
+	}
+
+	return answer
+}
 
 func (g *fakeGrace) Expired() error { return g.expired }
 
@@ -188,6 +197,16 @@ func Test_serveLifecycle_start(t *testing.T) {
 			require.NoError(t, f.lc.start(t.Context()))
 			assert.Equal(t, []string{"http.start"}, f.log.get())
 			assert.Empty(t, f.grace.notified)
+		})
+
+		t.Run("確かめた直後に停止を求められても、確かめ直さずに HTTP を開く", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.grace.afterAsk = errStopping
+
+			require.NoError(t, f.lc.start(t.Context()))
+			assert.Equal(t, []string{"http.start"}, f.log.get())
 		})
 
 		t.Run("HTTP を開く前に停止を求められていれば、参加者の起動を終えてから HTTP を開かず逆順に片付け、理由をそのまま返す", func(t *testing.T) {

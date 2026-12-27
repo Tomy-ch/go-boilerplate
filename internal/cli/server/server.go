@@ -87,7 +87,7 @@ func startWithinGrace(ctx context.Context, grace *StopGrace, start func(context.
 
 	expired, failures := grace.expiredBy(returnedAt), grace.recorded()
 	// 引数の順は逆にしない。err に片付けの失敗が加わっていれば、理由だけとはみなさない。
-	if !expired && len(failures) == 0 && xerrors.Is(errStopRequested, err) {
+	if !expired && len(failures) == 0 && xerrors.Is(stopRequestedError{}, err) {
 		return false, nil
 	}
 
