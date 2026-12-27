@@ -177,6 +177,18 @@ jobs:
       - name: Disable IPv6 on the loopback
         run: sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
 
+      # Some runners know their own name only through a DNS name the filter refuses, and ZAP waits about 20
+      # seconds per lookup. ZAP shares the host network, so its container gets this file too.
+      - name: Resolve the runner's own name locally
+        run: |
+          set -euo pipefail
+
+          name="$(hostname)"
+          echo "127.0.1.1 ${name}" | sudo tee -a /etc/hosts > /dev/null
+          started="$(date +%s%N)"
+          address="$(getent ahostsv4 "${name}" | awk 'NR == 1 { print $1 }')"
+          echo "own name resolves to ${address} in $(( ($(date +%s%N) - started) / 1000000 )) ms"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -439,6 +451,44 @@ jobs:
           fail_action: false
           allow_issue_writing: false
           artifact_name: zap-dast-report
+
+      # Prints selected lines and names only: the ZAP log and a JVM crash report can hold the scan credential.
+      - name: Report why ZAP stopped
+        if: always() && steps.zap.outcome == 'failure'
+        run: |
+          set +e -uo pipefail
+
+          echo "== machine"
+          free -m
+          lscpu | grep -E '^(Model name|CPU\(s\)|Hypervisor vendor):'
+
+          echo "== kernel"
+          sudo dmesg | grep -E 'oom-kill:|Out of memory|Killed process|segfault at|traps: |general protection' \
+            || echo "no kill or fault recorded"
+
+          container="$(docker ps -aq --filter ancestor=ghcr.io/zaproxy/zaproxy:stable | head -n 1)"
+          if [ -z "${container}" ]; then
+            echo "no ZAP container is left"
+            exit 0
+          fi
+          echo "== container"
+          docker inspect --format 'oom-killed={{.State.OOMKilled}} exit={{.State.ExitCode}}' "${container}"
+
+          work="$(mktemp -d)"
+          echo "== JVM crash report"
+          docker diff "${container}" | awk '$2 ~ /\/hs_err_pid[0-9]+\.log$/ { print $2 }' > "${work}/crashes"
+          [ -s "${work}/crashes" ] || echo "none"
+          while IFS= read -r path; do
+            docker cp "${container}:${path}" "${work}/crash.log" > /dev/null
+            grep -E '^# +(SIG[A-Z]+ |Internal Error|Out of Memory Error|There is insufficient memory|Native memory allocation|JRE version|Java VM|[CJVjv] )|^siginfo:' \
+              "${work}/crash.log" | cut -c 1-300
+          done < "${work}/crashes"
+
+          echo "== exception types in the ZAP log"
+          if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
+            grep -oE '\b(java|javax|org|com|net)(\.[A-Za-z_][A-Za-z0-9_]*)+(Error|Exception)\b' "${work}/zap.log" \
+              | sort | uniq -c || echo "none"
+          fi
 
       # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every retained alert
       # instance becomes one result, and all of them are anchored to the OpenAPI bundle:
