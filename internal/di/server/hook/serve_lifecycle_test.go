@@ -213,7 +213,7 @@ func (f *fixture) drainer(name string, err error) Drainer {
 	return Drainer{Name: name, Drain: func(context.Context) error { f.log.add("drain." + name); return err }}
 }
 
-// serveHTTP は、応答に took かかる本物の HTTP サーバーを起動し、f の停止につなぎます。
+// serveHTTP は、応答に took かかる本物の HTTP サーバーを起動し、f の停止につなぎます。synctest の中で呼びます。
 func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
 	t.Helper()
 
@@ -228,7 +228,11 @@ func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
 
 	go func() { _ = srv.Serve(ln) }()
 
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() {
+		_ = srv.Close()
+
+		time.Sleep(2 * took) // テストが途中で失敗しても、残ったリクエストが終わるまで仮の時計を進める
+	})
 
 	f.lc.httpStop = newStopServerFunc(srv, f.lc.log, config.NewOperatingSystemConfig(config.MockConfigForTest(t)))
 
@@ -686,7 +690,9 @@ func Test_serveLifecycle_stop(t *testing.T) {
 
 				began := time.Now()
 				require.NoError(t, f.lc.stop(ctx))
-				assert.GreaterOrEqual(t, time.Since(began), 4*time.Second+requestTimeout)
+				elapsed := time.Since(began)
+				assert.GreaterOrEqual(t, elapsed, 4*time.Second+requestTimeout)
+				assert.Less(t, elapsed, stopTimeout)
 				assert.Equal(t, response{status: http.StatusOK, body: "done"}, <-got)
 			})
 		})
