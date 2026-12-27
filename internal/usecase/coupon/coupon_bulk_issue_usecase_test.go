@@ -3,6 +3,7 @@ package coupon
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
@@ -106,6 +107,32 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			assert.Equal(t, testExpiresAt, view.ExpiresAt)
 			assert.Equal(t, int64(3), view.RecipientCount)
 			assert.Equal(t, int64(3), view.IssuedCouponCount)
+		})
+
+		t.Run("有効期限はマイクロ秒未満を切り捨てて発行し、同じ値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newBulkIssueParams(t)
+			params.ExpiresAt = testExpiresAt.Add(1999 * time.Nanosecond)
+			want := testExpiresAt.Add(time.Microsecond)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.bulkIssueCmd.EXPECT().
+				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
+					assert.Equal(t, want, p.ExpiresAt)
+
+					return command.IssuePromotionalCouponsResult{RecipientCount: 1, IssuedCouponCount: 1}, nil
+				})
+
+			view, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			assert.Equal(t, want, view.ExpiresAt)
 		})
 
 		t.Run("受給者が 0 人でも成功し、件数 0 を返す", func(t *testing.T) {

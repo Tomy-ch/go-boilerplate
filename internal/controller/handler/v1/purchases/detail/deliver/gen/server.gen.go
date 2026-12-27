@@ -104,6 +104,8 @@ type MethodNotAllowed405JSONResponse ErrorResponse
 
 type NotFound404JSONResponse ErrorResponse
 
+type ServiceUnavailable503JSONResponse ErrorResponse
+
 type Unauthorized401JSONResponse ErrorResponse
 
 type PatchPurchasesDeliverRequestObject struct {
@@ -226,6 +228,22 @@ func (response PatchPurchasesDeliver500JSONResponse) VisitPatchPurchasesDeliverR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchPurchasesDeliver503JSONResponse struct {
+	ServiceUnavailable503JSONResponse
+}
+
+func (response PatchPurchasesDeliver503JSONResponse) VisitPatchPurchasesDeliverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ServiceUnavailable503JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

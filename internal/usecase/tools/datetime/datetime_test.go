@@ -49,3 +49,35 @@ func TestFormatUTC(t *testing.T) {
 		})
 	})
 }
+
+func TestTruncateToMicrosecond(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("マイクロ秒未満の端数を切り捨てる", func(t *testing.T) {
+			t.Parallel()
+
+			got := datetime.TruncateToMicrosecond(time.Date(2026, time.September, 1, 10, 0, 0, 123456999, time.UTC))
+
+			assert.Equal(t, time.Date(2026, time.September, 1, 10, 0, 0, 123456000, time.UTC), got)
+		})
+
+		t.Run("端数を持たない時刻は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			want := time.Date(2026, time.September, 1, 10, 0, 0, 123456000, time.UTC)
+
+			assert.Equal(t, want, datetime.TruncateToMicrosecond(want))
+		})
+
+		t.Run("1970年より前の時刻も過去の側へ切り捨てる", func(t *testing.T) {
+			t.Parallel()
+
+			got := datetime.TruncateToMicrosecond(time.Date(1960, time.January, 1, 0, 0, 0, 1999, time.UTC))
+
+			assert.Equal(t, time.Date(1960, time.January, 1, 0, 0, 0, 1000, time.UTC), got)
+		})
+	})
+}

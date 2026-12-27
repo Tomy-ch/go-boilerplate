@@ -150,6 +150,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 
 type BadRequest400JSONResponse ErrorResponse
 
+type Conflict409JSONResponse ErrorResponse
+
 type Forbidden403JSONResponse ErrorResponse
 
 type InternalServerError500JSONResponse ErrorResponse
@@ -383,6 +385,20 @@ func (response PostInquiriesDetailMessages405JSONResponse) VisitPostInquiriesDet
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostInquiriesDetailMessages409JSONResponse struct{ Conflict409JSONResponse }
+
+func (response PostInquiriesDetailMessages409JSONResponse) VisitPostInquiriesDetailMessagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Conflict409JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

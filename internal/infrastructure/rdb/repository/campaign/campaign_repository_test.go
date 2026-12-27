@@ -445,6 +445,45 @@ func Test_repository_FindList(t *testing.T) {
 			})
 		})
 
+		t.Run("期間の長さが1マイクロ秒のキャンペーンも日時を変えずに読み戻す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				startsAt := time.Now().UTC().Truncate(time.Microsecond)
+				endsAt := startsAt.Add(time.Microsecond)
+				couponExpiresAt := startsAt.Add(2 * time.Microsecond)
+				base := newTestCampaign(t, "LIST-MICROSECOND", nil)
+				template, err := domaincampaign.NewTemplate(domaincampaign.TemplateAttributes{
+					DiscountKindName: base.Template().DiscountKindName(),
+					DiscountValue:    base.Template().DiscountValue(),
+					ScopeKindName:    base.Template().ScopeKindName(),
+					UsableFrom:       &endsAt,
+					ExpiresAt:        couponExpiresAt,
+				})
+				require.NoError(t, err)
+				want, err := domaincampaign.New(base.ID(), domaincampaign.Attributes{
+					Code:         base.Code(),
+					Template:     template,
+					StartsAt:     startsAt,
+					EndsAt:       endsAt,
+					TotalLimit:   base.TotalLimit(),
+					PerUserLimit: base.PerUserLimit(),
+				})
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, want))
+
+				list, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 100, Offset: 0})
+
+				require.NoError(t, err)
+				got := list[indexOfCampaign(t, list, want.ID())]
+				assert.WithinDuration(t, startsAt, got.StartsAt(), 0)
+				assert.WithinDuration(t, endsAt, got.EndsAt(), 0)
+				assert.WithinDuration(t, couponExpiresAt, got.Template().ExpiresAt(), 0)
+				require.NotNil(t, got.Template().UsableFrom())
+				assert.WithinDuration(t, endsAt, *got.Template().UsableFrom(), 0)
+			})
+		})
+
 		t.Run("取得件数の上限を超えて返さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -456,6 +495,24 @@ func Test_repository_FindList(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Len(t, got, 1)
+			})
+		})
+
+		t.Run("読み飛ばす件数の次から返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				// seed のどのキャンペーンよりも後に始まる 2 件で、一覧の先頭を占める。
+				second := newTestCampaignStartingAt(t, "LIST-OFFSET-2ND", time.Now().UTC().Add(40*24*time.Hour))
+				require.NoError(t, repo.Create(ctx, second))
+				first := newTestCampaignStartingAt(t, "LIST-OFFSET-1ST", time.Now().UTC().Add(50*24*time.Hour))
+				require.NoError(t, repo.Create(ctx, first))
+
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 1, Offset: 1})
+
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, second.ID(), got[0].ID())
 			})
 		})
 	})

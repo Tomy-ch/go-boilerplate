@@ -15,6 +15,8 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/campaign"
 	"go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/domain/product/category"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
@@ -102,7 +104,8 @@ type ClaimedCouponView struct {
 // Usecase は、キャンペーンの定義・列挙・停止と受け取りのユースケースを定義します。
 type Usecase interface {
 	// DefineCampaign は、キャンペーンを 1 件定義し、定義したキャンペーンを返します。
-	// admin のみ実行できます。コードが既に使われている場合は Conflict を返します。
+	// admin のみ実行できます。入力の検証を通った後、適用範囲が指す対象が存在しない場合は NotFound を、
+	// コードが既に使われている場合は Conflict を返します。
 	DefineCampaign(ctx context.Context, authn *auth.Authn, params DefineCampaignParams) (CampaignView, error)
 	// ListCampaigns は、キャンペーンを配布期間の開始が新しい順で返します。停止済みも含みます。
 	// admin のみ実行できます。
@@ -121,27 +124,36 @@ type usecase struct {
 	tracer       observability.LayerTracer
 	campaignRepo campaign.Repository
 	couponRepo   coupon.Repository
+	productRepo  product.Repository
+	categoryRepo category.Repository
 	clock        clock.Clock
 	txm          tx.Manager
 	authorizer   authz.Authorizer
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	CampaignRepo campaign.Repository
+	CouponRepo   coupon.Repository
+	ProductRepo  product.Repository
+	CategoryRepo category.Repository
+	Clock        clock.Clock
+	Txm          tx.Manager
+	Authorizer   authz.Authorizer
+	Tracer       observability.TracerFactory
+}
+
 // New は、キャンペーンのユースケースを生成して返します。
-func New(
-	campaignRepo campaign.Repository,
-	couponRepo coupon.Repository,
-	clk clock.Clock,
-	txm tx.Manager,
-	authorizer authz.Authorizer,
-	tf observability.TracerFactory,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		tracer:       tf.Usecase(),
-		campaignRepo: campaignRepo,
-		couponRepo:   couponRepo,
-		clock:        clk,
-		txm:          txm,
-		authorizer:   authorizer,
+		tracer:       deps.Tracer.Usecase(),
+		campaignRepo: deps.CampaignRepo,
+		couponRepo:   deps.CouponRepo,
+		productRepo:  deps.ProductRepo,
+		categoryRepo: deps.CategoryRepo,
+		clock:        deps.Clock,
+		txm:          deps.Txm,
+		authorizer:   deps.Authorizer,
 	}
 }
 
