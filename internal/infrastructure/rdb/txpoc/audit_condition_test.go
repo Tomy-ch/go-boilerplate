@@ -196,9 +196,13 @@ func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, eve
 	})
 	violations := audit.Verify(spec, records)
 	reasons := make([]string, 0, len(violations))
+	broken := map[string]bool{}
 	for _, v := range violations {
 		reasons = append(reasons, v.Reason)
-		assert.True(t, everyRun || v.SubCaseID != "success", v.Reason)
+		broken[v.SubCaseID] = true
+	}
+	if !everyRun {
+		assert.Equal(t, map[string]bool{"retry": true, "constraint": true}, broken)
 	}
 	slices.Sort(reasons)
 	reasons = slices.Compact(reasons)

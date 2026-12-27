@@ -36,10 +36,10 @@ func TestAuditPoCRequest(t *testing.T) {
 	})
 }
 
-func (e *auditEnv) openTransactions(t *testing.T) int {
+func (e *auditEnv) openTransactions(ctx context.Context, t *testing.T) int {
 	t.Helper()
 	var n int
-	require.NoError(t, e.admin.QueryRow(context.Background(),
+	require.NoError(t, e.admin.QueryRow(ctx,
 		"SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND state = 'idle in transaction'", e.schema).Scan(&n))
 	return n
 }
@@ -77,7 +77,7 @@ func auditConcurrentRequests(t *testing.T) {
 	open := 0
 	for ctx.Err() == nil && open != concurrentRequests {
 		time.Sleep(20 * time.Millisecond)
-		open = env.openTransactions(t)
+		open = env.openTransactions(ctx, t)
 	}
 	close(release)
 

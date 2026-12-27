@@ -56,6 +56,9 @@ auditpoc-records-verify-ci:
 		$(AUDITPOC_RAW_DIR)/.. $(AUDITPOC_RAW_DIR) $(AUDITPOC_RECORDS_DIR); code=$$?; \
 		if [ "$$code" -eq 0 ]; then echo "❌ 検査用の値が出力に残っています"; exit 3; fi; \
 		if [ "$$code" -ne 1 ]; then echo "❌ 監査の出力を読めません"; exit 1; fi
+	@grep -rqE 'postgres(ql)?://' $(AUDITPOC_RAW_DIR); code=$$?; \
+		if [ "$$code" -eq 0 ]; then echo "❌ 接続文字列が出力に残っています"; exit 3; fi; \
+		if [ "$$code" -ne 1 ]; then echo "❌ 監査の出力を読めません"; exit 1; fi
 	@rm -rf $(AUDITPOC_RAW_DIR)/../empty $(AUDITPOC_VERIFIED) && mkdir -p $(AUDITPOC_RAW_DIR)/../empty $(dir $(AUDITPOC_VERIFIED))
 	@go build -o $(AUDITPOC_RAW_DIR)/../auditpocverify ./internal/infrastructure/rdb/txpoc/cmd/auditpocverify
 	@$(AUDITPOC_RAW_DIR)/../auditpocverify $(AUDITPOC_EXPECTATIONS) $(AUDITPOC_RAW_DIR)/../empty $(AUDITPOC_VERIFIED) 2>/dev/null; code=$$?; \

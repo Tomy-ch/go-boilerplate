@@ -2,6 +2,7 @@ package txpoc_test
 
 import (
 	"context"
+	"regexp"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const auditPatientTimeout = 15 * time.Second
+
+var waitingAcquire = regexp.MustCompile(`(?m)^\S+ "pool\.acquire" [^\n]* unfinished$`)
 
 func TestAuditPoCOutcome(t *testing.T) {
 	t.Parallel()
@@ -183,7 +186,7 @@ func auditCanceledWhileWaiting(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- env.mgr.Do(ctx, func(context.Context) error { return nil }) }()
-	require.Eventually(t, func() bool { return env.mgr.Counters().ConnCalls == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return waitingAcquire.MatchString(env.spans.Render()) }, 5*time.Second, 5*time.Millisecond)
 	assert.Never(t, func() bool { return len(done) > 0 }, 100*time.Millisecond, 10*time.Millisecond)
 	cancel()
 	err = receiveError(t, done)

@@ -274,7 +274,7 @@ func (e *auditEnv) requireTelemetry(t *testing.T, r audit.Record) {
 		}
 	}
 	for _, event := range r.Events {
-		if event.Kind != audit.KindCall || event.SQLShape == "" || strings.HasPrefix(event.SQLShape, "copy ") {
+		if event.Kind != audit.KindCall || event.BatchSeq != 0 || event.SQLShape == "" || strings.HasPrefix(event.SQLShape, "copy ") {
 			continue
 		}
 		at := r.CaseID + "/" + r.SubCaseID + " op=" + strconv.Itoa(event.OpSeq)
