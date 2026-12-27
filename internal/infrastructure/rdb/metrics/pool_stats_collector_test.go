@@ -2,18 +2,63 @@ package metrics
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+type connectGate struct {
+	closed          atomic.Bool
+	entered, resume chan struct{}
+}
+
+func (g *connectGate) beforeConnect(ctx context.Context, _ *pgx.ConnConfig) error {
+	if !g.closed.CompareAndSwap(true, false) {
+		return nil
+	}
+	close(g.entered)
+	select {
+	case <-g.resume:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// statWhileConnecting は、次の接続の構築を止めた間に採った統計を返します。
+func (g *connectGate) statWhileConnecting(t *testing.T, pool *pgxpool.Pool) *pgxpool.Stat {
+	t.Helper()
+
+	g.closed.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pinged := make(chan error, 1)
+	go func() { pinged <- pool.Ping(ctx) }()
+	select {
+	case <-g.entered:
+	case err := <-pinged:
+		require.FailNow(t, "接続を張る前に Ping が終わった", "err=%v", err)
+	}
+	stat := pool.Stat()
+	close(g.resume)
+	require.NoError(t, <-pinged)
+
+	return stat
+}
 
 func TestNew(t *testing.T) {
 	t.Parallel()
@@ -39,6 +84,67 @@ func unlabeledValues(t *testing.T, g prometheus.Gatherer) map[string]float64 {
 	}
 
 	return got
+}
+
+func assertStatExported(t *testing.T, stat *pgxpool.Stat) {
+	t.Helper()
+
+	fixed := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	fixed.EXPECT().Stats().Return(stat)
+	reg := prometheus.NewRegistry()
+	require.NoError(t, reg.Register(New(fixed)))
+	assert.Equal(t, map[string]float64{
+		"pgxpool_acquired_conns":                        float64(stat.AcquiredConns()),
+		"pgxpool_idle_conns":                            float64(stat.IdleConns()),
+		"pgxpool_total_conns":                           float64(stat.TotalConns()),
+		"pgxpool_constructing_conns":                    float64(stat.ConstructingConns()),
+		"pgxpool_max_conns":                             float64(stat.MaxConns()),
+		"pgxpool_acquire_count_total":                   float64(stat.AcquireCount()),
+		"pgxpool_acquire_duration_seconds_total":        stat.AcquireDuration().Seconds(),
+		"pgxpool_canceled_acquire_count_total":          float64(stat.CanceledAcquireCount()),
+		"pgxpool_empty_acquire_count_total":             float64(stat.EmptyAcquireCount()),
+		"pgxpool_new_conns_count_total":                 float64(stat.NewConnsCount()),
+		"pgxpool_max_lifetime_destroy_count_total":      float64(stat.MaxLifetimeDestroyCount()),
+		"pgxpool_max_idle_destroy_count_total":          float64(stat.MaxIdleDestroyCount()),
+		"pgxpool_empty_acquire_wait_time_seconds_total": stat.EmptyAcquireWaitTime().Seconds(),
+	}, unlabeledValues(t, reg))
+}
+
+func newRecyclingPool(t *testing.T, configure func(*pgxpool.Config)) *pgxpool.Pool {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t)
+	poolCfg, err := pgxpool.ParseConfig(
+		driver.DSNWithTimeZoneString(config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg)),
+	)
+	require.NoError(t, err)
+	poolCfg.MaxConns = 3
+	poolCfg.MinConns = 0
+	poolCfg.HealthCheckPeriod = 5 * time.Millisecond
+	configure(poolCfg)
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+func holdConns(t *testing.T, pool *pgxpool.Pool, count int, hold time.Duration) {
+	t.Helper()
+
+	conns := make([]*pgxpool.Conn, 0, count)
+	defer func() {
+		for _, conn := range conns {
+			conn.Release()
+		}
+	}()
+	for range count {
+		conn, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		conns = append(conns, conn)
+	}
+	time.Sleep(hold)
 }
 
 func TestPoolStatsCollector_Describe(t *testing.T) {
@@ -128,25 +234,45 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 			require.Positive(t, stat.AcquiredConns())
 			require.Positive(t, stat.CanceledAcquireCount())
 
-			fixed := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-			fixed.EXPECT().Stats().Return(stat)
-			reg := prometheus.NewRegistry()
-			require.NoError(t, reg.Register(New(fixed)))
-			assert.Equal(t, map[string]float64{
-				"pgxpool_acquired_conns":                        float64(stat.AcquiredConns()),
-				"pgxpool_idle_conns":                            float64(stat.IdleConns()),
-				"pgxpool_total_conns":                           float64(stat.TotalConns()),
-				"pgxpool_constructing_conns":                    float64(stat.ConstructingConns()),
-				"pgxpool_max_conns":                             float64(stat.MaxConns()),
-				"pgxpool_acquire_count_total":                   float64(stat.AcquireCount()),
-				"pgxpool_acquire_duration_seconds_total":        stat.AcquireDuration().Seconds(),
-				"pgxpool_canceled_acquire_count_total":          float64(stat.CanceledAcquireCount()),
-				"pgxpool_empty_acquire_count_total":             float64(stat.EmptyAcquireCount()),
-				"pgxpool_new_conns_count_total":                 float64(stat.NewConnsCount()),
-				"pgxpool_max_lifetime_destroy_count_total":      float64(stat.MaxLifetimeDestroyCount()),
-				"pgxpool_max_idle_destroy_count_total":          float64(stat.MaxIdleDestroyCount()),
-				"pgxpool_empty_acquire_wait_time_seconds_total": stat.EmptyAcquireWaitTime().Seconds(),
-			}, unlabeledValues(t, reg))
+			assertStatExported(t, stat)
+		})
+
+		t.Run("待機切れの破棄と構築中の接続を取り違えずに出力する", func(t *testing.T) {
+			t.Parallel()
+
+			gate := &connectGate{entered: make(chan struct{}), resume: make(chan struct{})}
+			pool := newRecyclingPool(t, func(cfg *pgxpool.Config) {
+				cfg.MaxConnLifetime = 0
+				cfg.MaxConnIdleTime = time.Millisecond
+				cfg.BeforeConnect = gate.beforeConnect
+			})
+			holdConns(t, pool, 3, 0)
+			require.Eventually(t, func() bool {
+				return pool.Stat().MaxIdleDestroyCount() == 3 && pool.Stat().TotalConns() == 0
+			}, 30*time.Second, time.Millisecond)
+
+			stat := gate.statWhileConnecting(t, pool)
+
+			require.EqualValues(t, 1, stat.ConstructingConns())
+			require.EqualValues(t, 3, stat.MaxIdleDestroyCount())
+			require.Zero(t, stat.MaxLifetimeDestroyCount())
+			assertStatExported(t, stat)
+		})
+
+		t.Run("寿命切れの破棄を待機切れと取り違えずに出力する", func(t *testing.T) {
+			t.Parallel()
+
+			const lifetime = 200 * time.Millisecond
+			pool := newRecyclingPool(t, func(cfg *pgxpool.Config) {
+				cfg.MaxConnLifetime = lifetime
+				cfg.MaxConnIdleTime = time.Hour
+			})
+			holdConns(t, pool, 2, 2*lifetime)
+
+			stat := pool.Stat()
+			require.GreaterOrEqual(t, stat.MaxLifetimeDestroyCount(), int64(2))
+			require.Zero(t, stat.MaxIdleDestroyCount())
+			assertStatExported(t, stat)
 		})
 
 		t.Run("max_connsをゲージ値・型付きで出力する", func(t *testing.T) {
