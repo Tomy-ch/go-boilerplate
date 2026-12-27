@@ -151,7 +151,7 @@ The following describes importance and expected impact in real-world operations.
 
 5. In the `New` function of `config.go`, call `env.ParseAs[Loader]()` to automatically bind values from environment variables into `Loader`.
     - Implement validation for the added category inside the `validateConfig()` function if necessary.
-    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, as a reminder: list it there after you copy it, and check in `TestConfigIndependence` that changing the input or a returned value does not reach the `Config`.
+    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`, `maps.Clone`, or a new pointer to the value after a nil check). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, as a reminder: list it there after you copy it, and check in `TestConfigIndependence` that changing the input or a returned value does not reach the `Config`.
     - The excerpt below leaves out the existing categories. Add the `aws` line to the existing literal; do not replace the function.
 
     ```go
