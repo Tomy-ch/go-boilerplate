@@ -20,9 +20,8 @@ import (
 
 const (
 	// itemKind / revocationItemKind は、item の形が崩れていたときのエラー文に載せる種類です。
-	itemKind           = "stream ticket"
-	revocationItemKind = "stream ticket revocation"
-	// revocationKeyPrefix は、失効の記録の key を ticket の hash と分ける接頭辞です。
+	itemKind            = "stream ticket"
+	revocationItemKind  = "stream ticket revocation"
 	revocationKeyPrefix = "revocation#"
 )
 

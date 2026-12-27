@@ -33,7 +33,7 @@ import (
 )
 
 // revocationFixture は、失効を発行側から駆動するのに要る一式です。stream_sse_test.go の fixture が
-// ticket を stub で通すのに対し、こちらは実物の store・issuer・verifier・AccessRevoker を繋ぎます。
+// ticket を stub で通すのに対し、こちらは testkit の store と実物の issuer・verifier・AccessRevoker を繋ぎます。
 // 失効の検証は「無効化」と「通知」が両方効いて初めて成立し、片方だけでは基準を満たせないためです。
 type revocationFixture struct {
 	srv      *Server

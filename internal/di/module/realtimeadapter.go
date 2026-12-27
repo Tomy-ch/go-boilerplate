@@ -69,8 +69,8 @@ func provideRealtimeSecretGenerator() rt.SecretGenerator {
 	return realtimesecret.New()
 }
 
-// provideTicketIssuer は、ticket の発行を組み立てます。要求の制限時間が ucrealtime.MaxIssueRequestTimeout を
-// 超える設定では失敗します。失効の後に終わる発行要求が、失効の記録の範囲を超えて ticket を残せるためです。
+// provideTicketIssuer は、ticket の発行を組み立てます。要求の制限時間が正でないか
+// ucrealtime.MaxIssueRequestTimeout を超える設定では失敗します。
 func provideTicketIssuer(
 	srvCfg *config.ServerConfig,
 	store rt.StreamTicketStore,

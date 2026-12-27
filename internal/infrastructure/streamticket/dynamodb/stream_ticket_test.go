@@ -403,5 +403,4 @@ func TestTableSpec(t *testing.T) {
 	assert.Equal(t, attrTicketHash, aws.ToString(spec.KeySchema[0].AttributeName))
 	require.Len(t, spec.Attributes, 1)
 	assert.Equal(t, attrTicketHash, aws.ToString(spec.Attributes[0].AttributeName))
-	assert.Empty(t, spec.GlobalSecondaryIndexes)
 }

@@ -123,7 +123,6 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 }
 
 // IsConditionalCheckFailed は、条件式が成立せず書き込みが拒否されたエラーかを判定します。
-// 冪等な append や cleanup ownership の競合は、この失敗を「他者が先に書いた」として読みます。
 func IsConditionalCheckFailed(err error) bool {
 	var target *types.ConditionalCheckFailedException
 
@@ -141,7 +140,7 @@ func Normalize(err error, op string) error {
 }
 
 // EnsureTable は、table が無ければ作り、ACTIVE を待ち、TTL が未設定なら設定します。
-// 既にある table に対しては何も変えずに成功するので、何度実行しても同じ状態に収束します
+// 既にある table の key や index は変えないので、何度実行しても成功します
 // （application の起動時ではなく one-shot の初期化で呼びます）。
 func EnsureTable(ctx context.Context, c *dynamodb.Client, spec TableSpec) error {
 	_, err := c.CreateTable(ctx, &dynamodb.CreateTableInput{

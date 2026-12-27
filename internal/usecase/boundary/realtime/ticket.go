@@ -58,7 +58,7 @@ type StreamGrant struct {
 type StreamTicketStore interface {
 	// Save は、ticket を保存します。同じ Hash への再保存は上書きです。
 	Save(ctx context.Context, ticket StreamTicket) error
-	// Find は、hash に対応する ticket を返します。無い、asOf 時点で ExpiresAt を過ぎている、または
+	// Find は、hash に対応する ticket を返します。無い、asOf 時点で ExpiresAt に達している、または
 	// 失効しているものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
 	// 失効を確かめられなければエラーを返します。
 	Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)

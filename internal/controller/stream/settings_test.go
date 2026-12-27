@@ -8,8 +8,8 @@ import (
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 )
 
-// TestRevocationRetentionCoversConnection は、失効の記録が、記録の範囲で発行された最後の ticket で張られた接続の
-// 寿命まで残ることを固定します（production の対応物は無い）。
+// TestRevocationRetentionCoversConnection は、失効の記録の保持期間と他の固定値の関係を固定します
+// （production の対応物は無い）。
 func TestRevocationRetentionCoversConnection(t *testing.T) {
 	t.Parallel()
 

@@ -12,14 +12,12 @@ import (
 )
 
 const (
-	// RevocationMargin は、失効の時刻より後に発行された ticket も無効にする幅です。失効の前に認可を通った
-	// 発行要求が後から終わっても、使える ticket を残さないために置きます（design/realtime-delivery.md §2.4）。
+	// RevocationMargin は、失効の時刻より後に発行された ticket も無効にする幅です
+	// （docs/design/realtime-delivery.md §2.4）。
 	RevocationMargin = 2 * time.Minute
 	// RevocationRetention は、失効の記録を保持する期間です。
-	// RevocationMargin・TicketTTL・接続の寿命の合計より短くしてはいけません。
 	RevocationRetention = 2 * time.Hour
 	// MaxIssueRequestTimeout は、ticket を発行する要求に許す制限時間の上限です。
-	// RevocationMargin との差が、発行側と失効側の時計のずれに残す余裕になります。
 	MaxIssueRequestTimeout = 90 * time.Second
 )
 

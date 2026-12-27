@@ -22,7 +22,7 @@ const (
 	attrRevokedUntil  = "revoked_until"
 )
 
-// TableSpec は、StreamTicket table の定義を返します（one-shot の初期化と contract test が使います）。
+// TableSpec は、StreamTicket table の定義を返します。
 func TableSpec(name string) dynamodbclient.TableSpec {
 	return dynamodbclient.TableSpec{
 		Name: name,

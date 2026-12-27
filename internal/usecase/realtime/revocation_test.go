@@ -16,7 +16,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// revokedAt は、テストで失効を起こす時刻です。
 var revokedAt = time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
 
 // revocation は、revokedAt の失効で store へ渡るべき記録です。
