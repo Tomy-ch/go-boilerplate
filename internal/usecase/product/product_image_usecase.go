@@ -103,7 +103,9 @@ func ensureImagesReferenceable(images, current []product.Image, now time.Time) e
 		issuedAt, ok := imageKeyTime(img.ImagePath())
 		if !ok || issuedAt.Before(now.Add(-imageReferenceWindow)) {
 			return apperror.WithDetails(
-				xerrors.Wrap(apperror.ErrValidation, "image path is expired or not issued by the upload"), product.FieldImages)
+				xerrors.Wrap(apperror.ErrValidation, "image path is expired or not issued by the upload"),
+				product.FieldImages,
+			)
 		}
 	}
 	return nil
