@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -91,7 +92,7 @@ func TestRedactURLError(t *testing.T) {
 		t.Run("原因の無い値も、そのまま直す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NoError(t, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com"}).Err)
+			require.NoError(t, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com"}).Err)
 		})
 	})
 }
@@ -134,6 +135,62 @@ func Test_redactURL(t *testing.T) {
 
 			assert.Equal(t, "upstream", redactURL("https://user/mark:***@api.example.com/rates"))
 			assert.Equal(t, "upstream", redactURL("https://user?mark:***@api.example.com/rates"))
+		})
+
+		t.Run("userinfo の終わりが決まらない URL はupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", redactURL("https://a@b/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redactURL("https://a@b?mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redactURL("https://a@b#mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redactURL("https://a:***@b/mark:***@api.example.com/rates"))
+		})
+
+		t.Run("http.Client が返すエラーの URL も、同じ規則で直す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, name := range []string{"a@b/usermark", "a@b?usermark", "a@b#usermark", "a:***@b/usermark"} {
+				target := url.URL{Scheme: "http", User: url.UserPassword(name, "x"), Host: "api.example.com", Path: "/rates"}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target.String(), nil)
+				require.NoError(t, err)
+
+				resp, err := (&http.Client{Transport: &captureRoundTripper{err: errTestRoundTrip}}).Do(req)
+
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				var urlErr *url.Error
+				require.True(t, xerrors.As(err, &urlErr))
+				assert.Equal(t, "upstream", RedactURLError(urlErr).URL)
+			}
+		})
+	})
+}
+
+func Test_hasClearUserinfo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("伏せた印が無いか、authority の中に 1 つだけあれば true", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasClearUserinfo("https://api.example.com/rates"))
+			assert.True(t, hasClearUserinfo("https://user@api.example.com/rates"))
+			assert.True(t, hasClearUserinfo("https://user:***@api.example.com"))
+			assert.True(t, hasClearUserinfo("https://user:***@api.example.com/rates"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印が authority の外にあるか、2 つ以上あれば false", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasClearUserinfo("https://a@b/c:***@api.example.com/rates"))
+			assert.False(t, hasClearUserinfo("https://a:***@b:***@api.example.com/rates"))
 		})
 	})
 }
@@ -332,7 +389,7 @@ func (e *capturingSpanExporter) clientSpanURLFull(t *testing.T) string {
 	return ""
 }
 
-// clientSpanText は、client span から漏洩検査対象となる文字列（status 説明 + span 名 + 全属性値）を集めます。
+// clientSpanText は、client span から漏洩検査対象となる文字列（status 説明 + span 名 + 全属性値 + event の全属性値）を集めます。
 func (e *capturingSpanExporter) clientSpanText(t *testing.T) string {
 	t.Helper()
 	s := e.clientSpan(t)
@@ -343,6 +400,12 @@ func (e *capturingSpanExporter) clientSpanText(t *testing.T) string {
 	for _, attr := range s.Attributes() {
 		sb.WriteString(" ")
 		sb.WriteString(attr.Value.String())
+	}
+	for _, event := range s.Events() {
+		for _, attr := range event.Attributes {
+			sb.WriteString(" ")
+			sb.WriteString(attr.Value.String())
+		}
 	}
 	return sb.String()
 }
@@ -405,6 +468,29 @@ func TestHTTPClientQueryRedactionKeepsRequest(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("読めない応答と本文の失敗は、spanに中身を残さず、エラーとして記録する", func(t *testing.T) {
+			t.Parallel()
+
+			for _, response := range []string{malformedResponse, malformedTrailer} {
+				exporter := &capturingSpanExporter{}
+				tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+				t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+				client := NewOutboundHTTPClient(NewHTTPClientTransport(tp, observability.NewTextMapPropagator()), true)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, newRawServer(t, response), nil)
+				require.NoError(t, err)
+
+				resp, err := client.Do(req)
+				if err == nil {
+					_, err = io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+				}
+
+				require.Error(t, err)
+				assert.Equal(t, codes.Error, exporter.clientSpan(t).Status().Code)
+				assert.NotContains(t, exporter.clientSpanText(t), peerText)
+			}
+		})
 
 		t.Run("接続失敗時もエラーspanにクエリが乗らない", func(t *testing.T) {
 			t.Parallel()

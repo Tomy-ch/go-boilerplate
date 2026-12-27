@@ -87,7 +87,7 @@ func normalizeTransportError(err error) error {
 	return xerrors.Wrap(apperror.ErrUnavailable, redactErrMessage(err))
 }
 
-// redactErrMessage は、外へ出してよい文を返します。規則は otelhttpclient の RedactURLError と SafeTransportText が持ちます。
+// redactErrMessage は、err の代わりに外へ出してよい文を返します。
 func redactErrMessage(err error) string {
 	var urlErr *url.Error
 	if xerrors.As(err, &urlErr) {

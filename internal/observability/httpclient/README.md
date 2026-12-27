@@ -41,9 +41,11 @@ of that package.
   SDK not to retry within the call.
 - **Error text** — an error from sending, or from reading the response body, carries only fixed words, a
   numeric IP and port, and the text of the OS (`SafeTransportError`). An error of an unknown kind shows
-  its type name. The name that DNS could not resolve and the names in a certificate are not shown.
-  `errors.Is`, `errors.As` and the `error.type` of the span are the same as for the original.
-  The original is not reachable through `Unwrap`, because the log prints every error that it can reach.
+  its type name. The words that the AWS SDK looks for when it decides on a retry are kept in every case.
+  The name that DNS could not resolve and the names in a certificate are not shown.
+  `errors.Is` and `errors.As` ask the original by the rules of `pkg/xerrors`, and the `error.type` of the
+  span is the same as for the original.
+  The original is not reachable through `Unwrap`.
   The body of a `101` response is returned as it is.
 - `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
   `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to

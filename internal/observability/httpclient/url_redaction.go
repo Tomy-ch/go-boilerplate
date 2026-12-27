@@ -61,14 +61,27 @@ func redactURL(rawURL string) string {
 	if err != nil {
 		return unredactableURL
 	}
-	// net/http は userinfo を復号して書き戻すため、名前に区切りの文字があると userinfo として読めない。
-	if parsed.User == nil && strings.Contains(rawURL, maskedPassword) {
+	if !hasClearUserinfo(rawURL) {
 		return unredactableURL
 	}
 	parsed.RawQuery = ""
 	parsed.User = nil
 	parsed.Fragment = ""
 	return parsed.String()
+}
+
+// hasClearUserinfo は、rawURL の userinfo の終わりが 1 か所に決まるかを返します。
+func hasClearUserinfo(rawURL string) bool {
+	masks := strings.Count(rawURL, maskedPassword)
+	if masks == 0 {
+		return true
+	}
+	_, rest, _ := strings.Cut(rawURL, "//")
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	return masks == 1 && strings.Contains(authority, maskedPassword)
 }
 
 // RoundTrip は、クエリ・フラグメントを ctx へ退避し URL から除去した clone を otelhttp へ渡します。

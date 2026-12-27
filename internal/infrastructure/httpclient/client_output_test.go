@@ -14,6 +14,7 @@ import (
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,27 @@ func TestClientOutput(t *testing.T) {
 			r := <-received
 			assert.Equal(t, "token="+querySecret, r.URL.RawQuery)
 			assert.Equal(t, headerSecret, r.Header.Get("X-Api-Key"))
+		})
+
+		t.Run("読めない応答の中身を、エラーにもspanにも出さない", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_, _ = conn.Write([]byte("responsemark is not http\r\n\r\n"))
+			}))
+			t.Cleanup(srv.Close)
+
+			rec, err := call(t, srv.URL, 1)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assertNoSecret(t, rec.Render(), err)
+			assert.NotContains(t, rec.Render(), "responsemark")
+			assert.NotContains(t, xerrors.StackTrace(err), "responsemark")
 		})
 
 		t.Run("接続に失敗しても秘密を出さない", func(t *testing.T) {

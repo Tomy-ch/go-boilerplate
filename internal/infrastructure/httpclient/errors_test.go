@@ -232,7 +232,7 @@ func Test_redactErrMessage(t *testing.T) {
 			assert.Equal(t, "Get https://api.example.com/rates: failed to parse Location header", msg)
 		})
 
-		t.Run("同じ語を途中に含むだけの別の原因は、そのまま残す", func(t *testing.T) {
+		t.Run("同じ語を途中に含むだけの別の原因は、Locationの文にせず型の名前だけにする", func(t *testing.T) {
 			t.Parallel()
 
 			msg := redactErrMessage(&url.Error{
@@ -240,14 +240,16 @@ func Test_redactErrMessage(t *testing.T) {
 				URL: "https://api.example.com/rates",
 				Err: xerrors.New(`malformed HTTP response "failed to parse Location header"`),
 			})
-			assert.Contains(t, msg, "malformed HTTP response")
+			assert.Contains(t, msg, "Get https://api.example.com/rates: unrecognized error (")
+			assert.NotContains(t, msg, "Location")
 		})
 
-		t.Run("url_Error以外はそのまま返す", func(t *testing.T) {
+		t.Run("url_Error以外で種類の分からないエラーは、型の名前だけにする", func(t *testing.T) {
 			t.Parallel()
 
 			msg := redactErrMessage(xerrors.New("plain error"))
-			assert.Equal(t, "plain error", msg)
+			assert.Contains(t, msg, "unrecognized error (")
+			assert.NotContains(t, msg, "plain error")
 		})
 	})
 }

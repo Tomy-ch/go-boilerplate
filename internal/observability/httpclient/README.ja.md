@@ -36,9 +36,11 @@
 - `IsDestinationBlocked(err)` — エラーがガードによる拒否かを返します。このエラーは、AWS SDK にも
   呼び出しの中で再試行しないよう伝えます。
 - **エラーの文** — 送信と、応答の本文の読み取りのエラーには、固定の語、数字の IP とポート、OS の文だけが
-  残ります（`SafeTransportError`）。種類の分からないエラーは、型の名前だけにします。DNS で引けなかった名前と、
-  証明書の中の名前は出しません。`errors.Is` と `errors.As` の判定、span の `error.type` は、元のエラーと同じです。
-  ログはたどれるエラーをすべて書くため、元のエラーは `Unwrap` ではたどれません。`101` の応答の本文は、そのまま返します。
+  残ります（`SafeTransportError`）。種類の分からないエラーは、型の名前だけにします。
+  AWS SDK が再試行の判断に使う語は、どの場合も残します。DNS で引けなかった名前と、
+  証明書の中の名前は出しません。`errors.Is` と `errors.As` は、`pkg/xerrors` の規則で元のエラーに
+  尋ねます。span の `error.type` は、元のエラーと同じです。
+  元のエラーは `Unwrap` ではたどれません。`101` の応答の本文は、そのまま返します。
 - `ContextWithTracePropagation(ctx, enabled)` — この呼び出しで `traceparent` / `baggage` を
   outgoing リクエストへ注入するかの呼び出し単位トグル（`false` で信頼できない downstream への
   伝搬を抑止）。

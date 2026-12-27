@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -13,15 +15,13 @@ import (
 	"syscall"
 
 	"go-boilerplate/pkg/xerrors"
-
-	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 const (
 	unknownNetworkOp = "network"
 	malformedAddress = "ssrf guard: blocked malformed address"
-	// tlsAlertType は、net.OpError が運ぶ TLS の alert の、公開されていない型の名前です。
-	tlsAlertType = "crypto/tls.alert"
+	// plaintextHeader は、平文の HTTP の応答を TLS の見出しとして読んだときの値です。
+	plaintextHeader = "HTTP/"
 )
 
 var (
@@ -66,9 +66,9 @@ type errorSanitizingBody struct {
 }
 
 // SafeTransportError は、err の文を、相手が送った値やホスト名を含まない文に替えたエラーを返します。
-// errors.Is と errors.As の判定は変わりません。文が固定のエラーは、同じ値のまま返します。
+// 判定は NewSafeError のとおりです。unchangedErrors のエラーは、同じ値のまま返します。
 func SafeTransportError(err error) error {
-	if err == nil || slices.Contains(unchangedErrors, err) || isRecordHeaderError(err) {
+	if err == nil || slices.Contains(unchangedErrors, err) || isPlaintextResponse(err) {
 		return err
 	}
 	text, _ := SafeTransportText(err)
@@ -77,7 +77,18 @@ func SafeTransportError(err error) error {
 
 // SafeTransportText は、err の代わりに外へ出してよい文を返します。
 // 種類の分からないエラーでは、型の名前だけの文と false を返します。
+// どちらの文にも、err の文にある再試行の語（retriedTexts）は残します。
 func SafeTransportText(err error) (string, bool) {
+	text, known := classifiedText(err)
+	for _, retried := range retriedTexts {
+		if strings.Contains(err.Error(), retried) && !strings.Contains(text, retried) {
+			text += ": " + retried
+		}
+	}
+	return text, known
+}
+
+func classifiedText(err error) (string, bool) {
 	rules := []func(error) (string, bool){
 		alreadySafeText, opErrorText, blockedText, fixedText, dnsText, tlsText, errnoText, sentinelText,
 	}
@@ -86,13 +97,7 @@ func SafeTransportText(err error) (string, bool) {
 			return text, true
 		}
 	}
-	text := "unrecognized error (" + semconv.ErrorType(err).Value.AsString() + ")"
-	for _, retried := range retriedTexts {
-		if strings.Contains(err.Error(), retried) {
-			return text + ": " + retried, false
-		}
-	}
-	return text, false
+	return fmt.Sprintf("unrecognized error (%T)", err), false
 }
 
 // RoundTrip は、内側へ委譲し、エラーと応答の本文を包みます。
@@ -114,16 +119,17 @@ func (b errorSanitizingBody) Read(p []byte) (int, error) {
 	return n, SafeTransportError(err)
 }
 
-// Close は、内側の本文を閉じます。
+// Close は、内側の本文を閉じ、エラーだけを替えます。
 func (b errorSanitizingBody) Close() error {
 	return SafeTransportError(b.inner.Close())
 }
 
-// isRecordHeaderError は、err が tls.RecordHeaderError そのものかを返します。
+// isPlaintextResponse は、err が、TLS の相手から平文の HTTP の応答を受けた tls.RecordHeaderError そのものかを返します。
 // net/http は型を直接比べて http.ErrSchemeMismatch に替えるため、包むと判定が変わります。
-func isRecordHeaderError(err error) bool {
+func isPlaintextResponse(err error) bool {
 	var header tls.RecordHeaderError
-	return xerrors.As(err, &header) && slices.Contains([]error{header}, err)
+	return xerrors.As(err, &header) && slices.Contains([]error{header}, err) &&
+		string(header.RecordHeader[:]) == plaintextHeader
 }
 
 func alreadySafeText(err error) (string, bool) {
@@ -217,10 +223,10 @@ func tlsText(err error) (string, bool) {
 	)
 	switch {
 	case xerrors.As(err, &header):
-		return header.Error(), true
+		return "tls: invalid record header", true
 	case xerrors.As(err, &alert):
 		return alert.Error(), true
-	case semconv.ErrorType(err).Value.AsString() == tlsAlertType:
+	case isAlertText(err.Error()):
 		return err.Error(), true
 	case xerrors.As(err, &hostname):
 		return "tls: certificate is not valid for the host", true
@@ -232,6 +238,19 @@ func tlsText(err error) (string, bool) {
 		return "tls: certificate is invalid", true
 	default:
 		return "", false
+	}
+}
+
+// isAlertText は、text が TLS の alert の文かを返します。
+// net.OpError が運ぶ alert の型は公開されていないため、同じ文を返す tls.AlertError の全部の値と比べます。
+func isAlertText(text string) bool {
+	for code := tls.AlertError(0); ; code++ {
+		if code.Error() == text {
+			return true
+		}
+		if code == math.MaxUint8 {
+			return false
+		}
 	}
 }
 

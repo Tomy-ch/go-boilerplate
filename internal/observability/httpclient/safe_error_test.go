@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"syscall"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -15,6 +16,20 @@ import (
 )
 
 const peerText = "responsemark"
+
+// timeoutOnlyError は、Timeout だけを持ち、Temporary を持たないエラーです。
+type timeoutOnlyError struct{ error }
+
+// temporaryOnlyError は、Temporary だけを持ち、Timeout を持たないエラーです。
+type temporaryOnlyError struct{ error }
+
+func (e timeoutOnlyError) Timeout() bool { return true }
+
+func (e timeoutOnlyError) Unwrap() error { return e.error }
+
+func (e temporaryOnlyError) Temporary() bool { return true }
+
+func (e temporaryOnlyError) Unwrap() error { return e.error }
 
 func newBaseSafeError(cause error) *safeError {
 	return &safeError{text: "safe", cause: cause, errorType: "*net.OpError"}
@@ -52,10 +67,40 @@ func TestNewSafeError(t *testing.T) {
 			}
 		})
 
+		t.Run("net.Error として取り出せるかと、その答えは、元のエラーと同じ", func(t *testing.T) {
+			t.Parallel()
+
+			for _, cause := range []error{
+				xerrors.New(peerText),
+				&net.DNSError{IsTimeout: true},
+				&net.DNSError{IsNotFound: true},
+				xerrors.Wrap(&net.DNSError{IsTemporary: true}, "wrapped"),
+				timeoutOnlyError{error: syscall.ETIMEDOUT},
+				timeoutOnlyError{error: errTestRoundTrip},
+				temporaryOnlyError{error: errTestRoundTrip},
+			} {
+				var want, got net.Error
+				found := xerrors.As(cause, &want)
+				require.Equal(t, found, xerrors.As(NewSafeError("safe", cause), &got), "%T", cause)
+				if found {
+					assert.Equal(t, want.Timeout(), got.Timeout(), "%T", cause)
+				}
+			}
+		})
+
+		t.Run("Timeout だけを持つエラーは、内側の Temporary の答えを変えない", func(t *testing.T) {
+			t.Parallel()
+
+			var got temporaryReporter
+			require.True(t, xerrors.As(NewSafeError("safe", timeoutOnlyError{error: syscall.ETIMEDOUT}), &got))
+
+			assert.True(t, got.Temporary())
+		})
+
 		t.Run("元のエラーが無ければ nil を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NoError(t, NewSafeError("safe", nil))
+			require.NoError(t, NewSafeError("safe", nil))
 		})
 	})
 }
@@ -149,26 +194,56 @@ func Test_safeTimeoutError_Timeout(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("期限切れの別を返す", func(t *testing.T) {
+		t.Run("元のエラーの答えを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, (&safeTimeoutError{timeout: true}).Timeout())
-			assert.False(t, (&safeTimeoutError{temporary: true}).Timeout())
+			assert.True(t, (&safeTimeoutError{timeout: &net.DNSError{IsTimeout: true}}).Timeout())
+			assert.False(t, (&safeTimeoutError{timeout: &net.DNSError{IsNotFound: true}}).Timeout())
 		})
 	})
 }
 
-func Test_safeTimeoutError_Temporary(t *testing.T) {
+func Test_safeTemporaryError_Temporary(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("一時的かの別を返す", func(t *testing.T) {
+		t.Run("元のエラーの答えを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, (&safeTimeoutError{temporary: true}).Temporary())
-			assert.False(t, (&safeTimeoutError{timeout: true}).Temporary())
+			assert.True(t, (&safeTemporaryError{temporary: &net.DNSError{IsTemporary: true}}).Temporary())
+			assert.False(t, (&safeTemporaryError{temporary: &net.DNSError{IsNotFound: true}}).Temporary())
+		})
+	})
+}
+
+func Test_safeNetError_Timeout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの答えを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, (&safeNetError{timeout: &net.DNSError{IsTimeout: true}}).Timeout())
+			assert.False(t, (&safeNetError{timeout: &net.DNSError{IsNotFound: true}}).Timeout())
+		})
+	})
+}
+
+func Test_safeNetError_Temporary(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの答えを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, (&safeNetError{temporary: &net.DNSError{IsTemporary: true}}).Temporary())
+			assert.False(t, (&safeNetError{temporary: &net.DNSError{IsNotFound: true}}).Temporary())
 		})
 	})
 }
