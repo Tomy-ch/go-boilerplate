@@ -38,7 +38,14 @@ func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 	return cursor
 }
 
-// newListedInquiry は、一覧の中で見分けられる ID と更新日時を持つ問い合わせを組み立てます。
+func newBrokenCursor(t *testing.T) *paging.Cursor {
+	t.Helper()
+	encoded := paging.EncodeCursor("not-a-time", "not-a-uuid")
+	cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+	require.NoError(t, err)
+	return cursor
+}
+
 func newListedInquiry(t *testing.T, salt string, updatedAt time.Time) *domaininquiry.Inquiry {
 	t.Helper()
 	i, err := domaininquiry.Reconstruct(uuidtestkit.NewTestFromSalt(t, salt), domaininquiry.Attributes{
@@ -113,9 +120,10 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			})
 
 			require.NoError(t, err)
-			require.Len(t, view.Items, 2)
-			assert.Equal(t, first.ID(), view.Items[0].ID)
-			assert.Equal(t, second.ID(), view.Items[1].ID)
+			assert.Equal(t, []InquirySummaryView{
+				{ID: first.ID(), UserID: first.UserID(), CreatedAt: first.CreatedAt(), UpdatedAt: first.UpdatedAt()},
+				{ID: second.ID(), UserID: second.UserID(), CreatedAt: second.CreatedAt(), UpdatedAt: second.UpdatedAt()},
+			}, view.Items)
 			require.NotNil(t, view.NextCursor)
 			next, err := paging.NewCursor(view.NextCursor, nil)
 			require.NoError(t, err)
@@ -131,15 +139,18 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			first := newListedInquiry(t, "first", baseTime.Add(-time.Minute))
-			second := newListedInquiry(t, "second", baseTime.Add(-time.Hour))
+			second := newListedInquiry(t, "second", baseTime.Add(-2*time.Minute))
+			boundaryID := uuidtestkit.NewTestFromSalt(t, "boundary")
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
-			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
-				Return([]*domaininquiry.Inquiry{first, second}, nil)
+			d.repo.EXPECT().ListForOperator(gomock.Any(), domaininquiry.ListParams{
+				Cursor: &domaininquiry.Cursor{UpdatedAt: baseTime, ID: boundaryID},
+				Limit:  3,
+			}).Return([]*domaininquiry.Inquiry{first, second}, nil)
 
 			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
-				Cursor: newTestCursor(t, baseTime, uuidtestkit.NewTestFromSalt(t, "boundary"), 2),
+				Cursor: newTestCursor(t, baseTime, boundaryID, 2),
 			})
 
 			require.NoError(t, err)
@@ -238,16 +249,29 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
 
+		t.Run("管理者でなければ、カーソルが壊れていても認可の拒否を返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(apperror.ErrPermissionDenied)
+
+			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: newBrokenCursor(t),
+			})
+
+			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+		})
+
 		t.Run("ページングのカーソルが壊れていれば、位置も一覧も読まない", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
-			encoded := paging.EncodeCursor("not-a-time", "not-a-uuid")
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
-			require.NoError(t, err)
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
-			_, err = u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{Cursor: cursor})
+			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: newBrokenCursor(t),
+			})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
