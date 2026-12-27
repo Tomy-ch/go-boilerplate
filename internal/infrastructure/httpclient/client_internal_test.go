@@ -30,10 +30,12 @@ var errRead = xerrors.New("read failed")
 // errReader は、常に read エラーを返す io.Reader です。
 type errReader struct{}
 
-func (errReader) Read([]byte) (int, error) { return 0, errRead }
-
 // stallingBodyTransport は、本文の読み取りが ctx の終わりまで戻らない 200 の応答を返します。
 type stallingBodyTransport struct{ onRead func() }
+
+type readerFunc func([]byte) (int, error)
+
+func (errReader) Read([]byte) (int, error) { return 0, errRead }
 
 func (rt stallingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
@@ -44,8 +46,6 @@ func (rt stallingBodyTransport) RoundTrip(req *http.Request) (*http.Response, er
 	})
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body), Request: req}, nil
 }
-
-type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
@@ -1055,6 +1055,62 @@ func Test_client_recordOutcome(t *testing.T) {
 			c.recordOutcome(context.Background(), "acct", nil, xerrors.New("dial failed"))
 
 			assert.Equal(t, []string{"transport"}, obs.LabelValues(t, "httpclient.errors", "reason"))
+		})
+	})
+}
+
+func Test_client_stopByBreaker(t *testing.T) {
+	t.Parallel()
+
+	const ds Downstream = "stopped"
+
+	newBudgetClient := func() *client {
+		budget := newRetryBudget()
+		budget.refill(ds, 0)
+		return &client{budget: budget}
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("初回の拒否は errCircuitOpen を返し budget を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newBudgetClient()
+
+			resp, err := c.stopByBreaker(ds, 1, nil, nil)
+
+			require.ErrorIs(t, err, errCircuitOpen)
+			assert.Nil(t, resp)
+			assert.InDelta(t, retryBudgetInitialTokens, c.budget.tokens[ds], 1e-9)
+		})
+
+		t.Run("retry の拒否は直前の応答とエラーを返し budget を戻す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newBudgetClient()
+			require.True(t, c.budget.tryConsume(ds))
+			last := &Response{StatusCode: http.StatusServiceUnavailable}
+
+			resp, err := c.stopByBreaker(ds, 2, last, apperror.ErrUnavailable)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, errCircuitOpen)
+			assert.Same(t, last, resp)
+			assert.InDelta(t, retryBudgetInitialTokens, c.budget.tokens[ds], 1e-9)
+		})
+
+		t.Run("直前の試行で応答が無い retry の拒否は errCircuitOpen を返し budget を戻す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newBudgetClient()
+			require.True(t, c.budget.tryConsume(ds))
+
+			resp, err := c.stopByBreaker(ds, 2, nil, apperror.ErrUnavailable)
+
+			require.ErrorIs(t, err, errCircuitOpen)
+			assert.Nil(t, resp)
+			assert.InDelta(t, retryBudgetInitialTokens, c.budget.tokens[ds], 1e-9)
 		})
 	})
 }

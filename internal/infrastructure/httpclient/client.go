@@ -146,13 +146,7 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		allowed, generation := br.allow(c.clk.Now())
 		if !allowed {
-			if attempt > 1 {
-				c.budget.refund(req.downstream)
-			}
-			if resp == nil {
-				return nil, xerrors.Wrap(errCircuitOpen, ds)
-			}
-			return resp, err
+			return c.stopByBreaker(req.downstream, attempt, resp, err)
 		}
 
 		if attempt > 1 {
@@ -175,6 +169,18 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 			c.budget.refund(req.downstream)
 			return nil, normalizeTransportError(serr)
 		}
+	}
+	return resp, err
+}
+
+// stopByBreaker は、attempt 回目が breaker に拒否されたときの結果を返します。
+// 直前の試行で応答を得ていれば、その応答とエラーを返します。
+func (c *client) stopByBreaker(d Downstream, attempt int, resp *Response, err error) (*Response, error) {
+	if attempt > 1 {
+		c.budget.refund(d)
+	}
+	if resp == nil {
+		return nil, xerrors.Wrap(errCircuitOpen, string(d))
 	}
 	return resp, err
 }
