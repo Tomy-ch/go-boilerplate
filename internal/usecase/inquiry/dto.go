@@ -38,7 +38,7 @@ type IssueStreamTicketParams struct {
 // ListInquiriesParams は、運営の一覧取得の入力 DTO です。
 type ListInquiriesParams struct {
 	// Cursor は、取得位置と件数です。keyset の境界は不透明キー列として運ばれます
-	// （購入フィードと同じ機構: internal/usecase/tools/paging）。
+	// （購入フィードと同じ機構: internal/usecase/tools/paging）。nil は不正な入力として扱います。
 	Cursor *paging.Cursor
 }
 

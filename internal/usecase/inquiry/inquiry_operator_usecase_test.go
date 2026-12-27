@@ -38,6 +38,18 @@ func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 	return cursor
 }
 
+// newListedInquiry は、一覧の中で見分けられる ID と更新日時を持つ問い合わせを組み立てます。
+func newListedInquiry(t *testing.T, salt string, updatedAt time.Time) *domaininquiry.Inquiry {
+	t.Helper()
+	i, err := domaininquiry.Reconstruct(uuidtestkit.NewTestFromSalt(t, salt), domaininquiry.Attributes{
+		UserID:    uuidtestkit.NewTestFromSalt(t, salt+"-user"),
+		CreatedAt: baseTime.Add(-time.Hour),
+		UpdatedAt: updatedAt,
+	})
+	require.NoError(t, err)
+	return i
+}
+
 func Test_usecase_ListInquiries(t *testing.T) {
 	t.Parallel()
 
@@ -84,11 +96,42 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			assert.Equal(t, int64(0), view.StreamCursor)
 		})
 
-		t.Run("上限を超えたら切り詰めて次ページのカーソルを返す", func(t *testing.T) {
+		t.Run("上限を超えたら切り詰めて、残した最後の行を指す次ページのカーソルを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
-			first := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
-			second := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user2"))
+			first := newListedInquiry(t, "first", baseTime)
+			second := newListedInquiry(t, "second", baseTime.Add(-time.Microsecond))
+			third := newListedInquiry(t, "third", baseTime.Add(-time.Minute))
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
+			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
+				Return([]*domaininquiry.Inquiry{first, second, third}, nil)
+
+			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: newFirstPageCursor(t, 2),
+			})
+
+			require.NoError(t, err)
+			require.Len(t, view.Items, 2)
+			assert.Equal(t, first.ID(), view.Items[0].ID)
+			assert.Equal(t, second.ID(), view.Items[1].ID)
+			require.NotNil(t, view.NextCursor)
+			next, err := paging.NewCursor(view.NextCursor, nil)
+			require.NoError(t, err)
+			boundary, err := decodeInquiryCursor(next)
+			require.NoError(t, err)
+			require.NotNil(t, boundary)
+			assert.Equal(t, second.ID(), boundary.ID)
+			assert.True(t, second.UpdatedAt().Equal(boundary.UpdatedAt))
+			assert.Equal(t, int64(42), view.StreamCursor)
+		})
+
+		t.Run("続きのページが上限ちょうどで終われば、全件を返し次ページのカーソルは返さない", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			first := newListedInquiry(t, "first", baseTime.Add(-time.Minute))
+			second := newListedInquiry(t, "second", baseTime.Add(-time.Hour))
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
@@ -96,13 +139,32 @@ func Test_usecase_ListInquiries(t *testing.T) {
 				Return([]*domaininquiry.Inquiry{first, second}, nil)
 
 			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
-				Cursor: newFirstPageCursor(t, 1),
+				Cursor: newTestCursor(t, baseTime, uuidtestkit.NewTestFromSalt(t, "boundary"), 2),
 			})
 
 			require.NoError(t, err)
-			assert.Len(t, view.Items, 1)
-			require.NotNil(t, view.NextCursor)
-			assert.NotEmpty(t, *view.NextCursor)
+			require.Len(t, view.Items, 2)
+			assert.Equal(t, first.ID(), view.Items[0].ID)
+			assert.Equal(t, second.ID(), view.Items[1].ID)
+			assert.Nil(t, view.NextCursor)
+		})
+
+		t.Run("ゼロ値のカーソルで行が返っても、空の一覧とfeedの現在位置を返し次ページのカーソルは返さない", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
+			d.repo.EXPECT().ListForOperator(gomock.Any(), domaininquiry.ListParams{Limit: 1}).
+				Return([]*domaininquiry.Inquiry{newListedInquiry(t, "first", baseTime)}, nil)
+
+			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: &paging.Cursor{},
+			})
+
+			require.NoError(t, err)
+			assert.Empty(t, view.Items)
+			assert.Nil(t, view.NextCursor)
 			assert.Equal(t, int64(42), view.StreamCursor)
 		})
 
@@ -131,6 +193,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.NotNil(t, captured.Cursor)
 			assert.Equal(t, boundaryID, captured.Cursor.ID)
 			assert.True(t, baseTime.Equal(captured.Cursor.UpdatedAt))
+			assert.Equal(t, 11, captured.Limit)
 			assert.Equal(t, int64(42), view.StreamCursor)
 		})
 	})
@@ -148,6 +211,29 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
 				Cursor: newFirstPageCursor(t, 10),
 			})
+
+			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+		})
+
+		t.Run("カーソルがnilなら、位置も一覧も読まずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{})
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+		})
+
+		t.Run("管理者でなければ、カーソルがnilでも認可の拒否を返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(apperror.ErrPermissionDenied)
+
+			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{})
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
