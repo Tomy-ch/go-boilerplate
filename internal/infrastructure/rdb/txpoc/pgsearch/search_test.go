@@ -22,8 +22,8 @@ import (
 )
 
 type statement struct {
-	where, order string
-	vars         []any
+	head, where, order string
+	vars               []any
 }
 
 // openDry は、SQL を組み立てるだけで実行しない *gorm.DB を開き、組み立てるたびに use へ渡します。
@@ -40,13 +40,17 @@ func openDry(t *testing.T, use func(*gorm.DB)) *gorm.DB {
 func build(t *testing.T, run func(context.Context, *gorm.DB) error) statement {
 	t.Helper()
 	var out statement
+	var calls int
 	db := openDry(t, func(d *gorm.DB) {
+		calls++
 		text := strings.ReplaceAll(d.Statement.SQL.String(), `"`, "")
 		text, out.order, _ = strings.Cut(text, " ORDER BY ")
-		_, out.where, _ = strings.Cut(text, " WHERE ")
+		text, out.where, _ = strings.Cut(text, " WHERE ")
+		out.head, _, _ = strings.Cut(text, " FROM ")
 		out.vars = slices.Clone(d.Statement.Vars)
 	})
 	require.NoError(t, run(t.Context(), db))
+	require.Equal(t, 1, calls)
 	return out
 }
 
@@ -122,7 +126,7 @@ func TestCount(t *testing.T) {
 
 		t.Run("条件が無ければ、全件を数える", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, statement{}, buildCount(t, pgsearch.Filter{}))
+			assert.Equal(t, statement{head: "SELECT count(*)"}, buildCount(t, pgsearch.Filter{}))
 		})
 	})
 
@@ -162,7 +166,10 @@ func Test_conditions(t *testing.T) {
 		t.Run("ステータスの ID", filtered(product.SearchFilter{StatusID: &id}, "products.status_id = $1", id))
 		t.Run("カテゴリのコード", filtered(product.SearchFilter{CategoryCodes: []int16{1, 2}},
 			"product_categories.code IN ($1,$2)", int16(1), int16(2)))
-		t.Run("ステータスのコード", filtered(product.SearchFilter{StatusCodes: []int16{3}}, "product_statuses.code IN ($1)", int16(3)))
+		t.Run("ステータスのコード", filtered(product.SearchFilter{StatusCodes: []int16{1, 2}},
+			"product_statuses.code IN ($1,$2)", int16(1), int16(2)))
+		t.Run("コードが 1 つなら、GORM は等号で書く", filtered(product.SearchFilter{StatusCodes: []int16{3}},
+			"product_statuses.code = $1", int16(3)))
 		t.Run("空のコードの並びは、絞り込まない", filtered(product.SearchFilter{CategoryCodes: []int16{}, StatusCodes: []int16{}}, ""))
 		t.Run("価格の下限", filtered(product.SearchFilter{MinPrice: price}, "products.price >= $1", price.Decimal()))
 		t.Run("価格の上限", filtered(product.SearchFilter{MaxPrice: price}, "products.price <= $1", price.Decimal()))
@@ -174,6 +181,20 @@ func Test_conditions(t *testing.T) {
 			"(products.name ILIKE $1 OR products.description ILIKE $2)", "%a%b%", "%a%b%"))
 		t.Run("ほかの条件とは、かつでつなぐ", filtered(product.SearchFilter{MinQuantity: new(int32), Keyword: new("a")},
 			"products.quantity >= $1 AND (products.name ILIKE $2 OR products.description ILIKE $3)", int32(0), "%a%", "%a%"))
+	})
+}
+
+func Test_pattern(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("前後に % を付け、中の % と _ は変えない", func(t *testing.T) {
+			t.Parallel()
+			got := buildCount(t, pgsearch.Filter{SearchFilter: product.SearchFilter{Keyword: new("a%b_c")}})
+			assert.Equal(t, []any{"%a%b_c%", "%a%b_c%"}, got.vars)
+		})
 	})
 }
 

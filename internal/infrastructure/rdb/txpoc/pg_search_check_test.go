@@ -1,12 +1,11 @@
 package txpoc_test
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	pkgfs "go-boilerplate/pkg/fs"
@@ -14,6 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// sampleFunc は、見本の関数の始まりです。gofmt を掛けた見本では、関数の終わりは } だけの行になります。
+var sampleFunc = regexp.MustCompile(`^func (\w+)\(`)
 
 func violationLines(res checkResult, file string) []string {
 	var out []string
@@ -31,22 +33,21 @@ func violatedFunctions(t *testing.T, res checkResult, file string) ([]string, []
 	t.Helper()
 	b, err := pkgfs.OS{}.ReadFile(filepath.Join(pgNegatives, "search", file))
 	require.NoError(t, err)
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, file, b, parser.SkipObjectResolution)
-	require.NoError(t, err)
 	var found, passed []string
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok {
+	lines := strings.Split(string(b), "\n")
+	for i, line := range lines {
+		m := sampleFunc.FindStringSubmatch(line)
+		if m == nil {
 			continue
 		}
-		first, last := fset.Position(fn.Pos()).Line, fset.Position(fn.End()).Line
+		length := slices.Index(lines[i:], "}")
+		require.Positive(t, length, m[1])
 		if slices.ContainsFunc(res.Violations, func(v checkViolation) bool {
-			return v.File == file && first <= v.Line && v.Line <= last
+			return v.File == file && i < v.Line && v.Line <= i+length+1
 		}) {
-			found = append(found, fn.Name.Name)
+			found = append(found, m[1])
 		} else {
-			passed = append(passed, fn.Name.Name)
+			passed = append(passed, m[1])
 		}
 	}
 	return found, passed
@@ -70,6 +71,8 @@ func TestPgPoCSearchCheck(t *testing.T) {
 			t.Parallel()
 			want, res := loadSearch(t).Check, readCheck(t, "search-samples.json")
 			require.Empty(t, res.ScopeError)
+			assert.Empty(t, violationLines(res, "good.go"))
+			assert.Empty(t, violationLines(res, "miss_condition.go"))
 			found, passed := violatedFunctions(t, res, "good.go")
 			assert.Empty(t, found)
 			assert.Subset(t, passed, want.Good)
@@ -107,7 +110,7 @@ func TestPgPoCSearchCheck(t *testing.T) {
 			t.Parallel()
 			res := readCheck(t, "also-not-passed.json")
 			assert.False(t, res.Passed)
-			assert.NotEmpty(t, res.ScopeError)
+			assert.Contains(t, res.ScopeError, "has not passed the check")
 			assert.Empty(t, res.Violations)
 		})
 

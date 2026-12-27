@@ -194,7 +194,7 @@ func (x searchExpectations) filter(t *testing.T, f searchFilter, published bool)
 }
 
 // where は、f を指定した検索の WHERE と、渡す値の並びを、期待値から組み立てます。
-func (x searchExpectations) where(t *testing.T, f pgsearch.Filter) (string, []string) {
+func (x searchExpectations) where(t *testing.T, f pgsearch.Filter) (string, []any) {
 	t.Helper()
 	values := map[string][]any{}
 	add := func(name string, set bool, vs ...any) {
@@ -214,7 +214,8 @@ func (x searchExpectations) where(t *testing.T, f pgsearch.Filter) (string, []st
 	keyword := "%" + orZero(f.Keyword) + "%"
 	add("keyword", f.Keyword != nil, keyword, keyword)
 
-	var parts, binds []string
+	var parts []string
+	binds := []any{}
 	if f.Published {
 		parts = slices.Clone(x.SQL.Published)
 	}
@@ -232,9 +233,7 @@ func (x searchExpectations) where(t *testing.T, f pgsearch.Filter) (string, []st
 		var predicates []string
 		require.NoError(t, json.Unmarshal(raw, &predicates), name)
 		parts = append(parts, predicates...)
-		for _, v := range vs {
-			binds = append(binds, fmt.Sprint(v))
-		}
+		binds = append(binds, vs...)
 	}
 	return strings.Join(parts, " AND "), binds
 }
@@ -258,6 +257,17 @@ func (s sentStatement) condition() string {
 	text, _, _ = strings.Cut(placeholders.ReplaceAllString(text, "IN (?...)"), " ORDER BY ")
 	_, text, _ = strings.Cut(text, " WHERE ")
 	return text
+}
+
+// bound は、渡した値を返します。文の中の番号は、1 から順に、値の数だけ並んでいなければなりません。
+func (s sentStatement) bound(t *testing.T) []any {
+	t.Helper()
+	numbers := make([]string, len(s.args))
+	for i := range s.args {
+		numbers[i] = fmt.Sprintf("$%d", i+1)
+	}
+	assert.Equal(t, strings.Join(numbers, " "), strings.Join(placeholder.FindAllString(s.sql, -1), " "))
+	return append([]any{}, s.args...)
 }
 
 func (e *pgEnv) seedSearch(ctx context.Context, t *testing.T, x searchExpectations) {
@@ -373,6 +383,7 @@ func (s searchEngine) walk(ctx context.Context, t *testing.T, f pgsearch.Filter,
 	for range searchMaxPages {
 		rows, _, err := s.list(ctx, f, page)
 		require.NoError(t, err)
+		require.LessOrEqual(t, len(rows), size)
 		out = append(out, rows...)
 		if len(rows) < size {
 			return out
@@ -450,6 +461,26 @@ func TestPgPoCSearchResults(t *testing.T) {
 			assert.Equal(t, currentRows, trialRows)
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検査が見落とす、分岐の中での条件の足し忘れは、結果の違いで分かる", func(t *testing.T) {
+			t.Parallel()
+			x, e, ctx := loadSearch(t), newSearchEnv(t), t.Context()
+			e.seedSearch(ctx, t, x)
+			s := e.gormSearch(t)
+			count := s.count
+			s.count = func(ctx context.Context, f pgsearch.Filter) (int64, sentStatement, error) {
+				if f.MinQuantity != nil {
+					f.MaxQuantity = nil
+				}
+				return count(ctx, f)
+			}
+			got, _ := x.observeSearch(ctx, t, s)
+			assert.NotEqual(t, x.wantedSearch(), got)
+		})
+	})
 }
 
 func TestPgPoCSearchSQL(t *testing.T) {
@@ -469,11 +500,11 @@ func TestPgPoCSearchSQL(t *testing.T) {
 					_, counted, err := s.count(ctx, f)
 					require.NoError(t, err)
 					assert.Equal(t, where, counted.condition(), c.ID)
-					assert.Equal(t, binds, textOf(counted.args), c.ID)
+					assert.Equal(t, binds, counted.bound(t), c.ID)
 					_, listed, err := s.list(ctx, f, pgsearch.Page{Limit: x.Results.PageSize})
 					require.NoError(t, err)
 					assert.Equal(t, where, listed.condition(), c.ID)
-					assert.Equal(t, append(binds, fmt.Sprint(x.Results.PageSize)), textOf(listed.args), c.ID)
+					assert.Equal(t, append(binds, x.Results.PageSize), listed.bound(t), c.ID)
 				}
 			}
 		})
@@ -494,15 +525,6 @@ func TestPgPoCSearchSQL(t *testing.T) {
 			assert.Equal(t, []int{2}, window.Binds())
 		})
 	})
-}
-
-// textOf は、値の並びを文字にします。値が無ければ nil を返します。
-func textOf(vs []any) []string {
-	var out []string
-	for _, v := range vs {
-		out = append(out, fmt.Sprint(v))
-	}
-	return out
 }
 
 // trigramIndexes は、写した表の検索用の索引の名前を返します。
@@ -527,6 +549,8 @@ func (e *pgEnv) explain(ctx context.Context, t *testing.T, sent sentStatement, s
 		_, err = tx.Exec(ctx, "SET LOCAL "+s)
 		require.NoError(t, err)
 	}
+	// 準備した文は、tx を戻しても接続に残る。
+	defer func() { _ = tx.Conn().Deallocate(ctx, "explained") }()
 	return explainPrepared(ctx, t, tx, "explained", sent)
 }
 
@@ -558,10 +582,13 @@ func literal(t *testing.T, v any) string {
 		if v != nil {
 			return literal(t, *v)
 		}
+	case []int16:
+		require.Nil(t, v)
+		return "NULL"
 	case int, int32:
 		return text
 	}
-	require.Contains(t, []string{"<nil>", "[]"}, text)
+	require.Equal(t, "<nil>", text)
 	return "NULL"
 }
 
@@ -581,17 +608,19 @@ func TestPgPoCSearchIndexUsable(t *testing.T) {
 			e.seedSearch(ctx, t, x)
 			indexes := e.trigramIndexes(ctx, t)
 			f := pgsearch.Filter{SearchFilter: product.SearchFilter{Keyword: new("apple")}}
+			fixed := map[string]bool{}
 			for name, s := range map[string]searchEngine{"sqlc": e.currentSearch(t), "gorm": e.gormSearch(t)} {
 				_, counted, err := s.count(ctx, f)
 				require.NoError(t, err)
 				assert.True(t, usesAll(e.explain(ctx, t, counted, "enable_seqscan = off"), indexes), name)
 				_, listed, err := s.list(ctx, f, pgsearch.Page{Limit: x.Results.PageSize})
 				require.NoError(t, err)
-				// 一覧は、並び順の索引が先に選ばれると、検索用の索引を使える形かどうかを見分けられない。
+				fixed[name] = usesAll(e.explain(ctx, t, listed, "enable_seqscan = off"), indexes)
+				// 並び順の索引が先に選ばれると、検索用の索引を使える形かどうかを見分けられないので、それも止める。
 				assert.True(t, usesAll(e.explain(ctx, t, listed, "enable_seqscan = off", "enable_indexscan = off"), indexes), name)
-				t.Logf("search-index %s list, only enable_seqscan off: trigram=%t", name,
-					usesAll(e.explain(ctx, t, listed, "enable_seqscan = off"), indexes))
 			}
+			assert.Equal(t, fixed["sqlc"], fixed["gorm"])
+			t.Logf("search-index list, only enable_seqscan off: trigram=%v", fixed)
 		})
 	})
 }
@@ -618,7 +647,12 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode = "+mode)
 	require.NoError(t, err)
-	plans := map[string]string{}
+	defer func() {
+		for _, x := range timings {
+			_ = tx.Conn().Deallocate(ctx, x.name)
+		}
+	}()
+	plans, medians := map[string]string{}, map[string]time.Duration{}
 	for _, x := range timings {
 		plans[x.name] = explainPrepared(ctx, t, tx, x.name, x.sent)
 	}
@@ -635,10 +669,15 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 		var generic, custom int64
 		require.NoError(t, tx.QueryRow(ctx, "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE name = $1", x.name).
 			Scan(&generic, &custom))
+		// 頼んだ種類でない計画の時間を、その種類の結果として残さない。
+		require.Equal(t, mode == "force_generic_plan", generic > 0)
+		require.Equal(t, mode == "force_custom_plan", custom > 0)
 		slices.Sort(x.took)
+		medians[x.name] = (x.took[searchRuns/2-1] + x.took[searchRuns/2]) / 2
 		t.Logf("search-plan query=%s mode=%s engine=%s trigram=%t median=%s min=%s max=%s generic=%d custom=%d nodes=%v", query, mode, x.name,
-			usesAll(plans[x.name], indexes), x.took[searchRuns/2], x.took[0], x.took[searchRuns-1], generic, custom, planNodes(t, plans[x.name]))
+			usesAll(plans[x.name], indexes), medians[x.name], x.took[0], x.took[searchRuns-1], generic, custom, planNodes(t, plans[x.name]))
 	}
+	t.Logf("search-plan query=%s mode=%s gorm/sqlc=%.2f", query, mode, float64(medians["gorm"])/float64(medians["sqlc"]))
 }
 
 // planNodes は、計画の節の種類、索引の名前、索引の条件を、外側から順に返します。

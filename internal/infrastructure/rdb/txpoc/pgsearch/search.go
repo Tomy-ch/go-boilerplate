@@ -97,12 +97,15 @@ func conditions(q *query.Query, f Filter) []gen.Condition {
 	}
 	if f.Keyword != nil {
 		out = append(out, field.Or(
-			field.NewUnsafeFieldRaw("? ILIKE ?", q.Product.Name.RawExpr(), "%"+*f.Keyword+"%"),
-			field.NewUnsafeFieldRaw("? ILIKE ?", q.Product.Description.RawExpr(), "%"+*f.Keyword+"%"),
+			field.NewUnsafeFieldRaw("? ILIKE ?", q.Product.Name.RawExpr(), pattern(*f.Keyword)),
+			field.NewUnsafeFieldRaw("? ILIKE ?", q.Product.Description.RawExpr(), pattern(*f.Keyword)),
 		))
 	}
 	return out
 }
+
+// pattern は、keyword を含む文字列に一致する ILIKE の型を返します。keyword の中の % と _ は、今の検索と同じく、任意の文字に一致します。
+func pattern(keyword string) string { return "%" + keyword + "%" }
 
 func after(q *query.Query, published bool, p Page) []gen.Condition {
 	var out []gen.Condition

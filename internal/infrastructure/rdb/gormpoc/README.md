@@ -96,11 +96,11 @@ return, the SQL it must send and what the check must find.
 
 To let conditions be built outside the chain, the check has a separate mode, `-search`, which is narrower elsewhere:
 
-- A condition or an order is built only by a function whose first parameter is the DAO, whose body declares one slice,
-  appends to it under `if`, and returns it. Its result goes straight into `Where` or `Order`
+- Outside the chain, a condition or an order is built only by a function whose first parameter is the DAO, whose body
+  declares one slice, appends to it, under `if` where needed, and returns it. Its result goes straight into `Where` or `Order`
 - The DAO's chain is written in one expression. It cannot be kept in a variable and extended later
 - Table aliases, `gen.Exists` and `Not` are refused
-- `field.Or` and `field.And` take two or more conditions, because GORM joins an `Or` of one condition to the previous
+- `field.Or` takes two or more conditions, and `field.And` only appears inside it, because GORM joins an `Or` of one condition to the previous
   one with `OR`
 - `ILIKE`, which Gen does not have, is written as one fixed expression
 

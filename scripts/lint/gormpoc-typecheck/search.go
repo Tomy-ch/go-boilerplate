@@ -40,7 +40,7 @@ type (
 		table *table
 	}
 
-		operation struct {
+	operation struct {
 		tables  []*table
 		used    []usage
 		steps   []string
