@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/pkg/exec"
 	mock_exec "go-boilerplate/pkg/exec/mock"
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
 	"go-boilerplate/scripts/agent/closed-loop/reading"
 	"go-boilerplate/scripts/agent/closed-loop/send"
@@ -35,6 +36,9 @@ type sending struct {
 	// body は、作られた Issue の本文で、prompt は claude への問いです。
 	body, prompt string
 }
+
+// busyWriter は、書かれると send.ErrBusy を返します。deliver が使用中を示して戻ったことを、エラーで見分けるために使います。
+type busyWriter struct{}
 
 func Test_parseSendOptions(t *testing.T) {
 	t.Parallel()
@@ -260,7 +264,9 @@ func Test_deliver(t *testing.T) {
 
 			retry := sendOptions{retry: "w1", noSummary: true, transcripts: projectsOf(env)}
 
-			require.NoError(t, deliver(t.Context(), retry, env, &bytes.Buffer{}))
+			env.errOut = busyWriter{}
+
+			require.NoError(t, retryWhileBusy(t, func() error { return deliver(t.Context(), retry, env, &bytes.Buffer{}) }))
 			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
 			assert.Zero(t, s.count("claude"))
 		})
@@ -288,11 +294,19 @@ func Test_deliver(t *testing.T) {
 		t.Run("終わったらロックを放す", func(t *testing.T) {
 			t.Parallel()
 
-			env, _ := sendEnvironment(t)
+			env, s := sendEnvironment(t)
 			require.NoError(t, deliver(t.Context(), sendOptions{}, env, &bytes.Buffer{}))
+			require.Equal(t, 1, s.count("gh issue"))
 
-			lock, err := send.Lock(recordsOf(env))
-			require.NoError(t, err)
+			var lock *os.File
+
+			require.NoError(t, retryWhileBusy(t, func() error {
+				var err error
+
+				lock, err = send.Lock(recordsOf(env))
+
+				return err
+			}))
 			require.NoError(t, lock.Close())
 		})
 	})
@@ -544,6 +558,8 @@ func Test_environment_model(t *testing.T) {
 	})
 }
 
+func (busyWriter) Write([]byte) (int, error) { return 0, send.ErrBusy }
+
 func (s *sending) count(call string) int {
 	count := 0
 
@@ -558,6 +574,22 @@ func (s *sending) count(call string) int {
 
 func sendOptionsError(args ...string) error {
 	_, err := parseSendOptions(args)
+
+	return err
+}
+
+// retryWhileBusy は、並行するテストのせいで使用中に見えるロックを待ちます。子プロセスは、exec するまで親の記述子の複製を
+// 持つので、放したロックもその間は残ります。
+func retryWhileBusy(t *testing.T, attempt func() error) error {
+	t.Helper()
+
+	var err error
+
+	eventually(t, func() bool {
+		err = attempt()
+
+		return !xerrors.Is(err, send.ErrBusy)
+	}, "放したはずのロックが使用中のまま")
 
 	return err
 }

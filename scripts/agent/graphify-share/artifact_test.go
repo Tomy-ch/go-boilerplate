@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1136,7 +1137,14 @@ func Test_lockArtifactDestination(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, first.Close())
 
+			// 並行するテストが作る子プロセスは、exec するまで親の記述子の複製を持つので、放したロックもその間は残る。
+			deadline := time.Now().Add(20 * time.Second)
 			second, err := lockArtifactDestination(destination)
+			for xerrors.Is(err, syscall.EWOULDBLOCK) {
+				time.Sleep(10 * time.Millisecond)
+				require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
+				second, err = lockArtifactDestination(destination)
+			}
 			require.NoError(t, err)
 			require.NoError(t, second.Close())
 		})
