@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,7 +126,8 @@ func requireRefusedUnsent(ctx context.Context, t *testing.T, f *bridgeFixture, w
 }
 
 // finishes は、run が期限の中で終わったかを返します。終わらなければ tx を取り消して終わらせ、
-// それでも終わらなければ、後始末も止まるので試験のプロセスごと終わらせます。
+// それでも終わらなければ、後始末も止まるので、別の goroutine の panic で
+// 後始末を待たずに試験のプロセスを終わらせます。
 func (f *bridgeFixture) finishes(run func()) bool {
 	done := make(chan struct{})
 	go func() {
@@ -141,23 +144,68 @@ func (f *bridgeFixture) finishes(run func()) bool {
 	case <-done:
 		return false
 	case <-time.After(bridgeWait):
-		panic("取り消しても終わらない")
+		go panic("取り消しても終わらない")
+		<-done
+		return false
 	}
 }
 
-// endWaits は、End が実行中の呼び出しを待ち始めれば true、待たずに終われば false を返します。
-func endWaits(b *Bridge, ended <-chan struct{}) bool {
+// waitsForTurn は、b の別の呼び出しが終わるのを待つ goroutine が現れれば true、その前に done が閉じれば false を返します。
+func waitsForTurn(b *Bridge, done <-chan struct{}) bool {
+	lock := fmt.Sprintf("%p", &b.mu)
+	buf := make([]byte, 1<<22)
 	for {
 		select {
-		case <-ended:
+		case <-done:
 			return false
-		case <-time.After(time.Millisecond):
+		case <-time.After(5 * time.Millisecond):
 		}
-		if !b.mu.TryRLock() {
-			return true
+		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, lock) {
+				return true
+			}
 		}
-		b.mu.RUnlock()
 	}
+}
+
+// queuedCall は、1 つ目の呼び出しを引数の変換で止め、2 つ目が順番を待ち始めてから whileQueued を呼び、
+// 1 つ目を leave で抜けさせて、2 つ目のエラーを返します。2 つ目が pgx に届いていないことも確かめます。
+func queuedCall(ctx context.Context, t *testing.T, f *bridgeFixture, whileQueued func(), leave func() error) error {
+	t.Helper()
+
+	before := f.sent.started.Load()
+	var secondErr error
+	queued := false
+	require.True(t, f.finishes(func() {
+		entered, release := make(chan struct{}), make(chan struct{})
+		first, second := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(first)
+			defer func() { _ = recover() }()
+			_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
+				close(entered)
+				<-release
+				return leave()
+			}})
+		}()
+		select {
+		case <-entered:
+		case <-first:
+			return
+		}
+		go func() {
+			defer close(second)
+			_, secondErr = f.bridge.Exec(ctx, "SELECT 2")
+		}()
+		queued = waitsForTurn(f.bridge, second)
+		whileQueued()
+		close(release)
+		<-first
+		<-second
+	}))
+	require.True(t, queued)
+	assert.Equal(t, before+1, f.sent.started.Load())
+	return secondErr
 }
 
 func requireReleased(t *testing.T, f *bridgeFixture) {
@@ -221,7 +269,7 @@ func TestBridge_End(t *testing.T) {
 					defer close(ended)
 					f.bridge.End()
 				}()
-				waited = endWaits(f.bridge, ended)
+				waited = waitsForTurn(f.bridge, ended)
 				close(release)
 				<-executed
 				<-ended
@@ -386,16 +434,64 @@ func TestBridge_use(t *testing.T) {
 					injectedArg{func() error { return sqldriver.ErrBadConn }})
 			}))
 			require.ErrorIs(t, err, sqldriver.ErrBadConn)
-			assert.True(t, f.bridge.aborted)
 			requireReleased(t, f)
 		})
 
-		t.Run("異常で抜けた後は、取り消しが届く前でも SQL を送らない", func(t *testing.T) {
+		t.Run("panic で抜けた呼び出しを待っていた呼び出しは、SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			f.bridge.aborted = true
-			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
+			err := queuedCall(context.Background(), t, f, func() {}, func() error { panic("injected") })
+			require.ErrorIs(t, err, ErrBridgeEnded)
+			requireReleased(t, f)
+		})
+
+		t.Run("goroutine ごと終わった呼び出しを待っていた呼び出しは、SQL を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			err := queuedCall(context.Background(), t, f, func() {}, func() error {
+				runtime.Goexit()
+				return nil
+			})
+			require.ErrorIs(t, err, ErrBridgeEnded)
+			requireReleased(t, f)
+		})
+
+		t.Run("ErrBadConn で抜けた呼び出しを待っていた呼び出しは、SQL を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			err := queuedCall(context.Background(), t, f, func() {}, func() error { return sqldriver.ErrBadConn })
+			require.ErrorIs(t, err, ErrBridgeEnded)
+			requireReleased(t, f)
+		})
+
+		t.Run("順番を待つ間に ctx が終わったら、SQL を送らずにそのエラー", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := queuedCall(ctx, t, f, cancel, func() error { return nil })
+			require.ErrorIs(t, err, context.Canceled)
+			require.NoError(t, f.tx.Commit())
+		})
+
+		t.Run("ctx が終わっていれば、別の呼び出しの終わりを待たずにそのエラー", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			ended, cancel := context.WithCancel(context.Background())
+			cancel()
+			var nested error
+			require.True(t, f.finishes(func() {
+				_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
+					_, nested = f.bridge.Exec(ended, "SELECT 2")
+					return nil
+				}})
+			}))
+			require.ErrorIs(t, nested, context.Canceled)
 			require.NoError(t, f.tx.Commit())
 		})
 

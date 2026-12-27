@@ -150,14 +150,17 @@ err := func() error {
 
 - It returns an error without sending SQL when the transaction has ended, when the connection has been returned, and when the
   same connection has open rows. It never falls back to the pool.
+- Calls on one bridge run one at a time, and `End` waits for the running call. `COMMIT` and `ROLLBACK` wait for the same statement
+  anyway, so this does not make the transaction longer. Without the wait, a write that finishes after `fn` has returned could
+  be committed.
 - `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.
 - An open `*sql.Rows` whose result was empty is not counted as open rows. If another statement runs before its `Columns()` is read,
   `Columns()` returns the columns of that later statement. This comes from pgx, which reuses the storage of the column
   descriptions, and it happens on a plain `*sql.Tx` without the bridge too. Close the rows, or read the columns, first.
 - `Rows.Conn()` returns nil.
 - A row is converted after the statement has finished, so a conversion error is not recorded in the SQL trace or the query
-  metrics, and it does not invalidate the statement cache of pgx.
-- **While a statement runs, the bridge holds the lock of the connection.** Using the same transaction, or calling `End`,
+  metrics, and it does not invalidate the statement and description caches of pgx.
+- **While a statement runs, the bridge holds its own lock and the lock of the connection.** Using the same transaction, or calling `End`,
   from an argument's `driver.Valuer` or from a query tracer waits forever.
 
 ## Transaction Management

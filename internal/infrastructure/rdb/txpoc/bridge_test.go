@@ -323,8 +323,8 @@ func TestBridgeAfterTx(t *testing.T) {
 
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			first, second := uniqueKey(t), uniqueKey(t)
-			e.failInsertWith40001(t, first)
+			first, second, failing := uniqueKey(t), uniqueKey(t), uniqueKey(t)
+			e.failInsertWith40001(t, failing)
 			attempts := []func() *gen.Queries{}
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				attempts = append(attempts, func() *gen.Queries { return e.oldDAO(ctx) })
@@ -334,7 +334,8 @@ func TestBridgeAfterTx(t *testing.T) {
 					e.requireUnusable(ctx, t, attempts[0], key)
 					return nil
 				}
-				err := e.oldInsertOutbox(ctx, first)
+				require.NoError(t, e.oldInsertOutbox(ctx, first))
+				err := e.oldInsertOutbox(ctx, failing)
 				requireSQLState(t, err, "40001")
 				return err
 			})))

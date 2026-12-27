@@ -77,7 +77,9 @@ func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX)
 		select {
 		case <-done:
 		case <-time.After(bridgeFaultLimit):
-			panic("取り消しても終わらない。後始末も止まるので、試験のプロセスごと終わらせる")
+			// 試験の goroutine の panic は、止まる後始末を先に実行する。
+			go panic("取り消しても終わらない")
+			<-done
 		}
 		require.Fail(t, "Do が期限の中で終わらない")
 	}

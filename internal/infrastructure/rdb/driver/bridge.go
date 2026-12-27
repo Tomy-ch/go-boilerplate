@@ -34,10 +34,8 @@ type Bridge struct {
 	conn     *sql.Conn
 	cancelTx context.CancelFunc
 
-	mu    sync.RWMutex
+	mu    sync.Mutex
 	ended bool
-
-	aborted bool
 }
 
 // closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
@@ -61,8 +59,8 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 	return context.WithValue(ctx, bridgeKey{}, b)
 }
 
-// End は、橋渡しを終わらせます。実行中の呼び出しが終わるのを待ち、その後の呼び出しは ErrBridgeEnded を返します。
-// COMMIT か ROLLBACK の前に呼びます。引数の変換やトレーサーから呼ぶと、戻りません。
+// End は、橋渡しを終わらせます。実行中の呼び出しが終わるのを待ち、その後の呼び出しは、
+// ctx が有効なら ErrBridgeEnded を返します。COMMIT か ROLLBACK の前に呼びます。引数の変換やトレーサーから呼ぶと、戻りません。
 func (b *Bridge) End() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -104,16 +102,16 @@ func (b *Bridge) QueryRow(ctx context.Context, query string, args ...any) pgx.Ro
 	return &bufferedRow{rows: rows}
 }
 
-// use は、panic か Goexit で抜けるときと driver.ErrBadConn を返すときに、先に tx を取り消します。
+// use は、panic か Goexit で抜けるときと driver.ErrBadConn を返すときに、橋渡しを終わらせて、先に tx を取り消します。
 // Raw はその後に接続を閉じ、閉じる処理は tx の終わりを待つためです。
-// 接続のロックを待っていた別の呼び出しは、取り消しが届く前に続くことがあるので、aborted で断ります。
-// run の間は接続のロックを持っているので、引数の変換やトレーサーから同じ tx を使うと、戻りません。
+// 閉じる処理と重なった Raw は panic し得るので、Raw が戻るまで mu を放しません。
+// run の間は mu と接続のロックを持っているので、引数の変換やトレーサーから同じ tx を使うと、戻りません。
 func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.ended {
 		return ErrBridgeEnded
 	}
@@ -121,14 +119,10 @@ func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
 		finished := false
 		defer func() {
 			if !finished || xerrors.Is(err, sqldriver.ErrBadConn) {
-				b.aborted = true
+				b.ended = true
 				b.cancelTx()
 			}
 		}()
-		if b.aborted {
-			finished = true
-			return ErrBridgeEnded
-		}
 		c, err := usablePgxConn(ctx, dc)
 		if err == nil {
 			err = run(c)
