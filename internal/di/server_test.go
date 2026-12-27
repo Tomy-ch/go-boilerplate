@@ -148,7 +148,7 @@ func occupiedPort(t *testing.T) int {
 //
 // 差し替えた型の構築子とその上流（DynamoDB クライアント・fan-out の組み立て）は走りません。
 // fx の decorator は元の構築子を呼ばないためで、REALTIME_TOPIC 未設定のような
-// 「app.Start より前に落ちる」分岐はここでは露見せず、app-di-startup-check が受け持ちます。
+// 「app.Start より前に落ちる」分岐はここでは露見せず、entrypoint-boot-check が受け持ちます。
 //
 // 期待は回数で縛らず AnyTimes にします。sample の realtime adapter を消すと runtime ごと
 // graph から外れて 1 度も呼ばれなくなるため、回数を固定すると撤去後の世界で落ちます。

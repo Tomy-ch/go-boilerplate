@@ -78,11 +78,9 @@ pushed out to `cmd/`. The package boundary equals the test boundary.
   establish, so it may be tested against the real thing. A package doing this declares the split in
   its own README — see [`dbslot/`](dbslot/README.md).
 - **The thin `cmd/` shells are excluded** from the coverage gate (`gen|cmd|mock|apperror|scripts`).
-  Their runtime correctness is covered by CI boot checks: `app-di-startup-check` (serve → `/ready`),
-  `job-boot-check` (job dispatch), `worker-boot-check` (worker dispatch),
-  `outbox-relay-boot-check` (relay start and drain), `migration-check`
-  (up/down round-trip), `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres
-  service. DB access behaviour is covered by
+  Their runtime correctness is covered by CI boot checks: `entrypoint-boot-check` (serve → `/ready`,
+  job dispatch, worker dispatch, relay start and drain), `migration-check` (up/down round-trip),
+  `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres service. DB access behaviour is covered by
   repository tests against a real Postgres (`internal/infrastructure/rdb/testkit`).
 
 ### When adding a command
