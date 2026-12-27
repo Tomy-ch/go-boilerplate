@@ -81,6 +81,7 @@ func TestRunRelay(t *testing.T) {
 
 				require.NoError(t, outboxcli.RunRelay(ctx, stopGrace, start, stop))
 				assert.False(t, stopped)
+				assert.NoError(t, ctx.Err())
 			})
 		})
 	})
