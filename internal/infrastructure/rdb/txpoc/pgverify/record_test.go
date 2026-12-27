@@ -144,7 +144,8 @@ func Test_loadRecords(t *testing.T) {
 		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, _, err := loadRecords(unreadableFS{fstest.MapFS{"a.json": {Data: []byte("{}")}}})
-			require.ErrorContains(t, err, "failed to read a.json")
+			require.ErrorIs(t, err, errUnreadable)
+			assert.NotContains(t, err.Error(), "a.json")
 		})
 
 		t.Run("名前の違う 2 つのファイルに同じ ID の記録があれば失敗する", func(t *testing.T) {
@@ -157,7 +158,8 @@ func Test_loadRecords(t *testing.T) {
 		t.Run("JSON でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, _, err := loadRecords(fstest.MapFS{"a.json": {Data: []byte("{")}})
-			require.ErrorContains(t, err, "failed to parse a.json")
+			require.ErrorIs(t, err, errMalformed)
+			assert.NotContains(t, err.Error(), "a.json")
 		})
 	})
 }
@@ -208,9 +210,9 @@ func Test_rejectDuplicateKeys(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("大文字と小文字だけが違う項目も重複とする", func(t *testing.T) {
+		t.Run("encoding/json が同じ名前と見なす項目も重複とする", func(t *testing.T) {
 			t.Parallel()
-			err := rejectDuplicateKeys(json.NewDecoder(strings.NewReader(`{"r":{"reached":false,"Reached":true}}`)))
+			err := rejectDuplicateKeys(json.NewDecoder(strings.NewReader(`{"r":{"observed":false,"Obſerved":true}}`)))
 			require.ErrorIs(t, err, errDuplicateKey)
 		})
 

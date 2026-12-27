@@ -103,6 +103,22 @@ func TestVerify(t *testing.T) {
 			assert.False(t, rep.Complete())
 		})
 
+		t.Run("2 つの子ケースが同じ試験の記録なら、どちらも未検証にする", func(t *testing.T) {
+			t.Parallel()
+			records := allRecords()
+			records[2].TestName = records[1].TestName
+			rep := Verify(miniSpec(t), records, passedLog(), miniTests())
+			assert.Equal(t, ClassUnverified, rep.Cases[1].SubCases[0].Class)
+			assert.Equal(t, ClassUnverified, rep.Cases[1].SubCases[1].Class)
+		})
+
+		t.Run("同じ ID の記録が 2 つあれば、全体を失敗にする", func(t *testing.T) {
+			t.Parallel()
+			rep := Verify(miniSpec(t), append(allRecords(), getRecord()), passedLog(), miniTests())
+			assert.Equal(t, []string{"PG-A01/get"}, rep.Unexpected)
+			assert.False(t, rep.Complete())
+		})
+
 		t.Run("予定外の ID があれば、ほかが合っていても全体を失敗にする", func(t *testing.T) {
 			t.Parallel()
 			extra := copyRecord("other")

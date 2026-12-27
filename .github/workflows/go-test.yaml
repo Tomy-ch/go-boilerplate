@@ -327,7 +327,7 @@ jobs:
           set +e
           make pgpoc-verify-ci
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          if jq -e '.cases | length > 0' tmp/pgpoc/verified.json > /dev/null 2>&1; then
+          if jq -e --arg sha "$PGPOC_TESTED_COMMIT" '.testedCommit == $sha' tmp/pgpoc/verified.json > /dev/null 2>&1; then
             echo "written=true" >> "$GITHUB_OUTPUT"
           fi
           exit 0

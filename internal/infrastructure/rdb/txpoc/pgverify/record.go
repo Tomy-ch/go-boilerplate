@@ -29,6 +29,8 @@ var (
 	ErrDuplicate = xerrors.New("record already exists")
 
 	errDuplicateKey = xerrors.New("duplicate key in a JSON object")
+	errUnreadable   = xerrors.New("failed to read a record")
+	errMalformed    = xerrors.New("failed to parse a record")
 	errTrailingData = xerrors.New("unexpected data after the JSON value")
 )
 
@@ -99,6 +101,7 @@ func (w *Recorder) Write(r Record) error {
 	return w.files.WriteFile(name, b, recordPerm)
 }
 
+// loadRecords は、記録と、その元の本文を返します。エラーには、秘匿の検査の前なので、ファイル名も本文も載せません。
 func loadRecords(fsys fs.FS) ([]Record, [][]byte, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -113,11 +116,11 @@ func loadRecords(fsys fs.FS) ([]Record, [][]byte, error) {
 		}
 		b, err := fs.ReadFile(fsys, e.Name())
 		if err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to read a record")
+			return nil, nil, errUnreadable
 		}
 		var r Record
 		if err := decodeExact(b, &r); err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to parse a record")
+			return nil, nil, errMalformed
 		}
 		if !idPattern.MatchString(r.ID()) {
 			return nil, nil, ErrInvalidID
@@ -166,7 +169,7 @@ func rejectDuplicateKeys(dec *json.Decoder) error {
 			if err != nil {
 				return err
 			}
-			name := strings.ToLower(fmt.Sprint(key))
+			name := strings.ToLower(strings.ToUpper(fmt.Sprint(key)))
 			if seen[name] {
 				return errDuplicateKey
 			}

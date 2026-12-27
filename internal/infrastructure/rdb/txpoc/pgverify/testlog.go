@@ -41,14 +41,14 @@ func ParseTestLog(b []byte) TestLog {
 	return log
 }
 
-// Healthy は、すべてのパッケージが成功で終わった記録があるかを返します。
+// Healthy は、すべてのパッケージが成功で終わった記録があり、失敗した試験が無いかを返します。
 func (l TestLog) Healthy() bool {
 	for _, action := range l.packages {
 		if action != actionPass {
 			return false
 		}
 	}
-	return len(l.packages) > 0 && !l.broken
+	return len(l.packages) > 0 && !l.broken && len(l.failed()) == 0
 }
 
 func (l TestLog) failed() []string {

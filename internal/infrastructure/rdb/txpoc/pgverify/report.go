@@ -70,7 +70,8 @@ type Env struct {
 	Tests  map[string]string
 }
 
-// Verify は、すべての期待値を記録と照合します。tests の受け持ちと違う試験の記録は、合っていても未検証にします。期待値に無い記録は Unexpected に挙げます。
+// Verify は、すべての期待値を記録と照合します。tests の受け持ちと違う試験の記録と、
+// ほかの記録と同じ試験の記録は、合っていても未検証にします。期待値に無い記録は Unexpected に挙げます。
 func Verify(exp Expectations, records []Record, log TestLog, tests map[string]string) Report {
 	rep := Report{
 		BaseCommit: exp.BaseCommit, FixedVersions: exp.FixedVersions, TestsHealthy: log.Healthy(),
@@ -80,15 +81,25 @@ func Verify(exp Expectations, records []Record, log TestLog, tests map[string]st
 		},
 		Unexpected: []string{},
 	}
-	byID := map[string]*Record{}
+	byID, owners := map[string]*Record{}, map[string]int{}
 	for i := range records {
-		byID[records[i].ID()] = &records[i]
+		id := records[i].ID()
+		if byID[id] != nil {
+			rep.Unexpected = append(rep.Unexpected, id)
+		}
+		byID[id] = &records[i]
+		owners[records[i].TestName]++
 	}
 	for _, c := range exp.Cases {
 		res := CaseResult{ID: c.ID, Criterion: c.Criterion, Track: c.Track, Class: ClassSatisfied}
 		for _, s := range c.SubCases {
 			id := c.ID + "/" + s.ID
-			sub := checkOwner(Classify(s, byID[id], log), byID[id], tests[c.ID])
+			rec := byID[id]
+			sub := checkOwner(Classify(s, rec, log), rec, tests[c.ID])
+			if rec != nil && owners[rec.TestName] > 1 {
+				sub.Class = worse(sub.Class, ClassUnverified)
+				sub.Reasons = append(sub.Reasons, "test shared with another record")
+			}
 			delete(byID, id)
 			res.SubCases = append(res.SubCases, sub)
 			res.Class = worse(res.Class, sub.Class)

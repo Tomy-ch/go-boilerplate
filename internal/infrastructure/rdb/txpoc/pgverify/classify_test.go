@@ -115,7 +115,7 @@ func TestClassify(t *testing.T) {
 			rec.Form = "other"
 			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
 			assert.Equal(t, ClassFailed, got.Class)
-			assert.Equal(t, []string{"form not allowed: other"}, got.Reasons)
+			assert.Equal(t, []string{"form not allowed: unlisted"}, got.Reasons)
 		})
 
 		t.Run("許す一覧と禁じる一覧の両方にある書き方は不成立", func(t *testing.T) {
@@ -346,6 +346,23 @@ func Test_isCodeOrList(t *testing.T) {
 			assert.False(t, isCodeOrList("42P01 host=db"))
 			assert.False(t, isCodeOrList([]any{json.Number("1"), "text"}))
 			assert.False(t, isCodeOrList(map[string]any{"a": true}))
+		})
+	})
+}
+
+func Test_knownForm(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期待値にある名前だけをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			forms := Forms{Predicted: "gen", Allowed: map[string]*string{"field": nil}, Forbidden: []string{"raw"}}
+			assert.Equal(t, "gen", knownForm(forms, "gen"))
+			assert.Equal(t, "field", knownForm(forms, "field"))
+			assert.Equal(t, "raw", knownForm(forms, "raw"))
+			assert.Equal(t, "unlisted", knownForm(forms, "host=db"))
 		})
 	})
 }

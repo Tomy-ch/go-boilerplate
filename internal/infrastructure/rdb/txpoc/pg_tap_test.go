@@ -26,17 +26,20 @@ const (
 	tapKindCopyData     = "copyData"
 	tapKindCopyDone     = "copyDone"
 
-	tapInt16Size   = 2
-	tapDialTimeout = 5 * time.Second
+	tapInt16Size    = 2
+	tapClientBuffer = 1024
+	tapDialTimeout  = 5 * time.Second
 )
 
 var (
 	errCopyHeld = xerrors.New("a COPY is already waiting to be held")
+	dollarQuote = regexp.MustCompile(`\$(?:[A-Za-z_]\w*)?\$`)
 	sqlLiteral  = regexp.MustCompile(`'(?:[^']|'')*'|\$\d+|\b\d+(?:\.\d+)?\b`)
 )
 
 // PGTap は、測定用の接続と DB の間に入り、双方向の通信から文・結果・tx の出来事を数えます。
 // 1 回の単純問い合わせに複数の文を入れたものは、1 つの文と数えます。
+// 返事を待たずに次の文を送る使い方（pgx の Pipeline と Batch）には使えません。database/sql はこの使い方をしません。
 type PGTap struct {
 	upstream string
 	ln       net.Listener
@@ -81,6 +84,11 @@ type tapOp struct {
 	batch  int
 }
 
+type tapMessage struct {
+	typ byte
+	raw []byte
+}
+
 type tapConn struct {
 	tap       *PGTap
 	seq       int
@@ -89,6 +97,7 @@ type tapConn struct {
 	server    net.Conn
 	copyReply chan bool
 	gone      chan struct{}
+	left      chan struct{}
 
 	statements map[string]string
 	portals    map[string]tapOp
@@ -97,7 +106,10 @@ type tapConn struct {
 	answered   int
 	pending    []tapOp
 	rows       int64
-	copyData   bool
+
+	copyAccepted  bool
+	copyForwarded bool
+	copyReported  bool
 }
 
 // StartPGTap は、upstream へつなぐ PGTap を始めます。
@@ -138,6 +150,13 @@ func (p *PGTap) Close() error {
 	p.mu.Unlock()
 	p.wg.Wait()
 	return err
+}
+
+// Conns は、開いている接続の数です。クライアント側と DB 側を別に数えます。
+func (p *PGTap) Conns() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.conns)
 }
 
 // HoldCopy は、どの接続のものでも、次の COPY を 1 回だけ止めます。接続を 1 本に絞った環境で使います。
@@ -195,6 +214,13 @@ func (p *PGTap) track(c net.Conn) {
 	p.conns[c] = struct{}{}
 }
 
+func (p *PGTap) drop(c net.Conn) {
+	_ = c.Close()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.conns, c)
+}
+
 func (p *PGTap) dial() (net.Conn, error) {
 	d := net.Dialer{Timeout: tapDialTimeout}
 	c, err := d.Dial("tcp", p.upstream)
@@ -206,7 +232,7 @@ func (p *PGTap) dial() (net.Conn, error) {
 }
 
 func (p *PGTap) serve(client net.Conn) {
-	defer func() { _ = client.Close() }()
+	defer p.drop(client)
 	startup, code, err := readStartup(client)
 	for err == nil && (code == sslRequestCode || code == gssEncRequestCode) {
 		if _, err = client.Write([]byte{'N'}); err != nil {
@@ -221,7 +247,7 @@ func (p *PGTap) serve(client net.Conn) {
 	if err != nil {
 		return
 	}
-	defer func() { _ = server.Close() }()
+	defer p.drop(server)
 	if _, err := server.Write(startup); err != nil {
 		return
 	}
@@ -234,7 +260,7 @@ func (p *PGTap) serve(client net.Conn) {
 	p.connSeq++
 	c := &tapConn{
 		tap: p, seq: p.connSeq, client: client, server: server,
-		copyReply: make(chan bool, 1), gone: make(chan struct{}),
+		copyReply: make(chan bool, 1), gone: make(chan struct{}), left: make(chan struct{}),
 		statements: map[string]string{}, portals: map[string]tapOp{}, answered: -1,
 	}
 	p.mu.Unlock()
@@ -244,18 +270,41 @@ func (p *PGTap) serve(client net.Conn) {
 		defer close(done)
 		c.serverToClient()
 	}()
-	c.clientToServer()
+	messages := make(chan tapMessage, tapClientBuffer)
+	reading := make(chan struct{})
+	go func() {
+		defer close(reading)
+		c.readClient(messages)
+	}()
+	c.clientToServer(messages)
 	_ = server.Close()
 	<-done
+	<-reading
 }
 
-func (c *tapConn) clientToServer() {
-	var held *PGCopyGate
+// readClient は、クライアントの送信を messages へ渡し続けます。COPY を止めている間も、切断を left で知らせるためです。
+func (c *tapConn) readClient(messages chan<- tapMessage) {
+	defer close(messages)
+	defer close(c.left)
 	for {
 		typ, msg, err := readMessage(c.client)
 		if err != nil {
 			return
 		}
+		select {
+		case messages <- tapMessage{typ: typ, raw: msg}:
+		case <-c.gone:
+			return
+		case <-c.tap.stopped:
+			return
+		}
+	}
+}
+
+func (c *tapConn) clientToServer(messages <-chan tapMessage) {
+	var held *PGCopyGate
+	for m := range messages {
+		typ, msg := m.typ, m.raw
 		if held != nil {
 			if !c.wait(held.Release) {
 				return
@@ -300,6 +349,8 @@ func (c *tapConn) wait(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
 		return true
+	case <-c.left:
+		return false
 	case <-c.gone:
 		return false
 	case <-c.tap.stopped:
@@ -311,6 +362,8 @@ func (c *tapConn) waitCopyReply() (bool, bool) {
 	select {
 	case accepted := <-c.copyReply:
 		return accepted, true
+	case <-c.left:
+		return false, false
 	case <-c.gone:
 		return false, false
 	case <-c.tap.stopped:
@@ -364,15 +417,14 @@ func (c *tapConn) observeClient(typ byte, body []byte) {
 	case 'E':
 		c.start(c.portals[cString(body)])
 	case 'Q':
+		c.copyForwarded = false
 		c.start(tapOp{sql: cString(body), simple: true})
 		c.sent++
 	case 'S':
 		c.sent++
 	case 'd':
-		if !c.copyData {
-			c.copyData = true
-			c.emit(tapKindCopyData, c.head(), nil)
-		}
+		c.copyForwarded = true
+		c.reportCopyData()
 	}
 }
 
@@ -388,6 +440,8 @@ func (c *tapConn) observeServer(typ byte, body []byte) {
 		c.rows++
 	case 'G':
 		c.emit(tapKindCopyAccepted, c.head(), nil)
+		c.copyAccepted = true
+		c.reportCopyData()
 	case 'C':
 		c.finish(cString(body))
 	case 'E':
@@ -402,7 +456,8 @@ func (c *tapConn) observeServer(typ byte, body []byte) {
 		c.pending = c.unanswered(c.pending)
 		c.parsing = c.unanswered(c.parsing)
 		c.answered++
-		c.rows, c.copyData = 0, false
+		c.rows = 0
+		c.copyAccepted, c.copyForwarded, c.copyReported = false, false, false
 	}
 }
 
@@ -412,8 +467,20 @@ func (c *tapConn) start(op tapOp) {
 	c.pending = append(c.pending, op)
 	switch classifySQL(op.sql) {
 	case CommandBegin, CommandCommit, CommandRollback:
+		if !strings.Contains(strings.TrimRight(op.sql, "; \n"), ";") {
+			return
+		}
 	case CommandOther, CommandSavepoint, CommandExecute:
-		c.emit(tapKindSent, op, func(e *pgverify.Event) { e.BindCount = &op.binds })
+	}
+	c.emit(tapKindSent, op, func(e *pgverify.Event) { e.BindCount = &op.binds })
+}
+
+// reportCopyData は、DB が COPY を受け入れ、データも DB へ渡ったときに、1 回だけ出来事にします。
+// pgx は受け入れの返事を待たずにデータを送るので、断られた COPY でもデータは届きます。
+func (c *tapConn) reportCopyData() {
+	if c.copyAccepted && c.copyForwarded && !c.copyReported {
+		c.copyReported = true
+		c.emit(tapKindCopyData, c.head(), nil)
 	}
 }
 
@@ -482,7 +549,11 @@ func (c *tapConn) emit(kind string, op tapOp, edit func(*pgverify.Event)) {
 }
 
 // sqlShape は、sql の文字列と数の値を ? に替えます。$1 のような bind の番号は残します。
+// ドル引用や逆斜線を含む文は、値の終わりを決められないので、全体を ? にします。
 func sqlShape(sql string) string {
+	if strings.Contains(sql, `\`) || dollarQuote.MatchString(sql) {
+		return "?"
+	}
 	return sqlLiteral.ReplaceAllStringFunc(sql, func(m string) string {
 		if m[0] == '$' {
 			return m

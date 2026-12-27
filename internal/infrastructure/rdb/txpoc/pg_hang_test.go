@@ -25,6 +25,7 @@ const (
 	hangWait          = 30 * time.Second
 	hangPoll          = 10 * time.Millisecond
 	hangBlockedSuffix = ".blocked"
+	exitCodeSignaled  = -1
 )
 
 var (
@@ -114,27 +115,25 @@ func runHangChild(t *testing.T, mode string) hangResult {
 	marker := filepath.Join(t.TempDir(), "reached")
 	ctx, cancel := context.WithCancel(context.Background())
 	exited := make(chan struct{})
+	var exitErr error
 	go func() {
 		defer close(exited)
-		_, _ = pkgexec.OS{}.Output(ctx, ".", nil, flag.CommandLine.Name(), []string{
+		_, exitErr = pkgexec.OS{}.Output(ctx, ".", nil, flag.CommandLine.Name(), []string{
 			"-test.run=^TestPgPoCHangChild$", "-test.timeout=60s",
 			"-txpoc.hang-mode=" + mode, "-txpoc.hang-marker=" + marker,
 		})
 	}()
-	defer func() {
-		cancel()
-		<-exited
-	}()
-
 	reached := waitForMarker(marker, exited)
 	blocked := reached && waitForMarker(marker+hangBlockedSuffix, exited)
-	res := hangResult{reached: reached, blocked: blocked}
-	select {
-	case <-exited:
-		res.exitedEarly = true
-	default:
-	}
-	return res
+	cancel()
+	<-exited
+	return hangResult{reached: reached, blocked: blocked, exitedEarly: !stoppedByKill(exitErr)}
+}
+
+// stoppedByKill は、子が自分で終わったのではなく、親が止めたために終わったかを返します。
+func stoppedByKill(err error) bool {
+	var exit interface{ ExitCode() int }
+	return xerrors.As(err, &exit) && exit.ExitCode() == exitCodeSignaled
 }
 
 // waitForMarker は、子が印を書くか、終わるか、hangWait が過ぎるまで待ち、印があるかを返します。

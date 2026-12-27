@@ -74,6 +74,13 @@ func TestTestLog_Healthy(t *testing.T) {
 			assert.False(t, TestLog{packages: map[string]string{"a": actionPass, "b": actionFail}}.Healthy())
 		})
 
+		t.Run("パッケージが成功でも、失敗した試験があれば偽", func(t *testing.T) {
+			t.Parallel()
+			log := passedLog()
+			log.tests["TestX"] = actionFail
+			assert.False(t, log.Healthy())
+		})
+
 		t.Run("始まったまま終わっていないパッケージがあれば偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, TestLog{packages: map[string]string{"a": ""}}.Healthy())

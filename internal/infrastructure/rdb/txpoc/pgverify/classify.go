@@ -43,7 +43,7 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 		res.Reasons = []string{"no record"}
 		return res
 	}
-	res.Form, res.Events, res.Observers = rec.Form, rec.Events, rec.Observers
+	res.Form, res.Events, res.Observers = knownForm(sub.Forms, rec.Form), rec.Events, rec.Observers
 	res.Observed = keepObserved(sub.Contract, rec.Observed)
 	if !rec.Reached {
 		res.Reasons = []string{"injection point not reached"}
@@ -53,7 +53,7 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 	condition, allowed := sub.Forms.Allowed[rec.Form]
 	res.Reasons = append(contractMismatches(sub.Contract, rec.Observed), eventMismatches(sub, rec.Events)...)
 	if !allowed || slices.Contains(sub.Forms.Forbidden, rec.Form) {
-		res.Reasons = append(res.Reasons, "form not allowed: "+rec.Form)
+		res.Reasons = append(res.Reasons, "form not allowed: "+res.Form)
 	}
 	status := log.tests[rec.TestName]
 	if status == actionFail {
@@ -71,6 +71,14 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 		res.Condition = *condition
 	}
 	return res
+}
+
+// knownForm は、期待値に無い書き方の名前を、結果へ写さずに "unlisted" に替えます。
+func knownForm(forms Forms, form string) string {
+	if _, ok := forms.Allowed[form]; ok || form == forms.Predicted || slices.Contains(forms.Forbidden, form) {
+		return form
+	}
+	return "unlisted"
 }
 
 // checkOwner は、rec を測った試験が、その親ケースを受け持つ試験 owner でなければ、res を未検証にします。

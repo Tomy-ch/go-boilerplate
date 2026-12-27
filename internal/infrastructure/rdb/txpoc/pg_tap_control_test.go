@@ -16,7 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const copyWait = 10 * time.Second
+const (
+	copyWait = 10 * time.Second
+	copyPoll = 10 * time.Millisecond
+)
 
 var (
 	errTapRollback = xerrors.New("roll back")
@@ -58,6 +61,17 @@ func awaitCopy(t *testing.T, gate *txpoc.PGCopyGate, done <-chan error) {
 		require.Fail(t, "COPY が止まる前に終わった", "%v", err)
 	case <-time.After(copyWait):
 		require.Fail(t, "COPY のデータが DB へ送られない")
+	}
+}
+
+func awaitDone(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(copyWait):
+		require.Fail(t, "COPY が終わらない")
+		return nil
 	}
 }
 
@@ -114,7 +128,7 @@ func TestPgPoCTap(t *testing.T) {
 			awaitCopy(t, gate, done)
 			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyDone")
 			close(gate.Release)
-			require.NoError(t, <-done)
+			require.NoError(t, awaitDone(t, done))
 
 			w := env.tap.Since(mark)
 			kinds := eventKinds(w)
@@ -151,6 +165,13 @@ func TestPgPoCTap(t *testing.T) {
 			w := env.tap.Since(mark)
 			require.NotEmpty(t, w.Events)
 			assert.Equal(t, "SELECT ?, ?", w.Events[0].SQLShape)
+
+			mark = env.tap.Mark()
+			_, err = env.sqlDB.ExecContext(context.Background(), "SELECT $$hidden$$")
+			require.NoError(t, err)
+			w = env.tap.Since(mark)
+			require.NotEmpty(t, w.Events)
+			assert.Equal(t, "?", w.Events[0].SQLShape)
 		})
 	})
 
@@ -195,7 +216,9 @@ func TestPgPoCTap(t *testing.T) {
 
 			gate, err := env.tap.HoldCopy()
 			require.NoError(t, err)
+			mark := env.tap.Mark()
 			requireSQLState(t, copyProbe(ctx, conn, [][]any{{5, 50}}), "25006")
+			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyData")
 			var n int
 			require.NoError(t, conn.QueryRowContext(ctx, "SELECT 1").Scan(&n))
 			select {
@@ -203,6 +226,29 @@ func TestPgPoCTap(t *testing.T) {
 				assert.Fail(t, "断られた COPY のデータを、受け入れたものとして止めた")
 			default:
 			}
+		})
+
+		t.Run("止めている間にクライアントが切れると、DB との接続も切り、COPY は完了しない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1, ddl: []string{"observer.sql"}})
+			conn, err := env.sqlDB.Conn(context.Background())
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+			defer func() { _ = env.tap.Close() }()
+			require.NoError(t, copyProbe(context.Background(), conn, [][]any{{7, 70}}))
+
+			gate, err := env.tap.HoldCopy()
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mark := env.tap.Mark()
+			done := make(chan error, 1)
+			go func() { done <- copyProbe(ctx, conn, [][]any{{8, 80}}) }()
+			awaitCopy(t, gate, done)
+			cancel()
+			require.Error(t, awaitDone(t, done))
+			require.Eventually(t, func() bool { return env.tap.Conns() == 0 }, copyWait, copyPoll)
+			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyDone")
 		})
 
 		t.Run("止めたまま観測器を閉じても、待ち続けない", func(t *testing.T) {
@@ -220,7 +266,7 @@ func TestPgPoCTap(t *testing.T) {
 			go func() { done <- copyProbe(ctx, conn, [][]any{{6, 60}}) }()
 			awaitCopy(t, gate, done)
 			require.NoError(t, env.tap.Close())
-			require.Error(t, <-done)
+			require.Error(t, awaitDone(t, done))
 		})
 	})
 }
