@@ -125,3 +125,13 @@ queue `QueueStatsProvider` reads the backlog from. Leaving it empty means both a
 `FailureHandler` at all and let the broker's redrive policy handle poison messages. Wiring
 `NewDeadLetter` with an empty URL is the one combination to avoid — every send fails, and the engine
 does not ack a message whose dead-lettering failed, so it comes back on every redelivery.
+
+`Config.Validate` rejects values SQS cannot honour, and the wiring calls it before building the
+client so a bad value fails startup. `WaitTimeSeconds` must be 0–20 and `VisibilityTimeout` 0–43200;
+`0` is omitted from the request, which leaves the value to the queue's own setting. A positive extend
+interval must be shorter than a non-zero `VisibilityTimeout`, and the interval plus the extension it
+requests must stay under 12 hours, because SQS counts that limit from the receive.
+
+The check covers only what the first extension needs, ignoring dispatch and network delay. With
+`VisibilityTimeout` at `0` the queue's own timeout is unknown here, so compare it with the extend
+interval when deploying.

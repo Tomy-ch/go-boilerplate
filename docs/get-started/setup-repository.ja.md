@@ -221,7 +221,7 @@ curl http://localhost:8080/ready
 
 いくつかのサブシステムは、範囲外の値を起動失敗にせず安全な既定値へ **clamp** します。設定を誤ったプロセスでも走り続けられるようにする回復性のための選択です。clamp が働くのは `0` / 負値 / 不正値を明示的に設定したときだけで（同梱の env 変数は妥当な `envDefault` を持ちます）、それでも補正は実行時に黙って適用されるため、対応する `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` を調整する際は以下を確認してください。
 
-- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。
+- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。`WORKER_DRAIN_TIMEOUT` は clamp されず、`0` または負値では起動が失敗する。
 - **Outbox relay**（`OUTBOX_*`）— `provideRelaySettings`。[internal/controller/outbox/README.ja.md](../../internal/controller/outbox/README.ja.md)（Settings → clamp）を参照。
 - **セキュアクッキー**（`SECURE_COOKIE_SAME_SITE`）— `normalizeSameSite` が `Lax` / `Strict` / `None` 以外の値を「上書きしない」へ clamp します。[internal/controller/httpstack/cookie/README.ja.md](../../internal/controller/httpstack/cookie/README.ja.md) を参照。
 

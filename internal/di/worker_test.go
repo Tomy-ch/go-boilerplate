@@ -13,6 +13,7 @@ import (
 
 	config "go-boilerplate/internal/config"
 	workerengine "go-boilerplate/internal/controller/worker"
+	diworker "go-boilerplate/internal/di/worker"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 )
@@ -48,6 +49,21 @@ func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stopCancel()
 	require.NoError(t, app.Stop(stopCtx))
+}
+
+func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("WORKER_DRAIN_TIMEOUT", "0s")
+
+	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+
+	app := fx.New(
+		NewWorkerCore(loadConfig(t)),
+		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), diworker.ErrInvalidShutdownGrace)
 }
 
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
