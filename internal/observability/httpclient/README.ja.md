@@ -54,7 +54,7 @@
 - `allowPrivateNetwork` は、このクライアントの全リクエストに適用されます。値の異なるクライアントで、1 つのトランスポートを共有できます。
 - 追従するのは、メソッドと本文を保つ `307` と `308` だけです。ほかの `3xx` と、続けて 10 回目になる転送は、そのまま返します。転送先にも同じ宛先の検査が効きます。
 - 別のホストへの転送では、AWS SDK が既定で使うクライアントと同じヘッダを外します。SDK の一覧が変わると `Test_sensitiveRedirectHeaders` が失敗します。
-- 送信の口は `Do` だけです。返す `*url.Error` の URL には、クエリ・userinfo・フラグメントがありません（`RedactURLError`）。原因は `SafeTransportError` を通すので、SDK の再試行の判断は変わりません。
+- 送信の口は `Do` だけです。返す `*url.Error` の URL には、クエリ・userinfo・フラグメントがありません（`RedactURLError`、`RedactURL`）。部分の境目が決まらない URL と、host の無い URL は、全体を `upstream` にします。原因は `SafeTransportError` を通すので、SDK の再試行の判断は変わりません。
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` は span を出しません。DI グラフを組まない CLI 用です。ガードは有効なままです。
 
 ## テストサポート

@@ -196,7 +196,26 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryIssuerMismatch)
-			assert.Equal(t, errDiscoveryIssuerMismatch.Error(), err.Error())
+		})
+
+		t.Run("拒んだ理由と、相手の host と path を残し、クエリなどは残さない", func(t *testing.T) {
+			t.Parallel()
+
+			const secrets = "?mark=querymark#fragmentmark"
+			fetch := func(issuer, jwksURI string) error {
+				d := newHTTPSDiscovery(stubJWKSClient(t, discoveryDoc(t, issuer, jwksURI)), newFakeClock(fixedNow))
+				_, err := d.fetch(t.Context())
+				require.Error(t, err)
+				return err
+			}
+
+			assert.Equal(t, "https://evil.example.test/tenant: discovery: issuer mismatch",
+				fetch("https://usermark:x@evil.example.test/tenant"+secrets, discoveryJWKSURI).Error())
+			assert.Equal(t, "upstream: discovery: issuer mismatch", fetch("issuermark text", discoveryJWKSURI).Error())
+			assert.Equal(t, "http://issuer.example.test/keys.json: discovery: non-https url",
+				fetch(discoveryIssuer, "http://issuer.example.test/keys.json"+secrets).Error())
+			assert.Equal(t, "https://cdn.example.test/keys.json: discovery: jwks_uri outside issuer origin",
+				fetch(discoveryIssuer, "https://cdn.example.test/keys.json"+secrets).Error())
 		})
 
 		t.Run("jwks_uri が無い場合は拒否する", func(t *testing.T) {
@@ -216,7 +235,6 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryUntrustedJWKS)
-			assert.Equal(t, errDiscoveryUntrustedJWKS.Error(), err.Error())
 		})
 
 		t.Run("discovery 応答の jwks_uri が http なら拒否する", func(t *testing.T) {
@@ -228,7 +246,6 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryInsecureURL)
-			assert.Equal(t, errDiscoveryInsecureURL.Error(), err.Error())
 		})
 
 		t.Run("JSON が不正な場合は拒否する", func(t *testing.T) {
@@ -267,15 +284,16 @@ func Test_requireSecureURL(t *testing.T) {
 			require.ErrorIs(t, requireSecureURL("http://issuer.example.test/x", false), errDiscoveryInsecureURL)
 		})
 
-		t.Run("解釈できない URL も拒否し、どちらも URL を文に残さない", func(t *testing.T) {
+		t.Run("拒んだ URL の host と path を残し、クエリなどと、読めない URL は残さない", func(t *testing.T) {
 			t.Parallel()
 
-			for _, rawURL := range []string{"https://issuer.example.test/%zz", "http://issuer.example.test/x"} {
-				err := requireSecureURL(rawURL, false)
+			err := requireSecureURL("http://usermark:x@issuer.example.test/x?mark=querymark#fragmentmark", false)
+			unreadable := requireSecureURL("https://issuer.example.test/%zz", false)
 
-				require.ErrorIs(t, err, errDiscoveryInsecureURL)
-				assert.Equal(t, errDiscoveryInsecureURL.Error(), err.Error())
-			}
+			require.ErrorIs(t, err, errDiscoveryInsecureURL)
+			assert.Equal(t, "http://issuer.example.test/x: discovery: non-https url", err.Error())
+			require.ErrorIs(t, unreadable, errDiscoveryInsecureURL)
+			assert.Equal(t, "upstream: discovery: non-https url", unreadable.Error())
 		})
 	})
 }

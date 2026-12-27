@@ -97,7 +97,7 @@ func TestRedactURLError(t *testing.T) {
 	})
 }
 
-func Test_redactURL(t *testing.T) {
+func TestRedactURL(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -111,13 +111,13 @@ func Test_redactURL(t *testing.T) {
 				Path: "/rates", RawQuery: "mark=querymark", Fragment: "fragmentmark",
 			}
 
-			assert.Equal(t, "https://api.example.com/rates", redactURL(u.String()))
+			assert.Equal(t, "https://api.example.com/rates", RedactURL(u.String()))
 		})
 
 		t.Run("パスワードを伏せた userinfo も除去する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "https://api.example.com/rates", redactURL("https://usermark:***@api.example.com/rates"))
+			assert.Equal(t, "https://api.example.com/rates", RedactURL("https://usermark:***@api.example.com/rates"))
 		})
 	})
 
@@ -127,23 +127,31 @@ func Test_redactURL(t *testing.T) {
 		t.Run("パース不能なURLはupstreamを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "upstream", redactURL("://not a url\x7f"))
+			assert.Equal(t, "upstream", RedactURL("://not a url\x7f"))
+		})
+
+		t.Run("host の無い値はupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", RedactURL("mailto:mark"))
+			assert.Equal(t, "upstream", RedactURL("mark text"))
+			assert.Equal(t, "upstream", RedactURL(""))
 		})
 
 		t.Run("名前に区切りの文字を含み、userinfo として読めないURLはupstreamを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "upstream", redactURL("https://user/mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", redactURL("https://user?mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://user/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://user?mark:***@api.example.com/rates"))
 		})
 
 		t.Run("userinfo の終わりが決まらない URL はupstreamを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "upstream", redactURL("https://a@b/mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", redactURL("https://a@b?mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", redactURL("https://a@b#mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", redactURL("https://a:***@b/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://a@b/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://a@b?mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://a@b#mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", RedactURL("https://a:***@b/mark:***@api.example.com/rates"))
 		})
 
 		t.Run("http.Client が返すエラーの URL も、同じ規則で直す", func(t *testing.T) {

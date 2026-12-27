@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -149,7 +150,7 @@ func (d *discoveryResolver) fetch(ctx context.Context) (string, error) {
 
 	// issuer 厳密一致（OpenID Connect Discovery §4.3 MUST）。応答侵害時に別 issuer を信頼させない。
 	if doc.Issuer != d.issuer {
-		return "", errDiscoveryIssuerMismatch
+		return "", xerrors.Wrap(errDiscoveryIssuerMismatch, otelhttpclient.RedactURL(doc.Issuer))
 	}
 	if strings.TrimSpace(doc.JWKSURI) == "" {
 		return "", errDiscoveryNoJWKSURI
@@ -170,7 +171,7 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 		return nil
 	}
 	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" {
-		return errDiscoveryInsecureURL
+		return xerrors.Wrap(errDiscoveryInsecureURL, otelhttpclient.RedactURL(rawURL))
 	}
 	return nil
 }
@@ -179,14 +180,11 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 func (d *discoveryResolver) requireSameOrigin(rawJWKS string) error {
 	iss, err := url.Parse(d.issuer)
 	if err != nil {
-		return errDiscoveryUntrustedJWKS
+		return xerrors.Wrap(errDiscoveryUntrustedJWKS, otelhttpclient.RedactURL(d.issuer))
 	}
 	j, err := url.Parse(rawJWKS)
-	if err != nil {
-		return errDiscoveryUntrustedJWKS
-	}
-	if iss.Scheme != j.Scheme || iss.Host != j.Host {
-		return errDiscoveryUntrustedJWKS
+	if err != nil || iss.Scheme != j.Scheme || iss.Host != j.Host {
+		return xerrors.Wrap(errDiscoveryUntrustedJWKS, otelhttpclient.RedactURL(rawJWKS))
 	}
 	return nil
 }

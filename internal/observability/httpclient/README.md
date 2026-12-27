@@ -66,8 +66,8 @@ that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its o
 - A redirect to another host removes the same headers as the client that the AWS SDK uses by default.
   `Test_sensitiveRedirectHeaders` fails when the SDK changes its list.
 - `Do` is the only way to send. The URL in the `*url.Error` it returns has no query, userinfo or
-  fragment (`RedactURLError`). The cause goes through `SafeTransportError`, so the SDK decides on
-  retries as before.
+  fragment (`RedactURLError`, `RedactURL`). A URL whose parts cannot be told apart, or that has no host,
+  becomes `upstream`. The cause goes through `SafeTransportError`, so the SDK decides on retries as before.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
 

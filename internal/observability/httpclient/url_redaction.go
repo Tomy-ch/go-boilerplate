@@ -52,13 +52,14 @@ func RedactURLError(err *url.Error) *url.Error {
 	if cause != nil && strings.HasPrefix(cause.Error(), unparsableLocationPrefix) {
 		cause = errUnparsableLocation
 	}
-	return &url.Error{Op: err.Op, URL: redactURL(err.URL), Err: SafeTransportError(cause)}
+	return &url.Error{Op: err.Op, URL: RedactURL(err.URL), Err: SafeTransportError(cause)}
 }
 
-// redactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。
-func redactURL(rawURL string) string {
+// RedactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。
+// 読めない URL と、host の無い URL は、全体を「upstream」にします。
+func RedactURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
-	if err != nil {
+	if err != nil || parsed.Host == "" {
 		return unredactableURL
 	}
 	if !hasClearUserinfo(rawURL) {
