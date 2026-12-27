@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/exaring/otelpgx"
@@ -46,10 +47,7 @@ func newTestQueryTracer(t *testing.T) (*queryTracer, *mock_logging.MockLogger) {
 	return qt, mockLogger
 }
 
-// newObservedQueryTracer は、与えられた logger を使う queryTracer を返します。
-// 観測ログ自体は呼び出し側で logging.NewObservedTestLogger から受け取り、
-// 終了ログに乗る Field のキー検証に用います（observer 型を本パッケージで直接参照しないため）。
-func newObservedQueryTracer(t *testing.T, logger logging.Logger) *queryTracer {
+func newObservedQueryTracer(t *testing.T, logger logging.Logger, opts ...otelpgx.Option) *queryTracer {
 	t.Helper()
 
 	cfg := config.MockConfigForTest(t)
@@ -58,7 +56,7 @@ func newObservedQueryTracer(t *testing.T, logger logging.Logger) *queryTracer {
 
 	lf := logging.NewTestLogFieldBuilder(t)
 
-	qt, ok := NewQueryTracer(dbCfg, obsCfg, otelpgx.NewTracer(), nil, logger, lf).(*queryTracer)
+	qt, ok := NewQueryTracer(dbCfg, obsCfg, otelpgx.NewTracer(opts...), nil, logger, lf).(*queryTracer)
 	require.True(t, ok)
 	return qt
 }
@@ -209,11 +207,11 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
 
-			wantSpanID := observability.ExtractTraceContext(ctx).SpanID()
-			require.NotEmpty(t, wantSpanID)
+			require.True(t, testkit.SpanStateOf(ctx).Valid)
+			_, wantSpanID := testkit.SpanIDsOf(ctx)
 
 			qt, mockLogger := newTestQueryTracer(t)
-			qt.slowThreshold = time.Second
+			qt.slowThreshold = 0
 			mockLogger.EXPECT().Info(gomock.Any(), "DB query completed", gomock.Any()).Times(1)
 
 			// TraceQueryStart が開始時点の spanID を queryLogData.parentSpanID に取り込む。
@@ -228,26 +226,33 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			qt.TraceQueryEnd(startedCtx, nil, pgx.TraceQueryEndData{})
 		})
 
-		t.Run("正常終了ログに parent_span_id フィールドが乗る", func(t *testing.T) {
+		t.Run("正常終了ログの parent_span_id は、SQL の span でなくその親を指す", func(t *testing.T) {
 			t.Parallel()
 
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
 
-			// 開始時点の span ID が parent_span_id としてログに乗ることを値レベルで検証する。
-			wantParentSpanID := observability.ExtractTraceContext(ctx).SpanID()
-			require.NotEmpty(t, wantParentSpanID)
+			require.True(t, testkit.SpanStateOf(ctx).Valid)
+			_, parentSpanID := testkit.SpanIDsOf(ctx)
 
 			logger, observed := logging.NewObservedTestLogger(t)
-			qt := newObservedQueryTracer(t, logger)
-			qt.slowThreshold = time.Second
+			tp, recorded := observability.NewRecordingTracerProvider(t)
+			qt := newObservedQueryTracer(t, logger, otelpgx.WithTracerProvider(tp))
+			qt.slowThreshold = 0
 
 			startedCtx := qt.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 			qt.TraceQueryEnd(startedCtx, nil, pgx.TraceQueryEndData{})
 
+			_, querySpanID := testkit.SpanIDsOf(startedCtx)
+			require.NotEqual(t, parentSpanID, querySpanID)
+			spans := recorded()
+			require.Len(t, spans, 1)
+			assert.Equal(t, querySpanID, spans[0].SpanContext().SpanID().String())
+			assert.Equal(t, parentSpanID, spans[0].Parent().SpanID().String())
+
 			entries := observed.FilterMessage("DB query completed").All()
 			require.Len(t, entries, 1)
-			assert.Equal(t, wantParentSpanID, entries[0].ContextMap()[logging.ParentSpanIDKey])
+			assert.Equal(t, parentSpanID, entries[0].ContextMap()[logging.ParentSpanIDKey])
 		})
 	})
 }

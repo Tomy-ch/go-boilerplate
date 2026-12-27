@@ -382,7 +382,7 @@ workflow:
   tx_required: true
   steps:
     - "txm.Do 内で:"
-    - "  ① repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行キャンセルを直列化）"
+    - "  ① repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行キャンセルを直列化）。成功後に clock.Now() で now を採る"
     - "  ② purchase.UserID() != params.UserID なら NotFound へ畳む（存在秘匿）"
     - "  ③ purchase.Cancel(now) で遷移可否検証 + status/canceled_at を同時更新（ドメイン不変条件）"
     - "  ④ 適用クーポンがあれば couponRepo.LockByID で行ロックし coupon.Restore(now) で判定、戻せた場合だけ couponRepo.UpdateUnused"
@@ -444,7 +444,7 @@ workflow:
   tx_required: true
   steps:
     - "txm.Do 内で:"
-    - "  ① repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行支払いを直列化）"
+    - "  ① repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行支払いを直列化）。成功後に clock.Now() で now を採る"
     - "  ② purchase.UserID() != params.UserID なら NotFound へ畳む（存在秘匿）"
     - "  ③ purchase.Pay(now) で遷移可否検証 + status/paid_at を同時更新（ドメイン不変条件）"
     - "  ④ repo.UpdatePaid で purchases の status_id/paid_at を更新（単一集約・在庫操作なし）"
@@ -510,7 +510,7 @@ workflow:
     - "① authn が nil なら ErrUnauthenticated（401）"
     - "② authorizer.Authorize(ActionPurchaseShip, Resource{kind: purchase, ownerID: nil}) で認可（tx の外）"
     - "txm.Do 内で:"
-    - "  ③ repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行発送を直列化）"
+    - "  ③ repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行発送を直列化）。成功後に clock.Now() で now を採る"
     - "  ④ purchase.Ship(now) で遷移可否検証 + status/shipped_at を同時更新（ドメイン不変条件）"
     - "  ⑤ repo.UpdateShipped で purchases の status_id/shipped_at を更新（単一集約・在庫操作なし）"
     - "  ⑥ emit.Emit(purchase.shipped.v1) を同一 tx で発行する"
@@ -575,7 +575,7 @@ workflow:
     - "① authn が nil なら ErrUnauthenticated（401）"
     - "② authorizer.Authorize(ActionPurchaseDeliver, Resource{kind: purchase, ownerID: nil}) で認可（tx の外）"
     - "txm.Do 内で:"
-    - "  ③ repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行配達を直列化）"
+    - "  ③ repo.LockByCode で購入行を FOR UPDATE ロックし明細込みで再構築（並行配達を直列化）。成功後に clock.Now() で now を採る"
     - "  ④ purchase.Deliver(now) で遷移可否検証 + status/delivered_at を同時更新（ドメイン不変条件）"
     - "  ⑤ repo.UpdateDelivered で purchases の status_id/delivered_at を更新（単一集約・在庫操作なし）"
     - "  ⑥ emit.Emit(purchase.delivered.v1) を同一 tx で発行する"

@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	tracer           = "noop-tracer"
-	layer  layerName = "noop-layer"
-	pkg              = "noop-pkg"
-	span             = "noop-span"
+	tracer              = "noop-tracer"
+	layer     layerName = "noop-layer"
+	pkg                 = "noop-pkg"
+	span                = "noop-span"
+	unlimited           = -1
 )
 
 // ObservedWorkerMetrics は、計上内容を読み出せる WorkerMetrics です。
@@ -334,7 +335,7 @@ func NewGuardedHTTPClientTransport(t *testing.T) *HTTPClientTransport {
 func NewStubSpanContext(t *testing.T) (context.Context, func()) {
 	t.Helper()
 
-	tp := sdktrace.NewTracerProvider()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()))
 	tr := tp.Tracer(tracer)
 
 	ctx, span := tr.Start(context.Background(), span)
@@ -360,7 +361,18 @@ func NewRecordingTracerProvider(t *testing.T) (trace.TracerProvider, func() []sd
 	t.Helper()
 
 	rec := &spanRecorder{}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(rec))
+	tp := sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())),
+		sdktrace.WithRawSpanLimits(sdktrace.SpanLimits{
+			AttributeValueLengthLimit:   unlimited,
+			AttributeCountLimit:         unlimited,
+			EventCountLimit:             unlimited,
+			LinkCountLimit:              unlimited,
+			AttributePerEventCountLimit: unlimited,
+			AttributePerLinkCountLimit:  unlimited,
+		}),
+		sdktrace.WithSyncer(rec),
+	)
 	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 
 	return tp, func() []sdktrace.ReadOnlySpan {
