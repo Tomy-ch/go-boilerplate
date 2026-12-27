@@ -96,13 +96,6 @@
       ]
     },
     {
-      "name": "commitlint",
-      "workflow": "commitlint.yaml",
-      "removable": "同じ検査を doc-references の job が行う",
-      "always": "検査の対象はコミットの文面で、どのパスの変更にも付いてくる",
-      "skipUnfilteredRun": "pull request のコミットの範囲を見る"
-    },
-    {
       "name": "compose-lint",
       "workflow": "compose-lint.yaml",
       "paths": [
@@ -197,7 +190,7 @@
     {
       "name": "doc-references",
       "workflow": "doc-references.yaml",
-      "always": "文書が参照する先はリポジトリのどこにでもあり、参照先だけを動かす変更でも切れる"
+      "always": "文書が参照する先はリポジトリのどこにでもあり、参照先だけを動かす変更でも切れる。同じ job が見るコミットの文面も、どのパスの変更にも付いてくる"
     },
     {
       "name": "docker-lint",
