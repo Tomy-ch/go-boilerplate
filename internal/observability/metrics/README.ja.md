@@ -4,7 +4,7 @@
 
 このアプリケーションの **OTel meter instruments** です。値を記録するサブシステムごとに、型が 1 つあります。`MetricsEnabled()` のとき OTLP で送出します。
 
-`internal/` のほかのパッケージは import しません。親の `observability` も、このパッケージを import しません。provider は親に置いたままで、ここのコンストラクタはどれも `MeterProvider` を引数で受け取ります。
+`internal/` のほかのパッケージは import しません。親の `observability` も、このパッケージを import しません。provider は親に置いたままで、計装のコンストラクタは `MeterProvider` を引数で受け取ります。
 
 配下のディレクトリには Prometheus collector（[buildinfo](buildinfo/README.ja.md)、[queue](queue/README.ja.md)）があります。こちらは送出せず、プロセスから scrape されます。
 
@@ -26,9 +26,9 @@
 
 - `meterBuilder` を通して宣言します。生成の最初のエラーを保持します。
 - コンストラクタは、記録するプロセスの DI module に登録します。
-- realtime の instrument は `realtime_metrics.go` だけで宣言します。`internal/architest` が、そのファイルの名前とラベルを検査し、`internal/observability` の配下のほかのファイルが realtime の meter の名前を使うことを禁じます。
+- realtime の instrument は `realtime_metrics.go` だけで宣言します。`internal/architest` が、そのファイルの名前とラベルを検査し、`internal/observability` の配下で、テスト以外のほかのファイルが realtime の meter の名前を使うことを禁じます。
 
-ほかのパッケージからは `otelmetrics` という別名で import します。`metrics` は、変数やほかのパッケージの名前として既に使われているためです。
+このパッケージを使うコードは、`otelmetrics` という別名で import します。`metrics` は、変数やほかのパッケージの名前として既に使われているためです。
 
 ## テストサポート
 

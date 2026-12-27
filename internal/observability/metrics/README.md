@@ -4,8 +4,8 @@ The **OTel meter instruments** of this application: one type per subsystem that 
 are exported over OTLP when `MetricsEnabled()`.
 
 It imports no other package under `internal/`, and the parent package `observability` does not
-import it. The providers stay in the parent; every constructor here takes the `MeterProvider` as an
-argument.
+import it. The providers stay in the parent; each instrument constructor takes the `MeterProvider`
+as an argument.
 
 The subdirectories hold the Prometheus collectors ([buildinfo](buildinfo/README.md),
 [queue](queue/README.md)), which are scraped from the process instead of exported.
@@ -30,10 +30,10 @@ label of the realtime meter.
 - Declare it through `meterBuilder`, which keeps the first construction error.
 - Register the constructor in the DI module of the process that records it.
 - The realtime instruments are declared only in `realtime_metrics.go`. `internal/architest` checks
-  the names and labels in that file, and rejects any other file under `internal/observability` that
-  names the realtime meter.
+  the names and labels in that file, and rejects any other non-test file under
+  `internal/observability` that uses the name of the realtime meter.
 
-Other packages import this one as `otelmetrics`, because `metrics` is already the name of variables
+The code that uses this package imports it as `otelmetrics`, because `metrics` is already the name of variables
 and of other packages.
 
 ## Test support

@@ -146,7 +146,7 @@ func matchesLabel(attrs attribute.Set, labelKey, labelValue string) bool {
 	return found && v.AsString() == labelValue
 }
 
-// HistogramCount は、metricName の histogram に記録された点の数を返します（未記録なら 0）。
+// HistogramCount は、metricName の histogram に記録した回数を、全系列の合計で返します（未記録なら 0）。
 func (o *ObservedRealtimeMetrics) HistogramCount(t *testing.T, metricName string) uint64 {
 	t.Helper()
 

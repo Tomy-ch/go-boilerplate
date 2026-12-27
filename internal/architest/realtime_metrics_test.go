@@ -14,11 +14,12 @@ package architest
 // ソース → 規約の向きが規約違反を捕まえ、逆向き（NotEmpty の canary）は走査器が壊れて
 // 何も拾わなくなったときに気づくためにある。規約 3 は、その走査対象そのものが逃げるのを止める。
 //
-// 残る限界: 走査はテキストなので（depguard が `go/ast` を禁じている）、属性の集合を別の場所で
-// 組んでから渡す形（`metric.WithAttributeSet(externallyBuiltSet)`）には到達できない。
-// キーを直接書く形はすべて拾うが、この 1 形だけは人手のレビューが受け持つ。
+// 残る限界: 走査はテキストなので（depguard が `go/ast` を禁じている）、値を組み立てる形には到達できない。
+// 別の場所で組んだ属性の集合（`metric.WithAttributeSet(externallyBuiltSet)`）や、連結で作った meter 名が
+// これに当たり、人手のレビューが受け持つ。
 
 import (
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -34,12 +35,11 @@ import (
 // realtimeMetricsFile は、Realtime Delivery の計装が宣言されている唯一のファイル。
 const realtimeMetricsFile = "internal/observability/metrics/realtime_metrics.go"
 
-// realtimeMeterNameLiteral は、Realtime Delivery の meter 名。これを取れるのは上のファイルだけ。
-const realtimeMeterNameLiteral = `"go-boilerplate/realtime"`
+// realtimeMeter は、Realtime Delivery の meter 名。これを取れるのは上のファイルだけ。
+const realtimeMeter = "go-boilerplate/realtime"
 
-// realtimeMeterRefRe は、Realtime Delivery の meter 名を、文字列か宣言済みの定数で参照する形を捕捉する。
-// 同じ package の別ファイルは定数だけで meter を取れるので、文字列だけを探すと見逃す。
-var realtimeMeterRefRe = regexp.MustCompile(regexp.QuoteMeta(realtimeMeterNameLiteral) + `|\brealtimeMeterName\b`)
+// realtimeMeterConst は、上のファイルで meter 名を宣言している定数の名前。
+const realtimeMeterConst = "realtimeMeterName"
 
 // realtimeMetricPrefix は、instrument 名に要求する接頭辞。
 const realtimeMetricPrefix = "realtime."
@@ -47,6 +47,13 @@ const realtimeMetricPrefix = "realtime."
 // realtimeAllowedLabelKeys は、label に使ってよいキー。いずれも取り得る値が有界。
 // ここを増やす変更は設計正本 §3.4 の書き換えを伴うべきなので、人手の確認を通すために宣言で持つ。
 var realtimeAllowedLabelKeys = []string{"outcome", "reason", "result", "trigger"}
+
+// realtimeMeterRefRe は、meter 名を文字列か定数で参照する形を捕捉する。
+// 同じ package の別ファイルは定数だけで meter を取れるので、文字列だけを探すと見逃す。
+var realtimeMeterRefRe = regexp.MustCompile("[\"`]" + realtimeMeter + "[\"`]|\\b" + realtimeMeterConst + "\\b")
+
+// goCommentRe は、Go のコメントを捕捉する。
+var goCommentRe = regexp.MustCompile(`(?s://[^\n]*|/\*.*?\*/)`)
 
 // instrumentCallRe は、meterBuilder の生成呼び出しから第 1 引数をそのまま捕捉する。
 // レシーバ名を固定しないのは、`b` 以外の名前に変えるだけで検査を外せてしまうため。
@@ -206,8 +213,6 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 		t.Run("realtime meter を取るのは検査対象のファイルだけ", func(t *testing.T) {
 			t.Parallel()
 
-			// 別ファイルから同じ meter を取れば、走査の外で realtime.* の系列を増やせてしまう。
-			// 対象が 1 ファイルであること自体を固定する。
 			holders, err := realtimeMeterHolders(moduleRoot(t))
 			require.NoError(t, err)
 
@@ -218,24 +223,29 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 		t.Run("meter 名の定数は走査器が探す名前で宣言されている", func(t *testing.T) {
 			t.Parallel()
 
-			// 定数の名前が変わると、定数で meter を取る別ファイルを拾えなくなる。
-			assert.Contains(t, readRealtimeMetricsSource(t), "const realtimeMeterName = "+realtimeMeterNameLiteral)
+			consts := stringConsts(goCommentRe.ReplaceAllString(readRealtimeMetricsSource(t), ""))
+
+			assert.Equal(t, realtimeMeter, consts[realtimeMeterConst],
+				"定数の名前が変わると、定数で meter を取る別ファイルを拾えなくなる")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("別の package の文字列と同じ package の定数のどちらで取っても拾う", func(t *testing.T) {
+		t.Run("文字列・定数・生成ファイルのどれで取っても拾い、コメントとテストは拾わない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			for rel, src := range map[string]string{
-				"declared.go":       `const realtimeMeterName = "go-boilerplate/realtime"`,
-				"same_package.go":   `var m = mp.Meter(realtimeMeterName)`,
-				"nested/literal.go": `var m = mp.Meter("go-boilerplate/realtime")`,
-				"nested/other.go":   `var m = mp.Meter("go-boilerplate/worker")`,
-				"declared_test.go":  `var m = mp.Meter(realtimeMeterName)`,
+				"declared.go":             `const realtimeMeterName = "go-boilerplate/realtime"`,
+				"same_package.go":         `var m = mp.Meter(realtimeMeterName)`,
+				"nested/generated.gen.go": `var m = mp.Meter("go-boilerplate/realtime")`,
+				"nested/literal.go":       `var m = mp.Meter("go-boilerplate/realtime")`,
+				"nested/raw.go":           "var m = mp.Meter(`go-boilerplate/realtime`)",
+				"nested/comment.go":       "// realtimeMeterName を使わない\n/* \"go-boilerplate/realtime\" */\n",
+				"nested/other.go":         `var m = mp.Meter("go-boilerplate/worker")`,
+				"declared_test.go":        `var m = mp.Meter(realtimeMeterName)`,
 			} {
 				path := filepath.Join(root, "internal", "observability", rel)
 				require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Dir(path), 0o750))
@@ -247,25 +257,37 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 
 			assert.Equal(t, []string{
 				"internal/observability/declared.go",
+				"internal/observability/nested/generated.gen.go",
 				"internal/observability/nested/literal.go",
+				"internal/observability/nested/raw.go",
 				"internal/observability/same_package.go",
 			}, holders)
 		})
 	})
 }
 
-// realtimeMeterHolders は、internal/observability の配下で realtime meter の名前を参照する
-// production code を、root からの相対パスの昇順で返します。
+// realtimeMeterHolders は、internal/observability の配下で realtime meter の名前を使うファイルを、
+// root からの相対パスで返します。ビルドに入る生成ファイルも対象です。
 func realtimeMeterHolders(root string) ([]string, error) {
 	var holders []string
 
-	err := walkProductionGoFiles(filepath.Join(root, "internal", "observability"), func(path string, content []byte) {
-		if realtimeMeterRefRe.Match(content) {
+	err := filepath.WalkDir(filepath.Join(root, "internal", "observability"), func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return werr
+		}
+
+		content, err := pkgfs.OS{}.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		if realtimeMeterRefRe.Match(goCommentRe.ReplaceAll(content, nil)) {
 			rel, _ := filepath.Rel(root, path)
 			holders = append(holders, filepath.ToSlash(rel))
 		}
+
+		return nil
 	})
-	slices.Sort(holders)
 
 	return holders, err
 }
@@ -307,10 +329,7 @@ func realtimeInstrumentNames(src string) ([]string, []string) {
 func realtimeLabelKeys(src string) ([]string, []string) {
 	var keys, violations []string
 
-	values := map[string]string{}
-	for _, m := range labelConstRe.FindAllStringSubmatch(src, -1) {
-		values[m[1]] = m[2]
-	}
+	values := stringConsts(src)
 
 	var args []string
 	for _, re := range []*regexp.Regexp{attributeCallRe, attributeStructKeyRe} {
@@ -333,6 +352,16 @@ func realtimeLabelKeys(src string) ([]string, []string) {
 	}
 
 	return keys, violations
+}
+
+// stringConsts は、ソースの文字列の定数を、名前から値への対応にして返します。
+func stringConsts(src string) map[string]string {
+	values := map[string]string{}
+	for _, m := range labelConstRe.FindAllStringSubmatch(src, -1) {
+		values[m[1]] = m[2]
+	}
+
+	return values
 }
 
 // resolveLabelKey は、引数の字面を label キーの実値に解決します。

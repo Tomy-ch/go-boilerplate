@@ -90,7 +90,7 @@ func TestNewNoopOutboxMetrics(t *testing.T) {
 			t.Parallel()
 
 			om := NewNoopOutboxMetrics(t)
-			assert.NotNil(t, om)
+			assert.NotPanics(t, func() { om.IncDead(context.Background(), "http") })
 		})
 	})
 }
@@ -232,7 +232,8 @@ func TestNewNoopRealtimeMetrics(t *testing.T) {
 		t.Run("no-op MeterProvider から RealtimeMetrics を生成する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NotNil(t, NewNoopRealtimeMetrics(t))
+			rm := NewNoopRealtimeMetrics(t)
+			assert.NotPanics(t, func() { rm.ConnectionRegistered(context.Background()) })
 		})
 	})
 }
@@ -266,11 +267,22 @@ func TestObservedRealtimeMetrics_CounterValue(t *testing.T) {
 
 			o := NewObservedRealtimeMetrics(t)
 			o.CleanupInstances(context.Background(), "detected", 3)
+			o.CleanupInstances(context.Background(), "deleted", 5)
 
 			assert.Equal(t, int64(3), o.CounterValue(t, "realtime.cleanup.instances", "outcome", "detected"))
+			assert.Equal(t, int64(5), o.CounterValue(t, "realtime.cleanup.instances", "outcome", "deleted"))
 		})
 
-		t.Run("一致する点が無ければ -1 を返す", func(t *testing.T) {
+		t.Run("label が一致する点が無ければ -1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			o := NewObservedRealtimeMetrics(t)
+			o.CleanupInstances(context.Background(), "detected", 3)
+
+			assert.Equal(t, int64(-1), o.CounterValue(t, "realtime.cleanup.instances", "outcome", "failed"))
+		})
+
+		t.Run("未記録なら -1 を返す", func(t *testing.T) {
 			t.Parallel()
 
 			// 0 は「0 が計上された」なので、未計上と同じ値にしてはいけません。
@@ -286,6 +298,17 @@ func TestObservedRealtimeMetrics_HistogramCount(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("整数の histogram は全系列の回数を合計する", func(t *testing.T) {
+			t.Parallel()
+
+			o := NewObservedRealtimeMetrics(t)
+			o.ReplayExecuted(context.Background(), "initial", 10)
+			o.ReplayExecuted(context.Background(), "initial", 20)
+			o.ReplayExecuted(context.Background(), "recovery", 30)
+
+			assert.Equal(t, uint64(3), o.HistogramCount(t, "realtime.replay.depth"))
+		})
 
 		t.Run("記録した点の数を返す", func(t *testing.T) {
 			t.Parallel()
