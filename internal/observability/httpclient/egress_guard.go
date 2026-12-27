@@ -6,8 +6,17 @@ import (
 	"net/http"
 	"net/netip"
 	"syscall"
+	"time"
 
 	"go-boilerplate/pkg/xerrors"
+)
+
+// 接続の待機の上限です。http.DefaultTransport と同じ値にします。
+const (
+	maxIdleConns          = 100
+	idleConnTimeout       = 90 * time.Second
+	tlsHandshakeTimeout   = 10 * time.Second
+	expectContinueTimeout = 1 * time.Second
 )
 
 // cgnatPrefix は、CGNAT 共有アドレス空間（RFC 6598, 100.64.0.0/10）です。
@@ -106,20 +115,23 @@ func (t guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // newGuardedBaseTransport は、指定の dial control を備えた base transport を返します。
+// 接続を張る経路は DialContext だけにします。http.DefaultTransport を写すと、そこに設定された TLS 用の dial が
+// 検査を通らずに使われるため、標準の値を書き並べて組み立てます。
 func newGuardedBaseTransport(control dialControl) *http.Transport {
-	base := &http.Transport{}
-	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		base = t.Clone()
-	}
 	dialer := &net.Dialer{ControlContext: control}
-	base.DialContext = dialer.DialContext
 	// 不変条件: proxy 経由では dial 先が宛先ではなく proxy になり、guardedDialControl の宛先 IP 検査が
-	// 素通りする（SSRF ガードの無効化）。DefaultTransport から継承した環境変数由来の Proxy を無効化し、
+	// 素通りする（SSRF ガードの無効化）。Proxy は設定せず、
 	// 宛先へ直結してガードを常に宛先 IP に効かせる（ADR-0025 (egress-ssrf-guard) の最終宛先 IP 検査と整合）。
 	// 運用注意: 直接 egress を遮断し forward proxy 必須にした環境では outbound HTTP が全断する
 	// （HTTP_PROXY 注入では復活せず、ネットワーク層での吸収が必要）。
-	base.Proxy = nil
-	return base
+	return &http.Transport{
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          maxIdleConns,
+		IdleConnTimeout:       idleConnTimeout,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
+		ExpectContinueTimeout: expectContinueTimeout,
+	}
 }
 
 // guardedDialControl は、名前解決後の実接続先 IP を検査する SSRF ガードです（DNS rebinding も防ぎます）。

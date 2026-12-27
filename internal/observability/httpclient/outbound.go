@@ -10,8 +10,7 @@ import (
 
 const maxOutboundRedirects = 10
 
-// sensitiveRedirectHeaders は、最初のホストを離れた転送で外すヘッダです。
-// AWS SDK 既定のクライアントが外すものと同じ一覧で、増減は Test_sensitiveRedirectHeaders が検知します。
+// sensitiveRedirectHeaders は、最初のホストを離れた転送で外すヘッダです。AWS SDK 既定のクライアントが外すものと同じ一覧にします。
 var sensitiveRedirectHeaders = []string{
 	"X-Amz-Security-Token",
 	"X-Amz-S3session-Token",

@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"syscall"
 	"testing"
@@ -220,8 +221,11 @@ func Test_checkDestination(t *testing.T) {
 
 		t.Run("ポート無しアドレスはSplitHostPortエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			// net.SplitHostPort が失敗するアドレス（ポート区切り無し）はそのままエラーを返す。
-			require.Error(t, checkDestination("noport", deny))
+			err := checkDestination("noport", deny)
+
+			var addrErr *net.AddrError
+			require.True(t, xerrors.As(err, &addrErr))
+			assert.True(t, IsDestinationBlocked(err))
 		})
 
 		t.Run("IPリテラルでないホスト名はfail-closeで拒否する", func(t *testing.T) {
@@ -324,6 +328,31 @@ func Test_newGuardedBaseTransport(t *testing.T) {
 			tr := newGuardedBaseTransport(permissiveDialControl(true))
 
 			assert.Nil(t, tr.Proxy)
+		})
+
+		//nolint:paralleltest // 兄弟テストが t.Setenv を使うため並列化不可
+		t.Run("既定の transport に TLS 用の dial が設定されていても引き継がない", func(t *testing.T) {
+			original := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = original })
+			http.DefaultTransport = &http.Transport{
+				DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errTestRoundTrip },
+			}
+
+			assert.Nil(t, newGuardedBaseTransport(permissiveDialControl(true)).DialTLSContext)
+		})
+
+		//nolint:paralleltest // 兄弟テストが t.Setenv を使うため並列化不可
+		t.Run("待機の上限と HTTP/2 の有効化は、標準の transport と同じ値にする", func(t *testing.T) {
+			standard, ok := http.DefaultTransport.(*http.Transport)
+			require.True(t, ok)
+
+			tr := newGuardedBaseTransport(permissiveDialControl(true))
+
+			assert.Equal(t, standard.ForceAttemptHTTP2, tr.ForceAttemptHTTP2)
+			assert.Equal(t, standard.MaxIdleConns, tr.MaxIdleConns)
+			assert.Equal(t, standard.IdleConnTimeout, tr.IdleConnTimeout)
+			assert.Equal(t, standard.TLSHandshakeTimeout, tr.TLSHandshakeTimeout)
+			assert.Equal(t, standard.ExpectContinueTimeout, tr.ExpectContinueTimeout)
 		})
 
 		t.Run("proxy 設定下でも dial 先が宛先IPでガードが効く", func(t *testing.T) {

@@ -144,8 +144,7 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 		}
 
 		resp, err = c.attempt(ctx, req, profile)
-		// retryable は retry 継続判定に加え breaker への計上も兼ねる（!retryable を成功として記録するため、
-		// 429 や応答未取得の transport 失敗は breaker 上の失敗、4xx は成功扱いになる）。
+		// retryable は retry 継続判定に加え breaker への計上も兼ねる（!retryable は breaker 上の成功になる）。
 		retryable := RetryableOutcome(resp, err)
 		br.record(!retryable, c.clk.Now(), generation)
 
