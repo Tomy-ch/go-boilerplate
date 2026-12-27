@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,29 +130,65 @@ func TestV1PurchasesSpans(t *testing.T) {
 	})
 }
 
-// claimOfPurchase は、同じキーと本文の購入を path へ送り、冪等性ストアに渡った claim を返します。
-func claimOfPurchase(t *testing.T, userID uuid.UUID, path string) idempotencybndry.ClaimParams {
+// rememberingStore は、保存した応答を scope とキーの組で覚え、複数のサーバーで共有できるストアです。
+func rememberingStore(t *testing.T) *mock_idempotency.MockStore {
+	t.Helper()
+
+	var mu sync.Mutex
+	entries := map[[2]string]idempotencybndry.Record{}
+	store := mock_idempotency.NewMockStore(gomock.NewController(t))
+	store.EXPECT().Claim(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params idempotencybndry.ClaimParams) (bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			id := [2]string{params.Scope, params.Key}
+			if _, exists := entries[id]; exists {
+				return false, nil
+			}
+			entries[id] = idempotencybndry.Record{Status: idempotencybndry.StatusClaimed, Fingerprint: params.Fingerprint}
+			return true, nil
+		},
+	).AnyTimes()
+	store.EXPECT().Complete(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params idempotencybndry.CompleteParams) error {
+			mu.Lock()
+			defer mu.Unlock()
+			id := [2]string{params.Scope, params.Key}
+			entry := entries[id]
+			entry.Status = idempotencybndry.StatusCompleted
+			entry.ResponsePayload = params.ResponsePayload
+			entries[id] = entry
+			return nil
+		},
+	).AnyTimes()
+	store.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, scope, key string) (*idempotencybndry.Record, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			entry := entries[[2]string{scope, key}]
+			return &entry, nil
+		},
+	).AnyTimes()
+	return store
+}
+
+// purchaseWithKey は、userID の購入を同じキーと本文で path へ送ります。購入が実行されれば、応答の code は code になります。
+func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uuid.UUID, code, path string) *http.Response {
 	t.Helper()
 
 	e := echo.New()
+	UseAppErrorHandler(t, e)
 	ctrl := gomock.NewController(t)
+	view := purchaseViewFixture(t)
+	view.Code = code
 	checkout := mock_checkoutuc.NewMockUsecase(ctrl)
 	checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 			return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
-				return checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil
+				return checkoutuc.PurchaseView{Purchase: view}, nil
 			})
 		},
 	)
-	var claim idempotencybndry.ClaimParams
-	store := mock_idempotency.NewMockStore(ctrl)
-	store.EXPECT().Claim(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, params idempotencybndry.ClaimParams) (bool, error) {
-			claim = params
-			return true, nil
-		},
-	)
-	store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil)
 	txm := mock_tx.NewMockManager(ctrl)
 	txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
@@ -160,10 +197,17 @@ func claimOfPurchase(t *testing.T, userID uuid.UUID, path string) idempotencybnd
 	v1purchases.BindHandler(e, observability.NewNoopTracerFactory(t), nil, checkout, idempotency.Deps{Txm: txm, Store: store, Clock: clk})
 
 	headers := MakeAvailableUserID(t, e, userID)
-	headers.Set("Idempotency-Key", "integration-key-claim")
-	res := StartServer(t, e).DoJSON(http.MethodPost, path, purchaseRequestBody(t), headers)
+	headers.Set("Idempotency-Key", "integration-key-shared")
+	return StartServer(t, e).DoJSON(http.MethodPost, path, purchaseRequestBody(t), headers)
+}
+
+func requirePurchaseCode(t *testing.T, res *http.Response, code string) {
+	t.Helper()
+
 	require.Equal(t, http.StatusCreated, res.StatusCode)
-	return claim
+	var body gen.PurchaseResponse
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+	require.Equal(t, code, body.Code)
 }
 
 func TestV1Purchases_Integration(t *testing.T) {
@@ -233,22 +277,16 @@ func TestV1Purchases_Integration(t *testing.T) {
 			assert.Equal(t, "int-code", body.Code)
 		})
 
-		t.Run("Idempotency-Keyの指紋はdisplayCurrencyの有無で変わり、scopeは利用者ごとに変わる", func(t *testing.T) {
+		t.Run("同じIdempotency-Keyでも、再送には初回の応答を、別の利用者にはその人の購入を返す", func(t *testing.T) {
 			t.Parallel()
 
-			otherUser := uuidtestkit.NewTestFromSalt(t, "another_purchase_user")
-			owner, err := uuid.Parse("b7f64798-7321-242b-e4ff-115f6a0b7810")
-			require.NoError(t, err)
+			store := rememberingStore(t)
+			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
+			other := uuidtestkit.NewTestFromSalt(t, "purchase_other")
 
-			plain := claimOfPurchase(t, owner, "/v1/purchases")
-			again := claimOfPurchase(t, owner, "/v1/purchases")
-			withCurrency := claimOfPurchase(t, owner, "/v1/purchases?displayCurrency=JPY")
-			other := claimOfPurchase(t, otherUser, "/v1/purchases")
-
-			assert.Equal(t, plain.Fingerprint, again.Fingerprint)
-			assert.NotEqual(t, plain.Fingerprint, withCurrency.Fingerprint)
-			assert.Equal(t, plain.Scope, withCurrency.Scope)
-			assert.NotEqual(t, plain.Scope, other.Scope)
+			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
+			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "second", "/v1/purchases"), "first")
+			requirePurchaseCode(t, purchaseWithKey(t, store, other, "other", "/v1/purchases"), "other")
 		})
 
 		t.Run("displayCurrency指定時はreferenceAmountを含める", func(t *testing.T) {
@@ -382,6 +420,18 @@ func TestV1Purchases_Integration(t *testing.T) {
 			headers := availablePurchaseUser(t, e)
 			headers.Set("Idempotency-Key", "integration-key-reused")
 			actual := StartServer(t, e).DoJSON(http.MethodPost, "/v1/purchases", purchaseRequestBody(t), headers)
+			errResp := AssertErrorResponseBody(t, actual, http.StatusUnprocessableEntity)
+			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
+		})
+
+		t.Run("同じIdempotency-KeyでdisplayCurrencyだけを変えると422でIDEMPOTENCY_KEY_REUSEDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			store := rememberingStore(t)
+			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
+
+			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
+			actual := purchaseWithKey(t, store, owner, "second", "/v1/purchases?displayCurrency=JPY")
 			errResp := AssertErrorResponseBody(t, actual, http.StatusUnprocessableEntity)
 			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
 		})

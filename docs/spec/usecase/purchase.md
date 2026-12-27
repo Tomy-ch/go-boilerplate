@@ -88,7 +88,7 @@ output:
 - method: CreatePurchase
   tx_required: true          # nested（最外は idempotency.Run が所有）
   steps:
-    - DisplayCurrency 指定時のみ、最外 tx の前にレートを取る。完了済みの冪等キーなら取らずに保存済みの応答を返す（取得の失敗はレートなしとして続ける）
+    - DisplayCurrency 指定時のみ、最外 tx の前にレートを取る。完了済みの冪等キーなら取らずに保存済みの応答を返す（取得の失敗はレートなしとして続ける。要求が打ち切られたら購入を始めない。完了済みのキーで指紋が違えば 422）
     - id / code / 各 detail id を UUIDv7 で採番する
     - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
     - "txm.Do(nested) 内で:"
