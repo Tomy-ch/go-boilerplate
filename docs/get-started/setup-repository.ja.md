@@ -454,7 +454,7 @@ grep -rl "setup-review" docs/adr/
 
 ## Phase 14: 依存ライセンス方針の決定
 
-依存ライセンススキャン（`make trivy-license` と [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml) の `trivy-license` ジョブ）は**恒久的に報告専用**です。全依存のライセンスをジョブサマリと PR コメントへ列挙するだけで、ビルドを落とすことはありません。
+依存ライセンススキャン（`make trivy-license` と [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml) の `trivy-fs` ジョブの中のライセンススキャン）は**恒久的に報告専用**です。全依存のライセンスを成果物 `trivy-license` に保存し、確認が要るものだけをジョブサマリと PR コメントへ列挙します。見つかったライセンスを理由にビルドを落とすことはありません。
 
 これは未完成のゲートではなく、**意図的な非選択**です。どのライセンスを許容するかは、このテンプレートを採用する組織が持つ法務判断です。配布されるバイナリでは失格となる copyleft が、バイナリが自社インフラの外へ出ないサービスでは全く問題にならないこともあり、答えは会社・製品・配布形態ごとに変わります。ここで閾値を決めることは、ある一社の法務スタンスを、これを基に作られる全プロジェクトへ焼き込むことになるため、テンプレートは棚卸しだけを提供し、判断は採用側に委ねます。
 
@@ -462,7 +462,7 @@ grep -rl "setup-review" docs/adr/
 
 1. 許容する集合を Trivy 自身の分類（`notice` / `unencumbered` / `permissive` / `reciprocal` / `restricted` / `forbidden` / `unknown`）で決め、**出荷物とビルド専用ツールに同じ基準を当てるか**を判断する。同じでなくてよい：本リポジトリで `notice` / `unencumbered` 以外に分類される依存は、出荷されないビルド専用の `docker/tools/` 由来です。
 2. Trivy の分類は出発点であり権威ではないものとして扱う。`BlueOak-1.0.0` は OSI 承認の permissive ライセンスでありながら `unknown` に落ちるため、この種のケースは分類任せにせず明示的に決める。
-3. [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) の `trivy-license-ci` へ閾値を追加し、`trivy-license` ジョブへ失敗させるステップを足す。パッケージ単位の例外は [.trivyignore.yaml](../../.trivyignore.yaml) へ記録する。
+3. [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) の `trivy-license-ci` へ閾値を追加し、閾値を超えたら `trivy-fs` ジョブのライセンスの判定（出力 `trivy-license` と最後のステップ）が失敗になるようにする。パッケージ単位の例外は [.trivyignore.yaml](../../.trivyignore.yaml) へ記録する。
 4. [.github/workflows/README.md](../../.github/workflows/README.md) のトリガーマトリクスと [ADR-0093](../adr/0093-multi-layer-security-scanning.md) のライセンス行を更新する（いずれも現状「方針なし」と記載しています）。
 
 ## Phase 15: サンプルAPIの削除
