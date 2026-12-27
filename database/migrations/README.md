@@ -75,16 +75,16 @@ Use `CREATE INDEX CONCURRENTLY` for an index on a table that running code writes
 Do not start with `migrate-down`: without `--steps` it rolls back every migration, even from a dirty database.
 
 1. Stop automatic retries. Check in `pg_stat_activity` that no migration session is still running; it can outlive a killed migrator.
-2. From the log of the failed run, find the file and the direction. `version` alone does not tell: a failed up of N leaves N, and a failed down of N leaves the version before N. If you cannot tell which file failed, do not clear the flag.
+2. From the log of the failed run, find the file and the direction. `version` alone does not tell: a failed up of N leaves N, and a failed down of N leaves the version before N. If you cannot tell which file failed, do not clear the flag. Also work out the version the run was meant to reach: with `--steps`, that many files from the version before the run; for a `migrate-up` without it, the last file.
 3. Read `version` and `dirty` in `schema_migrations`.
    - `dirty` is true and `version` is the one step 2 gives for the failed file: go on to step 4.
-   - `dirty` is false and `version` is still the one from before that file: its statement never ran. Run the original command again, a down with `--steps` for what is left, and stop here.
+   - `dirty` is false and `version` is still the one from before that file: its statement never ran, and the log may name no file. Go to step 7.
    - `dirty` is false and `version` is the one step 2 gives: the file finished. Change nothing for it, and go to step 7.
    - Anything else: stop and find out why.
 4. Compare the index with the file: its table and definition (`pg_get_indexdef`), and `indisvalid` in `pg_index`. If an index of that name has another definition, stop and find out why.
 5. Failed up: if the index is missing, run the up file's statement. If it is invalid, drop it with `DROP INDEX CONCURRENTLY`, then run the statement. Failed down: run the down file's statement. With `psql`, set `ON_ERROR_STOP=1` so that a failure is not missed.
 6. Check the index again. After a failed up it must be valid and have the file's definition; after a failed down it must be gone. Only then run `UPDATE schema_migrations SET dirty = false WHERE version = <version> AND dirty;` and check that it changed one row.
-7. Failed up: run `migrate-up` to apply what is left. Failed down: stop here, because `migrate-up` would apply the migration again.
+7. If `version` is not yet the one the run was meant to reach, run the files that are left in the same direction, with `--steps` set to their number. If it is, stop here. After a failed down, do not run `migrate-up`: it would apply the migration again.
 
 ## Reference-master table shape
 
