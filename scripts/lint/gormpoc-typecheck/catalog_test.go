@@ -68,7 +68,7 @@ func Test_newCatalog(t *testing.T) {
 			c, _ := newChecker(t)
 			cat, err := newCatalog(c.pkg, queryPath)
 			require.NoError(t, err)
-			assert.Len(t, cat.tables, 11)
+			assert.Len(t, cat.tables, 12)
 			o := outboxOf(t, c)
 			assert.Len(t, o.columns, 16)
 			assert.Equal(t, "jsonb", o.columns["payload"].db)

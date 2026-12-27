@@ -138,6 +138,7 @@ func TestPgPoCTypeTag(t *testing.T) {
 			for _, m := range []any{
 				&model.Outbox{}, &model.RealtimeStreamSequence{}, &model.IdempotencyKey{}, &model.Product{}, &model.ProductImage{},
 				&model.User{}, &model.Cart{}, &model.CartItem{}, &model.Purchase{}, &model.PurchaseDetail{}, &model.TypeSample{},
+				&model.CopySample{},
 			} {
 				stmt := &gorm.Statement{DB: dryRunGorm(t)}
 				require.NoError(t, stmt.Parse(m))

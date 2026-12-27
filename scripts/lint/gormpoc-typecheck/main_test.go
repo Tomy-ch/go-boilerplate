@@ -45,7 +45,7 @@ func arguments(o options) []string {
 
 func readResult(t *testing.T, path string) result {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // テストが書いた一時ファイル
 	require.NoError(t, err)
 	var res result
 	require.NoError(t, json.Unmarshal(b, &res))
