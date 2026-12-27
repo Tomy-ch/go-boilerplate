@@ -4,10 +4,14 @@
 
 ユニットテストでは拾いきれない、Echo サーバを立ち上げて **実際の HTTP 通信経路** を通した検証を行います。
 
-このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。唯一の意図的な例外が認証境界で、
+このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 2 つです。1 つ目は認証境界で、
 `jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を動かします。
 JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は
 [`docs/design/auth.md`](../../docs/design/auth.ja.md) を参照してください。
+
+2 つ目の例外は realtime の stream のテストです。開いている接続が閉じるかどうかは、配信と失効のユースケースを
+一緒に動かさないと現れないため、保存先だけを差し替えて実物のユースケースを動かします。HTTP の接続について
+検証するのであれば、worker の配信から始めてもかまいません。
 
 ## テスト戦略
 
@@ -336,8 +340,8 @@ integration テストでは以下の原則を守ります。
 
 ### 1 DB / SQL / Repository を使用しない
 
-integration テストではいずれも使用しません。認証境界だけが文書化された例外です。
-本ファイル冒頭の注記を参照してください。
+integration テストではいずれも使用しません。文書化された例外は、認証境界と realtime の stream の
+テストの 2 つです。本ファイル冒頭の注記を参照してください。
 
 ### 2 Usecase は mock する
 
