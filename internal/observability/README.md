@@ -384,7 +384,7 @@ the first candidate** to drop, while the **usecase / infra spans are worth retai
 `propagation.go` carries the W3C trace context across service and carrier boundaries so a
 producer → relay → consumer chain forms a single trace.
 
-- `NewTextMapPropagator` (in `provider.go`) — the composite W3C `TraceContext` + `Baggage`
+- `NewTextMapPropagator` (in `propagation.go`) — the composite W3C `TraceContext` + `Baggage`
   propagator that `NewTracerProvider` registers globally via `otel.SetTextMapPropagator`.
 - `ExtractFromCarrier(ctx, attrs)` — continues a trace from a `map[string]string` carrier
   (e.g. message attributes / headers) using the **global** propagator. Returns `ctx`

@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -67,14 +66,6 @@ func NewTracerProvider(
 	otel.SetTextMapPropagator(NewTextMapPropagator())
 
 	return tp, nil
-}
-
-// NewTextMapPropagator は、W3C TraceContext + Baggage の複合 propagator を返します。
-func NewTextMapPropagator() propagation.TextMapPropagator {
-	return propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	)
 }
 
 // NewMeterProvider は MeterProvider をグローバル登録し、構築した MeterProvider を返す。

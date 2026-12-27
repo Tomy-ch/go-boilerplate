@@ -374,7 +374,7 @@ layer span は controller / usecase / infra の全層で `LayerTracer.Start` に
 `propagation.go` は W3C トレースコンテキストをサービス跨ぎ・キャリア跨ぎで運び、
 producer → relay → consumer の連鎖を 1 つの trace にまとめます。
 
-- `NewTextMapPropagator`（`provider.go`）— `NewTracerProvider` が `otel.SetTextMapPropagator` でグローバル
+- `NewTextMapPropagator`（`propagation.go`）— `NewTracerProvider` が `otel.SetTextMapPropagator` でグローバル
   登録する、W3C `TraceContext` + `Baggage` の複合 propagator。
 - `ExtractFromCarrier(ctx, attrs)` — `map[string]string` キャリア（メッセージ属性 / ヘッダ等）
   から **グローバル** propagator で trace を継続します。キャリアが空なら `ctx` をそのまま返します。
