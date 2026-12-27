@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"go-boilerplate/pkg/xerrors"
 
@@ -27,6 +28,30 @@ func newExtractSpyLogger(t *testing.T) (*logger, *bool) {
 			return "t", "s", true
 		},
 	}, &called
+}
+
+// renderWithCore は、build が作る Logger に core を付けて同じログを出し、書かれた全文を core ごとに返します。
+func renderWithCore(
+	t *testing.T, build func(zapcore.WriteSyncer, Level, Level, TraceExtractor) Logger, cores ...LogCore,
+) []string {
+	t.Helper()
+
+	ctx := t.Context()
+	clock := fixedClock{at: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}
+	rendered := make([]string, 0, len(cores))
+	for _, core := range cores {
+		var buf bytes.Buffer
+		base, ok := build(zapcore.AddSync(&buf), LevelInfo(), LevelError(), nil).(*logger)
+		require.True(t, ok)
+		base.log = base.log.WithOptions(zap.WithClock(clock))
+
+		l := WithCore(base, core)
+		l.Info(ctx, "項目なし")
+		l.Error(ctx, "項目と自動のstacktraceあり", String("key", "value"))
+		rendered = append(rendered, buf.String())
+	}
+
+	return rendered
 }
 
 func TestWithCore(t *testing.T) {
@@ -105,6 +130,28 @@ func TestWithCore(t *testing.T) {
 
 			got.Error(context.Background(), "passed-error")
 			assert.Contains(t, buf.String(), "passed-error")
+		})
+
+		t.Run("coreを足してもJSONの出力は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zapcore.DebugLevel)
+			got := renderWithCore(t, newJSONLogger, nil, core)
+
+			assert.Contains(t, got[0], `"key":"value"`)
+			assert.Equal(t, got[0], got[1])
+			assert.Equal(t, 2, logs.Len())
+		})
+
+		t.Run("coreを足してもconsoleの出力は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zapcore.DebugLevel)
+			got := renderWithCore(t, newConsoleLogger, nil, core)
+
+			assert.Contains(t, got[0], `{"key": "value"}`)
+			assert.Equal(t, got[0], got[1])
+			assert.Equal(t, 2, logs.Len())
 		})
 	})
 
@@ -426,6 +473,41 @@ func Test_logger_Error(t *testing.T) {
 			assert.Contains(t, out, "error message")
 			assert.Contains(t, out, "key")
 			assert.Contains(t, out, "value")
+		})
+	})
+}
+
+func Test_logger_fieldsForWrite(t *testing.T) {
+	t.Parallel()
+
+	type ctxKey struct{}
+	extract := func(context.Context) (string, string, bool) { return "t", "s", true }
+	want := []zap.Field{zap.String("trace_id", "t"), zap.String("span_id", "s"), zap.Int("n", 1)}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("追加のcoreが無ければctxの項目を足さない", func(t *testing.T) {
+			t.Parallel()
+
+			l := newLogger(zap.NewNop(), extract)
+
+			assert.Equal(t, want, l.fieldsForWrite(t.Context(), []*Field{Int("n", 1)}))
+		})
+
+		t.Run("追加のcoreがあれば派生したLoggerでも呼び出しのctxを末尾に1つ足す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.WithValue(t.Context(), ctxKey{}, "呼び出し")
+			l, ok := WithCore(newLogger(zap.NewNop(), extract), zapcore.NewNopCore()).Named("child").CallerSkip(1).(*logger)
+			require.True(t, ok)
+
+			got := l.fieldsForWrite(ctx, []*Field{Int("n", 1)})
+
+			require.Len(t, got, len(want)+1)
+			assert.Equal(t, want, got[:len(want)])
+			assert.Equal(t, zapcore.SkipType, got[len(want)].Type)
+			assert.Equal(t, ctx, got[len(want)].Interface)
 		})
 	})
 }
