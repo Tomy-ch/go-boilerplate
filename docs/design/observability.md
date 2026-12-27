@@ -101,8 +101,8 @@ flowchart TD
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
-        HC["http_client_*.go: transport + RED metrics"]
-        MET["outbox / worker / idempotency / httpclient meter instruments"]
+        HC["httpclient/: outbound transport + SSRF guard"]
+        MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
         SD["shutdown.go: ProviderShutdowner"]
     end
@@ -175,7 +175,7 @@ The substrate ships the following ready-to-use instrumentation. An integrator mo
 | **Span link to an origin trace** | `LayerTracer.StartWithLink` | parent stays the caller's span, the carrier becomes a link; for work that happens long after — and elsewhere than — the trace that caused it |
 | **HTTP root spans** | `echootel` middleware | per-request root span (the controller-layer span largely duplicates it — see README §Design Policy 5) |
 | **DB tracing + metrics** | `NewPgxTracer` (`otelpgx`) | connection details suppressed from attributes |
-| **Outbound HTTP RED metrics** | `NewHTTPClientTransport` + `HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker-state gauge |
+| **Outbound HTTP RED metrics** | `httpclient.NewHTTPClientTransport` + `metrics.HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker-state gauge |
 | **Subsystem metrics** | `OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `RealtimeMetrics` | lag & dead / engine RED + DLQ / idempotency result & GC / SSE connection, replay and delivery lifecycle; low-cardinality labels only |
 | **Runtime metrics** | `runtime.Start` | Go GC / mem / goroutine metrics, only when `MetricsEnabled()` |
 | **Build-info gauge** | `metrics/buildinfo` → `app_build_info` | same source of truth as `/version` |

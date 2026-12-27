@@ -1,0 +1,60 @@
+# observability/httpclient
+
+> このファイルは [README.md](README.md) の日本語訳です。直接編集せず、英語の正本を更新してから同期してください。
+
+このアプリケーションの、計装済みの**外向き HTTP トランスポート**です。SSRF ガードを内蔵し、外部 SDK へ渡すクライアントも提供します。
+
+親の `observability` を import するのは propagator のためだけで、親はこのパッケージを import しません。リトライ、circuit breaker、budget、タイムアウトはここにはありません。それらは、このトランスポートを通して送信する [`internal/infrastructure/httpclient`](../../infrastructure/httpclient/README.ja.md) が持ちます。
+
+このディレクトリの外のコードは、`otelhttpclient` という別名で import します。`httpclient` が、すでにそのパッケージの名前だからです。
+
+## 構成
+
+|ファイル|役割|
+|---|---|
+|`transport.go`|`HTTPClientTransport` と、トランスポートのチェーンの順序|
+|`propagation.go`|trace context を注入するかの、呼び出し単位の切り替え|
+|`url_redaction.go`|クエリとフラグメントを span に残さない（リクエストからは落とさない）|
+|`egress_guard.go`|dial 時に行う宛先の検査|
+|`outbound.go`|外部 SDK 向けのクライアント `OutboundHTTPClient`|
+|`test_kit.go`|テスト用のトランスポート|
+
+## トランスポート
+
+- `NewHTTPClientTransport(tp, propagator)` — base `http.Transport` を `otelhttp`（自動 client
+  span）と dial 時の SSRF ガードで包みます。`RoundTripper()` が内側の `http.RoundTripper` を
+  公開します。`otelhttp` 自身のメトリクスは止めています。RED メトリクスは
+  [`metrics/`](../metrics/README.ja.md) の `NewHTTPClientMetrics` が出します。
+- **SSRF ガード** — dial 時に *名前解決後の* 宛先 IP を検査します（DNS rebinding も捕捉）。
+  link-local / メタデータ、unspecified、reserved / bogon 帯は **常時ブロック**。loopback /
+  private / CGNAT（`100.64.0.0/10`）は明示的に許可されない限りブロックします。理由は
+  [ADR-0025](../../../docs/adr/0025-egress-ssrf-guard.ja.md) にあります。
+- `ContextWithTracePropagation(ctx, enabled)` — この呼び出しで `traceparent` / `baggage` を
+  outgoing リクエストへ注入するかの呼び出し単位トグル（`false` で信頼できない downstream への
+  伝搬を抑止）。
+- `ContextWithAllowPrivateNetwork(ctx, allowed)` — private / loopback 宛てを許可する呼び出し
+  単位トグル（既定は拒否）。
+
+## 外部 SDK 向けのクライアント
+
+`NewOutboundHTTPClient(transport, allowPrivateNetwork)` は、`internal/infrastructure/httpclient` を通せない SDK のための `OutboundHTTPClient` を返します。リトライとタイムアウトは SDK 自身のものを使います。
+
+- `allowPrivateNetwork` は、このクライアントの全リクエストに適用されます。
+- **同じトランスポートから、この値の異なるクライアントを作らないでください。** 検査は接続を張るときにしか行われないため、拒否すべきクライアントが、もう一方の張った接続を再利用し得ます。
+- 追従するのは、メソッドと本文を保つ `307` と `308` だけです。ほかの `3xx` はそのまま返します。転送先にも同じ宛先の検査が効きます。
+- `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` は span を出しません。DI グラフを組まない CLI 用です。ガードは有効なままです。
+
+## テストサポート
+
+|関数|説明|
+|---|---|
+|`NewNoopHTTPClientTransport`|SSRF ガードを無効化した `HTTPClientTransport`（loopback / httptest 宛てを許可）|
+|`NewGuardedHTTPClientTransport`|SSRF ガードを**有効のまま**残した `HTTPClientTransport`（ガード自体を検証するテスト用）|
+
+## テスト戦略
+
+全般の規則は[親の README](../README.ja.md#テスト戦略) にあります。次は、このパッケージに固有のものです。
+
+- **秘匿化と伝播** — 外向き HTTP トランスポートはスパンから秘匿情報を落としつつ、実リクエストは変更しない。同一テストで **両方** を検証すること。秘匿化だけを見てもリクエストを壊した場合と区別できない。
+- **条件付き propagator** — 2 方向は対称ではなく、その非対称性こそが契約である。`Inject` はフラグで分岐し（明示的に false のときだけ抑止）両側の検証が要る。抑止される分岐がトレースの連続性を黙って落とす経路だからである。`Extract` は無条件に委譲するため、存在しない 2 つ目の分岐を作らず委譲そのものを検証する。
+- **ガードを弱めた状態でパッケージ全体を走らせない** — 外部のアドレスや link-local を宛先に書き、接続をガードが止めることに頼るテストがある。テストが失敗することを見たいときは、`guardedDialControl` を直接呼ぶものだけを走らせる。

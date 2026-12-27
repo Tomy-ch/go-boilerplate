@@ -87,13 +87,13 @@ LayerTracer --> ApplicationCode
 |`ProvideTracerProvider` / `ProvideMeterProvider`|具象プロバイダを `trace.TracerProvider` / `metric.MeterProvider` IF として公開するアダプタ（`provider.go` 内）|
 |`NewPgxTracer`|接続情報を抑止した `otelpgx` トレーサ（DB span + metric、`pgx_tracer.go` 内）|
 |`LayerTracer.StartWithLink`|親は呼び出し側のまま、**link** だけを `map[string]string` の trace context へ張る span。起因となった trace より後・別の場所で起きる処理向け（SSE の配送・replay）|
-|`NewHTTPClientTransport`|SSRF ガード付き・計装済み外向き HTTP トランスポート（`http_client_transport.go` 内）|
 |`propagation.go`|サービス跨ぎ / キャリア跨ぎのトレース伝播（`ExtractFromCarrier` / `InjectTraceContextToCarrier`）|
 |`TracerFactory`|レイヤー別トレーサ生成|
 |`LayerTracer`|レイヤー別 span 生成（span のみ。ログ行自体は出力しない）|
 |`helper.go`|Context の span から ID を読む（`SpanIDFromContext` / `NewTraceExtractor`）|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`httpclient/`|SSRF ガード付き・計装済み外向き HTTP トランスポートと、外部 SDK 向けのクライアント（[README](httpclient/README.ja.md)）|
 |`metrics/`|サブシステムごとの OTel meter instruments と、Prometheus collector（[README](metrics/README.ja.md)）|
 |`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
@@ -308,14 +308,9 @@ defer cleanup()
 
 実際の `sdktrace.TracerProvider` を使用して有効な span を生成するため、`SpanIDFromContext` のように Context から span を読むコードのテストで利用できます。
 
-### トランスポートのテストヘルパ
+### サブパッケージのヘルパ
 
-メトリクスセットのヘルパは [`metrics/`](metrics/README.ja.md#テストサポート) にあります。
-
-|関数|説明|
-|---|---|
-|`NewNoopHTTPClientTransport`|SSRF ガードを無効化した `HTTPClientTransport`（loopback / httptest 宛てを許可）|
-|`NewGuardedHTTPClientTransport`|SSRF ガードを**有効のまま**残した `HTTPClientTransport`（ガード自体を検証するテスト用）|
+メトリクスセットのヘルパは [`metrics/`](metrics/README.ja.md#テストサポート) に、外向き HTTP トランスポートのヘルパは [`httpclient/`](httpclient/README.ja.md#テストサポート) にあります。
 
 ## 設計ポリシー
 
@@ -385,20 +380,7 @@ producer → relay → consumer の連鎖を 1 つの trace にまとめます�
 
 ## 外向き HTTP client トランスポート
 
-`http_client_transport.go` は、外向き HTTP client substrate が使う計装済み・SSRF ガード付き
-トランスポートを提供します。
-
-- `NewHTTPClientTransport(tp, propagator)` — base `http.Transport` を `otelhttp`（自動 client
-  span）と dial 時の SSRF ガードで包みます。`RoundTripper()` が内側の `http.RoundTripper` を
-  公開します。
-- **SSRF ガード** — dial 時に *名前解決後の* 宛先 IP を検査します（DNS rebinding も捕捉）。
-  link-local / メタデータ、unspecified、reserved / bogon 帯は **常時ブロック**。loopback /
-  private / CGNAT（`100.64.0.0/10`）は明示的に許可されない限りブロックします。
-- `ContextWithTracePropagation(ctx, enabled)` — この呼び出しで `traceparent` / `baggage` を
-  outgoing リクエストへ注入するかの呼び出し単位トグル（`false` で信頼できない downstream への
-  伝搬を抑止）。
-- `ContextWithAllowPrivateNetwork(ctx, allowed)` — private / loopback 宛てを許可する呼び出し
-  単位トグル（既定は拒否）。
+外向き HTTP client substrate が使う計装済み・SSRF ガード付きトランスポートは、[`httpclient/`](httpclient/README.ja.md) にあります。
 
 ## メトリクス
 
@@ -458,7 +440,5 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 - **メトリクスは manual reader 経由** — `sdkmetric.NewManualReader` を持つ `sdkmetric.NewMeterProvider` を組み、対象を駆動してから collect し、`metricdata` に対して instrument 名・データポイントの値・属性集合を検証する。記録がエラーにならなかったことしか見ないと、instrument 名やラベルの誤りが検知されない。それこそがダッシュボードを壊す失敗である。
 - **スパンは syncer 付き tracer provider 経由** — インメモリのレコーダに対し `sdktrace.WithSyncer` を付けた `sdktrace.NewTracerProvider` を組み、得られた `sdktrace.ReadOnlySpan` のスパン名・属性・親子関係を検証する。
 - **属性のカーディナリティは契約の一部** — 設計上ラベル集合を有界にしている箇所では、非有界な入力（生のパス、ID）が属性へ到達しないことを検証する。カーディナリティの退行はローカルでは不可視で、本番では高くつく。
-- **秘匿化と伝播** — 外向き HTTP トランスポートはスパンから秘匿情報を落としつつ、実リクエストは変更しない。同一テストで **両方** を検証すること。秘匿化だけを見てもリクエストを壊した場合と区別できない。
-- **条件付き propagator** — 2 方向は対称ではなく、その非対称性こそが契約である。`Inject` はフラグで分岐し（明示的に false のときだけ抑止）両側の検証が要る。抑止される分岐がトレースの連続性を黙って落とす経路だからである。`Extract` は無条件に委譲するため、存在しない 2 つ目の分岐を作らず委譲そのものを検証する。
 
 残りは隣接する 2 節が管轄しており、ここへ再掲しないこと。他層へ提供する補助は [テストサポート](#テストサポート)、承認済みの未カバー分岐と追加時の承認ルールは [テストカバレッジ例外（超法規的措置）](#テストカバレッジ例外超法規的措置) にある。

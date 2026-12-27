@@ -180,7 +180,7 @@ Python のツールは、`mise.toml` が全ツールのバージョンを持つ�
 
 ここまでの制御はリポジトリに**入ってくるもの**を守ります。以下は、動いているサービスがリクエストに対して**何をするか**を守ります。3 つのパターンが繰り返し現れ、これが再発見ではなく持ち越す価値のある部分です。
 
-**すべての境界で既定は拒否。** 外向きの dial ガード（`internal/observability/http_client_transport.go`、[ADR-0025](../adr/0025-egress-ssrf-guard.ja.md)）は link-local / multicast / unspecified / bogon を無条件に拒否し、loopback / private / CGNAT は呼び出し側が context で明示 opt-in しない限り拒否します。未設定は安全側の `false` に解決されます。エラー詳細の露出（`internal/controller/httpstack/errorhandler/detail_exposure.go`）も同じ形で、route 不一致・operation 未解決・`operationId` 空・未 opt-in がすべて**拒否**に評価されます。どちらの制御にも「書き忘れると開く」状態がありません。
+**すべての境界で既定は拒否。** 外向きの dial ガード（`internal/observability/httpclient/egress_guard.go`、[ADR-0025](../adr/0025-egress-ssrf-guard.ja.md)）は link-local / multicast / unspecified / bogon を無条件に拒否し、loopback / private / CGNAT は呼び出し側が context で明示 opt-in しない限り拒否します。未設定は安全側の `false` に解決されます。エラー詳細の露出（`internal/controller/httpstack/errorhandler/detail_exposure.go`）も同じ形で、route 不一致・operation 未解決・`operationId` 空・未 opt-in がすべて**拒否**に評価されます。どちらの制御にも「書き忘れると開く」状態がありません。
 
 **リクエスト境界の権威は spec。** リクエスト検証と認証は、ハンドラに手書きしたチェックではなく OpenAPI ドキュメントから実行時に強制されます（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。直接の帰結として、**spec の差分をレビューすることがセキュリティ姿勢をレビューすること**になります。`security` 要求を書き忘れた operation はハンドラをどう書こうと無防備で、Go のレビューをいくら重ねても表に出ません。業務妥当性のルールは意図的にここに置きません。判定権限は domain 層が単独で持ちます（[ADR-0017](../adr/0017-validation-value-authority.ja.md)）ので、両者が互いへ滲み出しません。
 

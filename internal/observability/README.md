@@ -89,13 +89,13 @@ Roles of each component:
 |`ProvideTracerProvider` / `ProvideMeterProvider`|Adapters exposing the concrete providers as the `trace.TracerProvider` / `metric.MeterProvider` interfaces (in `provider.go`)|
 |`NewPgxTracer`|`otelpgx` tracer for DB spans + metrics, with connection details suppressed (in `pgx_tracer.go`)|
 |`LayerTracer.StartWithLink`|A span whose parent is the caller but whose **link** is the trace carried in a `map[string]string`; for work that happens later and elsewhere than the trace that caused it (SSE delivery, replay)|
-|`NewHTTPClientTransport`|SSRF-guarded, instrumented outbound HTTP transport (in `http_client_transport.go`)|
 |`propagation.go`|Cross-service / cross-carrier trace propagation (`ExtractFromCarrier` / `InjectTraceContextToCarrier`)|
 |`TracerFactory`|Generate tracers per layer|
 |`LayerTracer`|Per-layer span emission (spans only — it does not write log lines itself)|
 |`helper.go`|Read IDs from the span in a Context (`SpanIDFromContext` / `NewTraceExtractor`)|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`httpclient/`|SSRF-guarded, instrumented outbound HTTP transport, and the client for external SDKs ([README](httpclient/README.md))|
 |`metrics/`|OTel meter instruments of each subsystem, and the Prometheus collectors ([README](metrics/README.md))|
 |`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
@@ -314,14 +314,10 @@ defer cleanup()
 
 Uses an actual `sdktrace.TracerProvider` to generate a valid span, making it suitable for testing code that reads the span from the Context, such as `SpanIDFromContext`.
 
-### Transport test helpers
+### Helpers of the subpackages
 
-The helpers for the metrics sets are in [`metrics/`](metrics/README.md#test-support).
-
-|Function|Description|
-|---|---|
-|`NewNoopHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard disabled (allows loopback / httptest targets)|
-|`NewGuardedHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard left **enabled**, for tests that assert the guard itself|
+The helpers for the metrics sets are in [`metrics/`](metrics/README.md#test-support), and those for the
+outbound HTTP transport in [`httpclient/`](httpclient/README.md#test-support).
 
 ## Design Policy
 
@@ -397,21 +393,8 @@ producer → relay → consumer chain forms a single trace.
 
 ## Outbound HTTP Client Transport
 
-`http_client_transport.go` provides the instrumented, SSRF-guarded transport used by the
-outbound HTTP client substrate.
-
-- `NewHTTPClientTransport(tp, propagator)` — wraps a base `http.Transport` with an `otelhttp`
-  layer (automatic client spans) plus a dial-time SSRF guard. `RoundTripper()` exposes the
-  underlying `http.RoundTripper`.
-- **SSRF guard** — validates the *resolved* destination IP at dial time (so DNS-rebinding is
-  also caught): link-local / metadata, unspecified, and reserved / bogon ranges are **always**
-  blocked; loopback / private / CGNAT (`100.64.0.0/10`) are blocked **unless** explicitly
-  allowed.
-- `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
-  `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to
-  untrusted downstreams with `false`).
-- `ContextWithAllowPrivateNetwork(ctx, allowed)` — per-call toggle allowing private / loopback
-  destinations (default is deny).
+The instrumented, SSRF-guarded transport used by the outbound HTTP client substrate is in
+[`httpclient/`](httpclient/README.md).
 
 ## Metrics
 
@@ -473,8 +456,6 @@ Telemetry has no user-visible behavior, so "it did not crash" is not a result. T
 - **Metrics through a manual reader** — build an `sdkmetric.NewMeterProvider` with `sdkmetric.NewManualReader`, exercise the subject, then collect and assert over `metricdata`: the instrument name, the data point value, and the attribute set. Asserting only that recording did not error leaves a wrong metric name or a wrong label undetected, and those are the failures that break a dashboard.
 - **Spans through a syncing tracer provider** — build an `sdktrace.NewTracerProvider` with `sdktrace.WithSyncer` over an in-memory recorder and assert the span name, attributes, and parent linkage on the resulting `sdktrace.ReadOnlySpan`.
 - **Attribute cardinality is part of the contract** — where the design bounds a label set, assert that an unbounded input (a raw path, an ID) does not reach the attribute. A cardinality regression is invisible locally and expensive in production.
-- **Redaction vs propagation** — the outbound HTTP transport redacts secrets from the span while leaving the actual request untouched. Assert **both** halves in the same test; asserting only the redaction cannot distinguish it from having mangled the request.
-- **Conditional propagator** — the two directions are not symmetric, and the asymmetry is the contract: `Inject` branches on the flag (suppressed only when it is explicitly false) and needs both sides asserted, because the suppressed branch is the one that silently drops trace continuity; `Extract` delegates unconditionally, so assert the delegation rather than inventing a second branch for it.
 
 - **Where an instrumentation is *called* is the caller's test, not `metrics/`'s** — `metrics/` owns that an instrument exists, is named correctly, and carries the right attribute set. Whether a given call site records at the right moment, with the right label, and not at all on the paths that must stay silent is a contract of the layer holding the call, so it is asserted there with `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` of `metrics/` rather than deferred to an integration test. An integration test observes the aggregate and cannot distinguish a missing call from one made with the wrong label.
 
