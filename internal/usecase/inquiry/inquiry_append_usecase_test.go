@@ -2,6 +2,7 @@ package inquiry
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -88,6 +89,50 @@ func Test_usecase_appendMessage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, baseTime, i.UpdatedAt())
 		})
+
+		t.Run("時計が更新日時より遅れていても追加し、据え置いた更新日時を保存と通知に使う", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			ahead := baseTime.Add(time.Hour)
+			i, err := domaininquiry.Reconstruct(
+				uuidtestkit.NewTestFromSalt(t, "inquiry"),
+				domaininquiry.Attributes{
+					UserID:    uuidtestkit.NewTestFromSalt(t, "user"),
+					CreatedAt: baseTime,
+					UpdatedAt: ahead,
+				},
+			)
+			require.NoError(t, err)
+
+			d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(1), nil).Times(2)
+			d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			var saved time.Time
+			d.repo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, updated *domaininquiry.Inquiry) error { saved = updated.UpdatedAt(); return nil },
+			)
+			d.repo.EXPECT().ListMessages(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]*domaininquiry.Message{newTestMessage(t, domaininquiry.AuthorKindUser, 1)}, nil)
+			var payloads [][]byte
+			d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in ucoutbox.EmitInput) (uuid.UUID, error) {
+					payloads = append(payloads, in.Payload)
+					return uuid.UUID{}, nil
+				},
+			).Times(2)
+
+			_, err = u.appendMessage(context.Background(), i, newTestUserAuthor(t), "本文")
+
+			require.NoError(t, err)
+			assert.Equal(t, ahead, saved)
+			require.Len(t, payloads, 2)
+			feed, err := rt.ParseDeliveryEvent(payloads[1])
+			require.NoError(t, err)
+			var notified struct {
+				UpdatedAt time.Time `json:"updatedAt"`
+			}
+			require.NoError(t, json.Unmarshal(feed.Payload, &notified))
+			assert.True(t, ahead.Equal(notified.UpdatedAt))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -133,29 +178,6 @@ func Test_usecase_appendMessage(t *testing.T) {
 			_, err := u.appendMessage(context.Background(), i, newTestUserAuthor(t), "本文")
 
 			require.ErrorIs(t, err, wantErr)
-		})
-
-		t.Run("更新日時が巻き戻る時刻ならErrInvalidTimeを返しemitしない", func(t *testing.T) {
-			t.Parallel()
-			u, d := newTestUsecase(t)
-			// 時計より後の更新日時を持つ問い合わせを渡すと、AppendMessage の単調性ガードに当たる。
-			future, err := domaininquiry.Reconstruct(
-				uuidtestkit.NewTestFromSalt(t, "inquiry"),
-				domaininquiry.Attributes{
-					UserID:    uuidtestkit.NewTestFromSalt(t, "user"),
-					CreatedAt: baseTime,
-					UpdatedAt: baseTime.Add(time.Hour),
-				},
-			)
-			require.NoError(t, err)
-
-			// 追加が単調性で弾かれるため、永続化は 1 度も呼ばれない。
-			d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(1), nil)
-
-			_, err = u.appendMessage(context.Background(), future, newTestUserAuthor(t), "本文")
-
-			require.ErrorIs(t, err, domaininquiry.ErrInvalidTime)
-			assert.Equal(t, baseTime.Add(time.Hour), future.UpdatedAt())
 		})
 
 		t.Run("更新日時の永続化に失敗したらemitしない", func(t *testing.T) {

@@ -3,6 +3,7 @@ package inquiry
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -40,6 +42,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			i := newTestInquiry(t, userID)
 
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil)
 			expectAppendSucceeds(t, d)
 
 			view, err := u.AppendMessage(context.Background(), AppendMessageParams{
@@ -48,6 +51,35 @@ func Test_usecase_AppendMessage(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), view.Sequence)
+		})
+
+		t.Run("ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			clk := mock_clock.NewMockClock(gomock.NewController(t))
+			u.clock = clk
+			userID := uuidtestkit.NewTestFromSalt(t, "user")
+			i := newTestInquiry(t, userID)
+
+			gomock.InOrder(
+				d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil),
+				d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil),
+				d.sequences.EXPECT().Allocate(gomock.Any(), rt.StreamID(i.ID().String())).Return(rt.Sequence(1), nil),
+				clk.EXPECT().Now().Return(baseTime),
+				d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil),
+				d.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil),
+				d.sequences.EXPECT().Allocate(gomock.Any(), feedStreamID).Return(rt.Sequence(1), nil),
+				d.repo.EXPECT().ListMessages(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*domaininquiry.Message{newTestMessage(t, domaininquiry.AuthorKindUser, 1)}, nil),
+				d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2),
+			)
+
+			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
+				UserID: userID, Subject: "user-john-doe", Body: "本文",
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, baseTime, i.UpdatedAt())
 		})
 
 		t.Run("作成が競合しても先に作られた問い合わせへ追加する", func(t *testing.T) {
@@ -117,6 +149,7 @@ func Test_usecase_appendForUser(t *testing.T) {
 			i := newTestInquiry(t, userID)
 
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil)
 			var created *domaininquiry.Message
 			d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(1), nil).Times(2)
 			d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -156,24 +189,31 @@ func Test_usecase_appendForUser(t *testing.T) {
 	})
 }
 
-func Test_usecase_resolveOrCreateInquiry(t *testing.T) {
+func Test_usecase_lockOrCreateInquiry(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("既にあればそれを返す", func(t *testing.T) {
+		t.Run("既にあればロックして読み直したものを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
-			i := newTestInquiry(t, userID)
+			found := newTestInquiry(t, userID)
+			locked, err := domaininquiry.Reconstruct(found.ID(), domaininquiry.Attributes{
+				UserID: userID, CreatedAt: found.CreatedAt(), UpdatedAt: found.UpdatedAt().Add(time.Minute),
+			})
+			require.NoError(t, err)
 
-			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			gomock.InOrder(
+				d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(found, nil),
+				d.repo.EXPECT().LockByID(gomock.Any(), found.ID()).Return(locked, nil),
+			)
 
-			got, err := u.resolveOrCreateInquiry(context.Background(), userID)
+			got, err := u.lockOrCreateInquiry(context.Background(), userID)
 
 			require.NoError(t, err)
-			assert.Equal(t, i, got)
+			assert.Same(t, locked, got)
 		})
 
 		t.Run("無ければ作成して返す", func(t *testing.T) {
@@ -190,7 +230,7 @@ func Test_usecase_resolveOrCreateInquiry(t *testing.T) {
 				},
 			)
 
-			got, err := u.resolveOrCreateInquiry(context.Background(), userID)
+			got, err := u.lockOrCreateInquiry(context.Background(), userID)
 
 			require.NoError(t, err)
 			assert.Equal(t, created, got)
@@ -206,7 +246,7 @@ func Test_usecase_resolveOrCreateInquiry(t *testing.T) {
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
 			d.repo.EXPECT().CreateIfAbsent(gomock.Any(), gomock.Any()).Return(i, nil)
 
-			got, err := u.resolveOrCreateInquiry(context.Background(), userID)
+			got, err := u.lockOrCreateInquiry(context.Background(), userID)
 
 			require.NoError(t, err)
 			assert.Equal(t, i, got)
@@ -215,6 +255,21 @@ func Test_usecase_resolveOrCreateInquiry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ロックの取得に失敗したらそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			userID := uuidtestkit.NewTestFromSalt(t, "user")
+			i := newTestInquiry(t, userID)
+
+			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(nil, apperror.ErrNotFound)
+
+			got, err := u.lockOrCreateInquiry(context.Background(), userID)
+
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+			assert.Nil(t, got)
+		})
 
 		t.Run("競合以外の作成失敗はそのまま返す", func(t *testing.T) {
 			t.Parallel()
@@ -225,7 +280,7 @@ func Test_usecase_resolveOrCreateInquiry(t *testing.T) {
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
 			d.repo.EXPECT().CreateIfAbsent(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
-			_, err := u.resolveOrCreateInquiry(context.Background(), userID)
+			_, err := u.lockOrCreateInquiry(context.Background(), userID)
 
 			require.ErrorIs(t, err, wantErr)
 		})

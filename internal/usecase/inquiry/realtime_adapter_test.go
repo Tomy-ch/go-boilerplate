@@ -119,7 +119,7 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			assert.Equal(t, rt.Sequence(m.Sequence()), conversation.Sequence)
 			assert.Equal(t, event.TypeMessageCreated, conversation.Type)
 			assert.Equal(t, event.SchemaVersionMessageCreated, conversation.SchemaVersion)
-			assert.False(t, conversation.OccurredAt.IsZero())
+			assert.True(t, m.CreatedAt().Equal(conversation.OccurredAt))
 			// EventID は outbox が採番する message_id と同じでなければならず、それが決まるのは
 			// Emit の後。publish 側が埋める前提で空のまま出す。
 			assert.Empty(t, conversation.EventID)
@@ -129,6 +129,9 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			assert.Equal(t, feedStreamID, feed.StreamID)
 			// feed の位置は会話 stream とは別に採番される。取り違えると一覧の再開位置がずれる。
 			assert.Equal(t, rt.Sequence(9), feed.Sequence)
+			// 発生時刻は保持期限の起点なので、据え置くことのある問い合わせの更新日時を使わない。
+			require.False(t, m.CreatedAt().Equal(i.UpdatedAt()))
+			assert.True(t, m.CreatedAt().Equal(feed.OccurredAt))
 		})
 	})
 
