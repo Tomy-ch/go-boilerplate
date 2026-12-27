@@ -92,6 +92,11 @@ pull request で確かめます。ファイルの改名は、宣言を読む検�
 - **run の名前を偽る pull request。** workflow は pull request の側にあるため、その run は別の番号や
   base を名乗れます。問題になるのは、両方の pull request が同じ head commit を持つときです。
 - **fork からの pull request。** run の名前を fork からの pull request で試したことはありません。
+  <!-- boilerplate-only:begin -->
+- **上流のボイラープレートでは、すべての検査。** 上流の gate は何も読まずにすぐ成功するので、検査が落ちた PR も
+  GitHub の画面から merge できる。見つけるのは、merge の前に実行する `make ci-verdict` だけである。理由は
+  [boilerplate-only conventions](../get-started/boilerplate-only-conventions.md) にある。
+  <!-- boilerplate-only:end -->
 
 ## 検討した代替案
 

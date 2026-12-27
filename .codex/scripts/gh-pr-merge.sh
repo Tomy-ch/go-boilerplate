@@ -23,7 +23,9 @@ case "${origin%.git}" in
 esac
 
 repo=github.com/Tomy-ch/go-boilerplate
-gh pr merge "$1" --repo "$repo" --merge
+head=$(make --no-print-directory ci-verdict PR="$1")
+[ -n "$head" ] || exit 1
+gh pr merge "$1" --repo "$repo" --merge --match-head-commit "$head"
 
 if candidates=$(sh .codex/scripts/approval-review.sh candidates 2>/dev/null) &&
   [ -n "$candidates" ] &&
