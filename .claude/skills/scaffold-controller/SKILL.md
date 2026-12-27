@@ -144,10 +144,10 @@ Order:
 Implementation file conventions (per `internal/controller/handler/README.md` reference snippet — README is canonical):
 
 - `package <handler-package>` (lowercase)
-- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` registration — follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
+- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` registration, with the observability `StrictMiddleware` first in the slice — follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
 - Each method:
   - Match the generated `ServerInterface` signature exactly
-  - Open the tracer span at the top (`s.tracer.Start(ctx)` / `defer endSpan()`), per the README reference snippet
+  - Do not open a tracer span: the observability `StrictMiddleware` registered in `BindHandler` opens it
   - Extract request from generated request type
   - Call mapped usecase method (resolved in Step 2)
   - Convert DTO → generated response type (1:1 field map per README reference snippet; complex conversions left as TODO)

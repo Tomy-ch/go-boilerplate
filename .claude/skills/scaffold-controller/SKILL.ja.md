@@ -138,10 +138,10 @@ Agent tool を起動して controller 層 test 観点を実装前に列挙:
 実装ファイル規約（`internal/controller/handler/README.md` の reference snippet 準拠 — README が canonical）:
 
 - `package <handler-package>`（lowercase）
-- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` の登録 — 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
+- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` の登録（観測の `StrictMiddleware` をスライスの先頭に置く） — 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
 - 各 method:
   - 生成 `ServerInterface` signature と完全一致
-  - 冒頭で `ctx, endSpan := s.tracer.Start(ctx); defer endSpan()`（tracer span）
+  - tracer span は開かない。`BindHandler` で登録した観測の `StrictMiddleware` が開く
   - 生成 request 型から request 抽出
   - Step 2 で resolve した usecase method 呼び出し
   - DTO → 生成 response 型変換（README reference snippet に従う 1:1 フィールド map、複雑な変換は TODO 化）
