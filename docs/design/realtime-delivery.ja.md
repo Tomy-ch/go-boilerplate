@@ -180,8 +180,8 @@ ticket を失効の記録と照合する。直後に 1 回、90 秒後にもう 
 
 | package | 内容 |
 | --- | --- |
-| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
-| `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
+| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化、失効の記録の読み取り）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
+| `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、開いている接続のための失効の記録の読み取り、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
 | `internal/controller/stream/` | subject で索引する connection registry、capacity gate、初回 replay の admission、replay / catch-up の semaphore と jitter 付き scheduler、heartbeat、write deadline、buffer と満杯時 close、drain、control-event writer、非 strict の SSE handler |
 | `internal/infrastructure/rdb/system_cqrs/realtime/` | PostgreSQL の `system_cqrs` table（`stream_id`、`last_sequence`）上の `SequenceAllocator`——outbox / idempotency の table と同じ区分（[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.ja.md)） |
 | `internal/infrastructure/eventlog/dynamodb/`、`internal/infrastructure/streamticket/dynamodb/`、`internal/infrastructure/instancelease/dynamodb/` | DynamoDB の store。idempotent な one-shot table initializer（application 起動時には作らない） |
@@ -227,7 +227,7 @@ outbox の delivery-channel の作業で追加され、全 channel で共有さ�
 | 種別 | 値 |
 | --- | --- |
 | **typed config**（deployment 依存） | EventLog endpoint / region、各 store の table 名を導く table suffix（`<store>_<suffix>`。並行する checkout が 1 つの DynamoDB を共有できるのはこれによる）、credentials（空 → SDK default chain）、fan-out endpoint、SNS topic、SQS resource prefix、DLQ（空 → redrive しない）、いずれも AWS では ARN、**instance あたりの最大 SSE 接続数**、**replay / catch-up の並行数** |
-| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、失効の余白 2 分 / 記録の保持 2 時間、maximum connection lifetime 1 時間、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
+| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、失効の余白 2 分 / 記録の保持 2 時間、maximum connection lifetime 1 時間、受信先を作った 90 秒後の失効の照合、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
 
 ### 3.4 observability の契約
 
@@ -337,7 +337,7 @@ stateDiagram-v2
 | **blocked stream** | 先頭行が dead の stream。replay されるまで停止。`outbox.blocked_streams` で数える。 |
 | **ticket** | 接続時に提示する opaque な 256-bit credential。hash で保存し、subject / destination / scope / expiry に bind し、5 分の TTL の間は再利用可。 |
 | **connection maximum lifetime** | 確立済み接続の 1 時間の上限。到達で `REAUTHENTICATE` を送る。ticket TTL とは独立。 |
-| **grant** | 検証を通った ticket が接続に与える束縛（`boundary/realtime.StreamGrant`）: subject、destination、scope、initial cursor。ticket は credential、grant はそれを検証して得られるもので、request の context に載せて stream handler へ渡す。 |
+| **grant** | 検証を通った ticket が接続に与える束縛（`boundary/realtime.StreamGrant`）: subject、destination、scope、initial cursor、ticket の発行時刻。ticket は credential、grant はそれを検証して得られるもので、request の context に載せて stream handler へ渡す。 |
 | **revocation seam** | この service 内で subject が destination へのアクセスを失ったときに feature が呼ぶ呼び出し（`usecase/realtime.AccessRevoker`）。先に ticket を無効化し、次に fan-out（`boundary/realtime.RevocationNotifier`）経由で接続を閉じる。 |
 | **control event** | `event: control`、`id` なし。action は `RECONNECT` / `RETRY_LATER` / `REAUTHENTICATE` / `RESYNC` / `STOP`。 |
 | **instance lease** | serve instance の生存記録（heartbeat 30 s、expiry 2 分）。crash 後に queue と subscription を回収するためだけに使う。lock でも leader election でもない。 |

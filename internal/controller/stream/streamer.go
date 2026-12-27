@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"time"
 
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 
@@ -16,6 +17,8 @@ type StreamRequest struct {
 	Destination rt.StreamID
 	// Scope は、ticket が与えた権限の範囲です（意味は boundary/realtime.StreamGrant.Scope）。
 	Scope string
+	// IssuedAt は、ticket の発行時刻です。
+	IssuedAt time.Time
 	// Cursor は、この位置より後の event から配信を始めます。replay floor 以上であることは検証済みです。
 	Cursor rt.Sequence
 	// Resumed は、client が位置を指定して繋ぎ直したかどうかです（Last-Event-ID か after を伴う接続）。

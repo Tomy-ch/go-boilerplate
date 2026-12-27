@@ -101,7 +101,7 @@ func (timeoutError) Temporary() bool { return true }
 
 // testConn は、テスト用の接続を 1 本作ります。
 func testConn() *connection {
-	return newConnection(1, "subject-1", "stream-1", 0)
+	return newConnection(1, testRequest)
 }
 
 // testFetcher は、mock の Replayer を持つ fetcher を作ります。枠は 1 本だけです。
@@ -262,16 +262,27 @@ func Test_newConnection(t *testing.T) {
 		t.Run("索引に使う値を保持し buffer を replay の 1 ページ分だけ持つ", func(t *testing.T) {
 			t.Parallel()
 
-			conn := newConnection(7, "subject-1", "stream-1", 5)
+			conn := newConnection(7, StreamRequest{Subject: "subject-1", Destination: "stream-1", IssuedAt: grantIssuedAt, Cursor: 5})
 
 			assert.Equal(t, uint64(7), conn.id)
 			assert.Equal(t, "subject-1", conn.subject)
 			assert.Equal(t, rt.StreamID("stream-1"), conn.stream)
+			assert.Equal(t, grantIssuedAt, conn.issuedAt)
 			assert.Equal(t, connectionBuffer, cap(conn.events))
 			conn.wake(5)
 			assert.False(t, conn.backlog.waiting(), "client が既に持つ位置の通知は待たせないこと")
 		})
 	})
+}
+
+func Test_connection_closed(t *testing.T) {
+	t.Parallel()
+
+	conn := testConn()
+	assert.False(t, conn.closed())
+
+	conn.close(closeReasonClientGone)
+	assert.True(t, conn.closed())
 }
 
 func Test_connection_close(t *testing.T) {

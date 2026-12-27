@@ -526,6 +526,27 @@ func TestRegistry_Revoke(t *testing.T) {
 	})
 }
 
+func TestRegistry_snapshot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取った後に接続が外れても、写しは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			conn, err := reg.register(testRequest)
+			require.NoError(t, err)
+
+			got := reg.snapshot()
+			reg.unregister(context.Background(), conn)
+
+			assert.Equal(t, map[uint64]*connection{conn.id: conn}, got)
+		})
+	})
+}
+
 func TestRegistry_Drain(t *testing.T) {
 	t.Parallel()
 

@@ -25,6 +25,7 @@ import (
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_rt "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -575,6 +576,8 @@ func Test_provideRealtimeConsumer(t *testing.T) {
 		Fanout:      mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
 		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
 		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+		Reconciler:  mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
+		Clock:       mock_clock.NewMockClock(ctrl),
 		Sleeper:     mock_clock.NewMockSleeper(ctrl),
 		Logging:     logging.NewTestLogger(t),
 		Tracer:      observability.NewNoopTracerFactory(t),
@@ -588,6 +591,8 @@ func Test_provideRealtimeConsumer(t *testing.T) {
 		Fanout:      deps.Fanout,
 		Wakeups:     deps.Wakeups,
 		Revocations: deps.Revocations,
+		Reconciler:  deps.Reconciler,
+		Clock:       deps.Clock,
 		Sleeper:     deps.Sleeper,
 		Logging:     deps.Logging,
 		Tracer:      deps.Tracer,
@@ -776,6 +781,8 @@ func Test_provideRealtimeConsumerRunner(t *testing.T) {
 		Fanout:      fanout,
 		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
 		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+		Reconciler:  mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
+		Clock:       clocktestkit.NewMockClock(t, time.Now()),
 		Sleeper:     mock_clock.NewMockSleeper(ctrl),
 		Logging:     logging.NewTestLogger(t),
 		Tracer:      observability.NewNoopTracerFactory(t),
@@ -902,6 +909,25 @@ func Test_provideRevoker(t *testing.T) {
 	registry := newTestRegistry(t)
 
 	assert.Same(t, registry, provideRevoker(registry), "Streamer と同じ registry が失効の受け口になること")
+}
+
+func Test_provideRevocationChecker(t *testing.T) {
+	t.Parallel()
+
+	tickets := mock_rt.NewMockStreamTicketStore(gomock.NewController(t))
+	tf := observability.NewNoopTracerFactory(t)
+
+	assert.Equal(t, ucrealtime.NewRevocationChecker(tickets, tf), provideRevocationChecker(tickets, tf))
+}
+
+func Test_provideRevocationReconciler(t *testing.T) {
+	t.Parallel()
+
+	registry := newTestRegistry(t)
+	checker := mock_realtime.NewMockRevocationChecker(gomock.NewController(t))
+
+	assert.Equal(t, stream.NewRevocationReconciler(registry, checker), provideRevocationReconciler(registry, checker),
+		"Streamer と同じ registry の接続を照合すること")
 }
 
 func Test_provideRealtimeStreamDrainer(t *testing.T) {

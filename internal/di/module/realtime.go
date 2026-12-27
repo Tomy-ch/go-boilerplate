@@ -55,6 +55,8 @@ type realtimeConsumerIn struct {
 	Fanout      ctrlrealtime.FanoutObserver
 	Wakeups     ctrlrealtime.Waker
 	Revocations ctrlrealtime.Revoker
+	Reconciler  ctrlrealtime.RevocationReconciler
+	Clock       clock.Clock
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
@@ -90,6 +92,8 @@ func realtimeModule() fx.Option {
 			provideStreamer,
 			provideWaker,
 			provideRevoker,
+			provideRevocationChecker,
+			provideRevocationReconciler,
 			provideTicketVerifier,
 			fx.Annotate(provideStreamTicketScheme, fx.ResultTags(`group:"`+oapiauth.SchemeGroup+`"`)),
 			provideRealtimeFanout,
@@ -207,6 +211,8 @@ func provideRealtimeConsumer(in realtimeConsumerIn) *ctrlrealtime.Engine {
 		Fanout:      in.Fanout,
 		Wakeups:     in.Wakeups,
 		Revocations: in.Revocations,
+		Reconciler:  in.Reconciler,
+		Clock:       in.Clock,
 		Sleeper:     in.Sleeper,
 		Logging:     in.Logging,
 		Tracer:      in.Tracer,
@@ -358,6 +364,16 @@ func provideStreamer(registry *stream.Registry) stream.Streamer { return registr
 func provideWaker(registry *stream.Registry) ctrlrealtime.Waker { return registry }
 
 func provideRevoker(registry *stream.Registry) ctrlrealtime.Revoker { return registry }
+
+func provideRevocationChecker(tickets rt.StreamTicketStore, tf observability.TracerFactory) ucrealtime.RevocationChecker {
+	return ucrealtime.NewRevocationChecker(tickets, tf)
+}
+
+func provideRevocationReconciler(
+	registry *stream.Registry, checker ucrealtime.RevocationChecker,
+) ctrlrealtime.RevocationReconciler {
+	return stream.NewRevocationReconciler(registry, checker)
+}
 
 // provideRealtimeStreamDrainer は、HTTP shutdown より前に SSE 接続を閉じ切る [hook.Drainer] を返します。
 func provideRealtimeStreamDrainer(registry *stream.Registry) hook.Drainer {

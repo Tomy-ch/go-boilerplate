@@ -11,7 +11,7 @@
   実装する。本 package が宣言するのは必要な sink だけで、接続についてそれ以上は知らない。registry へは
   sink 越しにしか届かず、その結線は realtime の DI module が行う。
 - 依存は usecase 層の port のみ: `realtime.InstanceSubscription`・`ucrealtime.LeaseKeeper`・
-  `clock.Sleeper`・`logging.Logger`・`observability.LayerTracer`（`TracerFactory.Controller()` 経由）。
+  `clock.Clock`・`clock.Sleeper`・`logging.Logger`・`observability.LayerTracer`（`TracerFactory.Controller()` 経由）。
   `internal/infrastructure/*` は import せず（depguard `maintain_a_sound_controller`）、
   `InstanceLeaseStore` も名指ししない（architecture test の allowlist）。
 
@@ -24,6 +24,10 @@
 - `Waker.Wake(ctx, streamID, upTo)` / `Revoker.Revoke(ctx, subject, destination)` — 受け手。どちらも
   loop 上で同期的に呼ばれるので、実装は印を付けるか通知するだけで、replay を待ってはならない。重複は
   正常であり、冪等でなければならない。
+- `RevocationReconciler.Begin()` / `Reconcile(ctx) error` — 通知が届かなかった失効を、開いている接続と
+  失効の記録の照合で見つける受け手。`Begin` はいま開いている接続を対象に取り、`Reconcile` はまだ照合して
+  いない分を照合して、読めなかった分を残す。ほかの受け手と違い `Reconcile` は loop 上で読み取りを待つので、
+  1 回を 5 秒に限る。
 - `FanoutObserver.ObserveFanout(err)` — 受信の成否を毎回伝える受け口。通知が届いているかどうかは
   受信を試みた者にしか分からないので、loop が外へ報告する。readiness の側が queue を突いて確かめると、
   この loop とメッセージを取り合うことになる。
@@ -45,6 +49,9 @@
 | エラー | ログに出し `ErrorBackoff` だけ待つ | 一時的な障害に hot loop でぶつかり続けず、収まるのを待つ |
 | `ctx` 完了 | `nil` を返す | loop の先頭、エラーの後、そして sleeper で検査する |
 
+- **取りこぼした失効**は、作り直しに成功した直後と、受信先を作った 90 秒後に照合する。後者は起動の後にも
+  走る。失敗した照合は `ErrorBackoff` の後、次の receive の前にやり直す
+  （[`docs/design/realtime-delivery.ja.md`](../../../docs/design/realtime-delivery.ja.md) §2.5）。
 - **coalescing は batch ごと**。同じ stream への wakeup は最大 sequence へ畳む。どれも「cursor の先から
   読み直せ」としか言っていないため。batch を*またぐ* coalescing は registry の責務であって engine の
   ものではない。

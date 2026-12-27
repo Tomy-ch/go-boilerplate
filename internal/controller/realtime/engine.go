@@ -17,7 +17,8 @@ const (
 
 	// DefaultBatchSize は、1 回の受信で取り出す通知の上限です（受信先の上限 10 に揃える）。
 	DefaultBatchSize = 10
-	// DefaultErrorBackoff は、受信に失敗した後に次の受信まで待つ時間です。
+	// DefaultErrorBackoff は、受信に失敗した後に次の受信まで待つ時間と、失効の照合に失敗した後にやり直すまでの時間の
+	// 既定値です。
 	DefaultErrorBackoff = 5 * time.Second
 )
 
@@ -25,7 +26,7 @@ const (
 type Settings struct {
 	// BatchSize は、1 回の受信で取り出す通知の上限です。
 	BatchSize int
-	// ErrorBackoff は、受信に失敗した後に待つ時間です。
+	// ErrorBackoff は、受信に失敗した後に待つ時間です。失効の照合をやり直すまでの時間にも使います。
 	ErrorBackoff time.Duration
 }
 
@@ -36,6 +37,8 @@ type Engine struct {
 	fanout      FanoutObserver
 	wakeups     Waker
 	revocations Revoker
+	reconciler  RevocationReconciler
+	clock       clock.Clock
 	sleeper     clock.Sleeper
 	logging     logging.Logger
 	tracer      observability.LayerTracer
@@ -50,6 +53,8 @@ type EngineDeps struct {
 	Fanout      FanoutObserver
 	Wakeups     Waker
 	Revocations Revoker
+	Reconciler  RevocationReconciler
+	Clock       clock.Clock
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
@@ -72,6 +77,8 @@ func NewEngine(deps EngineDeps, set Settings) *Engine {
 		fanout:      deps.Fanout,
 		wakeups:     deps.Wakeups,
 		revocations: deps.Revocations,
+		reconciler:  deps.Reconciler,
+		clock:       deps.Clock,
 		sleeper:     deps.Sleeper,
 		logging:     deps.Logging,
 		tracer:      deps.Tracer.Controller(),
@@ -87,10 +94,15 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer endSpan()
 
 	log := e.logging.Named(engineLoggerName)
+	recheck := newRevocationRecheck(e.reconciler, e.clock, log, e.set.ErrorBackoff)
+	recheck.scheduleSettled()
+
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
+
+		recheck.runDue(ctx)
 
 		batch, err := e.sub.Receive(ctx, e.set.BatchSize)
 		e.fanout.ObserveFanout(err)
@@ -101,7 +113,11 @@ func (e *Engine) Run(ctx context.Context) error {
 			}
 
 			log.Error(ctx, "failed to receive realtime notifications", logging.Error(logging.ErrorKey, err))
-			e.repairIfGone(ctx, log, err)
+			if e.repairIfGone(ctx, log, err) {
+				recheck.scheduleSettled()
+				recheck.start(ctx)
+			}
+
 			if e.sleeper.Sleep(ctx, e.set.ErrorBackoff) != nil {
 				return nil
 			}
@@ -114,25 +130,27 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 // repairIfGone は、受信先が使えないことを示す失敗なら作り直しを 1 度だけ試みます。ここでは再試行せず、
-// 次の周回の受信失敗が再び呼びます（docs/design/realtime-delivery.md §2.5）。
-func (e *Engine) repairIfGone(ctx context.Context, log logging.Logger, cause error) {
+// 次の周回の受信失敗が再び呼びます（docs/design/realtime-delivery.md §2.5）。作り直せたら true を返します。
+func (e *Engine) repairIfGone(ctx context.Context, log logging.Logger, cause error) bool {
 	if !xerrors.Is(cause, rt.ErrReceivingEndGone) {
-		return
+		return false
 	}
 
 	if err := e.reprovision.Reprovision(ctx); err != nil {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 
 		log.Error(ctx, "failed to reprovision the realtime receiving end", logging.Error(logging.ErrorKey, err))
 		e.metrics.RecoveryExecuted(ctx, otelmetrics.RealtimeResultError)
 
-		return
+		return false
 	}
 
 	log.Info(ctx, "reprovisioned the realtime receiving end")
 	e.metrics.RecoveryExecuted(ctx, otelmetrics.RealtimeResultOK)
+
+	return true
 }
 
 // dispatch は、1 回の受信分を種別ごとに sink へ渡し、渡し終えた通知を削除します。

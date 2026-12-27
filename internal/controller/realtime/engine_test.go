@@ -16,10 +16,14 @@ import (
 	"go-boilerplate/internal/observability"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
 )
+
+// engineStart は、engine の時計の開始時刻です。
+var engineStart = time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
 
 // sinkRecord は、mock の受け口が受けた呼び出しの記録です。
 type sinkRecord struct {
@@ -36,6 +40,8 @@ type engineMocks struct {
 	sleeper       *mock_clock.MockSleeper
 	waker         *mock_ctrlrealtime.MockWaker
 	revoker       *mock_ctrlrealtime.MockRevoker
+	reconciler    *mock_ctrlrealtime.MockRevocationReconciler
+	clock         *clocktestkit.StepClock
 	sinks         *sinkRecord
 	// logCount は、msg のログの件数を返します（msg が空なら全件）。
 	logCount func(msg string) int
@@ -52,6 +58,8 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		sleeper:       mock_clock.NewMockSleeper(ctrl),
 		waker:         mock_ctrlrealtime.NewMockWaker(ctrl),
 		revoker:       mock_ctrlrealtime.NewMockRevoker(ctrl),
+		reconciler:    mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
+		clock:         clocktestkit.NewStepClock(engineStart, time.Second),
 		sinks:         &sinkRecord{wakeups: map[rt.StreamID][]rt.Sequence{}},
 	}
 	// 既定では作り直しを呼ばせない。AnyTimes で吸収すると、Run から repairIfGone の呼び出しを
@@ -88,11 +96,33 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		Fanout:      m.fanout,
 		Wakeups:     m.waker,
 		Revocations: m.revoker,
+		Reconciler:  m.reconciler,
+		Clock:       m.clock,
 		Sleeper:     m.sleeper,
 		Logging:     log,
 		Tracer:      observability.NewNoopTracerFactory(t),
 		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
 	}, set), m
+}
+
+// advance は、engine の時計を n 秒進めます。
+func (m engineMocks) advance(t *testing.T, n int) {
+	t.Helper()
+
+	for range n {
+		require.NoError(t, m.clock.Sleep(context.Background(), 0))
+	}
+}
+
+// receiveAfter は、時計を n 秒進めてから空の受信を返す Receive を返します。
+func (m engineMocks) receiveAfter(t *testing.T, n int) func(context.Context, int) ([]rt.Notification, error) {
+	t.Helper()
+
+	return func(context.Context, int) ([]rt.Notification, error) {
+		m.advance(t, n)
+
+		return nil, nil
+	}
 }
 
 func wakeup(streamID rt.StreamID, seq rt.Sequence) rt.Notification {
@@ -127,6 +157,8 @@ func TestNewEngine(t *testing.T) {
 				Fanout:      mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
 				Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
 				Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+				Reconciler:  mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
+				Clock:       mock_clock.NewMockClock(ctrl),
 				Sleeper:     mock_clock.NewMockSleeper(ctrl),
 				Logging:     logging.NewTestLogger(t),
 				Tracer:      observability.NewNoopTracerFactory(t),
@@ -140,6 +172,8 @@ func TestNewEngine(t *testing.T) {
 			assert.Equal(t, deps.Fanout, e.fanout)
 			assert.Equal(t, deps.Wakeups, e.wakeups)
 			assert.Equal(t, deps.Revocations, e.revocations)
+			assert.Equal(t, deps.Reconciler, e.reconciler)
+			assert.Equal(t, deps.Clock, e.clock)
 			assert.Equal(t, deps.Sleeper, e.sleeper)
 			assert.Equal(t, deps.Logging, e.logging)
 			assert.NotZero(t, e.tracer)
@@ -226,6 +260,28 @@ func TestEngine_Run(t *testing.T) {
 			require.NoError(t, e.Run(ctx))
 			assert.Empty(t, m.sinks.wakeups)
 		})
+
+		t.Run("起動から 90 秒が過ぎたら、次の受信の前に 1 度だけ照合する", func(t *testing.T) {
+			t.Parallel()
+
+			e, m := newEngine(t, Settings{})
+			ctx, cancel := context.WithCancel(t.Context())
+			gomock.InOrder(
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 89)),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 1)),
+				m.reconciler.EXPECT().Begin(),
+				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 200)),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
+						cancel()
+
+						return nil, nil
+					}),
+			)
+
+			require.NoError(t, e.Run(ctx))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -252,6 +308,69 @@ func TestEngine_Run(t *testing.T) {
 			assert.Equal(t, 1, m.logCount("failed to receive realtime notifications"))
 		})
 
+		t.Run("作り直した直後と、その 90 秒後に照合する", func(t *testing.T) {
+			t.Parallel()
+
+			e, m := newEngine(t, Settings{})
+			ctx, cancel := context.WithCancel(t.Context())
+			gomock.InOrder(
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
+						m.advance(t, 60)
+
+						return nil, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)
+					}),
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+				m.reconciler.EXPECT().Begin(),
+				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
+				m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).Return(nil),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 89)),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 1)),
+				m.reconciler.EXPECT().Begin(),
+				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
+						cancel()
+
+						return nil, nil
+					}),
+			)
+
+			require.NoError(t, e.Run(ctx))
+		})
+
+		t.Run("削除で受信先の消失が分かっても、次の受信から作り直して照合する", func(t *testing.T) {
+			t.Parallel()
+
+			e, m := newEngine(t, Settings{})
+			gone := xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)
+			gomock.InOrder(
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return([]rt.Notification{wakeup("s1", 1)}, nil),
+				m.sub.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(gone),
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, gone),
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+				m.reconciler.EXPECT().Begin(),
+				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
+				m.sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled),
+			)
+
+			require.NoError(t, e.Run(t.Context()))
+		})
+
+		t.Run("作り直しに失敗した周では照合しない", func(t *testing.T) {
+			t.Parallel()
+
+			e, m := newEngine(t, Settings{})
+			gomock.InOrder(
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
+					Return(nil, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)),
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(apperror.ErrUnavailable),
+				m.sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled),
+			)
+
+			require.NoError(t, e.Run(t.Context()))
+		})
+
 		t.Run("受信先の消失なら backoff の前に作り直しを試みる", func(t *testing.T) {
 			t.Parallel()
 
@@ -261,6 +380,8 @@ func TestEngine_Run(t *testing.T) {
 			gomock.InOrder(
 				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, gone),
 				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+				m.reconciler.EXPECT().Begin(),
+				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
 				m.sleeper.EXPECT().Sleep(gomock.Any(), 7*time.Second).Return(nil),
 				m.sub.EXPECT().
 					Receive(gomock.Any(), gomock.Any()).
@@ -405,7 +526,7 @@ func TestEngine_repairIfGone(t *testing.T) {
 			e.reprovision = reprovisioner
 
 			log, logs := logging.NewObservedTestLogger(t)
-			e.repairIfGone(t.Context(), log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone")))
+			assert.True(t, e.repairIfGone(t.Context(), log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone"))))
 
 			assert.Equal(t, 1, logs.FilterMessage("reprovisioned the realtime receiving end").Len())
 		})
@@ -419,7 +540,7 @@ func TestEngine_repairIfGone(t *testing.T) {
 			e.reprovision = reprovisioner
 
 			log, logs := logging.NewObservedTestLogger(t)
-			e.repairIfGone(t.Context(), log, xerrors.New("transient"))
+			assert.False(t, e.repairIfGone(t.Context(), log, xerrors.New("transient")))
 
 			assert.Equal(t, 0, logs.Len())
 		})
@@ -445,7 +566,7 @@ func TestEngine_repairIfGone(t *testing.T) {
 				})
 
 			log, logs := logging.NewObservedTestLogger(t)
-			e.repairIfGone(ctx, log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone")))
+			assert.False(t, e.repairIfGone(ctx, log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone"))))
 
 			assert.Equal(t, 0, logs.Len())
 		})
@@ -460,7 +581,7 @@ func TestEngine_repairIfGone(t *testing.T) {
 			e.reprovision = reprovisioner
 
 			log, logs := logging.NewObservedTestLogger(t)
-			e.repairIfGone(t.Context(), log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone")))
+			assert.False(t, e.repairIfGone(t.Context(), log, xerrors.Join(rt.ErrReceivingEndGone, xerrors.New("gone"))))
 
 			assert.Equal(t, 1, logs.FilterMessage("failed to reprovision the realtime receiving end").Len())
 		})

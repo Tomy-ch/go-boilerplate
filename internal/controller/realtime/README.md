@@ -12,7 +12,7 @@
   registry in `controller/stream` implements. This package declares the sinks it needs and nothing
   else about connections; the registry is reached only through them, wired in the realtime DI module.
 - Depends only on usecase-layer ports: `realtime.InstanceSubscription`, `ucrealtime.LeaseKeeper`,
-  `clock.Sleeper`, `logging.Logger`, and `observability.LayerTracer` (via `TracerFactory.Controller()`).
+  `clock.Clock`, `clock.Sleeper`, `logging.Logger`, and `observability.LayerTracer` (via `TracerFactory.Controller()`).
   It never imports `internal/infrastructure/*` (depguard `maintain_a_sound_controller`) and never names
   `InstanceLeaseStore` (the architecture test's allowlist).
 
@@ -26,6 +26,10 @@
 - `Waker.Wake(ctx, streamID, upTo)` / `Revoker.Revoke(ctx, subject, destination)` — the receivers.
   Both are called synchronously on the loop, so an implementation only marks or signals; it never waits
   for a replay. Duplicates are normal and must be idempotent.
+- `RevocationReconciler.Begin()` / `Reconcile(ctx) error` — the receiver that finds revocations whose
+  notification never arrived, by checking open connections against the revocation records. `Begin` takes
+  the connections open now; `Reconcile` checks those still unchecked and keeps what it could not read.
+  Unlike the other receivers, `Reconcile` waits for reads on the loop, so each call is bounded to 5 s.
 - `FanoutObserver.ObserveFanout(err)` — the receiver told the outcome of every receive, successful or not.
   Whether notifications are arriving is knowable only to whoever tries to receive them, so the loop reports
   it outward instead of letting the readiness endpoint poll the queue and compete with this loop for messages.
@@ -47,6 +51,9 @@
 | error | log, wait `ErrorBackoff` | let a transient fault settle instead of hot-looping against it |
 | `ctx` done | return `nil` | checked at loop top, after an error, and by the sleeper |
 
+- **Missed revocations** are checked right after a successful re-provision, and once more 90 s after the
+  receiving end was created — at startup too. A check that fails is retried after `ErrorBackoff`, before
+  the next receive ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
 - **Coalescing** is per batch: wakeups for the same stream collapse to the highest sequence, because
   each one only says "re-read after your cursor". Coalescing *across* batches is the registry's, not the
   engine's.

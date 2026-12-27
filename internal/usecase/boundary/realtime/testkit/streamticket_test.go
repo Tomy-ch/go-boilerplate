@@ -110,6 +110,32 @@ func TestStreamTicketStore_Find(t *testing.T) {
 	})
 }
 
+func TestStreamTicketStore_RevokedUntil(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失効させた組にだけ上限を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := testkit.NewStreamTicketStore()
+			require.NoError(t, s.Invalidate(context.Background(), rt.TicketRevocation{
+				Subject: "subject-1", Destination: "stream-1", RevokedUntil: ticketNow,
+			}))
+
+			got, ok, err := s.RevokedUntil(context.Background(), "subject-1", "stream-1")
+			require.NoError(t, err)
+			require.True(t, ok)
+			assert.Equal(t, ticketNow, got)
+
+			_, ok, err = s.RevokedUntil(context.Background(), "subject-1", "stream-2")
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	})
+}
+
 func isValid(t *testing.T, s *testkit.StreamTicketStore, hash rt.TicketHash, destination rt.StreamID) bool {
 	t.Helper()
 

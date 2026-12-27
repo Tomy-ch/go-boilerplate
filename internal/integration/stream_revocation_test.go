@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/controller/httpstack/oapi/skipper"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
+	ctrlrealtime "go-boilerplate/internal/controller/realtime"
 	"go-boilerplate/internal/controller/stream"
 	streamauth "go-boilerplate/internal/controller/stream/auth"
 	"go-boilerplate/internal/di/server/extension/inbound"
@@ -41,8 +42,20 @@ type revocationFixture struct {
 	issuer   ucrealtime.TicketIssuer
 	revoker  ucrealtime.AccessRevoker
 	registry *stream.Registry
+	tickets  rt.StreamTicketStore
+	health   *ucrealtime.Health
 	clk      *clocktestkit.StepClock
 	log      *rttestkit.EventLog
+}
+
+// droppedNotifier は、どの instance にも届かなかった失効通知です。
+type droppedNotifier struct{}
+
+// scriptedSubscription は、受信の結果をテストが 1 回ずつ渡す受信先です。
+type scriptedSubscription struct {
+	rt.InstanceSubscription
+
+	results chan error
 }
 
 // failingTicketStore は、readable 回の照合の後、ticket を読めなくなる store です。
@@ -76,6 +89,28 @@ func (f fanoutToRegistry) NotifyRevoked(ctx context.Context, subject string, des
 	return nil
 }
 
+func (droppedNotifier) NotifyRevoked(context.Context, string, rt.StreamID) error { return nil }
+
+func (s *scriptedSubscription) Receive(ctx context.Context, _ int) ([]rt.Notification, error) {
+	select {
+	case err := <-s.results:
+		return nil, err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// deliver は、engine の次の受信に結果を渡します。戻った時点で、それより前の周回は終わっています。
+func (s *scriptedSubscription) deliver(t *testing.T, err error) {
+	t.Helper()
+
+	select {
+	case s.results <- err:
+	case <-time.After(sseReadTimeout):
+		t.Fatal("engine が次の受信へ進まなかった")
+	}
+}
+
 func newRevocationServer(t *testing.T) *revocationFixture {
 	t.Helper()
 
@@ -102,8 +137,9 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 	log := rttestkit.NewEventLog()
 	seedEvents(log, 1)
 
+	health := ucrealtime.NewHealth(log)
 	registry := stream.NewRegistry(ucrealtime.NewReplayer(log, tf), newSSESleeper(), logger, tf,
-		otelmetrics.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(log), stream.Settings{})
+		otelmetrics.NewNoopRealtimeMetrics(t), health, stream.Settings{})
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,
@@ -117,6 +153,8 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 		issuer:   ucrealtime.NewTicketIssuer(tickets, realtimesecret.New(), clk, tf),
 		revoker:  ucrealtime.NewAccessRevoker(tickets, fanoutToRegistry{registry: registry}, clk, tf),
 		registry: registry,
+		tickets:  tickets,
+		health:   health,
 		clk:      clk,
 		log:      log,
 	}
@@ -148,6 +186,68 @@ func (f *revocationFixture) issueFor(t *testing.T, subject string, destination r
 	require.NoError(t, err)
 
 	return view.Value
+}
+
+// runEngine は、本物の consumer engine を、この fixture の registry と health に繋いで回します。
+func (f *revocationFixture) runEngine(t *testing.T) *scriptedSubscription {
+	t.Helper()
+
+	tf := observability.NewNoopTracerFactory(t)
+	sub := &scriptedSubscription{results: make(chan error)}
+	engine := ctrlrealtime.NewEngine(ctrlrealtime.EngineDeps{
+		Sub:         sub,
+		Reprovision: ctrlrealtime.ReprovisionFunc(func(context.Context) error { return nil }),
+		Fanout:      f.health,
+		Wakeups:     f.registry,
+		Revocations: f.registry,
+		Reconciler:  stream.NewRevocationReconciler(f.registry, ucrealtime.NewRevocationChecker(f.tickets, tf)),
+		Clock:       f.clk,
+		Sleeper:     f.clk,
+		Logging:     logging.NewTestLogger(t),
+		Tracer:      tf,
+		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
+	}, ctrlrealtime.Settings{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = engine.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	return sub
+}
+
+// revokeUnnoticed は、subject を失効させますが、その通知はどこにも届きません。
+func (f *revocationFixture) revokeUnnoticed(t *testing.T, subject string) {
+	t.Helper()
+
+	revoker := ucrealtime.NewAccessRevoker(f.tickets, droppedNotifier{}, f.clk, observability.NewNoopTracerFactory(t))
+	require.NoError(t, revoker.Revoke(context.Background(), subject, streamTestDestination))
+}
+
+// open は、subject の ticket で 1 本繋ぎ、最初の event まで読みます。
+func (f *revocationFixture) open(t *testing.T, subject string) (*sseClient, string) {
+	t.Helper()
+
+	path := "/v1/streams/" + string(streamTestDestination) + "?ticket=" + f.issue(t, subject)
+	c, res := connectSSE(t, f.srv, path)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.Equal(t, "1", c.next().id)
+
+	return c, path
+}
+
+func requireStopped(t *testing.T, c *sseClient) {
+	t.Helper()
+
+	require.Equal(t, "control", c.next().event)
+	require.NotNil(t, c.lastControl)
+	require.Equal(t, "STOP", string(c.lastControl.Action))
 }
 
 func TestStreamRevocation_Integration(t *testing.T) {
@@ -203,6 +303,42 @@ func TestStreamRevocation_Integration(t *testing.T) {
 
 			_, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+fresh)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
+		})
+
+		t.Run("受信先が無い間に失効した接続は作り直した後に閉じ、ほかの接続は event を受け取り続ける", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRevocationServer(t)
+			sub := f.runEngine(t)
+			lost, lostPath := f.open(t, "subject-1")
+			kept, _ := f.open(t, "subject-2")
+			f.revokeUnnoticed(t, "subject-1")
+
+			sub.deliver(t, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable))
+
+			requireStopped(t, lost)
+			sub.deliver(t, nil)
+			_, again := connectSSE(t, f.srv, lostPath)
+			assert.Equal(t, http.StatusUnauthorized, again.StatusCode)
+			f.log.Seed(sseEvent(2))
+			f.registry.Wake(context.Background(), streamTestDestination, 2)
+			assert.Equal(t, "2", kept.next().id)
+		})
+
+		t.Run("作り直した直後に落ちた失効の通知は、時間を置いた照合で拾う", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRevocationServer(t)
+			sub := f.runEngine(t)
+			c, _ := f.open(t, "subject-1")
+			sub.deliver(t, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable))
+			sub.deliver(t, nil)
+			f.revokeUnnoticed(t, "subject-1")
+
+			f.passMinutes(t, 2)
+			sub.deliver(t, nil)
+
+			requireStopped(t, c)
 		})
 
 		t.Run("失効は subject と destination の組にだけ効く", func(t *testing.T) {

@@ -168,7 +168,9 @@ func Test_ticketService_Verify(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(
 				t,
-				rt.StreamGrant{Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7},
+				rt.StreamGrant{
+					Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7, IssuedAt: savedTicket().IssuedAt,
+				},
 				got,
 			)
 		})

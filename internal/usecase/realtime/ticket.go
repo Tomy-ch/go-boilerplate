@@ -45,8 +45,8 @@ type TicketIssuer interface {
 
 // TicketVerifier は、接続時に提示された ticket を検証します。
 type TicketVerifier interface {
-	// Verify は、生値の hash に対応する ticket が期限内にあり、destination が一致するときその束縛（StreamGrant）を
-	// 返します。無い・期限切れ・destination 違いはいずれも ErrTicketInvalid で、理由は区別しません（README）。
+	// Verify は、生値の hash に対応する ticket が期限内で失効しておらず、destination が一致するとき、
+	// その束縛（StreamGrant）を返します。無い・期限切れ・失効・destination 違いはいずれも ErrTicketInvalid で、理由は区別しません（README）。
 	// store が読めなければ apperror.ErrUnavailable です。
 	Verify(ctx context.Context, value string, destination rt.StreamID) (rt.StreamGrant, error)
 }
@@ -128,6 +128,7 @@ func (s *ticketService) Verify(ctx context.Context, value string, destination rt
 
 	return rt.StreamGrant{
 		Subject: ticket.Subject, Destination: ticket.Destination, Scope: ticket.Scope, InitialCursor: ticket.InitialCursor,
+		IssuedAt: ticket.IssuedAt,
 	}, nil
 }
 

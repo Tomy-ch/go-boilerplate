@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,9 @@ var (
 	// errRevalidated は、handler が載せた再検証の手段が実際に呼ばれたことを見分ける番兵です。
 	errRevalidated = xerrors.New("revalidated")
 )
+
+// grantIssuedAt は、grantFor の ticket の発行時刻です。
+var grantIssuedAt = time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
 
 // stubStreamer は、handler が渡した StreamRequest を捕まえる Streamer です。
 type stubStreamer struct {
@@ -66,7 +70,7 @@ func newContext(t *testing.T, target string, grant *rt.StreamGrant) *echo.Contex
 
 // grantFor は、stream-1 に束縛された検証済み ticket を返します。
 func grantFor() *rt.StreamGrant {
-	return &rt.StreamGrant{Subject: "subject-1", Destination: "stream-1", Scope: "read", InitialCursor: 3}
+	return &rt.StreamGrant{Subject: "subject-1", Destination: "stream-1", Scope: "read", InitialCursor: 3, IssuedAt: grantIssuedAt}
 }
 
 func TestBindHandler(t *testing.T) {
@@ -101,7 +105,7 @@ func Test_server_GetStream(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, streamer.got)
 			assert.Equal(t, StreamRequest{
-				Subject: "subject-1", Destination: "stream-1", Scope: "read", Cursor: 12, Resumed: true,
+				Subject: "subject-1", Destination: "stream-1", Scope: "read", IssuedAt: grantIssuedAt, Cursor: 12, Resumed: true,
 			}, *streamer.got)
 			// handler が張った span 付きの context が request に据え直され、その request が Streamer に渡ること。
 			assert.NotEqual(t, original, streamer.gotReq.Context())
