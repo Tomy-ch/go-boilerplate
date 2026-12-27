@@ -279,7 +279,7 @@ flowchart LR
 | **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / その SQS 実装 / dead-letter queue。 |
 | **redrive** | SQS が `maxReceiveCount` 超で自動的に DLQ へ送る IaC 設定。app の一般経路は FailureHandler。 |
 | **drain（`DrainTimeout`）** | 停止時は、まず受信を終える。未着手のメッセージは、poll loop と同じ key の先行が終わり次第、遅延なしの Nack を試みる。処理中の Handle は期限まで続け、通常どおり確定する。期限で Handle の context をキャンセルし、新しい確定の呼び出しは始めないため、確定していないものは再配送され得る。期限の前に始めた呼び出しは、broker に届いたかどうかが分からないことがある。キャンセルした long-poll を少しの間続ける broker では、差し戻したメッセージがそこへ渡ることがあり、そのメッセージは可視性が切れるのを待つ。 |
-| **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。 |
+| **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。アドレスは engine の開始より先に確保し、確保できなければ worker は起動に失敗して、受信を始めない。 |
 | **Settings** | engine-core の挙動設定（engine-local struct）。`config.WorkerConfig` から DI でマッピング。 |
 | **WorkerConfig** | engine-core 設定（broker 非依存、`WORKER_*`・`default` タグ付き）。broker 固有は adapter `Config`。 |
 | **traceparent / 継続** | W3C trace context。`Message.Attributes` から `Extract` して span を継続（D1）。 |

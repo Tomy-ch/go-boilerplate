@@ -22,7 +22,7 @@ Each file exposes a function returning `fx.Option` to register the necessary com
 |`RealtimeCleanupModule()`|`realtimecleanup.go`|The orphan-cleanup job, registered into `group:"jobs"` by this module rather than by `JobModule()`. The Realtime dependencies stay off the graph: the job receives a factory that builds them when it runs. Job profile only (`cmd job`)|
 |`SystemModule()`|`system.go`|BuildInfo (version / revision / build date)|
 |`UsecaseModule()`|`usecase.go`|Usecase implementation registration|
-|`WorkerModule()`|`worker.go`|Worker registration (`group:"workers"`) + Engine (`ProvideEngine`) + State + `WorkerMetrics` + queue-stats collector (`provideQueueStatsCollector`) + shutdown-grace validation (`ValidateShutdownGrace`) + Hook (`RegisterWorkerHooks`). No worker is registered by default|
+|`WorkerModule(grace)`|`worker.go`|Worker registration (`group:"workers"`) + Engine (`ProvideEngine`) + State + `WorkerMetrics` + queue-stats collector (`provideQueueStatsCollector`) + shutdown-grace validation (`ValidateShutdownGrace`) + Hook (`RegisterWorkerHooks`). No worker is registered by default|
 
 ### Subdirectories
 
