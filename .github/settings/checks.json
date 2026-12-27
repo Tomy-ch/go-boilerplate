@@ -98,6 +98,7 @@
     {
       "name": "commitlint",
       "workflow": "commitlint.yaml",
+      "removable": "同じ検査を doc-references の job が行う",
       "always": "検査の対象はコミットの文面で、どのパスの変更にも付いてくる",
       "skipUnfilteredRun": "pull request のコミットの範囲を見る"
     },
