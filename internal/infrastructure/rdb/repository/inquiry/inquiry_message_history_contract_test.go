@@ -157,7 +157,7 @@ func TestListCursorContract(t *testing.T) {
 			})
 		})
 
-		t.Run("ページの間に先頭へ移った行は次ページから消え、最初のページの位置からだけ辿れる", func(t *testing.T) {
+		t.Run("ページの間に先頭へ移った行は同じ境界の次ページから外れ、更新の位置は最初のページの位置より後ろになる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -193,8 +193,11 @@ func TestListCursorContract(t *testing.T) {
 				require.NoError(t, err)
 				secondPage, err := repo.ListForOperator(ctx, next)
 				require.NoError(t, err)
+				reread, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
+				require.NoError(t, err)
 
 				assert.Equal(t, []uuid.UUID{rest.ID()}, inquiryIDs(secondPage))
+				assert.Equal(t, []uuid.UUID{moved.ID()}, inquiryIDs(reread))
 				assert.Greater(t, raced, firstCursor)
 				assert.Equal(t, raced, secondCursor)
 			})

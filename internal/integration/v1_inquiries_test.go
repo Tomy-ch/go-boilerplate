@@ -99,6 +99,7 @@ func assertStreamCursor(t *testing.T, res *http.Response, want string) {
 
 	raw, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
 	res.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var body map[string]any
