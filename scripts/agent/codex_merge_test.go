@@ -41,15 +41,15 @@ esac
 `
 )
 
+// mergeRepoRe は、包みが merge する先。初期化の後の試験でも合うように、包みから読む。
+var mergeRepoRe = regexp.MustCompile(`(?m)^repo=(\S+)$`)
+
 // mergeFixture は、GBP を origin に持ち、base の先端を checkout したリポジトリ。
 type mergeFixture struct {
 	dir  string
 	repo string
 	env  []string
 }
-
-// mergeRepoRe は、包みが merge する先。初期化の後の試験でも合うように、包みから読む。
-var mergeRepoRe = regexp.MustCompile(`(?m)^repo=(\S+)$`)
 
 func newMergeFixture(t *testing.T) mergeFixture {
 	t.Helper()
