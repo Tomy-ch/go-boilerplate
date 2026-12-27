@@ -80,8 +80,7 @@ func (u *usecase) Withdraw(ctx context.Context, authn *authbd.Authn, id uuid.UUI
 		return err
 	}
 
-	// 退会は確定しているので、要求の取り消しや期限切れで失効を止めない。
-	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), immediateRevocationTimeout)
+	revokeCtx, cancel := immediateRevocationContext(ctx)
 	defer cancel()
 
 	if err := u.revocation.RevokeStreamAccess(revokeCtx, id); err != nil {
@@ -113,4 +112,23 @@ func (u *usecase) CompleteWithdrawal(ctx context.Context, params CompleteWithdra
 	})
 
 	return xerrors.Join(revokeErr, archiveErr)
+}
+
+// immediateRevocationContext は、退会の直後の失効に使う context を返します。
+// 退会は確定しているので、呼び出し元の取り消しは引き継ぎません。応答が要求の期限を越えないよう、
+// 呼び出し元の期限は引き継ぎ、immediateRevocationTimeout と早いほうで打ち切ります。
+func immediateRevocationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	detached := context.WithoutCancel(ctx)
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithTimeout(detached, immediateRevocationTimeout)
+	}
+
+	limited, cancelLimited := context.WithDeadline(detached, deadline)
+	revokeCtx, cancel := context.WithTimeout(limited, immediateRevocationTimeout)
+
+	return revokeCtx, func() {
+		cancel()
+		cancelLimited()
+	}
 }
