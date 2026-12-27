@@ -124,4 +124,5 @@ Remove this directory together with `scripts/app/gormgen/` and its row in the RE
 `txpoc/` and its entry in `scripts/lint/marker-baseline/baseline.json`, the `txpoc_*_test.go`
 files, `driver`'s measurement path, the `gormpoc.mk` targets, the PoC steps of `go-test.yaml`, and the `gormpoc/gen/`
 entry of `gormDAODirs` in `scripts/setup/replace-module` when the adopted wiring replaces the PoC. The generator in
-`daogen/` beside this directory, its output in `dao/gen/` and the GORM modules in `go.mod` stay.
+`daogen/` beside this directory, its output in `dao/gen/` and the GORM modules in `go.mod` stay. `go-test-txpoc-ci` is also the only CI run of the
+`internal/apperror` tests; move them to another step first.

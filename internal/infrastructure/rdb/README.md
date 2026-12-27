@@ -121,15 +121,17 @@ is migrated, it goes through `sqlc`.
 
 The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
 
-`make gen-dao` rebuilds both from the migrations, reading the `public` schema only. It fails on a column whose type
+`make gen-dao` rebuilds both from the migrations: every table of the default schema (`public`) except
+`schema_migrations`. It replaces `dao/gen/` as a whole, and only after everything has been generated; a failure leaves the
+previous output as it was. Keep hand-written files out of that directory. The command fails on a column whose type
 `daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes` when the generator's own choice would
-lose the value. It also fails on two tables that would get the same Go name, such as `item` and `items`. A failure
-leaves the previous output as it was. Files other than `*.gen.go` are left alone.
+lose the value. It also fails on two tables that would get the same Go name, such as `item` and `items`.
 
 Two properties of the generated models matter to a write:
 
 - A column default in the database is used only when the column is left out with `Omit`. Otherwise the Go zero value is
-  written, so that an explicit zero is never replaced by the default.
+  written, so that an explicit zero is never replaced by the default. Identity columns are the exception: a zero is left
+  out, and the database assigns the value.
 - `created_at` and `updated_at` are not filled in by GORM.
 
 ## driver

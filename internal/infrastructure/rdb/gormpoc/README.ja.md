@@ -123,4 +123,5 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 `scripts/app/` の README のその行、`scripts/lint/gormpoc-typecheck/` と `scripts/lint/` の README のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
 その行、`txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、
 `scripts/setup/replace-module` の `gormDAODirs` のうち `gormpoc/gen/` の項目と一緒に削除します。隣の生成器（`daogen/`）と
-その出力（`dao/gen/`）、`go.mod` の GORM のモジュールは残します。
+その出力（`dao/gen/`）、`go.mod` の GORM のモジュールは残します。CI で `internal/apperror` の試験を実行しているのは
+`go-test-txpoc-ci` だけなので、先に別の手順へ移してください。

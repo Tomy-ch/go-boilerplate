@@ -3,14 +3,13 @@ package daogen
 
 import (
 	"fmt"
-	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/driver/postgres"
@@ -26,17 +25,17 @@ const (
 	modelPackage = "model"
 )
 
+// DB と表が、生成できる状態でないときのエラーです。
 var (
 	// ErrOpen の原因には接続文字列が入り得るため、含めません。
 	ErrOpen         = xerrors.New("failed to open database")
 	ErrMissingTable = xerrors.New("a system table is missing; apply the migrations first")
 	ErrUnknownType  = xerrors.New("a column has a type the generator does not map")
-	ErrGenerate     = xerrors.New("failed to generate")
 	ErrNameConflict = xerrors.New("tables would be generated under the same name")
 )
 
-// Run は、dbCfg の DB の既定のスキーマの表を読み、outDir の下の system と app の生成物を作り直します。
-// 表が無くなった生成物は残しません。失敗したときは、outDir の生成物を呼ぶ前の内容に戻します。
+// Run は、dbCfg の DB の既定のスキーマの表を読み、空の outDir の下の system と app に、model と DAO を書きます。
+// 失敗すると、書きかけのファイルが残ることがあります。
 func Run(dbCfg *config.DatabaseConfig, outDir string) error {
 	db, err := open(dbCfg)
 	if err != nil {
@@ -73,93 +72,32 @@ func generate(db *gorm.DB, outDir string) error {
 	if err := checkTypes(db, tables); err != nil {
 		return err
 	}
-	groups := map[string][]string{}
 	for name, tables := range byName {
-		if err := checkNames(db, tables); err != nil {
+		if len(tables) == 0 {
+			continue
+		}
+		dir := filepath.Join(outDir, name)
+		if err := Write(db, dir, tables); err != nil {
 			return err
 		}
-		groups[filepath.Join(outDir, name)] = tables
-	}
-	return replace(groups, func(dir string, tables []string) error { return Write(db, dir, tables) })
-}
-
-// replace は、groups のディレクトリごとに、生成物を消してから write を呼びます。
-// 途中で失敗したら、すべてのディレクトリの生成物を元に戻します。
-func replace(groups map[string][]string, write func(dir string, tables []string) error) error {
-	before, err := readGenerated(groups)
-	if err != nil {
-		return err
-	}
-	for _, dir := range slices.Sorted(maps.Keys(groups)) {
-		if err := rewrite(dir, groups[dir], write); err != nil {
-			return xerrors.Join(err, restore(groups, before))
+		if err := checkFiles(dir, len(tables)); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func rewrite(dir string, tables []string, write func(dir string, tables []string) error) error {
-	if err := removeGenerated(dir); err != nil {
-		return err
-	}
-	if len(tables) == 0 {
-		return nil
-	}
-	var err error
-	func() {
-		// GORM Gen は、ファイルを書けないと panic する。
-		defer func() {
-			if cause := recover(); cause != nil {
-				err = xerrors.Wrap(ErrGenerate, fmt.Sprint(cause))
-			}
-		}()
-		err = write(dir, tables)
-	}()
-	return err
-}
-
-func readGenerated(groups map[string][]string) (map[string][]byte, error) {
-	files := map[string][]byte{}
-	for dir := range groups {
-		paths, err := generatedFiles(dir)
+// checkFiles は、表ごとのファイルがそろっているかを調べます。GORM Gen は、型かファイルの名前が重なる表の片方を、黙って捨てます。
+func checkFiles(dir string, tables int) error {
+	// query には、全体をまとめるファイルが 1 つ加わる。
+	for pkg, want := range map[string]int{modelPackage: tables, queryPackage: tables + 1} {
+		files, err := fs.OS{}.Glob(filepath.Join(dir, pkg, "*.gen.go"))
 		if err != nil {
-			return nil, err
+			return xerrors.Wrap(err, "failed to list generated files")
 		}
-		for _, path := range paths {
-			content, err := os.ReadFile(path) //nolint:gosec // 出力先で見つけた生成物だけを読む
-			if err != nil {
-				return nil, xerrors.Wrap(err, "failed to read a generated file")
-			}
-			files[path] = content
+		if len(files) != want {
+			return xerrors.Wrap(ErrNameConflict, fmt.Sprintf("%s: %d files, want %d", filepath.Join(dir, pkg), len(files), want))
 		}
-	}
-	return files, nil
-}
-
-func restore(groups map[string][]string, files map[string][]byte) error {
-	for dir := range groups {
-		if err := removeGenerated(dir); err != nil {
-			return err
-		}
-	}
-	for path, content := range files {
-		if err := os.WriteFile(path, content, 0o600); err != nil {
-			return xerrors.Wrap(err, "failed to restore a generated file")
-		}
-	}
-	return nil
-}
-
-// checkNames は、生成する型かファイルの名前が重なる表があれば失敗します。GORM Gen は、重なると片方を黙って捨てます。
-func checkNames(db *gorm.DB, tables []string) error {
-	// 集約のファイルの名前。
-	seen := map[string]string{"Query": "query.gen.go"}
-	for _, table := range tables {
-		name := db.NamingStrategy.SchemaName(table)
-		if other, ok := seen[name]; ok {
-			return xerrors.Wrap(ErrNameConflict, other+", "+table)
-		}
-		seen[name] = table
 	}
 	return nil
 }
@@ -195,8 +133,9 @@ func split(tables []string) (map[string][]string, error) {
 // checkTypes は、Go の型を確かめていない型の列があれば失敗します。確かめずに生成すると、文字列などになって値が落ちます。
 func checkTypes(db *gorm.DB, tables []string) error {
 	var unknown []string
-	if err := db.Raw(`SELECT table_name || '.' || column_name || ' ' || udt_name FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name IN ? AND (udt_schema <> 'pg_catalog' OR udt_name NOT IN ?) ORDER BY 1`,
+	if err := db.Raw(`SELECT table_name || '.' || column_name || ' ' || coalesce(domain_name, udt_name) FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name IN ?
+	AND (domain_name IS NOT NULL OR udt_schema <> 'pg_catalog' OR udt_name NOT IN ?) ORDER BY 1`,
 		tables, []string{
 			"bool", "bytea", "int2", "int4", "int8", "jsonb", "numeric", "text", "timestamptz", "uuid", "varchar",
 		}).Scan(&unknown).Error; err != nil {
@@ -206,29 +145,4 @@ WHERE table_schema = current_schema() AND table_name IN ? AND (udt_schema <> 'pg
 		return xerrors.Wrap(ErrUnknownType, strings.Join(unknown, ", "))
 	}
 	return nil
-}
-
-func removeGenerated(dir string) error {
-	paths, err := generatedFiles(dir)
-	if err != nil {
-		return err
-	}
-	for _, path := range paths {
-		if err := os.Remove(path); err != nil {
-			return xerrors.Wrap(err, "failed to remove a generated file")
-		}
-	}
-	return nil
-}
-
-func generatedFiles(dir string) ([]string, error) {
-	var files []string
-	for _, pkg := range []string{modelPackage, queryPackage} {
-		paths, err := filepath.Glob(filepath.Join(dir, pkg, "*.gen.go"))
-		if err != nil {
-			return nil, xerrors.Wrap(err, "failed to list generated files")
-		}
-		files = append(files, paths...)
-	}
-	return files, nil
 }

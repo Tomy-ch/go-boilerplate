@@ -2,36 +2,80 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+const (
+	oldFile = "app/model/old.gen.go"
+	newFile = "app/model/new.gen.go"
+)
+
+func put(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// newOutDir は、前の生成物が 1 つある出力先を返します。
+func newOutDir(t *testing.T) string {
+	t.Helper()
+	outDir := filepath.Join(t.TempDir(), "gen")
+	put(t, outDir, oldFile, "old")
+	return outDir
+}
+
+// files は、出力先の親の下にあるファイルを返します。片付け残しがあれば、それも含みます。
+func files(t *testing.T, outDir string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	root := filepath.Dir(outDir)
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(root, path)
+		got[name] = string(content)
+		return err
+	}))
+	return got
+}
 
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	errFailed := xerrors.New("password=leaked")
 	loaded := func() (*config.Config, error) { return config.MockConfigForTest(t), nil }
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("設定の DB から DAO の場所へ生成し、0 を返す", func(t *testing.T) {
+		t.Run("設定の DB から生成して出力先を入れ替え、0 を返す", func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			var name, out string
+			var name string
+			outDir := newOutDir(t)
 
-			code := run(&stderr, loaded, func(dbCfg *config.DatabaseConfig, outDir string) error {
-				name, out = dbCfg.DBName(), outDir
+			code := run(&stderr, outDir, loaded, func(dbCfg *config.DatabaseConfig, dir string) error {
+				name = dbCfg.DBName()
+				put(t, dir, newFile, "new")
 				return nil
 			})
 
 			assert.Equal(t, 0, code)
 			assert.Equal(t, config.NewDatabaseConfig(config.MockConfigForTest(t)).DBName(), name)
-			assert.Equal(t, "internal/infrastructure/rdb/dao/gen", out)
+			assert.Equal(t, map[string]string{"gen/" + newFile: "new"}, files(t, outDir))
 			assert.Empty(t, stderr.String())
 		})
 	})
@@ -44,7 +88,8 @@ func Test_run(t *testing.T) {
 			var stderr bytes.Buffer
 			called := false
 
-			code := run(&stderr, func() (*config.Config, error) { return nil, errFailed },
+			code := run(&stderr, newOutDir(t),
+				func() (*config.Config, error) { return nil, xerrors.New("password=leaked") },
 				func(*config.DatabaseConfig, string) error { called = true; return nil })
 
 			assert.Equal(t, 1, code)
@@ -55,12 +100,142 @@ func Test_run(t *testing.T) {
 		t.Run("生成に失敗したら、理由を書いて 1 を返す", func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			errGenerate := xerrors.New("generate failed")
 
-			code := run(&stderr, loaded, func(*config.DatabaseConfig, string) error { return errGenerate })
+			code := run(&stderr, newOutDir(t), loaded,
+				func(*config.DatabaseConfig, string) error { return xerrors.New("generate failed") })
 
 			assert.Equal(t, 1, code)
 			assert.Equal(t, "generate failed\n", stderr.String())
+		})
+	})
+}
+
+func Test_rebuild(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("import を出力先のものに直し、前の生成物を残さない", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			require.NoError(t, rebuild(outDir, func(dir string) error {
+				put(t, dir, newFile, `import "m/`+filepath.Base(filepath.Dir(dir))+`/gen/app/model"`)
+				return nil
+			}))
+			assert.Equal(t, map[string]string{"gen/" + newFile: `import "m/gen/app/model"`}, files(t, outDir))
+		})
+
+		t.Run("出力先が無くても作る", func(t *testing.T) {
+			t.Parallel()
+			outDir := filepath.Join(t.TempDir(), "dao", "gen")
+			require.NoError(t, rebuild(outDir, func(dir string) error { put(t, dir, newFile, "new"); return nil }))
+			assert.Equal(t, map[string]string{"gen/" + newFile: "new"}, files(t, outDir))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		before := map[string]string{"gen/" + oldFile: "old"}
+
+		t.Run("書きかけで失敗したら、前の生成物をそのまま残す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			errGenerate := xerrors.New("generate failed")
+			require.ErrorIs(t, rebuild(outDir, func(dir string) error {
+				put(t, dir, newFile, "partial")
+				return errGenerate
+			}), errGenerate)
+			assert.Equal(t, before, files(t, outDir))
+		})
+
+		t.Run("書きかけで panic しても、前の生成物をそのまま残す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			assert.Panics(t, func() {
+				_ = rebuild(outDir, func(dir string) error {
+					put(t, dir, newFile, "partial")
+					panic("disk full")
+				})
+			})
+			assert.Equal(t, before, files(t, outDir))
+		})
+
+		t.Run("何も生成しなければ失敗し、前の生成物をそのまま残す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			require.Error(t, rebuild(outDir, func(string) error { return nil }))
+			assert.Equal(t, before, files(t, outDir))
+		})
+
+		t.Run("出力先の親を作れなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			put(t, root, "file", "")
+			require.ErrorContains(t, rebuild(filepath.Join(root, "file", "gen"), nil), "failed to create the output parent")
+		})
+	})
+}
+
+func Test_moveImports(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作業ディレクトリの名前だけを除く", func(t *testing.T) {
+			t.Parallel()
+			outDir := filepath.Join(t.TempDir(), "gen")
+			put(t, outDir, newFile, "m/tmp-1/gen m/tmp-12/gen")
+			require.NoError(t, moveImports(outDir, "tmp-1"))
+			assert.Equal(t, map[string]string{"gen/" + newFile: "m/gen m/tmp-12/gen"}, files(t, outDir))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, moveImports(filepath.Join(t.TempDir(), "none"), "tmp-1"), "failed to read the generated files")
+		})
+	})
+}
+
+func Test_swap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新しいものを置き、前のものを消す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			next := outDir + "-next"
+			put(t, next, newFile, "new")
+			require.NoError(t, swap(outDir, next, outDir+"-old"))
+			assert.Equal(t, map[string]string{"gen/" + newFile: "new"}, files(t, outDir))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新しいものを置けなければ、前のものを戻す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			require.ErrorContains(t, swap(outDir, outDir+"-none", outDir+"-old"), "failed to put the new output")
+			assert.Equal(t, map[string]string{"gen/" + oldFile: "old"}, files(t, outDir))
+		})
+
+		t.Run("前のものを退避できなければ、入れ替えない", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			next := outDir + "-next"
+			put(t, next, newFile, "new")
+			require.ErrorContains(t, swap(outDir, next, filepath.Join(outDir, "inside")), "failed to move the previous output")
+			assert.Contains(t, files(t, outDir), "gen/"+oldFile)
 		})
 	})
 }
