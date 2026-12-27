@@ -437,11 +437,12 @@ func TestRealtimeMetrics_RecoveryExecuted(t *testing.T) {
 			rm, rec := newRecordedRealtimeMetrics(t)
 
 			rm.RecoveryExecuted(context.Background(), "ok")
+			rm.RecoveryExecuted(context.Background(), "ok")
 			rm.RecoveryExecuted(context.Background(), "error")
 
 			assert.Equal(t, `realtime.recovery.executions
   {result=STRING:"error"} value=1
-  {result=STRING:"ok"} value=1
+  {result=STRING:"ok"} value=2
 `, metrics.RenderPoints(t, rec))
 		})
 	})

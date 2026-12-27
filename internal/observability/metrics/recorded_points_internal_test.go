@@ -40,9 +40,10 @@ func TestRenderPoints(t *testing.T) {
 
 			hm.RecordRetry(context.Background(), "outbox bounds=[1] buckets=[2]")
 			hm.RecordLatencyMs(context.Background(), "outbox bounds=[1] buckets=[2]", 12.5)
+			hm.RecordLatencyMs(context.Background(), "outbox bounds=[1] buckets=[2]", 7.5)
 
 			assert.Equal(t, `httpclient.request_latency_ms
-  {downstream=STRING:"outbox bounds=[1] buckets=[2]"} count=1 sum=12.5 min=12.5 max=12.5
+  {downstream=STRING:"outbox bounds=[1] buckets=[2]"} count=2 sum=20 min=7.5 max=12.5
 httpclient.retries
   {downstream=STRING:"outbox bounds=[1] buckets=[2]"} value=1
 `, RenderPoints(t, rec))
