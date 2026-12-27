@@ -349,7 +349,7 @@ WITH 句
 
 - インターフェイスは`Usecase`（例：`user.Usecase`）で統一。
 - インスタンスの生成関数名は `New` で統一し、[di/module/usecase.go](../di/module/usecase.go) で登録する。
-- 依存を引数に並べるには長すぎるコンストラクタ（上限は [`docs/rules.md`](../../docs/rules.md#function-signature-rules) の *Function Signature Rules*）は、依存を 1 つの `Deps` で受け取る。`di/module/usecase.go` には、`Deps` を埋める provider を登録する。
+- 依存を引数に並べるには長すぎるコンストラクタ（上限は [`docs/rules.md`](../../docs/rules.md#function-signature-rules) の *Function Signature Rules*）は、依存を 1 つの `Deps` で受け取る。`di/module/usecase.go` には、`New` の代わりに、`Deps` を埋める provider を登録する。
 
   ```go
   // internal/usecase/<package>

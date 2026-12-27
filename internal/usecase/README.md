@@ -335,7 +335,7 @@ since that is the only place a reader can see what was left out.
 
 - Interface name should be unified as `Usecase` (e.g., `user.Usecase`).
 - Constructor should be named `New`, registered in `di/module/usecase.go`.
-- A constructor too long to list its dependencies (the limit is *Function Signature Rules* in [`docs/rules.md`](../../docs/rules.md#function-signature-rules)) takes them as one `Deps` struct, and `di/module/usecase.go` registers a provider that fills it:
+- A constructor too long to list its dependencies (the limit is *Function Signature Rules* in [`docs/rules.md`](../../docs/rules.md#function-signature-rules)) takes them as one `Deps` struct, and `di/module/usecase.go` registers, in place of `New`, a provider that fills it:
 
   ```go
   // internal/usecase/<package>
