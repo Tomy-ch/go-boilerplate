@@ -152,11 +152,11 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("イベント種別が空なら送信前にエラーにする", func(t *testing.T) {
 			t.Parallel()
-			// SQS は空値の属性を拒むため、送っても必ず失敗する。relay が同じ行を延々と再送しないよう手前で弾く。
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 
@@ -164,6 +164,7 @@ func Test_publisher_Publish(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrMissingEventType)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("MessageAttributes が上限を超えたら送信前にエラーにする", func(t *testing.T) {
@@ -185,6 +186,7 @@ func Test_publisher_Publish(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrTooManyAttributes)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("ctx キャンセルを ErrCanceled へ正規化する", func(t *testing.T) {
@@ -201,6 +203,7 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
 		})
 	})
 }

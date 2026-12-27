@@ -47,8 +47,10 @@ row that produced the body.
 SQS accepts at most ten message attributes, and the two reserved ones occupy two of them. A message that
 would exceed the limit is rejected before the send with `ErrTooManyAttributes` rather than trimmed:
 which headers survived a trim would follow Go's map iteration order, so a lost `traceparent` would
-be neither reproducible nor visible. The relay records the error on the outbox row and the message
-goes dead once it runs out of attempts, which is the correct end for a payload no queue will take.
+be neither reproducible nor visible. A message with no event type is rejected before the send too, with
+`ErrMissingEventType`. The stored row decides both outcomes, so a resend cannot change them: both errors
+carry `apperror.ErrPermanent`, and the relay records the reason and marks the row `dead` on the first
+failure ([ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
 The limit is SQS's own, so it stays here — `publisher.Message` carries no attribute count.
 
 `NewClient` builds the client; swapping endpoint and credentials is enough to target ElasticMQ,

@@ -43,9 +43,11 @@ SQS 自身の `MessageId` は broker が採番し再 publish のたびに変わ�
 
 SQS のメッセージ属性は最大 10 件で、うち 2 件は予約属性が占めます。超過するメッセージは
 切り詰めずに、送信前に `ErrTooManyAttributes` で弾きます。切り詰めるとどのヘッダが残るかが Go の
-map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。relay がエラーを
-outbox 行へ記録し、試行回数を使い切った時点で dead になります。どのキューも受け取らない
-ペイロードの終わり方として、これが正しい。この上限は SQS 固有なのでここに留め、
+map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。イベント種別の無い
+メッセージも、送信前に `ErrMissingEventType` で弾きます。どちらになるかは保存済みの行だけで決まり、
+送り直しても結果は変わりません。そのため両方のエラーが `apperror.ErrPermanent` を持ち、relay は
+最初の失敗で理由を記録して行を `dead` にします
+（[ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）。この上限は SQS 固有なのでここに留め、
 `publisher.Message` は属性数を持ちません。
 
 クライアントの生成は `NewClient` が担い、endpoint と資格情報の差し替えだけで ElasticMQ・LocalStack・
