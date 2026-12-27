@@ -29,6 +29,9 @@ One directory per subcommand, named after it, paired with the `cmd/<name>.go` th
 The pairing is the point: `cmd/` stays a Cobra shell with a composition root and is excluded from
 coverage, while the testable core lives here and is covered like any other package.
 
+[`stopgrace/`](stopgrace/README.md) is the exception: it is not a command but the stop grace that
+`serve` and `worker` share.
+
 `registerCommands` in `cmd/commands.go` registers all subcommands to the Cobra root command.
 
 ## Design Policy

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	cliserver "go-boilerplate/internal/cli/server"
+	"go-boilerplate/internal/cli/stopgrace"
 	config "go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/server/hook"
@@ -37,7 +38,7 @@ func TestNewApplicationCore(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(&config.Config{}, cliserver.NewStopGrace(time.Minute)), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(&config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
@@ -57,7 +58,7 @@ func TestNewApplicationCore(t *testing.T) {
 			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
 				loadConfig(t),
-				cliserver.NewStopGrace(time.Minute),
+				stopgrace.New(time.Minute),
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
 				fx.Populate(&serverCfg),
@@ -85,7 +86,7 @@ func TestNewApplicationCore(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
 
-			grace := cliserver.NewStopGrace(time.Minute)
+			grace := stopgrace.New(time.Minute)
 
 			require.ErrorIs(t, startWithMockedDB(t, grace), syscall.EADDRINUSE)
 			require.Error(t, grace.StopRequested())
@@ -95,7 +96,7 @@ func TestNewApplicationCore(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
 
-			grace := cliserver.NewStopGrace(time.Minute)
+			grace := stopgrace.New(time.Minute)
 			grace.Begin()
 
 			assert.Equal(t, grace.StopRequested(), startWithMockedDB(t, grace))
@@ -104,7 +105,7 @@ func TestNewApplicationCore(t *testing.T) {
 }
 
 // startWithMockedDB は、DB をモックに差し替えた本番のグラフを起動し、その結果を返します。
-func startWithMockedDB(t *testing.T, grace *cliserver.StopGrace) error {
+func startWithMockedDB(t *testing.T, grace *stopgrace.Grace) error {
 	t.Helper()
 
 	ctrl := gomock.NewController(t)
@@ -214,7 +215,7 @@ func Test_serveBaseOptions(t *testing.T) {
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。
 			cfg := &config.Config{}
-			grace := cliserver.NewStopGrace(time.Minute)
+			grace := stopgrace.New(time.Minute)
 			assert.NotEmpty(t, serveBaseOptions(cfg, grace))
 			assert.Len(t, applicationCoreOptions(cfg, grace), len(serveBaseOptions(cfg, grace))+len(serveRealtimeOptions()))
 		})
@@ -293,7 +294,7 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(&config.Config{}, cliserver.NewStopGrace(time.Minute)), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(&config.Config{}, stopgrace.New(time.Minute)), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
@@ -321,7 +322,7 @@ func TestServeStopGrace(t *testing.T) {
 
 	// closeDependency は、serve の起動フックより先に登録される停止フック（DB の close に当たる）です。
 	newApp := func(
-		t *testing.T, stopGrace *cliserver.StopGrace, closeDependency func(context.Context) error, provisioners ...hook.Provisioner,
+		t *testing.T, stopGrace *stopgrace.Grace, closeDependency func(context.Context) error, provisioners ...hook.Provisioner,
 	) *fx.App {
 		t.Helper()
 
@@ -345,7 +346,7 @@ func TestServeStopGrace(t *testing.T) {
 			}),
 		)
 	}
-	run := func(ctx context.Context, stopGrace *cliserver.StopGrace, app *fx.App) error {
+	run := func(ctx context.Context, stopGrace *stopgrace.Grace, app *fx.App) error {
 		start, stop := NewApplicationServer(app)
 
 		return cliserver.RunServer(ctx, stopGrace, cliserver.AppFuncs{Start: start, Stop: stop})
@@ -363,7 +364,7 @@ func TestServeStopGrace(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 
 				var stopped []string
-				stopGrace := cliserver.NewStopGrace(grace)
+				stopGrace := stopgrace.New(grace)
 				app := newApp(t, stopGrace, func(ctx context.Context) error {
 					stopped = append(stopped, "fx")
 
@@ -397,7 +398,7 @@ func TestServeStopGrace(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				closed := false
-				stopGrace := cliserver.NewStopGrace(grace)
+				stopGrace := stopgrace.New(grace)
 				app := newApp(t, stopGrace, func(context.Context) error {
 					time.Sleep(time.Second)
 					closed = true
@@ -423,7 +424,7 @@ func TestServeStopGrace(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				tornDown, closed := false, false
-				stopGrace := cliserver.NewStopGrace(grace)
+				stopGrace := stopgrace.New(grace)
 				app := newApp(t, stopGrace, func(ctx context.Context) error { closed = true; return ctx.Err() }, hook.Provisioner{
 					Name:      "inbox",
 					Provision: func(context.Context) error { signal(); return nil },
@@ -441,7 +442,7 @@ func TestServeStopGrace(t *testing.T) {
 		t.Run("起動の途中のシグナルで起動をやめた後の、参加者の片付けと Fx の停止フックの失敗をどちらも返す", func(t *testing.T) {
 			t.Parallel()
 
-			stopGrace := cliserver.NewStopGrace(grace)
+			stopGrace := stopgrace.New(grace)
 			app := newApp(t, stopGrace, func(context.Context) error { return errClose }, hook.Provisioner{
 				Name:      "inbox",
 				Provision: func(context.Context) error { stopGrace.Begin(); return nil },
@@ -461,7 +462,7 @@ func TestServeStopGrace(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				release := make(chan struct{})
 				begin := time.Now()
-				stopGrace := cliserver.NewStopGrace(grace)
+				stopGrace := stopgrace.New(grace)
 				app := newApp(t, stopGrace, func(context.Context) error { <-release; return nil }, hook.Provisioner{
 					Name:      "inbox",
 					Provision: func(context.Context) error { signal(); time.Sleep(startup); return nil },
@@ -484,7 +485,7 @@ func TestServeStopGrace(t *testing.T) {
 				release := make(chan struct{})
 				closeStarted := make(chan time.Duration, 1)
 				begin := time.Now()
-				stopGrace := cliserver.NewStopGrace(grace)
+				stopGrace := stopgrace.New(grace)
 				app := newApp(t, stopGrace, func(context.Context) error {
 					closeStarted <- time.Since(begin)
 					<-release

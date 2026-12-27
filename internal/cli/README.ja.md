@@ -29,6 +29,8 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 この対応こそが要点である。`cmd/` は Cobra の殻と合成ルートに留めてカバレッジ対象から外し、テスト可能な
 中身はこちらに置いて他のパッケージと同様に計測する。
 
+例外は [`stopgrace/`](stopgrace/README.ja.md) である。コマンドではなく、`serve` と `worker` が共有する停止の猶予を置く。
+
 `cmd/commands.go` の `registerCommands` で全サブコマンドを Cobra のルートコマンドに登録します。
 
 ## 設計方針
