@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest // SetUpConfig は os.Setenv でグローバル環境を変更するため並列化不可
 func TestSetUpConfig(t *testing.T) {
 	restoreEnvAfterTest(t)
 

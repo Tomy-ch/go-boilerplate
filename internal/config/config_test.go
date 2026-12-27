@@ -295,7 +295,7 @@ func TestNew(t *testing.T) {
 
 			embeddedAppEnv = EnvDevelopment
 			rejected, err := New()
-			assert.Nil(t, rejected)
+			assert.Zero(t, rejected)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 		})
 

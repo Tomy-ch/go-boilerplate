@@ -38,6 +38,7 @@ func TestConfigModule(t *testing.T) {
 			app := fx.New(
 				ConfigModule(cfg),
 				fx.Invoke(func(mine config.ServerConfig) {
+					assert.Equal(t, 18080, mine.Port())
 					mine = config.ServerConfig{}
 					assert.Zero(t, mine.Port())
 				}),

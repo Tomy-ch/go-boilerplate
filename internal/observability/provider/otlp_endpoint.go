@@ -45,15 +45,15 @@ var (
 var (
 	tracesSignal = otlpSignal{
 		exporterEnv: "OBS_TRACES_EXPORTER", path: otlpTracesPath,
-		enabled: (config.ObservabilityConfig).TracesEnabled, exporter: (config.ObservabilityConfig).TracesExporter,
+		enabled: config.ObservabilityConfig.TracesEnabled, exporter: config.ObservabilityConfig.TracesExporter,
 	}
 	metricsSignal = otlpSignal{
 		exporterEnv: "OBS_METRICS_EXPORTER", path: otlpMetricsPath,
-		enabled: (config.ObservabilityConfig).MetricsEnabled, exporter: (config.ObservabilityConfig).MetricsExporter,
+		enabled: config.ObservabilityConfig.MetricsEnabled, exporter: config.ObservabilityConfig.MetricsExporter,
 	}
 	logsSignal = otlpSignal{
 		exporterEnv: "OBS_LOGS_EXPORTER", path: otlpLogsPath,
-		enabled: (config.ObservabilityConfig).LogsEnabled, exporter: (config.ObservabilityConfig).LogsExporter,
+		enabled: config.ObservabilityConfig.LogsEnabled, exporter: config.ObservabilityConfig.LogsExporter,
 	}
 )
 
