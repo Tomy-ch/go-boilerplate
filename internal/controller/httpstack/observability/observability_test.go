@@ -245,6 +245,19 @@ func TestMiddleware_ResponseStatus(t *testing.T) {
 			assert.Equal(t, metricsOf("503"), got.metrics)
 		})
 
+		t.Run("後段がdeadlineの無いcontextに差し替えてもdeadline超過を503で記録する", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			got := serve(t, func(c *echo.Context) error {
+				c.SetRequest(c.Request().WithContext(context.WithoutCancel(c.Request().Context())))
+
+				return context.DeadlineExceeded
+			}, timeout.Middleware(time.Minute))
+
+			assert.Equal(t, http.StatusServiceUnavailable, got.code)
+			assert.Equal(t, "503", statusIn(t, got.span))
+			assert.Equal(t, metricsOf("503"), got.metrics)
+		})
+
 		t.Run("エラー範囲外のHTTPErrorResponseは組み立て直した応答のステータスで記録する", func(t *testing.T) {
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
 			got := serve(t, failWith(&response.HTTPErrorResponse{
