@@ -316,6 +316,29 @@ func Test_errorSanitizingBody_Close(t *testing.T) {
 	})
 }
 
+func TestPlaintextResponseErrorPerPhase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("平文の応答を示すエラーは、送信では同じ値を返し、本文では固定の文に替える", func(t *testing.T) {
+			t.Parallel()
+
+			plaintext := tls.RecordHeaderError{Msg: peerText, RecordHeader: [5]byte{'H', 'T', 'T', 'P', '/'}}
+
+			resp, sendErr := errorSanitizingRoundTripper{inner: respondRoundTripper{err: plaintext}}.RoundTrip(nil)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			_, readErr := errorSanitizingBody{inner: failingBody{err: plaintext}}.Read(nil)
+
+			assert.Equal(t, plaintext, sendErr)
+			require.EqualError(t, readErr, "tls: invalid record header")
+		})
+	})
+}
+
 func Test_isPlaintextResponse(t *testing.T) {
 	t.Parallel()
 
@@ -331,7 +354,6 @@ func Test_isPlaintextResponse(t *testing.T) {
 			assert.False(t, isPlaintextResponse(xerrors.Wrap(plaintext, "dial")))
 			assert.False(t, isPlaintextResponse(tls.RecordHeaderError{Msg: peerText}))
 			assert.False(t, isPlaintextResponse(errTestRoundTrip))
-			assert.NotEqual(t, error(plaintext), SafeTransportError(plaintext))
 		})
 	})
 }

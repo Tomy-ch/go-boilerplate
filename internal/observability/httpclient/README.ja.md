@@ -40,7 +40,9 @@
   どの場合も、AWS SDK が再試行の判断に使う語は残します。DNS で引けなかった名前と、
   証明書の中の名前は出しません。`errors.Is` と `errors.As` は、`pkg/xerrors` の規則で元のエラーに
   尋ねます。span の `error.type` は、元のエラーと同じです。
-  元のエラーは `Unwrap` ではたどれません。`101` の応答の本文は、そのまま返します。
+  元のエラーは `Unwrap` ではたどれません。TLS の相手が平文の HTTP で答えたことを示すエラーは、送信の
+  失敗では同じ値のまま返すので、`net/http` が `http.ErrSchemeMismatch` に替えられます。本文の読み取りでは
+  固定の文にします。`101` の応答の本文は、そのまま返します。
 - `ContextWithTracePropagation(ctx, enabled)` — この呼び出しで `traceparent` / `baggage` を
   outgoing リクエストへ注入するかの呼び出し単位トグル（`false` で信頼できない downstream への
   伝搬を抑止）。
@@ -54,7 +56,7 @@
 - `allowPrivateNetwork` は、このクライアントの全リクエストに適用されます。値の異なるクライアントで、1 つのトランスポートを共有できます。
 - 追従するのは、メソッドと本文を保つ `307` と `308` だけです。ほかの `3xx` と、続けて 10 回目になる転送は、そのまま返します。転送先にも同じ宛先の検査が効きます。
 - 別のホストへの転送では、AWS SDK が既定で使うクライアントと同じヘッダを外します。SDK の一覧が変わると `Test_sensitiveRedirectHeaders` が失敗します。
-- 送信の口は `Do` だけです。返す `*url.Error` の URL には、クエリ・userinfo・フラグメントがありません（`RedactURLError`、`RedactURL`）。部分の境目が決まらない URL と、host の無い URL は、全体を `upstream` にします。原因は `SafeTransportError` を通すので、SDK の再試行の判断は変わりません。
+- 送信の口は `Do` だけです。返す `*url.Error` の URL には、クエリ・userinfo・フラグメントがありません（`RedactURLError`）。部分の境目が決まらない URL と、host の無い URL は、全体を `upstream` にします。原因は `SafeTransportError` を通すので、SDK の再試行の判断は変わりません。設定や応答からそのまま取った URL には、`RedactURL` を使います。
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` は span を出しません。DI グラフを組まない CLI 用です。ガードは有効なままです。
 
 ## テストサポート

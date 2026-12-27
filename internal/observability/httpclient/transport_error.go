@@ -56,6 +56,7 @@ var (
 )
 
 // errorSanitizingRoundTripper は、送信と応答の本文の読み取りのエラーを、SafeTransportError を通して返します。
+// 平文の応答を示すエラーだけは、送信の失敗のとき、同じ値のまま返します（isPlaintextResponse）。
 type errorSanitizingRoundTripper struct {
 	inner http.RoundTripper
 }

@@ -46,6 +46,7 @@ type urlSecretRestoringRoundTripper struct {
 }
 
 // RedactURLError は、err の URL からクエリ・userinfo・フラグメントを除いた新しい *url.Error を返します。
+// URL は、net/http がパスワードを伏せたものです。userinfo の終わりが決まらなければ、全体を「upstream」にします。
 // 原因は SafeTransportError を通します。解釈できない Location の値は、原因を固定のエラーに替えて除きます。
 func RedactURLError(err *url.Error) *url.Error {
 	cause := err.Err
@@ -60,7 +61,7 @@ func RedactURLError(err *url.Error) *url.Error {
 }
 
 // RedactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。
-// 読めない URL と、host の無い URL は、全体を「upstream」にします。
+// 設定や応答からそのまま取った URL に使います。読めない URL と、host の無い URL は、全体を「upstream」にします。
 func RedactURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Host == "" {

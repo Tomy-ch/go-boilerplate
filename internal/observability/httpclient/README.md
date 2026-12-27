@@ -46,6 +46,8 @@ of that package.
   `errors.Is` and `errors.As` ask the original by the rules of `pkg/xerrors`, and the `error.type` of the
   span is the same as for the original.
   The original is not reachable through `Unwrap`.
+  The error for a plain HTTP answer from a TLS peer keeps its value when sending fails, so `net/http` can
+  still turn it into `http.ErrSchemeMismatch`. When the body is read, it gets a fixed text.
   The body of a `101` response is returned as it is.
 - `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
   `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to
@@ -66,8 +68,9 @@ that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its o
 - A redirect to another host removes the same headers as the client that the AWS SDK uses by default.
   `Test_sensitiveRedirectHeaders` fails when the SDK changes its list.
 - `Do` is the only way to send. The URL in the `*url.Error` it returns has no query, userinfo or
-  fragment (`RedactURLError`, `RedactURL`). A URL whose parts cannot be told apart, or that has no host,
-  becomes `upstream`. The cause goes through `SafeTransportError`, so the SDK decides on retries as before.
+  fragment (`RedactURLError`). A URL whose parts cannot be told apart, or that has no host, becomes
+  `upstream`. The cause goes through `SafeTransportError`, so the SDK decides on retries as before.
+  For a URL taken as it is from a setting or a response, use `RedactURL`.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
 
