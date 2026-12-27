@@ -166,8 +166,9 @@ output:
     - "txm.Do 内で: inquiryRepo.FindActiveByUserID(UserID)。あれば inquiryRepo.LockByID で排他ロックして読み直す。無ければ inquiry.New で候補を鋳造し inquiryRepo.CreateIfAbsent（返った行はその文がロックを取っている）"
     - "CreateIfAbsent は一意インデックスが単一文の中で裁定するため、作成が並行して競合しても一意制約違反を上げず、勝ったほうの問い合わせを返す（docs/spec/usecase/cart.md の MergeOnLogin と同じ扱い）"
     - "取得または作成した問い合わせに対して、同じ txm.Do 内で:"
+    - "  author = NewAuthor(user, UserID)"
     - "  ① seq = seqAlloc.Allocate(inquiry.ID)（会話 stream の連番。行ロックは commit まで保持。同一問い合わせへの並行投稿は、手前の問い合わせの行のロックで直列化済み）"
-    - "  ② message id を UUIDv7 で生成し、inquiry.AppendMessage(id, {NewAuthor(user, UserID), Body, seq}, now) で鋳造して repo.CreateMessage"
+    - "  ② message id を UUIDv7 で生成し、inquiry.AppendMessage(id, {author, Body, seq}, now) で鋳造して repo.CreateMessage"
     - "  ③ AppendMessage が決めた updatedAt を repo.Update で永続化"
     - "  ④ feedSeq = seqAlloc.Allocate(feedID)（feed stream の連番。組織全体の投稿・回答はここで直列化する）"
     - "  ⑤ repo.ListMessages で追加した 1 通を読み直す（作成日時は DB が刻むため）。読めなければ、発行せずに失敗する"
@@ -189,7 +190,7 @@ output:
     - clock.Now
   errors:
     - ErrEmptyBody / ErrBodyTooLong → 422
-    - 追加したメッセージを読み直せない → 500
+    - 読み直しで追加したメッセージが見つからない → 500（読み直しそのものの失敗は、そのまま伝播する）
 
 - method: GetHistory
   tx_required: true          # 読み取りのみの tx。cursor を先に読み、その位置までの messages を読む
@@ -200,7 +201,8 @@ output:
     - "  ③ cursor = seqAlloc.Current(inquiry.ID)（会話 stream の現在位置）。未採番なら、messages を読まずに、InquiryID だけを持つ空の HistoryView（StreamCursor 0）を返す"
     - "  ④ repo.ListMessages(inquiry.ID, AfterSequence, upTo=cursor, limit+1)"
     - "  ⑤ StreamCursor = cursor"
-    - limit を超えた分を切り詰め、残した最後の位置を NextAfterSequence にする。HistoryView へ写像して返す
+    - "  ⑥ limit を超えた分があれば切り詰め、残した最後の位置を NextAfterSequence にする。無ければ nil"
+    - HistoryView へ写像して返す
   calls:
     - tx.Manager.Do
     - inquiry.Repository.FindActiveByUserID
@@ -247,7 +249,7 @@ output:
   tx_required: true          # 読み取りのみの tx（GetHistory と同じ手順）
   steps:
     - "authz.Authorize(authn, admin)"
-    - "txm.Do 内で repo.FindByID(InquiryID) → GetHistory の ②〜⑤ と同じ手順"
+    - "txm.Do 内で repo.FindByID(InquiryID) → GetHistory の ②〜⑥ と同じ手順"
     - HistoryView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
@@ -283,7 +285,7 @@ output:
     - ErrPermissionDenied → 403
     - ErrNotFound → 404
     - ErrEmptyBody / ErrBodyTooLong → 422
-    - 追加したメッセージを読み直せない → 500
+    - 読み直しで追加したメッセージが見つからない → 500（読み直しそのものの失敗は、そのまま伝播する）
 
 - method: IssueFeedTicket
   tx_required: false
@@ -360,7 +362,7 @@ output:
   剥奪する書き込み経路は現時点で存在しない（`internal/usecase/user/role` は読み取りのみ）ため呼び出し元も存在しない。
   剥奪経路を追加する変更は、同時に feed stream について失効 seam を呼ぶ義務を負う。
 - **idempotency。** `AppendMessage` と `Reply` の handler は idempotency middleware に opt-in する。Idempotency-Key の scope は
-  認証済み主体。同じキーの初回がまだ処理中なら、再送は 409 になる。
+  認証済み主体。同じキーの初回がまだ処理中なら、再送はその完了を待ち、待ちきれなければ 409 になる。
 - **placeholder。** feed ID は単一組織の固定値。組織が複数になれば `ListInquiries` / `IssueFeedTicket` に組織の軸が入る。
 
 [ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
