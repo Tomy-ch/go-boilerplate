@@ -143,13 +143,16 @@ func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
 	return u, nil
 }
 
-// checkImports は、target とそのテストのほかに、query を import するパッケージが無いことを確かめます。
-func checkImports(pkgs map[string]listed, target, query string) error {
-	if _, ok := pkgs[target]; !ok {
-		return xerrors.Wrap(errNotListed, target)
+// checkImports は、targets とそのテストのほかに、query を import するパッケージが無いことを確かめます。
+func checkImports(pkgs map[string]listed, query string, targets ...string) error {
+	allowed := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if _, ok := pkgs[target]; !ok {
+			return xerrors.Wrap(errNotListed, target)
+		}
+		internal, external := testPaths(target)
+		allowed = append(allowed, target, internal, external)
 	}
-	internal, external := testPaths(target)
-	allowed := []string{target, internal, external}
 	for _, path := range slices.Sorted(maps.Keys(pkgs)) {
 		p := pkgs[path]
 		if !slices.Contains(allowed, path) && slices.Contains(slices.Concat(p.Imports, p.TestImports, p.XTestImports), query) {

@@ -61,15 +61,18 @@ type (
 		*catalog
 
 		query      string
+		search     bool
 		queries    map[types.Object]bool
 		aliases    map[types.Object]alias
+		parts      map[types.Object]*part
+		op         *operation
 		operations int
 		violations []violation
 	}
 )
 
 // checkUnits は、names のファイルを調べ、ほかのファイルが query の値を使っていないことを確かめます。
-func checkUnits(units []*unit, query string, names []string) ([]violation, error) {
+func checkUnits(units []*unit, query string, search bool, names []string) ([]violation, error) {
 	if len(names) == 0 {
 		return nil, errNoFiles
 	}
@@ -85,7 +88,7 @@ func checkUnits(units []*unit, query string, names []string) ([]violation, error
 				continue
 			}
 			found = append(found, name)
-			vs, err := checkFile(u, f, query)
+			vs, err := checkFile(u, f, query, search)
 			if err != nil {
 				return nil, xerrors.Wrap(err, name)
 			}
@@ -113,13 +116,17 @@ func usesQuery(u *unit, f *ast.File, query string) bool {
 	return used
 }
 
-func checkFile(u *unit, f *ast.File, query string) ([]violation, error) {
+func checkFile(u *unit, f *ast.File, query string, search bool) ([]violation, error) {
 	cat, err := newCatalog(u.pkg, query)
 	if err != nil {
 		return nil, err
 	}
 	c := &checker{
-		unit: u, catalog: cat, query: query, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
+		unit: u, catalog: cat, query: query, search: search, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
+		parts: map[types.Object]*part{},
+	}
+	if search {
+		c.readParts(f)
 	}
 	c.walk(f)
 	if c.operations == 0 {
@@ -210,21 +217,28 @@ func (c *checker) report(at token.Pos, rule, message string) {
 func (c *checker) walk(n ast.Node) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.FuncDecl:
+			return c.parts[c.info.Defs[n.Name]] == nil
 		case *ast.AssignStmt:
 			return !c.entry(n)
 		case *ast.CallExpr:
 			if c.isChain(n) {
+				if c.op != nil && c.op.inPart {
+					c.operations++
+					c.report(n.Pos(), rulePart, "部品の関数の中に DAO の操作がある")
+					return false
+				}
+				outer := c.op
+				c.op = &operation{}
 				if _, finished := c.chain(n); !finished {
 					c.report(n.Pos(), ruleUnfinish, "操作を終わりのメソッドまで続けて書いていない")
 				}
+				c.op = outer
 				return false
 			}
 		}
 		e, ok := n.(ast.Expr)
-		if !ok {
-			return true
-		}
-		return c.plain(e)
+		return !ok || c.plain(e)
 	})
 }
 
@@ -232,6 +246,10 @@ func (c *checker) walk(n ast.Node) {
 func (c *checker) plain(e ast.Expr) bool {
 	if c.touches(e, genPath, fieldPath, clausePath, c.query) {
 		c.report(e.Pos(), rulePosition, "DAO の値を、許した位置の外で使っている: "+types.ExprString(e))
+		return false
+	}
+	if c.parts[c.object(e)] != nil {
+		c.report(e.Pos(), rulePosition, "部品の関数を、許した位置の外で使っている: "+types.ExprString(e))
 		return false
 	}
 	s, ok := e.(*ast.SelectorExpr)
@@ -304,7 +322,7 @@ func (c *checker) source(e ast.Expr) (alias, bool) {
 	case "As":
 		_, again := ast.Unparen(s.X).(*ast.Ident)
 		a.table = c.tableRef(s.X)
-		if a.name, _ = c.text(call.Args[0]); again || a.table == nil || a.name == "" {
+		if a.name, _ = c.text(call.Args[0]); c.search || again || a.table == nil || a.name == "" {
 			return alias{}, false
 		}
 	default:
@@ -331,5 +349,9 @@ func (c *checker) columnRef(e ast.Expr) *column {
 	if !ok || c.tableRef(s.X) == nil {
 		return nil
 	}
-	return c.columns[c.info.Uses[s.Sel]]
+	col := c.columns[c.info.Uses[s.Sel]]
+	if c.search && col != nil {
+		c.op.use(e.Pos(), col.table)
+	}
+	return col
 }

@@ -44,16 +44,23 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 		c.refuse(s.X, rulePosition)
 	}
 	if first {
+		c.joined(t)
 		c.walkAll(call.Args)
 		return t, false
 	}
-	finished := slices.Contains(finishers, s.Sel.Name)
+	finished := slices.Contains(finishers, s.Sel.Name) || c.search && s.Sel.Name == countMethod
 	if finished && t != nil {
 		c.operations++
 	}
 	if !c.step(call, s.Sel, t) {
 		c.report(s.Sel.Pos(), ruleMethod, "許していないメソッド: "+s.Sel.Name)
 		return t, true
+	}
+	if c.search {
+		if finished {
+			c.finish(s.Sel)
+		}
+		c.op.steps = append(c.op.steps, s.Sel.Name)
 	}
 	return t, finished
 }
@@ -69,6 +76,11 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	each := func(check func(ast.Expr)) {
 		for _, a := range call.Args {
 			check(a)
+		}
+	}
+	if c.search {
+		if handled, ok := c.searchStep(call, name.Name); handled {
+			return ok
 		}
 	}
 	switch name.Name {
@@ -124,12 +136,16 @@ func (c *checker) order(e ast.Expr) {
 }
 
 func (c *checker) join(args []ast.Expr) {
-	if c.tableRef(args[0]) == nil {
+	t := c.tableRef(args[0])
+	if t == nil {
 		c.refuse(args[0], rulePosition)
 	}
+	c.joined(t)
+	from := len(c.op.used)
 	for _, on := range args[1:] {
 		c.condition(on)
 	}
+	c.checkJoined(from)
 }
 
 // columnCall は、e が列や式のメソッドの呼び出しなら、その呼び出しと、呼んだメソッドを返します。
@@ -146,7 +162,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exists(e) {
+	if c.search && c.searchCondition(e) || !c.search && c.exists(e) {
 		return
 	}
 	call, s := c.columnCall(e)
