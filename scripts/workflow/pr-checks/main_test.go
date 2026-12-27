@@ -134,6 +134,14 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run([]string{"verify"}, wd), errUsage)
 		})
 
+		t.Run("引数が 2 つなら verdict だけを受け、番号を確かめる", func(t *testing.T) {
+			t.Parallel()
+			wd := func() (string, error) { return t.TempDir(), nil }
+			require.ErrorIs(t, run([]string{"check", "7"}, wd), errUsage)
+			require.ErrorIs(t, run([]string{verdictCommand}, wd), errUsage)
+			require.ErrorIs(t, run([]string{verdictCommand, ""}, wd), errPullNumber)
+		})
+
 		t.Run("作業ディレクトリの取得失敗を伝播する", func(t *testing.T) {
 			t.Parallel()
 			err := run([]string{"check"}, func() (string, error) { return "", errWD })

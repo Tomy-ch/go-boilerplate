@@ -117,6 +117,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             sonarcloud.io
             *.sonarcloud.io
             binaries.sonarsource.com

@@ -137,7 +137,8 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - **Never push with `--no-verify`.** The lead may approve excluding
   one hook stage for one push, never the secret scan; write the reason in the PR.
 - Commits run the hooks. Do not put `--no-verify` on any commit, merge commits included. `/commit` has no verification step at the end.
-- The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
+- The declared required check is `ci-gate`, but its green is not the verdict. `make ci-verdict PR=<n>` decides whether the checks that
+  `.github/settings/checks.json` declares for the changed files succeeded, and `merge 可` needs it to pass.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
   starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back, except when the lead stopped
@@ -303,7 +304,7 @@ The lead does the read-only checks first. It then hands over one line that works
 - The lead may report what has merged since the last tag and what is open. To know whether a release is running, ask the owner.
 - Once the owner starts a release, merge nothing until the owner says it is done and `make -s base-branch` names the next line.
 - When a new line opens, list the open PRs on the old one and ask which move. After the owner decides, each worker merges the new
-  line into its branch. The check to confirm is `ci-gate`, from runs created after the base changed: earlier runs do not count,
+  line into its branch. Confirm with `make ci-verdict`, which counts only runs created after the base changed,
   and a push or closing and reopening the PR starts new ones (`.github/workflows/README.md`).
 
 ## Environment

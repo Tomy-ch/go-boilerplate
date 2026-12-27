@@ -57,6 +57,7 @@ docs/portal/index.html
 /actions-shellcheck
 /app-boot-check
 /base-branch
+/bounded-run
 /ci-queue
 /closed-loop
 /compose-lint
@@ -87,6 +88,7 @@ docs/portal/index.html
 /push-additions
 /realtime-reset
 /realtime-smoke
+/relay-boot-check
 /release
 # boilerplate-only:begin
 /remove-boilerplate-identity
