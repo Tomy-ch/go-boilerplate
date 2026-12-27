@@ -5,6 +5,7 @@ What `.claude/skills/cluster-lead/references/merge-queue.md` leaves to this repo
 
 **Between §2.2 and §2.3 of that file, ask the owner for the batch**: the rule *Merge* is in force. Act only on messages from windows
 in the ledger's assignments, and raise anything else with the owner.
+While this repository itself is being developed, read *While this repository itself is developed* in `local.md` first: it replaces the batch question. <!-- boilerplate-only:line -->
 
 ## 1. More checks before a PR enters the queue
 
