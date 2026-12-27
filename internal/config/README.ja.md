@@ -8,7 +8,7 @@
 
 - `Loader`（テスト用の `Loader` を含む）に環境変数をパースし、`env.ParseAs[Loader]()` によって値を読み込みます（実装ファイル: `loader.go` / `envspec.go`）。
 - 読み込んだ `Loader` の値を検証（`validateConfig()`）し、`buildConfig()` で `Config` 型に変換します。スライスとポインタは複製するため、入力から確定後の `Config` へは届きません（実装ファイル: `config.go`, `model.go`）。
-- 生成された `*Config` は不変（setter を公開しない）として扱い、DI コンテナに登録するためのセットアップ関数（`SetUpConfig`）を通じてアプリケーションに注入されます（DI 関連: `internal/di/module/config.go`）。
+- 生成された `*Config` は不変（setter を公開しない）として扱い、セットアップ関数（`SetUpConfig`）から受け取ります。`cmd/` のコマンドがこれを 1 回だけ呼び、結果を DI コンテナに渡します（DI 関連: `internal/di/module/config.go`）。
 
 設計上のポイント:
 
@@ -54,7 +54,7 @@ flowchart TB
   - 必要な設定のみを各コンポーネントに注入します。
 
 - **DI (Uber Fx)**
-  - `internal/di/module/config.go` で `fx.Provide` に登録され
+  - `internal/di/module/config.go` が、渡された `*Config` を供給し、SubConfig プロバイダーを `fx.Provide` で登録します。設定の読み込みはしません。
   - アプリケーション全体で利用されます。
 
 ## 設計原則
@@ -62,7 +62,7 @@ flowchart TB
 このConfigパッケージは、次の設計原則に基づいて実装されています。
 
 - **Configuration is immutable**
-  - 設定は起動時に一度だけ読み込まれ、ランタイム中に変更されません。
+  - 設定は、アプリケーションの起動ごとに一度だけ、起動するコマンドが読み込み、ランタイム中に変更されません。
 
 - **Configuration is loaded only at startup**
   - `.env` → `Loader` → `validateConfig()` → `Config` の順に初期化されます。

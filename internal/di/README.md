@@ -79,7 +79,7 @@ DI **manages the application startup process**
 
 ```go
 fx.New(
-    module.ConfigModule(),
+    module.ConfigModule(cfg),
     module.LoggingModule(),
     module.DatabaseModule(),
 )
@@ -104,14 +104,17 @@ top-level entrypoint (a separate `cmd/*` subcommand) that assembles its own
 
 |Profile|Command|Entrypoint|Core function(s)|Purpose|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore()` + `NewApplicationServer(app)`|HTTP / Web API (long-running)|
-|Job|`job`|`internal/di/job.go`|`NewJobCore()` / `RunJob(grace)`|CLI / batch (one-shot)|
-|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore()` / `RunWorker(grace)`|Queue consumer engine (long-running)|
-|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(grace, channel)` + `NewApplicationServer(app)`; `RunOutboxReplay()` for one-shot replay|Transactional-outbox relay (long-running) + dead-row replay|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg)` + `NewApplicationServer(app)`|HTTP / Web API (long-running)|
+|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / batch (one-shot)|
+|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|Queue consumer engine (long-running)|
+|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`; `RunOutboxReplay(ctx, cfg, messageID)` for one-shot replay|Transactional-outbox relay (long-running) + dead-row replay|
 
 All four share the **same architecture** and the same inner layers (domain /
 usecase / infrastructure); they differ only in which outer modules the DI graph
 wires and how the process is driven (long-running vs one-shot).
+
+The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. Nothing under
+`internal/` loads it again; `TestConfigIsLoadedOnlyByEntrypoints` in `internal/architest` enforces this.
 
 ### What each profile wires
 
@@ -133,7 +136,7 @@ wires and how the process is driven (long-running vs one-shot).
   the outbox `publisher` and relay engine). `RunOutboxReplay` reuses the same
   common substrate for a one-shot "reset dead rows to pending" run.
 
-The three non-server profiles set `fx.StopTimeout(grace)` from
+The three non-server profiles set `fx.StopTimeout` to
 `APP_SHUTDOWN_TIMEOUT`, unifying the stop axis so fx's default 15s teardown
 never cuts off graceful shutdown / drain.
 
@@ -175,7 +178,7 @@ substrate that all profiles depend on.
 |Module|Role|
 |---|---|
 |`lifecycle.Module()`|Start/Stop registrar (all profiles)|
-|`module.ConfigModule()`|Config providers + `*time.Location` (all profiles)|
+|`module.ConfigModule(cfg)`|Supplies the loaded `*Config` + SubConfig providers + `*time.Location` (all profiles)|
 |`module.LoggingModule()`|Logger + log-field builder (all profiles)|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook (all profiles)|
 |`module.DatabaseModule()`|`*pgxpool.Pool`, tracer, tx manager, pool metrics + DB-close hook (all profiles)|

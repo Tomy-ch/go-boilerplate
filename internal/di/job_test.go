@@ -22,7 +22,7 @@ func TestNewJobCore(t *testing.T) {
 	t.Parallel()
 
 	// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-	require.NoError(t, fx.ValidateApp(NewJobCore(), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewJobCore(&config.Config{}), fx.WithLogger(NewFxEventLogger)))
 }
 
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
@@ -37,7 +37,7 @@ func TestNewJobCore_BootsWithMockedDB(t *testing.T) {
 	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
 	app := fx.New(
-		NewJobCore(),
+		NewJobCore(loadConfig(t)),
 		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 		fx.NopLogger,
 	)
@@ -59,7 +59,7 @@ func TestRunJob(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: start していない状態で stop を呼ぶとエラーなしで成功することを期待する", func(t *testing.T) {
-			_, stop := RunJob(30 * time.Second)
+			_, stop := RunJob(loadConfig(t))
 			require.NotNil(t, stop)
 
 			err := stop(context.Background())
@@ -71,7 +71,7 @@ func TestRunJob(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: キャンセル済みコンテキストで開始すると start は context.Canceled を返してチャンネルを閉じることを期待する", func(t *testing.T) {
-			start, stop := RunJob(30 * time.Second)
+			start, stop := RunJob(loadConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -93,7 +93,7 @@ func TestRunJob(t *testing.T) {
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: キャンセル済みコンテキストを与えると stop は context.Canceled を返すことを期待する", func(t *testing.T) {
-			_, stop := RunJob(30 * time.Second)
+			_, stop := RunJob(loadConfig(t))
 			require.NotNil(t, stop)
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -106,7 +106,7 @@ func TestRunJob(t *testing.T) {
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: 存在しないジョブ名で start すると runner の unknown job エラーが done チャンネルに流れることを期待する", func(t *testing.T) {
-			start, stop := RunJob(30 * time.Second)
+			start, stop := RunJob(loadConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -125,11 +125,9 @@ func TestRunJob(t *testing.T) {
 			_ = stop(context.Background())
 		})
 
-		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: fx グラフの構築に失敗すると panic せず構築エラーを閉じ済みチャンネルで返すことを期待する", func(t *testing.T) {
-			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
-
-			start, stop := RunJob(30 * time.Second)
+			start, stop := RunJob(brokenLoggerConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -139,17 +137,15 @@ func TestRunJob(t *testing.T) {
 				done = start(context.Background(), "no-job", []string{})
 			})
 
-			require.ErrorIs(t, <-done, config.ErrFailedToParseConfig)
+			require.ErrorContains(t, <-done, "invalid APP_LOG_LEVEL")
 
 			_, ok := <-done
 			assert.False(t, ok)
 		})
 
-		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: fx グラフの構築に失敗すると panic せず構築エラーを返すことを期待する", func(t *testing.T) {
-			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
-
-			_, stop := RunJob(30 * time.Second)
+			_, stop := RunJob(brokenLoggerConfig(t))
 			require.NotNil(t, stop)
 
 			// nil 参照の退行が起きても panic をこのテスト内で捕捉し、同一パッケージの後続テストを巻き込まない。
@@ -158,7 +154,7 @@ func TestRunJob(t *testing.T) {
 				err = stop(context.Background())
 			})
 
-			require.ErrorIs(t, err, config.ErrFailedToParseConfig)
+			require.ErrorContains(t, err, "invalid APP_LOG_LEVEL")
 		})
 	})
 }

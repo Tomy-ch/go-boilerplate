@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	outboxcli "go-boilerplate/internal/cli/outbox"
+	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -106,6 +107,33 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 			cmd := newOutboxReplayCommand(func(context.Context, *uuid.UUID) (int64, error) { return 0, wantErr })
 			_, err := executeCLICommand(t, cmd)
 			require.ErrorIs(t, err, wantErr)
+		})
+	})
+}
+
+func Test_outboxRelayRun(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、DI を組み立てる前に読み込みのエラーを返す", func(t *testing.T) {
+			breakConfig(t)
+			require.ErrorIs(t, outboxRelayRun("http"), config.ErrFailedToParseConfig)
+		})
+
+		t.Run("不正なチャネルは、設定を読み込む前に弾く", func(t *testing.T) {
+			breakConfig(t)
+			err := outboxRelayRun("unknown")
+			require.Error(t, err)
+			require.NotErrorIs(t, err, config.ErrFailedToParseConfig)
+		})
+	})
+}
+
+func Test_outboxReplayRun(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、DI を組み立てる前に読み込みのエラーを返す", func(t *testing.T) {
+			breakConfig(t)
+			count, err := outboxReplayRun(t.Context(), nil)
+			require.ErrorIs(t, err, config.ErrFailedToParseConfig)
+			assert.Zero(t, count)
 		})
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -160,6 +161,30 @@ func Test_newWorkerCommand(t *testing.T) {
 			require.ErrorContains(t, err, "arg(s)")
 		})
 	})
+}
+
+func Test_runJobCommand(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、DI を組み立てる前に読み込みのエラーを返す", func(t *testing.T) {
+			breakConfig(t)
+			require.ErrorIs(t, runJobCommand(t.Context(), "no-job", nil, 0), config.ErrFailedToParseConfig)
+		})
+	})
+}
+
+func Test_runWorkerCommand(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、DI を組み立てる前に読み込みのエラーを返す", func(t *testing.T) {
+			breakConfig(t)
+			require.ErrorIs(t, runWorkerCommand(t.Context(), "no-worker"), config.ErrFailedToParseConfig)
+		})
+	})
+}
+
+func breakConfig(t *testing.T) {
+	t.Helper()
+
+	t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
 }
 
 func requireJobArgs(t *testing.T, input, wantArgs []string, wantTimeout time.Duration) {

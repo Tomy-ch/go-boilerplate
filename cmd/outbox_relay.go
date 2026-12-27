@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
+	"go-boilerplate/pkg/uuid"
 )
 
 // newOutboxRelayCommand は、outbox relay コマンドを生成します（replay サブコマンドを含む）。
@@ -28,7 +29,7 @@ func newOutboxRelayCommand() *cobra.Command {
 	// （internal/cli/outbox/README.md の --channel を参照）。
 	cmd.Flags().StringVar(&channel, "channel", "", "担当する配送チャネル（http / realtime）")
 	_ = cmd.MarkFlagRequired("channel")
-	cmd.AddCommand(newOutboxReplayCommand(di.RunOutboxReplay))
+	cmd.AddCommand(newOutboxReplayCommand(outboxReplayRun))
 	return cmd
 }
 
@@ -48,7 +49,7 @@ func outboxRelayRun(channel string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	app := di.NewOutboxRelayApp(appCfg.ShutdownTimeout(), ch)
+	app := di.NewOutboxRelayApp(cfg, ch)
 	startApp, stopApp := di.NewApplicationServer(app)
 
 	return outboxcli.RunRelay(ctx, appCfg.ShutdownTimeout(), startApp, stopApp)
@@ -80,4 +81,12 @@ func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&messageID, "message-id", "", "対象の message_id（未指定なら全 dead 行）")
 	return cmd
+}
+
+func outboxReplayRun(ctx context.Context, messageID *uuid.UUID) (int64, error) {
+	cfg, err := config.SetUpConfig()
+	if err != nil {
+		return 0, err
+	}
+	return di.RunOutboxReplay(ctx, cfg, messageID)
 }

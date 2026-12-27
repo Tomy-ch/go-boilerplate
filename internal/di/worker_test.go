@@ -18,7 +18,7 @@ import (
 func TestNewWorkerCore(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, fx.ValidateApp(NewWorkerCore(), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewWorkerCore(&config.Config{}), fx.WithLogger(NewFxEventLogger)))
 }
 
 func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
@@ -34,7 +34,7 @@ func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
 	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
 	app := fx.New(
-		NewWorkerCore(),
+		NewWorkerCore(loadConfig(t)),
 		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 		fx.NopLogger,
 	)
@@ -56,7 +56,7 @@ func TestRunWorker(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: start していない状態で stop を呼ぶとエラーなしで成功する", func(t *testing.T) {
-			_, stop := RunWorker(30 * time.Second)
+			_, stop := RunWorker(loadConfig(t))
 			require.NotNil(t, stop)
 
 			require.NoError(t, stop(context.Background()))
@@ -67,7 +67,7 @@ func TestRunWorker(t *testing.T) {
 			// health listener のポート衝突を避けるため OS 割り当ての空きポートを使う。
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
-			start, stop := RunWorker(30 * time.Second)
+			start, stop := RunWorker(loadConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -84,7 +84,7 @@ func TestRunWorker(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: キャンセル済みコンテキストで開始すると context.Canceled を返してチャンネルを閉じる", func(t *testing.T) {
-			start, stop := RunWorker(30 * time.Second)
+			start, stop := RunWorker(loadConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -105,7 +105,7 @@ func TestRunWorker(t *testing.T) {
 		t.Run("stop: 起動後に期限切れ context で停止するとエラーを返す", func(t *testing.T) {
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
-			start, stop := RunWorker(30 * time.Second)
+			start, stop := RunWorker(loadConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -118,11 +118,9 @@ func TestRunWorker(t *testing.T) {
 			require.Error(t, stop(ctx))
 		})
 
-		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: fx グラフの構築に失敗すると panic せず構築エラーを閉じ済みチャンネルで返す", func(t *testing.T) {
-			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
-
-			start, stop := RunWorker(30 * time.Second)
+			start, stop := RunWorker(brokenLoggerConfig(t))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -132,17 +130,15 @@ func TestRunWorker(t *testing.T) {
 				done = start(context.Background(), "no-worker")
 			})
 
-			require.ErrorIs(t, <-done, config.ErrFailedToParseConfig)
+			require.ErrorContains(t, <-done, "invalid APP_LOG_LEVEL")
 
 			_, ok := <-done
 			require.False(t, ok)
 		})
 
-		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: fx グラフの構築に失敗すると panic せず構築エラーを返す", func(t *testing.T) {
-			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
-
-			_, stop := RunWorker(30 * time.Second)
+			_, stop := RunWorker(brokenLoggerConfig(t))
 			require.NotNil(t, stop)
 
 			// nil 参照の退行が起きても panic をこのテスト内で捕捉し、同一パッケージの後続テストを巻き込まない。
@@ -151,7 +147,7 @@ func TestRunWorker(t *testing.T) {
 				err = stop(context.Background())
 			})
 
-			require.ErrorIs(t, err, config.ErrFailedToParseConfig)
+			require.ErrorContains(t, err, "invalid APP_LOG_LEVEL")
 		})
 	})
 }
