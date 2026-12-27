@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// 接続の待機の上限です。http.DefaultTransport と同じ値にします。
 const (
 	maxIdleConns          = 100
 	idleConnTimeout       = 90 * time.Second

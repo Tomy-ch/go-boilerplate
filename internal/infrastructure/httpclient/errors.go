@@ -98,7 +98,7 @@ func redactErrMessage(err error) string {
 	var urlErr *url.Error
 	if xerrors.As(err, &urlErr) {
 		cause := urlErr.Err.Error()
-		if strings.Contains(cause, unparsableLocationMessage) {
+		if strings.HasPrefix(cause, unparsableLocationMessage+` "`) {
 			cause = unparsableLocationMessage
 		}
 		return fmt.Sprintf("%s %s: %s", urlErr.Op, redactURL(urlErr.URL), cause)

@@ -221,6 +221,28 @@ func Test_redactErrMessage(t *testing.T) {
 			assert.NotContains(t, msg, "section-secret")
 		})
 
+		t.Run("解釈できないLocationは、値を落として固定の文にする", func(t *testing.T) {
+			t.Parallel()
+
+			msg := redactErrMessage(&url.Error{
+				Op:  "Get",
+				URL: "https://api.example.com/rates",
+				Err: xerrors.New(`failed to parse Location header "http://example.com/%zz": invalid URL escape`),
+			})
+			assert.Equal(t, "Get https://api.example.com/rates: failed to parse Location header", msg)
+		})
+
+		t.Run("同じ語を途中に含むだけの別の原因は、そのまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			msg := redactErrMessage(&url.Error{
+				Op:  "Get",
+				URL: "https://api.example.com/rates",
+				Err: xerrors.New(`malformed HTTP response "failed to parse Location header"`),
+			})
+			assert.Contains(t, msg, "malformed HTTP response")
+		})
+
 		t.Run("url_Error以外はそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
