@@ -43,9 +43,11 @@ SQS 自身の `MessageId` は broker が採番し再 publish のたびに変わ�
 
 SQS のメッセージ属性は最大 10 件で、うち 2 件は予約属性が占めます。超過するメッセージは
 切り詰めずに、送信前に `ErrTooManyAttributes` で弾きます。切り詰めるとどのヘッダが残るかが Go の
-map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。relay がエラーを
-outbox 行へ記録し、試行回数を使い切った時点で dead になります。どのキューも受け取らない
-ペイロードの終わり方として、これが正しい。この上限は SQS 固有なのでここに留め、
+map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。イベント種別の無い
+メッセージも、送信前に `ErrMissingEventType` で弾きます。どちらになるかは保存済みの行だけで決まり、
+送り直しても結果は変わりません。そのため両方のエラーが `apperror.ErrPermanent` を持ち、relay は
+最初の失敗で理由を記録して行を `dead` にします
+（[ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）。この上限は SQS 固有なのでここに留め、
 `publisher.Message` は属性数を持ちません。
 
 クライアントの生成は `NewClient` が担い、endpoint と資格情報の差し替えだけで ElasticMQ・LocalStack・
@@ -75,7 +77,7 @@ SSRF ガード付き transport を渡すため、link-local（クラウドメタ
 | `Nack` | `ChangeMessageVisibility(0)`（即時再配信、遅延なし） |
 | `NackWithBackoff(ctx, m, d)` | `ChangeMessageVisibility(d)`（最低 `d` だけ遅延させてから再配信。サブ秒の `d` は `visibilitySeconds` で切り上げ + 1 秒下限のため、正の `d` が即時再配信へ潰れない。`d<=0` は `Nack` と等価） |
 | `Extend` | `ChangeMessageVisibility(d)`（同じ `visibilitySeconds` 丸め） |
-| `FailureHandler.Fail` | `failure_reason="permanent"` 属性を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
+| `FailureHandler.Fail` | `failure_reason="permanent"` 属性と引き継ぐ属性（*Dead-letter / redrive* を参照）を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
 | `QueueStatsProvider.QueueStats` | source キュー（および `DLQURL` 設定時は DLQ）に対する `GetQueueAttributes`。`ApproximateNumberOfMessages` → `Visible`、`ApproximateNumberOfMessagesNotVisible` → `InFlight`、`ApproximateNumberOfMessagesDelayed` → `Delayed`。属性の欠落 / parse 不能は `0` 扱い。 |
 
 ## Queue depth / DLQ（任意 capability）
@@ -99,6 +101,18 @@ message id を metric label に入れません。
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
+`NewDeadLetter` を配線する場合も、redrive policy を設定してください。本文・引き継ぐ属性・足した
+`failure_reason` の合計が、メッセージのサイズ上限に数えられます。上限を超えると DLQ への送信を拒まれて
+ack されず、redrive policy が移すまで再配送され続けます。
+
+`NewDeadLetter` は `event_type`・`message_id`・`traceparent` を、受信した値のまま引き継ぎます。受信した
+メッセージに無い属性や空の属性は、付けないままにします。broker 自身のメッセージ ID を `message_id` の
+代わりに使うことはありません。それ以外の受信属性は引き継ぎません。
+
+メッセージを元のキューへ戻すときは、これらの属性も一緒に送ってください。consumer は `event_type` で
+自分の扱うメッセージを選ぶため、これを付けずに戻したメッセージは、処理されないまま ack されることが
+あります。DLQ のメッセージに `event_type` が無い場合は、元のイベント種別を確かめてから付けてください。
+DLQ には複数の種別のイベントが入り得ます。
 
 ## Config
 
