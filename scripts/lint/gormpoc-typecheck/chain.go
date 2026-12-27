@@ -193,9 +193,9 @@ func (c *checker) exists(e ast.Expr) bool {
 func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
 	db, _, ok := c.expression(arg)
 	base := arg
-	if call, add := c.columnCall(arg); add != nil && add.Sel.Name == "Add" && s.Sel.Name != "EqCol" {
-		// 正の定数を足した値より小さいかは、足す前の列との一致と同じで、常に真になる。
-		if n := c.info.Types[call.Args[0]].Value; n != nil && constant.Sign(n) > 0 {
+	if call, add := c.columnCall(arg); add != nil && add.Sel.Name == "Add" {
+		// 0 を足した値は元の列と同じで、正の定数を足した値より小さいかは、常に真になる。
+		if n := c.info.Types[call.Args[0]].Value; n != nil && (constant.Sign(n) == 0 || constant.Sign(n) > 0 && s.Sel.Name != "EqCol") {
 			base = add.X
 		}
 	}

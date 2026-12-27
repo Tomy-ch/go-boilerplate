@@ -114,7 +114,7 @@ var sameColumns = func(ctx context.Context, db *gorm.DB) {
 	_, _ = q.Product.WithContext(ctx).Where(q.Product.ID.EqCol(r.Product.ID)).Find()  // want tautology
 	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(again.ID)).Find()                      // want tautology
 	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(p.ID)).Find()                          // want tautology
-	_, _ = p.WithContext(ctx).Where(p.LockVersion.LtCol(p.LockVersion.Add(1))).Find() // want tautology
+	_, _ = p.WithContext(ctx).Where(p.LockVersion.EqCol(p.LockVersion.Add(0))).Find() // want tautology
 	_, _ = p.WithContext(ctx).Where(p.CreatedAt.GtCol(p.UpdatedAt)).Find()            // want method
 }
 
