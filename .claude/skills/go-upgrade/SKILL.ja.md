@@ -173,7 +173,7 @@ make pin-images-check
 Go バージョンアップでは base image タグが変わるため、新しいイメージを確実に pull・再ビルドできるよう `-clean`（`--no-cache --pull`）バリアントを使う:
 
 ```sh
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 
@@ -207,7 +207,7 @@ make install-tools
 make gen
 make go-test
 make go-lint
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 

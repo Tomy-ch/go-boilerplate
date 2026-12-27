@@ -88,7 +88,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   slot's databases from the branch's migrations, so do not run it because a session resumed. A second assignment in the same
   worktree leases again before its first such step.
 - If `make ai-slot-acquire` fails, read the log of `make ai-slot-status` before retrying; the lease often succeeded.
-- By default another worktree can reclaim a lease 1800 seconds after its last heartbeat. `make serve` renews it. After a long wait, compare
+- By default another worktree can reclaim a lease 1800 seconds after its last heartbeat. `make dev-up` renews it. After a long wait, compare
   `.gobp-db-slot` with the log of `make ai-slot-status`.
 - **A worker here keeps one worktree across its assignments**, so `merge 済` normally says that the next assignment goes on in the same
   one, and the cleanup waits until no assignment is left for that window.
