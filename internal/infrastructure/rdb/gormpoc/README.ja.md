@@ -14,7 +14,8 @@ tx 所有権の PoC（#1830）のために生成した、GORM Gen の model と 
 |`dbguard/`|生成器が、指定された DB に接続しているかの照合|
 |`gen/model/`、`gen/query/`|生成器の出力。手では編集しない|
 
-Manager、束縛（`OpenGorm`、`GormFromContext`）、実測は、隣の `txpoc` パッケージにあります。
+Manager、束縛（`OpenGorm`、`GormFromContext`）、実測は、隣の `txpoc` パッケージにあります。PostgreSQL 固有機能の
+PoC（#1832）も同じ場所にあり、`pg_*` のファイル、`pgverify/`、`cmd/pgpocverify/` です。
 
 ## 生成
 
@@ -54,7 +55,7 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 
 `internal/infrastructure/README.md` と `internal/infrastructure/rdb/README.md` は、データアクセスに sqlc を求めています。
 GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`、`txpoc/`、`internal/di/module` の
-`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者がこの PoC に限って承認した例外で（#1830）、
+`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者が PoC に限って承認した例外で（#1830、#1832）、
 規則そのものは変えていません。Repository や ORM が tx の境界を選ぶこと、GORM の型が Domain 層や Usecase 層に
 届くことは、この例外に含みません。
 

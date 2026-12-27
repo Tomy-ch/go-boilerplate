@@ -13,6 +13,7 @@ Nothing here is wired into the application, and no binary built from `cmd/` impo
 |`gen/model/`, `gen/query/`|Generator output. Never edited by hand|
 
 The Manager, the binding (`OpenGorm`, `GormFromContext`) and the measurements live in the sibling `txpoc` package.
+The PostgreSQL feature PoC (#1832) lives there too, in the `pg_*` files, `pgverify/` and `cmd/pgpocverify/`.
 
 ## Generation
 
@@ -53,7 +54,7 @@ including added and missing files.
 `internal/infrastructure/README.md` and `internal/infrastructure/rdb/README.md` require sqlc for data access.
 GORM Gen, Raw SQL and the PoC's own transaction manager are allowed only in `gormpoc/`, `txpoc/`, the
 `txpoc_*_test.go` files of `internal/di/module` and the measurement path of `driver` (`NewMeasuredDB`).
-The owner approved this exception for the PoC only (#1830); the rules themselves are unchanged. It does not
+The owner approved this exception for the PoCs only (#1830, #1832); the rules themselves are unchanged. It does not
 extend to a repository or an ORM choosing a transaction boundary, or to GORM types reaching the Domain or
 Usecase layer.
 
