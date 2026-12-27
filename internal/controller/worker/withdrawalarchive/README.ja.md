@@ -17,6 +17,9 @@ API は退会の commit の直後にも失効させますが、それはベス�
 2 つの処理は独立しています。片方が失敗しても、配送のたびに両方を試します。両方が成功するか broker が諦める
 まで、メッセージは再配送されます。
 
+退会イベントが未処理のまま残り得る時間より短い保持期間で、`user-purge` を走らせないでください。物理削除で
+ユーザーの subject が消え、この worker が失効させる対象が無くなります。
+
 そのため、この worker には `REALTIME_TOPIC` と Realtime の DynamoDB / SNS の設定が要り、topic が空なら起動に
 失敗します。必要な権限は [realtime-delivery](../../../../docs/design/realtime-delivery.ja.md) の「最小 IAM」に
 あります。

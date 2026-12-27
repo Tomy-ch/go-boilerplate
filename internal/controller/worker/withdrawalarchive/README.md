@@ -17,6 +17,9 @@ succeeded, so this worker always revokes again. Revoking twice is harmless.
 The two steps are independent. Each delivery attempts both even when one fails, and the message is
 redelivered until both succeed or the broker gives up on it.
 
+Do not run `user-purge` with a retention shorter than the time withdrawal events can stay undelivered:
+purging removes the user's subjects, and this worker then has nothing to revoke.
+
 The worker therefore needs `REALTIME_TOPIC` and the Realtime DynamoDB / SNS settings, and fails to start
 when the topic is empty. The permissions it needs are listed under *Minimal IAM* in
 [realtime-delivery](../../../../docs/design/realtime-delivery.md).
