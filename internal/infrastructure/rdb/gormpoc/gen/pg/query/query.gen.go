@@ -20,6 +20,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		db:                     db,
 		Cart:                   newCart(db, opts...),
 		CartItem:               newCartItem(db, opts...),
+		CopySample:             newCopySample(db, opts...),
 		IdempotencyKey:         newIdempotencyKey(db, opts...),
 		Outbox:                 newOutbox(db, opts...),
 		Product:                newProduct(db, opts...),
@@ -37,6 +38,7 @@ type Query struct {
 
 	Cart                   cart
 	CartItem               cartItem
+	CopySample             copySample
 	IdempotencyKey         idempotencyKey
 	Outbox                 outbox
 	Product                product
@@ -57,6 +59,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		db:                     db,
 		Cart:                   q.Cart.clone(db),
 		CartItem:               q.CartItem.clone(db),
+		CopySample:             q.CopySample.clone(db),
 		IdempotencyKey:         q.IdempotencyKey.clone(db),
 		Outbox:                 q.Outbox.clone(db),
 		Product:                q.Product.clone(db),
@@ -82,6 +85,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		db:                     db,
 		Cart:                   q.Cart.replaceDB(db),
 		CartItem:               q.CartItem.replaceDB(db),
+		CopySample:             q.CopySample.replaceDB(db),
 		IdempotencyKey:         q.IdempotencyKey.replaceDB(db),
 		Outbox:                 q.Outbox.replaceDB(db),
 		Product:                q.Product.replaceDB(db),
@@ -97,6 +101,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 type queryCtx struct {
 	Cart                   *cartDo
 	CartItem               *cartItemDo
+	CopySample             *copySampleDo
 	IdempotencyKey         *idempotencyKeyDo
 	Outbox                 *outboxDo
 	Product                *productDo
@@ -112,6 +117,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
 		Cart:                   q.Cart.WithContext(ctx),
 		CartItem:               q.CartItem.WithContext(ctx),
+		CopySample:             q.CopySample.WithContext(ctx),
 		IdempotencyKey:         q.IdempotencyKey.WithContext(ctx),
 		Outbox:                 q.Outbox.WithContext(ctx),
 		Product:                q.Product.WithContext(ctx),

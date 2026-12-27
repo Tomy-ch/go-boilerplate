@@ -94,6 +94,17 @@ func renameByForeignColumn(ctx context.Context, db *gorm.DB, cart uuid.UUID, nam
 	return err
 }
 
+func createCopySample(ctx context.Context, db *gorm.DB, id int32, stage string) error {
+	q := query.Use(db)
+	return q.CopySample.WithContext(ctx).Omit(q.CopySample.BackendPid, q.CopySample.XactID).
+		Create(&model.CopySample{ID: id, Stage: stage})
+}
+
+func listCopySamples(ctx context.Context, db *gorm.DB, stage string) ([]*model.CopySample, error) {
+	q := query.Use(db)
+	return q.CopySample.WithContext(ctx).Where(q.CopySample.Stage.Eq(stage)).Order(q.CopySample.ID.Asc()).Find()
+}
+
 func newProduct(t *testing.T, n int32, name string) *model.Product {
 	t.Helper()
 	owner, err := uuid.Parse(pgOwnerID)

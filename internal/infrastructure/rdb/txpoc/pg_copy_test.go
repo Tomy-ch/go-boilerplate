@@ -1,0 +1,640 @@
+package txpoc_test
+
+import (
+	"context"
+	"database/sql/driver"
+	"io"
+	"maps"
+	"math"
+	"net"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+const (
+	formCopy = "copy"
+
+	stageSeed     = "seed"
+	stageGenFirst = "gen-first"
+	stageRaw      = "raw"
+	stageCopy     = "copy"
+	stageGenLast  = "gen-last"
+
+	outcomeOther = "other"
+)
+
+var errCopyInjected = xerrors.New("injected in the COPY callback")
+
+func newCopyEnv(t *testing.T) *pgEnv {
+	t.Helper()
+	return newPgEnv(t, pgEnvOptions{ddl: []string{"schema.sql"}, maxConns: 1})
+}
+
+func copyRows() []txpoc.PGCopyRow {
+	return []txpoc.PGCopyRow{{ID: 11, Stage: stageCopy}, {ID: 12, Stage: stageCopy}}
+}
+
+// pipelineResult は、Gen・Raw・COPY・Gen の順に書いた 4 段を、同じ tx の中から見た結果です。
+type pipelineResult struct {
+	copied            int64
+	genReadByBorrowed bool
+	copyReadByGen     bool
+	rows, stages      int
+	samePID, sameXact bool
+}
+
+func writePipeline(ctx context.Context, db *gorm.DB) (pipelineResult, error) {
+	var res pipelineResult
+	if err := createCopySample(ctx, db, 1, stageGenFirst); err != nil {
+		return res, err
+	}
+	stage, err := txpoc.ReadPGStage(ctx, 1)
+	if err != nil {
+		return res, err
+	}
+	res.genReadByBorrowed = stage == stageGenFirst
+	if err := db.Exec("INSERT INTO copy_samples (id, stage) VALUES (?, ?)", 2, stageRaw).Error; err != nil {
+		return res, err
+	}
+	if res.copied, err = txpoc.CopyPGRows(ctx, copyRows(), nil); err != nil {
+		return res, err
+	}
+	copied, err := listCopySamples(ctx, db, stageCopy)
+	if err != nil {
+		return res, err
+	}
+	res.copyReadByGen = len(copied) == 2 && copied[0].ID == 11 && copied[1].ID == 12
+	if err := createCopySample(ctx, db, 3, stageGenLast); err != nil {
+		return res, err
+	}
+	tx, err := ctxTx(ctx)
+	if err != nil {
+		return res, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT stage), bool_and(backend_pid = pg_backend_pid()),
+bool_and(xact_id = pg_current_xact_id()::text) FROM copy_samples`).Scan(&res.rows, &res.stages, &res.samePID, &res.sameXact)
+	return res, err
+}
+
+func (e *pgEnv) visibleStages(ctx context.Context) (int, error) {
+	var n int
+	err := e.admin.QueryRow(ctx, "SELECT count(DISTINCT stage) FROM "+e.table("copy_samples")).Scan(&n)
+	return n, err
+}
+
+func (e *pgEnv) countStage(t *testing.T, stage string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, e.admin.QueryRow(context.Background(),
+		"SELECT count(*) FROM "+e.table("copy_samples")+" WHERE stage = $1", stage).Scan(&n))
+	return n
+}
+
+func (e *pgEnv) backendPID(ctx context.Context) (int, error) {
+	var pid int
+	err := e.mgr.Do(ctx, func(ctx context.Context) error {
+		tx, err := ctxTx(ctx)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid)
+	})
+	return pid, err
+}
+
+// settled は、cond が hangLimit のうちに成り立つかを返します。
+func settled(cond func() bool) bool {
+	for deadline := time.Now().Add(hangLimit); ; time.Sleep(copyPoll) {
+		if cond() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
+// copyRun は、COPY を含む 1 つの tx の終わり方です。
+type copyRun struct {
+	reached  bool
+	returned bool
+	outcome  any
+	window   txpoc.PGWindow
+	observed map[string]any
+}
+
+type copyEnd struct {
+	outcome     any
+	seedVisible bool
+}
+
+// runCopy は、種の 1 行を書いた tx の中で body を実行し、終わり方と、その後の接続・行・次の tx を調べます。
+// body は、確かめる場所に届いたら injected を 1 回だけ呼びます。届いてから hangLimit の間に戻らなければ、後の項目は調べません。
+func (e *pgEnv) runCopy(ctx context.Context, t *testing.T, body func(ctx context.Context, injected func()) error) copyRun {
+	t.Helper()
+	pid, err := e.backendPID(context.Background())
+	require.NoError(t, err)
+	opened := e.measured.Stats().NewConnsCount()
+	mark := e.tap.Mark()
+
+	reached, ended := make(chan struct{}), make(chan copyEnd, 1)
+	go e.runSeeded(ctx, func(ctx context.Context) error { return body(ctx, func() { close(reached) }) }, ended)
+	run := copyRun{observed: map[string]any{"returnedWithinLimit": false}}
+	var end copyEnd
+	select {
+	case <-reached:
+		run.reached = true
+	case end = <-ended:
+		run.returned = true
+	case <-time.After(copyWait):
+	}
+	if run.reached {
+		select {
+		case end = <-ended:
+			run.returned = true
+		case <-time.After(hangLimit):
+		}
+	}
+	run.window = e.tap.Since(mark)
+	if !run.returned {
+		return run
+	}
+	select {
+	case <-reached:
+		run.reached = true
+	default:
+	}
+	run.outcome = end.outcome
+	run.observed = e.afterCopy(t, pid, opened)
+	run.observed["returnedWithinLimit"] = true
+	run.observed["outcome"] = end.outcome
+	run.observed["seedVisibleBeforeInjection"] = end.seedVisible
+	return run
+}
+
+// runSeeded は、種の行を書いてから body を実行し、panic と Goexit も含めた終わり方を ended へ送ります。
+func (e *pgEnv) runSeeded(ctx context.Context, body func(context.Context) error, ended chan<- copyEnd) {
+	end := copyEnd{outcome: "goexit"}
+	defer func() {
+		if r := recover(); r != nil {
+			end.outcome = outcomeOther
+			if r == any(errCopyInjected) {
+				end.outcome = "panic"
+			}
+		}
+		ended <- end
+	}()
+	err := e.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+		if err := createCopySample(ctx, db, 1, stageSeed); err != nil {
+			return err
+		}
+		seeds, err := listCopySamples(ctx, db, stageSeed)
+		if err != nil {
+			return err
+		}
+		end.seedVisible = len(seeds) == 1
+		return body(ctx)
+	})
+	end.outcome = copyOutcome(err)
+}
+
+func (e *pgEnv) afterCopy(t *testing.T, oldPID int, opened int64) map[string]any {
+	t.Helper()
+	settled(func() bool { return e.measured.Stats().AcquiredConns() == 0 && e.sqlDB.Stats().InUse == 0 })
+	acquired, inUse := e.measured.Stats().AcquiredConns(), e.sqlDB.Stats().InUse
+	pid, err := e.backendPID(context.Background())
+	samePID := err == nil && pid == oldPID
+	return map[string]any{
+		"acquiredConns": acquired, "sqlInUse": inUse, "nextTxSucceeded": err == nil, "samePid": samePID,
+		"newConns":       e.measured.Stats().NewConnsCount() - opened,
+		"oldBackendGone": !samePID && settled(func() bool { return e.backendGone(t, oldPID) }),
+		"seedRowsAfter":  e.countStage(t, stageSeed),
+		"copyRowsAfter":  e.countStage(t, stageCopy),
+	}
+}
+
+func (e *pgEnv) backendGone(t *testing.T, pid int) bool {
+	t.Helper()
+	var n int
+	require.NoError(t, e.admin.QueryRow(context.Background(),
+		"SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n))
+	return n == 0
+}
+
+// copyOutcome は、Do が返したエラーの区分です。成功は nil です。
+func copyOutcome(err error) any {
+	var (
+		pgErr  *pgconn.PgError
+		netErr net.Error
+	)
+	switch {
+	case err == nil:
+		return nil
+	case xerrors.Is(err, driver.ErrBadConn):
+		return "ErrBadConn"
+	case xerrors.Is(err, context.Canceled):
+		return "canceled"
+	case xerrors.As(err, &pgErr) && pgErr.Code == "57P01",
+		xerrors.Is(err, io.EOF), xerrors.Is(err, io.ErrUnexpectedEOF), xerrors.As(err, &netErr):
+		return "connectionLost"
+	}
+	return outcomeOther
+}
+
+// copyFailure は、COPY が返したエラーの出どころと SQLSTATE です。無いものは nil です。
+func copyFailure(err error) map[string]any {
+	var pgErr *pgconn.PgError
+	switch {
+	case err == nil:
+		return map[string]any{"copyError": nil, "sqlState": nil}
+	case xerrors.As(err, &pgErr):
+		return map[string]any{"copyError": "postgres", "sqlState": pgErr.Code}
+	case strings.Contains(err.Error(), "conn busy"):
+		return map[string]any{"copyError": "busy", "sqlState": nil}
+	case strings.Contains(err.Error(), "maximum value for int4"):
+		return map[string]any{"copyError": "encode", "sqlState": nil}
+	}
+	return map[string]any{"copyError": outcomeOther, "sqlState": nil}
+}
+
+func recordCopy(t *testing.T, id string, run copyRun, extra map[string]any) {
+	t.Helper()
+	observed := maps.Clone(run.observed)
+	maps.Copy(observed, extra)
+	rec := pgRecord(formCopy, run.window, observed)
+	rec.Reached = run.reached
+	recordPg(t, id, rec)
+}
+
+func (e *pgEnv) recordCopyFailure(t *testing.T, id string, rows []txpoc.PGCopyRow) {
+	t.Helper()
+	var copyErr error
+	run := e.runCopy(context.Background(), t, func(ctx context.Context, injected func()) error {
+		injected()
+		_, copyErr = txpoc.CopyPGRows(ctx, rows, nil)
+		return copyErr
+	})
+	var failure map[string]any
+	if run.returned {
+		failure = copyFailure(copyErr)
+	}
+	recordCopy(t, id, run, failure)
+}
+
+// copyBesideRows は、1 行だけ読んだ結果を開いたまま、または閉じてから COPY します。
+func copyBesideRows(ctx context.Context, closeFirst bool) (int64, error) {
+	tx, err := ctxTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT generate_series(1, 3)")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return 0, xerrors.Join(errCopyInjected, rows.Err())
+	}
+	if closeFirst {
+		if err := rows.Close(); err != nil {
+			return 0, err
+		}
+	}
+	copied, err := txpoc.CopyPGRows(ctx, copyRows(), nil)
+	return copied, xerrors.Join(err, rows.Err())
+}
+
+func (e *pgEnv) recordCopyBesideRows(t *testing.T, id string, closeFirst bool) {
+	t.Helper()
+	var (
+		copied  int64
+		copyErr error
+	)
+	run := e.runCopy(context.Background(), t, func(ctx context.Context, injected func()) error {
+		injected()
+		copied, copyErr = copyBesideRows(ctx, closeFirst)
+		return copyErr
+	})
+	extra := map[string]any{}
+	if run.returned {
+		extra = copyFailure(copyErr)
+		extra["copiedRows"] = copied
+	}
+	recordCopy(t, id, run, extra)
+}
+
+func (e *pgEnv) recordCopyFault(t *testing.T, id string, fault func() error) {
+	t.Helper()
+	recordCopy(t, id, e.runCopy(context.Background(), t, func(ctx context.Context, injected func()) error {
+		_, err := txpoc.CopyPGRows(ctx, copyRows(), func() error {
+			injected()
+			return fault()
+		})
+		return err
+	}), nil)
+}
+
+// copyHeld は、COPY の最初のデータが DB へ送られた所で止め、during を呼んでから続けます。
+func (e *pgEnv) copyHeld(ctx context.Context, during func()) (int64, error) {
+	gate, err := e.tap.HoldCopy()
+	if err != nil {
+		return 0, err
+	}
+	returned, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		select {
+		case <-gate.Forwarded:
+			during()
+			close(gate.Release)
+		case <-returned:
+		}
+	}()
+	copied, err := txpoc.CopyPGRows(ctx, copyRows(), nil)
+	close(returned)
+	<-finished
+	return copied, err
+}
+
+// recordCopyInterrupt は、COPY を止めている間に interrupt を呼びます。通信は、両側の接続が切れてから続けます。
+// 先に続けると、残りのデータと完了の知らせが DB に届くことがあります。
+func (e *pgEnv) recordCopyInterrupt(ctx context.Context, t *testing.T, id string, interrupt func(), extra func() map[string]any) {
+	t.Helper()
+	run := e.runCopy(ctx, t, func(ctx context.Context, injected func()) error {
+		_, err := e.copyHeld(ctx, func() {
+			injected()
+			interrupt()
+			settled(func() bool { return e.tap.Conns() == 0 })
+		})
+		return err
+	})
+	var added map[string]any
+	if run.returned {
+		added = extra()
+	}
+	recordCopy(t, id, run, added)
+}
+
+// selectBesideCopy は、COPY と同じ tx で、COPY した行を数えます。
+//
+//go:noinline
+func selectBesideCopy(ctx context.Context) (int, error) {
+	tx, err := ctxTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = tx.QueryRowContext(ctx, "SELECT count(*) AS beside_copy FROM copy_samples WHERE stage = $1", stageCopy).Scan(&n)
+	return n, err
+}
+
+type besideCopy struct {
+	rows int
+	err  error
+}
+
+func (e *pgEnv) recordCopyConcurrent(t *testing.T, id string) {
+	t.Helper()
+	var (
+		copied  int64
+		blocked bool
+		beside  besideCopy
+	)
+	run := e.runCopy(context.Background(), t, func(ctx context.Context, injected func()) error {
+		selected := make(chan besideCopy, 1)
+		var err error
+		copied, err = e.copyHeld(ctx, func() {
+			injected()
+			go func() {
+				n, err := selectBesideCopy(ctx)
+				selected <- besideCopy{rows: n, err: err}
+			}()
+			blocked = settled(func() bool { return blockedIn("txpoc_test.selectBesideCopy") })
+		})
+		if err != nil {
+			return err
+		}
+		beside = <-selected
+		return beside.err
+	})
+	extra := map[string]any{}
+	if run.returned {
+		done := slices.IndexFunc(run.window.Events, func(e pgverify.Event) bool { return e.Kind == "copyDone" })
+		sent := slices.IndexFunc(run.window.Events, func(e pgverify.Event) bool {
+			return e.Kind == "sent" && strings.Contains(e.SQLShape, "beside_copy")
+		})
+		extra["waitedForCopy"] = blocked && done >= 0 && sent > done
+		extra["otherSucceeded"] = beside.err == nil && beside.rows == 2
+		extra["copiedRows"] = copied
+	}
+	recordCopy(t, id, run, extra)
+}
+
+func TestPgPoCCopyPipeline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Gen・Raw・COPY・Gen の 4 段が、同じ接続の同じ tx で書かれ、互いの行を読める", func(t *testing.T) {
+			t.Parallel()
+			env := newCopyEnv(t)
+			var res pipelineResult
+			mark := env.tap.Mark()
+			require.NoError(t, env.inTx(context.Background(), func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				res, err = writePipeline(ctx, db)
+				return err
+			}))
+			recordPg(t, "PG-C01/pipeline", pgRecord(formCopy, env.tap.Since(mark), map[string]any{
+				"stages": res.stages, "samePid": res.samePID, "sameXact": res.sameXact, "copiedRows": res.copied,
+				"copyReadByGen": res.copyReadByGen, "genReadByBorrowedConn": res.genReadByBorrowed,
+			}))
+			assert.Equal(t, 5, res.rows)
+		})
+	})
+}
+
+// recordCopyOutcome は、4 段を書いた tx を fail で終わらせます。見える行は、段の数で数えます。
+func (e *pgEnv) recordCopyOutcome(t *testing.T, id string, fail error) {
+	t.Helper()
+	ctx := context.Background()
+	var (
+		res     pipelineResult
+		outside int
+	)
+	mark := e.tap.Mark()
+	err := e.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+		var err error
+		if res, err = writePipeline(ctx, db); err != nil {
+			return err
+		}
+		if outside, err = e.visibleStages(ctx); err != nil {
+			return err
+		}
+		return fail
+	})
+	if fail == nil {
+		require.NoError(t, err)
+	} else {
+		require.ErrorIs(t, err, fail)
+	}
+	w := e.tap.Since(mark)
+	after, err := e.visibleStages(ctx)
+	require.NoError(t, err)
+	recordPg(t, id, pgRecord(formCopy, w, map[string]any{
+		"visibleInTx": res.stages, "visibleBeforeCommit": outside, "visibleAfterEnd": after,
+	}))
+}
+
+func TestPgPoCCopyOutcome(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("確定すると、4 段の行が外から見える", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyOutcome(t, "PG-C02/commit", nil)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラーを返すと、4 段の行がすべて消える", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyOutcome(t, "PG-C02/rollback", errPgRollback)
+		})
+	})
+}
+
+func TestPgPoCCopyError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列の範囲を超える整数は、書かずに接続を再利用する", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFailure(t, "PG-C03/out-of-range",
+				[]txpoc.PGCopyRow{{ID: 11, Stage: stageCopy}, {ID: math.MaxInt32 + 1, Stage: stageCopy}})
+		})
+
+		t.Run("一意制約に当たると、書かずに接続を再利用する", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFailure(t, "PG-C03/unique-violation",
+				[]txpoc.PGCopyRow{{ID: 11, Stage: stageCopy}, {ID: 11, Stage: stageCopy}})
+		})
+	})
+}
+
+func TestPgPoCCopyOpenRows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読みかけの結果を閉じてからの COPY は成功する", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyBesideRows(t, "PG-C04/closed-rows", true)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読みかけの結果を残した COPY は、待たずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyBesideRows(t, "PG-C04/open-rows", false)
+		})
+	})
+}
+
+func TestPgPoCCopyFault(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("panic は伝わり、接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFault(t, "PG-R01/panic", func() error { panic(errCopyInjected) })
+		})
+
+		t.Run("Goexit は伝わり、接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFault(t, "PG-R01/goexit", func() error {
+				runtime.Goexit()
+				return nil
+			})
+		})
+
+		t.Run("ErrBadConn は伝わり、接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFault(t, "PG-R01/bad-conn", func() error { return driver.ErrBadConn })
+		})
+
+		t.Run("包んだ ErrBadConn は伝わり、接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyFault(t, "PG-R01/wrapped-bad-conn", func() error {
+				return xerrors.Wrap(driver.ErrBadConn, "wrapped")
+			})
+		})
+	})
+}
+
+func TestPgPoCCopyInterrupt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("途中で要求を取り消すと、書かずに接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			newCopyEnv(t).recordCopyInterrupt(ctx, t, "PG-R02/cancel", cancel, func() map[string]any { return nil })
+		})
+
+		t.Run("途中で DB の側から切られると、書かずに接続を捨てる", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newCopyEnv(t)
+			pid, err := env.backendPID(ctx)
+			require.NoError(t, err)
+			terminations := 0
+			env.recordCopyInterrupt(ctx, t, "PG-R02/terminate", func() {
+				var terminated bool
+				if err := env.admin.QueryRow(ctx, "SELECT pg_terminate_backend($1)", pid).Scan(&terminated); err == nil && terminated {
+					terminations++
+				}
+			}, func() map[string]any { return map[string]any{"terminations": terminations} })
+		})
+	})
+}
+
+func TestPgPoCCopyConcurrent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の goroutine が同じ tx で送る文は、COPY の後まで待って成功する", func(t *testing.T) {
+			t.Parallel()
+			newCopyEnv(t).recordCopyConcurrent(t, "PG-R03/goroutine")
+		})
+	})
+}

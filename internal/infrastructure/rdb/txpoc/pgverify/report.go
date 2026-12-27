@@ -30,6 +30,10 @@ const (
 var CaseTests = map[string]string{
 	"PG-A01": "TestPgPoCCrud",
 	"PG-A02": "TestPgPoCAddFilter",
+	"PG-C01": "TestPgPoCCopyPipeline",
+	"PG-C02": "TestPgPoCCopyOutcome",
+	"PG-C03": "TestPgPoCCopyError",
+	"PG-C04": "TestPgPoCCopyOpenRows",
 	"PG-N01": "TestPgPoCCompileError",
 	"PG-N02": "TestPgPoCDroppedColumn",
 	"PG-N03": "TestPgPoCMissingWhere",
@@ -38,6 +42,9 @@ var CaseTests = map[string]string{
 	"PG-N06": "TestPgPoCTypecheckMisses",
 	"PG-O01": "TestPgPoCObserver",
 	"PG-Q01": "TestPgPoCSequence",
+	"PG-R01": "TestPgPoCCopyFault",
+	"PG-R02": "TestPgPoCCopyInterrupt",
+	"PG-R03": "TestPgPoCCopyConcurrent",
 	"PG-R04": "TestPgPoCHang",
 }
 

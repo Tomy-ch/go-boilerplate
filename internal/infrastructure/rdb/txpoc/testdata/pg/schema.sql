@@ -177,3 +177,12 @@ CREATE TABLE type_samples (
     source_upper text GENERATED ALWAYS AS (upper(source)) STORED,
     CONSTRAINT type_samples_id_primary PRIMARY KEY (id)
 );
+
+-- COPY と、同じ tx であることを確かめるための表。書いた接続と tx を、既定値で残す。
+CREATE TABLE copy_samples (
+    id integer NOT NULL,
+    stage text NOT NULL,
+    backend_pid integer DEFAULT pg_backend_pid(),
+    xact_id text DEFAULT (pg_current_xact_id())::text,
+    CONSTRAINT copy_samples_id_primary PRIMARY KEY (id)
+);

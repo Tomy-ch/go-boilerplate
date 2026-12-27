@@ -63,12 +63,12 @@ func (hangTx) Commit() error { return nil }
 
 func (hangTx) Rollback() error { return nil }
 
-// blockedInRaw は、sql.Conn.Raw から戻れず、sync の待ちに入っている goroutine があるかを返します。
-func blockedInRaw() bool {
+// blockedIn は、関数 name の中で、sync の待ちに入っている goroutine があるかを返します。
+func blockedIn(name string) bool {
 	buf := make([]byte, 1<<20)
 	for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 		head, _, _ := strings.Cut(g, "\n")
-		if strings.Contains(head, "[sync.") && strings.Contains(g, "database/sql.(*Conn).Raw(") {
+		if strings.Contains(head, "[sync.") && strings.Contains(g, name+"(") {
 			return true
 		}
 	}
@@ -87,7 +87,7 @@ func TestPgPoCHangChild(t *testing.T) {
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	time.AfterFunc(hangLimit, func() {
-		if blockedInRaw() {
+		if blockedIn("database/sql.(*Conn).Raw") {
 			_ = pkgfs.OS{}.WriteFile(*hangMarker+hangBlockedSuffix, []byte(*hangMode), 0o600)
 		}
 	})

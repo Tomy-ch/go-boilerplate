@@ -72,7 +72,7 @@ func generatePG(db *gorm.DB, outDir string) error {
 	g.UseDB(db)
 	tables := []string{
 		"outbox", "realtime_stream_sequences", "idempotency_keys", "products", "product_images",
-		"users", "carts", "cart_items", "purchases", "purchase_details", "type_samples",
+		"users", "carts", "cart_items", "purchases", "purchase_details", "type_samples", "copy_samples",
 	}
 	models := make([]any, 0, len(tables))
 	for _, table := range tables {
