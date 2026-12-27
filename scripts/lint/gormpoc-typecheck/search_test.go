@@ -12,6 +12,10 @@ import (
 
 const partHead = "func parts(q *query.Query, on bool) []gen.Condition {\n"
 
+const expandParts = "func parts(q *query.Query, n int) []gen.Condition {\n" +
+	"var out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n" +
+	"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n"
+
 // newSearcher は、検索の書き方を許す checker と、exprs の式を返します。式の中の別名は、検索を許す前に読んであるので使えます。
 func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	t.Helper()
@@ -342,10 +346,6 @@ func Test_checker_searchStep(t *testing.T) {
 		})
 	})
 }
-
-const expandParts = "func parts(q *query.Query, n int) []gen.Condition {\n" +
-	"var out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n" +
-	"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n"
 
 func expands(arg, want string) func(*testing.T) {
 	return func(t *testing.T) {
