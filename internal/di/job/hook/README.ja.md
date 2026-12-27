@@ -42,4 +42,4 @@ err := <-done
 - `state.Set(name, args, done)` をアプリケーション起動前に行う必要がある
 - ジョブ実行は別ゴルーチンで非同期に開始される
 - `done` チャネルはフック側で `close` する（呼び出し側でクローズしないこと）
-- `shutdowner.Shutdown()` によりジョブ完了後にアプリケーション停止がトリガーされる
+- `shutdowner.Shutdown()` は完了を Fx に通知するだけで、`app.Stop` は CLI が結果を受け取るか待機を終えたときに呼ぶ

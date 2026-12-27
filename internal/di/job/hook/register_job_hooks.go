@@ -15,10 +15,8 @@ import (
 
 const loggerName = "job.Hooks"
 
-// RegisterJobHooks は、ジョブのライフサイクルフックを登録します。
-//
-// OnStop で実行 context がキャンセルされるため、`--timeout` 超過やシグナルで cli が
-// app.Stop を呼ぶと実行中のジョブ（DB クエリ等）が中断されます。
+// RegisterJobHooks は、起動時にジョブを開始し、停止時に実行 context をキャンセルして
+// 停止の猶予の範囲で完了を待つフックを登録します。
 func RegisterJobHooks(
 	reg lifecycle.Registrar,
 	sd shutdowner.Shutdowner,
@@ -32,9 +30,6 @@ func RegisterJobHooks(
 	}.Register(reg)
 }
 
-// runJobAndShutdown は、スナップショットしたジョブを実行し done に結果を送って停止を要求する。
-// ジョブ未設定時（done==nil）はログ出力のみ行って停止する。
-// jobCtx は [lifecycle.SupervisedRunner] が供給する実行 context。
 func runJobAndShutdown(
 	jobCtx context.Context,
 	sd shutdowner.Shutdowner,

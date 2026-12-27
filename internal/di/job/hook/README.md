@@ -42,4 +42,4 @@ err := <-done
 - `state.Set(name, args, done)` must be called before application startup
 - Job execution starts asynchronously in a separate goroutine
 - The `done` channel is closed by the hook side (callers should not close it)
-- `shutdowner.Shutdown()` triggers application stop after job completion
+- `shutdowner.Shutdown()` only signals completion to Fx; the CLI calls `app.Stop` once it receives the result or stops waiting
