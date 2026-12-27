@@ -58,8 +58,6 @@ func files(t *testing.T, outDir string) map[string]string {
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	loaded := func() (*config.Config, error) { return config.MockConfigForTest(t), nil }
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -69,11 +67,16 @@ func Test_run(t *testing.T) {
 			var name string
 			outDir := newOutDir(t)
 
-			code := run(&stderr, outDir, loaded, func(dbCfg *config.DatabaseConfig, dir string) error {
-				name = dbCfg.DBName()
-				put(t, dir, newFile, "new")
-				return nil
-			})
+			code := run(
+				&stderr,
+				outDir,
+				func() (*config.Config, error) { return config.MockConfigForTest(t), nil },
+				func(dbCfg *config.DatabaseConfig, dir string) error {
+					name = dbCfg.DBName()
+					put(t, dir, newFile, "new")
+					return nil
+				},
+			)
 
 			assert.Equal(t, 0, code)
 			assert.Equal(t, config.NewDatabaseConfig(config.MockConfigForTest(t)).DBName(), name)
@@ -103,7 +106,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
 
-			code := run(&stderr, newOutDir(t), loaded,
+			code := run(&stderr, newOutDir(t), func() (*config.Config, error) { return config.MockConfigForTest(t), nil },
 				func(*config.DatabaseConfig, string) error { return xerrors.New("generate failed") })
 
 			assert.Equal(t, 1, code)
@@ -198,9 +201,9 @@ func Test_moveImports(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読めなければ失敗する", func(t *testing.T) {
+		t.Run("生成物が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorContains(t, moveImports(filepath.Join(t.TempDir(), "none"), "tmp-1"), "failed to read the generated files")
+			require.ErrorContains(t, moveImports(filepath.Join(t.TempDir(), "none"), "tmp-1"), "failed to open the generated files")
 		})
 	})
 }

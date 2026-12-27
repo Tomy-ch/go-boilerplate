@@ -14,7 +14,12 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const outDir = "internal/infrastructure/rdb/dao/gen"
+const (
+	outDir = "internal/infrastructure/rdb/dao/gen"
+
+	dirPerm  = 0o750
+	filePerm = 0o600
+)
 
 // 原因には設定の値が入り得るため、含めません。
 var errConfig = xerrors.New("failed to load database config")
@@ -44,7 +49,7 @@ func run(
 // 並行して書いているファイルを待たないため、outDir に直接書かせると、途中の失敗から元に戻せません。
 func rebuild(outDir string, generate func(dir string) error) error {
 	parent := filepath.Dir(outDir)
-	if err := os.MkdirAll(parent, 0o750); err != nil {
+	if err := os.MkdirAll(parent, dirPerm); err != nil {
 		return xerrors.Wrap(err, "failed to create the output parent")
 	}
 	work, err := os.MkdirTemp(parent, "tmp-")
@@ -66,18 +71,23 @@ func rebuild(outDir string, generate func(dir string) error) error {
 // moveImports は、dir の生成物の import から、work のディレクトリを除きます。
 // work の名前は乱数を含み、生成物の import のほかには現れません。
 func moveImports(dir, work string) error {
-	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return xerrors.Wrap(err, "failed to open the generated files")
+	}
+	defer func() { _ = root.Close() }()
+	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return xerrors.Wrap(err, "failed to read the generated files")
+			return xerrors.Wrap(err, "failed to list the generated files")
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		content, err := os.ReadFile(path) //nolint:gosec // 自分で作った作業ディレクトリの中だけを読む
+		content, err := root.ReadFile(path)
 		if err != nil {
 			return xerrors.Wrap(err, "failed to read a generated file")
 		}
-		if err := os.WriteFile(path, bytes.ReplaceAll(content, []byte("/"+work+"/"), []byte("/")), 0o600); err != nil {
+		if err := root.WriteFile(path, bytes.ReplaceAll(content, []byte("/"+work+"/"), []byte("/")), filePerm); err != nil {
 			return xerrors.Wrap(err, "failed to write a generated file")
 		}
 		return nil

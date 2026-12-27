@@ -212,7 +212,7 @@ jobs:
           docker exec "$CONTAINER_ID" createdb -U "$DB_USER" -T "$DB" localized
           go run ./cmd/ migrate-up --database localized
           dao=internal/infrastructure/rdb/dao/gen
-          cp -r "$dao" "$RUNNER_TEMP/dao-localized"
+          cp -R "$dao" "$RUNNER_TEMP/dao-localized"
           find "$dao" -name '*.gen.go' -delete
           for _ in 1 2; do
             DB_NAME=localized make gen-dao-ci
@@ -269,7 +269,7 @@ jobs:
           set -euo pipefail
           test ! -e internal/infrastructure/rdb/dao/gen/app
           dao=internal/infrastructure/rdb/dao/gen
-          cp -r "$dao" "$RUNNER_TEMP/dao-removed"
+          cp -R "$dao" "$RUNNER_TEMP/dao-removed"
           find "$dao" -name '*.gen.go' -delete
           for _ in 1 2; do
             make gen-dao-ci

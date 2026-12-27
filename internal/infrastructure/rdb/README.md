@@ -116,7 +116,7 @@ is migrated, it goes through `sqlc`.
 
 |Directory|Tables|
 |---|---|
-|`dao/gen/system/`|The ones the boilerplate itself uses: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
+|`dao/gen/system/`|The ones idempotency, the outbox and realtime delivery use: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
 |`dao/gen/app/`|Every other table. A table added by a migration appears here without further setup|
 
 The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
