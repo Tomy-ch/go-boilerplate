@@ -29,39 +29,44 @@ exercises the real startup path without needing a running broker or full seed da
 
 ## Decision
 
-Introduce one dedicated CI workflow job per entrypoint, each booting the real fx graph
-against a real Postgres container and verifying that the graph assembled and the entrypoint
-reached its dispatch logic:
+Boot the four entrypoints in one CI job, `entrypoint-boot-check.yaml`, as five checks: the
+server, the job, the worker, and the outbox relay on each of its two channels. Each check boots
+the real fx graph against its own database in a real Postgres container and verifies that the
+graph assembled and the entrypoint reached its dispatch logic. A failed check does not stop the
+ones after it. The last step lists the result of every check and fails the job when one failed
+or left no result. The same job runs the `cmd` unit tests, which no other workflow runs, and
+checks that `make worker` rejects unsupported arguments. The five boot checks are:
 
-**Server boot check** (`app-di-startup-check.yaml`):
+**Server boot check**:
 Build the server binary, start it in the background, then poll `GET /ready` up to 30
 times with 2-second intervals. A successful readiness response proves that fx completed
 dependency injection, the database connection was established, and the HTTP stack reached
 a serving state.
 
-**Worker boot check** (`worker-boot-check.yaml`):
+**Worker boot check**:
 Pass a deliberately non-existent worker name (`__ci_boot_check_no_such_worker__`) to
 `go run ./cmd/ worker`. Assert that the process exits non-zero AND that the output
 contains the string `"unknown worker"`. A missing `"unknown worker"` message with a
 non-zero exit means DI or database setup failed before the dispatch point — which would
 be a hard failure, not just an unknown worker.
 
-**Job boot check** (`job-boot-check.yaml`):
+**Job boot check**:
 Same pattern as the worker check but for the job entrypoint: pass
 `__ci_boot_check_no_such_job__`, expect a non-zero exit containing `"unknown job"`.
 
-**Outbox relay boot check** (`outbox-relay-boot-check.yaml`):
+**Outbox relay boot check**:
 The relay is a daemon, so it has no unknown-name path to exit through. Start
 `outbox-relay --channel=<channel>`, poll its output for the fx event logger's
 `"Application started"`, then send SIGTERM and require `"Application stopped"` and a zero
 exit. Booting and draining are both part of the contract, so a relay that starts but cannot
 shut down fails the check. Each channel builds its own graph, so `realtime` and `http`
-both run, as separate matrix legs in which one channel's failure does not hide the other's.
+both run, as separate checks in which one channel's failure does not hide the other's.
 The `http` channel needs `ENDPOINT_OUTBOX`, which `env/.env.ci` leaves empty deliberately; its
-leg supplies an unroutable URL, which is enough because startup only parses it.
+check supplies an unroutable URL, which is enough because startup only parses it.
 
-All four jobs spin up a real Postgres 18 container via the `services:` block and run
-`make materialize-env` to embed the CI environment configuration before executing.
+The job starts one real Postgres 18 container via the `services:` block, runs
+`make materialize-env` to embed the CI environment configuration, and builds the application
+before the first check, so that the checks reuse the Go build cache.
 
 ## Consequences
 
@@ -72,12 +77,17 @@ All four jobs spin up a real Postgres 18 container via the `services:` block and
   connection) without requiring a running broker or seed data.
 - The server check uses the existing `/ready` health endpoint rather than introducing a
   new test-only path.
-- Each entrypoint is covered independently; a wiring regression in one does not hide
-  behind another's success.
+- Each check has its own database, process and result; a wiring regression in one entrypoint
+  does not hide behind another's success.
 
 ### Negative Consequences
 
-- Each check spins up a real Postgres container, adding to CI runtime and resource usage.
+- The entrypoints share one runner. A failure of the runner, of a service container or of the
+  setup before the first check fails the job without a result for any of them. A failure to
+  prepare the databases after the server check fails the job without a result for the job, the
+  worker and the relay.
+- The pull request lists one check for all entrypoints. The entrypoint that failed is named in
+  the job, not in that list.
 - The worker and job checks rely on a sentinel string in the error output. If the error
   message changes, the check must be updated.
 - The server check's polling loop (30 retries × 2 s = 60 s max) means a genuine boot
@@ -95,19 +105,15 @@ It would miss missing providers and circular dependencies.
 Feedback loop is too long (hours to days), and failures affect the staging environment
 rather than being contained to the PR.
 
-### Single combined entrypoint check
+### One job per entrypoint
 
-A single job could sequentially boot every entrypoint. Chosen against in favour of one
-independent job per entrypoint so that a failure in one does not mask the others and CI
-reports are clearly attributed. The same reasoning keeps each new entrypoint's check in its
-own workflow file rather than as an extra job inside an existing one.
+Failures would be fully isolated, and the pull request would name the entrypoint. Each job
+would repeat the checkout, the Go setup, the Postgres container and the build, which together
+took longer than the checks themselves.
 
 ## Notes
 
-- Sources: `.github/workflows/app-di-startup-check.yaml`,
-  `.github/workflows/worker-boot-check.yaml`,
-  `.github/workflows/job-boot-check.yaml`,
-  `.github/workflows/outbox-relay-boot-check.yaml`.
+- Sources: `.github/workflows/entrypoint-boot-check.yaml`.
 - The relay check's sentinels come from `internal/di/fx_event_logger.go`; renaming those log
   messages silently weakens it into a check that only proves the process stayed alive.
 - Related: [ADR-0040](0040-uber-fx-di.md) — the Uber fx DI container whose graph this
