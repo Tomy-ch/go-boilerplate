@@ -507,11 +507,12 @@ When the gate is red for a reason other than a failed check:
 `make ci-verdict PR=<number>` selects the checks and judges their runs by the same rules, once and without
 waiting, from a local checkout, and prints the head SHA when it passes. It is stricter in three ways: it
 selects on a merge with the current tip of the base, requires the declaration on both sides, and
-does not count runs from before the PR was last reopened or its head was last force-pushed.
+counts only runs created after the PR was last reopened and its head was last force-pushed. A run created in
+the same second does not count: close and reopen the PR if a check is reported as not started.
 
 <!-- boilerplate-only:begin -->
 In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
-nothing about the other checks, and rerunning it changes nothing. The comparison of the declarations with
+nothing about the other checks. The steps above for a red gate do not apply, and rerunning it changes nothing. The comparison of the declarations with
 the workflows runs in the `doc-references` job instead. Run `make ci-verdict` before every merge and promotion. The reason is in
 [boilerplate-only conventions](../../docs/get-started/boilerplate-only-conventions.md#ci-gate-passes-without-reading-the-results).
 
