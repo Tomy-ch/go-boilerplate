@@ -156,6 +156,16 @@ func TestMiddleware(t *testing.T) {
 				})
 			})
 
+			t.Run("計測しない場合も後段のエラーをそのまま返す", func(t *testing.T) {
+				t.Parallel()
+
+				rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/health", nil)
+				handler := Middleware(rec)(func(*echo.Context) error { return echo.ErrServiceUnavailable })
+
+				require.ErrorIs(t, handler(echo.New().NewContext(req, httptest.NewRecorder())), echo.ErrServiceUnavailable)
+			})
+
 			t.Run("SSEとして確定した接続は計測されない", func(t *testing.T) {
 				t.Parallel()
 
@@ -252,21 +262,24 @@ func TestMiddleware(t *testing.T) {
 			})
 		})
 
-		t.Run("書いた後のエラーは送ったステータスで1件だけ記録される", func(t *testing.T) {
+		t.Run("書いた後のエラーは後段の終了時に送ったステータスで1件だけ記録される", func(t *testing.T) {
 			t.Parallel()
 
-			rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
-			rec.EXPECT().Observe(http.MethodGet, "/partial", http.StatusOK, "2xx", gomock.Any()).Times(1)
+			synctest.Test(t, func(t *testing.T) {
+				rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+				rec.EXPECT().Observe(http.MethodGet, "/partial", http.StatusOK, "2xx", time.Second).Times(1)
 
-			serve(t, rec, serveCfg{
-				registerPath: "/partial",
-				requestPath:  "/partial",
-				handler: func(c *echo.Context) error {
-					if err := c.String(http.StatusOK, "partial"); err != nil {
-						return err
-					}
-					return echo.ErrInternalServerError
-				},
+				serve(t, rec, serveCfg{
+					registerPath: "/partial",
+					requestPath:  "/partial",
+					handler: func(c *echo.Context) error {
+						if err := c.String(http.StatusOK, "partial"); err != nil {
+							return err
+						}
+						time.Sleep(time.Second)
+						return echo.ErrInternalServerError
+					},
+				})
 			})
 		})
 
@@ -298,10 +311,10 @@ func TestMiddleware(t *testing.T) {
 			called := false
 			handler := Middleware(rec)(func(_ *echo.Context) error {
 				called = true
-				return nil
+				return echo.ErrServiceUnavailable
 			})
 
-			require.NoError(t, handler(c))
+			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
 			assert.True(t, called, "計測できなくても後続ハンドラは実行される")
 		})
 	})

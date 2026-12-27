@@ -83,12 +83,12 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, "info", handled.All()[0].Level.String())
 		})
 
-		t.Run("運用系APIではログが出力されない", func(t *testing.T) {
+		t.Run("運用系APIではログを出さず後段のエラーをそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			lf := logging.NewTestLogFieldBuilder(t)
 
-			next := func(c *echo.Context) error {
-				return c.String(http.StatusOK, "ok")
+			next := func(_ *echo.Context) error {
+				return echo.ErrServiceUnavailable
 			}
 
 			logger, observed := logging.NewObservedTestLogger(t)
@@ -101,7 +101,7 @@ func TestMiddleware(t *testing.T) {
 			c := e.NewContext(req, rec)
 
 			handler := Middleware(logger, lf, redaction.Redactor{})(next)
-			require.NoError(t, handler(c))
+			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
 
 			assert.Zero(t, observed.Len())
 		})
@@ -233,18 +233,22 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, "error", handled.All()[0].Level.String())
 		})
 
-		t.Run("書いた後のエラーは送ったステータスで1件だけ出す", func(t *testing.T) {
+		t.Run("書いた後のエラーは後段の終了時に送ったステータスで1件だけ出す", func(t *testing.T) {
 			t.Parallel()
 
-			handled := serveHandled(t, func(c *echo.Context) error {
-				if err := c.String(http.StatusOK, "partial"); err != nil {
-					return err
-				}
-				return echo.ErrInternalServerError
-			})
+			synctest.Test(t, func(t *testing.T) {
+				handled := serveHandled(t, func(c *echo.Context) error {
+					if err := c.String(http.StatusOK, "partial"); err != nil {
+						return err
+					}
+					time.Sleep(time.Second)
+					return echo.ErrInternalServerError
+				})
 
-			require.Len(t, handled, 1)
-			assert.EqualValues(t, http.StatusOK, handled[0].fields[logging.StatusKey])
+				require.Len(t, handled, 1)
+				assert.EqualValues(t, http.StatusOK, handled[0].fields[logging.StatusKey])
+				assert.EqualValues(t, 1000, handled[0].fields[logging.LatencyKey])
+			})
 		})
 
 		t.Run("書く前のエラーはエラー応答のステータスで1件だけ出す", func(t *testing.T) {
@@ -280,9 +284,9 @@ func TestMiddleware(t *testing.T) {
 			called := false
 			handler := Middleware(logger, lf, redaction.Redactor{})(func(_ *echo.Context) error {
 				called = true
-				return nil
+				return echo.ErrServiceUnavailable
 			})
-			require.NoError(t, handler(c))
+			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
 
 			assert.True(t, called, "ログを出せなくても後続ハンドラは実行される")
 			assert.Equal(t, 0, observed.Len())

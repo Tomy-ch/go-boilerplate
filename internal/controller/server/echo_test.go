@@ -293,17 +293,28 @@ func TestRecordOnCompletion(t *testing.T) {
 			assert.Equal(t, []int{http.StatusInternalServerError}, statuses)
 		})
 
-		t.Run("本文の無い応答でも戻った時点で呼ぶ", func(t *testing.T) {
+		t.Run("本文の無い204でも戻った時点で呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
-				res, calls := newRes(t), 0
-				done := RecordOnCompletion(res, func() { calls++ })
-				res.WriteHeader(status)
-				done()
+			res, calls := newRes(t), 0
+			done := RecordOnCompletion(res, func() { calls++ })
+			res.WriteHeader(http.StatusNoContent)
+			assert.Zero(t, calls)
+			done()
 
-				assert.Equal(t, 1, calls)
-			}
+			assert.Equal(t, 1, calls)
+		})
+
+		t.Run("本文の無い304でも戻った時点で呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			res, calls := newRes(t), 0
+			done := RecordOnCompletion(res, func() { calls++ })
+			res.WriteHeader(http.StatusNotModified)
+			assert.Zero(t, calls)
+			done()
+
+			assert.Equal(t, 1, calls)
 		})
 
 		t.Run("Flushだけで送信した応答でも戻った時点で呼ぶ", func(t *testing.T) {
@@ -350,6 +361,7 @@ func TestRecordOnCompletion(t *testing.T) {
 				defer RecordOnCompletion(res, func() { calls++ })()
 				_, err := res.Write([]byte("chunk"))
 				require.NoError(t, err)
+				assert.Zero(t, calls)
 				panic(http.ErrAbortHandler)
 			})
 			assert.Equal(t, 1, calls)
