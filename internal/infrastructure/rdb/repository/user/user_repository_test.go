@@ -102,10 +102,9 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					all, getAllUsersErr := repo.FindByActive(ctx, nil, limit, offset)
 					require.NoError(t, getAllUsersErr)
+					require.Len(t, all, 1)
 
-					actual := all[len(all)-1]
-
-					assert.Equal(t, lastUserID, actual.ID())
+					assert.Equal(t, lastUserID, all[0].ID())
 				})
 			})
 
