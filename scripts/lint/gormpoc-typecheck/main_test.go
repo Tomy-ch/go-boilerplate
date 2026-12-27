@@ -29,7 +29,7 @@ func fixtureOptions(t *testing.T, name string) options {
 		require.NoError(t, enc.Encode(l))
 	}
 	imports := filepath.Join(dir, "imports.json")
-	writeFile(t, imports, `{"ImportPath":"other"}`)
+	writeFile(t, imports, `{"ImportPath":"`+fixtureRoot+name+`"}`)
 	return options{
 		list: list.Name(), imports: imports, target: fixtureRoot + name, query: queryPath,
 		out: filepath.Join(dir, "out.json"), files: []string{name + ".go"},
@@ -62,7 +62,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			o := fixtureOptions(t, "good")
 			var stdout, stderr bytes.Buffer
-			assert.Equal(t, exitPassed, run(arguments(o), &stdout, &stderr))
+			assert.Equal(t, 0, run(arguments(o), &stdout, &stderr))
 			assert.Equal(t, result{Passed: true, Files: 1, Violations: []violation{}}, readResult(t, o.out))
 			assert.Empty(t, stdout.String()+stderr.String())
 		})
@@ -75,16 +75,19 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			o := fixtureOptions(t, "bad")
 			var stdout, stderr bytes.Buffer
-			assert.Equal(t, exitViolated, run(arguments(o), &stdout, &stderr))
-			assert.Contains(t, stdout.String(), "bad.go:")
-			assert.False(t, readResult(t, o.out).Passed)
+			assert.Equal(t, 1, run(arguments(o), &stdout, &stderr))
+			first, _, _ := strings.Cut(stdout.String(), "\n")
+			assert.Equal(t, "bad.go:21: position: DAO の値を、許した位置の外で使っている: field.Expr", first)
+			res := readResult(t, o.out)
+			assert.False(t, res.Passed)
+			assert.Len(t, res.Violations, strings.Count(stdout.String(), "\n"))
 		})
 
 		t.Run("調べられなければ、理由を書いて 2 を返す", func(t *testing.T) {
 			t.Parallel()
 			o := fixtureOptions(t, "idle")
 			var stdout, stderr bytes.Buffer
-			assert.Equal(t, exitScope, run(arguments(o), &stdout, &stderr))
+			assert.Equal(t, 2, run(arguments(o), &stdout, &stderr))
 			assert.Contains(t, stderr.String(), errNoOperation.Error())
 			assert.Contains(t, readResult(t, o.out).ScopeError, errNoOperation.Error())
 		})
@@ -92,8 +95,8 @@ func Test_run(t *testing.T) {
 		t.Run("引数が誤っているか、結果を書けなければ 2 を返す", func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
-			assert.Equal(t, exitScope, run([]string{"-unknown"}, &stdout, &stderr))
-			assert.Equal(t, exitScope, run(nil, &stdout, &stderr))
+			assert.Equal(t, 2, run([]string{"-unknown"}, &stdout, &stderr))
+			assert.Equal(t, 2, run(nil, &stdout, &stderr))
 		})
 	})
 }
@@ -169,7 +172,7 @@ func Test_check(t *testing.T) {
 		t.Run("ほかのパッケージが DAO を import していれば失敗する", func(t *testing.T) {
 			t.Parallel()
 			o := fixtureOptions(t, "good")
-			writeFile(t, o.imports, `{"ImportPath":"other","Imports":["`+queryPath+`"]}`)
+			writeFile(t, o.imports, `{"ImportPath":"`+o.target+`"}{"ImportPath":"other","Imports":["`+queryPath+`"]}`)
 			_, err := check(o)
 			require.ErrorIs(t, err, errImported)
 		})
@@ -185,7 +188,7 @@ func Test_check(t *testing.T) {
 		t.Run("対象が一覧に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			o := fixtureOptions(t, "good")
-			o.target = "none"
+			o.target, o.imports = "none", ""
 			_, err := check(o)
 			require.ErrorIs(t, err, errNotListed)
 		})

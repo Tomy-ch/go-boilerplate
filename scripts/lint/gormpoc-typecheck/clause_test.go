@@ -53,10 +53,7 @@ func Test_isClause(t *testing.T) {
 		t.Run("clause の、その名前の型だけを認める", func(t *testing.T) {
 			t.Parallel()
 			c, es := newChecker(t, "clause.Set{}", "clause.Column{}", "p", "1")
-			got := make([]bool, 0, len(es))
-			for _, e := range es {
-				got = append(got, isClause(c.typeOf(e), "Set"))
-			}
+			got := verdicts(es, func(e ast.Expr) bool { return isClause(c.typeOf(e), "Set") })
 			assert.Equal(t, []bool{true, false, false, false}, got)
 		})
 	})
@@ -65,128 +62,144 @@ func Test_isClause(t *testing.T) {
 func Test_checker_badClause(t *testing.T) {
 	t.Parallel()
 
+	check := func(_ *testing.T, c *checker, e ast.Expr) { c.badClause(e) }
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("句の違反を残す", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) { c.badClause(e) }, []ruled{
-				{`clause.Set{}`, "clause"},
-			})
-		})
+		t.Run("句の違反を残す", ruled(check, `clause.Set{}`, "clause"))
 	})
 }
 
 func Test_checker_clause(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.clause(e, outboxOf(t, c)) }
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行のロック、返す列、衝突したときの動作を通し、ほかの句と、列の誤りを違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) { c.clause(e, outboxOf(t, c)) }, []ruled{
-				{`clause.Locking{Strength: "UPDATE"}`, ""},
-				{`clause.Returning{}`, ""},
-				{`clause.Returning{Columns: []clause.Column{{Name: "id"}}}`, ""},
-				{`clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, ""},
-				{`clause.Limit{}`, "clause"},
-				{`name`, "clause"},
-				{`clause.Returning{Columns: []clause.Column{{Name: "price"}}}`, "column"},
-				{`clause.Locking{"UPDATE", clause.Table{}, ""}`, "clause"},
-			})
-		})
+		t.Run("行のロック", ruled(check, `clause.Locking{Strength: "UPDATE"}`, ""))
+		t.Run("すべての列を返す", ruled(check, `clause.Returning{}`, ""))
+		t.Run("空の列の並びで、すべての列を返す", ruled(check, `clause.Returning{Columns: []clause.Column{}}`, ""))
+		t.Run("列を返す", ruled(check, `clause.Returning{Columns: []clause.Column{{Name: "id"}}}`, ""))
+		t.Run("衝突したときの動作", ruled(check, `clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかの句", ruled(check, `clause.Limit{}`, "clause"))
+		t.Run("変数", ruled(check, `name`, "clause"))
+		t.Run("知らない列を返す", ruled(check, `clause.Returning{Columns: []clause.Column{{Name: "price"}}}`, "column"))
+		t.Run("項目の名前が無い", ruled(check, `clause.Locking{"UPDATE", clause.Table{}, ""}`, "clause"))
 	})
 }
 
 func Test_checker_locking(t *testing.T) {
 	t.Parallel()
 
+	check := func(_ *testing.T, c *checker, e ast.Expr) {
+		f, _ := c.literal(e, "Locking")
+		c.locking(e, f)
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("文字列の定数だけの句を通し、変数や Raw の表を違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) {
-				f, _ := c.literal(e, "Locking")
-				c.locking(e, f)
-			}, []ruled{
-				{`clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}, Options: "NOWAIT"}`, ""},
-				{`clause.Locking{Strength: name}`, "clause"},
-				{`clause.Locking{Table: clause.Table{Raw: true}}`, "clause"},
-				{`clause.Locking{Table: clause.Table{Name: name}}`, "clause"},
-			})
-		})
+		t.Run("文字列の定数だけ", ruled(check, `clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}, Options: "NOWAIT"}`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変数の強さ", ruled(check, `clause.Locking{Strength: name}`, "clause"))
+		t.Run("Raw の表", ruled(check, `clause.Locking{Table: clause.Table{Raw: true}}`, "clause"))
+		t.Run("変数の表", ruled(check, `clause.Locking{Table: clause.Table{Name: name}}`, "clause"))
 	})
 }
 
 func Test_checker_onConflict(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		f, _ := c.literal(e, "OnConflict")
+		c.onConflict(e, f, outboxOf(t, c))
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象と動作を 1 つずつ書いた形を通し、対象か動作の過不足と、許していない項目を違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) {
-				f, _ := c.literal(e, "OnConflict")
-				c.onConflict(e, f, outboxOf(t, c))
-			}, []ruled{
-				{`clause.OnConflict{OnConstraint: "x", DoNothing: true}`, ""},
-				{`clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.Assignments(map[string]any{"status": "x"})}`, ""},
-				{`clause.OnConflict{DoNothing: true}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "x"}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "x", Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "x", DoNothing: true, DoUpdates: clause.Assignments(map[string]any{"status": "x"})}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "", DoNothing: true}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "x", DoNothing: false}`, "clause"},
-				{`clause.OnConflict{OnConstraint: "x", DoNothing: name == ""}`, "clause"},
-				{`clause.OnConflict{UpdateAll: true}`, "clause"},
-			})
-		})
+		t.Run("制約の名前と、何もしない", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: true}`, ""))
+		t.Run("列と、何もしない", ruled(check, `clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, ""))
+		t.Run("制約の名前と更新", ruled(check, `clause.OnConflict{OnConstraint: "x", DoUpdates: clause.Assignments(map[string]any{"status": name})}`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対象が無い", ruled(check, `clause.OnConflict{DoNothing: true}`, "clause"))
+		t.Run("動作が無い", ruled(check, `clause.OnConflict{OnConstraint: "x"}`, "clause"))
+		t.Run("対象が 2 つ", ruled(check, `clause.OnConflict{OnConstraint: "x", Columns: []clause.Column{{Name: "id"}}, DoNothing: true}`, "clause"))
+		t.Run("動作が 2 つ", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: true, DoUpdates: clause.Set{}}`, "clause clause"))
+		t.Run("空の列の並び", ruled(check, `clause.OnConflict{Columns: []clause.Column{}, DoNothing: true}`, "empty"))
+		t.Run("空の制約の名前", ruled(check, `clause.OnConflict{OnConstraint: "", DoNothing: true}`, "clause"))
+		t.Run("偽の DoNothing", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: false}`, "clause"))
+		t.Run("定数でない DoNothing", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: name == ""}`, "clause"))
+		t.Run("正しい形に足した UpdateAll", ruled(check, `clause.OnConflict{OnConstraint: "x", DoNothing: true, UpdateAll: true}`, "clause"))
 	})
 }
 
 func Test_checker_columnNames(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.columnNames(e, outboxOf(t, c), 1) }
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表の列の名前だけの並びを通し、空、変数、ほかの項目、知らない列を違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) { c.columnNames(e, outboxOf(t, c)) }, []ruled{
-				{`[]clause.Column{{Name: "id"}, {Name: "status"}}`, ""},
-				{`[]clause.Column{}`, "empty"},
-				{`name`, "clause"},
-				{`[]clause.Column{{Name: "id", Raw: true}}`, "clause"},
-				{`[]clause.Column{{Name: "price"}}`, "column"},
-				{`[]clause.Column(nil)`, "clause"},
-			})
-		})
+		t.Run("表の列", ruled(check, `[]clause.Column{{Name: "id"}, {Name: "status"}}`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空", ruled(check, `[]clause.Column{}`, "empty"))
+		t.Run("変数", ruled(check, `name`, "clause"))
+		t.Run("ほかの項目", ruled(check, `[]clause.Column{{Name: "id", Raw: true}}`, "clause"))
+		t.Run("知らない列", ruled(check, `[]clause.Column{{Name: "price"}}`, "column"))
+		t.Run("nil", ruled(check, `[]clause.Column(nil)`, "clause"))
 	})
 }
 
 func Test_checker_returning(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.returning(callOf(t, e).Args, outboxOf(t, c)) }
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ表のモデルと列だけを通す", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) { c.returning(callOf(t, e).Args, outboxOf(t, c)) }, []ruled{
-				{`o.Returning(row, "id", "attempts")`, ""},
-				{`o.Returning(*row, "id")`, "value-type"},
-				{`o.Returning(&model.Product{}, "id")`, "value-type"},
-				{`o.Returning(o, name)`, "position value-type column"},
-			})
-		})
+		t.Run("同じ表のモデルと列", ruled(check, `o.Returning(row, "id", "attempts")`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ポインタでない", ruled(check, `o.Returning(*row, "id")`, "value-type"))
+		t.Run("別の表のモデル", ruled(check, `o.Returning(&model.Product{}, "id")`, "value-type"))
+		t.Run("モデルでない値と変数の名前", ruled(check, `o.Returning(o, name)`, "position value-type column"))
 	})
 }
 
 func Test_checker_named(t *testing.T) {
 	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		assert.Nil(t, c.named(e, outboxOf(t, c)))
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -209,37 +222,32 @@ func Test_checker_named(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("知らない列と変数を違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) {
-				assert.Nil(t, c.named(e, outboxOf(t, c)))
-			}, []ruled{
-				{`"price"`, "column"},
-				{`name`, "column"},
-			})
-		})
+		t.Run("知らない列", ruled(check, `"price"`, "column"))
+		t.Run("変数", ruled(check, `name`, "column"))
 	})
 }
 
 func Test_checker_doUpdates(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.doUpdates(e, outboxOf(t, c)) }
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Assignments の代入を通し、空の代入、許していない作り方、代入の誤りを違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) { c.doUpdates(e, outboxOf(t, c)) }, []ruled{
-				{`clause.Assignments(map[string]any{"status": "x"})`, ""},
-				{`clause.Set{}`, "clause"},
-				{`clause.Assignments(map[string]any{})`, "empty"},
-				{`clause.AssignmentColumns([]string{"id"})`, "clause"},
-				{`clause.Assignments(map[string]any{"status": 1})`, "value-type"},
-				{`clause.Assignments(nil)`, "clause"},
-				{`clause.Set{{Value: 1}}`, "clause"},
-				{`clause.Set{{Column: clause.Column{Raw: true}, Value: 1}}`, "clause"},
-			})
-		})
+		t.Run("その場に書いた代入", ruled(check, `clause.Assignments(map[string]any{"status": name})`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の Set", ruled(check, `clause.Set{}`, "clause"))
+		t.Run("空の代入", ruled(check, `clause.Assignments(map[string]any{})`, "empty"))
+		t.Run("列だけの代入", ruled(check, `clause.AssignmentColumns([]string{"id"})`, "clause"))
+		t.Run("型の違う値", ruled(check, `clause.Assignments(map[string]any{"status": n})`, "value-type"))
+		t.Run("nil の代入", ruled(check, `clause.Assignments(nil)`, "clause"))
+		t.Run("列の無い Set", ruled(check, `clause.Set{{Value: 1}}`, "clause"))
+		t.Run("Raw の列の Set", ruled(check, `clause.Set{{Column: clause.Column{Raw: true}, Value: 1}}`, "clause"))
 	})
 }
 
@@ -272,33 +280,64 @@ func Test_checker_assignments(t *testing.T) {
 func Test_checker_update(t *testing.T) {
 	t.Parallel()
 
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		kv := kvOf(t, e)
+		c.update(kv.Key, kv.Value, outboxOf(t, c))
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ型の値、式、入れようとした行の列を通し、型の違う値と列、ほかの表の列、決められない式を違反にする", func(t *testing.T) {
-			t.Parallel()
-			assertRules(t, func(c *checker, e ast.Expr) {
-				kv := kvOf(t, e)
-				c.update(kv.Key, kv.Value, outboxOf(t, c))
-			}, []ruled{
-				{`map[string]any{"status": "x"}`, ""},
-				{`map[string]any{"attempts": o.Attempts.Add(1)}`, ""},
-				{`map[string]any{"created_at": field.NewTime("", "").Now()}`, ""},
-				{`map[string]any{"attempts": clause.Column{Table: "excluded", Name: "attempts"}}`, ""},
-				{`map[string]any{"attempts": 1}`, "value-type"},
-				{`map[string]any{"attempts": o.Status}`, "col-type"},
-				{`map[string]any{"attempts": p.Quantity}`, "table"},
-				{`map[string]any{"attempts": o.Status.Lower()}`, "method"},
-				{`map[string]any{"price": 1}`, "column"},
-				{`map[string]any{"attempts": gorm.Expr("1")}`, "value-type"},
-				{`map[string]any{"attempts": clause.Column{Table: "excluded", Name: "status"}}`, "col-type"},
-				{`map[string]any{"attempts": nil}`, "nil"},
-				{`map[string]any{"attempts": n}`, "value-type"},
-				{`map[string]any{"attempts": clause.Column{Name: "x"}}`, "value-type"},
-				{`map[string]any{"attempts": clause.Column{Table: "o", Name: "attempts"}}`, "value-type"},
-				{`map[string]any{name: int32(1)}`, "column"},
-			})
-		})
+		t.Run("同じ型の値", ruled(check, `map[string]any{"status": name}`, ""))
+		t.Run("型へ変換した定数", ruled(check, `map[string]any{"attempts": int32(1)}`, ""))
+		t.Run("足し算", ruled(check, `map[string]any{"attempts": o.Attempts.Add(1)}`, ""))
+		t.Run("DB の時刻", ruled(check, `map[string]any{"created_at": field.NewTime("", "").Now()}`, ""))
+		t.Run("入れようとした行の列", ruled(check, `map[string]any{"attempts": clause.Column{Table: "excluded", Name: "attempts"}}`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型を書いていない数", ruled(check, `map[string]any{"attempts": 1}`, "value-type"))
+		t.Run("型を書いていない文字列", ruled(check, `map[string]any{"status": "x"}`, "value-type"))
+		t.Run("型の違う列", ruled(check, `map[string]any{"attempts": o.Status}`, "col-type"))
+		t.Run("別の表の列", ruled(check, `map[string]any{"attempts": p.Quantity}`, "table"))
+		t.Run("許していない式", ruled(check, `map[string]any{"attempts": o.Status.Lower()}`, "method"))
+		t.Run("知らない列", ruled(check, `map[string]any{"price": int32(1)}`, "column"))
+		t.Run("SQL の断片", ruled(check, `map[string]any{"attempts": gorm.Expr("1")}`, "value-type"))
+		t.Run("入れようとした行の、型の違う列", ruled(check, `map[string]any{"attempts": clause.Column{Table: "excluded", Name: "status"}}`, "col-type"))
+		t.Run("nil", ruled(check, `map[string]any{"attempts": nil}`, "nil"))
+		t.Run("型の違う値", ruled(check, `map[string]any{"attempts": n}`, "value-type"))
+		t.Run("表の無い列", ruled(check, `map[string]any{"attempts": clause.Column{Name: "x"}}`, "value-type"))
+		t.Run("ほかの表の名前の列", ruled(check, `map[string]any{"attempts": clause.Column{Table: "o", Name: "attempts"}}`, "value-type"))
+		t.Run("変数の列の名前", ruled(check, `map[string]any{name: int32(1)}`, "column"))
+	})
+}
+
+func Test_checker_isUntyped(t *testing.T) {
+	t.Parallel()
+
+	check := func(_ *testing.T, c *checker, e ast.Expr) {
+		if c.isUntyped(e) {
+			c.report(e.Pos(), "untyped", "")
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変数", ruled(check, `name`, ""))
+		t.Run("型へ変換した定数", ruled(check, `int32(1)`, ""))
+		t.Run("型の付いた定数", ruled(check, `time.Second`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("数", ruled(check, `1`, "untyped"))
+		t.Run("定数の式", ruled(check, `"a" + "b"`, "untyped"))
+		t.Run("型の無い定数の名前", ruled(check, `math.MaxInt8`, "untyped"))
 	})
 }
 
@@ -321,13 +360,7 @@ func Test_checker_excludedColumn(t *testing.T) {
 
 		t.Run("ほかの形では nil を返す", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(
-				t,
-				"name",
-				`clause.Column{Name: "status"}`,
-				`clause.Column{Table: "o", Name: "status"}`,
-				`clause.Column{Table: "excluded", Alias: "x"}`,
-			)
+			c, es := newChecker(t, `clause.Column{Name: "x"}`, `clause.Column{Table: "o", Name: "x"}`, `clause.Column{Table: "excluded", Raw: true}`)
 			for _, e := range es {
 				assert.Nil(t, c.excludedColumn(e, outboxOf(t, c)))
 			}

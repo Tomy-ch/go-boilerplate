@@ -31,7 +31,9 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"math"
 	"time"
+	legacy "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
 	"go-boilerplate/pkg/uuid"
@@ -43,6 +45,7 @@ import (
 var (
 	_ driver.Valuer
 	_ = fmt.Sprint
+	_ = math.Pi
 	_ time.Time
 	_ model.Outbox
 	_ uuid.UUID
@@ -51,9 +54,11 @@ var (
 	_ clause.Column
 )
 func snippet(ctx context.Context, db *gorm.DB, n any, v driver.Valuer, name string, id uuid.UUID, row *model.Outbox) {
-	q := query.Use(db)
+	old := legacy.Use(db)
+	q, r := query.Use(db), query.Use(db)
 	o, p, t := q.Outbox.As("o"), q.Product.As("p"), q.TypeSample.As("t")
-	_, _, _, _ = q, o, p, t
+	earlier, again := q.Outbox.As("earlier"), r.Product.As("p")
+	_, _, _, _, _, _, _, _ = old, q, r, o, p, t, earlier, again
 `
 
 var (
@@ -70,11 +75,6 @@ type snippetImporter struct {
 	mu   sync.Mutex
 	fset *token.FileSet
 	imp  types.Importer
-}
-
-// ruled は、式と、その式に残るはずの違反の規則です。違反が無ければ空です。
-type ruled struct {
-	source, want string
 }
 
 func fixturePattern(name string) string { return "./testdata/" + name }
@@ -137,16 +137,14 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	cat, err := newCatalog(u.pkg, queryPath)
 	require.NoError(t, err)
 	c := &checker{
-		unit: u, catalog: cat, query: queryPath, queries: map[types.Object]bool{}, aliases: map[types.Object]*table{},
+		unit: u, catalog: cat, query: queryPath, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
 	}
 	body := functionBody(t, u.files[0], "snippet")
 	var out []ast.Expr
 	for _, s := range body.List {
 		switch s := s.(type) {
 		case *ast.AssignStmt:
-			if s.Tok == token.DEFINE {
-				require.True(t, c.entry(s))
-			}
+			c.entry(s)
 		case *ast.ExprStmt:
 			call, ok := s.X.(*ast.CallExpr)
 			require.True(t, ok)
@@ -154,6 +152,15 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 		}
 	}
 	return c, out
+}
+
+// verdicts は、es の 1 つずつに f を当てた結果を、順に返します。
+func verdicts(es []ast.Expr, f func(ast.Expr) bool) []bool {
+	out := make([]bool, 0, len(es))
+	for _, e := range es {
+		out = append(out, f(e))
+	}
+	return out
 }
 
 func functionBody(t *testing.T, f *ast.File, name string) *ast.BlockStmt {
@@ -197,9 +204,9 @@ func kvOf(t *testing.T, e ast.Expr) *ast.KeyValueExpr {
 
 func outboxOf(t *testing.T, c *checker) *table {
 	t.Helper()
-	for _, tbl := range c.aliases {
-		if tbl.name == "Outbox" {
-			return tbl
+	for _, a := range c.aliases {
+		if a.table.name == "Outbox" {
+			return a.table
 		}
 	}
 	require.FailNow(t, "outbox is not aliased")
@@ -214,17 +221,12 @@ func (c *checker) rules() []string {
 	return rules
 }
 
-// assertRules は、式ごとに check を呼び、残った違反の規則を rows と比べます。
-func assertRules(t *testing.T, check func(*checker, ast.Expr), rows []ruled) {
-	t.Helper()
-	sources := make([]string, 0, len(rows))
-	for _, r := range rows {
-		sources = append(sources, r.source)
-	}
-	c, exprs := newChecker(t, sources...)
-	for i, r := range rows {
-		c.violations = nil
-		check(c, exprs[i])
-		assert.Equal(t, r.want, strings.Join(c.rules(), " "), r.source)
+// ruled は、source の式に check を当て、残った違反の規則が want だけかを確かめる試験を返します。
+func ruled(check func(*testing.T, *checker, ast.Expr), source, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		c, es := newChecker(t, source)
+		check(t, c, es[0])
+		assert.Equal(t, want, strings.Join(c.rules(), " "))
 	}
 }

@@ -10,6 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// importedBy は、path からの import を断るかを確かめる試験を返します。
+func importedBy(path string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		err := checkImports(map[string]listed{"a": {}, path: {Imports: []string{"q"}}}, "a", "q")
+		require.ErrorIs(t, err, errImported)
+		require.ErrorContains(t, err, path)
+	}
+}
+
+// missing は、一覧に path が無ければ、target を読まないことを確かめる試験を返します。
+func missing(target, path string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		pkgs := maps.Clone(fixtureList(t))
+		require.Contains(t, pkgs, path)
+		delete(pkgs, path)
+		_, err := loadUnits(pkgs, target)
+		require.ErrorIs(t, err, errNotListed)
+		require.ErrorContains(t, err, path)
+	}
+}
+
 func Test_decodeList(t *testing.T) {
 	t.Parallel()
 
@@ -61,11 +84,11 @@ func Test_loadUnits(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("一覧に無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			_, err := loadUnits(fixtureList(t), "no/such")
-			require.ErrorIs(t, err, errNotListed)
-		})
+		internal, _ := testPaths(fixtureRoot + "outside")
+		_, external := testPaths(fixtureRoot + "idle")
+		t.Run("対象が無い", missing(fixtureRoot+"good", fixtureRoot+"good"))
+		t.Run("あるはずの内部のテストが無い", missing(fixtureRoot+"outside", internal))
+		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external))
 
 		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -75,6 +98,20 @@ func Test_loadUnits(t *testing.T) {
 			pkgs[fixtureRoot+"good"] = broken
 			_, err := loadUnits(pkgs, fixtureRoot+"good")
 			require.ErrorContains(t, err, "failed to parse source")
+		})
+	})
+}
+
+func Test_testPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("内部と外部のテストの名前を返す", func(t *testing.T) {
+			t.Parallel()
+			internal, external := testPaths("a")
+			assert.Equal(t, []string{"a [a.test]", "a_test [a.test]"}, []string{internal, external})
 		})
 	})
 }
@@ -113,7 +150,7 @@ func Test_loadUnit(t *testing.T) {
 			pkgs := maps.Clone(fixtureList(t))
 			delete(pkgs, queryPath)
 			_, err := loadUnit(pkgs, pkgs[fixtureRoot+"good"])
-			require.ErrorContains(t, err, "failed to type-check")
+			require.ErrorContains(t, err, errNoExport.Error()+": "+queryPath)
 		})
 
 		t.Run("構文が壊れていれば失敗する", func(t *testing.T) {
@@ -134,22 +171,21 @@ func Test_checkImports(t *testing.T) {
 
 		t.Run("調べる対象とそのテストからの import を許す", func(t *testing.T) {
 			t.Parallel()
-			pkgs := map[string]listed{}
-			for _, path := range []string{"a", "a [a.test]", "a_test [a.test]"} {
-				pkgs[path] = listed{Imports: []string{"q"}}
-			}
-			require.NoError(t, checkImports(pkgs, "a", "q"))
+			used := listed{Imports: []string{"q"}}
+			require.NoError(t, checkImports(map[string]listed{"a": used, "a [a.test]": used, "a_test [a.test]": used}, "a", "q"))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ほかのパッケージが import していれば失敗する", func(t *testing.T) {
+		t.Run("ほかのパッケージからの import", importedBy("b"))
+		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test"))
+		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]"))
+
+		t.Run("調べる対象が一覧に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			err := checkImports(map[string]listed{"b": {Imports: []string{"q"}}}, "a", "q")
-			require.ErrorIs(t, err, errImported)
-			assert.ErrorContains(t, err, "b")
+			require.ErrorIs(t, checkImports(map[string]listed{}, "a", "q"), errNotListed)
 		})
 	})
 }

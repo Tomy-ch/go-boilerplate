@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	legacy "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
@@ -54,9 +55,9 @@ var values = func(
 	d decimal.Decimal,
 	v driver.Valuer,
 	n any,
-	cs []field.AssignExpr,
+	cs []field.AssignExpr, // want position
 	ids []driver.Valuer,
-) { // want position
+) {
 	q := query.Use(db)
 	t, p := q.TypeSample.As("t"), q.Product.As("p")
 	_, _ = t.WithContext(ctx).Where(t.Uuids.Eq(v)).Find()                                    // want value-type
@@ -96,9 +97,41 @@ var conflicts = func(ctx context.Context, db *gorm.DB, row *model.Outbox, name s
 	q := query.Use(db)
 	o := q.Outbox.As("o")
 	set := clause.Set{} // want position
-	_ = o.WithContext(ctx).Clauses(clause.OnConflict{OnConstraint: "k", DoUpdates: set}).Create(row)
-	// want clause
+	_ = o.WithContext(ctx).Clauses(clause.OnConflict{
+		OnConstraint: "k",
+		DoUpdates:    set, // want clause
+	}).Create(row)
 	_ = o.WithContext(ctx).Clauses(clause.OnConflict{Columns: nil, DoNothing: true}).Create(row) // want clause
 	_ = o.WithContext(ctx).Clauses(clause.Locking{Strength: name}).Create(row)                   // want clause
 	_ = o.WithContext(ctx).Clauses(clause.Limit{}).Create(row)                                   // want clause
+}
+
+var sameColumns = func(ctx context.Context, db *gorm.DB) {
+	q, r := query.Use(db), query.Use(db)
+	p, again := q.Product.As("p"), r.Product.As("p")
+	_, _ = q.Product.WithContext(ctx).Where(q.Product.ID.EqCol(r.Product.ID)).Find()  // want tautology
+	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(again.ID)).Find()                      // want tautology
+	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(p.ID)).Find()                          // want tautology
+	_, _ = p.WithContext(ctx).Where(p.LockVersion.LtCol(p.LockVersion.Add(1))).Find() // want tautology
+	_, _ = p.WithContext(ctx).Where(p.CreatedAt.GtCol(p.UpdatedAt)).Find()            // want method
+}
+
+var otherTables = func(ctx context.Context, db *gorm.DB, row *model.Outbox, name string) {
+	q := query.Use(db)
+	old := legacy.Use(db)
+	p := q.Product.As("p")
+	_, _ = old.Outbox.WithContext(ctx).UpdateSimple(q.Outbox.Status.Value("x")) // want position
+	twice := p.As("twice")                                                      // want position method
+	_, _ = twice.WithContext(ctx).Find()                                        // want position
+	named := q.Product.As(name)                                                 // want position method
+	_, _ = named.WithContext(ctx).Find()                                        // want position
+	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{
+		OnConstraint: "k",
+		DoUpdates:    clause.Assignments(map[string]any{"status": "x"}), // want value-type
+	}).Create(row)
+	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{"attempts": q.Outbox.Attempts.Add(1)}),
+		UpdateAll: true, // want clause
+	}).Create(row)
 }

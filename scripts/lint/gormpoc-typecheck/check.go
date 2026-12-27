@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -48,13 +49,19 @@ type (
 		Message string `json:"message"`
 	}
 
+	// alias は、As で付けた表の別名です。
+	alias struct {
+		table *table
+		name  string
+	}
+
 	// checker は、1 つのファイルを調べます。許した形を先に読み取り、残った DAO の値をすべて違反にします。
 	checker struct {
 		*unit
 		*catalog
 		query      string
 		queries    map[types.Object]bool
-		aliases    map[types.Object]*table
+		aliases    map[types.Object]alias
 		operations int
 		violations []violation
 	}
@@ -65,7 +72,7 @@ func checkUnits(units []*unit, query string, names []string) ([]violation, error
 	if len(names) == 0 {
 		return nil, errNoFiles
 	}
-	found := map[string]int{}
+	var found []string
 	var out []violation
 	for _, u := range units {
 		for _, f := range u.files {
@@ -76,7 +83,7 @@ func checkUnits(units []*unit, query string, names []string) ([]violation, error
 				}
 				continue
 			}
-			found[name]++
+			found = append(found, name)
 			vs, err := checkFile(u, f, query)
 			if err != nil {
 				return nil, xerrors.Wrap(err, name)
@@ -84,8 +91,9 @@ func checkUnits(units []*unit, query string, names []string) ([]violation, error
 			out = append(out, vs...)
 		}
 	}
-	if i := slices.IndexFunc(names, func(name string) bool { return found[name] != 1 }); i >= 0 {
-		return nil, xerrors.Wrap(errFileCount, names[i])
+	slices.Sort(found)
+	if !slices.Equal(found, slices.Sorted(slices.Values(names))) {
+		return nil, xerrors.Wrap(errFileCount, strings.Join(names, ","))
 	}
 	slices.SortFunc(out, func(a, b violation) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
@@ -110,7 +118,7 @@ func checkFile(u *unit, f *ast.File, query string) ([]violation, error) {
 		return nil, err
 	}
 	c := &checker{
-		unit: u, catalog: cat, query: query, queries: map[types.Object]bool{}, aliases: map[types.Object]*table{},
+		unit: u, catalog: cat, query: query, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
 	}
 	c.walk(f)
 	if c.operations == 0 {
@@ -261,52 +269,54 @@ func (c *checker) entry(s *ast.AssignStmt) bool {
 		}
 		vars[i] = c.info.Defs[id]
 	}
-	sources := make([]*table, len(s.Rhs))
+	sources := make([]alias, len(s.Rhs))
 	for i, r := range s.Rhs {
-		t, ok := c.source(r)
+		a, ok := c.source(r)
 		if !ok {
 			return false
 		}
-		sources[i] = t
+		sources[i] = a
 	}
-	for i, t := range sources {
-		if t == nil {
+	for i, a := range sources {
+		if a.table == nil {
 			c.queries[vars[i]] = true
 			continue
 		}
-		c.aliases[vars[i]] = t
+		c.aliases[vars[i]] = a
 	}
 	return true
 }
 
-// source は、e が入口の形なら真を返します。表の別名なら、その表も返します。
-func (c *checker) source(e ast.Expr) (*table, bool) {
+// source は、e が入口の形なら真を返します。表の別名なら、その表と名前も返します。
+func (c *checker) source(e ast.Expr) (alias, bool) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() || !isIn(c.function(call), c.query) {
-		return nil, false
+		return alias{}, false
 	}
 	s, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
-		return nil, false
+		return alias{}, false
 	}
-	var t *table
+	var a alias
 	switch s.Sel.Name {
 	case "Use":
 	case "As":
-		if t = c.tableRef(s.X); t == nil {
-			return nil, false
+		_, again := ast.Unparen(s.X).(*ast.Ident)
+		a.table = c.tableRef(s.X)
+		if a.name, _ = c.text(call.Args[0]); again || a.table == nil || a.name == "" {
+			return alias{}, false
 		}
 	default:
-		return nil, false
+		return alias{}, false
 	}
 	c.walk(call.Args[0])
-	return t, true
+	return a, true
 }
 
 func (c *checker) tableRef(e ast.Expr) *table {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		return c.aliases[c.info.Uses[e]]
+		return c.aliases[c.info.Uses[e]].table
 	case *ast.SelectorExpr:
 		if id, ok := ast.Unparen(e.X).(*ast.Ident); ok && c.queries[c.info.Uses[id]] {
 			return c.tables[c.info.Uses[e.Sel]]

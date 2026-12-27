@@ -48,7 +48,7 @@ func (c *checker) clause(e ast.Expr, t *table) {
 	}
 	if f, ok := c.literal(e, "Returning"); ok {
 		if v, ok := f["Columns"]; ok {
-			c.columnNames(v, t)
+			c.columnNames(v, t, 0)
 		}
 		return
 	}
@@ -83,7 +83,7 @@ func (c *checker) onConflict(e ast.Expr, fields map[string]ast.Expr, t *table) {
 		switch key {
 		case "Columns":
 			target++
-			c.columnNames(v, t)
+			c.columnNames(v, t, 1)
 		case "OnConstraint":
 			target++
 			if name, ok := c.text(v); !ok || name == "" {
@@ -96,7 +96,7 @@ func (c *checker) onConflict(e ast.Expr, fields map[string]ast.Expr, t *table) {
 		case "DoUpdates":
 			c.doUpdates(v, t)
 		default:
-			c.badClause(e)
+			c.badClause(v)
 			return
 		}
 	}
@@ -107,13 +107,14 @@ func (c *checker) onConflict(e ast.Expr, fields map[string]ast.Expr, t *table) {
 	}
 }
 
-func (c *checker) columnNames(e ast.Expr, t *table) {
+// columnNames は、e が、t の列の名前を atLeast 個以上並べたものであることを調べます。
+func (c *checker) columnNames(e ast.Expr, t *table, atLeast int) {
 	l, ok := ast.Unparen(e).(*ast.CompositeLit)
 	if !ok {
 		c.badClause(e)
 		return
 	}
-	if len(l.Elts) == 0 {
+	if len(l.Elts) < atLeast {
 		c.report(l.Pos(), ruleEmpty, "列の並びが空")
 	}
 	for _, el := range l.Elts {
@@ -191,6 +192,10 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	source := c.excludedColumn(v, t)
 	if source == nil {
 		if !c.touches(v, fieldPath) {
+			if c.isUntyped(v) {
+				c.report(v.Pos(), ruleValueType, "any へ渡す定数に、型を書いていない")
+				return
+			}
 			c.value(v, col)
 			return
 		}
@@ -209,6 +214,24 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	case source.db != col.db:
 		c.report(v.Pos(), ruleColType, col.db+" の列に "+source.db)
 	}
+}
+
+// isUntyped は、e が、型への変換も型の付いた定数も含まない定数の式かを返します。
+func (c *checker) isUntyped(e ast.Expr) bool {
+	typed := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			switch obj := c.info.Uses[id].(type) {
+			case *types.TypeName:
+				typed = true
+			case *types.Const:
+				b, ok := obj.Type().(*types.Basic)
+				typed = typed || !ok || b.Info()&types.IsUntyped == 0
+			}
+		}
+		return !typed
+	})
+	return c.info.Types[e].Value != nil && !typed
 }
 
 // excludedColumn は、v が、入れようとした行の列を指す形なら、その列を返します。

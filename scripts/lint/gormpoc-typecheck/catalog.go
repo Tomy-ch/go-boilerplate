@@ -8,13 +8,17 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const doSuffix = "Do"
+const (
+	doSuffix   = "Do"
+	allColumns = "ALL"
+)
 
 var (
 	errNoQuery   = xerrors.New("the target package does not import the DAO")
 	errNoModel   = xerrors.New("the DAO has no model")
 	errUntagged  = xerrors.New("a model field has no column or type tag")
-	errUnmatched = xerrors.New("a model field has no DAO column")
+	errUnmatched = xerrors.New("the model fields and the DAO columns differ")
+	errDuplicate = xerrors.New("two model fields have the same column")
 )
 
 type (
@@ -78,17 +82,15 @@ func structOf(obj types.Object) *types.Struct {
 
 func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	t := &table{name: dao.Name(), columns: map[string]*column{}}
-	named, ok := dao.Type().(*types.Named)
-	if !ok {
-		return xerrors.Wrap(errNoModel, t.name)
-	}
-	model := modelOf(query, query.Scope().Lookup(named.Obj().Name()+doSuffix))
-	if model == nil {
+	model, fields := modelOf(query, dao), structOf(dao)
+	if model == nil || model.NumFields() == 0 || fields == nil {
 		return xerrors.Wrap(errNoModel, t.name)
 	}
 	vars := map[string]*types.Var{}
-	for f := range structOf(dao).Fields() {
-		vars[f.Name()] = f
+	for f := range fields.Fields() {
+		if f.Exported() && f.Name() != allColumns {
+			vars[f.Name()] = f
+		}
 	}
 	t.model = model
 	for i := range model.NumFields() {
@@ -97,6 +99,9 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 		if name == "" || db == "" {
 			return xerrors.Wrap(errUntagged, t.name+"."+f.Name())
 		}
+		if t.columns[name] != nil {
+			return xerrors.Wrap(errDuplicate, t.name+"."+name)
+		}
 		v, ok := vars[f.Name()]
 		if !ok {
 			return xerrors.Wrap(errUnmatched, t.name+"."+f.Name())
@@ -104,12 +109,20 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 		col := &column{table: t, db: db, model: types.Unalias(f.Type())}
 		t.columns[name], c.columns[v] = col, col
 	}
+	if len(vars) != len(t.columns) {
+		return xerrors.Wrap(errUnmatched, t.name)
+	}
 	c.tables[dao] = t
 	return nil
 }
 
-// modelOf は、生成された Create の引数から、DAO のモデルを求めます。
-func modelOf(query *types.Package, do types.Object) *types.Struct {
+// modelOf は、生成された Create の引数から、dao のモデルを求めます。
+func modelOf(query *types.Package, dao *types.Var) *types.Struct {
+	named, ok := dao.Type().(*types.Named)
+	if !ok {
+		return nil
+	}
+	do := query.Scope().Lookup(named.Obj().Name() + doSuffix)
 	if do == nil {
 		return nil
 	}

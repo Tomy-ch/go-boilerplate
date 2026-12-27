@@ -11,7 +11,7 @@ import (
 
 const miniQuery = `package query
 type M struct { ID int "gorm:\"column:id;type:numeric(3,1)\"" }
-type product struct { ID int }
+type product struct { ALL, ID int }
 type productDo struct{}
 func (productDo) Create(...*M) error { return nil }
 type Query struct { db int; Product product }
@@ -27,6 +27,24 @@ func miniPackage(t *testing.T, old, replacement string) *types.Package {
 
 func emptyCatalog() *catalog {
 	return &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}}
+}
+
+// refused は、miniQuery の old を replacement に替えた表を、want で断るかを確かめる試験を返します。
+func refused(old, replacement string, want error) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		pkg := miniPackage(t, old, replacement)
+		require.ErrorIs(t, emptyCatalog().add(pkg, lookupField(t, pkg, "Product")), want)
+	}
+}
+
+// noModel は、miniQuery の old を replacement に替えると、モデルを読めなくなるかを確かめる試験を返します。
+func noModel(old, replacement string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		pkg := miniPackage(t, old, replacement)
+		assert.Nil(t, modelOf(pkg, lookupField(t, pkg, "Product")))
+	}
 }
 
 func lookupField(t *testing.T, pkg *types.Package, name string) *types.Var {
@@ -138,21 +156,13 @@ func Test_catalog_add(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("モデル、タグ、対応する列のどれかが無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			for _, tt := range []struct {
-				old, replacement string
-				want             error
-			}{
-				{"productDo) Create(...*M)", "productDo) Save(...*M)", errNoModel},
-				{"Product product", "Product struct{}", errNoModel},
-				{"column:id;", "", errUntagged},
-				{"product struct { ID int }", "product struct { Name int }", errUnmatched},
-			} {
-				pkg := miniPackage(t, tt.old, tt.replacement)
-				require.ErrorIs(t, emptyCatalog().add(pkg, lookupField(t, pkg, "Product")), tt.want, tt.replacement)
-			}
-		})
+		t.Run("モデルを求められない", refused("Product product", "Product M", errNoModel))
+		t.Run("DAO が構造体でない", refused("product struct { ALL, ID int }", "product int", errNoModel))
+		t.Run("モデルに列が無い", refused(`{ ID int "gorm:\"column:id;type:numeric(3,1)\"" }`, "{}", errNoModel))
+		t.Run("モデルの列に、列の名前のタグが無い", refused("column:id;", "", errUntagged))
+		t.Run("モデルの列が DAO に無い", refused("ALL, ID int", "ALL, Name int", errUnmatched))
+		t.Run("DAO の列がモデルに無い", refused("ALL, ID int", "ALL, ID, Extra int", errUnmatched))
+		t.Run("同じ列の名前が 2 つある", refused(`\"" }`, `\""; Name int "gorm:\"column:id;type:text\"" }`, errDuplicate))
 	})
 }
 
@@ -165,21 +175,19 @@ func Test_modelOf(t *testing.T) {
 		t.Run("Create の引数のモデルを返す", func(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
-			assert.Same(t, structOf(pkg.Scope().Lookup("M")), modelOf(pkg, pkg.Scope().Lookup("productDo")))
+			assert.Same(t, structOf(pkg.Scope().Lookup("M")), modelOf(pkg, lookupField(t, pkg, "Product")))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Create の形が違えば nil を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Nil(t, modelOf(nil, nil))
-			for _, params := range []string{"", "M", "...int"} {
-				pkg := miniPackage(t, "...*M", params)
-				assert.Nil(t, modelOf(pkg, pkg.Scope().Lookup("productDo")), params)
-			}
-		})
+		t.Run("DAO の型に名前が無い", noModel("Product product", "Product struct{}"))
+		t.Run("Do の型が無い", noModel("Product product", "Product M"))
+		t.Run("Create が無い", noModel("productDo) Create", "productDo) Save"))
+		t.Run("Create に引数が無い", noModel("...*M", ""))
+		t.Run("Create の引数が並びでない", noModel("...*M", "M"))
+		t.Run("Create の引数が構造体の並びでない", noModel("...*M", "...int"))
 	})
 }
 
@@ -202,11 +210,10 @@ func Test_gormTag(t *testing.T) {
 
 		t.Run("gorm のタグが無いか壊れていれば空を返す", func(t *testing.T) {
 			t.Parallel()
-			for _, tag := range []string{`json:"id"`, `gorm:column`} {
-				name, db := gormTag(tag)
-				assert.Empty(t, name)
-				assert.Empty(t, db)
-			}
+			name, db := gormTag(`json:"id"`)
+			assert.Empty(t, name+db)
+			name, db = gormTag(`gorm:column`)
+			assert.Empty(t, name+db)
 		})
 	})
 }

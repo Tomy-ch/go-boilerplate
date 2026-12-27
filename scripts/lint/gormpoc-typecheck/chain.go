@@ -9,7 +9,7 @@ import (
 const timestamptz = "timestamp with time zone"
 
 var (
-	compares  = []string{"EqCol", "NeqCol", "GtCol", "GteCol", "LtCol", "LteCol"}
+	compares  = []string{"EqCol", "LtCol", "LteCol"}
 	valued    = []string{"Eq", "Neq", "Gt", "Gte", "Lt", "Lte"}
 	lists     = []string{"In", "NotIn"}
 	nullTests = []string{"IsNull", "IsNotNull"}
@@ -31,22 +31,22 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	if !ok {
 		return nil, false
 	}
-	if s.Sel.Name == "WithContext" {
-		t := c.tableRef(s.X)
-		if t == nil {
-			c.walk(s.X)
-		}
+	var t *table
+	first := s.Sel.Name == "WithContext"
+	if first {
+		t = c.tableRef(s.X)
+	}
+	if inner, ok := ast.Unparen(s.X).(*ast.CallExpr); !first && ok && c.isChain(inner) {
+		t, _ = c.chain(inner)
+	} else if t == nil {
+		c.misplaced(s.X)
+	}
+	if first {
 		c.walkAll(call.Args)
 		return t, false
 	}
-	var t *table
-	if inner, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && c.isChain(inner) {
-		t, _ = c.chain(inner)
-	} else {
-		c.walk(s.X)
-	}
 	finished := slices.Contains(finishers, s.Sel.Name)
-	if finished {
+	if finished && t != nil {
 		c.operations++
 	}
 	if !c.step(call, s.Sel, t) {
@@ -194,9 +194,20 @@ func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
 	case !ok:
 	case db != col.db:
 		c.report(arg.Pos(), ruleColType, s.Sel.Name+": "+col.db+" と "+db)
-	case types.ExprString(ast.Unparen(s.X)) == types.ExprString(ast.Unparen(arg)):
+	case c.sameColumn(s.X, arg):
 		c.report(arg.Pos(), ruleTautology, s.Sel.Name+": 同じ列どうし")
 	}
+}
+
+// sameColumn は、a と、b か b の元になる列が、SQL で同じ表の同じ列になるかを返します。
+func (c *checker) sameColumn(a, b ast.Expr) bool {
+	if _, s := c.columnCall(b); s != nil {
+		b = s.X
+	}
+	col := c.columnRef(a)
+	x, _ := ast.Unparen(a).(*ast.SelectorExpr)
+	y, _ := ast.Unparen(b).(*ast.SelectorExpr)
+	return col != nil && col == c.columnRef(b) && c.aliases[c.object(x.X)].name == c.aliases[c.object(y.X)].name
 }
 
 // expression は、e の PostgreSQL の型を返します。元になる列があれば、その列も返します。

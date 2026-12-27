@@ -25,7 +25,7 @@ var claim = func(ctx context.Context, db *gorm.DB, statuses []string) ([]*model.
 		Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(
 			earlier.OrderingKey.EqCol(o.OrderingKey),
 			earlier.OrderingSequence.LtCol(o.OrderingSequence),
-			earlier.Status.Neq("published"),
+			earlier.Status.NotIn("published", "dead"),
 		))).
 		Order(o.ID, o.CreatedAt.Desc()).Limit(10).Find()
 }
@@ -65,7 +65,7 @@ var upsert = func(ctx context.Context, db *gorm.DB, item *model.CartItem) error 
 			"last_seen_price": item.LastSeenPrice,
 			"updated_at":      field.NewTime("", "").Now(),
 		}),
-	}, clause.Returning{}).Create(item)
+	}, clause.Returning{Columns: []clause.Column{}}).Create(item)
 }
 
 var once = func(ctx context.Context, db *gorm.DB, key *model.IdempotencyKey) error {

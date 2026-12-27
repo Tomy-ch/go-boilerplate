@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -30,12 +29,14 @@ var (
 
 // listed は、go list -json の出力のうち、この検査が使う項目です。
 type listed struct {
-	ImportPath string            `json:"importPath"`
-	Dir        string            `json:"dir"`
-	Export     string            `json:"export"`
-	GoFiles    []string          `json:"goFiles"`
-	Imports    []string          `json:"imports"`
-	ImportMap  map[string]string `json:"importMap"`
+	ImportPath   string            `json:"importPath"`
+	Dir          string            `json:"dir"`
+	Export       string            `json:"export"`
+	GoFiles      []string          `json:"goFiles"`
+	TestGoFiles  []string          `json:"testGoFiles"`
+	XTestGoFiles []string          `json:"xTestGoFiles"`
+	Imports      []string          `json:"imports"`
+	ImportMap    map[string]string `json:"importMap"`
 }
 
 // unit は、型検査を終えた 1 つのパッケージです。
@@ -64,16 +65,21 @@ func decodeList(r io.Reader) (map[string]listed, error) {
 
 // loadUnits は、target を、内部のテストを含めた形と、外部のテストの形で読みます。
 func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
-	internal, ok := pkgs[target+" ["+target+testSuffix]
-	if !ok {
-		internal, ok = pkgs[target]
-	}
+	plain, ok := pkgs[target]
 	if !ok {
 		return nil, xerrors.Wrap(errNotListed, target)
 	}
-	sources := []listed{internal}
-	if external, ok := pkgs[target+externalSuffix+" ["+target+testSuffix]; ok {
-		sources = append(sources, external)
+	internal, external := testPaths(target)
+	sources := []listed{plain}
+	if p, ok := pkgs[internal]; ok {
+		sources[0] = p
+	} else if len(plain.TestGoFiles) > 0 {
+		return nil, xerrors.Wrap(errNotListed, internal)
+	}
+	if p, ok := pkgs[external]; ok {
+		sources = append(sources, p)
+	} else if len(plain.XTestGoFiles) > 0 {
+		return nil, xerrors.Wrap(errNotListed, external)
 	}
 	units := make([]*unit, 0, len(sources))
 	for _, s := range sources {
@@ -84,6 +90,11 @@ func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
 		units = append(units, u)
 	}
 	return units, nil
+}
+
+// testPaths は、target の内部のテストを含めた形と、外部のテストの、一覧での名前を返します。
+func testPaths(target string) (string, string) {
+	return target + " [" + target + testSuffix, target + externalSuffix + " [" + target + testSuffix
 }
 
 func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
@@ -123,12 +134,13 @@ func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
 
 // checkImports は、target とそのテストのほかに、query を import するパッケージが無いことを確かめます。
 func checkImports(pkgs map[string]listed, target, query string) error {
+	if _, ok := pkgs[target]; !ok {
+		return xerrors.Wrap(errNotListed, target)
+	}
+	internal, external := testPaths(target)
+	allowed := []string{target, internal, external}
 	for _, path := range slices.Sorted(maps.Keys(pkgs)) {
-		plain, _, _ := strings.Cut(path, " ")
-		if plain == target || plain == target+externalSuffix {
-			continue
-		}
-		if slices.Contains(pkgs[path].Imports, query) {
+		if !slices.Contains(allowed, path) && slices.Contains(pkgs[path].Imports, query) {
 			return xerrors.Wrap(errImported, path)
 		}
 	}
