@@ -98,7 +98,7 @@ The logger is the generated `logging.Logger` mock with the expected `Named(...)`
 
 The HTTP half (`newStartServerFunc` / `newStopServerFunc`) has three paths, and each needs its own case because they fail in different directions:
 
-1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. This is the only server error that propagates to fx, so it is what stops a half-started process from being reported healthy.
+1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. A start context that has already ended aborts startup too: the listener is closed before anything is served. These are the only server errors that propagate to fx, so they are what stops a half-started process from being reported healthy.
 2. **Graceful shutdown** — the stop function returns nil once no connection is in flight, and returns the error *plus* an error log when `Shutdown` cannot drain within the context deadline. Reproduce the latter by holding a handler open and passing an already-tight context.
 3. **Abnormal `Serve` exit is log-only** — `serveHTTP` runs in a goroutine, so its failure cannot surface as a start error. Assert that a normal stop (`http.ErrServerClosed`) logs nothing and that any other exit logs an error; a closed listener reproduces the latter.
 

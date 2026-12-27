@@ -274,7 +274,7 @@ func Test_startWithinGrace(t *testing.T) {
 			})
 		})
 
-		t.Run("期限の直前に戻れば期限切れにせず、期限に達して戻れば見張りより先でも期限切れにする", func(t *testing.T) {
+		t.Run("期限の直前に戻れば期限切れにせず、期限に達して戻れば見張りの動く順によらず期限切れにする", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
@@ -294,10 +294,12 @@ func Test_startWithinGrace(t *testing.T) {
 				require.ErrorIs(t, before, startErr)
 				require.NotErrorIs(t, before, context.DeadlineExceeded)
 
-				// 猶予 0 なら、失敗を記録した時点で期限に達し、見張りが動く前に戻る。
-				reached := startTaking(0, 0)
-				require.ErrorIs(t, reached, startErr)
-				require.ErrorIs(t, reached, context.DeadlineExceeded)
+				// 猶予 0 なら、失敗を記録した時点で期限に達している。見張りが先に cancel するかは実行ごとに変わるので、繰り返す。
+				for range 100 {
+					reached := startTaking(0, 0)
+					require.ErrorIs(t, reached, startErr)
+					require.ErrorIs(t, reached, context.DeadlineExceeded)
+				}
 			})
 		})
 
