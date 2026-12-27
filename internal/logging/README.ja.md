@@ -80,7 +80,7 @@ logger = logging.WithCore(logger, extraCore)
 
 `core` が `nil` の場合は元の `Logger` をそのまま返します。渡された `Logger` が本パッケージの具象 `*logger` でない場合（例: テスト用の fake）も、そのまま返します。
 
-追加の core を付けた `Logger` は、各ログの呼び出しの `ctx` も、エンコーダが無視する項目としてすべての core へ渡します。そのため、エンコードされた出力は変わりません。`otelzap` の core は、この `ctx` を使って OTLP レコードの標準のトレースの欄（trace ID、span ID、trace flags）を埋めます。
+追加の core を付けた `Logger` は、各ログの呼び出しの `ctx` も、そのログを書き込む core へ項目として渡します。JSON と console のエンコーダはこの項目を無視するため、出力は変わりません。ただし、項目を直接読む core からは `ctx` の値が見えます。`otelzap` の core は、この `ctx` を使って OTLP レコードの標準のトレースの欄（trace ID、span ID、trace flags）を埋めます。`Any` で渡した context があっても、この `ctx` が `nil` でない限り、こちらを使います。
 
 これは OpenTelemetry ログエクスポートの接続点です。`internal/observability` が `NewLogCore` を提供し、ログエクスポートが有効なとき zap ログを OTLP へ橋渡しする `otelzap` core を返します（無効時は `nil`）。`internal/di/module/logging.go` の `provideLogger` が、両者を `WithCore` で結線します。
 

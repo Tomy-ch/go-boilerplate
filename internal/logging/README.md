@@ -81,9 +81,11 @@ logger = logging.WithCore(logger, extraCore)
 If `core` is `nil`, the original `Logger` is returned unchanged; if the passed `Logger`
 is not this package's concrete `*logger` (e.g. a test fake), it is returned as-is.
 
-A `Logger` with an additional core also passes the `ctx` of each log call to every core, as a
-field that encoders ignore, so the encoded output does not change. The `otelzap` core uses that
-`ctx` to fill the standard trace fields of the OTLP record (trace ID, span ID, trace flags).
+A `Logger` with an additional core also passes the `ctx` of each log call, as a field, to the
+cores that write the entry. The JSON and console encoders ignore that field, so their output does
+not change, but a core that reads the fields directly can see the values in the `ctx`. The
+`otelzap` core uses it to fill the standard trace fields of the OTLP record (trace ID, span ID,
+trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`.
 
 This is the connection point for OpenTelemetry log export: `internal/observability`
 provides `NewLogCore`, which returns an `otelzap` core bridging zap logs to OTLP when

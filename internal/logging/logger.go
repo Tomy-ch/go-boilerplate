@@ -50,7 +50,6 @@ type Logger interface {
 type logger struct {
 	log     *zap.Logger
 	extract TraceExtractor
-	// passCtx は、core へ渡す項目に呼び出しの ctx を足すかを表す。
 	passCtx bool
 }
 
@@ -65,7 +64,8 @@ type levelGatedCore struct {
 // Tee した新しい Logger を返します。core が nil の場合、および l が本パッケージの具象型でない
 // 場合（テスト用 fake 等）は Tee できないため、元の Logger をそのまま返します。
 //
-// 返す Logger は、各出力メソッドに渡された ctx を、エンコーダが無視する項目としてすべての core へ渡します。
+// 返す Logger は、各出力メソッドに渡された ctx を、そのログを書き込む core へ項目として渡します。
+// JSON と console の出力には現れませんが、項目を直接読む core からは ctx の値が見えます。
 func WithCore(l Logger, core LogCore) Logger {
 	if core == nil {
 		return l
@@ -148,7 +148,7 @@ func (l *logger) Error(ctx context.Context, msg string, fields ...*Field) {
 }
 
 // fieldsForWrite は、core へ渡す項目を組み立てる。
-// ctx の項目は最後に置く。otelzap は最後に見つけた ctx を使うため、fields に別の ctx があっても呼び出しの ctx が残る。
+// otelzap は最後に見つけた ctx を使うため、呼び出しの ctx は fields より後ろに置く。
 func (l *logger) fieldsForWrite(ctx context.Context, fields []*Field) []zap.Field {
 	zfs := l.convertFields(l.injectTrace(ctx, fields))
 	if !l.passCtx {

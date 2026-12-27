@@ -35,7 +35,7 @@ var (
 	)
 	logPosition     = regexp.MustCompile(`(?m)^  code\.(file\.path|line\.number|function\.name)=\w+:"([^"]*)"$`)
 	logSeverityBody = regexp.MustCompile(`severity=(\d+) .* body=STRING:"(.+)"\n`)
-	logCorrelation  = regexp.MustCompile(`body=STRING:"(.+)"\n  (trace_id=\S+ span_id=\S+ flags=\S+)\n`)
+	logCorrelation  = regexp.MustCompile(`(?m)body=STRING:"(.+)"$|^  (trace_id=\S+ span_id=\S+ flags=\S+)$|^  ((?:trace_id|span_id|other)=[A-Z].*)$`)
 	logStackTop     = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
 )
 
@@ -245,12 +245,16 @@ func Test_ensureOTLPPath(t *testing.T) {
 	})
 }
 
-// correlations は、記録ごとの本文と標準の相関欄を、受け取った順に返します。
-func correlations(rendered string) []string {
-	matches := logCorrelation.FindAllStringSubmatch(rendered, -1)
-	got := make([]string, 0, len(matches))
-	for _, m := range matches {
-		got = append(got, m[1]+": "+m[2])
+// correlations は、記録ごとの本文、標準の相関欄、相関に関わる属性を、受け取った順に返します。
+func correlations(rendered string) [][]string {
+	records := strings.Split(rendered, "scope=")[1:]
+	got := make([][]string, 0, len(records))
+	for _, record := range records {
+		var parts []string
+		for _, m := range logCorrelation.FindAllStringSubmatch(record, -1) {
+			parts = append(parts, m[1]+m[2]+m[3])
+		}
+		got = append(got, parts)
 	}
 
 	return got
@@ -260,9 +264,11 @@ func TestLogCoreCorrelation(t *testing.T) {
 	t.Parallel()
 
 	const (
-		ids       = "trace_id=0102030405060708090a0b0c0d0e0f10 span_id=0102030405060708"
-		noIDs     = "trace_id=00000000000000000000000000000000 span_id=0000000000000000"
-		attribute = "  trace_id=STRING:\"0102030405060708090a0b0c0d0e0f10\"\n  span_id=STRING:\"0102030405060708\"\n"
+		ids       = "trace_id=0102030405060708090a0b0c0d0e0f10 span_id=0102030405060708 flags="
+		sampled   = ids + "01"
+		noSpan    = "trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00"
+		traceAttr = `trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"`
+		spanAttr  = `span_id=STRING:"0102030405060708"`
 	)
 
 	withFlags := func(ctx context.Context, flags trace.TraceFlags) context.Context {
@@ -285,13 +291,16 @@ func TestLogCoreCorrelation(t *testing.T) {
 			l.Info(withFlags(ctx, 0), "not sampled")
 			l.Info(withFlags(ctx, trace.FlagsRandom), "random")
 
-			rendered := rec.Render()
-			assert.Equal(t, []string{
-				"debug: " + ids + " flags=01", "info: " + ids + " flags=01", "warn: " + ids + " flags=01",
-				"error: " + ids + " flags=01", "named: " + ids + " flags=01", "wrapper: " + ids + " flags=01",
-				"not sampled: " + ids + " flags=00", "random: " + ids + " flags=02",
-			}, correlations(rendered))
-			assert.Equal(t, 8, strings.Count(rendered, attribute))
+			assert.Equal(t, [][]string{
+				{"debug", sampled, traceAttr, spanAttr},
+				{"info", sampled, traceAttr, spanAttr},
+				{"warn", sampled, traceAttr, spanAttr},
+				{"error", sampled, traceAttr, spanAttr},
+				{"named", sampled, traceAttr, spanAttr},
+				{"wrapper", sampled, traceAttr, spanAttr},
+				{"not sampled", ids + "00", traceAttr, spanAttr},
+				{"random", ids + "02", traceAttr, spanAttr},
+			}, correlations(rec.Render()))
 		})
 
 		t.Run("spanの無いctxでは標準の相関欄も文字列の属性も付かない", func(t *testing.T) {
@@ -300,22 +309,23 @@ func TestLogCoreCorrelation(t *testing.T) {
 			l, _, rec := newRecordedLogger(t, logging.LevelInfo())
 			l.Info(context.Background(), "no span")
 
-			rendered := rec.Render()
-			assert.Equal(t, []string{"no span: " + noIDs + " flags=00"}, correlations(rendered))
-			assert.NotContains(t, rendered, "trace_id=STRING")
-			assert.NotContains(t, rendered, "span_id=STRING")
+			assert.Equal(t, [][]string{{"no span", noSpan}}, correlations(rec.Render()))
 		})
 
-		t.Run("項目に別のctxがあっても呼び出しのctxを使う", func(t *testing.T) {
+		t.Run("項目に別のctxがあってもnilでない限り呼び出しのctxを使う", func(t *testing.T) {
 			t.Parallel()
 
+			var nilCtx context.Context
 			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
-			other := trace.ContextWithSpanContext(ctx, trace.SpanContextFromContext(ctx).WithSpanID(trace.SpanID{9}))
-			l.Info(ctx, "span", logging.Any("other", other))
-			l.Info(context.Background(), "no span", logging.Any("other", other))
+			field := logging.Any("other", withFlags(ctx, trace.FlagsRandom))
+			l.Info(ctx, "span", field)
+			l.Info(context.Background(), "no span", field)
+			l.Info(nilCtx, "nil", field)
 
-			assert.Equal(t, []string{
-				"span: " + ids + " flags=01", "no span: " + noIDs + " flags=00",
+			assert.Equal(t, [][]string{
+				{"span", sampled, traceAttr, spanAttr},
+				{"no span", noSpan},
+				{"nil", ids + "02"},
 			}, correlations(rec.Render()))
 		})
 
@@ -327,24 +337,26 @@ func TestLogCoreCorrelation(t *testing.T) {
 			core := NewLogCore(newTestObsCfg(t), newTestAppCfg(t), rec.LoggerProvider())
 			logging.WithCore(base, core).Info(ctx, "no extractor")
 
-			rendered := rec.Render()
-			assert.Equal(t, []string{"no extractor: " + ids + " flags=01"}, correlations(rendered))
-			assert.NotContains(t, rendered, "trace_id=STRING")
+			assert.Equal(t, [][]string{{"no extractor", sampled}}, correlations(rec.Render()))
 		})
 
 		t.Run("取り消し済みのctxのログもBatchProcessorを通って相関欄を保つ", func(t *testing.T) {
 			t.Parallel()
 
 			_, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
-			lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(rec)))
+			lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(
+				rec, sdklog.WithMaxQueueSize(1), sdklog.WithExportMaxBatchSize(1),
+			)))
 			t.Cleanup(func() { shutdownLoggerProvider(t, lp) })
 			base, _ := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, logTime())
 			canceled, cancel := context.WithCancel(ctx)
 			cancel()
 			logging.WithCore(base, NewLogCore(newTestObsCfg(t), newTestAppCfg(t), lp)).Info(canceled, "canceled")
 
-			require.NoError(t, lp.ForceFlush(t.Context()))
-			assert.Equal(t, []string{"canceled: " + ids + " flags=01"}, correlations(rec.Render()))
+			flushCtx, cancelFlush := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelFlush()
+			require.NoError(t, lp.ForceFlush(flushCtx))
+			assert.Equal(t, [][]string{{"canceled", sampled}}, correlations(rec.Render()))
 		})
 	})
 }
