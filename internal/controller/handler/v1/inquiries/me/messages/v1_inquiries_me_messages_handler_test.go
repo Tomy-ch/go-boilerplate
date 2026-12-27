@@ -88,7 +88,7 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 			response, ok := actual.(gen.GetInquiriesMeMessages200JSONResponse)
 			require.True(t, ok)
 			assert.Len(t, response.Messages, 1)
-			assert.Equal(t, int64(3), response.StreamCursor)
+			assert.Equal(t, "3", response.StreamCursor)
 		})
 
 		t.Run("開始位置と件数をユースケースへ渡す", func(t *testing.T) {
@@ -228,7 +228,7 @@ func Test_toHistoryResponse(t *testing.T) {
 			assert.Len(t, response.Messages, 1)
 			require.NotNil(t, response.NextAfterSequence)
 			assert.Equal(t, int64(9), *response.NextAfterSequence)
-			assert.Equal(t, int64(12), response.StreamCursor)
+			assert.Equal(t, "12", response.StreamCursor)
 		})
 
 		t.Run("問い合わせを持たない履歴ではinquiryIdをnullにする", func(t *testing.T) {

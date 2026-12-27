@@ -7,6 +7,7 @@ package messages
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/labstack/echo/v5"
 
@@ -103,7 +104,7 @@ func toHistoryResponse(view *inquiryuc.HistoryView) gen.InquiryHistoryResponse {
 	response := gen.InquiryHistoryResponse{
 		Messages:          messages,
 		NextAfterSequence: view.NextAfterSequence,
-		StreamCursor:      view.StreamCursor,
+		StreamCursor:      strconv.FormatInt(view.StreamCursor, 10),
 	}
 	if !view.InquiryID.IsNil() {
 		id := view.InquiryID.ToPrimitive()
