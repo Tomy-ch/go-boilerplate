@@ -29,7 +29,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ## 決定
 
-すべてのアウトバウンドHTTPトランスポートは`internal/observability/httpclient.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
+すべてのアウトバウンドHTTPトランスポートは`internal/observability/httpclient.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`が返す関数を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
 
 **適用範囲: egress であって資格情報の解決ではない。** ここでいう「アウトバウンドHTTP」とは、このアプリケーションが**どこか他所へ**行う呼び出し — 背景の節が列挙した、いずれも operator / user の影響下にある宛先 — を指す。AWS SDK の credential chain は対象外である。あれはプロセスが既に載っているプラットフォームに対して「自分は誰か」を問い合わせるものであり、SDK 自身のトランスポートをそのまま使う。ガードをそこへ広げることがなぜ誤りかは[AWS の credential chain をガードする](#aws-の-credential-chain-をガードする)に、その結果ガードの外に何が残るかは[`internal/infrastructure/awsclient/README.ja.md`](../../internal/infrastructure/awsclient/README.ja.md)に記す。
 

@@ -45,8 +45,8 @@ depth but does not prevent DNS rebinding and is not visible at the application l
 ## Decision
 
 All outbound HTTP transport runs through `internal/observability/httpclient.HTTPClientTransport`, which
-wraps the base `*http.Transport` with a `net.Dialer` whose `ControlContext` is set to
-`guardedDialControl`. The guard runs **post-DNS at dial time** — it inspects the resolved IP
+wraps the base `*http.Transport` with a `net.Dialer` whose `ControlContext` is set to the
+function that `guardedDialControl` returns. The guard runs **post-DNS at dial time** — it inspects the resolved IP
 address in the `address` argument passed by the kernel after name resolution, not the original
 hostname in the URL — which also prevents DNS rebinding attacks.
 
