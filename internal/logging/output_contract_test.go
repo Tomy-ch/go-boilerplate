@@ -163,7 +163,7 @@ func TestLoggerOutputContract(t *testing.T) {
 			assert.Contains(t, rendered, fmt.Sprintf("\nstacktrace=[%q,\"%s:%d\"", runtime.FuncForPC(pc).Name(), file, line+2))
 		})
 
-		t.Run("無効なレベルは何も出さず相関IDの抽出も呼ばない", func(t *testing.T) {
+		t.Run("無効なレベルは何も出さず相関IDの抽出も項目の変換も行わない", func(t *testing.T) {
 			t.Parallel()
 
 			called := false
@@ -174,7 +174,7 @@ func TestLoggerOutputContract(t *testing.T) {
 			}
 			l, out := logging.NewJSONTestLogger(t, logging.LevelWarn(), logging.LevelError(), extract, contractTime())
 			l.Debug(ctx, "debug")
-			l.Info(ctx, "info")
+			l.Info(ctx, "info", nil)
 
 			assert.Empty(t, out())
 			assert.False(t, called)

@@ -319,7 +319,7 @@ func Test_logFieldBuilder_BuildSQLEndFields(t *testing.T) {
 func fieldKeys(fs []*Field) []string {
 	keys := make([]string, 0, len(fs))
 	for _, f := range fs {
-		keys = append(keys, f.key)
+		keys = append(keys, f.zf.Key)
 	}
 	return keys
 }

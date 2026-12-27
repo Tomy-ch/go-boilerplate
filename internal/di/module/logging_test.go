@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,8 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 )
 
 func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
@@ -60,21 +63,40 @@ func Test_provideLogger(t *testing.T) {
 		return appCfg
 	}
 
+	stacktraces := func(t *testing.T, mode string) map[string]bool {
+		t.Helper()
+
+		got := map[string]bool{}
+		for _, level := range []string{"info", "warn", "error"} {
+			appCfg := newAppCfg(t, mode, level)
+			rec := testkit.NewLogRecorder(t)
+			obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
+			lg, err := provideLogger(appCfg, observability.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
+			require.NoError(t, err)
+
+			output := map[string]func(context.Context, string, ...*logging.Field){
+				"info": lg.Info, "warn": lg.Warn, "error": lg.Error,
+			}
+			output[level](t.Context(), "probe")
+			rendered := rec.Render()
+			require.Contains(t, rendered, `body=STRING:"probe"`)
+			got[level] = strings.Contains(rendered, "stacktrace=")
+		}
+
+		return got
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本番モードかつinfoでLoggerを返す", func(t *testing.T) {
+		t.Run("本番モードはErrorからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			lg, err := provideLogger(newAppCfg(t, config.ProductionMode, "info"), nil, nil)
-			require.NoError(t, err)
-			assert.NotNil(t, lg)
+			assert.Equal(t, map[string]bool{"info": false, "warn": false, "error": true}, stacktraces(t, config.ProductionMode))
 		})
 
-		t.Run("開発モードかつdebugでLoggerを返す", func(t *testing.T) {
+		t.Run("開発モードはWarnからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			lg, err := provideLogger(newAppCfg(t, config.DevelopmentMode, "debug"), nil, nil)
-			require.NoError(t, err)
-			assert.NotNil(t, lg)
+			assert.Equal(t, map[string]bool{"info": false, "warn": true, "error": true}, stacktraces(t, config.DevelopmentMode))
 		})
 
 		t.Run("本番モードでもdebug指定でLoggerを返す", func(t *testing.T) {
