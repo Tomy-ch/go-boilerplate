@@ -6,13 +6,19 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	cliserver "go-boilerplate/internal/cli/server"
 	config "go-boilerplate/internal/config"
+	"go-boilerplate/internal/di/lifecycle"
+	"go-boilerplate/internal/di/server/hook"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/logging"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
@@ -30,7 +36,7 @@ func TestNewApplicationCore(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(&config.Config{}), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(&config.Config{}, ignoreStartFailure), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
@@ -50,6 +56,7 @@ func TestNewApplicationCore(t *testing.T) {
 			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
 				loadConfig(t),
+				ignoreStartFailure,
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
 				fx.Populate(&serverCfg),
@@ -128,7 +135,7 @@ func Test_serveRealtimeOptions(t *testing.T) {
 			t.Parallel()
 
 			// sample の realtime adapter が在れば 1、消えれば 0。撤去後も成り立つ主張にするため
-			// 上限で縛ります。ここが 2 以上になるのは、マーカーの外に結線が漏れたときです。
+			// 上限で縛ります。
 			assert.LessOrEqual(t, len(serveRealtimeOptions()), 1)
 		})
 	})
@@ -144,11 +151,10 @@ func Test_serveBaseOptions(t *testing.T) {
 			t.Parallel()
 
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
-			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。ここで固定するのは
-			// 「2 つの差が serveRealtimeOptions だけである」という分割の形です。
+			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。
 			cfg := &config.Config{}
-			assert.NotEmpty(t, serveBaseOptions(cfg))
-			assert.Len(t, applicationCoreOptions(cfg), len(serveBaseOptions(cfg))+len(serveRealtimeOptions()))
+			assert.NotEmpty(t, serveBaseOptions(cfg, ignoreStartFailure))
+			assert.Len(t, applicationCoreOptions(cfg, ignoreStartFailure), len(serveBaseOptions(cfg, ignoreStartFailure))+len(serveRealtimeOptions()))
 		})
 	})
 }
@@ -225,11 +231,125 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(&config.Config{}), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(&config.Config{}, ignoreStartFailure), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
 }
+
+// TestServeStartFailure は、serve の起動フック・Fx の巻き戻し・RunServer が 1 つの猶予を分け合うことを、
+// 本物の Fx と起動フックをつないで確かめます。
+func TestServeStartFailure(t *testing.T) {
+	t.Parallel()
+
+	const grace = 65 * time.Second
+
+	var (
+		errStart    = xerrors.New("runner failed to start")
+		errTeardown = xerrors.New("teardown failed")
+		errClose    = xerrors.New("close failed")
+	)
+
+	// closeDependency は、serve の起動フックより先に登録される停止フック（DB の close に当たる）です。
+	run := func(ctx context.Context, t *testing.T, provisioner hook.Provisioner, closeDependency func(context.Context) error) error {
+		t.Helper()
+
+		stopGrace := cliserver.NewStopGrace(grace)
+		cfg := config.MockConfigForTest(t)
+		app := fx.New(
+			fx.NopLogger,
+			fx.Invoke(func(lc fx.Lifecycle) { lc.Append(fx.StopHook(closeDependency)) }),
+			fx.Invoke(func(lc fx.Lifecycle) {
+				hook.RegisterHTTPServerHooks(hook.HTTPServerHooksIn{
+					Srv:            &http.Server{ReadHeaderTimeout: time.Second},
+					Reg:            lifecycle.NewLifecycleRegistrar(lc),
+					Log:            logging.NewTestLogger(t),
+					AppCfg:         config.NewApplicationConfig(cfg),
+					SecCfg:         config.NewSecurityConfig(cfg),
+					SrvCfg:         config.NewServerConfig(cfg),
+					OSCfg:          config.NewOperatingSystemConfig(cfg),
+					OnStartFailure: stopGrace.Fail,
+					Provisioners: []hook.Provisioner{provisioner, {
+						Name:      "failing",
+						Provision: func(context.Context) error { return errStart },
+					}},
+				})
+			}),
+		)
+		start, stop := NewApplicationServer(app)
+
+		return cliserver.RunServer(ctx, stopGrace, cliserver.AppFuncs{Start: start, Stop: stop})
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("参加者の片付けと Fx の巻き戻しが終わってから、すべての失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				closed := false
+				err := run(t.Context(), t, hook.Provisioner{
+					Name:      "inbox",
+					Provision: func(context.Context) error { return nil },
+					Teardown:  func(context.Context) error { return errTeardown },
+				}, func(context.Context) error {
+					time.Sleep(time.Second)
+					closed = true
+
+					return errClose
+				})
+
+				require.ErrorIs(t, err, errStart)
+				require.ErrorIs(t, err, errTeardown)
+				require.ErrorIs(t, err, errClose)
+				assert.True(t, closed)
+			})
+		})
+
+		t.Run("起動の途中のシグナルの後に失敗しても、巻き戻しが終わってから返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				tornDown, closed := false, false
+				err := run(ctx, t, hook.Provisioner{
+					Name:      "inbox",
+					Provision: func(context.Context) error { signal(); return nil },
+					Teardown:  func(ctx context.Context) error { tornDown = true; return ctx.Err() },
+				}, func(ctx context.Context) error { closed = true; return ctx.Err() })
+
+				require.ErrorIs(t, err, errStart)
+				require.NotErrorIs(t, err, context.Canceled)
+				assert.True(t, tornDown)
+				assert.True(t, closed)
+			})
+		})
+
+		t.Run("片付けで時間を使った後に Fx の巻き戻しが詰まっても、失敗から猶予 1 回分で返る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				begin := time.Now()
+				err := run(t.Context(), t, hook.Provisioner{
+					Name:      "inbox",
+					Provision: func(context.Context) error { return nil },
+					Teardown:  func(context.Context) error { time.Sleep(40 * time.Second); return errTeardown },
+				}, func(context.Context) error { <-release; return nil })
+				elapsed := time.Since(begin)
+				close(release)
+
+				require.ErrorIs(t, err, errStart)
+				require.ErrorIs(t, err, errTeardown)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, grace, elapsed)
+			})
+		})
+	})
+}
+
+func ignoreStartFailure(error) {}
 
 func loadConfig(t *testing.T) *config.Config {
 	t.Helper()

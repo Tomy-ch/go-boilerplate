@@ -19,18 +19,20 @@ var (
 	errRunnerStop  = xerrors.New("runner stop failed")
 )
 
-// callLog は、参加者と HTTP の呼び出し順を記録します。
+// callLog は、参加者・HTTP・起動の失敗の通知の呼び出し順を記録します。
 type callLog struct {
 	mu    sync.Mutex
 	calls []string
 }
 
-// fixture は、記録する参加者と HTTP の start / stop を持つ serveLifecycle を組み立てます。
+// fixture は、テスト対象の serveLifecycle と、呼び出し順・ログ件数・通知の記録を持ちます。
 type fixture struct {
 	lc  *serveLifecycle
 	log *callLog
 	// logCount は、msg のログの件数を返します。
 	logCount func(msg string) int
+	// notified は、起動の失敗の通知先が受け取ったエラーです。
+	notified []error
 }
 
 func (c *callLog) add(name string) {
@@ -60,7 +62,7 @@ func newFixture(t *testing.T) *fixture {
 	logger, logs := logging.NewObservedTestLogger(t)
 	calls := &callLog{}
 
-	return &fixture{
+	f := &fixture{
 		lc: &serveLifecycle{
 			log:       logger,
 			httpStart: func(context.Context) error { calls.add("http.start"); return nil },
@@ -69,6 +71,12 @@ func newFixture(t *testing.T) *fixture {
 		log:      calls,
 		logCount: func(msg string) int { return logs.FilterMessage(msg).Len() },
 	}
+	f.lc.onStartFailure = func(err error) {
+		calls.add("notify")
+		f.notified = append(f.notified, err)
+	}
+
+	return f
 }
 
 func (f *fixture) probe(name string, err error) StartupProbe {
@@ -163,6 +171,7 @@ func Test_serveLifecycle_start(t *testing.T) {
 			f := newFixture(t)
 			require.NoError(t, f.lc.start(t.Context()))
 			assert.Equal(t, []string{"http.start"}, f.log.get())
+			assert.Empty(t, f.notified)
 		})
 	})
 
@@ -179,7 +188,7 @@ func Test_serveLifecycle_start(t *testing.T) {
 			err := f.lc.start(t.Context())
 			require.ErrorIs(t, err, errParticipant)
 			assert.Contains(t, err.Error(), "startup probe store")
-			assert.Equal(t, []string{"probe.store"}, f.log.get())
+			assert.Equal(t, []string{"probe.store", "notify"}, f.log.get())
 		})
 
 		t.Run("resource 作成の失敗は作成済みの参加者を逆順に片付けてから失敗する", func(t *testing.T) {
@@ -196,7 +205,7 @@ func Test_serveLifecycle_start(t *testing.T) {
 
 			err := f.lc.start(t.Context())
 			require.ErrorIs(t, err, errParticipant)
-			assert.Equal(t, []string{"provision.lease", "provision.inbox", "teardown.lease"}, f.log.get())
+			assert.Equal(t, []string{"provision.lease", "provision.inbox", "notify", "teardown.lease"}, f.log.get())
 		})
 
 		t.Run("常駐処理の起動失敗は起動済みの常駐処理と resource を逆順に片付けてから失敗する", func(t *testing.T) {
@@ -216,7 +225,7 @@ func Test_serveLifecycle_start(t *testing.T) {
 			assert.Contains(t, err.Error(), "serve runner consumer failed to start")
 			assert.Equal(t, []string{
 				"provision.lease", "provision.inbox", "runner.start.heartbeat", "runner.start.consumer",
-				"runner.stop.heartbeat", "teardown.inbox", "teardown.lease",
+				"notify", "runner.stop.heartbeat", "teardown.inbox", "teardown.lease",
 			}, f.log.get())
 		})
 
@@ -232,8 +241,106 @@ func Test_serveLifecycle_start(t *testing.T) {
 			require.ErrorIs(t, err, errParticipant)
 			assert.Equal(t, []string{
 				"provision.lease", "provision.inbox", "runner.start.heartbeat", "runner.start.consumer", "http.start",
-				"runner.stop.consumer", "runner.stop.heartbeat", "teardown.inbox", "teardown.lease",
+				"notify", "runner.stop.consumer", "runner.stop.heartbeat", "teardown.inbox", "teardown.lease",
 			}, f.log.get())
+		})
+	})
+}
+
+func Test_serveLifecycle_startInOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動を終えた参加者の数を種類ごとに返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			noop := func(context.Context) error { return nil }
+			f.lc.provisioners = []Provisioner{f.provisioner("lease", nil, nil), f.provisioner("inbox", nil, nil)}
+			f.lc.runners = []boundRunner{{name: "consumer", start: noop, stop: noop}}
+
+			progress, err := f.lc.startInOrder(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, startProgress{provisioned: 2, runners: 1}, progress)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("途中で context が終わったら、次の参加者も HTTP も起動しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			last := f.provisioner("last", nil, nil)
+			last.Provision = func(context.Context) error { cancel(); return nil }
+			f.lc.provisioners = []Provisioner{last, f.provisioner("never", nil, nil)}
+
+			progress, err := f.lc.startInOrder(ctx)
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, startProgress{provisioned: 1}, progress)
+			assert.Empty(t, f.log.get())
+		})
+	})
+}
+
+func Test_callUnlessDone(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("context が有効なら呼んで結果を返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, callUnlessDone(t.Context(), func(context.Context) error { return errParticipant }), errParticipant)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("context が終わっていれば呼ばずにその理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			called := false
+
+			err := callUnlessDone(ctx, func(context.Context) error { called = true; return nil })
+			require.ErrorIs(t, err, context.Canceled)
+			assert.False(t, called)
+		})
+	})
+}
+
+func Test_serveLifecycle_rollback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("片付けが失敗しても続け、元の失敗とすべての片付けの失敗を返し、片付けの失敗を 1 件ずつ通知する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.lc.provisioners = []Provisioner{f.provisioner("lease", nil, nil), f.provisioner("inbox", nil, errTeardown)}
+			f.lc.runners = []boundRunner{{name: "bad", stop: func(context.Context) error {
+				f.log.add("runner.stop.bad")
+
+				return errRunnerStop
+			}}}
+
+			err := f.lc.rollback(t.Context(), startProgress{provisioned: 2, runners: 1}, errParticipant)
+
+			require.ErrorIs(t, err, errParticipant)
+			require.ErrorIs(t, err, errRunnerStop)
+			require.ErrorIs(t, err, errTeardown)
+			assert.Equal(t, []error{errRunnerStop, errTeardown}, f.notified)
+			assert.Equal(t, []string{"runner.stop.bad", "notify", "teardown.inbox", "notify", "teardown.lease"}, f.log.get())
 		})
 	})
 }
@@ -338,7 +445,8 @@ func Test_serveLifecycle_stopRunners(t *testing.T) {
 			f.lc.runners = []boundRunner{f.runner("a"), failing, f.runner("never")}
 			require.NoError(t, f.lc.runners[0].start(t.Context()))
 
-			errs := f.lc.stopRunners(t.Context(), 2)
+			var errs []error
+			f.lc.stopRunners(t.Context(), 2, func(err error) { errs = append(errs, err) })
 
 			assert.Len(t, errs, 1)
 			assert.Equal(t, []string{"runner.start.a", "runner.stop.bad", "runner.stop.a"}, f.log.get())
@@ -363,7 +471,8 @@ func Test_serveLifecycle_teardown(t *testing.T) {
 				f.provisioner("never", nil, nil),
 			}
 
-			errs := f.lc.teardown(t.Context(), 2)
+			var errs []error
+			f.lc.teardown(t.Context(), 2, func(err error) { errs = append(errs, err) })
 
 			assert.Len(t, errs, 1)
 			assert.Equal(t, []string{"teardown.b", "teardown.a"}, f.log.get())

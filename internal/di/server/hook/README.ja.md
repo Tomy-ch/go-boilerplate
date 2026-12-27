@@ -38,8 +38,12 @@ participant がいくつ結線されようと、fx がそれらをどの順で�
 - **Start**: すべての `StartupProbe`（失敗は起動を中断 — ランタイムが欠かせない依存は fail fast する。
   `docs/design/realtime-delivery.ja.md` §2.6）→ すべての `Provisioner.Provision` → すべての `Runner` の起動 →
   リスナを開き（bind 失敗は起動を中断）、goroutine で待ち受けを開始し、起動ログにポート / allowed_origins /
-  CIDR / モードを出力。途中で失敗した場合は、エラーを返す前に、そこまでに起動した runner を止め provisioner を
-  逆順で teardown する。
+  CIDR / モードを出力。途中で失敗した場合は、まず `StartFailureNotifier` に知らせ、それから、そこまでに
+  起動した runner の停止と provisioner の teardown を逆順で行う。起動の失敗と巻き戻しの失敗は、すべてまとめて返す。
+- **巻き戻しの期限**: 巻き戻しは起動用の context を使い、独自の期限を付けない。停止の猶予が尽きると、
+  `StartFailureNotifier` を受けた側（`internal/cli/server`）がその context を終わらせるので、続く fx の巻き戻しにも
+  同じ上限が掛かる。知らせるのはこの起動フックだけなので、失敗し得る `OnStart` フックを serve のグラフに足すときは、
+  そのフックも知らせる必要がある。context が終わった後は、次の participant を起動しない。
 - **Stop**: すべての `Drainer.Drain`（長命なレスポンスを閉じ、新規を拒否する）→ runner の停止（逆順）→
   `Provisioner.Teardown`（逆順）→ `srv.Shutdown(ctx)` で Graceful Shutdown。participant の失敗はログに出して
   シーケンスを続行し（途中で止めるとリソースが残る）、失敗は返り値のエラーに束ねる。

@@ -25,8 +25,9 @@ func Module() fx.Option {
 }
 
 // HookModule は、サーバーのライフサイクルフックを提供するfx.Moduleです。
-func HookModule() fx.Option {
+func HookModule(onStartFailure hook.StartFailureNotifier) fx.Option {
 	return fx.Module("server.hook",
+		fx.Supply(onStartFailure),
 		fx.Invoke(
 			// server グラフに限って設定の交差検証を適用する（非 HTTP プロセスへ波及させない）。
 			config.ValidateServerShutdown,
@@ -39,7 +40,6 @@ func HookModule() fx.Option {
 // MiddlewareModule は、HTTP スタック関連の依存関係を提供するfx.Moduleです。
 func MiddlewareModule() fx.Option {
 	return fx.Module("server.httpstack",
-		// Middleware Modules
 		inbound.IPExtractorModule(),
 		inbound.URIModule(),
 		inbound.TimeoutModule(),

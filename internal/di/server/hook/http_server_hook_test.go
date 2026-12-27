@@ -60,10 +60,12 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	drained := false
+	var notified []error
 	RegisterHTTPServerHooks(HTTPServerHooksIn{
 		Srv: srv, Reg: mockReg, Log: mockLogger, AppCfg: appCfg, SecCfg: secCfg, SrvCfg: srvCfg, OSCfg: osCfg,
-		Applied: &extension.AppliedServerExtends{},
-		Startup: []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
+		Applied:        &extension.AppliedServerExtends{},
+		OnStartFailure: func(err error) { notified = append(notified, err) },
+		Startup:        []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
 		Drainers: []Drainer{{Name: "sse", Drain: func(context.Context) error {
 			drained = true
 
@@ -73,11 +75,12 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	require.NotNil(t, startFn)
 	require.NotNil(t, shutdownFn)
 
-	// 登録されたのが参加者を含む serveLifecycle の start / stop であること: start は到達確認の失敗で止まり、
-	// stop は drain を通ってから HTTP shutdown へ進む。
+	// 登録されたのが参加者を含む serveLifecycle の start / stop であることを、到達確認の失敗と drain の実行で確かめる。
 	require.ErrorIs(t, startFn(t.Context()), errParticipant)
 	require.NoError(t, shutdownFn(t.Context()))
 	assert.True(t, drained)
+	require.Len(t, notified, 1, "渡した通知先が起動の失敗を受け取る")
+	require.ErrorIs(t, notified[0], errParticipant)
 }
 
 func Test_newStartServerFunc(t *testing.T) {

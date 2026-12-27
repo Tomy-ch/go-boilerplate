@@ -24,7 +24,7 @@ func TestServeSignInModule(t *testing.T) {
 		core.SecurityCookieModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
 		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
-		server.MiddlewareModule(), server.Module(), server.HookModule(),
+		server.MiddlewareModule(), server.Module(), server.HookModule(func(error) {}),
 		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)

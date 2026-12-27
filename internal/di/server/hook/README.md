@@ -39,8 +39,13 @@ a drain-before-shutdown requirement can rest on).
 - **Start**: every `StartupProbe` (a failure aborts startup — a dependency the runtime cannot do
   without fails fast, `docs/design/realtime-delivery.md` §2.6) → every `Provisioner.Provision` → every
   `Runner` start → open the listener (a bind failure aborts startup), serve in a goroutine, log port /
-  allowed_origins / CIDR / mode. A failure part-way stops the runners and tears down the provisioners
-  already started, in reverse, before the error is returned.
+  allowed_origins / CIDR / mode. A failure part-way is reported to
+  `StartFailureNotifier` first, then the runners and the provisioners already started are stopped and torn
+  down in reverse. The start failure and every rollback failure are joined into the returned error.
+- **Rollback deadline**: the rollback uses the start context and sets no deadline of its own. The receiver
+  of `StartFailureNotifier` ends that context when the stop grace expires (`internal/cli/server`), which also
+  bounds the fx rollback that follows. Only this start hook reports, so a new `OnStart` hook in the serve
+  graph that can fail must report too. Once the context has ended, no further participant is started.
 - **Stop**: every `Drainer.Drain` (closes the long-lived responses and refuses new ones) → runners stop
   (reverse) → `Provisioner.Teardown` (reverse) → graceful Shutdown via `srv.Shutdown(ctx)`. A participant's
   failure is logged and the sequence continues — stopping half-way would leave resources behind — and

@@ -21,7 +21,7 @@ func TestControllerModule_GraphIsValid(t *testing.T) {
 		core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
 		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
-		server.MiddlewareModule(), server.Module(), server.HookModule(),
+		server.MiddlewareModule(), server.Module(), server.HookModule(func(error) {}),
 		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)
@@ -51,7 +51,7 @@ func TestControllerModule(t *testing.T) {
 				core.ValidatorModule(), core.RedactionModule(), core.SecurityCookieModule(),
 				core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 				InfrastructureModule(),
-				server.MiddlewareModule(), server.Module(), server.HookModule(),
+				server.MiddlewareModule(), server.Module(), server.HookModule(func(error) {}),
 				ControllerModule(), fx.NopLogger,
 			)
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/internal/config"
@@ -54,140 +55,286 @@ func TestStartMetricsAndResolveStop(t *testing.T) {
 	})
 }
 
+// ctxKey は、context の値が渡ることを確かめるためのキーです。
+type ctxKey struct{}
+
 func TestRunServer(t *testing.T) {
 	t.Parallel()
-
-	cfg := config.MockConfigForTest(t)
-	appCfg := config.NewApplicationConfig(cfg)
-	shutdownTimeout := appCfg.ShutdownTimeout()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("シグナル受信後に起動しグレースフルシャットダウンが実行される", func(t *testing.T) {
+		t.Run("稼働中のシグナルから猶予を数え、補助サーバー、本体の順に同じ期限で止める", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(context.Background())
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(time.Hour, cancel)
+				want := time.Now().Add(time.Hour + testGrace)
 
-			var startCalled bool
-			//nolint:unparam // RunServer のシグネチャ func(context.Context) error に合わせる必要がある
-			start := func(context.Context) error {
-				startCalled = true
-				return nil
-			}
+				var order []string
+				record := func(ctx context.Context, name string) {
+					order = append(order, name)
+					deadline, ok := ctx.Deadline()
+					assert.True(t, ok)
+					assert.Equal(t, want, deadline)
+					assert.NoError(t, ctx.Err())
+				}
 
-			var (
-				stopMetricsCalled bool
-				stopMetricsCtx    context.Context
-			)
-			stopMetrics := func(c context.Context) {
-				stopMetricsCalled = true
-				//nolint:fatcontext // テストで渡されたcontextを捕捉して検証するため意図的
-				stopMetricsCtx = c
-			}
-
-			var (
-				stopDeadline    time.Time
-				stopHasDeadline bool
-				stopCtx         context.Context
-			)
-			//nolint:unparam // RunServer のシグネチャ func(context.Context) error に合わせる必要がある
-			stop := func(c context.Context) error {
-				//nolint:fatcontext // テストで渡されたcontextを捕捉して検証するため意図的
-				stopCtx = c
-				stopDeadline, stopHasDeadline = c.Deadline()
-				return nil
-			}
-
-			errCh := make(chan error, 1)
-			go func() {
-				errCh <- RunServer(ctx, shutdownTimeout, start, stop, stopMetrics)
-			}()
-
-			// 起動から一定時間「稼働」させてからシグナル受信相当のキャンセルを行う。
-			// 停止タイムアウトが「停止開始時点」から計測されること（起動時点ではない）を検証するため、
-			// 稼働時間（120ms）を許容誤差（60ms）より十分大きく取る。
-			time.Sleep(120 * time.Millisecond)
-			stopStart := time.Now()
-			cancel()
-
-			require.NoError(t, <-errCh)
-
-			assert.True(t, startCalled, "startApp が呼ばれること")
-			assert.True(t, stopMetricsCalled, "stopMetrics が呼ばれること")
-			require.True(t, stopHasDeadline, "stopApp は期限付き context を受け取ること")
-			// deadline が「停止開始時点 + ShutdownTimeout」付近＝稼働時間に消費されていないこと。
-			assert.WithinDuration(t, stopStart.Add(shutdownTimeout), stopDeadline, 60*time.Millisecond)
-			assert.Equal(t, stopCtx, stopMetricsCtx)
+				require.NoError(t, RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
+					Start:       func(context.Context) error { order = append(order, "start"); return nil },
+					Stop:        func(ctx context.Context) error { record(ctx, "stop"); return nil },
+					StopMetrics: func(ctx context.Context) { record(ctx, "stopMetrics") },
+				}))
+				assert.Equal(t, []string{"start", "stopMetrics", "stop"}, order)
+			})
 		})
 
-		t.Run("stopMetricsがnilでもパニックせず停止する", func(t *testing.T) {
+		t.Run("補助サーバーが無くても停止する", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel() // 即時にシグナル受信相当にする
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(time.Second, cancel)
+				stops := 0
 
-			start := func(context.Context) error { return nil }
-			stop := func(context.Context) error { return nil }
+				require.NoError(t, RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
+					Start: func(context.Context) error { return nil },
+					Stop:  func(context.Context) error { stops++; return nil },
+				}))
+				assert.Equal(t, 1, stops)
+			})
+		})
 
-			require.NoError(t, RunServer(ctx, shutdownTimeout, start, stop, nil))
+		t.Run("起動の途中のシグナルでは起動を終えてから、シグナルから数えた期限で 1 回止める", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(5*time.Second, cancel)
+				want := time.Now().Add(5*time.Second + testGrace)
+				stops := 0
+
+				require.NoError(t, RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
+					Start: func(ctx context.Context) error {
+						time.Sleep(30 * time.Second)
+
+						return ctx.Err()
+					},
+					Stop: func(ctx context.Context) error {
+						stops++
+						deadline, _ := ctx.Deadline()
+						assert.Equal(t, want, deadline)
+
+						return nil
+					},
+				}))
+				assert.Equal(t, 1, stops)
+			})
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("起動失敗時はstopAppを呼ばずエラーを返す", func(t *testing.T) {
+		t.Run("起動の前にシグナルが来ていれば、起動せず補助サーバーだけを止める", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			var calls []string
+			err := RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
+				Start:       func(context.Context) error { calls = append(calls, "start"); return nil },
+				Stop:        func(context.Context) error { calls = append(calls, "stop"); return nil },
+				StopMetrics: func(context.Context) { calls = append(calls, "stopMetrics") },
+			})
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"stopMetrics"}, calls)
+		})
+
+		t.Run("起動に失敗したら、本体は止めず補助サーバーを止めてそのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			startErr := xerrors.New("start failed")
-			start := func(context.Context) error { return startErr }
 
-			var stopCalled bool
-			stop := func(context.Context) error {
-				stopCalled = true
-				return nil
-			}
+			var calls []string
+			err := RunServer(t.Context(), NewStopGrace(testGrace), AppFuncs{
+				Start: func(context.Context) error { return startErr },
+				Stop:  func(context.Context) error { calls = append(calls, "stop"); return nil },
+				StopMetrics: func(ctx context.Context) {
+					calls = append(calls, "stopMetrics")
+					_, ok := ctx.Deadline()
+					assert.True(t, ok)
+				},
+			})
 
-			err := RunServer(context.Background(), shutdownTimeout, start, stop, nil)
 			require.ErrorIs(t, err, startErr)
-			assert.False(t, stopCalled, "起動失敗時は stopApp を呼ばないこと")
+			assert.Equal(t, []string{"stopMetrics"}, calls)
 		})
 
-		t.Run("起動失敗時でも起動済みメトリクスサーバーは停止する", func(t *testing.T) {
+		t.Run("本体の停止の失敗を返す", func(t *testing.T) {
 			t.Parallel()
 
-			startErr := xerrors.New("start failed")
-			start := func(context.Context) error { return startErr }
-			stop := func(context.Context) error { return nil }
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(time.Second, cancel)
+				stopErr := xerrors.New("stop failed")
 
-			var (
-				stopMetricsCalled      bool
-				stopMetricsHasDeadline bool
-			)
-			stopMetrics := func(c context.Context) {
-				stopMetricsCalled = true
-				_, stopMetricsHasDeadline = c.Deadline()
-			}
+				err := RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
+					Start: func(context.Context) error { return nil },
+					Stop:  func(context.Context) error { return stopErr },
+				})
+				require.ErrorIs(t, err, stopErr)
+			})
+		})
+	})
+}
 
-			err := RunServer(context.Background(), shutdownTimeout, start, stop, stopMetrics)
-			require.ErrorIs(t, err, startErr)
-			assert.True(t, stopMetricsCalled, "起動失敗時も起動済みメトリクスは停止すること（確保と解放の対称性）")
-			assert.True(t, stopMetricsHasDeadline, "メトリクス停止は期限付き context を受け取ること")
+func Test_startWithinGrace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("シグナルを引き継がず、値だけを引き継いだ context で起動する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxKey{}, "value"))
+
+			require.NoError(t, startWithinGrace(ctx, NewStopGrace(testGrace), func(ctx context.Context) error {
+				cancel()
+				assert.Equal(t, "value", ctx.Value(ctxKey{}))
+
+				return ctx.Err()
+			}))
 		})
 
-		t.Run("シグナル受信後にstopAppがエラーを返すとそのエラーを伝播する", func(t *testing.T) {
+		t.Run("シグナルも失敗も無ければ、起動に時間の上限は無い", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel() // 即時にシグナル受信相当にする
+			synctest.Test(t, func(t *testing.T) {
+				require.NoError(t, startWithinGrace(t.Context(), NewStopGrace(testGrace), func(ctx context.Context) error {
+					time.Sleep(10 * testGrace)
 
-			start := func(context.Context) error { return nil }
-			stopErr := xerrors.New("stop failed")
-			stop := func(context.Context) error { return stopErr }
+					return ctx.Err()
+				}))
+			})
+		})
+	})
 
-			err := RunServer(ctx, shutdownTimeout, start, stop, nil)
-			require.ErrorIs(t, err, stopErr)
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の前に巻き戻しが終われば、待たずに起動のエラーだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				startErr := xerrors.New("start failed")
+				begin := time.Now()
+
+				err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+					grace.Fail(startErr)
+					time.Sleep(time.Second)
+
+					return startErr
+				})
+
+				require.ErrorIs(t, err, startErr)
+				require.NotErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, time.Second, time.Since(begin))
+			})
+		})
+
+		t.Run("失敗から猶予 1 回分で context を終わらせ、記録済みの失敗と期限切れを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				startErr, teardownErr := xerrors.New("start failed"), xerrors.New("teardown failed")
+				begin := time.Now()
+
+				err := startWithinGrace(t.Context(), grace, func(ctx context.Context) error {
+					grace.Fail(startErr)
+					time.Sleep(20 * time.Second)
+					grace.Fail(teardownErr)
+					<-ctx.Done()
+
+					return ctx.Err()
+				})
+
+				require.ErrorIs(t, err, startErr)
+				require.ErrorIs(t, err, teardownErr)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, testGrace, time.Since(begin))
+			})
+		})
+
+		t.Run("シグナルの後に起動が失敗しても、シグナルからの期限のまま", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				ctx, cancel := context.WithCancel(t.Context())
+				startErr := xerrors.New("start failed")
+				begin := time.Now()
+
+				err := startWithinGrace(ctx, grace, func(ctx context.Context) error {
+					cancel()
+					time.Sleep(30 * time.Second)
+					grace.Fail(startErr)
+					<-ctx.Done()
+
+					return ctx.Err()
+				})
+
+				require.ErrorIs(t, err, startErr)
+				assert.Equal(t, testGrace, time.Since(begin))
+			})
+		})
+	})
+}
+
+func Test_cancelAtDeadline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失敗の後にシグナルが来ても、失敗からの期限で cancel を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				ctx, signal := context.WithCancel(t.Context())
+				begin := time.Now()
+				grace.Fail(xerrors.New("start failed"))
+				time.AfterFunc(30*time.Second, signal)
+
+				calls := 0
+				cancelAtDeadline(ctx, grace, make(chan struct{}), func() { calls++ })
+
+				assert.Equal(t, 1, calls)
+				assert.Equal(t, testGrace, time.Since(begin))
+			})
+		})
+
+		t.Run("猶予が始まる前に起動が戻れば、cancel を呼ばず猶予も始めない", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			returned := make(chan struct{})
+			close(returned)
+
+			cancelAtDeadline(t.Context(), grace, returned, func() { t.Error("cancel は呼ばれない") })
+
+			select {
+			case <-grace.begun:
+				t.Error("猶予は始まらない")
+			default:
+			}
 		})
 	})
 }

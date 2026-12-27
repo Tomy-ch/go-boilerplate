@@ -50,13 +50,13 @@ func TestHookModule(t *testing.T) {
 
 		t.Run("HookModule が nil でないこと", func(t *testing.T) {
 			t.Parallel()
-			opt := HookModule()
+			opt := HookModule(func(error) {})
 			require.NotNil(t, opt)
 		})
 
 		t.Run("HookModule を fx.New に渡せること", func(t *testing.T) {
 			t.Parallel()
-			app := fx.New(HookModule())
+			app := fx.New(HookModule(func(error) {}))
 			require.NotNil(t, app)
 		})
 	})
