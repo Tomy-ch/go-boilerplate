@@ -203,11 +203,16 @@ func Test_repository_LockByID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 5)
+				updateUpdatedAt(ctx, t, repo, i, i.CreatedAt().Add(time.Hour))
+				want, err := repo.FindByID(ctx, i.ID())
+				require.NoError(t, err)
 
 				got, err := repo.LockByID(ctx, i.ID())
+
 				require.NoError(t, err)
-				assert.Equal(t, i.ID(), got.ID())
-				assert.Equal(t, i.UserID(), got.UserID())
+				assert.Equal(t, want, got)
+				assert.True(t, i.CreatedAt().Equal(got.CreatedAt()))
+				assert.True(t, i.CreatedAt().Add(time.Hour).Equal(got.UpdatedAt()))
 			})
 		})
 	})

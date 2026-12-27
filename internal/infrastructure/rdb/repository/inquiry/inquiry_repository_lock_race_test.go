@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,32 +32,68 @@ func newRaceTxManager(t *testing.T, testDB driver.DatabaseDriver) tx.Manager {
 	)
 }
 
-// newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりに消します。
-// 先に testkit.HoldSuiteSerialization を呼んでおきます。
-func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) *domaininquiry.Inquiry {
+// beginRace は、スイートの直列化を占有してから、検証の制限時間を始めます。
+// 順を逆にすると、占有を待つ時間が制限時間に含まれます。
+func beginRace(t *testing.T, testDB driver.DatabaseDriver) context.Context {
 	t.Helper()
 
-	candidate, err := domaininquiry.New(mustNewUUID(t), domaininquiry.Attributes{UserID: takeSeedUser(ctx, t, testDB, 0)})
+	testkit.HoldSuiteSerialization(t, testDB)
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// takeUserWithoutInquiry は、問い合わせを持たない seed 済みの利用者を選びます。
+func takeUserWithoutInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
+	t.Helper()
+
+	var id uuid.UUID
+	err := driver.New(ctx, testDB).QueryRow(ctx,
+		"SELECT u.id FROM users AS u WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) ORDER BY u.id LIMIT 1",
+	).Scan(&id)
+	require.NoError(t, err)
+	return id
+}
+
+// newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりにその ID の行を消します。
+// 先に beginRace を呼んでおきます。
+func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, userID uuid.UUID) *domaininquiry.Inquiry {
+	t.Helper()
+
+	candidate, err := domaininquiry.New(mustNewUUID(t), domaininquiry.Attributes{UserID: userID})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).
-			Exec(cleanupCtx, "DELETE FROM inquiries WHERE user_id = $1", candidate.UserID())
+			Exec(cleanupCtx, "DELETE FROM inquiries WHERE id = $1", candidate.ID())
 		require.NoError(t, cleanupErr)
 	})
 	return candidate
 }
 
-// appendAt は、i へ 1 通追加し、追加後の更新日時とともに永続化します。
-func appendAt(ctx context.Context, t *testing.T, repo *repository, i *domaininquiry.Inquiry, sequence int64, now time.Time) error {
+// createRaceInquiry は、検証用の問い合わせを確定させます。
+func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 
+	candidate := newRaceCandidate(ctx, t, testDB, takeUserWithoutInquiry(ctx, t, testDB))
+	created, err := repo.CreateIfAbsent(ctx, candidate)
+	require.NoError(t, err)
+	require.Equal(t, candidate.ID(), created.ID())
+	return created
+}
+
+// appendAt は、i へ 1 通追加し、追加後の更新日時とともに永続化します。
+func appendAt(ctx context.Context, repo *repository, i *domaininquiry.Inquiry, sequence int64, now time.Time) error {
+	messageID, err := uuid.New()
+	if err != nil {
+		return err
+	}
 	author, err := domaininquiry.NewAuthor(domaininquiry.AuthorKindUser, i.UserID())
 	if err != nil {
 		return err
 	}
-	m, err := i.AppendMessage(mustNewUUID(t), domaininquiry.MessageAttributes{
+	m, err := i.AppendMessage(messageID, domaininquiry.MessageAttributes{
 		Author: author, Body: "本文", Sequence: sequence,
 	}, now)
 	if err != nil {
@@ -125,13 +162,52 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("先行役が書き込む前でも、後続役のLockByIDは待たされる", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
+			lock := func(txCtx context.Context) error {
+				_, err := repo.LockByID(txCtx, target.ID())
+				return err
+			}
+
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				lock, func(context.Context) error { return nil }, lock,
+			)
+
+			require.NoError(t, firstErr)
+			require.NoError(t, secondErr)
+		})
+
+		t.Run("既にある問い合わせを返したCreateIfAbsentも、LockByIDを待たせる", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
+			candidate := newRaceCandidate(ctx, t, testDB, target.UserID())
+
+			var joined *domaininquiry.Inquiry
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					var err error
+					joined, err = repo.CreateIfAbsent(txCtx, candidate)
+					return err
+				},
+				func(context.Context) error { return nil },
+				func(txCtx context.Context) error {
+					_, err := repo.LockByID(txCtx, target.ID())
+					return err
+				},
+			)
+
+			require.NoError(t, firstErr)
+			require.NoError(t, secondErr)
+			assert.Equal(t, target.ID(), joined.ID())
+		})
+
 		t.Run("待っている間に確定した更新日時より遅れた時計で追加しても、更新日時は後退しない", func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
-			target, err := repo.CreateIfAbsent(ctx, newRaceCandidate(ctx, t, testDB))
-			require.NoError(t, err)
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
 			ahead := target.UpdatedAt().Add(2 * time.Second)
 			behind := target.UpdatedAt().Add(time.Second)
 
@@ -142,13 +218,13 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					held, lerr = repo.LockByID(txCtx, target.ID())
 					return lerr
 				},
-				func(txCtx context.Context) error { return appendAt(txCtx, t, repo, held, 1, ahead) },
+				func(txCtx context.Context) error { return appendAt(txCtx, repo, held, 1, ahead) },
 				func(txCtx context.Context) error {
 					locked, lerr := repo.LockByID(txCtx, target.ID())
 					if lerr != nil {
 						return lerr
 					}
-					return appendAt(txCtx, t, repo, locked, 2, behind)
+					return appendAt(txCtx, repo, locked, 2, behind)
 				},
 			)
 			require.NoError(t, firstErr)
@@ -164,12 +240,10 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 
 		t.Run("最初の投稿が競合した場合、後の作成は待たされ、先に確定した更新日時から後退しない", func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
-			first := newRaceCandidate(ctx, t, testDB)
-			second, err := domaininquiry.New(mustNewUUID(t), domaininquiry.Attributes{UserID: first.UserID()})
-			require.NoError(t, err)
+			ctx := beginRace(t, testDB)
+			userID := takeUserWithoutInquiry(ctx, t, testDB)
+			first := newRaceCandidate(ctx, t, testDB, userID)
+			second := newRaceCandidate(ctx, t, testDB, userID)
 
 			var (
 				created *domaininquiry.Inquiry
@@ -180,11 +254,14 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 				func(txCtx context.Context) error {
 					var cerr error
 					created, cerr = repo.CreateIfAbsent(txCtx, first)
-					return cerr
+					if cerr != nil {
+						return cerr
+					}
+					ahead = created.UpdatedAt().Add(2 * time.Second)
+					return nil
 				},
 				func(txCtx context.Context) error {
-					ahead = created.UpdatedAt().Add(2 * time.Second)
-					return appendAt(txCtx, t, repo, created, 1, ahead)
+					return appendAt(txCtx, repo, created, 1, ahead)
 				},
 				func(txCtx context.Context) error {
 					var cerr error
@@ -192,7 +269,7 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					if cerr != nil {
 						return cerr
 					}
-					return appendAt(txCtx, t, repo, joined, 2, ahead.Add(-time.Second))
+					return appendAt(txCtx, repo, joined, 2, ahead.Add(-time.Second))
 				},
 			)
 			require.NoError(t, firstErr)
@@ -204,17 +281,21 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			assert.True(t, ahead.Equal(stored.UpdatedAt()), "更新日時が %s から %s へ変わった", ahead, stored.UpdatedAt())
 		})
 	})
+}
 
-	t.Run("異常系", func(t *testing.T) {
+func Test_unlockedReadOverwritesConcurrentUpdatedAt(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ロックせずに読んだ集約で追加すると、間に確定した更新日時が後退する", func(t *testing.T) {
+		t.Run("対照: ロックせずに読んだ集約で追加すると、Updateは条件なしに書くため、間に確定した更新日時を古い値で上書きする", func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
-			target, err := repo.CreateIfAbsent(ctx, newRaceCandidate(ctx, t, testDB))
-			require.NoError(t, err)
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
 			ahead := target.UpdatedAt().Add(2 * time.Second)
 			behind := target.UpdatedAt().Add(time.Second)
 
@@ -229,16 +310,16 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					if lerr != nil {
 						return lerr
 					}
-					return appendAt(otherCtx, t, repo, locked, 1, ahead)
+					return appendAt(otherCtx, repo, locked, 1, ahead)
 				}); derr != nil {
 					return derr
 				}
-				return appendAt(txCtx, t, repo, stale, 2, behind)
+				return appendAt(txCtx, repo, stale, 2, behind)
 			}))
 
 			stored, err := repo.FindByID(ctx, target.ID())
 			require.NoError(t, err)
-			assert.True(t, behind.Equal(stored.UpdatedAt()))
+			assert.True(t, behind.Equal(stored.UpdatedAt()), "更新日時が %s ではなく %s になった", behind, stored.UpdatedAt())
 		})
 	})
 }

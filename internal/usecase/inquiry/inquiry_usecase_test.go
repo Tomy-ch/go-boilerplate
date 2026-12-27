@@ -63,12 +63,22 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 	}, d
 }
 
-// newPassthroughTx は、渡された関数をそのまま実行する tx マネージャを組み立てます。
+// txMark は、newPassthroughTx が tx の中の context に付ける印のキーです。
+type txMark struct{}
+
+// inTx は、tx の中の context だけに一致します。
+func inTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txMark{}) != nil })
+}
+
+// newPassthroughTx は、渡された関数を、印を付けた context でそのまま実行する tx マネージャを組み立てます。
 func newPassthroughTx(t *testing.T) tx.Manager {
 	t.Helper()
 	m := mock_tx.NewMockManager(gomock.NewController(t))
 	m.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+		func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(context.WithValue(ctx, txMark{}, true))
+		},
 	).AnyTimes()
 	return m
 }

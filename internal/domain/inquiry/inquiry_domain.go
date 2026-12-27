@@ -34,7 +34,7 @@ type Attributes struct {
 	UserID uuid.UUID
 	// CreatedAt は、作成日時です。生成時はゼロ値で、DB の既定値が入ります。
 	CreatedAt time.Time
-	// UpdatedAt は、最後にメッセージが追加された日時です。生成時はゼロ値です。
+	// UpdatedAt は、最後にメッセージが追加された日時です。後退しません。生成時はゼロ値です。
 	UpdatedAt time.Time
 }
 
@@ -100,8 +100,8 @@ func (i *Inquiry) UserID() uuid.UUID { return i.userID }
 // CreatedAt は、作成日時を返します。生成直後の集約ではゼロ値で、再構築時に設定されます。
 func (i *Inquiry) CreatedAt() time.Time { return i.createdAt }
 
-// UpdatedAt は、最後にメッセージが追加された日時を返します。生成直後の集約ではゼロ値で、
-// 再構築時に設定されます。
+// UpdatedAt は、最後にメッセージが追加された日時を返します。時計の遅れた追加では据え置かれ、
+// 後退しません。生成直後の集約ではゼロ値で、再構築時に設定されます。
 func (i *Inquiry) UpdatedAt() time.Time { return i.updatedAt }
 
 // AppendMessage は、この問い合わせへ 1 通追加し、更新日時を now へ進めます。

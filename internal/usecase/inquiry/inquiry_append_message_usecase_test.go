@@ -29,6 +29,27 @@ func expectAppendSucceeds(t *testing.T, d deps) {
 	d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2)
 }
 
+// appendCallsInTx は、ロックを取った後の追加が同じ tx の中で行う呼び出しを、行う順に並べて返します。
+func appendCallsInTx(
+	t *testing.T,
+	d deps,
+	clk *mock_clock.MockClock,
+	i *domaininquiry.Inquiry,
+	kind domaininquiry.AuthorKind,
+) []any {
+	t.Helper()
+	return []any{
+		d.sequences.EXPECT().Allocate(inTx(), rt.StreamID(i.ID().String())).Return(rt.Sequence(1), nil),
+		clk.EXPECT().Now().Return(baseTime),
+		d.repo.EXPECT().CreateMessage(inTx(), i.ID(), gomock.Any()).Return(nil),
+		d.repo.EXPECT().Update(inTx(), i).Return(nil),
+		d.sequences.EXPECT().Allocate(inTx(), feedStreamID).Return(rt.Sequence(1), nil),
+		d.repo.EXPECT().ListMessages(inTx(), i.ID(), gomock.Any()).
+			Return([]*domaininquiry.Message{newTestMessage(t, kind, 1)}, nil),
+		d.emit.EXPECT().Emit(inTx(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2),
+	}
+}
+
 func Test_usecase_AppendMessage(t *testing.T) {
 	t.Parallel()
 
@@ -53,7 +74,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			assert.Equal(t, int64(1), view.Sequence)
 		})
 
-		t.Run("ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
+		t.Run("1つのtxの中で、ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			clk := mock_clock.NewMockClock(gomock.NewController(t))
@@ -61,18 +82,10 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
 			i := newTestInquiry(t, userID)
 
-			gomock.InOrder(
-				d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil),
-				d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil),
-				d.sequences.EXPECT().Allocate(gomock.Any(), rt.StreamID(i.ID().String())).Return(rt.Sequence(1), nil),
-				clk.EXPECT().Now().Return(baseTime),
-				d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil),
-				d.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil),
-				d.sequences.EXPECT().Allocate(gomock.Any(), feedStreamID).Return(rt.Sequence(1), nil),
-				d.repo.EXPECT().ListMessages(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return([]*domaininquiry.Message{newTestMessage(t, domaininquiry.AuthorKindUser, 1)}, nil),
-				d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2),
-			)
+			gomock.InOrder(append([]any{
+				d.repo.EXPECT().FindActiveByUserID(inTx(), userID).Return(i, nil),
+				d.repo.EXPECT().LockByID(inTx(), i.ID()).Return(i, nil),
+			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindUser)...)...)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
 				UserID: userID, Subject: "user-john-doe", Body: "本文",
@@ -89,7 +102,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			i := newTestInquiry(t, userID)
 
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
-			d.repo.EXPECT().CreateIfAbsent(gomock.Any(), gomock.Any()).Return(i, nil)
+			d.repo.EXPECT().CreateIfAbsent(inTx(), gomock.Any()).Return(i, nil)
 			expectAppendSucceeds(t, d)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{

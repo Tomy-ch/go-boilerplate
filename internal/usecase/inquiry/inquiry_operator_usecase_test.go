@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
 	"go-boilerplate/internal/usecase/boundary/authz"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/pkg/ptr"
@@ -270,11 +271,8 @@ func Test_usecase_Reply(t *testing.T) {
 
 			var created *domaininquiry.Message
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryReply, gomock.Any()).Return(nil)
-			gomock.InOrder(
-				d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil),
-				d.sequences.EXPECT().Allocate(gomock.Any(), rt.StreamID(i.ID().String())).Return(rt.Sequence(2), nil),
-				d.sequences.EXPECT().Allocate(gomock.Any(), feedStreamID).Return(rt.Sequence(2), nil),
-			)
+			d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil)
+			d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(2), nil).Times(2)
 			d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, _ uuid.UUID, m *domaininquiry.Message) error { created = m; return nil },
 			)
@@ -291,6 +289,26 @@ func Test_usecase_Reply(t *testing.T) {
 			assert.Equal(t, "operator", view.AuthorKind)
 			require.NotNil(t, created)
 			assert.Equal(t, operatorID, created.Author().SubjectID())
+		})
+
+		t.Run("1つのtxの中で、ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			clk := mock_clock.NewMockClock(gomock.NewController(t))
+			u.clock = clk
+			i := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryReply, gomock.Any()).Return(nil)
+			gomock.InOrder(append([]any{
+				d.repo.EXPECT().LockByID(inTx(), i.ID()).Return(i, nil),
+			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindOperator)...)...)
+
+			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{
+				InquiryID: i.ID(), OperatorID: uuidtestkit.NewTestFromSalt(t, "operator"), Body: "確認します",
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, baseTime, i.UpdatedAt())
 		})
 	})
 
