@@ -54,6 +54,8 @@ flowchart TB
 
 認識できないエラーは `response.NewHTTPErrorFromAppError()` に渡され、`apperror` の型に基づいて HTTP ステータスコードにマッピングされます。
 
+`StatusOf(err)` は、この正規化が解決するステータスを返します。応答は書かず、`err` も変更しません。ハンドラが動く前にステータスを知る必要があるコードのためのものです。
+
 ## レスポンス形式
 
 すべてのエラーは `response.HTTPErrorResponse` を使って JSON で返されます：

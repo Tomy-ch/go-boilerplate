@@ -149,32 +149,35 @@ type Usecase interface {
 	DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) error
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	Txm            tx.Manager
+	Clock          clock.Clock
+	Authorizer     authz.Authorizer
+	UserRepo       user.Repository
+	UserLock       user.LockRepository
+	PrefectureRepo prefecture.Repository
+	PurchaseRepo   purchase.Repository
+	CouponRepo     coupon.Repository
+	Identities     authbd.IdentityRegistrar
+	Emit           outbox.EmitUsecase
+	Tracer         observability.TracerFactory
+}
+
 // New は、ユーザーに関するユースケースを初期化します。
-func New(
-	tf observability.TracerFactory,
-	txm tx.Manager,
-	clock clock.Clock,
-	authorizer authz.Authorizer,
-	userRepo user.Repository,
-	userLock user.LockRepository,
-	prefectureRepo prefecture.Repository,
-	purchaseRepo purchase.Repository,
-	couponRepo coupon.Repository,
-	identities authbd.IdentityRegistrar,
-	emit outbox.EmitUsecase,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		tracer:       tf.Usecase(),
-		txm:          txm,
-		clock:        clock,
-		authorizer:   authorizer,
-		userRepo:     userRepo,
-		userLock:     userLock,
-		pftRepo:      prefectureRepo,
-		purchaseRepo: purchaseRepo,
-		couponRepo:   couponRepo,
-		identities:   identities,
-		emit:         emit,
+		tracer:       deps.Tracer.Usecase(),
+		txm:          deps.Txm,
+		clock:        deps.Clock,
+		authorizer:   deps.Authorizer,
+		userRepo:     deps.UserRepo,
+		userLock:     deps.UserLock,
+		pftRepo:      deps.PrefectureRepo,
+		purchaseRepo: deps.PurchaseRepo,
+		couponRepo:   deps.CouponRepo,
+		identities:   deps.Identities,
+		emit:         deps.Emit,
 	}
 }
 

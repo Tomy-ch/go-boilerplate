@@ -574,6 +574,74 @@ func Test_handleHTTPError(t *testing.T) {
 	})
 }
 
+func TestStatusOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("apperrorの分類に対応するステータスを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, http.StatusNotFound, StatusOf(apperror.ErrNotFound))
+			assert.Equal(t, http.StatusServiceUnavailable, StatusOf(apperror.ErrUnavailable))
+			assert.Equal(t, 499, StatusOf(apperror.ErrCanceled))
+		})
+
+		t.Run("echoのエラーは応答の表にあるステータスだけをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, http.StatusUnauthorized, StatusOf(echo.ErrUnauthorized))
+			assert.Equal(t, http.StatusInternalServerError, StatusOf(echo.ErrBadGateway))
+		})
+
+		t.Run("HTTPErrorResponseのステータスを返しRequestIdを書き換えない", func(t *testing.T) {
+			t.Parallel()
+
+			he := response.NewHTTPErrorFromAppError(apperror.ErrConflict)
+			he.RequestId = "request-id"
+
+			assert.Equal(t, http.StatusConflict, StatusOf(he))
+			assert.Equal(t, "request-id", he.RequestId)
+		})
+
+		t.Run("エラー範囲外のHTTPErrorResponseは応答に使う正規化と同じステータスを返す", func(t *testing.T) {
+			t.Parallel()
+
+			he := &response.HTTPErrorResponse{HTTPStatus: http.StatusContinue, Internal: apperror.ErrValidation}
+			he.RequestId = "request-id"
+
+			assert.Equal(t, http.StatusUnprocessableEntity, StatusOf(he))
+			assert.Equal(t, normalizeHTTPError(he, "other").HTTPStatus, StatusOf(he))
+			assert.Equal(t, "request-id", he.RequestId)
+		})
+	})
+}
+
+func Test_resolveHTTPError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラー範囲のHTTPErrorResponseは同じ値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			he := response.NewHTTPErrorFromAppError(apperror.ErrConflict)
+
+			assert.Same(t, he, resolveHTTPError(he))
+		})
+
+		t.Run("エラー範囲外のHTTPErrorResponseはInternalから組み立て直しRequestIdを付けない", func(t *testing.T) {
+			t.Parallel()
+
+			he := &response.HTTPErrorResponse{HTTPStatus: http.StatusContinue, Internal: apperror.ErrValidation}
+
+			assert.Equal(t, response.NewHTTPErrorFromAppError(apperror.ErrValidation), resolveHTTPError(he))
+		})
+	})
+}
+
 func Test_normalizeHTTPError(t *testing.T) {
 	t.Parallel()
 

@@ -4,7 +4,7 @@
   http.request.body.size=INT64:"<request>"
   http.request.method=STRING:"POST"
   http.response.body.size=INT64:"0"
-  http.response.status_code=INT64:"500"
+  http.response.status_code=INT64:"503"
   http.route=STRING:"/v1/sign-ins"
   network.peer.address=STRING:"127.0.0.1"
   network.peer.port=INT64:"<port>"
