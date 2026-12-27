@@ -92,7 +92,7 @@ stateDiagram-v2
     end note
 ```
 
-> Branch → status mapping: **409 `ErrConflict`** = a concurrent/in-flight claim (lock timeout, `status='claimed'`, or a vanished record); **422 `ErrValidation`** = same key reused with a different request body; **replay** = same key + same fingerprint on a completed op (response restored, `businessFn` not called). `Run` returns `(T, replayed bool, error)`; on replay only the saved body `T` is restored, not the stored status code (the op is assumed single-success-status, e.g. 201).
+> Branch → status mapping: **409 `ErrConflict`** = a concurrent/in-flight claim (lock timeout, `status='claimed'`, or a vanished record); **422 `ErrValidation`** = same key reused with a different request; **replay** = same key + same fingerprint on a completed op (response restored, `businessFn` not called). `Run` returns `(T, replayed bool, error)`; on replay only the saved body `T` is restored, not the stored status code (the op is assumed single-success-status, e.g. 201).
 
 ### 2.3 TTL & GC
 
@@ -244,13 +244,13 @@ Operational notes (no per-route config flags — these are coded constants):
 | --- | --- |
 | **Idempotency-Key** | Client-supplied request header (≤255 printable-ASCII chars) identifying one logical operation within a scope. |
 | **scope** | The namespace for key uniqueness = the authenticated principal (`authn.Subject()`). `UNIQUE(scope, key)` prevents cross-user collision / IDOR. Every `Store` call requires it. |
-| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`. Detects the same key reused with a different body (→ 422). Computed fail-closed by the middleware. |
+| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`. Detects the same key reused with a different request (→ 422). Computed fail-closed by the middleware. |
 | **Claim** | `INSERT ... ON CONFLICT DO NOTHING` under `SET LOCAL lock_timeout='3s'`. Returns `claimed=true` (new), `false` (exists), or `ErrLockTimeout`. Runs inside the business tx. |
 | **claimed / completed** | The two `status` values. `claimed` = reserved, result not yet saved; `completed` = `businessFn` succeeded and the response is stored. |
 | **Complete** | `UPDATE claimed→completed` saving `response_status` + `response_payload` (JSON of `T`), in the same tx. |
 | **replay** | Returning the stored response for a same-`(scope,key,fingerprint)` completed op; `businessFn` is not run. `Run` returns `replayed=true`. Counter `IncHit`. |
 | **409 `ErrConflict`** | A concurrent / in-flight claim — lock timeout, `status='claimed'`, or a record that vanished after a claim collision. Client should retry later. Counter `IncConflict`. |
-| **422 `ErrValidation`** | Same key reused with a different request body (fingerprint mismatch). Client bug. Counter `IncFingerprintMismatch`. |
+| **422 `ErrValidation`** | Same key reused with a different request (fingerprint mismatch). Client bug. Counter `IncFingerprintMismatch`. |
 | **ErrLockTimeout** | Boundary sentinel from `Claim` when the row lock is unavailable after 3s; the usecase maps it to 409. |
 | **Run[T]** | The orchestrator. `Run(ctx, deps, successStatus, businessFn) (T, bool, error)`. No key in ctx (or empty scope) → `businessFn` runs directly. |
 | **Deps** | Injected bundle for `Run`: `Txm` (`tx.Manager`), `Store`, `Clock`, optional `Metrics` (nil = no-op). |

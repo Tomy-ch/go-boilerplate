@@ -318,7 +318,7 @@ func (u *usecase) CreatePurchase(ctx context.Context, params CreatePurchaseParam
 		created       *purchase.Purchase
 		appliedCoupon *coupon.Coupon
 	)
-	// nested で最外 tx に乗る（tx 所有については docs/spec/usecase/purchase.md 冒頭を参照）。
+	// 最外 tx の所有者は docs/spec/usecase/purchase.md 冒頭を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		entity, redeemed, cerr := u.createPurchaseInTx(ctx, params, draft, now)
 		if cerr != nil {
