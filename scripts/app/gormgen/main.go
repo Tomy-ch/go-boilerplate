@@ -70,14 +70,26 @@ func selectGenerator(
 	}
 }
 
-// isSeparate は、path が、dir の外にある空のディレクトリかを返します。記号リンクは、たどった先で比べます。
+// isSeparate は、path が、dir の外にある空のディレクトリかを返します。
+// 記号リンクや大文字と小文字の違いで名前が変わっても見分けられるよう、path から根まで、同じディレクトリかを比べます。
 // 空であることも求めるのは、中にあるリンクを通して dir へ書くのを防ぐためです。
 func isSeparate(dir, path string) bool {
-	realDir, errDir := realPath(dir)
-	realOut, errOut := realPath(path)
-	rel, errRel := filepath.Rel(realDir, realOut)
-	entries, errRead := os.ReadDir(realOut)
-	return errDir == nil && errOut == nil && errRel == nil && errRead == nil && !filepath.IsLocal(rel) && len(entries) == 0
+	committed, errDir := os.Stat(dir)
+	at, errOut := realPath(path)
+	entries, errRead := os.ReadDir(at)
+	if errDir != nil || errOut != nil || errRead != nil || len(entries) > 0 {
+		return false
+	}
+	for {
+		info, err := os.Stat(at)
+		if err != nil || os.SameFile(info, committed) {
+			return false
+		}
+		if at == filepath.Dir(at) {
+			return true
+		}
+		at = filepath.Dir(at)
+	}
 }
 
 func realPath(path string) (string, error) {

@@ -172,6 +172,22 @@ func Test_isSeparate(t *testing.T) {
 			assert.False(t, isSeparate(dir, link))
 		})
 
+		t.Run("大文字と小文字だけが違う名前で中を指しても認めない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen", "sub"), 0o750))
+			upper := filepath.Join(root, "GEN", "sub")
+			if _, err := os.Stat(upper); err != nil {
+				t.Skip("大文字と小文字を区別するファイルシステムでは、別の場所を指す")
+			}
+			assert.False(t, isSeparate(filepath.Join(root, "gen"), upper))
+		})
+
+		t.Run("外にあるディレクトリでも、比べる先が無ければ認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isSeparate(filepath.Join(t.TempDir(), "none"), t.TempDir()))
+		})
+
 		t.Run("空でないか、無いディレクトリは認めない", func(t *testing.T) {
 			t.Parallel()
 			out := t.TempDir()
