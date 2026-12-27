@@ -66,6 +66,18 @@ func TestUUID_Time(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("Newが生成したUUIDは生成した時の時刻を持つ", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := New()
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.WithinDuration(t, time.Now(), actual, time.Minute)
+		})
+
 		t.Run("ミリ秒の端数を落とさない", func(t *testing.T) {
 			t.Parallel()
 

@@ -34,7 +34,7 @@ type ImageGCResult struct {
 // ImageGCUsecase は、どの商品からも参照されていない画像オブジェクトを回収するユースケースを定義します。
 type ImageGCUsecase interface {
 	// SweepOrphans は、更新時刻と、キーの UUIDv7 が持つ時刻の両方から grace より長く経過し、どの商品からも
-	// 参照されていない商品画像オブジェクトを batchSize 件ずつ削除し、結果を返します。UUIDv7 でないキーは更新時刻だけで決めます。
+	// 参照されていない商品画像オブジェクトを batchSize 件ずつ削除し、結果を返します。アップロードが採番する形でないキーは更新時刻だけで決めます。
 	// dryRun が true の場合は削除を行わず、Deleted に削除対象の件数を返します。
 	// grace / batchSize が 0 以下の場合は、それぞれ既定値を用います。正の grace が DefaultImageGCGrace より短い場合は
 	// apperror.ErrInvalidArgument を返します。

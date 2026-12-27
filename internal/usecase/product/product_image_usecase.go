@@ -36,6 +36,9 @@ var allowedImageContentTypes = map[string]string{
 	"image/webp": "webp",
 }
 
+// imageExtensions は、アップロードが画像のキーに付ける拡張子です。
+var imageExtensions = slices.Collect(maps.Values(allowedImageContentTypes))
+
 // UploadProductImageParams は、商品画像アップロードの入力です。
 type UploadProductImageParams struct {
 	// ContentType は、実バイトから判定した画像の MIME タイプです。
@@ -110,7 +113,7 @@ func ensureImagesReferenceable(images, current []product.Image, now time.Time) e
 func imageKeyTime(key string) (time.Time, bool) {
 	file, hasPrefix := strings.CutPrefix(key, imageKeyPrefix)
 	name, ext, _ := strings.Cut(file, ".")
-	if !hasPrefix || !slices.Contains(slices.Collect(maps.Values(allowedImageContentTypes)), ext) {
+	if !hasPrefix || !slices.Contains(imageExtensions, ext) {
 		return time.Time{}, false
 	}
 	id, err := uuid.Parse(name)
