@@ -131,11 +131,12 @@ func scenarioRows(id string, result businessResult) map[string]int {
 func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record) {
 	t.Helper()
 	env := newObservedEnv(t, "A20", envOptions{}, condition.observation)
-	var results []businessResult
-	var sections []*audit.Section
+	scenarios := auditScenarios()
+	results := make([]businessResult, 0, len(scenarios))
+	sections := make([]*audit.Section, 0, len(scenarios))
 	spansAtStop := ""
 
-	for i, scenario := range auditScenarios() {
+	for i, scenario := range scenarios {
 		if i == 1 && condition.stop != nil {
 			condition.stop(t, env)
 			spansAtStop = env.spans.Render()
@@ -162,7 +163,7 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 	}
 	records := make([]audit.Record, 0, len(sections)+1)
 	for i, sec := range sections {
-		id := auditScenarios()[i].id
+		id := scenarios[i].id
 		records = append(records, sec.Record(results[i].Decision, scenarioRows(id, results[i]), nil))
 	}
 	return env, results, records
@@ -181,8 +182,9 @@ func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, rec
 	spec.Cases[0].SubCases = slices.DeleteFunc(slices.Clone(spec.Cases[0].SubCases), func(s audit.SubCaseSpec) bool {
 		return s.ID == "comparison"
 	})
-	var reasons []string
-	for _, v := range audit.Verify(spec, records) {
+	violations := audit.Verify(spec, records)
+	reasons := make([]string, 0, len(violations))
+	for _, v := range violations {
 		reasons = append(reasons, v.Reason)
 	}
 	slices.Sort(reasons)

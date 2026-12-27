@@ -89,9 +89,10 @@ func auditConcurrentRequests(t *testing.T) {
 	}
 	env.shutdown(t)
 	_, summary := env.section(context.Background(), t, "summary")
-	records := []audit.Record{summary.Record(decisionNone, nil, map[string]any{
+	records := make([]audit.Record, 0, concurrentRequests+1)
+	records = append(records, summary.Record(decisionNone, nil, map[string]any{
 		"openTogether": open, "prepareOncePerConnection": env.collector.Health().PrepareMismatch == 0,
-	})}
+	}))
 	for i, r := range requests {
 		records = append(records, r.section.Record(decisions[i], env.outbox(t, r.key), nil))
 	}

@@ -126,7 +126,7 @@ func TestSection_ProveNotSent(t *testing.T) {
 			for _, err := range []error{xerrors.New("encode"), nil, &pgconn.PgError{Severity: "ERROR", Code: "22P02"}} {
 				sec.finish(sec.start(nil, "a", "a", 0), pgconn.CommandTag{}, err)
 			}
-			var got []string
+			got := make([]string, 0, 3)
 			for seq := range 3 {
 				sec.ProveNotSent(seq + 1)
 				got = append(got, sec.ops[seq].result.Outcome)
@@ -207,8 +207,9 @@ func TestSection_start(t *testing.T) {
 		t.Run("tx の番号は BEGIN で始まり、COMMIT と ROLLBACK まで続く", func(t *testing.T) {
 			t.Parallel()
 			sec := newSection()
-			var got []int
-			for _, wire := range []string{"a", "begin", "a", "rollback", "begin", "commit", "a"} {
+			wires := []string{"a", "begin", "a", "rollback", "begin", "commit", "a"}
+			got := make([]int, 0, len(wires))
+			for _, wire := range wires {
 				got = append(got, sec.start(nil, wire, wire, 0).base.TxSeq)
 			}
 			assert.Equal(t, []int{0, 1, 1, 1, 2, 2, 0}, got)
@@ -218,8 +219,9 @@ func TestSection_start(t *testing.T) {
 			t.Parallel()
 			sec := newSection()
 			first, second := &pgconn.PgConn{}, &pgconn.PgConn{}
-			var got []int
-			for _, conn := range []*pgconn.PgConn{second, first, second} {
+			conns := []*pgconn.PgConn{second, first, second}
+			got := make([]int, 0, len(conns))
+			for _, conn := range conns {
 				got = append(got, sec.start(conn, "a", "a", 0).base.ConnSeq)
 			}
 			assert.Equal(t, []int{1, 2, 1}, got)
