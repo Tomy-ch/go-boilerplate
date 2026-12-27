@@ -98,10 +98,10 @@ func (w *brokenWriter) Write([]byte) (int, error) {
 }
 
 // tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
-func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *testkit.SpanRecorder) {
+func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
 	t.Helper()
 
-	return tracedEchoWithLogger(t, logging.NewTestLogger(t), extra...)
+	return tracedEchoWithLogger(t, logging.NewTestLogger(t))
 }
 
 func tracedEchoWithLogger(

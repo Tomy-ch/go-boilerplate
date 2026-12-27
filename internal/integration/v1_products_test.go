@@ -35,7 +35,7 @@ func TestV1ProductsImagesSpans(t *testing.T) {
 		uc := mock_product.NewMockUsecase(gomock.NewController(t))
 		productshandler.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), uc)
 		headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_admin"))
-		const truncated = "--example\r\nContent-Disposition: form-data"
+		const truncated = "--example\r\nContent-Disposition: form-data; name=\"image\"\r\n\r\npartial"
 		res := StartServer(t, e).Do(
 			http.MethodPost, "/v1/products/images", strings.NewReader(truncated), contentType, headers,
 		)

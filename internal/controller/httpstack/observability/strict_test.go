@@ -32,15 +32,12 @@ func TestStrictMiddleware(t *testing.T) {
 		strictSpan  = `1.1 "controller.observability.GetExamples" kind=internal status=Unset:"" ` +
 			`scope="controller.observability" trace=T1 parent=1` + "\n"
 	)
-	setup := func(ctx context.Context, t *testing.T) (*echo.Context, *testkit.SpanRecorder) {
-		t.Helper()
-
-		rec := testkit.NewSpanRecorder(t)
+	setup := func(ctx context.Context, rec *testkit.SpanRecorder) *echo.Context {
 		ctx, endParent := rec.StartSpan(ctx, "parent")
 		endParent()
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/examples?tag=a&tag=b%26c&empty=", nil)
 
-		return echo.New().NewContext(req, httptest.NewRecorder()), rec
+		return echo.New().NewContext(req, httptest.NewRecorder())
 	}
 	traced := func(rec *testkit.SpanRecorder, next strictHandlerFunc) strictHandlerFunc {
 		return StrictMiddleware[strictHandlerFunc](
@@ -59,7 +56,8 @@ func TestStrictMiddleware(t *testing.T) {
 		t.Run("operationIDを名前とするspanの中で後段を呼び、結果を返してRequestを戻す", func(t *testing.T) {
 			t.Parallel()
 
-			c, rec := setup(t.Context(), t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(t.Context(), rec)
 			received := c.Request()
 
 			res, err := traced(rec, func(c *echo.Context, request any) (any, error) {
@@ -79,7 +77,8 @@ func TestStrictMiddleware(t *testing.T) {
 		t.Run("queryの値を後段の中でも後でも変えない", func(t *testing.T) {
 			t.Parallel()
 
-			c, rec := setup(t.Context(), t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(t.Context(), rec)
 			want := url.Values{"tag": {"a", "b&c"}, "empty": {""}}
 			require.Equal(t, want, c.QueryParams())
 
@@ -100,7 +99,8 @@ func TestStrictMiddleware(t *testing.T) {
 			ctx, cancel := context.WithDeadline(t.Context(), deadline)
 			defer cancel()
 			ctx, cancelCause := context.WithCancelCause(ctx)
-			c, rec := setup(ctx, t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(ctx, rec)
 
 			_, err := traced(rec, func(c *echo.Context, _ any) (any, error) {
 				got, ok := c.Request().Context().Deadline()
@@ -122,7 +122,8 @@ func TestStrictMiddleware(t *testing.T) {
 			authn, err := auth.New("subject", "test", nil, nil)
 			require.NoError(t, err)
 			ctxhelper.SetAuthn(ctx, *authn)
-			c, rec := setup(ctx, t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(ctx, rec)
 			c.Request().Header.Set("Idempotency-Key", "example-key")
 			received := c.Request()
 			var handed *http.Request
@@ -151,7 +152,8 @@ func TestStrictMiddleware(t *testing.T) {
 		t.Run("後段のエラーを同じ値で返し、spanには記録せずRequestを戻す", func(t *testing.T) {
 			t.Parallel()
 
-			c, rec := setup(t.Context(), t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(t.Context(), rec)
 			received := c.Request()
 
 			_, err := traced(rec, func(*echo.Context, any) (any, error) { return nil, apperror.ErrNotFound })(c, nil)
@@ -164,7 +166,8 @@ func TestStrictMiddleware(t *testing.T) {
 		t.Run("後段のpanicを同じ値で伝え、spanを終えてRequestを戻す", func(t *testing.T) {
 			t.Parallel()
 
-			c, rec := setup(t.Context(), t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(t.Context(), rec)
 			received := c.Request()
 
 			assert.PanicsWithValue(t, "synthetic panic", func() {
@@ -178,7 +181,8 @@ func TestStrictMiddleware(t *testing.T) {
 		t.Run("冪等性の内側に置けば、キーの検証に落ちた要求でspanを作らない", func(t *testing.T) {
 			t.Parallel()
 
-			c, rec := setup(t.Context(), t)
+			rec := testkit.NewSpanRecorder(t)
+			c := setup(t.Context(), rec)
 			c.Request().Header.Set("Idempotency-Key", "invalid key")
 
 			_, err := idempotency.StrictMiddleware[strictHandlerFunc]()(
