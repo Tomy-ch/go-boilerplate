@@ -103,8 +103,9 @@ func TestRunJob(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: 渡した猶予が始まっていれば、ジョブを開始せずに context.Canceled を返す", func(t *testing.T) {
 			grace := stopgrace.New(time.Minute)
-			start, _ := RunJob(loadConfig(t), grace)
+			start, stop := RunJob(loadConfig(t), grace)
 			grace.Begin()
+			t.Cleanup(func() { _ = stop(context.Background()) })
 
 			require.ErrorIs(t, <-start(context.Background(), "no-such-job", nil), context.Canceled)
 		})

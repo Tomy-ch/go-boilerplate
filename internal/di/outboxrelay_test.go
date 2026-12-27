@@ -77,6 +77,7 @@ func TestNewOutboxRelayApp(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // t.Setenv を使用するため並列化不可
 		t.Run("渡した猶予が始まっていれば、配送を始めずにその理由で起動をやめる", func(t *testing.T) {
 			t.Setenv("OUTBOX_PUBLISHER", "http")
 			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
@@ -84,6 +85,7 @@ func TestNewOutboxRelayApp(t *testing.T) {
 			grace := stopgrace.New(time.Minute)
 			app := NewOutboxRelayApp(loadConfig(t), outboxbndry.ChannelHTTP, grace)
 			grace.Begin()
+			t.Cleanup(func() { _ = app.Stop(context.Background()) })
 
 			err := app.Start(context.Background())
 			require.ErrorIs(t, err, grace.StopRequested())
@@ -374,6 +376,27 @@ func Test_runReplayApp(t *testing.T) {
 				require.ErrorIs(t, err, errReplayOutcomeUnknown)
 				require.ErrorIs(t, err, closeErr)
 				assert.Equal(t, grace-canceled, remaining)
+			})
+		})
+
+		t.Run("取り消しが猶予を超えると、停止フックを呼ばずに期限切れも返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				closes := 0
+				app := newApp(idle, func(context.Context) error { closes++; return nil })
+
+				_, err := runReplayApp(ctx, app, stopgrace.New(grace), newReplay(t, &messageID, func(ctx context.Context) (int64, error) {
+					signal()
+					time.Sleep(grace + time.Second)
+
+					return 0, ctx.Err()
+				}), &messageID)
+
+				require.ErrorIs(t, err, errReplayOutcomeUnknown)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Zero(t, closes)
 			})
 		})
 

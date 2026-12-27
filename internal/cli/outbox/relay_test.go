@@ -70,12 +70,18 @@ func TestRunRelay(t *testing.T) {
 		t.Run("停止の求めで起動をやめて片付いていれば、stopApp を呼ばずに nil を返す", func(t *testing.T) {
 			t.Parallel()
 
-			stopGrace, stopped := stopgrace.New(grace), false
-			start := func(context.Context) error { stopGrace.Begin(); return stopGrace.StopRequested() }
-			stop := func(context.Context) error { stopped = true; return nil }
+			synctest.Test(t, func(t *testing.T) {
+				// 起動をやめた後も待ち続ける作りに戻ったときに、止まったままにせず失敗させる。
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
 
-			require.NoError(t, outboxcli.RunRelay(t.Context(), stopGrace, start, stop))
-			assert.False(t, stopped)
+				stopGrace, stopped := stopgrace.New(grace), false
+				start := func(context.Context) error { stopGrace.Begin(); return stopGrace.StopRequested() }
+				stop := func(context.Context) error { stopped = true; return nil }
+
+				require.NoError(t, outboxcli.RunRelay(ctx, stopGrace, start, stop))
+				assert.False(t, stopped)
+			})
 		})
 	})
 
