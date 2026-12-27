@@ -27,7 +27,7 @@ Make ターゲットは主に以下の単位で整理されています。
 - ターゲットは 2 種類:
   - **通常ターゲット**: 開発者がローカルで呼ぶ。再現性のため Docker コンテナ経由で実行。ただし一部はホスト上のツールを解決する（`lint` / `fix` の `golangci-lint`、`actions-zizmor` の `zizmor`、`go-cooldown-gate` / `go-cooldown-audit`、`tool-cooldown-gate` / `tool-cooldown-audit`、`pnpm-cooldown-check`）。tool-runner が Alpine であり、上流が musl ビルドを配布していないためである。これは規約の例外ではなく [ツールチェイン実行ルール](../docs/rules.ja.md#ツールチェイン実行ルール) が定める最終手段であり、供給は `make install-tools` が担い、イメージが担うはずだった再現性は `mise.toml` のピンが引き受ける
   - **`-ci` ターゲット**: CI ランナー、またはツールをローカルインストール済みの開発者向け低レベルコマンド
-  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
+  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue` / `ci-verdict`）や、完了しないターゲット（`worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと。`ai-` を重ねた名前（`ai-ai-<target>`）は断る。エージェントに `ai-` の形を許可していないターゲットへ届いてしまうためである
 - すべて `.PHONY` 指定し、末尾 `##` コメントで `make help` 出力に載せること
 
 ## 補足
@@ -49,14 +49,18 @@ checkout 毎の **app 層**（`api_server` / `mock_auth_server`）は自 checkou
 
 | コマンド | 説明 | 主な用途 |
 | --- | --- | --- |
-| `make serve` | 共有インフラを起動（`infra-up`）したうえで、自 checkout の app サービスを `app-up` 経由で起動し、DB スロットの heartbeat を更新します。 | 通常のローカル開発開始 |
+| `make serve` | 人間用です（`serve-build` / `serve-build-clean` / `infra-up` / `infra-down` / `tools` / `all` も同じ）。全 checkout が共有するインフラを作り直すか止めることがあります。共有インフラを起動（`infra-up`）したうえで、自 checkout の app サービスを `app-up` 経由で起動し、DB スロットの heartbeat を更新します。 | 通常のローカル開発開始 |
 | `make serve-build` | app イメージをキャッシュ利用で再ビルドし、共有インフラを起動したうえで app サービスを `app-up` 経由で起動します。 | Dockerfile や依存変更の反映 |
 | `make serve-build-clean` | app イメージを `--no-cache --pull` でクリーンビルドし、共有インフラを起動したうえで app サービスを `app-up` 経由で起動します。 | base image 更新の取り込み（例: Go バージョンアップ） |
-| `make app-up` | 自 checkout の app サービスを起動し、`api_server` の healthcheck が通るまで待ちます（`up --wait`）。呼び出し元の成功メッセージが「コンテナが存在する」ではなく「API が応答できる」を意味するようになります。失敗時は `api_server` ログの末尾 `APP_LOG_TAIL` 行（既定 `50`）を出して非ゼロで終了します。 | 内部用 — 3 つの `serve` 系ターゲットが呼びます。起動失敗後にインフラ起動と provisioning を飛ばして app だけ上げ直すのにも使えます |
+| `make dev-up` | `serve` を `INFRA_NO_RECREATE=--no-recreate` で実行します。動いている共有インフラのコンテナは作り直しません。 | worktree や AI エージェントから app を起動する |
+| `make dev-up-build` | `serve-build` を同じ形で実行します。 | 共有インフラを作り直さずに app イメージを再ビルドする |
+| `make dev-up-build-clean` | `serve-build-clean` を同じ形で実行します。 | 共有インフラを作り直さずに base image 更新を取り込む |
+| `make app-up` | 自 checkout の app サービスを起動し、`api_server` の healthcheck が通るまで待ちます（`up --wait`）。呼び出し元の成功メッセージが「コンテナが存在する」ではなく「API が応答できる」を意味するようになります。失敗時は `api_server` ログの末尾 `APP_LOG_TAIL` 行（既定 `50`）を出して非ゼロで終了します。 | 内部用 — 3 つの `serve` 系ターゲットと、それを通して `dev-up` 系が呼びます。起動失敗後にインフラ起動と provisioning を飛ばして app だけ上げ直すのにも使えます |
 | `make serve-stop` | 自 checkout の app プロジェクトだけを停止します。 | 共有インフラや他 checkout に触れず API を止める |
-| `make infra-up` | 共有インフラのサービス（`--wait`）と one-shot の `garage_init` を `gobp-shared` プロジェクトで起動します。 | 共有インフラだけを起動する（`serve` / `job` / `worker` が冪等に呼びます）。worktree では `INFRA_NO_RECREATE` も渡し、他の checkout が使っている可能性のある稼働中コンテナは残します。このとき定義変更の反映は `infra-down` → `infra-up` になります |
+| `make infra-up` | 共有インフラのサービス（`--wait`）と one-shot の `garage_init` を `gobp-shared` プロジェクトで起動します。 | 共有インフラだけを起動し（`serve` / `job` / `worker` も呼びます）、この checkout の定義に合わせる。worktree と、ほかの checkout が使用中の間は、動いているコンテナをそのまま残します。下の `INFRA_NO_RECREATE` を参照 |
+| `make infra-start` | `infra-up` を `INFRA_NO_RECREATE=--no-recreate` で実行します。 | 動いているコンテナを作り直さずに、無いか止まっているものを起動する |
 | `make infra-down` | 共有インフラのプロジェクトを停止します（名前付きボリュームは保持）。 | インフラを落とす。**全 checkout / worktree に影響します** |
-| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。こちらも `INFRA_NO_RECREATE` を渡します（プロファイルに `database` / `garage` が含まれるため） |
+| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。`infra-up` と同じく `INFRA_NO_RECREATE` に従います（プロファイルに `database` / `garage` が含まれるため）。動いているコンテナを残したときは、`make tools INFRA_NO_RECREATE=` で再ビルドした `docs_server` が反映されます |
 | `make all` | `tools` → `serve-build` の順に全サービスを一括起動します。 | ローカルスタック全体を一度に立ち上げる |
 | `make tool-runners-build` | オンデマンド実行のツールランナー画像(go/node/python)をキャッシュ利用でビルドします（起動はしません）。 | ふだんは不要です。ランナーを使うターゲットが、無いイメージを組みます。3 つを先に組んでおくときに使います |
 | `make tool-runners-build-clean` | ツールランナー画像を `--no-cache --pull` 付きでクリーンビルドします（起動はしません）。 | ディストリビューションの新しいパッケージなど、[イメージの名前](../docker/tools/README.ja.md#イメージの名前)に含まれない変化の取り込み |
@@ -140,10 +144,10 @@ DB 操作全般を扱うターゲット群です。
 | `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` を実行します。 |
 | `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
 | `make db-reinit` | `DB` が指すデータベースを `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
-| `make db-local-reinit` | 共有 `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `DB=$(DB_LOCAL)`。 |
-| `make db-test-reinit` | 共有 `test` データベースを同じ手順で再構築します。 | `DB=$(DB_TEST)`。 |
+| `make db-local-reinit` | この checkout が所有する `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `$(DB_LOCAL)` を使います。別のデータベースを指す `DB` は、無視せず断ります。`db-local-*` / `db-test-*` のすべてで同じです。 |
+| `make db-test-reinit` | この checkout が所有する `test` データベースを同じ手順で再構築します。 | `$(DB_TEST)` を使います。 |
 | `make db-drop-tables` | `public` の全テーブルを削除します（拡張は残します）。 | `database/maintenance/drop-all-tables.sql` を `ON_ERROR_STOP=1` 付きの `psql` へ流します。`migrate-down` が使えない状況の保守用です。データベースの所有を必要とします。 |
-| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git 実行ファイルが無い場合と git リポジトリでない場合は素通り、git リポジトリではあるのに構成を読み取れない場合は失敗します。 |
+| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git リポジトリでない場合は素通り、git リポジトリなのに git 実行ファイルが無いか構成を読み取れない場合は失敗します。`DB` を受け取るターゲットは、レシピの中でも、書き込みの直前にその名前を確かめます。確認の失敗を無視して進む `make -i` は断ります。 |
 
 ### DB マイグレーション関連
 
@@ -154,7 +158,7 @@ DB 操作全般を扱うターゲット群です。
 | `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。 |
 | `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
 | `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。 |
-| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | 例: `make db-migrate-up DB=local` |
+| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | スロットの無い主 checkout での例: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | 指定した DB に対して、現在位置から指定段数だけマイグレーションを適用します。 | 例: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | 指定した DB に対して、全マイグレーションを初期状態までダウングレードします。 | なし |
 | `make db-migrate-down-<steps> DB=<database>` | 指定した DB に対して、指定段数だけダウングレードします。 | なし |
@@ -230,9 +234,9 @@ make merge-dml-core type="repository" work-dir="/app"
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。両者は `db-reinit` という共通の前提条件を持つため、1 回の呼び出しにまとめると `db-reinit` が一度しか実行されず、2 つ目のデータベースが手つかずで残ります。 |
+| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。`make` は 1 回の呼び出しの中で同じターゲットを一度しか実行しないため、まとめると `db-reinit` が一度しか走らず、2 つ目のデータベースが手つかずで残ります。 |
 | `make slot-free` | 保持中のスロットだけを解放します。worktree は残します。 | データベースは保持されるため、取り直しは warm な状態から始まります。 |
-| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | 主 checkout では実行を拒否します。`--git-dir` と `--git-common-dir` を比較し、一致する場合は非ゼロで終了します。 |
+| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | `db-slot env` がリンク worktree と答えたときだけ実行します。解放に失敗したか、停止が時間の上限に達したときは、worktree を削除しません。 |
 | `make slot-status` | スロットプールの現在の占有状況を表示します。 | `slot-acquire` が失敗した後に有用です。再構築が失敗していても、貸与自体は成功していることが多いためです。 |
 
 ## `.makefiles/sql` 系
@@ -333,11 +337,11 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | 変数 | 既定 | 説明 |
 | --- | --- | --- |
 | `INFRA_PROJECT` | `gobp-shared` | 共有インフラの唯一のインスタンスを置く固定 compose プロジェクト。 |
-| `APP_PROJECT` | `gobp-app-$(notdir $(CURDIR))` | app 層の checkout 毎 compose プロジェクト。DB スロット保持時は `SERVE_PROJECT`（`gobp-wt-N`）になります。 |
+| `APP_PROJECT` | DB スロットの無い主 checkout では `gobp-app-<ディレクトリ名>` | app 層の checkout 毎 compose プロジェクト。`db-slot env` が解決します。DB スロット保持時は `gobp-wt-N`、スロットの無いリンク worktree では空になり、`COMPOSE_APP` が止まります。 |
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | 固定ポートでしか動けないため共有するサービス。 |
 | `APP_SERVICES` | `api_server mock_auth_server` | checkout 毎に起動するサービス。 |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | infra 層向けの compose 呼び出し。 |
-| `INFRA_NO_RECREATE` | worktree では `--no-recreate`、それ以外は空 | 他の checkout が使っている共有インフラのコンテナを作り直さずそのまま使います。単一 checkout では空で、compose は従来どおり定義変更へ再収束します。独立した clone を複数持つなど worktree 判定で拾えない構成では明示的に指定してください。解決は make のパース時ではなく、レシピ内の `db-slot env` が行います。 |
+| `INFRA_NO_RECREATE` | worktree、ほかの checkout が使用中のとき、使用中かを確かめられないときは `--no-recreate`。それ以外は空 | 他の checkout が使っている共有インフラのコンテナを作り直さずそのまま使います。解決するのはレシピ内の `db-slot infra-flag` で、共有プロジェクトへの `up`（`infra-up` / `tools` / `realtime-reset`）の直前に行います。コマンド行の値は判定より優先します。空を渡すと（`make infra-up INFRA_NO_RECREATE=`）、ほかが使用中でも定義の変更を反映します。環境変数から読むのは `--no-recreate` だけなので、残っていた空の値で保護が外れることはありません。 |
 | `COMPOSE_APP` | `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` | app 層向けの compose 呼び出し。`docker-compose.attach.yaml` が app サービスの接続先を `host.docker.internal` 経由の共有インフラへ差し替えます。 |
 | `APP_LOG_TAIL` | `50` | API が起動できなかったとき `app-up` が出す `api_server` ログの行数。失敗が末尾より古いときに増やす。 |
 | `API_HOST_PORT` / `MOCK_AUTH_HOST_PORT` | `8080` / `2010` | API / mock 認証サーバーのホスト公開ポート。 |
@@ -604,8 +608,9 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか、宣言した path が実在するか、宣言した検査が pull request で飛ばされないかを検証します。path と飛ばされる検査は、SSOT に理由があれば通します（書き換えなし）。 | CI ゲート。 |
 | `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
+| `make ci-verdict PR=<n>` | その pull request に必要な検査がすべて成功しているかを、待たずに 1 回だけ判定し、成功していれば head の SHA を出します。 | GitHub にも作業ツリーにも書き込みません。手元の `gh` のログインを使います。失敗・取り消し・未完了の検査、起動しなかった検査、競合、読む間に動いた head や base があれば失敗します。CI Gate の成功は数えません。未解決の会話、レビュー、GitHub Actions 以外の検査、静的解析の新しい指摘は見ません。 |
 | `make ci-queue [WORKERS=<n>]` | 開いている pull request を CI が始まった順に並べ、今の先頭での状態と実行の本数、最後にリポジトリ全体の順番待ちの件数を出します。`WORKERS` を渡すと、同時に CI を走らせてよい pull request の数（`WORKERS` を 3〜5 に収めた数）と空きも出します。空きが負の数なら、その分だけ超えています。 | 読むだけです。手元の `gh` のログインを使います。状態の意味: `scripts/workflow/README.md`。 |
-| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。`make ci-resume` までは merge できません。 |
+| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。数える検査が取り消されている間、`make ci-verdict` は通りません。 |
 | `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
 
 ### コミットメッセージ Lint 関連

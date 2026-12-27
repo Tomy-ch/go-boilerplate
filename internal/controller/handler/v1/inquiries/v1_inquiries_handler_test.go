@@ -160,7 +160,8 @@ func Test_toInquiryListResponse(t *testing.T) {
 					CreatedAt: time.Date(2026, time.September, 1, 9, 0, 0, 0, time.UTC),
 					UpdatedAt: time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC),
 				}},
-				NextCursor: &next,
+				NextCursor:   &next,
+				StreamCursor: 9007199254740993,
 			})
 
 			require.Len(t, response.Items, 1)
@@ -168,6 +169,7 @@ func Test_toInquiryListResponse(t *testing.T) {
 			assert.Equal(t, userID.ToPrimitive(), response.Items[0].UserId)
 			require.NotNil(t, response.NextCursor)
 			assert.Equal(t, next, *response.NextCursor)
+			assert.Equal(t, "9007199254740993", response.StreamCursor)
 		})
 
 		t.Run("空の一覧でもnilではなく空配列を返す", func(t *testing.T) {

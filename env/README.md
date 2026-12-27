@@ -61,7 +61,7 @@ All three are needed: dropping the first would leave the application at the clus
 |APP_LOG_LEVEL|Log output level (`debug` / `info` / `warn` / `error`)|string|debug|Output format follows Mode. Per-environment value — `debug` through `stg` for pre-production diagnosis, `info` in `prd` to hold production log volume down|
 |APP_NAME|Application name|string|Boilerplate API|Used for log / metrics identification|
 |APP_ENV|Environment identifier (`local` / `ci` / `dast` / `dev` / `stg` / `prd`)|string|local|For environment distinction. Also used as the embedded-env provenance guard (see Notes). Per-environment value — the environment identifier itself, so it differs by definition. `dast` is the execution context of the DAST scan: unlike `ci` it wires the real JWKS-backed authenticator and verifies tokens the mock auth server actually signed, and it stays out of the worktree DB slot pool (`IsLocalClassEnv` returns false for it)|
-|APP_SHUTDOWN_TIMEOUT|Graceful shutdown duration|duration|65s|Code default `65s`. Wait time on SIGTERM. On the HTTP server it must be `>= SERVER_REQUEST_TIMEOUT` (server startup fails otherwise) so drain never truncates an in-budget request|
+|APP_SHUTDOWN_TIMEOUT|Graceful shutdown duration|duration|65s|Code default `65s`. Wait time on SIGTERM. On the HTTP server, the same single budget also limits the whole rollback after the serve start hook fails: started participants, then the database close and the telemetry flush. On the HTTP server it must be `>= SERVER_REQUEST_TIMEOUT` (server startup fails otherwise) so drain never truncates an in-budget request|
 
 ### Server
 
@@ -156,8 +156,8 @@ Engine-core settings for the worker engine (broker-agnostic).
 |WORKER_CONCURRENCY|Max number of Handle executions running concurrently|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|Max received-but-unsettled messages|int|8|Code default `8`|
 |WORKER_BATCH_SIZE|Max messages fetched per Receive while the circuit is Closed; in Half-open `WORKER_CIRCUIT_HALF_OPEN_PROBE` applies instead|int|4|Code default `4`|
-|WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
-|WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup|
+|WORKER_EXTEND_INTERVAL|Interval for calling Extend on every received message until just before Ack / Nack (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
+|WORKER_DRAIN_TIMEOUT|Upper bound for running handlers to finish and settle at shutdown, counted from the end of the poll loop; their context is cancelled when it elapses|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup. The platform's own kill grace must be longer than `APP_SHUTDOWN_TIMEOUT`|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|Redelivery-count warning threshold (`<= 0` disables)|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|Consecutive failures that open the circuit (`<= 0` disables)|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Initial cooldown while the circuit is Open|duration|1s|Code default `1s`|
@@ -189,7 +189,7 @@ startup check would otherwise fail there.
 |CONSUMER_QUEUE_SECRET_ACCESS_KEY|Static credential secret access key|string|local-dummy-secret-key|Code default empty. Must be set together with the access key ID — setting exactly one fails startup, because it reads as neither an explicit credential nor a hand-off to the chain|
 |CONSUMER_QUEUE_MAX_MESSAGES|Max messages fetched per receive|int|10|Code default `10`, which is SQS's own ceiling|
 |CONSUMER_QUEUE_WAIT_TIME_SECONDS|Long-poll wait seconds (0–20)|int|20|Code default `20`. The maximum minimises empty-poll round trips. `0` leaves the wait to the queue's own setting. A value outside the range fails startup|
-|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. A handler that runs longer than this without `WORKER_EXTEND_INTERVAL` heartbeats gets its message redelivered. `0` leaves it to the queue's own setting; otherwise 1–43200. A value outside the range fails startup|
+|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. Without `WORKER_EXTEND_INTERVAL` heartbeats, a message becomes eligible for redelivery when waiting (for a slot or an earlier message with the same key), handling and settling together take longer than this. `0` uses the queue's own setting; otherwise 1–43200. A value outside the range fails startup|
 
 ### Outbox
 

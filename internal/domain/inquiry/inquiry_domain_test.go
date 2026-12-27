@@ -292,6 +292,21 @@ func TestInquiry_AppendMessage(t *testing.T) {
 			assert.Equal(t, at, i.UpdatedAt())
 		})
 
+		t.Run("現在の更新日時より前の時刻でも追加でき、更新日時は据え置く", func(t *testing.T) {
+			t.Parallel()
+			at := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
+			i, err := Reconstruct(
+				uuidtestkit.NewTestFromSalt(t, "id"),
+				Attributes{UserID: uuidtestkit.NewTestFromSalt(t, "id"), CreatedAt: at, UpdatedAt: at},
+			)
+			require.NoError(t, err)
+
+			m, err := appendTo(t, i, at.Add(-time.Second))
+			require.NoError(t, err)
+			assert.NotNil(t, m)
+			assert.Equal(t, at, i.UpdatedAt())
+		})
+
 		t.Run("生成直後の集約はどの時刻でも成功する", func(t *testing.T) {
 			t.Parallel()
 			i := newTestInquiry(t)
@@ -318,20 +333,6 @@ func TestInquiry_AppendMessage(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("現在の更新日時より前の時刻を渡すとErrInvalidTimeを返し更新日時は変わらない", func(t *testing.T) {
-			t.Parallel()
-			at := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
-			i, err := Reconstruct(
-				uuidtestkit.NewTestFromSalt(t, "id"),
-				Attributes{UserID: uuidtestkit.NewTestFromSalt(t, "id"), CreatedAt: at, UpdatedAt: at},
-			)
-			require.NoError(t, err)
-
-			_, err = appendTo(t, i, at.Add(-time.Second))
-			require.ErrorIs(t, err, ErrInvalidTime)
-			assert.Equal(t, at, i.UpdatedAt())
-		})
 
 		t.Run("メッセージの検証に失敗すると更新日時は進まない", func(t *testing.T) {
 			t.Parallel()

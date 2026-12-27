@@ -11,6 +11,8 @@ import (
 type delivery struct {
 	msg   worker.Message
 	probe *probeBatch // 通常の受信なら nil
+
+	stopExtend func() // 受信の直後に始めた可視性の延長を止め、通信中の Extend を待つ。何回呼んでもよい
 }
 
 // keyedDispatcher は、PartitionKey ごとにメッセージを直列化しつつ全体並列で処理します（B3）。

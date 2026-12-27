@@ -7,16 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	"go-boilerplate/internal/usecase/product/query"
+	"go-boilerplate/pkg/xerrors"
 )
 
 const (
 	// DefaultImageGCBatchSize は、1 バッチあたりのオブジェクト列挙件数の既定値です。
 	DefaultImageGCBatchSize int32 = 1_000
-	// DefaultImageGCGrace は、アップロードされた画像を未参照でも回収しない既定の猶予期間です。
+	// DefaultImageGCGrace は、アップロードされた画像を未参照でも回収しない既定の猶予期間であり、指定できる下限です。
 	// 猶予が要る理由は docs/spec/usecase/product.md の SweepOrphans notes を参照。
 	DefaultImageGCGrace = 24 * time.Hour
 )
@@ -31,10 +33,11 @@ type ImageGCResult struct {
 
 // ImageGCUsecase は、どの商品からも参照されていない画像オブジェクトを回収するユースケースを定義します。
 type ImageGCUsecase interface {
-	// SweepOrphans は、アップロードから grace より長く経過し、どの商品からも参照されていない
-	// 商品画像オブジェクトを batchSize 件ずつ削除し、結果を返します。
-	// dryRun が true の場合は削除を行わず、削除対象となった件数だけを結果に返します。
-	// grace / batchSize が 0 以下の場合は、それぞれ既定値を用います。
+	// SweepOrphans は、更新時刻と、キーの UUIDv7 が持つ時刻の両方から grace より長く経過し、どの商品からも
+	// 参照されていない商品画像オブジェクトを batchSize 件ずつ削除し、結果を返します。アップロードが採番する形でないキーは更新時刻だけで決めます。
+	// dryRun が true の場合は削除を行わず、Deleted に削除対象の件数を返します。
+	// grace / batchSize が 0 以下の場合は、それぞれ既定値を用います。正の grace が DefaultImageGCGrace より短い場合は
+	// apperror.ErrInvalidArgument を返します。
 	// エラーを返す場合も、失敗したページより前に削除済みの累計を結果に含めます
 	// （理由は docs/spec/usecase/product.md の SweepOrphans errors）。
 	SweepOrphans(ctx context.Context, grace time.Duration, batchSize int32, dryRun bool) (ImageGCResult, error)
@@ -80,6 +83,9 @@ func (u *imageGCUsecase) SweepOrphans(
 
 	if grace <= 0 {
 		grace = DefaultImageGCGrace
+	}
+	if grace < DefaultImageGCGrace {
+		return ImageGCResult{}, xerrors.Wrap(apperror.ErrInvalidArgument, "grace must not be shorter than "+DefaultImageGCGrace.String())
 	}
 	if batchSize <= 0 {
 		batchSize = DefaultImageGCBatchSize
@@ -157,6 +163,9 @@ func agedImageKeys(objects []objectstorage.Object, cutoff time.Time) []string {
 			continue
 		}
 		if !o.ModifiedAt.Before(cutoff) {
+			continue
+		}
+		if issuedAt, ok := imageKeyTime(o.Key); ok && !issuedAt.Before(cutoff) {
 			continue
 		}
 		keys = append(keys, o.Key)

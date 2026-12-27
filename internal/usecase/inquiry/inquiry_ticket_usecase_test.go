@@ -119,7 +119,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 
 			var captured ucrealtime.IssueTicketInput
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(0), false, nil)
+			d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(11), true, nil)
 			d.tickets.EXPECT().Issue(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, in ucrealtime.IssueTicketInput) (ucrealtime.TicketView, error) {
 					captured = in
@@ -132,7 +132,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, feedStreamID.String(), view.StreamID)
 			assert.Equal(t, feedScope, captured.Scope)
-			assert.Equal(t, rt.Sequence(0), captured.InitialCursor)
+			assert.Equal(t, rt.Sequence(11), captured.InitialCursor)
 		})
 	})
 

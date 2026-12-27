@@ -68,6 +68,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,3 +178,10 @@ jobs:
         if: always() && inputs.check == 'pull-request'
         run: go run ./scripts/lint/marker-baseline
       # boilerplate-only:end
+
+      # setup-localize:begin
+      # A workflow of any name can drift, so the comparison runs in a job that every pull request starts.
+      - name: Verify the declared checks against the repository
+        if: always() && inputs.check == 'pull-request'
+        run: go run ./scripts/workflow/pr-checks check
+      # setup-localize:end

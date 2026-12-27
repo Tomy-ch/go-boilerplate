@@ -21,7 +21,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// metricsBlockPathSeq は、DefaultServeMux への二重登録 panic を避けるため一意な登録パスを払い出します。
+// metricsBlockPathSeq は、補助サーバーが公開する DefaultServeMux への二重登録 panic を避けるため、一意な登録パスを払い出します。
 var metricsBlockPathSeq atomic.Int64
 
 func Test_metricsServer(t *testing.T) {
@@ -69,10 +69,6 @@ func Test_logListenError(t *testing.T) {
 
 			logListenError(logger, http.ErrServerClosed)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("それ以外のエラーはErrorで1回ログする", func(t *testing.T) {
 			t.Parallel()
@@ -117,38 +113,77 @@ func TestNewMetricsServer(t *testing.T) {
 
 			_, end := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 
-			// 起動していないサーバーへの Shutdown はエラーにならず、panic しないこと
-			// （goroutine 内 panic 廃止の方針に沿う）。
 			assert.NotPanics(t, func() { end(context.Background()) })
 		})
-	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("進行中リクエストがあるとShutdownの失敗をエラーとしてログする", func(t *testing.T) {
+		t.Run("処理中のリクエストを待たずに接続を閉じ、本体の停止に猶予を残す", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
 
-			// 補助サーバーは DefaultServeMux を公開するため、専用パスに進行中ハンドラを登録する。
-			blockPath := fmt.Sprintf("/__metrics_shutdown_block__%d", metricsBlockPathSeq.Add(1))
+			blockPath := fmt.Sprintf("/__metrics_stop_block__%d", metricsBlockPathSeq.Add(1))
 			http.HandleFunc(blockPath, blockingHandler(entered, release))
 
 			port := reservePort(t, config.NewMetricsConfig(config.MockConfigForTest(t)).Host())
 			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
 
-			start, end := NewMetricsServer(mtcCfg, logger)
+			start, stopMetrics := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 			start()
+			t.Cleanup(func() { stopMetrics(context.Background()) })
+			// 停止がハンドラを待つ実装に戻っても後始末が止まらないよう、停止より先に解放する。
+			t.Cleanup(func() { close(release) })
 
-			driveInFlight(t, "http://"+mtcCfg.Host()+":"+strconv.Itoa(port)+blockPath, entered, release)
+			addr := net.JoinHostPort(mtcCfg.Host(), strconv.Itoa(port))
+			clientErr := requestInFlight(t, addr, blockPath, entered)
 
-			end(canceledContext())
-			close(release)
+			ctx, signal := context.WithCancel(t.Context())
+			stopped := false
+			err := RunServer(ctx, NewStopGrace(5*time.Second), AppFuncs{
+				Start: func(context.Context) error { signal(); return nil },
+				Stop: func(ctx context.Context) error {
+					stopped = true
 
-			assert.Positive(t, observed.FilterMessage("metrics server shutdown error").Len())
+					return ctx.Err()
+				},
+				StopMetrics: stopMetrics,
+			})
+
+			require.NoError(t, err)
+			assert.True(t, stopped, "ハンドラが戻る前に、本体の停止が始まる")
+
+			select {
+			case err := <-clientErr:
+				require.Error(t, err, "処理中の接続は切れる")
+			case <-time.After(5 * time.Second):
+				t.Fatal("接続が閉じられなかった")
+			}
+		})
+	})
+}
+
+func Test_logCloseError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("nilエラーはログしない", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			logCloseError(t.Context(), logger, nil)
+
+			assert.Zero(t, observed.Len())
+		})
+
+		t.Run("失敗は1回ログする", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			logCloseError(t.Context(), logger, xerrors.New("close failed"))
+
+			assert.Equal(t, 1, observed.FilterMessage("metrics server close error").Len())
 		})
 	})
 }
@@ -178,39 +213,38 @@ func reservePort(t *testing.T, host string) int {
 	return port
 }
 
-// driveInFlight は、url へ接続してハンドラを進行中（非アイドル接続）にし、進入を待ちます。
-func driveInFlight(t *testing.T, url string, entered <-chan struct{}, release chan struct{}) {
+// requestInFlight は、addr の待ち受けを待ってから path へリクエストを送り、ハンドラへの進入を待ちます。
+// 戻り値は、そのリクエストの結果を 1 回だけ受け取る channel です。
+func requestInFlight(t *testing.T, addr, path string, entered <-chan struct{}) <-chan error {
 	t.Helper()
-	go sendUntilConnected(url)
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		close(release)
-		t.Fatal("進行中ハンドラへ到達しなかった")
-	}
-}
 
-// sendUntilConnected は、bind 完了まで接続を試み、接続できたら応答を読み切ります。
-func sendUntilConnected(url string) {
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	require.Eventually(t, func() bool {
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
 		if err != nil {
-			return
+			return false
 		}
+
+		return conn.Close() == nil
+	}, 10*time.Second, 5*time.Millisecond)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+	require.NoError(t, err)
+
+	result := make(chan error, 1)
+	go func() {
 		res, err := http.DefaultClient.Do(req)
 		if err == nil {
-			_, _ = io.Copy(io.Discard, res.Body)
+			_, err = io.Copy(io.Discard, res.Body)
 			_ = res.Body.Close()
-			return
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
+		result <- err
+	}()
 
-// canceledContext は、生成直後にキャンセル済みの context を返します。
-func canceledContext() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("進行中ハンドラへ到達しなかった")
+	}
+
+	return result
 }

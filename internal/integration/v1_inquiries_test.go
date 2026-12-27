@@ -1,11 +1,15 @@
 package integration
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -39,7 +43,7 @@ func TestV1Inquiries_Integration(t *testing.T) {
 					UserID:    uuidtestkit.NewTestFromSalt(t, "int_inq_user"),
 					CreatedAt: time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC),
 					UpdatedAt: time.Date(2026, time.September, 1, 11, 0, 0, 0, time.UTC),
-				}}}, nil,
+				}}, StreamCursor: 9007199254740993}, nil,
 			)
 
 			inquiries.BindHandler(e, observability.NewNoopTracerFactory(t), uc)
@@ -48,6 +52,7 @@ func TestV1Inquiries_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodGet, inquiriesPath, nil, headers)
 
 			require.Equal(t, http.StatusOK, actual.StatusCode)
+			assertStreamCursor(t, actual, "9007199254740993")
 			AssertJSONResponseType[gen.InquiryListResponse](t, actual)
 		})
 	})
@@ -87,4 +92,17 @@ func TestV1Inquiries_Integration(t *testing.T) {
 			AssertErrorResponse(t, actual, http.StatusUnauthorized)
 		})
 	})
+}
+
+func assertStreamCursor(t *testing.T, res *http.Response, want string) {
+	t.Helper()
+
+	raw, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+	res.Body = io.NopCloser(bytes.NewReader(raw))
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(raw, &body))
+	assert.Equal(t, want, body["streamCursor"])
 }

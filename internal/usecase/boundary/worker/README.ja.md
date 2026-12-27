@@ -22,6 +22,7 @@ type Consumer interface {
 }
 
 // Handler runs the business processing for one message (must be idempotent).
+// The context passed to Handle stays valid while the engine drains and is cancelled at DrainTimeout.
 type Handler interface {
     Handle(ctx context.Context, m Message) error
 }

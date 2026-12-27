@@ -17,7 +17,7 @@ It provides the foundation for Tracing / Logging / Metrics through **request ide
 
 RequestID (Priority 1) → Observability (Priority 2) ensures **ID assignment occurs before trace start**.
 
-HTTPRedMetrics (Priority 8) runs after Observability so a trace context already exists, and is placed after forceJSON (7) / before Logging (9) / before Cookie (10). It sits **outside** Logging (9) on purpose: its `After` hook then fires before Logging's `After`, so the measured duration does not include Logging's I/O. Priority 7 is **not** used because `forceJSON` (in `outbound`) already occupies it, and duplicate Use priorities are rejected at apply time.
+HTTPRedMetrics (Priority 8) runs after Observability so a trace context already exists, and is placed after forceJSON (7) / before Logging (9) / before Cookie (10). It sits **outside** Logging (9), so the measured duration includes the time Logging takes to write its lines: always `request received`, and also `request handled` when the response was sent before the handler returned. For an error that had sent nothing yet, HTTPRedMetrics records before `request handled` is written. Priority 7 is **not** used because `forceJSON` (in `outbound`) already occupies it, and duplicate Use priorities are rejected at apply time.
 
 ## Notes
 

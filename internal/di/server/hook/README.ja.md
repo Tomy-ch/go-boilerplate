@@ -37,9 +37,17 @@ participant がいくつ結線されようと、fx がそれらをどの順で�
 
 - **Start**: すべての `StartupProbe`（失敗は起動を中断 — ランタイムが欠かせない依存は fail fast する。
   `docs/design/realtime-delivery.ja.md` §2.6）→ すべての `Provisioner.Provision` → すべての `Runner` の起動 →
-  リスナを開き（bind 失敗は起動を中断）、goroutine で待ち受けを開始し、起動ログにポート / allowed_origins /
-  CIDR / モードを出力。途中で失敗した場合は、エラーを返す前に、そこまでに起動した runner を止め provisioner を
-  逆順で teardown する。
+  `StopGrace.StopRequested` を確かめる → リスナを開き（bind 失敗は起動を中断）、goroutine で待ち受けを開始し、起動ログにポート / allowed_origins /
+  CIDR / モードを出力。途中で失敗した場合は、まず `StopGrace.Fail` に知らせ、それから、そこまでに
+  起動した runner の停止と provisioner の teardown を逆順で行う。起動の失敗と巻き戻しの失敗は、すべてまとめて返す。
+- **起動中に停止を求められたとき**: `StopRequested` が理由を返したら、リスナを開かず、participant を同じ順で
+  巻き戻す。巻き戻しに失敗が無ければ、その理由をそのまま返すので、呼び出し側は起動の失敗と区別できる。ただし fx の
+  ログには起動の失敗として出る。確かめるのは 1 回だけで、その後に求められた停止は、稼働中のサーバーの停止として扱う。
+  HTTP サーバーが接続を受け付けていないので、drainer は走らない。
+- **巻き戻しの期限**: 巻き戻しは起動用の context を使い、独自の期限を付けない。停止の猶予が尽きると、
+  `StopGrace` を実装する側（`internal/cli/server`）がその context を終わらせるので、続く fx の巻き戻しにも
+  同じ上限が掛かる。知らせるのはこの起動フックだけなので、失敗し得る `OnStart` フックを serve のグラフに足すときは、
+  そのフックも知らせる必要がある。context が終わった後と猶予が尽きた後は、次の participant を起動しない。
 - **Stop**: すべての `Drainer.Drain`（長命なレスポンスを閉じ、新規を拒否する）→ runner の停止（逆順）→
   `Provisioner.Teardown`（逆順）→ `srv.Shutdown(ctx)` で Graceful Shutdown。participant の失敗はログに出して
   シーケンスを続行し（途中で止めるとリソースが残る）、失敗は返り値のエラーに束ねる。
@@ -91,7 +99,7 @@ fx.Invoke(
 
 HTTP 側（`newStartServerFunc` / `newStopServerFunc`）には 3 つの経路があり、失敗の向きが異なるためそれぞれ独立したケースが要る。
 
-1. **bind 失敗による起動中断** — start 関数が `listen` のエラーを返すこと。自前のリスナで先にポートを占有して再現する。fx へ伝播するサーバーエラーはこれだけであり、中途半端に起動したプロセスが healthy として扱われるのを止めているのがこの経路。
+1. **bind 失敗による起動中断** — start 関数が `listen` のエラーを返すこと。自前のリスナで先にポートを占有して再現する。起動の context が終わっている場合も起動を中断する。何も受け付けないうちにリスナを閉じる。起動中に fx へ伝播する、HTTP サーバー自身のエラーはこの 2 つだけであり、中途半端に起動したプロセスが healthy として扱われるのを止めているのがこの経路。
 2. **graceful shutdown** — 処理中の接続が無ければ stop 関数が nil を返すこと、`Shutdown` が context の期限内に drain しきれない場合はエラーを返し **かつ** エラーログを出すこと。後者はハンドラを処理中に保持したまま期限の迫った context を渡して再現する。
 3. **`Serve` の異常終了はログのみ** — `serveHTTP` は goroutine で走るため、その失敗は start のエラーとしては表出しない。正常停止（`http.ErrServerClosed`）ではログを出さず、それ以外の終了ではエラーログを出すことを検証する。後者は閉じたリスナを渡して再現する。
 

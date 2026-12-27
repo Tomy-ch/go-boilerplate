@@ -12,10 +12,8 @@ APP_SERVICES ?= api_server mock_auth_server
 COMPOSE_PROJECT_NAME ?= $(INFRA_PROJECT)
 export COMPOSE_PROJECT_NAME
 
-# スロット定義はレシピ内シェルで都度読む。make のパース時に読む pool.mk の -include だけでは、
-# slot-acquire がレシピ実行時に書き出した .gobp-db-slot を同一呼び出し内の後続ゴールへ反映できず、
-# `make slot-acquire serve` が既定ポート・既定 DB のままサイレントに起動してしまう。
-LOAD_SLOT = set -a; if [ -f .gobp-db-slot ]; then . ./.gobp-db-slot; fi; set +a
+# slot-acquire と serve を 1 回の make に並べても取得後の公開ポートが使われるよう、スロット定義はレシピ内で読む。
+override LOAD_SLOT = set -a; if [ -f .gobp-db-slot ]; then . ./.gobp-db-slot; fi; set +a
 
 # ホストの gh からトークンを借りる理由は
 # docs/maintenance/local-environment.md「Image builds borrow the host's GitHub token」参照。
@@ -24,7 +22,8 @@ LOAD_GH_TOKEN = export GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/nu
 # 起動対象は常にサービス名で明示するため、profile 指定は対象を絞る用途ではなく有効化のためだけに置く
 # （COMPOSE_INFRA は profile 無指定。tools 等でサービス名を省く呼び出しがあり、development を混ぜられない）。
 COMPOSE_INFRA = $(LOAD_GH_TOKEN); docker compose -p $(INFRA_PROJECT)
-COMPOSE_APP = $(LOAD_SLOT); $(DB_SLOT_ENV_EXPORTED); $(LOAD_GH_TOKEN); docker compose -p "$$APP_PROJECT" \
+override COMPOSE_APP = $(LOAD_SLOT); $(DB_SLOT_ENV_EXPORTED); $(LOAD_GH_TOKEN); \
+	docker compose -p "$${APP_PROJECT:?この worktree は app のプロジェクトを持ちません。make slot-acquire を実行してください}" \
 	-f docker-compose.yaml -f docker-compose.attach.yaml $(if $(filter 1,$(LOCAL_SIGN_IN)),-f docker-compose.local-sign-in.yaml) --profile development
 
 TOOL_RUNNERS = go_tool_runner node_tool_runner python_tool_runner
@@ -44,15 +43,15 @@ tool_run = $(call tool_image,$(1)); $(TOOL_COMPOSE) run --rm $(if $(2),$(2) )$(1
 # LOAD_SLOT が読むのはスロットの生の値（API_HOST_PORT など）で、こちらは導出済みの値を読む。
 # 解決に失敗したときは `exit 1` を eval させて止める。空の解決結果で走らせると、リンク worktree の
 # 検出が黙って外れたまま共有インフラを触ることになる。
-DB_SLOT_ENV = eval "$$(go run ./cmd/ db-slot env || echo 'exit 1')"
+override DB_SLOT_ENV = eval "$$(go run ./cmd/ db-slot env || echo 'exit 1')"
 
-# 解決値を環境変数として撒く版。compose ファイルの ${DB_LOCAL} / ${REALTIME_*} と、その名前を読む子プロセスは
-# シェル変数を見られないため、この 2 つの消費者だけがこちらを使う。全呼び出しへ広げると host の
-# go test にも流れ込み、環境の正本が埋め込み env から make へ移る。
-DB_SLOT_ENV_EXPORTED = set -a; $(DB_SLOT_ENV); set +a
+# 解決値を環境変数として撒く版。compose ファイルの ${DB_LOCAL} / ${REALTIME_*} と、その名前を読む子プロセスが使う。
+# host の go test へ渡す値は GO_TEST_ENV が選ぶ。
+override DB_SLOT_ENV_EXPORTED = set -a; $(DB_SLOT_ENV); set +a
 
-# config-hash が checkout ごとに一致しない理由は docs/maintenance/db-worktree-pool.md
-# 「Re-creation of the infra layer」参照。渡すのは worktree のときだけで（判定は db-slot）、単一
-# checkout では空。この判定で拾えない構成は `make infra-up INFRA_NO_RECREATE=--no-recreate` と
-# 明示する（明示値は db-slot の判定へ落とさない）。
-INFRA_NO_RECREATE_SH = $(if $(filter undefined,$(origin INFRA_NO_RECREATE)),$${INFRA_NO_RECREATE},$(INFRA_NO_RECREATE))
+# 共有インフラの up と同じレシピ行で、先に RESOLVE_INFRA_FLAG を実行し、INFRA_NO_RECREATE_SH を up に渡す。
+# 判定と上書きの条件は .makefiles/README.md の INFRA_NO_RECREATE を参照。
+override infra_flag_on_command_line = $(filter command,$(firstword $(origin INFRA_NO_RECREATE)))
+override infra_flag_in_environment = $(filter --no-recreate,$(INFRA_NO_RECREATE))
+override RESOLVE_INFRA_FLAG = $(if $(infra_flag_on_command_line)$(infra_flag_in_environment),:,infra_flag="$$(GOBP_DB_SHARED_PROJECT="$(INFRA_PROJECT)" go run ./cmd/ db-slot infra-flag)" || exit 1)
+override INFRA_NO_RECREATE_SH = $(if $(infra_flag_on_command_line),$(INFRA_NO_RECREATE),$(or $(infra_flag_in_environment),$$infra_flag))

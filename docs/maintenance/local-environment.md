@@ -52,7 +52,7 @@ worktrees can `make serve` at the same time. The variables below are defined in
 | Layer | compose project | Services | Lifecycle |
 | --- | --- | --- | --- |
 | **infra** | `INFRA_PROJECT` = `gobp-shared` (fixed name) | `database` / `observability` / `garage` (+ `garage_init`) / `elasticmq` / `dynamodb_local` (+ `dynamodb_init`) / `goaws` — everything that can only run on a fixed port | `make infra-up` starts it; `make serve` / `job` / `worker` / `outbox-relay` call it idempotently first. `make infra-down` stops it **for every checkout** |
-| **app** | `APP_PROJECT` = `gobp-wt-N` while a DB slot is held, otherwise `gobp-app-<directory name>` | `api_server` / `mock_auth_server` | `make serve` starts it; `make serve-stop` stops **only this checkout's** app |
+| **app** | `APP_PROJECT` = `gobp-wt-N` while a DB slot is held, `gobp-app-<directory name>` in a main checkout without one | `api_server` / `mock_auth_server` | `make serve` starts it; `make serve-stop` stops **only this checkout's** app |
 
 - The app layer is started as `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development`.
   [`docker-compose.attach.yaml`](../../docker-compose.attach.yaml) is **always** overlaid (not only when a slot is held), and it repoints
@@ -168,7 +168,7 @@ disagreement. On a local dataset this takes seconds. CI is unaffected: its `data
 container starts from an empty volume every run.
 
 The shared instance is what makes this bite twice. While one checkout runs the new `database`
-image and another still runs the old one, whichever ran `make infra-up` last owns the container,
+image and another still runs the old one, whichever last re-created the container owns it,
 and the volume's recorded collation version follows it — so the mismatch reappears in the other
 direction and has to be refreshed again. Until every checkout is on the same `database` image,
 expect to re-run the command above after another checkout brings the shared infra up.

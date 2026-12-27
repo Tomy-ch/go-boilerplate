@@ -50,7 +50,7 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 | 層 | compose プロジェクト | サービス | ライフサイクル |
 | --- | --- | --- | --- |
 | **infra** | `INFRA_PROJECT` = `gobp-shared`（固定名） | `database` / `observability` / `garage`（+ `garage_init`）/ `elasticmq` / `dynamodb_local`（+ `dynamodb_init`）/ `goaws` — 固定ポートでしか動けないもの全て | `make infra-up` で起動。`make serve` / `job` / `worker` / `outbox-relay` が冒頭で冪等に呼ぶ。`make infra-down` は**全 checkout に影響する**停止 |
-| **app** | `APP_PROJECT` = DB スロット保持時は `gobp-wt-N`、未取得なら `gobp-app-<ディレクトリ名>` | `api_server` / `mock_auth_server` | `make serve` で起動。`make serve-stop` は**この checkout の app だけ**を停止 |
+| **app** | `APP_PROJECT` = DB スロット保持時は `gobp-wt-N`、スロットの無い主 checkout では `gobp-app-<ディレクトリ名>` | `api_server` / `mock_auth_server` | `make serve` で起動。`make serve-stop` は**この checkout の app だけ**を停止 |
 
 - app 層は `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` で起動する。
   [`docker-compose.attach.yaml`](../../docker-compose.attach.yaml) はスロット保持時だけでなく**常に**重ねられ、
@@ -162,7 +162,7 @@ refresh を正当化するのが reindex である。テキストインデック
 毎回空ボリュームから `database` service container を起動するため影響を受けない。
 
 これが二度刺さるのは共有インスタンスだからである。ある checkout が新しい `database` イメージを、別の
-checkout がまだ古いイメージを使っている間は、最後に `make infra-up` した側がコンテナを握り、ボリューム
+checkout がまだ古いイメージを使っている間は、コンテナは最後に作り直した checkout のものになり、ボリューム
 に記録された collation version もそれに追従する。つまり食い違いが逆向きに再発し、もう一度 refresh が
 要る。全 checkout が同じ `database` イメージに揃うまでは、他の checkout が共有インフラを起動するたびに
 上のコマンドを再実行することになる。

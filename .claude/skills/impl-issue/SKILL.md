@@ -261,7 +261,7 @@ it rather than merely mentioning it — a seam that announces an option nobody a
 and the record has already made everything downstream recoverable, so there is no case for holding
 context here.
 
-**At the PR seam, ask.** Everything after it — `make serve`, the curl transcripts, the traces, the CI
+**At the PR seam, ask.** Everything after it — `make dev-up`, the curl transcripts, the traces, the CI
 logs — is the heaviest reading left in the run, so this is where compacting pays most and where an
 unread notice costs most. The one exception is a run under standing full delegation with the user
 away: there, announce it and continue, because a question nobody is present to answer stalls the run
@@ -378,7 +378,7 @@ cat .gobp-db-slot 2>/dev/null || echo 'slot: none'
 
 A missing or malformed slot is a fact to report, not a fault to fix on the spot. Lease one with
 `make slot-acquire` immediately before DB-backed work actually begins — the first `make go-test`,
-`make serve`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
+`make dev-up`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
 and a build is imminent, not as a resume ritual.
 
 **Never acquire a slot or reinitialize a database because a session resumed.** `slot-acquire` and the
@@ -595,7 +595,7 @@ and the issue URL.
 Exercise the real HTTP path against the running system. No mode relaxes this.
 
 ```bash
-make serve                                    # API on 8080+N, mock-auth on 2010+N
+make dev-up                                   # API on 8080+N, mock-auth on 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \
@@ -648,7 +648,9 @@ status, or unverified check back to the shared procedure.
 Before asking to merge, return to `submit-pr` to recheck the Development links for the issues the PR
 fulfils and resolve any pending verification within the authorized scope. Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
-what runtime verification found, and merge with `gh pr merge <n> --merge` once that is approved.
+what runtime verification found, and once that is approved, run `make ci-verdict PR=<n>` from a checkout of the pull
+request's base, because the command runs the code of the checkout. Merge with
+`gh pr merge <n> --merge --match-head-commit <head>` only when it passes and prints the head you reported.
 
 ## Step 9 — Close out
 

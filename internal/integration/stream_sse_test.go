@@ -208,6 +208,21 @@ func TestStreamSSE_Integration(t *testing.T) {
 			assert.Equal(t, "4", byHeader.next().id)
 		})
 
+		t.Run("一覧の位置をafterに渡せば発券までの更新から届き、省くと発券の後からになる", func(t *testing.T) {
+			t.Parallel()
+
+			f := newSSEServer(t, stream.Settings{})
+			f.seed(int(streamTestInitialCursor) + 1)
+
+			listed, res := connectSSE(t, f.srv, streamPath(streamTestInitialCursor-1))
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, streamTestInitialCursor.String(), listed.next().id)
+
+			omitted, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+streamTestTicket)
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, (streamTestInitialCursor + 1).String(), omitted.next().id)
+		})
+
 		t.Run("wakeupが届かなくても周期catch-upで配信される", func(t *testing.T) {
 			t.Parallel()
 

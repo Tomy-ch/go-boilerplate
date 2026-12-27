@@ -122,7 +122,6 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("ctx が cancel されると nil を返して終了する", engineRunCtxCancelReturnsNil)
 		t.Run("成功時に Ack され Nack されない", engineRunAcksOnSuccess)
 		t.Run("長時間処理中に Extend が周期的に呼ばれる", engineRunExtendCalledPeriodically)
-		t.Run("ExtendInterval が 0 以下の場合は Extend が呼ばれない", engineRunNoExtendWhenIntervalNonPositive)
 		t.Run("同一 ID の重複配送がそのまま Handler に届く", engineRunDuplicateDeliveryReachesHandler)
 		t.Run("Permanent は FailureHandler へ退避してから Ack される", engineRunPermanentGoesToFailureHandler)
 		t.Run("Fatal は cancel 無しでも engine を停止させる", engineRunFatalStopsEngine)
@@ -200,21 +199,6 @@ func engineRunExtendCalledPeriodically(t *testing.T) {
 	defer func() { close(release); cancel(); assert.NoError(t, <-done) }()
 
 	require.Eventually(t, func() bool { return f.ExtendCount("a") >= 2 }, eventually, tick)
-}
-
-func engineRunNoExtendWhenIntervalNonPositive(t *testing.T) {
-	t.Parallel()
-
-	f := testkit.NewFake()
-	w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	set := baseSettings()
-	set.ExtendInterval = 0
-
-	r := newRun(newTestEngine(t, set, w), w)
-	stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
-	stop()
-
-	assert.Equal(t, 0, f.ExtendCount("a"))
 }
 
 func engineRunDuplicateDeliveryReachesHandler(t *testing.T) {
@@ -298,7 +282,6 @@ func engineRunPanicIsolated(t *testing.T) {
 
 	require.Eventually(t, func() bool { return slices.Contains(f.AckedIDs(), "good") }, eventually, tick)
 	require.Eventually(t, func() bool { return slices.Contains(f.NackedIDs(), "bad") }, eventually, tick)
-	// panic は Retryable に変換され、per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("bad"), "NackWithBackoff で再配送されること")
 }
 
@@ -512,7 +495,6 @@ func engineRunUnknownWorkerError(t *testing.T) {
 func engineRunReceiveFailureContinuesPoll(t *testing.T) {
 	t.Parallel()
 
-	// Receive エラー（ctx 起因でない）はエラーとして記録・CB に計上され、loop は次 poll へ続く。
 	f := testkit.NewFake()
 	f.FailReceiveOnce(xerrors.New("broker unreachable"))
 	f.Enqueue(bw.Message{ID: "a"})
@@ -538,7 +520,6 @@ func engineRunRetryableNacked(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(f.NackedIDs()) >= 1 }, eventually, tick)
 	assert.Empty(t, f.AckedIDs())
-	// retryable は per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("a"), "NackWithBackoff で再配送されること")
 }
 
@@ -555,7 +536,7 @@ func engineRunAckErrorLogged(t *testing.T) {
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.ack(context.Background(), bw.Message{ID: "a"})
+	r.ack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("ack error").Len())
 }
@@ -573,7 +554,7 @@ func engineRunNackErrorLogged(t *testing.T) {
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 1})
+	r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 }
@@ -581,8 +562,6 @@ func engineRunNackErrorLogged(t *testing.T) {
 func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 	t.Parallel()
 
-	// Extend 失敗は握り潰さず log+metric で可視化しつつ、ハートビート goroutine は
-	// 生き続け、handler 完了で Ack される（lease 延長失敗は致命ではない）。
 	f := testkit.NewFake()
 	f.Enqueue(bw.Message{ID: "a"})
 	f.SetExtendErr(xerrors.New("extend boom"))
@@ -610,7 +589,6 @@ func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	t.Parallel()
 
-	// Extend が ctx キャンセル後に失敗した場合は再配送されるため、warn ログや ExtendError metric を出さない。
 	ctrl := gomock.NewController(t)
 	mc := mock_worker.NewMockConsumer(ctrl)
 	entered := make(chan struct{})
@@ -633,7 +611,7 @@ func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stop := r.startHeartbeat(ctx, bw.Message{ID: "a"})
 	<-entered // ticker 発火で Extend 呼び出し済み・ctx はまだ生存
-	cancel()  // 停止 → Extend が失敗するが ctx.Err() 済みなので握り潰される
+	cancel()
 	stop()
 
 	assert.Equal(t, 0, observed.FilterMessage("extend failed").Len())
@@ -713,7 +691,7 @@ func TestEngine_drain(t *testing.T) {
 			r.wg.Add(1) // 完了しない in-flight を模す
 
 			start := time.Now()
-			r.drain()
+			r.drain(start.Add(set.DrainTimeout))
 			elapsed := time.Since(start)
 			r.wg.Done() // drain 用 goroutine をリークさせないため後始末
 

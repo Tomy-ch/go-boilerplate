@@ -377,3 +377,72 @@ func TestErrorResponseStatus(t *testing.T) {
 		})
 	})
 }
+
+// 戻り値は応答を受けた後に呼び、応答ログが status で 1 件残ったことを検証します。
+func useCompletionRecorders(
+	t *testing.T, e *echo.Echo, method, route string, status int, statusClass string,
+) func() {
+	t.Helper()
+
+	red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+	red.EXPECT().Observe(method, route, status, statusClass, gomock.Any()).Times(1)
+	spec, err := validator.GetValidator()
+	require.NoError(t, err)
+	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
+	lf, redactor := logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)
+	logger, logs := logging.NewObservedTestLogger(t)
+	UseAppErrorHandler(t, e,
+		instrumentation.LoggingMiddleware(logger, lf, redactor).Middleware,
+		instrumentation.HTTPRedMetricsMiddleware(red).Middleware,
+		outbound.RecoveryMiddleware(logging.NewTestLogger(t), lf, appCfg, redactor).Middleware,
+	)
+
+	return func() {
+		t.Helper()
+
+		handled := logs.FilterMessage("request handled").All()
+		require.Len(t, handled, 1)
+		assert.EqualValues(t, status, handled[0].ContextMap()[logging.StatusKey])
+	}
+}
+
+func TestResponseCompletionRecords(t *testing.T) {
+	t.Parallel()
+
+	const path = "/example"
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書く前のpanicは500でログとREDに1件ずつ残る", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			assertRecorded := useCompletionRecorders(t, e, http.MethodPost, path, http.StatusInternalServerError, "5xx")
+			e.POST(path, func(*echo.Context) error { panic("synthetic panic") })
+
+			res := StartServer(t, e).Do(http.MethodPost, path, http.NoBody, echo.MIMEApplicationJSON, nil)
+
+			AssertErrorResponse(t, res, http.StatusInternalServerError)
+			assertRecorded()
+		})
+
+		t.Run("書いた後のpanicは送ったステータスでログとREDに1件ずつ残る", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			assertRecorded := useCompletionRecorders(t, e, http.MethodPost, path, http.StatusOK, "2xx")
+			e.POST(path, func(c *echo.Context) error {
+				if err := c.String(http.StatusOK, "partial"); err != nil {
+					return err
+				}
+				panic("synthetic panic")
+			})
+
+			res := StartServer(t, e).Do(http.MethodPost, path, http.NoBody, echo.MIMEApplicationJSON, nil)
+
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assertRecorded()
+		})
+	})
+}

@@ -2665,10 +2665,12 @@ paths:
       summary: 問い合わせ一覧の取得（運営）
       description: |
         問い合わせを更新日時の新しい順に 1 ページ取得します。**管理者ロールが必要です**。
-        本文は含めません。一覧は問い合わせの行だけで組み立て、最新メッセージの内容は履歴か feed の
-        購読で受け取ります。
+        本文は含めません。一覧は問い合わせの行だけで組み立て、最新メッセージの内容は履歴で受け取ります。
         ページングは keyset で、応答の nextCursor をそのまま after に渡して続きを取得します。
         一覧画面を購読で更新する場合は POST /v1/inquiries/feed/stream-ticket を使います。
+        **最初のページの streamCursor を購読の開始位置に渡してください**。一覧の取得と購読の開始の間に
+        確定した更新を取りこぼしません。2 ページ目以降の値を使うと、ページの取得の間の更新が抜けることがあります。
+        購読の開始位置は、ページングの after（nextCursor）とは別の値です。
         本 op 自体は DB の SELECT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
         一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
       security:
@@ -2704,10 +2706,10 @@ paths:
       description: |
         呼び出し主体自身の問い合わせについて、メッセージを位置の昇順で 1 ページ取得します。
         パスに他者の識別子を持たないため、他人の問い合わせは取得できません。
-        **応答の streamCursor を購読の開始位置に渡してください**。このページを読んだ時点の stream の
+        **応答の streamCursor を購読の開始位置に渡してください**。メッセージを読む前の stream の
         現在位置を返し、messages はその位置以下だけを含むため、履歴の取得と購読の開始の間に追加された
         メッセージを取りこぼしません。
-        まだ問い合わせを持たない主体には、空の messages と streamCursor = 0 を 200 で返します
+        まだ問い合わせを持たない主体には、空の messages と streamCursor = "0" を 200 で返します
         （問い合わせが無いことは誤りではありません）。
         本 op 自体は DB の SELECT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
         一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
@@ -2828,6 +2830,13 @@ paths:
         一覧画面を更新するための feed を購読する ticket を発行します。**管理者ロールが必要です**。
         feed が運ぶのは「どの問い合わせがどこまで進んだか」だけで、本文は含みません。
         本文が要る場合は履歴を取得してください。
+        接続するときは、一覧（GET /v1/inquiries）の最初のページの streamCursor を after に渡してください。
+        Last-Event-ID も after も無いと ticket の発行時点から始まり、一覧の取得から発行までの更新が抜けます。
+        一覧が先の更新を既に含んでいると、行より古い状態の通知が届くことがあります。通知は行を上書きする値ではなく、
+        読み直しの合図として扱ってください。
+        410 か RESYNC を受けたら接続を閉じて自動の再接続を止め、一覧を最初のページから読み直し、
+        新しい ticket と新しい接続で始めます。
+        前の接続の Last-Event-ID は送らないでください（after より優先されます）。
         応答の形と生値の扱いは自分の問い合わせの ticket（POST /v1/inquiries/me/stream-ticket）と同じです。
         本 op は ticket store への書き込みを行います。認証段（外部 IdP の JWKS 参照）や ticket store の
         一時障害で応答不能となり得るため 503 を宣言します。
@@ -4147,7 +4156,7 @@ components:
         imagePath:
           type: string
           description: 格納されたオブジェクトのパス（オブジェクトキー）。
-          example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+          example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
     RequestPostV1ProductImages:
       $ref: '#/components/schemas/ProductImagePostRequest'
     RequestPostV1Products:
@@ -5404,9 +5413,9 @@ components:
       properties:
         imagePath:
           type: string
-          description: 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。
+          description: 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。 新しく紐付けられるのは、アップロードから 23 時間以内のパスだけです。過ぎている場合は 422 を返すので、画像をアップロードし直してください。時刻はパスに含まれる UUIDv7 から読むため、UUIDv7 でないパスも 422 です。更新で、その商品に既に付いているパスを送る場合は、この制限を受けません。
           pattern: ^products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp)$
-          example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+          example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
         displaySort:
           type: integer
           format: int32
@@ -5561,7 +5570,7 @@ components:
         images:
           type: array
           nullable: true
-          description: 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れた画像は、猶予期間の経過後に未参照オブジェクトの回収（product-image-gc）が ストレージから削除します。
+          description: 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れ、どの商品からも参照されなくなった画像は、アップロードから猶予期間（既定 24 時間）を過ぎていれば、 未参照オブジェクトの回収（product-image-gc）の対象になります。猶予期間は、外した時からは数えません。
           maxItems: 20
           items:
             $ref: '#/components/schemas/ProductImageInput'
@@ -6514,9 +6523,13 @@ components:
           example: '2026-09-01T12:34:56.789Z'
     InquiryListResponse:
       type: object
-      description: 運営向け一覧 1 ページ。更新日時の新しい順。
+      description: |
+        運営向け一覧 1 ページ。更新日時の新しい順。
+        streamCursor は items を読む前の更新フィードの現在位置で、items はこれより後の更新を含むことがある。
+        更新がまだ 1 件も無ければ "0"。
       required:
         - items
+        - streamCursor
       properties:
         items:
           type: array
@@ -6527,6 +6540,8 @@ components:
           nullable: true
           description: 次ページ取得用の不透明カーソル。次ページが無ければ null。
           example: MjAyNi0wOS0wMVQxMjozNDo1Ni43ODlaCjAxOThhMWIy
+        streamCursor:
+          $ref: '#/components/schemas/StreamCursor'
     InquiryMessage:
       type: object
       description: |
@@ -6576,7 +6591,7 @@ components:
       type: object
       description: |
         問い合わせの履歴 1 ページ。
-        streamCursor はこのページを読んだ時点の stream の現在位置で、messages はこれ以下の位置だけを含む。
+        streamCursor はメッセージを読む前の stream の現在位置で、messages はこれ以下の位置だけを含む。まだ 1 通も無ければ "0"。
         購読を始めるときにこの値を開始位置として渡せば、履歴の取得と購読の間の event を取りこぼさない。
       required:
         - messages
@@ -6600,11 +6615,7 @@ components:
           description: 次ページの開始位置。次ページが無ければ null。
           example: 20
         streamCursor:
-          type: integer
-          format: int64
-          minimum: 0
-          description: このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
-          example: 12
+          $ref: '#/components/schemas/StreamCursor'
     InquiryMessagePostRequest:
       type: object
       description: 問い合わせへ追加する 1 通。

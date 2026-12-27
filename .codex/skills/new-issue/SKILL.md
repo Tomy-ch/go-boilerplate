@@ -164,7 +164,7 @@ This is the same stage `impl-issue` runs before merging, for the same reason: a 
 by an unexpected path looks identical to the right one.
 
 ```bash
-make slot-acquire && make serve            # API on 8080+N, mock-auth on 2010+N
+make slot-acquire && make dev-up           # API on 8080+N, mock-auth on 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \

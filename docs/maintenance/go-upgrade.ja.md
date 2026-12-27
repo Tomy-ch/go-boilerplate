@@ -199,7 +199,7 @@ lockfile に前回のエントリを持たず、イメージは `PIN_IMAGES_MIN_
 Go base image のタグが変わるとレイヤキャッシュが失効するため、新しい `golang:` イメージを確実に
 pull するために `-clean`（`--no-cache --pull`）バリアントを使います。
 
-サーバー系コンテナ
+サーバー系コンテナ（AI エージェントは、ここと下の一覧で `make dev-up-build-clean` を使います）
 
 ```sh
 make serve-build-clean

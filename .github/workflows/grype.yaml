@@ -111,6 +111,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             grype.anchore.io
 
       - name: Checkout

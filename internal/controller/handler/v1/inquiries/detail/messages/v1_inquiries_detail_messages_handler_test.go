@@ -217,7 +217,7 @@ func Test_toHistoryResponse(t *testing.T) {
 			require.NotNil(t, response.InquiryId)
 			assert.Equal(t, inquiryID.ToPrimitive(), *response.InquiryId)
 			assert.Len(t, response.Messages, 1)
-			assert.Equal(t, int64(2), response.StreamCursor)
+			assert.Equal(t, "2", response.StreamCursor)
 		})
 
 		t.Run("問い合わせが決まらない履歴ではinquiryIdをnullにする", func(t *testing.T) {

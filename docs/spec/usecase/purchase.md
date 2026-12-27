@@ -6,7 +6,7 @@
 
 ## Overview
 
-購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-dml-category)] の system_cqrs 区分）。`displayCurrency` 指定時のみ合計金額の参考換算額（`referenceAmount`）を tx 外で付与し、為替障害時は null で degrade する。
+購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-dml-category)] の system_cqrs 区分）。`displayCurrency` 指定時のみ合計金額の参考換算額（`referenceAmount`）を付与する。レートは最外 tx を開く前に 1 回だけ取得し、参考額は確定した合計から計算する。冪等キーがあれば購入と同じ tx の中で計算して応答の一部として保存し、無ければ購入の commit の後に計算する。為替障害時は null で degrade する。
 
 ## Interface
 
@@ -77,7 +77,7 @@ output:
 - name: user.LockRepository              # LockShareByID（購入者の共有ロック取得。退会との直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）
 - name: domain/service/membership        # EnsurePurchasable（在籍の判定）
 - name: outbox.EmitUsecase               # purchase.created.v1 の emit（同一 tx）
-- name: exchangerate.Usecase             # referenceAmount の換算消費（#562 成果 / half-up）
+- name: exchangerate.Gateway             # referenceAmount のレート取得（checkout が使う。丸めは exchangerate.BuildReferenceAmount / half-up）
 - name: observability.TracerFactory
 - name: pkg/uuid                         # id / code / detail id の UUIDv7 採番
 ```
@@ -88,6 +88,7 @@ output:
 - method: CreatePurchase
   tx_required: true          # nested（最外は idempotency.Run が所有）
   steps:
+    - DisplayCurrency 指定時のみ、最外 tx の前にレートを取る。完了済みの冪等キーなら取らずに保存済みの応答を返す（取得の失敗はレートなしとして続ける。要求が打ち切られたら購入を始めない。完了済みのキーで指紋が違えば 422）
     - id / code / 各 detail id を UUIDv7 で採番する
     - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
     - "txm.Do(nested) 内で:"
@@ -98,7 +99,7 @@ output:
     - "  ④ repo.Create で purchases + purchase_details を書き込む"
     - "  ⑤ repo.FindByID で再検証しレスポンスの取得元とする"
     - "  ⑥ emit.Emit(purchase.created.v1) を同一 tx で発行する（snapshot payload。注文日時が DB 採番のため、読み直した集約から組む）"
-    - tx 外で DisplayCurrency 指定時のみ referenceAmount を付与（xr.Convert / 障害時 nil degrade）
+    - レートがあれば、確定した合計から referenceAmount を計算する（外部通信なし。tx の再試行でもレートは取り直さない）
     - PurchaseView へ写像して返す（ドメインエンティティを外へ出さない）
   errors:
     - ErrInsufficientStock → 409（売り越し）
@@ -640,7 +641,7 @@ workflow:
 ## Notes
 
 - 冪等スコープは内部 UserID（#581 の確定に追随）。middleware が Scope を設定し、本 usecase 側の固有作業はない。
-- `referenceAmount` は非永続・参考表示専用。丸めは half-up で、決済額（切り捨て）とは目的が異なるため規則が分かれる
+- `referenceAmount` は参考表示専用で、購入のデータには保存しない（冪等キーがあれば、応答の JSON の一部として冪等ストアに残る）。丸めは half-up で、決済額（切り捨て）とは目的が異なるため規則が分かれる
   （決済額は課金される権威的な値、`referenceAmount` は表示のみの参考値）。丸め方式と最小単位桁数は方式そのものが
   policy であり、汎用の decimal 機構には焼き込まない（[ADR-0038 (two-scale-quantity-model)]）。換算側の仕様は
   [`docs/spec/usecase/exchangerate.md`](./exchangerate.md)。

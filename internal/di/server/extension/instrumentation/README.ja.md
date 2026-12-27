@@ -17,7 +17,7 @@ Tracing / Logging / Metrics の基盤となる **リクエスト識別子の生�
 
 RequestID（Priority 1）→ Observability（Priority 2）の順で、**ID 付与 → トレース開始**となるよう設計されています。
 
-HTTPRedMetrics（Priority 8）は Observability の後に動くためトレースコンテキスト確立後に計測でき、forceJSON（7）の後・Logging（9）の前・Cookie（10）の前に配置されます。Logging（9）より**外側**に置くのは意図的で、その After フックが Logging の After より先に発火し、計測した duration に Logging の I/O が混入しないようにするためです。Priority 7 は `outbound` の `forceJSON` が占有済みのため使いません（Use の Priority 重複は適用時にエラー）。
+HTTPRedMetrics（Priority 8）は Observability の後に動くためトレースコンテキスト確立後に計測でき、forceJSON（7）の後・Logging（9）の前・Cookie（10）の前に配置されます。Logging（9）より**外側**にあるため、計測した duration には Logging が行を書く時間が含まれます。`request received` は常に含まれ、ハンドラが戻る前に送信済みの応答では `request handled` も含まれます。何も送らずにエラーになった場合は、`request handled` を書く前に HTTPRedMetrics が記録します。Priority 7 は `outbound` の `forceJSON` が占有済みのため使いません（Use の Priority 重複は適用時にエラー）。
 
 ## 注意点
 

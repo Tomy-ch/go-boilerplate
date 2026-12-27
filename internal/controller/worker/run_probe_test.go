@@ -79,7 +79,7 @@ func newProbeTest(t *testing.T, ids ...string) *probeTest {
 	t.Helper()
 	h, set, w := newProbeTestWorker(t, ids...)
 	h.r = newRun(newTestEngine(t, set, w), w)
-	h.start(h.r.poll)
+	h.start(func(ctx context.Context) { h.r.poll(ctx, ctx) })
 	h.r.cancel = h.cancel
 	return h
 }

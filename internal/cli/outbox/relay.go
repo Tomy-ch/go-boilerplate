@@ -7,7 +7,7 @@ import (
 )
 
 // RunRelay は、relay アプリを起動し、ctx のキャンセル（終了シグナル）を受けてから
-// グレースフルシャットダウンを行います。停止猶予の計測方式は [go-boilerplate/internal/cli/server.RunServer] と同じです。
+// グレースフルシャットダウンを行います。停止猶予は停止開始時点から計測します。
 func RunRelay(
 	ctx context.Context,
 	shutdownTimeout time.Duration,
