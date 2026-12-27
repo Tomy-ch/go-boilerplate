@@ -156,6 +156,63 @@ CREATE TABLE purchase_details (
     CONSTRAINT purchase_details_id_primary PRIMARY KEY (id)
 );
 
+CREATE TABLE product_statuses (
+    id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    code smallint NOT NULL,
+    sort_key smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_statuses_code_unique UNIQUE (code),
+    CONSTRAINT product_statuses_id_primary PRIMARY KEY (id),
+    CONSTRAINT product_statuses_name_unique UNIQUE (name),
+    CONSTRAINT product_statuses_sort_key_unique UNIQUE (sort_key)
+);
+
+CREATE TABLE product_categories (
+    id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    code smallint NOT NULL,
+    sort_key smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_categories_code_unique UNIQUE (code),
+    CONSTRAINT product_categories_id_primary PRIMARY KEY (id),
+    CONSTRAINT product_categories_name_unique UNIQUE (name),
+    CONSTRAINT product_categories_sort_key_unique UNIQUE (sort_key)
+);
+
+CREATE TABLE purchase_statuses (
+    id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    code smallint NOT NULL,
+    sort_key smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT purchase_statuses_code_unique UNIQUE (code),
+    CONSTRAINT purchase_statuses_id_primary PRIMARY KEY (id),
+    CONSTRAINT purchase_statuses_name_unique UNIQUE (name),
+    CONSTRAINT purchase_statuses_sort_key_unique UNIQUE (sort_key)
+);
+
+CREATE TABLE coupons (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    discount_kind smallint NOT NULL,
+    discount_value numeric NOT NULL,
+    scope_kind smallint NOT NULL,
+    scope_target_id uuid,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    issued_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    min_purchase_amount bigint,
+    discount_max_amount bigint,
+    usable_from timestamp with time zone,
+    CONSTRAINT coupons_id_primary PRIMARY KEY (id)
+);
+
 -- 実物の表に無い型を確かめるための表。
 CREATE TYPE sample_kind AS ENUM ('draft', 'active', 'closed');
 

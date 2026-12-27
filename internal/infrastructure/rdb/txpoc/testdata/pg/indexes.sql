@@ -33,3 +33,5 @@ CREATE INDEX purchases_coupon_id_idx ON purchases USING btree (coupon_id) WHERE 
 CREATE INDEX purchases_user_id_ordered_at_id_idx ON purchases USING btree (user_id, ordered_at DESC, id DESC);
 
 CREATE INDEX purchase_details_purchase_id_idx ON purchase_details USING btree (purchase_id);
+
+CREATE INDEX coupons_user_id_idx ON coupons USING btree (user_id);

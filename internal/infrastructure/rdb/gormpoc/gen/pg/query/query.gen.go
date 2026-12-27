@@ -21,12 +21,16 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		Cart:                   newCart(db, opts...),
 		CartItem:               newCartItem(db, opts...),
 		CopySample:             newCopySample(db, opts...),
+		Coupon:                 newCoupon(db, opts...),
 		IdempotencyKey:         newIdempotencyKey(db, opts...),
 		Outbox:                 newOutbox(db, opts...),
 		Product:                newProduct(db, opts...),
+		ProductCategory:        newProductCategory(db, opts...),
 		ProductImage:           newProductImage(db, opts...),
+		ProductStatus:          newProductStatus(db, opts...),
 		Purchase:               newPurchase(db, opts...),
 		PurchaseDetail:         newPurchaseDetail(db, opts...),
+		PurchaseStatus:         newPurchaseStatus(db, opts...),
 		RealtimeStreamSequence: newRealtimeStreamSequence(db, opts...),
 		TypeSample:             newTypeSample(db, opts...),
 		User:                   newUser(db, opts...),
@@ -39,12 +43,16 @@ type Query struct {
 	Cart                   cart
 	CartItem               cartItem
 	CopySample             copySample
+	Coupon                 coupon
 	IdempotencyKey         idempotencyKey
 	Outbox                 outbox
 	Product                product
+	ProductCategory        productCategory
 	ProductImage           productImage
+	ProductStatus          productStatus
 	Purchase               purchase
 	PurchaseDetail         purchaseDetail
+	PurchaseStatus         purchaseStatus
 	RealtimeStreamSequence realtimeStreamSequence
 	TypeSample             typeSample
 	User                   user
@@ -60,12 +68,16 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		Cart:                   q.Cart.clone(db),
 		CartItem:               q.CartItem.clone(db),
 		CopySample:             q.CopySample.clone(db),
+		Coupon:                 q.Coupon.clone(db),
 		IdempotencyKey:         q.IdempotencyKey.clone(db),
 		Outbox:                 q.Outbox.clone(db),
 		Product:                q.Product.clone(db),
+		ProductCategory:        q.ProductCategory.clone(db),
 		ProductImage:           q.ProductImage.clone(db),
+		ProductStatus:          q.ProductStatus.clone(db),
 		Purchase:               q.Purchase.clone(db),
 		PurchaseDetail:         q.PurchaseDetail.clone(db),
+		PurchaseStatus:         q.PurchaseStatus.clone(db),
 		RealtimeStreamSequence: q.RealtimeStreamSequence.clone(db),
 		TypeSample:             q.TypeSample.clone(db),
 		User:                   q.User.clone(db),
@@ -86,12 +98,16 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		Cart:                   q.Cart.replaceDB(db),
 		CartItem:               q.CartItem.replaceDB(db),
 		CopySample:             q.CopySample.replaceDB(db),
+		Coupon:                 q.Coupon.replaceDB(db),
 		IdempotencyKey:         q.IdempotencyKey.replaceDB(db),
 		Outbox:                 q.Outbox.replaceDB(db),
 		Product:                q.Product.replaceDB(db),
+		ProductCategory:        q.ProductCategory.replaceDB(db),
 		ProductImage:           q.ProductImage.replaceDB(db),
+		ProductStatus:          q.ProductStatus.replaceDB(db),
 		Purchase:               q.Purchase.replaceDB(db),
 		PurchaseDetail:         q.PurchaseDetail.replaceDB(db),
+		PurchaseStatus:         q.PurchaseStatus.replaceDB(db),
 		RealtimeStreamSequence: q.RealtimeStreamSequence.replaceDB(db),
 		TypeSample:             q.TypeSample.replaceDB(db),
 		User:                   q.User.replaceDB(db),
@@ -102,12 +118,16 @@ type queryCtx struct {
 	Cart                   *cartDo
 	CartItem               *cartItemDo
 	CopySample             *copySampleDo
+	Coupon                 *couponDo
 	IdempotencyKey         *idempotencyKeyDo
 	Outbox                 *outboxDo
 	Product                *productDo
+	ProductCategory        *productCategoryDo
 	ProductImage           *productImageDo
+	ProductStatus          *productStatusDo
 	Purchase               *purchaseDo
 	PurchaseDetail         *purchaseDetailDo
+	PurchaseStatus         *purchaseStatusDo
 	RealtimeStreamSequence *realtimeStreamSequenceDo
 	TypeSample             *typeSampleDo
 	User                   *userDo
@@ -118,12 +138,16 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		Cart:                   q.Cart.WithContext(ctx),
 		CartItem:               q.CartItem.WithContext(ctx),
 		CopySample:             q.CopySample.WithContext(ctx),
+		Coupon:                 q.Coupon.WithContext(ctx),
 		IdempotencyKey:         q.IdempotencyKey.WithContext(ctx),
 		Outbox:                 q.Outbox.WithContext(ctx),
 		Product:                q.Product.WithContext(ctx),
+		ProductCategory:        q.ProductCategory.WithContext(ctx),
 		ProductImage:           q.ProductImage.WithContext(ctx),
+		ProductStatus:          q.ProductStatus.WithContext(ctx),
 		Purchase:               q.Purchase.WithContext(ctx),
 		PurchaseDetail:         q.PurchaseDetail.WithContext(ctx),
+		PurchaseStatus:         q.PurchaseStatus.WithContext(ctx),
 		RealtimeStreamSequence: q.RealtimeStreamSequence.WithContext(ctx),
 		TypeSample:             q.TypeSample.WithContext(ctx),
 		User:                   q.User.WithContext(ctx),

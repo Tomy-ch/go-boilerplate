@@ -113,6 +113,7 @@ func TestPgPoCSchemaCopy(t *testing.T) {
 			tables := []string{
 				"outbox", "realtime_stream_sequences", "idempotency_keys", "products", "product_images",
 				"users", "carts", "cart_items", "purchases", "purchase_details",
+				"product_statuses", "product_categories", "purchase_statuses", "coupons",
 			}
 			want := readShape(t, "public", tables)
 			require.NotEmpty(t, want)
