@@ -63,15 +63,24 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 	}, d
 }
 
-// txNumber は、newPassthroughTx が tx の中の context に付ける、何本目の tx かの印のキーです。
-type txNumber struct{}
+// txMarkKey は、newPassthroughTx が tx の中の context に付ける印のキーです。
+type txMarkKey struct{}
 
-// inTx は、1 本目の tx の中の context だけに一致します。
-func inTx() gomock.Matcher {
-	return gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txNumber{}) == 1 })
+// txMark は、何本目の tx かと、その tx がまだ終わっていないかを表します。
+type txMark struct {
+	number int
+	active bool
 }
 
-// newPassthroughTx は、渡された関数を、txNumber を付けた context でそのまま実行する tx マネージャを組み立てます。
+// inTx は、終わっていない 1 本目の tx の context だけに一致します。
+func inTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool {
+		mark, ok := ctx.Value(txMarkKey{}).(*txMark)
+		return ok && mark.active && mark.number == 1
+	})
+}
+
+// newPassthroughTx は、渡された関数を、txMark を付けた context でそのまま実行する tx マネージャを組み立てます。
 func newPassthroughTx(t *testing.T) tx.Manager {
 	t.Helper()
 	started := 0
@@ -79,7 +88,9 @@ func newPassthroughTx(t *testing.T) tx.Manager {
 	m.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, fn func(context.Context) error) error {
 			started++
-			return fn(context.WithValue(ctx, txNumber{}, started))
+			mark := &txMark{number: started, active: true}
+			defer func() { mark.active = false }()
+			return fn(context.WithValue(ctx, txMarkKey{}, mark))
 		},
 	).AnyTimes()
 	return m
