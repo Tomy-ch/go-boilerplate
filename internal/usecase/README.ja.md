@@ -349,6 +349,51 @@ WITH 句
 
 - インターフェイスは`Usecase`（例：`user.Usecase`）で統一。
 - インスタンスの生成関数名は `New` で統一し、[di/module/usecase.go](../di/module/usecase.go) で登録する。
+- 依存を引数に並べるには長すぎるコンストラクタ（上限は [`docs/rules.md`](../../docs/rules.md#function-signature-rules) の *Function Signature Rules*）は、依存を 1 つの `Deps` で受け取る。`di/module/usecase.go` には、`Deps` を埋める provider を登録する。
+
+  ```go
+  // internal/usecase/<package>
+  type Deps struct {
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func New(deps Deps) Usecase {
+      return &usecase{
+          tracer: deps.Tracer.Usecase(),
+          txm:    deps.Txm,
+          clock:  deps.Clock,
+          repo:   deps.Repo,
+          // ...
+      }
+  }
+
+  // internal/di/module/usecase.go
+  type <package>UsecaseIn struct {
+      fx.In
+
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func provide<Package>Usecase(in <package>UsecaseIn) <package>.Usecase {
+      return <package>.New(<package>.Deps{
+          Txm:    in.Txm,
+          Clock:  in.Clock,
+          Repo:   in.Repo,
+          // ...
+          Tracer: in.Tracer,
+      })
+  }
+  ```
+
+  `fx.In` は `di/module` だけに置き、ユースケースを DI の枠組みに依存させない。provider のテストで、`Deps` と、組み立てたユースケースのどちらにもゼロ値のフィールドが無いことを確かめる。
 
 ### `event/payload_parity.yaml` — usecase パッケージに置く唯一の非 Go ファイル
 
