@@ -37,6 +37,22 @@ const pullRequestQuery = `query($owner: String!, $name: String!, $number: Int!) 
   }
 }`
 
+const pullRequestHistoryQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      createdAt
+      timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT]) {
+        nodes {
+          ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
+          ... on ReopenedEvent { createdAt }
+        }
+      }
+    }
+  }
+}`
+
 type clock struct {
 	now   func() time.Time
 	sleep func(time.Duration)
@@ -177,8 +193,12 @@ func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, erro
 }
 
 func (c *client) pullRequest(ctx context.Context, owner, name string, number int) (pullRequestState, error) {
+	return c.queryPullRequest(ctx, pullRequestQuery, owner, name, number)
+}
+
+func (c *client) queryPullRequest(ctx context.Context, query, owner, name string, number int) (pullRequestState, error) {
 	payload, err := json.Marshal(map[string]any{
-		"query":     pullRequestQuery,
+		"query":     query,
 		"variables": map[string]any{"owner": owner, "name": name, "number": number},
 	})
 	if err != nil {

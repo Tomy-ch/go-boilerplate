@@ -689,3 +689,30 @@ func Test_client_pause(t *testing.T) {
 		})
 	})
 }
+
+func Test_client_queryPullRequest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した問い合わせで、開き直しも読む", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				var sent struct {
+					Query string `json:"query"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					panic(err)
+				}
+				assert.Equal(t, pullRequestHistoryQuery, sent.Query)
+				assert.Contains(t, sent.Query, "REOPENED_EVENT]")
+				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
+					"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[{"createdAt":"2026-01-01T00:01:00Z"}]}}}}}`)
+			})
+			got, err := c.queryPullRequest(t.Context(), pullRequestHistoryQuery, "owner", "repo", testNumber)
+			require.NoError(t, err)
+			assert.Equal(t, []baseChange{{CreatedAt: testStart.Add(time.Minute)}}, got.Timeline.Changes)
+		})
+	})
+}
