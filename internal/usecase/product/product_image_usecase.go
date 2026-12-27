@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -108,8 +109,8 @@ func ensureImagesReferenceable(images, current []product.Image, now time.Time) e
 // imageKeyTime は、アップロードが採番する形（products/{UUIDv7}.{拡張子}）のキーが持つ時刻を返します。
 func imageKeyTime(key string) (time.Time, bool) {
 	file, hasPrefix := strings.CutPrefix(key, imageKeyPrefix)
-	name, _, hasExt := strings.Cut(file, ".")
-	if !hasPrefix || !hasExt {
+	name, ext, _ := strings.Cut(file, ".")
+	if !hasPrefix || !slices.Contains(slices.Collect(maps.Values(allowedImageContentTypes)), ext) {
 		return time.Time{}, false
 	}
 	id, err := uuid.Parse(name)

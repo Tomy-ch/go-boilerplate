@@ -94,7 +94,7 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 					{Key: used, ModifiedAt: aged},
 					{Key: orphan, ModifiedAt: aged},
 				}}, nil)
-			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{used, orphan}).
 				Return([]string{used}, nil)
 			storage.EXPECT().Delete(gomock.Any(), []string{orphan}).Return(nil)
 
@@ -175,8 +175,8 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 
 			storage.EXPECT().List(gomock.Any(), gomock.Any()).
 				Return(objectstorage.ListResult{Objects: []objectstorage.Object{{Key: orphan, ModifiedAt: aged}}}, nil)
-			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{orphan}).Return(nil, nil)
-			storage.EXPECT().Delete(gomock.Any(), []string{orphan}).DoAndReturn(
+			lookup := repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{orphan}).Return(nil, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{orphan}).After(lookup).DoAndReturn(
 				func(ctx context.Context, _ []string) error {
 					require.ErrorIs(t, createWithOrphan(ctx), apperror.ErrValidation)
 					return nil

@@ -176,6 +176,14 @@ func Test_imageKeyTime(t *testing.T) {
 			assert.False(t, ok)
 		})
 
+		t.Run("アップロードが付けない拡張子のキーは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := imageKeyTime("products/017f22e2-79b0-7cc3-98c4-dc0c0c07398f.png.extra")
+
+			assert.False(t, ok)
+		})
+
 		t.Run("小文字の36桁でないUUIDのキーは時刻を返さない", func(t *testing.T) {
 			t.Parallel()
 
