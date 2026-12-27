@@ -149,7 +149,7 @@ output:
 ```yaml
 - name: tx.Manager                        # 投稿 / 回答の業務 tx（採番 + 追加 + emit）。履歴も同じ tx 境界で読む
 - name: clock                             # boundary.Clock（updatedAt / createdAt）
-- name: inquiry.Repository                # FindByID / FindActiveByUserID / Create / Update / CreateMessage / ListMessages / ListForOperator
+- name: inquiry.Repository                # FindByID / FindActiveByUserID / LockByID / CreateIfAbsent / Update / CreateMessage / ListMessages / ListForOperator
 - name: user.Repository                   # FindByID（ticket の発行の前に、退会していないことを確かめる）
 - name: realtime.SequenceAllocator        # boundary/realtime。Allocate(streamID)（行ロックを commit まで保持）/ Current(streamID)（現在位置の読み出し）
 - name: outbox.EmitUsecase                # 2 行 emit（realtime channel、ordering_key / ordering_sequence 付き）
@@ -168,10 +168,10 @@ output:
   tx_required: true
   steps:
     - "message id を UUIDv7 で採番する"
-    - "txm.Do 内で: inquiryRepo.FindActiveByUserID(UserID)。無ければ inquiry.New で候補を鋳造し inquiryRepo.CreateIfAbsent"
+    - "txm.Do 内で: inquiryRepo.FindActiveByUserID(UserID)。あれば inquiryRepo.LockByID で排他ロックして読み直す。無ければ inquiry.New で候補を鋳造し inquiryRepo.CreateIfAbsent（返った行はその文がロックを取っている）"
     - "CreateIfAbsent は一意インデックスが単一文の中で裁定するため、作成が並行して競合しても一意制約違反を上げず、勝ったほうの問い合わせを返す（docs/spec/usecase/cart.md の MergeOnLogin と同じ扱い）"
     - "取得または作成した問い合わせに対して、同じ txm.Do 内で:"
-    - "  ① seq = seqAlloc.Allocate(inquiry.ID)（会話 stream の連番。行ロックは commit まで保持。同一問い合わせへの並行投稿はここで直列化）"
+    - "  ① seq = seqAlloc.Allocate(inquiry.ID)（会話 stream の連番。行ロックは commit まで保持。同一問い合わせへの並行投稿は、手前の問い合わせの行のロックで直列化済み）"
     - "  ② inquiry.AppendMessage(id, {NewAuthor(user, UserID), Body, seq}, now) で鋳造し repo.CreateMessage / repo.Update"
     - "  ③ AppendMessage が進めた updatedAt を repo.Update で永続化"
     - "  ④ feedSeq = seqAlloc.Allocate(feedID)（feed stream の連番。組織全体の投稿・回答はここで直列化する）"
@@ -181,6 +181,7 @@ output:
   calls:
     - tx.Manager.Do
     - inquiry.Repository.FindActiveByUserID
+    - inquiry.Repository.LockByID
     - inquiry.New
     - inquiry.Repository.CreateIfAbsent
     - realtime.SequenceAllocator.Allocate
@@ -260,12 +261,12 @@ output:
   steps:
     - "authz.Authorize(authn, admin)"
     - "message id を UUIDv7 で採番する"
-    - "txm.Do 内で: repo.FindByID(InquiryID) → seq = seqAlloc.Allocate(InquiryID) → inquiry.AppendMessage(author=NewAuthor(operator, OperatorID)) → repo.CreateMessage → repo.Update → feedSeq = seqAlloc.Allocate(feedID) → 2 行 emit（AppendMessage の ⑤⑥ と同じ）"
+    - "txm.Do 内で: repo.LockByID(InquiryID) → seq = seqAlloc.Allocate(InquiryID) → inquiry.AppendMessage(author=NewAuthor(operator, OperatorID)) → repo.CreateMessage → repo.Update → feedSeq = seqAlloc.Allocate(feedID) → 2 行 emit（AppendMessage の ⑤⑥ と同じ）"
     - MessageView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
     - tx.Manager.Do
-    - inquiry.Repository.FindByID
+    - inquiry.Repository.LockByID
     - realtime.SequenceAllocator.Allocate
     - inquiry.Inquiry.AppendMessage
     - inquiry.Repository.CreateMessage
@@ -330,6 +331,10 @@ output:
   `tx.Manager.Do` の自動 retry は serialization failure / deadlock だけが対象で UNIQUE 違反は対象外であり、
   さらに `idempotency.Run` の内側では `Manager.Do` が外側の tx を再利用するため、usecase が自前で tx をやり直しても
   新しい tx は取れない。この経路で UNIQUE 違反に頼る設計を採ってはならない。
+- **追加のロックの順。** 投稿と回答は、問い合わせの行 → 会話の採番の行 → feed の採番の行の順でロックし、時刻もロックの後に
+  取る（[ADR-0036 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、並行する追加が確定した updatedAt を知らずに、古い時刻で
+  上書きする。feed の event の発生時刻は、保持期限の判定に使うので、据え置くことのある updatedAt ではなく、メッセージの
+  作成日時にする。
 - **streamCursor と snapshot。** History は先に `SequenceAllocator.Current` で stream の現在位置（cursor）を読み、次に
   `sequence <= cursor` で messages を読む。採番の行ロックが commit まで保持されるため、cursor = c を読めた時点で sequence ≤ c の
   message はすべて commit 済みであり、c より大きいものは除外する——既定の READ COMMITTED（文ごとに snapshot）のままで
@@ -350,6 +355,7 @@ output:
   認証済み主体。
 - **placeholder。** feed ID は単一組織の固定値。組織が複数になれば `ListInquiries` / `IssueFeedTicket` に組織の軸が入る。
 
+[ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
 [ADR-0067 (idempotency-orthogonal-concerns)]: ../../adr/0067-idempotency-orthogonal-concerns.md
 [ADR-0071 (realtime-delivery-driving-mechanism)]: ../../adr/0071-realtime-delivery-driving-mechanism.md
 [ADR-0072 (postgres-state-dynamodb-eventlog)]: ../../adr/0072-postgres-state-dynamodb-eventlog.md
