@@ -17,7 +17,7 @@ import (
 // NewLoggerProvider は LoggerProvider を構築して返す。
 // LogsEnabled が偽の場合は processor を持たない no-op 相当の LoggerProvider を返す。
 func NewLoggerProvider(
-	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
+	obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource,
 ) (*sdklog.LoggerProvider, error) {
 	if err := validateOTLP(obsCfg, epCfg); err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func NewLoggerProvider(
 
 // NewLogCore は zap ログを OTLP へ橋渡しする otelzap core を返す。log exporter が無効値のときは nil を返す。
 func NewLogCore(
-	obsCfg *config.ObservabilityConfig, appCfg *config.ApplicationConfig, lp *sdklog.LoggerProvider,
+	obsCfg config.ObservabilityConfig, appCfg config.ApplicationConfig, lp *sdklog.LoggerProvider,
 ) logging.LogCore {
 	if !obsCfg.LogsEnabled() {
 		return nil
@@ -47,7 +47,7 @@ func NewLogCore(
 }
 
 func newLogExporter(
-	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
+	ctx context.Context, obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig,
 ) (sdklog.Exporter, error) {
 	endpoint, err := logsSignal.endpoint(obsCfg, epCfg)
 	if err != nil {

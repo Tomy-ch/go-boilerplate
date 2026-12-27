@@ -117,8 +117,8 @@ func realtimeModule() fx.Option {
 // provideRealtimeFanout は、fan-out のクライアントを組み立てます。topic の ARN が空なら起動を失敗させます
 // （publish 先の無い fan-out を黙って起動させない。ENDPOINT_OUTBOX と同じ扱い）。
 func provideRealtimeFanout(
-	cfg *config.RealtimeConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.RealtimeConfig,
+	epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 ) (realtimeFanout, error) {
 	return newRealtimeFanout(context.Background(), cfg.Topic(), realtimeinfra.ClientConfig{
@@ -171,8 +171,8 @@ func provideInstanceID() (rt.InstanceID, error) {
 // emulator（GoAWS）が受け付けない属性と、どの環境がどちらの実装を使うかは
 // internal/infrastructure/realtime/README.md「Emulator compatibility」を参照。
 func provideInstanceQueueAttributes(
-	appCfg *config.ApplicationConfig,
-	cfg *config.RealtimeConfig,
+	appCfg config.ApplicationConfig,
+	cfg config.RealtimeConfig,
 ) (realtimeinfra.AttributesBuilder, error) {
 	switch env := appCfg.Env(); env {
 	case config.EnvLocal, config.EnvCI, config.EnvTest, config.EnvDast:
@@ -185,7 +185,7 @@ func provideInstanceQueueAttributes(
 }
 
 func provideInstanceSubscription(
-	f realtimeFanout, cfg *config.RealtimeConfig, attrs realtimeinfra.AttributesBuilder, tf observability.TracerFactory,
+	f realtimeFanout, cfg config.RealtimeConfig, attrs realtimeinfra.AttributesBuilder, tf observability.TracerFactory,
 ) rt.InstanceSubscription {
 	return realtimeinfra.NewInstanceSubscription(
 		f.clients, realtimeinfra.SubscriptionTarget{TopicARN: f.topicARN, QueuePrefix: cfg.QueuePrefix()}, attrs, tf,
@@ -313,7 +313,7 @@ func provideRealtimeHeartbeatRunner(heartbeat *ctrlrealtime.Heartbeat) hook.Runn
 
 func provideEventLogStore(
 	c *awsdynamodb.Client,
-	cfg *config.RealtimeConfig,
+	cfg config.RealtimeConfig,
 	tf observability.TracerFactory,
 ) rt.EventLogStore {
 	return eventlog.New(c, cfg.EventLogTable(), tf)
@@ -321,7 +321,7 @@ func provideEventLogStore(
 
 func provideInstanceLeaseStore(
 	c *awsdynamodb.Client,
-	cfg *config.RealtimeConfig,
+	cfg config.RealtimeConfig,
 	tf observability.TracerFactory,
 ) rt.InstanceLeaseStore {
 	return instancelease.New(c, cfg.InstanceLeaseTable(), tf)
@@ -330,7 +330,7 @@ func provideInstanceLeaseStore(
 // provideConnectionRegistry は、この instance が保持する SSE 接続の索引を組み立てます。
 // 上限値は typed config から取り、0 以下は Settings 側で既定値へ寄ります。
 func provideConnectionRegistry(
-	cfg *config.RealtimeConfig,
+	cfg config.RealtimeConfig,
 	replayer ucrealtime.Replayer,
 	sleeper clock.Sleeper,
 	log logging.Logger,
@@ -343,7 +343,7 @@ func provideConnectionRegistry(
 
 // newStreamSettings は、typed config を Streamer のチューニング値へ写します。
 // 2 つとも int なので、取り違えても型では気づけません。写像はここだけに置きます。
-func newStreamSettings(cfg *config.RealtimeConfig) stream.Settings {
+func newStreamSettings(cfg config.RealtimeConfig) stream.Settings {
 	return stream.Settings{
 		MaxConnections:    cfg.MaxConnections(),
 		ReplayConcurrency: cfg.ReplayConcurrency(),

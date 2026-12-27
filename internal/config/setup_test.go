@@ -15,7 +15,7 @@ func TestSetUpConfig(t *testing.T) {
 		t.Run("正常に設定が読み込まれることを確認する", func(t *testing.T) {
 			cfg, err := SetUpConfig()
 			require.NoError(t, err)
-			require.NotNil(t, cfg)
+			assert.Equal(t, EnvCI, NewApplicationConfig(cfg).Env())
 		})
 	})
 
@@ -25,7 +25,7 @@ func TestSetUpConfig(t *testing.T) {
 
 			cfg, err := SetUpConfig()
 			require.Error(t, err)
-			assert.Nil(t, cfg)
+			assert.Zero(t, cfg)
 		})
 	})
 }

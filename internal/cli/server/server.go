@@ -20,7 +20,7 @@ type AppFuncs struct {
 
 // StartMetricsAndResolveStop は、本番モードでない場合のみ補助メトリクスサーバーを起動し、その停止関数を返します。
 // 本番モードでは起動せず nil を返します（[AppFuncs] の StopMetrics にそのまま渡せます）。
-func StartMetricsAndResolveStop(appCfg *config.ApplicationConfig, newMetrics func() (func(), func(context.Context))) func(context.Context) {
+func StartMetricsAndResolveStop(appCfg config.ApplicationConfig, newMetrics func() (func(), func(context.Context))) func(context.Context) {
 	if appCfg.IsProductionMode() {
 		return nil
 	}

@@ -58,7 +58,7 @@ func provideCachedExchangeRateGateway(
 // provideExchangeRateDownstreamProfile は、env に応じた SSRF ガード設定で為替レート取得プロファイルを構築します。
 // private 網宛て接続の許可判定は allowPrivateNetworkForEnv に委ねます。DAST は疑似サービスを
 // ランナー上に立てて叩くため、許可されない環境ではその経路に到達できません。
-func provideExchangeRateDownstreamProfile(appCfg *config.ApplicationConfig) httpclient.DownstreamProfile {
+func provideExchangeRateDownstreamProfile(appCfg config.ApplicationConfig) httpclient.DownstreamProfile {
 	return exchangerateext.NewDownstreamProfile(allowPrivateNetworkForEnv(appCfg.Env()))
 }
 

@@ -32,16 +32,16 @@ type dbDriver struct{ pool *pgxpool.Pool }
 
 // NewDB は Postgres のDB接続を初期化して返します（クエリトレーサーなし）。
 func NewDB(
-	dbCfg *config.DatabaseConfig, osCfg *config.OperatingSystemConfig, dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig, osCfg config.OperatingSystemConfig, dbConnCfg config.DBConnectionConfig,
 ) (DatabaseDriver, error) {
 	return newDB(dbCfg, osCfg, dbConnCfg, nil)
 }
 
 // NewTracedDB は、pgx クエリトレーサーを結線した Postgres のDB接続を初期化して返します。
 func NewTracedDB(
-	dbCfg *config.DatabaseConfig,
-	osCfg *config.OperatingSystemConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	osCfg config.OperatingSystemConfig,
+	dbConnCfg config.DBConnectionConfig,
 	tracer pgx.QueryTracer,
 ) (DatabaseDriver, error) {
 	return newDB(dbCfg, osCfg, dbConnCfg, tracer)
@@ -49,9 +49,9 @@ func NewTracedDB(
 
 // newDB は、DB接続プールを初期化する共通処理です。tracer が非 nil の場合のみクエリ計装を結線します。
 func newDB(
-	dbCfg *config.DatabaseConfig,
-	osCfg *config.OperatingSystemConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	osCfg config.OperatingSystemConfig,
+	dbConnCfg config.DBConnectionConfig,
 	tracer pgx.QueryTracer,
 ) (DatabaseDriver, error) {
 	poolCfg, err := pgxpool.ParseConfig(DSNWithTimeZoneString(dbCfg, osCfg))

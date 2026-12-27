@@ -84,7 +84,7 @@ func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 }
 
 func newOutboxReplayRun(
-	replay func(ctx context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error),
+	replay func(ctx context.Context, cfg config.Config, messageID *uuid.UUID) (int64, error),
 ) outboxcli.ReplayFunc {
 	return func(ctx context.Context, messageID *uuid.UUID) (int64, error) {
 		cfg, err := config.SetUpConfig()

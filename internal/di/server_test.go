@@ -38,7 +38,7 @@ func TestNewApplicationCore(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(&config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
@@ -55,7 +55,7 @@ func TestNewApplicationCore(t *testing.T) {
 			mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
 			mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
-			var serverCfg *config.ServerConfig
+			var serverCfg config.ServerConfig
 			app := NewApplicationCore(
 				loadConfig(t),
 				stopgrace.New(time.Minute),
@@ -214,7 +214,7 @@ func Test_serveBaseOptions(t *testing.T) {
 
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。
-			cfg := &config.Config{}
+			cfg := config.Config{}
 			grace := stopgrace.New(time.Minute)
 			assert.NotEmpty(t, serveBaseOptions(cfg, grace))
 			assert.Len(t, applicationCoreOptions(cfg, grace), len(serveBaseOptions(cfg, grace))+len(serveRealtimeOptions()))
@@ -294,7 +294,7 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(&config.Config{}, stopgrace.New(time.Minute)), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(config.Config{}, stopgrace.New(time.Minute)), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
@@ -511,7 +511,7 @@ func TestServeStopGrace(t *testing.T) {
 	})
 }
 
-func loadConfig(t *testing.T) *config.Config {
+func loadConfig(t *testing.T) config.Config {
 	t.Helper()
 
 	cfg, err := config.SetUpConfig()
@@ -520,7 +520,7 @@ func loadConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func brokenLoggerConfig(t *testing.T) *config.Config {
+func brokenLoggerConfig(t *testing.T) config.Config {
 	t.Helper()
 
 	return config.MockConfigForTest(t, func(in *config.Loader) {

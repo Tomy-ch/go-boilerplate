@@ -9,7 +9,7 @@ A trivial `Authorizer` implementation that **grants every request**. Intended fo
 
 ## Fail-closed Construction
 
-`New` takes the `*config.ApplicationConfig` and **refuses to construct outside `local` / `ci` / `test`**, returning an error for production-like environments. Because a stub that grants everything is dangerous, this precondition is owned by the stub itself rather than by its callers — a wiring mistake in `provideAuthorizer` cannot make an allow-all policy reachable in production. The DI provider surfaces the refusal as a startup failure.
+`New` takes the `config.ApplicationConfig` and **refuses to construct outside `local` / `ci` / `test`**, returning an error for production-like environments. Because a stub that grants everything is dangerous, this precondition is owned by the stub itself rather than by its callers — a wiring mistake in `provideAuthorizer` cannot make an allow-all policy reachable in production. The DI provider surfaces the refusal as a startup failure.
 
 ## Replacing for Production
 

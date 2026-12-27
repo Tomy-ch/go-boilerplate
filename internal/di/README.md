@@ -181,7 +181,7 @@ substrate that all profiles depend on.
 |Module|Role|
 |---|---|
 |`lifecycle.Module()`|Start/Stop registrar (all profiles)|
-|`module.ConfigModule(cfg)`|Supplies the loaded `*Config` + SubConfig providers + `*time.Location` (all profiles)|
+|`module.ConfigModule(cfg)`|Supplies the loaded `Config` + SubConfig providers + `*time.Location` (all profiles)|
 |`module.LoggingModule()`|Logger + log-field builder (all profiles)|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook (all profiles)|
 |`module.DatabaseModule()`|`*pgxpool.Pool`, tracer, tx manager, pool metrics + DB-close hook (all profiles)|

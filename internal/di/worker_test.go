@@ -33,7 +33,7 @@ import (
 func TestNewWorkerCore(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, fx.ValidateApp(NewWorkerCore(&config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewWorkerCore(config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger)))
 }
 
 func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {

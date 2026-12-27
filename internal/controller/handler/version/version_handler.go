@@ -23,7 +23,7 @@ var errInvalidBuildDate = xerrors.Wrap(apperror.ErrInternal, "invalid build date
 
 type server struct {
 	buildInfo system.BuildInfo
-	appCfg    *config.ApplicationConfig
+	appCfg    config.ApplicationConfig
 	loc       *time.Location
 	tracer    observability.LayerTracer
 }
@@ -34,7 +34,7 @@ func BindHandler(
 	tf observability.TracerFactory,
 	loc *time.Location,
 	bi system.BuildInfo,
-	ac *config.ApplicationConfig,
+	ac config.ApplicationConfig,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
 		buildInfo: bi,

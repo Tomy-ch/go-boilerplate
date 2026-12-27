@@ -22,7 +22,7 @@ func RegisterJobHooks(
 	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
-	osCfg *config.OperatingSystemConfig,
+	osCfg config.OperatingSystemConfig,
 	state job.State,
 ) {
 	lifecycle.SupervisedRunner{
@@ -35,7 +35,7 @@ func runJobAndShutdown(
 	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
-	osCfg *config.OperatingSystemConfig,
+	osCfg config.OperatingSystemConfig,
 	state job.State,
 ) {
 	name, args, done := state.Snapshot()

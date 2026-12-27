@@ -25,7 +25,7 @@ import (
 )
 
 // NewResource は service 識別情報を付与した OpenTelemetry リソースを生成する。
-func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error) {
+func NewResource(appCfg config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error) {
 	attrs := resource.NewSchemaless(
 		semconv.ServiceName(appCfg.Name()),
 		semconv.DeploymentEnvironmentName(appCfg.Env()),
@@ -46,7 +46,7 @@ func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resour
 // TracesEnabled が偽でも span 自体は有効な TraceID / SpanID を持って生成され続け、止まるのは OTLP への
 // エクスポートのみ（log-trace 相関はこの経路でも成立する）。sampler は SDK 既定のままで env からは調整できない。
 func NewTracerProvider(
-	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
+	obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource,
 ) (*sdktrace.TracerProvider, error) {
 	if err := validateOTLP(obsCfg, epCfg); err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func NewTracerProvider(
 // MetricsEnabled が真の場合は Go ランタイムメトリクスの収集 goroutine も開始し、偽の場合は Reader を
 // 持たない no-op 相当の MeterProvider を返す。
 func NewMeterProvider(
-	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
+	obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource,
 ) (*sdkmetric.MeterProvider, error) {
 	if err := validateOTLP(obsCfg, epCfg); err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func NewMeterProvider(
 }
 
 func newSpanExporter(
-	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
+	ctx context.Context, obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig,
 ) (sdktrace.SpanExporter, error) {
 	endpoint, err := tracesSignal.endpoint(obsCfg, epCfg)
 	if err != nil {
@@ -121,7 +121,7 @@ func newSpanExporter(
 }
 
 func newMetricReader(
-	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
+	ctx context.Context, obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig,
 ) (sdkmetric.Reader, error) {
 	exporter, err := newMetricExporter(ctx, obsCfg, epCfg)
 	if err != nil {
@@ -131,7 +131,7 @@ func newMetricReader(
 }
 
 func newMetricExporter(
-	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
+	ctx context.Context, obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig,
 ) (sdkmetric.Exporter, error) {
 	endpoint, err := metricsSignal.endpoint(obsCfg, epCfg)
 	if err != nil {

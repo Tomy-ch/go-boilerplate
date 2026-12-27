@@ -21,7 +21,7 @@ import (
 func TestNewOutboxRelayCore(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, fx.ValidateApp(NewOutboxRelayCore(&config.Config{}, outboxbndry.ChannelHTTP), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewOutboxRelayCore(config.Config{}, outboxbndry.ChannelHTTP), fx.WithLogger(NewFxEventLogger)))
 }
 
 func TestNewOutboxRelayApp(t *testing.T) {
@@ -143,7 +143,7 @@ func Test_outboxRelayCommonOptions(t *testing.T) {
 
 			var replay outboxuc.ReplayUsecase
 
-			opts := append(outboxRelayCommonOptions(&config.Config{}),
+			opts := append(outboxRelayCommonOptions(config.Config{}),
 				fx.Populate(&replay), fx.WithLogger(NewFxEventLogger))
 
 			require.NoError(t, fx.ValidateApp(opts...))
@@ -154,10 +154,10 @@ func Test_outboxRelayCommonOptions(t *testing.T) {
 
 			var engine *outboxengine.Engine
 
-			withoutRelay := append(outboxRelayCommonOptions(&config.Config{}), fx.Populate(&engine), fx.NopLogger)
+			withoutRelay := append(outboxRelayCommonOptions(config.Config{}), fx.Populate(&engine), fx.NopLogger)
 			require.Error(t, fx.ValidateApp(withoutRelay...))
 
-			withRelay := append(outboxRelayCommonOptions(&config.Config{}),
+			withRelay := append(outboxRelayCommonOptions(config.Config{}),
 				module.OutboxRelayModule(outboxbndry.ChannelHTTP), fx.Populate(&engine), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(withRelay...))
 		})

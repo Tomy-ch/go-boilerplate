@@ -23,7 +23,7 @@ func TimeoutModule() fx.Option {
 
 // TimeoutPreMiddleware は、SERVER_REQUEST_TIMEOUT を deadline budget とする
 // timeout ミドルウェアを Pre ミドルウェアとして提供します。
-func TimeoutPreMiddleware(srvCfg *config.ServerConfig) extension.PreMiddlewareOut {
+func TimeoutPreMiddleware(srvCfg config.ServerConfig) extension.PreMiddlewareOut {
 	return extension.PreMiddlewareOut{
 		Middleware: extension.PreMiddleware{
 			Name:       "timeout",

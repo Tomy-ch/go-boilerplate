@@ -29,8 +29,8 @@ func TestNewLogFields(t *testing.T) {
 
 			impl, ok := builder.(*logFieldBuilder)
 			require.True(t, ok)
-			assert.Same(t, obsCfg, impl.obsCfg)
-			assert.Same(t, osCfg, impl.osCfg)
+			assert.Equal(t, obsCfg, impl.obsCfg)
+			assert.Equal(t, osCfg, impl.osCfg)
 		})
 	})
 }

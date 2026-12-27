@@ -27,7 +27,7 @@ func LoggingModule() fx.Option {
 // logCore が非 nil のときは、その core を Tee した Logger を返します。
 // extract は ctx から trace_id / span_id を抽出して注入する TraceExtractor です（nil のとき trace 注入なし）。
 func provideLogger(
-	appCfg *config.ApplicationConfig,
+	appCfg config.ApplicationConfig,
 	logCore logging.LogCore,
 	extract logging.TraceExtractor,
 ) (logging.Logger, error) {

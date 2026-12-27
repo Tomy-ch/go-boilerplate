@@ -8,7 +8,7 @@
 
 - `Loader`（テスト用の `Loader` を含む）に環境変数をパースし、`env.ParseAs[Loader]()` によって値を読み込みます（実装ファイル: `loader.go` / `envspec.go`）。
 - 読み込んだ `Loader` の値を検証（`validateConfig()`）し、`buildConfig()` で `Config` 型に組み立てます。スライスとポインタは複製するため、入力から確定後の `Config` へは届きません（実装ファイル: `config.go`, `model.go`）。
-- 生成された `*Config` は不変（setter を公開しない）として扱い、セットアップ関数（`SetUpConfig`）から受け取ります。`cmd/` のコマンドがこれを 1 回だけ呼び、結果を DI コンテナに渡します（DI 関連: `internal/di/module/config.go`）。
+- 生成された `Config` は不変（setter を公開しない）で、値で渡します。セットアップ関数（`SetUpConfig`）から受け取ります。`cmd/` のコマンドがこれを 1 回だけ呼び、結果を DI コンテナに渡します（DI 関連: `internal/di/module/config.go`）。
 
 設計上のポイント:
 
@@ -48,13 +48,14 @@ flowchart TB
 - **Config struct**
   - 各 SubConfig（`model.go`）は、自分のカテゴリの入力の構造体を非公開のフィールドに持ち、getter はそこから読みます。解析した CIDR のように変換が要る値だけを別に持ちます。
   - **immutable な設定オブジェクト**として扱います。公開のフィールドと setter は無く、組み立てた後に変更しません。
+  - 各 SubConfig と一緒に、値で渡します。受け取った値に代入しても、変わるのは受け取った側の写しだけです。`internal/config` の宣言か、設定の型を受け取る production code がそのポインタを書くと、`internal/architest` がビルドを落とします。
 
 - **SubConfig Provider**
   - `NewServerConfig` や `NewDatabaseConfig` などの関数を通じて
   - 必要な設定のみを各コンポーネントに注入します。
 
 - **DI (Uber Fx)**
-  - `internal/di/module/config.go` が、渡された `*Config` を供給し、SubConfig プロバイダーを `fx.Provide` で登録します。設定の読み込みはしません。
+  - `internal/di/module/config.go` が、渡された `Config` を供給し、SubConfig プロバイダーを `fx.Provide` で登録します。設定の読み込みはしません。
   - アプリケーション全体で利用されます。
 
 ## 設計原則
@@ -79,7 +80,7 @@ flowchart TB
 ## メインで利用しているライブラリ
 
 - `github.com/caarlos0/env/v11` — 環境変数を構造体へマッピングするために使用しています（タグベースで `env:"KEY,required"` を指定可能）。
-- DI 登録には Uber Fx のパターンを採用しているため、読み込み済みの `*Config` は `fx.Supply`、SubConfig は `fx.Provide` を通じて注入されます（DI 実装: `internal/di/module/config.go`）。
+- DI 登録には Uber Fx のパターンを採用しているため、読み込み済みの `Config` は `fx.Supply`、SubConfig は `fx.Provide` を通じて注入されます（DI 実装: `internal/di/module/config.go`）。
 - テストでは `testify/require` 等の断言ライブラリと、プロジェクト内の `config_testing_*` ヘルパーを併用して、環境変数ベースの振る舞いを確実に検証しています。
 
 ## 必要度
@@ -155,34 +156,34 @@ flowchart TB
     - 下の抜粋は既存のカテゴリを省いています。関数を置き換えず、既存のリテラルに `aws` の行を足してください。
 
     ```go
-    func New() (*Config, error) {
+    func New() (Config, error) {
         cfg, err := env.ParseAs[Loader]()
         if err != nil {
-            return nil, xerrors.Join(ErrFailedToParseConfig, err)
+            return Config{}, xerrors.Join(ErrFailedToParseConfig, err)
         }
 
         if err := validateConfig(cfg); err != nil { // バリデーション処理を追加はこの関数内で行います
-            return nil, err
+            return Config{}, err
         }
 
         if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
-            return nil, err
+            return Config{}, err
         }
 
         cidr, err := parseCIDR(cfg.Security.CIDR)
         if err != nil {
-            return nil, err
+            return Config{}, err
         }
 
         return buildConfig(cfg, cidr), nil
     }
 
-    func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+    func buildConfig(cfg Loader, cidr *net.IPNet) Config {
         security := cfg.Security
         security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
         security.CIDR = ""
 
-        return &Config{
+        return Config{
             server:   ServerConfig{env: cfg.Server},
             security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
             aws:      AWSConfig{env: cfg.AWS}, // 新しいカテゴリの追加
@@ -196,11 +197,11 @@ flowchart TB
     - 例:
 
     ```go
-    func (a *AWSConfig) AccessKey() string { return a.env.AccessKey }
+    func (a AWSConfig) AccessKey() string { return a.env.AccessKey }
 
-    func (a *AWSConfig) SecretKey() string { return a.env.SecretKey }
+    func (a AWSConfig) SecretKey() string { return a.env.SecretKey }
 
-    func (a *AWSConfig) Region() string { return a.env.Region }
+    func (a AWSConfig) Region() string { return a.env.Region }
     ```
 
 7. 追加したカテゴリのテストを追加してください。
@@ -226,11 +227,11 @@ flowchart TB
 
     - validateConfig関数内でのバリデーションのテストも追加してください。
 
-8. 既存の `NewHogehogeConfig` と同様に、DI が `*config.Config` を受け取り、公開型（`*config.AWSConfig`）を返すシグネチャにしてください。
+8. 既存の `NewHogehogeConfig` と同様に、DI が `config.Config` を値で受け取り、公開型（`config.AWSConfig`）を値で返すシグネチャにしてください。
 
 ```go
-// NewAWSConfig は、*config.Config を受け取り、サービスで使う *config.AWSConfig を返します。
-func NewAWSConfig(cfg *Config) *AWSConfig { return &cfg.aws }
+// NewAWSConfig は、config.Config を受け取り、サービスで使う config.AWSConfig を返します。
+func NewAWSConfig(cfg Config) AWSConfig { return cfg.aws }
 ```
 
 ポイント:
@@ -245,12 +246,12 @@ func NewAWSConfig(cfg *Config) *AWSConfig { return &cfg.aws }
 
 |関数|ファイル|説明|
 |---|---|---|
-|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|全項目にデフォルト値を設定したテスト用 `*Config` を生成。`edits` の各関数は、`Config` を組み立てる前の入力を書き換える|
+|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|全項目にデフォルト値を設定したテスト用 `Config` を生成。`edits` の各関数は、`Config` を組み立てる前の入力を書き換える|
 |`NewTestLocation(t)`|`test_kit.go`|テスト用タイムゾーン `*time.Location` を生成|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|この実行環境の `AUTH_ISSUER` を解決（実行時 env が先、無ければ埋め込み `env/.env`）|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|リポジトリルートに移動し、ENV 環境変数を設定|
 
-テストごとの値は `edits` で与えます。呼び出しごとに独立した `*Config` を組み立て、起動時の検証は通さないため、範囲外の値も与えられます。解析できない CIDR だけは、その場でテストが失敗します。
+テストごとの値は `edits` で与えます。呼び出しごとに独立した `Config` を組み立て、起動時の検証は通さないため、範囲外の値も与えられます。解析できない CIDR だけは、その場でテストが失敗します。
 
 ```go
 cfg := config.MockConfigForTest(t, func(in *config.Loader) {

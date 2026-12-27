@@ -34,21 +34,21 @@ func TestServeSignInModule(t *testing.T) {
 
 func Test_provideSignInService(t *testing.T) {
 	t.Parallel()
-	service := provideSignInService(signInParams{Local: &config.LocalSignInConfig{}})
+	service := provideSignInService(signInParams{Local: config.LocalSignInConfig{}})
 	_, err := service.Start(t.Context(), signin.StartParams{})
 	require.ErrorIs(t, err, apperror.ErrUnavailable)
 }
 
 func Test_provideLocalSignInProfile(t *testing.T) {
 	t.Parallel()
-	profile := provideLocalSignInProfile(&config.LocalSignInConfig{})
+	profile := provideLocalSignInProfile(config.LocalSignInConfig{})
 	assert.Equal(t, localsignin.RequiredDownstream(), profile.Name)
 	assert.Equal(t, 1, profile.Profile.MaxAttempts)
 }
 
 func Test_provideBFFScheme(t *testing.T) {
 	t.Parallel()
-	schemes, err := provideBFFScheme(&config.LocalSignInConfig{}, nil)
+	schemes, err := provideBFFScheme(config.LocalSignInConfig{}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, schemes)
 }

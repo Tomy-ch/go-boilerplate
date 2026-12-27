@@ -129,7 +129,7 @@ func captureWorkerHooks(
 	t *testing.T,
 	engine *workerengine.Engine,
 	state workerboundary.State,
-	wc *config.WorkerConfig,
+	wc config.WorkerConfig,
 	log logging.Logger,
 	grace StopGrace,
 ) (func(context.Context) error, func(context.Context) error) {
