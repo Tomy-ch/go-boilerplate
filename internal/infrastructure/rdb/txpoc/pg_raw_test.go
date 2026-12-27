@@ -243,6 +243,15 @@ func discontinueRoute(t *testing.T) issueRoute {
 			t.Helper()
 			assert.Equal(t, "p1 true 2, p2 false 1", e.scalar(ctx, t,
 				"SELECT string_agg(concat_ws(' ', name, (discontinued_at IS NOT NULL)::text, lock_version), ', ' ORDER BY name) FROM {products}"))
+			carts, err := listAffectedCarts(ctx, e.gorm(ctx, t), product, couponIssuedAt)
+			require.NoError(t, err)
+			var nobody []int64
+			for _, c := range carts {
+				if c.Recipient == nil {
+					nobody = append(nobody, c.CartCount)
+				}
+			}
+			assert.Equal(t, []int64{3}, nobody, "ゲスト 2 人と退会者のカートは、1 行にまとまる")
 		},
 	}
 }
