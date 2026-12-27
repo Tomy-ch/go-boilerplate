@@ -114,7 +114,7 @@ func (o *ObservedRealtimeMetrics) CounterValue(t *testing.T, metricName, labelKe
 
 	sum, ok := m.Data.(metricdata.Sum[int64])
 	if !ok {
-		t.Fatalf("metric %s is not an int64 counter", metricName)
+		t.Fatalf("metric %s is not an int64 sum", metricName)
 	}
 
 	for _, dp := range sum.DataPoints {
@@ -210,7 +210,7 @@ func (o *ObservedHTTPClientMetrics) LabelValues(t *testing.T, metricName, labelK
 
 	values, ok := counterLabelValues(rm, metricName, labelKey)
 	if !ok {
-		t.Fatalf("metric %s is not an int64 counter", metricName)
+		t.Fatalf("metric %s is not an int64 sum", metricName)
 	}
 	return values
 }
