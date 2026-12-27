@@ -1417,7 +1417,7 @@ func Test_run_process(t *testing.T) {
 			r.process(ctx, delivery{msg: bw.Message{ID: "a"}})
 
 			assert.False(t, handled)
-			assert.Empty(t, f.AckedIDs())  // 未処理なので Ack しない（再配送へ委ねる）
+			assert.Empty(t, f.AckedIDs()) // 未処理なので Ack しない（再配送へ委ねる）
 			assert.Empty(t, f.NackedIDs())
 			assert.Empty(t, r.inflight)
 		})
