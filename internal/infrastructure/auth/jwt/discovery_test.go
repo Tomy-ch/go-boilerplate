@@ -196,6 +196,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryIssuerMismatch)
+			assert.Equal(t, errDiscoveryIssuerMismatch.Error(), err.Error())
 		})
 
 		t.Run("jwks_uri が無い場合は拒否する", func(t *testing.T) {
@@ -215,6 +216,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryUntrustedJWKS)
+			assert.Equal(t, errDiscoveryUntrustedJWKS.Error(), err.Error())
 		})
 
 		t.Run("discovery 応答の jwks_uri が http なら拒否する", func(t *testing.T) {
@@ -226,6 +228,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryInsecureURL)
+			assert.Equal(t, errDiscoveryInsecureURL.Error(), err.Error())
 		})
 
 		t.Run("JSON が不正な場合は拒否する", func(t *testing.T) {
@@ -234,6 +237,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryMalformed)
+			assert.Equal(t, errDiscoveryMalformed.Error(), err.Error())
 		})
 	})
 }
@@ -261,6 +265,17 @@ func Test_requireSecureURL(t *testing.T) {
 		t.Run("allowInsecure でない http は拒否する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, requireSecureURL("http://issuer.example.test/x", false), errDiscoveryInsecureURL)
+		})
+
+		t.Run("解釈できない URL も拒否し、どちらも URL を文に残さない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, rawURL := range []string{"https://issuer.example.test/%zz", "http://issuer.example.test/x"} {
+				err := requireSecureURL(rawURL, false)
+
+				require.ErrorIs(t, err, errDiscoveryInsecureURL)
+				assert.Equal(t, errDiscoveryInsecureURL.Error(), err.Error())
+			}
 		})
 	})
 }

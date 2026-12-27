@@ -144,12 +144,12 @@ func (d *discoveryResolver) fetch(ctx context.Context) (string, error) {
 
 	var doc openidConfiguration
 	if err := json.Unmarshal(resp.Body, &doc); err != nil {
-		return "", xerrors.Join(errDiscoveryMalformed, err)
+		return "", errDiscoveryMalformed
 	}
 
 	// issuer 厳密一致（OpenID Connect Discovery §4.3 MUST）。応答侵害時に別 issuer を信頼させない。
 	if doc.Issuer != d.issuer {
-		return "", xerrors.Wrap(errDiscoveryIssuerMismatch, doc.Issuer)
+		return "", errDiscoveryIssuerMismatch
 	}
 	if strings.TrimSpace(doc.JWKSURI) == "" {
 		return "", errDiscoveryNoJWKSURI
@@ -169,12 +169,8 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 	if allowInsecure {
 		return nil
 	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return xerrors.Join(errDiscoveryInsecureURL, err)
-	}
-	if u.Scheme != "https" {
-		return xerrors.Wrap(errDiscoveryInsecureURL, rawURL)
+	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" {
+		return errDiscoveryInsecureURL
 	}
 	return nil
 }
@@ -183,14 +179,14 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 func (d *discoveryResolver) requireSameOrigin(rawJWKS string) error {
 	iss, err := url.Parse(d.issuer)
 	if err != nil {
-		return xerrors.Join(errDiscoveryUntrustedJWKS, err)
+		return errDiscoveryUntrustedJWKS
 	}
 	j, err := url.Parse(rawJWKS)
 	if err != nil {
-		return xerrors.Join(errDiscoveryUntrustedJWKS, err)
+		return errDiscoveryUntrustedJWKS
 	}
 	if iss.Scheme != j.Scheme || iss.Host != j.Host {
-		return xerrors.Wrap(errDiscoveryUntrustedJWKS, rawJWKS)
+		return errDiscoveryUntrustedJWKS
 	}
 	return nil
 }
