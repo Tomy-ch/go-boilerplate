@@ -17,7 +17,7 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 
 | コンポーネント | 層 | 責務 | 持たないもの |
 | --- | --- | --- | --- |
-| **providers**（`TracerProvider` / `MeterProvider` / `LoggerProvider`） | observability | config でゲートしつつシグナル別に SDK パイプラインを構築 | 送出先ポリシー・ベンダー knob |
+| **providers**（`TracerProvider` / `MeterProvider` / `LoggerProvider`） | observability/provider | config でゲートしつつシグナル別に SDK パイプラインを構築 | 送出先ポリシー・ベンダー knob |
 | **`TracerFactory` / `LayerTracer`** | observability | レイヤー別 span 名前空間 + span イベントの構造化ログ | 業務ロジック |
 | **meter instruments**（`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`） | observability/metrics | meter を所有し型付き記録メソッドを公開 | いつ何を記録するか（所有サブシステムが決める） |
 | **Prometheus collectors**（`buildinfo` / `queue`） | observability | scrape エンドポイントにプロセス/broker 状態を公開 | OTLP push |
@@ -95,15 +95,15 @@ flowchart TD
         OBSCFG["ObservabilityConfig<br/>OBS_* (exporter トグル / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
-        PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
-        LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
+        PROV["provider/provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
+        LOGP["provider/log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["httpclient/: outbound transport + SSRF guard"]
         MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
-        SD["shutdown.go: ProviderShutdowner"]
+        SD["provider/shutdown.go: ProviderShutdowner"]
     end
     subgraph diL["internal/di"]
         DIM["module/observability.go: ObservabilityModule"]
@@ -150,7 +150,7 @@ flowchart TD
     class OBSCFG,PROV,LOGP,TF,HELP,PGX,HC,MET,PROM,SD,DIM,HOOK,CTRL,UC,INFRA,LOGGING,OTLP,SCRAPE done;
 ```
 
-> アプリケーション各層からの依存は常に `observability` へ**内向き**に入る。`observability` 自身は `config` / `system` / `pkg`、`internal/logging`（実装する `TraceExtractor` interface と返す `LogCore` 型）、および OTel SDK に依存する。逆方向は成り立たない — `logging` は `observability` を import しないため、trace ゲートは pull ではなく `TraceExtractor` として注入される。`observability` は `di/lifecycle` を import しない（shutdown は `ProviderShutdowner` で反転）。
+> アプリケーション各層からの依存は常に `observability` へ**内向き**に入る。`observability` 自身は `config` / `system` / `pkg`、`internal/logging`（実装する `TraceExtractor` interface と`observability/provider` が返す `LogCore` 型）、および OTel SDK に依存する。逆方向は成り立たない — `logging` は `observability` を import しないため、trace ゲートは pull ではなく `TraceExtractor` として注入される。`observability` は `di/lifecycle` を import しない（shutdown は `ProviderShutdowner` で反転）。
 
 ### 3.2 metrics の 2 つの出口（これは意図的）
 

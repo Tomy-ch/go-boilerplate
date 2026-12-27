@@ -8,7 +8,7 @@
 |---|---|---|---|
 |`RegisterHTTPServerHooks`|startup probe → provisioner → runner → Echo サーバーの listen|drainer → runner 停止 → provisioner の teardown → Graceful Shutdown|serve インスタンスのライフサイクル。HTTP と登録された全 participant を 1 つの固定順で扱う|
 |`RegisterDBCloseHooks`|—|DB 接続クローズ|シャットダウン時に DB コネクションを安全に閉じる|
-|`RegisterObservabilityShutdownHooks`|—|TracerProvider / MeterProvider のシャットダウン|シャットダウン時に OpenTelemetry プロバイダを flush して解放する|
+|`RegisterObservabilityShutdownHooks`|—|TracerProvider / MeterProvider / LoggerProvider のシャットダウン|シャットダウン時に OpenTelemetry プロバイダを flush して解放する|
 
 ## フロー
 
@@ -73,11 +73,11 @@ participant は通常の fx value group の値（`,soft` ではない — これ
 
 ## RegisterObservabilityShutdownHooks
 
-OpenTelemetry の `TracerProvider` / `MeterProvider` のシャットダウンフックを登録します。
+OpenTelemetry の `TracerProvider` / `MeterProvider` / `LoggerProvider` のシャットダウンフックを登録します。
 
-- **Stop**: `observability.ProviderShutdowner.Shutdown()` を呼び出し、バッファされた span / metric を flush して `TracerProvider` / `MeterProvider` を解放
-- 構築（`observability.NewTracerProvider` / `NewMeterProvider`）はライフサイクル非依存で行われ、シャットダウン登録はこの hook が担う。これにより `observability` パッケージは `di/lifecycle` への依存を持たない
-- 両プロバイダの `Shutdown` を束ねた otel 非依存ハンドル `observability.ProviderShutdowner` を受け取ることで、otel SDK 型を di 層へ漏らさない
+- **Stop**: `provider.ProviderShutdowner.Shutdown()` を呼び出し、バッファされた span / metric / log を flush して各プロバイダを解放
+- 構築（`provider.NewTracerProvider` / `NewMeterProvider` / `NewLoggerProvider`）はライフサイクル非依存で行われ、シャットダウン登録はこの hook が担う。これにより `observability/provider` パッケージは `di/lifecycle` への依存を持たない
+- 3 つのプロバイダの `Shutdown` を束ねた otel 非依存ハンドル `provider.ProviderShutdowner` を受け取ることで、otel SDK 型を di 層へ漏らさない
 
 ## DI 登録例
 

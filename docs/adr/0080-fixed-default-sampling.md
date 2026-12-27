@@ -73,7 +73,7 @@ the full span tree is visible.
 
 - Source: `docs/design/observability.md` §2.2, line 80: "Sampling is the SDK default
   `ParentBased(AlwaysSample)`; it is **not** currently env-configurable."
-- Implementation confirmation: `internal/observability/README.md` §1 `NewTracerProvider`
+- Implementation confirmation: `internal/observability/provider/README.md` `NewTracerProvider`
   ("Uses the SDK default sampler (`ParentBased(AlwaysSample)`); sampling is not currently
   env-configurable").
 - Parent: [ADR-0075](0075-config-driven-observability-gating.md).
