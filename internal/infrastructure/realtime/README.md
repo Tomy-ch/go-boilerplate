@@ -58,7 +58,7 @@ The publisher is an outbox publisher, so its errors are what the relay's dead-le
 
 | failure | class | effect |
 | --- | --- | --- |
-| payload not a `DeliveryEvent`, invalid envelope, `eventId` ≠ outbox `message_id` (`ErrEventIDMismatch`) | `apperror.ErrPermanent` | the row is marked dead and its stream halts at the head (ordering chain, [ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.md)) |
+| payload not a `DeliveryEvent`, invalid or oversized envelope, wakeup that cannot be encoded, `eventId` ≠ outbox `message_id` (`ErrEventIDMismatch`) | `apperror.ErrPermanent` | the row is marked dead and its stream halts at the head (ordering chain, [ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.md)) |
 | `realtime.ErrSequenceConflict` (a different event already at that position) | `ErrPermanent` | same — retrying cannot make the position free |
 | EventLog unreachable / SNS `Publish` failed | `ErrRetryable` (+ `ErrUnavailable`) | `next_attempt_at` advances; the retry re-appends idempotently (same `eventId` ⇒ success) and publishes again — a second wakeup, which is harmless |
 

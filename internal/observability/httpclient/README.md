@@ -18,7 +18,7 @@ of that package.
 |`transport.go`|`HTTPClientTransport` and the order of the transport chain|
 |`propagation.go`|Per-call switch for injecting the trace context|
 |`url_redaction.go`|Keeps the query and the fragment out of the span, not out of the request|
-|`egress_guard.go`|The destination check made at dial time|
+|`egress_guard.go`|The destination check made at dial time, and the connection pools split by it|
 |`outbound.go`|`OutboundHTTPClient`, the client for external SDKs|
 |`test_kit.go`|Transports for tests|
 
@@ -33,6 +33,10 @@ of that package.
   blocked; loopback / private / CGNAT (`100.64.0.0/10`) are blocked **unless** explicitly
   allowed. The reasons are in
   [ADR-0025](../../../docs/adr/0025-egress-ssrf-guard.md).
+- **Two connection pools** — the check runs only when a connection is dialed, so requests that allow
+  private destinations and requests that do not never share a connection.
+- `IsDestinationBlocked(err)` — whether an error is a refusal by the guard. The error also tells the AWS
+  SDK not to retry within the call.
 - `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
   `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to
   untrusted downstreams with `false`).
@@ -45,12 +49,12 @@ of that package.
 that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its own retry and timeouts.
 
 - `allowPrivateNetwork` applies to every request of the client.
-- **Do not build clients with different values from the same transport.** The check runs only when a
-  connection is dialed, so a client that must refuse a destination could reuse a connection that the
-  other client opened.
+  Clients with different values can share one transport.
 - Only `307` and `308` are followed, because they keep the method and the body. Any other `3xx` is
   returned as it is, and so is the redirect that would be the tenth in a row. A redirect target passes
   the same destination check.
+- A redirect to another host removes the same headers as the client that the AWS SDK uses by default.
+  `Test_sensitiveRedirectHeaders` fails when the SDK changes its list.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
 
@@ -68,4 +72,5 @@ package.
 
 - **Redaction vs propagation** — the outbound HTTP transport redacts secrets from the span while leaving the actual request untouched. Assert **both** halves in the same test; asserting only the redaction cannot distinguish it from having mangled the request.
 - **Conditional propagator** — the two directions are not symmetric, and the asymmetry is the contract: `Inject` branches on the flag (suppressed only when it is explicitly false) and needs both sides asserted, because the suppressed branch is the one that silently drops trace continuity; `Extract` delegates unconditionally, so assert the delegation rather than inventing a second branch for it.
-- **Never weaken the guard and run the whole package** — some tests name external and link-local addresses and rely on the guard to stop the connection. To see a test fail, run only the one that calls `guardedDialControl` directly.
+- **Pool separation** — open a connection with a request that allows private destinations, then assert that a request that does not is refused **and** that the server saw no second request. Cover HTTP/1.1 reuse and HTTP/2 multiplexing separately, because HTTP/2 shares a connection that is still in use.
+- **Never weaken the guard and run the whole package** — some tests name external and link-local addresses and rely on the guard to stop the connection. To see a test fail, run only the one that calls `checkDestination` directly.

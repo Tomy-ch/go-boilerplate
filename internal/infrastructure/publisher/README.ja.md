@@ -33,7 +33,7 @@ Usecase 層の `publisher.Publisher` インターフェース（`internal/usecas
 ## 設計方針
 
 - transport retry を無効化する（`MaxAttempts = 1`）: relay の poll ループ自体が at-least-once の retry 本体であるため、substrate 層 retry は二重になる（D10）。再送は relay の次 poll が担う。
-- 非 2xx / transport 失敗は substrate が `apperror` sentinel へ写像し、adapter が relay の dead 判定に要る分類を付け足す: substrate 自身が再試行不可と判定した結果（429 を除く 4xx・追従しないリダイレクト・応答サイズ超過）は `ErrPermanent`、5xx / 429 / transport 失敗は `ErrRetryable`。判定はここにステータス表を写すのではなく `httpclient.RetryableOutcome` から取る。決定的失敗かどうかの一部は substrate 内部にあり、ステータスコードだけからは再現できないため。ctx キャンセルは配送の失敗ではなく停止なので分類しない。
+- 非 2xx / transport 失敗は substrate が `apperror` sentinel へ写像し、adapter が relay の dead 判定に要る分類を付け足す: substrate 自身が再試行不可と判定した結果（429 を除く 4xx・追従しないリダイレクト・応答サイズ超過）は `ErrPermanent`、5xx / 429 / transport 失敗は `ErrRetryable`。判定はここにステータス表を写すのではなく `httpclient.RetryableOutcome` から取る。決定的失敗かどうかの一部は substrate 内部にあり、ステータスコードだけからは再現できないため。この判定と違う扱いをする結果が 1 つある: egress ガードが拒否した宛先（`httpclient.ErrDestinationBlocked`）は、呼び出しの中では再試行しないが、行は `ErrRetryable` とする。DNS の答えや設定は、行に触らずに直せるため（[ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.ja.md)）。ctx キャンセルは配送の失敗ではなく停止なので分類しない。
 - publisher 実装が実際に配送できるチャネルだけを relay できる。この package の実装が `http` 以外のチャネル向けに結線された場合、`VerifyChannel` が relay の起動を失敗させ、運べない substrate へ行が渡らないようにする。`realtime` チャネルは代わりに `internal/infrastructure/realtime` が担い、DI モジュール（`OutboxRelayModule`）がチャネルごとに publisher モジュールを選び、未知のチャネルを拒否する。
 - 非冪等な POST だが、受信側 dedup のため `MessageID` を `Idempotency-Key` として載せ、`AllowRetry` は明示的に `false` とする。
 - trace 伝搬を無効化する（`PropagateTrace = false`）: emit 時に capture した `traceparent` をメッセージヘッダで明示伝搬するため、substrate の自動 inject は抑止する。
