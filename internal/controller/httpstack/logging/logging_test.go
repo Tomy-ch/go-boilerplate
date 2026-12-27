@@ -162,9 +162,8 @@ func TestMiddleware(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				handled := serveHandled(t, func(c *echo.Context) error {
 					for range 3 {
-						if _, err := c.Response().Write([]byte("chunk")); err != nil {
-							return err
-						}
+						_, err := c.Response().Write([]byte("chunk"))
+						require.NoError(t, err)
 						time.Sleep(time.Second)
 					}
 					return nil
@@ -238,9 +237,7 @@ func TestMiddleware(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				handled := serveHandled(t, func(c *echo.Context) error {
-					if err := c.String(http.StatusOK, "partial"); err != nil {
-						return err
-					}
+					require.NoError(t, c.String(http.StatusOK, "partial"))
 					time.Sleep(time.Second)
 					return echo.ErrInternalServerError
 				})
