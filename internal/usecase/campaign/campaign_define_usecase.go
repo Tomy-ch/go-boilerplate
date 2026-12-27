@@ -5,9 +5,12 @@ import (
 	"time"
 
 	"go-boilerplate/internal/domain/campaign"
+	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
+	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -72,13 +75,14 @@ func (u *usecase) DefineCampaign(
 		ScopeKindName:     params.ScopeKind,
 		ScopeTargetID:     params.ScopeTargetID,
 		MinPurchaseAmount: params.MinPurchaseAmount,
-		UsableFrom:        params.UsableFrom,
-		ExpiresAt:         params.CouponExpiresAt,
+		UsableFrom:        ptr.Map(params.UsableFrom, datetime.TruncateToMicrosecond),
+		ExpiresAt:         datetime.TruncateToMicrosecond(params.CouponExpiresAt),
 	})
 	if err != nil {
 		return CampaignView{}, err
 	}
-	if _, _, err = resolveTemplate(template); err != nil {
+	_, scope, err := resolveTemplate(template)
+	if err != nil {
 		return CampaignView{}, err
 	}
 
@@ -90,8 +94,8 @@ func (u *usecase) DefineCampaign(
 	c, err := campaign.New(id, campaign.Attributes{
 		Code:         code,
 		Template:     template,
-		StartsAt:     params.StartsAt,
-		EndsAt:       params.EndsAt,
+		StartsAt:     datetime.TruncateToMicrosecond(params.StartsAt),
+		EndsAt:       datetime.TruncateToMicrosecond(params.EndsAt),
 		TotalLimit:   params.TotalLimit,
 		PerUserLimit: params.PerUserLimit,
 	})
@@ -99,9 +103,36 @@ func (u *usecase) DefineCampaign(
 		return CampaignView{}, err
 	}
 
-	if err = u.campaignRepo.Create(ctx, c); err != nil {
+	err = u.txm.Do(ctx, func(ctx context.Context) error {
+		if serr := u.ensureScopeTargetExists(ctx, scope); serr != nil {
+			return serr
+		}
+
+		return u.campaignRepo.Create(ctx, c)
+	})
+	if err != nil {
 		return CampaignView{}, err
 	}
 
 	return toCampaignView(c), nil
+}
+
+func (u *usecase) ensureScopeTargetExists(ctx context.Context, scope coupon.Scope) error {
+	targetID := scope.TargetID()
+	if targetID == nil {
+		return nil
+	}
+
+	switch scope.Kind() {
+	case coupon.ScopeKindCategory:
+		_, err := u.categoryRepo.FindByID(ctx, *targetID)
+
+		return err
+	case coupon.ScopeKindProduct:
+		_, err := u.productRepo.FindByID(ctx, *targetID)
+
+		return err
+	default:
+		return nil
+	}
 }

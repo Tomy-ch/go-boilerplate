@@ -9,6 +9,7 @@ import (
 	"go.uber.org/mock/gomock" // sample-api:line
 
 	"go-boilerplate/internal/config"                                                 // sample-api:line
+	mock_campaign "go-boilerplate/internal/domain/campaign/mock"                     // sample-api:line
 	mock_cart "go-boilerplate/internal/domain/cart/mock"                             // sample-api:line
 	mock_coupon "go-boilerplate/internal/domain/coupon/mock"                         // sample-api:line
 	mock_inquiry "go-boilerplate/internal/domain/inquiry/mock"                       // sample-api:line
@@ -25,6 +26,7 @@ import (
 	mock_objectstorage "go-boilerplate/internal/usecase/boundary/objectstorage/mock" // sample-api:line
 	mock_rt "go-boilerplate/internal/usecase/boundary/realtime/mock"                 // sample-api:line
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"                       // sample-api:line
+	campaignuc "go-boilerplate/internal/usecase/campaign"                            // sample-api:line
 	couponuc "go-boilerplate/internal/usecase/coupon"                                // sample-api:line
 	mock_couponcommand "go-boilerplate/internal/usecase/coupon/command/mock"         // sample-api:line
 	"go-boilerplate/internal/usecase/healthcheck"
@@ -220,6 +222,45 @@ func Test_provideUserUsecase(t *testing.T) {
 
 			requireNoZeroField(t, got)
 			assert.Equal(t, user.New(deps), got)
+		})
+	})
+}
+
+func Test_provideCampaignUsecase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("集約した依存をすべて渡してキャンペーンのユースケースを構築する", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			deps := campaignuc.Deps{
+				CampaignRepo: mock_campaign.NewMockRepository(ctrl),
+				CouponRepo:   mock_coupon.NewMockRepository(ctrl),
+				ProductRepo:  mock_product.NewMockRepository(ctrl),
+				CategoryRepo: mock_category.NewMockRepository(ctrl),
+				Clock:        mock_clock.NewMockClock(ctrl),
+				Txm:          mock_tx.NewMockManager(ctrl),
+				Authorizer:   mock_authz.NewMockAuthorizer(ctrl),
+				Tracer:       observability.NewNoopTracerFactory(t),
+			}
+			requireNoZeroField(t, deps)
+
+			got := provideCampaignUsecase(campaignUsecaseIn{
+				CampaignRepo: deps.CampaignRepo,
+				CouponRepo:   deps.CouponRepo,
+				ProductRepo:  deps.ProductRepo,
+				CategoryRepo: deps.CategoryRepo,
+				Clock:        deps.Clock,
+				Txm:          deps.Txm,
+				Authorizer:   deps.Authorizer,
+				Tracer:       deps.Tracer,
+			})
+
+			requireNoZeroField(t, got)
+			assert.Equal(t, campaignuc.New(deps), got)
 		})
 	})
 }

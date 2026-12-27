@@ -10,6 +10,10 @@ import (
 	mock_campaign "go-boilerplate/internal/domain/campaign/mock"
 	"go-boilerplate/internal/domain/coupon"
 	mock_coupon "go-boilerplate/internal/domain/coupon/mock"
+	"go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/domain/product/category"
+	mock_category "go-boilerplate/internal/domain/product/category/mock"
+	mock_product "go-boilerplate/internal/domain/product/mock"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
@@ -33,9 +37,14 @@ var (
 	testCouponExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 )
 
+// inTxKey は、トランザクションの中で渡された ctx であることを表す印のキーです。
+type inTxKey struct{}
+
 type testDeps struct {
 	campaignRepo *mock_campaign.MockRepository
 	couponRepo   *mock_coupon.MockRepository
+	productRepo  *mock_product.MockRepository
+	categoryRepo *mock_category.MockRepository
 	clock        *mock_clock.MockClock
 	txm          *mock_tx.MockManager
 	authorizer   *mock_authz.MockAuthorizer
@@ -48,6 +57,8 @@ func newTestUsecase(t *testing.T) (*usecase, *testDeps) {
 	deps := &testDeps{
 		campaignRepo: mock_campaign.NewMockRepository(ctrl),
 		couponRepo:   mock_coupon.NewMockRepository(ctrl),
+		productRepo:  mock_product.NewMockRepository(ctrl),
+		categoryRepo: mock_category.NewMockRepository(ctrl),
 		clock:        mock_clock.NewMockClock(ctrl),
 		txm:          mock_tx.NewMockManager(ctrl),
 		authorizer:   mock_authz.NewMockAuthorizer(ctrl),
@@ -56,12 +67,24 @@ func newTestUsecase(t *testing.T) (*usecase, *testDeps) {
 		tracer:       observability.NewMockUsecaseLayerTracer(t),
 		campaignRepo: deps.campaignRepo,
 		couponRepo:   deps.couponRepo,
+		productRepo:  deps.productRepo,
+		categoryRepo: deps.categoryRepo,
 		clock:        deps.clock,
 		txm:          deps.txm,
 		authorizer:   deps.authorizer,
 	}
 
 	return u, deps
+}
+
+func runInMarkedTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return fn(context.WithValue(ctx, inTxKey{}, true))
+}
+
+func assertInTx(ctx context.Context, t *testing.T) {
+	t.Helper()
+
+	assert.Equal(t, true, ctx.Value(inTxKey{}))
 }
 
 func runInTx(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -167,18 +190,28 @@ func TestNew(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 
-			got, ok := New(
-				mock_campaign.NewMockRepository(ctrl),
-				mock_coupon.NewMockRepository(ctrl),
-				mock_clock.NewMockClock(ctrl),
-				mock_tx.NewMockManager(ctrl),
-				mock_authz.NewMockAuthorizer(ctrl),
-				observability.NewNoopTracerFactory(t),
-			).(*usecase)
+			deps := Deps{
+				CampaignRepo: mock_campaign.NewMockRepository(ctrl),
+				CouponRepo:   mock_coupon.NewMockRepository(ctrl),
+				ProductRepo:  mock_product.NewMockRepository(ctrl),
+				CategoryRepo: mock_category.NewMockRepository(ctrl),
+				Clock:        mock_clock.NewMockClock(ctrl),
+				Txm:          mock_tx.NewMockManager(ctrl),
+				Authorizer:   mock_authz.NewMockAuthorizer(ctrl),
+				Tracer:       observability.NewNoopTracerFactory(t),
+			}
+
+			got, ok := New(deps).(*usecase)
 
 			require.True(t, ok)
-			assert.NotNil(t, got.campaignRepo)
-			assert.NotNil(t, got.couponRepo)
+			assert.NotNil(t, got.tracer)
+			assert.Same(t, deps.CampaignRepo, got.campaignRepo)
+			assert.Same(t, deps.CouponRepo, got.couponRepo)
+			assert.Same(t, deps.ProductRepo, got.productRepo)
+			assert.Same(t, deps.CategoryRepo, got.categoryRepo)
+			assert.Same(t, deps.Clock, got.clock)
+			assert.Same(t, deps.Txm, got.txm)
+			assert.Same(t, deps.Authorizer, got.authorizer)
 		})
 	})
 }
@@ -196,6 +229,7 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			deps.authorizer.EXPECT().
 				Authorize(gomock.Any(), gomock.Any(), authz.ActionCampaignDefine, gomock.Any()).
 				Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 			deps.campaignRepo.EXPECT().
 				Create(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, c *domaincampaign.Campaign) error {
@@ -221,12 +255,116 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			params.Code = "  welcome-2026  "
 
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 			deps.campaignRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			got, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
 
 			require.NoError(t, err)
 			assert.Equal(t, "WELCOME-2026", got.Code)
+		})
+
+		t.Run("適用範囲が商品の場合、対象の存在を確かめてから同じトランザクションで保存する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			targetID := uuidtestkit.NewTestFromSalt(t, "define_target_product")
+			params := newDefineParams(t)
+			params.ScopeKind = "product"
+			params.ScopeTargetID = &targetID
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInMarkedTx)
+			gomock.InOrder(
+				deps.productRepo.EXPECT().FindByID(gomock.Any(), targetID).
+					DoAndReturn(func(ctx context.Context, _ uuid.UUID) (*product.Product, error) {
+						assertInTx(ctx, t)
+
+						return &product.Product{}, nil
+					}),
+				deps.campaignRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(ctx context.Context, _ *domaincampaign.Campaign) error {
+						assertInTx(ctx, t)
+
+						return nil
+					}),
+			)
+
+			got, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			assert.Equal(t, "product", got.ScopeKind)
+			assert.Equal(t, &targetID, got.ScopeTargetID)
+		})
+
+		t.Run("適用範囲がカテゴリの場合、対象の存在を確かめてから同じトランザクションで保存する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			targetID := uuidtestkit.NewTestFromSalt(t, "define_target_category")
+			params := newDefineParams(t)
+			params.ScopeKind = "category"
+			params.ScopeTargetID = &targetID
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInMarkedTx)
+			gomock.InOrder(
+				deps.categoryRepo.EXPECT().FindByID(gomock.Any(), targetID).
+					DoAndReturn(func(ctx context.Context, _ uuid.UUID) (*category.Category, error) {
+						assertInTx(ctx, t)
+
+						return &category.Category{}, nil
+					}),
+				deps.campaignRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(ctx context.Context, _ *domaincampaign.Campaign) error {
+						assertInTx(ctx, t)
+
+						return nil
+					}),
+			)
+
+			got, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			assert.Equal(t, "category", got.ScopeKind)
+			assert.Equal(t, &targetID, got.ScopeTargetID)
+		})
+
+		t.Run("受け取った日時はマイクロ秒未満を切り捨てて保存し、同じ値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			usableFrom := testStartsAt.Add(1999 * time.Nanosecond)
+			params := newDefineParams(t)
+			params.UsableFrom = &usableFrom
+			params.StartsAt = testStartsAt.Add(1999 * time.Nanosecond)
+			params.EndsAt = testStartsAt.Add(2001 * time.Nanosecond)
+			params.CouponExpiresAt = testStartsAt.Add(3001 * time.Nanosecond)
+
+			var saved *domaincampaign.Campaign
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
+			deps.campaignRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *domaincampaign.Campaign) error {
+					saved = c
+
+					return nil
+				})
+
+			got, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			require.NotNil(t, saved.Template().UsableFrom())
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), *saved.Template().UsableFrom())
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), saved.StartsAt())
+			assert.Equal(t, testStartsAt.Add(2*time.Microsecond), saved.EndsAt())
+			assert.Equal(t, testStartsAt.Add(3*time.Microsecond), saved.Template().ExpiresAt())
+			require.NotNil(t, got.UsableFrom)
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), *got.UsableFrom)
+			assert.Equal(t, testStartsAt.Add(time.Microsecond), got.StartsAt)
+			assert.Equal(t, testStartsAt.Add(2*time.Microsecond), got.EndsAt)
+			assert.Equal(t, testStartsAt.Add(3*time.Microsecond), got.CouponExpiresAt)
 		})
 	})
 
@@ -240,8 +378,10 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			deps.authorizer.EXPECT().
 				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(apperror.ErrPermissionDenied)
+			params := newDefineParams(t)
+			params.Code = "SHORT"
 
-			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, newDefineParams(t))
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
@@ -295,11 +435,194 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 
 			u, deps := newTestUsecase(t)
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 			deps.campaignRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(apperror.ErrConflict)
 
 			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, newDefineParams(t))
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
+		})
+
+		t.Run("適用範囲の対象が存在しない場合、保存せずトランザクションの失敗としてNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			targetID := uuidtestkit.NewTestFromSalt(t, "define_missing_target")
+			params := newDefineParams(t)
+			params.ScopeKind = "product"
+			params.ScopeTargetID = &targetID
+
+			var txErr error
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					txErr = fn(ctx)
+
+					return txErr
+				})
+			deps.productRepo.EXPECT().FindByID(gomock.Any(), targetID).Return(nil, apperror.ErrNotFound)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, txErr, apperror.ErrNotFound)
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+		})
+
+		t.Run("適用範囲の対象の確認が障害で失敗した場合、そのエラーを返し保存しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			targetID := uuidtestkit.NewTestFromSalt(t, "define_missing_target")
+			params := newDefineParams(t)
+			params.ScopeKind = "product"
+			params.ScopeTargetID = &targetID
+
+			var txErr error
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					txErr = fn(ctx)
+
+					return txErr
+				})
+			deps.productRepo.EXPECT().FindByID(gomock.Any(), targetID).Return(nil, apperror.ErrInternal)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, txErr, apperror.ErrInternal)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("期間が不正で適用範囲が対象を持つ場合、対象を確かめる前に検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			targetID := uuidtestkit.NewTestFromSalt(t, "define_unchecked_target")
+			params.ScopeKind = "product"
+			params.ScopeTargetID = &targetID
+			params.EndsAt = params.StartsAt
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincampaign.ErrInvalidPeriod)
+		})
+
+		t.Run("配布期間の開始と終了が同じマイクロ秒に収まる場合、検証エラーを返し保存しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			params.EndsAt = params.StartsAt.Add(999 * time.Nanosecond)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincampaign.ErrInvalidPeriod)
+		})
+
+		t.Run("配布期間の終了とクーポンの有効期限が同じマイクロ秒に収まる場合、検証エラーを返し保存しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			params.CouponExpiresAt = params.EndsAt.Add(999 * time.Nanosecond)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincampaign.ErrInvalidCouponExpiresAt)
+		})
+
+		t.Run("クーポンの利用開始と有効期限が同じマイクロ秒に収まる場合、検証エラーを返し保存しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			usableFrom := params.CouponExpiresAt
+			params.UsableFrom = &usableFrom
+			params.CouponExpiresAt = usableFrom.Add(999 * time.Nanosecond)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincampaign.ErrInvalidUsableFrom)
+		})
+	})
+}
+
+func Test_usecase_ensureScopeTargetExists(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("全体の適用範囲は対象を持たないため何も確認しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, _ := newTestUsecase(t)
+			require.NoError(t, u.ensureScopeTargetExists(t.Context(), coupon.NewAllScope()))
+		})
+
+		t.Run("カテゴリの適用範囲はカテゴリを引く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			id := uuidtestkit.NewTestFromSalt(t, "ensure_scope_category")
+			scope, err := coupon.NewCategoryScope(id)
+			require.NoError(t, err)
+
+			deps.categoryRepo.EXPECT().FindByID(gomock.Any(), id).Return(nil, nil)
+
+			require.NoError(t, u.ensureScopeTargetExists(t.Context(), scope))
+		})
+
+		t.Run("商品の適用範囲は商品を引く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			id := uuidtestkit.NewTestFromSalt(t, "ensure_scope_product")
+			scope, err := coupon.NewProductScope(id)
+			require.NoError(t, err)
+
+			deps.productRepo.EXPECT().FindByID(gomock.Any(), id).Return(nil, nil)
+
+			require.NoError(t, u.ensureScopeTargetExists(t.Context(), scope))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("カテゴリが存在しない場合、取得のエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			id := uuidtestkit.NewTestFromSalt(t, "ensure_scope_missing")
+			scope, err := coupon.NewCategoryScope(id)
+			require.NoError(t, err)
+
+			deps.categoryRepo.EXPECT().FindByID(gomock.Any(), id).Return(nil, apperror.ErrNotFound)
+
+			require.ErrorIs(t, u.ensureScopeTargetExists(t.Context(), scope), apperror.ErrNotFound)
+		})
+
+		t.Run("商品が存在しない場合、取得のエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			id := uuidtestkit.NewTestFromSalt(t, "ensure_scope_missing_product")
+			scope, err := coupon.NewProductScope(id)
+			require.NoError(t, err)
+
+			deps.productRepo.EXPECT().FindByID(gomock.Any(), id).Return(nil, apperror.ErrNotFound)
+
+			require.ErrorIs(t, u.ensureScopeTargetExists(t.Context(), scope), apperror.ErrNotFound)
 		})
 	})
 }
