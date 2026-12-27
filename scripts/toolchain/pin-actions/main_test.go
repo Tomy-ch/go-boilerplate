@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1291,15 +1292,20 @@ func Test_githubGet(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
-		t.Run("接続できなければエラーを返す", func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			url := srv.URL
-			srv.Close()
+		t.Run("応答を得られなければステータスを返さずエラーにする", func(t *testing.T) {
+			reached := make(chan struct{}, 1)
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached <- struct{}{}
+				panic(http.ErrAbortHandler)
+			})
 
 			var out payload
-			_, err := githubGet(t.Context(), url, &out)
+			st, err := githubGet(t.Context(), base, &out)
 
-			require.Error(t, err)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Len(t, reached, 1)
+			assert.Zero(t, st)
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
@@ -1416,13 +1422,17 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			base := srv.URL
-			srv.Close()
+			reached := make(chan string, 2)
+			base := githubAPIStub(t, func(_ http.ResponseWriter, r *http.Request) {
+				reached <- r.URL.Path
+				panic(http.ErrAbortHandler)
+			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
 			require.ErrorContains(t, err, "/releases/tags/"+tag)
+			require.Len(t, reached, 1)
+			assert.Contains(t, <-reached, "/releases/tags/"+tag)
 		})
 
 		t.Run("commit の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
@@ -2064,7 +2074,7 @@ func useGitStub(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// githubAPIStub は GitHub API の代わりに応答するテストサーバを立て、その base URL を返す。
+// githubAPIStub は GitHub API の代わりに要求を h に渡すテストサーバを立て、その base URL を返す。
 // keep-alive は無効にする。githubGet が使う http.DefaultClient の接続プールはプロセス共有で、
 // httptest.Server.Close() はそのプールの idle 接続をまとめて閉じるため、接続が残っていると
 // 別の並列サブテストのサーバ終了が進行中のリクエストを切る。
