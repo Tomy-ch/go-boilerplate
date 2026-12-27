@@ -80,31 +80,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        env:
-          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
-
-      - name: Compare git with and without the committer email (trial only)
-        run: |
-          set -uo pipefail
-          probe() {
-            local ref="refs/trial/$1" start email
-            shift
-            start=$(date +%s%3N)
-            env "$@" git update-ref --create-reflog -m trial "${ref}" HEAD
-            echo "${ref}: exit $?, $(( $(date +%s%3N) - start )) ms"
-            email="$(git reflog show --format='%ge' "${ref}" | head -n 1)"
-            if [ "${email}" = 'ci@example.invalid' ]; then
-              echo "  the reflog has the declared email"
-            else
-              echo "  the reflog has another email"
-            fi
-          }
-          probe without-1 -u GIT_COMMITTER_EMAIL
-          probe with-1 GIT_COMMITTER_EMAIL=ci@example.invalid
-          probe without-2 -u GIT_COMMITTER_EMAIL
-          probe with-2 GIT_COMMITTER_EMAIL=ci@example.invalid
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
