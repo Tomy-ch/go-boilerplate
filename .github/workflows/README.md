@@ -170,7 +170,7 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | `trufflehog.yaml` | 15 | measured on pull requests only, where it scans a diff; the weekly run walks the full history and has never completed one to measure |
 | `bearer.yaml` `bearer` | 20 | no completed run to measure, and the scan builds a data-flow model of the whole first-party tree before it reports anything |
 | `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and coverage gates run in their owning workflows |
-| `app-di-startup-check.yaml`, `gen-go-artifacts-check.yaml` | 15 | predate the formula; left as they are, since lowering a working limit only adds risk |
+| `gen-go-artifacts-check.yaml` | 15 | predates the formula; left as it is, since lowering a working limit only adds risk |
 | `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | must outlast the sum of its checks' own limits (20 minutes) plus the setup, or one hang would cut off the checks after it |
 | `claude.yaml`, `go-lint.yaml`, `sample-removal-check.yaml` | 30 | as above; `go-lint` additionally runs golangci-lint with its own timeout disabled, so this is that job's only cutoff |
 | `graphify-extract.yaml` `graphify-extract` | 60 | runs an assistant over however many documents changed, and carries no `--max-turns` for the reason given below, so this is the job's only bound |
@@ -200,10 +200,6 @@ All three rules live in one check rather than three, because they are not three 
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
 |OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
-|App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
-|Job Boot Check|`job-boot-check.yaml`|Run the `cmd` unit tests, then verify the job entrypoint boots and rejects an unknown job|
-|Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|Boot the server, the job, the worker, and the outbox relay on each channel in one job, and run the `cmd` unit tests and the `make worker` argument check. A failed check does not stop the next one; the job summary lists the result of each|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
