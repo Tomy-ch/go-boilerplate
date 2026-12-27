@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -497,17 +498,20 @@ func Test_client_attempt(t *testing.T) {
 		t.Run("ボディの読み取り中に PerAttemptTimeout を超えた場合は失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			profile := DefaultProfile()
-			profile.PerAttemptTimeout = 10 * time.Millisecond
-			var reads atomic.Int32
-			c := newTestClient(t)
-			c.httpClient.Transport = stallingBodyTransport{onRead: func() { reads.Add(1) }}
+			synctest.Test(t, func(t *testing.T) {
+				profile := DefaultProfile()
+				start := time.Now()
+				var reads atomic.Int32
+				c := newTestClient(t)
+				c.httpClient.Transport = stallingBodyTransport{onRead: func() { reads.Add(1) }}
 
-			_, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
+				_, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
 
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.Equal(t, int32(1), reads.Load())
-			assert.Equal(t, attemptFailed, outcome)
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+				assert.Equal(t, int32(1), reads.Load())
+				assert.Equal(t, profile.PerAttemptTimeout, time.Since(start))
+				assert.Equal(t, attemptFailed, outcome)
+			})
 		})
 
 		t.Run("エラーステータスは Response を保ったまま対応するアプリエラーを返す", func(t *testing.T) {
@@ -1091,10 +1095,11 @@ func Test_client_stopByBreaker(t *testing.T) {
 			c := newBudgetClient()
 			require.True(t, c.budget.tryConsume(ds))
 			last := &Response{StatusCode: http.StatusServiceUnavailable}
+			errLast := xerrors.Wrap(apperror.ErrUnavailable, "last attempt")
 
-			resp, err := c.stopByBreaker(ds, 2, last, apperror.ErrUnavailable)
+			resp, err := c.stopByBreaker(ds, 2, last, errLast)
 
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, errLast)
 			require.NotErrorIs(t, err, errCircuitOpen)
 			assert.Same(t, last, resp)
 			assert.InDelta(t, retryBudgetInitialTokens, c.budget.tokens[ds], 1e-9)
@@ -1213,7 +1218,7 @@ func Test_client_sleepBeforeRetry(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
-			sleeper.EXPECT().Sleep(gomock.Any(), time.Second).
+			sleeper.EXPECT().Sleep(ctx, time.Second).
 				DoAndReturn(func(context.Context, time.Duration) error {
 					cancel()
 					return nil
