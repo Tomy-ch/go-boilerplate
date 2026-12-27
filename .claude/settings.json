@@ -254,6 +254,12 @@
       "Bash(make * ai-all)",
       "Bash(make * infra-down *)",
       "Bash(make * ai-infra-down *)",
+      "Bash(make * infra-up *)",
+      "Bash(make * ai-infra-up *)",
+      "Bash(make * serve-build *)",
+      "Bash(make * ai-serve-build *)",
+      "Bash(make * serve-build-clean *)",
+      "Bash(make * ai-serve-build-clean *)",
 
       "Edit(.makefiles/github/operation/**)",
       "Edit(.makefiles/github/setting/**)",
