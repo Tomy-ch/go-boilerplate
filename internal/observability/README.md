@@ -259,6 +259,10 @@ name := observability.BuildSpanName("usecase", "user", "CreateUser")
 // => "usecase.user.CreateUser"
 ```
 
+### 7. ErrorType
+
+Returns the value instrumentation records in the `error.type` attribute for an error, for packages that cannot import OTel.
+
 ## Span / Log Correlation
 
 `LayerTracer` emits **spans only** — it does not write log lines itself. Each span carries

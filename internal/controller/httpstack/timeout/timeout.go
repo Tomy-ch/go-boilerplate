@@ -21,13 +21,17 @@ import (
 // 単一 deadline budget の共有と ContextTimeout を基底に選んだ理由は README を参照してください。
 func Middleware(timeout time.Duration) echo.MiddlewareFunc {
 	return middleware.ContextTimeoutWithConfig(middleware.ContextTimeoutConfig{
-		Timeout: timeout,
-		Skipper: func(c *echo.Context) bool { return streampath.Is(c.Request().URL.Path) },
-		ErrorHandler: func(_ *echo.Context, err error) error {
-			if xerrors.Is(err, context.DeadlineExceeded) {
-				return xerrors.Join(apperror.ErrUnavailable, err)
-			}
-			return err
-		},
+		Timeout:      timeout,
+		Skipper:      func(c *echo.Context) bool { return streampath.Is(c.Request().URL.Path) },
+		ErrorHandler: ConvertError,
 	})
+}
+
+// ConvertError は、[Middleware] が呼び出し元へ返すエラーを返します。
+// deadline 超過なら apperror.ErrUnavailable を加え、それ以外と、リクエストに deadline が設定されていないときは err をそのまま返します。
+func ConvertError(c *echo.Context, err error) error {
+	if _, limited := c.Request().Context().Deadline(); !limited || !xerrors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return xerrors.Join(apperror.ErrUnavailable, err)
 }

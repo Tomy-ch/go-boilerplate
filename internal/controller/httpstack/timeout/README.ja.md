@@ -24,3 +24,4 @@ SSE の stream endpoint（`/v1/streams/{destination}`）は `streampath.Is` で�
 - **Pre** ミドルウェア（priority 2、`uri`=1 の直後）として登録し、deadline が全 `Use`・検証・ハンドラ・DB を覆うようにします（priority が小さいほど先に実行されるため `uri`=1 が先行、`timeout`=2 が直後に続く。`internal/di/server/extension/inbound` 参照）。
 - timeout 値は `ServerConfig.RequestTimeout()` から注入されます。本パッケージ自体は duration を引数で受け取り、フレームワーク設定に非依存です。
 - `ContextTimeout` は deadline 付き `ctx` を供給するだけで、`ctx` を無視するハンドラを強制中断はしません。ハンドラ／ドライバ（pgx, `httpclient`）が `ctx` を尊重することで予算が協調的に enforce されます。
+- `ConvertError` は、このミドルウェアが外へ返すエラーに適用する変換です。トレーシングミドルウェアはこの内側で動き、クライアントが受け取るステータスを記録する必要があるため、公開しています。リクエストに deadline が無いとき（stream endpoint や、このミドルウェアを登録していないとき）は、エラーを変えません。

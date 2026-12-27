@@ -54,6 +54,8 @@ A status outside 400-599 is not treated as an error status and falls through to 
 
 Any unrecognized error is passed to `response.NewHTTPErrorFromAppError()` which maps `apperror` types to HTTP status codes.
 
+`StatusOf(err)` returns the status this normalization resolves, without writing a response or changing `err`, for code that has to know the status before the handler runs.
+
 ## Response Format
 
 All errors are returned as JSON using `response.HTTPErrorResponse`:
