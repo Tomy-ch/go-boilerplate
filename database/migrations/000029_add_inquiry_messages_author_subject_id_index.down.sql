@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS inquiry_messages_author_subject_id_idx;
