@@ -339,6 +339,9 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 		if _, err := c.server.Write(m.raw); err != nil {
 			return
 		}
+		if m.typ == 'd' {
+			c.observeCopyForwarded()
+		}
 		if gate != nil {
 			close(gate.Forwarded)
 		}
@@ -452,10 +455,14 @@ func (c *tapConn) observeClient(typ byte, body []byte) {
 		c.sent++
 	case 'S':
 		c.sent++
-	case 'd':
-		c.copyForwarded = true
-		c.reportCopyData()
 	}
+}
+
+func (c *tapConn) observeCopyForwarded() {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	c.copyForwarded = true
+	c.reportCopyData()
 }
 
 func (c *tapConn) observeServer(typ byte, body []byte) {
@@ -482,7 +489,9 @@ func (c *tapConn) observeServer(typ byte, body []byte) {
 			c.emit(tapKindResult, c.head(), func(e *pgverify.Event) { e.SQLState = errorCode(body) })
 		}
 	case 'Z':
-		c.tap.roundTrips++
+		if !slices.ContainsFunc(c.pending, func(op tapOp) bool { return op.batch <= c.answered && op.sql == poolPing }) {
+			c.tap.roundTrips++
+		}
 		c.pending = c.unanswered(c.pending)
 		c.parsing = c.unanswered(c.parsing)
 		c.answered++

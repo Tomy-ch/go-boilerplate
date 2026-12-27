@@ -158,6 +158,30 @@ func TestPgPoCTap(t *testing.T) {
 			assert.Equal(t, []int{1}, w.Binds())
 		})
 
+		t.Run("pool が貸し出しの前に送る確認は、文にも往復にも数えない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
+			ctx := context.Background()
+			conn, err := env.sqlDB.Conn(ctx)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+			var n int
+			require.NoError(t, conn.QueryRowContext(ctx, "SELECT $1::int4", 1).Scan(&n))
+
+			mark := env.tap.Mark()
+			require.NoError(t, conn.Raw(func(dc any) error {
+				c, ok := dc.(*stdlib.Conn)
+				if !ok {
+					return errNotPgx
+				}
+				return c.Conn().Ping(ctx)
+			}))
+			require.NoError(t, conn.QueryRowContext(ctx, "SELECT $1::int4", 1).Scan(&n))
+			w := env.tap.Since(mark)
+			assert.Equal(t, 1, w.Statements())
+			assert.Equal(t, 1, w.RoundTrips)
+		})
+
 		t.Run("文に埋め込まれた値は、出来事に残らない", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{maxConns: 1})
