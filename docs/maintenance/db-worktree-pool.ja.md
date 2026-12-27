@@ -35,11 +35,20 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 食い違いで識別するため、主 checkout と CI は素通りする。例外は、`.gobp-db-slot` がリースと食い違う
 場合である（この checkout がリースしていないデータベースを宣言しているか、リースしたスロットのものと
 違う名前を書いている）。`make` はこのファイルからデータベース名を決めるため、主 checkout でも失敗する。
-`git` がそもそも答えられない場合も一律には
-扱わない。git 実行ファイルが無い場合（ツールランナーのコンテナ）と、git リポジトリでない場合は
-どちらも worktree ではありえないため素通りする。一方、git リポジトリではあるのに構成を読み取れない
-場合は失敗する — そこでは worktree でないと断定できず、黙ってフォールバックしないことこそが
-このガードの目的だからである。
+`git` がそもそも答えられない場合も一律には扱わない。git リポジトリでない場所は、worktree では
+ありえないため素通りする。一方、git リポジトリなのに `git` が入っていないか構成を読み取れない場合は
+失敗する — そこでは worktree でないと断定できず、黙ってフォールバックしないことこそがこのガードの
+目的だからである。`db-migrate-ci-down` と `db-migrate-ci-down-%` は、`git` の無いツールランナーの
+コンテナの中でも走るため、`--allow-no-git` を渡す。確認は、コンテナを起動したターゲットが既に
+済ませている。
+
+`DB` を受け取るターゲットは、レシピの中でもその名前を確認へ渡し、この checkout が所有する
+データベースのどれかでなければ止まる。前提条件は `make` 1 回につき 1 度しか走らず、`make` は
+`DB_LOCAL` / `DB_TEST` を起動時に決めるため、`make slot-free db-local-reinit` では、どちらもスロットが
+替わったことに気づけない。`slot-*` とデータベースのターゲットは、`make` を分けて実行する。
+対象は、通常の開発用のターゲットと `db-migrate-ci-down`・`db-migrate-ci-down-%` である。
+`db-migrate-ci-up`・`db-seed-ci` と、直接の `go run ./cmd/` は、渡された名前をそのまま使う。CI は
+自分のデータベースを用意するからである。
 
 知っておくべき帰結: worktree では `make slot-acquire` するまで `make go-test` が落ちる。それが狙いで、
 このガードが無かった頃は共有 `test` データベースに対して黙って走っていた。
@@ -50,10 +59,11 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   compose の既定プロジェクト名が変わるため、共有側は明示の固定名に固定する。`make infra-up` で起動し、
   `make serve` / `make job` / `make worker` も冒頭で冪等に呼ぶ。ここでの冪等は非破壊も含む意味で、
   既に動いているコンテナは作り直さずそのまま残す（Caveats 参照）。
-- **app 層** = `APP_PROJECT`。スロット未取得なら `gobp-app-<ディレクトリ名>`、取得時は `gobp-wt-N`。
+- **app 層** = `APP_PROJECT`。スロットを持たない主 checkout では `gobp-app-<ディレクトリ名>`、取得時は `gobp-wt-N`。
   `docker-compose.attach.yaml` を重ね、共有インフラを `host.docker.internal` のホスト公開ポート経由で参照する
   （`DB_HOST` / `ENDPOINT_OTLP` / `ENDPOINT_OBJECT_STORAGE` を実行時 env で上書きする。`loader.go` は
-  実行時 env を `env/.env` より優先する）。
+  実行時 env を `env/.env` より優先する）。スロットを持たないリンク worktree には app のプロジェクトが
+  無い。そこでは `make serve` が起動を断るからである。
 - **スロット N** = 共有 DB 内のデータベース名ペア `wt<N>_local` / `wt<N>_test`（既定 MAX 12 = wt1〜wt12）と、
   スキーマ生成が作り直す使い捨て DB `gen_schema_wt<N>`。スロット取得は**並列作業のための opt-in** で、
   主 checkout には不要だし、データベースを要さない worktree も取らなくてよい。できないのは、
@@ -72,7 +82,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 - **占有情報** = acquire が worktree ルートに `.gobp-db-slot`（gitignore）を書き出す。`make` が
   `-include` して `.makefiles/docker/compose.mk` の既定値を上書きし、全ターゲットへ伝播する:
   - `DB_NAME_LOCAL` / `DB_NAME_TEST` = `wt<N>_local` / `wt<N>_test`（既定 `local` / `test`。host 実行の
-    `go test` は共有 DB の localhost:5432 経由でこの名前の自 worktree DB へ繋ぐ。`internal/config` のテスト設定が参照）。
+    `go test` は共有 DB の localhost:5432 経由でこの名前の自 worktree DB へ繋ぐ。`internal/config` のテスト設定が参照し、
+    テストのターゲットは解決値 `DB_TEST` をここへ入れる。この設定が無視される `APP_ENV` では実行を断る）。
     app コンテナはこのキーを読まない。Realtime の名前と同じく、`db-slot env` が撒く解決値 `DB_LOCAL` を読む
   - `API_HOST_PORT` = `8080+N` / `MOCK_AUTH_HOST_PORT` = `2010+N` / `DLV_HOST_PORT` = `2345+N` /
     `PPROF_HOST_PORT` = `6060+N`（app 層のホスト公開ポートは全てスロット番号で相対化する）
@@ -113,7 +124,9 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   次の 3 つの場合は 0 以外で終了し、やり直せる。誰がスロットを保持しているか判定できないとき（ロック・
   リース・スロットファイルを読めない、またはリースが無いのに app が動いている）は、コンテナ・リース・
   スロットファイルをそのまま残す。コンテナが止まらないときは、リースとスロットファイルを残すので、
-  やり直しは停止から始まる。リースかスロットファイルを削除できないときは、どちらなのかを報告する。
+  やり直しは停止から始まる。リースを解放できないか、スロットファイルを
+  削除できないときは、どちらなのかを報告する。解放し終えたリースのディレクトリが残っただけなら、警告に
+  とどめる。
 - **stale 回収の安全化**: heartbeat が TTL（既定 1800 秒、`GOBP_DB_POOL_TTL`）超過したリースは acquire 時に
   別 worktree が再取得できる（crash した worktree がスロットを握り続けない）。空きスロットを先に取り、stale な
   リースを回収するのは空きが無いときだけである。コンテナや接続はリースより長く残り得るので、空き
@@ -128,7 +141,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 
 ## 使い方
 
-スロットを取らない checkout（主 checkout など）は、そのまま `make serve` すれば共有インフラへ繋がる。
+スロットを取らない主 checkout は、そのまま `make serve` すれば共有インフラへ繋がる。
 
 ```sh
 make serve           # 共有インフラを起動し app を gobp-app-<dir> で起動 → curl localhost:8080
@@ -154,9 +167,9 @@ make slot-free       # スロットだけを解放（データベースは warm 
 make slot-release    # app 停止+イメージ削除 → スロット解放 → worktree 削除
 ```
 
-順序は入れ替えられない。`slot-free` が `.gobp-db-slot` を消すと `SERVE_PROJECT` が失われ、
-`APP_PROJECT` が `gobp-app-<dir>` へフォールバックするため、先に解放すると app の停止が
-別プロジェクトを対象にしてしまう。`git worktree remove` は cwd ごと消すので必ず最後に置く。
+順序は入れ替えられない。`slot-free` が `.gobp-db-slot` を消すと、この worktree の app の
+プロジェクトは無くなるため、先に解放するとイメージが残ってしまう。スロットが無ければ、最初の段階は
+飛ばす。`git worktree remove` は cwd ごと消すので必ず最後に置く。
 未コミット・未追跡ファイルがあれば git が削除を拒否するので、`--force` は付けていない。
 最初の段階はこの確認より先に走るので、後の段階で失敗すると、app は停止しイメージは削除されたままに
 なる。worktree は残り、リースとスロットファイルが残るかは、失敗した段階による。
@@ -180,8 +193,8 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 - **共有インスタンスの blast radius**: 全 checkout が 1 個の Postgres / o11y / オブジェクトストレージを共有する。
   データベースは分離されるため DDL は DB を跨げず、`db-init` / `db-local-reinit` / `db-test-reinit` も
   `DB=local` / `DB=test` の直書きをやめて保持スロットから対象を解決するようになったため、作り直すのは
-  自分のデータベースになる。ただし `DB=` を明示すれば従来どおり上書きでき、他人の所有名かどうかは
-  検査しない。他 checkout を壊しうる経路として残っているのは `make db-reinit DB=<名前>` だけである。
+  自分のデータベースになる。`DB=` を明示しても、これは避けられない。この checkout が
+  所有しない名前は断る。
   `make infra-down` も同様に全 checkout を止める。
 - **テストの並列実行が奪い合うのは容量ではなく接続の確立**: テストが同時に走ると、変更と無関係な
   パッケージが `failed to ping DB` で落ちる一方、`too many clients` は出ない。インスタンスの接続数には
@@ -228,12 +241,13 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   その他 2 つの table。`make realtime-init` が同じ値から作成する）。`docker-compose.attach.yaml` は導出を
   二度書かずにその値を読むだけで、ホスト公開ポートとは違って自前の既定値を持たない——値を要求する
   （`${REALTIME_TOPIC:?…}` と他 2 つ）。スロット未取得のときの名前は `LoadRealtimeBase` が読む埋め込み
-  `env/.env` に既に所有者が居り、`db-slot env` はスロットの有無に関わらず 3 つとも出すため、ここに既定値を
+  `env/.env` に既に所有者が居り、`db-slot env` は 3 つを所有する checkout のすべてに 3 つとも出すため、ここに既定値を
   置けば `env/.env` を直した日にずれる複製になる。値を要求することは、`:-` の既定値が何であるかを
   同時に塞ぐ——空文字の受け皿であり、compose がそれをスロット未取得のときの名前へ置き換えて、この
   worktree にメイン checkout の資源を渡してしまう。したがって `make` を迂回した `docker compose` の
-  呼び出しは、黙ってメイン checkout の名前空間へ合流せず補間段で止まる。スロットを持たない checkout は
-  従来どおり suffix なしの名前のままで、メイン checkout は影響を受けない。
+  呼び出しは、黙ってメイン checkout の名前空間へ合流せず補間段で止まる。スロットを持たない
+  メイン checkout は従来どおり suffix なしの名前のままで、スロットを持たないリンク worktree には
+  どの名前も渡らない。
   table の suffix だけ topic / queue が使う `-` でなく `_` で結合されるのは、`REALTIME_TABLE_SUFFIX` が
   小文字・数字・アンダースコアしか受け付けないためである。
 
@@ -249,7 +263,8 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   衝突なので、それが正しい — が、そのあと relay の head-of-line blocking がその stream を止める。
   そこで **local** データベースを作り直す経路はすべて `make realtime-reset` で終わり、その checkout の
   3 table を落とす — 危険はスロットではなくデータベースに付いて回るので、`slot-acquire` も
-  `db-local-reinit` も `db-init-local` も同じである。`realtime-provision` が次の `make serve` で
+  `db-local-reinit` も `db-init-local` も同じである。`db-reinit DB=<名前>` は渡されたデータベースだけを
+  作り直すので、local には `db-local-reinit` を使う。`realtime-provision` が次の `make serve` で
   作り直す。test データベースには対になる store が無いため、その再作成に reset は付かない。
   衝突し得るのは固定の識別子を持つ stream だけで（subject ごとの stream は再 seed で新しい UUID に
   なる）、この失敗が当たり前ではなく紛らわしいものになっているのはそのためである。
