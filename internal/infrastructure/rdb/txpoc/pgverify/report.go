@@ -46,6 +46,17 @@ var CaseTests = map[string]string{
 	"PG-R02": "TestPgPoCCopyInterrupt",
 	"PG-R03": "TestPgPoCCopyConcurrent",
 	"PG-R04": "TestPgPoCHang",
+	"PG-T01": "TestPgPoCTypes",
+	"PG-T02": "TestPgPoCArrays",
+	"PG-T03": "TestPgPoCDefaults",
+	"PG-T04": "TestPgPoCDBTime",
+	"PG-T05": "TestPgPoCGenerated",
+	"PG-Z01": "TestPgPoCZeroTake",
+	"PG-Z02": "TestPgPoCZeroUpdate",
+	"PG-Z03": "TestPgPoCZeroClaim",
+	"PG-Z04": "TestPgPoCZeroGet",
+	"PG-Z05": "TestPgPoCZeroComplete",
+	"PG-Z06": "TestPgPoCZeroCurrent",
 }
 
 // Report は、照合の結果の全体です。Commit は変更の先頭を、TestedCommit は実際に動かした版を表します。

@@ -115,6 +115,72 @@ func listCopySamples(ctx context.Context, db *gorm.DB, stage string) ([]*model.C
 	return q.CopySample.WithContext(ctx).Where(q.CopySample.Stage.Eq(stage)).Order(q.CopySample.ID.Asc()).Find()
 }
 
+// createProductAtDBTime は、作成と更新の時刻を送らず、DB の既定値に任せて入れます。
+func createProductAtDBTime(ctx context.Context, db *gorm.DB, row *model.Product) error {
+	q := query.Use(db)
+	return q.Product.WithContext(ctx).Omit(q.Product.CreatedAt, q.Product.UpdatedAt).Create(row)
+}
+
+func createSample(ctx context.Context, db *gorm.DB, row *model.TypeSample) error {
+	q := query.Use(db)
+	return q.TypeSample.WithContext(ctx).Create(row)
+}
+
+func createSampleWithoutInteger(ctx context.Context, db *gorm.DB, row *model.TypeSample) error {
+	q := query.Use(db)
+	return q.TypeSample.WithContext(ctx).Omit(q.TypeSample.DefaultInteger).Create(row)
+}
+
+func createSampleWithoutBoolean(ctx context.Context, db *gorm.DB, row *model.TypeSample) error {
+	q := query.Use(db)
+	return q.TypeSample.WithContext(ctx).Omit(q.TypeSample.DefaultBoolean).Create(row)
+}
+
+func createSampleWithoutText(ctx context.Context, db *gorm.DB, row *model.TypeSample) error {
+	q := query.Use(db)
+	return q.TypeSample.WithContext(ctx).Omit(q.TypeSample.DefaultText).Create(row)
+}
+
+func takeSample(ctx context.Context, db *gorm.DB, id uuid.UUID) (*model.TypeSample, error) {
+	q := query.Use(db)
+	return q.TypeSample.WithContext(ctx).Where(q.TypeSample.ID.Eq(id)).Take()
+}
+
+func changeSource(ctx context.Context, db *gorm.DB, id uuid.UUID, source string) error {
+	q := query.Use(db)
+	_, err := q.TypeSample.WithContext(ctx).Where(q.TypeSample.ID.Eq(id)).UpdateSimple(q.TypeSample.Source.Value(source))
+	return err
+}
+
+func changeGenerated(ctx context.Context, db *gorm.DB, id uuid.UUID, value string) error {
+	q := query.Use(db)
+	_, err := q.TypeSample.WithContext(ctx).Where(q.TypeSample.ID.Eq(id)).UpdateSimple(q.TypeSample.SourceUpper.Value(value))
+	return err
+}
+
+func takeKey(ctx context.Context, db *gorm.DB, key string) (*model.IdempotencyKey, error) {
+	q := query.Use(db)
+	return q.IdempotencyKey.WithContext(ctx).
+		Select(q.IdempotencyKey.Status, q.IdempotencyKey.ResponseStatus, q.IdempotencyKey.ResponsePayload, q.IdempotencyKey.RequestFingerprint).
+		Where(q.IdempotencyKey.Scope.Eq(keyScope), q.IdempotencyKey.IdempotencyKey.Eq(key)).Take()
+}
+
+func completeKey(ctx context.Context, db *gorm.DB, key string, status int32, payload []byte) (int64, error) {
+	q := query.Use(db)
+	res, err := q.IdempotencyKey.WithContext(ctx).
+		Where(q.IdempotencyKey.Scope.Eq(keyScope), q.IdempotencyKey.IdempotencyKey.Eq(key), q.IdempotencyKey.Status.Eq("claimed")).
+		UpdateSimple(
+			q.IdempotencyKey.Status.Value("completed"), q.IdempotencyKey.ResponseStatus.Value(status),
+			q.IdempotencyKey.ResponsePayload.Value(payload), q.IdempotencyKey.CompletedAt.SetCol(field.NewTime("", "").Now()),
+		)
+	return res.RowsAffected, err
+}
+
+func takeSequence(ctx context.Context, db *gorm.DB, stream string) (*model.RealtimeStreamSequence, error) {
+	q := query.Use(db)
+	return q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.Eq(stream)).Take()
+}
+
 func newProduct(t *testing.T, n int32, name string) *model.Product {
 	t.Helper()
 	owner, err := uuid.Parse(pgOwnerID)
@@ -134,9 +200,13 @@ func (e *pgEnv) table(name string) string { return pgx.Identifier{e.schema, name
 
 // productRow は、測定の外の接続から見た 1 行の中身です。行が無ければ空の文字列を返します。
 func (e *pgEnv) productRow(ctx context.Context, id uuid.UUID) (string, error) {
+	return e.storedRow(ctx, "products", id)
+}
+
+func (e *pgEnv) storedRow(ctx context.Context, table string, id uuid.UUID) (string, error) {
 	var row string
 	err := e.admin.QueryRow(ctx,
-		"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table("products")+" p WHERE p.id = $1), '')", id.String(),
+		"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table(table)+" p WHERE p.id = $1), '')", id.String(),
 	).Scan(&row)
 	return row, err
 }
@@ -157,9 +227,16 @@ func (e *pgEnv) seedProducts(ctx context.Context, t *testing.T, rows ...*model.P
 	}
 }
 
-// observeWrite は、write を 1 つの tx で実行し、対象の行を 3 つの場所から読みます。
-// write の後に fail を返し、fail が nil なら確定します。
 func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Context, *gorm.DB) error, fail error) writeResult {
+	t.Helper()
+	return e.observeRow(t, "products", id, write, fail)
+}
+
+// observeRow は、write を 1 つの tx で実行し、table の対象の行を 3 つの場所から読みます。
+// write の後に fail を返し、fail が nil なら確定します。
+func (e *pgEnv) observeRow(
+	t *testing.T, table string, id uuid.UUID, write func(context.Context, *gorm.DB) error, fail error,
+) writeResult {
 	t.Helper()
 	ctx := context.Background()
 	var res writeResult
@@ -173,11 +250,11 @@ func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Cont
 			return err
 		}
 		if err := tx.QueryRowContext(ctx,
-			"SELECT COALESCE((SELECT to_jsonb(p)::text FROM products p WHERE p.id = $1), '')", id.String(),
+			"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table(table)+" p WHERE p.id = $1), '')", id.String(),
 		).Scan(&res.inTx); err != nil {
 			return err
 		}
-		if res.outside, err = e.productRow(ctx, id); err != nil {
+		if res.outside, err = e.storedRow(ctx, table, id); err != nil {
 			return err
 		}
 		return fail
@@ -188,13 +265,28 @@ func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Cont
 		require.ErrorIs(t, err, fail)
 	}
 	res.window = e.tap.Since(mark)
-	res.afterward, err = e.productRow(ctx, id)
+	res.afterward, err = e.storedRow(ctx, table, id)
 	require.NoError(t, err)
 	return res
 }
 
-// tapRows は、w の中で part を含む文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
+// tapRows は、w の中で part を含む文が変えた行の数です。その文が 1 つでなければ試験を止めます。
 func tapRows(t *testing.T, w txpoc.PGWindow, part string) int64 {
+	t.Helper()
+	affected := tapResult(t, w, part).RowsAffected
+	require.NotNil(t, affected)
+	return *affected
+}
+
+// tapReturned は、w の中で part を含む文が返した行の数です。その文が 1 つでなければ試験を止めます。
+func tapReturned(t *testing.T, w txpoc.PGWindow, part string) int64 {
+	t.Helper()
+	returned := tapResult(t, w, part).RowsReturned
+	require.NotNil(t, returned)
+	return *returned
+}
+
+func tapResult(t *testing.T, w txpoc.PGWindow, part string) pgverify.Event {
 	t.Helper()
 	var found []pgverify.Event
 	for _, e := range w.Events {
@@ -203,12 +295,7 @@ func tapRows(t *testing.T, w txpoc.PGWindow, part string) int64 {
 		}
 	}
 	require.Len(t, found, 1)
-	if part == selectProduct {
-		require.NotNil(t, found[0].RowsReturned)
-		return *found[0].RowsReturned
-	}
-	require.NotNil(t, found[0].RowsAffected)
-	return *found[0].RowsAffected
+	return found[0]
 }
 
 // tapSQLState は、w の中で PostgreSQL が最後に返したエラーの番号です。無ければ空です。
@@ -256,7 +343,7 @@ func TestPgPoCCrud(t *testing.T) {
 			w := env.tap.Since(mark)
 			got.CreatedAt, got.UpdatedAt = got.CreatedAt.UTC(), got.UpdatedAt.UTC()
 			recordPg(t, "PG-A01/get", pgRecord(formGen, w, map[string]any{
-				"rowsReturned": tapRows(t, w, selectProduct), "valuesMatch": assert.ObjectsAreEqual(want, got),
+				"rowsReturned": tapReturned(t, w, selectProduct), "valuesMatch": assert.ObjectsAreEqual(want, got),
 			}))
 		})
 

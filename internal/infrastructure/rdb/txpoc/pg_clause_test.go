@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
+	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +18,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const formGenClause = "gen+clause"
+const (
+	formGenClause = "gen+clause"
+	keyScope      = "s1"
+)
 
 func nextSequence(ctx context.Context, db *gorm.DB, stream string) (int64, error) {
 	q := query.Use(db)
@@ -31,6 +36,20 @@ func nextSequence(ctx context.Context, db *gorm.DB, stream string) (int64, error
 		clause.Returning{Columns: []clause.Column{{Name: "last_sequence"}}},
 	).Create(row)
 	return row.LastSequence, err
+}
+
+// claimKey は、冪等キーを登録し、登録できたかを返します。同じ scope とキーの行があれば、何も入れずに false を返します。
+func claimKey(ctx context.Context, db *gorm.DB, key string) (bool, error) {
+	q := query.Use(db)
+	row := &model.IdempotencyKey{
+		Scope: keyScope, IdempotencyKey: key, RequestMethod: "POST", RequestPath: "/samples", RequestFingerprint: []byte{1},
+		Status: "claimed", ExpiresAt: time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}
+	err := q.IdempotencyKey.WithContext(ctx).Omit(q.IdempotencyKey.ID, q.IdempotencyKey.CreatedAt).Clauses(
+		clause.OnConflict{OnConstraint: "idempotency_keys_scope_key_unique", DoNothing: true},
+		clause.Returning{Columns: []clause.Column{{Name: "id"}}},
+	).Create(row)
+	return row.ID != uuid.UUID{}, err
 }
 
 // inTx は、fn を 1 つの tx で実行します。
