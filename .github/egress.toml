@@ -444,9 +444,6 @@ extra = [
   "pkg-containers.githubusercontent.com",
 ]
 
-[job."trivy-fs.yaml:trivy-license"]
-classes = ["mise"]
-
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["mise"]
 extra = [
