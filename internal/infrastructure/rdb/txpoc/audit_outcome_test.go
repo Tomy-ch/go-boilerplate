@@ -60,6 +60,9 @@ func auditCommitRejected(t *testing.T) {
 
 	require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
+	var kept int
+	require.NoError(t, env.admin.QueryRow(context.Background(), "SELECT count(*) FROM "+env.table("commit_probe")).Scan(&kept))
+	assert.Zero(t, kept)
 	env.shutdown(t)
 	env.verify(t, sec.Record(decisionOf(err), nil, nil))
 }
@@ -124,6 +127,7 @@ func auditRollbackResponseLost(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, errBusiness)
+	waitClosed(t, d.Held, "ROLLBACK の応答")
 	close(d.Release)
 	env.shutdown(t)
 	env.verify(t, sec.Record(decisionOf(err), env.outbox(t, key), nil))
@@ -185,6 +189,7 @@ func auditCanceledWhileWaiting(t *testing.T) {
 	err = receiveError(t, done)
 
 	require.ErrorIs(t, err, apperror.ErrCanceled)
+	assert.Equal(t, int64(1), env.measured.Stats().CanceledAcquireCount())
 	require.NoError(t, held.Close())
 	env.shutdown(t)
 	env.verify(t, sec.Record(decisionOf(err), nil, nil))

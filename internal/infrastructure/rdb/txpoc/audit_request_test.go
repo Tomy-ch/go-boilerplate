@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,10 +75,10 @@ func auditConcurrentRequests(t *testing.T) {
 		}()
 	}
 	open := 0
-	assert.Eventually(t, func() bool {
+	for ctx.Err() == nil && open != concurrentRequests {
+		time.Sleep(20 * time.Millisecond)
 		open = env.openTransactions(t)
-		return open == concurrentRequests
-	}, 20*time.Second, 20*time.Millisecond)
+	}
 	close(release)
 
 	decisions := make([]string, 0, concurrentRequests)

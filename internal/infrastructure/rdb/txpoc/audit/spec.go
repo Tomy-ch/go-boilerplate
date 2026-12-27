@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -14,8 +15,12 @@ const (
 	unspecifiedConn = 0
 )
 
-// ErrInvalidSpec は、期待値のファイルが照合に使えないことを示します。
-var ErrInvalidSpec = xerrors.New("invalid audit expectations")
+var (
+	// ErrInvalidSpec は、期待値のファイルが照合に使えないことを示します。
+	ErrInvalidSpec = xerrors.New("invalid audit expectations")
+
+	errTrailingData = xerrors.New("unexpected data after the JSON value")
+)
 
 // Spec は、手で固定した期待値です。
 type Spec struct {
@@ -159,5 +164,11 @@ func decodeRecord(b []byte) (Record, error) {
 func decodeStrict(b []byte, out any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	return dec.Decode(out)
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
+		return errTrailingData
+	}
+	return nil
 }

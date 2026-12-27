@@ -190,7 +190,7 @@ func taggedContext() context.Context {
 func newMechEnv(t *testing.T) (*pocEnv, *mechRecorder) {
 	t.Helper()
 	rec := &mechRecorder{}
-	return newPocEnv(t, envOptions{maxConns: 1, tracer: rec, statementLog: rec.onNotice}), rec
+	return newPocEnv(t, envOptions{maxConns: 1, tracer: rec, statementLog: rec.onNotice, quiet: true}), rec
 }
 
 func (e *pocEnv) withPgxConn(ctx context.Context, fn func(*pgx.Conn) error) error {
@@ -499,16 +499,17 @@ func mechMarker(t *testing.T) {
 	t.Parallel()
 	env, rec := newMechEnv(t)
 	ctx := taggedContext()
+	values := env.canaries(t, auditMarker)
 	rec.reset()
 
 	exec := func(db driver.DatabaseDriver, sql string, args ...any) error {
 		_, err := db.Exec(ctx, sql, args...)
 		return err
 	}
-	require.NoError(t, exec(env.measured, "SELECT '"+auditMarker+"'"))
-	require.NoError(t, exec(env.measured, "SELECT $1::text", auditMarker))
-	require.Error(t, exec(env.measured, "SELECT ($1::text)::int", auditMarker))
-	require.Error(t, exec(env.measured, "SELEC '"+auditMarker+"'"))
+	require.NoError(t, exec(env.measured, "SELECT '"+values.raw+"'"))
+	require.NoError(t, exec(env.measured, "SELECT $1::text", values.bind))
+	require.Error(t, exec(env.measured, "SELECT ($1::text)::int", values.failure))
+	require.Error(t, exec(env.measured, "SELEC '"+values.raw+"'"))
 
 	statements := map[string]int{}
 	for _, e := range rec.snapshot() {
@@ -516,7 +517,7 @@ func mechMarker(t *testing.T) {
 			statements[e.sql]++
 		}
 	}
-	assert.Equal(t, 1, statements["SELECT '"+auditMarker+"'"])
+	assert.Equal(t, 1, statements["SELECT '"+values.raw+"'"])
 	assert.Equal(t, 1, statements["SELECT $1::text"])
 	recordEvidence(t, "M-11", map[string]any{"statements": len(statements)})
 }
@@ -555,10 +556,11 @@ func mechBatchPrepareFailedMetrics(t *testing.T) {
 
 	require.Error(t, closeErr)
 	rendered := metrics.Render(t)
-	errorCount := sumOf(t, batchErrorCount, rendered)
-	assert.Positive(t, errorCount)
+	errorCount, durations := sumOf(t, batchErrorCount, rendered), sumOf(t, batchDurationCount, rendered)
+	assert.Equal(t, 2, errorCount)
+	assert.Equal(t, 2, durations)
 	recordEvidence(t, "M-12", map[string]any{
-		"batchErrors": errorCount, "batchDurations": sumOf(t, batchDurationCount, rendered),
+		"batchErrors": errorCount, "batchDurations": durations,
 	})
 }
 
@@ -577,9 +579,11 @@ func mechCopyPrepareFailedSpan(t *testing.T) {
 	require.Error(t, copyErr)
 	rendered := spans.Render()
 	started := len(copySpan.FindAllString(rendered, -1))
+	unfinished, durations := len(unfinishedCopySpan.FindAllString(rendered, -1)), sumOf(t, copyDurationCount, metrics.Render(t))
 	assert.Equal(t, 1, started)
+	assert.Equal(t, 1, unfinished)
+	assert.Equal(t, 0, durations)
 	recordEvidence(t, "M-13", map[string]any{
-		"copySpans": started, "unfinishedCopySpans": len(unfinishedCopySpan.FindAllString(rendered, -1)),
-		"copyDurations": sumOf(t, copyDurationCount, metrics.Render(t)),
+		"copySpans": started, "unfinishedCopySpans": unfinished, "copyDurations": durations,
 	})
 }

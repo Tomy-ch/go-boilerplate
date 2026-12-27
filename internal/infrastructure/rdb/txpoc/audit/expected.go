@@ -81,6 +81,7 @@ func expectedPrepare(shapes map[string]string, base Event, op OpSpec) []item {
 	event := expectedEvent(e)
 	span := spanItem(Span{OpSeq: op.OpSeq, Kind: SpanPrepare, Parent: ParentOp, Ended: true})
 	event.optional, span.optional = optional, optional
+	event.pair, span.pair = &span.key, &event.key
 	return []item{event, span}
 }
 

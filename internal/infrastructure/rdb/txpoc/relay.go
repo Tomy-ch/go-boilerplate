@@ -50,11 +50,12 @@ type Command int
 // Action は、中継が指示を受けた文をどう扱うかです。
 type Action int
 
-// Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Delivered は保留した応答を
-// 渡し終えたときに閉じられます。nil のチャネルは閉じません。
+// Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Held はサーバーの応答を受け取って
+// 保留したとき、Delivered は保留した応答を渡し終えたときに閉じられます。nil のチャネルは閉じません。
 type Directive struct {
 	Action    Action
 	Reached   chan struct{}
+	Held      chan struct{}
 	Release   chan struct{}
 	Delivered chan struct{}
 }
@@ -366,6 +367,7 @@ func (p *pump) serverToClient() {
 			var d *Directive
 			select {
 			case d = <-p.hold:
+				signal(d.Held)
 				<-d.Release
 			default:
 			}

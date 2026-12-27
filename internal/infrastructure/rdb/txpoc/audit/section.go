@@ -25,10 +25,11 @@ const (
 
 var _ retry.Sleeper = AttemptSleeper{}
 
-// SpanProbe は、ctx の span を読む口です。ID は span が無ければ空文字を返します。
+// SpanProbe は、ctx の span を読む口です。ID は span が無ければ空文字を返します。Parent は、ctx の span に実際に記録された親の ID です。
 // BatchQueries は、ctx の span を直接の親とする Batch の文の span を開始順に並べ、それぞれが終了したかを返します。
 type SpanProbe struct {
 	ID           func(context.Context) string
+	Parent       func(context.Context) string
 	Recording    func(context.Context) bool
 	BatchQueries func(context.Context) []bool
 }
@@ -74,7 +75,7 @@ type batchProgress struct {
 	spans      []Span
 	next       int
 	broken     bool
-	rejected   bool
+	reported   bool
 	closing    int
 }
 
@@ -87,6 +88,15 @@ type tracedSpan struct {
 	id        string
 	parent    string
 	recording func() bool
+}
+
+// OperationOf は、ctx が持つ操作の区間の ID と番号を返します。操作が無ければ ok は false です。
+func OperationOf(ctx context.Context) (string, int, bool) {
+	op, _ := ctx.Value(operationKey{}).(*operation)
+	if op == nil {
+		return "", 0, false
+	}
+	return op.base.SubCaseID, op.base.OpSeq, true
 }
 
 // Sleep は、Inner の待機が最後まで終わったときだけ、試行番号を進めます。
@@ -255,6 +265,13 @@ func (s *Section) executed(op *operation, sql string) bool {
 	return true
 }
 
+func (s *Section) expectsNext(op *operation, sql string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := op.batch
+	return b != nil && b.next < len(b.statements) && b.statements[b.next].wire == sql
+}
+
 func (s *Section) finishBatchQuery(op *operation, tag pgconn.CommandTag, err error, spans []bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,9 +286,10 @@ func (s *Section) finishBatchQuery(op *operation, tag pgconn.CommandTag, err err
 			OpSeq: base.OpSeq, BatchSeq: base.BatchSeq, Kind: SpanBatchQuery, Parent: ParentOp, Ended: ended,
 		})
 	}
+	lost := len(s.lost)
 	result := s.conclude(base, tag, err)
 	b.broken = err != nil
-	b.rejected = result.SQLState != ""
+	b.reported = result.SQLState != "" || len(s.lost) > lost
 }
 
 func (s *Section) finish(op *operation, tag pgconn.CommandTag, err error) {
@@ -303,7 +321,7 @@ func (s *Section) settle(op *operation, tag pgconn.CommandTag, err error) {
 }
 
 func (s *Section) settleBatch(op *operation, err error) {
-	if op.batch.rejected {
+	if op.batch.reported {
 		result := op.base
 		result.Kind = KindResult
 		result.Outcome, result.SQLState, _ = outcomeOf(err)

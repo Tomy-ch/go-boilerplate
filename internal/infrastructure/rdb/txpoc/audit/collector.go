@@ -25,15 +25,17 @@ type DriverTracer interface {
 	pgxpool.AcquireTracer
 }
 
-// Health は、接続の確認（Setups・Pings）と、記録の異常の件数です。Unassigned・UnmatchedNotices・UnlistedShapes のどれかが 0 でなければ、
-// 記録は使えません。PrepareMismatch は、準備が「引数のある文をその接続で初めて使うときだけ 1 回」に合わなかった数です。
+// Health は、接続の確認（Setups・SetupNotices・Pings）と、記録の異常の件数です。Unassigned・UnmatchedNotices・UnlistedShapes・
+// BatchMismatch のどれかが 0 でなければ、記録は使えません。BatchMismatch は、Batch の結果の通知が次の文のものでなかった数です。PrepareMismatch は、準備が「引数のある文をその接続で初めて使うときだけ 1 回」に合わなかった数です。
 // Batch と COPY が裏で行う準備は届かないので、それらと同じ文を使う接続では意味を持ちません。
 type Health struct {
 	Setups           int
+	SetupNotices     int
 	Pings            int
 	Unassigned       int
 	UnmatchedNotices int
 	UnlistedShapes   int
+	BatchMismatch    int
 	PrepareMismatch  int
 }
 
@@ -45,7 +47,7 @@ type Collector struct {
 	probe     SpanProbe
 	shapes    map[string]bool
 	setup     map[string]bool
-	observers []string
+	observers func() []string
 
 	mu      sync.Mutex
 	stopped bool
@@ -54,11 +56,12 @@ type Collector struct {
 }
 
 // Options は、Collector の構成です。Shapes は記録してよい文、Setup は接続を貸し出す前に流す確認の文です。
+// Observers は、区間を始めるときに、実際に接続に付いている観測器の名前を返します。
 type Options struct {
 	Probe     SpanProbe
 	Shapes    []string
 	Setup     []string
-	Observers []string
+	Observers func() []string
 }
 
 type connection struct {
@@ -91,7 +94,7 @@ func NewCollector(inner DriverTracer, opts Options) *Collector {
 // WithCase は、区間を始め、それを載せた ctx を返します。要求の親の span は、ctx が持つものとします。
 func (c *Collector) WithCase(ctx context.Context, caseID, subCaseID string) (context.Context, *Section) {
 	sec := &Section{
-		caseID: caseID, subCaseID: subCaseID, observers: c.observers, rootSpanID: c.probe.ID(ctx),
+		caseID: caseID, subCaseID: subCaseID, observers: c.observers(), rootSpanID: c.probe.ID(ctx),
 		attempt: 1, conns: map[*pgconn.PgConn]int{},
 	}
 	return context.WithValue(ctx, sectionKey{}, sec), sec
@@ -127,6 +130,7 @@ func (c *Collector) OnNotice(conn *pgconn.PgConn, n *pgconn.Notice) {
 	case m[1] == pingSQL:
 		c.health.Pings++
 	case !cn.lent && c.setup[m[1]]:
+		c.health.SetupNotices++
 	case cn.current != nil && cn.current.section.executed(cn.current, m[1]):
 	default:
 		c.health.UnmatchedNotices++
@@ -146,8 +150,8 @@ func (c *Collector) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Pool, dat
 // TraceQueryStart は、呼び出しを記録し、包んだ tracer の開始を呼びます。
 func (c *Collector) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	op, shape := c.begin(ctx, conn.PgConn(), data)
-	parent := c.probe.ID(ctx)
-	return c.attach(c.DriverTracer.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: shape}), op, parent)
+	before := c.probe.ID(ctx)
+	return c.attach(c.DriverTracer.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: shape}), op, before)
 }
 
 // TraceQueryEnd は、結果を記録し、包んだ tracer の終了を、エラーの写しで呼びます。
@@ -177,8 +181,8 @@ func (c *Collector) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pg
 	if op != nil {
 		op.section.queue(op, statements)
 	}
-	parent := c.probe.ID(ctx)
-	return c.attach(c.DriverTracer.TraceBatchStart(ctx, conn, pgx.TraceBatchStartData{Batch: redacted}), op, parent)
+	before := c.probe.ID(ctx)
+	return c.attach(c.DriverTracer.TraceBatchStart(ctx, conn, pgx.TraceBatchStartData{Batch: redacted}), op, before)
 }
 
 // TraceBatchQuery は、Batch の次の文の結果を記録し、包んだ tracer を、引数を除いた写しで呼びます。
@@ -188,6 +192,9 @@ func (c *Collector) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pg
 		SQL: c.shapeOf(data.SQL), CommandTag: data.CommandTag, Err: RedactError(data.Err), ReadStartTime: data.ReadStartTime,
 	})
 	if op, _ := ctx.Value(operationKey{}).(*operation); op != nil {
+		if !op.section.expectsNext(op, data.SQL) {
+			c.countBatchMismatch()
+		}
 		op.section.finishBatchQuery(op, data.CommandTag, data.Err, c.probe.BatchQueries(ctx)[before:])
 	}
 }
@@ -215,8 +222,8 @@ func (c *Collector) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, data
 		op.copying = true
 		op.section.mu.Unlock()
 	}
-	parent := c.probe.ID(ctx)
-	return c.attach(c.DriverTracer.TraceCopyFromStart(ctx, conn, data), op, parent)
+	before := c.probe.ID(ctx)
+	return c.attach(c.DriverTracer.TraceCopyFromStart(ctx, conn, data), op, before)
 }
 
 // TraceCopyFromEnd は、COPY の結果を記録し、包んだ tracer の終了を呼びます。
@@ -229,13 +236,17 @@ func (c *Collector) TraceCopyFromEnd(ctx context.Context, conn *pgx.Conn, data p
 }
 
 // TracePrepareStart は、包んだ tracer の開始を呼びます。一覧に無い文は、固定の文字列に置き換えます。
+// 操作の外で直接呼ばれた準備は記録できないので、Unassigned に数えます。
 func (c *Collector) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx.TracePrepareStartData) context.Context {
+	if _, inside := ctx.Value(operationKey{}).(*operation); !inside {
+		c.countUnassigned()
+	}
 	shape := c.shapeOf(data.SQL)
-	parent := c.probe.ID(ctx)
+	before := c.probe.ID(ctx)
 	ctx = c.DriverTracer.TracePrepareStart(ctx, conn, pgx.TracePrepareStartData{SQL: shape})
 	if op, _ := ctx.Value(operationKey{}).(*operation); op != nil {
 		op.section.mu.Lock()
-		if span := c.spanOf(ctx, parent); span != nil {
+		if span := c.spanOf(ctx, before); span != nil {
 			op.prepares = append(op.prepares, span)
 		}
 		op.section.mu.Unlock()
@@ -289,10 +300,10 @@ func (c *Collector) assign(ctx context.Context, conn *pgconn.PgConn, wire, shape
 	return op
 }
 
-func (c *Collector) attach(ctx context.Context, op *operation, parent string) context.Context {
+func (c *Collector) attach(ctx context.Context, op *operation, before string) context.Context {
 	if op != nil {
 		op.section.mu.Lock()
-		op.span = c.spanOf(ctx, parent)
+		op.span = c.spanOf(ctx, before)
 		op.section.mu.Unlock()
 	}
 	return context.WithValue(ctx, operationKey{}, op)
@@ -316,6 +327,18 @@ func (c *Collector) checkPrepares(conn *pgconn.PgConn, op *operation) {
 	c.health.PrepareMismatch += one(prepared != want)
 }
 
+func (c *Collector) countUnassigned() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.health.Unassigned += one(!c.stopped)
+}
+
+func (c *Collector) countBatchMismatch() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.health.BatchMismatch++
+}
+
 func (c *Collector) shapeOf(sql string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -335,12 +358,12 @@ func (c *Collector) connectionOf(conn *pgconn.PgConn) *connection {
 	return cn
 }
 
-func (c *Collector) spanOf(ctx context.Context, parent string) *tracedSpan {
+func (c *Collector) spanOf(ctx context.Context, before string) *tracedSpan {
 	id := c.probe.ID(ctx)
-	if id == parent || !c.probe.Recording(ctx) {
+	if id == before || !c.probe.Recording(ctx) {
 		return nil
 	}
-	return &tracedSpan{id: id, parent: parent, recording: func() bool { return c.probe.Recording(ctx) }}
+	return &tracedSpan{id: id, parent: c.probe.Parent(ctx), recording: func() bool { return c.probe.Recording(ctx) }}
 }
 
 func copyStatement(data pgx.TraceCopyFromStartData) string {

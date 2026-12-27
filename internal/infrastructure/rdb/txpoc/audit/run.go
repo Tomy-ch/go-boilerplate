@@ -28,6 +28,9 @@ const (
 )
 
 var (
+	// ErrDuplicatedRecord は、同じ区間の記録がすでに書かれていることを示します。
+	ErrDuplicatedRecord = xerrors.New("duplicated audit record")
+
 	// ErrInvalidID は、区間の ID がファイル名に使えない形であることを示します。
 	ErrInvalidID = xerrors.New("invalid audit record id")
 
@@ -60,7 +63,8 @@ type VerifiedRecord struct {
 }
 
 // Write は、r を dir/<CaseID>-<SubCaseID>.json に書きます。
-// どちらかの ID が空か、ASCII の英数字以外を含めば ErrInvalidID を返し、何も書きません。
+// どちらかの ID が空か、ASCII の英数字以外を含めば ErrInvalidID を、同じ区間のファイルがすでにあれば
+// ErrDuplicatedRecord を返し、何も書きません。
 func Write(files pkgfs.FS, dir string, r Record) error {
 	if !idPattern.MatchString(r.CaseID) || !idPattern.MatchString(r.SubCaseID) {
 		return ErrInvalidID
@@ -69,11 +73,18 @@ func Write(files pkgfs.FS, dir string, r Record) error {
 	if err != nil {
 		return xerrors.Wrap(err, "failed to marshal record")
 	}
-	return files.WriteFile(filepath.Join(dir, r.CaseID+"-"+r.SubCaseID+".json"), b, filePerm)
+	name := filepath.Join(dir, r.CaseID+"-"+r.SubCaseID+".json")
+	switch _, err := files.ReadFile(name); {
+	case err == nil:
+		return xerrors.Wrap(ErrDuplicatedRecord, name)
+	case !xerrors.Is(err, fs.ErrNotExist):
+		return xerrors.Wrap(err, "failed to look for an earlier record")
+	}
+	return files.WriteFile(name, b, filePerm)
 }
 
 // Run は、auditpocverify の本体です。args は期待値、記録のフォルダ、出力先です。
-// 記録に DB のパスワードと接続文字列が無く、照合もすべて一致したときだけ出力を書きます。Stderr に観測した値は出しません。
+// 記録にも出力にも DB のパスワードと接続文字列が無く、照合もすべて一致したときだけ出力を書きます。Stderr に観測した値は出しません。
 func Run(args []string, env Env) int {
 	if len(args) != runArgs {
 		return env.fail(ExitUsage, "usage: auditpocverify <expectations.json> <raw-dir> <verified.json>")
@@ -90,7 +101,8 @@ func Run(args []string, env Env) int {
 	if err != nil {
 		return env.fail(ExitFailure, "failed to read records")
 	}
-	if containsAny(sources, []string{env.Getenv("DB_PASSWORD"), "postgres://", "postgresql://"}) {
+	secrets := []string{env.Getenv("DB_PASSWORD"), "postgres://", "postgresql://"}
+	if containsAny(sources, secrets) {
 		return env.fail(ExitSecret, "secret found in records")
 	}
 	records := make([]Record, 0, len(sources))
@@ -108,12 +120,19 @@ func Run(args []string, env Env) int {
 		}
 		return ExitViolation
 	}
-	out, err := json.MarshalIndent(newVerified(spec, expectations, env.Getenv("GITHUB_SHA"), records), "", "  ")
+	return env.writeVerified(args[2], newVerified(spec, expectations, env.Getenv("GITHUB_SHA"), records), secrets)
+}
+
+func (e Env) writeVerified(name string, v Verified, secrets []string) int {
+	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return env.fail(ExitFailure, "failed to marshal verified records")
+		return e.fail(ExitFailure, "failed to marshal verified records")
 	}
-	if err := env.Files.WriteFile(args[2], out, filePerm); err != nil {
-		return env.fail(ExitFailure, "failed to write verified records")
+	if containsAny([][]byte{out}, secrets) {
+		return e.fail(ExitSecret, "secret found in verified records")
+	}
+	if err := e.Files.WriteFile(name, out, filePerm); err != nil {
+		return e.fail(ExitFailure, "failed to write verified records")
 	}
 	return ExitOK
 }

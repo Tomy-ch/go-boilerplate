@@ -16,6 +16,7 @@ const (
 	ReasonCaseDuplicated            = "caseDuplicated"
 	ReasonCaseUnexpected            = "caseUnexpected"
 	ReasonObserverMissing           = "observerMissing"
+	ReasonObserverUnexpected        = "observerUnexpected"
 	ReasonEventMissing              = "eventMissing"
 	ReasonEventDuplicated           = "eventDuplicated"
 	ReasonEventUnexpected           = "eventUnexpected"
@@ -98,6 +99,7 @@ type item struct {
 	key      itemKey
 	fields   map[string]any
 	optional bool
+	pair     *itemKey
 }
 
 // Verify は、records を spec と照合し、見つけた食い違いをすべて返します。
@@ -138,8 +140,14 @@ func verifyRecord(spec Spec, sub SubCaseSpec, r Record) []Violation {
 			found = append(found, Violation{Reason: ReasonObserverMissing, Detail: o})
 		}
 	}
-	found = append(found, compareItems(expectedItems(spec.Shapes, sub), observedItems(r))...)
-	found = append(found, checkOrder(r.Events)...)
+	if slices.ContainsFunc(r.Observers, func(o string) bool { return !slices.Contains(spec.RequiredObservers, o) }) {
+		found = append(found, Violation{Reason: ReasonObserverUnexpected})
+	}
+	differences := compareItems(expectedItems(spec.Shapes, sub), observedItems(r))
+	if len(differences) == 0 {
+		differences = checkOrder(r.Events)
+	}
+	found = append(found, differences...)
 	if r.Decision != sub.Decision {
 		found = append(found, Violation{Reason: ReasonDecision})
 	}
@@ -166,15 +174,17 @@ func sameFacts(a, b map[string]any) bool {
 
 func compareItems(expected, observed []item) []Violation {
 	byKey := map[itemKey][]item{}
+	present := map[itemKey]bool{}
 	for _, o := range observed {
 		byKey[o.key] = append(byKey[o.key], o)
+		present[o.key] = true
 	}
 	var found []Violation
 	for _, e := range expected {
 		names := groupReasons[e.key.group]
 		got := byKey[e.key]
 		switch {
-		case len(got) == 0 && !e.optional:
+		case len(got) == 0 && (!e.optional || e.pair != nil && present[*e.pair]):
 			found = append(found, e.key.violation(names.missing, e.key.kind))
 		case len(got) > 1:
 			found = append(found, e.key.violation(names.duplicated, e.key.kind))
@@ -220,19 +230,27 @@ func differingFields(expected, observed map[string]any) []string {
 func checkOrder(events []Event) []Violation {
 	var found []Violation
 	seen := map[int]bool{}
-	called := map[position]int{}
+	called, finished := map[position]int{}, map[position]int{}
 	for _, e := range events {
 		if seen[e.EventSeq] {
 			found = append(found, Violation{Reason: ReasonEventOrder, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, Detail: "eventSeq"})
 		}
 		seen[e.EventSeq] = true
-		if e.Kind == KindCall {
+		switch e.Kind {
+		case KindCall:
 			called[position{e.OpSeq, e.BatchSeq}] = e.EventSeq
+		case KindResult:
+			finished[position{e.OpSeq, e.BatchSeq}] = e.EventSeq
 		}
 	}
 	for _, e := range events {
-		if at, ok := called[position{e.OpSeq, e.BatchSeq}]; ok && e.Kind != KindCall && e.EventSeq < at {
-			found = append(found, Violation{Reason: ReasonEventOrder, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, Detail: printable(e.Kind)})
+		at := position{e.OpSeq, e.BatchSeq}
+		call, hasCall := called[at]
+		result, hasResult := finished[at]
+		early := hasCall && e.Kind != KindCall && e.EventSeq < call
+		late := hasResult && (e.Kind == KindReached || e.Kind == KindPrepare) && e.EventSeq > result
+		if early || late {
+			found = append(found, Violation{Reason: ReasonEventOrder, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, Detail: printable(kindOf(e))})
 		}
 	}
 	return found
@@ -266,15 +284,19 @@ func connectionItem(c ConnectionError) item {
 	}
 }
 
-func eventItem(e Event) item {
-	kind := e.Kind
+func kindOf(e Event) string {
 	if e.Kind == KindReached {
-		kind += ":" + e.Evidence
+		return e.Kind + ":" + e.Evidence
 	}
-	return item{key: itemKey{groupEvent, e.OpSeq, e.BatchSeq, kind}, fields: map[string]any{
+	return e.Kind
+}
+
+func eventItem(e Event) item {
+	return item{key: itemKey{groupEvent, e.OpSeq, e.BatchSeq, kindOf(e)}, fields: map[string]any{
 		"attempt": e.Attempt, "txSeq": e.TxSeq, "connSeq": e.ConnSeq, "sqlShape": e.SQLShape, "bindCount": e.BindCount,
 		"rowsAffected": countText(e.RowsAffected), "rowsReturned": countText(e.RowsReturned),
 		"businessCount": countText(e.BusinessCount), "sqlState": e.SQLState, "outcome": e.Outcome,
+		"evidence": e.Evidence,
 	}}
 }
 

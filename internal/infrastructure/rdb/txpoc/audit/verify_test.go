@@ -29,6 +29,7 @@ func TestVerify(t *testing.T) {
 			t.Parallel()
 			records := allRecords()
 			r := &records[3]
+			r.Events[eventAt(t, *r, 1, 0, KindResult)].EventSeq = 6
 			r.Events = append(r.Events,
 				Event{
 					CaseID: "T3", SubCaseID: "main", Attempt: 1, ConnSeq: 7, OpSeq: 1, EventSeq: 4,
@@ -137,6 +138,33 @@ func negativeCases() []negativeCase {
 		{"N10 必須の観測器が付いていなければ失敗する", 0, func(_ *testing.T, r *Record) {
 			r.Observers = r.Observers[:2]
 		}, []Violation{{Reason: ReasonObserverMissing, Detail: "spanRecorder"}}},
+		{"決めていない観測器の名前があれば、名前を出さずに失敗する", 0, func(_ *testing.T, r *Record) {
+			r.Observers = append(r.Observers, "leaked-value")
+		}, []Violation{{Reason: ReasonObserverUnexpected}}},
+		{"証拠の無い「届いた」を、種類の名前で装えば失敗する", 0, func(t *testing.T, r *Record) {
+			t.Helper()
+			e := &r.Events[eventAt(t, *r, 2, 0, KindReached)]
+			e.Kind, e.Evidence = reachedByLog, ""
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".evidence"}}},
+		{"結果に証拠の文字列を紛れ込ませれば失敗する", 0, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindResult)].Evidence = "leaked-value"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindResult + ".evidence"}}},
+		{"有無が決まらない準備の span だけが欠ければ失敗する", 3, func(_ *testing.T, r *Record) {
+			r.Events[2].EventSeq = 4
+			r.Events = append(r.Events, Event{
+				CaseID: "T3", SubCaseID: "main", Attempt: 1, ConnSeq: 7, OpSeq: 1, EventSeq: 3,
+				Kind: KindPrepare, SQLShape: "SELECT $1::text", Outcome: OutcomeOK,
+			})
+		}, []Violation{{Reason: ReasonSpanMissing, OpSeq: 1, Detail: SpanPrepare}}},
+		{"有無が決まらない準備のイベントだけが欠ければ失敗する", 3, func(_ *testing.T, r *Record) {
+			r.Spans = append(r.Spans, Span{OpSeq: 1, Kind: SpanPrepare, Parent: ParentOp, Ended: true})
+		}, []Violation{{Reason: ReasonEventMissing, OpSeq: 1, Detail: KindPrepare}}},
+		{"届いた証拠が結果より後なら失敗する", 0, func(t *testing.T, r *Record) {
+			t.Helper()
+			reached, result := eventAt(t, *r, 2, 0, KindReached), eventAt(t, *r, 2, 0, KindResult)
+			r.Events[reached].EventSeq, r.Events[result].EventSeq = r.Events[result].EventSeq, r.Events[reached].EventSeq
+		}, []Violation{{Reason: ReasonEventOrder, OpSeq: 2, Detail: reachedByLog}}},
 		{"接続を切った理由を捨てれば失敗する", 0, func(_ *testing.T, r *Record) {
 			r.ConnectionErrors = nil
 		}, []Violation{{Reason: ReasonConnectionErrorMissing, OpSeq: 4, Detail: "connectionError"}}},
@@ -346,6 +374,20 @@ func Test_observedItems(t *testing.T) {
 	})
 }
 
+func Test_kindOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("届いた証拠にだけ、証拠の種類を添える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, KindReached+":"+EvidenceActivity, kindOf(Event{Kind: KindReached, Evidence: EvidenceActivity}))
+			assert.Equal(t, KindResult, kindOf(Event{Kind: KindResult, Evidence: EvidenceActivity}))
+		})
+	})
+}
+
 func Test_eventItem(t *testing.T) {
 	t.Parallel()
 
@@ -358,6 +400,29 @@ func Test_eventItem(t *testing.T) {
 				eventItem(Event{Kind: KindReached, Evidence: EvidenceStatementLog}).key,
 				eventItem(Event{Kind: KindReached, Evidence: EvidenceServerError}).key)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, edit := range map[string]func(*Event){
+			"attempt":       func(e *Event) { e.Attempt++ },
+			"txSeq":         func(e *Event) { e.TxSeq++ },
+			"connSeq":       func(e *Event) { e.ConnSeq++ },
+			"bindCount":     func(e *Event) { e.BindCount++ },
+			"rowsAffected":  func(e *Event) { e.RowsAffected = new(int64(9)) },
+			"rowsReturned":  func(e *Event) { e.RowsReturned = new(int64(9)) },
+			"businessCount": func(e *Event) { e.BusinessCount = new(int64(9)) },
+		} {
+			t.Run(name+" だけが違えば、その項目を示して失敗する", func(t *testing.T) {
+				t.Parallel()
+				records := allRecords()
+				edit(&records[0].Events[eventAt(t, records[0], 2, 0, KindResult)])
+				assert.Equal(t, []Violation{{
+					Reason: ReasonEventMismatch, CaseID: "T1", SubCaseID: "main", OpSeq: 2, Detail: KindResult + "." + name,
+				}}, Verify(loadFixture(t), records))
+			})
+		}
 	})
 }
 

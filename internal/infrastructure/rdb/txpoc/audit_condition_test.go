@@ -2,6 +2,7 @@ package txpoc_test
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,12 +21,14 @@ const (
 	auditNotObserved = "notObserved"
 )
 
+var spanName = regexp.MustCompile(`(?m)^\S+ "([^"\\]*)`)
+
 type auditCondition struct {
 	name        string
 	observation auditObservation
 	parent      func(context.Context, *auditEnv) (context.Context, func())
 	stop        func(*testing.T, *auditEnv)
-	spansGoOn   bool
+	stopAt      int
 }
 
 type auditScenario struct {
@@ -62,6 +65,21 @@ func startRequest(ctx context.Context, e *auditEnv) (context.Context, func()) {
 	return e.spans.StartSpan(ctx, "request")
 }
 
+func stopProvider(t *testing.T, e *auditEnv) {
+	t.Helper()
+	require.NoError(t, e.spans.TracerProvider().Shutdown(context.Background()))
+}
+
+func (e *auditEnv) databaseSpans() int {
+	total := 0
+	for _, m := range spanName.FindAllStringSubmatch(e.spans.Render(), -1) {
+		if m[1] != "request" && m[1] != "wiring" {
+			total++
+		}
+	}
+	return total
+}
+
 func auditConditionList() []auditCondition {
 	all := auditObservation{tracer: true, collector: true}
 	return []auditCondition{
@@ -72,15 +90,12 @@ func auditConditionList() []auditCondition {
 		{name: "noParent", observation: all, parent: func(ctx context.Context, _ *auditEnv) (context.Context, func()) {
 			return ctx, func() {}
 		}},
-		{name: "productionOff", observation: auditObservation{tracer: true}, parent: startRequest},
+		{name: "productionOff", observation: auditObservation{tracer: true}, parent: startRequest, stop: stopProvider},
 		{name: "noTracer", parent: startRequest},
-		{name: "collectorStopped", observation: all, parent: startRequest, spansGoOn: true, stop: func(_ *testing.T, e *auditEnv) {
+		{name: "collectorStopped", observation: all, parent: startRequest, stopAt: 1, stop: func(_ *testing.T, e *auditEnv) {
 			e.collector.Stop()
 		}},
-		{name: "providerStopped", observation: all, parent: startRequest, stop: func(t *testing.T, e *auditEnv) {
-			t.Helper()
-			require.NoError(t, e.spans.TracerProvider().Shutdown(context.Background()))
-		}},
+		{name: "providerStopped", observation: all, parent: startRequest, stopAt: 1, stop: stopProvider},
 	}
 }
 
@@ -128,18 +143,18 @@ func scenarioRows(id string, result businessResult) map[string]int {
 	return map[string]int{"outbox": result.Outbox}
 }
 
-func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record) {
+func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record, int) {
 	t.Helper()
 	env := newObservedEnv(t, "A20", envOptions{}, condition.observation)
 	scenarios := auditScenarios()
 	results := make([]businessResult, 0, len(scenarios))
 	sections := make([]*audit.Section, 0, len(scenarios))
-	spansAtStop := ""
+	spansAtStop := 0
 
 	for i, scenario := range scenarios {
-		if i == 1 && condition.stop != nil {
+		if i == condition.stopAt && condition.stop != nil {
 			condition.stop(t, env)
-			spansAtStop = env.spans.Render()
+			spansAtStop = env.databaseSpans()
 		}
 		key := uniqueKey(t)
 		parentCtx, end := condition.parent(context.Background(), env)
@@ -158,18 +173,15 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 	}
 
 	env.shutdown(t)
-	if condition.stop != nil {
-		assert.Equal(t, condition.spansGoOn, len(env.spans.Render()) > len(spansAtStop), condition.name)
-	}
 	records := make([]audit.Record, 0, len(sections)+1)
 	for i, sec := range sections {
 		id := scenarios[i].id
 		records = append(records, sec.Record(results[i].Decision, scenarioRows(id, results[i]), nil))
 	}
-	return env, results, records
+	return env, results, records, spansAtStop
 }
 
-func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, records []audit.Record) string {
+func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, everyRun bool, records []audit.Record) string {
 	t.Helper()
 	if !observation.collector {
 		for _, r := range records {
@@ -186,13 +198,14 @@ func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, rec
 	reasons := make([]string, 0, len(violations))
 	for _, v := range violations {
 		reasons = append(reasons, v.Reason)
+		assert.True(t, everyRun || v.SubCaseID != "success", v.Reason)
 	}
 	slices.Sort(reasons)
 	reasons = slices.Compact(reasons)
 	switch {
 	case len(reasons) == 0:
 		return auditPassed
-	case slices.Contains(reasons, audit.ReasonEventMissing):
+	case slices.Equal(reasons, []string{audit.ReasonEventMissing, audit.ReasonNoticeMissing, audit.ReasonSpanMissing}):
 		return audit.ReasonEventMissing
 	default:
 		return strings.Join(reasons, ",")
@@ -206,16 +219,25 @@ func auditConditions(t *testing.T) {
 	var baseline []businessResult
 	var records []audit.Record
 	same := true
+	spans, spansAtStop := map[string]int{}, map[string]int{}
 
 	for _, condition := range auditConditionList() {
-		env, results, observed := runCondition(t, condition)
-		verdicts[condition.name] = auditVerdict(t, env, condition.observation, observed)
+		env, results, observed, atStop := runCondition(t, condition)
+		spans[condition.name], spansAtStop[condition.name] = env.databaseSpans(), atStop
+		verdicts[condition.name] = auditVerdict(t, env, condition.observation, condition.stopAt == 0, observed)
 		if complete == nil {
 			complete, baseline, records = env, results, observed
 			continue
 		}
 		same = same && assert.Equal(t, baseline, results, condition.name)
 	}
+
+	assert.Positive(t, spansAtStop["collectorStopped"])
+	assert.Equal(t, map[string]int{
+		"all": spans["all"], "parentNotSampled": 0, "noParent": 0, "productionOff": 0, "noTracer": 0,
+		"collectorStopped": spans["all"], "providerStopped": spansAtStop["providerStopped"],
+	}, spans)
+	assert.Greater(t, spans["all"], spans["providerStopped"])
 
 	_, comparison := complete.collector.WithCase(context.Background(), complete.caseID, "comparison")
 	records = append(records, comparison.Record(decisionNone, nil, map[string]any{"sameBusinessResult": same, "audit": verdicts}))

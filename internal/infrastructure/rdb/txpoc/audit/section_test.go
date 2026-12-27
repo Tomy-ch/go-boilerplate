@@ -55,6 +55,32 @@ func kindsOf(r Record) []string {
 	return kinds
 }
 
+func TestOperationOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("操作を載せた ctx なら区間と番号を返す", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			sec.start(nil, "a", "a", 0)
+			sub, seq, ok := OperationOf(context.WithValue(context.Background(), operationKey{}, sec.start(nil, "b", "b", 0)))
+			assert.True(t, ok)
+			assert.Equal(t, "main", sub)
+			assert.Equal(t, 2, seq)
+		})
+
+		t.Run("操作が無い ctx と、区間に結べなかった呼び出しの ctx では偽を返す", func(t *testing.T) {
+			t.Parallel()
+			_, _, ok := OperationOf(context.Background())
+			assert.False(t, ok)
+			_, _, ok = OperationOf(context.WithValue(context.Background(), operationKey{}, (*operation)(nil)))
+			assert.False(t, ok)
+		})
+	})
+}
+
 func TestAttemptSleeper_Sleep(t *testing.T) {
 	t.Parallel()
 
@@ -132,6 +158,17 @@ func TestSection_ProveNotSent(t *testing.T) {
 				got = append(got, sec.ops[seq].result.Outcome)
 			}
 			assert.Equal(t, []string{OutcomeNotSent, OutcomeOK, OutcomeError}, got)
+		})
+
+		t.Run("ほかの不明の操作は変えない", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			for range 2 {
+				sec.finish(sec.start(nil, "a", "a", 0), pgconn.CommandTag{}, xerrors.New("encode"))
+			}
+			sec.ProveNotSent(2)
+			assert.Equal(t, OutcomeUnknown, sec.ops[0].result.Outcome)
+			assert.Equal(t, OutcomeNotSent, sec.ops[1].result.Outcome)
 		})
 	})
 }
@@ -455,6 +492,15 @@ func TestSection_StatementsWhileClosing(t *testing.T) {
 			sec.start(nil, "b", "b", 0)
 			assert.Equal(t, 1, sec.StatementsWhileClosing())
 		})
+
+		t.Run("読み切った後に届いた実行の記録も、文に結ばずに数える", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a")
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, nil, nil)
+			assert.True(t, sec.executed(op, "a"))
+			assert.Equal(t, 1, sec.StatementsWhileClosing())
+		})
 	})
 }
 
@@ -505,6 +551,27 @@ func TestSection_executed(t *testing.T) {
 			sec := newSection()
 			assert.False(t, sec.executed(sec.start(nil, "a", "a", 0), "b"))
 			assert.False(t, sec.executed(newBatch(sec, "a"), "b"))
+		})
+	})
+}
+
+func TestSection_expectsNext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("次に結果を読む文だけを真とし、読み切った後と Batch でない操作は偽とする", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "b")
+			assert.True(t, sec.expectsNext(op, "a"))
+			assert.False(t, sec.expectsNext(op, "b"))
+			for range 2 {
+				sec.finishBatchQuery(op, pgconn.CommandTag{}, nil, nil)
+			}
+			assert.False(t, sec.expectsNext(op, "b"))
+			assert.False(t, sec.expectsNext(sec.start(nil, "a", "a", 0), "a"))
 		})
 	})
 }
@@ -573,6 +640,18 @@ func TestSection_settleBatch(t *testing.T) {
 			sec.finishBatchQuery(op, pgconn.CommandTag{}, xerrors.New("scan"), nil)
 			sec.finish(op, pgconn.CommandTag{}, xerrors.New("scan"))
 			assert.Equal(t, map[int]string{0: OutcomeUnknown, 1: OutcomeUnknown, 2: OutcomeUnknown}, batchOutcomes(sec.Record("", nil, nil)))
+		})
+
+		t.Run("途中で接続が切られれば、接続のエラーは 1 件だけ残し、残りの文を不明にする", func(t *testing.T) {
+			t.Parallel()
+			sec := newSection()
+			op := newBatch(sec, "a", "b")
+			killed := &pgconn.PgError{Severity: "FATAL", Code: "57P01"}
+			sec.finishBatchQuery(op, pgconn.CommandTag{}, killed, nil)
+			sec.finish(op, pgconn.CommandTag{}, killed)
+			r := sec.Record("", nil, nil)
+			assert.Equal(t, []ConnectionError{{OpSeq: 1, SQLState: "57P01", Severity: "FATAL"}}, r.ConnectionErrors)
+			assert.Equal(t, map[int]string{0: OutcomeUnknown, 1: OutcomeUnknown, 2: OutcomeUnknown}, batchOutcomes(r))
 		})
 
 		t.Run("準備の拒否は Batch の証拠にし、終わりが 2 回来ても 1 件のまま", func(t *testing.T) {

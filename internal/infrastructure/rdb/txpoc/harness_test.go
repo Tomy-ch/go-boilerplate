@@ -56,10 +56,12 @@ type envOptions struct {
 	tracer         pgx.QueryTracer
 	untraced       bool
 	statementLog   pgconn.NoticeHandler
+	quiet          bool
 	sleeper        clock.Sleeper
 }
 
 type pocEnv struct {
+	quiet    bool
 	admin    driver.DatabaseDriver
 	schema   string
 	relay    *txpoc.Relay
@@ -100,6 +102,14 @@ func admin(t *testing.T) driver.DatabaseDriver {
 	return adminDB
 }
 
+func defaultTracer(t *testing.T, opts envOptions, production bool) pgx.QueryTracer {
+	t.Helper()
+	if opts.tracer != nil || opts.untraced || !production {
+		return opts.tracer
+	}
+	return newProductionTracer(t, &queryNames{})
+}
+
 func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -120,8 +130,9 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 	relay, err := txpoc.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)
 
-	if opts.tracer == nil && !opts.untraced && *tracedByProduction {
-		opts.tracer = newProductionTracer(t, &queryNames{})
+	opts.tracer = defaultTracer(t, opts, *tracedByProduction)
+	if opts.quiet && opts.statementLog == nil {
+		opts.statementLog = func(*pgconn.PgConn, *pgconn.Notice) {}
 	}
 
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
@@ -161,7 +172,7 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 		BeginTxOptions: opts.txOptions,
 	})
 
-	return &pocEnv{admin: admin(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, mgr: mgr}
+	return &pocEnv{quiet: opts.quiet, admin: admin(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, mgr: mgr}
 }
 
 func (e *pocEnv) table(name string) string {
@@ -264,6 +275,7 @@ func newDirective() *txpoc.Directive {
 	return &txpoc.Directive{
 		Action:    txpoc.ActionHoldResponse,
 		Reached:   make(chan struct{}),
+		Held:      make(chan struct{}),
 		Release:   make(chan struct{}),
 		Delivered: make(chan struct{}),
 	}

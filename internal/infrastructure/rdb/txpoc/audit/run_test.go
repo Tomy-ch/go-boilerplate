@@ -22,6 +22,7 @@ const (
 )
 
 var (
+	errRead  = xerrors.New("read failed")
 	errWrite = xerrors.New("write failed")
 
 	_ pkgfs.FS = (*memFiles)(nil)
@@ -29,6 +30,7 @@ var (
 
 type memFiles struct {
 	files     map[string][]byte
+	failRead  bool
 	failWrite bool
 }
 
@@ -39,6 +41,9 @@ func newMemFiles() *memFiles {
 }
 
 func (m *memFiles) ReadFile(name string) ([]byte, error) {
+	if m.failRead {
+		return nil, errRead
+	}
 	b, ok := m.files[name]
 	if !ok {
 		return nil, fs.ErrNotExist
@@ -130,6 +135,25 @@ func TestWrite(t *testing.T) {
 			assert.Len(t, files.files, 1)
 		})
 
+		t.Run("同じ区間の記録がすでにあれば、上書きせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			require.NoError(t, Write(files, "raw", txRecord()))
+			first := files.files["raw/T1-main.json"]
+			again := txRecord()
+			again.Decision = "failed"
+			require.ErrorIs(t, Write(files, "raw", again), ErrDuplicatedRecord)
+			assert.Equal(t, first, files.files["raw/T1-main.json"])
+		})
+
+		t.Run("前の記録の有無を確かめられなければ書かない", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			files.failRead = true
+			require.ErrorIs(t, Write(files, "raw", txRecord()), errRead)
+			assert.Len(t, files.files, 1)
+		})
+
 		t.Run("書込みの失敗を返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, Write(&memFiles{failWrite: true}, "raw", txRecord()), errWrite)
@@ -163,6 +187,11 @@ func TestRun(t *testing.T) {
 		dropEvent(t, &missingEvent, 2, 0, KindReached)
 		repeatEvent(t, &repeatedEvent, 2, 0)
 		leaked.Events[0].SQLShape = "SELECT 'auditpoc-password'"
+		connected, connectedLong := txRecord(), txRecord()
+		connected.Events[0].SQLShape = "postgres://user@host/db"
+		connectedLong.Events[0].SQLShape = "postgresql://user@host/db"
+		intact, err := json.Marshal(txRecord())
+		require.NoError(t, err)
 		rest := allRecords()[1:]
 
 		for name, tc := range map[string]struct {
@@ -174,6 +203,9 @@ func TestRun(t *testing.T) {
 			"N02 イベントの欠落":       {rawDir(t, append([]Record{missingEvent}, rest...)), ExitViolation},
 			"N03 イベントの重複":       {rawDir(t, append([]Record{repeatedEvent}, rest...)), ExitViolation},
 			"N06 値の混入":          {rawDir(t, append([]Record{leaked}, rest...)), ExitSecret},
+			"接続文字列の混入":          {rawDir(t, append([]Record{connected}, rest...)), ExitSecret},
+			"長い形の接続文字列の混入":      {rawDir(t, append([]Record{connectedLong}, rest...)), ExitSecret},
+			"記録の後ろに別の JSON が続く": {fstest.MapFS{"T1-main.json": {Data: append(intact, "{}"...)}}, ExitFailure},
 			"記録のフォルダが無い":        {missingFS{}, ExitFailure},
 			"記録が JSON でない":      {fstest.MapFS{"T1-main.json": {Data: []byte("{")}}, ExitFailure},
 			"記録に決めていない項目が入っている": {fstest.MapFS{"T1-main.json": {Data: []byte(`{"args":["x"]}`)}}, ExitFailure},
@@ -228,6 +260,22 @@ func TestEnv_fail(t *testing.T) {
 			var stderr bytes.Buffer
 			assert.Equal(t, ExitSecret, Env{Stderr: &stderr}.fail(ExitSecret, "reason"))
 			assert.Equal(t, "reason\n", stderr.String())
+		})
+	})
+}
+
+func TestEnv_writeVerified(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き出す内容に秘密の文字列があれば、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, Verified{Commit: "secret"}, []string{"secret"})
+			assert.Equal(t, ExitSecret, code)
+			assert.NotContains(t, files.files, verifiedPath)
 		})
 	})
 }

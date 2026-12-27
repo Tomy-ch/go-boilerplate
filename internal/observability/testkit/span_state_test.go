@@ -65,6 +65,33 @@ func TestSpanIDsOf(t *testing.T) {
 	})
 }
 
+func TestParentSpanIDOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()))
+		rootCtx, root := tp.Tracer("test").Start(context.Background(), "root")
+		t.Cleanup(func() { root.End() })
+		childCtx, child := tp.Tracer("test").Start(rootCtx, "child")
+		t.Cleanup(func() { child.End() })
+
+		t.Run("spanに記録された親のIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, root.SpanContext().SpanID().String(), ParentSpanIDOf(childCtx))
+		})
+
+		t.Run("親の無いspanと、spanの無いctxでは空文字を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, ParentSpanIDOf(rootCtx))
+			assert.Empty(t, ParentSpanIDOf(context.Background()))
+		})
+	})
+}
+
 func TestBaggageOf(t *testing.T) {
 	t.Parallel()
 

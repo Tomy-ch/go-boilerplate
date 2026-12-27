@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -48,8 +49,17 @@ func TestAuditPoCSecret(t *testing.T) {
 	})
 }
 
-func newCanaries() canaries {
-	return canaries{bind: *auditCanary + "-bind", raw: *auditCanary + "-raw", failure: *auditCanary + "-failure"}
+// canaries は、サーバーのログへ文とエラーを出さない接続からだけ、検査用の値を渡します。
+func (e *pocEnv) canaries(t *testing.T, prefix string) canaries {
+	t.Helper()
+	require.True(t, e.quiet, "検査用の値は、サーバーのログを抑えた接続だけに流す")
+	return canaries{bind: prefix + "-bind", raw: prefix + "-raw", failure: prefix + "-failure"}
+}
+
+func (c canaries) literalStatement() string { return "SELECT '" + c.raw + "'" }
+
+func (c canaries) explainStatement() string {
+	return "EXPLAIN SELECT aggregate_id FROM outbox WHERE aggregate_id = '" + c.raw + "'"
 }
 
 func (c canaries) countIn(text string) int {
@@ -69,16 +79,17 @@ func (e *auditEnv) output(t *testing.T, records ...audit.Record) string {
 	}, "\n")
 }
 
-func sendCanaries(ctx context.Context, t *testing.T, e *auditEnv, c canaries) string {
+func sendCanaries(ctx context.Context, t *testing.T, e *auditEnv) string {
 	t.Helper()
-	_, err := e.sqlDB.ExecContext(ctx, "SELECT '"+c.raw+"'")
+	c := e.canaries(t, *auditCanary)
+	_, err := e.sqlDB.ExecContext(ctx, c.literalStatement())
 	require.NoError(t, err)
 	_, err = e.sqlDB.ExecContext(ctx, auditIntParam, auditCanaryNumber)
 	require.NoError(t, err)
 	_, err = e.sqlDB.ExecContext(ctx, auditIntParam, c.failure)
 	require.Error(t, err)
 
-	rows, err := e.sqlDB.QueryContext(ctx, "EXPLAIN SELECT aggregate_id FROM outbox WHERE aggregate_id = '"+c.raw+"'")
+	rows, err := e.sqlDB.QueryContext(ctx, c.explainStatement())
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	var plan strings.Builder
@@ -108,22 +119,31 @@ func readBoundValue(ctx context.Context, l logger.Interface, value string) (int6
 	return n, rows.Err()
 }
 
+func rejectsShape(spec audit.Spec, r audit.Record, opSeq int) bool {
+	unlisted := slices.ContainsFunc(r.Events, func(e audit.Event) bool {
+		return e.OpSeq == opSeq && e.Kind == audit.KindCall && e.SQLShape == "<unlisted>"
+	})
+	return unlisted && slices.Contains(audit.Verify(spec, []audit.Record{r}), audit.Violation{
+		Reason: audit.ReasonEventMismatch, CaseID: r.CaseID, SubCaseID: r.SubCaseID, OpSeq: opSeq, Detail: audit.KindCall + ".sqlShape",
+	})
+}
+
 func auditSecrets(t *testing.T) {
 	t.Parallel()
-	values := newCanaries()
-
-	bare := newObservedEnv(t, "A19", envOptions{}, auditObservation{tracer: true})
-	sendCanaries(context.Background(), t, bare, values)
+	bare := newObservedEnv(t, "A19", envOptions{quiet: true}, auditObservation{tracer: true})
+	values := bare.canaries(t, *auditCanary)
+	sendCanaries(context.Background(), t, bare)
 	bare.shutdown(t)
 	require.Positive(t, values.countIn(bare.output(t)))
 
-	refused := newAuditEnv(t, "A19", envOptions{})
+	refused := newAuditEnv(t, "A19", envOptions{quiet: true})
 	refusedCtx, refusedSection := refused.section(context.Background(), t, mainSection)
-	plan := sendCanaries(refusedCtx, t, refused, values)
+	plan := sendCanaries(refusedCtx, t, refused)
 	refused.shutdown(t)
 	refusedRecord := refusedSection.Record(decisionNone, nil, nil)
 
-	env := newAuditEnv(t, "A19", envOptions{})
+	env := newAuditEnv(t, "A19", envOptions{quiet: true})
+	values = env.canaries(t, *auditCanary)
 	ctx, sec := env.section(context.Background(), t, mainSection)
 	gormLogger := &countingGormLogger{}
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
@@ -141,7 +161,7 @@ func auditSecrets(t *testing.T) {
 
 	leaks := values.countIn(refused.output(t, refusedRecord)) + values.countIn(env.output(t, sec.Record(decisionNone, nil, nil)))
 	env.verify(t, sec.Record(decisionOf(err), nil, map[string]any{
-		"rawLiteralRejected": refused.collector.Health().UnlistedShapes >= 2 && len(audit.Verify(refused.spec, []audit.Record{refusedRecord})) > 0,
+		"rawLiteralRejected": rejectsShape(refused.spec, refusedRecord, 1) && rejectsShape(refused.spec, refusedRecord, 4),
 		"explainShowsValue":  strings.Contains(plan, values.raw),
 		"leaks":              leaks,
 	}))

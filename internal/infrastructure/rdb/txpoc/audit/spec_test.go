@@ -127,5 +127,14 @@ func Test_decodeStrict(t *testing.T) {
 			var r Record
 			require.Error(t, decodeStrict([]byte(`{"events": [{"kind": "call", "args": 1}]}`), &r))
 		})
+
+		for name, rest := range map[string]string{"別の値": "{}", "壊れたデータ": "}", "途中で切れた値": "{"} {
+			t.Run("値の後ろに"+name+"が続けば拒み、空白だけなら読む", func(t *testing.T) {
+				t.Parallel()
+				var r Record
+				require.NoError(t, decodeStrict([]byte("{} \n"), &r))
+				require.ErrorIs(t, decodeStrict([]byte("{}"+rest), &r), errTrailingData)
+			})
+		}
 	})
 }
