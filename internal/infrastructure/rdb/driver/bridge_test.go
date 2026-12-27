@@ -36,12 +36,10 @@ type bridgeFixture struct {
 	sent   *recordingQueryTracer
 }
 
-// injectedArg は、引数の変換の途中で inject を呼びます。
 type injectedArg struct{ inject func() error }
 
 func (a injectedArg) Value() (sqldriver.Value, error) { return "", a.inject() }
 
-// openBridge は、db の接続 1 本で開いた tx の橋渡しを返します。tx と接続はテストの終わりに片付けます。
 func openBridge(t *testing.T, db DatabaseDriver) *bridgeFixture {
 	t.Helper()
 
@@ -124,7 +122,6 @@ func requireRefusedUnsent(t *testing.T, f *bridgeFixture, want error) {
 	assert.Equal(t, before, f.sent.started.Load())
 }
 
-// finishes は、run を別の goroutine で動かし、期限の中で終わったかを返します。
 func finishes(run func()) bool {
 	done := make(chan struct{})
 	go func() {
@@ -139,7 +136,6 @@ func finishes(run func()) bool {
 	}
 }
 
-// requireReleased は、tx が取り消され、借りた接続の貸し出しが残らないことを確かめます。
 func requireReleased(t *testing.T, f *bridgeFixture) {
 	t.Helper()
 

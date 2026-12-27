@@ -41,7 +41,6 @@ func newBridgeEnv(t *testing.T, opts envOptions) *pocEnv {
 	return e
 }
 
-// oldDAO は、製品と同じ選び方で、古い DAO（sqlc）を返します。
 func (e *pocEnv) oldDAO(ctx context.Context) *gen.Queries {
 	return gen.New(driver.New(ctx, e.measured))
 }
@@ -91,7 +90,6 @@ func (e *pocEnv) requireBoth(t *testing.T, key string, want int) {
 	assert.Equal(t, want, e.idempotencyRows(t, key))
 }
 
-// requireUnseen は、tx の外の接続からは、key の行が見えないことを確かめます。
 func (e *pocEnv) requireUnseen(ctx context.Context, t *testing.T, key string) {
 	t.Helper()
 	var n int
@@ -101,7 +99,7 @@ func (e *pocEnv) requireUnseen(ctx context.Context, t *testing.T, key string) {
 	assert.Zero(t, n)
 }
 
-// requireUnusable は、終わった tx の古い DAO が、有効な ctx で呼んでも want を返し、文を 1 つも送らないことを確かめます。
+// requireUnusable には、有効な ctx を渡します。ctx の取り消しで断られた場合と区別するためです。
 func (e *pocEnv) requireUnusable(ctx context.Context, t *testing.T, ended *gen.Queries, key string, want error) {
 	t.Helper()
 	before := len(e.relay.Events())
@@ -365,7 +363,6 @@ func TestBridgeLock(t *testing.T) {
 		lockSkipLocked = "SELECT id FROM outbox WHERE aggregate_id = $1 FOR UPDATE SKIP LOCKED"
 	)
 
-	// requireHeld は、hold が取った行のロックが、tx の間だけ別の接続から見えることを確かめます。
 	requireHeld := func(t *testing.T, hold func(ctx context.Context, e *pocEnv, key string) error) {
 		t.Helper()
 		e := newBridgeEnv(t, envOptions{})

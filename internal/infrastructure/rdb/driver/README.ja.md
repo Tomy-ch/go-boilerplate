@@ -127,11 +127,32 @@ func New(ctx context.Context, db DatabaseDriver) DBTX
 
 ```mermaid
 flowchart TB
+    HasBridge["context に橋渡しがある（移行の間だけ）"] --> ReturnBridge["Bridge を返す"]
     HasTx["context に Tx がある"] --> ReturnTx["pgx.Tx を返す"]
     NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
 ```
 
 これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
+
+## Bridge（移行の間だけ）
+
+`Bridge` は、`*sql.Conn` で開いたトランザクションの中で、sqlc が生成した DAO を動かすための橋渡しです。GORM の DAO と同じ接続・同じ
+トランザクションになります。DAO を GORM へ移している間だけのもので、sqlc の DAO が無くなったら消します。新しいものをこの上に作らないで
+ください。本番の配線はまだ使っていません。
+
+```go
+b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
+err := fn(driver.WithBridge(ctx, b))
+b.End()
+// COMMIT / ROLLBACK
+```
+
+- トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool へは
+  戻しません。
+- `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
+- `Rows.Conn()` は nil を返します。
+- **文を実行している間、橋渡しは接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから同じトランザクションを使うと、
+  そのロックを待ち続けて戻りません。
 
 ## トランザクション管理
 

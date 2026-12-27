@@ -126,11 +126,32 @@ Behavior:
 
 ```mermaid
 flowchart TB
+    HasBridge["Bridge exists in context (migration only)"] --> ReturnBridge["Return Bridge"]
     HasTx["Tx exists in context"] --> ReturnTx["Return pgx.Tx"]
     NoTx["No Tx"] --> ReturnDB["Return pgxpool.Pool (DatabaseDriver)"]
 ```
 
 With this, the Repository layer can execute queries without being aware of the difference between `DB` and `Tx`.
+
+## Bridge (migration only)
+
+`Bridge` lets the sqlc-generated DAOs run inside a transaction that was opened on a `*sql.Conn`, so that they share one
+connection and one transaction with the GORM DAOs. It exists only while the DAOs are being moved to GORM, and it is deleted when
+no sqlc DAO is left. Do not build anything new on it. No production wiring uses it yet.
+
+```go
+b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
+err := fn(driver.WithBridge(ctx, b))
+b.End()
+// COMMIT / ROLLBACK
+```
+
+- It returns an error without sending SQL when the transaction has ended, when the connection has been returned, and when the
+  same connection has open rows. It never falls back to the pool.
+- `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.
+- `Rows.Conn()` returns nil.
+- **While a statement runs, the bridge holds the lock of the connection.** Using the same transaction from an argument's
+  `driver.Valuer` or from a query tracer waits for that lock forever.
 
 ## Transaction Management
 

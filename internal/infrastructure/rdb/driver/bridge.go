@@ -16,7 +16,7 @@ import (
 const txStatusIdle = 'I'
 
 var (
-	// ErrBridgeEnded は、橋渡しの tx が終わっているために、SQL を送らなかったことを示します。
+	// ErrBridgeEnded は、橋渡しが終わっているか、接続が tx の外にあるために、SQL を送らなかったことを示します。
 	ErrBridgeEnded = xerrors.New("bridged transaction has ended")
 	// ErrBridgeRowsOpen は、同じ接続に開いたままの行があるために、SQL を送らなかったことを示します。
 	ErrBridgeRowsOpen = xerrors.New("bridged connection has open rows")
@@ -47,10 +47,10 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 	return context.WithValue(ctx, bridgeKey{}, b)
 }
 
-// End は、橋渡しを終わらせます。後の呼び出しは ErrBridgeEnded を返します。COMMIT か ROLLBACK の前に呼びます。
+// End は、橋渡しを終わらせます。COMMIT か ROLLBACK の前に呼びます。
 func (b *Bridge) End() { b.ended.Store(true) }
 
-// Exec は、query を実行し、更新件数を返します。
+// Exec は、query を実行し、コマンドタグを返します。
 func (b *Bridge) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	var tag pgconn.CommandTag
 	err := b.use(func(c *pgx.Conn) error {
@@ -78,12 +78,16 @@ func (b *Bridge) Query(ctx context.Context, query string, args ...any) (pgx.Rows
 	return rows, nil
 }
 
-// QueryRow は、query の先頭の行を返します。エラーは Scan で返します。
+// QueryRow は、query の先頭の行を返します。後の行を読むときのエラーも、先頭の行の値を入れたうえで Scan が返します。
+// *pgtype.DriverBytes へは変換できません。
 func (b *Bridge) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
 	rows, _ := b.Query(ctx, query, args...)
 	return &bufferedRow{rows: rows}
 }
 
+// use は、panic か Goexit で抜けるときと driver.ErrBadConn を返すときに、先に tx を取り消します。
+// Raw はその後に接続を閉じ、閉じる処理は tx の終わりを待つためです。
+// run の間は接続のロックを持っているので、引数の変換やトレーサーから同じ tx を使うと、戻りません。
 func (b *Bridge) use(run func(*pgx.Conn) error) error {
 	return b.conn.Raw(func(dc any) (err error) {
 		finished := false
@@ -101,6 +105,8 @@ func (b *Bridge) use(run func(*pgx.Conn) error) error {
 	})
 }
 
+// TxStatus はサーバーから受け取った最後の状態なので、COMMIT を始めた tx は、End の印で見分けます。
+// pgx は、使用中と分かる前に読みかけの結果を上書きすることがあるので、IsBusy は pgx を呼ぶ前に見ます。
 func (b *Bridge) usable(dc any) (*pgx.Conn, error) {
 	sc, ok := dc.(*stdlib.Conn)
 	if !ok {

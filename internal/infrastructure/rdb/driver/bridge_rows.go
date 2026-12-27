@@ -19,6 +19,8 @@ var (
 	_ pgx.Row  = (*bufferedRow)(nil)
 )
 
+// bufferedRows は、読み切った行を元の順で返します。結果を読む途中のエラーとコマンドタグは、
+// 行を読み終えるか閉じた時に見せます。
 type bufferedRows struct {
 	typeMap *pgtype.Map
 	fields  []pgconn.FieldDescription
@@ -32,8 +34,10 @@ type bufferedRows struct {
 	closed  bool
 }
 
+// bufferedRow は、先頭の行だけを変換します。変換できても、後の行を読むときにエラーがあれば、それを返します。
 type bufferedRow struct{ rows pgx.Rows }
 
+// bufferRows は、src を最後まで読んで写します。行のバイト列と型の対応表は、次の文が使い回すので、共有しません。
 func bufferRows(src pgx.Rows) *bufferedRows {
 	r := &bufferedRows{typeMap: src.TypeMap().Copy(), fields: slices.Clone(src.FieldDescriptions())}
 	for src.Next() {

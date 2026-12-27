@@ -30,7 +30,6 @@ const (
 
 var errRowScanner = xerrors.New("row scanner refused")
 
-// rowsSeen は、行を読み終えるまでに Rows が見せたものです。
 type rowsSeen struct {
 	fields    []string
 	values    [][]any
@@ -41,7 +40,6 @@ type rowsSeen struct {
 	err       string
 }
 
-// rowSeen は、QueryRow の結果と、変換先に残った値です。
 type rowSeen struct {
 	value string
 	err   string
