@@ -260,7 +260,7 @@ func branchesNotAtHead() ([]string, error) {
 		return nil, err
 	}
 
-	head, err := output("git", "rev-parse", "--verify", "HEAD^{commit}")
+	head, err := output("git", "rev-parse", "HEAD^{commit}")
 	if err != nil {
 		return nil, err
 	}
