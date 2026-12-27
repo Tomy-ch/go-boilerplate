@@ -137,6 +137,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -189,6 +191,7 @@ jobs:
           git add -A
           git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
             -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
+          test "$(git log -1 --format=%ce)" = 'sample-removal@users.noreply.github.com'
           status=$(git status --porcelain)
           test -z "$status"
 
