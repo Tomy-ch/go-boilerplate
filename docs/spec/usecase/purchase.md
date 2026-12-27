@@ -110,7 +110,7 @@ output:
     - coupon.Repository.LockByID           # 指定があるときだけ。クーポンの振る舞いの呼び出しは「クーポンの適用（CreatePurchase）」が持つ
     - product.Repository.LockByIDs
     - purchase.New
-    - product.Product.AdjustStock
+    - product.AdjustStock
     - product.Repository.UpdateStock
     - purchase.Repository.Create
     - coupon.Repository.UpdateUsed         # 指定があるときだけ
