@@ -3,10 +3,16 @@
 .PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を逆生成して上書きする（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
-.PHONY: go-test-auditpoc-ci ## CI用: SQL の記録の仕組み（#1831）を確かめ、結果を AUDITPOC_RAW_DIR に書く
+.PHONY: go-test-auditpoc-ci ## CI用: SQL の記録の仕組み（#1831）を確かめ、結果を AUDITPOC_RAW_DIR に、照合に使う記録を AUDITPOC_RECORDS_DIR に書く
+.PHONY: auditpoc-records-verify-ci ## CI用: SQL の記録を期待値と照合し、すべて一致したときだけ検査済みの JSON を書く
 .PHONY: go-test-txpoc-traced-ci ## CI用: 本番の tracer を付けて PoC の実測テストをもう一度実行し、同じ期待値と照合する
 
 AUDITPOC_RAW_DIR ?= tmp/auditpoc/raw
+AUDITPOC_RECORDS_DIR ?= tmp/auditpoc/records
+# 検査用の文字列。漏れを探すための目印で、秘密ではない。
+AUDITPOC_CANARY := auditpoc-canary
+AUDITPOC_VERIFIED ?= tmp/auditpoc/verified.json
+AUDITPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/audit_expectations.json
 AUDITPOC_TRACED_DIR ?= tmp/auditpoc/traced
 TXPOC_RAW_DIR ?= tmp/txpoc/raw
 TXPOC_VERIFIED ?= tmp/txpoc/verified.json
@@ -36,9 +42,19 @@ txpoc-evidence-verify-ci:
 	go run ./internal/infrastructure/rdb/txpoc/cmd/txpocverify $(TXPOC_EXPECTATIONS) $(TXPOC_RAW_DIR) $(TXPOC_VERIFIED)
 
 go-test-auditpoc-ci:
-	@rm -rf $(AUDITPOC_RAW_DIR) && mkdir -p $(AUDITPOC_RAW_DIR)
+	@rm -rf $(AUDITPOC_RAW_DIR) $(AUDITPOC_RECORDS_DIR) && mkdir -p $(AUDITPOC_RAW_DIR) $(AUDITPOC_RECORDS_DIR)
 	@go test -race -count=1 -json -run '^TestAuditPoC' ./internal/infrastructure/rdb/txpoc/ \
-		-args -txpoc.evidence-dir=$(abspath $(AUDITPOC_RAW_DIR)) > $(AUDITPOC_RAW_DIR)/../go-test.json 2> $(AUDITPOC_RAW_DIR)/../go-test.err
+		-args -txpoc.evidence-dir=$(abspath $(AUDITPOC_RAW_DIR)) -auditpoc.records-dir=$(abspath $(AUDITPOC_RECORDS_DIR)) \
+		-auditpoc.canary=$(AUDITPOC_CANARY) \
+		> $(AUDITPOC_RAW_DIR)/../go-test.json 2> $(AUDITPOC_RAW_DIR)/../go-test.err
+
+auditpoc-records-verify-ci:
+	@if [ ! -s $(AUDITPOC_RAW_DIR)/../go-test.json ]; then echo "❌ 監査の試験の出力がありません"; exit 1; fi
+	@grep -rqF -e '$(AUDITPOC_CANARY)' $(AUDITPOC_RAW_DIR)/.. ; code=$$?; \
+		if [ "$$code" -eq 0 ]; then echo "❌ 検査用の文字列が出力に残っています"; exit 3; fi; \
+		if [ "$$code" -ne 1 ]; then echo "❌ 監査の出力を読めません"; exit 1; fi
+	@mkdir -p $(dir $(AUDITPOC_VERIFIED))
+	go run ./internal/infrastructure/rdb/txpoc/cmd/auditpocverify $(AUDITPOC_EXPECTATIONS) $(AUDITPOC_RECORDS_DIR) $(AUDITPOC_VERIFIED)
 
 # tracer のフラグは txpoc だけが持つため、di/module は分けて走らせる。
 go-test-txpoc-traced-ci:

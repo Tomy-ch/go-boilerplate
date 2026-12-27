@@ -319,6 +319,16 @@ jobs:
           jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
           exit 0
 
+      - name: Verify SQL audit PoC records
+        id: auditpoc-verify
+        if: always() && steps.auditpoc-test.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make auditpoc-records-verify-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
       # The same measurements must reach the same verdict with the production tracer attached.
       - name: Rerun tx ownership PoC tests with the production tracer
         id: txpoc-traced
@@ -334,19 +344,24 @@ jobs:
           fi
           exit 0
 
-      # The tests send this marker only over connections that keep statements out of the server log.
+      # The tests send these markers only over connections that keep statements out of the server log.
       # The readiness line proves the log was readable, so an empty log cannot pass.
       - name: Check the database log for the audit PoC marker
         if: always()
         shell: bash
         env:
           TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
+          VERIFY_CODE: ${{ steps.auditpoc-verify.outputs.exit_code }}
           TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
           DB_CONTAINER: ${{ job.services.database.id }}
         run: |
           set -euo pipefail
           if [ "${TEST_CODE-}" != "0" ]; then
             echo "SQL audit PoC tests: failed (exit '${TEST_CODE-}')"
+            exit 1
+          fi
+          if [ "${VERIFY_CODE-}" != "0" ]; then
+            echo "SQL audit PoC records: not verified (exit '${VERIFY_CODE-}'; the verify step's log has the reason)"
             exit 1
           fi
           if [ "${TRACED_CODE-}" != "0" ]; then
@@ -359,7 +374,7 @@ jobs:
             echo "SQL audit PoC: the database log could not be read"
             exit 1
           fi
-          if hits="$(grep -c 'auditpoc-marker' "$log")"; then
+          if hits="$(grep -cE 'auditpoc-(marker|canary)' "$log")"; then
             echo "SQL audit PoC: the marker reached the database log ($hits lines)"
             exit 1
           fi
