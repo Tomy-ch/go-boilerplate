@@ -138,7 +138,7 @@ stateDiagram-v2
     Unsubscribing --> [*]: HTTP shutdown
     Ready --> Crashed: process dies without Stop
     Crashed --> Orphaned: lease expires (2 min) + safety margin (5 min)
-    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>unsubscribe → delete queue → delete lease
+    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>delete queue → unsubscribe → delete lease
 ```
 
 Start order is provisioning → subscription → consumer → HTTP listen / ready, and the instance lease is written **first**, before the queue exists: a queue that outlives a process which died before any lease named it can never be reclaimed, since the orphan-cleanup job reaches resources only through expired leases. Stop order is the reverse — SSE drain **before** the consumer stops and before `http.Server.Shutdown`, so a long-lived connection never blocks shutdown, and the lease is deleted **last**, only after the queue and subscription are gone (a lease deleted ahead of a failed teardown would hide the leftovers from the cleanup job).

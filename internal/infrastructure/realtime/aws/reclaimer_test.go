@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"context"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -15,6 +16,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	mock_aws "go-boilerplate/internal/infrastructure/realtime/aws/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // orphanQueueName は、テストの instance 識別子から作られる queue の名前です。
@@ -64,17 +66,21 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("登録を解除してから受信先を削除する", func(t *testing.T) {
+		t.Run("一覧を最後まで読み、受信先を削除してから登録を解除する", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
 			gomock.InOrder(
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
-					Return(subscriptionPage("", testQueueARN), nil),
-				m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(&sns.UnsubscribeOutput{}, nil),
+					Return(subscriptionPage("page-2", testQueueARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
+					Return(subscriptionPage(""), nil),
 				m.sqs.EXPECT().GetQueueUrl(gomock.Any(), gomock.Any()).
 					Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil),
 				m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil),
+				m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{
+					SubscriptionArn: awssdk.String(testTopicARN + ":sub-a"),
+				}).Return(&sns.UnsubscribeOutput{}, nil),
 			)
 
 			require.NoError(t, r.Reclaim(t.Context(), "inst-1"))
@@ -106,18 +112,74 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("片方が失敗しても残りを試み、失敗をまとめて返す", func(t *testing.T) {
+		t.Run("登録の解除に失敗しても残りを試み、失敗をまとめて返す", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
+			errSecond := xerrors.New("second unsubscribe failed")
 			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
-				Return(subscriptionPage("", testQueueARN), nil)
-			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+				Return(subscriptionPage("", testQueueARN, testQueueARN), nil)
 			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), gomock.Any()).
 				Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
 			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{
+				SubscriptionArn: awssdk.String(testTopicARN + ":sub-a"),
+			}).Return(nil, errSubstrate)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{
+				SubscriptionArn: awssdk.String(testTopicARN + ":sub-b"),
+			}).Return(nil, errSecond)
 
-			require.ErrorIs(t, r.Reclaim(t.Context(), "inst-1"), apperror.ErrUnavailable)
+			err := r.Reclaim(t.Context(), "inst-1")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, errSubstrate)
+			require.ErrorIs(t, err, errSecond)
+		})
+
+		t.Run("削除できなかった受信先の登録だけを残し、ほかの登録は解除する", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			oldARN := "arn:aws:sqs:us-east-1:000000000000:realtime-old-inst-1"
+			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
+				Return(subscriptionPage("", oldARN, testQueueARN), nil)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String("realtime-old-inst-1"),
+			}).Return(nil, errSubstrate)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String(orphanQueueName),
+			}).Return(nil, &sqstypes.QueueDoesNotExist{})
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{
+				SubscriptionArn: awssdk.String(testTopicARN + ":sub-b"),
+			}).Return(&sns.UnsubscribeOutput{}, nil)
+
+			require.ErrorIs(t, r.Reclaim(t.Context(), "inst-1"), errSubstrate)
+		})
+
+		t.Run("一覧が進まなくても見つけた分の片付けは試み、一覧と片付けの両方の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			oldARN := "arn:aws:sqs:us-east-1:000000000000:realtime-old-inst-1"
+			gomock.InOrder(
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
+					Return(subscriptionPage("page-2", oldARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
+					Return(subscriptionPage("page-2"), nil),
+			)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String("realtime-old-inst-1"),
+			}).Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), &sqs.DeleteQueueInput{
+				QueueUrl: awssdk.String(testQueueURL),
+			}).Return(&sqs.DeleteQueueOutput{}, nil)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String(orphanQueueName),
+			}).Return(nil, &sqstypes.QueueDoesNotExist{})
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+
+			err := r.Reclaim(t.Context(), "inst-1")
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, errSubstrate)
 		})
 
 		t.Run("登録の一覧が引けなくても、設定から導ける受信先の削除は試みる", func(t *testing.T) {
@@ -143,63 +205,65 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 	})
 }
 
-func Test_reclaimer_unsubscribeAll(t *testing.T) {
+func Test_reclaimer_listSubscriptions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象の queue を指す登録だけを解除する", func(t *testing.T) {
+		t.Run("対象の instance の受信先を指す登録だけを返す", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
 			other := "arn:aws:sqs:us-east-1:000000000000:realtime-test-inst-2"
 			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
 				Return(subscriptionPage("", other, testQueueARN), nil)
-			m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{
-				SubscriptionArn: awssdk.String(testTopicARN + ":sub-b"),
-			}).Return(&sns.UnsubscribeOutput{}, nil)
 
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
 			// 別 instance の受信先が混ざると、Reclaim が生きている instance の queue を消しにいく。
-			assert.Equal(t, []string{orphanQueueName}, found)
+			assert.Equal(t, []orphanSubscription{{arn: testTopicARN + ":sub-b", queue: orphanQueueName}}, found)
 		})
 
-		t.Run("次のページも辿る", func(t *testing.T) {
+		t.Run("続きのページを最後まで辿る", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
+			last := subscriptionPage("", testQueueARN)
+			last.Subscriptions[0].SubscriptionArn = awssdk.String(testSubARN)
 			gomock.InOrder(
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
 					TopicArn: awssdk.String(testTopicARN),
-				}).Return(subscriptionPage("page-2"), nil),
+				}).Return(subscriptionPage("page-2", testQueueARN), nil),
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
 					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-2"),
-				}).Return(subscriptionPage("", testQueueARN), nil),
+				}).Return(subscriptionPage("page-3"), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-3"),
+				}).Return(last, nil),
 			)
-			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(&sns.UnsubscribeOutput{}, nil)
 
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
-			assert.Equal(t, []string{orphanQueueName}, found)
+			assert.ElementsMatch(t, []orphanSubscription{
+				{arn: testTopicARN + ":sub-a", queue: orphanQueueName},
+				{arn: testSubARN, queue: orphanQueueName},
+			}, found)
 		})
 
 		t.Run("空の NextToken も終端として扱う", func(t *testing.T) {
 			t.Parallel()
 
-			// GoAWS は続きが無いとき nil ではなく空文字への非 nil ポインタを返す。nil だけを終端と
-			// 見なすと同じページを取り続けて戻らない（実基盤で無限ループを踏んだ）。
 			r, m := newReclaimer(t)
 			empty := &sns.ListSubscriptionsByTopicOutput{NextToken: awssdk.String("")}
 			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).Return(empty, nil).Times(1)
 
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
 			assert.Empty(t, found)
 		})
 
-		t.Run("確認待ちの登録は解除を試みない", func(t *testing.T) {
+		t.Run("確認待ちの登録も返す", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
@@ -210,56 +274,139 @@ func Test_reclaimer_unsubscribeAll(t *testing.T) {
 				}}}, nil,
 			)
 
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
-			// 解除できなくても、削除の候補には載せる（載せないと孤児化した受信先が永久に残る）。
-			assert.Equal(t, []string{orphanQueueName}, found)
+			// 解除できなくても、削除の候補には要る（載せないと孤児化した受信先が永久に残る）。
+			assert.Equal(t, []orphanSubscription{{arn: "PendingConfirmation", queue: orphanQueueName}}, found)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("一覧の取得に失敗したら解除を試みない", func(t *testing.T) {
-			t.Parallel()
-
-			r, m := newReclaimer(t)
-			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
-
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.Empty(t, found)
-		})
-
-		t.Run("解除の失敗は残りを試みてからまとめて返す", func(t *testing.T) {
-			t.Parallel()
-
-			r, m := newReclaimer(t)
-			m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
-				Return(subscriptionPage("", testQueueARN, testQueueARN), nil)
-			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate).Times(2)
-
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.Equal(t, []string{orphanQueueName, orphanQueueName}, found)
-		})
-
-		t.Run("途中のページで一覧が失敗しても、それまでの失敗と見つけた受信先を返す", func(t *testing.T) {
+		t.Run("途中のページで失敗したら、それまでに見つけた登録も返す", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
 			gomock.InOrder(
-				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
-					Return(subscriptionPage("page-2", testQueueARN), nil),
-				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).Return(nil, errSubstrate),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN),
+				}).Return(subscriptionPage("page-2", testQueueARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-2"),
+				}).Return(nil, errSubstrate),
 			)
+
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, errSubstrate)
+			assert.Equal(t, []orphanSubscription{{arn: testTopicARN + ":sub-a", queue: orphanQueueName}}, found)
+		})
+
+		t.Run("続きの位置が同じままなら、見つけた登録を返して止まる", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			gomock.InOrder(
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN),
+				}).Return(subscriptionPage("page-2", testQueueARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-2"),
+				}).Return(subscriptionPage("page-2"), nil),
+			)
+
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, []orphanSubscription{{arn: testTopicARN + ":sub-a", queue: orphanQueueName}}, found)
+		})
+
+		t.Run("続きの位置が前に使った位置へ戻っても止まる", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			gomock.InOrder(
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN),
+				}).Return(subscriptionPage("page-2", testQueueARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-2"),
+				}).Return(subscriptionPage("page-3"), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-3"),
+				}).Return(subscriptionPage("page-2"), nil),
+			)
+
+			found, err := r.listSubscriptions(t.Context(), "inst-1")
+			require.ErrorIs(t, err, errListingStalled)
+			assert.Equal(t, []orphanSubscription{{arn: testTopicARN + ":sub-a", queue: orphanQueueName}}, found)
+		})
+
+		t.Run("続きを読む間に取り消されたら ErrCanceled で、進まない場合とは区別できる", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			gomock.InOrder(
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN),
+				}).Return(subscriptionPage("page-2", testQueueARN), nil),
+				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
+					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-2"),
+				}).Return(nil, context.Canceled),
+			)
+
+			_, err := r.listSubscriptions(t.Context(), "inst-1")
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, errListingStalled)
+		})
+	})
+}
+
+func Test_reclaimer_unsubscribe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録を解除する", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(testSubARN)}).
+				Return(&sns.UnsubscribeOutput{}, nil)
+
+			require.NoError(t, r.unsubscribe(t.Context(), testSubARN))
+		})
+
+		t.Run("既に無い登録は成功として扱う", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, &snstypes.NotFoundException{})
+
+			require.NoError(t, r.unsubscribe(t.Context(), testSubARN))
+		})
+
+		t.Run("確認待ちの登録は解除を試みない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newReclaimer(t)
+
+			require.NoError(t, r.unsubscribe(t.Context(), "PendingConfirmation"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解除に失敗したら ErrUnavailable", func(t *testing.T) {
+			t.Parallel()
+
+			r, m := newReclaimer(t)
 			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
 
-			found, err := r.unsubscribeAll(t.Context(), "inst-1")
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			// 先行ページの解除失敗を捨てず、見つけた受信先も返す（どちらも回収の続行に要る）。
-			require.ErrorIs(t, err, errSubstrate)
-			assert.Equal(t, []string{orphanQueueName}, found)
+			require.ErrorIs(t, r.unsubscribe(t.Context(), testSubARN), apperror.ErrUnavailable)
 		})
 	})
 }
@@ -355,7 +502,7 @@ func Test_candidateQueues(t *testing.T) {
 	t.Parallel()
 
 	// 設定から導ける名前は必ず候補に入り、重複は畳まれ、順序は決まる。
-	assert.Equal(t, []string{"a", "b"}, candidateQueues("b", []string{"a", "a"}))
+	assert.Equal(t, []string{"a", "b"}, candidateQueues("b", []orphanSubscription{{queue: "a"}, {queue: "a"}}))
 	assert.Equal(t, []string{orphanQueueName}, candidateQueues(orphanQueueName, nil))
 }
 
