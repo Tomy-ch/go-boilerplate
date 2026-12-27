@@ -130,14 +130,20 @@ func sentShape(t *testing.T, w txpoc.PGWindow, part string) string {
 
 func sentEvent(t *testing.T, w txpoc.PGWindow, part string) pgverify.Event {
 	t.Helper()
-	var sent []pgverify.Event
+	found := sentEvents(w, part)
+	require.Len(t, found, 1)
+	return found[0]
+}
+
+// sentEvents は、w の中で送った文のうち、part を含むものです。
+func sentEvents(w txpoc.PGWindow, part string) []pgverify.Event {
+	var found []pgverify.Event
 	for _, e := range w.Events {
 		if e.Kind == "sent" && strings.Contains(e.SQLShape, part) {
-			sent = append(sent, e)
+			found = append(found, e)
 		}
 	}
-	require.Len(t, sent, 1)
-	return sent[0]
+	return found
 }
 
 // columnBinds は、入れた文が column のために使った bind の数です。どの列の値も単独の bind でなければ、数えられないので試験を止めます。

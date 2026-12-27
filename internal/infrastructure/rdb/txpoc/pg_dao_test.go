@@ -187,6 +187,38 @@ func takeSequence(ctx context.Context, db *gorm.DB, stream string) (*model.Realt
 	return q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.Eq(stream)).Take()
 }
 
+// listRecipients は、退会していない利用者の ID を返します。
+func listRecipients(ctx context.Context, db *gorm.DB) ([]uuid.UUID, error) {
+	q := query.Use(db)
+	rows, err := q.User.WithContext(ctx).Select(q.User.ID).Where(q.User.DeletedAt.IsNull()).Find()
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	return ids, err
+}
+
+func discontinueProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) error {
+	q := query.Use(db)
+	now := time.Now()
+	_, err := q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).
+		UpdateSimple(q.Product.DiscontinuedAt.Value(now), q.Product.LockVersion.Add(1))
+	return err
+}
+
+// deleteImagesExcept は、商品の生存している画像のうち、keep に無いものを論理削除し、消した行の数を返します。
+// keep が空なら、生存している画像をすべて消します。
+func deleteImagesExcept(ctx context.Context, db *gorm.DB, product uuid.UUID, keep []uuid.UUID) (int64, error) {
+	q := query.Use(db)
+	res, err := q.ProductImage.WithContext(ctx).
+		Where(q.ProductImage.ProductID.Eq(product), q.ProductImage.DeletedAt.IsNull(), q.ProductImage.ID.NotIn(keep...)).
+		UpdateSimple(
+			q.ProductImage.DeletedAt.SetCol(field.NewTime("", "").Now()),
+			q.ProductImage.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+	return res.RowsAffected, err
+}
+
 func newProduct(t *testing.T, n int32, name string) *model.Product {
 	t.Helper()
 	owner, err := uuid.Parse(pgOwnerID)

@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
 	"go-boilerplate/pkg/uuid"
@@ -375,35 +374,10 @@ func TestPgPoCZeroClaim(t *testing.T) {
 
 		t.Run("別の tx が同じキーを未確定で持つと、時間切れを専用のエラーで返す", func(t *testing.T) {
 			t.Parallel()
-			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			testkit.HoldSuiteSerialization(t, env.admin)
-			// 直列化の順番を待つ時間は、期限に含めない。
-			ctx, cancel := context.WithTimeout(context.Background(), copyWait)
-			defer cancel()
-			holder, err := env.admin.Begin(ctx)
-			require.NoError(t, err)
-			defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
-			_, err = holder.Exec(ctx, "INSERT INTO "+env.table("idempotency_keys")+
-				" (scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)"+
-				" VALUES ($1, 'k1', 'POST', '/samples', 'x', 'claimed', now())", keyScope)
-			require.NoError(t, err)
-			var holderPID int
-			require.NoError(t, holder.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID))
-			blocked := make(chan bool, 1)
-			go func() { blocked <- env.waitsFor(ctx, holderPID) }()
-			setup := "SET LOCAL lock_timeout = '1s'"
-			env.failClaim(ctx, t, "PG-Z03/lock-timeout", setup, idempotencybndry.ErrLockTimeout)
-			assert.True(t, <-blocked, "登録が、キーを持つ tx を待っていない")
-
-			// 相手が手放すと同じ登録が通ることで、時間切れの理由がこの tx だけだったと分かる。
-			require.NoError(t, holder.Rollback(ctx))
-			require.NoError(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
-				if err := execInTx(ctx, setup); err != nil {
-					return err
-				}
-				claimed, err := claim(ctx, db, keyScope, "k1")
-				assert.True(t, claimed)
-				return err
+			res := contendClaim(t)
+			require.ErrorIs(t, res.err, idempotencybndry.ErrLockTimeout)
+			recordPg(t, "PG-Z03/lock-timeout", pgRecord(formGenClause, res.window, map[string]any{
+				"result": outcome(res.err), "sqlState": tapSQLState(res.window),
 			}))
 		})
 

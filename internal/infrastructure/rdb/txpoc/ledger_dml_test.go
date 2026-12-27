@@ -122,4 +122,50 @@ func TestPgPoCSchemaCopy(t *testing.T) {
 	})
 }
 
+// TestPgPoCDMLCopy は、固定の SQL が、現行の SQL から作られた文と、本文・引数の番号・型の変換まで同じことを確かめます。
+func TestPgPoCDMLCopy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("試験の固定の SQL は、sqlc が作った文と一致する", func(t *testing.T) {
+			t.Parallel()
+			files, err := pkgfs.OS{}.Glob("../sqlc/gen/*.gen.sql.go")
+			require.NoError(t, err)
+			var generated strings.Builder
+			for _, f := range files {
+				b, err := pkgfs.OS{}.ReadFile(f)
+				require.NoError(t, err)
+				generated.Write(b)
+			}
+			copies, err := pkgfs.OS{}.Glob("testdata/pg/dml/*.sql")
+			require.NoError(t, err)
+			require.Len(t, copies, 6)
+			for _, f := range copies {
+				b, err := pkgfs.OS{}.ReadFile(f)
+				require.NoError(t, err)
+				head, body, _ := strings.Cut(string(b), "\n")
+				_, rest, found := strings.Cut(generated.String(), "-- name: "+strings.TrimPrefix(head, "-- ")+" :")
+				require.True(t, found, f)
+				statement, _, _ := strings.Cut(rest, "`")
+				_, statement, _ = strings.Cut(statement, "\n")
+				assert.Equal(t, statementLines(statement), statementLines(body), f)
+			}
+		})
+	})
+}
+
+// statementLines は、sql の行から、コメントと空行と文末のセミコロンを除きます。
+func statementLines(sql string) []string {
+	var lines []string
+	for line := range strings.Lines(sql) {
+		line = strings.TrimSuffix(strings.TrimRight(line, " \n"), ";")
+		if line != "" && !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
 // sample-api:end

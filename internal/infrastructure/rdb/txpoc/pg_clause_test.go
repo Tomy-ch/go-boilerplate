@@ -9,11 +9,15 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -53,6 +57,59 @@ func claimKey(ctx context.Context, db *gorm.DB, scope, key string) (bool, error)
 	return row.ID != uuid.UUID{}, err
 }
 
+// createOwnerCart は、利用者のカートを作ります。既にあれば、その行をロックして返します。
+func createOwnerCart(ctx context.Context, db *gorm.DB, id, owner uuid.UUID) (*model.Cart, error) {
+	q := query.Use(db)
+	row := &model.Cart{ID: id, UserID: &owner, ExpiresAt: time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)}
+	err := q.Cart.WithContext(ctx).Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).Clauses(
+		clause.OnConflict{
+			OnConstraint: "carts_user_id_unique",
+			DoUpdates: clause.Assignments(map[string]any{
+				"user_id": clause.Column{Table: "excluded", Name: "user_id"},
+			}),
+		},
+		clause.Returning{},
+	).Create(row)
+	return row, err
+}
+
+// lockProducts は、状態と分類を結合した商品を、ID の昇順でロックします。結合した相手の行はロックしません。
+func lockProducts(ctx context.Context, db *gorm.DB, ids []uuid.UUID) ([]*model.Product, error) {
+	q := query.Use(db)
+	p, ps, pc := q.Product.As("p"), q.ProductStatus.As("ps"), q.ProductCategory.As("pc")
+	return p.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "p"}}).
+		Select(p.ID, p.Name).
+		Join(ps, p.StatusID.EqCol(ps.ID)).
+		Join(pc, p.CategoryID.EqCol(pc.ID)).
+		Where(p.ID.In(ids...)).
+		Order(p.ID).Find()
+}
+
+func lockProductNowait(ctx context.Context, db *gorm.DB, id uuid.UUID) error {
+	q := query.Use(db)
+	_, err := q.Product.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+		Select(q.Product.ID).Where(q.Product.ID.Eq(id)).Take()
+	return err
+}
+
+// claimOutbox は、送れる行を ID の昇順で limit 件までロックして返します。ほかの tx がロックした行は飛ばします。
+// 同じ順序の鍵に、まだ送っていない前の番号があれば、後の番号は返しません。
+func claimOutbox(ctx context.Context, db *gorm.DB, limit int) ([]*model.Outbox, error) {
+	q := query.Use(db)
+	o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
+	return o.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}, Options: "SKIP LOCKED"}).
+		Select(o.ID, o.MessageID, o.AggregateType, o.AggregateID, o.EventType, o.Payload, o.Headers, o.Attempts, o.CreatedAt).
+		Where(o.Status.Eq("pending"), o.DeliveryChannel.Eq("http"), o.NextAttemptAt.LteCol(field.NewTime("", "").Now())).
+		Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(
+			earlier.OrderingKey.EqCol(o.OrderingKey),
+			earlier.OrderingSequence.LtCol(o.OrderingSequence),
+			earlier.Status.Neq("published"),
+		))).
+		Order(o.ID).Limit(limit).Find()
+}
+
 // inTx は、fn を 1 つの tx で実行します。
 func (e *pgEnv) inTx(ctx context.Context, fn func(context.Context, *gorm.DB) error) error {
 	return e.mgr.Do(ctx, func(ctx context.Context) error {
@@ -87,7 +144,48 @@ func TestPgPoCSequence(t *testing.T) {
 			require.Equal(t, int64(1), env.storedSequence(t))
 			env.recordSequence(t, "PG-Q01/second")
 		})
+
+		t.Run("先の tx が番号を持って未確定なら、確定まで待って次の番号を返す", func(t *testing.T) {
+			t.Parallel()
+			seen, w := contendSequence(t, nil)
+			recordPg(t, "PG-Q01/concurrent", pgRecord(formGenClause, w, seen))
+		})
+
+		t.Run("先の tx が取り消されたら、その番号を使い直す", func(t *testing.T) {
+			t.Parallel()
+			seen, w := contendSequence(t, errPgRollback)
+			recordPg(t, "PG-Q01/rollback", pgRecord(formGenClause, w, seen))
+		})
 	})
+}
+
+// contendSequence は、1 を採番した後、2 本の tx を重ねて採番します。1 本目は end で終わり、2 本目は確定します。
+func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
+	t.Helper()
+	env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+	testkit.HoldSuiteSerialization(t, env.admin)
+	ctx, cancel := context.WithTimeout(context.Background(), copyWait)
+	defer cancel()
+	_, err := nextSequence(ctx, env.gorm(ctx, t), "s1")
+	require.NoError(t, err)
+	var one, two int64
+	next := func(out *int64) func(context.Context, *gorm.DB) error {
+		return func(ctx context.Context, db *gorm.DB) error {
+			var err error
+			*out, err = nextSequence(ctx, db, "s1")
+			return err
+		}
+	}
+	mark := env.tap.Mark()
+	first := env.begin(ctx, t, end, next(&one))
+	first.awaitWork(t)
+	second := env.begin(ctx, t, nil, next(&two))
+	seen := env.contention(ctx, t, first, second)
+	require.ErrorIs(t, first.finish(t), end)
+	require.NoError(t, second.finish(t))
+	seen["first"], seen["second"] = one, two
+	assert.Equal(t, two, env.storedSequence(t))
+	return seen, env.tap.Since(mark)
 }
 
 func (e *pgEnv) recordSequence(t *testing.T, id string) {
