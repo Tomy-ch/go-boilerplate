@@ -259,7 +259,7 @@ flowchart LR
 | **extension エンジン**（`ApplyExtends`） | `Pre`/`Use`/`SrvCfg` provider を集約し priority でソートして Echo に適用。非 middleware の構成器（IP extractor, error handler）も適用。 |
 | **error handler** | Echo に設定する `HTTPErrorHandler`。`apperror` と、ステータスを持つエラー（`echo.HTTPError` / OpenAPI 検証エラー）を統一 `HTTPErrorResponse`（status ＋ code 写像付き）へ正規化。 |
 | **apperror** | フレームワーク非依存のエラー分類。error handler が HTTP ステータスへ写像（例 `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400）。 |
-| **graceful shutdown** | SIGINT/SIGTERM で `RunServer` が受付停止し `srv.Shutdown(stopCtx)` で in-flight を `shutdownTimeout` 内に drain（シグナルから計る）。 |
+| **graceful shutdown** | SIGINT/SIGTERM で、`RunServer` がアプリの停止関数を 1 つの期限（シグナルから `shutdownTimeout` 後）で呼ぶ。serve の停止フックは、先に participant を止め、その後の `srv.Shutdown` でリスナーを閉じて in-flight のリクエストを待つ。期限を過ぎると、それらが終わる前にプロセスが終わることがある。 |
 | **lifecycle / Registrar** | fx フックの seam：`RegisterHTTPServerHooks` が OnStart（listen ＋ serve）と OnStop（shutdown）を登録。 |
 | **ServerConfig** | host / port / read-header / read / write / idle タイムアウト（`SERVER_*`）。`NewHTTPServer` に注入。 |
 | **冪等性 middleware** | 採用 handler が非冪等書き込みを安全にするために差す `StrictMiddleware` スロット。[idempotency.ja.md](idempotency.ja.md) 参照。 |

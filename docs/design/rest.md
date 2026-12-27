@@ -258,7 +258,7 @@ flowchart LR
 | **extension engine** (`ApplyExtends`) | Collects `Pre`/`Use`/`SrvCfg` providers, sorts by priority, and applies them to Echo; also applies non-middleware configurators (IP extractor, error handler). |
 | **error handler** | `HTTPErrorHandler` set on Echo; normalizes `apperror` and status-carrying errors (`echo.HTTPError`, OpenAPI validation failures) into a unified `HTTPErrorResponse` with the mapped status + code. |
 | **apperror** | The framework-agnostic error taxonomy; the error handler maps it to HTTP status (e.g. `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400). |
-| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` stops accepting and calls `srv.Shutdown(stopCtx)` to drain in-flight within `shutdownTimeout` (timed from the signal). |
+| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` calls the application's stop function with one deadline, `shutdownTimeout` after the signal. The serve stop hook stops the participants first, then calls `srv.Shutdown`, which closes the listener and waits for in-flight requests. If the deadline passes, the process may exit before they finish. |
 | **lifecycle / Registrar** | The fx hook seam: `RegisterHTTPServerHooks` registers OnStart (listen + serve) and OnStop (shutdown). |
 | **ServerConfig** | Host / port / read-header / read / write / idle timeouts (`SERVER_*`). Injected into `NewHTTPServer`. |
 | **idempotency middleware** | A `StrictMiddleware` slot adopting handlers add to make non-idempotent writes safe. See [idempotency.md](idempotency.md). |
