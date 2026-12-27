@@ -102,14 +102,14 @@ func newDBSlotStatusCommand() *cobra.Command {
 		Short: "スロットの占有状況と、自 checkout の解決済みの値を表示します。",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			pool, err := newSlotPool(cmd.Context())
+			pool, err := newSlotPool(c.Context())
 			if err != nil {
 				return err
 			}
 			if err := pool.Status(); err != nil {
 				return err
 			}
-			resolver, err := newSlotResolver(cmd.Context(), os.Stdout)
+			resolver, err := newSlotResolver(c.Context(), os.Stdout)
 			if err != nil {
 				return err
 			}
@@ -124,7 +124,7 @@ func newDBSlotResolverCommand(use, short string, out io.Writer, run func(context
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			resolver, err := newSlotResolver(cmd.Context(), out)
+			resolver, err := newSlotResolver(c.Context(), out)
 			if err != nil {
 				return err
 			}
@@ -139,7 +139,7 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			pool, err := newSlotPool(cmd.Context())
+			pool, err := newSlotPool(c.Context())
 			if err != nil {
 				return err
 			}
