@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"go-boilerplate/scripts/lib/reporoot"
@@ -61,7 +62,7 @@ func repositoryRoot(t *testing.T) string {
 	return root
 }
 
-func soleJob(t *testing.T, root, name string) workflow.Job {
+func readWorkflow(t *testing.T, root, name string) workflow.File {
 	t.Helper()
 
 	rel := workflow.Dir + "/" + name
@@ -69,7 +70,7 @@ func soleJob(t *testing.T, root, name string) workflow.Job {
 	require.NoError(t, err)
 	require.Len(t, file.Jobs, 1)
 
-	return file.Jobs[0]
+	return file
 }
 
 func Test_pullRequestTrigger(t *testing.T) {
@@ -94,13 +95,19 @@ func Test_pullRequestTrigger(t *testing.T) {
 			index := slices.IndexFunc(declared.Checks, func(check map[string]any) bool { return check["workflow"] == entry })
 			require.GreaterOrEqual(t, index, 0)
 			assert.NotEmpty(t, declared.Checks[index]["always"])
+			assert.NotContains(t, declared.Checks[index], "paths")
+			assert.NotContains(t, declared.Checks[index], "branches")
 			assert.NotContains(t, declared.Checks[index], "skippableJobs")
+
+			events := readWorkflow(t, repositoryRoot(t), entry).Root.Field("on")
+			assert.Contains(t, events.Names(), "pull_request")
+			assert.False(t, events.Field("pull_request").Exists())
 		})
 
 		t.Run("起動した検査は、照合の手順を持つ job を必ず呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			caller := soleJob(t, repositoryRoot(t), entry)
+			caller := readWorkflow(t, repositoryRoot(t), entry).Jobs[0]
 			assert.Equal(t, "./"+workflow.Dir+"/"+called, caller.Field("uses").Text())
 			assert.Equal(t, "pull-request", caller.Field("with").Field("check").Text())
 			assert.False(t, caller.Field("if").Exists())
@@ -110,7 +117,7 @@ func Test_pullRequestTrigger(t *testing.T) {
 		t.Run("呼ばれた job は、前の手順が落ちても照合し、違いがあれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			job := soleJob(t, repositoryRoot(t), called)
+			job := readWorkflow(t, repositoryRoot(t), called).Jobs[0]
 			assert.False(t, job.Field("if").Exists())
 			assert.False(t, job.Field("needs").Exists())
 			assert.False(t, job.Field("continue-on-error").Exists())
@@ -121,6 +128,24 @@ func Test_pullRequestTrigger(t *testing.T) {
 			require.GreaterOrEqual(t, index, 0)
 			assert.Equal(t, "${{ !cancelled() && inputs.check == 'pull-request' }}", job.Steps[index].Field("if").Text())
 			assert.False(t, job.Steps[index].Field("continue-on-error").Exists())
+		})
+
+		t.Run("照合する前に、pull request 以外の版を取り出さない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, step := range readWorkflow(t, repositoryRoot(t), called).Jobs[0].Steps {
+				assert.False(t, step.Field("with").Field("ref").Exists())
+			}
+		})
+
+		t.Run("照合の手順は、道具と一緒に撤去される区間に在る", func(t *testing.T) {
+			t.Parallel()
+
+			_, rest, begun := strings.Cut(read(t, repositoryRoot(t), workflow.Dir+"/"+called), "# "+"boilerplate-only"+":begin\n")
+			require.True(t, begun)
+			section, _, ended := strings.Cut(rest, "# "+"boilerplate-only"+":end\n")
+			require.True(t, ended)
+			assert.Contains(t, section, "run: go run ./scripts/lint/marker-baseline\n")
 		})
 	})
 }
