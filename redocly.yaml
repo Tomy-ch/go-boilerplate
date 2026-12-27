@@ -2,6 +2,9 @@
 extends:
   - recommended
 
+# 利用状況の送信先は CI の通信の許可に無く、送ろうとすると時間切れまで待つ。
+telemetry: off
+
 rules:
   # --- 構造・必須メタの強制 ---
   operation-operationId: error

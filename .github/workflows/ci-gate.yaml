@@ -63,6 +63,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # The gate diffs the merge commit against its first parent and reads the declaration from both,
       # which a shallow checkout does not contain.

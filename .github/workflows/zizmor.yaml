@@ -89,6 +89,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # persist-credentials: false — nothing after checkout talks to git, and this
       # job holds security-events: write, so the job token must not be left behind
