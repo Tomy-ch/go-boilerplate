@@ -21,6 +21,7 @@ const (
 	pgSchema      = "internal/infrastructure/rdb/txpoc/testdata/pg/schema.sql"
 	pgDropColumn  = "internal/infrastructure/rdb/txpoc/testdata/pg/drop_column.sql"
 	droppedOutEnv = "GORMPOC_PG_DROPPED_OUT"
+	readDDLFailed = "failed to read ddl"
 )
 
 // 原因には設定の値が入り得るため、含めません。
@@ -60,11 +61,11 @@ func selectGenerator(
 		}
 		ddl, err := readFile(pgSchema)
 		if err != nil {
-			return xerrors.Wrap(err, "failed to read ddl")
+			return xerrors.Wrap(err, readDDLFailed)
 		}
 		drop, err := readFile(pgDropColumn)
 		if err != nil {
-			return xerrors.Wrap(err, "failed to read ddl")
+			return xerrors.Wrap(err, readDDLFailed)
 		}
 		return pg(rand.Reader, name, dbCfg, out, string(ddl)+string(drop))
 	}
@@ -109,7 +110,7 @@ func withPG(core generator, pg pgGenerator, readFile func(string) ([]byte, error
 	return func(name string, dbCfg *config.DatabaseConfig, outDir string) error {
 		ddl, err := readFile(pgSchema)
 		if err != nil {
-			return xerrors.Wrap(err, "failed to read ddl")
+			return xerrors.Wrap(err, readDDLFailed)
 		}
 		if err := core(name, dbCfg, outDir); err != nil {
 			return err
