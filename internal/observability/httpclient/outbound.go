@@ -10,6 +10,20 @@ import (
 
 const maxOutboundRedirects = 10
 
+// sensitiveRedirectHeaders は、最初のホストを離れた転送で外すヘッダです。
+// AWS SDK 既定のクライアントが外すものと同じ一覧で、増減は Test_sensitiveRedirectHeaders が検知します。
+var sensitiveRedirectHeaders = []string{
+	"X-Amz-Security-Token",
+	"X-Amz-S3session-Token",
+	"X-Amz-Server-Side-Encryption-Customer-Algorithm",
+	"X-Amz-Server-Side-Encryption-Customer-Key",
+	"X-Amz-Server-Side-Encryption-Customer-Key-Md5",
+	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Algorithm",
+	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key",
+	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key-Md5",
+	"X-Amz-Sso_bearer_token",
+}
+
 // OutboundHTTPClient は、SSRF ガード付き transport を持つ外部 SDK 向けの HTTP クライアントです。
 // 自前の substrate（infrastructure/httpclient）を通せない SDK へ渡すための型で、素の *http.Client と
 // 取り違えないよう名前を持たせています。
@@ -60,16 +74,40 @@ func (rt policyStampingRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 // 明示した時点で SDK 側の追従は効かなくなるので、ここで同じ範囲を持たないと、S3 が 307 を返す
 // 場面（作成直後のバケット等）で操作が失敗するようになります。
 // 追従先も同じ transport を通るため、link-local / private 宛ての判定は追従後の接続にも効きます。
+// 最初のホストを離れた後は、SDK 既定のクライアントと同じヘッダを外します。
 func limitedRedirectForOutbound(req *http.Request, via []*http.Request) error {
 	if req.Response == nil || len(via) >= maxOutboundRedirects {
 		return http.ErrUseLastResponse
 	}
 	switch req.Response.StatusCode {
 	case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		if redirectLeftOriginalHost(req, via) {
+			for _, name := range sensitiveRedirectHeaders {
+				req.Header.Del(name)
+			}
+		}
 		return nil
 	default:
 		return http.ErrUseLastResponse
 	}
+}
+
+// redirectLeftOriginalHost は、req を含む転送の列が、最初の要求と違うホスト（ポートを含む）を一度でも通ったかを返します。
+// net/http は転送のたびに最初の要求のヘッダを写すため、元のホストへ戻った後も true を返し、外し続けさせます。
+func redirectLeftOriginalHost(req *http.Request, via []*http.Request) bool {
+	if len(via) == 0 {
+		return false
+	}
+	host := via[0].URL.Host
+	if req.URL.Host != host {
+		return true
+	}
+	for _, passed := range via[1:] {
+		if passed.URL.Host != host {
+			return true
+		}
+	}
+	return false
 }
 
 // NewDisabledOutboundHTTPClient は、スパンを一切送出しない OutboundHTTPClient を返します。

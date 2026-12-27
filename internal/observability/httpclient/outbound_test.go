@@ -156,7 +156,12 @@ func Test_limitedRedirectForOutbound(t *testing.T) {
 		require.NoError(t, err)
 		req.Response = &http.Response{StatusCode: status}
 
-		return req, make([]*http.Request, hops)
+		via := make([]*http.Request, hops)
+		for i := range via {
+			via[i] = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com/start", nil)
+		}
+
+		return req, via
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -198,6 +203,72 @@ func Test_limitedRedirectForOutbound(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, http.ErrUseLastResponse, limitedRedirectForOutbound(req, nil))
+		})
+
+		t.Run("別のホストへの転送では、対象のヘッダだけを外す", func(t *testing.T) {
+			t.Parallel()
+
+			req, via := redirectTo(t, http.StatusTemporaryRedirect, 1)
+			via[0].URL.Host = "origin.example.com"
+			setRedirectHeaders(req)
+
+			require.NoError(t, limitedRedirectForOutbound(req, via))
+
+			assert.Equal(t, http.Header{controlHeader: {controlHeader}}, req.Header)
+		})
+
+		t.Run("同じホストへの転送では、ヘッダを外さない", func(t *testing.T) {
+			t.Parallel()
+
+			req, via := redirectTo(t, http.StatusPermanentRedirect, 1)
+			setRedirectHeaders(req)
+			want := req.Header.Clone()
+
+			require.NoError(t, limitedRedirectForOutbound(req, via))
+
+			assert.Equal(t, want, req.Header)
+		})
+	})
+}
+
+func Test_redirectLeftOriginalHost(t *testing.T) {
+	t.Parallel()
+
+	const (
+		origin = "http://a.example.com/start"
+		other  = "http://b.example.com/next"
+	)
+	to := func(url string) *http.Request {
+		return httptest.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最初のホストに留まる間は false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, redirectLeftOriginalHost(to(origin), nil))
+			assert.False(t, redirectLeftOriginalHost(to(origin), []*http.Request{to(origin)}))
+			assert.False(t, redirectLeftOriginalHost(to(origin), []*http.Request{to(origin), to(origin)}))
+		})
+
+		t.Run("別のホストへ向かうときは true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, redirectLeftOriginalHost(to(other), []*http.Request{to(origin)}))
+		})
+
+		t.Run("ポートだけが違っても別のホストとみなす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, redirectLeftOriginalHost(to("http://a.example.com:8080/next"), []*http.Request{to(origin)}))
+		})
+
+		t.Run("一度離れた後は、元のホストへ戻っても true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, redirectLeftOriginalHost(to(origin), []*http.Request{to(origin), to(other)}))
 		})
 	})
 }
