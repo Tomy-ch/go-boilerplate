@@ -10,5 +10,5 @@ Per-request access logging is a cross-cutting concern that every endpoint shares
 
 ## Notes
 
-- `request handled` is emitted at most once per request, at the same point `redmetrics` records (`server.RecordOnCompletion`), so the two counts agree. A response written in several pieces produces one line, and so does a body-less response whose header was sent before the handler returned. The cases that produce none are the known limitations of [`redmetrics`](../redmetrics/README.md). A stream committed as SSE produces none.
+- `request handled` is emitted at most once per request, at the same point `redmetrics` records (`server.RecordOnCompletion`), so the two counts agree. A response written in several pieces produces one line, and so does a body-less response whose header was sent before the handler returned. It is not emitted in the cases listed as the known limitation of [`redmetrics`](../redmetrics/README.md), for a stream committed as SSE, or when the Echo response cannot be unwrapped from the writer.
 - An error returned after the response was sent does not change the logged status. The error itself is logged by `errorhandler`, for the status codes configured as targets.

@@ -163,7 +163,7 @@ func TestMiddleware(t *testing.T) {
 				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/health", nil)
 				handler := Middleware(rec)(func(*echo.Context) error { return echo.ErrServiceUnavailable })
 
-				require.ErrorIs(t, handler(echo.New().NewContext(req, httptest.NewRecorder())), echo.ErrServiceUnavailable)
+				require.Same(t, echo.ErrServiceUnavailable, handler(echo.New().NewContext(req, httptest.NewRecorder())))
 			})
 
 			t.Run("SSEとして確定した接続は計測されない", func(t *testing.T) {
@@ -314,7 +314,7 @@ func TestMiddleware(t *testing.T) {
 				return echo.ErrServiceUnavailable
 			})
 
-			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 			assert.True(t, called, "計測できなくても後続ハンドラは実行される")
 		})
 	})

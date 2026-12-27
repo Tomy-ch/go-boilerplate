@@ -101,7 +101,7 @@ func TestMiddleware(t *testing.T) {
 			c := e.NewContext(req, rec)
 
 			handler := Middleware(logger, lf, redaction.Redactor{})(next)
-			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 
 			assert.Zero(t, observed.Len())
 		})
@@ -286,7 +286,7 @@ func TestMiddleware(t *testing.T) {
 				called = true
 				return echo.ErrServiceUnavailable
 			})
-			require.ErrorIs(t, handler(c), echo.ErrServiceUnavailable)
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 
 			assert.True(t, called, "ログを出せなくても後続ハンドラは実行される")
 			assert.Equal(t, 0, observed.Len())
