@@ -12,14 +12,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-
-	// postgres driver for golang-migrate (required for runtime registration)
-	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 )
 
 // migrateFilePlace は、埋め込み FS 内のマイグレーションディレクトリのパスです。
 const migrateFilePlace = "database/migrations"
+
+const migrateDatabaseScheme = "pgx5"
 
 // newCLIConfig は、設定を読み込み、CLI オプションの DB 名上書きを反映した Config を生成します。
 // database が空でない場合は環境変数 DB_NAME を一時的に上書きしてから設定を構築します。
@@ -112,7 +112,10 @@ func buildMigrateInstance(database string) (climigrate.Migrator, error) {
 		return nil, xerrors.Wrap(err, "failed to create migration source")
 	}
 
-	m, err := migrate.NewWithSourceInstance("iofs", src, driver.DSNWithTimeZoneString(dbCfg, osCfg))
+	dsn := driver.DSNWithTimeZone(dbCfg, osCfg)
+	dsn.Scheme = migrateDatabaseScheme
+
+	m, err := migrate.NewWithSourceInstance("iofs", src, dsn.String())
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to create migrate instance")
 	}
