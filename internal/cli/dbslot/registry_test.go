@@ -62,6 +62,14 @@ func lockUndeletable(t *testing.T, r *Registry, slot int) {
 	})
 }
 
+// freezeDir は、dir の中のものを動かすことも消すこともできなくします。
+func freezeDir(t *testing.T, dir string) {
+	t.Helper()
+
+	require.NoError(t, os.Chmod(dir, 0o500)) //nolint:gosec // 書き込みを塞ぐための権限
+	t.Cleanup(func() { _ = os.Chmod(dir, dirPerm) })
+}
+
 func TestRegistry_TryAcquireFresh(t *testing.T) {
 	t.Parallel()
 
@@ -251,7 +259,10 @@ func TestRegistry_TryReclaim(t *testing.T) {
 						return
 					}
 					defer unlock()
-					if r.IsStale(1) && r.TryReclaim(1) {
+					if !r.IsStale(1) {
+						return
+					}
+					if ok, err := r.TryReclaim(1); err == nil && ok {
 						_ = r.WriteMeta(1)
 						mu.Lock()
 						wins++
@@ -263,16 +274,34 @@ func TestRegistry_TryReclaim(t *testing.T) {
 
 			assert.Equal(t, 1, wins)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("対象スロットが存在しなければ false（先取り/消失）", func(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
-			assert.False(t, r.TryReclaim(7))
+			ok, err := r.TryReclaim(7)
+
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("古いロックを動かせなければ、使用中とみなさずエラーを返し、リースを残す", func(t *testing.T) {
+			t.Parallel()
+
+			skipIfRoot(t)
+			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, r.WriteMeta(1))
+			freezeDir(t, r.dir)
+
+			_, err := r.TryReclaim(1)
+
+			require.ErrorContains(t, err, "failed to reclaim stale slot 1")
+			assert.FileExists(t, r.metaPath(1))
 		})
 	})
 }
@@ -326,6 +355,24 @@ func TestRegistry_Release(t *testing.T) {
 			_, err := r.Release(1)
 
 			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("ロックを動かせなければ、リースの内容を変えずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			skipIfRoot(t)
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, r.WriteMeta(1))
+			before, _ := r.ReadMeta(1)
+			freezeDir(t, r.dir)
+
+			_, err := r.Release(1)
+
+			require.ErrorContains(t, err, "failed to remove slot lock")
+			after, ok := r.ReadMeta(1)
+			require.True(t, ok)
+			assert.Equal(t, before, after)
 		})
 	})
 }
@@ -509,6 +556,18 @@ func TestRegistry_LeaseHolder(t *testing.T) {
 			_, err := r.LeaseHolder(1)
 
 			require.ErrorContains(t, err, "cannot tell who holds slot 1")
+		})
+
+		t.Run("持ち主の書かれていない meta は、他者の保持とせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), nil, 0o600))
+
+			_, err := r.LeaseHolder(1)
+
+			require.ErrorIs(t, err, errNoOwner)
 		})
 	})
 }

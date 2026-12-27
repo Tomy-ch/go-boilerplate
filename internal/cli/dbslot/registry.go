@@ -115,15 +115,24 @@ func (r *Registry) TryAcquireFresh(slot int) (bool, error) {
 }
 
 // TryReclaim は、既存のロックを退避し、ロックを作り直せたときに true を返します。
+// 対象が既に無ければ false と nil を返し、それ以外の理由で退避か作り直しに失敗すればエラーを返します。
 // 呼び出し側は、Lock を保持したまま stale を確かめてから呼びます。
-func (r *Registry) TryReclaim(slot int) bool {
+func (r *Registry) TryReclaim(slot int) (bool, error) {
 	d := r.lockDir(slot)
 	tmp := r.asideDir(slot)
-	if os.Rename(d, tmp) != nil {
-		return false // 先取りされた
+	err := os.Rename(d, tmp)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, xerrors.Wrap(err, fmt.Sprintf("failed to reclaim stale slot %d", slot))
 	}
 	_ = os.RemoveAll(tmp)
-	return os.Mkdir(d, dirPerm) == nil
+	if err := os.Mkdir(d, dirPerm); err != nil {
+		return false, xerrors.Wrap(err, fmt.Sprintf("dropped stale slot %d but failed to lease it", slot))
+	}
+
+	return true, nil
 }
 
 // Exists は、スロットのロックが存在するかを返します。
@@ -199,6 +208,8 @@ func (r *Registry) LeaseHolder(slot int) (LeaseHolder, error) {
 		return HolderNone, nil
 	case err != nil:
 		return HolderNone, xerrors.Wrap(err, fmt.Sprintf("cannot tell who holds slot %d", slot))
+	case m.Owner == "":
+		return HolderNone, xerrors.Wrap(errNoOwner, fmt.Sprintf("cannot tell who holds slot %d", slot))
 	case m.Owner == r.owner:
 		return HolderSelf, nil
 	default:

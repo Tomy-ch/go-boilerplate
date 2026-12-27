@@ -23,6 +23,8 @@ var (
 	errSlotChanged = xerrors.New("the recorded slot changed while waiting for the lock; nothing was released")
 	// errOwnLeaseInUse は、.gobp-db-slot に記録の無い自分のリースが使用中の場合のエラーです。
 	errOwnLeaseInUse = xerrors.New("this checkout already leases a slot that is in use but not recorded in .gobp-db-slot")
+	// errNoOwner は、リースの記録に持ち主が書かれていない場合のエラーです。
+	errNoOwner = xerrors.New("the lease record names no owner")
 	// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
 	errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
 	// errUnleasedServeRunning は、リースの記録が無いスロットで app コンテナが動いている場合のエラーです。
@@ -76,6 +78,7 @@ func (p *Pool) Acquire(ctx context.Context) error {
 	}
 
 	// 所有の確認から meta の書き込みまでを flock で直列化し、二重リースと、回収後の持ち主の上書きを防ぐ。
+	p.logf("leasing a slot (waits while another checkout uses the pool)")
 	unlock, err := p.reg.Lock()
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func (p *Pool) Release(ctx context.Context) error {
 	}
 	defer unlock()
 
-	// ロックを待つ間に同じ checkout が取り直していれば、解放の対象はもう別のリースになっている。
+	// ロックを待つ間に別の番号へ取り直されていれば、解放の対象はもう無い。
 	return p.releaseRecorded(ctx, requested)
 }
 
@@ -161,6 +164,7 @@ func (p *Pool) Heartbeat() error {
 		return err
 	}
 
+	p.logf("refreshing the heartbeat of slot %d (waits while another checkout uses the pool)", slot)
 	unlock, err := p.reg.Lock()
 	if err != nil {
 		return err
@@ -243,7 +247,7 @@ func (p *Pool) leaseSlot(ctx context.Context) (int, string, error) {
 		{
 			verb: "reclaimed stale",
 			want: p.reg.IsStale,
-			take: func(slot int) (bool, error) { return p.reg.TryReclaim(slot), nil },
+			take: p.reg.TryReclaim,
 		},
 	} {
 		for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
@@ -257,9 +261,7 @@ func (p *Pool) leaseSlot(ctx context.Context) (int, string, error) {
 		}
 	}
 
-	p.logUnreadable()
-
-	return 0, "", xerrors.Wrap(errNoFreeSlot, fmt.Sprintf("all %d slots in use", p.reg.MaxSlots()))
+	return 0, "", p.noFreeSlot()
 }
 
 // unrecordedLease は、台帳にある自分のリースの番号を返します（無ければ ok=false）。
@@ -275,7 +277,8 @@ func (p *Pool) unrecordedLease(ctx context.Context) (int, bool, error) {
 		}
 		if busy {
 			return 0, false, xerrors.Wrap(errOwnLeaseInUse, fmt.Sprintf(
-				"slot %d; close its database connections, or stop its containers with `%s`, and retry", slot, downCommand(slot),
+				"slot %d; close its database connections, or stop its containers with `%s`, and retry (retrying rebuilds its databases)",
+				slot, downCommand(slot),
 			))
 		}
 
@@ -285,13 +288,17 @@ func (p *Pool) unrecordedLease(ctx context.Context) (int, bool, error) {
 	return 0, false, nil
 }
 
-// logUnreadable は、保持者を読み取れず、使用中とも空きとも扱えなかったスロットをログへ出します。
-func (p *Pool) logUnreadable() {
+// noFreeSlot は、取れる番号が無かったことを表すエラーを返します。
+// 保持者を読み取れなかった番号があれば、使用中と区別できるよう、番号と原因を添えます。
+func (p *Pool) noFreeSlot() error {
+	msg := fmt.Sprintf("none of the %d slots can be leased", p.reg.MaxSlots())
 	for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
 		if _, err := p.reg.LeaseHolder(slot); err != nil {
-			p.logf("slot %d was skipped: %v", slot, err)
+			msg += fmt.Sprintf("; %v", err)
 		}
 	}
+
+	return xerrors.Wrap(errNoFreeSlot, msg)
 }
 
 // takeIdle は、step の対象で、かつ誰も使っていないスロットをリースします（取れたら true）。

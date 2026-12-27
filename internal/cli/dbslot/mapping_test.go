@@ -356,6 +356,32 @@ func TestPool_Heartbeat(t *testing.T) {
 
 			assert.Equal(t, 1, writes)
 		})
+
+		t.Run("ロックを待つ間に他の worktree が取っていたら、その meta を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			var taken Meta
+			// 最初の確認の後、ロックを取る前のログ出力に合わせて、持ち主を替える。
+			pool.logw = writerFunc(func(p []byte) (int, error) {
+				other := NewRegistry(pool.reg.dir, "/w/other", "b", time.Hour, 12, func() time.Time { return time.Unix(2, 0) })
+				if err := other.WriteMeta(1); err != nil {
+					return 0, err
+				}
+				taken, _ = other.ReadMeta(1)
+
+				return len(p), nil
+			})
+
+			require.NoError(t, pool.Heartbeat())
+
+			after, _ := pool.reg.ReadMeta(1)
+			assert.Equal(t, "/w/other", after.Owner)
+			assert.Equal(t, taken, after)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
