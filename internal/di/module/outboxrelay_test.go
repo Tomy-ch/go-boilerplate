@@ -9,6 +9,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	outboxengine "go-boilerplate/internal/controller/outbox"
 	"go-boilerplate/internal/infrastructure/publisher"
 	"go-boilerplate/internal/logging"
@@ -29,7 +30,7 @@ func TestOutboxRelayModule_GraphIsValid(t *testing.T) {
 	// relay engine は usecase（RelayUsecase）・clock.Sleeper・OutboxConfig 等に依存する。
 	// poll ループの振る舞いは controller 層のテストに任せ、ここでは engine と
 	// そのライフサイクルフックが依存と欠落なく結線されることを確認する。
-	opts := append(commonDeps(), InfrastructureModule(), UsecaseModule(), OutboxRelayModule(outboxbndry.ChannelHTTP))
+	opts := append(commonDeps(), InfrastructureModule(), UsecaseModule(), OutboxRelayModule(outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)))
 	validateGraph(t, opts...)
 }
 
@@ -52,7 +53,7 @@ func TestOutboxRelayModule(t *testing.T) {
 				relay    outboxuc.RelayUsecase
 			)
 
-			validateGraph(t, append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelHTTP),
+			validateGraph(t, append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)),
 				fx.Populate(&engine, &settings, &relay))...)
 		})
 
@@ -64,7 +65,7 @@ func TestOutboxRelayModule(t *testing.T) {
 
 			validateGraph(
 				t,
-				append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelHTTP), fx.Populate(&publisher))...,
+				append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)), fx.Populate(&publisher))...,
 			)
 		})
 
@@ -75,7 +76,7 @@ func TestOutboxRelayModule(t *testing.T) {
 
 			validateGraph(
 				t,
-				append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelRealtime), fx.Populate(&publisher))...,
+				append(relayDeps(), OutboxRelayModule(outboxbndry.ChannelRealtime, stopgrace.New(time.Minute)), fx.Populate(&publisher))...,
 			)
 		})
 	})
@@ -87,7 +88,7 @@ func TestOutboxRelayModule(t *testing.T) {
 			t.Parallel()
 
 			err := fx.ValidateApp(
-				append(relayDeps(), OutboxRelayModule(outboxbndry.Channel("unknown")), fx.NopLogger)...,
+				append(relayDeps(), OutboxRelayModule(outboxbndry.Channel("unknown"), stopgrace.New(time.Minute)), fx.NopLogger)...,
 			)
 			require.ErrorIs(t, err, publisher.ErrChannelUnsupported)
 		})

@@ -46,8 +46,10 @@ type relayUsecaseIn struct {
 // OutboxRelayModule は、1 つの配送チャネルを担う outbox relay engine とそのライフサイクルフックを
 // 提供するfx.Moduleです。relay 専用プロセス（cmd outbox-relay）でのみ使用します。
 // チャネル隔離と publisher profile の閉じ込めは internal/di/README.md の Optional を参照。
-func OutboxRelayModule(channel outboxbndry.Channel) fx.Option {
+// grace は、プロセスの停止の猶予です（[relayhook.StopGrace]）。
+func OutboxRelayModule(channel outboxbndry.Channel, grace relayhook.StopGrace) fx.Option {
 	return fx.Module("outbox-relay",
+		fx.Supply(fx.Annotate(grace, fx.As(new(relayhook.StopGrace)))),
 		publisherModuleFor(channel),
 		fx.Supply(channel),
 		fx.Provide(
