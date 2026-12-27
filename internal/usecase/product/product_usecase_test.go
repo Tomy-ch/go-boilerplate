@@ -225,6 +225,8 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(view.Path, "products/"))
 			assert.True(t, strings.HasSuffix(view.Path, ".png"))
+			_, ok := imageKeyTime(view.Path)
+			assert.True(t, ok, "商品から参照するには、パスから採番時刻を読める必要がある")
 		})
 
 		t.Run("サイズ上限ちょうどの画像はアップロードできる", func(t *testing.T) {

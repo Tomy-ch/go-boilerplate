@@ -2,8 +2,12 @@ package product
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
@@ -17,6 +21,13 @@ const imageKeyPrefix = "products/"
 // imageCacheControl は、商品画像の配信時に返す Cache-Control です。
 // 画像の差し替えは既存キーを上書きせず別の UUID を採番するため、同一キーの内容は不変です。
 const imageCacheControl = "public, max-age=31536000, immutable"
+
+// imageReferenceMargin は、画像を新しく参照できる期限を、回収の猶予期間より手前に置く幅です。
+const imageReferenceMargin = time.Hour
+
+// imageReferenceWindow は、アップロードした画像を商品から新しく参照できる期間です。
+// 理由は docs/spec/usecase/product.md の SweepOrphans notes を参照。
+const imageReferenceWindow = DefaultImageGCGrace - imageReferenceMargin
 
 // allowedImageContentTypes は、許可する画像 Content-Type から拡張子への対応表です。
 var allowedImageContentTypes = map[string]string{
@@ -78,4 +89,30 @@ func (u *usecase) UploadProductImage(ctx context.Context, authn *auth.Authn, par
 	}
 
 	return ProductImageView{Path: string(path)}, nil
+}
+
+// ensureImagesReferenceable は、images のうち current に無いパスが、now の時点で新しく参照できることを検証します。
+// 期限を過ぎたパスと、時刻を読めないパスは apperror.ErrValidation を返します。
+func ensureImagesReferenceable(images, current []product.Image, now time.Time) error {
+	for _, img := range images {
+		if slices.ContainsFunc(current, func(c product.Image) bool { return c.ImagePath() == img.ImagePath() }) {
+			continue
+		}
+		issuedAt, ok := imageKeyTime(img.ImagePath())
+		if !ok || issuedAt.Before(now.Add(-imageReferenceWindow)) {
+			return apperror.WithDetails(
+				xerrors.Wrap(apperror.ErrValidation, "image path is expired or not issued by the upload"), product.FieldImages)
+		}
+	}
+	return nil
+}
+
+// imageKeyTime は、商品画像オブジェクトのキーが持つ採番時刻を返します。UUIDv7 のキーでなければ false を返します。
+func imageKeyTime(key string) (time.Time, bool) {
+	name, _, _ := strings.Cut(strings.TrimPrefix(key, imageKeyPrefix), ".")
+	id, err := uuid.Parse(name)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return id.Time()
 }
