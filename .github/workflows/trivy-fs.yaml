@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     # Above the sum of the step limits below, so that one scan running out of time leaves room
     # for the other.
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
@@ -101,7 +101,7 @@ jobs:
             pkg-containers.githubusercontent.com
 
       - name: Checkout
-        timeout-minutes: 1
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -195,17 +195,9 @@ jobs:
       # failure must not count against this one.
       - name: Settle the vulnerability scan verdict
         id: fs-verdict
+        if: steps.fs-sarif.outcome == 'success'
         run: echo "status=success" >> "$GITHUB_OUTPUT"
         shell: bash
-
-      - name: Upload Trivy FS SARIF to code scanning
-        if: ${{ !cancelled() && steps.fs-sarif.outcome == 'success' }}
-        timeout-minutes: 3
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          sarif_file: trivy-fs.sarif
-          category: trivy-fs
 
       # Report-only until a prohibited-license policy exists, and it writes no SARIF for the same
       # reason — see README.md § Notification triggers. Conditioned on the setup, so that a failed
@@ -296,6 +288,17 @@ jobs:
           body-file: trivy-license-summary.md
           details-summary: '📄 Summary'
 
+      # After the license scan: this waits for code scanning to process the file, which the action
+      # allows more than two and a half minutes for.
+      - name: Upload Trivy FS SARIF to code scanning
+        if: ${{ !cancelled() && steps.fs-sarif.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
       - name: Fail unless both scans completed
         if: always()
         shell: bash
@@ -317,7 +320,7 @@ jobs:
   # triggers. Keep always(): a failed license scan must not swallow the finding.
   notify-detection:
     needs: trivy-fs
-    if: ${{ always() && github.event_name == 'schedule' && needs.trivy-fs.outputs.trivy-fs == 'success' && needs.trivy-fs.outputs.count != '0' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.trivy-fs.outputs.trivy-fs == 'success' && needs.trivy-fs.outputs.count != '' && needs.trivy-fs.outputs.count != '0' }}
     uses: ./.github/workflows/notify.yaml
     with:
       detected: Trivy FS found ${{ needs.trivy-fs.outputs.count }} fixable vulnerabilities
