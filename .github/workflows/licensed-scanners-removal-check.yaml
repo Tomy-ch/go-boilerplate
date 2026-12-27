@@ -20,6 +20,7 @@ on:
       - '.github/workflows/licensed-scanners-removal-check.yaml'
       - 'scripts/setup/**'
       - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/actions/setup-mise/**'

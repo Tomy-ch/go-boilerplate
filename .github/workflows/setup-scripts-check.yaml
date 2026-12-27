@@ -9,6 +9,7 @@ on:
       - '.github/workflows/setup-scripts-check.yaml'
       - 'scripts/setup/**'
       - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/actions/setup-mise/**'
@@ -316,7 +317,7 @@ jobs:
       #
       # The whole step leaves with the sample. It asserts that the remover's directory is still
       # present, which is exactly what stops being true once the remover has run — left behind,
-      # it fails on every pull request in the created project, for a tool that is gone on purpose.
+      # it fails whenever this check runs in the created project, for a tool that is gone on purpose.
       - name: Verify shared modules survive while the sample remover needs them
         run: |
           set -euo pipefail
