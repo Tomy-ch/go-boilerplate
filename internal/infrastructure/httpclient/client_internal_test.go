@@ -520,8 +520,6 @@ func Test_client_attempt(t *testing.T) {
 	})
 }
 
-// Test_client_doWithRetry は、deadline で打ち切られた retry が budget を消費しないことを、外部から
-// 観測しにくい内部状態（client.budget.tokens）を直接検査して固定します。
 func Test_unansweredOutcome(t *testing.T) {
 	t.Parallel()
 
@@ -556,6 +554,25 @@ func Test_unansweredOutcome(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, attemptFailed, unansweredOutcome(context.Background(), errRefused))
+		})
+
+		t.Run("transport 失敗の後に呼び出し元が終わっても失敗のままにする", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			assert.Equal(t, attemptFailed, unansweredOutcome(ctx, errRefused))
+		})
+
+		t.Run("呼び出し元が独自の理由でキャンセルした場合も判定なしにする", func(t *testing.T) {
+			t.Parallel()
+
+			errShutdown := xerrors.New("caller shutdown")
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(errShutdown)
+
+			assert.Equal(t, attemptIgnored, unansweredOutcome(ctx, errShutdown))
 		})
 
 		t.Run("substrate の期限が切れた後に呼び出し元が終わっても失敗のままにする", func(t *testing.T) {

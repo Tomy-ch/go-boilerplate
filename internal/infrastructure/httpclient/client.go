@@ -243,8 +243,14 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 }
 
 func unansweredOutcome(ctx context.Context, err error) attemptOutcome {
-	endedByCaller := ctx.Err() != nil && !xerrors.Is(context.Cause(ctx), errClientTimeout)
-	if endedByCaller || otelhttpclient.IsDestinationBlocked(err) {
+	if otelhttpclient.IsDestinationBlocked(err) {
+		return attemptIgnored
+	}
+	cause := context.Cause(ctx)
+	if cause == nil || xerrors.Is(cause, errClientTimeout) {
+		return attemptFailed
+	}
+	if xerrors.Is(err, ctx.Err()) || xerrors.Is(err, cause) {
 		return attemptIgnored
 	}
 	return attemptFailed
