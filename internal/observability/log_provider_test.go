@@ -26,11 +26,15 @@ var (
 	//go:embed testdata/log_core_builder.golden
 	logCoreBuilderGolden string
 
-	logSourcePath = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/logging/)`)
+	logSourcePath = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/observability/)`)
 	logSourceLine = regexp.MustCompile(`(code\.line\.number=INT64:")\d+`)
+	logSourceFunc = regexp.MustCompile(`(code\.function\.name=STRING:"[^"]*\.TestNewLogCore)[^"]*"`)
 	logStack      = regexp.MustCompile(
-		`(exception\.stacktrace=STRING:")go-boilerplate/internal/logging\.\(\*logger\)\.Error.*"`,
+		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability\.TestNewLogCore\..*"`,
 	)
+	logPosition = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?` +
+		`  code\.file\.path=STRING:"([^"]+)"\n  code\.line\.number=INT64:"(\d+)"\n  code\.function\.name=STRING:"([^"]+)"`)
+	logStackTop = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
 )
 
 // plainError は、書式化の拡張を持たない最小のエラーです。
@@ -51,7 +55,18 @@ func logTime() time.Time {
 	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
 }
 
-func newRecordedLogger(t *testing.T) (logging.Logger, context.Context, *testkit.LogRecorder) {
+// sourcePosition は、これを呼び出したファイル、行、関数の名前を返します。
+func sourcePosition() string {
+	pc, file, line, _ := runtime.Caller(1)
+
+	return fmt.Sprintf("%s:%d %s", file, line, runtime.FuncForPC(pc).Name())
+}
+
+func infoThroughWrapper(ctx context.Context, l logging.Logger, msg string) {
+	l.CallerSkip(1).Info(ctx, msg)
+}
+
+func newRecordedLogger(t *testing.T, level logging.Level) (logging.Logger, context.Context, *testkit.LogRecorder) {
 	t.Helper()
 
 	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
@@ -62,7 +77,7 @@ func newRecordedLogger(t *testing.T) (logging.Logger, context.Context, *testkit.
 	obsCfg := newTestObsCfg(t)
 	rec := testkit.NewLogRecorder(t)
 	base, _ := logging.NewJSONTestLogger(
-		t, logging.LevelInfo(), logging.LevelError(), NewTraceExtractor(obsCfg), logTime(),
+		t, level, logging.LevelError(), NewTraceExtractor(obsCfg), logTime(),
 	)
 
 	return logging.WithCore(base, NewLogCore(obsCfg, newTestAppCfg(t), rec.LoggerProvider())), ctx, rec
@@ -72,6 +87,7 @@ func newRecordedLogger(t *testing.T) (logging.Logger, context.Context, *testkit.
 func maskLogSource(rendered string) string {
 	masked := logSourcePath.ReplaceAllString(rendered, "${1}<root>${2}")
 	masked = logSourceLine.ReplaceAllString(masked, "${1}<line>")
+	masked = logSourceFunc.ReplaceAllString(masked, `${1}<closure>"`)
 
 	return logStack.ReplaceAllString(masked, `${1}<stack>"`)
 }
@@ -245,7 +261,7 @@ func TestNewLogCore(t *testing.T) {
 		t.Run("OTLPへ渡すレコードが期待値と一致する", func(t *testing.T) {
 			t.Parallel()
 
-			l, ctx, rec := newRecordedLogger(t)
+			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
 
 			l.Debug(ctx, "元のLoggerで無効なレベル")
 			l.Named("component").Info(ctx, "項目",
@@ -266,7 +282,7 @@ func TestNewLogCore(t *testing.T) {
 		t.Run("HTTPとSQLの項目と残りの型のレコードが期待値と一致する", func(t *testing.T) {
 			t.Parallel()
 
-			l, ctx, rec := newRecordedLogger(t)
+			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
 			b := logging.NewTestLogFieldBuilder(t)
 
 			l.Info(ctx, "request", b.BuildHTTPRequestFields(logging.HTTPRequestLogInput{
@@ -296,17 +312,38 @@ func TestNewLogCore(t *testing.T) {
 			assert.Equal(t, testkit.ExpandModule(logCoreBuilderGolden), maskLogSource(rec.Render()))
 		})
 
-		t.Run("CallerSkipを付けると位置の属性は呼び出した行を指す", func(t *testing.T) {
+		t.Run("位置の属性はレベルや派生の仕方によらずログを出した行を指す", func(t *testing.T) {
 			t.Parallel()
 
-			l, ctx, rec := newRecordedLogger(t)
-			_, file, line, ok := runtime.Caller(0)
-			require.True(t, ok)
-			l.CallerSkip(1).Info(ctx, "caller")
+			l, ctx, rec := newRecordedLogger(t, logging.LevelDebug())
+			l.Debug(ctx, sourcePosition())
+			l.Info(ctx, sourcePosition())
+			l.Warn(ctx, sourcePosition())
+			l.Error(ctx, sourcePosition())
+			l.Named("component").Info(ctx, sourcePosition())
+			infoThroughWrapper(ctx, l, sourcePosition())
 
-			assert.Contains(t, rec.Render(), fmt.Sprintf(
-				"code.file.path=STRING:%q\n  code.line.number=INT64:\"%d\"\n", file, line+2,
-			))
+			got := logPosition.FindAllStringSubmatch(rec.Render(), -1)
+			require.Len(t, got, 6)
+			for _, m := range got {
+				assert.Equal(t, m[1], m[2]+":"+m[3]+" "+m[4])
+			}
+		})
+
+		t.Run("自動のstacktraceはログを出した関数から始まる", func(t *testing.T) {
+			t.Parallel()
+
+			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
+			pc, _, _, ok := runtime.Caller(0)
+			require.True(t, ok)
+			caller := runtime.FuncForPC(pc).Name()
+			l.Error(ctx, "エラーの項目なし")
+			l.Error(ctx, "エラーの項目あり", logging.Error(logging.ErrorKey, plainError("失敗")))
+
+			got := logStackTop.FindAllStringSubmatch(rec.Render(), -1)
+			require.Len(t, got, 2)
+			assert.Equal(t, []string{"エラーの項目なし", "code", caller}, got[0][1:])
+			assert.Equal(t, []string{"エラーの項目あり", "exception", caller}, got[1][1:])
 		})
 
 		t.Run("log無効なら nil を返す", func(t *testing.T) {

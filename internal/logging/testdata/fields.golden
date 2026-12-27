@@ -1,7 +1,7 @@
 level="info"
 ts="2026-01-02T03:04:05.678+0900"
 logger="parent.child"
-caller="logging/logger.go:<line>"
+caller="logging/output_contract_test.go:<line>"
 msg="全種類"
 trace_id="0102030405060708090a0b0c0d0e0f10"
 span_id="0102030405060708"

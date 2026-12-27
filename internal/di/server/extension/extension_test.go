@@ -55,6 +55,19 @@ func TestApplyPreMiddlewares(t *testing.T) {
 			require.NoError(t, ApplyPreMiddlewares(e, logging.NewTestLogger(t), mws))
 			assert.Equal(t, []string{"A", "B"}, serveRootAndOrder(t, e))
 		})
+
+		t.Run("適用のログのcallerはApplyPreMiddlewaresを指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+			mws := []PreMiddleware{{Name: "A", Priority: 1, Middleware: noopMiddleware}}
+
+			require.NoError(t, ApplyPreMiddlewares(echo.New(), logger, mws))
+			require.Equal(t, 2, logs.Len())
+			for _, entry := range logs.All() {
+				assert.Regexp(t, `/extension\.ApplyPreMiddlewares$`, entry.Caller.Function)
+			}
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -92,6 +105,19 @@ func TestApplyUseMiddlewares(t *testing.T) {
 
 			require.NoError(t, ApplyUseMiddlewares(e, logging.NewTestLogger(t), mws))
 			assert.Equal(t, []string{"A", "B"}, serveRootAndOrder(t, e))
+		})
+
+		t.Run("適用のログのcallerはApplyUseMiddlewaresを指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+			mws := []UseMiddleware{{Name: "A", Priority: 1, Middleware: noopMiddleware}}
+
+			require.NoError(t, ApplyUseMiddlewares(echo.New(), logger, mws))
+			require.Equal(t, 2, logs.Len())
+			for _, entry := range logs.All() {
+				assert.Regexp(t, `/extension\.ApplyUseMiddlewares$`, entry.Caller.Function)
+			}
 		})
 	})
 
@@ -140,6 +166,18 @@ func TestApplyConfigurators(t *testing.T) {
 
 			assert.Equal(t, http.StatusNoContent, rec.Code)
 			assert.Equal(t, "yes", rec.Header().Get("X-Cfg"))
+		})
+
+		t.Run("適用のログのcallerはApplyConfiguratorsの呼び出し元を指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+
+			ApplyConfigurators(echo.New(), logger, []SrvCfg{{Name: "cfg", Config: func(*echo.Echo) {}}})
+			require.Equal(t, 2, logs.Len())
+			for _, entry := range logs.All() {
+				assert.Regexp(t, `/extension\.TestApplyConfigurators\.`, entry.Caller.Function)
+			}
 		})
 	})
 }

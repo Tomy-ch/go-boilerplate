@@ -65,12 +65,11 @@ func TestNewObservedTestLoggerWithCaller(t *testing.T) {
 			require.NotNil(t, lg)
 			require.NotNil(t, observed)
 
-			lg.Info(context.Background(), "hello", String("key", "value"))
+			lg.Info(context.Background(), sourceLine(), String("key", "value"))
 
 			logs := observed.All()
 			require.Len(t, logs, 1)
-			assert.Equal(t, "hello", logs[0].Message)
-			assert.True(t, logs[0].Caller.Defined)
+			assert.Equal(t, logs[0].Message, logs[0].Caller.TrimmedPath())
 		})
 	})
 }

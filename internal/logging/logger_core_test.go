@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +18,50 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 )
+
+var (
+	jsonPosition    = regexp.MustCompile(`"caller":"([^"]+)","msg":"([^"]+)"`)
+	consolePosition = regexp.MustCompile(`\t(\S+\.go:\d+)\t(\S+\.go:\d+)`)
+)
+
+// sourceLine は、これを呼び出した行を、ログの caller と同じ表記で返します。
+func sourceLine() string {
+	_, file, line, _ := runtime.Caller(1)
+
+	return filepath.Base(filepath.Dir(file)) + "/" + filepath.Base(file) + ":" + strconv.Itoa(line)
+}
+
+func infoThroughWrapper(l Logger, msg string) { l.CallerSkip(1).Info(context.Background(), msg) }
+
+func infoThroughTwoWrappers(l Logger, msg string) { infoThroughWrapper(l.CallerSkip(1), msg) }
+
+// logPositions は、呼び出した行を msg に入れたログを、レベルと派生の仕方を変えて出し、件数を返します。
+func logPositions(l Logger) int {
+	ctx := context.Background()
+
+	l.Debug(ctx, sourceLine())
+	l.Info(ctx, sourceLine())
+	l.Warn(ctx, sourceLine())
+	l.Error(ctx, sourceLine())
+	l.Named("child").Info(ctx, sourceLine())
+	infoThroughWrapper(l, sourceLine())
+	infoThroughTwoWrappers(l.Named("child"), sourceLine())
+	WithCore(l, zapcore.NewNopCore()).Info(ctx, sourceLine())
+	infoThroughWrapper(WithCore(l, zapcore.NewNopCore()).Named("child"), sourceLine())
+
+	return 9
+}
+
+// assertPositions は、pattern が拾う caller と msg の組が want 件あり、すべて同じ行を指すことを検証します。
+func assertPositions(t *testing.T, pattern *regexp.Regexp, out string, want int) {
+	t.Helper()
+
+	got := pattern.FindAllStringSubmatch(out, -1)
+	require.Len(t, got, want, out)
+	for _, m := range got {
+		assert.Equal(t, m[2], m[1])
+	}
+}
 
 func Test_mustOpenSink(t *testing.T) {
 	t.Parallel()
@@ -147,6 +195,15 @@ func Test_newJSONLogger(t *testing.T) {
 			assert.Equal(t, "error", got.Level)
 			assert.NotEmpty(t, got.Stacktrace)
 		})
+
+		t.Run("callerはレベルや派生の仕方によらずログを出した行を指す", func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			want := logPositions(newJSONLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
+
+			assertPositions(t, jsonPosition, buf.String(), want)
+		})
 	})
 }
 
@@ -165,6 +222,15 @@ func Test_newConsoleLogger(t *testing.T) {
 
 			assert.Regexp(t, `"internal_stacktrace":\s*\["`, buf.String())
 			assert.Regexp(t, `\n\S+\n\t\S+:\d+`, buf.String())
+		})
+
+		t.Run("callerはレベルや派生の仕方によらずログを出した行を指す", func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			want := logPositions(newConsoleLogger(zapcore.AddSync(&buf), LevelDebug(), LevelError(), nil))
+
+			assertPositions(t, consolePosition, buf.String(), want)
 		})
 	})
 }

@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	workDir         = "/app"
-	psqlCommand     = "psql"
-	callerSkipCount = 1
+	workDir     = "/app"
+	psqlCommand = "psql"
 )
 
 // errInvalidDatabaseName は、許可されていない DB 名が指定された場合のエラーです。
@@ -76,7 +75,7 @@ func withDatabase(dsn, name string) (string, error) {
 // fixCollation は、collation mismatch 修正 SQL を psql 経由で順に実行します。
 // パスワードは引数に載せず PGPASSWORD で渡します。
 func fixCollation(ctx context.Context, runner exec.Runner, logger logging.Logger, dbURL, password, database string) error {
-	log := logger.CallerSkip(callerSkipCount).Named("fixcollation")
+	log := logger.Named("fixcollation")
 	log.Info(ctx, "start collation fix", logging.String("database", database))
 
 	sqlStatements := []string{

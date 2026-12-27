@@ -53,8 +53,7 @@ type osFileSystem struct{}
 
 // Generator は、DML ファイルから sqlc 用の統合 SQL ファイルを生成するオブジェクトです。
 type Generator struct {
-	logger          logging.Logger
-	callerSkipCount int
+	logger logging.Logger
 
 	workDir    string
 	dmlRootDir string
@@ -129,13 +128,12 @@ func (osFileSystem) Remove(name string) error {
 // NewGenerator は、merge-dml 用のジェネレーターインスタンスを生成します。
 func NewGenerator(logger logging.Logger, workDir string) *Generator {
 	return &Generator{
-		logger:          logger,
-		callerSkipCount: 1,
-		workDir:         workDir,
-		dmlRootDir:      "database/dml/",
-		genRootDir:      "database/gen/",
-		sqlcCfg:         "sqlc.yaml",
-		fs:              osFileSystem{},
+		logger:     logger,
+		workDir:    workDir,
+		dmlRootDir: "database/dml/",
+		genRootDir: "database/gen/",
+		sqlcCfg:    "sqlc.yaml",
+		fs:         osFileSystem{},
 	}
 }
 
@@ -149,13 +147,13 @@ func RunMerge(ctx context.Context, gen *Generator, targetType string) error {
 
 	categories, err := gen.fs.ListSubDirNames(gen.dmlTypeRootAbs(targetType))
 	if err != nil {
-		logger.CallerSkip(gen.callerSkipCount).Named("mergedml.listDirs").Error(ctx, "failed to list directories",
+		logger.Named("mergedml.listDirs").Error(ctx, "failed to list directories",
 			logging.Error(logging.ErrorKey, err),
 		)
 		return err
 	}
 	if len(categories) == 0 {
-		logger.CallerSkip(gen.callerSkipCount).Named("mergedml.NoCategories").Info(
+		logger.Named("mergedml.NoCategories").Info(
 			ctx,
 			"no categories found under dml directory, cleanup only",
 			logging.String("dml_path", gen.dmlRootDir+targetType),
@@ -163,7 +161,7 @@ func RunMerge(ctx context.Context, gen *Generator, targetType string) error {
 
 		// ★ 0件でも stale を消す（=このtypeの生成物を全消しに近い挙動）
 		if err := gen.cleanupStaleGeneratedFiles(ctx, nil, targetType); err != nil {
-			logger.CallerSkip(gen.callerSkipCount).Named("mergedml.cleanupStaleGeneratedFiles").Error(
+			logger.Named("mergedml.cleanupStaleGeneratedFiles").Error(
 				ctx,
 				"failed to cleanup stale generated sql files",
 				logging.Error(logging.ErrorKey, err),
@@ -189,14 +187,14 @@ func RunMerge(ctx context.Context, gen *Generator, targetType string) error {
 	}
 
 	if err := eg.Wait(); err != nil {
-		gen.logger.CallerSkip(gen.callerSkipCount).Named("mergedml.buildMergedQueries").Error(ctx, "failed to build merged sql files",
+		gen.logger.Named("mergedml.buildMergedQueries").Error(ctx, "failed to build merged sql files",
 			logging.Error(logging.ErrorKey, err),
 		)
 		return err
 	}
 
 	if err := gen.cleanupStaleGeneratedFiles(ctx, categories, targetType); err != nil {
-		gen.logger.CallerSkip(gen.callerSkipCount).Named("mergedml.cleanupStaleGeneratedFiles").Error(
+		gen.logger.Named("mergedml.cleanupStaleGeneratedFiles").Error(
 			ctx,
 			"failed to cleanup stale generated sql files",
 			logging.Error(logging.ErrorKey, err),
@@ -247,7 +245,7 @@ func (g *Generator) buildCategorySQLFile(ctx context.Context, category, targetTy
 			return err
 		}
 
-		g.logger.CallerSkip(g.callerSkipCount).Named("mergedml.buildCategorySQLFile").Info(
+		g.logger.Named("mergedml.buildCategorySQLFile").Info(
 			ctx,
 			"no sql files found, remove generated file if exists",
 			logging.String("category", category),
@@ -257,7 +255,7 @@ func (g *Generator) buildCategorySQLFile(ctx context.Context, category, targetTy
 		return nil
 	}
 
-	g.logger.CallerSkip(g.callerSkipCount).Named("mergedml.buildCategorySQLFile").Info(ctx, "build merged sql for sqlc",
+	g.logger.Named("mergedml.buildCategorySQLFile").Info(ctx, "build merged sql for sqlc",
 		logging.String("category", category),
 		logging.String("type", targetType),
 		logging.String("dst", dstPath),
@@ -360,7 +358,7 @@ func (g *Generator) cleanupStaleGeneratedFiles(ctx context.Context, categories [
 			return err
 		}
 
-		g.logger.CallerSkip(g.callerSkipCount).Named("mergedml.cleanupStaleGeneratedFiles").Info(
+		g.logger.Named("mergedml.cleanupStaleGeneratedFiles").Info(
 			ctx,
 			"remove stale generated sql",
 			logging.String("file", filepath.ToSlash(full)),

@@ -198,7 +198,7 @@ func Test_provideAuthenticator(t *testing.T) {
 		t.Run("local環境でAUTH設定とHTTPClientが揃えばJWKS authenticatorが返る", func(t *testing.T) {
 			t.Parallel()
 
-			logger := logging.NewTestLogger(t)
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
 			p := newAuthParams(t, config.EnvLocal, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
@@ -206,6 +206,9 @@ func Test_provideAuthenticator(t *testing.T) {
 			require.NoError(t, err)
 			// local.Authenticator も非 nil なので、非 nil だけでは local 分岐へ巻き込まれた回帰と区別できない。
 			assert.NotEqual(t, local.New(), authenticator)
+			wired := logs.FilterMessage("JWKS JWT authenticator wired").All()
+			require.Len(t, wired, 1)
+			assert.Regexp(t, `/core\.provideJWKSAuthenticator$`, wired[0].Caller.Function)
 		})
 
 		t.Run("dast環境でAUTH設定とHTTPClientが揃えばJWKS authenticatorが返る", func(t *testing.T) {

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +22,7 @@ var (
 	//go:embed testdata/builder.golden
 	builderGolden string
 
-	loggerLine = regexp.MustCompile(`logging/logger\.go:\d+`)
+	callerLine = regexp.MustCompile(`(?m)^(caller="logging/output_contract_test\.go:)\d+"$`)
 )
 
 // plainError は、書式化の拡張を持たない最小のエラーです。
@@ -51,11 +49,11 @@ func correlate(context.Context) (string, string, bool) {
 	return "0102030405060708090a0b0c0d0e0f10", "0102030405060708", true
 }
 
-// renderContract は、出力を期待値と比べる形へ描画します。Logger 自身の行番号だけを伏せます。
+// renderContract は、出力を期待値と比べる形へ描画します。ログを出した行の番号だけを伏せます。
 func renderContract(t *testing.T, out string) string {
 	t.Helper()
 
-	return loggerLine.ReplaceAllString(logging.RenderJSONLog(t, out), "logging/logger.go:<line>")
+	return callerLine.ReplaceAllString(logging.RenderJSONLog(t, out), `${1}<line>"`)
 }
 
 func TestLoggerOutputContract(t *testing.T) {
@@ -135,18 +133,7 @@ func TestLoggerOutputContract(t *testing.T) {
 			assert.Equal(t, builderGolden, renderContract(t, out()))
 		})
 
-		t.Run("CallerSkipを付けるとcallerは呼び出した行を指す", func(t *testing.T) {
-			t.Parallel()
-
-			l, out := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, contractTime())
-			_, _, line, ok := runtime.Caller(0)
-			require.True(t, ok)
-			l.CallerSkip(1).Info(ctx, "caller")
-
-			assert.Contains(t, out(), `"caller":"logging/output_contract_test.go:`+strconv.Itoa(line+2)+`"`)
-		})
-
-		t.Run("自動で付くstacktraceは項目の後ろに行の配列で出る", func(t *testing.T) {
+		t.Run("自動で付くstacktraceは項目の後ろにログを出した関数から始まる行の配列で出る", func(t *testing.T) {
 			t.Parallel()
 
 			l, out := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, contractTime())
@@ -156,7 +143,7 @@ func TestLoggerOutputContract(t *testing.T) {
 			require.Len(t, lines, 8)
 			assert.Equal(t, `key="value"`, lines[4])
 			assert.True(t, strings.HasPrefix(lines[5],
-				`stacktrace=["go-boilerplate/internal/logging.(*logger).Error","`), lines[5])
+				`stacktrace=["go-boilerplate/internal/logging_test.TestLoggerOutputContract.`), lines[5])
 			assert.Equal(t, "---", lines[6])
 		})
 
