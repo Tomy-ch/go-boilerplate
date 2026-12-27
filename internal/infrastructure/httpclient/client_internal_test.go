@@ -298,7 +298,7 @@ func Test_client_attempt(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
 
 			require.NoError(t, err)
 			require.NotNil(t, resp)
@@ -317,7 +317,7 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.PropagateTrace = true
 
-			_, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), profile)
+			_, _, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.NoError(t, err)
 			header := received.Load()
@@ -335,7 +335,7 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.PropagateTrace = false
 
-			_, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), profile)
+			_, _, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.NoError(t, err)
 			header := received.Load()
@@ -352,7 +352,7 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.AllowPrivateNetwork = true
 
-			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+			resp, _, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.NoError(t, err)
 			require.NotNil(t, resp)
@@ -372,7 +372,7 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.AllowPrivateNetwork = false
 
-			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+			resp, _, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.ErrorIs(t, err, ErrDestinationBlocked)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
@@ -384,7 +384,7 @@ func Test_client_attempt(t *testing.T) {
 
 			srv, received := newHeaderCapturingServer(t)
 
-			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			resp, _, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
 
 			require.ErrorIs(t, err, ErrDestinationBlocked)
 			assert.Nil(t, resp)
@@ -394,7 +394,7 @@ func Test_client_attempt(t *testing.T) {
 		t.Run("URL が不正な場合は送信せず ErrInvalidArgument を返す", func(t *testing.T) {
 			t.Parallel()
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, "://invalid"), DefaultProfile())
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, "://invalid"), DefaultProfile())
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Nil(t, resp)
@@ -407,7 +407,7 @@ func Test_client_attempt(t *testing.T) {
 			url := srv.URL
 			srv.Close() // 接続先を落として transport 失敗を確定させる
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, url), DefaultProfile())
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, url), DefaultProfile())
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Nil(t, resp)
@@ -424,7 +424,7 @@ func Test_client_attempt(t *testing.T) {
 			profile := DefaultProfile()
 			profile.MaxResponseBytes = 1
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
 			require.ErrorIs(t, err, errResponseTooLarge)
 			assert.Nil(t, resp)
@@ -449,7 +449,7 @@ func Test_client_attempt(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, errResponseTooLarge) // 上限超過ではなく read 失敗として扱う
@@ -465,7 +465,7 @@ func Test_client_attempt(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			resp, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			resp, _, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotNil(t, resp) // 呼び出し元が status / body を見られるよう Response は返す
@@ -477,11 +477,201 @@ func Test_client_attempt(t *testing.T) {
 
 // Test_client_doWithRetry は、deadline で打ち切られた retry が budget を消費しないことを、外部から
 // 観測しにくい内部状態（client.budget.tokens）を直接検査して固定します。
-func Test_client_doWithRetry(t *testing.T) {
+func Test_unansweredOutcome(t *testing.T) {
 	t.Parallel()
+
+	errRefused := xerrors.New("connection refused")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼び出し元がキャンセルした場合は判定なしにする", func(t *testing.T) {
+			t.Parallel()
+
+			caller, cancelCaller := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeoutCause(caller, time.Hour, errClientTimeout)
+			t.Cleanup(cancel)
+			cancelCaller()
+
+			assert.Equal(t, attemptIgnored, unansweredOutcome(ctx, ctx.Err()))
+		})
+
+		t.Run("呼び出し元の期限が先に切れた場合は判定なしにする", func(t *testing.T) {
+			t.Parallel()
+
+			caller, cancelCaller := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			t.Cleanup(cancelCaller)
+			ctx, cancel := context.WithTimeoutCause(caller, time.Hour, errClientTimeout)
+			t.Cleanup(cancel)
+
+			assert.Equal(t, attemptIgnored, unansweredOutcome(ctx, ctx.Err()))
+		})
+	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ctx が終わっていない transport 失敗は失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, attemptFailed, unansweredOutcome(context.Background(), errRefused))
+		})
+
+		t.Run("substrate の期限が切れた後に呼び出し元が終わっても失敗のままにする", func(t *testing.T) {
+			t.Parallel()
+
+			caller, cancelCaller := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeoutCause(caller, -time.Second, errClientTimeout)
+			t.Cleanup(cancel)
+			cancelCaller()
+
+			assert.Equal(t, attemptFailed, unansweredOutcome(ctx, ctx.Err()))
+		})
+	})
+}
+
+func Test_client_doWithRetry(t *testing.T) {
+	t.Parallel()
+
+	const breakerDS Downstream = "breaker"
+
+	breakerProfile := func() Profile {
+		profile := DefaultProfile()
+		profile.MaxAttempts = 1
+		profile.OverallTimeout = time.Minute
+		profile.PerAttemptTimeout = 30 * time.Second
+		profile.Breaker.HalfOpenProbes = 1
+		return profile
+	}
+
+	newBreakerClient := func(
+		t *testing.T, transport *otelhttpclient.HTTPClientTransport, profile Profile,
+	) (*client, *breaker) {
+		t.Helper()
+		clk := clocktestkit.NewStepClock(time.Now(), 0)
+		c, ok := New(
+			transport,
+			clk,
+			clk,
+			NewRegistry(map[Downstream]Profile{breakerDS: profile}),
+			otelmetrics.NewNoopHTTPClientMetrics(t),
+		).(*client)
+		require.True(t, ok)
+		return c, c.breakers.get(breakerDS, profile.Breaker)
+	}
+
+	// newHangingServer は、応答せずに切断を待つ server と、要求が届くたびに値を流す channel を返します。
+	newHangingServer := func(t *testing.T) (*httptest.Server, <-chan struct{}) {
+		t.Helper()
+		arrived := make(chan struct{}, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			arrived <- struct{}{}
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+		return srv, arrived
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("half-open のプローブを呼び出し元がキャンセルしても復旧せず次のプローブを通す", func(t *testing.T) {
+			t.Parallel()
+
+			srv, arrived := newHangingServer(t)
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), breakerProfile())
+			br.toHalfOpen()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			go func() {
+				<-arrived
+				cancel()
+			}()
+
+			_, err := c.Do(ctx, NewRequest(MethodGet(), breakerDS, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.Equal(t, breakerHalfOpen, br.currentState())
+			allowed, _ := br.allow(time.Now())
+			assert.True(t, allowed)
+		})
+
+		t.Run("呼び出し元の期限切れは breaker の失敗に数えない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newHangingServer(t)
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), breakerProfile())
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			t.Cleanup(cancel)
+
+			_, err := c.Do(ctx, NewRequest(MethodGet(), breakerDS, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Empty(t, br.window.failed)
+		})
+
+		t.Run("half-open で接続先の拒否が続いても復旧しない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newHangingServer(t)
+			profile := breakerProfile()
+			profile.AllowPrivateNetwork = false
+			c, br := newBreakerClient(t, otelhttpclient.NewGuardedHTTPClientTransport(t), profile)
+			br.toHalfOpen()
+
+			for range 3 {
+				_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, srv.URL))
+				require.ErrorIs(t, err, ErrDestinationBlocked)
+			}
+
+			assert.Equal(t, breakerHalfOpen, br.currentState())
+		})
+
+		t.Run("half-open でリクエストを組み立てられなくても復旧しない", func(t *testing.T) {
+			t.Parallel()
+
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), breakerProfile())
+			br.toHalfOpen()
+
+			for range 2 {
+				_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, "://invalid"))
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			}
+
+			assert.Equal(t, breakerHalfOpen, br.currentState())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("PerAttemptTimeout の超過は breaker の失敗に数える", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newHangingServer(t)
+			profile := breakerProfile()
+			profile.PerAttemptTimeout = 200 * time.Millisecond
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), profile)
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, []bool{true}, br.window.failed)
+		})
+
+		t.Run("OverallTimeout の超過は breaker の失敗に数える", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := newHangingServer(t)
+			profile := breakerProfile()
+			profile.OverallTimeout = 200 * time.Millisecond
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), profile)
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, []bool{true}, br.window.failed)
+		})
 
 		t.Run("deadline で打ち切られた retry は budget を消費せず残量が実施 retry 数に一致する", func(t *testing.T) {
 			t.Parallel()
