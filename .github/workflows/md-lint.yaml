@@ -19,7 +19,7 @@ jobs:
   md-lint:
     name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: write
@@ -72,6 +72,7 @@ jobs:
 
       # commitlint reads a range between two refs, so a pull request needs the full history.
       - name: Checkout
+        id: checkout
         timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
@@ -80,12 +81,12 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name != 'pull_request' && 2 || 0 }}
 
-      - name: Setup mise and required tools
-        id: setup
+      - name: Setup mise and commitlint
+        if: github.event_name == 'pull_request'
         timeout-minutes: 3
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm npm:markdownlint-cli2 ${{ github.event_name == 'pull_request' && 'npm:@commitlint/cli' || '' }}
+          tools: node npm:@commitlint/cli
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # A message can skip the `commit-msg` hook through `--no-verify` or the GitHub web UI, so the
@@ -118,19 +119,28 @@ jobs:
 
           exit 0
 
-      # Keep the document checks runnable after commitlint fails or times out.
+      # The document checks depend on the checkout, so a commitlint failure hides none of them.
       - name: Setup Go
         id: go
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 2
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
 
+      - name: Setup mise and the document tools
+        id: doc-tools
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: node npm:pnpm npm:markdownlint-cli2
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Install the script tree for scripts/
         id: script-tree
-        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.go.outcome == 'success' && steps.doc-tools.outcome == 'success' }}
         timeout-minutes: 2
         run: pnpm install --dir scripts --frozen-lockfile
 

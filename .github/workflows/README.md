@@ -168,7 +168,7 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | `secret-scan.yaml` | 30 | just above the sum of its step limits. gitleaks keeps 15: a full-history walk started by hand took 38 seconds, and the history only grows; the steps before it have limits of their own, so a stuck Trivy leaves gitleaks its time. A step that runs out of time still leaves the other scan's result and the verdict; the whole job running out does not |
 | `trivy-fs.yaml` | 30 | above the sum of its step limits, so that one scan running out of time leaves room for the other |
 | `workflow-ssot-check.yaml` | 20 | its step limits add up to 14 minutes, so one check running out of time leaves room for the other; the rest covers the runner hardening, which has no limit of its own, and the cleanup |
-| `md-lint.yaml` `md-lint` | 20 | as above, with step limits that add up to 18 minutes |
+| `md-lint.yaml` `md-lint` | 25 | its step limits add up to 21 minutes, so commitlint running out of time leaves room for the document checks; the rest is as above |
 | `trufflehog.yaml` | 15 | measured on pull requests only, where it scans a diff; the weekly run walks the full history and has never completed one to measure |
 | `bearer.yaml` `bearer` | 20 | no completed run to measure, and the scan builds a data-flow model of the whole first-party tree before it reports anything |
 | `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and coverage gates run in their owning workflows |
