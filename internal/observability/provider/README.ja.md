@@ -31,7 +31,7 @@ func NewTracerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoin
 - `otel.SetTracerProvider` に登録
 - W3C `TraceContext` + `Baggage` 伝播器を `otel.SetTextMapPropagator` で登録
   （サービス跨ぎのトレース継続に必須）
-- OTLP `SpanExporter`（batch processor）は `TracesEnabled()` のときのみ構築（無効時は no-op となり BatchSpanProcessor を配線しない＝goroutine 無し）
+- OTLP `SpanExporter`（batch processor）は `TracesEnabled()` のときのみ構築（無効時は何も送出せず goroutine も動かないが、span は有効な ID を持つ）
 - サンプラは SDK 既定（`ParentBased(AlwaysSample)`）。サンプリングは現状 env で設定不可
 - ライフサイクル非依存：`Shutdown` を公開する具象 `*sdktrace.TracerProvider` を返し、
   シャットダウン登録は di 層（`hook.RegisterObservabilityShutdownHooks`）が担う。これにより
@@ -53,7 +53,8 @@ func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoint
   常に行います。periodic な `MetricReader` の構築と Go **ランタイムメトリクス**計装の開始は、
   `MetricsEnabled()` のときのみ行います（no-op フォールバック時はどちらもスキップ）。これも
   ライフサイクル非依存で、具象 `*sdkmetric.MeterProvider` を返し `Shutdown` 登録は di の hook が担う。
-  シャットダウン hook が具象プロバイダに依存するため、hook を構築することでプロバイダが構築される。
+  シャットダウン hook は、3 つの具象プロバイダから作る `ProviderShutdowner` を受け取るため、
+  hook の登録によってプロバイダが構築される。
 
 ## NewLoggerProvider / NewLogCore（OTLP ログ）
 

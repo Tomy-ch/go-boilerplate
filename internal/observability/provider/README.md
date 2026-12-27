@@ -34,7 +34,7 @@ Characteristics
 - Registers it with `otel.SetTracerProvider`
 - Registers the W3C `TraceContext` + `Baggage` propagator via `otel.SetTextMapPropagator`
   (required for cross-service trace continuity)
-- Builds the OTLP `SpanExporter` (batch processor) only when `TracesEnabled()`; otherwise falls back to no-op and skips the batch processor (no goroutine)
+- Builds the OTLP `SpanExporter` (batch processor) only when `TracesEnabled()`; otherwise nothing is exported and no goroutine runs, while spans still carry valid IDs
 - Uses the SDK default sampler (`ParentBased(AlwaysSample)`); sampling is not currently env-configurable
 - Lifecycle-agnostic: returns the concrete `*sdktrace.TracerProvider` (which exposes `Shutdown`)
   so the DI layer (`hook.RegisterObservabilityShutdownHooks`) owns the shutdown registration.
@@ -56,8 +56,8 @@ func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoint
   via `otel.SetMeterProvider`. Only when `MetricsEnabled()` does it build the periodic
   `MetricReader` and start the Go **runtime metrics** instrumentation (the no-op fallback skips
   both). It is likewise lifecycle-agnostic — it returns the concrete `*sdkmetric.MeterProvider`
-  and the DI hook registers its `Shutdown`. Because the shutdown hook depends on the concrete
-  provider, constructing the hook forces the providers to be built.
+  and the DI hook registers its `Shutdown`. The shutdown hook takes `ProviderShutdowner`,
+  which is built from the three concrete providers, so registering the hook forces them to be built.
 
 ## NewLoggerProvider / NewLogCore (OTLP logs)
 

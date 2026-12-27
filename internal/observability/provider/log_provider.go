@@ -46,7 +46,6 @@ func NewLogCore(
 	return otelzap.NewCore(appCfg.Name(), otelzap.WithLoggerProvider(lp))
 }
 
-// newLogExporter は OBS_OTLP_PROTOCOL / ENDPOINT_OTLP から OTLP LogExporter を構築する。
 func newLogExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdklog.Exporter, error) {

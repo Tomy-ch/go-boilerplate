@@ -6,7 +6,7 @@ import (
 )
 
 // RegisterObservabilityShutdownHooks は、アプリケーションのシャットダウン時に
-// TracerProvider / MeterProvider を Shutdown するためのフックを登録します。
+// TracerProvider / MeterProvider / LoggerProvider を Shutdown するためのフックを登録します。
 func RegisterObservabilityShutdownHooks(reg lifecycle.Registrar, shutdowner provider.ProviderShutdowner) {
 	reg.RegisterStop(shutdowner.Shutdown)
 }
