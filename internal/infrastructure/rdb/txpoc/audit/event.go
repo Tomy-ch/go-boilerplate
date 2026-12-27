@@ -109,43 +109,48 @@ type Counts struct {
 
 type position struct{ op, batch int }
 
+type tally struct{ statement, business, reached, executed, rejected, excused bool }
+
 // CountOf は、events を数えます。届いた証拠が無い文は、結果が不明でも Reached と Executed に入れず、
 // 送っていないと言えるものを除いて Undetermined に数えます。
 func CountOf(events []Event) Counts {
 	var c Counts
-	statements := map[position]bool{}
-	reached := map[position]bool{}
-	excused := map[position]bool{}
+	tallies := map[position]*tally{}
 	for _, e := range events {
 		at := position{e.OpSeq, e.BatchSeq}
-		switch e.Kind {
-		case KindCall:
-			if e.BatchSeq == 0 {
-				c.Calls++
-			}
-			if e.SQLShape != "" {
-				statements[at] = true
-				if !txControl[e.SQLShape] {
-					c.Business++
-				}
-			}
-		case KindReached:
-			reached[at] = true
-			switch e.Evidence {
-			case EvidenceStatementLog:
-				c.Executed++
-			case EvidenceServerError:
-				c.Rejected++
-			}
-		case KindResult:
-			excused[at] = e.Outcome == OutcomeNotSent || e.Outcome == OutcomeNotExecuted
+		if tallies[at] == nil {
+			tallies[at] = &tally{}
 		}
+		tallies[at].add(e)
+		c.Calls += one(e.Kind == KindCall && e.BatchSeq == 0)
 	}
-	c.Reached = len(reached)
-	for at := range statements {
-		if !reached[at] && !excused[at] {
-			c.Undetermined++
-		}
+	for _, t := range tallies {
+		c.Reached += one(t.reached)
+		c.Executed += one(t.executed)
+		c.Rejected += one(t.rejected)
+		c.Business += one(t.business)
+		c.Undetermined += one(t.statement && !t.reached && !t.excused)
 	}
 	return c
+}
+
+func (t *tally) add(e Event) {
+	switch e.Kind {
+	case KindCall:
+		t.statement = e.SQLShape != ""
+		t.business = t.statement && !txControl[e.SQLShape]
+	case KindReached:
+		t.reached = true
+		t.executed = t.executed || e.Evidence == EvidenceStatementLog
+		t.rejected = t.rejected || e.Evidence == EvidenceServerError
+	case KindResult:
+		t.excused = e.Outcome == OutcomeNotSent || e.Outcome == OutcomeNotExecuted
+	}
+}
+
+func one(counted bool) int {
+	if counted {
+		return 1
+	}
+	return 0
 }

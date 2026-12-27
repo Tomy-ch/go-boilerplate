@@ -55,7 +55,7 @@ func TestSpec_knowsShapes(t *testing.T) {
 
 		t.Run("Batch の本体には文の名前が無くてよい", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, spec.knowsShapes(OpSpec{Op: opBatch, Batch: []BatchSpec{{StatementSpec: StatementSpec{Shape: "known"}}}}))
+			assert.True(t, spec.knowsShapes(OpSpec{Op: opBatch, Batch: []BatchSpec{{Shape: "known"}}}))
 		})
 	})
 
@@ -63,10 +63,10 @@ func TestSpec_knowsShapes(t *testing.T) {
 		t.Parallel()
 
 		for name, op := range map[string]OpSpec{
-			"操作の文":       {StatementSpec: StatementSpec{Shape: "none"}},
+			"操作の文":       {Shape: "none"},
 			"文の名前が空":     {Op: "query"},
-			"準備の文":       {StatementSpec: StatementSpec{Shape: "known"}, PrepareShape: "none"},
-			"Batch の中の文": {Op: opBatch, Batch: []BatchSpec{{StatementSpec: StatementSpec{Shape: "none"}}}},
+			"準備の文":       {Shape: "known", PrepareShape: "none"},
+			"Batch の中の文": {Op: opBatch, Batch: []BatchSpec{{Shape: "none"}}},
 		} {
 			t.Run(name+"が一覧に無ければ偽", func(t *testing.T) {
 				t.Parallel()

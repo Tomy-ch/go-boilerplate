@@ -64,7 +64,7 @@ func Test_expectedPrepare(t *testing.T) {
 	shapes := map[string]string{"s": "SELECT $1", "d": "select a"}
 	op := func(prepare, prepareShape string) OpSpec {
 		return OpSpec{
-			StatementSpec: StatementSpec{Shape: "s", SQLState: "42601"}, OpSeq: 1, Prepare: prepare, PrepareShape: prepareShape,
+			Shape: "s", SQLState: "42601", OpSeq: 1, Prepare: prepare, PrepareShape: prepareShape,
 		}
 	}
 

@@ -78,7 +78,14 @@ func run(files *memFiles, raw fs.FS) (int, string) {
 	var stderr bytes.Buffer
 	code := Run([]string{specPath, "raw", verifiedPath}, Env{
 		Getenv: func(name string) string {
-			return map[string]string{"DB_PASSWORD": "auditpoc-password", "GITHUB_SHA": "abc123"}[name]
+			switch name {
+			case "DB_PASSWORD":
+				return "auditpoc-password"
+			case "GITHUB_SHA":
+				return "abc123"
+			default:
+				return ""
+			}
 		},
 		Files: files, DirFS: func(string) fs.FS { return raw }, Stderr: &stderr,
 	})
@@ -154,7 +161,7 @@ func TestRun(t *testing.T) {
 		t.Parallel()
 		missingEvent, repeatedEvent, leaked := txRecord(), txRecord(), txRecord()
 		dropEvent(t, &missingEvent, 2, 0, KindReached)
-		repeatEvent(t, &repeatedEvent, 2, 0, KindReached)
+		repeatEvent(t, &repeatedEvent, 2, 0)
 		leaked.Events[0].SQLShape = "SELECT 'auditpoc-password'"
 		rest := allRecords()[1:]
 

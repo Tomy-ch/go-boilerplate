@@ -2,6 +2,8 @@ package audit
 
 import "cmp"
 
+const statementItems = 2
+
 func expectedItems(shapes map[string]string, sub SubCaseSpec) []item {
 	var items []item
 	for _, op := range sub.Ops {
@@ -46,7 +48,8 @@ func expectedStatement(shapes map[string]string, base Event, s StatementSpec) []
 	result.Kind, result.Outcome, result.SQLState = KindResult, s.Outcome, s.SQLState
 	result.RowsAffected, result.RowsReturned, result.BusinessCount = s.RowsAffected, s.RowsReturned, s.BusinessCount
 
-	items := []item{expectedEvent(call), expectedEvent(result)}
+	items := make([]item, 0, statementItems+len(s.Evidence)+len(s.OptionalEvidence))
+	items = append(items, expectedEvent(call), expectedEvent(result))
 	for _, evidence := range s.Evidence {
 		reached := base
 		reached.Kind, reached.Evidence = KindReached, evidence

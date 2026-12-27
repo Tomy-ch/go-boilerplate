@@ -61,3 +61,47 @@ func TestCountOf(t *testing.T) {
 		})
 	})
 }
+
+func Test_tally_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("証拠は順序によらず、後の証拠が前の証拠を消さない", func(t *testing.T) {
+			t.Parallel()
+			want := tally{reached: true, executed: true, rejected: true}
+			for _, order := range [][]string{
+				{EvidenceStatementLog, EvidenceServerError},
+				{EvidenceServerError, EvidenceStatementLog},
+			} {
+				var got tally
+				for _, evidence := range order {
+					got.add(Event{Kind: KindReached, Evidence: evidence})
+				}
+				assert.Equal(t, want, got)
+			}
+		})
+
+		t.Run("準備の失敗だけでは、拒否にも届いた数にも入れない", func(t *testing.T) {
+			t.Parallel()
+			var got tally
+			got.add(Event{Kind: KindPrepare, Outcome: OutcomeError, SQLState: "42601"})
+			assert.Equal(t, tally{}, got)
+		})
+	})
+}
+
+func Test_one(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("数えるときだけ 1", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, 1, one(true))
+			assert.Equal(t, 0, one(false))
+		})
+	})
+}

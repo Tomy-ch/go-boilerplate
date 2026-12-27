@@ -7,6 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type negativeCase struct {
+	name   string
+	record int
+	edit   func(*testing.T, *Record)
+	want   []Violation
+}
+
 func TestVerify(t *testing.T) {
 	t.Parallel()
 
@@ -81,13 +88,6 @@ func TestVerify(t *testing.T) {
 	})
 }
 
-type negativeCase struct {
-	name   string
-	record int
-	edit   func(*testing.T, *Record)
-	want   []Violation
-}
-
 func negativeCases() []negativeCase {
 	const reachedByLog = KindReached + ":" + EvidenceStatementLog
 	return []negativeCase{
@@ -95,12 +95,15 @@ func negativeCases() []negativeCase {
 			r.Spans = nil
 		}, []Violation{{Reason: ReasonSpanMissing, OpSeq: 1, Detail: SpanOp}}},
 		{"N02 必須の 1 件を落とせば、その操作を示す", 0, func(t *testing.T, r *Record) {
+			t.Helper()
 			dropEvent(t, r, 3, 0, KindReached)
 		}, []Violation{{Reason: ReasonEventMissing, OpSeq: 3, Detail: reachedByLog}}},
 		{"N03 1 件を重ねれば、その操作を示す", 0, func(t *testing.T, r *Record) {
-			repeatEvent(t, r, 2, 0, KindReached)
+			t.Helper()
+			repeatEvent(t, r, 2, 0)
 		}, []Violation{{Reason: ReasonEventDuplicated, OpSeq: 2, Detail: reachedByLog}}},
 		{"N07 不明を成功に書き換えれば失敗する", 0, func(t *testing.T, r *Record) {
+			t.Helper()
 			r.Events[eventAt(t, *r, 4, 0, KindResult)].Outcome = OutcomeOK
 		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 4, Detail: KindResult + ".outcome"}}},
 		{"N07 不明の文に届いた証拠を足せば失敗する", 0, func(_ *testing.T, r *Record) {
@@ -116,15 +119,17 @@ func negativeCases() []negativeCase {
 			r.Events[0].SubCaseID = "ok"
 		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 1, Detail: KindCall + ".owner"}}},
 		{"N09 同じ形の文で欠落と重複が同時に起き、総数が同じでも両方を示す", 0, func(t *testing.T, r *Record) {
+			t.Helper()
 			dropEvent(t, r, 3, 0, KindReached)
-			repeatEvent(t, r, 2, 0, KindReached)
+			repeatEvent(t, r, 2, 0)
 		}, []Violation{
 			{Reason: ReasonEventDuplicated, OpSeq: 2, Detail: reachedByLog},
 			{Reason: ReasonEventMissing, OpSeq: 3, Detail: reachedByLog},
 		}},
 		{"N09 Batch の同じ形の文でも、欠落と重複を文ごとに示す", 1, func(t *testing.T, r *Record) {
+			t.Helper()
 			dropEvent(t, r, 1, 1, KindReached)
-			repeatEvent(t, r, 1, 2, KindReached)
+			repeatEvent(t, r, 1, 2)
 		}, []Violation{
 			{Reason: ReasonEventMissing, OpSeq: 1, BatchSeq: 1, Detail: reachedByLog},
 			{Reason: ReasonEventDuplicated, OpSeq: 1, BatchSeq: 2, Detail: reachedByLog},
@@ -139,6 +144,7 @@ func negativeCases() []negativeCase {
 			r.ConnectionErrors[0].SQLState = "57P02"
 		}, []Violation{{Reason: ReasonConnectionErrorMismatch, OpSeq: 4, Detail: "connectionError.sqlState"}}},
 		{"接続を切ったエラーを文の結果に入れれば失敗する", 0, func(t *testing.T, r *Record) {
+			t.Helper()
 			r.Events[eventAt(t, *r, 4, 0, KindResult)].SQLState = "57P01"
 		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 4, Detail: KindResult + ".sqlState"}}},
 		{"終わりの通知が 1 回になれば、版の事実が変わったと分かる", 2, func(_ *testing.T, r *Record) {
@@ -153,6 +159,7 @@ func negativeCases() []negativeCase {
 			}
 		}, []Violation{{Reason: ReasonEventUnexpected, OpSeq: 1, BatchSeq: 1, Detail: reachedByLog}}},
 		{"2 回実行した同じ文を 1 件にまとめれば、2 件目の欠落になる", 0, func(t *testing.T, r *Record) {
+			t.Helper()
 			for _, kind := range []string{KindCall, KindReached, KindResult} {
 				dropEvent(t, r, 3, 0, kind)
 			}
@@ -268,9 +275,9 @@ func Test_differingFields(t *testing.T) {
 
 		t.Run("違う項目の名前だけを順に返し、照合しない項目は飛ばす", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"a", "c"}, differingFields(
-				map[string]any{"c": 1, "a": "x", "b": 2, "d": anyValue},
-				map[string]any{"c": 2, "a": "y", "b": 2, "d": 9}))
+			expected := map[string]any{"c": 1, "a": "x", "b": 2, "d": anyValue}
+			observed := map[string]any{"c": 2, "a": "y", "b": 2, "d": 9}
+			assert.Equal(t, []string{"a", "c"}, differingFields(expected, observed))
 		})
 	})
 }
@@ -344,7 +351,7 @@ func Test_countText(t *testing.T) {
 		t.Run("取れなかった件数と 0 件を区別する", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, countText(nil))
-			assert.Equal(t, "0", countText(count(0)))
+			assert.Equal(t, "0", countText(new(int64(0))))
 		})
 	})
 }

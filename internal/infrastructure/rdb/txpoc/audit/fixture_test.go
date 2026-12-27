@@ -13,8 +13,6 @@ import (
 //go:embed testdata/fixture.json
 var fixtureSpec string
 
-func count(n int64) *int64 { return &n }
-
 func loadFixture(t *testing.T) Spec {
 	t.Helper()
 	spec, err := LoadSpec([]byte(fixtureSpec))
@@ -55,10 +53,10 @@ func txRecord() Record {
 			at(2, Event{Kind: KindCall, SQLShape: "INSERT INTO t VALUES ($1)", BindCount: 1}),
 			at(2, Event{Kind: KindPrepare, SQLShape: "INSERT INTO t VALUES ($1)", Outcome: OutcomeOK}),
 			at(2, Event{Kind: KindReached, Evidence: EvidenceStatementLog}),
-			at(2, Event{Kind: KindResult, Outcome: OutcomeOK, RowsAffected: count(1)}),
+			at(2, Event{Kind: KindResult, Outcome: OutcomeOK, RowsAffected: new(int64(1))}),
 			at(3, Event{Kind: KindCall, SQLShape: "INSERT INTO t VALUES ($1)", BindCount: 1}),
 			at(3, Event{Kind: KindReached, Evidence: EvidenceStatementLog}),
-			at(3, Event{Kind: KindResult, Outcome: OutcomeOK, RowsAffected: count(1)}),
+			at(3, Event{Kind: KindResult, Outcome: OutcomeOK, RowsAffected: new(int64(1))}),
 			at(4, Event{Kind: KindCall, SQLShape: "commit"}),
 			at(4, Event{Kind: KindResult, Outcome: OutcomeUnknown}),
 		}),
@@ -146,9 +144,9 @@ func dropEvent(t *testing.T, r *Record, op, batch int, kind string) {
 	r.Events = slices.Delete(r.Events, i, i+1)
 }
 
-func repeatEvent(t *testing.T, r *Record, op, batch int, kind string) {
+func repeatEvent(t *testing.T, r *Record, op, batch int) {
 	t.Helper()
-	e := r.Events[eventAt(t, *r, op, batch, kind)]
+	e := r.Events[eventAt(t, *r, op, batch, KindReached)]
 	e.EventSeq = len(r.Events) + 100
 	r.Events = append(r.Events, e)
 }
