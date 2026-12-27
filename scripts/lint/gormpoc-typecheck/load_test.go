@@ -17,7 +17,7 @@ func importedBy(path, key string) func(*testing.T) {
 		t.Parallel()
 		pkgs, err := decodeList(strings.NewReader(`{"ImportPath":"a"}{"ImportPath":"` + path + `","` + key + `":["q"]}`))
 		require.NoError(t, err)
-		err = checkImports(pkgs, "a", "q")
+		err = checkImports(pkgs, "q", "a")
 		require.ErrorIs(t, err, errImported)
 		require.ErrorContains(t, err, path)
 	}
@@ -181,7 +181,7 @@ func Test_checkImports(t *testing.T) {
 		t.Run("調べる対象とそのテストからの import を許す", func(t *testing.T) {
 			t.Parallel()
 			used := listed{Imports: []string{"q"}}
-			require.NoError(t, checkImports(map[string]listed{"a": used, "a [a.test]": used, "a_test [a.test]": used}, "a", "q"))
+			require.NoError(t, checkImports(map[string]listed{"a": used, "a [a.test]": used, "a_test [a.test]": used}, "q", "a"))
 		})
 	})
 
@@ -196,7 +196,7 @@ func Test_checkImports(t *testing.T) {
 
 		t.Run("調べる対象が一覧に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, checkImports(map[string]listed{}, "a", "q"), errNotListed)
+			require.ErrorIs(t, checkImports(map[string]listed{}, "q", "a"), errNotListed)
 		})
 	})
 }
