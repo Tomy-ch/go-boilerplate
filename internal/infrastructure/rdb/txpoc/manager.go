@@ -24,7 +24,16 @@ var ErrManagerClosed = xerrors.New("transaction manager is closed")
 
 var _ tx.Manager = (*Manager)(nil)
 
-type txKey struct{}
+type (
+	txKey   struct{}
+	connKey struct{}
+)
+
+// txConn は、1 回の試行が借りた接続と、その tx を取り消す関数です。
+type txConn struct {
+	conn   *sql.Conn
+	cancel context.CancelFunc
+}
 
 // Options は、Manager の再試行と期限の構成です。CommitTimeout は COMMIT を送ってから、CleanupTimeout は
 // ROLLBACK を送ってから、Manager が応答を待つ上限です。
@@ -155,6 +164,7 @@ func (m *Manager) doOnce(ctx context.Context, fn func(ctx context.Context) error
 		return err
 	}
 	fnCtx := context.WithValue(context.WithValue(ctx, txKey{}, sqlTx), gormKey{}, gormDB)
+	fnCtx = context.WithValue(fnCtx, connKey{}, txConn{conn: conn, cancel: mcancel})
 
 	if err := fn(fnCtx); err != nil {
 		completed = true

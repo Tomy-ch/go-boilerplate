@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"go-boilerplate/internal/config"
@@ -13,7 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errGenerate = xerrors.New("generate failed")
+var (
+	errGenerate = xerrors.New("generate failed")
+	errRead     = xerrors.New("read failed")
+)
 
 type generateCall struct {
 	name   string
@@ -54,6 +59,232 @@ func Test_run(t *testing.T) {
 			var stderr bytes.Buffer
 			assert.Equal(t, 1, run(targetEnv("wt1_test"), &stderr, recordCalls(&calls, errGenerate)))
 			assert.Equal(t, "generate failed\n", stderr.String())
+		})
+	})
+}
+
+func Test_selectGenerator(t *testing.T) {
+	t.Parallel()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "target_db" }))
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+	echo := func(name string) ([]byte, error) {
+		if name == "" {
+			return nil, errGenerate
+		}
+		return []byte(name + ";"), nil
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行き先の指定が無ければ、コアの表と pg の表を生成する", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, _ string) error {
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+			require.NoError(t, selectGenerator(env(nil), recordCalls(&calls, nil), pg, echo)("target_db", dbCfg, "out"))
+			assert.Len(t, calls, 2)
+		})
+
+		t.Run("行き先の指定があれば、列を落とした表だけをそこへ生成する", func(t *testing.T) {
+			t.Parallel()
+			var core, calls []generateCall
+			var gotDDL string
+			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+				gotDDL = ddl
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+			out := t.TempDir()
+			getenv := env(map[string]string{droppedOutEnv: out})
+			require.NoError(t, selectGenerator(getenv, recordCalls(&core, nil), pg, echo)("target_db", dbCfg, t.TempDir()))
+			assert.Empty(t, core)
+			assert.Equal(t, []generateCall{{name: "target_db", dbName: "target_db", outDir: out}}, calls)
+			assert.Equal(t, pgSchema+";"+pgDropColumn+";", gotDDL)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行き先が commit する場所の中なら、生成しない", func(t *testing.T) {
+			t.Parallel()
+			committed := t.TempDir()
+			getenv := env(map[string]string{droppedOutEnv: committed})
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, committed), errDroppedOut)
+		})
+
+		t.Run("表の DDL を読めなければ、生成しない", func(t *testing.T) {
+			t.Parallel()
+			getenv := env(map[string]string{droppedOutEnv: t.TempDir()})
+			read := func(string) ([]byte, error) { return nil, errRead }
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, t.TempDir()), errRead)
+		})
+
+		t.Run("列を落とす DDL を読めなければ、生成しない", func(t *testing.T) {
+			t.Parallel()
+			getenv := env(map[string]string{droppedOutEnv: t.TempDir()})
+			read := func(name string) ([]byte, error) {
+				if name == pgDropColumn {
+					return nil, errRead
+				}
+				return nil, nil
+			}
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, t.TempDir()), errRead)
+		})
+	})
+}
+
+func Test_isSeparate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("外にある空のディレクトリを認める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isSeparate(t.TempDir(), t.TempDir()))
+		})
+
+		t.Run("名前の先頭が同じだけの、隣のディレクトリを認める", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen"), 0o750))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen-out"), 0o750))
+			assert.True(t, isSeparate(filepath.Join(root, "gen"), filepath.Join(root, "gen-out")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ場所と、その下は認めない", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			sub := filepath.Join(dir, "pg")
+			require.NoError(t, os.Mkdir(sub, 0o750))
+			assert.False(t, isSeparate(sub, sub))
+			assert.False(t, isSeparate(dir, sub))
+		})
+
+		t.Run("中を指す記号リンクは認めない", func(t *testing.T) {
+			t.Parallel()
+			dir, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(dir, link))
+			assert.False(t, isSeparate(dir, link))
+		})
+
+		t.Run("大文字と小文字だけが違う名前で中を指しても認めない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen", "sub"), 0o750))
+			upper := filepath.Join(root, "GEN", "sub")
+			if _, err := os.Stat(upper); err != nil {
+				t.Skip("大文字と小文字を区別するファイルシステムでは、別の場所を指す")
+			}
+			assert.False(t, isSeparate(filepath.Join(root, "gen"), upper))
+		})
+
+		t.Run("外にあるディレクトリでも、比べる先が無ければ認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isSeparate(filepath.Join(t.TempDir(), "none"), t.TempDir()))
+		})
+
+		t.Run("空でないか、無いディレクトリは認めない", func(t *testing.T) {
+			t.Parallel()
+			out := t.TempDir()
+			assert.False(t, isSeparate(t.TempDir(), filepath.Join(out, "none")))
+			require.NoError(t, os.Mkdir(filepath.Join(out, "model"), 0o750))
+			assert.False(t, isSeparate(t.TempDir(), out))
+		})
+	})
+}
+
+func Test_realPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記号リンクをたどった先を返す", func(t *testing.T) {
+			t.Parallel()
+			dir, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(dir, link))
+			want, err := realPath(dir)
+			require.NoError(t, err)
+			got, err := realPath(link)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無い場所なら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := realPath(filepath.Join(t.TempDir(), "none"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
+}
+
+func Test_withPG(t *testing.T) {
+	t.Parallel()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "target_db" }))
+	read := func(ddl string, err error) func(string) ([]byte, error) {
+		return func(string) ([]byte, error) { return []byte(ddl), err }
+	}
+	readDDL := read("CREATE TABLE t ()", nil)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コアの表の後に、読んだ DDL の表を pg の下へ生成する", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			var gotDDL string
+			pg := func(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+				require.NotNil(t, random)
+				gotDDL = ddl
+				return recordCalls(&calls, nil)(name, dbCfg, outDir)
+			}
+
+			require.NoError(t, withPG(recordCalls(&calls, nil), pg, readDDL)("target_db", dbCfg, "out"))
+
+			assert.Equal(t, []generateCall{
+				{name: "target_db", dbName: "target_db", outDir: "out"},
+				{name: "target_db", dbName: "target_db", outDir: "out/pg"},
+			}, calls)
+			assert.Equal(t, "CREATE TABLE t ()", gotDDL)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DDL を読めなければ、何も生成しない", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			require.ErrorIs(t, withPG(recordCalls(&calls, nil), nil, read("", errRead))("target_db", dbCfg, "out"), errRead)
+			assert.Empty(t, calls)
+		})
+
+		t.Run("コアの表の生成に失敗したら、pg を生成せずに返す", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			require.ErrorIs(t, withPG(recordCalls(&calls, errGenerate), nil, readDDL)("target_db", dbCfg, "out"), errGenerate)
+		})
+
+		t.Run("pg の生成の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+			var calls []generateCall
+			pg := func(io.Reader, string, *config.DatabaseConfig, string, string) error { return errGenerate }
+			require.ErrorIs(t, withPG(recordCalls(&calls, nil), pg, readDDL)("target_db", dbCfg, "out"), errGenerate)
 		})
 	})
 }
