@@ -79,7 +79,7 @@ flowchart TB
 ## メインで利用しているライブラリ
 
 - `github.com/caarlos0/env/v11` — 環境変数を構造体へマッピングするために使用しています（タグベースで `env:"KEY,required"` を指定可能）。
-- DI 登録には Uber Fx のパターンを採用しているため、設定値は `fx.Provide` を通じて注入されます（DI 実装: `internal/di/module/config.go`）。
+- DI 登録には Uber Fx のパターンを採用しているため、読み込み済みの `*Config` は `fx.Supply`、SubConfig は `fx.Provide` を通じて注入されます（DI 実装: `internal/di/module/config.go`）。
 - テストでは `testify/require` 等の断言ライブラリと、プロジェクト内の `config_testing_*` ヘルパーを併用して、環境変数ベースの振る舞いを確実に検証しています。
 
 ## 必要度

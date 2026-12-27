@@ -117,8 +117,9 @@ fx.New(
 infrastructure）を共有し、異なるのは DI グラフがどの外側モジュールを結線するかと、
 プロセスの駆動方式（常駐かワンショットか）だけです。
 
-設定は `cmd/*` のサブコマンドが 1 回だけ読み込み、`cfg` として渡します。`internal/` の中では読み込み直しません。
-これは `internal/architest` の `TestConfigIsLoadedOnlyByEntrypoints` が守ります。
+設定は `cmd/*` のサブコマンドが 1 回だけ読み込み、`cfg` として渡します。`internal/config` を除く
+`internal/` の production code は読み込みません。こちらの側は `internal/architest` の
+`TestConfigIsLoadedOnlyByEntrypoints` が守ります。
 
 ### 各プロファイルが結線するもの
 
@@ -140,9 +141,9 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
   同じ共通基盤を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
 
-server 以外の3プロファイルは `APP_SHUTDOWN_TIMEOUT` を `fx.StopTimeout` に
-設定して停止軸を一本化し、fx 既定の 15s teardown が graceful shutdown / drain を
-先に打ち切らないようにします。
+server 以外の3プロファイルは `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
+アプリを止めるときに渡す context と同じ長さなので、fx 既定の 15s が graceful shutdown / drain の
+上限になることはありません。
 
 ## 3. 環境ごとの依存関係切り替え
 

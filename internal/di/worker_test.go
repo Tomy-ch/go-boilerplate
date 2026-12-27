@@ -6,11 +6,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
 
 	config "go-boilerplate/internal/config"
+	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 )
@@ -74,7 +76,7 @@ func TestRunWorker(t *testing.T) {
 			done := start(context.Background(), "no-worker")
 			require.NotNil(t, done)
 			// no-worker は未登録のため engine が即座にエラーを done へ返す（起動自体は成功）。
-			require.Error(t, <-done)
+			require.ErrorIs(t, <-done, workerengine.ErrUnknownWorker)
 
 			require.NoError(t, stop(context.Background()))
 		})
@@ -102,7 +104,7 @@ func TestRunWorker(t *testing.T) {
 		})
 
 		//nolint:paralleltest // t.Setenv を使用するため並列化不可
-		t.Run("stop: 起動後に期限切れ context で停止するとエラーを返す", func(t *testing.T) {
+		t.Run("stop: 起動後にキャンセル済み context で停止すると context.Canceled を返す", func(t *testing.T) {
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
 			start, stop := RunWorker(loadConfig(t))
@@ -110,12 +112,12 @@ func TestRunWorker(t *testing.T) {
 			require.NotNil(t, stop)
 
 			done := start(context.Background(), "no-worker")
-			require.Error(t, <-done)
+			require.ErrorIs(t, <-done, workerengine.ErrUnknownWorker)
 
 			// 既にキャンセル済みの context で停止すると app.Stop がエラーを返す。
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			require.Error(t, stop(ctx))
+			require.ErrorIs(t, stop(ctx), context.Canceled)
 		})
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
@@ -133,7 +135,7 @@ func TestRunWorker(t *testing.T) {
 			require.ErrorContains(t, <-done, "invalid APP_LOG_LEVEL")
 
 			_, ok := <-done
-			require.False(t, ok)
+			assert.False(t, ok)
 		})
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可

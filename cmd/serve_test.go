@@ -1,18 +1,14 @@
 package main
 
-import (
-	"testing"
-
-	"github.com/stretchr/testify/require"
-
-	"go-boilerplate/internal/config"
-)
+import "testing"
 
 func Test_serveRun(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("設定が壊れていると、DI を組み立てる前に読み込みのエラーを返す", func(t *testing.T) {
-			breakConfig(t)
-			require.ErrorIs(t, serveRun(nil, nil), config.ErrFailedToParseConfig)
+		t.Run("設定が壊れていると、読み込みのエラーを包まずに返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			requireConfigLoadError(t, serveRun(nil, nil))
 		})
 	})
 }

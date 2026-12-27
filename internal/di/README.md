@@ -113,8 +113,9 @@ All four share the **same architecture** and the same inner layers (domain /
 usecase / infrastructure); they differ only in which outer modules the DI graph
 wires and how the process is driven (long-running vs one-shot).
 
-The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. Nothing under
-`internal/` loads it again; `TestConfigIsLoadedOnlyByEntrypoints` in `internal/architest` enforces this.
+The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. Production code under
+`internal/`, outside `internal/config`, never loads it; `TestConfigIsLoadedOnlyByEntrypoints` in
+`internal/architest` enforces that side.
 
 ### What each profile wires
 
@@ -136,9 +137,9 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. N
   the outbox `publisher` and relay engine). `RunOutboxReplay` reuses the same
   common substrate for a one-shot "reset dead rows to pending" run.
 
-The three non-server profiles set `fx.StopTimeout` to
-`APP_SHUTDOWN_TIMEOUT`, unifying the stop axis so fx's default 15s teardown
-never cuts off graceful shutdown / drain.
+The three non-server profiles set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the same
+length the command gives the context it stops the app with, so fx's default 15s is never
+the limit on graceful shutdown / drain.
 
 ## 3. Environment-Based Dependency Switching
 

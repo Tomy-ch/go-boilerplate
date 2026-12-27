@@ -29,7 +29,7 @@ func newOutboxRelayCommand() *cobra.Command {
 	// （internal/cli/outbox/README.md の --channel を参照）。
 	cmd.Flags().StringVar(&channel, "channel", "", "担当する配送チャネル（http / realtime）")
 	_ = cmd.MarkFlagRequired("channel")
-	cmd.AddCommand(newOutboxReplayCommand(outboxReplayRun))
+	cmd.AddCommand(newOutboxReplayCommand(newOutboxReplayRun(di.RunOutboxReplay)))
 	return cmd
 }
 
@@ -83,10 +83,14 @@ func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 	return cmd
 }
 
-func outboxReplayRun(ctx context.Context, messageID *uuid.UUID) (int64, error) {
-	cfg, err := config.SetUpConfig()
-	if err != nil {
-		return 0, err
+func newOutboxReplayRun(
+	replay func(ctx context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error),
+) outboxcli.ReplayFunc {
+	return func(ctx context.Context, messageID *uuid.UUID) (int64, error) {
+		cfg, err := config.SetUpConfig()
+		if err != nil {
+			return 0, err
+		}
+		return replay(ctx, cfg, messageID)
 	}
-	return di.RunOutboxReplay(ctx, cfg, messageID)
 }

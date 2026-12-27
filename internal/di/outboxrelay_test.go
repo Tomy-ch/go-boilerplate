@@ -75,7 +75,7 @@ func TestNewOutboxRelayApp(t *testing.T) {
 
 			app := NewOutboxRelayApp(loadConfig(t), outboxbndry.ChannelHTTP)
 
-			require.Error(t, app.Err())
+			require.ErrorIs(t, app.Err(), publisher.ErrInvalidEndpoint)
 		})
 	})
 }
@@ -101,7 +101,7 @@ func TestRunOutboxReplay(t *testing.T) {
 			cancel()
 
 			count, err := RunOutboxReplay(ctx, loadConfig(t), nil)
-			require.Error(t, err)
+			require.ErrorIs(t, err, context.Canceled)
 			assert.Zero(t, count)
 		})
 

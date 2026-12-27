@@ -101,16 +101,4 @@ func TestConfigModule(t *testing.T) {
 			assert.Equal(t, "America/New_York", loc.String())
 		})
 	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("未配線ではApplicationConfigが解決できずグラフ検証に失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			var appCfg *config.ApplicationConfig
-
-			require.Error(t, fx.ValidateApp(fx.Populate(&appCfg), fx.NopLogger))
-		})
-	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"text/scanner"
@@ -307,30 +308,38 @@ func Test_collectConfigLoads(t *testing.T) {
 			}, got)
 		})
 
-		t.Run("別名の import を通した参照も挙げる", func(t *testing.T) {
+		t.Run("別名とドットの import は、読み込みに使わなくても、それ自体を挙げる", func(t *testing.T) {
 			t.Parallel()
 
 			got := collectConfigLoads(goSource(
 				`import appconfig "go-boilerplate/internal/config"`,
-				"var provide = appconfig.SetUpConfig",
+				"import (",
+				"\t. `go-boilerplate/internal/config`",
+				")",
+				"var cfg *appconfig.Config",
 			), "module.go")
 
 			assert.Equal(t, []string{
-				"module.go:2: 設定の読み込み: var provide = appconfig.SetUpConfig",
+				`module.go:1: 別名の import: import appconfig "go-boilerplate/internal/config"`,
+				"module.go:3: 別名の import: . `go-boilerplate/internal/config`",
 			}, got)
 		})
 
-		t.Run("名前だけで呼べるドットの import は、それ自体を挙げる", func(t *testing.T) {
+		t.Run("元の名前の後に別名を重ねても、両方を挙げる", func(t *testing.T) {
 			t.Parallel()
 
 			got := collectConfigLoads(goSource(
 				"import (",
-				"\t. `go-boilerplate/internal/config`",
+				"\t\"go-boilerplate/internal/config\"",
+				"\tother \"go-boilerplate/internal/\\x63onfig\"",
 				")",
+				"var provide = config.New",
+				"var reload = other.Load",
 			), "module.go")
 
 			assert.Equal(t, []string{
-				"module.go:2: 設定の読み込み: . `go-boilerplate/internal/config`",
+				`module.go:3: 別名の import: other "go-boilerplate/internal/\x63onfig"`,
+				"module.go:5: 設定の読み込み: var provide = config.New",
 			}, got)
 		})
 
@@ -358,6 +367,9 @@ func Test_collectConfigLoads(t *testing.T) {
 			got := collectConfigLoads(goSource(
 				`import "example.com/other/config"`,
 				"var provide = config.New",
+				"var paths = []string{",
+				"\t\"go-boilerplate/internal/config\",",
+				"}",
 			), "module.go")
 
 			assert.Empty(t, got)
@@ -407,38 +419,60 @@ func collectMockConfigOutsideTestSupport(content []byte, file string) (int, []st
 func collectConfigLoads(content []byte, file string) []string {
 	lines := strings.Split(string(content), "\n")
 	tokens := scanGoTokens(content)
-	name, line := configImportName(tokens)
-	if name == "." {
-		return []string{describe(file, line-1, lines[line-1], "設定の読み込み")}
+	imported, renamed := configImports(tokens)
+	var found []string
+	for _, line := range renamed {
+		found = append(found, describe(file, line-1, lines[line-1], "別名の import"))
 	}
-	if name == "" {
-		return nil
+	if !imported {
+		return found
 	}
-	var loads []string
 	for i, tok := range tokens {
-		if tok.text != name || tokenText(tokens, i-1) == "." || tokenText(tokens, i+1) != "." {
+		if tok.text != "config" || tokenText(tokens, i-1) == "." || tokenText(tokens, i+1) != "." {
 			continue
 		}
 		switch tokenText(tokens, i+2) {
 		case "Load", "New", "SetUpConfig":
-			loads = append(loads, describe(file, tok.line-1, lines[tok.line-1], "設定の読み込み"))
+			found = append(found, describe(file, tok.line-1, lines[tok.line-1], "設定の読み込み"))
 		}
 	}
-	return loads
+	return found
 }
 
-func configImportName(tokens []goToken) (string, int) {
+// configImports は、設定の package を元の名前で import しているかと、別の名前を付けた import の行番号を返す。
+func configImports(tokens []goToken) (bool, []int) {
+	imported := false
+	var renamed []int
 	for i, tok := range tokens {
-		if strings.Trim(tok.text, "\"`") != "go-boilerplate/internal/config" {
+		if !isTopLevel(tok, "import") {
 			continue
 		}
-		prev := tokenText(tokens, i-1)
-		if prev == "" || prev == "import" || prev == "(" || tokens[i-1].line != tok.line {
-			return "config", tok.line
+		specs := importSpecs(tokens[i+1:])
+		for j, spec := range specs {
+			if path, err := strconv.Unquote(spec.text); err != nil || path != "go-boilerplate/internal/config" {
+				continue
+			}
+			if j > 0 && specs[j-1].line == spec.line {
+				renamed = append(renamed, spec.line)
+				continue
+			}
+			imported = true
 		}
-		return prev, tok.line
 	}
-	return "", 0
+	return imported, renamed
+}
+
+func importSpecs(rest []goToken) []goToken {
+	grouped := tokenText(rest, 0) == "("
+	if grouped {
+		rest = rest[1:]
+	}
+	for i, tok := range rest {
+		if (grouped && tok.text == ")") || (!grouped && tok.line != rest[0].line) {
+			return rest[:i]
+		}
+	}
+	return rest
 }
 
 func scanGoTokens(content []byte) []goToken {

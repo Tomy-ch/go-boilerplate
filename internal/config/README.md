@@ -79,7 +79,7 @@ This minimizes configuration dependency in the application and improves testabil
 ## Main Libraries Used
 
 - `github.com/caarlos0/env/v11` — Used to map environment variables to structs (tag-based, e.g., `env:"KEY,required"`).
-- Since the Uber Fx pattern is adopted for DI registration, configuration values are injected via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
+- Since the Uber Fx pattern is adopted for DI registration, the loaded `*Config` is injected via `fx.Supply` and the SubConfigs via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
 - In tests, assertion libraries such as `testify/require` are used together with project-internal `config_testing_*` helpers to reliably verify environment-variable-based behavior.
 
 ## Importance
