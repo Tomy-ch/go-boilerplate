@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-27
 deciders: [maintainers]
 tags: [config]
 ---
@@ -24,22 +24,28 @@ messages and prevents partial initialization.
 
 ## Decision
 
-Configuration is loaded **exactly once** at application startup through `config.SetUpConfig()`,
-which chains `config.Load()` (reads the embedded `env/.env` into process env vars) then
-`config.New()` (parse + validate). The loading sequence is:
+Configuration is loaded **exactly once per application start**, by the command in `cmd/` that
+starts the application. The command calls `config.SetUpConfig()`, which chains `config.Load()`
+(reads the embedded `env/.env` into process env vars) then `config.New()` (parse + validate), and
+passes the resulting `*Config` to the DI container as an argument. The container derives the
+SubConfig values from it and never loads configuration itself. The loading sequence is:
 
 ```text
 config.Load(): env/.env (embedded) → process env
-config.New():  env.ParseAs[Loader]() → validateConfig() → *Config
+config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → *Config
 ```
+
+One-shot tools that do not start the application, such as migration and seeding, load configuration
+for themselves and are outside this rule.
 
 The returned `*Config` type is **immutable**: it exposes only getter methods; no setter
 methods exist. Components receive narrowly scoped SubConfig values (e.g.,
 `*config.ServerConfig`, `*config.DatabaseConfig`) via DI providers rather than the full
 `*Config` object.
 
-`validateConfig()` enforces constraints (port ranges, CIDR format, timeout ordering,
-allowed-origins non-empty, etc.) and returns an error immediately if any constraint is violated.
+`validateConfig()` enforces constraints (port ranges, timeout ordering, allowed-origins non-empty,
+etc.), `validateLocalSignIn()` checks the development-only sign-in, and `parseCIDR()` rejects a
+malformed CIDR. Each returns an error immediately if a constraint is violated.
 The application **fails to start** on any validation error or missing required field,
 rather than running in a degraded or misconfigured state.
 
@@ -60,8 +66,10 @@ interpretation is confined to the `config` package.
 ### Negative Consequences
 
 - Changes to configuration require a process restart; there is no hot-reload mechanism.
-- Test code must use the provided testing helpers (`MockConfigForTest`, `t.Setenv`) to
-  inject different values; direct field mutation is intentionally unavailable.
+- Test code injects different values before the `Config` is built: `MockConfigForTest` takes
+  functions that edit the input, and `t.Setenv` covers the loading path. Direct field mutation is
+  intentionally unavailable, so a test that needs another value builds another `Config`.
+- Every function that assembles a DI container takes the configuration as a parameter.
 
 ## Alternatives Considered
 
@@ -77,11 +85,20 @@ Defer loading until a component first reads a value. Rejected: defers detection 
 missing or invalid values until that component is exercised, which may not happen during
 startup verification.
 
+### Load config inside the DI container
+
+Register `SetUpConfig` as a provider, and let the command load separately for the values it needs
+before the container exists (stop grace, log level). Rejected: every start then parses and validates
+twice, and the command and the container can hold different values if the environment changes in
+between. Loading only inside the container does not work either, because the command needs those
+values before it builds the container.
+
 ## Notes
 
 - Source: `internal/config/README.md` (Design Principles section),
   `internal/config/setup.go` (`SetUpConfig()`), `internal/config/loader.go` (`Load()`),
-  `internal/config/config.go` (`New()` and `validateConfig()`).
+  `internal/config/config.go` (`New()` and `validateConfig()`),
+  `internal/di/module/config.go` (`ConfigModule(cfg)`).
 - Subsystem struct layout: [ADR-0043](0043-subsystem-typed-config-loaders.md).
 - Default-vs-required governance: [ADR-0044](0044-config-default-vs-required-governance.md).
 - Embedded env file mechanism: [ADR-0046](0046-embedded-self-contained-binary.md).

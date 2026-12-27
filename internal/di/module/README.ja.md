@@ -8,7 +8,7 @@
 
 |関数|ファイル|提供するコンポーネント|
 |---|---|---|
-|`ConfigModule()`|`config.go`|設定（`*Config` + 全 SubConfig プロバイダー + `*time.Location`）|
+|`ConfigModule(cfg)`|`config.go`|設定（渡された `*Config` + 全 SubConfig プロバイダー + `*time.Location`）|
 |`ControllerModule()`|`controller.go`|HTTP ハンドラの登録（`fx.Invoke` で `BindHandler` を実行）|
 |`DatabaseModule()`|`db.go`|DB 接続（`*pgxpool.Pool`）+ ドライバ / トランザクションマネージャ / メトリクス|
 |`InfrastructureModule()`|`infrastructure.go`|concern ごとのサブモジュールの集約: persistence（repository / query service / command service / system query）+ clock + httpclient + webapi gateway + object storage + auth（JWKS profile）+ authz|

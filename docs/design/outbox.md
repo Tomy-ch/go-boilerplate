@@ -109,7 +109,7 @@ flowchart TD
     end
     subgraph cliL["internal/cli/outbox"]
         CLIR["relay.go: RunRelay (start → wait ctx → stop w/ grace)"]
-        CLIP["replay.go: RunReplayWith (parse UUID → di.RunOutboxReplay)"]
+        CLIP["replay.go: RunReplayWith (parse UUID → load config in cmd → di.RunOutboxReplay)"]
     end
     subgraph diL["internal/di"]
         DIM["module/outboxrelay.go: OutboxRelayModule (relay-only process)"]

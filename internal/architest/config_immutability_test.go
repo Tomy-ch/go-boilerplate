@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"text/scanner"
@@ -69,6 +70,35 @@ func TestMockConfigIsConfinedToTestSupport(t *testing.T) {
 	sort.Strings(violations)
 	assert.Empty(t, violations,
 		"production code が MockConfigForTest を使っている。検証を通した設定は config.New から受け取ること。")
+}
+
+// TestConfigIsLoadedOnlyByEntrypoints は、internal の production code が設定の読み込みを参照しないことを機械検証する。
+func TestConfigIsLoadedOnlyByEntrypoints(t *testing.T) {
+	t.Parallel()
+
+	entrypoints := 0
+	err := walkProductionGoFiles(filepath.Join(moduleRoot(t), "cmd"), func(path string, content []byte) {
+		entrypoints += len(collectConfigLoads(content, path))
+	})
+	require.NoError(t, err)
+	require.NotZero(t, entrypoints, "cmd に設定の読み込みが 0 件（走査か字句の読み取りを疑う）")
+
+	configDir := filepath.Join(moduleRoot(t), "internal", "config") + string(filepath.Separator)
+	files := 0
+	var violations []string
+	err = walkProductionGoFiles(filepath.Join(moduleRoot(t), "internal"), func(path string, content []byte) {
+		if strings.HasPrefix(path, configDir) {
+			return
+		}
+		files++
+		violations = append(violations, collectConfigLoads(content, path)...)
+	})
+	require.NoError(t, err)
+	require.NotZero(t, files, "internal の Go ファイルが 0 件（走査を疑う）")
+
+	sort.Strings(violations)
+	assert.Empty(t, violations,
+		"internal が設定を読み込んでいる。cmd が 1 回だけ読み込み、引数で渡すこと。")
 }
 
 func Test_collectConfigSetters(t *testing.T) {
@@ -252,6 +282,117 @@ func Test_collectMockConfigOutsideTestSupport(t *testing.T) {
 	})
 }
 
+func Test_collectConfigLoads(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼び出しと関数の値としての参照を、行番号つきで挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				"import (",
+				"\t\"context\"",
+				"\t\"go-boilerplate/internal/config\"",
+				")",
+				"var provide = config.SetUpConfig",
+				"func load() { _ = config.Load() }",
+				"func build() { _, _ = config.New() }",
+			), "module.go")
+
+			assert.Equal(t, []string{
+				"module.go:5: 設定の読み込み: var provide = config.SetUpConfig",
+				"module.go:6: 設定の読み込み: func load() { _ = config.Load() }",
+				"module.go:7: 設定の読み込み: func build() { _, _ = config.New() }",
+			}, got)
+		})
+
+		t.Run("別名とドットの import は、読み込みに使わなくても、それ自体を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				`import appconfig "go-boilerplate/internal/config"`,
+				"import (",
+				"\t. `go-boilerplate/internal/config`",
+				")",
+				"var cfg *appconfig.Config",
+			), "module.go")
+
+			assert.Equal(t, []string{
+				`module.go:1: 別名の import: import appconfig "go-boilerplate/internal/config"`,
+				"module.go:3: 別名の import: . `go-boilerplate/internal/config`",
+			}, got)
+		})
+
+		t.Run("元の名前の後に別名を重ねても、両方を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				"import (",
+				"\t\"go-boilerplate/internal/config\"",
+				"\tother \"go-boilerplate/internal/\\x63onfig\"",
+				")",
+				"var provide = config.New",
+				"var reload = other.Load",
+			), "module.go")
+
+			assert.Equal(t, []string{
+				`module.go:3: 別名の import: other "go-boilerplate/internal/\x63onfig"`,
+				"module.go:5: 設定の読み込み: var provide = config.New",
+			}, got)
+		})
+
+		t.Run("import の区切りを、行の分け方によらず見分ける", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				`import ("fmt"; "go-boilerplate/internal/config")`,
+				"import . /*",
+				`*/ "go-boilerplate/internal/config"`,
+				"var provide = config.New",
+			), "module.go")
+
+			assert.Equal(t, []string{
+				`module.go:3: 別名の import: */ "go-boilerplate/internal/config"`,
+				"module.go:4: 設定の読み込み: var provide = config.New",
+			}, got)
+		})
+
+		t.Run("SubConfig の取り出し、別の package、コメントと文字列の中は挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				"import (",
+				"\t\"go-boilerplate/internal/config\"",
+				"\tawsconfig \"example.com/aws/config\"",
+				")",
+				"var provide = config.NewServerConfig",
+				"var aws = awsconfig.New",
+				"var field = holder.config.New",
+				"// config.New を呼ばない。",
+				`const name = "config.New"`,
+			), "module.go")
+
+			assert.Empty(t, got)
+		})
+
+		t.Run("config を import しないファイルの同じ名前は挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				`import "example.com/other/config"`,
+				"var provide = config.New",
+				"var paths = []string{",
+				"\t\"go-boilerplate/internal/config\",",
+				"}",
+			), "module.go")
+
+			assert.Empty(t, got)
+		})
+	})
+}
+
 func goSource(lines ...string) []byte {
 	return []byte(strings.Join(lines, "\n"))
 }
@@ -289,6 +430,72 @@ func collectMockConfigOutsideTestSupport(content []byte, file string) (int, []st
 		return len(refs), nil
 	}
 	return len(refs), refs
+}
+
+func collectConfigLoads(content []byte, file string) []string {
+	lines := strings.Split(string(content), "\n")
+	tokens := scanGoTokens(content)
+	imported, renamed := configImports(tokens)
+	var found []string
+	for _, line := range renamed {
+		found = append(found, describe(file, line-1, lines[line-1], "別名の import"))
+	}
+	if !imported {
+		return found
+	}
+	for i, tok := range tokens {
+		if tok.text != "config" || tokenText(tokens, i-1) == "." || tokenText(tokens, i+1) != "." {
+			continue
+		}
+		switch tokenText(tokens, i+2) {
+		case "Load", "New", "SetUpConfig":
+			found = append(found, describe(file, tok.line-1, lines[tok.line-1], "設定の読み込み"))
+		}
+	}
+	return found
+}
+
+// configImports は、設定の package を元の名前で import しているかと、別の名前を付けた import の行番号を返す。
+func configImports(tokens []goToken) (bool, []int) {
+	imported := false
+	var renamed []int
+	for i, tok := range tokens {
+		if !isTopLevel(tok, "import") {
+			continue
+		}
+		specs := importSpecs(tokens[i+1:])
+		for j, spec := range specs {
+			if path, err := strconv.Unquote(spec.text); err != nil || path != "go-boilerplate/internal/config" {
+				continue
+			}
+			if j > 0 && specs[j-1].text != ";" && !isStringLiteral(specs[j-1]) {
+				renamed = append(renamed, spec.line)
+				continue
+			}
+			imported = true
+		}
+	}
+	return imported, renamed
+}
+
+func importSpecs(rest []goToken) []goToken {
+	grouped := tokenText(rest, 0) == "("
+	if grouped {
+		rest = rest[1:]
+	}
+	for i, tok := range rest {
+		if grouped && tok.text == ")" {
+			return rest[:i]
+		}
+		if !grouped && isStringLiteral(tok) {
+			return rest[:i+1]
+		}
+	}
+	return rest
+}
+
+func isStringLiteral(tok goToken) bool {
+	return strings.HasPrefix(tok.text, "\"") || strings.HasPrefix(tok.text, "`")
 }
 
 func scanGoTokens(content []byte) []goToken {
