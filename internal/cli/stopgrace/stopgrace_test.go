@@ -136,6 +136,18 @@ func TestGrace_StopRequested(t *testing.T) {
 			require.NoError(t, New(testGrace).StopRequested())
 		})
 
+		t.Run("猶予が始まる前でもシグナルが届いていれば、やめる理由を返して猶予を始める", func(t *testing.T) {
+			t.Parallel()
+
+			signaled := make(chan struct{})
+			close(signaled)
+			grace := New(testGrace)
+			grace.signaled = signaled
+
+			require.ErrorIs(t, grace.StopRequested(), stopRequestedError{})
+			<-grace.begun
+		})
+
 		t.Run("シグナルで猶予が始まっていれば、やめる理由を返す", func(t *testing.T) {
 			t.Parallel()
 
