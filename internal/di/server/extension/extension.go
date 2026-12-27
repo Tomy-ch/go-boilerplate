@@ -15,7 +15,7 @@ import (
 )
 
 // callerSkip は、applyMiddlewares → ApplyPreMiddlewares/ApplyUseMiddlewares の呼び出し経路で挟まるフレームを飛ばし、ログの caller を実呼び出し位置に合わせる段数。
-const callerSkip = 2
+const callerSkip = 1
 
 // errDuplicateMiddlewarePriority は、同一種別のミドルウェアに Priority の重複がある場合のエラーです。
 var errDuplicateMiddlewarePriority = xerrors.New("duplicate middleware priorities")
