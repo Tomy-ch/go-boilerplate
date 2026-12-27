@@ -105,9 +105,9 @@ top-level entrypoint (a separate `cmd/*` subcommand) that assembles its own
 |Profile|Command|Entrypoint|Core function(s)|Purpose|
 |---|---|---|---|---|
 |Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API (long-running)|
-|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / batch (one-shot)|
+|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg, grace)` / `RunJob(cfg, grace)`|CLI / batch (one-shot)|
 |Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg, grace)` / `RunWorker(cfg, grace)`|Queue consumer engine (long-running)|
-|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`; `RunOutboxReplay(ctx, cfg, messageID)` for one-shot replay|Transactional-outbox relay (long-running) + dead-row replay|
+|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel, grace)` + `NewApplicationServer(app)`; `RunOutboxReplay(ctx, cfg, messageID)` for one-shot replay|Transactional-outbox relay (long-running) + dead-row replay|
 
 All four share the **same architecture** and the same inner layers (domain /
 usecase / infrastructure); they differ only in which outer modules the DI graph
@@ -131,17 +131,19 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
   starts the app (which runs the selected job via its hook), and shuts down.
 - **Worker** (`NewWorkerCore`) — same common substrate + `infrastructure` +
   `usecase` + `WorkerModule`. `RunWorker` populates `worker.State` and runs the
-  worker engine as a detached background runner. `grace` is the stop grace the command shares with it
-  ([`internal/cli/stopgrace`](../cli/stopgrace/README.md)).
+  worker engine as a detached background runner.
 - **Outbox Relay** (`NewOutboxRelayCore`) — the common substrate +
   `infrastructure` + `usecase` + `OutboxRelayModule` (which additionally wires
   the outbox `publisher` and relay engine). `RunOutboxReplay` reuses the same
   common substrate for a one-shot "reset dead rows to pending" run.
 
-Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the same
-length the command gives the context it stops the app with, so fx's default 15s is never
-the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app, within the same
-length.
+The `grace` argument these functions take is the stop grace the command shares with the graph
+([`internal/cli/stopgrace`](../cli/stopgrace/README.md)). `RunOutboxReplay` creates its own.
+
+Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the
+length of the whole stop grace. The command stops the app with what is left of that grace, so fx's
+default 15s is never the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app,
+within a grace of the same length.
 
 ## 3. Environment-Based Dependency Switching
 
@@ -197,9 +199,9 @@ outer module and several expose explicit seams for adding constructors.
 
 |Module|Wired in|Notes|
 |---|---|---|
-|`module.JobModule()`|Job|`group:"jobs"` registration + Runner + State + hook|
+|`module.JobModule(grace)`|Job|`group:"jobs"` registration + Runner + State + hook|
 |`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector; registers **zero workers by default** (`provideWorkers` / `provideQueueStatsTargets` are the seams); `ValidateShutdownGrace` fails startup unless `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT`|
-|`module.OutboxRelayModule(channel)`|Outbox Relay|Relay usecase + engine + hook for one delivery channel; pulls in the publisher module that channel needs (`outboxPublisherModule()` for `http`, `realtimePublisherModule()` for `realtime`) and refuses to build (`fx.Error`) for a channel no publisher module serves|
+|`module.OutboxRelayModule(channel, grace)`|Outbox Relay|Relay usecase + engine + hook for one delivery channel; pulls in the publisher module that channel needs (`outboxPublisherModule()` for `http`, `realtimePublisherModule()` for `realtime`) and refuses to build (`fx.Error`) for a channel no publisher module serves|
 |`shutdowner.Module()`|Job, Worker|Self-stop for one-shot / signalled drives (not needed by Server / Relay)|
 
 `outboxPublisherModule()` is deliberately **not** part of the shared

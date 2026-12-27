@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	outboxcli "go-boilerplate/internal/cli/outbox"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
@@ -33,7 +34,6 @@ func newOutboxRelayCommand() *cobra.Command {
 	return cmd
 }
 
-// outboxRelayRun は outboxcli.RunRelay への薄い委譲殻です。
 func outboxRelayRun(channel string) error {
 	ch, err := outboxbndry.ParseChannel(channel)
 	if err != nil {
@@ -44,15 +44,15 @@ func outboxRelayRun(channel string) error {
 	if err != nil {
 		return err
 	}
-	appCfg := config.NewApplicationConfig(cfg)
+	grace := stopgrace.New(config.NewApplicationConfig(cfg).ShutdownTimeout())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	app := di.NewOutboxRelayApp(cfg, ch)
+	app := di.NewOutboxRelayApp(cfg, ch, grace)
 	startApp, stopApp := di.NewApplicationServer(app)
 
-	return outboxcli.RunRelay(ctx, appCfg.ShutdownTimeout(), startApp, stopApp)
+	return outboxcli.RunRelay(ctx, grace, startApp, stopApp)
 }
 
 // newOutboxReplayCommand は、dead 行を pending へ戻す replay サブコマンドを生成します。
@@ -91,6 +91,10 @@ func newOutboxReplayRun(
 		if err != nil {
 			return 0, err
 		}
+
+		ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+
 		return replay(ctx, cfg, messageID)
 	}
 }

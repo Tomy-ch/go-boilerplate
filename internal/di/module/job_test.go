@@ -2,7 +2,9 @@ package module
 
 import (
 	"testing"
+	"time"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/usecase/boundary/job"
 
@@ -19,7 +21,7 @@ func TestJobModule_GraphIsValid(t *testing.T) {
 	opts := append(commonDeps(),
 		shutdowner.Module(),
 		InfrastructureModule(), UsecaseModule(),
-		JobModule(),
+		JobModule(stopgrace.New(time.Minute)),
 	)
 	validateGraph(t, opts...)
 }
@@ -73,7 +75,7 @@ func TestJobModule(t *testing.T) {
 				state  job.State
 			)
 
-			validateGraph(t, append(jobDeps(), JobModule(), fx.Populate(&runner, &state))...)
+			validateGraph(t, append(jobDeps(), JobModule(stopgrace.New(time.Minute)), fx.Populate(&runner, &state))...)
 		})
 	})
 

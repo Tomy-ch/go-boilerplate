@@ -2,11 +2,13 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/shutdowner"
@@ -47,7 +49,7 @@ func TestRealtimeCleanupModule_GraphIsValid(t *testing.T) {
 	validateGraph(t, append(commonDeps(),
 		shutdowner.Module(),
 		InfrastructureModule(), UsecaseModule(),
-		JobModule(), RealtimeCleanupModule(),
+		JobModule(stopgrace.New(time.Minute)), RealtimeCleanupModule(),
 	)...)
 }
 
