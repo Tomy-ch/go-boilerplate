@@ -51,9 +51,10 @@ func ticket(hash realtime.TicketHash, subject string, destination realtime.Strea
 	}
 }
 
-func revocation(subject string, destination realtime.StreamID, until time.Time) realtime.TicketRevocation {
+// revocation は、alice × stream-a の失効を返します。
+func revocation(until time.Time) realtime.TicketRevocation {
 	return realtime.TicketRevocation{
-		Subject: subject, Destination: destination, RevokedUntil: until, ExpiresAt: issuedAt.Add(2 * time.Hour),
+		Subject: "alice", Destination: "stream-a", RevokedUntil: until, ExpiresAt: issuedAt.Add(2 * time.Hour),
 	}
 }
 
@@ -83,6 +84,17 @@ func observed(s *store, before func(input any) error) *store {
 	})
 
 	return &store{c: c, table: s.table, tracer: s.tracer}
+}
+
+// onGet は、GetItem の送信前にだけ before を呼びます。
+func onGet(before func(in *dynamodb.GetItemInput) error) func(input any) error {
+	return func(input any) error {
+		if in, ok := input.(*dynamodb.GetItemInput); ok {
+			return before(in)
+		}
+
+		return nil
+	}
 }
 
 // storedRevocation は、alice × stream-a の失効の記録を、保存された形のまま返します。
@@ -201,13 +213,11 @@ func Test_store_Find(t *testing.T) {
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
 			var read []string
 
-			got := isValid(t, observed(s, func(input any) error {
-				if in, ok := input.(*dynamodb.GetItemInput); ok {
-					read = append(read, dynamodbclient.StringAttr(in.Key, attrTicketHash))
-				}
+			got := isValid(t, observed(s, onGet(func(in *dynamodb.GetItemInput) error {
+				read = append(read, dynamodbclient.StringAttr(in.Key, attrTicketHash))
 
 				return nil
-			}), "h1", "stream-b")
+			})), "h1", "stream-b")
 
 			assert.False(t, got)
 			assert.Equal(t, []string{"h1"}, read)
@@ -220,13 +230,11 @@ func Test_store_Find(t *testing.T) {
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
 			consistent := map[string]bool{}
 
-			got := isValid(t, observed(s, func(input any) error {
-				if in, ok := input.(*dynamodb.GetItemInput); ok {
-					consistent[dynamodbclient.StringAttr(in.Key, attrTicketHash)] = aws.ToBool(in.ConsistentRead)
-				}
+			got := isValid(t, observed(s, onGet(func(in *dynamodb.GetItemInput) error {
+				consistent[dynamodbclient.StringAttr(in.Key, attrTicketHash)] = aws.ToBool(in.ConsistentRead)
 
 				return nil
-			}), "h1", "stream-a")
+			})), "h1", "stream-a")
 
 			assert.True(t, got)
 			assert.Equal(t, map[string]bool{"h1": true, string(revocationHash("alice", "stream-a")): true}, consistent)
@@ -242,7 +250,7 @@ func Test_store_Find(t *testing.T) {
 			outside.IssuedAt = until.Add(time.Minute)
 			require.NoError(t, s.Save(t.Context(), inside))
 			require.NoError(t, s.Save(t.Context(), outside))
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", until)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(until)))
 
 			_, ok, err := s.Find(t.Context(), "inside", "stream-a", until.Add(2*time.Minute))
 			require.NoError(t, err)
@@ -271,14 +279,13 @@ func Test_store_Find(t *testing.T) {
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
 
-			_, ok, err := observed(s, func(input any) error {
-				in, isGet := input.(*dynamodb.GetItemInput)
-				if isGet && strings.HasPrefix(dynamodbclient.StringAttr(in.Key, attrTicketHash), revocationKeyPrefix) {
+			_, ok, err := observed(s, onGet(func(in *dynamodb.GetItemInput) error {
+				if strings.HasPrefix(dynamodbclient.StringAttr(in.Key, attrTicketHash), revocationKeyPrefix) {
 					return errReadOff
 				}
 
 				return nil
-			}).Find(t.Context(), "h1", "stream-a", issuedAt)
+			})).Find(t.Context(), "h1", "stream-a", issuedAt)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.False(t, ok)
 		})
@@ -288,7 +295,7 @@ func Test_store_Find(t *testing.T) {
 
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
-			broken := toRevocationItem(revocation("alice", "stream-a", issuedAt))
+			broken := toRevocationItem(revocation(issuedAt))
 			broken[attrRevokedUntil] = &types.AttributeValueMemberS{Value: "x"}
 			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: broken})
 			require.NoError(t, err)
@@ -314,7 +321,7 @@ func Test_store_Invalidate(t *testing.T) {
 			require.NoError(t, s.Save(t.Context(), ticket("h2", "alice", "stream-b")))
 			require.NoError(t, s.Save(t.Context(), ticket("h3", "bob", "stream-a")))
 
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt)))
 			require.NoError(t, s.Save(t.Context(), ticket("h4", "alice", "stream-a")))
 
 			assert.False(t, isValid(t, s, "h1", "stream-a"))
@@ -336,7 +343,7 @@ func Test_store_Invalidate(t *testing.T) {
 				require.NoError(t, s.Save(t.Context(), tk))
 			}
 
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", until)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(until)))
 
 			assert.False(t, isValid(t, s, "before", "stream-a"))
 			assert.False(t, isValid(t, s, "at", "stream-a"))
@@ -348,10 +355,10 @@ func Test_store_Invalidate(t *testing.T) {
 
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt.Add(-time.Nanosecond))))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt.Add(-time.Nanosecond))))
 			require.True(t, isValid(t, s, "h1", "stream-a"))
 
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt)))
 
 			assert.False(t, isValid(t, s, "h1", "stream-a"))
 		})
@@ -361,10 +368,10 @@ func Test_store_Invalidate(t *testing.T) {
 
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt)))
 
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
-			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt.Add(-time.Minute))))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt.Add(-time.Minute))))
 
 			assert.False(t, isValid(t, s, "h1", "stream-a"))
 		})
@@ -373,7 +380,7 @@ func Test_store_Invalidate(t *testing.T) {
 			t.Parallel()
 
 			s := newStore(t)
-			first := revocation("alice", "stream-a", issuedAt)
+			first := revocation(issuedAt)
 			shorter := first
 			shorter.ExpiresAt = first.ExpiresAt.Add(-time.Hour)
 			require.NoError(t, s.Invalidate(t.Context(), first))
@@ -387,7 +394,7 @@ func Test_store_Invalidate(t *testing.T) {
 			t.Parallel()
 
 			s := newStore(t)
-			newer := revocation("alice", "stream-a", issuedAt.Add(time.Minute))
+			newer := revocation(issuedAt.Add(time.Minute))
 			interrupted := observed(s, func(input any) error {
 				if _, ok := input.(*dynamodb.PutItemInput); ok {
 					return s.Invalidate(t.Context(), newer)
@@ -396,7 +403,7 @@ func Test_store_Invalidate(t *testing.T) {
 				return nil
 			})
 
-			require.NoError(t, interrupted.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, interrupted.Invalidate(t.Context(), revocation(issuedAt)))
 
 			assert.Equal(t, toRevocationItem(newer), storedRevocation(t, s))
 		})
@@ -409,7 +416,7 @@ func Test_store_Invalidate(t *testing.T) {
 			t.Parallel()
 
 			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
-			require.ErrorIs(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)), apperror.ErrUnavailable)
+			require.ErrorIs(t, s.Invalidate(t.Context(), revocation(issuedAt)), apperror.ErrUnavailable)
 		})
 	})
 }
