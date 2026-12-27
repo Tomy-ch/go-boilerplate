@@ -55,6 +55,17 @@ func TestClassify(t *testing.T) {
 			assert.Equal(t, []string{"injection point not reached"}, got.Reasons)
 		})
 
+		t.Run("COPY を前提にするケースで、つながった COPY の記録が無ければ未検証", func(t *testing.T) {
+			t.Parallel()
+			sub := miniSpec(t).Cases[0].SubCases[0]
+			sub.RequiredEvents = []string{"copyAccepted", "copyData"}
+			rec := getRecord()
+			rec.Events = []Event{{Kind: "copyAccepted", ConnSeq: 1}, {Kind: "copyData", ConnSeq: 1}}
+			got := Classify(sub, &rec, passedLog())
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, []string{"no copy observed from its transaction to its data"}, got.Reasons)
+		})
+
 		t.Run("値が違えば不成立", func(t *testing.T) {
 			t.Parallel()
 			rec := getRecord()
@@ -242,56 +253,58 @@ func Test_eventMismatches(t *testing.T) {
 			got := eventMismatches(SubCase{RequiredEvents: []string{"sent"}, AbsentEvents: []string{"txCommit"}}, []Event{{Kind: "txCommit"}})
 			assert.Equal(t, []string{"missing event: sent", "unexpected event: txCommit"}, got)
 		})
-
-		t.Run("COPY の受け入れとデータが別の接続のものなら、合わない所として返す", func(t *testing.T) {
-			t.Parallel()
-			got := eventMismatches(SubCase{RequiredEvents: []string{"copyAccepted", "copyData"}},
-				[]Event{{Kind: "sent", ConnSeq: 1, OpSeq: 1}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 1}, {Kind: "copyData", ConnSeq: 2, OpSeq: 1}})
-			assert.Equal(t, []string{"sent, copyAccepted and copyData are not of one copy"}, got)
-		})
 	})
 }
 
-func Test_copyConnected(t *testing.T) {
+func Test_needsCopy(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ接続の同じ文で、送信、受け入れ、データの順にあれば真", func(t *testing.T) {
+		t.Run("受け入れとデータの両方が必須のときだけ真", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, copyConnected([]Event{
-				{Kind: "sent", ConnSeq: 1, OpSeq: 3},
-				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3},
-				{Kind: "sent", ConnSeq: 2, OpSeq: 4},
-				{Kind: "copyData", ConnSeq: 1, OpSeq: 3},
-			}))
+			assert.True(t, needsCopy(SubCase{RequiredEvents: []string{"copyAccepted", "copyData"}}))
+			assert.False(t, needsCopy(SubCase{RequiredEvents: []string{"copyAccepted"}}))
+			assert.False(t, needsCopy(SubCase{RequiredEvents: []string{"copyData"}}))
 		})
+	})
+}
+
+// connected は、events の copyConnected が want になるかを確かめる試験を返します。
+func connected(want bool, events ...Event) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, want, copyConnected(events))
+	}
+}
+
+func Test_copyConnected(t *testing.T) {
+	t.Parallel()
+
+	at := func(kind string, conn, tx, op int) Event {
+		return Event{Attempt: 1, Kind: kind, ConnSeq: conn, TxSeq: tx, OpSeq: op}
+	}
+	begin, sent, accepted := at("txBegin", 1, 1, 1), at("sent", 1, 1, 3), at("copyAccepted", 1, 1, 3)
+	data := at("copyData", 1, 1, 3)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ tx の同じ文で、送信、受け入れ、データの順にあれば真", connected(true, begin, sent, accepted, at("sent", 2, 2, 4), data))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("別の文のデータは偽", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, copyConnected([]Event{
-				{Kind: "sent", ConnSeq: 1, OpSeq: 3}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 4},
-			}))
-		})
-
-		t.Run("文の送信が残っていなければ偽", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, copyConnected([]Event{
-				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 3},
-			}))
-		})
-
-		t.Run("受け入れより前のデータは偽", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, copyConnected([]Event{
-				{Kind: "sent", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 3}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3},
-			}))
-		})
+		t.Run("別の文のデータは偽", connected(false, begin, sent, accepted, at("copyData", 1, 1, 4)))
+		t.Run("別の接続のデータは偽", connected(false, begin, sent, accepted, at("copyData", 2, 1, 3)))
+		t.Run("文の送信が残っていなければ偽", connected(false, begin, accepted, data))
+		t.Run("文の送信が別の接続の別の文のものなら偽", connected(false, begin, at("sent", 2, 1, 4), accepted, data))
+		t.Run("tx の開始が残っていなければ偽", connected(false, sent, accepted, data))
+		t.Run("tx の開始が別の接続のものなら偽", connected(false, at("txBegin", 2, 1, 1), sent, accepted, data))
+		t.Run("COPY が tx の外なら偽", connected(false, begin, at("sent", 1, 0, 3), at("copyAccepted", 1, 0, 3), at("copyData", 1, 0, 3)))
+		t.Run("受け入れより前のデータは偽", connected(false, begin, sent, data, accepted))
 	})
 }
 

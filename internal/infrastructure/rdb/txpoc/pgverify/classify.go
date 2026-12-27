@@ -50,6 +50,11 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 		return res
 	}
 
+	if needsCopy(sub) && !copyConnected(rec.Events) {
+		res.Reasons = []string{"no copy observed from its transaction to its data"}
+		return res
+	}
+
 	condition, allowed := sub.Forms.Allowed[rec.Form]
 	res.Reasons = append(contractMismatches(sub.Contract, rec.Observed), eventMismatches(sub, rec.Events)...)
 	if !allowed || slices.Contains(sub.Forms.Forbidden, rec.Form) {
@@ -139,29 +144,31 @@ func eventMismatches(sub SubCase, events []Event) []string {
 			out = append(out, "unexpected event: "+kind)
 		}
 	}
-	if slices.Contains(sub.RequiredEvents, "copyAccepted") && slices.Contains(sub.RequiredEvents, "copyData") && !copyConnected(events) {
-		out = append(out, "sent, copyAccepted and copyData are not of one copy")
-	}
 	return out
 }
 
-// copyConnected は、同じ接続の同じ文で、文の送信、COPY の受け入れ、データの送信が、この順に起きたかを返します。
+// needsCopy は、sub が、COPY のデータが送られたところまで進んだことを前提にするかを返します。
+func needsCopy(sub SubCase) bool {
+	return slices.Contains(sub.RequiredEvents, "copyAccepted") && slices.Contains(sub.RequiredEvents, "copyData")
+}
+
+// copyConnected は、同じ接続の同じ tx で、tx の開始の後に、1 つの文の送信、COPY の受け入れ、データの送信が、この順に起きたかを返します。
 func copyConnected(events []Event) bool {
-	type copyOp struct{ conn, op int }
+	type copyOp struct{ attempt, conn, tx, op int }
 	last := map[copyOp]string{}
 	for _, e := range events {
-		key := copyOp{conn: e.ConnSeq, op: e.OpSeq}
-		switch e.Kind {
-		case "sent":
+		tx := copyOp{attempt: e.Attempt, conn: e.ConnSeq, tx: e.TxSeq}
+		key := tx
+		key.op = e.OpSeq
+		switch {
+		case e.Kind == "txBegin":
+			last[tx] = e.Kind
+		case e.Kind == "sent" && last[tx] == "txBegin":
 			last[key] = e.Kind
-		case "copyAccepted":
-			if last[key] == "sent" {
-				last[key] = e.Kind
-			}
-		case "copyData":
-			if last[key] == "copyAccepted" {
-				return true
-			}
+		case e.Kind == "copyAccepted" && last[key] == "sent":
+			last[key] = e.Kind
+		case e.Kind == "copyData" && last[key] == "copyAccepted":
+			return true
 		}
 	}
 	return false

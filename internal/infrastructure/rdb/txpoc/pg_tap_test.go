@@ -102,8 +102,6 @@ type tapConn struct {
 	copyReply chan bool
 	gone      chan struct{}
 	left      chan struct{}
-	// forwarding は、COPY のデータを送って残し終えるまでと、応答の終わりを処理する間に、1 人だけが持ちます。
-	forwarding chan struct{}
 
 	statements map[string]string
 	portals    map[string]tapOp
@@ -116,6 +114,10 @@ type tapConn struct {
 	copyAccepted  bool
 	copyForwarded bool
 	copyReported  bool
+
+	// forwarding は、COPY のデータを DB へ送っている途中かを、readyWaiting は、その間に応答の終わりが届いたかを表します。
+	forwarding   bool
+	readyWaiting bool
 }
 
 // StartPGTap は、upstream へつなぐ PGTap を始めます。
@@ -280,7 +282,7 @@ func (p *PGTap) serve(client net.Conn) {
 	p.connSeq++
 	c := &tapConn{
 		tap: p, seq: p.connSeq, client: client, server: server,
-		copyReply: make(chan bool, 1), gone: make(chan struct{}), left: make(chan struct{}), forwarding: make(chan struct{}, 1),
+		copyReply: make(chan bool, 1), gone: make(chan struct{}), left: make(chan struct{}),
 		statements: map[string]string{}, portals: map[string]tapOp{}, answered: -1,
 	}
 	p.mu.Unlock()
@@ -348,20 +350,38 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 	}
 }
 
-// forward は、m を DB へ送ります。COPY のデータは、転送を残し終えるまで、応答の終わりの処理を待たせます。
-// 待たせないと、送れたデータの記録が、先に片付いた文の後になって消えます。
+// forward は、m を DB へ送ります。COPY のデータを送っている間に届いた応答の終わりは、転送を残してから処理します。
+// 先に処理すると、どの文の転送だったかが失われます。
 func (c *tapConn) forward(m tapMessage) error {
 	if m.typ != 'd' {
 		_, err := c.server.Write(m.raw)
 		return err
 	}
-	c.forwarding <- struct{}{}
-	defer func() { <-c.forwarding }()
-	if _, err := c.server.Write(m.raw); err != nil {
-		return err
+	c.setForwarding()
+	_, err := c.server.Write(m.raw)
+	c.settleForwarding(err == nil)
+	return err
+}
+
+func (c *tapConn) setForwarding() {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	c.forwarding = true
+}
+
+// settleForwarding は、送れたデータを転送として残し、待たせていた応答の終わりを処理します。
+func (c *tapConn) settleForwarding(sent bool) {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	c.forwarding = false
+	if sent {
+		c.copyForwarded = true
+		c.reportCopyData()
 	}
-	c.observeCopyForwarded()
-	return nil
+	if c.readyWaiting {
+		c.readyWaiting = false
+		c.ready()
+	}
 }
 
 func (c *tapConn) discardCopyReply() {
@@ -435,7 +455,7 @@ func (c *tapConn) serverToClient() {
 		if err != nil {
 			return
 		}
-		c.receive(typ, msg[messageHeaderLen:])
+		c.observeServer(typ, msg[messageHeaderLen:])
 		if typ == 'G' || typ == 'Z' {
 			select {
 			case c.copyReply <- typ == 'G':
@@ -446,15 +466,6 @@ func (c *tapConn) serverToClient() {
 			return
 		}
 	}
-}
-
-// receive は、DB の応答を観測します。応答の終わりは、送っている途中の COPY のデータが残るまで待ちます。
-func (c *tapConn) receive(typ byte, body []byte) {
-	if typ == 'Z' {
-		c.forwarding <- struct{}{}
-		defer func() { <-c.forwarding }()
-	}
-	c.observeServer(typ, body)
 }
 
 func (c *tapConn) observeClient(typ byte, body []byte) {
@@ -482,13 +493,6 @@ func (c *tapConn) observeClient(typ byte, body []byte) {
 	}
 }
 
-func (c *tapConn) observeCopyForwarded() {
-	c.tap.mu.Lock()
-	defer c.tap.mu.Unlock()
-	c.copyForwarded = true
-	c.reportCopyData()
-}
-
 func (c *tapConn) observeServer(typ byte, body []byte) {
 	c.tap.mu.Lock()
 	defer c.tap.mu.Unlock()
@@ -513,15 +517,24 @@ func (c *tapConn) observeServer(typ byte, body []byte) {
 			c.emit(tapKindResult, c.head(), func(e *pgverify.Event) { e.SQLState = errorCode(body) })
 		}
 	case 'Z':
-		if !slices.ContainsFunc(c.pending, func(op tapOp) bool { return op.batch <= c.answered && op.sql == poolPing }) {
-			c.tap.roundTrips++
+		if c.forwarding {
+			c.readyWaiting = true
+			return
 		}
-		c.pending = c.unanswered(c.pending)
-		c.parsing = c.unanswered(c.parsing)
-		c.answered++
-		c.rows = 0
-		c.copyAccepted, c.copyForwarded, c.copyReported = false, false, false
+		c.ready()
 	}
+}
+
+// ready は、応答の終わりで、答えの済んだ文を片付けます。
+func (c *tapConn) ready() {
+	if !slices.ContainsFunc(c.pending, func(op tapOp) bool { return op.batch <= c.answered && op.sql == poolPing }) {
+		c.tap.roundTrips++
+	}
+	c.pending = c.unanswered(c.pending)
+	c.parsing = c.unanswered(c.parsing)
+	c.answered++
+	c.rows = 0
+	c.copyAccepted, c.copyForwarded, c.copyReported = false, false, false
 }
 
 func (c *tapConn) start(op tapOp) {
