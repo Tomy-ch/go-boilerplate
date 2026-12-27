@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
@@ -119,7 +120,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			)
 			store.EXPECT().MarkPublished(gomock.Any(), msg.ID).Return(nil)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			got, err := u.deliver(context.Background(), msg)
 
 			require.NoError(t, err)
@@ -201,7 +202,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 				},
 			).Times(attempts)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			for range attempts {
 				_, err := u.deliver(context.Background(), msg)
 				require.NoError(t, err)
@@ -244,7 +245,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 			store.EXPECT().MarkPublished(gomock.Any(), msg.ID).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)
@@ -263,7 +264,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(xerrors.New("publish failed"))
 			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), gomock.Any()).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)
@@ -283,7 +284,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), deliverNow).Return(nil)
 			store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)

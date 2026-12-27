@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -19,7 +20,7 @@ type Engine struct {
 	set     Settings
 	tracer  observability.LayerTracer
 	log     logging.Logger
-	met     *observability.WorkerMetrics
+	met     *otelmetrics.WorkerMetrics
 
 	active   atomic.Bool  // Run 実行中か
 	progress atomic.Int64 // 最後に poll loop が進んだ時刻(UnixNano)
@@ -30,7 +31,7 @@ func New(
 	workers []worker.Worker,
 	set Settings,
 	tf observability.TracerFactory,
-	met *observability.WorkerMetrics,
+	met *otelmetrics.WorkerMetrics,
 	log logging.Logger,
 ) (*Engine, error) {
 	m := make(map[string]worker.Worker, len(workers))

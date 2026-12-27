@@ -22,6 +22,7 @@ import (
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_rt "go-boilerplate/internal/usecase/boundary/realtime/mock"
@@ -65,7 +66,7 @@ func realtimeRunDeps(t *testing.T) fx.Option {
 		fx.Replace(testFanout(t)),
 		// 計装は MeterProvider を要るが、ObservabilityModule は global の registry を触るため
 		// 並列テストと競合する。noop の実体で差し替えて構築子ごと迂回する。
-		fx.Replace(observability.NewNoopRealtimeMetrics(t)),
+		fx.Replace(otelmetrics.NewNoopRealtimeMetrics(t)),
 	)
 }
 
@@ -576,7 +577,7 @@ func Test_provideRealtimeConsumer(t *testing.T) {
 		Sleeper:     mock_clock.NewMockSleeper(ctrl),
 		Logging:     logging.NewTestLogger(t),
 		Tracer:      observability.NewNoopTracerFactory(t),
-		Metrics:     observability.NewNoopRealtimeMetrics(t),
+		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
 	}
 	requireNoZeroField(t, deps)
 
@@ -608,7 +609,7 @@ func Test_provideRealtimeHeartbeat(t *testing.T) {
 		mock_clock.NewMockSleeper(ctrl),
 		logging.NewTestLogger(t),
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
+		otelmetrics.NewNoopRealtimeMetrics(t),
 	))
 }
 
@@ -777,7 +778,7 @@ func Test_provideRealtimeConsumerRunner(t *testing.T) {
 		Sleeper:     mock_clock.NewMockSleeper(ctrl),
 		Logging:     logging.NewTestLogger(t),
 		Tracer:      observability.NewNoopTracerFactory(t),
-		Metrics:     observability.NewNoopRealtimeMetrics(t),
+		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
 	})
 
 	r := provideRealtimeConsumerRunner(engine)
@@ -813,7 +814,7 @@ func Test_provideRealtimeHeartbeatRunner(t *testing.T) {
 		sleeper,
 		logging.NewTestLogger(t),
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
+		otelmetrics.NewNoopRealtimeMetrics(t),
 	)
 
 	r := provideRealtimeHeartbeatRunner(heartbeat)
@@ -837,7 +838,7 @@ func newTestRegistry(t *testing.T) *stream.Registry {
 		mock_clock.NewMockSleeper(ctrl),
 		logging.NewTestLogger(t),
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
+		otelmetrics.NewNoopRealtimeMetrics(t),
 		provideRealtimeHealth(mock_rt.NewMockEventLogStore(ctrl)),
 	)
 }

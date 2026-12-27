@@ -76,13 +76,14 @@ LayerTracer --> ApplicationCode
 |`ProvideTracerProvider` / `ProvideMeterProvider`|具象プロバイダを `trace.TracerProvider` / `metric.MeterProvider` IF として公開するアダプタ（`provider.go` 内）|
 |`NewPgxTracer`|接続情報を抑止した `otelpgx` トレーサ（DB span + metric、`pgx_tracer.go` 内）|
 |`LayerTracer.StartWithLink`|親は呼び出し側のまま、**link** だけを `map[string]string` の trace context へ張る span。起因となった trace より後・別の場所で起きる処理向け（SSE の配送・replay）|
-|`NewHTTPClientTransport` / `NewHTTPClientMetrics`|SSRF ガード付き・計装済み外向き HTTP トランスポート + その RED メトリクス（`http_client_transport.go` / `http_client_metrics.go` 内）|
+|`NewHTTPClientTransport`|SSRF ガード付き・計装済み外向き HTTP トランスポート（`http_client_transport.go` 内）|
 |`propagation.go`|サービス跨ぎ / キャリア跨ぎのトレース伝播（`ExtractFromCarrier` / `InjectTraceContextToCarrier`）|
 |`TracerFactory`|レイヤー別トレーサ生成|
 |`LayerTracer`|レイヤー別 span 生成（span のみ。ログ行自体は出力しない）|
 |`helper.go`|Context の span から ID を読む（`SpanIDFromContext` / `NewTraceExtractor`）|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`metrics/`|サブシステムごとの OTel meter instruments と、Prometheus collector（[README](metrics/README.ja.md)）|
 |`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
 ## 提供機能
@@ -296,19 +297,14 @@ defer cleanup()
 
 実際の `sdktrace.TracerProvider` を使用して有効な span を生成するため、`SpanIDFromContext` のように Context から span を読むコードのテストで利用できます。
 
-### メトリクス / トランスポートのテストヘルパ
+### トランスポートのテストヘルパ
 
-メトリクスセットや HTTP トランスポートに依存するコード向けに、no-op の `MeterProvider` /
-`TracerProvider` を用いた no-op 構築を提供します。
+メトリクスセットのヘルパは [`metrics/`](metrics/README.ja.md#テストサポート) にあります。
 
 |関数|説明|
 |---|---|
-|`NewNoopWorkerMetrics`|no-op meter 上の `WorkerMetrics`|
-|`NewNoopHTTPClientMetrics`|no-op meter 上の `HTTPClientMetrics`|
-|`NewNoopOutboxMetrics`|no-op meter 上の `OutboxMetrics`|
 |`NewNoopHTTPClientTransport`|SSRF ガードを無効化した `HTTPClientTransport`（loopback / httptest 宛てを許可）|
 |`NewGuardedHTTPClientTransport`|SSRF ガードを**有効のまま**残した `HTTPClientTransport`（ガード自体を検証するテスト用）|
-|`NewObservedHTTPClientMetrics`|計上値を `LabelValues` で読み出せる `HTTPClientMetrics`|
 
 ## 設計ポリシー
 
@@ -401,15 +397,7 @@ OTLP 送出）と **Prometheus collector**（プロセスから scrape）の双�
 ### OTel meter instruments
 
 各サブシステムが meter と instrument を所有し、注入された `MeterProvider` から構築します。
-ラベルは低カーディナリティで、秘匿値 / PII を載せません。
-
-|Meter (`go-boilerplate/...`)|Instruments|所有|
-|---|---|---|
-|`/outbox`|`outbox.lag_seconds`（gauge）, `outbox.dead`（counter）, `outbox.blocked_streams`（gauge）。いずれも `channel` ラベルを持つ|outbox relay|
-|`/worker`|`received` / `processed` / `failed` / `retried` / `dlq` / poll・extend errors（counter）, latency（histogram）, in-flight（up-down）|worker engine（broker 非依存）|
-|`/idempotency`|`requests` / `failures` / `expiredCleanup`（counter）。ラベルは `operation_id` / `result` / `phase` / `job` に限定|冪等性サブシステム|
-|`/httpclient`|RED（`requests` / `errors`, latency histogram）+ `retries`, in-flight, `breakerState` gauge|外向き HTTP client substrate|
-|`/realtime`|接続（active / accepted / reconnects / rejected / closed / duration）、replay と catch-up（executions / events / depth / failures / in-flight / admission timeouts / lag）、配送（latency、EventLog の appends と lag、wakeup publish failures、recovery）、cleanup（lease heartbeat failures / executions / instances）。label は `reason` / `trigger` / `result` / `outcome` に限る|Realtime Delivery（serve・relay・cleanup ジョブが meter を共有し、提供は各 process の DI module）|
+[`metrics/`](metrics/README.ja.md) にあり、instrument とラベルの一覧もそこにあります。
 
 DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **ランタイムメトリクス**は
 `MetricsEnabled()` のとき収集されます。
@@ -435,7 +423,6 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 |`caller.go`|`getCallerFullName`|`runtime.Caller` `!ok` / `runtime.FuncForPC` `nil` ガード|runtime スタックを操作しない限り決定的に発火させられない|
 |`provider.go`|`NewResource`|`resource.Merge` エラー|入力が固定（default + schemaless）でスキーマ衝突が起こり得ない|
 |`provider.go`|`NewMeterProvider`|`runtime.Start` エラー|instrument 登録失敗時のみ。壊れた provider 無しには到達不能|
-|`test_kit.go`|`NewNoop{Worker,HTTPClient,Outbox}Metrics`|`t.Fatalf` ガード|テスト補助 helper。no-op provider は失敗せず、`*testing.T` は署名変更なしに fake 化できない|
 
 > **ガバナンス:** カバレッジ例外は**任意に追加しない**。新規エントリはアーキテクト等の
 > **適切な承認者の承認を得た場合に限り**本節へ記録する。「行を塗るためだけの contrived

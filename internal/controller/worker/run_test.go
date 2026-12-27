@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -209,7 +210,7 @@ func Test_run_logErr(t *testing.T) {
 				[]bw.Worker{w},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logger,
 			)
 			require.NoError(t, err)

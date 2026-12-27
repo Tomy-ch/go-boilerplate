@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -254,7 +255,7 @@ func Test_client_attempt(t *testing.T) {
 			clk,
 			clk,
 			NewRegistry(map[Downstream]Profile{ds: DefaultProfile()}),
-			observability.NewNoopHTTPClientMetrics(t),
+			otelmetrics.NewNoopHTTPClientMetrics(t),
 		).(*client)
 		require.True(t, ok)
 		return c
@@ -500,7 +501,7 @@ func Test_client_doWithRetry(t *testing.T) {
 				fakeClock,
 				fakeClock,
 				registry,
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			).(*client)
 			require.True(t, ok)
 
@@ -523,9 +524,9 @@ func Test_client_recordOutcome(t *testing.T) {
 	t.Parallel()
 
 	// newRecordingClient は、計上内容を読み出せる metrics を背にした client を返す。
-	newRecordingClient := func(t *testing.T) (*client, *observability.ObservedHTTPClientMetrics) {
+	newRecordingClient := func(t *testing.T) (*client, *otelmetrics.ObservedHTTPClientMetrics) {
 		t.Helper()
-		obs := observability.NewObservedHTTPClientMetrics(t)
+		obs := otelmetrics.NewObservedHTTPClientMetrics(t)
 		clk := clocktestkit.NewStepClock(time.Now(), 0)
 		c, ok := New(
 			observability.NewNoopHTTPClientTransport(t),

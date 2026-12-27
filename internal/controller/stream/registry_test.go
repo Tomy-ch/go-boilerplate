@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	mock_ucrealtime "go-boilerplate/internal/usecase/realtime/mock"
@@ -50,7 +51,7 @@ func testRegistryWithHealth(
 	sleeper := newFakeSleeper()
 	health := &fakeFanoutHealth{}
 	reg := NewRegistry(replayer, sleeper, logging.NewTestLogger(t), observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t), health, set)
+		otelmetrics.NewNoopRealtimeMetrics(t), health, set)
 
 	return reg, replayer, sleeper, health
 }
@@ -211,7 +212,7 @@ func TestRegistry_Stream(t *testing.T) {
 			log, logs := logging.NewObservedTestLogger(t)
 			replayer := mock_ucrealtime.NewMockReplayer(gomock.NewController(t))
 			reg := NewRegistry(replayer, newFakeSleeper(), log, observability.NewNoopTracerFactory(t),
-				observability.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{ReplayConcurrency: 1})
+				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{ReplayConcurrency: 1})
 			require.True(t, reg.sem.TryAcquire(1))
 
 			_, err := callStream(t, reg)
@@ -816,7 +817,7 @@ func TestRegistry_deliver(t *testing.T) {
 			reg := NewRegistry(
 				mock_ucrealtime.NewMockReplayer(gomock.NewController(t)), newFakeSleeper(),
 				logging.NewTestLogger(t), tf,
-				observability.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
+				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
 			)
 			conn := testConn()
 			e := testEvent(1)
@@ -846,7 +847,7 @@ func TestRegistry_deliver(t *testing.T) {
 			reg := NewRegistry(
 				mock_ucrealtime.NewMockReplayer(gomock.NewController(t)), newFakeSleeper(),
 				logging.NewTestLogger(t), tf,
-				observability.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
+				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
 			)
 
 			_, err := captureSSE(t, func(w *sseWriter) error {
