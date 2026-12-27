@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"go-boilerplate/scripts/lib/reporoot"
+	"go-boilerplate/scripts/lib/workflow"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/markerbaseline"
 
@@ -47,6 +50,81 @@ func newTree(t *testing.T, baseline string) string {
 	return root
 }
 
+func repositoryRoot(t *testing.T) string {
+	t.Helper()
+
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+	root, err := reporoot.From(dir)
+	require.NoError(t, err)
+
+	return root
+}
+
+func soleJob(t *testing.T, root, name string) workflow.Job {
+	t.Helper()
+
+	rel := workflow.Dir + "/" + name
+	file, err := workflow.Parse(rel, read(t, root, rel))
+	require.NoError(t, err)
+	require.Len(t, file.Jobs, 1)
+
+	return file.Jobs[0]
+}
+
+func Test_pullRequestTrigger(t *testing.T) {
+	t.Parallel()
+
+	const (
+		entry  = "doc-references.yaml"
+		called = "md-lint.yaml"
+	)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("照合を走らせる検査は、どのファイルを変えた pull request でも起動する", func(t *testing.T) {
+			t.Parallel()
+
+			var declared struct {
+				Checks []map[string]any `json:"checks"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(read(t, repositoryRoot(t), ".github/settings/checks.json")), &declared))
+
+			index := slices.IndexFunc(declared.Checks, func(check map[string]any) bool { return check["workflow"] == entry })
+			require.GreaterOrEqual(t, index, 0)
+			assert.NotEmpty(t, declared.Checks[index]["always"])
+			assert.NotContains(t, declared.Checks[index], "skippableJobs")
+		})
+
+		t.Run("起動した検査は、照合の手順を持つ job を必ず呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			caller := soleJob(t, repositoryRoot(t), entry)
+			assert.Equal(t, "./"+workflow.Dir+"/"+called, caller.Field("uses").Text())
+			assert.Equal(t, "pull-request", caller.Field("with").Field("check").Text())
+			assert.False(t, caller.Field("if").Exists())
+			assert.False(t, caller.Field("needs").Exists())
+		})
+
+		t.Run("呼ばれた job は、前の手順が落ちても照合し、違いがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			job := soleJob(t, repositoryRoot(t), called)
+			assert.False(t, job.Field("if").Exists())
+			assert.False(t, job.Field("needs").Exists())
+			assert.False(t, job.Field("continue-on-error").Exists())
+
+			index := slices.IndexFunc(job.Steps, func(step workflow.Step) bool {
+				return step.Field("run").Text() == "go run ./scripts/lint/marker-baseline"
+			})
+			require.GreaterOrEqual(t, index, 0)
+			assert.Equal(t, "${{ !cancelled() && inputs.check == 'pull-request' }}", job.Steps[index].Field("if").Text())
+			assert.False(t, job.Steps[index].Field("continue-on-error").Exists())
+		})
+	})
+}
+
 func Test_run(t *testing.T) {
 	t.Parallel()
 
@@ -77,12 +155,7 @@ func Test_run(t *testing.T) {
 		t.Run("このリポジトリの印の行数が、基準値と同じになる", func(t *testing.T) {
 			t.Parallel()
 
-			dir, err := os.Getwd()
-			require.NoError(t, err)
-			root, err := reporoot.From(dir)
-			require.NoError(t, err)
-
-			require.NoError(t, run(root, nil, io.Discard, io.Discard))
+			require.NoError(t, run(repositoryRoot(t), nil, io.Discard, io.Discard))
 		})
 	})
 
