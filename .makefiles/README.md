@@ -194,9 +194,11 @@ make db-migrate-up-10 DB=local
 | --- | --- | --- |
 | `make gen-db-schema` | Generates SchemaCrawler HTML from this branch's migrations into `docs/db-schema/`, which is committed. | Runs `schema-gen-db`, then `gen-db-schema-pages-ci` against that database. The shared PostgreSQL must be up (`make infra-up`). `DB=` is ignored, and a worktree without a slot is refused. |
 | `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | CI target for GitHub Pages and the drift check. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
-| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema` and `gen-db-schema`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
+| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema`, `gen-db-schema` and `gen-dao`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
+| `make gen-dao` | Regenerates the GORM Gen models and DAOs under `internal/infrastructure/rdb/dao/`. | Runs `schema-gen-db` and reads every table of that database, so a new migration needs no list to be edited. Also run by `gen-query`. |
+| `make gen-dao-ci` | Regenerates them from the database the environment points to, without Docker. | CI target |
 | `make sql-fix-collation` | Fixes database collation. | None |
 | `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target |
 | `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |
@@ -644,7 +646,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
 | `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates its own copy of the DB report. |
-| `make gen-query` | Executes SQLC code generation and the DB schema page in batch. | Executes `dump-schema` and `gen-db-schema` → `merge-dml` → `gen-sqlc` → `fmt`. The narrower `gen-query-*` targets leave the schema page alone. |
+| `make gen-query` | Executes SQLC and DAO code generation and the DB schema page in batch. | Executes `dump-schema`, `gen-db-schema` and `gen-dao` → `merge-dml` → `gen-sqlc` → `fmt`. The narrower `gen-query-*` targets leave the schema page alone. |
 | `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
 | `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |
 | `make gen-query-sysq` | Executes SQLC code generation for System Query. | Executes `dump-schema` → `merge-dml-sysq` → `gen-sqlc`. |

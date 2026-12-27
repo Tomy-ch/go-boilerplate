@@ -33,7 +33,7 @@ gen-all-docs:
 gen-query:
 	@echo "🔄 SQLCのコードとDBスキーマHTMLを生成します..."
 	@# 1 回の make に渡し、共通の前提 schema-gen-db による作り直しを 1 度で済ませる。
-	@$(MAKE) dump-schema gen-db-schema
+	@$(MAKE) dump-schema gen-db-schema gen-dao
 	@$(MAKE) merge-dml
 	@$(MAKE) gen-sqlc
 	@$(MAKE) fmt

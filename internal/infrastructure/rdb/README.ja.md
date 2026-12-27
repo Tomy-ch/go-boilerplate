@@ -39,6 +39,7 @@ flowchart TB
 |Component|役割|
 |---|---|
 |sqlc|SQL から生成された型安全なクエリ実行コード|
+|dao|表から生成した GORM Gen の model と DAO|
 |pgerror|PostgreSQL エラー → アプリケーションエラー変換|
 |metrics|コネクションプール統計とクエリ duration / error の Prometheus メトリクス|
 |system_cqrs|システム運用クエリ（ヘルスチェック等）|
@@ -51,7 +52,7 @@ flowchart TB
 無い区分（またはその逆）は、誰も決めていない区分だからである。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` は生成コード、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -105,6 +106,22 @@ QueryService は検索用途に特化します。
 詳細は以下を参照してください。
 
 [sqlc ディレクトリの README](sqlc/README.ja.md)
+
+## dao
+
+`dao/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。まだどこからも使っていません。
+移行が済むまで、データアクセスは `sqlc` を通します。
+
+|ディレクトリ|表|
+|---|---|
+|`dao/system/`|基盤が使う表（`idempotency_keys`・`outbox`・`realtime_stream_sequences`）|
+|`dao/app/`|それ以外のすべての表。migration で足した表は、ほかに何もしなくてもここに入る|
+
+分けているのは、アプリの表をすべて消しても `dao/system/` がそのままビルドできるようにするためです。
+
+`make gen-dao` は、両方を migration から作り直します。`daogen/` がまだ対応付けていない型の列があると失敗します。その型を
+`checkTypes` に足し、生成器に任せると値が落ちる型なら `pgDataTypes` にも足してください。`*.gen.go` でないファイルには
+触れません。
 
 ## driver
 

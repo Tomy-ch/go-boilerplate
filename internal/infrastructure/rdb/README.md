@@ -39,6 +39,7 @@ The following exist as supporting components.
 |Component|Role|
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
+|dao|GORM Gen models and DAOs generated from the tables|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
 |system_cqrs|System operational queries (health check, etc.)|
@@ -51,7 +52,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` for generated code, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -107,6 +108,22 @@ Generated code is placed at:
 See details below.
 
 [sqlc directory README](sqlc/README.md)
+
+## dao
+
+`dao/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Nothing uses them yet: until a data access
+is migrated, it goes through `sqlc`.
+
+|Directory|Tables|
+|---|---|
+|`dao/system/`|The ones the boilerplate itself uses: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
+|`dao/app/`|Every other table. A table added by a migration appears here without further setup|
+
+The two are separate so that removing every application table leaves `dao/system/` building as it is.
+
+`make gen-dao` rebuilds both from the migrations. It fails on a column whose type `daogen/` does not map yet: add the
+type to `checkTypes`, and to `pgDataTypes` when the generator's own choice would lose the value. Files other than
+`*.gen.go` are left alone.
 
 ## driver
 

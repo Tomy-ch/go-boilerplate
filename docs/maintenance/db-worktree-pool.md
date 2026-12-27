@@ -126,7 +126,7 @@ That is the point — before this guard it quietly ran against the shared `test`
   been freed; the volume is shared by every worktree. See `env/README.md` (Changing the Timezone).
 - **schema safety**: after acquiring, acquire rebuilds `wt<N>_local` / `wt<N>_test` to the current
   branch's schema via drop → migrate → seed. Inheriting a slot another branch used is therefore safe.
-- **schema-generation isolation**: `dump-schema` and `gen-db-schema` (behind `make gen-query`) read
+- **schema-generation isolation**: `dump-schema`, `gen-db-schema` and `gen-dao` (behind `make gen-query`) read
   neither the shared `local` nor your own working database. They drop a throwaway database (`SCHEMA_GEN_DB` —
   `gen_schema_wt<N>` when a slot is held, `gen_schema` for the main checkout), create it again from
   *this* branch's migrations, and read that. Deterministic output needs an unconditional
@@ -135,8 +135,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   the throwaway database is per-owner like every other one, and its name comes from the held lease
   rather than from a `make` variable, two checkouts running `make gen-query`
   at the same time no longer rebuild the same database underneath each other. This is a local-only
-  guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
-  `gen-db-schema-pages-ci` directly, so it never takes this path.
+  guard: CI migrates a fresh postgres service and calls `dump-schema-ci`,
+  `gen-dao-ci` and `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
   It exits non-zero, and can be retried, in three cases. When it cannot tell who holds the slot (the
