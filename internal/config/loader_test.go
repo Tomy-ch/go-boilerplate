@@ -23,6 +23,11 @@ var renamedGetters = map[string]string{
 	"UnknownKidCooldown": "JWKSUnknownKIDCooldown",
 }
 
+type sequence struct {
+	signed   int64
+	unsigned uint64
+}
+
 //nolint:paralleltest // Load は os.Setenv でグローバル環境を変更するため並列化不可
 func TestLoad(t *testing.T) {
 	restoreEnvAfterTest(t)
@@ -235,9 +240,9 @@ func TestGetterReadsItsOwnField(t *testing.T) {
 	const passes = 8
 	for bit := range passes {
 		var in Loader
-		seq := 0
+		var seq sequence
 		fillDistinct(t, reflect.ValueOf(&in).Elem(), &seq, bit)
-		require.Less(t, seq, 1<<passes-1, "項目が増え、真偽値を区別できない。passes を増やすこと")
+		require.Less(t, seq.signed, int64(1<<passes-1), "項目が増え、真偽値を区別できない。passes を増やすこと")
 
 		assert.ElementsMatch(t, []string{
 			"Observability.TargetStatusCodes",
@@ -272,8 +277,8 @@ func unreadFields(t *testing.T, in Loader) []string {
 		"LocalSignIn":   NewLocalSignInConfig(cfg),
 	}
 
-	var unread []string
 	loader := reflect.ValueOf(in)
+	unread := make([]string, 0, loader.NumField())
 	for i := range loader.NumField() {
 		category := loader.Type().Field(i).Name
 		require.Contains(t, subConfigs, category, "SubConfig を対応づけていない入力がある")
@@ -311,23 +316,24 @@ func compareGetters(t *testing.T, category string, env, sub reflect.Value) []str
 	return unread
 }
 
-func fillDistinct(t *testing.T, v reflect.Value, seq *int, bit int) {
+func fillDistinct(t *testing.T, v reflect.Value, seq *sequence, bit int) {
 	t.Helper()
 
-	*seq++
+	seq.signed++
+	seq.unsigned++
 	switch {
 	case v.Kind() == reflect.Struct:
-		for i := range v.NumField() {
-			fillDistinct(t, v.Field(i), seq, bit)
+		for _, field := range v.Fields() {
+			fillDistinct(t, field, seq, bit)
 		}
 	case v.Kind() == reflect.String:
-		v.SetString("value-" + strconv.Itoa(*seq))
+		v.SetString("value-" + strconv.FormatInt(seq.signed, 10))
 	case v.Kind() == reflect.Bool:
-		v.SetBool(*seq>>bit&1 == 1)
+		v.SetBool(seq.signed>>bit&1 == 1)
 	case v.CanInt():
-		v.SetInt(int64(*seq))
+		v.SetInt(seq.signed)
 	case v.CanUint():
-		v.SetUint(uint64(*seq))
+		v.SetUint(seq.unsigned)
 	case v.Kind() == reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
 		for i := range v.Len() {
@@ -343,8 +349,7 @@ func fillDistinct(t *testing.T, v reflect.Value, seq *int, bit int) {
 
 func referenceFields(typ reflect.Type, prefix string) []string {
 	var out []string
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for field := range typ.Fields() {
 		elem := field.Type
 		for elem.Kind() == reflect.Array {
 			elem = elem.Elem()
