@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/dbguard"
-	"go-boilerplate/pkg/envutil"
 	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/driver/postgres"
@@ -21,24 +20,12 @@ const (
 	modelPackage = "model"
 )
 
-// 生成を始める前の失敗です。原因には設定の値や接続文字列が入り得るため、含めません。
-var (
-	ErrConfig = xerrors.New("failed to load database config")
-	ErrOpen   = xerrors.New("failed to open target database")
-)
+// ErrOpen は、対象の DB に接続できなかったことを示します。原因には接続文字列が入り得るため、含めません。
+var ErrOpen = xerrors.New("failed to open target database")
 
-// Run は、getenv の GORMPOC_DB_TEST と GORMPOC_DB_NAME_TEST が指す DB から、outDir の model と query を上書きします。
+// Run は、dbCfg の DB に接続し、その名前が name と一致するときだけ、outDir の model と query を上書きします。
 // 接続先の照合と対象テーブルの読み取りが済むまで outDir には触れません。テーブルが無ければ panic します。
-func Run(getenv func(string) string, outDir string) error {
-	target := dbguard.Target{DBTest: getenv("GORMPOC_DB_TEST"), DBNameTest: getenv("GORMPOC_DB_NAME_TEST")}
-	name, err := target.Resolve()
-	if err != nil {
-		return err
-	}
-	dbCfg, err := loadConfig(name)
-	if err != nil {
-		return err
-	}
+func Run(name string, dbCfg *config.DatabaseConfig, outDir string) error {
 	if err := dbguard.VerifyHost(dbCfg.Host()); err != nil {
 		return err
 	}
@@ -58,22 +45,6 @@ func Run(getenv func(string) string, outDir string) error {
 	}
 	generate(db, outDir)
 	return nil
-}
-
-func loadConfig(name string) (*config.DatabaseConfig, error) {
-	if err := config.Load(); err != nil {
-		return nil, ErrConfig
-	}
-	restore, err := envutil.Override("DB_NAME", name)
-	if err != nil {
-		return nil, ErrConfig
-	}
-	defer restore()
-	cfg, err := config.New()
-	if err != nil {
-		return nil, ErrConfig
-	}
-	return config.NewDatabaseConfig(cfg), nil
 }
 
 func open(dbCfg *config.DatabaseConfig) (*gorm.DB, error) {

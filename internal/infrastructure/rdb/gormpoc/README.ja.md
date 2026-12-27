@@ -10,8 +10,7 @@ tx 所有権の PoC（#1830）のために生成した、GORM Gen の model と 
 
 |パス|内容|
 |---|---|
-|`cmd/gormgen/`|生成器の `main`|
-|`daogen/`|生成器|
+|`daogen/`|生成器。入口は `scripts/app/gormgen/` で、設定を読み込んで渡す|
 |`dbguard/`|生成器が、指定された DB に接続しているかの照合|
 |`gen/model/`、`gen/query/`|生成器の出力。手では編集しない|
 
@@ -61,6 +60,7 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 
 ## 撤去
 
-GORM を採用しないとき、または採用した結線がこの PoC を置き換えるときは、このディレクトリを、`txpoc/`、
+GORM を採用しないとき、または採用した結線がこの PoC を置き換えるときは、このディレクトリを、`scripts/app/gormgen/` と
+`scripts/app/README.md` のその行、`txpoc/`、
 `txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、
 `scripts/setup/replace-module` の例外（`gormDAODir`）、`go.mod` の GORM のモジュールと一緒に削除します。

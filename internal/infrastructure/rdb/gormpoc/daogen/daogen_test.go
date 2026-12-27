@@ -14,10 +14,9 @@ import (
 )
 
 const (
-	committedDir     = "../gen"
-	committedFromTop = "internal/infrastructure/rdb/gormpoc/gen"
-	oldOutput        = "package query\n"
-	otherOutput      = "package query // generator does not produce this file\n"
+	committedDir = "../gen"
+	oldOutput    = "package query\n"
+	otherOutput  = "package query // generator does not produce this file\n"
 )
 
 func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
@@ -74,75 +73,47 @@ func requireUntouched(t *testing.T, dir string) {
 	}, outputs(t, dir))
 }
 
-func targetEnv(dbTest, dbNameTest string) func(string) string {
-	return func(key string) string {
-		return map[string]string{"GORMPOC_DB_TEST": dbTest, "GORMPOC_DB_NAME_TEST": dbNameTest}[key]
-	}
-}
-
-//nolint:paralleltest // Run は設定の読み込みでプロセスの環境変数を変える
 func TestRun(t *testing.T) {
-	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
-	name := testDBConfig(t).DBName()
+	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
 		t.Run("照合した DB から model と query を上書きする", func(t *testing.T) {
+			t.Parallel()
 			dir := newOutputModule(t)
+			dbCfg := testDBConfig(t)
 
-			require.NoError(t, Run(targetEnv(name, name), dir))
+			require.NoError(t, Run(dbCfg.DBName(), dbCfg, dir))
 
-			requireRegenerated(t, committedFromTop, dir)
+			requireRegenerated(t, committedDir, dir)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("2 つの DB 名が違えば生成先に触れない", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続した DB の名前が違えば生成先に触れない", func(t *testing.T) {
+			t.Parallel()
 			dir := newOutputModule(t)
-			require.ErrorIs(t, Run(targetEnv(name, "other"), dir), dbguard.ErrTargetMismatch)
+			require.ErrorIs(t, Run("other", testDBConfig(t), dir), dbguard.ErrTargetMismatch)
 			requireUntouched(t, dir)
 		})
 
 		t.Run("ローカルでも CI でもないホストなら生成先に触れない", func(t *testing.T) {
-			t.Setenv("DB_HOST", "db.example.test")
+			t.Parallel()
 			dir := newOutputModule(t)
-			require.ErrorIs(t, Run(targetEnv(name, name), dir), dbguard.ErrTargetHost)
+			dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Host = "db.example.test" })
+			require.ErrorIs(t, Run(dbCfg.DBName(), dbCfg, dir), dbguard.ErrTargetHost)
 			requireUntouched(t, dir)
-		})
-
-		t.Run("設定が不正なら ErrConfig", func(t *testing.T) {
-			t.Setenv("DB_PORT", "not-a-port")
-			require.ErrorIs(t, Run(targetEnv(name, name), t.TempDir()), ErrConfig)
 		})
 
 		t.Run("DB に接続できなければ生成先に触れない", func(t *testing.T) {
+			t.Parallel()
 			dir := newOutputModule(t)
-			require.ErrorIs(t, Run(targetEnv("no_such_db", "no_such_db"), dir), ErrOpen)
+			dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Name = "no_such_db" })
+			require.ErrorIs(t, Run("no_such_db", dbCfg, dir), ErrOpen)
 			requireUntouched(t, dir)
-		})
-	})
-}
-
-func Test_loadConfig(t *testing.T) {
-	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Run("DB 名だけを差し替え、環境変数は元に戻す", func(t *testing.T) {
-			t.Setenv("DB_NAME", "before")
-			dbCfg, err := loadConfig("target_db")
-			require.NoError(t, err)
-			assert.Equal(t, "target_db", dbCfg.DBName())
-			cfg, err := config.New()
-			require.NoError(t, err)
-			assert.Equal(t, "before", config.NewDatabaseConfig(cfg).DBName())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Run("失敗しても設定の値をエラーに含めない", func(t *testing.T) {
-			t.Setenv("DB_PORT", "not-a-port")
-			_, err := loadConfig("target_db")
-			require.ErrorIs(t, err, ErrConfig)
-			assert.NotContains(t, err.Error(), "not-a-port")
 		})
 	})
 }

@@ -18,7 +18,7 @@ gen-gormpoc: require-db-owner
 			go_tool_runner make gen-gormpoc-ci
 
 gen-gormpoc-ci:
-	go run ./internal/infrastructure/rdb/gormpoc/cmd/gormgen
+	go run ./scripts/app/gormgen
 
 go-test-txpoc-ci:
 	@rm -rf $(TXPOC_RAW_DIR) && mkdir -p $(TXPOC_RAW_DIR)
