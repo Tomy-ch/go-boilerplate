@@ -111,6 +111,16 @@ func Test_loadConfig(t *testing.T) {
 			assert.Equal(t, "before", config.NewDatabaseConfig(cfg).DBName())
 		})
 
+		t.Run("無い値は埋め込みの設定で補い、実行時に渡された値は変えない", func(t *testing.T) {
+			t.Setenv("DB_PORT", "15432")
+			t.Setenv("DB_HOST", "")
+			require.NoError(t, os.Unsetenv("DB_HOST"))
+			dbCfg, err := loadConfig("target_db")
+			require.NoError(t, err)
+			assert.NotEmpty(t, dbCfg.Host())
+			assert.Equal(t, 15432, dbCfg.Port())
+		})
+
 		t.Run("元が未設定なら、読み込んだ後も未設定に戻す", func(t *testing.T) {
 			t.Setenv("DB_NAME", "")
 			require.NoError(t, os.Unsetenv("DB_NAME"))

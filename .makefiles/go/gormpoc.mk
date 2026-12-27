@@ -8,14 +8,14 @@ TXPOC_RAW_DIR ?= tmp/txpoc/raw
 TXPOC_VERIFIED ?= tmp/txpoc/verified.json
 TXPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/expectations.json
 
-# 子の make は DB_TEST を導き直すため、ここで照合した値は専用の名前で渡す。
+# 子の make を挟むと、呼び出し側がコマンドラインで渡した同名の変数が照合済みの値に勝つため、生成器を直接起動する。
 gen-gormpoc: require-db-owner
 	@$(LOAD_SLOT); $(DB_SLOT_ENV); \
 		if [ -z "$$DB_TEST" ] || [ "$$DB_TEST" != "$$DB_NAME_TEST" ]; then \
 			echo "❌ 接続先を確定できません（DB_TEST='$$DB_TEST' DB_NAME_TEST='$$DB_NAME_TEST'）"; exit 1; \
 		fi; \
-		DB_HOST=localhost GORMPOC_DB_TEST="$$DB_TEST" GORMPOC_DB_NAME_TEST="$$DB_NAME_TEST" \
-			$(MAKE) gen-gormpoc-ci
+		DB_HOST=localhost DB_PORT=5432 GORMPOC_DB_TEST="$$DB_TEST" GORMPOC_DB_NAME_TEST="$$DB_NAME_TEST" \
+			go run ./scripts/app/gormgen
 
 gen-gormpoc-ci:
 	go run ./scripts/app/gormgen

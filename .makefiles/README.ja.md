@@ -437,7 +437,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
 | `make go-test-cover-ci` | カバレッジ付きでテストを実行します。 | CI 用ターゲットで、`coverage.out` を出力します。 |
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
-| `make gen-gormpoc` | この checkout が所有するスロットの test データベースから、PoC の GORM Gen の model と DAO（`idempotency_keys`、`outbox`）を逆生成します。解決した `DB_TEST` がスロットの `DB_NAME_TEST` と一致しなければ、接続する前に止まります。 | ホストで `gen-gormpoc-ci` を実行します（`.makefiles/go/gormpoc.mk`）。`make slot-acquire` が必要です。 |
+| `make gen-gormpoc` | この checkout が所有するスロットの test データベースから、PoC の GORM Gen の model と DAO（`idempotency_keys`、`outbox`）を逆生成します。解決した `DB_TEST` がスロットの `DB_NAME_TEST` と一致しなければ、接続する前に止まります。 | ホストで生成器を実行し、`localhost:5432` に接続します（`.makefiles/go/gormpoc.mk`）。`make slot-acquire` が必要です。 |
 | `make gen-gormpoc-ci` | `GORMPOC_DB_TEST` と `GORMPOC_DB_NAME_TEST` の両方が指すデータベースから、`internal/infrastructure/rdb/gormpoc/gen/` を上書きします。ホスト、`current_database()`、2 つのテーブルの確認が済むまで何も書きません。 | CI 用ターゲットです。CI は、結果がコミットした内容と一致することを求めます。 |
 | `make go-test-txpoc-ci` | tx 所有権の PoC の実測（`internal/infrastructure/rdb/txpoc` と `internal/di/module` の `^TestTxPoC`）を `-json` で実行し、生の証跡を `TXPOC_RAW_DIR`（既定 `tmp/txpoc/raw`）へ書きます。続けて、`go-test-cover-ci` が除外する `internal/apperror` のテストと、`gormpoc/dbguard` のテストを実行します。 | CI 用ターゲットです（`.makefiles/go/gormpoc.mk`）。生の証跡はアップロードしません。 |
 | `make txpoc-evidence-verify-ci` | PoC の生の証跡を `txpoc/testdata/expectations.json` と照合します。必須のケースがすべてあり、予定外のものが無く、どの生のファイルにも秘匿の値が無いときだけ、許可した項目を `TXPOC_VERIFIED`（既定 `tmp/txpoc/verified.json`）へ写します。照合器自身は、不足なら 2、秘匿の値を見つけたら 3 で終わります。`make` はどの失敗も 2 と報告するため、理由はログで確かめてください。 | CI 用ターゲットで、`go-test-txpoc-ci` の後に実行します。 |
