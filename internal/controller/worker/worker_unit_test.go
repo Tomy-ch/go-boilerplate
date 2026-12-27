@@ -472,15 +472,22 @@ func Test_run_dispatchAll(t *testing.T) {
 		t.Run("受信した全件に、その受信の試行を付けて渡す", func(t *testing.T) {
 			t.Parallel()
 
-			w := testWorker{name: "w", cons: testkit.NewFake(), handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, baseSettings(), w), w)
-			got := make(chan delivery, 2)
-			r.keyed = newKeyedDispatcher(2, func(_ context.Context, d delivery) { got <- d })
-			probe := &probeBatch{}
+			synctest.Test(t, func(t *testing.T) {
+				w := testWorker{name: "w", cons: testkit.NewFake(), handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+				r := newRun(newTestEngine(t, baseSettings(), w), w)
+				got := make(chan delivery, 2)
+				r.keyed = newKeyedDispatcher(2, func(_ context.Context, d delivery) { got <- d })
+				probe := &probeBatch{}
 
-			r.dispatchAll(context.Background(), []bw.Message{{ID: "a"}, {ID: "b"}}, probe)
+				r.dispatchAll(context.Background(), []bw.Message{{ID: "a"}, {ID: "b"}}, probe)
+				synctest.Wait()
 
-			assert.ElementsMatch(t, []delivery{{msg: bw.Message{ID: "a"}, probe: probe}, {msg: bw.Message{ID: "b"}, probe: probe}}, []delivery{<-got, <-got})
+				require.Len(t, got, 2)
+				first, second := <-got, <-got
+				assert.ElementsMatch(t, []string{"a", "b"}, []string{first.msg.ID, second.msg.ID})
+				assert.Same(t, probe, first.probe)
+				assert.Same(t, probe, second.probe)
+			})
 		})
 	})
 }
@@ -1158,8 +1165,12 @@ func Test_run_poll(t *testing.T) {
 		t.Run("Openの前に受信したものの成功では復旧せず、試行の全件の成功で通常の受信に戻る", runPollIgnoresOlderSuccess)
 		t.Run("Openの前に受信したものの失敗では再遮断せず、試行の全件の成功で通常の受信に戻る", runPollIgnoresOlderFailure)
 		t.Run("試行の1件が失敗すると残りを待たずにOpenへ戻り、cooldownの後に次の試行を受信する", runPollReopensOnProbeFailure)
+		t.Run("試行の成功の後にもう1件が失敗してもOpenへ戻り、cooldownは1回分だけ伸びる", runPollReopensAfterProbeSuccess)
+		t.Run("試行の失敗の後にもう1件が成功してもOpenのままで、cooldownは1回分だけ伸びる", runPollStaysOpenAfterProbeFailure)
 		t.Run("終わった試行の遅れた失敗は、復旧の後も数えない", runPollIgnoresFinishedBatch)
+		t.Run("終わった試行の遅れた成功は、復旧の後の連続失敗を戻さない", runPollIgnoresFinishedBatchSuccess)
 		t.Run("通常の受信の遅れた失敗は、復旧の後なら数える", runPollCountsOlderFailureAfterRecovery)
+		t.Run("通常の受信の遅れた成功は、復旧の後なら連続失敗を戻す", runPollCountsOlderSuccessAfterRecovery)
 		t.Run("試行を処理へ渡している途中で1件が成功しても、残りを待つ", runPollCountsProbeBeforeDispatch)
 		t.Run("上限より少なく届いた試行は、届いた分の成功で復旧する", runPollRecoversFromPartialBatch)
 		t.Run("試行のReceiveが失敗するとOpenへ戻り、cooldownの後に次の試行を受信する", runPollReopensOnProbeReceiveError)
@@ -1737,6 +1748,24 @@ func Test_run_handleResult(t *testing.T) {
 			assert.Empty(t, f.NackedIDs()) // Nack もしない（暗黙の再配送へ委ねる）
 			assert.Equal(t, phaseOpen, r.cb.phaseNow())
 			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
+
+		t.Run("通常の受信のPermanentも、退避に失敗すればAckせず、失敗に数える", func(t *testing.T) {
+			t.Parallel()
+
+			fh := mock_worker.NewMockFailureHandler(gomock.NewController(t))
+			fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).Return(xerrors.New("dead-letter store down"))
+			f := testkit.NewFake()
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			r := newRun(newTestEngine(t, set, w), w)
+
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
+
+			assert.Empty(t, f.AckedIDs())
+			assert.Empty(t, f.NackedIDs())
+			assert.Equal(t, phaseOpen, r.cb.phaseNow())
 		})
 	})
 }

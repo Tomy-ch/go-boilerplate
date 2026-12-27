@@ -242,6 +242,7 @@ func Test_circuit_probeReceived(t *testing.T) {
 
 			c, old := halfOpenCircuit(t, 0)
 			p := c.beginProbe()
+			require.NotNil(t, p)
 			c.probeReceived(p, 2)
 
 			c.probeReceived(nil, 0)
@@ -273,20 +274,27 @@ func Test_circuit_onSuccess(t *testing.T) {
 			assert.Equal(t, phaseClosed, c.phaseNow())
 			assert.Zero(t, c.failures)
 			assert.Zero(t, c.openCount)
+			assert.Nil(t, c.probe)
+
+			c.onFailure(nil)
+			c.toHalfOpen()
+			assert.NotNil(t, c.beginProbe())
 		})
 
-		t.Run("試行の成功が並行しても、全件がそろった時に Closed へ戻る", func(t *testing.T) {
+		t.Run("試行の成功が並行しても、最後の 1 件がそろうまで Closed へ戻らない", func(t *testing.T) {
 			t.Parallel()
 
 			const n = 50
 			c, p := halfOpenCircuit(t, n)
 
 			var wg sync.WaitGroup
-			for range n {
+			for range n - 1 {
 				wg.Go(func() { c.onSuccess(p) })
 			}
 			wg.Wait()
+			assert.Equal(t, phaseHalfOpen, c.phaseNow())
 
+			c.onSuccess(p)
 			assert.Equal(t, phaseClosed, c.phaseNow())
 		})
 
@@ -302,18 +310,36 @@ func Test_circuit_onSuccess(t *testing.T) {
 			assert.Equal(t, phaseClosed, c.phaseNow())
 		})
 
-		t.Run("通常の受信の成功では、Open も試行の残りも変わらない", func(t *testing.T) {
+		t.Run("通常の受信の成功では、Half-open も Open も cooldown も試行の残りも変わらない", func(t *testing.T) {
 			t.Parallel()
 
 			c, p := halfOpenCircuit(t, 1)
+			cooldown := c.cooldown()
 
 			c.onSuccess(nil)
 			assert.Equal(t, phaseHalfOpen, c.phaseNow())
+			assert.Equal(t, cooldown, c.cooldown())
 			assert.Equal(t, 1, p.remaining)
 
 			c.onFailure(p)
+			cooldown = c.cooldown()
 			c.onSuccess(nil)
 			assert.Equal(t, phaseOpen, c.phaseNow())
+			assert.Equal(t, cooldown, c.cooldown())
+		})
+
+		t.Run("試行を始める前の Half-open では、通常の受信の成功で遷移しない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCircuit(1, bo)
+			c.onFailure(nil)
+			c.toHalfOpen()
+
+			c.onSuccess(nil)
+
+			assert.Equal(t, phaseHalfOpen, c.phaseNow())
+			assert.Equal(t, bo.Duration(0), c.cooldown())
+			assert.NotNil(t, c.beginProbe())
 		})
 
 		t.Run("終わった試行の遅れた成功は、次の試行の前にも途中にも使わない", func(t *testing.T) {
@@ -327,6 +353,7 @@ func Test_circuit_onSuccess(t *testing.T) {
 			assert.Equal(t, phaseHalfOpen, c.phaseNow())
 
 			p := c.beginProbe()
+			require.NotNil(t, p)
 			c.probeReceived(p, 1)
 			c.onSuccess(old)
 			assert.Equal(t, phaseHalfOpen, c.phaseNow())
@@ -410,6 +437,20 @@ func Test_circuit_onFailure(t *testing.T) {
 			assert.Equal(t, cooldown, c.cooldown())
 		})
 
+		t.Run("試行を始める前の Half-open では、通常の受信の失敗で遷移しない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCircuit(1, bo)
+			c.onFailure(nil)
+			c.toHalfOpen()
+
+			c.onFailure(nil)
+
+			assert.Equal(t, phaseHalfOpen, c.phaseNow())
+			assert.Equal(t, bo.Duration(0), c.cooldown())
+			assert.NotNil(t, c.beginProbe())
+		})
+
 		t.Run("終わった試行の遅れた失敗は、次の試行の前にも途中にも Closed でも使わない", func(t *testing.T) {
 			t.Parallel()
 
@@ -421,6 +462,7 @@ func Test_circuit_onFailure(t *testing.T) {
 			assert.Equal(t, phaseHalfOpen, c.phaseNow())
 
 			p := c.beginProbe()
+			require.NotNil(t, p)
 			c.probeReceived(p, 1)
 			c.onFailure(old)
 			assert.Equal(t, phaseHalfOpen, c.phaseNow())

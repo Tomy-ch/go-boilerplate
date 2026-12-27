@@ -32,14 +32,20 @@ type probeTest struct {
 	limits  []int // Receive に渡された上限。呼ばれた順
 	feed    chan probeTestReceive
 	results map[string]chan error
+	started chan string // 処理が始まった ID。始まった順
 	cancel  context.CancelFunc
 	done    chan struct{} // poll が戻ると閉じる
 }
 
-// newProbeTest は、ids のメッセージを扱う poll を、1 回の失敗で Open になる設定で始めます。
-func newProbeTest(t *testing.T, ids ...string) *probeTest {
+// newProbeTestWorker は、ids のメッセージを扱う worker と、1 回の失敗で Open になる設定を用意します。
+func newProbeTestWorker(t *testing.T, ids ...string) (*probeTest, Settings, testWorker) {
 	t.Helper()
-	h := &probeTest{feed: make(chan probeTestReceive), results: map[string]chan error{}, done: make(chan struct{})}
+	h := &probeTest{
+		feed:    make(chan probeTestReceive),
+		results: map[string]chan error{},
+		started: make(chan string, len(ids)+1),
+		done:    make(chan struct{}),
+	}
 	for _, id := range append(ids, "trip") {
 		h.results[id] = make(chan error, 1)
 	}
@@ -61,27 +67,42 @@ func newProbeTest(t *testing.T, ids ...string) *probeTest {
 		Concurrency: 8, MaxInFlight: 8, BatchSize: probeTestBatch, CircuitHalfOpenProbe: probeTestProbe,
 		CircuitFailureThreshold: 1, CircuitOpenBackoffInitial: 10 * time.Second, CircuitOpenBackoffMax: time.Minute,
 	}
-	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(_ context.Context, m bw.Message) error { return <-h.results[m.ID] })}
-	h.r = newRun(newTestEngine(t, set, w), w)
+	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(_ context.Context, m bw.Message) error {
+		h.started <- m.ID
+		return <-h.results[m.ID]
+	})}
+	return h, set, w
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	h.cancel, h.r.cancel = cancel, cancel
-	go func() {
-		defer close(h.done)
-		h.r.poll(ctx)
-	}()
-	synctest.Wait()
+// newProbeTest は、ids のメッセージを扱う poll を、1 回の失敗で Open になる設定で始めます。
+func newProbeTest(t *testing.T, ids ...string) *probeTest {
+	t.Helper()
+	h, set, w := newProbeTestWorker(t, ids...)
+	h.r = newRun(newTestEngine(t, set, w), w)
+	h.start(h.r.poll)
+	h.r.cancel = h.cancel
 	return h
 }
 
-// stop は、poll と処理中のものをすべて終わらせます。
+// start は、loop を別 goroutine で始め、最初の Receive まで進めます。
+func (h *probeTest) start(loop func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	go func() {
+		defer close(h.done)
+		loop(ctx)
+	}()
+	synctest.Wait()
+}
+
+// stop は、start で始めた loop と処理中のものをすべて終わらせます。
 func (h *probeTest) stop() {
 	h.cancel()
 	for _, result := range h.results {
 		close(result)
 	}
 	<-h.done
-	h.r.wg.Wait()
+	synctest.Wait()
 }
 
 // receive は、待っている Receive に msgs を渡し、次に待つ所まで進めます。
@@ -185,21 +206,95 @@ func runPollReopensOnProbeFailure(t *testing.T) {
 	})
 }
 
+func assertPollReopens(t *testing.T, first, second error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		h := newProbeTest(t, "p1", "p2")
+		defer h.stop()
+		h.halfOpen(t, nil, nil)
+		h.receive(bw.Message{ID: "p1"}, bw.Message{ID: "p2"})
+
+		h.finish("p1", first)
+		h.finish("p2", second)
+
+		assert.Equal(t, phaseOpen, h.r.cb.phaseNow())
+		assert.Equal(t, 20*time.Second, h.r.cb.cooldown())
+		h.waitCooldown(t)
+	})
+}
+
+func runPollReopensAfterProbeSuccess(t *testing.T) {
+	t.Parallel()
+	assertPollReopens(t, nil, apperror.ErrRetryable)
+}
+
+func runPollStaysOpenAfterProbeFailure(t *testing.T) {
+	t.Parallel()
+	assertPollReopens(t, apperror.ErrRetryable, nil)
+}
+
+// recoverAfterFailedProbe は、失敗した試行の p2 を処理中のまま残し、次の試行の成功で復旧させます。
+func (h *probeTest) recoverAfterFailedProbe(t *testing.T) {
+	t.Helper()
+	h.halfOpen(t, nil, nil)
+	h.receive(bw.Message{ID: "p1"}, bw.Message{ID: "p2"})
+	h.finish("p1", apperror.ErrRetryable)
+	h.waitCooldown(t)
+	h.receive(bw.Message{ID: "next"})
+	received := len(h.limits)
+	h.finish("next", nil)
+	h.assertRecovered(t, received)
+}
+
+// failAround は、閾値を 2 に上げてから、通常の受信の失敗 2 件の間に id を成功させます。
+func (h *probeTest) failAround(id string) {
+	h.r.cb.mu.Lock()
+	h.r.cb.threshold = 2
+	h.r.cb.mu.Unlock()
+	h.receive(bw.Message{ID: "f1"}, bw.Message{ID: "f2"})
+	h.finish("f1", apperror.ErrRetryable)
+	h.finish(id, nil)
+	h.finish("f2", apperror.ErrRetryable)
+}
+
 func runPollIgnoresFinishedBatch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newProbeTest(t, "p1", "p2", "next")
 		defer h.stop()
-		h.halfOpen(t, nil, nil)
-		h.receive(bw.Message{ID: "p1"}, bw.Message{ID: "p2"})
-		h.finish("p1", apperror.ErrRetryable)
-		h.waitCooldown(t)
-		h.receive(bw.Message{ID: "next"})
-		received := len(h.limits)
-		h.finish("next", nil)
-		h.assertRecovered(t, received)
+		h.recoverAfterFailedProbe(t)
 
 		h.finish("p2", apperror.ErrRetryable)
+
+		assert.Equal(t, phaseClosed, h.r.cb.phaseNow())
+	})
+}
+
+func runPollIgnoresFinishedBatchSuccess(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newProbeTest(t, "p1", "p2", "next", "f1", "f2")
+		defer h.stop()
+		h.recoverAfterFailedProbe(t)
+
+		h.failAround("p2")
+
+		assert.Equal(t, phaseOpen, h.r.cb.phaseNow())
+	})
+}
+
+func runPollCountsOlderSuccessAfterRecovery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newProbeTest(t, "older", "p1", "f1", "f2")
+		defer h.stop()
+		h.halfOpen(t, []bw.Message{{ID: "older"}}, nil)
+		h.receive(bw.Message{ID: "p1"})
+		received := len(h.limits)
+		h.finish("p1", nil)
+		h.assertRecovered(t, received)
+
+		h.failAround("older")
 
 		assert.Equal(t, phaseClosed, h.r.cb.phaseNow())
 	})
@@ -323,5 +418,40 @@ func runPollStopsOnProbeFatal(t *testing.T) {
 
 		require.ErrorIs(t, h.r.fatalErr(), apperror.ErrFatal)
 		assert.Len(t, h.r.inflight, 1)
+	})
+}
+
+func engineRunProbeDecidesRecovery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h, set, w := newProbeTestWorker(t, "older", "probe")
+		eng := newTestEngine(t, set, w)
+		var err error
+		h.start(func(ctx context.Context) { err = eng.Run(ctx, w.Name()) })
+		defer func() {
+			h.stop()
+			require.NoError(t, err)
+		}()
+
+		h.receive(bw.Message{ID: "older", PartitionKey: "k"}, bw.Message{ID: "trip"})
+		require.Len(t, h.started, 2)
+		assert.ElementsMatch(t, []string{"older", "trip"}, []string{<-h.started, <-h.started})
+		h.finish("trip", apperror.ErrRetryable)
+		h.receive()
+		assert.Equal(t, []int{probeTestBatch, probeTestBatch}, h.limits)
+
+		time.Sleep(set.CircuitOpenBackoffInitial)
+		synctest.Wait()
+		assert.Equal(t, []int{probeTestBatch, probeTestBatch, probeTestProbe}, h.limits)
+		h.receive(bw.Message{ID: "probe", PartitionKey: "k"})
+		assert.Empty(t, h.started)
+
+		h.finish("older", nil)
+		require.Len(t, h.started, 1)
+		assert.Equal(t, "probe", <-h.started)
+		assert.Len(t, h.limits, 3)
+
+		h.finish("probe", nil)
+		assert.Equal(t, []int{probeTestBatch, probeTestBatch, probeTestProbe, probeTestBatch}, h.limits)
 	})
 }
