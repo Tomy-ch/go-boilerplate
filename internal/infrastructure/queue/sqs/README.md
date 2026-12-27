@@ -103,6 +103,9 @@ The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` h
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
 the app only monitor `ReceiveCount` (see worker invariant A7). Redrive policy is infrastructure
 configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
+Configure one even when `NewDeadLetter` is wired: the added `failure_reason` counts toward the message size
+limit, so a message already at that limit is refused by the DLQ, stays unacked, and is redelivered until the
+redrive policy moves it.
 
 `NewDeadLetter` forwards `event_type`, `message_id`, and `traceparent` with their received values. An
 attribute that is missing or empty on the received message stays absent: the broker's own message ID

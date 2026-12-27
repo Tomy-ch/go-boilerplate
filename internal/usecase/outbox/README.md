@@ -77,7 +77,8 @@ touches `dead`, and replay never touches `published`.
   cannot hold up another channel's entries.
 - `RelayBatch(ctx, batchSize) (RelayResult, error)` claims up to `batchSize`
   pending entries of that channel and publishes them, all in **one transaction** so
-  multiple relay instances never double-publish the same entry. `batchSize <= 0`
+  multiple relay instances never hold the same entry at once. Delivery is still at-least-once: an entry
+  already sent is sent again when a later failure rolls the batch back. `batchSize <= 0`
   falls back to `DefaultBatchSize` (100). `RelayResult` reports `Claimed` and `Published`.
   - A **publish failure does not roll back the transaction**. What happens next is
     decided by the failure's class, never by a try count ([ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)):

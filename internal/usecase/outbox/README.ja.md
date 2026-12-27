@@ -74,7 +74,8 @@ stateDiagram-v2
   止めることはありません。
 - `RelayBatch(ctx, batchSize) (RelayResult, error)` は当該チャネルの pending のエントリを
   最大 `batchSize` 件 claim して publish します。すべて **1 トランザクション** 内で
-  行うため、複数の relay インスタンスが同一行を二重 publish しません。
+  行うため、複数の relay インスタンスが同一行を同時に持つことはありません。配送は
+  at-least-once のままで、送信済みの行も、後の失敗でバッチが巻き戻ると再送されます。
   `batchSize <= 0` は `DefaultBatchSize`（100）にフォールバックします。
   `RelayResult` は `Claimed` と `Published` を報告します。
   - **publish 失敗はトランザクションを巻き戻しません**。次に何が起きるかは失敗の分類で

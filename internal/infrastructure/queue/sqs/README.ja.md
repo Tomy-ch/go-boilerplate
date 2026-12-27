@@ -101,6 +101,9 @@ message id を metric label に入れません。
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
+`NewDeadLetter` を配線する場合も、redrive policy を設定してください。足した `failure_reason` もメッセージの
+サイズ上限に数えられます。もともと上限に達しているメッセージは DLQ への送信を拒まれて ack されず、
+redrive policy が移すまで再配送され続けます。
 
 `NewDeadLetter` は `event_type`・`message_id`・`traceparent` を、受信した値のまま引き継ぎます。受信した
 メッセージに無い属性や空の属性は、付けないままにします。broker 自身のメッセージ ID を `message_id` の
