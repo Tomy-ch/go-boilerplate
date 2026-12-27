@@ -89,7 +89,7 @@ output:
   steps:
     - id / code / 各 detail id を UUIDv7 で採番する
     - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
-    - clock.Now で現在時刻を取る（tx の前に 1 回。クーポンの判定と使用日時に使う）
+    - clock.Now で現在時刻を取る（クーポンの判定と使用日時に使う。txm.Do の直前なので、冪等キーがあって最外 tx が再試行されたときだけ取り直す）
     - "txm.Do 内で:"
     - "  ⓪ userLock.LockShareByID で購入者を共有ロック付きで読み出し、membership.EnsurePurchasable で在籍を判定する（退会と直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）"
     - "  クーポンの指定があれば、商品行より先にクーポン行をロックし、失効・使用済みを判定して使用済みへ遷移する（詳細は「クーポンの適用（CreatePurchase）」）"
@@ -102,6 +102,18 @@ output:
     - "  ⑤ repo.FindByID で再検証しレスポンスの取得元とする"
     - "  ⑥ emit.Emit(purchase.created.v1) を同一 tx で発行する（snapshot payload。注文日時が DB 採番のため、読み直した集約から組む）"
     - PurchaseView へ写像して返す（ドメインエンティティを外へ出さない）
+  calls:
+    - purchase.EnsureDistinctProducts
+    - clock.Now
+    - tx.Manager.Do
+    - user_lock_repository.LockShareByID
+    - membership.EnsurePurchasable
+    - product_repository.LockByIDs / UpdateStock
+    - purchase.New
+    - product.AdjustStock
+    - purchase_repository.Create / FindByID
+    - outbox_emit_usecase.Emit
+    - クーポンの呼び出しは「クーポンの適用（CreatePurchase）」を参照
   errors:
     - ErrInsufficientStock → 409（売り越し）
     - ErrProductDiscontinued → 409（明細の検証で廃番の商品が見つかった。1 件だけでも購入全体を拒否する）

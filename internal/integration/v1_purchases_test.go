@@ -305,15 +305,17 @@ func TestV1Purchases_Integration(t *testing.T) {
 			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
 			const path = "/v1/purchases?displayCurrency=JPY"
 
-			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", path), "first")
-			actual := purchaseWithKey(t, store, owner, "", path)
-			require.Equal(t, http.StatusCreated, actual.StatusCode)
+			first := purchaseWithKey(t, store, owner, "first", path)
+			require.Equal(t, http.StatusCreated, first.StatusCode)
+			var firstBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(first.Body).Decode(&firstBody))
+			require.NotNil(t, firstBody.ReferenceAmount)
 
-			var body gen.PurchaseResponse
-			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
-			assert.Equal(t, "first", body.Code)
-			require.NotNil(t, body.ReferenceAmount)
-			assert.Equal(t, int64(26475), body.ReferenceAmount.Amount)
+			replayed := purchaseWithKey(t, store, owner, "", path)
+			require.Equal(t, http.StatusCreated, replayed.StatusCode)
+			var replayedBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(replayed.Body).Decode(&replayedBody))
+			assert.Equal(t, firstBody, replayedBody)
 		})
 
 		t.Run("displayCurrency指定時はreferenceAmountを含める", func(t *testing.T) {

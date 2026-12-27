@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,13 +231,13 @@ func Test_handle(t *testing.T) {
 			assert.Len(t, got.Fingerprint, fingerprintLen)
 		})
 
-		t.Run("型付きの要求に無いクエリとヘッダーが違っても指紋は同じになる", func(t *testing.T) {
+		t.Run("型付きの要求に無いクエリとヘッダーを足しても指紋は同じになる", func(t *testing.T) {
 			t.Parallel()
 			next := NextFunc(func(*echo.Context, any) (any, error) { return sentinel, nil })
-			fingerprintOf := func(query, header string) []byte {
+			fingerprintOf := func(query string, header http.Header) []byte {
 				ec := newEcho(t, "key-abc", true, testSubject)
 				ec.Request().URL.RawQuery = query
-				ec.Request().Header.Set("X-Undeclared", header)
+				maps.Copy(ec.Request().Header, header)
 				_, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
 				require.NoError(t, err)
 
@@ -261,10 +262,11 @@ func Test_handle(t *testing.T) {
 				return got
 			}
 
-			first := fingerprintOf("trace=1", "a")
+			base := fingerprintOf("", nil)
 
-			require.Len(t, first, fingerprintLen)
-			assert.Equal(t, first, fingerprintOf("trace=2", "b"))
+			require.Len(t, base, fingerprintLen)
+			assert.Equal(t, base, fingerprintOf("trace=1", nil))
+			assert.Equal(t, base, fingerprintOf("", http.Header{"X-Undeclared": {"a"}}))
 		})
 	})
 
