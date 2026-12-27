@@ -186,6 +186,7 @@ jobs:
           GATING=$(jq '[(.results // [])[] | select(.extra.severity == "ERROR")] | length' opengrep.json)
 
           echo "gating=${GATING}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${TOTAL}" '{count: $count}' > scan-result.json
 
           if [ "$TOTAL" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
@@ -220,6 +221,7 @@ jobs:
           path: |
             opengrep.json
             opengrep-summary.md
+            scan-result.json
 
       - name: Comment SAST result on PR
         if: always() && github.event_name == 'pull_request'
