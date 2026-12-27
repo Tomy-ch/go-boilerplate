@@ -156,6 +156,15 @@ DI module — never inside the subscription, which does not know the lease. A fa
 retried on the spot; the next receive fails the same way and asks again, which is what carries it past
 the 60 s AWS enforces between deleting a queue and creating one with that name.
 
+An instance can miss a revocation while its receiving end is unavailable, and for up to a minute after
+it is created, while the queue attributes take effect. Revocations are not replayed from the EventLog.
+After re-provisioning, the instance therefore checks the tickets of its registered connections against
+the revocation records, once immediately and once more after 90 seconds; the later check also runs
+after startup. It closes each connection whose ticket was issued at or before the recorded cutoff,
+attempting to send `STOP`. If a read fails, the instance retries the check without closing connections
+solely because their revocation status is unknown. Until a check completes, a connection revoked in
+that period can stay open.
+
 ### 2.6 Degraded operation
 
 | Condition | Effect on new SSE connections | Effect on open connections | Effect on `/ready` |
