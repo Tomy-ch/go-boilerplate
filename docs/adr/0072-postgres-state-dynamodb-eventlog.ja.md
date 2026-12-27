@@ -86,13 +86,16 @@ sequence であり、追記そのものが進め、後戻りせず、TTL の対�
 その 2 つは引き続き claim 述語が担う。
 
 cursor の有効性は、cursor より後ろを強い一貫性で 1 回読み、それが空なら watermark を 1 回読んで決まる。
+watermark が cursor より先にあるときだけ、続けて cursor より後ろをもう 1 回読む。
 
 - `cursor` の次の item が `cursor + 1` で保持期間内 ⇒ replay 可能
 - それが `cursor + 1` より後、または保持期間より古い ⇒ 失効
 - `cursor` より後ろに何も無く `cursor >= watermark` ⇒ replay 可能。クライアントがまだ見ていないもの
   は 1 つも追記されていない——追いついているか、relay がまだ `cursor` に到達しておらず接続がそれを
   待つかのいずれかである
-- `cursor` より後ろに何も無く `cursor < watermark` ⇒ 失効。cursor より後ろの event は追記され、その後
+- `cursor` より後ろに何も無く `cursor < watermark` ⇒ 2 つの読み取りの間に追記が入った可能性が
+  あるので、cursor より後ろをもう 1 回読む。そこで見つかった item は最初の 2 つの規則で判定し、
+  それでも何も無ければ失効。cursor より後ろの event は追記され、その後
   期限切れした——idle になって丸ごと期限切れした stream が、そうでなければ「追いついている」と偽って
   見せてしまう場合である
 - DynamoDB の非同期な TTL 削除が「失効」の権威になることは決してなく、読み取れない EventLog は
