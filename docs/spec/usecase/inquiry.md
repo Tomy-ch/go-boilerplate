@@ -70,8 +70,8 @@ input:
         type: uuid.UUID
       - name: AfterSequence   # keyset cursor。nil は先頭から
         type: "*int64"
-      - name: Limit
-        type: int
+      - name: First           # 要求された取得件数。nil や範囲外は既定値・上限に丸める
+        type: "*int"
   - struct: IssueStreamTicketParams
     fields:
       - name: UserID
@@ -80,18 +80,16 @@ input:
         type: string
   - struct: ListInquiriesParams
     fields:
-      - name: Cursor          # keyset cursor（updatedAt, id）。nil は先頭から
-        type: "*InquiryCursor"
-      - name: Limit
-        type: int
+      - name: Cursor          # keyset cursor（updatedAt, id）と取得件数。nil は不正な入力。先頭ページは境界を持たない Cursor で表す
+        type: "*paging.Cursor"
   - struct: OperatorHistoryParams
     fields:
       - name: InquiryID
         type: uuid.UUID
       - name: AfterSequence
         type: "*int64"
-      - name: Limit
-        type: int
+      - name: First           # 要求された取得件数。nil や範囲外は既定値・上限に丸める
+        type: "*int"
   - struct: ReplyParams
     fields:
       - name: InquiryID
@@ -138,8 +136,8 @@ output:
     fields:
       - name: Items
         type: "[]InquirySummaryView"   # { ID, UserID, UpdatedAt, CreatedAt }
-      - name: NextCursor
-        type: "*InquiryCursor"
+      - name: NextCursor          # 次ページの不透明カーソル。無ければ nil
+        type: "*string"
       - name: StreamCursor        # feed stream の現在位置。Items より先に読むため、Items はこれより後の更新を含み得る
         type: int64
 ```
@@ -192,7 +190,6 @@ output:
     - clock.Now
   errors:
     - ErrEmptyBody / ErrBodyTooLong → 422
-    - ErrConflict（active な問い合わせの二重作成が再試行でも解けない）→ 409
 
 - method: GetHistory
   tx_required: true          # 読み取りのみの tx。cursor を先に読み、その位置までの messages を読む
@@ -229,9 +226,10 @@ output:
   tx_required: false
   steps:
     - "authz.Authorize(authn, admin)。拒否は 403"
-    - "ページの Cursor を検証する"
+    - "ページの Cursor を検証する。nil と、境界を解けないものは ErrInvalidArgument"
     - "streamCursor = seqAlloc.Current(feedID)（未採番なら 0）。一覧より先に読む"
-    - "inquiryRepo.ListForOperator(cursor, Limit+1)"
+    - "inquiryRepo.ListForOperator(境界, Cursor.Limit()+1)"
+    - "Cursor.Limit() を超えた分を切り詰め、残した最後の行から NextCursor を決める。残る行が無ければ NextCursor は nil"
     - InquiryListView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
@@ -239,6 +237,7 @@ output:
     - inquiry.Repository.ListForOperator
   errors:
     - ErrPermissionDenied → 403
+    - ErrInvalidArgument → 400
 
 - method: GetInquiryHistory
   tx_required: true          # 読み取りのみの tx（GetHistory と同じ手順）
