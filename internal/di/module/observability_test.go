@@ -13,7 +13,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
 
@@ -147,6 +146,28 @@ func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 	assert.Equal(t, receiver.Paths(), outcome.paths)
 
 	return outcome
+}
+
+// globalHTTPSpanState は、traces を有効にした HTTP のミドルウェアが、global の TracerProvider で始めた span の状態を返します。
+func globalHTTPSpanState(t *testing.T) testkit.SpanState {
+	t.Helper()
+
+	obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = "otlp"
+	}))
+	var state testkit.SpanState
+	e := echo.New()
+	e.Use(instrumentation.ObservabilityMiddleware(obsCfg).Middleware.Middleware)
+	e.GET("/", func(c *echo.Context) error {
+		state = testkit.SpanStateOf(c.Request().Context())
+
+		return c.NoContent(http.StatusNoContent)
+	})
+	res := httptest.NewRecorder()
+	e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, res.Code)
+
+	return state
 }
 
 func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
@@ -412,7 +433,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 			testkit.PreserveGlobalProviders(t)
 
 			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")
-			assert.NotImplements(t, (*interface{ Shutdown(context.Context) error })(nil), otel.GetTracerProvider())
+			assert.Equal(t, testkit.SpanState{}, globalHTTPSpanState(t))
 		})
 	})
 }
