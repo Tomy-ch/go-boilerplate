@@ -65,7 +65,9 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 	require.NoError(t, err)
 	require.NoError(t, txpoc.CreateIsolatedSchema(ctx, admin(t), schema, nil))
 	t.Cleanup(func() {
-		require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin(t), schema))
+		ctx, cancel := context.WithTimeout(context.Background(), copyWait)
+		defer cancel()
+		require.NoError(t, txpoc.DropIsolatedSchema(ctx, admin(t), schema))
 	})
 	applyPgDDL(t, schema, opts.ddl)
 

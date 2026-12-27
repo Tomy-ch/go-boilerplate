@@ -7,7 +7,6 @@ import (
 	"flag"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,8 +63,8 @@ func (hangTx) Commit() error { return nil }
 
 func (hangTx) Rollback() error { return nil }
 
-// blockedIn は、関数 names をすべて呼び出しの途中に持ち、sync の待ちに入っている goroutine があるかを返します。
-func blockedIn(names ...string) bool {
+// blockedStack は、sync の待ちに入っている goroutine のうち、match が真を返すスタックがあるかを返します。
+func blockedStack(match func(stack string) bool) bool {
 	buf := make([]byte, 1<<20)
 	n := runtime.Stack(buf, true)
 	for ; n == len(buf); n = runtime.Stack(buf, true) {
@@ -73,7 +72,7 @@ func blockedIn(names ...string) bool {
 	}
 	for g := range strings.SplitSeq(string(buf[:n]), "\n\n") {
 		head, _, _ := strings.Cut(g, "\n")
-		if strings.Contains(head, "[sync.") && !slices.ContainsFunc(names, func(name string) bool { return !strings.Contains(g, name+"(") }) {
+		if strings.Contains(head, "[sync.") && match(g) {
 			return true
 		}
 	}
@@ -92,7 +91,7 @@ func TestPgPoCHangChild(t *testing.T) {
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	time.AfterFunc(hangLimit, func() {
-		if blockedIn("database/sql.(*Conn).Raw") {
+		if blockedStack(func(stack string) bool { return strings.Contains(stack, "database/sql.(*Conn).Raw(") }) {
 			_ = pkgfs.OS{}.WriteFile(*hangMarker+hangBlockedSuffix, []byte(*hangMode), 0o600)
 		}
 	})

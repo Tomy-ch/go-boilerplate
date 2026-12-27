@@ -74,14 +74,17 @@ func TestPgPoCTapCopyForwarded(t *testing.T) {
 				c := acceptedCopy(near)
 				go sendCopyData(c)
 				synctest.Wait()
-				assert.Empty(t, c.tap.Since(PGTapMark{}).Events)
+				w := c.tap.Since(PGTapMark{})
+				assert.True(t, w.Unsettled)
+				assert.Empty(t, w.Events)
 
 				got := make(chan PGWindow, 1)
 				go func() { got <- c.tap.Since(PGTapMark{}) }()
 				synctest.Wait()
 				_, err := io.ReadFull(far, make([]byte, messageHeaderLen+1))
 				require.NoError(t, err)
-				w := <-got
+				w = <-got
+				assert.False(t, w.Unsettled)
 				require.Len(t, w.Events, 1)
 				assert.Equal(t, tapKindCopyData, w.Events[0].Kind)
 			})

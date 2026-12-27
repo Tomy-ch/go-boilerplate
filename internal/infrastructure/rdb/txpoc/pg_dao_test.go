@@ -223,7 +223,7 @@ func tapSQLState(w txpoc.PGWindow) string {
 
 func pgRecord(form string, w txpoc.PGWindow, observed map[string]any) pgverify.Record {
 	return pgverify.Record{
-		Reached: true, Form: form, Events: w.Events, Observers: []string{pgObserverTap}, Observed: observed,
+		Reached: !w.Unsettled, Form: form, Events: w.Events, Observers: []string{pgObserverTap}, Observed: observed,
 	}
 }
 

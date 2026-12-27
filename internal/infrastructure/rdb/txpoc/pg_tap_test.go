@@ -66,10 +66,12 @@ type PGTap struct {
 }
 
 // PGCopyGate は、最初の COPY データを DB へ送った所で通信を止め、Forwarded を閉じます。Release を閉じると続きます。
+// Resumed は、続きのデータを DB へ送り始めるときに閉じます。止めている間に接続が切れれば、閉じません。
 // DB が COPY を断ったときは止めず、Forwarded も閉じません。
 type PGCopyGate struct {
 	Forwarded chan struct{}
 	Release   chan struct{}
+	Resumed   chan struct{}
 }
 
 // PGTapMark は、Since で数え始める位置です。
@@ -78,8 +80,9 @@ type PGTapMark struct {
 	roundTrips int
 }
 
-// PGWindow は、ある位置からの出来事と、往復の数です。
+// PGWindow は、ある位置からの出来事と、往復の数です。Unsettled は、COPY のデータを送れたかが決まらないうちに数えたことを表します。
 type PGWindow struct {
+	Unsettled  bool
 	Events     []pgverify.Event
 	RoundTrips int
 }
@@ -180,7 +183,7 @@ func (p *PGTap) HoldCopy() (*PGCopyGate, error) {
 	if p.gate != nil {
 		return nil, errCopyHeld
 	}
-	p.gate = &PGCopyGate{Forwarded: make(chan struct{}), Release: make(chan struct{})}
+	p.gate = &PGCopyGate{Forwarded: make(chan struct{}), Release: make(chan struct{}), Resumed: make(chan struct{})}
 	return p.gate, nil
 }
 
@@ -208,7 +211,7 @@ func (p *PGTap) Since(m PGTapMark) PGWindow {
 		e.TxSeq = renumber(txs, e.TxSeq, len(txs))
 		e.ConnSeq = renumber(conns, e.ConnSeq, len(conns)+1)
 	}
-	return PGWindow{Events: events, RoundTrips: p.roundTrips - m.roundTrips}
+	return PGWindow{Unsettled: p.forwarding > 0, Events: events, RoundTrips: p.roundTrips - m.roundTrips}
 }
 
 func (p *PGTap) isForwarding() bool {
@@ -343,8 +346,11 @@ func (c *tapConn) readClient(messages chan<- tapMessage) {
 func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 	var held *PGCopyGate
 	for m := range messages {
-		if held != nil && !c.wait(held.Release) {
-			return
+		if held != nil {
+			if !c.wait(held.Release) {
+				return
+			}
+			close(held.Resumed)
 		}
 		if m.typ == 'Q' {
 			c.discardCopyReply()

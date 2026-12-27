@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 	"go-boilerplate/pkg/xerrors"
@@ -97,10 +98,10 @@ func (e *pgEnv) visibleStages(ctx context.Context) (int, error) {
 	return n, err
 }
 
-func (e *pgEnv) countStage(t *testing.T, stage string) int {
+func (e *pgEnv) countStage(ctx context.Context, t *testing.T, stage string) int {
 	t.Helper()
 	var n int
-	require.NoError(t, e.admin.QueryRow(context.Background(),
+	require.NoError(t, e.admin.QueryRow(ctx,
 		"SELECT count(*) FROM "+e.table("copy_samples")+" WHERE stage = $1", stage).Scan(&n))
 	return n
 }
@@ -133,6 +134,7 @@ func settled(cond func() bool) bool {
 type copyRun struct {
 	reached  bool
 	returned bool
+	err      error
 	outcome  any
 	window   txpoc.PGWindow
 	observed map[string]any
@@ -140,6 +142,7 @@ type copyRun struct {
 
 type copyEnd struct {
 	at          time.Time
+	err         error
 	outcome     any
 	seedVisible bool
 }
@@ -156,30 +159,42 @@ func (e *pgEnv) runCopy(ctx context.Context, t *testing.T, body func(ctx context
 
 	reached, ended := make(chan time.Time, 1), make(chan copyEnd, 1)
 	go e.runSeeded(ctx, func(ctx context.Context) error { return body(ctx, func() { reached <- time.Now() }) }, ended)
-	run := copyRun{observed: map[string]any{"returnedWithinLimit": false}}
-	var end copyEnd
-	select {
-	case end = <-ended:
-		run.returned = true
-	case <-time.After(copyWait):
-	}
+	run, end, within := awaitCopyEnd(reached, ended)
 	run.window = e.tap.Since(mark)
-	within := false
-	select {
-	case at := <-reached:
-		run.reached = true
-		within = run.returned && end.at.Sub(at) <= hangLimit
-	default:
-	}
 	if !run.returned {
+		run.observed = map[string]any{"returnedWithinLimit": false}
 		return run
 	}
-	run.outcome = end.outcome
+	run.err, run.outcome = end.err, end.outcome
 	run.observed = e.afterCopy(t, pid, opened)
 	run.observed["returnedWithinLimit"] = within
 	run.observed["outcome"] = end.outcome
 	run.observed["seedVisibleBeforeInjection"] = end.seedVisible
 	return run
+}
+
+// awaitCopyEnd は、注入を copyWait まで待ち、注入の後は、終わりを改めて copyWait まで待ちます。
+// 3 つ目の戻り値は、注入から hangLimit のうちに終わったかです。
+func awaitCopyEnd(reached <-chan time.Time, ended <-chan copyEnd) (copyRun, copyEnd, bool) {
+	select {
+	case at := <-reached:
+		select {
+		case end := <-ended:
+			return copyRun{reached: true, returned: true}, end, end.at.Sub(at) <= hangLimit
+		case <-time.After(copyWait):
+			return copyRun{reached: true}, copyEnd{}, false
+		}
+	case end := <-ended:
+		// 終わりと注入が両方とも届いていると、どちらが選ばれるかは決まらない。
+		select {
+		case at := <-reached:
+			return copyRun{reached: true, returned: true}, end, end.at.Sub(at) <= hangLimit
+		default:
+			return copyRun{returned: true}, end, false
+		}
+	case <-time.After(copyWait):
+		return copyRun{}, copyEnd{}, false
+	}
 }
 
 // runSeeded は、種の行を書いてから body を実行し、panic と Goexit も含めた終わり方を ended へ送ります。
@@ -206,7 +221,7 @@ func (e *pgEnv) runSeeded(ctx context.Context, body func(context.Context) error,
 		end.seedVisible = len(seeds) == 1
 		return body(ctx)
 	})
-	end.outcome = copyOutcome(err)
+	end.err, end.outcome = err, copyOutcome(err)
 }
 
 // afterCopy は、接続が返るのを hangLimit まで待ってから、残った行と次の tx を調べます。
@@ -225,16 +240,16 @@ func (e *pgEnv) afterCopy(t *testing.T, oldPID int, opened int64) map[string]any
 	return map[string]any{
 		"acquiredConns": acquired, "sqlInUse": inUse, "nextTxSucceeded": err == nil, "samePid": samePID,
 		"newConns":       e.measured.Stats().NewConnsCount() - opened,
-		"oldBackendGone": !samePID && settled(func() bool { return e.backendGone(t, oldPID) }),
-		"seedRowsAfter":  e.countStage(t, stageSeed),
-		"copyRowsAfter":  e.countStage(t, stageCopy),
+		"oldBackendGone": !samePID && settled(func() bool { return e.backendGone(ctx, t, oldPID) }),
+		"seedRowsAfter":  e.countStage(ctx, t, stageSeed),
+		"copyRowsAfter":  e.countStage(ctx, t, stageCopy),
 	}
 }
 
-func (e *pgEnv) backendGone(t *testing.T, pid int) bool {
+func (e *pgEnv) backendGone(ctx context.Context, t *testing.T, pid int) bool {
 	t.Helper()
 	var n int
-	require.NoError(t, e.admin.QueryRow(context.Background(),
+	require.NoError(t, e.admin.QueryRow(ctx,
 		"SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n))
 	return n == 0
 }
@@ -242,8 +257,8 @@ func (e *pgEnv) backendGone(t *testing.T, pid int) bool {
 // copyOutcome は、エラーの区分です。成功は nil です。期限切れは、接続が切れたこととは分けます。
 func copyOutcome(err error) any {
 	var (
-		pgErr  *pgconn.PgError
-		netErr net.Error
+		pgErr *pgconn.PgError
+		opErr *net.OpError
 	)
 	switch {
 	case err == nil:
@@ -253,7 +268,7 @@ func copyOutcome(err error) any {
 	case xerrors.Is(err, context.Canceled):
 		return "canceled"
 	case xerrors.As(err, &pgErr) && pgErr.Code == "57P01",
-		xerrors.Is(err, io.EOF), xerrors.Is(err, io.ErrUnexpectedEOF), xerrors.As(err, &netErr) && !netErr.Timeout():
+		xerrors.Is(err, io.EOF), xerrors.Is(err, io.ErrUnexpectedEOF), xerrors.As(err, &opErr) && !opErr.Timeout():
 		return "connectionLost"
 	}
 	return outcomeOther
@@ -280,7 +295,7 @@ func recordCopy(t *testing.T, id string, run copyRun, extra map[string]any) {
 	observed := maps.Clone(run.observed)
 	maps.Copy(observed, extra)
 	rec := pgRecord(formCopy, run.window, observed)
-	rec.Reached = run.reached
+	rec.Reached = rec.Reached && run.reached
 	recordPg(t, id, rec)
 }
 
@@ -358,7 +373,7 @@ func (e *pgEnv) recordCopyFault(t *testing.T, id string, fault func() error) {
 }
 
 // copyHeld は、COPY の最初のデータが DB へ送られた所で止め、during を呼んでから続けます。
-func (e *pgEnv) copyHeld(ctx context.Context, during func()) (copied int64, err error) {
+func (e *pgEnv) copyHeld(ctx context.Context, during func(gate *txpoc.PGCopyGate)) (copied int64, err error) {
 	gate, err := e.tap.HoldCopy()
 	if err != nil {
 		return 0, err
@@ -368,7 +383,7 @@ func (e *pgEnv) copyHeld(ctx context.Context, during func()) (copied int64, err 
 		defer close(finished)
 		select {
 		case <-gate.Forwarded:
-			during()
+			during(gate)
 			close(gate.Release)
 		case <-returned:
 		}
@@ -386,6 +401,7 @@ func (e *pgEnv) recordCopyInterrupt(ctx context.Context, t *testing.T, id string
 	t.Helper()
 	var (
 		cut     bool
+		held    *txpoc.PGCopyGate
 		copyErr error
 	)
 	run := e.runCopy(ctx, t, func(ctx context.Context, injected func()) error {
@@ -397,7 +413,8 @@ func (e *pgEnv) recordCopyInterrupt(ctx context.Context, t *testing.T, id string
 		if err := tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
 			return err
 		}
-		_, copyErr = e.copyHeld(ctx, func() {
+		_, copyErr = e.copyHeld(ctx, func(gate *txpoc.PGCopyGate) {
+			held = gate
 			injected()
 			interrupt(pid)
 			cut = settled(func() bool { return e.tap.Conns() == 0 })
@@ -407,10 +424,13 @@ func (e *pgEnv) recordCopyInterrupt(ctx context.Context, t *testing.T, id string
 	var added map[string]any
 	if run.returned {
 		added = extra()
+		// 残りのデータと完了の知らせが送られていれば、COPY の途中での異常ではない。
+		run.reached = run.reached && cut && !isClosed(held.Resumed)
 	}
 	recordCopy(t, id, run, added)
-	assert.True(t, cut, "通信を続ける前に、接続が切れていない")
+	require.True(t, run.returned)
 	assert.Equal(t, run.outcome, copyOutcome(copyErr), "COPY のエラーと Do のエラーの区分が違う")
+	assert.True(t, apperror.IsAppError(run.err), "Do がエラーを正規化していない")
 }
 
 // selectBesideCopy は、COPY と同じ tx で、COPY した行を数えます。
@@ -424,6 +444,21 @@ func selectBesideCopy(ctx context.Context) (int, error) {
 	var n int
 	err = tx.QueryRowContext(ctx, "SELECT count(*) AS beside_copy FROM copy_samples WHERE stage = $1", stageCopy).Scan(&n)
 	return n, err
+}
+
+// waitsForCopy は、stack が、selectBesideCopy から呼んだ database/sql が接続のロックを取る所で待っているかを返します。
+func waitsForCopy(stack string) bool {
+	if !strings.Contains(stack, "txpoc_test.selectBesideCopy(") {
+		return false
+	}
+	for line := range strings.SplitSeq(stack, "\n") {
+		if strings.HasPrefix(line, "goroutine ") || strings.HasPrefix(line, "\t") ||
+			strings.HasPrefix(line, "sync.") || strings.HasPrefix(line, "internal/sync.") || strings.HasPrefix(line, "runtime.") {
+			continue
+		}
+		return strings.HasPrefix(line, "database/sql.withLock(")
+	}
+	return false
 }
 
 type besideCopy struct {
@@ -441,13 +476,13 @@ func (e *pgEnv) recordCopyConcurrent(t *testing.T, id string) {
 	run := e.runCopy(context.Background(), t, func(ctx context.Context, injected func()) error {
 		selected := make(chan besideCopy, 1)
 		var err error
-		copied, err = e.copyHeld(ctx, func() {
+		copied, err = e.copyHeld(ctx, func(*txpoc.PGCopyGate) {
 			injected()
 			go func() {
 				n, err := selectBesideCopy(ctx)
 				selected <- besideCopy{rows: n, err: err}
 			}()
-			blocked = settled(func() bool { return blockedIn("txpoc_test.selectBesideCopy", "database/sql.withLock") })
+			blocked = settled(func() bool { return blockedStack(waitsForCopy) })
 		})
 		if err != nil {
 			return err
