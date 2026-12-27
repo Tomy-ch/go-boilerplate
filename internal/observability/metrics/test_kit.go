@@ -97,7 +97,7 @@ func NewObservedRealtimeMetrics(t *testing.T) *ObservedRealtimeMetrics {
 	return &ObservedRealtimeMetrics{RealtimeMetrics: rm, reader: reader}
 }
 
-// CounterValue は、metricName の counter のうち labelKey=labelValue の点の値を返します。
+// CounterValue は、metricName の int64 の合計（counter か up-down counter）のうち labelKey=labelValue の点の値を返します。
 // 該当する点が無ければ -1 を返します（0 は「0 が計上された」であり、両者は区別すべき別の事実です）。
 func (o *ObservedRealtimeMetrics) CounterValue(t *testing.T, metricName, labelKey, labelValue string) int64 {
 	t.Helper()
@@ -218,23 +218,23 @@ func (o *ObservedHTTPClientMetrics) LabelValues(t *testing.T, metricName, labelK
 // counterLabelValues は、rm から metricName の int64 の合計を探し、各データポイントの labelKey の値を返します。
 // metricName の指標が int64 の合計でない場合は ok=false を返します（未計上の場合は空・ok=true）。
 func counterLabelValues(rm metricdata.ResourceMetrics, metricName, labelKey string) ([]string, bool) {
+	m, found := findMetric(rm, metricName)
+	if !found {
+		return nil, true
+	}
+
+	sum, ok := m.Data.(metricdata.Sum[int64])
+	if !ok {
+		return nil, false
+	}
+
 	var values []string
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name != metricName {
-				continue
-			}
-			sum, ok := m.Data.(metricdata.Sum[int64])
-			if !ok {
-				return nil, false
-			}
-			for _, dp := range sum.DataPoints {
-				if v, found := dp.Attributes.Value(attribute.Key(labelKey)); found {
-					values = append(values, v.String())
-				}
-			}
+	for _, dp := range sum.DataPoints {
+		if v, found := dp.Attributes.Value(attribute.Key(labelKey)); found {
+			values = append(values, v.String())
 		}
 	}
+
 	return values, true
 }
 

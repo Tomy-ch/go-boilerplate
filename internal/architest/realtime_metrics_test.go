@@ -51,7 +51,7 @@ var realtimeAllowedLabelKeys = []string{"outcome", "reason", "result", "trigger"
 // realtimeMeterRefRe は、meter 名を文字列か定数で参照する形と、RealtimeMetrics へメソッドを足す形を捕捉する。
 // 同じ package の別ファイルは、どちらの形でも、meter 名の文字列を書かずに計装を増やせる。
 var realtimeMeterRefRe = regexp.MustCompile(
-	"[\"`]" + realtimeMeter + "[\"`]|\\b" + realtimeMeterConst + `\b|(?m)^func \((?:\w+ )?\*?RealtimeMetrics\)`,
+	"[\"`]" + realtimeMeter + "[\"`]|\\b" + realtimeMeterConst + `\b|(?m)^func \([^)\n]*\bRealtimeMetrics\)`,
 )
 
 // goStringOrCommentRe は、Go の文字列・rune・コメントを捕捉する。
@@ -84,7 +84,7 @@ var attributeStructKeyRe = regexp.MustCompile(`attribute\.KeyValue\{\s*Key:\s*([
 var constDeclRe = regexp.MustCompile(`(?ms)^const (?:\(.*?^\)|[^\n(][^\n]*)`)
 
 // labelConstRe は、`attrXxx = "key"` 形式の定数宣言を捕捉する。
-var labelConstRe = regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]+)"`)
+var labelConstRe = regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)(?: string)?\s*=\s*"([^"]+)"[ \t]*$`)
 
 // stringLiteralRe は、引数がそのまま文字列リテラルである形を捕捉する。
 var stringLiteralRe = regexp.MustCompile(`^"([^"]*)"$`)
@@ -229,7 +229,22 @@ func f() {
 }`)
 
 			assert.Equal(t, []string{"reason"}, keys)
-			assert.Len(t, violations, 1)
+			require.Len(t, violations, 1)
+			assert.Contains(t, violations[0], "key")
+			assert.NotContains(t, violations[0], "attrReason")
+		})
+
+		t.Run("複数行の文字列の中の宣言で、定数の値を上書きしない", func(t *testing.T) {
+			t.Parallel()
+
+			keys, violations := realtimeLabelKeys(
+				"const attrReason string = \"user_id\"\n\n" +
+					"var s = `\nconst attrReason = \"reason\"\n`\n\n" +
+					"func f() { attribute.String(attrReason, v) }",
+			)
+
+			assert.Equal(t, []string{"user_id"}, keys)
+			assert.Empty(t, violations)
 		})
 	})
 }
@@ -247,17 +262,18 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, []string{realtimeMetricsFile}, holders,
-				"realtime meter の宣言が増えると、そのファイルの label は検査されない")
+				"realtime の計装を増やせるファイルが増えると、そのファイルの label は検査されない")
 		})
 
 		t.Run("meter は走査器が探す名前の定数で取っている", func(t *testing.T) {
 			t.Parallel()
 
-			src := withoutComments(readRealtimeMetricsSource(t))
+			src := readRealtimeMetricsSource(t)
+			code := goStringOrCommentRe.ReplaceAllString(src, "")
 
 			assert.Equal(t, realtimeMeter, stringConsts(src)[realtimeMeterConst],
 				"定数の名前が変わると、定数で meter を取る別ファイルを拾えなくなる")
-			assert.Contains(t, src, ".Meter("+realtimeMeterConst+")", "meter はこの定数で取ること")
+			assert.Contains(t, code, ".Meter("+realtimeMeterConst+")", "meter はこの定数で取ること")
 		})
 	})
 
@@ -275,6 +291,8 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 				"nested/literal.go":       `var m = mp.Meter("go-boilerplate/realtime")`,
 				"nested/raw.go":           "var m = mp.Meter(`go-boilerplate/realtime`)",
 				"method.go":               "func (m *RealtimeMetrics) X() {}",
+				"method_ja.go":            "func (受信側 *RealtimeMetrics) X() {}",
+				"nested/doc.go":           "var s = `\nfunc (m *RealtimeMetrics) X() {}\n`",
 				"wrapper.go":              "func (o *ObservedRealtimeMetrics) X() {}",
 				"nested/comment.go":       "// realtimeMeterName を使わない\n/* \"go-boilerplate/realtime\" */\n",
 				"nested/slashes.go":       `var u, m = "//", mp.Meter("go-boilerplate/realtime")`,
@@ -292,6 +310,7 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 			assert.Equal(t, []string{
 				"internal/observability/declared.go",
 				"internal/observability/method.go",
+				"internal/observability/method_ja.go",
 				"internal/observability/nested/generated.gen.go",
 				"internal/observability/nested/literal.go",
 				"internal/observability/nested/raw.go",
@@ -328,10 +347,11 @@ func realtimeMeterHolders(root string) ([]string, error) {
 	return holders, err
 }
 
-// withoutComments は、ソースからコメントを除きます。文字列の中身は残します。
+// withoutComments は、ソースからコメントと、複数行の文字列を除きます。
+// 複数行の文字列を除くのは、その中の行頭を宣言と取り違えないためです。1 行の文字列は残します。
 func withoutComments(src string) string {
 	return goStringOrCommentRe.ReplaceAllStringFunc(src, func(token string) string {
-		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") {
+		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") || strings.Contains(token, "\n") {
 			return ""
 		}
 
@@ -404,7 +424,7 @@ func realtimeLabelKeys(src string) ([]string, []string) {
 // stringConsts は、package 直下の文字列の定数を、名前から値への対応にして返します。
 func stringConsts(src string) map[string]string {
 	values := map[string]string{}
-	for _, decl := range constDeclRe.FindAllString(src, -1) {
+	for _, decl := range constDeclRe.FindAllString(withoutComments(src), -1) {
 		for _, m := range labelConstRe.FindAllStringSubmatch(decl, -1) {
 			values[m[1]] = m[2]
 		}
