@@ -40,7 +40,7 @@ const (
 )
 
 // sqlcQueryNamePattern は、sqlc が生成 SQL の 1 行目に付ける `-- name: <名前> :<種類>` の全体に一致します。
-// 名前の文字と長さを絞り、SQL 本文がラベルに載ることを防ぎます。
+// 名前の文字と長さを絞るのは、SQL 本文やメールアドレスなどを名前として採らないためです。
 var sqlcQueryNamePattern = regexp.MustCompile(`^-- name: ([A-Za-z0-9_]{1,64}) :[a-z]+$`)
 
 // QueryAttrs は、1 クエリの観測属性です。
@@ -64,7 +64,8 @@ type queryNameKey struct{}
 
 // WithQueryName は、メトリクスの query_name ラベルに使う安定名を context に付与します。
 // sqlc の生成クエリには SQL の名前が自動で付くため、sqlc を通らない SQL か、名前を上書きするときに使います。
-// name には固定の文字列（例: "user.find_by_id"）だけを渡してください。実行時の値を渡すと系列が際限なく増えます。
+// name には固定の文字列（例: "user.find_by_id"）だけを渡してください。実行時の値を渡すと、値がラベルに載り、系列も際限なく増えます。
+// 空文字を渡すと、指定なしに戻ります。
 func WithQueryName(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, queryNameKey{}, name)
 }
@@ -76,8 +77,6 @@ func queryNameFromContext(ctx context.Context) string {
 	return name
 }
 
-// queryNameFromSQL は、sqlc の生成 SQL の 1 行目から query_name を取り出します。
-// 1 行目が sqlc の形に一致しない場合は空文字を返します。
 func queryNameFromSQL(sql string) string {
 	firstLine, _, _ := strings.Cut(sql, "\n")
 	matches := sqlcQueryNamePattern.FindStringSubmatch(firstLine)

@@ -56,8 +56,8 @@ func insertTiedUser(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.U
 	require.NoError(t, err)
 }
 
-// insertTiedUsers は、登録日時が同じ 10 人（奇数の ID が有効、偶数が削除済み）と、それより 1 時間古い 2 人を
-// ID の小さい順に挿入し、期待する並びを返します。古い 2 人の ID を最も大きくし、日時の順と ID の順を食い違わせます。
+// insertTiedUsers は、登録日時が同じユーザーを挿入し、期待する並びを返します。
+// 並びの指定が欠けたときに期待と食い違うよう、ID の小さい順に挿入し、登録日時の古い行に大きい ID を割り当てます。
 func insertTiedUsers(ctx context.Context, t *testing.T, db driver.DBTX) tiedUserIDs {
 	t.Helper()
 
@@ -106,35 +106,7 @@ func collectPagedUserIDs(t *testing.T, total int, fetch func(limit, offset int32
 	return ids
 }
 
-func Test_repository_FindByActive_tiedCreatedAt(t *testing.T) {
-	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	txm := testkit.NewTestTransactionRunner(t)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("登録日時が同じユーザーがページをまたぐ場合、全件・有効・削除済みとも重複と欠落なくID降順で返る", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB))
-				collect := func(total int, active *bool) []uuid.UUID {
-					return collectPagedUserIDs(t, total, func(limit, offset int32) (user.Users, error) {
-						return repo.FindByActive(ctx, active, limit, offset)
-					})
-				}
-
-				assert.Equal(t, want.all, collect(len(want.all), nil))
-				assert.Equal(t, want.active, collect(len(want.active), new(true)))
-				assert.Equal(t, want.deleted, collect(len(want.deleted), new(false)))
-			})
-		})
-	})
-}
-
+// 直列化を占有したままの Test_repository_SearchByKeyword の中では WithinTx が進まないため、関数を分けています。
 func Test_repository_SearchByKeyword_tiedCreatedAt(t *testing.T) {
 	t.Parallel()
 
@@ -145,20 +117,45 @@ func Test_repository_SearchByKeyword_tiedCreatedAt(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("登録日時が同じユーザーがページをまたぐ場合、全件・有効・削除済みとも重複と欠落なくID降順で返る", func(t *testing.T) {
+		t.Run("activeがnilの場合、登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB))
-				collect := func(total int, active *bool) []uuid.UUID {
-					return collectPagedUserIDs(t, total, func(limit, offset int32) (user.Users, error) {
-						return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, active, limit, offset)
-					})
-				}
+				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).all
 
-				assert.Equal(t, want.all, collect(len(want.all), nil))
-				assert.Equal(t, want.active, collect(len(want.active), new(true)))
-				assert.Equal(t, want.deleted, collect(len(want.deleted), new(false)))
+				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, nil, limit, offset)
+				})
+
+				assert.Equal(t, want, actual)
+			})
+		})
+
+		t.Run("activeがtrueの場合、登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).active
+
+				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, new(true), limit, offset)
+				})
+
+				assert.Equal(t, want, actual)
+			})
+		})
+
+		t.Run("activeがfalseの場合、登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).deleted
+
+				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, new(false), limit, offset)
+				})
+
+				assert.Equal(t, want, actual)
 			})
 		})
 	})

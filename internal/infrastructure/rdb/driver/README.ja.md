@@ -277,12 +277,12 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 
 属性の導出方法：
 
-- `query_name`: `WithQueryName` の名前 → sqlc が生成 SQL の 1 行目に書くクエリ名（`-- name: ListActiveUsers :many` → `ListActiveUsers`）→ `unknown` の順に決める。1 行目を使うのは、行全体がこの形で、名前が 64 文字以内の英数字とアンダースコアのときだけ。`BEGIN` / `COMMIT` などは `unknown` のまま
-- `operation`: SQL の先頭トークンのみから分類 → `select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`（先頭コメントや `WITH` 句は `select` / `other` に丸める）
+- `query_name`: `WithQueryName` の名前 → sqlc が生成 SQL の 1 行目に書くクエリ名（`-- name: ListActiveUsers :many` → `ListActiveUsers`）→ `unknown` の順に決める。1 行目を使うのは、行全体がこの形で、名前が 64 文字以内の英数字とアンダースコアのときだけ。`WithQueryName` の空文字は未設定として扱う。`BEGIN` / `COMMIT` など、この行が無い文は、context に明示名が無ければ `unknown` のまま
+- `operation`: SQL の先頭トークンのみから分類 → `select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`（先頭コメントは読み飛ばし、`WITH` は `select` とする）
 - `status`: `success` / `error`。`pgx.ErrNoRows` は `success` 扱いで error には数えない
 - `error_class`: `pgerror` を用いて導出 → `constraint` / `timeout` / `retryable` / `connection` / `unknown`（`retryable` は `serialization_failure` (40001) / `deadlock_detected` (40P01)、すなわちリトライ可能なトランザクション競合）。`pgx.ErrNoRows` は `success` 扱いのため、ここには現れない
 
 Prometheus メトリクス定義（`rdb_query_duration_seconds` / `rdb_query_errors_total`）は
 `internal/infrastructure/rdb/metrics` にあります。sqlc の生成クエリには名前が自動で付くため、呼び出し側の設定は
 要りません。sqlc を通らない SQL には `driver.WithQueryName(ctx, "...")` で名前を付けます。渡すのは固定の文字列
-だけとし、実行時の値は渡しません。batch と copy は、このメトリクスには記録されません。
+だけです。名前はそのままラベルになるため、この名前にも `-- name:` の行にも、実行時の値を入れません。batch と copy は、このメトリクスには記録されません。

@@ -119,6 +119,20 @@ func Test_repository_FindByActive(t *testing.T) {
 					require.Empty(t, actual)
 				})
 			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).all
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, nil, limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
+				})
+			})
 		})
 
 		t.Run("activeがtrueの場合", func(t *testing.T) {
@@ -139,6 +153,20 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					assert.Equal(t, firstUserID, actualFirst.ID())
 					assert.Equal(t, lastUserID, actualLast.ID())
+				})
+			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).active
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, new(true), limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
 				})
 			})
 		})
@@ -167,6 +195,20 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					assert.Equal(t, firstUserID, actualFirst.ID())
 					assert.Equal(t, lastUserID, actualLast.ID())
+				})
+			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).deleted
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, new(false), limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
 				})
 			})
 		})

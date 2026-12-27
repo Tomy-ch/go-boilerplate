@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
@@ -12,6 +15,8 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/infrastructure/rdb/metrics"
+	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 )
@@ -91,4 +96,80 @@ func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 	}
 	assert.True(t, sawSuccess, "成功クエリの属性が記録されていること")
 	assert.True(t, sawError, "失敗クエリの属性が記録されていること")
+}
+
+// metricCounts は、指定名のメトリクスの各系列の記録回数を「query_name/指定ラベルの値」ごとに返します。
+func metricCounts(t *testing.T, reg *prometheus.Registry, metric, label string) map[string]float64 {
+	t.Helper()
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+
+	labelValue := func(m *dto.Metric, name string) string {
+		for _, l := range m.GetLabel() {
+			if l.GetName() == name {
+				return l.GetValue()
+			}
+		}
+		return ""
+	}
+
+	counts := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != metric {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			key := labelValue(m, "query_name") + "/" + labelValue(m, label)
+			counts[key] = m.GetCounter().GetValue() + float64(m.GetHistogram().GetSampleCount())
+		}
+	}
+	return counts
+}
+
+func TestTracedDB_SQLCQueryNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("sqlcの生成クエリを流すと、成功も失敗もクエリごとの名前でPrometheusに記録される", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t)
+			dbCfg := config.NewDatabaseConfig(cfg)
+			reg := prometheus.NewRegistry()
+			tracer := driver.NewQueryTracer(
+				dbCfg, config.NewObservabilityConfig(cfg), otelpgx.NewTracer(), metrics.NewQueryRecorder(reg),
+				logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t),
+			)
+			db, err := driver.NewTracedDB(
+				dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), tracer,
+			)
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+
+			q := gen.New(db)
+			_, err = q.GetDBHealthCheck(t.Context())
+			require.NoError(t, err)
+			_, err = q.ClaimPendingOutbox(t.Context(), &gen.ClaimPendingOutboxParams{DeliveryChannel: "none", Limit: 0})
+			require.NoError(t, err)
+
+			_, err = q.ClaimPendingOutbox(t.Context(), &gen.ClaimPendingOutboxParams{DeliveryChannel: "none", Limit: -1})
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "2201W", pgErr.Code)
+
+			assert.Equal(t,
+				map[string]float64{
+					"GetDBHealthCheck/success": 1, "ClaimPendingOutbox/success": 1, "ClaimPendingOutbox/error": 1,
+				},
+				metricCounts(t, reg, "rdb_query_duration_seconds", "status"),
+			)
+			assert.Equal(t,
+				map[string]float64{"ClaimPendingOutbox/unknown": 1},
+				metricCounts(t, reg, "rdb_query_errors_total", "error_class"),
+			)
+		})
+	})
 }

@@ -302,6 +302,11 @@ func Test_queryNameFromSQL(t *testing.T) {
 			assert.Equal(t, "ListActiveUsers", queryNameFromSQL("-- name: ListActiveUsers :many\nSELECT 1"))
 		})
 
+		t.Run("数字とアンダースコアを含む名前を取り出す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "Get_User2", queryNameFromSQL("-- name: Get_User2 :execrows\nSELECT 1"))
+		})
+
 		t.Run("長さが上限ちょうどの名前を取り出す", func(t *testing.T) {
 			t.Parallel()
 
@@ -326,6 +331,11 @@ func Test_queryNameFromSQL(t *testing.T) {
 		t.Run("2行目以降の名前の行は採らない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, queryNameFromSQL("SELECT 1\n-- name: GetUser :one"))
+		})
+
+		t.Run("1行目の途中にある名前は採らない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, queryNameFromSQL("SELECT 1 -- name: GetUser :one"))
 		})
 
 		t.Run("種類が無い行は採らない", func(t *testing.T) {

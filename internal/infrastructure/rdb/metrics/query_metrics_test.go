@@ -6,12 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
-	"go-boilerplate/internal/logging"
 
-	"github.com/exaring/otelpgx"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
@@ -42,36 +38,6 @@ func labelValue(m *dto.Metric, name string) string {
 		}
 	}
 	return ""
-}
-
-// queryNamesWith は、指定名のメトリクスの各系列を「query_name/指定ラベルの値」で返します。
-func queryNamesWith(t *testing.T, reg *prometheus.Registry, metric, label string) []string {
-	t.Helper()
-
-	family := findMetricFamily(t, reg, metric)
-	require.NotNil(t, family)
-
-	names := make([]string, 0, len(family.GetMetric()))
-	for _, m := range family.GetMetric() {
-		names = append(names, labelValue(m, "query_name")+"/"+labelValue(m, label))
-	}
-	return names
-}
-
-func newInstrumentedDB(t *testing.T, recorder driver.QueryRecorder) driver.DatabaseDriver {
-	t.Helper()
-
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-	tracer := driver.NewQueryTracer(
-		dbCfg, config.NewObservabilityConfig(cfg), otelpgx.NewTracer(), recorder,
-		logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t),
-	)
-
-	db, err := driver.NewTracedDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), tracer)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
 }
 
 func Test_collectorFQNames(t *testing.T) {
@@ -123,29 +89,6 @@ func TestNewQueryRecorder(t *testing.T) {
 
 			errs := findMetricFamily(t, reg, "rdb_query_errors_total")
 			assert.Nil(t, errs)
-		})
-
-		t.Run("sqlcの生成クエリを実DBへ流すと、成功も失敗もクエリごとの名前で記録される", func(t *testing.T) {
-			t.Parallel()
-
-			reg := prometheus.NewRegistry()
-			q := gen.New(newInstrumentedDB(t, NewQueryRecorder(reg)))
-
-			_, err := q.CountUsers(t.Context())
-			require.NoError(t, err)
-			_, err = q.ListActiveUsers(t.Context(), &gen.ListActiveUsersParams{LimitParam: 1})
-			require.NoError(t, err)
-			_, err = q.ListActiveUsers(t.Context(), &gen.ListActiveUsersParams{LimitParam: -1})
-			require.Error(t, err)
-
-			assert.ElementsMatch(t,
-				[]string{"CountUsers/success", "ListActiveUsers/success", "ListActiveUsers/error"},
-				queryNamesWith(t, reg, "rdb_query_duration_seconds", "status"),
-			)
-			assert.Equal(t,
-				[]string{"ListActiveUsers/unknown"},
-				queryNamesWith(t, reg, "rdb_query_errors_total", "error_class"),
-			)
 		})
 
 		t.Run("説明と単位とbucketの境界とラベルが期待値と一致する", func(t *testing.T) {
