@@ -58,12 +58,12 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 		t.Run("正の値は接続の直後とトランザクションの中で効く", func(t *testing.T) {
 			t.Parallel()
 
-			db := openDB(t, newCfg(t, 7*time.Second, 3*time.Second))
+			db := openDB(t, newCfg(t, 7501*time.Millisecond, 3257*time.Millisecond))
 
 			statement, statementSource := readSetting(t, db, "statement_timeout")
 			lock, lockSource := readSetting(t, db, "lock_timeout")
-			assert.Equal(t, "7000", statement)
-			assert.Equal(t, "3000", lock)
+			assert.Equal(t, "7501", statement)
+			assert.Equal(t, "3257", lock)
 			assert.Equal(t, "client", statementSource)
 			assert.Equal(t, "client", lockSource)
 
@@ -73,8 +73,8 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 
 			statement, _ = readSetting(t, tx, "statement_timeout")
 			lock, _ = readSetting(t, tx, "lock_timeout")
-			assert.Equal(t, "7000", statement)
-			assert.Equal(t, "3000", lock)
+			assert.Equal(t, "7501", statement)
+			assert.Equal(t, "3257", lock)
 		})
 
 		t.Run("0 は上限を指定しない接続と同じ値と設定元になる", func(t *testing.T) {
@@ -90,6 +90,7 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 
 			for _, name := range []string{"statement_timeout", "lock_timeout"} {
 				wantSetting, wantSource := readSetting(t, plain, name)
+				require.NotEqual(t, "client", wantSource, name)
 				setting, source := readSetting(t, db, name)
 				assert.Equal(t, wantSetting, setting, name)
 				assert.Equal(t, wantSource, source, name)
