@@ -26,7 +26,7 @@ const (
 )
 
 // SafeError は、AWS SDK のエラーの文を、決まった項目だけの文に替えたエラーを返します。
-// errors.Is と errors.As の判定は変わりません。err が nil なら nil を返します。
+// errors.Is と errors.As の判定は、xerrors の規則で元のエラーに委ねます。err が nil なら nil を返します。
 //
 // 載せるのは、サービス、操作、HTTP の状態、エラーコード、request ID、失敗の段階、上限まで試した回数、送信の失敗の種類です。
 // サービスが返した説明の文は載せません。
