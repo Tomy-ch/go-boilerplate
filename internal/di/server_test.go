@@ -445,6 +445,7 @@ func TestServeStopGrace(t *testing.T) {
 			})
 			err := run(t.Context(), stopGrace, app)
 
+			require.ErrorIs(t, err, stopGrace.StopRequested())
 			require.ErrorIs(t, err, errTeardown)
 			require.ErrorIs(t, err, errClose)
 		})
@@ -467,6 +468,7 @@ func TestServeStopGrace(t *testing.T) {
 				close(release)
 
 				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.NotErrorIs(t, err, syscall.EADDRINUSE)
 				assert.Equal(t, grace, elapsed)
 			})
 		})
