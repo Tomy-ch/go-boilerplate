@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"go-boilerplate/internal/observability/testkit"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -14,6 +12,18 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// replaceGlobalPropagator は、global の propagator をテストの間だけ差し替えます。
+func replaceGlobalPropagator(t *testing.T, propagator propagation.TextMapPropagator) {
+	t.Helper()
+
+	prev := otel.GetTextMapPropagator()
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+
+	// OTel の既定値は、最初に差し替えた相手へ以後ずっと委譲する。先に何もしない propagator を据える。
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	otel.SetTextMapPropagator(propagator)
+}
 
 // newTestTraceState は、項目を 1 つ持つ tracestate を返します。
 func newTestTraceState(t *testing.T) trace.TraceState {
@@ -112,8 +122,7 @@ func TestExtractFromCarrier(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("グローバル伝播器で attrs の traceparent から trace を復元する", func(t *testing.T) {
 			// 公開関数は otel.GetTextMapPropagator() を参照するため、TraceContext を一時登録する。
-			testkit.PreserveGlobalProviders(t)
-			otel.SetTextMapPropagator(propagation.TraceContext{})
+			replaceGlobalPropagator(t, propagation.TraceContext{})
 
 			sc := testSampledSpanContext(true)
 			traceID := sc.TraceID()
@@ -165,8 +174,7 @@ func TestInjectTraceContextToCarrier(t *testing.T) {
 		t.Run("グローバル伝播器に依らず TraceContext 限定で inject する", func(t *testing.T) {
 			// グローバル伝播器を Baggage 単独に差し替えても traceparent が書かれる。
 			// すなわち traceContextPropagator 固定で otel.GetTextMapPropagator を見ない。
-			testkit.PreserveGlobalProviders(t)
-			otel.SetTextMapPropagator(propagation.Baggage{})
+			replaceGlobalPropagator(t, propagation.Baggage{})
 
 			sc := testSampledSpanContext(false)
 

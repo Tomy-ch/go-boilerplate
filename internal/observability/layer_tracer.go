@@ -47,7 +47,7 @@ func (lt LayerTracer) Start(
 }
 
 // StartWithLink は、carrier が指す trace への link を張って span を開始します。
-// carrier は親にはならず、親の選び方は Start と同じです。carrier が空か読めなければ link 無しの span になります。
+// carrier は親にはならず、親の選び方は Start と同じです。carrier が空か読めなければ、その link は張りません。
 func (lt LayerTracer) StartWithLink(
 	ctx context.Context,
 	carrier map[string]string,
@@ -110,7 +110,7 @@ func (lt LayerTracer) startSpan(
 ) (context.Context, func()) {
 	childCtx, span := lt.tracer.Start(ctx, name, opts...)
 
-	// End は中で recover() を呼ぶ。defer から直接呼ぶと、panic のときに exception の event が足される。
+	// SDK の End は中で recover() を呼び、defer から直接呼ぶと panic を exception の event として記録する。
 	return childCtx, func() { span.End() }
 }
 

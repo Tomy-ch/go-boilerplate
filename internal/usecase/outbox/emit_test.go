@@ -144,7 +144,7 @@ func Test_emitUsecase_Emit(t *testing.T) {
 			t.Parallel()
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
-			_, parentSpanID := testkit.SpanIDsOf(ctx)
+			traceID, parentSpanID := testkit.SpanIDsOf(ctx)
 
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -156,7 +156,7 @@ func Test_emitUsecase_Emit(t *testing.T) {
 					var h map[string]string
 					require.NoError(t, json.Unmarshal(p.Headers, &h))
 					require.Contains(t, h, "traceparent")
-					traceID, spanID := testkit.SpanIDsOf(ctx)
+					_, spanID := testkit.SpanIDsOf(ctx)
 					require.NotEqual(t, parentSpanID, spanID)
 					assert.Equal(t, "00-"+traceID+"-"+spanID+"-01", h["traceparent"])
 					return want, nil

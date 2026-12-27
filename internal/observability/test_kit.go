@@ -362,7 +362,7 @@ func NewRecordingTracerProvider(t *testing.T) (trace.TracerProvider, func() []sd
 
 	rec := &spanRecorder{}
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())),
 		sdktrace.WithRawSpanLimits(sdktrace.SpanLimits{
 			AttributeValueLengthLimit:   unlimited,
 			AttributeCountLimit:         unlimited,

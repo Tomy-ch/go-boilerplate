@@ -207,11 +207,11 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
 
+			require.True(t, testkit.SpanStateOf(ctx).Valid)
 			_, wantSpanID := testkit.SpanIDsOf(ctx)
-			require.NotEmpty(t, wantSpanID)
 
 			qt, mockLogger := newTestQueryTracer(t)
-			qt.slowThreshold = time.Second
+			qt.slowThreshold = 0
 			mockLogger.EXPECT().Info(gomock.Any(), "DB query completed", gomock.Any()).Times(1)
 
 			// TraceQueryStart が開始時点の spanID を queryLogData.parentSpanID に取り込む。
@@ -232,8 +232,8 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
 
+			require.True(t, testkit.SpanStateOf(ctx).Valid)
 			_, parentSpanID := testkit.SpanIDsOf(ctx)
-			require.NotEmpty(t, parentSpanID)
 
 			logger, observed := logging.NewObservedTestLogger(t)
 			tp, recorded := observability.NewRecordingTracerProvider(t)
