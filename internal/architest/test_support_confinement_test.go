@@ -129,7 +129,7 @@ func Test_collectOutsideTestSupport(t *testing.T) {
 			assert.Empty(t, got)
 		})
 
-		t.Run("別名とドットの import を通した参照と、同じパッケージの中の参照も挙げる", func(t *testing.T) {
+		t.Run("別名とドットの import を通した参照も挙げる", func(t *testing.T) {
 			t.Parallel()
 
 			users, got := collectOutsideTestSupport(goSource(
@@ -145,6 +145,17 @@ func Test_collectOutsideTestSupport(t *testing.T) {
 					"func build() { _ = egress.NewNoopHTTPClientTransport(nil) }",
 				"module.go:4: テストの支援ではないファイルの NewNoopHTTPClientTransport: " +
 					"func buildDot() { _ = NewNoopHTTPClientTransport(nil) }",
+			}, got)
+		})
+
+		t.Run("import の無い、同じパッケージの別ファイルからの参照も挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectOutsideTestSupport(goSource("var control = permissiveDialControl"), "module.go", "permissiveDialControl")
+
+			assert.Equal(t, 1, users)
+			assert.Equal(t, []string{
+				"module.go:1: テストの支援ではないファイルの permissiveDialControl: var control = permissiveDialControl",
 			}, got)
 		})
 

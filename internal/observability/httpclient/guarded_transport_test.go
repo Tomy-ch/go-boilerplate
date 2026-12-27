@@ -9,10 +9,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// requestTimeout は、壊れた実装で試験が待ち続けないための上限です。
+const requestTimeout = 10 * time.Second
 
 // poolServer は、届いた要求と張られた接続の数を数える loopback のサーバーです。
 type poolServer struct {
@@ -32,8 +36,13 @@ func newPoolServer(t *testing.T) *poolServer {
 		s.hits.Add(1)
 		_, _ = io.WriteString(w, "body")
 		if r.URL.Path == "/block" {
-			_ = http.NewResponseController(w).Flush()
-			<-s.block
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				return
+			}
+			select {
+			case <-s.block:
+			case <-r.Context().Done():
+			}
 		}
 	}))
 	s.Config.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -65,9 +74,9 @@ func (s *poolServer) startHTTP2(t *testing.T, rt guardedTransport) {
 func open(t *testing.T, rt http.RoundTripper, url string, allowPrivateNetwork bool) (*http.Response, error) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(
-		ContextWithAllowPrivateNetwork(context.Background(), allowPrivateNetwork), http.MethodGet, url, nil,
-	)
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ContextWithAllowPrivateNetwork(ctx, allowPrivateNetwork), http.MethodGet, url, nil)
 	require.NoError(t, err)
 
 	return (&http.Client{Transport: rt}).Do(req)

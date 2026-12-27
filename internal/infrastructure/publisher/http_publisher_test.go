@@ -2,6 +2,8 @@ package publisher_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -203,6 +205,35 @@ func Test_httpPublisher_Publish(t *testing.T) {
 			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrPermanent)
+		})
+
+		t.Run("応答が上限を超えた配送は、ErrUnavailable のまま恒久失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("too long body"))
+			}))
+			t.Cleanup(srv.Close)
+			profile := publisher.NewDownstreamProfile()
+			profile.Profile.MaxResponseBytes = 1
+			client := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{profile.Name: profile.Profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			err := publisher.NewHTTP(publisher.Endpoint(srv.URL), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrPermanent)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrRetryable)
 		})
 	})
 }

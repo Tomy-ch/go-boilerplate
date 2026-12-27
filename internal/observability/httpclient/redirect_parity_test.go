@@ -43,6 +43,11 @@ func setRedirectHeaders(req *http.Request) {
 	req.Header.Set(controlHeader, controlHeader)
 }
 
+// renderHeader は、ヘッダの名前と全部の値を 1 つの文字列にします。
+func renderHeader(name string, values ...string) string {
+	return name + "=" + strings.Join(values, "|")
+}
+
 // newRedirectServers は、route に並べたサーバー（a / b）を status で順に転送し、最後に 204 を返す 2 台を起動します。
 func newRedirectServers(t *testing.T, status int, route ...string) *redirectServers {
 	t.Helper()
@@ -59,6 +64,9 @@ func newRedirectServers(t *testing.T, status int, route ...string) *redirectServ
 			w.WriteHeader(status)
 		}))
 		t.Cleanup(srv.Close)
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.urls[name] = srv.URL
 	}
 	start("a")
@@ -79,14 +87,16 @@ func (s *redirectServers) record(server string, header http.Header) string {
 	return s.urls[s.route[len(s.hops)]]
 }
 
-// delivered は、client で最初のサーバーへ送り、区間ごとに「サーバー名:届いた対象と対照のヘッダ名」を返します。
+// delivered は、client で最初のサーバーへ送り、区間ごとに「サーバー名:届いた対象と対照のヘッダとその値」を返します。
 func (s *redirectServers) delivered(t *testing.T, client interface {
 	Do(req *http.Request) (*http.Response, error)
 },
 ) []string {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, s.urls[s.route[0]], strings.NewReader("body"))
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.urls[s.route[0]], strings.NewReader("body"))
 	require.NoError(t, err)
 	setRedirectHeaders(req)
 	resp, err := client.Do(req)
@@ -102,8 +112,8 @@ func (s *redirectServers) delivered(t *testing.T, client interface {
 	for _, hop := range s.hops {
 		names := make([]string, 0, len(sensitiveRedirectHeaders)+1)
 		for _, name := range append([]string{controlHeader}, sensitiveRedirectHeaders...) {
-			if hop.header.Get(name) == name {
-				names = append(names, name)
+			if values := hop.header.Values(name); len(values) > 0 {
+				names = append(names, renderHeader(name, values...))
 			}
 		}
 		got = append(got, hop.server+":"+strings.Join(names, ","))
@@ -114,8 +124,11 @@ func (s *redirectServers) delivered(t *testing.T, client interface {
 func TestOutboundHTTPClientRedirectHeaders(t *testing.T) {
 	t.Parallel()
 
-	const only = ":" + controlHeader
-	all := only + "," + strings.Join(sensitiveRedirectHeaders, ",")
+	only := ":" + renderHeader(controlHeader, controlHeader)
+	all := only
+	for _, name := range sensitiveRedirectHeaders {
+		all += "," + renderHeader(name, name)
+	}
 
 	// deliver は、こちらの client と SDK 既定の client に同じ転送を通し、届いたヘッダが同じことを確かめて返します。
 	deliver := func(t *testing.T, status int, route ...string) []string {

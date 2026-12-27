@@ -453,6 +453,27 @@ func Test_client_Do_Redirect(t *testing.T) {
 			assert.Equal(t, int32(0), redirectTargetHit.Load()) // 追従していない
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できないLocationの中身をエラーの文に残さない", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", "http://example.com/%zz?token=dummy-value")
+				w.WriteHeader(http.StatusFound)
+			}))
+			t.Cleanup(srv.Close)
+
+			client := newClient(t, httpclient.NewRegistry(nil))
+			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "sample", srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorContains(t, err, "failed to parse Location header")
+			assert.NotContains(t, err.Error(), "dummy-value")
+		})
+	})
 }
 
 func TestNewRegistry(t *testing.T) {
@@ -612,16 +633,14 @@ func Test_client_Do_DestinationBlocked(t *testing.T) {
 	const ds httpclient.Downstream = "guarded"
 
 	newGuardedClient := func(
-		t *testing.T, allowPrivateNetwork bool, sleeper clock.Sleeper,
+		t *testing.T, sleeper clock.Sleeper, edit func(*httpclient.Profile),
 	) (httpclient.Client, *testkit.SpanRecorder) {
 		t.Helper()
 
 		rec := testkit.NewSpanRecorder(t)
 		profile := httpclient.DefaultProfile()
-		profile.AllowPrivateNetwork = allowPrivateNetwork
 		profile.MaxAttempts = 3
-		profile.Breaker.MinRequests = 2
-		profile.Breaker.OpenDuration = time.Hour
+		edit(&profile)
 
 		return httpclient.New(
 			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
@@ -636,15 +655,19 @@ func Test_client_Do_DestinationBlocked(t *testing.T) {
 		return strings.Count(rec.Render(), "kind=client")
 	}
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("接続先の拒否ではない接続の失敗は、MaxAttemptsまでリトライする", func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.NotFoundHandler())
-			srv.Close()
-			client, rec := newGuardedClient(t, true, clocktestkit.NewNoopSleeper(t))
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler) // 応答を返さずに接続を切る
+			}))
+			t.Cleanup(srv.Close)
+			client, rec := newGuardedClient(t, clocktestkit.NewNoopSleeper(t), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = true
+			})
 
 			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
 
@@ -652,16 +675,14 @@ func Test_client_Do_DestinationBlocked(t *testing.T) {
 			require.NotErrorIs(t, err, httpclient.ErrDestinationBlocked)
 			assert.Equal(t, 3, attempts(rec))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("拒否された宛先へは待たずに1回で終わり、サーバーへ届かない", func(t *testing.T) {
 			t.Parallel()
 
 			srv, hits := countingServer(t, http.StatusOK)
-			client, rec := newGuardedClient(t, false, mock_clock.NewMockSleeper(gomock.NewController(t)))
+			client, rec := newGuardedClient(t, mock_clock.NewMockSleeper(gomock.NewController(t)), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = false
+			})
 
 			resp, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
 
@@ -676,7 +697,11 @@ func Test_client_Do_DestinationBlocked(t *testing.T) {
 			t.Parallel()
 
 			srv, _ := countingServer(t, http.StatusOK)
-			client, rec := newGuardedClient(t, false, mock_clock.NewMockSleeper(gomock.NewController(t)))
+			client, rec := newGuardedClient(t, mock_clock.NewMockSleeper(gomock.NewController(t)), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = false
+				p.Breaker.MinRequests = 2
+				p.Breaker.OpenDuration = time.Hour
+			})
 			req := httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL)
 
 			_, err1 := client.Do(context.Background(), req)

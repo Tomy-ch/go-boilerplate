@@ -1,6 +1,8 @@
 package sqs
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -26,14 +28,17 @@ func staticClientConfig(cfg ClientConfig) ClientConfig {
 	return cfg
 }
 
-// receiveFromLoopback は、待ち受けの無い loopback の宛先へ受信を 1 回呼び、SDK が HTTP の送信を試した回数を返します。
+// receiveFromLoopback は、応答せずに接続を切る loopback のサーバーへ受信を 1 回呼び、SDK が HTTP の送信を試した回数を返します。
 func receiveFromLoopback(t *testing.T, allowPrivateNetwork bool) (int, error) {
 	t.Helper()
 
-	const endpoint = "http://127.0.0.1:1"
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(srv.Close)
 	rec := testkit.NewSpanRecorder(t)
 	client, err := NewClient(t.Context(), staticClientConfig(ClientConfig{
-		Endpoint: endpoint,
+		Endpoint: srv.URL,
 		Region:   "us-east-1",
 		HTTPClient: otelhttpclient.NewOutboundHTTPClient(
 			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
@@ -42,7 +47,7 @@ func receiveFromLoopback(t *testing.T, allowPrivateNetwork bool) (int, error) {
 	}))
 	require.NoError(t, err)
 
-	_, err = client.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String(endpoint + "/queue")},
+	_, err = client.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String(srv.URL + "/queue")},
 		func(o *sqs.Options) {
 			o.Retryer = retry.NewStandard(func(so *retry.StandardOptions) {
 				so.Backoff = retry.BackoffDelayerFunc(func(int, error) (time.Duration, error) { return 0, nil })
@@ -114,6 +119,10 @@ func TestNewClient(t *testing.T) {
 			require.NoError(t, err)
 			assert.Same(t, outbound, got.Options().HTTPClient)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("接続先の拒否ではない接続の失敗は、SDK が上限まで試す", func(t *testing.T) {
 			t.Parallel()
@@ -124,10 +133,6 @@ func TestNewClient(t *testing.T) {
 			assert.False(t, otelhttpclient.IsDestinationBlocked(err))
 			assert.Equal(t, retry.DefaultMaxAttempts, attempts)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("接続先の検査が拒否した呼び出しは、SDK が試し直さない", func(t *testing.T) {
 			t.Parallel()
