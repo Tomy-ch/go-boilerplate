@@ -31,7 +31,7 @@ methods:
     signature: GetHistory(ctx context.Context, params HistoryParams) (*HistoryView, error)
   - name: IssueStreamTicket  # 利用者の会話 stream 用 ticket
     signature: IssueStreamTicket(ctx context.Context, params IssueStreamTicketParams) (TicketView, error)
-  - name: ListInquiries      # 運営の一覧（updatedAt desc keyset）
+  - name: ListInquiries      # 運営の一覧（updatedAt desc keyset）。feed の streamCursor 付き
     signature: ListInquiries(ctx context.Context, authn *auth.Authn, params ListInquiriesParams) (*InquiryListView, error)
   - name: GetInquiryHistory  # 運営の履歴（任意の問い合わせ）。streamCursor 付き
     signature: GetInquiryHistory(ctx context.Context, authn *auth.Authn, params OperatorHistoryParams) (*HistoryView, error)
@@ -140,6 +140,8 @@ output:
         type: "[]InquirySummaryView"   # { ID, UserID, UpdatedAt, CreatedAt }
       - name: NextCursor
         type: "*InquiryCursor"
+      - name: StreamCursor        # feed stream の現在位置。Items より先に読むため、Items はこれより後の更新を含み得る
+        type: int64
 ```
 
 ## Dependencies
@@ -226,10 +228,13 @@ output:
   tx_required: false
   steps:
     - "authz.Authorize(authn, admin)。拒否は 403"
+    - "ページの Cursor を検証する"
+    - "streamCursor = seqAlloc.Current(feedID)（未採番なら 0）。一覧より先に読む"
     - "inquiryRepo.ListForOperator(cursor, Limit+1)"
     - InquiryListView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
+    - realtime.SequenceAllocator.Current
     - inquiry.Repository.ListForOperator
   errors:
     - ErrPermissionDenied → 403
@@ -276,10 +281,12 @@ output:
   tx_required: false
   steps:
     - "authz.Authorize(authn, admin)"
-    - "ticket = ticketIssuer.Issue(subject=authn.Subject, destination=feedID, scope=inquiry-feed:read)"
+    - "cursor = seqAlloc.Current(feedID)（未採番なら 0）"
+    - "ticket = ticketIssuer.Issue(subject=authn.Subject, destination=feedID, scope=inquiry-feed:read, initialCursor=cursor)。初期位置は発行時点の feed の現在位置"
     - TicketView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
+    - realtime.SequenceAllocator.Current
     - realtime.TicketIssuer.Issue
   errors:
     - ErrPermissionDenied → 403
@@ -328,6 +335,9 @@ output:
   message はすべて commit 済みであり、c より大きいものは除外する——既定の READ COMMITTED（文ごとに snapshot）のままで
   「cursor と messages を同一 snapshot で読んだ」のと等価になる。分離レベルの変更も単一 SQL 化も要らない。クライアントは
   この値を `after` にして接続すれば、History 取得と SSE 接続の間の event を取りこぼさない（親 issue 受入基準）。
+- **一覧の streamCursor。** 一覧は更新される行を読むので、履歴のように `sequence <= cursor` で絞れない。feed の位置を先に
+  読み、取りこぼしを無くす。行が先の通知を既に反映していることがあるので、クライアントは通知を読み直しの合図として扱う。
+  購読には最初のページの値を使い、410・RESYNC の後は一覧を最初から読み直す。
 - **認可の場所。** 利用者は `UserID` で自分の問い合わせに閉じ（構造的に他者の問い合わせへ到達しない）、運営は `authz` で
   admin ロールを判定する。ticket 発行時に認可した subject × destination を Realtime Delivery が保持し、Streamer は認可を
   行わない（[ADR-0074 (query-ticket-stream-authentication)]）。

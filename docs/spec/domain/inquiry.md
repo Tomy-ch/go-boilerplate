@@ -159,7 +159,7 @@ fields:
   signature: ListForOperator(ctx context.Context, params ListParams) ([]*Inquiry, error)
   behavior: |
     運営側の一覧（更新日時の新しい順、keyset ページネーション: updatedAt desc, id desc）。読み取り専用。
-    一覧は問い合わせ集約の行だけで組み立て、メッセージ本文は含めない（最新メッセージの要約は operator feed の event が運ぶ）。
+    一覧は問い合わせ集約の行だけで組み立て、メッセージ本文は含めない（operator feed の event も本文を運ばない。本文は履歴で読む）。
 
 # メッセージは集約の内側にあるため、その読み書きも同じ Repository が担う。
 # メッセージが親への逆参照を持たない結果として、inquiryID は引数で受け取る。
