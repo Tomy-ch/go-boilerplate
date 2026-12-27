@@ -172,7 +172,7 @@ func rememberingStore(t *testing.T) *mock_idempotency.MockStore {
 	return store
 }
 
-// purchaseWithKey は、userID の購入を同じキーと本文で path へ送ります。購入が実行されれば、応答の code は code になります。
+// purchaseWithKey は、userID の購入を同じキーと本文で path へ送ります。購入が実行されれば、応答の code は code になります。code が空なら、購入が実行された時点で失敗します。
 func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uuid.UUID, code, path string) *http.Response {
 	t.Helper()
 
@@ -185,6 +185,7 @@ func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uui
 	checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 			return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
+				assert.NotEmpty(t, code, "再送で購入を実行してはならない")
 				return checkoutuc.PurchaseView{Purchase: view}, nil
 			})
 		},
@@ -285,7 +286,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			other := uuidtestkit.NewTestFromSalt(t, "purchase_other")
 
 			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
-			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "second", "/v1/purchases"), "first")
+			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "", "/v1/purchases"), "first")
 			requirePurchaseCode(t, purchaseWithKey(t, store, other, "other", "/v1/purchases"), "other")
 		})
 
@@ -431,7 +432,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
 
 			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
-			actual := purchaseWithKey(t, store, owner, "second", "/v1/purchases?displayCurrency=JPY")
+			actual := purchaseWithKey(t, store, owner, "", "/v1/purchases?displayCurrency=JPY")
 			errResp := AssertErrorResponseBody(t, actual, http.StatusUnprocessableEntity)
 			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
 		})
