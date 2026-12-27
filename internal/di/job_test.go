@@ -198,7 +198,7 @@ func Test_newJobFuncs(t *testing.T) {
 	// newRun は、本物の Fx とジョブの起動フックをつなぎ、job コマンドと同じ流れで動かす関数を返します。
 	// before と after は起動フックの前と後に、closeDependency は停止で呼ばれます。
 	newRun := func(
-		t *testing.T, before, after func(), execute func(context.Context) error, closeDependency func(context.Context) error,
+		t *testing.T, before, after func(), execute, closeDependency func(context.Context) error,
 	) func(context.Context) error {
 		t.Helper()
 

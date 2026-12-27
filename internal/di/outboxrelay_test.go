@@ -77,7 +77,6 @@ func TestNewOutboxRelayApp(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		//nolint:paralleltest // t.Setenv を使用するため並列化不可
 		t.Run("渡した猶予が始まっていれば、配送を始めずにその理由で起動をやめる", func(t *testing.T) {
 			t.Setenv("OUTBOX_PUBLISHER", "http")
 			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
