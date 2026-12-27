@@ -257,6 +257,9 @@ type PurchaseStatusRef struct {
 // PurchaseCodeParam Example: 0190b0d4-7b1a-7c2e-9f3a-1b2c3d4e5f60
 type PurchaseCodeParam = string
 
+// BadRequest400 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type BadRequest400 = ErrorResponse
+
 // InternalServerError500 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type InternalServerError500 = ErrorResponse
 

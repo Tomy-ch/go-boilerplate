@@ -61,6 +61,7 @@ func TestV1InquiriesDetailMessages_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodGet, inquiryDetailMessagesPath(t), nil, headers)
 
 			require.Equal(t, http.StatusOK, actual.StatusCode)
+			assertStreamCursor(t, actual, "0")
 			AssertJSONResponseType[gen.InquiryHistoryResponse](t, actual)
 			assert.Equal(t, inquiryID, captured.InquiryID)
 		})

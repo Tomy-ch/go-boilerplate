@@ -140,10 +140,10 @@ Provides migration, seed insertion, DML merge, schema generation, DB initializat
 | `make db-init-local` | Initializes the owned local database. | Executes `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed`. |
 | `make db-init-test` | Initializes the owned test database. | Executes `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed`. |
 | `make db-reinit` | Rebuilds the database named by `DB`: `db-drop-tables` → `db-migrate-up` → `db-seed`. | Does not go through `migrate-down`, so it recovers a database whose migration history no longer matches this branch. |
-| `make db-local-reinit` | Rebuilds the shared `local` database that way, then runs `realtime-reset`. | `DB=$(DB_LOCAL)`. |
-| `make db-test-reinit` | Rebuilds the shared `test` database that way. | `DB=$(DB_TEST)`. |
+| `make db-local-reinit` | Rebuilds the `local` database this checkout owns that way, then runs `realtime-reset`. | Uses `$(DB_LOCAL)`. A `DB` that names another database is refused, not ignored; the same goes for every `db-local-*` / `db-test-*` target. |
+| `make db-test-reinit` | Rebuilds the `test` database this checkout owns that way. | Uses `$(DB_TEST)`. |
 | `make db-drop-tables` | Drops every table in `public`, keeping extensions. | Feeds `database/maintenance/drop-all-tables.sql` to `psql` with `ON_ERROR_STOP=1`. For maintenance where `migrate-down` cannot be used. Requires a database owner. |
-| `make require-db-owner` | Verifies that this checkout owns a database. | Prerequisite of every target that resolves a database name. Fails in a linked worktree that holds no DB slot, instead of falling back to the main checkout's `local` / `test` — see `docs/maintenance/db-worktree-pool.md`. The decision lives in `internal/cli/dbslot`: a missing `git` executable and a directory that is no repository both pass through, while a repository whose layout `git` will not report fails. |
+| `make require-db-owner` | Verifies that this checkout owns a database. | Prerequisite of every target that resolves a database name. Fails in a linked worktree that holds no DB slot, instead of falling back to the main checkout's `local` / `test` — see `docs/maintenance/db-worktree-pool.md`. The decision lives in `internal/cli/dbslot`: a directory that is no repository passes through, while a repository fails when `git` is not installed or will not report its layout. The targets that take `DB` also check that name inside their recipes, right before they write. Refuses `make -i`, which would carry on past a failed check. |
 
 ### DB migration related
 
@@ -154,7 +154,7 @@ Provides migration, seed insertion, DML merge, schema generation, DB initializat
 | `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/lint/migration-lint`. |
 | `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/lint/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
 | `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/lint/migration-lint`. |
-| `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example: `make db-migrate-up DB=local` |
+| `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example, in a main checkout without a slot: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | Applies the given number of migrations relative to the current position. | Example: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | Downgrades all migrations to the initial state. | None |
 | `make db-migrate-down-<steps> DB=<database>` | Rolls back the given number of migrations. | None |
@@ -233,9 +233,9 @@ invariants live in [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make slot-acquire` | Leases a DB slot and rebuilds the databases it hands out. | Runs `go run ./cmd/ db-slot acquire`, then `db-reinit` once per slot database. The two rebuilds are separate `make` invocations on purpose: they share the `db-reinit` prerequisite, so a single invocation would run it once and leave the second database untouched. |
+| `make slot-acquire` | Leases a DB slot and rebuilds the databases it hands out. | Runs `go run ./cmd/ db-slot acquire`, then `db-reinit` once per slot database. The two rebuilds are separate `make` invocations on purpose: `make` runs a target once per invocation, so a single one would run `db-reinit` once and leave the second database untouched. |
 | `make slot-free` | Releases the held slot only, leaving the worktree in place. | The databases are kept, so re-acquiring is warm. |
-| `make slot-release` | Retires the worktree: stops the app and removes its local images, frees the slot, then removes the worktree, in that order. | Refuses to run in the main checkout — it compares `--git-dir` against `--git-common-dir` and exits non-zero when they match. |
+| `make slot-release` | Retires the worktree: stops the app and removes its local images, frees the slot, then removes the worktree, in that order. | Runs only in a linked worktree, as `db-slot env` reports it. When the release fails or its stop reaches the time limit, the worktree is not removed. |
 | `make slot-status` | Shows what the slot pool is currently holding. | Useful after a failed `slot-acquire`, where the lease often succeeded even though the rebuild did not. |
 
 ## `.makefiles/sql` group
@@ -336,7 +336,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | Variable | Default | Description |
 | --- | --- | --- |
 | `INFRA_PROJECT` | `gobp-shared` | Fixed compose project holding the single shared infra instance. |
-| `APP_PROJECT` | `gobp-app-$(notdir $(CURDIR))` | Per-checkout compose project for the app layer. Becomes `SERVE_PROJECT` (`gobp-wt-N`) when a DB slot is held. |
+| `APP_PROJECT` | `gobp-app-<directory name>` in a main checkout without a DB slot | Per-checkout compose project for the app layer, resolved by `db-slot env`. `gobp-wt-N` while a DB slot is held; empty in a linked worktree without one, where `COMPOSE_APP` stops. |
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | Services that can only run on fixed ports, hence shared. |
 | `APP_SERVICES` | `api_server mock_auth_server` | Services started per checkout. |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | Compose invocation for the infra layer. |

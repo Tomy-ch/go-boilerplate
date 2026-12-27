@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/instancelease"
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -39,7 +40,7 @@ func RealtimeCleanupModule() fx.Option {
 func provideOrphanSweeperFactory(
 	cfg *config.RealtimeConfig,
 	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	clk clock.Clock,
 	tf observability.TracerFactory,
 ) orphancleanup.SweeperFactory {

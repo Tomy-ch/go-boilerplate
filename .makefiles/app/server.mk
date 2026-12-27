@@ -23,7 +23,7 @@
 # ここで作り直してしまう（garage_init の depends_on は garage のみ）。稼働は直前行の --wait が
 # 保証済み。
 infra-up:
-	@echo "🔄 共有インフラを起動します... (project=$(INFRA_PROJECT))"
+	@$(refuse_ignored_errors)echo "🔄 共有インフラを起動します... (project=$(INFRA_PROJECT))"
 	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) $(INFRA_SERVICES)
 	@$(COMPOSE_INFRA) --profile development run --rm --build --no-deps -T garage_init > /dev/null
 	@echo "✅ 共有インフラが起動しています。Grafana: http://localhost:3000"
@@ -83,9 +83,9 @@ app-up: require-db-owner
 	}
 
 serve-stop:
-	@$(DB_SLOT_ENV); echo "🛑 app コンテナを停止します... (project=$$APP_PROJECT)"
-	@$(COMPOSE_APP) down
-	@echo "✅ app コンテナを停止しました（共有インフラは稼働したままです）。"
+	@$(refuse_ignored_errors)echo "🛑 この checkout の app コンテナを停止します..."
+	@go run ./cmd/ db-slot stop
+	@echo "✅ この checkout の app コンテナは動いていません（共有インフラは稼働したままです）。"
 
 # tools profile は database / garage も含むため、INFRA_NO_RECREATE を落とすと make tools が
 # 共有インフラの再作成経路として残る（理由は infra-up 参照）。

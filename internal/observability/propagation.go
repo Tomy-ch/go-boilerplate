@@ -15,6 +15,14 @@ const maxTraceStateBytes = 512
 // traceContextPropagator は、traceparent/tracestate のみを伝搬する propagator です（Baggage を含まない）。
 var traceContextPropagator propagation.TextMapPropagator = propagation.TraceContext{}
 
+// NewTextMapPropagator は、W3C TraceContext + Baggage の複合 propagator を返します。
+func NewTextMapPropagator() propagation.TextMapPropagator {
+	return propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	)
+}
+
 // ExtractFromCarrier は、attrs（traceparent 等）からグローバル伝播器で trace context を継続します。
 // producer → consumer → handler を 1 trace に繋ぐための公開ヘルパです。
 func ExtractFromCarrier(ctx context.Context, attrs map[string]string) context.Context {

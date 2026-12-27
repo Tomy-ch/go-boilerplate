@@ -92,6 +92,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 
 }
 
+type BadRequest400JSONResponse ErrorResponse
+
 type InternalServerError500JSONResponse ErrorResponse
 
 type MethodNotAllowed405JSONResponse ErrorResponse
@@ -120,6 +122,20 @@ func (response GetPurchasesDetail200JSONResponse) VisitGetPurchasesDetailRespons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPurchasesDetail400JSONResponse struct{ BadRequest400JSONResponse }
+
+func (response GetPurchasesDetail400JSONResponse) VisitGetPurchasesDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequest400JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }

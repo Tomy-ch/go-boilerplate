@@ -1,5 +1,5 @@
 {
-  "baseCommit": "100413b57dd5",
+  "baseCommit": "15b647ec32c6",
   "source": "database/dml/**/*.sql",
   "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
   "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
@@ -344,6 +344,13 @@
     {
       "file": "database/dml/repository/inquiry/insert_inquiry.sql",
       "name": "CreateInquiryIfAbsent",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/lock_inquiry_by_id.sql",
+      "name": "LockInquiryByID",
       "kind": ":one",
       "area": "repository",
       "category": "M1"

@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-27
 deciders: [maintainers]
 tags: [config]
 ---
@@ -19,15 +19,15 @@ accepted
 
 ## 決定
 
-各サブシステムは `internal/config/envspec.go` に独自の**型付き構造体**を持ち、ルートの `Loader` 構造体はすべてのサブシステムを対応する `envPrefix` タグとともに名前付きフィールドとして埋め込む。環境変数名は `{SUBSYSTEM}_{NAME}` の `UPPER_SNAKE_CASE` に従う。
+各サブシステムは `internal/config/envspec.go` に独自の**非公開の型付き構造体**を持ち、ルートの `Loader` 構造体はすべてのサブシステムを対応する `envPrefix` タグとともに名前付きフィールドとして埋め込む。環境変数名は `{SUBSYSTEM}_{NAME}` の `UPPER_SNAKE_CASE` に従う。
 
 `internal/config/envspec.go` のルート `Loader` は、各サブシステムを `envPrefix` タグ付きの名前付きフィールドとして埋め込む。構造のイメージ:
 
 ```go
 // 省略形 — サブシステムの完全な一覧は internal/config/envspec.go を参照。
 type Loader struct {
-    OS     OperatingSystem `envPrefix:"OS_"`
-    Server Server          `envPrefix:"SERVER_"`
+    OS     operatingSystemEnv `envPrefix:"OS_"`
+    Server serverEnv          `envPrefix:"SERVER_"`
     // … サブシステムごとに 1 フィールド
 }
 ```
@@ -36,7 +36,7 @@ type Loader struct {
 
 `env.ParseAs[Loader]()`（`github.com/caarlos0/env/v11` 経由）がプレフィックス付きの環境変数を自動的に対応する型付き構造体フィールドにマッピングする。
 
-ロード後、`config.New()` は `Loader` を内部の `Config` 型に変換し、各コンポーネントが必要なフィールドのみを受け取れるよう、スコープを絞った SubConfig プロバイダー（`NewServerConfig`、`NewDatabaseConfig` など）を公開する。
+ロード後、`config.New()` は `Loader` から内部の `Config` 型を組み立てる。SubConfig は自分のサブシステムの入力の構造体を非公開のフィールドに持ち、getter はそこから読む。解析した CIDR のように変換が要る値だけを別に持つ。スコープを絞った SubConfig プロバイダー（`NewServerConfig`、`NewDatabaseConfig` など）が、各コンポーネントに必要なフィールドだけを渡す。
 
 ## 影響
 
@@ -60,6 +60,10 @@ type Loader struct {
 ### サブシステムごとに 1 ファイル
 
 サブシステムごとに個別の `envspec_*.go` ファイルを用意し、それぞれが独自の `ParseAs` 呼び出しを持つ。却下: 複数の解析パスにより、単一の検証済み `Loader` の利点が失われ、検証前の手動集約が必要になる。
+
+### 入力の構造体を公開し、項目を 1 つずつ写す
+
+各サブシステムの入力の構造体を公開し、項目を 1 つずつ別の完成した構造体へ写す。却下: 設定を 1 つ足すたびに 2 回書くことになり、同じ型の項目を取り違えてもコンパイルが通る。さらに、パッケージの外で使わない型まで公開の API になる。
 
 ## 補足
 

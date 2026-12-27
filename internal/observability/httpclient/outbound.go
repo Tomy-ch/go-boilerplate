@@ -1,12 +1,13 @@
-package observability
+package httpclient
 
 import (
 	"net/http"
 
+	"go-boilerplate/internal/observability"
+
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
-// maxOutboundRedirects は、追従を許す最大リダイレクト回数です。
 const maxOutboundRedirects = 10
 
 // OutboundHTTPClient は、SSRF ガード付き transport を持つ外部 SDK 向けの HTTP クライアントです。
@@ -76,7 +77,7 @@ func limitedRedirectForOutbound(req *http.Request, via []*http.Request) error {
 // 依らず効くため、この経路でも link-local は拒否されます。
 func NewDisabledOutboundHTTPClient(allowPrivateNetwork bool) *OutboundHTTPClient {
 	return NewOutboundHTTPClient(
-		NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()),
+		NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()),
 		allowPrivateNetwork,
 	)
 }

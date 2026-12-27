@@ -37,8 +37,8 @@ The engine is **completed against the in-memory fake** (`internal/usecase/bounda
 - A5: After a Permanent failure, acknowledge only after the configured `FailureHandler` succeeds. With no handler, leave the message unacknowledged for broker redrive. Fatal stops the engine.
 - A6: a single message's panic is recovered and does not take down the engine.
 - B1/B2/B3: concurrency cap / in-flight cap / `PartitionKey` serialization.
-- B4: circuit breaker (Open pauses intake; Half-open recovers).
-- SIGTERM/SIGINT drains in-flight; unfinished messages are not `Ack`ed (redelivered).
+- B4: circuit breaker (Open pauses intake; Half-open recovers when every probe succeeds — see [worker.md](../../../docs/design/worker.md) §2.2).
+- SIGTERM/SIGINT stops intake, attempts a zero-delay `Nack` for messages not started yet (after the poll loop and any earlier message with the same key), and lets running handlers finish and settle until `DrainTimeout`. No settle call is started after that; unsettled messages may be redelivered.
 - D1–D3: traceparent continuation / engine-owned metrics / structured logs.
 
 ## Files

@@ -11,9 +11,9 @@ import (
 func localSignInLoader() Loader {
 	issuerKeysEndpoint := url.URL{Scheme: "http", Host: "mock_auth_server:4000", Path: "/default/jwks"}
 	return Loader{
-		App:      Application{Env: EnvLocal, Mode: DevelopmentMode},
-		Auth:     Auth{Issuer: "http://localhost:2014/default", Audience: "go-boilerplate-api", AllowedAlgorithms: []string{"RS256"}},
-		Endpoint: Endpoint{JWKS: issuerKeysEndpoint.String()},
+		App:      applicationEnv{Env: EnvLocal, Mode: DevelopmentMode},
+		Auth:     authEnv{Issuer: "http://localhost:2014/default", Audience: "go-boilerplate-api", AllowedAlgorithms: []string{"RS256"}},
+		Endpoint: endpointEnv{JWKS: issuerKeysEndpoint.String()},
 		LocalSignIn: localSignInEnv{
 			Enabled: true, ContainerListen: true, TLSCertificate: "server.pem", TLSKey: "server-key.pem",
 			BFFPublicKey: "bff-public.pem", MockIssuerPort: 2014, FixtureInput: "test-input",

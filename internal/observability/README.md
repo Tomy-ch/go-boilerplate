@@ -17,15 +17,15 @@ Primary purposes:
 ## Configuration boundary (typed config, vendor-neutral OTLP)
 
 This package wires only the **vendor-neutral OTLP plumbing**. The signal toggles and the
-export destination are modeled in the typed `config.ObservabilityConfig`, populated from
-`OBS_`-prefixed environment variables:
+protocol are modeled in the typed `config.ObservabilityConfig` (`OBS_`-prefixed environment
+variables), and the export destination in `config.EndpointConfig` (`ENDPOINT_OTLP`):
 
 | Env | Purpose |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable) |
+| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable; anything else is a startup error) |
 | `OBS_METRICS_EXPORTER` | Enable metric export (same convention) |
 | `OBS_LOGS_EXPORTER` | Enable log export via the otelzap bridge (same convention) |
-| `ENDPOINT_OTLP` | OTLP endpoint URL (Collector / Agent sidecar); used only when a signal is enabled |
+| `ENDPOINT_OTLP` | Base URL of the Collector / Agent sidecar (`http(s)://host[:port][/path]`); required when a signal is enabled, ignored otherwise |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf` (default) or `grpc` |
 
 Each signal is gated **independently**: `TracesEnabled()` / `MetricsEnabled()` /
@@ -36,10 +36,21 @@ periodic reader / runtime-metrics collector) runs — so local development needs
 configuration and no DI swapping.
 
 > **Important:** the export transport is **OTLP only** (there is no console exporter). The
-> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP the per-signal path
-> (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended automatically when the URL has no
-> path. Setting the endpoint **alone does not enable export** — staging / prod must also set
+> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP it is the
+> base URL, and the per-signal path (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended to
+> whatever path it carries. Setting the endpoint **alone does not enable export** — staging / prod must also set
 > the matching `OBS_*_EXPORTER=otlp`.
+
+An enabled signal whose settings cannot export stops startup: an exporter value other than
+`otlp`, `none` or empty, an unknown protocol, an endpoint that is empty or not an `http(s)://` URL (for `grpc` too,
+so `host:4317` and `unix://` are rejected), a port outside 1-65535, a user name, password, query or
+fragment in the URL (the SDK drops them, so authentication belongs in the Collector), or an HTTP
+endpoint that already ends in a per-signal path. Such a process would otherwise run while its
+telemetry is lost or, when the endpoint is empty or cannot be parsed, goes to
+`OTEL_EXPORTER_OTLP_*` or `localhost`. All enabled signals are checked before the first provider is
+built, so the check covers every process that includes the providers and leaves `migrate` alone. The error names the variable and the
+accepted values, never the configured value, because the URL can carry credentials. A Collector
+that is merely unreachable does not stop startup.
 
 Vendor specifics (Grafana / Datadog / New Relic) live in that Collector, not here.
 
@@ -78,13 +89,13 @@ Roles of each component:
 |`ProvideTracerProvider` / `ProvideMeterProvider`|Adapters exposing the concrete providers as the `trace.TracerProvider` / `metric.MeterProvider` interfaces (in `provider.go`)|
 |`NewPgxTracer`|`otelpgx` tracer for DB spans + metrics, with connection details suppressed (in `pgx_tracer.go`)|
 |`LayerTracer.StartWithLink`|A span whose parent is the caller but whose **link** is the trace carried in a `map[string]string`; for work that happens later and elsewhere than the trace that caused it (SSE delivery, replay)|
-|`NewHTTPClientTransport`|SSRF-guarded, instrumented outbound HTTP transport (in `http_client_transport.go`)|
 |`propagation.go`|Cross-service / cross-carrier trace propagation (`ExtractFromCarrier` / `InjectTraceContextToCarrier`)|
 |`TracerFactory`|Generate tracers per layer|
 |`LayerTracer`|Per-layer span emission (spans only — it does not write log lines itself)|
 |`helper.go`|Read IDs from the span in a Context (`SpanIDFromContext` / `NewTraceExtractor`)|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`httpclient/`|SSRF-guarded, instrumented outbound HTTP transport, and the client for external SDKs ([README](httpclient/README.md))|
 |`metrics/`|OTel meter instruments of each subsystem, and the Prometheus collectors ([README](metrics/README.md))|
 |`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
@@ -303,14 +314,10 @@ defer cleanup()
 
 Uses an actual `sdktrace.TracerProvider` to generate a valid span, making it suitable for testing code that reads the span from the Context, such as `SpanIDFromContext`.
 
-### Transport test helpers
+### Helpers of the subpackages
 
-The helpers for the metrics sets are in [`metrics/`](metrics/README.md#test-support).
-
-|Function|Description|
-|---|---|
-|`NewNoopHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard disabled (allows loopback / httptest targets)|
-|`NewGuardedHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard left **enabled**, for tests that assert the guard itself|
+The helpers for the metrics sets are in [`metrics/`](metrics/README.md#test-support), and those for the
+outbound HTTP transport in [`httpclient/`](httpclient/README.md#test-support).
 
 ## Design Policy
 
@@ -373,7 +380,7 @@ the first candidate** to drop, while the **usecase / infra spans are worth retai
 `propagation.go` carries the W3C trace context across service and carrier boundaries so a
 producer → relay → consumer chain forms a single trace.
 
-- `NewTextMapPropagator` (in `provider.go`) — the composite W3C `TraceContext` + `Baggage`
+- `NewTextMapPropagator` (in `propagation.go`) — the composite W3C `TraceContext` + `Baggage`
   propagator that `NewTracerProvider` registers globally via `otel.SetTextMapPropagator`.
 - `ExtractFromCarrier(ctx, attrs)` — continues a trace from a `map[string]string` carrier
   (e.g. message attributes / headers) using the **global** propagator. Returns `ctx`
@@ -386,21 +393,8 @@ producer → relay → consumer chain forms a single trace.
 
 ## Outbound HTTP Client Transport
 
-`http_client_transport.go` provides the instrumented, SSRF-guarded transport used by the
-outbound HTTP client substrate.
-
-- `NewHTTPClientTransport(tp, propagator)` — wraps a base `http.Transport` with an `otelhttp`
-  layer (automatic client spans) plus a dial-time SSRF guard. `RoundTripper()` exposes the
-  underlying `http.RoundTripper`.
-- **SSRF guard** — validates the *resolved* destination IP at dial time (so DNS-rebinding is
-  also caught): link-local / metadata, unspecified, and reserved / bogon ranges are **always**
-  blocked; loopback / private / CGNAT (`100.64.0.0/10`) are blocked **unless** explicitly
-  allowed.
-- `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
-  `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to
-  untrusted downstreams with `false`).
-- `ContextWithAllowPrivateNetwork(ctx, allowed)` — per-call toggle allowing private / loopback
-  destinations (default is deny).
+The instrumented, SSRF-guarded transport used by the outbound HTTP client substrate is in
+[`httpclient/`](httpclient/README.md).
 
 ## Metrics
 
@@ -457,14 +451,11 @@ If necessary, apply **masking processing**.
 
 ## Test Strategy
 
-Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector.
+Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector. The one exception is the destination an exporter is built with, which only a real request shows: those tests send to the local receiver `testkit.NewOTLPReceiver`.
 
 - **Metrics through a manual reader** — build an `sdkmetric.NewMeterProvider` with `sdkmetric.NewManualReader`, exercise the subject, then collect and assert over `metricdata`: the instrument name, the data point value, and the attribute set. Asserting only that recording did not error leaves a wrong metric name or a wrong label undetected, and those are the failures that break a dashboard.
 - **Spans through a syncing tracer provider** — build an `sdktrace.NewTracerProvider` with `sdktrace.WithSyncer` over an in-memory recorder and assert the span name, attributes, and parent linkage on the resulting `sdktrace.ReadOnlySpan`.
 - **Attribute cardinality is part of the contract** — where the design bounds a label set, assert that an unbounded input (a raw path, an ID) does not reach the attribute. A cardinality regression is invisible locally and expensive in production.
-- **Redaction vs propagation** — the outbound HTTP transport redacts secrets from the span while leaving the actual request untouched. Assert **both** halves in the same test; asserting only the redaction cannot distinguish it from having mangled the request.
-- **Conditional propagator** — the two directions are not symmetric, and the asymmetry is the contract: `Inject` branches on the flag (suppressed only when it is explicitly false) and needs both sides asserted, because the suppressed branch is the one that silently drops trace continuity; `Extract` delegates unconditionally, so assert the delegation rather than inventing a second branch for it.
-
 - **Where an instrumentation is *called* is the caller's test, not `metrics/`'s** — `metrics/` owns that an instrument exists, is named correctly, and carries the right attribute set. Whether a given call site records at the right moment, with the right label, and not at all on the paths that must stay silent is a contract of the layer holding the call, so it is asserted there with `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` of `metrics/` rather than deferred to an integration test. An integration test observes the aggregate and cannot distinguish a missing call from one made with the wrong label.
 
 Two neighbouring sections govern the rest and must not be duplicated here: the helpers this package offers other layers are in [Test Support](#test-support), and the approved uncovered branches — plus the sign-off rule for adding one — are in [Test coverage exception (extraordinary measure)](#test-coverage-exception-extraordinary-measure).

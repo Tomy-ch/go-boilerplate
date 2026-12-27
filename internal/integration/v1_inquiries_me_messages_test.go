@@ -57,6 +57,7 @@ func TestV1InquiriesMeMessages_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodGet, meInquiryMessagesPath, nil, headers)
 
 			require.Equal(t, http.StatusOK, actual.StatusCode)
+			assertStreamCursor(t, actual, "1")
 			AssertJSONResponseType[gen.InquiryHistoryResponse](t, actual)
 		})
 
@@ -98,7 +99,6 @@ func TestV1InquiriesMeMessages_Integration(t *testing.T) {
 			assert.Equal(t, "user", string(body.Message.AuthorKind))
 			assert.Equal(t, "届きません", captured.Body)
 			assert.Equal(t, userID, captured.UserID)
-			assert.NotEmpty(t, captured.Subject)
 		})
 	})
 

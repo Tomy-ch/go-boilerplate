@@ -140,10 +140,10 @@ DB 操作全般を扱うターゲット群です。
 | `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` を実行します。 |
 | `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
 | `make db-reinit` | `DB` が指すデータベースを `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
-| `make db-local-reinit` | 共有 `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `DB=$(DB_LOCAL)`。 |
-| `make db-test-reinit` | 共有 `test` データベースを同じ手順で再構築します。 | `DB=$(DB_TEST)`。 |
+| `make db-local-reinit` | この checkout が所有する `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `$(DB_LOCAL)` を使います。別のデータベースを指す `DB` は、無視せず断ります。`db-local-*` / `db-test-*` のすべてで同じです。 |
+| `make db-test-reinit` | この checkout が所有する `test` データベースを同じ手順で再構築します。 | `$(DB_TEST)` を使います。 |
 | `make db-drop-tables` | `public` の全テーブルを削除します（拡張は残します）。 | `database/maintenance/drop-all-tables.sql` を `ON_ERROR_STOP=1` 付きの `psql` へ流します。`migrate-down` が使えない状況の保守用です。データベースの所有を必要とします。 |
-| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git 実行ファイルが無い場合と git リポジトリでない場合は素通り、git リポジトリではあるのに構成を読み取れない場合は失敗します。 |
+| `make require-db-owner` | この checkout が所有するデータベースがあることを検証します。 | データベース名を解決する全ターゲットの前提条件です。DB スロットを持たないリンク worktree では、主 checkout の `local` / `test` へフォールバックせず失敗します。`docs/maintenance/db-worktree-pool.ja.md` を参照。判定の実体は `internal/cli/dbslot` にあり、git リポジトリでない場合は素通り、git リポジトリなのに git 実行ファイルが無いか構成を読み取れない場合は失敗します。`DB` を受け取るターゲットは、レシピの中でも、書き込みの直前にその名前を確かめます。確認の失敗を無視して進む `make -i` は断ります。 |
 
 ### DB マイグレーション関連
 
@@ -154,7 +154,7 @@ DB 操作全般を扱うターゲット群です。
 | `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。 |
 | `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
 | `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。 |
-| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | 例: `make db-migrate-up DB=local` |
+| `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | スロットの無い主 checkout での例: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | 指定した DB に対して、現在位置から指定段数だけマイグレーションを適用します。 | 例: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | 指定した DB に対して、全マイグレーションを初期状態までダウングレードします。 | なし |
 | `make db-migrate-down-<steps> DB=<database>` | 指定した DB に対して、指定段数だけダウングレードします。 | なし |
@@ -230,9 +230,9 @@ make merge-dml-core type="repository" work-dir="/app"
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。両者は `db-reinit` という共通の前提条件を持つため、1 回の呼び出しにまとめると `db-reinit` が一度しか実行されず、2 つ目のデータベースが手つかずで残ります。 |
+| `make slot-acquire` | DB スロットを取得し、貸与されたデータベースを作り直します。 | `go run ./cmd/ db-slot acquire` を実行したのち、スロットのデータベースごとに `db-reinit` を呼びます。2 回の再構築を別々の `make` 呼び出しに分けているのは意図的です。`make` は 1 回の呼び出しの中で同じターゲットを一度しか実行しないため、まとめると `db-reinit` が一度しか走らず、2 つ目のデータベースが手つかずで残ります。 |
 | `make slot-free` | 保持中のスロットだけを解放します。worktree は残します。 | データベースは保持されるため、取り直しは warm な状態から始まります。 |
-| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | 主 checkout では実行を拒否します。`--git-dir` と `--git-common-dir` を比較し、一致する場合は非ゼロで終了します。 |
+| `make slot-release` | worktree を撤収します。app の停止とローカルイメージの削除 → スロット解放 → worktree 削除の順で実行します。 | `db-slot env` がリンク worktree と答えたときだけ実行します。解放に失敗したか、停止が時間の上限に達したときは、worktree を削除しません。 |
 | `make slot-status` | スロットプールの現在の占有状況を表示します。 | `slot-acquire` が失敗した後に有用です。再構築が失敗していても、貸与自体は成功していることが多いためです。 |
 
 ## `.makefiles/sql` 系
@@ -333,7 +333,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | 変数 | 既定 | 説明 |
 | --- | --- | --- |
 | `INFRA_PROJECT` | `gobp-shared` | 共有インフラの唯一のインスタンスを置く固定 compose プロジェクト。 |
-| `APP_PROJECT` | `gobp-app-$(notdir $(CURDIR))` | app 層の checkout 毎 compose プロジェクト。DB スロット保持時は `SERVE_PROJECT`（`gobp-wt-N`）になります。 |
+| `APP_PROJECT` | DB スロットの無い主 checkout では `gobp-app-<ディレクトリ名>` | app 層の checkout 毎 compose プロジェクト。`db-slot env` が解決します。DB スロット保持時は `gobp-wt-N`、スロットの無いリンク worktree では空になり、`COMPOSE_APP` が止まります。 |
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | 固定ポートでしか動けないため共有するサービス。 |
 | `APP_SERVICES` | `api_server mock_auth_server` | checkout 毎に起動するサービス。 |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | infra 層向けの compose 呼び出し。 |

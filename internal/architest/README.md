@@ -69,3 +69,6 @@ reads to know what that payload promised.
   permanently red. Decide it per check by asking whether the set is non-empty *after* removal, never by
   copying a canary from a sibling: the sets differ, and a canary that is correct for routes is wrong for
   request bodies. Where the set can legitimately empty, the companion scan-logic tests are the guard.
+  When the subject also leaves a textual trace, a canary can compare against that trace instead of a
+  fixed expectation: `TestOpenAPIResponseDeclaration` fails when `openapi/paths` mentions a shared
+  component yet no operation is detected as using it, and passes when both are empty.

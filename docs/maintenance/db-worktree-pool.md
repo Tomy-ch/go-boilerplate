@@ -22,8 +22,8 @@ worktree that takes none owns *no database* — it does not fall back to the def
 
 | Who | Owns |
 | --- | --- |
-| main checkout | `local` / `test` / `gen_schema` |
-| worktree holding slot N | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
+| main checkout holding no slot | `local` / `test` / `gen_schema` |
+| any checkout holding slot N | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
 | worktree holding no slot | nothing — targets that touch a database fail |
 
 Falling back to the defaults would put the main checkout's databases under two owners, and it would
@@ -34,11 +34,25 @@ that resolves a database name — `db-migrate-*` / `db-seed` / `db-drop-tables` 
 `dump-schema`, plus `make go-test` / `go-test-cached` / `gen-test-repo` (a host-run `go test` reads
 `DB_NAME_TEST`) and `make serve` / `serve-build` / `serve-build-clean` (the app container reads
 the resolved `DB_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
-`git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The cases
-where `git` cannot answer at all are not treated alike: no `git` executable (the tool-runner
-containers) and no repository both pass through, since neither can be a worktree, while a directory
-that *is* a repository whose layout `git` will not report fails instead — a worktree cannot be ruled
-out there, and falling back silently is precisely what this guard exists to prevent.
+`git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The exception
+is a `.gobp-db-slot` that disagrees with the lease — it declares databases this checkout holds no lease
+for, or names other than those of the leased slot. The check then fails in the main checkout too,
+because `make` takes the database names from that file. The cases where `git` cannot answer at all are
+not treated alike: a directory that is no repository passes through, since it cannot be a worktree,
+while a directory that *is* a repository fails when `git` is not installed or will not report its
+layout — a worktree cannot be ruled out there, and falling back silently is precisely what this guard
+exists to prevent. `db-migrate-ci-down` and `db-migrate-ci-down-%` also run in the tool-runner
+containers, which have no `git`. The target that starts the container makes the check first and only
+then passes `--allow-no-git` into it; called directly on a host, the two fail without `git` like the
+rest.
+
+The targets that take `DB` also pass that name to the check, inside the recipe, and stop unless it is
+one of the databases this checkout owns. A prerequisite runs once per `make` invocation and `make`
+fixes `DB_LOCAL` / `DB_TEST` when it starts, so in `make slot-free db-local-reinit` neither would
+notice that the slot has changed. Run `slot-*` and the database targets as separate `make`
+invocations. This covers the ordinary development targets, `db-migrate-ci-down` and
+`db-migrate-ci-down-%`. `db-migrate-ci-up`, `db-seed-ci` and a direct `go run ./cmd/` take whatever
+name they are given, because CI brings its own database.
 
 The consequence to know about: in a worktree, `make go-test` fails until you run `make slot-acquire`.
 That is the point — before this guard it quietly ran against the shared `test` database.
@@ -50,11 +64,12 @@ That is the point — before this guard it quietly ran against the shared `test`
   explicit fixed name. `make infra-up` starts it; `make serve` / `make job` / `make worker` also call
   it idempotently first. Idempotent here means non-destructive too: an already-running container is
   left alone rather than re-created (see Caveats).
-- **app layer** = `APP_PROJECT`: `gobp-app-<directory name>` when no slot is held, `gobp-wt-N` when
-  one is. `docker-compose.attach.yaml` is overlaid so the shared infra is reached through
+- **app layer** = `APP_PROJECT`: `gobp-app-<directory name>` in a main checkout that holds no slot,
+  `gobp-wt-N` when one is held. `docker-compose.attach.yaml` is overlaid so the shared infra is reached through
   `host.docker.internal` on its host-published ports (`DB_HOST` / `ENDPOINT_OTLP` /
   `ENDPOINT_OBJECT_STORAGE` are overridden as runtime env; `loader.go` gives runtime env priority
-  over `env/.env`).
+  over `env/.env`). A linked worktree that holds no slot has no app project, because `make serve`
+  refuses to start one there.
 - **slot N** = the database-name pair `wt<N>_local` / `wt<N>_test` inside the shared DB (MAX 12 by
   default = wt1–wt12), plus the throwaway `gen_schema_wt<N>` that schema generation rebuilds.
   Acquiring a slot is an **opt-in for parallel work**: the main checkout needs none, and a worktree
@@ -65,9 +80,11 @@ That is the point — before this guard it quietly ran against the shared `test`
   `go run ./cmd/ db-slot <sub>`.
 - **lease** = the lock directory `${GOBP_DB_POOL_DIR:-~/.cache/gobp-db-pool}/slot-N.lock` on the
   host. A new acquisition relies on the atomicity of `os.Mkdir`, stale reclaim seizes ownership
-  atomically via `rename`, and the whole acquire scan is serialized with `flock`, so two worktrees
-  never double-lease the same slot. `meta` (owner / heartbeat / branch) is `0600`, and a pool dir
-  pointing at a symlink is rejected as a pre-read attack countermeasure.
+  atomically via `rename`, and every step that checks an owner and then writes — the acquire scan,
+  re-acquiring a held slot, the heartbeat, and release — runs under one `flock`, so two worktrees never
+  double-lease the same slot and a late heartbeat never overwrites the next owner. `meta` is replaced
+  by `rename`, so a reader never sees it half-written. `meta` (owner / heartbeat / branch) is `0600`,
+  and a pool dir pointing at a symlink is rejected as a pre-read attack countermeasure.
 - **runtime environment guard** = db-slot refuses to run when `APP_ENV` is a deploy environment
   (dev/stg/prd), since it creates and destroys databases and is therefore dev/test only. The test
   configuration in `internal/config` likewise ignores the DB_NAME override in deploy environments.
@@ -76,7 +93,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   every target:
   - `DB_NAME_LOCAL` / `DB_NAME_TEST` = `wt<N>_local` / `wt<N>_test` (default `local` / `test`; a
     host-run `go test` connects through the shared DB on localhost:5432 to its own worktree database
-    under this name — read by the test configuration in `internal/config`). The app container does not
+    under this name — read by the test configuration in `internal/config`; the test targets set it from
+    the resolved `DB_TEST`, and refuse an `APP_ENV` that would make the configuration ignore it). The app container does not
     read this key: it takes the resolved `DB_LOCAL` that `db-slot env` emits, the same way it takes the
     Realtime names
   - `API_HOST_PORT` = `8080+N` / `MOCK_AUTH_HOST_PORT` = `2010+N` / `DLV_HOST_PORT` = `2345+N` /
@@ -121,10 +139,18 @@ That is the point — before this guard it quietly ran against the shared `test`
   `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
+  It exits non-zero, and can be retried, in three cases. When it cannot tell who holds the slot (the
+  lock, the lease, or the slot file cannot be read, or the lease is gone while the app still runs), it
+  leaves the containers, the lease, and the slot file as they are. When the containers do not stop, it
+  keeps the lease and the slot file, so a retry starts again from the stop. When the lease
+  cannot be released or the slot file cannot be deleted, it reports which one. A directory left over from
+  a lease that was already released is only a warning.
 - **safe stale reclaim**: a lease whose heartbeat has exceeded the TTL (1800 seconds by default,
   `GOBP_DB_POOL_TTL`) can be re-acquired by another worktree, so a crashed worktree does not hold a
-  slot forever. Because the heartbeat is only sent on `make serve`, a slot whose app is left running
-  also goes stale once the TTL passes. Before rebuilding the databases, therefore, two checks confirm
+  slot forever. Free slots are taken first; a stale lease is reclaimed only when no slot is free. A free
+  slot goes through the same two checks, because a container or a connection can outlive the lease.
+  Because the heartbeat is sent only by `make slot-acquire` and at the end of `make serve`, a slot whose
+  app is left running also goes stale once the TTL passes. Before rebuilding the databases, therefore, two checks confirm
   the slot is genuinely unused; if it is in use, the slot is skipped rather than destroyed:
   1. the app project (`gobp-wt-N`) has no running container
   2. `pg_stat_activity` shows no connection to that slot's databases
@@ -134,8 +160,7 @@ That is the point — before this guard it quietly ran against the shared `test`
 
 ## Usage
 
-A checkout that takes no slot (the main checkout, typically) reaches the shared infra with a plain
-`make serve`.
+A main checkout that takes no slot reaches the shared infra with a plain `make serve`.
 
 ```sh
 make serve           # start the shared infra and the app as gobp-app-<dir> → curl localhost:8080
@@ -161,11 +186,13 @@ and removes locally built images, releases the slot, and removes the worktree, i
 make slot-release    # stop app + remove images → release the slot → remove the worktree
 ```
 
-The order cannot be rearranged. Once `slot-free` deletes `.gobp-db-slot`, `SERVE_PROJECT` is lost and
-`APP_PROJECT` falls back to `gobp-app-<dir>`, so releasing first would point the app shutdown at a
-different project. `git worktree remove` deletes the cwd along with everything else, so it must come
+The order cannot be rearranged. Once `slot-free` deletes `.gobp-db-slot`, this worktree no
+longer has an app project, so releasing first would leave its images behind. Without a slot, the first
+step is skipped. `git worktree remove` deletes the cwd along with everything else, so it must come
 last. Git refuses the removal when uncommitted or untracked files remain, which is why `--force` is
-not passed. Run by mistake in the main checkout, it exits with an error without doing anything.
+not passed. Its first step runs before that check, so a later failure leaves the app stopped and its
+images removed. The worktree stays, and whether the lease and the slot file remain depends on the step
+that failed. Run by mistake in the main checkout, it exits with an error without doing anything.
 
 ## Environment variables
 
@@ -185,9 +212,8 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
 - **Blast radius of a shared instance**: every checkout shares one Postgres / o11y / object storage.
   Databases are isolated, so DDL cannot cross a database boundary, and `db-init` / `db-local-reinit` /
   `db-test-reinit` now resolve their target from the slot you hold rather than hardcoding
-  `DB=local` / `DB=test` — so they rebuild your own databases. Passing `DB=` explicitly still overrides
-  that, and a name belonging to another owner is not checked, so `make db-reinit DB=<name>` is the one
-  way left to destroy someone else's. `make infra-down` likewise stops every checkout.
+  `DB=local` / `DB=test` — so they rebuild your own databases. Passing `DB=` explicitly does not
+  get around this: a name this checkout does not own is refused. `make infra-down` likewise stops every checkout.
 - **Parallel tests contend over establishing connections, not over capacity**: when tests run at the
   same time, packages unrelated to your change fail with `failed to ping DB`, while `too many clients`
   never appears. The instance has connections to spare; what saturates is how many are being
@@ -243,12 +269,12 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   reads those values instead of deriving them a second time, and — unlike the host ports — keeps no
   default of its own: it demands a value (`${REALTIME_TOPIC:?…}` and its two siblings). The no-slot
   name already has an owner in the embedded `env/.env` that `LoadRealtimeBase` reads, and `db-slot env`
-  emits all three whether or not a slot is held, so a default here would be a copy that drifts the day
+  emits all three for every checkout that owns them, so a default here would be a copy that drifts the day
   `env/.env` is edited. Demanding the value also closes what a `:-` default is: a sink for the empty
   string, which compose would replace with the no-slot name and hand this worktree the main checkout's
   resource. A `docker compose` invocation that bypasses `make` therefore stops at interpolation instead
-  of joining the main checkout's namespace in silence. A checkout holding no slot still keeps the
-  unsuffixed names, so the main checkout is unaffected. The table suffix is joined with `_` rather than the `-` the topic
+  of joining the main checkout's namespace in silence. A main checkout holding no slot still
+  keeps the unsuffixed names, while a linked worktree holding no slot gets none. The table suffix is joined with `_` rather than the `-` the topic
   and queue use, because `REALTIME_TABLE_SUFFIX` admits only lowercase letters, digits and underscores.
 
   Both halves matter, and they fail differently when absent. Unsuffixed **tables** let one worktree
@@ -264,7 +290,8 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   head-of-line blocking then stops that stream. Every path that rebuilds a **local** database
   therefore ends in `make realtime-reset`, which drops that checkout's three tables — `slot-acquire`,
   `db-local-reinit` and `db-init-local` alike, since the hazard follows the database rather than the
-  slot. `realtime-provision` creates them again on the next `make serve`; the test database has no
+  slot. `db-reinit DB=<name>` rebuilds only the database it is given, so use `db-local-reinit` for a
+  local one. `realtime-provision` creates them again on the next `make serve`; the test database has no
   paired store, so its rebuild does not carry the reset. Only streams with a fixed identifier can
   collide at all (a per-subject stream gets a fresh UUID from the reseed), which is what makes the
   failure rare enough to be confusing rather than obvious.

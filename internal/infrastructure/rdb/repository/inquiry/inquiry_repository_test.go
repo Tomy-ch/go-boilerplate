@@ -188,6 +188,49 @@ func Test_repository_FindByID(t *testing.T) {
 	})
 }
 
+func Test_repository_LockByID(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("IDから問い合わせをロックし再構築して返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 5)
+				updateUpdatedAt(ctx, t, repo, i, i.CreatedAt().Add(time.Hour))
+				want, err := repo.FindByID(ctx, i.ID())
+				require.NoError(t, err)
+
+				got, err := repo.LockByID(ctx, i.ID())
+
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+				assert.True(t, i.CreatedAt().Equal(got.CreatedAt()))
+				assert.True(t, i.CreatedAt().Add(time.Hour).Equal(got.UpdatedAt()))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("存在しないIDはNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.LockByID(ctx, mustNewUUID(t))
+				require.ErrorIs(t, err, apperror.ErrNotFound)
+			})
+		})
+	})
+}
+
 func Test_repository_FindActiveByUserID(t *testing.T) {
 	t.Parallel()
 

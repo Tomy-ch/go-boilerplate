@@ -29,9 +29,9 @@ accepted
 バックエンド認証は Collector または Agent サイドカーにのみ存在し、アプリケーションコードや
 型付き設定には存在しない。
 
-単一の `ENDPOINT_OTLP` が 3 つのシグナルで共有される。HTTP の場合、URL にパスが
-含まれていなければシグナルごとのパス（`/v1/traces`・`/v1/metrics`・`/v1/logs`）が
-自動的に付加される。ベンダー SDK はインポートしない。唯一のエクスポーター依存関係は
+単一の `ENDPOINT_OTLP` が 3 つのシグナルで共有される。HTTP の場合、これは
+土台の URL であり、付いているパスの後ろへシグナルごとのパス（`/v1/traces`・`/v1/metrics`・
+`/v1/logs`）が付加される。ベンダー SDK はインポートしない。唯一のエクスポーター依存関係は
 OpenTelemetry の OTLP エクスポーターパッケージのみである。
 
 この決定は [ADR-0075](0075-config-driven-observability-gating.ja.md) によってゲーティングされる。

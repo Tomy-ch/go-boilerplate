@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -247,7 +248,7 @@ func Test_client_attempt(t *testing.T) {
 
 	const ds Downstream = "acct"
 
-	newClientWith := func(t *testing.T, transport *observability.HTTPClientTransport) *client {
+	newClientWith := func(t *testing.T, transport *otelhttpclient.HTTPClientTransport) *client {
 		t.Helper()
 		clk := clocktestkit.NewStepClock(time.Now(), 0)
 		c, ok := New(
@@ -263,14 +264,14 @@ func Test_client_attempt(t *testing.T) {
 
 	newTestClient := func(t *testing.T) *client {
 		t.Helper()
-		return newClientWith(t, observability.NewNoopHTTPClientTransport(t))
+		return newClientWith(t, otelhttpclient.NewNoopHTTPClientTransport(t))
 	}
 
 	// newGuardedClient は、SSRF ガードを有効にしたままの client を返します。
 	// httptest サーバーは loopback で待ち受けるため、AllowPrivateNetwork の値がそのまま接続可否に現れます。
 	newGuardedClient := func(t *testing.T) *client {
 		t.Helper()
-		return newClientWith(t, observability.NewGuardedHTTPClientTransport(t))
+		return newClientWith(t, otelhttpclient.NewGuardedHTTPClientTransport(t))
 	}
 
 	// newHeaderCapturingServer は、受信したリクエストヘッダを保持する httptest サーバーを返します。
@@ -497,7 +498,7 @@ func Test_client_doWithRetry(t *testing.T) {
 			// 往復先も httptest サーバのためテストが ms オーダーで完了し、発火しない。
 			fakeClock := clocktestkit.NewStepClock(time.Now().Add(time.Hour), 20*time.Second)
 			c, ok := New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				fakeClock,
 				fakeClock,
 				registry,
@@ -529,7 +530,7 @@ func Test_client_recordOutcome(t *testing.T) {
 		obs := otelmetrics.NewObservedHTTPClientMetrics(t)
 		clk := clocktestkit.NewStepClock(time.Now(), 0)
 		c, ok := New(
-			observability.NewNoopHTTPClientTransport(t),
+			otelhttpclient.NewNoopHTTPClientTransport(t),
 			clk,
 			clk,
 			NewRegistry(nil),

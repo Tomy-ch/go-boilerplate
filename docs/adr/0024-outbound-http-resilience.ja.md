@@ -81,7 +81,7 @@ accepted
 ## 補足
 
 - 基盤実装: `internal/infrastructure/httpclient/`。
-- トランスポート（インストルメンテーション + SSRFガード）: `internal/observability/http_client_transport.go` — [ADR-0025](0025-egress-ssrf-guard.ja.md)参照。
+- トランスポート（インストルメンテーション + SSRFガード）: `internal/observability/httpclient/` — [ADR-0025](0025-egress-ssrf-guard.ja.md)参照。
 - DI登録: `internal/di/module/httpclient.go`。
 - リレーレベルのat-least-once配信を優先してトランスポートリトライを無効化するコンシューマーの例: `internal/infrastructure/publisher/http_publisher.go`。
 - 公開された再試行 verdict: `internal/infrastructure/httpclient/retry.go` の`RetryableOutcome`。利用箇所は`internal/infrastructure/publisher/classify.go`のみ。

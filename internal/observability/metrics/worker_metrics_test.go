@@ -3,7 +3,6 @@ package metrics_test
 import (
 	"context"
 	_ "embed"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,8 +10,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/embedded"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
@@ -107,51 +104,6 @@ func TestNewWorkerMetrics(t *testing.T) {
 
 			assert.Equal(t, testkit.ExpandModule(workerMetricsGolden), rec.Render(t))
 		})
-
-		t.Run("engine 所有の全 metric が登録され記録できる", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-
-			wm, err := metrics.NewWorkerMetrics(provider)
-			require.NoError(t, err)
-
-			// manual reader は測定のある計装のみ出力するため、各計装へ測定を入れる。
-			wm.Received(ctx, 5)
-			wm.Processed(ctx)
-			wm.Failed(ctx)
-			wm.Retried(ctx)
-			wm.DLQ(ctx)
-			wm.PollError(ctx)
-			wm.ExtendError(ctx)
-			wm.RecordLatencyMs(ctx, 12.5)
-			wm.InFlightAdd(ctx, 3)
-
-			var rm metricdata.ResourceMetrics
-			require.NoError(t, reader.Collect(ctx, &rm))
-
-			names := map[string]bool{}
-			for _, sm := range rm.ScopeMetrics {
-				for _, m := range sm.Metrics {
-					names[m.Name] = true
-				}
-			}
-
-			for _, want := range []string{
-				"worker.received", "worker.processed", "worker.failed", "worker.retried",
-				"worker.dlq", "worker.poll_errors", "worker.extend_errors",
-				"worker.processing_latency_ms", "worker.in_flight",
-			} {
-				assert.Contains(t, names, want)
-			}
-
-			assert.Equal(t, int64(5), counterValueOf(t, rm, "worker.received"))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.processed"))
-			assert.Equal(t, int64(3), counterValueOf(t, rm, "worker.in_flight"))
-			assert.InDelta(t, 12.5, histogramSumOf(t, rm, "worker.processing_latency_ms"), 1e-9)
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -186,53 +138,14 @@ func TestNewWorkerMetrics(t *testing.T) {
 	})
 }
 
-// histogramSumOf は、指定 histogram の最初のデータ点の Sum を返します。
-func histogramSumOf(t *testing.T, rm metricdata.ResourceMetrics, name string) float64 {
+func newRecordedWorkerMetrics(t *testing.T) (*metrics.WorkerMetrics, *testkit.MetricRecorder) {
 	t.Helper()
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name != name {
-				continue
-			}
-			h, ok := m.Data.(metricdata.Histogram[float64])
-			require.True(t, ok)
-			require.NotEmpty(t, h.DataPoints)
-			return h.DataPoints[0].Sum
-		}
-	}
-	t.Fatalf("metric %s not found", name)
-	return 0
-}
 
-// metricNamesOf は、収集結果に現れた metric 名を昇順で返します。
-// manual reader は測定のあった計装のみ出力するため、「どの計装へ計上されたか」を排他的に固定できます。
-func metricNamesOf(t *testing.T, rm metricdata.ResourceMetrics) []string {
-	t.Helper()
-	var names []string
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			names = append(names, m.Name)
-		}
-	}
-	sort.Strings(names)
-	return names
-}
-
-// newWorkerMetricsForTest は、収集器付きの WorkerMetrics を生成します。
-func newWorkerMetricsForTest(t *testing.T) (*metrics.WorkerMetrics, *sdkmetric.ManualReader) {
-	t.Helper()
-	reader := sdkmetric.NewManualReader()
-	wm, err := metrics.NewWorkerMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	rec := testkit.NewMetricRecorder(t)
+	wm, err := metrics.NewWorkerMetrics(rec.MeterProvider())
 	require.NoError(t, err)
-	return wm, reader
-}
 
-// collectWorkerMetrics は、reader から収集結果を取り出します。
-func collectWorkerMetrics(t *testing.T, reader *sdkmetric.ManualReader) metricdata.ResourceMetrics {
-	t.Helper()
-	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
-	return rm
+	return wm, rec
 }
 
 func TestWorkerMetrics_Received(t *testing.T) {
@@ -244,13 +157,13 @@ func TestWorkerMetrics_Received(t *testing.T) {
 		t.Run("worker.received のみへ引数の件数を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.Received(context.Background(), 5)
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.received"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(5), counterValueOf(t, rm, "worker.received"))
+			assert.Equal(t, `worker.received
+  {} value=5
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -264,13 +177,13 @@ func TestWorkerMetrics_Processed(t *testing.T) {
 		t.Run("worker.processed のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.Processed(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.processed"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.processed"))
+			assert.Equal(t, `worker.processed
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -284,13 +197,13 @@ func TestWorkerMetrics_Failed(t *testing.T) {
 		t.Run("worker.failed のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.Failed(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.failed"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.failed"))
+			assert.Equal(t, `worker.failed
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -304,13 +217,13 @@ func TestWorkerMetrics_Retried(t *testing.T) {
 		t.Run("worker.retried のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.Retried(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.retried"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.retried"))
+			assert.Equal(t, `worker.retried
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -324,13 +237,13 @@ func TestWorkerMetrics_DLQ(t *testing.T) {
 		t.Run("worker.dlq のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.DLQ(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.dlq"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.dlq"))
+			assert.Equal(t, `worker.dlq
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -344,13 +257,13 @@ func TestWorkerMetrics_PollError(t *testing.T) {
 		t.Run("worker.poll_errors のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.PollError(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.poll_errors"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.poll_errors"))
+			assert.Equal(t, `worker.poll_errors
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -364,13 +277,13 @@ func TestWorkerMetrics_ExtendError(t *testing.T) {
 		t.Run("worker.extend_errors のみへ 1 を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.ExtendError(context.Background())
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.extend_errors"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.extend_errors"))
+			assert.Equal(t, `worker.extend_errors
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -384,15 +297,14 @@ func TestWorkerMetrics_RecordLatencyMs(t *testing.T) {
 		t.Run("worker.processing_latency_ms のみへ処理時間を histogram として記録する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.RecordLatencyMs(context.Background(), 12.5)
 			wm.RecordLatencyMs(context.Background(), 7.5)
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.processing_latency_ms"}, metricNamesOf(t, rm))
-			// 2 回の記録が 1 つの分布へ集約される（Sum=20.0 / Count=2）。
-			assert.InDelta(t, 20.0, histogramSumOf(t, rm, "worker.processing_latency_ms"), 1e-9)
+			assert.Equal(t, `worker.processing_latency_ms
+  {} count=2 sum=20 min=7.5 max=12.5
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
@@ -406,25 +318,26 @@ func TestWorkerMetrics_InFlightAdd(t *testing.T) {
 		t.Run("worker.in_flight のみへ delta を加算する", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
 			wm.InFlightAdd(context.Background(), 3)
 
-			rm := collectWorkerMetrics(t, reader)
-			assert.Equal(t, []string{"worker.in_flight"}, metricNamesOf(t, rm))
-			assert.Equal(t, int64(3), counterValueOf(t, rm, "worker.in_flight"))
+			assert.Equal(t, `worker.in_flight
+  {} value=3
+`, metrics.RenderPoints(t, rec))
 		})
 
 		t.Run("負の delta で減算できる", func(t *testing.T) {
 			t.Parallel()
 
-			wm, reader := newWorkerMetricsForTest(t)
+			wm, rec := newRecordedWorkerMetrics(t)
 
-			// 単調増加の counter ではなく UpDownCounter であること（処理中数は減る）。
 			wm.InFlightAdd(context.Background(), 3)
 			wm.InFlightAdd(context.Background(), -2)
 
-			assert.Equal(t, int64(1), counterValueOf(t, collectWorkerMetrics(t, reader), "worker.in_flight"))
+			assert.Equal(t, `worker.in_flight
+  {} value=1
+`, metrics.RenderPoints(t, rec))
 		})
 	})
 }
