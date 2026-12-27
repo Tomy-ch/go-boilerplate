@@ -10,6 +10,7 @@ var (
 			paths: []string{
 				"internal/domain/user",
 				"internal/usecase/user",
+				"internal/usecase/withdrawal",
 				"internal/infrastructure/rdb/repository/user",
 				"internal/controller/handler/v1/users",
 				"internal/controller/job/usercount",

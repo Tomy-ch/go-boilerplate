@@ -11,8 +11,8 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
-	"go-boilerplate/internal/usecase/user"
-	mock_user "go-boilerplate/internal/usecase/user/mock"
+	"go-boilerplate/internal/usecase/withdrawal"
+	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -20,11 +20,11 @@ import (
 const testWithdrawnUserID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
 
 // newHandlerUnderTest は、mock を差した Handler を生成します。
-func newHandlerUnderTest(t *testing.T) (*handler, *mock_user.MockArchiveUsecase) {
+func newHandlerUnderTest(t *testing.T) (*handler, *mock_withdrawal.MockUsecase) {
 	t.Helper()
 
-	archive := mock_user.NewMockArchiveUsecase(gomock.NewController(t))
-	return newHandler(archive, observability.NewNoopTracerFactory(t), logging.NewTestLogger(t)), archive
+	wd := mock_withdrawal.NewMockUsecase(gomock.NewController(t))
+	return newHandler(wd, observability.NewNoopTracerFactory(t), logging.NewTestLogger(t)), wd
 }
 
 // withdrawnMessage は、退会イベントとして届くメッセージを組み立てます。
@@ -45,10 +45,10 @@ func Test_newHandler(t *testing.T) {
 		t.Run("ユースケースと計装から Handler を生成する", func(t *testing.T) {
 			t.Parallel()
 
-			got, archive := newHandlerUnderTest(t)
+			got, wd := newHandlerUnderTest(t)
 
 			require.NotNil(t, got)
-			assert.Same(t, archive, got.archive)
+			assert.Same(t, wd, got.withdrawal)
 		})
 	})
 }
@@ -59,26 +59,25 @@ func Test_handler_Handle(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("退会イベントの payload をそのまま保存へ渡す", func(t *testing.T) {
+		t.Run("退会イベントのユーザーと payload をそのまま後始末へ渡す", func(t *testing.T) {
 			t.Parallel()
 
-			h, archive := newHandlerUnderTest(t)
+			h, wd := newHandlerUnderTest(t)
 			const body = `{"userId":"` + testWithdrawnUserID + `","deletedAt":"2026-07-29T12:00:00Z"}`
-			archive.EXPECT().
-				ArchiveWithdrawal(gomock.Any(), user.ArchiveWithdrawalParams{
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), withdrawal.CompleteWithdrawalParams{
 					UserID:  testWithdrawnUserID,
 					Payload: []byte(body),
 				}).
-				Return("withdrawals/"+testWithdrawnUserID+".json", nil)
+				Return(nil)
 
 			err := h.Handle(t.Context(), withdrawnMessage(body))
 
 			require.NoError(t, err)
 		})
 
-		t.Run("種別が異なるメッセージは保存せず成功を返す", func(t *testing.T) {
+		t.Run("種別が異なるメッセージは後始末をせず成功を返す", func(t *testing.T) {
 			t.Parallel()
-			// 1 つのキューに全種別が流れるため、他種別を Permanent 扱いにすると DLQ が埋まる。
 			h, _ := newHandlerUnderTest(t)
 			m := withdrawnMessage(`{"purchaseId":"p1"}`)
 			m.Attributes[workerbd.AttrEventType] = "purchase.created.v1"
@@ -88,9 +87,8 @@ func Test_handler_Handle(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("種別属性が無いメッセージは保存せず成功を返す", func(t *testing.T) {
+		t.Run("種別属性が無いメッセージは後始末をせず成功を返す", func(t *testing.T) {
 			t.Parallel()
-			// 属性を載せる前に publish された残留メッセージで DLQ を埋めないための扱い。
 			h, _ := newHandlerUnderTest(t)
 			m := withdrawnMessage(`{"userId":"` + testWithdrawnUserID + `"}`)
 			m.Attributes = nil
@@ -114,31 +112,62 @@ func Test_handler_Handle(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
-		t.Run("入力不正による保存失敗を Permanent として分類する", func(t *testing.T) {
+		t.Run("不正な入力による失敗を Permanent として分類する", func(t *testing.T) {
 			t.Parallel()
-			// 何度配送されても同じ結果になるため、再配送させず退避側へ回す。
-			h, archive := newHandlerUnderTest(t)
-			archive.EXPECT().
-				ArchiveWithdrawal(gomock.Any(), gomock.Any()).
-				Return("", xerrors.Wrap(apperror.ErrValidation, "user id must be a uuid"))
+			h, wd := newHandlerUnderTest(t)
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), gomock.Any()).
+				Return(xerrors.Wrap(withdrawal.ErrInvalidWithdrawal, "user id must be a uuid"))
 
 			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"not-a-uuid"}`))
 
 			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
-		t.Run("保存の一時失敗は分類せずそのまま返す", func(t *testing.T) {
+		t.Run("後始末の一時失敗は分類せずそのまま返す", func(t *testing.T) {
 			t.Parallel()
-			// engine 既定の Retryable として再配送させる。
-			h, archive := newHandlerUnderTest(t)
-			archive.EXPECT().
-				ArchiveWithdrawal(gomock.Any(), gomock.Any()).
-				Return("", xerrors.Wrap(apperror.ErrUnavailable, "storage down"))
+			h, wd := newHandlerUnderTest(t)
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), gomock.Any()).
+				Return(xerrors.Wrap(apperror.ErrUnavailable, "storage down"))
 
 			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
+		})
+
+		t.Run("保存側の入力不正と失効の一時失敗が混ざったら再配送を優先する", func(t *testing.T) {
+			t.Parallel()
+			h, wd := newHandlerUnderTest(t)
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), gomock.Any()).
+				Return(xerrors.Join(
+					xerrors.Wrap(apperror.ErrUnavailable, "ticket store down"),
+					xerrors.Wrap(apperror.ErrValidation, "rejected by archive"),
+				))
+
+			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
+		})
+
+		t.Run("入力の不正と示されない ErrValidation は分類せずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			h, wd := newHandlerUnderTest(t)
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), gomock.Any()).
+				Return(xerrors.Wrap(apperror.ErrValidation, "rejected by archive"))
+
+			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
+
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
 		})
 	})
 }

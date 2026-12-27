@@ -44,7 +44,10 @@ func NewTracedDB(..., tracer pgx.QueryTracer) (DatabaseDriver, error) // with qu
 
 `NewTracedDB` is used by the application (DI) and wires the pgx query tracer at
 `poolCfg.ConnConfig.Tracer`. `NewDB` (no tracer) is kept for tooling paths that do not need
-query instrumentation (e.g. migration / seed).
+query instrumentation (the seed command and the test kit). The migration command does not use
+this pool: it opens its own connection through golang-migrate's pgx v5 driver from the same
+connection URL (`DSNWithTimeZone`), so DSN construction stays here while the migration
+connection's lifecycle stays with the migration command.
 
 Processing details:
 
@@ -156,8 +159,8 @@ This enables **safe handling of nested transactions**.
 
 ### Transaction cleanup timeout
 
-When executing rollback / commit, cleanup must run even if the request context is canceled.  
-To achieve this, the following pattern is used:
+A rollback must run even if the request context is canceled.  
+To achieve this, the rollback uses the following pattern:
 
 ```go
 context.WithTimeout(
@@ -171,7 +174,7 @@ context.WithTimeout(
 Cleanup must **not depend on the request lifecycle**.
 
 - If the request is canceled (timeout / client disconnect), using the original `ctx` would cause:
-  - rollback/commit to be canceled
+  - the rollback to be canceled
   - transaction left open
   - connection not returned to the pool
 
@@ -182,9 +185,11 @@ Using `context.WithoutCancel(ctx)` ensures:
 
 > Cleanup is about **attempting safely**, not guaranteeing success.
 
+A commit is not cleanup: it runs on the request context itself, so canceling the request can interrupt it.
+
 #### About `cleanupTimeout`
 
-- Maximum time allowed for cleanup (rollback / commit)
+- Maximum time allowed for the rollback
 - Currently fixed to `5 seconds`
 
 This value is **not a business configuration but a safety mechanism for infrastructure protection**.

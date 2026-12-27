@@ -1,4 +1,4 @@
-// Package withdrawalarchive は、退会イベントを消費して退会証跡を保存する worker を提供します。
+// Package withdrawalarchive は、退会イベントを消費して、購読の権利の失効と退会証跡の保存を行う worker を提供します。
 // outbox が publish した user.withdrawn.v1 を broker 経由で受け取る、consuming 端の実装例です。
 package withdrawalarchive
 
@@ -6,7 +6,7 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
-	"go-boilerplate/internal/usecase/user"
+	"go-boilerplate/internal/usecase/withdrawal"
 )
 
 // Name は、この worker の名前です（`worker <name>` の引数で選択され、metric の worker ラベルにもなります）。
@@ -26,14 +26,14 @@ type workerImpl struct {
 func New(
 	consumer workerbd.Consumer,
 	failure workerbd.FailureHandler,
-	archive user.ArchiveUsecase,
+	wd withdrawal.Usecase,
 	tf observability.TracerFactory,
 	logger logging.Logger,
 ) workerbd.Worker {
 	return &workerImpl{
 		consumer: consumer,
 		failure:  failure,
-		handler:  newHandler(archive, tf, logger),
+		handler:  newHandler(wd, tf, logger),
 	}
 }
 

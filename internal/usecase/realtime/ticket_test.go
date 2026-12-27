@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -102,6 +104,25 @@ func Test_ticketService_Issue(t *testing.T) {
 			)
 			require.NoError(t, err)
 			assert.Equal(t, TicketView{Value: ticketValue, ExpiresAt: now.Add(TicketTTL)}, got)
+		})
+
+		t.Run("発行時刻に秒未満があれば、保存する期限も返す期限も秒へ切り捨て、発行時刻は切り捨てない", func(t *testing.T) {
+			t.Parallel()
+
+			s, store, secrets := newTicketServiceForTest(t)
+			issuedAt := now.Add(999 * time.Millisecond)
+			s.clock = clocktestkit.NewMockClock(t, issuedAt)
+			want := savedTicket()
+			want.IssuedAt = issuedAt
+			secrets.EXPECT().Generate().Return(ticketValue, nil)
+			store.EXPECT().Save(gomock.Any(), want).Return(nil)
+
+			got, err := s.Issue(
+				t.Context(),
+				IssueTicketInput{Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, now.Add(TicketTTL), got.ExpiresAt)
 		})
 	})
 

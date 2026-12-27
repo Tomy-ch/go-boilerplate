@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 )
 
 func TestServeSignInModule(t *testing.T) {
@@ -22,6 +23,7 @@ func TestServeSignInModule(t *testing.T) {
 		core.AuthnModule(), core.ValidatorModule(), core.RedactionModule(),
 		core.SecurityCookieModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
+		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
 		server.MiddlewareModule(), server.Module(), server.HookModule(),
 		ServeSignInModule(), ControllerModule(),
 	)

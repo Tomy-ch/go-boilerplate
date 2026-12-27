@@ -665,6 +665,51 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("空にしてから他カートの明細を取り込むと古い明細は残らない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				shared := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000003")
+				staleOnly := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000004")
+				ownerID := mustParse(t, seedUserID)
+				stalePrice, err := money.NewPrice(decimal.FromInt(100))
+				require.NoError(t, err)
+				currentPrice, err := money.NewPrice(decimal.FromInt(200))
+				require.NoError(t, err)
+
+				guest := newGuestCart(t, "mvclr")
+				require.NoError(t, guest.SetItem(domaincart.SetItemAttributes{
+					ItemID: mustNewUUID(t), ProductID: shared, Quantity: 2,
+				}, baseTime))
+				guest.MarkSeen(map[uuid.UUID]money.Price{shared: currentPrice})
+				require.NoError(t, repo.Create(ctx, guest))
+
+				owner := newOwnerCart(t, ownerID)
+				for _, productID := range []uuid.UUID{shared, staleOnly} {
+					require.NoError(t, owner.SetItem(domaincart.SetItemAttributes{
+						ItemID: mustNewUUID(t), ProductID: productID, Quantity: 99,
+					}, baseTime))
+				}
+				owner.MarkSeen(map[uuid.UUID]money.Price{shared: stalePrice})
+				require.NoError(t, repo.Create(ctx, owner))
+
+				owner.Clear()
+				owner.Merge(guest, baseTime)
+				require.NoError(t, repo.Delete(ctx, guest.ID()))
+				require.NoError(t, repo.Update(ctx, owner))
+
+				got, err := repo.FindByOwnerID(ctx, ownerID)
+				require.NoError(t, err)
+				assert.Equal(t, owner.ID(), got.ID())
+				require.Len(t, got.Items(), 1)
+				assert.Equal(t, shared, got.Items()[0].ProductID())
+				assert.Equal(t, 2, got.Items()[0].Quantity())
+				require.NotNil(t, got.Items()[0].LastSeenPrice())
+				assert.True(t, currentPrice.Decimal().Equal(got.Items()[0].LastSeenPrice().Decimal()))
+			})
+		})
+
 		t.Run("明細の置換で追加日時を保持する", func(t *testing.T) {
 			t.Parallel()
 

@@ -117,6 +117,11 @@ const (
 	// OpenConnectionsKey は、まだ開いている SSE 接続の数を表すログフィールドのキーです。
 	OpenConnectionsKey = "open_connections"
 
+	// 業務系ログのキー
+
+	// UserIDKey は、内部ユーザー ID を表すログフィールドのキーです。
+	UserIDKey = "user_id"
+
 	// 可観測系ログのキー
 
 	// TraceIDKey は、トレースIDを表すログフィールドのキーです。
