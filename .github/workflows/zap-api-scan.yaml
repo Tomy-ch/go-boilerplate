@@ -177,8 +177,7 @@ jobs:
       - name: Disable IPv6 on the loopback
         run: sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
 
-      # Some runners know their own name only through a DNS name the filter refuses, and ZAP waits about 20
-      # seconds per lookup. Docker copies this file into ZAP's container, which runs on the host network.
+      # On some runners the filter refuses the DNS name of the runner itself, and ZAP waits for each lookup.
       - name: Resolve the runner's own name locally
         run: |
           set +e -uo pipefail
@@ -188,9 +187,9 @@ jobs:
             echo "::warning::the runner's own name was not added to /etc/hosts; ZAP may start slowly"
             exit 0
           fi
-          started="$(date +%s%N)"
-          getent ahostsv4 "${name}" > /dev/null
-          echo "own name lookup: exit $?, $(( ($(date +%s%N) - started) / 1000000 )) ms"
+          SECONDS=0
+          timeout 30 getent ahostsv4 "${name}" > /dev/null
+          echo "own name lookup: exit $?, ${SECONDS} s"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -455,16 +454,20 @@ jobs:
           allow_issue_writing: false
           artifact_name: zap-dast-report
 
-      # Prints only matched fragments: the ZAP log and a JVM crash report can hold the scan credential.
+      # Never print the raw ZAP log or JVM crash report: either can hold the scan credential.
       - name: Report why ZAP stopped
         if: always() && steps.zap.outcome == 'failure'
         run: |
           set +e -uo pipefail
-          work="$(mktemp -d)" || exit 0
+          work="$(mktemp -d)" || { echo "no temporary directory"; exit 0; }
 
-          # $1 is the file, $2 the pattern of the fragments to print.
           fragments() {
-            grep -oE "$2" "$1" | sort | uniq -c | head -n 30 || echo "none found"
+            grep -oE "$2" "$1" > "${work}/found"
+            case $? in
+              0) sort "${work}/found" | uniq -c | sed -n '1,30p' ;;
+              1) echo "none found" ;;
+              *) echo "not readable" ;;
+            esac
           }
 
           echo "== machine"
@@ -474,7 +477,7 @@ jobs:
           echo "== kernel"
           if sudo dmesg | tee "${work}/kernel.log" > /dev/null; then
             fragments "${work}/kernel.log" \
-              'Killed process [0-9]+ \([A-Za-z0-9_. -]+\)|[A-Za-z0-9_. -]+\[[0-9]+\]: segfault|traps: [A-Za-z0-9_. -]+\[[0-9]+\] [a-z ]+'
+              'oom-kill:|Out of memory|Killed process [0-9]+ \([A-Za-z0-9_. -]+\)|[A-Za-z0-9_.-]+\[[0-9]+\]: segfault|traps: [A-Za-z0-9_.-]+\[[0-9]+\] (general protection|trap [a-z]+)'
           else
             echo "not readable"
           fi
@@ -488,7 +491,7 @@ jobs:
           echo "== JVM crash report"
           if ! docker diff "${container}" > "${work}/changed"; then
             echo "not readable"
-          elif ! crash="$(grep -oE -m 1 '/[A-Za-z0-9_./-]*/hs_err_pid[0-9]+\.log$' "${work}/changed")"; then
+          elif ! crash="$(grep -oE -m 1 '/([A-Za-z0-9_.-]+/)*hs_err_pid[0-9]+\.log$' "${work}/changed")"; then
             echo "none found"
           elif docker cp "${container}:${crash}" "${work}/crash.log" > /dev/null; then
             fragments "${work}/crash.log" \
@@ -500,7 +503,7 @@ jobs:
           echo "== exceptions in the ZAP log"
           if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
             fragments "${work}/zap.log" \
-              '^(Caused by: )?(java|javax|org|com|net)(\.[A-Za-z_][A-Za-z0-9_]*)+(Error|Exception)\b'
+              '\bjava\.lang\.(OutOfMemory|StackOverflow|NoClassDefFound|UnsatisfiedLink|Internal|Linkage)Error\b|\bjava\.net\.(UnknownHost|Connect|Bind|Socket|SocketTimeout)Exception\b|\borg\.hsqldb\.HsqlException\b'
           else
             echo "not readable"
           fi
