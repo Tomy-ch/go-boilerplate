@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	infraFlagCall = "go[run][./cmd/][db-slot][infra-flag]"
+	infraFlagCall = "go SHARED=gobp-shared[run][./cmd/][db-slot][infra-flag]"
 	othersInUse   = "others-in-use"
 	recreateGiven = "INFRA_NO_RECREATE="
 )
@@ -49,13 +49,33 @@ func TestInfraRecipes(t *testing.T) {
 		t.Run("主 checkout の infra-up は、ほかに使用中の checkout が無ければ定義に合わせる", func(t *testing.T) {
 			t.Parallel()
 
-			requireInfraUps(t, runRecipe(t, mainCheckoutWorld(), "infra-up"), 1, true)
+			got := runRecipe(t, mainCheckoutWorld(), "infra-up")
+			requireInfraUps(t, got, 1, true)
+			assert.Contains(t, got.calls, infraFlagCall)
 		})
 
 		t.Run("主 checkout の infra-up は、ほかの checkout が使用中なら作り直さない", func(t *testing.T) {
 			t.Parallel()
 
 			requireInfraUps(t, runRecipe(t, withMarkers(mainCheckoutWorld(), othersInUse), "infra-up"), 1, false)
+		})
+
+		t.Run("使用中かの判定は、up を打つプロジェクトについて行う", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "GOBP_DB_SHARED_PROJECT=another"), "infra-up", "INFRA_PROJECT=gobp-shared")
+			requireInfraUps(t, got, 1, true)
+			assert.Contains(t, got.calls, infraFlagCall)
+		})
+
+		t.Run("garage_init の実行は、依存する garage を作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withMarkers(mainCheckoutWorld(), othersInUse), "infra-up")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 2)
+			assert.Contains(t, got.writes()[1], "[run][--rm][--build][--no-deps]")
+			assert.Contains(t, got.writes()[1], "[garage_init]")
 		})
 
 		t.Run("all は、tools と serve-build のどちらの起動でも作り直さない", func(t *testing.T) {
@@ -122,6 +142,24 @@ func TestInfraRecipes(t *testing.T) {
 			requireInfraUps(t, runRecipe(t, mainCheckoutWorld(), "ai-infra-start", recreateGiven), 1, false)
 		})
 
+		t.Run("ai- を付けた dev-up も、作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			requireInfraUps(t, runRecipe(t, mainCheckoutWorld(), "ai-dev-up", recreateGiven, "INFRA_NO_RECREATE_SH="), 1, false)
+		})
+
+		t.Run("ai- を付けた dev-up-build も、作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			requireInfraUps(t, runRecipe(t, mainCheckoutWorld(), "ai-dev-up-build", recreateGiven, "INFRA_NO_RECREATE_SH="), 1, false)
+		})
+
+		t.Run("ai- を付けた dev-up-build-clean も、作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			requireInfraUps(t, runRecipe(t, mainCheckoutWorld(), "ai-dev-up-build-clean", recreateGiven, "INFRA_NO_RECREATE_SH="), 1, false)
+		})
+
 		t.Run("dev-up は、空を渡されても共有インフラを作り直さずに、アプリを起動する", func(t *testing.T) {
 			t.Parallel()
 
@@ -135,7 +173,7 @@ func TestInfraRecipes(t *testing.T) {
 		t.Run("dev-up-build は、イメージを組んでから、作り直さずに起動する", func(t *testing.T) {
 			t.Parallel()
 
-			got := runRecipe(t, mainCheckoutWorld(), "dev-up-build", recreateGiven)
+			got := runRecipe(t, mainCheckoutWorld(), "dev-up-build", recreateGiven, "INFRA_NO_RECREATE_SH=")
 			requireInfraUps(t, got, 1, false)
 			assert.Contains(t, got.writes()[0], "[build][api_server][mock_auth_server]")
 			assert.True(t, got.written("[up][-d][--wait][api_server][mock_auth_server]"))
@@ -144,7 +182,7 @@ func TestInfraRecipes(t *testing.T) {
 		t.Run("dev-up-build-clean は、キャッシュを使わずに組んでから、作り直さずに起動する", func(t *testing.T) {
 			t.Parallel()
 
-			got := runRecipe(t, mainCheckoutWorld(), "dev-up-build-clean", recreateGiven)
+			got := runRecipe(t, mainCheckoutWorld(), "dev-up-build-clean", recreateGiven, "INFRA_NO_RECREATE_SH=")
 			requireInfraUps(t, got, 1, false)
 			assert.Contains(t, got.writes()[0], "[build][--no-cache][--pull][api_server][mock_auth_server]")
 			assert.True(t, got.written("[up][-d][--wait][api_server][mock_auth_server]"))
@@ -168,12 +206,48 @@ func TestInfraRecipes(t *testing.T) {
 			assert.Empty(t, got.calls)
 		})
 
-		t.Run("make -i では、dev-up と infra-start を断る", func(t *testing.T) {
+		t.Run("ai- を重ねた名前は、make -i でも断る", func(t *testing.T) {
 			t.Parallel()
 
-			for _, target := range []string{"dev-up", "dev-up-build", "dev-up-build-clean", "infra-start"} {
-				requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", target))
-			}
+			got := runRecipe(t, mainCheckoutWorld(), "-i", "ai-ai-infra-down")
+			requireStopped(t, got, "ai- を重ねた ai-ai-infra-down は実行しません")
+			assert.Empty(t, got.calls)
+		})
+
+		t.Run("make -i では dev-up を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "dev-up"))
+		})
+
+		t.Run("make -i では dev-up-build を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "dev-up-build"))
+		})
+
+		t.Run("make -i では dev-up-build-clean を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "dev-up-build-clean"))
+		})
+
+		t.Run("make -i では infra-start を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "infra-start"))
+		})
+
+		t.Run("make -i では tools を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "tools"))
+		})
+
+		t.Run("make -i では all を断る", func(t *testing.T) {
+			t.Parallel()
+
+			requireIgnoredErrorsRefused(t, runRecipe(t, mainCheckoutWorld(), "-i", "all"))
 		})
 	})
 }

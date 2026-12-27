@@ -53,5 +53,5 @@ override DB_SLOT_ENV_EXPORTED = set -a; $(DB_SLOT_ENV); set +a
 # 判定と上書きの条件は .makefiles/README.md の INFRA_NO_RECREATE を参照。
 override infra_flag_on_command_line = $(filter command,$(firstword $(origin INFRA_NO_RECREATE)))
 override infra_flag_in_environment = $(filter --no-recreate,$(INFRA_NO_RECREATE))
-override RESOLVE_INFRA_FLAG = $(if $(infra_flag_on_command_line)$(infra_flag_in_environment),:,infra_flag="$$(go run ./cmd/ db-slot infra-flag)" || exit 1)
+override RESOLVE_INFRA_FLAG = $(if $(infra_flag_on_command_line)$(infra_flag_in_environment),:,infra_flag="$$(GOBP_DB_SHARED_PROJECT="$(INFRA_PROJECT)" go run ./cmd/ db-slot infra-flag)" || exit 1)
 override INFRA_NO_RECREATE_SH = $(if $(infra_flag_on_command_line),$(INFRA_NO_RECREATE),$(or $(infra_flag_in_environment),$$infra_flag))

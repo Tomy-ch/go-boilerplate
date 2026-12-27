@@ -26,6 +26,17 @@ func dropTestDB(t *testing.T, a *PgxAdmin, name string) {
 	_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 }
 
+func countOf(values []string, want string) int {
+	count := 0
+	for _, value := range values {
+		if value == want {
+			count++
+		}
+	}
+
+	return count
+}
+
 func TestPgxAdmin_connect(t *testing.T) {
 	t.Parallel()
 
@@ -159,40 +170,46 @@ func TestPgxAdmin_ActiveConnections(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // 実 DB 状態を作って検証するため並列化不可
 func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
-	t.Parallel()
+	a := testAdmin()
+	ctx := context.Background()
+	const name = "dbslot_it_connected"
+	dropTestDB(t, a, name)
+	t.Cleanup(func() { dropTestDB(t, a, name) })
 
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("クライアントが接続している間だけ、その名前を 1 つ返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			require.NoError(t, a.EnsureDatabase(ctx, name))
 
-		t.Run("接続のあるデータベースの名前を、重複なく返す", func(t *testing.T) {
-			t.Parallel()
-
-			a := testAdmin()
-			conn, err := a.connect(t.Context(), a.maintenanceDB)
+			names, err := a.ConnectedDatabases(ctx)
 			require.NoError(t, err)
-			defer func() { _ = conn.Close(context.Background()) }()
+			assert.NotContains(t, names, name)
 
-			names, err := a.ConnectedDatabases(t.Context())
+			first, err := a.connect(ctx, name)
 			require.NoError(t, err)
+			defer func() { _ = first.Close(ctx) }()
+			second, err := a.connect(ctx, name)
+			require.NoError(t, err)
+			defer func() { _ = second.Close(ctx) }()
 
-			count := 0
-			for _, name := range names {
-				if name == a.maintenanceDB {
-					count++
-				}
-			}
-			assert.Equal(t, 1, count)
+			names, err = a.ConnectedDatabases(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 1, countOf(names, name))
+		})
+
+		t.Run("問い合わせ自身の接続は数えない", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			require.NoError(t, a.EnsureDatabase(ctx, name))
+
+			names, err := NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", name).ConnectedDatabases(ctx)
+			require.NoError(t, err)
+			assert.NotContains(t, names, name)
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("接続不能ならエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").ConnectedDatabases(t.Context())
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").ConnectedDatabases(ctx)
 			require.Error(t, err)
 		})
 	})

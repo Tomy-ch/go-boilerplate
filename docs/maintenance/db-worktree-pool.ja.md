@@ -58,7 +58,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 - **infra 層** = 固定 compose プロジェクト `gobp-shared`（`GOBP_DB_SHARED_PROJECT`）。worktree はディレクトリ毎に
   compose の既定プロジェクト名が変わるため、共有側は明示の固定名に固定する。`make infra-up` で起動し、
   `make serve` / `make job` / `make worker` も冒頭で冪等に呼ぶ。
-  ほかの checkout が使用中の間は、動いているコンテナを作り直さずに残します（Caveats を参照）。
+  ほかの checkout が使用中の間は、動いているコンテナを作り直さずに残す（Caveats を参照）。
 - **app 層** = `APP_PROJECT`。スロットを持たない主 checkout では `gobp-app-<ディレクトリ名>`、取得時は `gobp-wt-N`。
   `docker-compose.attach.yaml` を重ね、共有インフラを `host.docker.internal` のホスト公開ポート経由で参照する
   （`DB_HOST` / `ENDPOINT_OTLP` / `ENDPOINT_OBJECT_STORAGE` を実行時 env で上書きする。`loader.go` は
@@ -160,15 +160,15 @@ make slot-status     # スロット占有状況（DB 名 / API ポート）を�
 make slot-free       # スロットだけを解放（データベースは warm 保持、worktree は残す）
 ```
 
-**worktree では `make dev-up` でアプリを起動します。** 共有インフラのうち、無いか止まっているものだけを
-起動し、動いているコンテナは作り直しません。インフラだけなら `make infra-start` が同じ動きをします。
-`make serve`・`serve-build`・`serve-build-clean`・`infra-up`・`tools`・`all` は人間用です。主 checkout で
-実行すると、共有インフラをその checkout の定義にも合わせます。そのとき、全 checkout が共有する
-PostgreSQL・garage・キューのエミュレーターを作り直し、開いている接続を切ることがあります。ほかの
-checkout が使用中のときと、使用中かを確かめられないときは、作り直さずに起動し、そのことを表示します。
-リンク worktree からは作り直しません。それでも定義の変更を反映するには、全 checkout が中断を
-受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行します。AI エージェントには、これらと
-`make infra-down` を許可していません。
+**worktree では `make dev-up` でアプリを起動する。** 共有インフラのうち、無いか止まっているものだけを
+起動し、動いているコンテナは作り直さない。インフラだけなら `make infra-start` が同じ動きをする。
+`make serve`・`serve-build`・`serve-build-clean`・`infra-up`・`tools`・`all` は人間用である。主 checkout で
+実行すると、共有インフラをその checkout の定義にも合わせる。そのとき、全 checkout が共有する
+PostgreSQL・garage・キューのエミュレーターを作り直し、開いている接続を切ることがある。ほかの
+checkout が使用中のときと、使用中かを確かめられないときは、作り直さずに起動し、そのことを表示する。
+リンク worktree からは作り直さない。それでも定義の変更を反映するには、全 checkout が中断を
+受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行する。AI エージェントには、これらと
+`make infra-down` を許可していない。
 
 作業が終わって worktree ごと畳むときは `slot-release` を使う。app の停止とローカルビルド
 イメージの削除、スロット解放、worktree 削除をこの順で行う。
@@ -220,17 +220,17 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   このハッシュには bind mount の source と build context が**絶対パス**で入るため、どの worktree も
   自分のディレクトリ配下へ解決した値を持つ。結果として、まったく同じコミットの checkout 同士でも
   ハッシュは一致しない。再作成はブランチが分岐したときの例外ではなく常態である。影響を受けるのは
-  `database`・`garage`・`elasticmq`・`goaws` です。どれも checkout の中のファイルを bind mount するためです。
-  `observability` は何もマウントしないので、影響を受けません。そのため worktree から `gobp-shared` へ `up` する際は
+  `database`・`garage`・`elasticmq`・`goaws` である。どれも checkout の中のファイルを bind mount するためである。
+  `observability` は何もマウントしないので、影響を受けない。そのため worktree から `gobp-shared` へ `up` する際は
   `--no-recreate` を渡し（`.makefiles/docker/compose.mk` の `INFRA_NO_RECREATE`）、他の checkout が
   使っているコンテナを置き換えずそのまま使う。
-  その代わり、イメージの digest の更新のような正当な定義の変更は、ひとりでには反映されません。
-  全 checkout が中断を受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行します。
+  その代わり、イメージの digest の更新のような正当な定義の変更は、ひとりでには反映されない。
+  全 checkout が中断を受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行する。
   `garage.toml` のようなマウントしたファイルの中身の変更は、定義を変えないので、
-  `make infra-down && make infra-up` が要ります。`tools` プロファイルも同じで、`docs_server` は最初に作った checkout の `docs/` を
+  `make infra-down && make infra-up` が要る。`tools` プロファイルも同じで、`docs_server` は最初に作った checkout の `docs/` を
   配り続ける。主 checkout で人間用のターゲットがこのフラグを渡すのは、ほかの checkout が使用中のときと、
-  使用中かを確かめられないときだけです。それ以外では空のままで、compose は今までどおり定義の変更に
-  合わせます。`make dev-up` と `make infra-start` は、いつも渡します。
+  使用中かを確かめられないときだけである。それ以外では空のままで、compose は今までどおり定義の変更に
+  合わせる。`make dev-up` と `make infra-start` は、いつも渡す。
 - **オブジェクトストレージは共有**: `garage` のバケットは全 checkout で共通（DB と違いスキーマを持たないため
   ブランチ間で壊れない）。ブランチ毎に隔離したい場合は `OBJECT_STORAGE_BUCKET` を分ける。
 - **キューは共有で、設定だけでは隔離できない**: `elasticmq` は全 checkout へ同じキュー群を提供する。

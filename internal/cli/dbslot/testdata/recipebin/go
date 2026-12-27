@@ -7,7 +7,7 @@ list) echo pkg/a; exit 0 ;;
 clean | tool) exit 0 ;;
 esac
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
-log go "$@"
+if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
 [ "$1" = run ] || exit 97
 case "$2" in
 ./scripts/agent/load-band) echo "GO_TEST_LOAD_ENV=''"; exit 0 ;;

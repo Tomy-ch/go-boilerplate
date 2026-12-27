@@ -106,12 +106,12 @@ serve-stop:
 # tools profile は database / garage も含むため、INFRA_NO_RECREATE を落とすと make tools が
 # 共有インフラの再作成経路として残る（理由は infra-up 参照）。
 tools:
-	@echo "🔄 開発ツールを起動します。"
+	@$(refuse_ignored_errors)echo "🔄 開発ツールを起動します。"
 	@$(RESOLVE_INFRA_FLAG); $(COMPOSE_INFRA) --profile tools up -d --build $(INFRA_NO_RECREATE_SH)
 	@echo "✅ 開発ツールの起動が完了しました。SQL editor: http://localhost:2000 / docs: http://localhost:2001"
 
 all:
-	@echo "🔄 全サービス(共有インフラ/開発/ツール)を一括起動します。"
+	@$(refuse_ignored_errors)echo "🔄 全サービス(共有インフラ/開発/ツール)を一括起動します。"
 	@$(MAKE) tools
 	@$(MAKE) serve-build
 	@echo "✅ 全サービスの起動が完了しました。Grafana: http://localhost:3000"

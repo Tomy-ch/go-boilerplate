@@ -93,7 +93,8 @@ func (a *PgxAdmin) ActiveConnections(ctx context.Context, names ...string) (int,
 	return count, nil
 }
 
-// ConnectedDatabases は、接続のあるデータベースの名前を、重複を除いて返します。
+// ConnectedDatabases は、クライアントが接続しているデータベースの名前を、重複を除いて返します。
+// この問い合わせ自身の接続は数えません。
 func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
 	conn, err := a.connect(ctx, a.maintenanceDB)
 	if err != nil {
@@ -101,7 +102,8 @@ func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
 	}
 	defer func() { _ = conn.Close(ctx) }()
 
-	rows, err := conn.Query(ctx, "SELECT DISTINCT datname::text FROM pg_stat_activity WHERE datname IS NOT NULL ORDER BY 1")
+	rows, err := conn.Query(ctx, `SELECT DISTINCT datname::text FROM pg_stat_activity
+		WHERE datname IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid() ORDER BY 1`)
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to list connected databases")
 	}

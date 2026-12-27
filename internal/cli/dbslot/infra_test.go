@@ -179,14 +179,22 @@ func TestInfraGuard_users(t *testing.T) {
 			t.Parallel()
 
 			f := newGuardFixture(t)
+			requireBounded := func(ctx context.Context) {
+				deadline, ok := ctx.Deadline()
+				assert.True(t, ok)
+				assert.LessOrEqual(t, time.Until(deadline), infraCheckTimeout)
+			}
 			f.comp.EXPECT().RunningLabels(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				DoAndReturn(func(ctx context.Context, _ ...string) ([][]string, error) {
-					deadline, ok := ctx.Deadline()
-					assert.True(t, ok)
-					assert.LessOrEqual(t, time.Until(deadline), infraCheckTimeout)
+					requireBounded(ctx)
 
-					return nil, nil
+					return [][]string{sharedDatabase()}, nil
 				})
+			f.admin.EXPECT().ConnectedDatabases(gomock.Any()).DoAndReturn(func(ctx context.Context) ([]string, error) {
+				requireBounded(ctx)
+
+				return nil, nil
+			})
 
 			assert.Empty(t, f.guard.users(t.Context(), Values{}))
 		})

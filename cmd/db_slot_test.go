@@ -58,6 +58,23 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	return registry, calls
 }
 
+// captureStdout は、このプロセスの標準出力を一時ファイルへ向け、その場所を返します。
+func captureStdout(t *testing.T) string {
+	t.Helper()
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	require.NoError(t, err)
+
+	original := os.Stdout
+	os.Stdout = file
+	t.Cleanup(func() {
+		os.Stdout = original
+		_ = file.Close()
+	})
+
+	return file.Name()
+}
+
 func readCalls(t *testing.T, path string) string {
 	t.Helper()
 
@@ -83,6 +100,7 @@ func Test_newDBSlotCommand(t *testing.T) {
 			requireAccepted(t, "heartbeat")
 			requireAccepted(t, "status")
 			requireAccepted(t, "env")
+			requireAccepted(t, "infra-flag")
 			requireAccepted(t, "require-owner")
 			requireAccepted(t, "require-owner", "--db", "wt3_local")
 			requireAccepted(t, "require-owner", "--db", "wt3_local", "--role", "local")
@@ -109,6 +127,33 @@ func Test_newDBSlotReleaseCommand(t *testing.T) { //nolint:paralleltest // t.Set
 
 			assert.Equal(t, "gobp-wt-1 compose --profile development -f docker-compose.yaml down --rmi local\n", readCalls(t, calls))
 			assert.False(t, registry.Exists(1))
+		})
+	})
+}
+
+func Test_newDBSlotInfraFlagCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("自分のほかに使っている checkout が無ければ、標準出力は空行だけになる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			enterLeasedCheckout(t)
+			stdout := captureStdout(t)
+
+			require.NoError(t, executeQuietly(t, newDBSlotInfraFlagCommand()))
+
+			assert.Equal(t, "\n", readCalls(t, stdout))
+		})
+
+		t.Run("ほかの checkout のリースがあれば、標準出力は --no-recreate だけになる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			enterLeasedCheckout(t)
+			other := dbslot.NewRegistry(os.Getenv("GOBP_DB_POOL_DIR"), "/w/other", "b", time.Hour, 2, nil)
+			taken, err := other.TryAcquireFresh(2)
+			require.NoError(t, err)
+			require.True(t, taken)
+			require.NoError(t, other.WriteMeta(2))
+			stdout := captureStdout(t)
+
+			require.NoError(t, executeQuietly(t, newDBSlotInfraFlagCommand()))
+
+			assert.Equal(t, "--no-recreate\n", readCalls(t, stdout))
 		})
 	})
 }

@@ -233,24 +233,15 @@ func (r *Registry) LiveOthers() ([]Meta, error) {
 			continue
 		}
 
-		holder, err := r.LeaseHolder(slot)
+		m, err := r.readLease(slot)
 		if err != nil {
 			errs = append(errs, err)
 
 			continue
 		}
-		if holder != HolderOther || r.IsStale(slot) {
-			continue
+		if m.Owner != r.owner && r.now().Sub(m.Heartbeat) <= r.ttl {
+			leases = append(leases, m)
 		}
-
-		m, err := r.readMeta(slot)
-		if err != nil {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		leases = append(leases, m)
 	}
 
 	return leases, xerrors.Join(errs...)
@@ -278,6 +269,29 @@ func (r *Registry) AgeSeconds(slot int) int64 {
 		return -1
 	}
 	return int64(r.now().Sub(m.Heartbeat).Seconds())
+}
+
+// readLease は、スロットの meta を読み取り、保持者と heartbeat のどちらかが分からなければエラーを返します。
+// 取得の途中のスロットには meta がまだ無く、これもエラーです。
+func (r *Registry) readLease(slot int) (Meta, error) {
+	// 名前付きパイプなどを開くと、書き手を待って戻らない。
+	info, err := os.Lstat(r.metaPath(slot))
+	if err != nil {
+		return Meta{}, xerrors.Wrap(err, fmt.Sprintf("failed to find the lease record of slot %d", slot))
+	}
+	if !info.Mode().IsRegular() {
+		return Meta{}, xerrors.Wrap(errLeaseUnreadable, fmt.Sprintf("slot %d", slot))
+	}
+
+	m, err := r.readMeta(slot)
+	if err != nil {
+		return Meta{}, xerrors.Wrap(err, fmt.Sprintf("slot %d", slot))
+	}
+	if m.Owner == "" || m.Heartbeat.IsZero() {
+		return Meta{}, xerrors.Wrap(errLeaseUnreadable, fmt.Sprintf("slot %d", slot))
+	}
+
+	return m, nil
 }
 
 // readMeta は、スロットの meta を読み取ります。存在しなければ fs.ErrNotExist を、

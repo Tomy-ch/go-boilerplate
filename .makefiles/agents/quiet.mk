@@ -10,8 +10,7 @@ AI_LOG_DIR ?= tmp/ai-logs
 
 # `ai-` を重ねた名前は断る。`ai-ai-infra-down` を受け付けると、子の make に `ai-infra-down` が渡るため。
 ai-%:
-	@$(if $(filter ai-%,$*),echo "❌ ai- を重ねた $@ は実行しません" >&2; exit 1)
-	@mkdir -p "$(AI_LOG_DIR)"
+	@$(if $(filter ai-%,$*),$(error ai- を重ねた $@ は実行しません))mkdir -p "$(AI_LOG_DIR)"
 	@log=$$(mktemp "$(AI_LOG_DIR)/$*.XXXXXX") || exit $$?; \
 	$(MAKE) --no-print-directory "$*" >"$$log" 2>&1; \
 	status=$$?; \

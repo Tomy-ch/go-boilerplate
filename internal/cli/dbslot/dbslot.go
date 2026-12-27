@@ -31,6 +31,8 @@ var (
 	errOwnLeaseInUse = xerrors.New("this checkout already leases a slot that is in use but not recorded in .gobp-db-slot")
 	// errNoOwner は、リースの記録に持ち主が書かれていない場合のエラーです。
 	errNoOwner = xerrors.New("the lease record names no owner")
+
+	errLeaseUnreadable = xerrors.New("the lease record does not tell its owner and heartbeat")
 	// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
 	errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
 	// errUnleasedServeRunning は、リースの記録が無いスロットで app コンテナが動いている場合のエラーです。
