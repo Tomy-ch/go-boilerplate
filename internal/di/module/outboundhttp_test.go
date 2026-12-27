@@ -60,16 +60,16 @@ func Test_provideOutboundHTTPClient(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			// transport を共有すると接続プールも共有され、許可側が張った接続を拒否側が再利用して
-			// dial 時のガードが発火しない。方針ごとに transport を分けて判定する。
+			// DI は 1 つの transport を共有するので、同じ形で、許可側の接続を拒否側が使えないことも確かめる。
+			transport := otelhttpclient.NewGuardedHTTPClientTransport(t)
 			localErr := getWith(
 				t,
-				provideOutboundHTTPClient(otelhttpclient.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvLocal)),
+				provideOutboundHTTPClient(transport, newAppCfgForEnv(t, config.EnvLocal)),
 				srv.URL,
 			)
 			prdErr := getWith(
 				t,
-				provideOutboundHTTPClient(otelhttpclient.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvProduction)),
+				provideOutboundHTTPClient(transport, newAppCfgForEnv(t, config.EnvProduction)),
 				srv.URL,
 			)
 

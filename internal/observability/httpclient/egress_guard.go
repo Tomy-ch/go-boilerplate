@@ -51,6 +51,12 @@ type blockedDestinationError struct {
 // dialControl は、接続直前に呼ばれる net.Dialer の ControlContext 関数の型です。
 type dialControl = func(ctx context.Context, network, address string, c syscall.RawConn) error
 
+// guardedTransport は、private/loopback 宛て接続の許可ごとに接続プールを分けた transport です。
+type guardedTransport struct {
+	allowed http.RoundTripper
+	denied  http.RoundTripper
+}
+
 // allowPrivateNetworkKey は、private/loopback 宛て接続を許可するかのフラグを保持する ctx キーです。
 type allowPrivateNetworkKey struct{}
 
@@ -80,6 +86,25 @@ func (*blockedDestinationError) RetryableError() bool {
 	return false
 }
 
+// newGuardedTransport は、許可ごとに control が返す dial control を固定した guardedTransport を返します。
+func newGuardedTransport(control func(allowPrivateNetwork bool) dialControl) guardedTransport {
+	return guardedTransport{
+		allowed: newGuardedBaseTransport(control(true)),
+		denied:  newGuardedBaseTransport(control(false)),
+	}
+}
+
+// RoundTrip は、ctx の許可に対応するプールへ委譲します。
+//
+// 接続先の検査は dial のときだけ働き、張り済みの接続には働きません。許可の異なる要求がプールを共有すると、
+// 許可側が張った接続を拒否側が検査なしで使えてしまいます。
+func (t guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if allowPrivateNetworkFromContext(req.Context()) {
+		return t.allowed.RoundTrip(req)
+	}
+	return t.denied.RoundTrip(req)
+}
+
 // newGuardedBaseTransport は、指定の dial control を備えた base transport を返します。
 func newGuardedBaseTransport(control dialControl) *http.Transport {
 	base := &http.Transport{}
@@ -99,8 +124,15 @@ func newGuardedBaseTransport(control dialControl) *http.Transport {
 
 // guardedDialControl は、名前解決後の実接続先 IP を検査する SSRF ガードです（DNS rebinding も防ぎます）。
 // パース不能なアドレスは fail-close で拒否し、zone 付き IPv6 リテラルは zone を落として判定し、
-// link-local / unspecified / bogon予約帯は常に拒否、loopback / private / CGNAT は ctx フラグで許可されない限り拒否します。
-func guardedDialControl(ctx context.Context, _, address string, _ syscall.RawConn) error {
+// link-local / unspecified / bogon予約帯は常に拒否、loopback / private / CGNAT は allowPrivateNetwork が false なら拒否します。
+func guardedDialControl(allowPrivateNetwork bool) dialControl {
+	return func(_ context.Context, _, address string, _ syscall.RawConn) error {
+		return checkDestination(address, allowPrivateNetwork)
+	}
+}
+
+// checkDestination は、address（IP:port）への接続を拒否する場合に blockedDestinationError を返します。
+func checkDestination(address string, allowPrivateNetwork bool) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return &blockedDestinationError{cause: xerrors.Wrap(err, "ssrf guard: blocked malformed address "+address)}
@@ -125,7 +157,7 @@ func guardedDialControl(ctx context.Context, _, address string, _ syscall.RawCon
 			return &blockedDestinationError{cause: xerrors.Wrap(errSSRFReservedAddress, host)}
 		}
 	}
-	if !allowPrivateNetworkFromContext(ctx) && (addr.IsLoopback() || addr.IsPrivate() || cgnatPrefix.Contains(addr)) {
+	if !allowPrivateNetwork && (addr.IsLoopback() || addr.IsPrivate() || cgnatPrefix.Contains(addr)) {
 		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFPrivateAddress, host)}
 	}
 	return nil

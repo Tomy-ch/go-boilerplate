@@ -25,7 +25,9 @@ func NewGuardedHTTPClientTransport(t *testing.T) *HTTPClientTransport {
 	return NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator())
 }
 
-// permissiveDialControl は、すべての接続を許可する dial control です（テスト用）。
-func permissiveDialControl(context.Context, string, string, syscall.RawConn) error {
-	return nil
+// permissiveDialControl は、すべての接続を許可する dial control を返します（テスト用）。
+func permissiveDialControl(bool) dialControl {
+	return func(context.Context, string, string, syscall.RawConn) error {
+		return nil
+	}
 }

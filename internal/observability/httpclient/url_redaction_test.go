@@ -323,7 +323,7 @@ func TestHTTPClientQueryRedactionKeepsRequest(t *testing.T) {
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 			defer func() { _ = tp.Shutdown(context.Background()) }()
 
-			transport := newHTTPClientTransport(tp, observability.NewTextMapPropagator(), refuse)
+			transport := newHTTPClientTransport(tp, observability.NewTextMapPropagator(), func(bool) dialControl { return refuse })
 			httpClient := &http.Client{Transport: transport.RoundTripper()}
 
 			req, err := http.NewRequestWithContext(

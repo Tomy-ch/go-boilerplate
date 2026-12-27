@@ -104,6 +104,34 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 	})
 }
 
+func TestOutboundHTTPClientSharedTransport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("許可する client と transport を共有しても、許可しない client は呼び出し元の ctx によらず拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			srv := newPoolServer(t)
+			srv.Start()
+			shared := NewGuardedHTTPClientTransport(t)
+			req, err := http.NewRequestWithContext(
+				ContextWithAllowPrivateNetwork(context.Background(), true), http.MethodGet, srv.URL, nil,
+			)
+			require.NoError(t, err)
+			resp, err := NewOutboundHTTPClient(shared, true).Do(req)
+			require.NoError(t, err)
+			drain(t, resp)
+
+			_, err = NewOutboundHTTPClient(shared, false).Do(req)
+
+			require.ErrorIs(t, err, errSSRFPrivateAddress)
+			assert.Equal(t, int32(1), srv.hits.Load())
+		})
+	})
+}
+
 func Test_policyStampingRoundTripper_RoundTrip(t *testing.T) {
 	t.Parallel()
 

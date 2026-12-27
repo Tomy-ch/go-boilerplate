@@ -45,9 +45,6 @@ type policyStampingRoundTripper struct {
 // allowPrivateNetwork はこの client を通る全リクエストへ一律に適用します。SDK は呼び出し側の ctx を
 // そのままリクエストへ渡すため、呼び出しごとに ctx へ積む形にすると、積み忘れた経路が黙って既定値で
 // 通ってしまいます。link-local（クラウドメタデータ等）の拒否はフラグに依らず常に効きます。
-//
-// 同じ t から方針の異なる client を作らないでください。判定は dial の直前に行う一方、transport は
-// コネクションプールを持つため、許可側が張った接続を拒否側が再利用すると判定を経ずに通ります。
 func NewOutboundHTTPClient(t *HTTPClientTransport, allowPrivateNetwork bool) *OutboundHTTPClient {
 	return &OutboundHTTPClient{
 		Client: &http.Client{

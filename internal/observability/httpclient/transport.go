@@ -26,7 +26,7 @@ func NewHTTPClientTransport(tp trace.TracerProvider, propagator propagation.Text
 
 // newHTTPClientTransport は、dial control を差し替え可能にした内部コンストラクタです。
 //
-// transport チェーンは外側から redact(退避) → otelhttp(span生成) → restore(復元) → guardedBase の順です。
+// transport チェーンは外側から redact(退避) → otelhttp(span生成) → restore(復元) → guardedTransport の順です。
 // otelhttp は span の url.full を req.URL.String() から算出しクエリ・フラグメント込みで記録するため、otelhttp へ
 // 渡す前にこれらを退避・除去し、実送信直前に復元することで span からのみ落とします（実リクエストは無改変）。
 //
@@ -34,10 +34,11 @@ func NewHTTPClientTransport(tp trace.TracerProvider, propagator propagation.Text
 // エラー時 otelhttp は span へ err.Error() を記録するため、内側に *url.Error（URL 込み）を返す層（例: http.Client
 // でのラップ）があると、復元後のクエリがエラー span へ漏れます。その層を挟む改修は避けてください。
 func newHTTPClientTransport(
-	tp trace.TracerProvider, propagator propagation.TextMapPropagator, control dialControl,
+	tp trace.TracerProvider, propagator propagation.TextMapPropagator,
+	control func(allowPrivateNetwork bool) dialControl,
 ) *HTTPClientTransport {
 	rt := otelhttp.NewTransport(
-		urlSecretRestoringRoundTripper{base: newGuardedBaseTransport(control)},
+		urlSecretRestoringRoundTripper{base: newGuardedTransport(control)},
 		otelhttp.WithTracerProvider(tp),
 		otelhttp.WithMeterProvider(metricnoop.NewMeterProvider()),
 		otelhttp.WithPropagators(conditionalPropagator{inner: propagator}),

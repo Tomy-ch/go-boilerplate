@@ -89,7 +89,11 @@ func Test_newHTTPClientTransport(t *testing.T) {
 				return nil
 			}
 
-			transport := newHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator(), control)
+			transport := newHTTPClientTransport(
+				noop.NewTracerProvider(),
+				observability.NewTextMapPropagator(),
+				func(bool) dialControl { return control },
+			)
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 			require.NoError(t, err)
 
@@ -116,7 +120,11 @@ func Test_newHTTPClientTransport(t *testing.T) {
 
 			control := func(context.Context, string, string, syscall.RawConn) error { return errTestDialBlocked }
 
-			transport := newHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator(), control)
+			transport := newHTTPClientTransport(
+				noop.NewTracerProvider(),
+				observability.NewTextMapPropagator(),
+				func(bool) dialControl { return control },
+			)
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 			require.NoError(t, err)
 
