@@ -144,9 +144,9 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
 これらの関数が受け取る `grace` は、コマンドと DI グラフが共有する停止の猶予です
 （[`internal/cli/stopgrace`](../cli/stopgrace/README.ja.md)）。`RunOutboxReplay` は自分で作ります。
 
-job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
-アプリを止めるときに渡す context と同じ長さなので、fx 既定の 15s が graceful shutdown / drain の
-上限になることはありません。`RunOutboxReplay` は自分でアプリを止め、その長さも同じです。
+job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。これは
+停止の猶予全体の長さです。コマンドは猶予の残りでアプリを止めるので、fx 既定の 15s が graceful
+shutdown / drain の上限になることはありません。`RunOutboxReplay` は、同じ長さの猶予の中で自分でアプリを止めます。
 
 ## 3. 環境ごとの依存関係切り替え
 

@@ -140,10 +140,10 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
 The `grace` argument these functions take is the stop grace the command shares with the graph
 ([`internal/cli/stopgrace`](../cli/stopgrace/README.md)). `RunOutboxReplay` creates its own.
 
-Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the same
-length the command gives the context it stops the app with, so fx's default 15s is never
-the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app, within the same
-length.
+Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the
+length of the whole stop grace. The command stops the app with what is left of that grace, so fx's
+default 15s is never the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app,
+within a grace of the same length.
 
 ## 3. Environment-Based Dependency Switching
 
