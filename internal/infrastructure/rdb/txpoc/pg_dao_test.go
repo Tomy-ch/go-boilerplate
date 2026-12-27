@@ -360,8 +360,8 @@ func TestPgPoCAddFilter(t *testing.T) {
 			for _, row := range rows {
 				ids = append(ids, nameOf[row.ID])
 			}
-			// 条件を足す前の一覧も後の一覧も、同じスキーマと同じ生成物で動いているので、どちらも変えずに足せたことになる。
-			// 生成物がそのスキーマのものであることは、CI の別の工程が生成し直して確かめる。
+			// 2 つの値は測らずに書く。表の定義が実物と同じことは TestPgPoCSchemaCopy が、生成物がその表のものであることは
+			// CI の生成し直しが確かめるので、条件のために列や索引を足せば、そのどちらかが落ちる。
 			recordPg(t, "PG-A02/add-filter", pgRecord(formGen, w, map[string]any{
 				"ids": ids, "schemaChanged": false, "generatedChanged": false,
 			}))
