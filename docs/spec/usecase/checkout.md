@@ -46,7 +46,8 @@ output:
       type: "*ReferenceAmountView"   # { Currency string; Amount int64（表示通貨の最小単位）; Rate decimal.Decimal; RateDate string }
 ```
 
-新しく作成した購入で `ReferenceAmount` が nil になるのは、次の 3 つのどれかである。再送では、保存済みの応答の値がそのまま返る。
+新しく作成した購入で `ReferenceAmount` が nil になるのは、次の 3 つのどれかである。
+完了済みの冪等キーで同じ要求を再送した場合は、保存済みの値がそのまま返る。
 
 - `DisplayCurrency` の指定が無い
 - レートを取れなかった
