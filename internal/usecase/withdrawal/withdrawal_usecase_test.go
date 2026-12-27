@@ -152,16 +152,21 @@ func Test_usecase_Withdraw(t *testing.T) {
 				want, ok := ctx.Deadline()
 				require.True(t, ok)
 				d.users.EXPECT().DeleteUser(gomock.Any(), authn, id).Return(nil)
-				var got time.Time
+				var (
+					got   time.Time
+					cause error
+				)
 				d.revocation.EXPECT().RevokeStreamAccess(gomock.Any(), id).DoAndReturn(
 					func(ctx context.Context, _ uuid.UUID) error {
 						got, _ = ctx.Deadline()
 						<-ctx.Done()
-						return ctx.Err()
+						cause = ctx.Err()
+						return cause
 					},
 				)
 
 				require.NoError(t, newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(ctx, authn, id))
+				require.ErrorIs(t, cause, context.DeadlineExceeded)
 				assert.Equal(t, want, got)
 			})
 		})

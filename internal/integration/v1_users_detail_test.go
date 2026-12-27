@@ -588,9 +588,14 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			saving, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			release := sync.OnceFunc(func() { close(resume) })
 			defer release()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			f.tickets.beforeSave = func() {
 				close(saving)
-				<-resume
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
 			}
 			var (
 				view     inquiry.TicketView
@@ -598,7 +603,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			)
 			go func() {
 				defer close(done)
-				view, issueErr = f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
+				view, issueErr = f.inquiries.IssueStreamTicket(ctx, inquiry.IssueStreamTicketParams{
 					UserID: f.target, Subject: withdrawnSubject,
 				})
 			}()
@@ -607,11 +612,18 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			case <-saving:
 			case <-done:
 				require.Fail(t, "発券が保存まで進まずに終わった")
+			case <-ctx.Done():
+				require.Fail(t, "発券が保存まで進まない")
 			}
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
 			release()
-			<-done
+			select {
+			case <-done:
+			case <-ctx.Done():
+				require.Fail(t, "発券が終わらない")
+			}
 			require.NoError(t, issueErr)
+			require.NotEmpty(t, view.Ticket)
 
 			f.assertRefused(t, f.path(f.conversation, view.Ticket))
 		})
