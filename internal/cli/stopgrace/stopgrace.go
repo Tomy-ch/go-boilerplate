@@ -16,7 +16,7 @@ type Grace struct {
 	begun   chan struct{}
 
 	mu       sync.Mutex
-	signaled func() error
+	signaled <-chan struct{}
 	deadline time.Time
 	failures []error
 }
@@ -55,11 +55,12 @@ func (g *Grace) StopRequested() error {
 	defer g.mu.Unlock()
 
 	if g.deadline.IsZero() {
-		if g.signaled == nil || g.signaled() == nil {
+		select {
+		case <-g.signaled:
+			g.beginLocked()
+		default:
 			return nil
 		}
-
-		g.beginLocked()
 	}
 
 	return stopRequestedError{}

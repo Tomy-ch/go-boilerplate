@@ -344,6 +344,7 @@ func Test_newWorkerFuncs(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
+				defer close(release)
 				var stops atomic.Int32
 				app := fx.New(
 					fx.NopLogger,
@@ -359,9 +360,6 @@ func Test_newWorkerFuncs(t *testing.T) {
 				require.ErrorIs(t, <-start(t.Context(), "w"), context.DeadlineExceeded)
 				require.NoError(t, stop(t.Context()))
 				assert.Zero(t, stops.Load())
-
-				close(release)
-				synctest.Wait()
 			})
 		})
 

@@ -17,7 +17,7 @@ func (g *Grace) Start(ctx context.Context, start func(context.Context) error) (b
 	}
 
 	g.mu.Lock()
-	g.signaled = ctx.Err
+	g.signaled = ctx.Done()
 	g.mu.Unlock()
 
 	startCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
