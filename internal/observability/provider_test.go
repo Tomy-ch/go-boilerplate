@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -156,10 +160,14 @@ func TestNewTracerProvider(t *testing.T) {
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
 				in.Observability.TracesExporter = ""
+				in.Observability.MetricsExporter = ""
+				in.Observability.LogsExporter = ""
 				in.Observability.OTLPProtocol = "invalid-protocol"
 			})
 
-			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "://bad" })
+
+			tp, err := NewTracerProvider(obsCfg, epCfg, newTestResource(t))
 
 			require.NoError(t, err)
 			require.NotNil(t, tp)
@@ -193,7 +201,9 @@ func Test_newSpanExporter(t *testing.T) {
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			traceExporter, ok := exp.(*otlptrace.Exporter)
+			require.True(t, ok)
+			assert.Contains(t, fmt.Sprintf("%v", traceExporter.MarshalLog()), "otlptracehttp.")
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
@@ -205,7 +215,9 @@ func Test_newSpanExporter(t *testing.T) {
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			traceExporter, ok := exp.(*otlptrace.Exporter)
+			require.True(t, ok)
+			assert.Contains(t, fmt.Sprintf("%v", traceExporter.MarshalLog()), "otlptracegrpc.")
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
@@ -218,7 +230,7 @@ func Test_newSpanExporter(t *testing.T) {
 			exp, err := newSpanExporter(context.Background(), newTestObsCfg(t), epCfg)
 			require.NoError(t, err)
 
-			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp), sdktrace.WithSampler(sdktrace.AlwaysSample()))
 			_, span := tp.Tracer("test").Start(context.Background(), "op")
 			span.End()
 			require.NoError(t, tp.Shutdown(context.Background()))
@@ -269,7 +281,7 @@ func Test_newMetricExporter(t *testing.T) {
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			assert.IsType(t, &otlpmetrichttp.Exporter{}, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
@@ -281,7 +293,7 @@ func Test_newMetricExporter(t *testing.T) {
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			assert.IsType(t, &otlpmetricgrpc.Exporter{}, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
@@ -435,11 +447,15 @@ func TestNewMeterProvider(t *testing.T) {
 			t.Cleanup(func() { otel.SetMeterProvider(prevMP) })
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
 				in.Observability.MetricsExporter = ""
+				in.Observability.LogsExporter = ""
 				in.Observability.OTLPProtocol = "invalid-protocol"
 			})
 
-			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "://bad" })
+
+			mp, err := NewMeterProvider(obsCfg, epCfg, newTestResource(t))
 
 			require.NoError(t, err)
 			require.NotNil(t, mp)

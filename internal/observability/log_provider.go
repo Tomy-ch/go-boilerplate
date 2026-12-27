@@ -19,6 +19,10 @@ import (
 func NewLoggerProvider(
 	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
 ) (*sdklog.LoggerProvider, error) {
+	if err := validateOTLP(obsCfg, epCfg); err != nil {
+		return nil, err
+	}
+
 	opts := []sdklog.LoggerProviderOption{sdklog.WithResource(res)}
 
 	if obsCfg.LogsEnabled() {

@@ -81,6 +81,11 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "http://collector:4317/v1/traces", resolvedEndpoint(t, "otlp", protocolGRPC, "http://collector:4317/v1/traces"))
 		})
+
+		t.Run("httpではエスケープされたスラッシュを区切りとみなさずに残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "http://gateway/v1%2Ftraces/v1/traces", resolvedEndpoint(t, "otlp", protocolHTTP, "http://gateway/v1%2Ftraces"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -92,7 +97,8 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 			err := endpointError(t, "secret-word", protocolHTTP, "http://collector:4318")
 
 			require.ErrorIs(t, err, errInvalidExporter)
-			require.ErrorContains(t, err, "OBS_TRACES_EXPORTER: must be otlp, none, or empty")
+			require.ErrorContains(t, err, "OBS_TRACES_EXPORTER: must be otlp, none, or empty "+
+				"(the backend product is chosen in the OpenTelemetry Collector)")
 			assert.NotContains(t, err.Error(), "secret-word")
 		})
 
@@ -150,13 +156,166 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://:4318"), errInvalidOTLPEndpoint)
 		})
 
-		t.Run("httpで信号のパスまで書いた送信先は値を出さずにエラーを返す", func(t *testing.T) {
+		t.Run("httpで信号のパスまで書いた送信先ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/v1/traces"), errOTLPEndpointHasSignalPath)
+		})
+
+		t.Run("httpで重なったスラッシュを整えると信号のパスになる送信先ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/v1//traces"), errOTLPEndpointHasSignalPath)
+		})
+
+		t.Run("httpでドットの区間を整えると信号のパスになる送信先ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/v1/metrics/x/.."), errOTLPEndpointHasSignalPath)
+		})
+
+		t.Run("ポートが範囲の外ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolGRPC, "http://collector:65536"), errInvalidOTLPEndpoint)
+		})
+
+		t.Run("exporterの後ろの空白は取り除かずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp ", protocolHTTP, "http://collector:4318"), errInvalidExporter)
+		})
+
+		t.Run("noneの前の空白は取り除かずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, " none", protocolHTTP, "http://collector:4318"), errInvalidExporter)
+		})
+
+		t.Run("送信先にユーザー情報があれば値を出さずにエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			err := endpointError(t, "otlp", protocolHTTP, "http://user:hidden@collector:4318/v1/traces")
+			err := endpointError(t, "otlp", protocolHTTP, "http://user:hidden@collector:4318/otlp")
 
-			require.ErrorIs(t, err, errOTLPEndpointHasSignalPath)
+			require.ErrorIs(t, err, errOTLPEndpointHasUnsentParts)
+			require.ErrorContains(t, err, "authentication belongs in the OpenTelemetry Collector")
 			assert.NotContains(t, err.Error(), "hidden")
+		})
+
+		t.Run("送信先にクエリがあればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/otlp?tenant=a"), errOTLPEndpointHasUnsentParts)
+		})
+
+		t.Run("送信先にフラグメントがあればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/otlp#a"), errOTLPEndpointHasUnsentParts)
+		})
+
+		t.Run("grpcでも送信先にクエリがあればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolGRPC, "http://collector:4317?tenant=a"), errOTLPEndpointHasUnsentParts)
+		})
+	})
+}
+
+func signalSettings(t *testing.T, traces, metrics, logs string) (*config.ObservabilityConfig, *config.EndpointConfig) {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = traces
+		in.Observability.MetricsExporter = metrics
+		in.Observability.LogsExporter = logs
+		in.Endpoint.OTLP = "http://collector:4318"
+	})
+
+	return config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg)
+}
+
+func Test_validateOTLP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有効な信号がどれも送出できるならnilを返す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateOTLP(signalSettings(t, "otlp", "otlp", "otlp")))
+		})
+
+		t.Run("無効な信号は検査しない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateOTLP(signalSettings(t, "otlp", "none", "")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("tracesだけが誤記でもその変数名のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, validateOTLP(signalSettings(t, "console", "otlp", "otlp")), "OBS_TRACES_EXPORTER")
+		})
+
+		t.Run("metricsだけが誤記でもその変数名のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, validateOTLP(signalSettings(t, "otlp", "console", "otlp")), "OBS_METRICS_EXPORTER")
+		})
+
+		t.Run("logsだけが誤記でもその変数名のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, validateOTLP(signalSettings(t, "otlp", "otlp", "console")), "OBS_LOGS_EXPORTER")
+		})
+	})
+}
+
+func parsedURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+
+	u, err := url.Parse(raw)
+	require.NoError(t, err)
+
+	return u
+}
+
+func Test_isHTTPBase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("httpでホストだけなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isHTTPBase(parsedURL(t, "http://collector")))
+		})
+
+		t.Run("httpsでIPv6とポートなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isHTTPBase(parsedURL(t, "https://[::1]:4318")))
+		})
+
+		t.Run("ポートが下限なら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isHTTPBase(parsedURL(t, "http://collector:1")))
+		})
+
+		t.Run("ポートが上限なら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isHTTPBase(parsedURL(t, "http://collector:65535")))
+		})
+
+		t.Run("ポートが0なら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isHTTPBase(parsedURL(t, "http://collector:0")))
+		})
+
+		t.Run("ポートが上限を超えるなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isHTTPBase(parsedURL(t, "http://collector:65536")))
+		})
+
+		t.Run("ほかのスキームなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isHTTPBase(parsedURL(t, "unix:///run/collector.sock")))
+		})
+
+		t.Run("ホストが無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isHTTPBase(parsedURL(t, "http://:4318")))
 		})
 	})
 }
@@ -169,27 +328,27 @@ func Test_hasSignalPath(t *testing.T) {
 
 		t.Run("tracesのパスで終わるなら真", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, hasSignalPath(&url.URL{Path: "/v1/traces"}))
+			assert.True(t, hasSignalPath("/v1/traces"))
 		})
 
 		t.Run("途中のパスとスラッシュが付いたmetricsのパスで終わるなら真", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, hasSignalPath(&url.URL{Path: "/otlp/v1/metrics/"}))
+			assert.True(t, hasSignalPath("/otlp/v1/metrics/"))
 		})
 
 		t.Run("logsのパスで終わるなら真", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, hasSignalPath(&url.URL{Path: "/v1/logs"}))
+			assert.True(t, hasSignalPath("/v1/logs"))
 		})
 
 		t.Run("信号のパスが途中にあるだけなら偽", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, hasSignalPath(&url.URL{Path: "/v1/traces/otlp"}))
+			assert.False(t, hasSignalPath("/v1/traces/otlp"))
 		})
 
 		t.Run("パスが無いなら偽", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, hasSignalPath(&url.URL{}))
+			assert.False(t, hasSignalPath(""))
 		})
 	})
 }

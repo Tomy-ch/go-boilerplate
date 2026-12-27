@@ -89,10 +89,10 @@
 
 |変数名|説明|型|例|備考|
 |---|---|---|---|---|
-|OBS_TRACES_EXPORTER|trace の OTLP exporter（`otlp` で有効化／空・`none` で無効／ほかの値は起動エラー）|string|otlp|空でトレース無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_METRICS_EXPORTER|metric の OTLP exporter（`otlp` で有効化／空・`none` で無効／ほかの値は起動エラー）|string|otlp|空でメトリクス無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_LOGS_EXPORTER|log の OTLP exporter（`otlp` で有効化／空・`none` で無効／ほかの値は起動エラー）|string|otlp|空でログ送出無効（zap は stdout のみ）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_OTLP_PROTOCOL|OTLP プロトコル（`http/protobuf` / `grpc`。シグナルが有効なら、ほかの値は起動エラー）|string|http/protobuf|Code default `http/protobuf`|
+|OBS_TRACES_EXPORTER|trace の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でトレース無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_METRICS_EXPORTER|metric の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でメトリクス無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_LOGS_EXPORTER|log の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でログ送出無効（zap は stdout のみ）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_OTLP_PROTOCOL|OTLP プロトコル（`http/protobuf` / `grpc`。空は `http/protobuf`。シグナルが有効なら、ほかの値は起動エラー）|string|http/protobuf|Code default `http/protobuf`|
 |OBS_MASKED_DB_QUERY_ARGS|DBパラメータマスク|bool|false|セキュリティ重要。Per-environment value — local / ci / dast だけ `false`。クエリやテスト失敗、スキャン結果の調査では生の SQL 引数が見えること自体が目的のため。`dev` 以降は `true` とし、実データがトレースバックエンドへ届かないようにする。上位環境をローカル側の値に揃えてはならない|
 |OBS_TARGET_STATUS_CODES|トレース対象ステータス|csv|400,401,403,404,405,409,410,422,429,500,501,503|エラー監視用。Per-environment value — 本番に近い環境ほど単調に絞り込むため、ファイル間の不一致は伝播漏れではなく意図である。`local` / `ci` / `dast` は開発・テストでの可視性のため全件を監視し、`dev` / `stg` は `429` を落とし、`prd` はさらに `403` / `404` / `405` / `410` を落として、本番の監視をサーバー側の失敗と契約違反に寄せる（本番規模ではクライアント起因のノイズが支配的になるため）。下位の環境が上位の環境の無視するコードを監視することはない。ポリシーは `TestEnvTargetStatusCodesPolicy`（`internal/architest`）が機械検証しており、一部の env ファイルにだけコードを足せばビルドが落ちる。特定環境から意図的に外す場合は、同テストのポリシー宣言も更新する必要がある|
 
@@ -255,7 +255,7 @@ Realtime Delivery（[`docs/design/realtime-delivery.ja.md`](../docs/design/realt
 
 |変数名|説明|型|例|備考|
 |---|---|---|---|---|
-|ENDPOINT_OTLP|OTLP 送出先の土台の URL（`http(s)://host[:port][/path]`）|string|`http://observability:4318`|exporter が有効なら必須で、空やほかの形は起動エラー。`http/protobuf` では `/v1/traces`・`/v1/metrics`・`/v1/logs` を後ろに足すので、ここには書かない。Per-environment value — 各環境の collector。exporter が無効な環境では空|
+|ENDPOINT_OTLP|OTLP 送出先の土台の URL（`http(s)://host[:port][/path]`）|string|`http://observability:4318`|exporter が有効なら必須で、空やほかの形は起動エラー。`http/protobuf` では `/v1/traces`・`/v1/metrics`・`/v1/logs` を後ろに足すので、そこまで書いた URL は起動エラー。`grpc` ではパスを使わない。ユーザー名・パスワード・クエリ・フラグメントも、送られないので起動エラー。認証は collector 側で行う。Per-environment value — 各環境の collector。exporter が無効な環境では空|
 |ENDPOINT_JWKS|JWKS エンドポイント URL の override。空の場合は `AUTH_ISSUER` から OIDC discovery で `jwks_uri` を導出|string|`http://mock_auth_server:4000/default/jwks`|Code default は空。Per-environment value — compose 内部のサービス URL で上書きするのは `local` だけで、他は既定の空のまま `AUTH_ISSUER` から OIDC discovery で `jwks_uri` を導出する|
 |ENDPOINT_OBJECT_STORAGE|S3 互換エンドポイント URL。空は SDK 既定解決（AWS S3）|string|`http://garage:3900`|`required`（空を許容）。Per-environment value — `local` は Garage の compose サービスを指し、他の環境は SDK が AWS S3 を解決するよう空にする|
 |ENDPOINT_REALTIME|Realtime Delivery の store の DynamoDB 互換エンドポイント URL。空なら SDK 既定の解決（AWS DynamoDB）|string|`http://dynamodb_local:8000`|`required`（空を許容）。環境ごとの値 — `local` は compose の DynamoDB Local、`ci` と `dast` は service container の `localhost:8000`。他の環境は空にして SDK に AWS DynamoDB を解決させる|

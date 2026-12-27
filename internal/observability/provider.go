@@ -47,6 +47,10 @@ func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resour
 func NewTracerProvider(
 	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
 ) (*sdktrace.TracerProvider, error) {
+	if err := validateOTLP(obsCfg, epCfg); err != nil {
+		return nil, err
+	}
+
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
 
 	if obsCfg.TracesEnabled() {
@@ -79,6 +83,10 @@ func NewTextMapPropagator() propagation.TextMapPropagator {
 func NewMeterProvider(
 	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
 ) (*sdkmetric.MeterProvider, error) {
+	if err := validateOTLP(obsCfg, epCfg); err != nil {
+		return nil, err
+	}
+
 	opts := []sdkmetric.Option{sdkmetric.WithResource(res)}
 
 	if obsCfg.MetricsEnabled() {

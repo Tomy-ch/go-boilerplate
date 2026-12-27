@@ -17,8 +17,8 @@ Primary purposes:
 ## Configuration boundary (typed config, vendor-neutral OTLP)
 
 This package wires only the **vendor-neutral OTLP plumbing**. The signal toggles and the
-export destination are modeled in the typed `config.ObservabilityConfig`, populated from
-`OBS_`-prefixed environment variables:
+protocol are modeled in the typed `config.ObservabilityConfig` (`OBS_`-prefixed environment
+variables), and the export destination in `config.EndpointConfig` (`ENDPOINT_OTLP`):
 
 | Env | Purpose |
 | --- | --- |
@@ -42,11 +42,13 @@ configuration and no DI swapping.
 > the matching `OBS_*_EXPORTER=otlp`.
 
 An enabled signal whose settings cannot export stops startup: an exporter value other than
-`otlp`, an unknown protocol, an endpoint that is empty or not an `http(s)://` URL (for `grpc` too,
-so `host:4317` and `unix://` are rejected), or an HTTP endpoint that already ends in a per-signal
-path. Without this the SDK would fall back to `OTEL_EXPORTER_OTLP_*` or `localhost` and send
-telemetry somewhere nobody configured. The check runs where the providers are built, so it covers
-every process that includes them and leaves `migrate` alone. The error names the variable and the
+`otlp`, `none` or empty, an unknown protocol, an endpoint that is empty or not an `http(s)://` URL (for `grpc` too,
+so `host:4317` and `unix://` are rejected), a port outside 1-65535, a user name, password, query or
+fragment in the URL (the SDK drops them, so authentication belongs in the Collector), or an HTTP
+endpoint that already ends in a per-signal path. Such a process would otherwise run while its
+telemetry is lost or, when the endpoint is empty or cannot be parsed, goes to
+`OTEL_EXPORTER_OTLP_*` or `localhost`. All enabled signals are checked before the first provider is
+built, so the check covers every process that includes the providers and leaves `migrate` alone. The error names the variable and the
 accepted values, never the configured value, because the URL can carry credentials. A Collector
 that is merely unreachable does not stop startup.
 
@@ -466,7 +468,7 @@ If necessary, apply **masking processing**.
 
 ## Test Strategy
 
-Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector.
+Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector. The one exception is the destination an exporter is built with, which only a real request shows: those tests send to the local receiver `testkit.NewOTLPReceiver`.
 
 - **Metrics through a manual reader** — build an `sdkmetric.NewMeterProvider` with `sdkmetric.NewManualReader`, exercise the subject, then collect and assert over `metricdata`: the instrument name, the data point value, and the attribute set. Asserting only that recording did not error leaves a wrong metric name or a wrong label undetected, and those are the failures that break a dashboard.
 - **Spans through a syncing tracer provider** — build an `sdktrace.NewTracerProvider` with `sdktrace.WithSyncer` over an in-memory recorder and assert the span name, attributes, and parent linkage on the resulting `sdktrace.ReadOnlySpan`.

@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/trace"
@@ -142,11 +144,15 @@ func TestNewLoggerProvider(t *testing.T) {
 			t.Parallel()
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
+				in.Observability.MetricsExporter = ""
 				in.Observability.LogsExporter = ""
 				in.Observability.OTLPProtocol = "invalid-protocol"
 			})
 
-			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "://bad" })
+
+			lp, err := NewLoggerProvider(obsCfg, epCfg, newTestResource(t))
 
 			require.NoError(t, err)
 			require.NotNil(t, lp)
@@ -184,7 +190,7 @@ func Test_newLogExporter(t *testing.T) {
 			exp, err := newLogExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			assert.IsType(t, &otlploghttp.Exporter{}, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
@@ -196,7 +202,7 @@ func Test_newLogExporter(t *testing.T) {
 			exp, err := newLogExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.NoError(t, err)
-			require.NotNil(t, exp)
+			assert.IsType(t, &otlploggrpc.Exporter{}, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 

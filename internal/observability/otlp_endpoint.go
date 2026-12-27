@@ -3,6 +3,7 @@ package observability
 import (
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go-boilerplate/internal/config"
@@ -28,9 +29,13 @@ var (
 	errInvalidExporter = xerrors.New(
 		"must be otlp, none, or empty (the backend product is chosen in the OpenTelemetry Collector)",
 	)
-	errInvalidOTLPProtocol = xerrors.New("OBS_OTLP_PROTOCOL must be http/protobuf or grpc")
+	errInvalidOTLPProtocol = xerrors.New("OBS_OTLP_PROTOCOL must be http/protobuf (the default when empty) or grpc")
 	errInvalidOTLPEndpoint = xerrors.New(
 		"ENDPOINT_OTLP must be a base URL of the form http(s)://host[:port][/path] while an OBS_*_EXPORTER is otlp",
+	)
+	errOTLPEndpointHasUnsentParts = xerrors.New(
+		"ENDPOINT_OTLP must not carry user info, a query, or a fragment, because they are never sent " +
+			"(authentication belongs in the OpenTelemetry Collector)",
 	)
 	errOTLPEndpointHasSignalPath = xerrors.New(
 		"ENDPOINT_OTLP must not end with /v1/traces, /v1/metrics, or /v1/logs (it is appended for each signal)",
@@ -39,24 +44,42 @@ var (
 
 var (
 	tracesSignal = otlpSignal{
-		exporterEnv: "OBS_TRACES_EXPORTER", path: otlpTracesPath, exporter: (*config.ObservabilityConfig).TracesExporter,
+		exporterEnv: "OBS_TRACES_EXPORTER", path: otlpTracesPath,
+		enabled: (*config.ObservabilityConfig).TracesEnabled, exporter: (*config.ObservabilityConfig).TracesExporter,
 	}
 	metricsSignal = otlpSignal{
-		exporterEnv: "OBS_METRICS_EXPORTER", path: otlpMetricsPath, exporter: (*config.ObservabilityConfig).MetricsExporter,
+		exporterEnv: "OBS_METRICS_EXPORTER", path: otlpMetricsPath,
+		enabled: (*config.ObservabilityConfig).MetricsEnabled, exporter: (*config.ObservabilityConfig).MetricsExporter,
 	}
 	logsSignal = otlpSignal{
-		exporterEnv: "OBS_LOGS_EXPORTER", path: otlpLogsPath, exporter: (*config.ObservabilityConfig).LogsExporter,
+		exporterEnv: "OBS_LOGS_EXPORTER", path: otlpLogsPath,
+		enabled: (*config.ObservabilityConfig).LogsEnabled, exporter: (*config.ObservabilityConfig).LogsExporter,
 	}
 )
 
-// otlpSignal は、OTLP で送る信号 1 種類の、設定の変数名と HTTP の送出パスです。
 type otlpSignal struct {
 	exporterEnv string
 	path        string
+	enabled     func(*config.ObservabilityConfig) bool
 	exporter    func(*config.ObservabilityConfig) string
 }
 
-// endpoint は、有効な信号の設定を検査し、exporter の WithEndpointURL に渡す URL を返します。
+// validateOTLP は、有効な信号すべての設定を検査します。
+// Provider はグローバル登録と goroutine の開始を伴うので、どれかを作る前に呼びます。
+func validateOTLP(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig) error {
+	for _, signal := range []otlpSignal{tracesSignal, metricsSignal, logsSignal} {
+		if !signal.enabled(obsCfg) {
+			continue
+		}
+		if _, err := signal.endpoint(obsCfg, epCfg); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// endpoint は、有効な信号の送信先を、exporter の WithEndpointURL に渡す形で返します。
 // WithEndpointURL はパスを補わないので、HTTP では信号のパスまで含めます。
 // URL は資格情報を含み得るため、エラーに設定値や url.Parse のエラーを含めません。
 func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig) (string, error) {
@@ -70,23 +93,40 @@ func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.E
 	}
 
 	base, err := url.Parse(epCfg.OTLP())
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" {
+	if err != nil || !isHTTPBase(base) {
 		return "", errInvalidOTLPEndpoint
+	}
+	if base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return "", errOTLPEndpointHasUnsentParts
 	}
 
 	if protocol == protocolGRPC {
 		return base.String(), nil
 	}
 
-	if hasSignalPath(base) {
+	base = base.JoinPath()
+	if hasSignalPath(base.EscapedPath()) {
 		return "", errOTLPEndpointHasSignalPath
 	}
 
 	return base.JoinPath(s.path).String(), nil
 }
 
-func hasSignalPath(u *url.URL) bool {
-	path := strings.TrimRight(u.Path, "/")
+func isHTTPBase(u *url.URL) bool {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+
+	port, err := strconv.Atoi(u.Port())
+
+	return err == nil && config.MinPort <= port && port <= config.MaxPort
+}
+
+func hasSignalPath(path string) bool {
+	path = strings.TrimRight(path, "/")
 
 	return slices.ContainsFunc([]string{otlpTracesPath, otlpMetricsPath, otlpLogsPath}, func(signalPath string) bool {
 		return strings.HasSuffix(path, signalPath)

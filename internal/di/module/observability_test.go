@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
 
@@ -278,6 +279,25 @@ func TestObservabilityModule(t *testing.T) {
 	})
 }
 
+func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint string) error {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = traces
+		in.Observability.MetricsExporter = metrics
+		in.Observability.LogsExporter = logs
+		in.Endpoint.OTLP = endpoint
+	})
+
+	return fx.New(
+		lifecycle.Module(),
+		ObservabilityModule(),
+		fx.Supply(config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg)),
+		fx.Provide(system.NewBuildInfo),
+		fx.NopLogger,
+	).Err()
+}
+
 // TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
 // 採取の環境変数は、実行環境の値が span の状態を変えないよう各ケースで固定します。
 func TestObservabilityModule_SignalSwitches(t *testing.T) {
@@ -377,31 +397,23 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("有効な信号の送信先が空なら、どの信号でも変数名を示すエラーで構築を止める", func(t *testing.T) {
+		t.Run("有効な信号の送信先が空なら、SDKの環境変数の宛先へは送らず、どの信号でも構築を止める", func(t *testing.T) {
+			receiver := testkit.NewOTLPReceiver(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.URL())
 			testkit.PreserveGlobalProviders(t)
 
-			withoutEndpoint := func(traces, metrics, logs string) error {
-				cfg := config.MockConfigForTest(t, func(in *config.Loader) {
-					in.Observability.TracesExporter = traces
-					in.Observability.MetricsExporter = metrics
-					in.Observability.LogsExporter = logs
-					in.Endpoint.OTLP = ""
-				})
+			require.ErrorContains(t, observabilityBuildError(t, "otlp", "none", "none", ""), "ENDPOINT_OTLP")
+			require.ErrorContains(t, observabilityBuildError(t, "none", "otlp", "none", ""), "ENDPOINT_OTLP")
+			require.ErrorContains(t, observabilityBuildError(t, "none", "none", "otlp", ""), "ENDPOINT_OTLP")
+			assert.Empty(t, receiver.Paths())
+		})
 
-				return fx.New(
-					lifecycle.Module(),
-					ObservabilityModule(),
-					fx.Supply(
-						config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg),
-					),
-					fx.Provide(system.NewBuildInfo),
-					fx.NopLogger,
-				).Err()
-			}
-
-			require.ErrorContains(t, withoutEndpoint("otlp", "none", "none"), "ENDPOINT_OTLP")
-			require.ErrorContains(t, withoutEndpoint("none", "otlp", "none"), "ENDPOINT_OTLP")
-			require.ErrorContains(t, withoutEndpoint("none", "none", "otlp"), "ENDPOINT_OTLP")
+		t.Run("ほかの信号の誤記で止めるときは、有効なtracesのProviderも登録しない", func(t *testing.T) {
+			receiver := testkit.NewOTLPReceiver(t)
+			t.Setenv(samplerEnv, alwaysOn)
+			testkit.PreserveGlobalProviders(t)
+			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")
+			assert.NotImplements(t, (*interface{ Shutdown(context.Context) error })(nil), otel.GetTracerProvider())
 		})
 	})
 }

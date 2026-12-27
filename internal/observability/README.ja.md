@@ -17,8 +17,8 @@
 ## 設定境界（typed config・ベンダー非依存 OTLP）
 
 このパッケージが配線するのは **ベンダー非依存な OTLP の土台のみ**です。シグナルの有効化と
-送出先は typed な `config.ObservabilityConfig` にモデル化され、`OBS_` 接頭辞の環境変数から
-読み込まれます。
+プロトコルは typed な `config.ObservabilityConfig`（`OBS_` 接頭辞の環境変数）に、送出先は
+`config.EndpointConfig`（`ENDPOINT_OTLP`）にモデル化されます。
 
 | Env | 用途 |
 | --- | --- |
@@ -40,11 +40,14 @@
 > **だけでは送出は有効になりません** — staging / prod では対応する `OBS_*_EXPORTER=otlp`
 > の設定も必須です。
 
-有効なシグナルの設定で送出できないときは、起動を止めます。`otlp` 以外の exporter 値、未知の
+有効なシグナルの設定で送出できないときは、起動を止めます。`otlp`・`none`・空のどれでもない exporter 値、未知の
 プロトコル、空または `http(s)://` の URL でないエンドポイント（`grpc` でも同じで、`host:4317` と
-`unix://` は受け付けません）、シグナル別パスまで書いた HTTP のエンドポイントが当たります。止めないと、
-SDK が `OTEL_EXPORTER_OTLP_*` や `localhost` を使い、誰も設定していない宛先へ送ってしまうためです。
-検査は Provider を作る所で行うので、Provider を含むプロセスすべてに効き、`migrate` には影響しません。
+`unix://` は受け付けません）、1〜65535 の外のポート、URL に付いたユーザー名・パスワード・クエリ・
+フラグメント（SDK が捨てるため。認証は Collector 側で行います）、シグナル別パスまで書いた HTTP の
+エンドポイントが当たります。止めないと、テレメトリを失ったまま動き続けるか、エンドポイントが空または
+解析できないときは `OTEL_EXPORTER_OTLP_*` や `localhost` へ送ってしまうためです。有効なシグナルの
+検査は、最初の Provider を作る前にまとめて行います。Provider を含むプロセスすべてに効き、`migrate` には
+影響しません。
 URL は資格情報を含み得るため、エラーには変数名と認める値だけを出し、設定された値は出しません。Collector に
 届かないだけのときは、起動を止めません。
 
@@ -450,7 +453,7 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 
 ## テスト戦略
 
-テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。
+テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。例外は exporter に渡した宛先で、これは実際の送信でしか分からないため、ローカルの受信口 `testkit.NewOTLPReceiver` へ送って確かめる。
 
 - **メトリクスは manual reader 経由** — `sdkmetric.NewManualReader` を持つ `sdkmetric.NewMeterProvider` を組み、対象を駆動してから collect し、`metricdata` に対して instrument 名・データポイントの値・属性集合を検証する。記録がエラーにならなかったことしか見ないと、instrument 名やラベルの誤りが検知されない。それこそがダッシュボードを壊す失敗である。
 - **スパンは syncer 付き tracer provider 経由** — インメモリのレコーダに対し `sdktrace.WithSyncer` を付けた `sdktrace.NewTracerProvider` を組み、得られた `sdktrace.ReadOnlySpan` のスパン名・属性・親子関係を検証する。

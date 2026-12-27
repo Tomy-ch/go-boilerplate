@@ -23,7 +23,8 @@ Responsibility split (who owns what):
 | **Prometheus collectors** (`buildinfo` / `queue`) | observability | expose process/broker state on the scrape endpoint | push over OTLP |
 | **application code** (handlers / usecases / repositories) | controller / usecase / infra | `Start` a span, `record` a metric at the right moment | provider construction, exporter selection |
 | **DI wiring** (`ObservabilityModule` + shutdown hook) | di | provide the providers, register `Shutdown` | business logic |
-| **`ObservabilityConfig`** | config | the `OBS_*` typed settings (exporter toggles, endpoint, protocol, masking, target status codes) | vendor-specific OTLP keys |
+| **`ObservabilityConfig`** | config | the `OBS_*` typed settings (exporter toggles, protocol, masking, target status codes) | vendor-specific OTLP keys |
+| **`EndpointConfig`** | config | `ENDPOINT_OTLP`, the shared export destination | credentials (they belong in the Collector) |
 
 Design principle (invariant): **the providers are lifecycle-agnostic** — they return the concrete SDK providers (which expose `Shutdown`) and let the DI hook own shutdown registration, so `observability` never imports `di/lifecycle`.
 
@@ -37,7 +38,7 @@ Each provider follows the same shape: enabled → build an OTLP exporter and att
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Deciding: New{Tracer,Meter,Logger}Provider(obsCfg, res)
+    [*] --> Deciding: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
     Deciding --> Exporting: <Signal>Enabled()  (OBS_*_EXPORTER active)
     Deciding --> NoOp: disabled (empty / none)
     Exporting --> Registered: attach exporter (BatchProcessor / PeriodicReader) + otel.Set*
@@ -50,7 +51,7 @@ stateDiagram-v2
       Logs path returns an otelzap core; disabled = nil core (zap → stdout only).
     end note
     note right of Registered
-      isActiveExporter(v) = v != "" && v != "none"
+      isActiveExporter(v) = v != "" && !EqualFold(v, "none")
       Each signal is gated independently.
     end note
 ```
@@ -89,7 +90,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph cfgL["internal/config"]
-        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / endpoint / protocol / masking)"]
+        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
         PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
@@ -205,7 +206,7 @@ flowchart LR
 | ④ | turn export on for the environment | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP` (+ `OBS_OTLP_PROTOCOL`) | `env/.env.*`, `env/README.md` |
 | ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression |
 
-> Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op locally (`OBS_*_EXPORTER` empty) and pushes OTLP in staging/prod.
+> Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op where `OBS_*_EXPORTER` is empty and pushes OTLP where it is `otlp`.
 
 ---
 
@@ -215,7 +216,7 @@ flowchart LR
 | --- | --- |
 | **signal** | One of the three telemetry kinds: traces, metrics, logs. Each has its own provider and `OBS_*_EXPORTER` toggle. |
 | **OTLP** | OpenTelemetry Protocol. The only export transport here (`http/protobuf` default, or `grpc`). |
-| **exporter / `isActiveExporter`** | The per-signal toggle. Active when the `OBS_*_EXPORTER` value is non-empty and not `none`. |
+| **exporter / `isActiveExporter`** | The per-signal toggle. Active when the `OBS_*_EXPORTER` value is non-empty and not `none` (case-insensitive); an active value other than `otlp` stops startup. |
 | **no-op fallback** | A resource-only provider used when a signal is disabled: no exporter, no batch processor / periodic reader, no goroutine. |
 | **resource** | The shared OTel identity (`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`) built by `NewResource` from app config + `system.BuildInfo`. |
 | **`TracerFactory` / `LayerTracer`** | Factory yielding a per-layer tracer; the layer tracer produces spans named `layer.package.function` and emits start/end structured logs. |
