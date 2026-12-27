@@ -141,6 +141,7 @@ fields:
   signature: FindByActive(ctx context.Context, active *bool, limit, offset int32) (Users, error)
   behavior: |
     アクティブ状態（active）に基づきユーザー一覧をページング付き（limit / offset）で取得する。
+    並びは作成日時の降順（同時刻は ID 降順）。
     active=nil は全件、true はアクティブのみ、false は削除済みのみを想定。
 - name: Create
   signature: Create(ctx context.Context, user *User) error
@@ -158,7 +159,7 @@ fields:
 - name: SearchByKeyword
   signature: SearchByKeyword(ctx context.Context, keywords []string, active *bool, limit, offset int32) (Users, error)
   behavior: |
-    検索テキストがいずれかのキーワードに部分一致するユーザーを、作成日時の降順でページング取得する。
+    検索テキストがいずれかのキーワードに部分一致するユーザーを、作成日時の降順（同時刻は ID 降順）でページング取得する。
     active の意味は FindByActive と同じ。keywords が空の場合は全ユーザーを対象とする。
 - name: CountByKeyword
   signature: CountByKeyword(ctx context.Context, keywords []string, active *bool) (int64, error)
