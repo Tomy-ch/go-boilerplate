@@ -73,7 +73,7 @@ func checkRemove(id string, keep ...int) func(*testing.T) {
 		env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 		env.seedImages(ctx, t)
 		kept := make([]*uuid.UUID, 0, len(keep))
-		unchanged := []string{"'i4'", "'i5'"}
+		unchanged := append(make([]string, 0, 2+len(keep)), "'i4'", "'i5'")
 		for _, n := range keep {
 			kept = append(kept, new(fixedID(t, n)))
 			unchanged = append(unchanged, fmt.Sprintf("'i%d'", n))

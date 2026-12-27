@@ -140,7 +140,7 @@ func TestPgPoCSequence(t *testing.T) {
 				_, err := nextSequence(ctx, db, "s1")
 				return err
 			}))
-			require.Equal(t, int64(1), env.storedSequence(t, "s1"))
+			require.Equal(t, int64(1), env.storedSequence(ctx, t, "s1"))
 			env.recordSequence(t, "PG-Q01/second")
 		})
 
@@ -185,13 +185,13 @@ func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
 	first := env.begin(ctx, t, end, next(&one))
 	first.awaitWork(t)
 	assert.Equal(t, one, inTx)
-	assert.Equal(t, int64(1), env.storedSequence(t, "s1"))
+	assert.Equal(t, int64(1), env.storedSequence(ctx, t, "s1"))
 	second := env.begin(ctx, t, nil, next(&two))
 	seen := env.contention(ctx, t, first, second)
 	require.ErrorIs(t, first.finish(t), end)
 	require.NoError(t, second.finish(t))
 	seen["first"], seen["second"] = one, two
-	assert.Equal(t, two, env.storedSequence(t, "s1"))
+	assert.Equal(t, two, env.storedSequence(ctx, t, "s1"))
 	w := env.tap.Since(mark)
 	env.checkOtherStream(ctx, t)
 	return seen, w
@@ -200,21 +200,22 @@ func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
 // checkOtherStream は、別のストリームを 2 回採番し、1 から数えることと、s1 の番号が変わらないことを確かめます。
 func (e *pgEnv) checkOtherStream(ctx context.Context, t *testing.T) {
 	t.Helper()
-	before := e.storedSequence(t, "s1")
+	before := e.storedSequence(ctx, t, "s1")
 	first, err := nextSequence(ctx, e.gorm(ctx, t), "s2")
 	require.NoError(t, err)
 	second, err := nextSequence(ctx, e.gorm(ctx, t), "s2")
 	require.NoError(t, err)
 	assert.Equal(t, []int64{1, 2}, []int64{first, second})
-	assert.Equal(t, int64(2), e.storedSequence(t, "s2"))
-	assert.Equal(t, before, e.storedSequence(t, "s1"))
+	assert.Equal(t, int64(2), e.storedSequence(ctx, t, "s2"))
+	assert.Equal(t, before, e.storedSequence(ctx, t, "s1"))
 }
 
 func (e *pgEnv) recordSequence(t *testing.T, id string) {
 	t.Helper()
 	var got int64
 	ref := rowRef{table: "realtime_stream_sequences", cond: "p.stream_id = $1", args: []any{"s1"}}
-	before, err := e.storedRow(context.Background(), ref)
+	ctx := context.Background()
+	before, err := e.storedRow(ctx, ref)
 	require.NoError(t, err)
 	res := e.observeRow(t, ref, func(ctx context.Context, db *gorm.DB) error {
 		var err error
@@ -224,7 +225,7 @@ func (e *pgEnv) recordSequence(t *testing.T, id string) {
 	assertCommitted(t, before, res)
 	w := res.window
 	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"sequence": got}))
-	assert.Equal(t, got, e.storedSequence(t, "s1"))
+	assert.Equal(t, got, e.storedSequence(ctx, t, "s1"))
 	// 初回は、送る値も返る値も 1 なので、値だけでは RETURNING で受け取ったと言えない。
 	returned := slices.IndexFunc(w.Events, func(e pgverify.Event) bool {
 		return e.Kind == "result" && strings.HasPrefix(e.SQLShape, "INSERT") && e.RowsReturned != nil && *e.RowsReturned == 1
@@ -232,10 +233,10 @@ func (e *pgEnv) recordSequence(t *testing.T, id string) {
 	assert.NotEqual(t, -1, returned)
 }
 
-func (e *pgEnv) storedSequence(t *testing.T, stream string) int64 {
+func (e *pgEnv) storedSequence(ctx context.Context, t *testing.T, stream string) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, e.admin.QueryRow(context.Background(),
+	require.NoError(t, e.admin.QueryRow(ctx,
 		"SELECT last_sequence FROM "+e.table("realtime_stream_sequences")+" WHERE stream_id = $1", stream).Scan(&n))
 	return n
 }

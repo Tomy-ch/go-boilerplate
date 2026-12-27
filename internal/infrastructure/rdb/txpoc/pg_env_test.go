@@ -27,7 +27,12 @@ import (
 	"gorm.io/gorm"
 )
 
-const pgObserverTap = "pgTap"
+const (
+	pgObserverTap = "pgTap"
+
+	// pgCommitTimeout は、確定の返事を待つ上限です。hangLimit より長くして、戻らない確定を、打ち切りで戻ったものと数えません。
+	pgCommitTimeout = 5 * time.Second
+)
 
 var (
 	pgEvidenceDir = flag.String("txpoc.pg-evidence-dir", "", "directory to write raw PostgreSQL feature evidence into")
@@ -94,7 +99,7 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	mgr := txpoc.NewManager(sqlDB, txpoc.Options{
-		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: testCommitTimeout, CleanupTimeout: testCleanupTimeout,
+		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: pgCommitTimeout, CleanupTimeout: testCleanupTimeout,
 	})
 	return &pgEnv{admin: admin(t), schema: schema, tap: tap, measured: measured, sqlDB: sqlDB, mgr: mgr}
 }
