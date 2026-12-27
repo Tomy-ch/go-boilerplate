@@ -175,7 +175,7 @@ func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int
 }
 
 // OldestPendingCreatedAt は、channel の pending 行のうち、最も古い created_at を返します。
-// pgx.ErrNoRows は ok=false に写します。バックオフ中の行も含みます。
+// pending 行がなければ ok=false を返します。バックオフ中の行も含みます。
 func (s *store) OldestPendingCreatedAt(
 	ctx context.Context,
 	channel outboxbndry.Channel,

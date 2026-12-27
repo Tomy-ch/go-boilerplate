@@ -58,7 +58,6 @@ func newTestStore(t *testing.T) (*store, testkit.TransactionRunner) {
 	return &store{tracer: lt, db: testDB}, txm
 }
 
-// insertAt は、created_at を createdAt にした行を params で入れ、その id を返します。
 func insertAt(ctx context.Context, t *testing.T, s *store, params outboxbndry.EmitParams, createdAt time.Time) int64 {
 	t.Helper()
 
@@ -153,6 +152,21 @@ func Test_store_ClaimPending(t *testing.T) {
 				assert.Equal(t, "resource.created.v1", msgs[0].EventType)
 				assert.JSONEq(t, `{"v":1}`, string(msgs[0].Payload))
 				assert.Equal(t, int32(0), msgs[0].Attempts)
+			})
+		})
+
+		t.Run("created_atが逆順でもid順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+				first := insertAt(ctx, t, s, emitParams(), base)
+				second := insertAt(ctx, t, s, emitParams(), base.Add(-time.Minute))
+
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
+				require.NoError(t, err)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, []int64{first, second}, []int64{msgs[0].ID, msgs[1].ID})
 			})
 		})
 
@@ -618,22 +632,22 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 空状態では ok=false。
-				_, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.False(t, ok)
+				assert.True(t, createdAt.IsZero())
 
 				_, err = s.Insert(ctx, emitParams())
 				require.NoError(t, err)
 
-				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				createdAt, ok, err = s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.True(t, ok)
 				assert.False(t, createdAt.IsZero())
 			})
 		})
 
-		t.Run("idが大きくても最も古いcreated_atを返し、claimはid順のまま変わらない", func(t *testing.T) {
+		t.Run("idが大きくても最も古いcreated_atを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -645,11 +659,6 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 				require.NoError(t, err)
 				assert.True(t, ok)
 				assert.True(t, createdAt.Equal(base.Add(-time.Minute)), createdAt)
-
-				claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
-				require.NoError(t, err)
-				require.Len(t, claimed, 2)
-				assert.Equal(t, []int64{newer, older}, []int64{claimed[0].ID, claimed[1].ID})
 			})
 		})
 
@@ -665,6 +674,21 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 				require.NoError(t, err)
 				assert.True(t, ok)
 				assert.True(t, createdAt.Equal(base.Add(-time.Minute)), createdAt)
+			})
+		})
+
+		t.Run("先頭がdeadで止まったストリームの後続もpendingとして数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				head := insertAt(ctx, t, s, orderedEmitParams("lag-blocked", 1), base.Add(-time.Hour))
+				insertAt(ctx, t, s, orderedEmitParams("lag-blocked", 2), base)
+				require.NoError(t, s.MarkDead(ctx, head))
+
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				assert.True(t, createdAt.Equal(base), createdAt)
 			})
 		})
 
@@ -698,72 +722,46 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 }
 
 //nolint:paralleltest // committed fixture が並列テストの全体空アサートと衝突するため非並列
-func Test_store_OldestPendingCreatedAt_reversedInsertOrder(t *testing.T) {
+func Test_store_OldestPendingCreatedAt_recordLagOnReversedInsertOrder(t *testing.T) {
+	const (
+		aggregateID = "reversed-insert-order-test"
+		insertSQL   = `INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload, delivery_channel)
+			VALUES ('Resource', $1, 'resource.created.v1', '{}', $2) RETURNING id, created_at`
+	)
+	ctx := context.Background()
 	testDB := testkit.NewTestDB(t)
+	testkit.HoldSuiteSerialization(t, testDB)
 	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
-	txm := driver.NewTransactionManager(testDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
-
-	params := emitParams()
-	params.AggregateID = "reversed-insert-order-test"
+	autoCommit := driver.New(ctx, testDB)
 	t.Cleanup(func() {
-		_, err := driver.New(context.Background(), testDB).Exec(
-			context.Background(), "DELETE FROM outbox WHERE aggregate_id = $1", params.AggregateID,
-		)
-		assert.NoError(t, err)
+		_, err := autoCommit.Exec(ctx, "DELETE FROM outbox WHERE aggregate_id = $1", aggregateID)
+		require.NoError(t, err)
 	})
 
-	type row struct {
-		id        int64
-		createdAt time.Time
-	}
-	insert := func(ctx context.Context) (row, error) {
-		var r row
-		messageID, err := s.Insert(ctx, params)
-		if err != nil {
-			return r, err
-		}
-		err = driver.New(ctx, testDB).QueryRow(
-			ctx, "SELECT id, created_at FROM outbox WHERE message_id = $1", messageID.String(),
-		).Scan(&r.id, &r.createdAt)
-		return r, err
-	}
-
-	var early, late row
-	require.NoError(t, txm.Do(context.Background(), func(earlyCtx context.Context) error {
-		var startedAt time.Time
-		if err := driver.New(earlyCtx, testDB).QueryRow(earlyCtx, "SELECT NOW()").Scan(&startedAt); err != nil {
-			return err
-		}
-		if err := txm.Do(context.Background(), func(lateCtx context.Context) (err error) {
-			late, err = insert(lateCtx)
-			return err
-		}); err != nil {
-			return err
-		}
-
-		var err error
-		early, err = insert(earlyCtx)
-		assert.True(t, early.createdAt.Equal(startedAt), "created_at は tx の開始時刻")
-		return err
-	}))
-	require.Greater(t, early.id, late.id)
-	require.True(t, early.createdAt.Before(late.createdAt))
-
-	createdAt, ok, err := s.OldestPendingCreatedAt(context.Background(), outboxbndry.ChannelHTTP)
+	early, err := testDB.Begin(ctx)
 	require.NoError(t, err)
-	assert.True(t, ok)
-	assert.True(t, createdAt.Equal(early.createdAt), createdAt)
+	t.Cleanup(func() { _ = early.Rollback(ctx) })
+
+	var (
+		earlyID, lateID int64
+		earlyAt, lateAt time.Time
+	)
+	channel := outboxbndry.ChannelHTTP.String()
+	require.NoError(t, autoCommit.QueryRow(ctx, insertSQL, aggregateID, channel).Scan(&lateID, &lateAt))
+	require.NoError(t, early.QueryRow(ctx, insertSQL, aggregateID, channel).Scan(&earlyID, &earlyAt))
+	require.NoError(t, early.Commit(ctx))
+	require.Greater(t, earlyID, lateID)
+	require.True(t, earlyAt.Before(lateAt))
 
 	metrics := mock_relay.NewMockMetrics(gomock.NewController(t))
-	metrics.EXPECT().SetLagSeconds(gomock.Any(), outboxbndry.ChannelHTTP.String(), int64(60)).Times(1)
+	metrics.EXPECT().SetLagSeconds(gomock.Any(), channel, int64(60)).Times(1)
 	relay := outboxuc.NewRelay(outboxuc.RelayDeps{
 		Store:   s,
 		Metrics: metrics,
-		Clock:   clocktestkit.NewMockClock(t, early.createdAt.Add(time.Minute)),
+		Clock:   clocktestkit.NewMockClock(t, earlyAt.Add(time.Minute)),
 		Tracer:  observability.NewNoopTracerFactory(t),
 	}, outboxbndry.ChannelHTTP)
-	require.NoError(t, relay.RecordLag(context.Background()))
+	require.NoError(t, relay.RecordLag(ctx))
 }
 
 func Test_store_ClaimPending_headOfLine(t *testing.T) {
