@@ -134,10 +134,21 @@ type (
 	}
 )
 
+// planCounts は、準備した文を実行した回数を、計画の種類ごとに分けたものです。
+type planCounts struct{ generic, custom int64 }
+
 type searchTiming struct {
 	name string
 	sent sentStatement
 	took []time.Duration
+}
+
+func countPlans(ctx context.Context, t *testing.T, tx pgx.Tx, name string) planCounts {
+	t.Helper()
+	var c planCounts
+	require.NoError(t, tx.QueryRow(ctx, "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE name = $1", name).
+		Scan(&c.generic, &c.custom))
+	return c
 }
 
 func (s *sentDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -592,8 +603,9 @@ func literal(t *testing.T, v any) string {
 	return "NULL"
 }
 
-func usesAll(plan string, indexes []string) bool {
-	return !slices.ContainsFunc(indexes, func(name string) bool { return !strings.Contains(plan, `"`+name+`"`) })
+// used は、計画に出た indexes の名前を返します。
+func used(plan string, indexes []string) []string {
+	return slices.DeleteFunc(slices.Clone(indexes), func(name string) bool { return !strings.Contains(plan, `"`+name+`"`) })
 }
 
 func TestPgPoCSearchIndexUsable(t *testing.T) {
@@ -608,17 +620,17 @@ func TestPgPoCSearchIndexUsable(t *testing.T) {
 			e.seedSearch(ctx, t, x)
 			indexes := e.trigramIndexes(ctx, t)
 			f := pgsearch.Filter{SearchFilter: product.SearchFilter{Keyword: new("apple")}}
-			fixed := map[string]bool{}
+			fixed := map[string][]string{}
 			for name, s := range map[string]searchEngine{"sqlc": e.currentSearch(t), "gorm": e.gormSearch(t)} {
 				_, counted, err := s.count(ctx, f)
 				require.NoError(t, err)
-				assert.True(t, usesAll(e.explain(ctx, t, counted, "enable_seqscan = off"), indexes), name)
+				assert.Equal(t, indexes, used(e.explain(ctx, t, counted, "enable_seqscan = off"), indexes), name)
 				_, listed, err := s.list(ctx, f, pgsearch.Page{Limit: x.Results.PageSize})
 				require.NoError(t, err)
-				fixed[name] = usesAll(e.explain(ctx, t, listed, "enable_seqscan = off"), indexes)
+				fixed[name] = used(e.explain(ctx, t, listed, "enable_seqscan = off"), indexes)
 				// 並び順の索引が先に選ばれると、検索用の索引を使える形かどうかは分からない。合否にせず、それも止めた結果を記録に出す。
-				t.Logf("search-index list of %s, enable_indexscan off too: trigram=%t", name,
-					usesAll(e.explain(ctx, t, listed, "enable_seqscan = off", "enable_indexscan = off"), indexes))
+				t.Logf("search-index list of %s, enable_indexscan off too: trigram=%v", name,
+					used(e.explain(ctx, t, listed, "enable_seqscan = off", "enable_indexscan = off"), indexes))
 			}
 			assert.Equal(t, fixed["sqlc"], fixed["gorm"])
 			t.Logf("search-index list, only enable_seqscan off: trigram=%v", fixed)
@@ -657,6 +669,10 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 	for _, x := range timings {
 		plans[x.name] = explainPrepared(ctx, t, tx, x.name, x.sent)
 	}
+	planned := map[string]planCounts{}
+	for _, x := range timings {
+		planned[x.name] = countPlans(ctx, t, tx, x.name)
+	}
 	for range searchRuns {
 		for _, x := range timings {
 			start := time.Now()
@@ -666,17 +682,19 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 		}
 		slices.Reverse(timings)
 	}
+	want := planCounts{custom: searchRuns}
+	if mode == "force_generic_plan" {
+		want = planCounts{generic: searchRuns}
+	}
 	for _, x := range timings {
-		var generic, custom int64
-		require.NoError(t, tx.QueryRow(ctx, "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE name = $1", x.name).
-			Scan(&generic, &custom))
+		total := countPlans(ctx, t, tx, x.name)
+		ran := planCounts{generic: total.generic - planned[x.name].generic, custom: total.custom - planned[x.name].custom}
 		// 頼んだ種類でない計画の時間を、その種類の結果として残さない。
-		require.Equal(t, mode == "force_generic_plan", generic > 0)
-		require.Equal(t, mode == "force_custom_plan", custom > 0)
+		assert.Equal(t, want, ran, "%s %s %s", query, mode, x.name)
 		slices.Sort(x.took)
 		medians[x.name] = (x.took[searchRuns/2-1] + x.took[searchRuns/2]) / 2
-		t.Logf("search-plan query=%s mode=%s engine=%s trigram=%t median=%s min=%s max=%s generic=%d custom=%d nodes=%v", query, mode, x.name,
-			usesAll(plans[x.name], indexes), medians[x.name], x.took[0], x.took[searchRuns-1], generic, custom, planNodes(t, plans[x.name]))
+		t.Logf("search-plan query=%s mode=%s engine=%s trigram=%v median=%s min=%s max=%s generic=%d custom=%d nodes=%v", query, mode, x.name,
+			used(plans[x.name], indexes), medians[x.name], x.took[0], x.took[searchRuns-1], ran.generic, ran.custom, planNodes(t, plans[x.name]))
 	}
 	t.Logf("search-plan query=%s mode=%s gorm/sqlc=%.2f", query, mode, float64(medians["gorm"])/float64(medians["sqlc"]))
 }

@@ -100,11 +100,18 @@ To let conditions be built outside the chain, the check has a separate mode, `-s
   declares one slice, appends to it, under `if` where needed, and returns it. Its result goes straight into `Where` or `Order`
 - The DAO's chain is written in one expression. It cannot be kept in a variable and extended later
 - Table aliases, `gen.Exists` and `Not` are refused
-- `field.Or` takes two or more conditions, and `field.And` only appears inside it, because GORM joins an `Or` of one condition to the previous
-  one with `OR`
+- `field.Or` and `field.And` take two or more conditions, and `field.And` only appears inside `field.Or`. GORM joins an
+  `Or` of one condition to the previous one with `OR`
 - `ILIKE`, which Gen does not have, is written as one fixed expression
 
-The check does not notice a condition that a branch forgets to add. Comparing the results does.
+The trial's verdict is that this check does not fit in the size set for it. It does not notice:
+
+- a condition that a branch forgets to add. Comparing the results does
+- a database operation that runs while a condition is being built
+- a join condition that uses a table joined later. PostgreSQL refuses the SQL when it runs
+
+GORM writes `=` instead of `IN` for a list of one value. The rows are the same, but the SQL differs from what the
+expectations fixed, so that case fails and is left failing.
 
 ## Exception to the repository rules
 
