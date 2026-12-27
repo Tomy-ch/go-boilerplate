@@ -2,7 +2,6 @@ package observability
 
 import (
 	"context"
-	"net/url"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/system"
@@ -23,34 +22,6 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 )
-
-// OTLP プロトコル指定（OBS_OTLP_PROTOCOL）。
-const (
-	protocolHTTP = "http/protobuf"
-	protocolGRPC = "grpc"
-)
-
-// OTLP HTTP の signal 別送出パス。
-const (
-	otlpTracesPath  = "/v1/traces"
-	otlpMetricsPath = "/v1/metrics"
-	otlpLogsPath    = "/v1/logs"
-)
-
-// errInvalidOTLPProtocol は、OBS_OTLP_PROTOCOL が http/protobuf でも grpc でもない場合に返されます。
-var errInvalidOTLPProtocol = xerrors.New("invalid OTLP protocol (want http/protobuf or grpc)")
-
-// ensureOTLPPath は OTLP HTTP のエンドポイント URL に signal パスが無ければ defaultPath を補う。
-// otlp*http の WithEndpointURL は path 無し（"" / "/"）の URL に既定 path を補わずルートへ送って 404 に
-// なる版があるため、空・ルートのときは defaultPath を明示する。
-func ensureOTLPPath(rawURL, defaultPath string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Path != "" && u.Path != "/") {
-		return rawURL
-	}
-	u.Path = defaultPath
-	return u.String()
-}
 
 // NewResource は service 識別情報を付与した OpenTelemetry リソースを生成する。
 func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error) {
@@ -76,6 +47,10 @@ func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resour
 func NewTracerProvider(
 	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
 ) (*sdktrace.TracerProvider, error) {
+	if err := validateOTLP(obsCfg, epCfg); err != nil {
+		return nil, err
+	}
+
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
 
 	if obsCfg.TracesEnabled() {
@@ -108,6 +83,10 @@ func NewTextMapPropagator() propagation.TextMapPropagator {
 func NewMeterProvider(
 	obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource,
 ) (*sdkmetric.MeterProvider, error) {
+	if err := validateOTLP(obsCfg, epCfg); err != nil {
+		return nil, err
+	}
+
 	opts := []sdkmetric.Option{sdkmetric.WithResource(res)}
 
 	if obsCfg.MetricsEnabled() {
@@ -134,26 +113,19 @@ func NewMeterProvider(
 }
 
 // newSpanExporter は OBS_OTLP_PROTOCOL / ENDPOINT_OTLP から OTLP SpanExporter を構築する。
-// endpoint 未指定時は OTLP のデフォルト（localhost:4318 / :4317）に従う。
 func newSpanExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdktrace.SpanExporter, error) {
-	switch obsCfg.OTLPProtocol() {
-	case protocolGRPC:
-		var opts []otlptracegrpc.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlptracegrpc.WithEndpointURL(ep))
-		}
-		return otlptracegrpc.New(ctx, opts...)
-	case protocolHTTP, "":
-		var opts []otlptracehttp.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlptracehttp.WithEndpointURL(ensureOTLPPath(ep, otlpTracesPath)))
-		}
-		return otlptracehttp.New(ctx, opts...)
-	default:
-		return nil, errInvalidOTLPProtocol
+	endpoint, err := tracesSignal.endpoint(obsCfg, epCfg)
+	if err != nil {
+		return nil, err
 	}
+
+	if obsCfg.OTLPProtocol() == protocolGRPC {
+		return otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(endpoint))
+	}
+
+	return otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
 }
 
 // newMetricReader は定期収集型の Reader を返す。
@@ -171,22 +143,16 @@ func newMetricReader(
 func newMetricExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdkmetric.Exporter, error) {
-	switch obsCfg.OTLPProtocol() {
-	case protocolGRPC:
-		var opts []otlpmetricgrpc.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlpmetricgrpc.WithEndpointURL(ep))
-		}
-		return otlpmetricgrpc.New(ctx, opts...)
-	case protocolHTTP, "":
-		var opts []otlpmetrichttp.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlpmetrichttp.WithEndpointURL(ensureOTLPPath(ep, otlpMetricsPath)))
-		}
-		return otlpmetrichttp.New(ctx, opts...)
-	default:
-		return nil, errInvalidOTLPProtocol
+	endpoint, err := metricsSignal.endpoint(obsCfg, epCfg)
+	if err != nil {
+		return nil, err
 	}
+
+	if obsCfg.OTLPProtocol() == protocolGRPC {
+		return otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpointURL(endpoint))
+	}
+
+	return otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(endpoint))
 }
 
 // ProvideTracerProvider は具象 TracerProvider を otel の trace.TracerProvider IF として返す。

@@ -148,6 +148,28 @@ func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 	return outcome
 }
 
+// globalHTTPSpanState は、traces を有効にした HTTP のミドルウェアが、global の TracerProvider で始めた span の状態を返します。
+func globalHTTPSpanState(t *testing.T) testkit.SpanState {
+	t.Helper()
+
+	obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = "otlp"
+	}))
+	var state testkit.SpanState
+	e := echo.New()
+	e.Use(instrumentation.ObservabilityMiddleware(obsCfg).Middleware.Middleware)
+	e.GET("/", func(c *echo.Context) error {
+		state = testkit.SpanStateOf(c.Request().Context())
+
+		return c.NoContent(http.StatusNoContent)
+	})
+	res := httptest.NewRecorder()
+	e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, res.Code)
+
+	return state
+}
+
 func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 	t.Parallel()
 
@@ -278,6 +300,25 @@ func TestObservabilityModule(t *testing.T) {
 	})
 }
 
+func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint string) error {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = traces
+		in.Observability.MetricsExporter = metrics
+		in.Observability.LogsExporter = logs
+		in.Endpoint.OTLP = endpoint
+	})
+
+	return fx.New(
+		lifecycle.Module(),
+		ObservabilityModule(),
+		fx.Supply(config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg)),
+		fx.Provide(system.NewBuildInfo),
+		fx.NopLogger,
+	).Err()
+}
+
 // TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
 // 採取の環境変数は、実行環境の値が span の状態を変えないよう各ケースで固定します。
 func TestObservabilityModule_SignalSwitches(t *testing.T) {
@@ -373,6 +414,26 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp", logs: "otlp"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("有効な信号の送信先が空なら、SDKの環境変数に宛先があっても、どの信号でも構築を止める", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", testkit.NewOTLPReceiver(t).URL())
+			testkit.PreserveGlobalProviders(t)
+
+			require.ErrorContains(t, observabilityBuildError(t, "otlp", "none", "none", ""), "ENDPOINT_OTLP")
+			require.ErrorContains(t, observabilityBuildError(t, "none", "otlp", "none", ""), "ENDPOINT_OTLP")
+			require.ErrorContains(t, observabilityBuildError(t, "none", "none", "otlp", ""), "ENDPOINT_OTLP")
+		})
+
+		t.Run("ほかの信号の誤記で止めるときは、有効なtracesのProviderも登録しない", func(t *testing.T) {
+			receiver := testkit.NewOTLPReceiver(t)
+			t.Setenv(samplerEnv, alwaysOn)
+			testkit.PreserveGlobalProviders(t)
+
+			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")
+			assert.Equal(t, testkit.SpanState{}, globalHTTPSpanState(t))
 		})
 	})
 }

@@ -17,15 +17,15 @@
 ## 設定境界（typed config・ベンダー非依存 OTLP）
 
 このパッケージが配線するのは **ベンダー非依存な OTLP の土台のみ**です。シグナルの有効化と
-送出先は typed な `config.ObservabilityConfig` にモデル化され、`OBS_` 接頭辞の環境変数から
-読み込まれます。
+プロトコルは typed な `config.ObservabilityConfig`（`OBS_` 接頭辞の環境変数）に、送出先は
+`config.EndpointConfig`（`ENDPOINT_OTLP`）にモデル化されます。
 
 | Env | 用途 |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効） |
+| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効／ほかの値は起動エラー） |
 | `OBS_METRICS_EXPORTER` | metric 送出の有効化（同上） |
 | `OBS_LOGS_EXPORTER` | otelzap 経由の log 送出の有効化（同上） |
-| `ENDPOINT_OTLP` | OTLP エンドポイント URL（Collector / Agent サイドカー）。シグナル有効時のみ使用 |
+| `ENDPOINT_OTLP` | Collector / Agent サイドカーの土台の URL（`http(s)://host[:port][/path]`）。シグナルが有効なら必須で、無効なら使わない |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf`（既定）または `grpc` |
 
 各シグナルは **独立にゲート**されます。`TracesEnabled()` / `MetricsEnabled()` /
@@ -35,10 +35,21 @@
 そのためローカル開発では設定も DI 差し替えも不要です。
 
 > **重要:** 送出トランスポートは **OTLP のみ**です（console exporter はありません）。単一の
-> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではシグナル別パス（`/v1/traces` /
-> `/v1/metrics` / `/v1/logs`）を URL に path が無いとき自動補完します。エンドポイント
+> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではこれを土台の URL とし、付いているパスの
+> 後ろへシグナル別パス（`/v1/traces` / `/v1/metrics` / `/v1/logs`）を足します。エンドポイント
 > **だけでは送出は有効になりません** — staging / prod では対応する `OBS_*_EXPORTER=otlp`
 > の設定も必須です。
+
+有効なシグナルの設定で送出できないときは、起動を止めます。`otlp`・`none`・空のどれでもない exporter 値、未知の
+プロトコル、空または `http(s)://` の URL でないエンドポイント（`grpc` でも同じで、`host:4317` と
+`unix://` は受け付けません）、1〜65535 の外のポート、URL に付いたユーザー名・パスワード・クエリ・
+フラグメント（SDK が捨てるため。認証は Collector 側で行います）、シグナル別パスまで書いた HTTP の
+エンドポイントが当たります。止めないと、テレメトリを失ったまま動き続けるか、エンドポイントが空または
+解析できないときは `OTEL_EXPORTER_OTLP_*` や `localhost` へ送ってしまうためです。有効なシグナルの
+検査は、最初の Provider を作る前にまとめて行います。Provider を含むプロセスすべてに効き、`migrate` には
+影響しません。
+URL は資格情報を含み得るため、エラーには変数名と認める値だけを出し、設定された値は出しません。Collector に
+届かないだけのときは、起動を止めません。
 
 ベンダー固有（Grafana / Datadog / New Relic）はその Collector 側に置き、ここには持ち込みません。
 
@@ -442,7 +453,7 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 
 ## テスト戦略
 
-テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。
+テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。例外は exporter に渡した宛先で、これは実際の送信でしか分からないため、ローカルの受信口 `testkit.NewOTLPReceiver` へ送って確かめる。
 
 - **メトリクスは manual reader 経由** — `sdkmetric.NewManualReader` を持つ `sdkmetric.NewMeterProvider` を組み、対象を駆動してから collect し、`metricdata` に対して instrument 名・データポイントの値・属性集合を検証する。記録がエラーにならなかったことしか見ないと、instrument 名やラベルの誤りが検知されない。それこそがダッシュボードを壊す失敗である。
 - **スパンは syncer 付き tracer provider 経由** — インメモリのレコーダに対し `sdktrace.WithSyncer` を付けた `sdktrace.NewTracerProvider` を組み、得られた `sdktrace.ReadOnlySpan` のスパン名・属性・親子関係を検証する。

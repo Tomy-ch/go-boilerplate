@@ -17,15 +17,15 @@ Primary purposes:
 ## Configuration boundary (typed config, vendor-neutral OTLP)
 
 This package wires only the **vendor-neutral OTLP plumbing**. The signal toggles and the
-export destination are modeled in the typed `config.ObservabilityConfig`, populated from
-`OBS_`-prefixed environment variables:
+protocol are modeled in the typed `config.ObservabilityConfig` (`OBS_`-prefixed environment
+variables), and the export destination in `config.EndpointConfig` (`ENDPOINT_OTLP`):
 
 | Env | Purpose |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable) |
+| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable; anything else is a startup error) |
 | `OBS_METRICS_EXPORTER` | Enable metric export (same convention) |
 | `OBS_LOGS_EXPORTER` | Enable log export via the otelzap bridge (same convention) |
-| `ENDPOINT_OTLP` | OTLP endpoint URL (Collector / Agent sidecar); used only when a signal is enabled |
+| `ENDPOINT_OTLP` | Base URL of the Collector / Agent sidecar (`http(s)://host[:port][/path]`); required when a signal is enabled, ignored otherwise |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf` (default) or `grpc` |
 
 Each signal is gated **independently**: `TracesEnabled()` / `MetricsEnabled()` /
@@ -36,10 +36,21 @@ periodic reader / runtime-metrics collector) runs — so local development needs
 configuration and no DI swapping.
 
 > **Important:** the export transport is **OTLP only** (there is no console exporter). The
-> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP the per-signal path
-> (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended automatically when the URL has no
-> path. Setting the endpoint **alone does not enable export** — staging / prod must also set
+> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP it is the
+> base URL, and the per-signal path (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended to
+> whatever path it carries. Setting the endpoint **alone does not enable export** — staging / prod must also set
 > the matching `OBS_*_EXPORTER=otlp`.
+
+An enabled signal whose settings cannot export stops startup: an exporter value other than
+`otlp`, `none` or empty, an unknown protocol, an endpoint that is empty or not an `http(s)://` URL (for `grpc` too,
+so `host:4317` and `unix://` are rejected), a port outside 1-65535, a user name, password, query or
+fragment in the URL (the SDK drops them, so authentication belongs in the Collector), or an HTTP
+endpoint that already ends in a per-signal path. Such a process would otherwise run while its
+telemetry is lost or, when the endpoint is empty or cannot be parsed, goes to
+`OTEL_EXPORTER_OTLP_*` or `localhost`. All enabled signals are checked before the first provider is
+built, so the check covers every process that includes the providers and leaves `migrate` alone. The error names the variable and the
+accepted values, never the configured value, because the URL can carry credentials. A Collector
+that is merely unreachable does not stop startup.
 
 Vendor specifics (Grafana / Datadog / New Relic) live in that Collector, not here.
 
@@ -457,7 +468,7 @@ If necessary, apply **masking processing**.
 
 ## Test Strategy
 
-Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector.
+Telemetry has no user-visible behavior, so "it did not crash" is not a result. Tests assert the emitted signal itself, using the OTel SDK's in-memory plumbing rather than an exporter or a collector. The one exception is the destination an exporter is built with, which only a real request shows: those tests send to the local receiver `testkit.NewOTLPReceiver`.
 
 - **Metrics through a manual reader** — build an `sdkmetric.NewMeterProvider` with `sdkmetric.NewManualReader`, exercise the subject, then collect and assert over `metricdata`: the instrument name, the data point value, and the attribute set. Asserting only that recording did not error leaves a wrong metric name or a wrong label undetected, and those are the failures that break a dashboard.
 - **Spans through a syncing tracer provider** — build an `sdktrace.NewTracerProvider` with `sdktrace.WithSyncer` over an in-memory recorder and assert the span name, attributes, and parent linkage on the resulting `sdktrace.ReadOnlySpan`.
