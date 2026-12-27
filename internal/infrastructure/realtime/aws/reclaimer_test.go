@@ -155,7 +155,7 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 			require.ErrorIs(t, r.Reclaim(t.Context(), "inst-1"), errSubstrate)
 		})
 
-		t.Run("一覧が進まなくても、見つけた分は片付けてから失敗を返す", func(t *testing.T) {
+		t.Run("一覧が進まなくても見つけた分の片付けは試み、一覧と片付けの両方の失敗を返す", func(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
@@ -168,9 +168,11 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), gomock.Any()).
 				Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
 			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
-			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(&sns.UnsubscribeOutput{}, nil)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
 
-			require.ErrorIs(t, r.Reclaim(t.Context(), "inst-1"), errListingStalled)
+			err := r.Reclaim(t.Context(), "inst-1")
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, errSubstrate)
 		})
 
 		t.Run("登録の一覧が引けなくても、設定から導ける受信先の削除は試みる", func(t *testing.T) {
@@ -220,6 +222,8 @@ func Test_reclaimer_listSubscriptions(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
+			last := subscriptionPage("", testQueueARN)
+			last.Subscriptions[0].SubscriptionArn = awssdk.String(testSubARN)
 			gomock.InOrder(
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
 					TopicArn: awssdk.String(testTopicARN),
@@ -229,12 +233,15 @@ func Test_reclaimer_listSubscriptions(t *testing.T) {
 				}).Return(subscriptionPage("page-3"), nil),
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), &sns.ListSubscriptionsByTopicInput{
 					TopicArn: awssdk.String(testTopicARN), NextToken: awssdk.String("page-3"),
-				}).Return(subscriptionPage("", testQueueARN), nil),
+				}).Return(last, nil),
 			)
 
 			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
-			assert.Len(t, found, 2)
+			assert.Equal(t, []orphanSubscription{
+				{arn: testTopicARN + ":sub-a", queue: orphanQueueName},
+				{arn: testSubARN, queue: orphanQueueName},
+			}, found)
 		})
 
 		t.Run("空の NextToken も終端として扱う", func(t *testing.T) {
