@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
@@ -54,7 +55,7 @@ func baseSettings() Settings {
 // startEngine は、worker を別 goroutine で起動し、cancel と完了 channel を返します。
 func startEngine(t *testing.T, set Settings, log logging.Logger, w bw.Worker) (context.CancelFunc, <-chan error) {
 	t.Helper()
-	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), log)
+	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), log)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -81,7 +82,7 @@ func TestNew(t *testing.T) {
 				[]bw.Worker{w1, w2},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 
@@ -102,7 +103,7 @@ func TestNew(t *testing.T) {
 				[]bw.Worker{w, w},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 
@@ -497,7 +498,7 @@ func engineRunUnknownWorkerError(t *testing.T) {
 		[]bw.Worker{w},
 		baseSettings(),
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopWorkerMetrics(t),
+		otelmetrics.NewNoopWorkerMetrics(t),
 		logging.NewTestLogger(t),
 	)
 	require.NoError(t, err)
@@ -549,7 +550,7 @@ func engineRunAckErrorLogged(t *testing.T) {
 
 	logger, observed := logging.NewObservedTestLogger(t)
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
@@ -567,7 +568,7 @@ func engineRunNackErrorLogged(t *testing.T) {
 
 	logger, observed := logging.NewObservedTestLogger(t)
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
@@ -624,7 +625,7 @@ func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	set := baseSettings()
 	set.ExtendInterval = 2 * time.Millisecond
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 

@@ -142,7 +142,7 @@
   "internal/di/module/infrastructure.go": 2,
   "internal/di/module/job.go": 6,
   "internal/di/module/persistence.go": 28,
-  "internal/di/module/usecase.go": 52,
+  "internal/di/module/usecase.go": 53,
   "internal/di/module/usecase_test.go": 34,
   "internal/di/module/webapi.go": 14,
   "internal/di/module/webapi_test.go": 10,

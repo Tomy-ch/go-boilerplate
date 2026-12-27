@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/publisher"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
@@ -51,7 +52,7 @@ func OutboxRelayModule(channel outboxbndry.Channel) fx.Option {
 		fx.Supply(channel),
 		fx.Provide(
 			fx.Annotate(
-				observability.NewOutboxMetrics,
+				otelmetrics.NewOutboxMetrics,
 				fx.As(new(outboxuc.Metrics)),
 			),
 			provideRelayUsecase,

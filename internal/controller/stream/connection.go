@@ -11,7 +11,7 @@ import (
 
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -103,7 +103,7 @@ type fetcher struct {
 	sem      *semaphore.Weighted
 	sleeper  clock.Sleeper
 	log      logging.Logger
-	metrics  *observability.RealtimeMetrics
+	metrics  *otelmetrics.RealtimeMetrics
 	// fetched は、buffer へ入れ終えた位置です。次の読み取りはこの後ろから始めます。
 	fetched rt.Sequence
 	// holdsSlot は、初回 replay のために Stream が確保した枠をまだ持っているかどうかです。

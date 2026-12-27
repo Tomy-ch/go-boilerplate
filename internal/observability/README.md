@@ -78,13 +78,14 @@ Roles of each component:
 |`ProvideTracerProvider` / `ProvideMeterProvider`|Adapters exposing the concrete providers as the `trace.TracerProvider` / `metric.MeterProvider` interfaces (in `provider.go`)|
 |`NewPgxTracer`|`otelpgx` tracer for DB spans + metrics, with connection details suppressed (in `pgx_tracer.go`)|
 |`LayerTracer.StartWithLink`|A span whose parent is the caller but whose **link** is the trace carried in a `map[string]string`; for work that happens later and elsewhere than the trace that caused it (SSE delivery, replay)|
-|`NewHTTPClientTransport` / `NewHTTPClientMetrics`|SSRF-guarded, instrumented outbound HTTP transport + its RED metrics (in `http_client_transport.go` / `http_client_metrics.go`)|
+|`NewHTTPClientTransport`|SSRF-guarded, instrumented outbound HTTP transport (in `http_client_transport.go`)|
 |`propagation.go`|Cross-service / cross-carrier trace propagation (`ExtractFromCarrier` / `InjectTraceContextToCarrier`)|
 |`TracerFactory`|Generate tracers per layer|
 |`LayerTracer`|Per-layer span emission (spans only — it does not write log lines itself)|
 |`helper.go`|Read IDs from the span in a Context (`SpanIDFromContext` / `NewTraceExtractor`)|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`metrics/`|OTel meter instruments of each subsystem, and the Prometheus collectors ([README](metrics/README.md))|
 |`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
 ## Provided Features
@@ -302,21 +303,14 @@ defer cleanup()
 
 Uses an actual `sdktrace.TracerProvider` to generate a valid span, making it suitable for testing code that reads the span from the Context, such as `SpanIDFromContext`.
 
-### Metrics / transport test helpers
+### Transport test helpers
 
-For code that depends on the metrics sets or the HTTP transport, no-op constructions built on
-a no-op `MeterProvider` / `TracerProvider` are provided.
+The helpers for the metrics sets are in [`metrics/`](metrics/README.md#test-support).
 
 |Function|Description|
 |---|---|
-|`NewNoopWorkerMetrics`|`WorkerMetrics` on a no-op meter|
-|`NewNoopHTTPClientMetrics`|`HTTPClientMetrics` on a no-op meter|
-|`NewNoopOutboxMetrics`|`OutboxMetrics` on a no-op meter|
 |`NewNoopHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard disabled (allows loopback / httptest targets)|
 |`NewGuardedHTTPClientTransport`|`HTTPClientTransport` with the SSRF guard left **enabled**, for tests that assert the guard itself|
-|`NewObservedHTTPClientMetrics`|`HTTPClientMetrics` whose recorded values can be read back via `LabelValues`|
-|`NewNoopRealtimeMetrics`|`RealtimeMetrics` on a no-op meter|
-|`NewObservedRealtimeMetrics`|`RealtimeMetrics` whose recorded values can be read back via `CounterValue` / `HistogramCount`|
 
 ## Design Policy
 
@@ -416,15 +410,7 @@ OTLP when `MetricsEnabled()`) and **Prometheus collectors** (scraped from the pr
 ### OTel meter instruments
 
 Each subsystem owns its meter and instruments, constructed from the injected
-`MeterProvider`. Labels are kept low-cardinality and free of secrets / PII.
-
-|Meter (`go-boilerplate/...`)|Instruments|Owner|
-|---|---|---|
-|`/outbox`|`outbox.lag_seconds` (gauge), `outbox.dead` (counter), `outbox.blocked_streams` (gauge); all labelled by `channel`|outbox relay|
-|`/worker`|`received` / `processed` / `failed` / `retried` / `dlq` / poll & extend errors (counters), latency (histogram), in-flight (up-down)|worker engine (broker-agnostic)|
-|`/idempotency`|`requests` / `failures` / `expiredCleanup` (counters); labels limited to `operation_id` / `result` / `phase` / `job`|idempotency subsystem|
-|`/httpclient`|RED (`requests` / `errors`, latency histogram) + `retries`, in-flight, `breakerState` gauge|outbound HTTP client substrate|
-|`/realtime`|connection (active / accepted / reconnects / rejected / closed / duration), replay & catch-up (executions / events / depth / failures / in-flight / admission timeouts / lag), delivery (latency, EventLog appends & lag, wakeup publish failures, recovery), cleanup (lease heartbeat failures, executions, instances); labels limited to `reason` / `trigger` / `result` / `outcome`|Realtime Delivery (serve, relay and the cleanup job share the meter; each process's DI module provides it)|
+`MeterProvider`. They are in [`metrics/`](metrics/README.md), with the list of instruments and labels.
 
 DB spans and metrics are additionally emitted by `NewPgxTracer` (`otelpgx`), and Go
 **runtime metrics** are collected when `MetricsEnabled()`.
@@ -451,7 +437,6 @@ only branches reachable as-is would be tested, and none of these are.
 |`caller.go`|`getCallerFullName`|`runtime.Caller` `!ok` / `runtime.FuncForPC` `nil` guards|Cannot be triggered deterministically without manipulating the runtime stack|
 |`provider.go`|`NewResource`|`resource.Merge` error|Inputs are fixed (default + schemaless) → no schema conflict is possible|
 |`provider.go`|`NewMeterProvider`|`runtime.Start` error|Only fails on instrument-registration failure; not reachable without a faulty provider|
-|`test_kit.go`|`NewNoop{Worker,HTTPClient,Outbox}Metrics`|`t.Fatalf` guards|Test-support helpers; the no-op provider never errors, and `*testing.T` cannot be faked without a signature change|
 
 > **Governance:** coverage exceptions are **not added at will**. A new entry may be recorded
 > in this section **only with an appropriate approver's (e.g. architect) sign-off**. The
@@ -480,6 +465,6 @@ Telemetry has no user-visible behavior, so "it did not crash" is not a result. T
 - **Redaction vs propagation** — the outbound HTTP transport redacts secrets from the span while leaving the actual request untouched. Assert **both** halves in the same test; asserting only the redaction cannot distinguish it from having mangled the request.
 - **Conditional propagator** — the two directions are not symmetric, and the asymmetry is the contract: `Inject` branches on the flag (suppressed only when it is explicitly false) and needs both sides asserted, because the suppressed branch is the one that silently drops trace continuity; `Extract` delegates unconditionally, so assert the delegation rather than inventing a second branch for it.
 
-- **Where an instrumentation is *called* is the caller's test, not this package's** — this package owns that an instrument exists, is named correctly, and carries the right attribute set. Whether a given call site records at the right moment, with the right label, and not at all on the paths that must stay silent is a contract of the layer holding the call, so it is asserted there with `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` rather than deferred to an integration test. An integration test observes the aggregate and cannot distinguish a missing call from one made with the wrong label.
+- **Where an instrumentation is *called* is the caller's test, not `metrics/`'s** — `metrics/` owns that an instrument exists, is named correctly, and carries the right attribute set. Whether a given call site records at the right moment, with the right label, and not at all on the paths that must stay silent is a contract of the layer holding the call, so it is asserted there with `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` of `metrics/` rather than deferred to an integration test. An integration test observes the aggregate and cannot distinguish a missing call from one made with the wrong label.
 
 Two neighbouring sections govern the rest and must not be duplicated here: the helpers this package offers other layers are in [Test Support](#test-support), and the approved uncovered branches — plus the sign-off rule for adding one — are in [Test coverage exception (extraordinary measure)](#test-coverage-exception-extraordinary-measure).

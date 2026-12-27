@@ -95,6 +95,39 @@ func TestContextWithTracePropagation(t *testing.T) {
 	})
 }
 
+func TestNewHTTPClientTransport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成したRoundTripperでリクエストを送信できる", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(srv.Close)
+
+			transport := NewHTTPClientTransport(
+				noop.NewTracerProvider(), NewTextMapPropagator(),
+			)
+			require.NotNil(t, transport)
+
+			// httptest は loopback のため、SSRF ガードを通すには private 許可フラグが要る。
+			ctx := ContextWithAllowPrivateNetwork(context.Background(), true)
+			client := &http.Client{Transport: transport.RoundTripper()}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+			require.NoError(t, err)
+
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = resp.Body.Close() })
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+		})
+	})
+}
+
 func TestHTTPClientTransport_RoundTripper(t *testing.T) {
 	t.Parallel()
 

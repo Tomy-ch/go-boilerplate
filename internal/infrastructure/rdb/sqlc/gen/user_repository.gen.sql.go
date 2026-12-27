@@ -462,7 +462,7 @@ const listActiveUsers = `-- name: ListActiveUsers :many
 SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 FROM users AS u
 WHERE u.deleted_at IS NULL
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $2 OFFSET $1
 `
 
@@ -480,7 +480,7 @@ type ListActiveUsersRow struct {
 //	SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 //	FROM users AS u
 //	WHERE u.deleted_at IS NULL
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $2 OFFSET $1
 func (q *Queries) ListActiveUsers(ctx context.Context, arg *ListActiveUsersParams) ([]*ListActiveUsersRow, error) {
 	rows, err := q.db.Query(ctx, listActiveUsers, arg.OffsetParam, arg.LimitParam)
@@ -521,7 +521,7 @@ const listDeletedUsers = `-- name: ListDeletedUsers :many
 SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 FROM users AS u
 WHERE u.deleted_at IS NOT NULL
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $2 OFFSET $1
 `
 
@@ -539,7 +539,7 @@ type ListDeletedUsersRow struct {
 //	SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 //	FROM users AS u
 //	WHERE u.deleted_at IS NOT NULL
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $2 OFFSET $1
 func (q *Queries) ListDeletedUsers(ctx context.Context, arg *ListDeletedUsersParams) ([]*ListDeletedUsersRow, error) {
 	rows, err := q.db.Query(ctx, listDeletedUsers, arg.OffsetParam, arg.LimitParam)
@@ -668,7 +668,7 @@ func (q *Queries) ListPurgeCandidateUserIDsFirst(ctx context.Context, arg *ListP
 const listUsers = `-- name: ListUsers :many
 SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 FROM users AS u
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $2 OFFSET $1
 `
 
@@ -685,7 +685,7 @@ type ListUsersRow struct {
 //
 //	SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 //	FROM users AS u
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $2 OFFSET $1
 func (q *Queries) ListUsers(ctx context.Context, arg *ListUsersParams) ([]*ListUsersRow, error) {
 	rows, err := q.db.Query(ctx, listUsers, arg.OffsetParam, arg.LimitParam)
@@ -937,7 +937,7 @@ SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.cit
 FROM users AS u
 WHERE u.search_text ILIKE ANY($1::TEXT[])
     AND u.deleted_at IS NULL
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $3 OFFSET $2
 `
 
@@ -957,7 +957,7 @@ type SearchActiveUsersRow struct {
 //	FROM users AS u
 //	WHERE u.search_text ILIKE ANY($1::TEXT[])
 //	    AND u.deleted_at IS NULL
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $3 OFFSET $2
 func (q *Queries) SearchActiveUsers(ctx context.Context, arg *SearchActiveUsersParams) ([]*SearchActiveUsersRow, error) {
 	rows, err := q.db.Query(ctx, searchActiveUsers, arg.PatternsParam, arg.OffsetParam, arg.LimitParam)
@@ -999,7 +999,7 @@ SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.cit
 FROM users AS u
 WHERE u.search_text ILIKE ANY($1::TEXT[])
     AND u.deleted_at IS NOT NULL
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $3 OFFSET $2
 `
 
@@ -1019,7 +1019,7 @@ type SearchDeletedUsersRow struct {
 //	FROM users AS u
 //	WHERE u.search_text ILIKE ANY($1::TEXT[])
 //	    AND u.deleted_at IS NOT NULL
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $3 OFFSET $2
 func (q *Queries) SearchDeletedUsers(ctx context.Context, arg *SearchDeletedUsersParams) ([]*SearchDeletedUsersRow, error) {
 	rows, err := q.db.Query(ctx, searchDeletedUsers, arg.PatternsParam, arg.OffsetParam, arg.LimitParam)
@@ -1060,7 +1060,7 @@ const searchUsers = `-- name: SearchUsers :many
 SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 FROM users AS u
 WHERE u.search_text ILIKE ANY($1::TEXT[])
-ORDER BY u.created_at DESC
+ORDER BY u.created_at DESC, u.id DESC
 LIMIT $3 OFFSET $2
 `
 
@@ -1079,7 +1079,7 @@ type SearchUsersRow struct {
 //	SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.prefecture_id, u.city, u.street, u.building, u.postal_code, u.deleted_at, u.created_at, u.updated_at, u.search_text
 //	FROM users AS u
 //	WHERE u.search_text ILIKE ANY($1::TEXT[])
-//	ORDER BY u.created_at DESC
+//	ORDER BY u.created_at DESC, u.id DESC
 //	LIMIT $3 OFFSET $2
 func (q *Queries) SearchUsers(ctx context.Context, arg *SearchUsersParams) ([]*SearchUsersRow, error) {
 	rows, err := q.db.Query(ctx, searchUsers, arg.PatternsParam, arg.OffsetParam, arg.LimitParam)

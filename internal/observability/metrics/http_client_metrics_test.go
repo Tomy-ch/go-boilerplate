@@ -1,13 +1,11 @@
-package observability_test
+package metrics_test
 
 import (
 	"context"
 	_ "embed"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +14,6 @@ import (
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 //go:embed testdata/http_client_metrics.golden
@@ -33,7 +30,7 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 
 			ctx := context.Background()
 			rec := testkit.NewMetricRecorder(t)
-			hm, err := observability.NewHTTPClientMetrics(rec.MeterProvider())
+			hm, err := metrics.NewHTTPClientMetrics(rec.MeterProvider())
 			require.NoError(t, err)
 
 			hm.RecordRequest(ctx, "pay", "2xx")
@@ -52,7 +49,7 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 		t.Run("MeterProviderから計装一式を生成できる", func(t *testing.T) {
 			t.Parallel()
 
-			hm, err := observability.NewHTTPClientMetrics(metricnoop.NewMeterProvider())
+			hm, err := metrics.NewHTTPClientMetrics(metricnoop.NewMeterProvider())
 			require.NoError(t, err)
 			assert.NotNil(t, hm)
 		})
@@ -64,7 +61,7 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 		t.Run("計装生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			hm, err := observability.NewHTTPClientMetrics(failingMeterProvider{})
+			hm, err := metrics.NewHTTPClientMetrics(failingMeterProvider{})
 
 			require.ErrorIs(t, err, errMeter)
 			assert.Nil(t, hm)
@@ -73,10 +70,10 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 }
 
 // newHTTPClientMetricsForTest は、収集器付きの HTTPClientMetrics を生成します。
-func newHTTPClientMetricsForTest(t *testing.T) (*observability.HTTPClientMetrics, *sdkmetric.ManualReader) {
+func newHTTPClientMetricsForTest(t *testing.T) (*metrics.HTTPClientMetrics, *sdkmetric.ManualReader) {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
-	hm, err := observability.NewHTTPClientMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	hm, err := metrics.NewHTTPClientMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	require.NoError(t, err)
 	return hm, reader
 }
@@ -118,39 +115,6 @@ func attrOfAny(t *testing.T, rm metricdata.ResourceMetrics, name, key string) st
 	v, ok := attrs.Value(attribute.Key(key))
 	require.True(t, ok)
 	return v.AsString()
-}
-
-func TestNewHTTPClientTransport(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("生成したRoundTripperでリクエストを送信できる", func(t *testing.T) {
-			t.Parallel()
-
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusOK)
-			}))
-			t.Cleanup(srv.Close)
-
-			transport := observability.NewHTTPClientTransport(
-				tracenoop.NewTracerProvider(), observability.NewTextMapPropagator(),
-			)
-			require.NotNil(t, transport)
-
-			// httptest は loopback のため、SSRF ガードを通すには private 許可フラグが要る。
-			ctx := observability.ContextWithAllowPrivateNetwork(context.Background(), true)
-			client := &http.Client{Transport: transport.RoundTripper()}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-			require.NoError(t, err)
-
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = resp.Body.Close() })
-			assert.Equal(t, http.StatusOK, resp.StatusCode)
-		})
-	})
 }
 
 func TestHTTPClientMetrics_RecordRequest(t *testing.T) {
