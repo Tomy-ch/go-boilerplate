@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"flag"
 	"net"
 	"strconv"
 	"sync"
@@ -42,6 +43,8 @@ var (
 	errNoTx   = xerrors.New("no tx in context")
 )
 
+var tracedByProduction = flag.Bool("txpoc.production-tracer", false, "attach the production tracer to connections that have none")
+
 type sleeper struct{}
 
 type envOptions struct {
@@ -51,6 +54,7 @@ type envOptions struct {
 	txOptions      *sql.TxOptions
 	maxConns       int32
 	tracer         pgx.QueryTracer
+	untraced       bool
 	statementLog   pgconn.NoticeHandler
 	sleeper        clock.Sleeper
 }
@@ -115,6 +119,10 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 
 	relay, err := txpoc.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)
+
+	if opts.tracer == nil && !opts.untraced && *tracedByProduction {
+		opts.tracer, _ = newProductionTracer(t, &queryNames{})
+	}
 
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
 		Schema: schema, ApplicationName: schema, RelayAddr: relay.Addr(),

@@ -319,6 +319,21 @@ jobs:
           jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
           exit 0
 
+      # The same measurements must reach the same verdict with the production tracer attached.
+      - name: Rerun tx ownership PoC tests with the production tracer
+        id: txpoc-traced
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make go-test-txpoc-traced-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ] && [ -f tmp/auditpoc/traced/go-test.json ]; then
+            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/auditpoc/traced/go-test.json || true
+          fi
+          exit 0
+
       # The tests send this marker only over connections that keep statements out of the server log.
       # The readiness line proves the log was readable, so an empty log cannot pass.
       - name: Check the database log for the audit PoC marker
@@ -326,11 +341,16 @@ jobs:
         shell: bash
         env:
           TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
+          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
           DB_CONTAINER: ${{ job.services.database.id }}
         run: |
           set -euo pipefail
           if [ "${TEST_CODE-}" != "0" ]; then
             echo "SQL audit PoC tests: failed (exit '${TEST_CODE-}')"
+            exit 1
+          fi
+          if [ "${TRACED_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
             exit 1
           fi
           log="$RUNNER_TEMP/database.log"

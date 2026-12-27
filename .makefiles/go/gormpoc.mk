@@ -4,8 +4,10 @@
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
 .PHONY: go-test-auditpoc-ci ## CI用: SQL の記録の仕組み（#1831）を確かめ、結果を AUDITPOC_RAW_DIR に書く
+.PHONY: go-test-txpoc-traced-ci ## CI用: 本番の tracer を付けて PoC の実測テストをもう一度実行し、同じ期待値と照合する
 
 AUDITPOC_RAW_DIR ?= tmp/auditpoc/raw
+AUDITPOC_TRACED_DIR ?= tmp/auditpoc/traced
 TXPOC_RAW_DIR ?= tmp/txpoc/raw
 TXPOC_VERIFIED ?= tmp/txpoc/verified.json
 TXPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/expectations.json
@@ -37,3 +39,15 @@ go-test-auditpoc-ci:
 	@rm -rf $(AUDITPOC_RAW_DIR) && mkdir -p $(AUDITPOC_RAW_DIR)
 	@go test -race -count=1 -json -run '^TestAuditPoC' ./internal/infrastructure/rdb/txpoc/ \
 		-args -txpoc.evidence-dir=$(abspath $(AUDITPOC_RAW_DIR)) > $(AUDITPOC_RAW_DIR)/../go-test.json 2> $(AUDITPOC_RAW_DIR)/../go-test.err
+
+# tracer のフラグは txpoc だけが持つため、di/module は分けて走らせる。
+go-test-txpoc-traced-ci:
+	@rm -rf $(AUDITPOC_TRACED_DIR) && mkdir -p $(AUDITPOC_TRACED_DIR)/raw
+	@go test -race -count=1 -json -run '^TestTxPoC' ./internal/infrastructure/rdb/txpoc/ \
+		-args -txpoc.production-tracer -txpoc.evidence-dir=$(abspath $(AUDITPOC_TRACED_DIR)/raw) \
+		> $(AUDITPOC_TRACED_DIR)/go-test.json 2> $(AUDITPOC_TRACED_DIR)/go-test.err
+	@go test -race -count=1 -json -run '^TestTxPoC' ./internal/di/module/ \
+		-args -txpoc.evidence-dir=$(abspath $(AUDITPOC_TRACED_DIR)/raw) \
+		>> $(AUDITPOC_TRACED_DIR)/go-test.json 2>> $(AUDITPOC_TRACED_DIR)/go-test.err
+	go run ./internal/infrastructure/rdb/txpoc/cmd/txpocverify \
+		$(TXPOC_EXPECTATIONS) $(AUDITPOC_TRACED_DIR)/raw $(AUDITPOC_TRACED_DIR)/verified.json

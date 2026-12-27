@@ -85,6 +85,19 @@ func batchQueriesOf(spans *testkit.SpanRecorder) func(context.Context) []bool {
 	}
 }
 
+func newProductionTracer(t *testing.T, names *queryNames) (audit.DriverTracer, *testkit.SpanRecorder) {
+	t.Helper()
+	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
+	logger, _ := logging.NewObservedTestLogger(t)
+	cfg := config.MockConfigForTest(t)
+	tracer, ok := driver.NewQueryTracer(
+		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
+		observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider()), names, logger, logging.NewTestLogFieldBuilder(t),
+	).(audit.DriverTracer)
+	require.True(t, ok)
+	return tracer, spans
+}
+
 func newAuditEnv(t *testing.T, caseID string, opts envOptions) *auditEnv {
 	t.Helper()
 	return newObservedEnv(t, caseID, opts, auditObservation{tracer: true, collector: true})
@@ -97,16 +110,8 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 	spec, err := audit.LoadSpec(b)
 	require.NoError(t, err)
 
-	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
-	logger, _ := logging.NewObservedTestLogger(t)
 	names := &queryNames{}
-	cfg := config.MockConfigForTest(t)
-	inner, ok := driver.NewQueryTracer(
-		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
-		observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider()), names, logger, logging.NewTestLogFieldBuilder(t),
-	).(audit.DriverTracer)
-	require.True(t, ok)
-
+	inner, spans := newProductionTracer(t, names)
 	collector := audit.NewCollector(inner, audit.Options{
 		Probe: audit.SpanProbe{
 			ID:           observability.SpanIDFromContext,
@@ -129,6 +134,8 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 		opts.tracer, opts.statementLog = collector, collector.OnNotice
 	case observation.tracer:
 		opts.tracer = inner
+	default:
+		opts.untraced = true
 	}
 	opts.sleeper = audit.AttemptSleeper{Inner: sleeper{}}
 	return &auditEnv{
