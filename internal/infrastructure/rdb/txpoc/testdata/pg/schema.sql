@@ -1,4 +1,4 @@
--- PostgreSQL 固有機能の PoC が使う表。実物の定義から、外部キーと全文検索の索引を除いた写しです。
+-- PostgreSQL 固有機能の PoC が使う表。実物の定義から、外部キーと、一意でない索引を除いた写しです。
 
 CREATE TABLE outbox (
     id bigint GENERATED ALWAYS AS IDENTITY,
@@ -24,15 +24,7 @@ CREATE TABLE outbox (
     CONSTRAINT outbox_message_id_unique UNIQUE (message_id)
 );
 
-CREATE INDEX outbox_dead_idx ON outbox USING btree (id) WHERE (status = 'dead'::text);
-
-CREATE INDEX outbox_ordering_head_idx ON outbox USING btree (ordering_key, ordering_sequence) WHERE ((ordering_key IS NOT NULL) AND (status <> 'published'::text));
-
 CREATE UNIQUE INDEX outbox_ordering_unique_idx ON outbox USING btree (ordering_key, ordering_sequence) WHERE (ordering_key IS NOT NULL);
-
-CREATE INDEX outbox_pending_claim_idx ON outbox USING btree (delivery_channel, id) WHERE (status = 'pending'::text);
-
-CREATE INDEX outbox_published_gc_idx ON outbox USING btree (published_at) WHERE (status = 'published'::text);
 
 CREATE TABLE realtime_stream_sequences (
     stream_id text NOT NULL,
@@ -59,8 +51,6 @@ CREATE TABLE idempotency_keys (
     CONSTRAINT idempotency_keys_scope_key_unique UNIQUE (scope, idempotency_key)
 );
 
-CREATE INDEX idempotency_keys_expires_at_idx ON idempotency_keys USING btree (expires_at);
-
 CREATE TABLE products (
     id uuid NOT NULL,
     name character varying(255) NOT NULL,
@@ -77,18 +67,6 @@ CREATE TABLE products (
     discontinued_at timestamp with time zone,
     CONSTRAINT products_id_primary PRIMARY KEY (id)
 );
-
-CREATE INDEX products_category_id_idx ON products USING btree (category_id);
-
-CREATE INDEX products_created_at_id_idx ON products USING btree (created_at DESC, id DESC) INCLUDE (price, quantity);
-
-CREATE INDEX products_discontinued_at_idx ON products USING btree (discontinued_at) WHERE (discontinued_at IS NOT NULL);
-
-CREATE INDEX products_low_stock_quantity_id_idx ON products USING btree (quantity, id) WHERE (stock_warning_threshold IS NOT NULL);
-
-CREATE INDEX products_published_at_id_idx ON products USING btree (published_at DESC, id DESC) INCLUDE (price, quantity) WHERE (published_at IS NOT NULL);
-
-CREATE INDEX products_status_id_idx ON products USING btree (status_id);
 
 CREATE TABLE product_images (
     id uuid NOT NULL,
@@ -135,8 +113,6 @@ CREATE TABLE carts (
     CONSTRAINT carts_user_id_unique UNIQUE (user_id)
 );
 
-CREATE INDEX carts_expires_at_index ON carts USING btree (expires_at);
-
 CREATE TABLE cart_items (
     id uuid NOT NULL,
     cart_id uuid NOT NULL,
@@ -173,10 +149,6 @@ CREATE TABLE purchases (
     CONSTRAINT purchases_id_primary PRIMARY KEY (id)
 );
 
-CREATE INDEX purchases_coupon_id_idx ON purchases USING btree (coupon_id) WHERE (coupon_id IS NOT NULL);
-
-CREATE INDEX purchases_user_id_ordered_at_id_idx ON purchases USING btree (user_id, ordered_at DESC, id DESC);
-
 CREATE TABLE purchase_details (
     id uuid NOT NULL,
     purchase_id uuid NOT NULL,
@@ -187,8 +159,6 @@ CREATE TABLE purchase_details (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT purchase_details_id_primary PRIMARY KEY (id)
 );
-
-CREATE INDEX purchase_details_purchase_id_idx ON purchase_details USING btree (purchase_id);
 
 -- 実物の表に無い型を確かめるための表。
 CREATE TYPE sample_kind AS ENUM ('draft', 'active', 'closed');

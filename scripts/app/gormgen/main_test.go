@@ -66,7 +66,10 @@ func Test_withPG(t *testing.T) {
 	t.Parallel()
 
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "target_db" }))
-	readDDL := func(string) ([]byte, error) { return []byte("CREATE TABLE t ()"), nil }
+	read := func(ddl string, err error) func(string) ([]byte, error) {
+		return func(string) ([]byte, error) { return []byte(ddl), err }
+	}
+	readDDL := read("CREATE TABLE t ()", nil)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -97,8 +100,7 @@ func Test_withPG(t *testing.T) {
 		t.Run("DDL を読めなければ、何も生成しない", func(t *testing.T) {
 			t.Parallel()
 			var calls []generateCall
-			readFail := func(string) ([]byte, error) { return nil, errRead }
-			require.ErrorIs(t, withPG(recordCalls(&calls, nil), nil, readFail)("target_db", dbCfg, "out"), errRead)
+			require.ErrorIs(t, withPG(recordCalls(&calls, nil), nil, read("", errRead))("target_db", dbCfg, "out"), errRead)
 			assert.Empty(t, calls)
 		})
 
