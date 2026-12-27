@@ -20,6 +20,9 @@ type DBTX interface {
 
 // New は、context にトランザクションが在ればそれを、無ければ接続プールを DBTX として返します（新規接続は生成しません）。
 func New(ctx context.Context, db DatabaseDriver) DBTX {
+	if b, ok := ctx.Value(bridgeKey{}).(*Bridge); ok {
+		return b
+	}
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	if ok {
 		return tx
