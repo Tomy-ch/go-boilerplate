@@ -92,16 +92,18 @@ shape every retained log exposes (a partition's end offset, a stream's last gene
 orders nothing; the claim predicate still does both.
 
 Cursor validity is then one strongly consistent read after the cursor and, when that read is empty,
-one read of the watermark:
+one read of the watermark — followed, only when the watermark is ahead of the cursor, by one more
+read after the cursor:
 
 - the first item after `cursor` is `cursor + 1` and within retention ⇒ replayable;
 - it is later than `cursor + 1`, or older than retention ⇒ expired;
 - nothing after `cursor` and `cursor >= watermark` ⇒ replayable. Nothing the client has not seen was
   ever appended: either it is caught up, or the relay has not reached `cursor` yet and the
   connection waits for it;
-- nothing after `cursor` and `cursor < watermark` ⇒ expired. Events after the cursor were appended
-  and have since aged out — the case a stream that went idle and expired entirely would otherwise
-  hide as "caught up";
+- nothing after `cursor` and `cursor < watermark` ⇒ read once more after the cursor, since an append
+  may have landed between the two reads. An item found there is judged by the first two rules; still
+  nothing ⇒ expired. Events after the cursor were appended and have since aged out — the case a
+  stream that went idle and expired entirely would otherwise hide as "caught up";
 - DynamoDB's asynchronous TTL deletion is never the authority for "expired", and an unreadable
   EventLog is a retryable server error, never a guess about the cursor.
 

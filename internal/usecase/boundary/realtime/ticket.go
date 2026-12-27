@@ -25,7 +25,7 @@ type StreamTicket struct {
 	InitialCursor Sequence
 	// IssuedAt は、発行時刻です。
 	IssuedAt time.Time
-	// ExpiresAt は、この ticket で新しい接続を始められる期限です。
+	// ExpiresAt は、この ticket で新しい接続を始められる期限です。保存側が秒未満を保つとは限りません。
 	ExpiresAt time.Time
 }
 
