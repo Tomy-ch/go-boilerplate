@@ -3,8 +3,8 @@ description: |
   商品を廃番にしたときの影響の見積もり。押す前に規模を見せるための読み取りです。
   **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
   実際に何が起きたかは実行の応答が返します。
-  affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
-  影響を受けますがクーポンの受給者にはならないためです。
+  affectedCartCount と affectedUserCount が一致するとは限らないのは実行時と同じ理由で、ゲストのカートは
+  影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
 required:
   - affectedCartCount
   - affectedUserCount
@@ -13,13 +13,13 @@ properties:
   affectedCartCount:
     type: integer
     format: int64
-    description: この商品の明細を持つカートの件数。所有者が確定していないゲストのカートも含みます。
+    description: この商品の明細を持つカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
     example: 12
   affectedUserCount:
     type: integer
     format: int64
     description: >-
-      クーポンの受給対象になる確定済みユーザーの数。ゲストのカートと退会済みユーザーは含みません。
+      クーポンの受給対象になる確定済みユーザーの数。ゲストのカート、退会済みユーザー、期限切れのカートの所有者は含みません。
       そのため affectedCartCount 以下になります。
     example: 9
   inProgressPurchaseCount:

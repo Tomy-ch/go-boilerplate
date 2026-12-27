@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"time"
 
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -30,23 +31,22 @@ func NewDiscontinueImpactQueryService(
 }
 
 // EstimateDiscontinueImpact は、商品を廃番にした場合の影響を件数で取得します。
-// 3 つの件数は母集団が異なるため独立した問い合わせで数えます。実行側との対応関係は
+// 進行中の購入は母集団が異なるため、カートと受給者とは別の問い合わせで数えます。実行側との対応関係は
 // [query.DiscontinueImpactQueryService.EstimateDiscontinueImpact] を参照。
 func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	ctx context.Context,
 	productID uuid.UUID,
+	now time.Time,
 ) (query.DiscontinueImpactReadModel, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	db := gen.New(driver.New(ctx, s.db))
 
-	carts, err := db.CountDiscontinueImpactCarts(ctx, productID)
-	if err != nil {
-		return query.DiscontinueImpactReadModel{}, pgerror.NormalizeError(err)
-	}
-
-	users, err := db.CountDiscontinueImpactUsers(ctx, productID)
+	affected, err := db.CountDiscontinueImpactCartsAndUsers(ctx, &gen.CountDiscontinueImpactCartsAndUsersParams{
+		ProductID: productID,
+		Now:       now,
+	})
 	if err != nil {
 		return query.DiscontinueImpactReadModel{}, pgerror.NormalizeError(err)
 	}
@@ -71,8 +71,8 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	}
 
 	return query.DiscontinueImpactReadModel{
-		AffectedCartCount:       carts,
-		AffectedUserCount:       users,
+		AffectedCartCount:       affected.AffectedCartCount,
+		AffectedUserCount:       affected.AffectedUserCount,
 		InProgressPurchaseCount: purchases,
 	}, nil
 }

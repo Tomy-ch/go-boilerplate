@@ -67,15 +67,15 @@ type ProductCategoryRef struct {
 // ProductDiscontinueImpactResponse 商品を廃番にしたときの影響の見積もり。押す前に規模を見せるための読み取りです。
 // **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
 // 実際に何が起きたかは実行の応答が返します。
-// affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
-// 影響を受けますがクーポンの受給者にはならないためです。
+// affectedCartCount と affectedUserCount が一致するとは限らないのは実行時と同じ理由で、ゲストのカートは
+// 影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueImpactResponse struct {
-	// AffectedCartCount この商品の明細を持つカートの件数。所有者が確定していないゲストのカートも含みます。
+	// AffectedCartCount この商品の明細を持つカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
 	//
 	// Example: 12
 	AffectedCartCount int64 `json:"affectedCartCount"`
 
-	// AffectedUserCount クーポンの受給対象になる確定済みユーザーの数。ゲストのカートと退会済みユーザーは含みません。 そのため affectedCartCount 以下になります。
+	// AffectedUserCount クーポンの受給対象になる確定済みユーザーの数。ゲストのカート、退会済みユーザー、期限切れのカートの所有者は含みません。 そのため affectedCartCount 以下になります。
 	//
 	// Example: 9
 	AffectedUserCount int64 `json:"affectedUserCount"`
@@ -104,15 +104,16 @@ type ProductDiscontinuePostRequest struct {
 }
 
 // ProductDiscontinueResponse 商品廃番の実行結果。何が起きたかを件数で返します。
-// affectedCartCount と affectedUserCount は一致しません。カートは所有者が確定していなくても持てるため、
+// affectedCartCount と affectedUserCount は一致するとは限りません。カートは所有者が確定していなくても持てるため、
 // ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
+// 期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueResponse struct {
-	// AffectedCartCount この実行で影響を受けたカートの件数。所有者が確定していないゲストのカートも含みます。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
+	// AffectedCartCount この実行で影響を受けたカートの件数。ゲストのカートも含み、期限切れのカートは含みません。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
 	//
 	// Example: 12
 	AffectedCartCount int64 `json:"affectedCartCount"`
 
-	// AffectedUserCount この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカートと退会済みユーザーは 含みません。そのため affectedCartCount 以下になります。
+	// AffectedUserCount この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカート、退会済みユーザー、 期限切れのカートの所有者は含みません。そのため affectedCartCount 以下になります。
 	//
 	// Example: 9
 	AffectedUserCount int64 `json:"affectedUserCount"`

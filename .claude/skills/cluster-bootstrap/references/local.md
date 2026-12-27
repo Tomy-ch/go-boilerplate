@@ -6,6 +6,7 @@ own them; this file says which command, path or document plays each part here.
 
 **Before any merge, read `.claude/skills/cluster-lead/references/local-merge.md`.** Here every batch needs the owner's answer first. The
 merge steps in the common files do not show that step.
+While this repository itself is being developed, *While this repository itself is developed* at the end of this file replaces parts of this. <!-- boilerplate-only:line -->
 
 ## Names
 
@@ -347,3 +348,29 @@ In a pattern, `\|` is how the table writes `|`. Do not write that the owner appr
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-merge.md` | Matching a PR to its holder and its files, automated PRs, what follows a merge, the questions to ask before the owner leaves (lead) |
 | `.claude/skills/cluster-worker/references/local-work.md` | Continuing an existing PR, an assignment with no issue, a second assignment in the same worktree (worker) |
+
+<!-- boilerplate-only:begin -->
+## While this repository itself is developed
+
+This section is in force only while one owner develops this repository itself. Setup removes it, and the stricter rules above then
+apply as written. Where it differs from another section of this file or from
+`.claude/skills/cluster-lead/references/local-merge.md`, this section wins. What it does not name stays in force.
+
+- **The rules *Merge*, *Plans* and *Closing finished issues* are not in force**, and neither is "Each merge batch" of *Stop
+  points*. The defaults of the three cluster skills apply instead: the lead merges a PR that passed every check of the merge queue,
+  approves every plan short of a stop point, and closes an issue that triage found already done.
+- **The owner answers once per cluster** whether workers push and open PRs and whether the lead merges. The ledger holds the
+  answer. Until it does, ask for each batch.
+- **These still reach the owner every time**, and the answer on merging covers none of them: a design, domain or policy decision; a
+  change to a protected or governing document; a new dependency; a release; an operation that cannot be undone; leaving a security
+  finding unfixed; and every item of *Stop points* that this section does not lift.
+- **A finding of medium weight that is not about security** may be left unfixed by the lead, but only when a model other than the
+  one that raised it judged that it need not be fixed. Write the finding and the reason in the PR. When the two disagree, or
+  no other model judged it, ask the owner.
+- **The checks and the reviews before a merge do not shrink.** After a batch, report to the owner what merged with the heads, how the
+  behavior changed, and which findings were left unfixed.
+- **While the owner is away**, "While the owner is away, merge nothing" does not apply.
+  `.claude/skills/cluster-lead/references/decisions-and-owner.md` §4 does. When the owner left the running to the lead, the answer
+  the owner gave on merging stays valid during the absence, within the same limits. Everything that §4 holds for the owner's return
+  waits, and only that one item stops.
+<!-- boilerplate-only:end -->

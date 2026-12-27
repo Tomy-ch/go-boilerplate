@@ -280,6 +280,7 @@ output:
     あって、文がちょうど 1 つであることではない。
   invariants:
     - ゲストのカート（所有者未確定）は影響を受けるが受給者にならない
+    - 期限切れのカートは数えず、受給者にもしない
     - 退会済みユーザーは受給者にならない
     - 適用範囲は廃番商品のカテゴリで固定される（商品自身を範囲にすると買えない商品にしか使えない）
 
@@ -307,7 +308,7 @@ output:
 ```yaml
 - name: EstimateDiscontinueImpact
   package: internal/usecase/product/query
-  signature: EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID) (DiscontinueImpactReadModel, error)
+  signature: EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID, now time.Time) (DiscontinueImpactReadModel, error)
   behavior: |
     商品を廃番にした場合の影響を件数で返す。カート件数・受給対象の利用者数・進行中の購入件数の 3 つ。
 
@@ -318,6 +319,7 @@ output:
     実行が食い違って押す前に見せた数字の意味が失われる。
   invariants:
     - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）
+    - 期限切れのカートは数えず、受給者にもしない
 ```
 
 ## Notes
