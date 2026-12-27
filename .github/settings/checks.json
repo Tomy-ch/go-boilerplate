@@ -222,7 +222,8 @@
         "go.sum",
         "pkg/xerrors/**",
         ".makefiles/github/egress.mk"
-      ]
+      ],
+      "removable": "workflow-ssot-check が同じ確認をまとめて行うので、次の pull request で消す"
     },
     {
       "name": "entrypoint-boot-check",
@@ -568,7 +569,8 @@
         "go.sum",
         "pkg/xerrors/**",
         ".makefiles/github/pin.mk"
-      ]
+      ],
+      "removable": "workflow-ssot-check が同じ確認をまとめて行うので、次の pull request で消す"
     },
     {
       "name": "pin-images-check",
@@ -842,6 +844,26 @@
         "docker/database/sql/**",
         "go.mod",
         "go.sum"
+      ]
+    },
+    {
+      "name": "workflow-ssot-check",
+      "workflow": "workflow-ssot-check.yaml",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/actions-pin.toml",
+        ".github/egress.toml",
+        "scripts/workflow/egress/**",
+        "scripts/toolchain/pin-actions/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/yamlblock/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
+        ".makefiles/github/egress.mk",
+        ".makefiles/github/pin.mk"
       ]
     },
     {
