@@ -39,7 +39,7 @@
     "文の記録は同じ接続の NOTICE で届く。経路は独立していない。書込みは別の接続の SELECT で確かめるが、読み取りだけの文に独立の証拠は無い",
     "取り消した文の記録が届いたのは 1 回の結果であり、必ず届くとは言えない。届いても届かなくても合格とし、実行中だったことは別の接続で確かめる",
     "構文の誤り、Bind で拒否された文、準備だけの場合は、届いていても文の記録に出ない。サーバーが重さ ERROR で返した SQLSTATE を届いた証拠にする",
-    "重さ FATAL と PANIC は接続全体の異常で、その文が届く前にも返る。届いた証拠にも、その文の結果にも使わない",
+    "重さ FATAL と PANIC は接続全体の異常で、その文が届く前にも返る。届いた証拠にも、その文の結果にも使わず、SQLSTATE と重さを connectionErrors に分けて残す",
     "Batch の中の準備は tracer に来ない。観測していないものとして扱い、数を出さない",
     "準備で失敗した Batch の各文を notExecuted とするのは、前の応答が ERROR だったことによる。送ったかどうかは示さない",
     "往復の数は A14 の経路だけで、準備の回数と実行の回数の和として近似する。通信を直接数えた値ではない"
@@ -387,9 +387,14 @@
       "subCases": [{"id": "main", "decision": "unknown", "rows": {"outbox": 0}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
-        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown"}
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown", "connectionError": {"sqlState": "57P01", "severity": "FATAL"}}
       ]}]
     }
   ],
-  "corrections": []
+  "corrections": [
+    {
+      "id": "N11",
+      "reason": "実測の前の追加。FATAL の SQLSTATE と重さを捨てると、結果が unknown になった理由を追えないため、文の結果とは別の項目で確かめる"
+    }
+  ]
 }
