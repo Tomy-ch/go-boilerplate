@@ -2,7 +2,9 @@
 package driver
 
 import (
+	"cmp"
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,8 +39,13 @@ const (
 	errorClassUnknown    = "unknown"
 )
 
+// sqlcQueryNamePattern は、sqlc が生成 SQL の 1 行目に付ける `-- name: <名前> :<種類>` の全体に一致します。
+// 名前の文字と長さを絞るのは、SQL 本文やメールアドレスなどを名前として採らないためです。
+var sqlcQueryNamePattern = regexp.MustCompile(`^-- name: ([A-Za-z0-9_]{1,64}) :[a-z]+$`)
+
 // QueryAttrs は、1 クエリの観測属性です。
-// SQL 本文・bind 値・テーブル名・制約名・PII などの高カーディナリティ／秘匿情報は持ちません。
+// SQL 本文・bind 値・テーブル名・制約名は持ちません。QueryName は渡された名前をそのまま持つため、
+// 秘匿情報や実行時の値を名前に入れないことは、名前を付ける側の責務です。
 type QueryAttrs struct {
 	QueryName  string
 	Operation  string
@@ -57,19 +64,27 @@ type QueryRecorder interface {
 type queryNameKey struct{}
 
 // WithQueryName は、メトリクスの query_name ラベルに使う安定名を context に付与します。
-// Repository / QueryService 側で操作名（例: "user.find_by_id"）を明示します。
+// sqlc の生成クエリには SQL の名前が自動で付くため、sqlc を通らない SQL か、名前を上書きするときに使います。
+// name には固定の文字列（例: "user.find_by_id"）だけを渡してください。実行時の値を渡すと、値がラベルに載り、系列も際限なく増えます。
+// 空文字を渡すと、指定なしに戻ります。
 func WithQueryName(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, queryNameKey{}, name)
 }
 
 // queryNameFromContext は、context から query_name を取り出します。
-// 未設定または空文字の場合は "unknown" に丸めます。
+// 未設定の場合は空文字を返します。
 func queryNameFromContext(ctx context.Context) string {
-	name, ok := ctx.Value(queryNameKey{}).(string)
-	if !ok || name == "" {
-		return queryNameUnknown
-	}
+	name, _ := ctx.Value(queryNameKey{}).(string)
 	return name
+}
+
+func queryNameFromSQL(sql string) string {
+	firstLine, _, _ := strings.Cut(sql, "\n")
+	matches := sqlcQueryNamePattern.FindStringSubmatch(firstLine)
+	if matches == nil {
+		return ""
+	}
+	return matches[1]
 }
 
 // buildQueryAttrs は、クエリ終了時の情報から QueryAttrs を組み立てます。
@@ -83,7 +98,7 @@ func buildQueryAttrs(ctx context.Context, sql string, duration time.Duration, er
 	}
 
 	return QueryAttrs{
-		QueryName:  queryNameFromContext(ctx),
+		QueryName:  cmp.Or(queryNameFromContext(ctx), queryNameFromSQL(sql), queryNameUnknown),
 		Operation:  classifyOperation(sql),
 		Status:     status,
 		ErrorClass: errorClass,
@@ -92,7 +107,7 @@ func buildQueryAttrs(ctx context.Context, sql string, duration time.Duration, er
 }
 
 // classifyOperation は、SQL の先頭トークンのみを見て低カーディナリティな operation へ分類します。
-// SQL 本文・テーブル名は一切ラベルに含めません。先頭コメントや WITH 句は select / other に丸めます。
+// SQL 本文・テーブル名は一切ラベルに含めません。先頭コメントは読み飛ばし、WITH 句は select とします。
 func classifyOperation(sql string) string {
 	switch firstSQLToken(sql) {
 	case "select", "with":

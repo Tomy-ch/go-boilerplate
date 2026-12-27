@@ -102,10 +102,9 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					all, getAllUsersErr := repo.FindByActive(ctx, nil, limit, offset)
 					require.NoError(t, getAllUsersErr)
+					require.Len(t, all, 1)
 
-					actual := all[len(all)-1]
-
-					assert.Equal(t, lastUserID, actual.ID())
+					assert.Equal(t, lastUserID, all[0].ID())
 				})
 			})
 
@@ -118,6 +117,20 @@ func Test_repository_FindByActive(t *testing.T) {
 					actual, err := repo.FindByActive(ctx, nil, limit, offset)
 					require.NoError(t, err)
 					require.Empty(t, actual)
+				})
+			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).all
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, nil, limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
 				})
 			})
 		})
@@ -140,6 +153,20 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					assert.Equal(t, firstUserID, actualFirst.ID())
 					assert.Equal(t, lastUserID, actualLast.ID())
+				})
+			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).active
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, new(true), limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
 				})
 			})
 		})
@@ -168,6 +195,20 @@ func Test_repository_FindByActive(t *testing.T) {
 
 					assert.Equal(t, firstUserID, actualFirst.ID())
 					assert.Equal(t, lastUserID, actualLast.ID())
+				})
+			})
+
+			t.Run("登録日時が同じユーザーがページをまたいでも、重複と欠落なくID降順で返る", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).deleted
+
+					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
+						return repo.FindByActive(ctx, new(false), limit, offset)
+					})
+
+					assert.Equal(t, want, actual)
 				})
 			})
 		})
