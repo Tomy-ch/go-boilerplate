@@ -38,11 +38,13 @@ const reservedAttributes = 2
 
 // ErrTooManyAttributes は、伝搬対象ヘッダが SQS の MessageAttributes 上限を超えたことを示すエラーです。
 var ErrTooManyAttributes = xerrors.Wrap(
-	xerrors.Join(apperror.ErrPermanent, apperror.ErrInvalidArgument), "too many message attributes")
+	xerrors.Join(apperror.ErrPermanent, apperror.ErrInvalidArgument), "too many message attributes",
+)
 
 // ErrMissingEventType は、イベント種別を持たないメッセージを publish しようとしたことを示すエラーです。
 var ErrMissingEventType = xerrors.Wrap(
-	xerrors.Join(apperror.ErrPermanent, apperror.ErrInvalidArgument), "missing event type")
+	xerrors.Join(apperror.ErrPermanent, apperror.ErrInvalidArgument), "missing event type",
+)
 
 var _ boundary.Publisher = (*publisher)(nil)
 
