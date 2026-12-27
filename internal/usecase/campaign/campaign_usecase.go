@@ -104,7 +104,7 @@ type ClaimedCouponView struct {
 // Usecase は、キャンペーンの定義・列挙・停止と受け取りのユースケースを定義します。
 type Usecase interface {
 	// DefineCampaign は、キャンペーンを 1 件定義し、定義したキャンペーンを返します。
-	// admin のみ実行できます。適用範囲が指す対象が存在しない場合は NotFound を、
+	// admin のみ実行できます。入力の検証を通った後、適用範囲が指す対象が存在しない場合は NotFound を、
 	// コードが既に使われている場合は Conflict を返します。
 	DefineCampaign(ctx context.Context, authn *auth.Authn, params DefineCampaignParams) (CampaignView, error)
 	// ListCampaigns は、キャンペーンを配布期間の開始が新しい順で返します。停止済みも含みます。

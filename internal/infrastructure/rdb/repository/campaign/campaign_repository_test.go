@@ -502,17 +502,17 @@ func Test_repository_FindList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				require.NoError(t, repo.Create(ctx, newTestCampaign(t, "LIST-OFFSET-A", nil)))
-				require.NoError(t, repo.Create(ctx, newTestCampaign(t, "LIST-OFFSET-B", nil)))
-				head, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 2, Offset: 0})
-				require.NoError(t, err)
-				require.Len(t, head, 2)
+				// seed のどのキャンペーンよりも後に始まる 2 件で、一覧の先頭を占める。
+				second := newTestCampaignStartingAt(t, "LIST-OFFSET-2ND", time.Now().UTC().Add(40*24*time.Hour))
+				require.NoError(t, repo.Create(ctx, second))
+				first := newTestCampaignStartingAt(t, "LIST-OFFSET-1ST", time.Now().UTC().Add(50*24*time.Hour))
+				require.NoError(t, repo.Create(ctx, first))
 
 				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 1, Offset: 1})
 
 				require.NoError(t, err)
 				require.Len(t, got, 1)
-				assert.Equal(t, head[1].ID(), got[0].ID())
+				assert.Equal(t, second.ID(), got[0].ID())
 			})
 		})
 	})

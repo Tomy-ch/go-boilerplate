@@ -57,7 +57,7 @@ type CouponBulkIssuePostRequest struct {
 	// 応答側の CouponDiscount と同じ形ですが、要求として受け取る側は宣言に無いフィールドを拒むため別に持ちます。
 	Discount CouponDiscountInput `json:"discount"`
 
-	// ExpiresAt 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。
+	// ExpiresAt 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。 受給者が 0 人のときは 1 枚も発行しないため、期限を検証せず 200 を返します。
 	//
 	// Example: 2026-12-31T14:59:59Z
 	ExpiresAt time.Time `json:"expiresAt"`
