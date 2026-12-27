@@ -78,7 +78,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "put_item_user")
 			uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).
@@ -103,7 +103,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, params cartuc.SetItemParams) (cartuc.CartView, error) {
@@ -138,7 +138,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -155,7 +155,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).
 				Return(cartuc.CartView{}, cartuc.ErrUnavailableProduct)
@@ -170,7 +170,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).Return(cartuc.CartView{
 				Items: []cartuc.CartItemView{{Quantity: math.MaxInt32 + 1}},
@@ -200,7 +200,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "delete_item_user")
 			uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).
@@ -222,7 +222,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, params cartuc.RemoveItemParams) error {
@@ -251,7 +251,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -268,7 +268,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			expected := xerrors.New("remove failed")
 			uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).Return(expected)

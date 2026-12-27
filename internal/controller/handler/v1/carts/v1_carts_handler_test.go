@@ -68,7 +68,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user")
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
@@ -93,7 +93,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, subject cartuc.Subject) (cartuc.CartView, error) {
@@ -114,7 +114,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user_both")
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
@@ -136,7 +136,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), cartuc.Subject{}).
 				Return(cartuc.CartView{Items: []cartuc.CartItemView{}}, nil)
@@ -155,7 +155,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -172,7 +172,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Return(cartuc.CartView{}, apperror.ErrInternal)
 
@@ -186,7 +186,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Return(cartuc.CartView{
 				Items: []cartuc.CartItemView{{Quantity: math.MaxInt32 + 1}},
@@ -210,7 +210,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_clear_user")
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).
@@ -232,7 +232,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, subject cartuc.Subject) error {
@@ -260,7 +260,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -277,7 +277,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).Return(apperror.ErrInternal)
 

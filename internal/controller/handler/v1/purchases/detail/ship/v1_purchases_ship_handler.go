@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/ship/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	"go-boilerplate/pkg/ptr"
@@ -20,16 +21,16 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     purchaseuc.Usecase
+	uc purchaseuc.Usecase
 }
 
 // BindHandler は、購入発送のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // PatchPurchasesShip は、購入を発送済みへ遷移させます。認証必須・admin 限定（非 admin は 403）。404: 不存在。409: 不正遷移
@@ -38,9 +39,6 @@ func (s *server) PatchPurchasesShip(
 	ctx context.Context,
 	request gen.PatchPurchasesShipRequestObject,
 ) (gen.PatchPurchasesShipResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

@@ -70,7 +70,7 @@ func Test_server_GetUsersMeRoles(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_roleuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hr_user")
 			uc.EXPECT().GetMyRoles(gomock.Any(), gomock.Any()).
@@ -102,7 +102,7 @@ func Test_server_GetUsersMeRoles(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_roleuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetUsersMeRoles(context.Background(), gen.GetUsersMeRolesRequestObject{})
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -113,7 +113,7 @@ func Test_server_GetUsersMeRoles(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_roleuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetMyRoles(gomock.Any(), gomock.Any()).
 				Return(roleuc.RolesView{}, apperror.ErrInternal)
