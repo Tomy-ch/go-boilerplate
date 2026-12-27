@@ -254,12 +254,11 @@ func (e *auditEnv) logMessages(t *testing.T) map[string][]string {
 	t.Helper()
 	messages := map[string][]string{}
 	for line := range strings.Lines(e.tracer.logs()) {
-		var entry struct {
-			SpanID  string `json:"span_id"`
-			Message string `json:"msg"`
-		}
+		var entry map[string]any
 		require.NoError(t, json.Unmarshal([]byte(line), &entry))
-		messages[entry.SpanID] = append(messages[entry.SpanID], entry.Message)
+		spanID, _ := entry[logging.SpanIDKey].(string)
+		message, _ := entry["msg"].(string)
+		messages[spanID] = append(messages[spanID], message)
 	}
 	return messages
 }

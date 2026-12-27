@@ -41,14 +41,6 @@ type fakeTracer struct {
 	detached bool
 }
 
-func (f *fakeTracer) open(ctx context.Context, id string) context.Context {
-	parent := "elsewhere"
-	if !f.detached {
-		parent = fakeProbe().ID(ctx)
-	}
-	return context.WithValue(ctx, spanKey{}, &fakeSpan{id: id, parent: parent, open: true})
-}
-
 func (f *fakeTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	f.queries = append(f.queries, d)
 	return f.open(ctx, "query")
@@ -99,6 +91,14 @@ func (f *fakeTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, d pgx.
 func (f *fakeTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceCopyFromEndData) {
 	f.errs = append(f.errs, d.Err)
 	closeSpan(ctx)
+}
+
+func (f *fakeTracer) open(ctx context.Context, id string) context.Context {
+	parent := "elsewhere"
+	if !f.detached {
+		parent = fakeProbe().ID(ctx)
+	}
+	return context.WithValue(ctx, spanKey{}, &fakeSpan{id: id, parent: parent, open: true})
 }
 
 func closeSpan(ctx context.Context) {

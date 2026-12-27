@@ -71,6 +71,12 @@ func TestParentSpanIDOf(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("spanの無いctxでは空文字を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, ParentSpanIDOf(context.Background()))
+		})
+
 		tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()))
 		rootCtx, root := tp.Tracer("test").Start(context.Background(), "root")
 		t.Cleanup(func() { root.End() })
@@ -83,11 +89,10 @@ func TestParentSpanIDOf(t *testing.T) {
 			assert.Equal(t, root.SpanContext().SpanID().String(), ParentSpanIDOf(childCtx))
 		})
 
-		t.Run("親の無いspanと、spanの無いctxでは空文字を返す", func(t *testing.T) {
+		t.Run("親の無いspanでは空文字を返す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, ParentSpanIDOf(rootCtx))
-			assert.Empty(t, ParentSpanIDOf(context.Background()))
 		})
 	})
 }
