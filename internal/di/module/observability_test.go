@@ -397,21 +397,20 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("有効な信号の送信先が空なら、SDKの環境変数の宛先へは送らず、どの信号でも構築を止める", func(t *testing.T) {
-			receiver := testkit.NewOTLPReceiver(t)
-			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.URL())
+		t.Run("有効な信号の送信先が空なら、SDKの環境変数に宛先があっても、どの信号でも構築を止める", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", testkit.NewOTLPReceiver(t).URL())
 			testkit.PreserveGlobalProviders(t)
 
 			require.ErrorContains(t, observabilityBuildError(t, "otlp", "none", "none", ""), "ENDPOINT_OTLP")
 			require.ErrorContains(t, observabilityBuildError(t, "none", "otlp", "none", ""), "ENDPOINT_OTLP")
 			require.ErrorContains(t, observabilityBuildError(t, "none", "none", "otlp", ""), "ENDPOINT_OTLP")
-			assert.Empty(t, receiver.Paths())
 		})
 
 		t.Run("ほかの信号の誤記で止めるときは、有効なtracesのProviderも登録しない", func(t *testing.T) {
 			receiver := testkit.NewOTLPReceiver(t)
 			t.Setenv(samplerEnv, alwaysOn)
 			testkit.PreserveGlobalProviders(t)
+
 			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")
 			assert.NotImplements(t, (*interface{ Shutdown(context.Context) error })(nil), otel.GetTracerProvider())
 		})

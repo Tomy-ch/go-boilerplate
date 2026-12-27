@@ -173,6 +173,17 @@ func TestNewLoggerProvider(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidOTLPProtocol)
 			assert.Nil(t, lp)
 		})
+
+		t.Run("自分の信号は正しくても、ほかの信号が誤記ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "console" })
+
+			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+
+			require.ErrorContains(t, err, "OBS_TRACES_EXPORTER")
+			assert.Nil(t, lp)
+		})
 	})
 }
 

@@ -210,6 +210,16 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, endpointError(t, "otlp", protocolGRPC, "http://collector:4317?tenant=a"), errOTLPEndpointHasUnsentParts)
 		})
+
+		t.Run("送信先に空のクエリがあればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/otlp?"), errOTLPEndpointHasUnsentParts)
+		})
+
+		t.Run("送信先に空のフラグメントがあればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, endpointError(t, "otlp", protocolHTTP, "http://collector:4318/otlp#"), errOTLPEndpointHasUnsentParts)
+		})
 	})
 }
 
@@ -317,6 +327,11 @@ func Test_isHTTPBase(t *testing.T) {
 			t.Parallel()
 			assert.False(t, isHTTPBase(parsedURL(t, "http://:4318")))
 		})
+
+		t.Run("コロンの後のポートが空なら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isHTTPBase(parsedURL(t, "http://collector:")))
+		})
 	})
 }
 
@@ -349,6 +364,16 @@ func Test_hasSignalPath(t *testing.T) {
 		t.Run("パスが無いなら偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, hasSignalPath(""))
+		})
+
+		t.Run("エスケープした文字を戻すと信号のパスになるなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, hasSignalPath("/v1/%74races"))
+		})
+
+		t.Run("エスケープしたスラッシュは区切りとみなさず偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, hasSignalPath("/v1%2Ftraces"))
 		})
 	})
 }

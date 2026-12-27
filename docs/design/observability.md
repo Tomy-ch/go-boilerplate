@@ -38,7 +38,10 @@ Each provider follows the same shape: enabled → build an OTLP exporter and att
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Deciding: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
+    [*] --> Checking: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
+    Checking --> Invalid: an enabled signal cannot export (any of the three)
+    Checking --> Deciding: all enabled signals valid
+    Invalid --> [*]: startup error
     Deciding --> Exporting: <Signal>Enabled()  (OBS_*_EXPORTER active)
     Deciding --> NoOp: disabled (empty / none)
     Exporting --> Registered: attach exporter (BatchProcessor / PeriodicReader) + otel.Set*

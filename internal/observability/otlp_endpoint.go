@@ -64,8 +64,8 @@ type otlpSignal struct {
 	exporter    func(*config.ObservabilityConfig) string
 }
 
-// validateOTLP は、有効な信号すべての設定を検査します。
-// Provider はグローバル登録と goroutine の開始を伴うので、どれかを作る前に呼びます。
+// validateOTLP は、有効な信号のどれかが送出できない設定ならエラーを返します。
+// どの Provider も、グローバル登録や送出の goroutine を始める前に呼びます。
 func validateOTLP(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig) error {
 	for _, signal := range []otlpSignal{tracesSignal, metricsSignal, logsSignal} {
 		if !signal.enabled(obsCfg) {
@@ -96,7 +96,7 @@ func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.E
 	if err != nil || !isHTTPBase(base) {
 		return "", errInvalidOTLPEndpoint
 	}
-	if base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if base.User != nil || base.ForceQuery || base.RawQuery != "" || strings.Contains(epCfg.OTLP(), "#") {
 		return "", errOTLPEndpointHasUnsentParts
 	}
 
@@ -113,7 +113,7 @@ func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.E
 }
 
 func isHTTPBase(u *url.URL) bool {
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
 		return false
 	}
 	if u.Port() == "" {
@@ -125,8 +125,14 @@ func isHTTPBase(u *url.URL) bool {
 	return err == nil && config.MinPort <= port && port <= config.MaxPort
 }
 
-func hasSignalPath(path string) bool {
-	path = strings.TrimRight(path, "/")
+func hasSignalPath(escapedPath string) bool {
+	segments := strings.Split(strings.TrimRight(escapedPath, "/"), "/")
+	for i, segment := range segments {
+		if decoded, err := url.PathUnescape(segment); err == nil {
+			segments[i] = url.PathEscape(decoded)
+		}
+	}
+	path := strings.Join(segments, "/")
 
 	return slices.ContainsFunc([]string{otlpTracesPath, otlpMetricsPath, otlpLogsPath}, func(signalPath string) bool {
 		return strings.HasSuffix(path, signalPath)
