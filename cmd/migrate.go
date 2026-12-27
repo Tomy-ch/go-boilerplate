@@ -26,9 +26,12 @@ const migrateFilePlace = "database/migrations"
 // migrateDatabaseScheme は、database/pgx/v5 のブランク import が登録するドライバー名と一致させます。
 const migrateDatabaseScheme = "pgx5"
 
-// errInvalidDatabaseSettings は、設定から組み立てた接続 URL を解釈できなかった場合のエラーです。
-var errInvalidDatabaseSettings = xerrors.New(
-	"invalid database connection settings: check DB_HOST, DB_PORT, DB_NAME, DB_SSL_MODE and any PG* variables",
+var (
+	errInvalidDatabaseURL     = xerrors.New("invalid database address: check DB_HOST and DB_PORT")
+	errInvalidDatabaseOptions = xerrors.New(
+		"invalid database connection settings: check DB_HOST, DB_PORT, DB_SSL_MODE " +
+			"and PG* variables such as PGSERVICE and PGSSLROOTCERT",
+	)
 )
 
 // newCLIConfig は、設定を読み込み、CLI オプションの DB 名上書きを反映した Config を生成します。
@@ -129,24 +132,28 @@ func buildMigrateInstance(database string) (climigrate.Migrator, error) {
 }
 
 // openMigrate は、dsn のデータベースへ接続し、src を適用する golang-migrate のインスタンスを返します。
-// dsn を解釈できない場合は、errInvalidDatabaseSettings を返します。
 func openMigrate(src source.Driver, dsn *url.URL) (climigrate.Migrator, error) {
 	m, err := migrate.NewWithSourceInstance("iofs", src, dsn.String())
 	if err != nil {
-		if isDSNParseError(err) {
-			// 元のエラーはパスワードを含む接続 URL を保持するため、包まない。
-			return nil, xerrors.Wrap(errInvalidDatabaseSettings, "failed to create migrate instance")
-		}
-		return nil, xerrors.Wrap(err, "failed to create migrate instance")
+		return nil, xerrors.Wrap(concealDSN(err), "failed to create migrate instance")
 	}
 	return m, nil
 }
 
-// isDSNParseError は、err が接続 URL の解釈に失敗したエラーを含むかを返します。
-func isDSNParseError(err error) bool {
+// concealDSN は、接続 URL を保持するエラーを、接続 URL を含まない設定エラーに置き換えます。
+// それ以外のエラーは、そのまま返します。
+func concealDSN(err error) error {
 	var (
 		urlErr    *url.Error
 		configErr *pgconn.ParseConfigError
 	)
-	return xerrors.As(err, &urlErr) || xerrors.As(err, &configErr)
+	// 元のエラーはパスワードを含む接続 URL を保持するため、包まない。
+	switch {
+	case xerrors.As(err, &urlErr):
+		return errInvalidDatabaseURL
+	case xerrors.As(err, &configErr):
+		return errInvalidDatabaseOptions
+	default:
+		return err
+	}
 }
