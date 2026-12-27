@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -35,7 +36,8 @@ type SweepResult struct {
 // 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0073）。
 type OrphanSweeper interface {
 	// Sweep は、回収できる lease をすべて処理して内訳を返します。1 件の失敗では止まらず、
-	// 最後にまとめて返します。
+	// 最後にまとめて返します。次の lease に進む前に ctx が中断されていれば、残りには手を付けずに
+	// apperror.ErrCanceled を加えて返し、その分は Detected にだけ数えます。
 	Sweep(ctx context.Context) (SweepResult, error)
 }
 
@@ -65,10 +67,9 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	now := s.clock.Now()
 	// 期限切れからさらに安全余裕を過ぎたものだけを対象にする。引き受けと閉じるときの条件式にも
-	// 同じ時刻を渡し、列挙と条件判定が別の基準を使わないようにする。
-	cutoff := now.Add(-LeaseCleanupMargin)
+	// 同じ締切を渡し、列挙と条件判定が別の基準を使わないようにする。
+	cutoff := s.clock.Now().Add(-LeaseCleanupMargin)
 
 	leases, err := s.leases.ListExpired(ctx, cutoff)
 	if err != nil {
@@ -79,7 +80,13 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 
 	var errs []error
 	for _, lease := range leases {
-		if err := s.sweepOne(ctx, lease.InstanceID, now, cutoff, &result); err != nil {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, xerrors.Join(apperror.ErrCanceled, err))
+
+			break
+		}
+
+		if err := s.sweepOne(ctx, lease.InstanceID, cutoff, &result); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -87,10 +94,11 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	return result, xerrors.Join(errs...)
 }
 
-// sweepOne は、1 つの instance を引き受けから lease の削除まで処理し、内訳を result へ加算します。
 func (s *orphanSweeper) sweepOne(
-	ctx context.Context, id rt.InstanceID, now, cutoff time.Time, result *SweepResult,
+	ctx context.Context, id rt.InstanceID, cutoff time.Time, result *SweepResult,
 ) error {
+	now := s.clock.Now()
+
 	claimed, err := s.leases.AcquireCleanup(ctx, rt.CleanupClaim{
 		InstanceID:    id,
 		Owner:         s.owner,
