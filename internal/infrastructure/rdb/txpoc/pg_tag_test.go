@@ -3,6 +3,8 @@ package txpoc_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +41,11 @@ type (
 	}
 )
 
+type (
+	countedConnector struct{ sent *atomic.Int64 }
+	countedConn      struct{ sent *atomic.Int64 }
+)
+
 type untaggedArrayRow struct {
 	ID  uuid.UUID     `gorm:"column:id;primaryKey"`
 	IDs *[]*uuid.UUID `gorm:"column:ids"`
@@ -50,13 +57,34 @@ func (untaggedRow) TableName() string { return "tag_probe" }
 
 func dryRunGorm(t *testing.T) *gorm.DB {
 	t.Helper()
-	sqlDB := sql.OpenDB(hangConnector{})
+	db, _ := countedDryRun(t)
+	return db
+}
+
+func (c countedConnector) Connect(context.Context) (driver.Conn, error) { return countedConn(c), nil }
+
+func (c countedConnector) Driver() driver.Driver { return hangDriver{} }
+
+func (c countedConn) Prepare(query string) (driver.Stmt, error) {
+	c.sent.Add(1)
+	return hangConn{}.Prepare(query)
+}
+
+func (countedConn) Close() error { return nil }
+
+func (countedConn) Begin() (driver.Tx, error) { return hangTx{}, nil }
+
+// countedDryRun は、組み立てるだけの GORM と、その接続で送ろうとした文の数です。
+func countedDryRun(t *testing.T) (*gorm.DB, *atomic.Int64) {
+	t.Helper()
+	sent := &atomic.Int64{}
+	sqlDB := sql.OpenDB(countedConnector{sent: sent})
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	cfg := txpoc.GormConfig()
 	cfg.DryRun, cfg.DisableAutomaticPing = true, true
 	db, err := txpoc.OpenGorm(sqlDB, cfg)
 	require.NoError(t, err)
-	return db
+	return db, sent
 }
 
 // builtStatements は、row の作成・取得・更新・削除・衝突時の更新で組み立てた SQL と bind を返します。DB へは送りません。

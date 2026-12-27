@@ -38,6 +38,8 @@ var errPgRollback = xerrors.New("roll back on purpose")
 type rowRef struct {
 	table, cond string
 	args        []any
+	// set は、cond に合う行が複数あるときに真にします。値は、行の数と、全部の行の要約です。
+	set bool
 }
 
 type productUpdate struct {
@@ -198,12 +200,12 @@ func listRecipients(ctx context.Context, db *gorm.DB) ([]uuid.UUID, error) {
 	return ids, err
 }
 
-func discontinueProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) error {
+func discontinueProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (int64, error) {
 	q := query.Use(db)
 	now := time.Now()
-	_, err := q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).
+	res, err := q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).
 		UpdateSimple(q.Product.DiscontinuedAt.Value(now), q.Product.LockVersion.Add(1))
-	return err
+	return res.RowsAffected, err
 }
 
 // deleteImagesExcept は、商品の生存している画像のうち、keep に無いものを論理削除し、消した行の数を返します。
@@ -246,7 +248,11 @@ func productRef(id uuid.UUID) rowRef {
 }
 
 func (r rowRef) query(e *pgEnv) string {
-	return "SELECT COALESCE((SELECT to_jsonb(p)::text FROM " + e.table(r.table) + " p WHERE " + r.cond + "), '')"
+	from := " FROM " + e.table(r.table) + " p WHERE " + r.cond
+	if r.set {
+		return "SELECT COALESCE((SELECT count(*) || ':' || md5(string_agg(to_jsonb(p)::text, ',' ORDER BY to_jsonb(p)::text))" + from + "), '')"
+	}
+	return "SELECT COALESCE((SELECT to_jsonb(p)::text" + from + "), '')"
 }
 
 func (e *pgEnv) storedRow(ctx context.Context, ref rowRef) (string, error) {

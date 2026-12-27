@@ -221,6 +221,25 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 				"result": "version", "returnedVersion": version, "rowsAffected": tapRows(t, res.window, updateProduct),
 			}))
 		})
+
+		t.Run("渡した version の行を更新し、次の version を返す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row := newProduct(t, 1, "p1")
+			row.LockVersion = 2
+			env.seedProducts(ctx, t, row)
+			var (
+				version int32
+				err     error
+			)
+			env.measure(t, func(ctx context.Context, db *gorm.DB) { version, err = changeProduct(ctx, db, row.ID, 2) })
+			require.NoError(t, err)
+			assert.Equal(t, int32(3), version)
+			stored, err := findProduct(ctx, env.gorm(ctx, t), row.ID)
+			require.NoError(t, err)
+			assert.Equal(t, int32(3), stored.LockVersion)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -309,17 +328,6 @@ func (e *pgEnv) failClaim(ctx context.Context, t *testing.T, id, setup string, w
 	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"result": outcome(claimErr), "sqlState": tapSQLState(w)}))
 }
 
-// waitsFor は、測る側の接続が、pid の接続の持つロックを待つところを見つけたかを、hangLimit まで調べて返します。
-func (e *pgEnv) waitsFor(ctx context.Context, pid int) bool {
-	return settled(func() bool {
-		var n int
-		err := e.admin.QueryRow(ctx,
-			"SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND $2 = ANY(pg_blocking_pids(pid))", e.schema, pid,
-		).Scan(&n)
-		return err == nil && n > 0
-	})
-}
-
 func (e *pgEnv) seedKey(t *testing.T, scope, key string) {
 	t.Helper()
 	ctx := context.Background()
@@ -374,10 +382,10 @@ func TestPgPoCZeroClaim(t *testing.T) {
 
 		t.Run("別の tx が同じキーを未確定で持つと、時間切れを専用のエラーで返す", func(t *testing.T) {
 			t.Parallel()
-			res := contendClaim(t)
+			res := sharedClaim.measure(t)
 			require.ErrorIs(t, res.err, idempotencybndry.ErrLockTimeout)
-			recordPg(t, "PG-Z03/lock-timeout", pgRecord(formGenClause, res.window, map[string]any{
-				"result": outcome(res.err), "sqlState": tapSQLState(res.window),
+			recordPg(t, "PG-Z03/lock-timeout", pgRecord(formGenClause, res.claimWindow, map[string]any{
+				"result": outcome(res.err), "sqlState": tapSQLState(res.claimWindow),
 			}))
 		})
 

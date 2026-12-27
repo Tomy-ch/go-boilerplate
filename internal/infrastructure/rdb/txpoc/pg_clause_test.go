@@ -168,17 +168,25 @@ func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
 	defer cancel()
 	_, err := nextSequence(ctx, env.gorm(ctx, t), "s1")
 	require.NoError(t, err)
-	var one, two int64
+	var one, two, inTx int64
 	next := func(out *int64) func(context.Context, *gorm.DB) error {
 		return func(ctx context.Context, db *gorm.DB) error {
 			var err error
-			*out, err = nextSequence(ctx, db, "s1")
-			return err
+			if *out, err = nextSequence(ctx, db, "s1"); err != nil {
+				return err
+			}
+			tx, err := ctxTx(ctx)
+			if err != nil {
+				return err
+			}
+			return tx.QueryRowContext(ctx, "SELECT last_sequence FROM realtime_stream_sequences WHERE stream_id = 's1'").Scan(&inTx)
 		}
 	}
 	mark := env.tap.Mark()
 	first := env.begin(ctx, t, end, next(&one))
 	first.awaitWork(t)
+	assert.Equal(t, one, inTx)
+	assert.Equal(t, int64(1), env.storedSequence(t))
 	second := env.begin(ctx, t, nil, next(&two))
 	seen := env.contention(ctx, t, first, second)
 	require.ErrorIs(t, first.finish(t), end)

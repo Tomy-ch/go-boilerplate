@@ -3,6 +3,7 @@ package txpoc_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
@@ -82,10 +83,20 @@ func checkRemove(id string, keep ...int) func(*testing.T) {
 		require.NoError(t, err)
 		before := env.images(ctx, t, others)
 
-		var affected int64
+		var (
+			affected int64
+			now      string
+		)
+		product := fixedID(t, 1)
 		res := env.observeRow(t, ref, func(ctx context.Context, db *gorm.DB) error {
-			var err error
-			affected, err = removeImages(ctx, db, fixedID(t, 1), kept)
+			tx, err := ctxTx(ctx)
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRowContext(ctx, "SELECT now()::text").Scan(&now); err != nil {
+				return err
+			}
+			affected, err = removeImages(ctx, db, product, kept)
 			return err
 		}, nil)
 
@@ -94,8 +105,8 @@ func checkRemove(id string, keep ...int) func(*testing.T) {
 		recordPg(t, id, pgRecord(formGen, res.window, map[string]any{
 			"rowsAffected": affected, "remaining": env.livePaths(ctx, t), "othersUnchanged": before == env.images(ctx, t, others),
 		}))
-		assert.Equal(t, "3", env.scalar(ctx, t, "SELECT count(*)::text FROM {product_images} WHERE product_id = id(1) AND image_path <> 'i4' "+
-			"AND (deleted_at IS NULL OR deleted_at = updated_at)"))
+		assert.Equal(t, strconv.FormatInt(affected, 10), env.scalar(ctx, t, "SELECT count(*)::text FROM {product_images} "+
+			"WHERE product_id = id(1) AND deleted_at = '"+now+"'::timestamptz AND updated_at = deleted_at"))
 	}
 }
 
@@ -171,7 +182,7 @@ func TestPgPoCImageCreate(t *testing.T) {
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			var affected int64
-			ref := rowRef{table: "product_images", cond: "p.id = $1", args: []any{fixedID(t, 3).String()}}
+			ref := rowRef{table: "product_images", cond: "true", set: true}
 			res := env.observeRow(t, ref, func(ctx context.Context, db *gorm.DB) error {
 				var err error
 				affected, err = createImages(ctx, db, fixedID(t, 1),

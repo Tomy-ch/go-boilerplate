@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,18 +34,32 @@ const (
 )
 
 var (
-	errLengthMismatch = xerrors.New("ids and users must have the same length")
-	seedTable         = regexp.MustCompile(`\{\w+\}`)
-	seedNumber        = regexp.MustCompile(`\bid\(([^()]+)\)`)
-	couponIssuedAt    = time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	errNotDiscontinued = xerrors.New("exactly one product must be discontinued")
+	errLengthMismatch  = xerrors.New("ids and users must have the same length")
+	seedTable          = regexp.MustCompile(`\{\w+\}`)
+	seedNumber         = regexp.MustCompile(`\bid\(([^()]+)\)`)
+	couponIssuedAt     = time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 )
 
 type (
 	// issueRoute は、クーポンを発行する経路です。seed は対象者 n 人と、対象外の行を入れます。
+	// check は、発行のほかに変わる行と変わらない行を、確定の後に調べます。
 	issueRoute struct {
-		name string
-		seed func(ctx context.Context, t *testing.T, e *pgEnv, n int)
-		run  func(ctx context.Context, db *gorm.DB) (issued, error)
+		name  string
+		seed  func(ctx context.Context, t *testing.T, e *pgEnv, n int)
+		run   func(ctx context.Context, db *gorm.DB) (issued, error)
+		check func(ctx context.Context, t *testing.T, e *pgEnv)
+	}
+
+	// issueRun は、対象者 n 人の発行を 1 回だけ測り、人数ごとの記録と、人数の間の比較で同じ値を使います。
+	issueRun struct {
+		route    issueRoute
+		n        int
+		once     sync.Once
+		measured bool
+		out      issued
+		window   txpoc.PGWindow
+		cold     int
 	}
 
 	// issued は、発行した ID と受給者の並びです。
@@ -77,9 +92,9 @@ type (
 	}
 )
 
-// fixedSQL は、testdata/pg/dml の SQL を、先頭の名前の行を除いて返します。
+// fixedSQL は、testdata/pg の SQL を、先頭の名前の行を除いて返します。
 func fixedSQL(name string) (string, error) {
-	b, err := pkgfs.OS{}.ReadFile(filepath.Join("testdata", "pg", "dml", name+".sql"))
+	b, err := pkgfs.OS{}.ReadFile(filepath.Join("testdata", "pg", name+".sql"))
 	if err != nil {
 		return "", err
 	}
@@ -107,18 +122,18 @@ func queryFixed(ctx context.Context, db *gorm.DB, dest any, name string, args ..
 }
 
 func insertCoupons(ctx context.Context, db *gorm.DB, ids, users []uuid.UUID) (int64, error) {
-	return execFixed(ctx, db, "insert_coupons",
+	return execFixed(ctx, db, "dml/insert_coupons",
 		int16(1), decimal.FromInt(500), int16(1), (*uuid.UUID)(nil), couponIssuedAt.AddDate(1, 0, 0), couponIssuedAt, ids, users)
 }
 
 func listAffectedCarts(ctx context.Context, db *gorm.DB, product uuid.UUID, now time.Time) ([]affectedCart, error) {
 	var rows []affectedCart
-	err := queryFixed(ctx, db, &rows, "discontinue_affected_carts", product, now)
+	err := queryFixed(ctx, db, &rows, "dml/discontinue_affected_carts", product, now)
 	return rows, err
 }
 
 func createImages(ctx context.Context, db *gorm.DB, product uuid.UUID, ids []uuid.UUID, paths []string, sorts []int16) (int64, error) {
-	return execFixed(ctx, db, "create_product_images", product, ids, paths, sorts)
+	return execFixed(ctx, db, "dml/create_product_images", product, ids, paths, sorts)
 }
 
 // listFeed は、購入履歴を新しい順に limit 件返します。after があれば、その次の行から返します。
@@ -130,17 +145,17 @@ func listFeed(ctx context.Context, db *gorm.DB, user uuid.UUID, after *feedRow, 
 		codes  []int16
 	)
 	if after == nil {
-		err := queryFixed(ctx, db, &rows, "purchases_feed_first", user, noTime, noTime, codes, noID, limit)
+		err := queryFixed(ctx, db, &rows, "dml/purchases_feed_first", user, noTime, noTime, codes, noID, limit)
 		return rows, err
 	}
-	err := queryFixed(ctx, db, &rows, "purchases_feed_after",
+	err := queryFixed(ctx, db, &rows, "dml/purchases_feed_after",
 		user, after.OrderedAt, after.ID, noTime, noTime, codes, noID, limit)
 	return rows, err
 }
 
 func listPurchaseItems(ctx context.Context, db *gorm.DB, purchase uuid.UUID) ([]purchaseItem, error) {
 	var rows []purchaseItem
-	err := queryFixed(ctx, db, &rows, "purchase_detail_items", purchase)
+	err := queryFixed(ctx, db, &rows, "dml/purchase_detail_items", purchase)
 	return rows, err
 }
 
@@ -154,8 +169,11 @@ func issueCoupons(ctx context.Context, db *gorm.DB, users []uuid.UUID) (issued, 
 		}
 		ids = append(ids, id)
 	}
-	rows, err := insertPairs(ctx, db, ids, users)
-	return issued{ids: ids, users: users, rows: rows}, err
+	// 送る側が並びを変えても比べる組が変わらないよう、先に写す。
+	out := issued{ids: slices.Clone(ids), users: slices.Clone(users)}
+	var err error
+	out.rows, err = insertPairs(ctx, db, ids, users)
+	return out, err
 }
 
 // insertPairs は、ids と users の長さが違えば、送る前に失敗します。現行の SQL は、余った側を黙って落とすためです。
@@ -184,6 +202,7 @@ func couponRoute() issueRoute {
 			}
 			return issueCoupons(ctx, db, users)
 		},
+		check: func(context.Context, *testing.T, *pgEnv) {},
 	}
 }
 
@@ -201,8 +220,12 @@ func discontinueRoute(t *testing.T) issueRoute {
 			e.seedCarts(ctx, t, n)
 		},
 		run: func(ctx context.Context, db *gorm.DB) (issued, error) {
-			if err := discontinueProduct(ctx, db, product); err != nil {
+			affected, err := discontinueProduct(ctx, db, product)
+			if err != nil {
 				return issued{}, err
+			}
+			if affected != 1 {
+				return issued{}, errNotDiscontinued
 			}
 			carts, err := listAffectedCarts(ctx, db, product, couponIssuedAt)
 			if err != nil {
@@ -215,6 +238,11 @@ func discontinueRoute(t *testing.T) issueRoute {
 				}
 			}
 			return issueCoupons(ctx, db, users)
+		},
+		check: func(ctx context.Context, t *testing.T, e *pgEnv) {
+			t.Helper()
+			assert.Equal(t, "p1 true 2, p2 false 1", e.scalar(ctx, t,
+				"SELECT string_agg(concat_ws(' ', name, (discontinued_at IS NOT NULL)::text, lock_version), ', ' ORDER BY name) FROM {products}"))
 		},
 	}
 }
@@ -284,16 +312,31 @@ func (e *pgEnv) issueOnce(ctx context.Context, t *testing.T, route issueRoute) (
 	return out, e.tap.Since(mark)
 }
 
-// measureIssue は、対象者が n 人の環境を作り、同じ接続で 1 回動かした後の、2 回目を測ります。1 回目の往復の数も返します。
-func measureIssue(t *testing.T, route issueRoute, n int) (issued, txpoc.PGWindow, int) {
+func newIssueRun(route issueRoute, n int) *issueRun { return &issueRun{route: route, n: n} }
+
+// measure は、対象者が n 人の環境を作り、同じ接続で 1 回動かして取り消した後の、2 回目を測ります。
+// 1 回目を取り消すので、2 回目も、発行の前の同じ状態から始まります。
+func (r *issueRun) measure(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	env := newPgEnv(t, pgEnvOptions{ddl: pgFiles(), maxConns: 1})
-	route.seed(ctx, t, env, n)
-	_, cold := env.issueOnce(ctx, t, route)
-	out, warm := env.issueOnce(ctx, t, route)
-	assert.Equal(t, 2*n, env.countRows(ctx, t, "coupons"))
-	return out, warm, cold.RoundTrips
+	r.once.Do(func() {
+		ctx := context.Background()
+		env := newPgEnv(t, pgEnvOptions{ddl: pgFiles(), maxConns: 1})
+		r.route.seed(ctx, t, env, r.n)
+		mark := env.tap.Mark()
+		require.ErrorIs(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+			if _, err := r.route.run(ctx, db); err != nil {
+				return err
+			}
+			return errPgRollback
+		}), errPgRollback)
+		r.cold = env.tap.Since(mark).RoundTrips
+		require.Zero(t, env.countRows(ctx, t, "coupons"))
+		r.out, r.window = env.issueOnce(ctx, t, r.route)
+		assert.Equal(t, r.n, env.countRows(ctx, t, "coupons"))
+		r.route.check(ctx, t, env)
+		r.measured = true
+	})
+	require.True(t, r.measured, "%s の %d 人の測定が、先に失敗した", r.route.name, r.n)
 }
 
 func (e *pgEnv) countRows(ctx context.Context, t *testing.T, table string) int {
@@ -314,30 +357,33 @@ func checkNoRecipient(route issueRoute) func(*testing.T) {
 			"businessStatements": w.Statements(), "insertStatements": len(sentEvents(w, insertCoupon)), "insertedRows": out.rows,
 		}))
 		assert.Zero(t, env.countRows(ctx, t, "coupons"))
+		route.check(ctx, t, env)
 	}
 }
 
-func checkIssue(route issueRoute, n int) func(*testing.T) {
+func checkIssue(run *issueRun) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		_, w, cold := measureIssue(t, route, n)
+		run.measure(t)
+		w := run.window
 		inserts := sentEvents(w, insertCoupon)
 		require.Len(t, inserts, 1)
 		require.NotNil(t, inserts[0].BindCount)
-		recordPg(t, fmt.Sprintf("PG-S02/%s/%d", route.name, n), pgRecord(formGenRaw, w, map[string]any{
+		recordPg(t, fmt.Sprintf("PG-S02/%s/%d", run.route.name, run.n), pgRecord(formGenRaw, w, map[string]any{
 			"businessStatements": w.Statements(), "insertStatements": len(inserts), "insertBinds": *inserts[0].BindCount,
-			"insertedRows": tapRows(t, w, insertCoupon), "roundTrips": w.RoundTrips, "coldRoundTrips": cold,
+			"insertedRows": tapRows(t, w, insertCoupon), "roundTrips": w.RoundTrips, "coldRoundTrips": run.cold,
 		}))
 	}
 }
 
 // checkInvariance は、1・3・8,192 人のどれでも、文の数・各文の bind の数とその合計・往復の数が同じことを記録します。
-func checkInvariance(route issueRoute) func(*testing.T) {
+func checkInvariance(first, second, third *issueRun) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		_, one, _ := measureIssue(t, route, 1)
-		_, three, _ := measureIssue(t, route, 3)
-		_, many, _ := measureIssue(t, route, issueMany)
+		first.measure(t)
+		second.measure(t)
+		third.measure(t)
+		one, three, many := first.window, second.window, third.window
 		same := func(of func(txpoc.PGWindow) any) bool {
 			return assert.ObjectsAreEqual(of(one), of(three)) && assert.ObjectsAreEqual(of(one), of(many))
 		}
@@ -348,7 +394,7 @@ func checkInvariance(route issueRoute) func(*testing.T) {
 			"roundTripsEqual":        same(func(w txpoc.PGWindow) any { return w.RoundTrips }),
 		})
 		rec.Reached = !one.Unsettled && !three.Unsettled && !many.Unsettled
-		recordPg(t, "PG-S02/"+route.name+"/invariance", rec)
+		recordPg(t, "PG-S02/"+first.route.name+"/invariance", rec)
 		assert.Positive(t, many.RoundTrips)
 		assert.NotEmpty(t, many.Binds())
 	}
@@ -362,7 +408,8 @@ func sum(ns []int) int {
 	return total
 }
 
-// checkPairs は、n 番目の ID が n 番目の利用者に付き、先にあったクーポンが変わらないことを、別の接続から確かめます。
+// checkPairs は、n 番目の ID が n 番目の利用者に付き、受給者が試験データの n 人と一致し、
+// 先にあったクーポンが変わらないことを、別の接続から確かめます。確定の前は、別の接続からは 1 件も見えません。
 func checkPairs(route issueRoute, n int) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
@@ -371,23 +418,40 @@ func checkPairs(route issueRoute, n int) func(*testing.T) {
 		route.seed(ctx, t, env, n)
 		env.seedSQL(ctx, t, `INSERT INTO {coupons}
 (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) VALUES (id(9999), id(1), 2, 10, 1, now(), now())`)
-		other := rowRef{table: "coupons", cond: "p.id = $1", args: []any{fixedID(t, 9999).String()}}
+		otherID := fixedID(t, 9999).String()
+		other := rowRef{table: "coupons", cond: "p.id = $1", args: []any{otherID}}
 		before, err := env.storedRow(ctx, other)
 		require.NoError(t, err)
 		require.NotEmpty(t, before)
 
-		out, w := env.issueOnce(ctx, t, route)
+		var out issued
+		res := env.observeRow(t, rowRef{table: "coupons", cond: "p.id <> $1", args: []any{otherID}, set: true},
+			func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				out, err = route.run(ctx, db)
+				return err
+			}, nil)
+		assertCommitted(t, "", res)
 
 		var matched int
 		require.NoError(t, env.admin.QueryRow(ctx, "SELECT count(*) FROM "+env.table("coupons")+` c
 JOIN unnest($1::text[], $2::text[]) AS want (id, user_id) ON c.id = want.id::uuid AND c.user_id = want.user_id::uuid`,
 			idTexts(out.ids), idTexts(out.users)).Scan(&matched))
+		var recipients []string
+		require.NoError(t, env.admin.QueryRow(ctx, "SELECT array_agg(user_id::text ORDER BY user_id) FROM "+
+			env.table("coupons")+" WHERE id <> $1", otherID).Scan(&recipients))
+		want := make([]string, 0, n)
+		for i := range n {
+			want = append(want, fixedID(t, i+1).String())
+		}
 		after, err := env.storedRow(ctx, other)
 		require.NoError(t, err)
-		recordPg(t, fmt.Sprintf("PG-S03/%s/%d", route.name, n), pgRecord(formGenRaw, w, map[string]any{
-			"pairsMatch": matched == len(out.ids), "matchedPairs": matched, "othersUnchanged": before == after,
+		recordPg(t, fmt.Sprintf("PG-S03/%s/%d", route.name, n), pgRecord(formGenRaw, res.window, map[string]any{
+			"pairsMatch":   matched == len(out.ids) && slices.Equal(want, recipients),
+			"matchedPairs": matched, "othersUnchanged": before == after,
 		}))
 		assert.Equal(t, n+1, env.countRows(ctx, t, "coupons"))
+		route.check(ctx, t, env)
 	}
 }
 
@@ -415,31 +479,30 @@ func TestPgPoCIssueSet(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 		coupon, discontinue := couponRoute(), discontinueRoute(t)
-		t.Run("販促の 1 人を、1 文の INSERT で発行する", checkIssue(coupon, 1))
-		t.Run("販促の 3 人を、1 文の INSERT で発行する", checkIssue(coupon, 3))
-		t.Run("販促の 8,192 人を、1 文の INSERT で発行する", checkIssue(coupon, issueMany))
-		t.Run("販促は、人数が違っても文・bind・往復の数が同じ", checkInvariance(coupon))
-		t.Run("廃番の 1 人を、1 文の INSERT で発行する", checkIssue(discontinue, 1))
-		t.Run("廃番の 3 人を、1 文の INSERT で発行する", checkIssue(discontinue, 3))
-		t.Run("廃番の 8,192 人を、1 文の INSERT で発行する", checkIssue(discontinue, issueMany))
-		t.Run("廃番は、人数が違っても文・bind・往復の数が同じ", checkInvariance(discontinue))
-	})
+		couponOne, couponThree, couponMany := newIssueRun(coupon, 1), newIssueRun(coupon, 3), newIssueRun(coupon, issueMany)
+		cartOne, cartThree, cartMany := newIssueRun(discontinue, 1), newIssueRun(discontinue, 3), newIssueRun(discontinue, issueMany)
+		t.Run("販促の 1 人を、1 文の INSERT で発行する", checkIssue(couponOne))
+		t.Run("販促の 3 人を、1 文の INSERT で発行する", checkIssue(couponThree))
+		t.Run("販促の 8,192 人を、1 文の INSERT で発行する", checkIssue(couponMany))
+		t.Run("販促は、人数が違っても文・bind・往復の数が同じ", checkInvariance(couponOne, couponThree, couponMany))
+		t.Run("廃番の 1 人を、1 文の INSERT で発行する", checkIssue(cartOne))
+		t.Run("廃番の 3 人を、1 文の INSERT で発行する", checkIssue(cartThree))
+		t.Run("廃番の 8,192 人を、1 文の INSERT で発行する", checkIssue(cartMany))
+		t.Run("廃番は、人数が違っても文・bind・往復の数が同じ", checkInvariance(cartOne, cartThree, cartMany))
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("行ごとに bind を並べると、8,192 人で PostgreSQL の上限を超える", func(t *testing.T) {
+		t.Run("行ごとに bind を並べた 8,192 人の SQL は、PostgreSQL の上限を超える数の bind になる", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			rows := make([]model.Coupon, issueMany)
 			mark := env.tap.Mark()
-			built := dryRunGorm(t).
+			db, sent := countedDryRun(t)
+			built := db.
 				Select("id", "user_id", "discount_kind", "discount_value", "scope_kind", "scope_target_id", "expires_at", "issued_at").
 				Create(&rows)
 			require.NoError(t, built.Error)
 			w := env.tap.Since(mark)
 			recordPg(t, "PG-S02/bind-overflow", pgRecord(formNone, w, map[string]any{
-				"builtBinds": len(built.Statement.Vars), "statements": w.Statements(),
+				"builtBinds": len(built.Statement.Vars), "statements": w.Statements() + int(sent.Load()),
 			}))
 		})
 	})
@@ -461,7 +524,7 @@ func TestPgPoCIssuePairs(t *testing.T) {
 func TestPgPoCIssueLength(t *testing.T) {
 	t.Parallel()
 
-	t.Run("異常系", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("現行の SQL は、長さが違うと、余った ID を黙って落とす", func(t *testing.T) {
@@ -469,33 +532,31 @@ func TestPgPoCIssueLength(t *testing.T) {
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			ids, users := []uuid.UUID{fixedID(t, 1), fixedID(t, 2), fixedID(t, 3)}, []uuid.UUID{fixedID(t, 11), fixedID(t, 12)}
-			mark := env.tap.Mark()
 			var rows int64
-			err := env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+			res := env.observeRow(t, rowRef{table: "coupons", cond: "true", set: true}, func(ctx context.Context, db *gorm.DB) error {
 				var err error
 				rows, err = insertCoupons(ctx, db, ids, users)
 				return err
-			})
-			require.NoError(t, err)
-			recordPg(t, "PG-S04/current-sql", pgRecord(formRaw, env.tap.Since(mark), map[string]any{"insertedRows": rows, "error": nil}))
-			assert.Equal(t, 2, env.countRows(ctx, t, "coupons"))
+			}, nil)
+			assertCommitted(t, "", res)
+			recordPg(t, "PG-S04/current-sql", pgRecord(formRaw, res.window, map[string]any{"insertedRows": rows, "error": nil}))
+			assert.Equal(t, "2", env.scalar(ctx, t,
+				"SELECT count(*)::text FROM {coupons} WHERE (id, user_id) IN ((id(1), id(11)), (id(2), id(12)))"))
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("長さを送る前に確かめれば、何も送らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			ids, users := []uuid.UUID{fixedID(t, 1), fixedID(t, 2), fixedID(t, 3)}, []uuid.UUID{fixedID(t, 11), fixedID(t, 12)}
 			var (
 				rows int64
 				err  error
 			)
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) {
-				rows, err = insertPairs(
-					ctx,
-					db,
-					[]uuid.UUID{fixedID(t, 1), fixedID(t, 2), fixedID(t, 3)},
-					[]uuid.UUID{fixedID(t, 11), fixedID(t, 12)},
-				)
-			})
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { rows, err = insertPairs(ctx, db, ids, users) })
 			require.ErrorIs(t, err, errLengthMismatch)
 			recordPg(t, "PG-S04/guarded", pgRecord(formNone, w, map[string]any{
 				"error": "lengthMismatch", "statements": w.Statements(), "insertedRows": rows,
@@ -505,8 +566,9 @@ func TestPgPoCIssueLength(t *testing.T) {
 	})
 }
 
-// seedPurchases は、利用者 1 の同じ時刻の購入 b1〜b3 と、別の利用者の b4 を入れます。
-// どの購入にも明細を 3 つ付けます。名前は明細の ID の順に l1〜l3 で、大きいほうから入れます。
+// seedPurchases は、利用者 1 の同じ時刻の購入 b1〜b3 と、利用者 2 の b4、利用者 3 の b5・b6 を入れます。
+// b5 は b6 より新しく、時刻の順と ID の順が逆です。明細は、bN なら商品 lN〜l3 で、b4 からは l3 だけです。
+// 名前の番号は明細の ID の順で、大きいほうから入れます。合計額と数量は、購入ごとに違います。
 func (e *pgEnv) seedPurchases(ctx context.Context, t *testing.T) {
 	t.Helper()
 	e.seedSQL(ctx, t, `INSERT INTO {purchase_statuses} (id, name, code, sort_key) VALUES (id(255), 'status', 1, 1)`)
@@ -514,10 +576,11 @@ func (e *pgEnv) seedPurchases(ctx context.Context, t *testing.T) {
 SELECT id(100 - i), 'l' || i, 100, 10, id(255), id(255) FROM generate_series(1, 3) AS i`)
 	e.seedSQL(ctx, t, `INSERT INTO {purchases}
 (id, code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount, ordered_at)
-SELECT id(i), 'b' || i, CASE WHEN i = 4 THEN id(2) ELSE id(1) END, id(255), 100, 10, 0, 110, timestamptz '2026-01-02'
-FROM (VALUES (2), (3), (1), (4)) AS v (i)`)
+SELECT id(i), 'b' || i, id(u), id(255), 100, 10, 0, 100 + i, timestamptz '2026-01-02' + d * interval '1 day'
+FROM (VALUES (2, 1, 0), (3, 1, 0), (1, 1, 0), (4, 2, 0), (6, 3, 0), (5, 3, 1)) AS v (i, u, d)`)
 	e.seedSQL(ctx, t, `INSERT INTO {purchase_details} (id, purchase_id, product_id, quantity, unit_price)
-SELECT id(p * 10 + i), id(p), id(100 - i), i, 100 FROM generate_series(1, 4) AS p, generate_series(3, 1, -1) AS i`)
+SELECT id(p * 10 + i), id(p), id(100 - i), p * 10 + i, p * 100 FROM generate_series(1, 6) AS p, generate_series(3, 1, -1) AS i
+WHERE i >= least(p, 3)`)
 }
 
 func feedCodes(rows []feedRow) []string {
@@ -546,12 +609,18 @@ func TestPgPoCPurchaseFeed(t *testing.T) {
 			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { rows, err = listFeed(ctx, db, fixedID(t, 1), nil, 10) })
 			require.NoError(t, err)
 			recordPg(t, "PG-L06/same-time", pgRecord(formRaw, w, map[string]any{"ids": feedCodes(rows)}))
-			for _, row := range rows {
-				assert.Equal(t, "l1", row.FirstItemName)
-				assert.Equal(t, int64(3), row.ItemCount)
-				assert.Equal(t, int64(110), row.TotalAmount)
+			require.Len(t, rows, 3)
+			for i, row := range rows {
+				n := 3 - i
+				assert.Equal(t, fixedID(t, n), row.ID)
+				assert.Equal(t, fmt.Sprintf("l%d", n), row.FirstItemName)
+				assert.Equal(t, int64(4-n), row.ItemCount)
+				assert.Equal(t, int64(100+n), row.TotalAmount)
 				assert.Equal(t, int16(1), row.StatusCode)
 			}
+			newer, err := listFeed(ctx, env.gorm(ctx, t), fixedID(t, 3), nil, 10)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"b5", "b6"}, feedCodes(newer))
 		})
 
 		t.Run("明細は、ID の昇順で返す", func(t *testing.T) {
@@ -568,7 +637,7 @@ func TestPgPoCPurchaseFeed(t *testing.T) {
 			lines := []string{}
 			for i, row := range rows {
 				lines = append(lines, row.ProductName)
-				assert.Equal(t, i+1, int(row.Quantity))
+				assert.Equal(t, 11+i, int(row.Quantity))
 				assert.Equal(t, fixedID(t, 99-i), row.ProductID)
 				assert.Equal(t, "100", row.UnitPrice.String())
 			}

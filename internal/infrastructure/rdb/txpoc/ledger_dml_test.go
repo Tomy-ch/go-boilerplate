@@ -141,31 +141,41 @@ func TestPgPoCDMLCopy(t *testing.T) {
 			}
 			copies, err := pkgfs.OS{}.Glob("testdata/pg/dml/*.sql")
 			require.NoError(t, err)
-			require.Len(t, copies, 6)
+			names := map[string]string{}
 			for _, f := range copies {
 				b, err := pkgfs.OS{}.ReadFile(f)
 				require.NoError(t, err)
 				head, body, _ := strings.Cut(string(b), "\n")
-				_, rest, found := strings.Cut(generated.String(), "-- name: "+strings.TrimPrefix(head, "-- ")+" :")
-				require.True(t, found, f)
-				statement, _, _ := strings.Cut(rest, "`")
+				name := strings.TrimPrefix(head, "-- ")
+				names[filepath.Base(f)] = name
+				parts := strings.Split(generated.String(), "-- name: "+name+" :")
+				require.Len(t, parts, 2, f)
+				statement, _, _ := strings.Cut(parts[1], "`")
 				_, statement, _ = strings.Cut(statement, "\n")
-				assert.Equal(t, statementLines(statement), statementLines(body), f)
+				assert.Equal(t, bareSQL(statement), bareSQL(body), f)
 			}
+			assert.Equal(t, map[string]string{
+				"create_product_images.sql":      "CreateProductImagesIfAbsent",
+				"discontinue_affected_carts.sql": "SelectDiscontinueAffectedCarts",
+				"insert_coupons.sql":             "InsertCoupons",
+				"purchase_detail_items.sql":      "ListPurchaseDetailItemsForUser",
+				"purchases_feed_after.sql":       "ListPurchasesFeedAfter",
+				"purchases_feed_first.sql":       "ListPurchasesFeedFirst",
+			}, names)
 		})
 	})
 }
 
-// statementLines は、sql の行から、コメントと空行と文末のセミコロンを除きます。
-func statementLines(sql string) []string {
+// bareSQL は、sql から、コメントの行と空行と、文末のセミコロン 1 つを除きます。
+func bareSQL(sql string) string {
 	var lines []string
 	for line := range strings.Lines(sql) {
-		line = strings.TrimSuffix(strings.TrimRight(line, " \n"), ";")
+		line = strings.TrimRight(line, " \n")
 		if line != "" && !strings.HasPrefix(strings.TrimSpace(line), "--") {
 			lines = append(lines, line)
 		}
 	}
-	return lines
+	return strings.TrimSpace(strings.TrimSuffix(strings.Join(lines, "\n"), ";"))
 }
 
 // sample-api:end

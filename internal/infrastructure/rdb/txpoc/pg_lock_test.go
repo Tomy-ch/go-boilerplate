@@ -4,15 +4,18 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -20,9 +23,12 @@ import (
 
 const (
 	selectOutbox  = `FROM "outbox" AS "o"`
+	limitTimeout  = "SET LOCAL lock_timeout = "
 	resetTimeout  = "SET LOCAL lock_timeout TO DEFAULT"
 	outboxPending = "pending"
 )
+
+var sharedClaim claimRun
 
 type (
 	// openTx は、work を終えた後、release を閉じるまで確定も取り消しもしない tx です。
@@ -50,13 +56,32 @@ type (
 	}
 
 	// claimContention は、別の tx が未確定で持つキーを登録したときの結果です。
+	// claimWindow は、上限を決めた後の、登録とその tx の終わりだけの通信です。
 	claimContention struct {
 		window        txpoc.PGWindow
+		claimWindow   txpoc.PGWindow
 		claimed       bool
 		err           error
 		before, after connState
 	}
+
+	// claimRun は、時間切れを 1 回だけ測り、エラーの契約（PG-Z03）と設定の契約（PG-L04）で同じ値を使います。
+	claimRun struct {
+		once     sync.Once
+		measured bool
+		result   claimContention
+	}
 )
+
+func (r *claimRun) measure(t *testing.T) claimContention {
+	t.Helper()
+	r.once.Do(func() {
+		r.result = contendClaim(t)
+		r.measured = true
+	})
+	require.True(t, r.measured, "時間切れの測定が、先に失敗した")
+	return r.result
+}
 
 // begin は、測る側の接続で tx を始め、work を動かします。release の後は、end を返して終わります。
 func (e *pgEnv) begin(ctx context.Context, t *testing.T, end error, work func(context.Context, *gorm.DB) error) *openTx {
@@ -124,14 +149,74 @@ func (x *openTx) finish(t *testing.T) error {
 // contention は、2 つの tx が別のもので、どちらも開いていて、second が first を待つことを調べます。
 func (e *pgEnv) contention(ctx context.Context, t *testing.T, first, second *openTx) map[string]any {
 	t.Helper()
-	blocked := settled(func() bool {
-		var ok bool
-		err := e.admin.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", first.pid, second.pid).Scan(&ok)
-		return err == nil && ok
-	})
+	blocked := e.blockedBy(ctx, t, first.pid, second)
 	seen := e.overlap(ctx, t, first, second)
 	seen["blockedByFirst"] = blocked
 	return seen
+}
+
+// blockedBy は、x が、pid の接続の持つロックを待てば真、待たずに文を終えれば偽です。
+// ctx の期限までにどちらも見えなければ、遅いだけなのか分からないので、試験を止めます。
+func (e *pgEnv) blockedBy(ctx context.Context, t *testing.T, pid int, x *openTx) bool {
+	t.Helper()
+	for {
+		var blocked bool
+		require.NoError(t, e.admin.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", pid, x.pid).Scan(&blocked))
+		if blocked {
+			return true
+		}
+		select {
+		case <-x.worked:
+			return false
+		case <-x.done:
+			require.NoError(t, x.err)
+			require.Fail(t, "tx が、文を終える前に終わった")
+		case <-time.After(copyPoll):
+		}
+	}
+}
+
+// watchWait は、waiter の接続が holder の接続を待つところを、返した関数を呼ぶまで調べ続けます。
+// 1 回目の問い合わせが済んでから戻るので、その後に送る文の待ちを、準備の遅れで見逃しません。
+func (e *pgEnv) watchWait(ctx context.Context, holder, waiter int) (func() (bool, error), error) {
+	poll := func() (bool, error) {
+		var blocked bool
+		err := e.admin.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", holder, waiter).Scan(&blocked)
+		return blocked, err
+	}
+	if _, err := poll(); err != nil {
+		return nil, err
+	}
+	var (
+		seen    bool
+		pollErr error
+	)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if seen, pollErr = poll(); seen || pollErr != nil {
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(copyPoll):
+			}
+		}
+	}()
+	return func() (bool, error) {
+		close(stop)
+		<-done
+		return seen, pollErr
+	}, nil
+}
+
+// rollbackHeld は、ロックを持つ tx を取り消します。試験の期限が過ぎた後でも取り消せるよう、別の期限を使います。
+func rollbackHeld(ctx context.Context, tx pgx.Tx) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), copyWait)
+	defer cancel()
+	_ = tx.Rollback(ctx)
 }
 
 func (e *pgEnv) overlap(ctx context.Context, t *testing.T, first, second *openTx) map[string]any {
@@ -155,7 +240,7 @@ func (e *pgEnv) updateWithin(ctx context.Context, t *testing.T, sql string) bool
 	t.Helper()
 	tx, err := e.admin.Begin(ctx)
 	require.NoError(t, err)
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer rollbackHeld(ctx, tx)
 	_, err = tx.Exec(ctx, "SET LOCAL lock_timeout = '1s'")
 	require.NoError(t, err)
 	tag, err := tx.Exec(ctx, e.expand(sql))
@@ -225,7 +310,7 @@ func TestPgPoCLockOrder(t *testing.T) {
 			// 1 本目は p3、2 本目は p1 を持ったまま、真ん中の行の後で互いを待つ。
 			gate, err := env.admin.Begin(ctx)
 			require.NoError(t, err)
-			defer func() { _ = gate.Rollback(context.WithoutCancel(ctx)) }()
+			defer rollbackHeld(ctx, gate)
 			_, err = gate.Exec(ctx, env.expand("SELECT 1 FROM {products} WHERE name = 'p2' FOR UPDATE"))
 			require.NoError(t, err)
 			var gatePID int
@@ -233,7 +318,7 @@ func TestPgPoCLockOrder(t *testing.T) {
 
 			mark := env.tap.Mark()
 			first := env.begin(ctx, t, nil, lockWork(fixedID(t, 3), fixedID(t, 2), fixedID(t, 1)))
-			require.True(t, env.waitsFor(ctx, gatePID))
+			require.True(t, env.blockedBy(ctx, t, gatePID, first))
 			second := env.begin(ctx, t, nil, lockWork(fixedID(t, 1), fixedID(t, 2), fixedID(t, 3)))
 			seen := env.contention(ctx, t, first, second)
 			require.NoError(t, gate.Rollback(ctx))
@@ -244,6 +329,18 @@ func TestPgPoCLockOrder(t *testing.T) {
 			recordPg(t, "PG-L01/no-deadlock", pgRecord(formGenClause, w, seen))
 		})
 	})
+}
+
+// assertSentOrder は、parts のそれぞれを含む文を、この順に 1 回ずつ送ったことを確かめます。
+func assertSentOrder(t *testing.T, w txpoc.PGWindow, parts ...string) {
+	t.Helper()
+	last := -1
+	for _, part := range parts {
+		assert.Len(t, sentEvents(w, part), 1)
+		at := slices.IndexFunc(w.Events, func(e pgverify.Event) bool { return e.Kind == "sent" && strings.Contains(e.SQLShape, part) })
+		assert.Greater(t, at, last, part)
+		last = at
+	}
 }
 
 func countState(w txpoc.PGWindow, state string) int {
@@ -335,7 +432,7 @@ func TestPgPoCOutboxClaim(t *testing.T) {
 			first := env.begin(ctx, t, nil, claimWork(&one, 2))
 			first.awaitWork(t)
 			second := env.begin(ctx, t, nil, claimWork(&two, 2))
-			blocked := !settled(second.hasWorked)
+			blocked := env.blockedBy(ctx, t, first.pid, second)
 			seen := env.overlap(ctx, t, first, second)
 			require.NoError(t, first.finish(t))
 			require.NoError(t, second.finish(t))
@@ -436,7 +533,7 @@ func TestPgPoCNowait(t *testing.T) {
 // boundedClaim は、現行と同じ順で、待つ上限を setup で決めてからキーを登録し、成功したときだけ上限を既定に戻します。
 // 失敗した tx は文を受け付けないので、戻す文を送りません。beforeClaim は、登録の直前に呼びます。
 func boundedClaim(ctx context.Context, db *gorm.DB, setup string, beforeClaim func(context.Context) error) (bool, error) {
-	if err := execInTx(ctx, setup); err != nil {
+	if _, err := execFixed(ctx, db, setup); err != nil {
 		return false, err
 	}
 	if err := beforeClaim(ctx); err != nil {
@@ -446,7 +543,8 @@ func boundedClaim(ctx context.Context, db *gorm.DB, setup string, beforeClaim fu
 	if err != nil {
 		return false, err
 	}
-	return claimed, execInTx(ctx, resetTimeout)
+	_, err = execFixed(ctx, db, "claim/reset_wait")
+	return claimed, err
 }
 
 func showTimeout(ctx context.Context) (string, error) {
@@ -480,7 +578,7 @@ func checkTimeoutReset(id string, seeded bool) func(*testing.T) {
 		var during, after string
 		mark := env.tap.Mark()
 		require.NoError(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
-			claimed, err := boundedClaim(ctx, db, "SET LOCAL lock_timeout = '200ms'", func(ctx context.Context) error {
+			claimed, err := boundedClaim(ctx, db, "claim/limit_wait", func(ctx context.Context) error {
 				var err error
 				during, err = showTimeout(ctx)
 				return err
@@ -493,7 +591,7 @@ func checkTimeoutReset(id string, seeded bool) func(*testing.T) {
 			return err
 		}))
 		w := env.tap.Since(mark)
-		assert.Len(t, sentEvents(w, insertKey), 1)
+		assertSentOrder(t, w, limitTimeout, insertKey, resetTimeout)
 		state := env.connState(ctx, t)
 		assert.Equal(t, before.pid, state.pid)
 		recordPg(t, id, pgRecord(formGenRaw, w, map[string]any{
@@ -514,7 +612,7 @@ func contendClaim(t *testing.T) claimContention {
 	defer cancel()
 	holder, err := env.admin.Begin(ctx)
 	require.NoError(t, err)
-	defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+	defer rollbackHeld(ctx, holder)
 	_, err = holder.Exec(ctx, "INSERT INTO "+env.table("idempotency_keys")+
 		" (scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)"+
 		" VALUES ($1, 'k1', 'POST', '/samples', 'x', 'claimed', now())", keyScope)
@@ -523,22 +621,35 @@ func contendClaim(t *testing.T) claimContention {
 	require.NoError(t, holder.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID))
 
 	res := claimContention{before: env.connState(ctx, t)}
-	blocked := make(chan bool, 1)
-	go func() { blocked <- env.waitsFor(ctx, holderPID) }()
-	attempt := func(ctx context.Context, db *gorm.DB) error {
-		var err error
-		res.claimed, err = boundedClaim(ctx, db, "SET LOCAL lock_timeout = '1s'", func(context.Context) error { return nil })
-		return err
+	var (
+		claimMark txpoc.PGTapMark
+		stopWatch func() (bool, error)
+	)
+	attempt := func(beforeClaim func(context.Context) error) error {
+		return env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+			var err error
+			res.claimed, err = boundedClaim(ctx, db, "claim/limit_wait_long", beforeClaim)
+			return err
+		})
 	}
 	mark := env.tap.Mark()
-	res.err = env.inTx(ctx, attempt)
-	res.window = env.tap.Since(mark)
+	// 調べるのは tx の外なので、tx の ctx は使わない。
+	res.err = attempt(func(context.Context) error {
+		var err error
+		stopWatch, err = env.watchWait(ctx, holderPID, res.before.pid)
+		claimMark = env.tap.Mark()
+		return err
+	})
+	require.NotNil(t, stopWatch, "%v", res.err)
+	blocked, err := stopWatch()
+	require.NoError(t, err)
+	res.window, res.claimWindow = env.tap.Since(mark), env.tap.Since(claimMark)
 	assert.False(t, res.claimed)
-	assert.True(t, <-blocked, "登録が、キーを持つ tx を待っていない")
+	assert.True(t, blocked, "登録が、キーを持つ tx を待っていない")
 	res.after = env.connState(ctx, t)
 
 	require.NoError(t, holder.Rollback(ctx))
-	require.NoError(t, env.inTx(ctx, attempt))
+	require.NoError(t, attempt(func(context.Context) error { return nil }))
 	assert.True(t, res.claimed)
 	res.claimed = false
 	return res
@@ -558,13 +669,14 @@ func TestPgPoCClaimTimeout(t *testing.T) {
 
 		t.Run("時間切れの tx では戻す文を送らず、tx の後の同じ接続は既定に戻る", func(t *testing.T) {
 			t.Parallel()
-			res := contendClaim(t)
+			res := sharedClaim.measure(t)
 			require.ErrorIs(t, res.err, idempotencybndry.ErrLockTimeout)
 			recordPg(t, "PG-L04/timeout", pgRecord(formGenRaw, res.window, map[string]any{
 				"sqlState": tapSQLState(res.window), "resetStatements": len(sentEvents(res.window, resetTimeout)),
 				"afterTxEqualsDefault": res.before.timeout == res.after.timeout, "sameConnection": res.before.pid == res.after.pid,
 			}))
-			assert.NotEqual(t, "1s", res.before.timeout)
+			assert.NotEqual(t, "2s", res.before.timeout)
+			assertSentOrder(t, res.window, limitTimeout, insertKey)
 		})
 	})
 }
@@ -618,7 +730,7 @@ func TestPgPoCOutboxHead(t *testing.T) {
 			first.awaitWork(t)
 			mark := env.tap.Mark()
 			second := env.begin(ctx, t, nil, claimWork(&two, 3))
-			blocked := !settled(second.hasWorked)
+			blocked := env.blockedBy(ctx, t, first.pid, second)
 			seen := env.overlap(ctx, t, first, second)
 			require.NoError(t, second.finish(t))
 			w := env.tap.Since(mark)
