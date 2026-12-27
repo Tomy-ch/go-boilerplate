@@ -501,12 +501,13 @@ func TestPgPoCDBTime(t *testing.T) {
 			}))
 		})
 
-		t.Run("NOW() で更新すると、同じ tx の now() が入る", func(t *testing.T) {
+		t.Run("NOW() で更新すると、同じ tx の now() が入り、ほかの行は変わらない", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			row := newProduct(t, 1, "p1")
-			env.seedProducts(context.Background(), t, row)
-			before := env.existingRow(context.Background(), t, row.ID)
+			ctx := context.Background()
+			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
+			env.seedProducts(ctx, t, row, other)
+			before, otherBefore := env.existingRow(ctx, t, row.ID), env.existingRow(ctx, t, other.ID)
 			var equal bool
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
 				if _, err := renameProduct(ctx, db, row.ID, 1, "renamed"); err != nil {
@@ -517,6 +518,8 @@ func TestPgPoCDBTime(t *testing.T) {
 				return err
 			}, nil)
 			assertCommitted(t, before, res)
+			assert.Equal(t, int64(1), tapRows(t, res.window, updateProduct))
+			assert.Equal(t, otherBefore, env.existingRow(ctx, t, other.ID))
 			recordPg(t, "PG-T04/update", pgRecord(formGen, res.window, map[string]any{
 				"equalsTxNow": equal, "appTimeSent": !strings.Contains(sentShape(t, res.window, updateProduct), `"updated_at"=NOW()`),
 			}))

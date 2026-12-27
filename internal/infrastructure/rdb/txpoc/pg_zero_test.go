@@ -242,6 +242,21 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			assert.Equal(t, before, env.existingRow(ctx, t, other.ID))
 		})
 
+		t.Run("version が古ければ、競合を返し、行を変えない", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row := newProduct(t, 1, "p1")
+			row.LockVersion = 2
+			env.seedProducts(ctx, t, row)
+			before := env.existingRow(ctx, t, row.ID)
+			var err error
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { _, err = changeProduct(ctx, db, row.ID) })
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			assert.Zero(t, tapRows(t, w, updateProduct))
+			assert.Equal(t, before, env.existingRow(ctx, t, row.ID))
+		})
+
 		t.Run("表が無ければ、競合ではなく正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			id := newProduct(t, 1, "p1").ID
@@ -272,14 +287,14 @@ func (e *pgEnv) observeClaim(t *testing.T, id string) writeResult {
 }
 
 // failClaim は、1 つの tx で setup を送ってからキーを登録し、want を含むエラーで終わって tx が取り消されることを記録します。
-func (e *pgEnv) failClaim(t *testing.T, id, setup string, want error) {
+func (e *pgEnv) failClaim(ctx context.Context, t *testing.T, id, setup string, want error) {
 	t.Helper()
 	var (
 		claimed  bool
 		claimErr error
 	)
 	mark := e.tap.Mark()
-	err := e.inTx(context.Background(), func(ctx context.Context, db *gorm.DB) error {
+	err := e.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
 		if setup != "" {
 			if err := execInTx(ctx, setup); err != nil {
 				return err
@@ -293,6 +308,17 @@ func (e *pgEnv) failClaim(t *testing.T, id, setup string, want error) {
 	require.ErrorIs(t, err, want)
 	assert.False(t, claimed)
 	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"result": outcome(claimErr), "sqlState": tapSQLState(w)}))
+}
+
+// waitsFor は、測る側の接続が、pid の接続の持つロックを待つところを見つけたかを、hangLimit まで調べて返します。
+func (e *pgEnv) waitsFor(ctx context.Context, pid int) bool {
+	return settled(func() bool {
+		var n int
+		err := e.admin.QueryRow(ctx,
+			"SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND $2 = ANY(pg_blocking_pids(pid))", e.schema, pid,
+		).Scan(&n)
+		return err == nil && n > 0
+	})
 }
 
 func (e *pgEnv) seedKey(t *testing.T, scope, key string) {
@@ -349,20 +375,27 @@ func TestPgPoCZeroClaim(t *testing.T) {
 
 		t.Run("別の tx が同じキーを未確定で持つと、時間切れを専用のエラーで返す", func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			testkit.HoldSuiteSerialization(t, env.admin)
+			// 直列化の順番を待つ時間は、期限に含めない。
+			ctx, cancel := context.WithTimeout(context.Background(), copyWait)
+			defer cancel()
 			holder, err := env.admin.Begin(ctx)
 			require.NoError(t, err)
-			defer func() { _ = holder.Rollback(ctx) }()
+			defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
 			_, err = holder.Exec(ctx, "INSERT INTO "+env.table("idempotency_keys")+
 				" (scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)"+
 				" VALUES ($1, 'k1', 'POST', '/samples', 'x', 'claimed', now())", keyScope)
 			require.NoError(t, err)
-			setup := "SET LOCAL lock_timeout = '200ms'"
-			env.failClaim(t, "PG-Z03/lock-timeout", setup, idempotencybndry.ErrLockTimeout)
+			var holderPID int
+			require.NoError(t, holder.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID))
+			blocked := make(chan bool, 1)
+			go func() { blocked <- env.waitsFor(ctx, holderPID) }()
+			setup := "SET LOCAL lock_timeout = '1s'"
+			env.failClaim(ctx, t, "PG-Z03/lock-timeout", setup, idempotencybndry.ErrLockTimeout)
+			assert.True(t, <-blocked, "登録が、キーを持つ tx を待っていない")
 
-			// 相手が手放すと同じ登録が通ることで、待った相手がこの tx だったと分かる。
+			// 相手が手放すと同じ登録が通ることで、時間切れの理由がこの tx だけだったと分かる。
 			require.NoError(t, holder.Rollback(ctx))
 			require.NoError(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
 				if err := execInTx(ctx, setup); err != nil {
@@ -379,14 +412,14 @@ func TestPgPoCZeroClaim(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			env.exec(t, "ALTER TABLE "+env.table("idempotency_keys")+" ALTER COLUMN id SET DEFAULT '"+sampleID+"'")
 			env.seedKey(t, keyScope, "k2")
-			env.failClaim(t, "PG-Z03/other-constraint", "", apperror.ErrConflict)
+			env.failClaim(context.Background(), t, "PG-Z03/other-constraint", "", apperror.ErrConflict)
 		})
 
 		t.Run("表が無ければ、正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			env.exec(t, "DROP TABLE "+env.table("idempotency_keys"))
-			env.failClaim(t, "PG-Z03/db-error", "", apperror.ErrInternal)
+			env.failClaim(context.Background(), t, "PG-Z03/db-error", "", apperror.ErrInternal)
 		})
 	})
 }
