@@ -215,6 +215,27 @@ security: [ { BearerAuth: [] } ]
 			assert.Contains(t, violations[0], "POST /v1/messages (PostMessages): Idempotency-Key を使うのに '409' が無い")
 		})
 
+		t.Run("別の名前の部品を $ref で参照した Idempotency-Key も対象にする", func(t *testing.T) {
+			t.Parallel()
+
+			spec := loadSpec(t, `
+  /v1/messages:
+    post:
+      operationId: PostMessages
+      parameters:
+        - $ref: '#/components/parameters/RetryKey'
+      responses:
+        '201': { description: ok }
+components:
+  parameters:
+    RetryKey: { name: Idempotency-Key, in: header, schema: { type: string } }
+`)
+			_, violations := idempotencyKeyRule().inspect(spec)
+
+			require.Len(t, violations, 1)
+			assert.Contains(t, violations[0], "POST /v1/messages (PostMessages): Idempotency-Key を使うのに '409' が無い")
+		})
+
 		t.Run("文書全体から引き継いだ BearerAuth も対象にする", func(t *testing.T) {
 			t.Parallel()
 
@@ -347,7 +368,7 @@ func bearerAuthRule() responseRule {
 
 func hasHeader(parameters openapi3.Parameters, name string) bool {
 	for _, p := range parameters {
-		if p.Value.In == openapi3.ParameterInHeader && strings.EqualFold(p.Value.Name, name) {
+		if p != nil && p.Value != nil && p.Value.In == openapi3.ParameterInHeader && strings.EqualFold(p.Value.Name, name) {
 			return true
 		}
 	}
