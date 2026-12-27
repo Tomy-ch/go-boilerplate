@@ -177,17 +177,32 @@ func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, erro
 }
 
 func (c *client) pullRequest(ctx context.Context, owner, name string, number int) (pullRequestState, error) {
+	raw, err := c.queryPullRequest(ctx, pullRequestQuery, owner, name, number)
+	if err != nil {
+		return pullRequestState{}, err
+	}
+	var state pullRequestState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return pullRequestState{}, err
+	}
+	if slices.ContainsFunc(state.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
+		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
+	}
+	return state, nil
+}
+
+func (c *client) queryPullRequest(ctx context.Context, query, owner, name string, number int) (json.RawMessage, error) {
 	payload, err := json.Marshal(map[string]any{
-		"query":     pullRequestQuery,
+		"query":     query,
 		"variables": map[string]any{"owner": owner, "name": name, "number": number},
 	})
 	if err != nil {
-		return pullRequestState{}, err
+		return nil, err
 	}
 	var body struct {
 		Data struct {
 			Repository struct {
-				PullRequest *pullRequestState `json:"pullRequest"`
+				PullRequest *json.RawMessage `json:"pullRequest"`
 			} `json:"repository"`
 		} `json:"data"`
 		Errors []struct {
@@ -195,16 +210,13 @@ func (c *client) pullRequest(ctx context.Context, owner, name string, number int
 		} `json:"errors"`
 	}
 	if err := c.call(ctx, http.MethodPost, c.graphqlURL, payload, &body); err != nil {
-		return pullRequestState{}, err
+		return nil, err
 	}
 	if len(body.Errors) > 0 {
-		return pullRequestState{}, &detailError{errAPI, body.Errors[0].Message}
+		return nil, &detailError{errAPI, body.Errors[0].Message}
 	}
 	if body.Data.Repository.PullRequest == nil {
-		return pullRequestState{}, &detailError{errAPI, "pull request がありません"}
-	}
-	if slices.ContainsFunc(body.Data.Repository.PullRequest.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
-		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
+		return nil, &detailError{errAPI, "pull request がありません"}
 	}
 	return *body.Data.Repository.PullRequest, nil
 }

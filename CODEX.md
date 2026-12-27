@@ -9,8 +9,9 @@ authoritative unless this file states a Codex-specific execution detail.
   supplying a commit message. Preserve Git's generated merge subject and body; do not rename it
   to a conventional-commit-style subject such as `Merge: ...`.
 - Do not amend, rebase, squash, or force-push unless the user explicitly requests that operation.
-- When a GBP pull request merge is authorized, run `sh .codex/scripts/gh-pr-merge.sh <PR number>`
-  wherever a workflow calls for `gh pr merge`.
+- When a GBP pull request merge is authorized, run
+  `sh .codex/scripts/gh-pr-merge.sh <PR number> <approved head SHA>` wherever a workflow calls for
+  `gh pr merge`, from a checkout whose merge check matches the pull request's base.
 - Use this repository's `/commit` workflow for every commit. Do not stage, commit, or push
   manually; `/commit` owns change grouping, verification, and an ordinary push for an open PR.
   The one exception is concluding a conflicted merge: after the user chooses to commit,

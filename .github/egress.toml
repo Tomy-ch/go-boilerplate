@@ -18,6 +18,7 @@ reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポ
 jobs = [
   "app-di-startup-check.yaml:app-boot-check",
   "deploy-docs.yaml:build",
+  "entrypoint-boot-check.yaml:entrypoint-boot-check",
   "gen-db-artifacts-check.yaml:generate-db-check",
   "go-test.yaml:go-test",
   "job-boot-check.yaml:job-boot-check",
@@ -215,6 +216,9 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."egress-check.yaml:egress-check"]
+classes = ["mise"]
+
+[job."entrypoint-boot-check.yaml:entrypoint-boot-check"]
 classes = ["mise"]
 
 [job."eslint.yaml:eslint"]
@@ -443,9 +447,6 @@ extra = [
   "ghcr.io",
   "pkg-containers.githubusercontent.com",
 ]
-
-[job."trivy-fs.yaml:trivy-license"]
-classes = ["mise"]
 
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["mise"]

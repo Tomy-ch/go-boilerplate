@@ -12,6 +12,12 @@ const nameOnly = "--name-only"
 
 type gitRunner func(ctx context.Context, args ...string) (string, error)
 
+type revisions struct {
+	base   string
+	head   string
+	merged string
+}
+
 // destination は、pull request の宛先と、それが環境ブランチへの昇格かどうかを表します。
 type destination struct {
 	branch    string
@@ -30,7 +36,7 @@ type selection struct {
 }
 
 func runGit(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", args...).Output() //nolint:gosec // 引数はこのファイルの定数だけ
+	out, err := exec.CommandContext(ctx, "git", args...).Output() //nolint:gosec // シェルを通さず、GitHub の値は SHA と refs/heads/ 付きの名前だけを渡す
 	if err != nil {
 		return "", &detailError{errGit, "git " + strings.Join(args, " ") + ": " + err.Error()}
 	}
@@ -38,23 +44,28 @@ func runGit(ctx context.Context, args ...string) (string, error) {
 }
 
 func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destination) (selection, error) {
-	head, err := git(ctx, "rev-parse", "--verify", "HEAD^2")
+	merge := revisions{base: "HEAD^1", head: "HEAD^2", merged: "HEAD"}
+	head, err := git(ctx, "rev-parse", "--verify", merge.head)
 	if err != nil {
 		return selection{}, err
 	}
 	if strings.TrimSpace(head) != headSHA {
 		return selection{}, &detailError{errMergeCommit, strings.TrimSpace(head) + " != " + headSHA}
 	}
-	files, changed, err := changedFiles(ctx, git)
+	return selectFrom(ctx, git, merge, to)
+}
+
+func selectFrom(ctx context.Context, git gitRunner, revs revisions, to destination) (selection, error) {
+	files, changed, err := changedFiles(ctx, git, revs)
 	if err != nil {
 		return selection{}, err
 	}
 
-	base, err := declarationsAt(ctx, git, "HEAD^1")
+	base, err := declarationsAt(ctx, git, revs.base)
 	if err != nil {
 		return selection{}, err
 	}
-	proposed, err := declarationsAt(ctx, git, "HEAD")
+	proposed, err := declarationsAt(ctx, git, revs.merged)
 	if err != nil {
 		return selection{}, err
 	}
@@ -62,7 +73,7 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 		return selection{}, &detailError{errNoDeclaration, declarationFile}
 	}
 
-	workflows, err := workflowsAt(ctx, git, "HEAD")
+	workflows, err := workflowsAt(ctx, git, revs.merged)
 	if err != nil {
 		return selection{}, err
 	}
@@ -74,8 +85,8 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 
 // changedFiles は、paths に当てるパスと、変更したファイルの数を返します。
 // GitHub は名前を変えたファイルを移動元と移動先の両方で paths に当てるため、パスは 1 件につき 2 つになります。
-func changedFiles(ctx context.Context, git gitRunner) ([]string, int, error) {
-	diff, err := git(ctx, "diff", "--name-status", "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+func changedFiles(ctx context.Context, git gitRunner, revs revisions) ([]string, int, error) {
+	diff, err := git(ctx, "diff", "--name-status", "-z", "-M", "-l0", revs.base+"..."+revs.head)
 	if err != nil {
 		return nil, 0, err
 	}
