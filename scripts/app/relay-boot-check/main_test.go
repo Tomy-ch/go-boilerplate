@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -21,6 +23,13 @@ while :; do sleep 0.01; done`
 	failingRelay = `trap 'echo "Application stopped"; exit 3' TERM
 echo "Application started"
 while :; do sleep 0.01; done`
+	// crashingRelay は、起動のログを出した後、SIGTERM を待たずに終わる。
+	crashingRelay = `echo "Application started"; sleep 0.3; exit 1`
+	// prematureRelay は、起動の直後に停止のログを出し、SIGTERM では 0 で終わる。
+	prematureRelay = `trap 'exit 0' TERM
+echo "Application started"
+echo "Application stopped"
+while :; do sleep 0.01; done`
 	// silentRelay は、停止のログを出さずに 0 で終わる。
 	silentRelay = `trap 'exit 0' TERM
 echo "Application started"
@@ -37,7 +46,29 @@ while :; do sleep 0.01; done`
 
 // patient は、期待どおりに進む relay を待つための設定。
 func patient() bootCheck {
-	return bootCheck{attempts: 1000, interval: 10 * time.Millisecond, stopTimeout: 10 * time.Second}
+	return bootCheck{
+		startTimeout: 30 * time.Second,
+		pollInterval: 10 * time.Millisecond,
+		settleTime:   100 * time.Millisecond,
+		stopTimeout:  30 * time.Second,
+	}
+}
+
+// withPID は、自分のプロセスの番号を pidPath に書いてから script を続けるスクリプトを返します。
+func withPID(pidPath, script string) string {
+	return "echo $$ > '" + pidPath + "'\n" + script
+}
+
+// requireExited は、pidPath に番号を書いたプロセスが、もう無いことを確かめます。
+func requireExited(t *testing.T, pidPath string) {
+	t.Helper()
+
+	content, err := os.ReadFile(pidPath) //nolint:gosec // テストの一時フォルダの中
+	require.NoError(t, err)
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	require.NoError(t, err)
+	require.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 // logFile は、relay の出力を受けるファイルのパスを返します。
@@ -57,37 +88,38 @@ func relayBinary(t *testing.T, script string) string {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 
-	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho \"args: $*\"\n"+script+"\n"), 0o700)) //nolint:gosec // 実行するためのファイル
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho \"args($#): $*\"\n"+script+"\n"), 0o700)) //nolint:gosec // 実行するためのファイル
 
 	return path
 }
 
+//nolint:paralleltest // TMPDIR をプロセスの環境で渡すため並列にできない
 func Test_run(t *testing.T) {
-	t.Parallel()
-
 	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("起動して正常に止まれば、チャネルを渡し、出力と成功を出して 0 を返す", func(t *testing.T) {
-			t.Parallel()
-
 			var stdout, stderr bytes.Buffer
 
 			code := run(t.Context(), []string{relayBinary(t, cleanRelay), "realtime"}, &stdout, &stderr)
 
 			assert.Equal(t, 0, code)
-			assert.Contains(t, stdout.String(), "args: outbox-relay --channel=realtime\n")
+			assert.Contains(t, stdout.String(), "args(2): outbox-relay --channel=realtime\n")
 			assert.Contains(t, stdout.String(), "OK: the realtime relay booted")
 			assert.Empty(t, stderr.String())
+		})
+
+		t.Run("http を渡せば、http のチャネルで起動する", func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), []string{relayBinary(t, cleanRelay), "http"}, &stdout, &stderr)
+
+			assert.Equal(t, 0, code)
+			assert.Contains(t, stdout.String(), "args(2): outbox-relay --channel=http\n")
+			assert.Contains(t, stdout.String(), "OK: the http relay booted")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("起動に失敗したら、その出力と理由を出して 1 を返す", func(t *testing.T) {
-			t.Parallel()
-
 			var stdout, stderr bytes.Buffer
 
 			code := run(t.Context(), []string{relayBinary(t, brokenRelay), "http"}, &stdout, &stderr)
@@ -99,8 +131,6 @@ func Test_run(t *testing.T) {
 		})
 
 		t.Run("引数が足りなければ、使い方を出して 2 を返す", func(t *testing.T) {
-			t.Parallel()
-
 			var stdout, stderr bytes.Buffer
 
 			code := run(t.Context(), []string{"relay"}, &stdout, &stderr)
@@ -108,6 +138,48 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, exitUsage, code)
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), "usage:")
+		})
+
+		t.Run("引数が多ければ、使い方を出して 2 を返す", func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), []string{"relay", "http", "extra"}, &stdout, &stderr)
+
+			assert.Equal(t, exitUsage, code)
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), "usage:")
+		})
+
+		t.Run("一時フォルダを作れなければ、relay を起動せずに 1 を返す", func(t *testing.T) {
+			binary := relayBinary(t, cleanRelay)
+			t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "none"))
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), []string{binary, "http"}, &stdout, &stderr)
+
+			assert.Equal(t, 1, code)
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), "relay-boot-check-")
+		})
+	})
+}
+
+func Test_newBootCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("アプリの停止の猶予より長く待ち、合計は workflow の上限の 200 秒より余裕を持って短い", func(t *testing.T) {
+			t.Parallel()
+
+			got := newBootCheck()
+
+			assert.Equal(t, 90*time.Second, got.startTimeout)
+			assert.Equal(t, 2*time.Second, got.settleTime)
+			assert.Greater(t, got.stopTimeout, 65*time.Second)
+			assert.Less(t, got.startTimeout+got.settleTime+got.stopTimeout, 180*time.Second)
 		})
 	})
 }
@@ -134,13 +206,33 @@ func Test_bootCheck_boot(t *testing.T) {
 			require.ErrorIs(t, patient().boot(t.Context(), logFile(t), "sh", "-c", brokenRelay), errExitedEarly)
 		})
 
-		t.Run("起動のログが出なければ、止めてから失敗とする", func(t *testing.T) {
+		t.Run("起動のログの直後に終わったら、SIGTERM を送らずに失敗とする", func(t *testing.T) {
 			t.Parallel()
 
 			check := patient()
-			check.attempts = 3
+			check.settleTime = 30 * time.Second
 
-			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", stuckRelay), errNeverStarted)
+			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", crashingRelay), errExitedEarly)
+		})
+
+		t.Run("SIGTERM の前に停止のログが出たら、止めてから失敗とする", func(t *testing.T) {
+			t.Parallel()
+
+			pidPath := filepath.Join(t.TempDir(), "pid")
+
+			require.ErrorIs(t, patient().boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, prematureRelay)), errStoppedEarly)
+			requireExited(t, pidPath)
+		})
+
+		t.Run("起動のログが出なければ、止めてから失敗とする", func(t *testing.T) {
+			t.Parallel()
+
+			pidPath := filepath.Join(t.TempDir(), "pid")
+			check := patient()
+			check.startTimeout = 2 * time.Second
+
+			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, stuckRelay)), errNeverStarted)
+			requireExited(t, pidPath)
 		})
 
 		t.Run("停止のログが無ければ、0 で終わっても失敗とする", func(t *testing.T) {
@@ -161,10 +253,12 @@ func Test_bootCheck_boot(t *testing.T) {
 		t.Run("SIGTERM で終わらなければ、強制終了して失敗とする", func(t *testing.T) {
 			t.Parallel()
 
+			pidPath := filepath.Join(t.TempDir(), "pid")
 			check := patient()
 			check.stopTimeout = 50 * time.Millisecond
 
-			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", stubbornRelay), errNeverStopped)
+			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, stubbornRelay)), errNeverStopped)
+			requireExited(t, pidPath)
 		})
 
 		t.Run("実行ファイルが無ければ失敗とする", func(t *testing.T) {
@@ -193,7 +287,7 @@ func Test_bootCheck_waitStarted(t *testing.T) {
 			path := logFile(t)
 			require.NoError(t, os.WriteFile(path, []byte("INFO\tApplication started\n"), 0o600))
 
-			require.NoError(t, bootCheck{attempts: 1}.waitStarted(path, make(chan error)))
+			require.NoError(t, bootCheck{}.waitStarted(path, make(chan error)))
 		})
 	})
 
@@ -206,7 +300,7 @@ func Test_bootCheck_waitStarted(t *testing.T) {
 			path := logFile(t)
 			require.NoError(t, os.WriteFile(path, []byte("INFO\tApplication stopped\n"), 0o600))
 
-			require.ErrorIs(t, bootCheck{attempts: 2}.waitStarted(path, make(chan error)), errNeverStarted)
+			require.ErrorIs(t, bootCheck{}.waitStarted(path, make(chan error)), errNeverStarted)
 		})
 	})
 }

@@ -23,9 +23,12 @@ import (
 const (
 	// exitUsage は、使い方の誤りを表す終了コード。
 	exitUsage = 2
-	// startAttempts と startInterval は、起動を確かめる回数の上限と間隔。合わせて 90 秒待つ。
-	startAttempts = 450
-	startInterval = 200 * time.Millisecond
+	// startTimeout は、起動を終えるまでを待つ上限。
+	startTimeout = 90 * time.Second
+	// pollInterval は、起動を終えたかを確かめる間隔。
+	pollInterval = 200 * time.Millisecond
+	// settleTime は、起動の直後に終わる異常を見つけるため、SIGTERM を送る前に動き続けるのを確かめる時間。
+	settleTime = 2 * time.Second
 	// stopTimeout は、SIGTERM から終了までを待つ上限。アプリの停止の猶予（APP_SHUTDOWN_TIMEOUT）の既定より長くする。
 	stopTimeout = 75 * time.Second
 
@@ -38,6 +41,8 @@ var (
 	errExitedEarly = xerrors.New("the relay exited before SIGTERM")
 	// errNeverStarted は、待つ間に起動を終えなかったことを表す。
 	errNeverStarted = xerrors.New("'" + startedMessage + "' never appeared (DI construction or an OnStart hook is stuck)")
+	// errStoppedEarly は、SIGTERM を送る前に fx の停止が始まったことを表す。
+	errStoppedEarly = xerrors.New("the relay began to shut down before SIGTERM")
 	// errNeverStopped は、SIGTERM の後、待つ間に終わらなかったことを表す。
 	errNeverStopped = xerrors.New("the relay did not exit after SIGTERM")
 	// errNoStopMessage は、fx の停止を経ずに終わったことを表す。
@@ -48,9 +53,15 @@ var (
 
 // bootCheck は、待つ時間の設定。
 type bootCheck struct {
-	attempts    int
-	interval    time.Duration
-	stopTimeout time.Duration
+	startTimeout time.Duration
+	pollInterval time.Duration
+	settleTime   time.Duration
+	stopTimeout  time.Duration
+}
+
+// newBootCheck は、CI で使う待つ時間の設定を返します。
+func newBootCheck() bootCheck {
+	return bootCheck{startTimeout: startTimeout, pollInterval: pollInterval, settleTime: settleTime, stopTimeout: stopTimeout}
 }
 
 func main() {
@@ -74,8 +85,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	logPath := filepath.Join(dir, "relay.log")
-	check := bootCheck{attempts: startAttempts, interval: startInterval, stopTimeout: stopTimeout}
-	bootErr := check.boot(ctx, logPath, args[0], "outbox-relay", "--channel="+args[1])
+	bootErr := newBootCheck().boot(ctx, logPath, args[0], "outbox-relay", "--channel="+args[1])
 
 	output, _ := os.ReadFile(logPath) //nolint:gosec // logPath はこのツールが作る一時フォルダの中
 	_, _ = fmt.Fprintf(stdout, "----- relay output -----\n%s\n------------------------\n", strings.TrimRight(string(output), "\n"))
@@ -91,7 +101,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// boot は、command を起動し、起動を終えたら SIGTERM で止めます。出力は logPath へ書かせます。
+// boot は、command を起動し、起動を終えて動き続けていれば SIGTERM で止めます。出力は logPath へ書かせます。
 // どちらかが期待どおりでなければエラーを返します。結果によらず、返るときにはプロセスは終わっています。
 func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) error {
 	log, err := os.Create(logPath) //nolint:gosec // logPath は呼び出し元が作る一時フォルダの中
@@ -131,21 +141,36 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 	return nil
 }
 
-// waitStarted は、起動を終えたログが出るまで待ちます。その前に exited へ結果が届くか、回数の上限に達したらエラーを返します。
+// waitStarted は、起動を終えたログが出て、その後も settleTime の間、停止を始めずに動き続けるのを待ちます。
+// その前に exited へ結果が届くか、起動の上限を過ぎたらエラーを返します。
 func (c bootCheck) waitStarted(logPath string, exited <-chan error) error {
-	for range c.attempts {
-		if logged(logPath, startedMessage) {
-			return nil
+	deadline := time.After(c.startTimeout)
+
+	for expired := false; !logged(logPath, startedMessage); {
+		if expired {
+			return errNeverStarted
 		}
 
 		select {
 		case <-exited:
 			return errExitedEarly
-		case <-time.After(c.interval):
+		case <-deadline:
+			expired = true
+		case <-time.After(c.pollInterval):
 		}
 	}
 
-	return errNeverStarted
+	select {
+	case <-exited:
+		return errExitedEarly
+	case <-time.After(c.settleTime):
+	}
+
+	if logged(logPath, stoppedMessage) {
+		return errStoppedEarly
+	}
+
+	return nil
 }
 
 // stop は、process に SIGTERM を送って終わるのを待ちます。待つ上限を過ぎたら強制終了します。

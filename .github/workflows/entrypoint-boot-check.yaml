@@ -137,31 +137,50 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
-      # The job, worker and relay checks each get their own database. The server keeps the one
-      # env/.env.ci names, so that a wrong value there is found too.
-      - name: Create a database for each check
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.database.id }}
-        run: |
-          set -euo pipefail
-          for name in boot_job boot_worker boot_relay_realtime boot_relay_http; do
-            docker exec "${POSTGRES_CONTAINER}" createdb -U postgres "${name}"
-          done
-
       # Built before the first check, so that a compile error is not reported as that check's failure.
       - name: Build the application
         id: build
         run: go build -o "${RUNNER_TEMP}/app" ./cmd/
 
-      # `timeout` ends the whole process group of a check: the runner does not promise that the children
-      # of `go run` are gone before the next step.
-      # Only the server needs the emulators. The other entrypoints get an address nobody listens on, so
-      # that a connection added to their startup by mistake still fails.
+      # Every check runs under `timeout -s KILL`, which ends its whole process group at once. With SIGTERM,
+      # `go run` would exit first and leave behind an application that is slow to stop.
+
+      # Why realtime-init must run before the server starts: README.md § Notes.
+      - name: 'Check: server becomes ready'
+        id: server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          PORT: 8080
+        run: |
+          set -euo pipefail
+          echo '== Initialize the Realtime Delivery store and topic'
+          timeout -s KILL 50 go run ./cmd/ realtime-init
+          echo '== Boot the server'
+          timeout -s KILL 170 go run ./scripts/app/app-boot-check
+
+      # The checks below run without the emulators, so that a connection to them added by mistake to
+      # another entrypoint's startup still fails. The server ran first, with only the database that the
+      # service creates, so that a wrong DB_NAME in env/.env.ci fails too.
+      - name: Stop the emulators and create a database for each remaining check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+          DYNAMODB_CONTAINER: ${{ job.services.dynamodb_local.id }}
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set -euo pipefail
+          docker stop --time 5 "${DYNAMODB_CONTAINER}" "${GOAWS_CONTAINER}"
+          for name in boot_job boot_worker boot_relay_realtime boot_relay_http; do
+            docker exec "${POSTGRES_CONTAINER}" createdb -U postgres "${name}"
+          done
+
       - name: 'Check: cmd unit tests'
         id: cmd-test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 3
-        run: timeout -k 5 170 go test ./cmd
+        run: timeout -s KILL 170 go test ./cmd
 
       - name: 'Check: job rejects an unknown job'
         id: job
@@ -169,9 +188,7 @@ jobs:
         timeout-minutes: 2
         env:
           DB_NAME: boot_job
-          ENDPOINT_REALTIME: http://127.0.0.1:9
-          ENDPOINT_REALTIME_PUBSUB: http://127.0.0.1:9
-        run: timeout -k 5 110 go run ./scripts/app/entrypoint-boot-check job
+        run: timeout -s KILL 110 go run ./scripts/app/entrypoint-boot-check job
 
       - name: 'Check: make worker rejects ARGS'
         id: worker-args
@@ -179,7 +196,7 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          if output="$(make -n -f .makefiles/app/worker.mk -o require-db-owner worker NAME=ci-worker ARGS=unused 2>&1)"; then
+          if output="$(timeout -s KILL 50 make -n -f .makefiles/app/worker.mk -o require-db-owner worker NAME=ci-worker ARGS=unused 2>&1)"; then
             echo "FAIL: make worker accepted unsupported ARGS"
             exit 1
           fi
@@ -192,45 +209,26 @@ jobs:
         timeout-minutes: 2
         env:
           DB_NAME: boot_worker
-          ENDPOINT_REALTIME: http://127.0.0.1:9
-          ENDPOINT_REALTIME_PUBSUB: http://127.0.0.1:9
-        run: timeout -k 5 110 go run ./scripts/app/entrypoint-boot-check worker
+        run: timeout -s KILL 110 go run ./scripts/app/entrypoint-boot-check worker
 
       - name: 'Check: realtime relay starts and stops'
         id: relay-realtime
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
+        timeout-minutes: 4
         env:
           DB_NAME: boot_relay_realtime
-          ENDPOINT_REALTIME: http://127.0.0.1:9
-          ENDPOINT_REALTIME_PUBSUB: http://127.0.0.1:9
-        run: timeout -k 5 170 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" realtime
+          ENDPOINT_OUTBOX: ''
+        run: timeout -s KILL 200 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" realtime
 
       - name: 'Check: http relay starts and stops'
         id: relay-http
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
-        env:
-          DB_NAME: boot_relay_http
-          ENDPOINT_REALTIME: http://127.0.0.1:9
-          ENDPOINT_REALTIME_PUBSUB: http://127.0.0.1:9
-          # The http publisher only parses this URL at construction; nothing dials it during boot.
-          ENDPOINT_OUTBOX: http://127.0.0.1:9/outbox
-        run: timeout -k 5 170 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" http
-
-      # Why realtime-init must run before the server starts: README.md § Notes.
-      - name: 'Check: server becomes ready'
-        id: server
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 4
         env:
-          PORT: 8080
-        run: |
-          set -euo pipefail
-          echo '== Initialize the Realtime Delivery store and topic'
-          timeout -k 5 50 go run ./cmd/ realtime-init
-          echo '== Boot the server'
-          timeout -k 5 170 go run ./scripts/app/app-boot-check
+          DB_NAME: boot_relay_http
+          # The http publisher only parses this URL at construction; nothing dials it during boot.
+          ENDPOINT_OUTBOX: http://127.0.0.1:9/outbox
+        run: timeout -s KILL 200 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" http
 
       # `skipped` and an empty outcome count as failures, so a check that produced no result cannot
       # leave the job green.
@@ -238,13 +236,13 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           RESULTS: |
+            server=${{ steps.server.outcome }}
             cmd-test=${{ steps.cmd-test.outcome }}
             job=${{ steps.job.outcome }}
             worker-args=${{ steps.worker-args.outcome }}
             worker=${{ steps.worker.outcome }}
             relay-realtime=${{ steps.relay-realtime.outcome }}
             relay-http=${{ steps.relay-http.outcome }}
-            server=${{ steps.server.outcome }}
         run: |
           set -euo pipefail
           failed=0
