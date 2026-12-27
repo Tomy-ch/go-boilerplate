@@ -40,7 +40,7 @@ fx.Provide(
     workercontroller.NewState,
     provideQueueStatsCollector,           // queue depth / DLQ metrics collector
 )
-fx.Invoke(worker.ValidateShutdownGrace)   // startup guard: DrainTimeout < shutdown grace
+fx.Invoke(worker.ValidateShutdownGrace)   // startup guard: 0 < DrainTimeout < shutdown grace
 fx.Invoke(hook.RegisterWorkerHooks)
 fx.Invoke(queuemetrics.RegisterStatsCollector)
 ```

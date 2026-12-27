@@ -42,7 +42,7 @@ fx.Provide(
     workercontroller.NewState,
     provideQueueStatsCollector,           // queue depth / DLQ メトリクス収集器
 )
-fx.Invoke(worker.ValidateShutdownGrace)   // 起動時ガード: DrainTimeout < 停止猶予
+fx.Invoke(worker.ValidateShutdownGrace)   // 起動時ガード: 0 < DrainTimeout < 停止猶予
 fx.Invoke(hook.RegisterWorkerHooks)
 fx.Invoke(queuemetrics.RegisterStatsCollector)
 ```
