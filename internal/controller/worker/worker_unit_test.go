@@ -1673,6 +1673,31 @@ func Test_run_startHeartbeat(t *testing.T) {
 
 			assert.Equal(t, 0, f.ExtendCount("a"))
 		})
+
+		t.Run("周期の 2 倍の延長を要求する", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				var requested []time.Duration
+				mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+				mc.EXPECT().Extend(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ bw.Message, d time.Duration) error {
+						requested = append(requested, d)
+						return nil
+					},
+				)
+				set := baseSettings()
+				set.ExtendInterval = 10 * time.Second
+				w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+				r := newRun(newTestEngine(t, set, w), w)
+
+				stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
+				time.Sleep(15 * time.Second)
+				stop()
+
+				assert.Equal(t, []time.Duration{20 * time.Second}, requested)
+			})
+		})
 	})
 }
 
