@@ -57,28 +57,29 @@ check-migration-down-gap:
 # 汎用ターゲット（DB可変）
 # 使い方:
 #   make db-migrate-up DB=test
-#   make db-migrate-up-2 DB=prd   # 現在位置から 2 段だけ適用（相対ステップ数）
+#   make db-migrate-up-2 DB=local   # 現在位置から 2 段だけ適用（相対ステップ数）
 #   make db-migrate-down DB=local
 #   make db-seed DB=test
+# DB に渡せるのは、この checkout が所有する名前だけ。スロットの無い主 checkout なら local / test。
 # -------------------------------
 db-migrate-up: require-db-owner
 	@echo "🧱 マイグレーション: 最新版までアップグレードします... (database=$(DB))"
-	@$(call tool_run,go_tool_runner) make db-migrate-ci-up DB=$(DB)
+	@$(call require_owned_db,$(DB)); $(call tool_run,go_tool_runner) make db-migrate-ci-up DB=$(DB)
 	@echo "✅ 完了：全マイグレーション適用されました。 (database=$(DB))"
 
 db-migrate-up-%: require-db-owner
-	@steps=$* && \
+	@$(call require_owned_db,$(DB)); steps=$* && \
 	echo "🧱 マイグレーション: 現在位置から $$steps 段アップグレードします... (database=$(DB))" && \
 	$(call tool_run,go_tool_runner) make db-migrate-ci-up-$$steps DB=$(DB) && \
 	echo "✅ 完了：$$steps 段適用されました。 (database=$(DB))"
 
 db-migrate-down: require-db-owner
 	@echo "💥 マイグレーション: 初期状態までダウングレードします... (database=$(DB))"
-	@$(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
+	@$(call require_owned_db,$(DB)); $(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
 	@echo "✅ 完了：全マイグレーションダウングレードされました。 (database=$(DB))"
 
 db-migrate-down-%: require-db-owner
-	@steps=$* && \
+	@$(call require_owned_db,$(DB)); steps=$* && \
 	echo "💥 マイグレーション: 現在位置から $$steps 段ダウングレードします... (database=$(DB))" && \
 	$(call tool_run,go_tool_runner) make db-migrate-ci-down-$$steps DB=$(DB) && \
 	echo "✅ 完了：$$steps 段ダウングレードされました。 (database=$(DB))"
@@ -88,34 +89,35 @@ db-migrate-down-%: require-db-owner
 # 対象は所有している local 系データベース（主 checkout=local / 取得済み worktree=wt<N>_local）。
 # local 直書きに戻すと、取得済み worktree からでも主 checkout のデータベースを触れてしまう。
 # -------------------------------
-db-local-migrate-up: DB=$(DB_LOCAL)
-db-local-migrate-up: db-migrate-up
+db-local-migrate-up: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-migrate-up DB=$(DB_LOCAL)
 
-db-local-migrate-up-%: DB=$(DB_LOCAL)
-db-local-migrate-up-%: db-migrate-up-%
+db-local-migrate-up-%: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-migrate-up-$* DB=$(DB_LOCAL)
 
-db-local-migrate-down: DB=$(DB_LOCAL)
-db-local-migrate-down: db-migrate-down
+db-local-migrate-down: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-migrate-down DB=$(DB_LOCAL)
 
-db-local-migrate-down-%: DB=$(DB_LOCAL)
-db-local-migrate-down-%: db-migrate-down-%
+db-local-migrate-down-%: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-migrate-down-$* DB=$(DB_LOCAL)
 
 # -----TestDBに対してのMigrateエイリアス-----
 # 例: make db-test-migrate-up, make db-test-seed
 # -------------------------------
-db-test-migrate-up: DB=$(DB_TEST)
-db-test-migrate-up: db-migrate-up
+db-test-migrate-up: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-migrate-up DB=$(DB_TEST)
 
-db-test-migrate-up-%: DB=$(DB_TEST)
-db-test-migrate-up-%: db-migrate-up-%
+db-test-migrate-up-%: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-migrate-up-$* DB=$(DB_TEST)
 
-db-test-migrate-down: DB=$(DB_TEST)
-db-test-migrate-down: db-migrate-down
+db-test-migrate-down: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-migrate-down DB=$(DB_TEST)
 
-db-test-migrate-down-%: DB=$(DB_TEST)
-db-test-migrate-down-%: db-migrate-down-%
+db-test-migrate-down-%: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-migrate-down-$* DB=$(DB_TEST)
 
 # -----CI用ターゲット-----
+# down は DB の所有を確かめる。git の無いツールランナーへ渡す経路では、ホスト側の down が先に確かめている。
 db-migrate-ci-up:
 	go run ./cmd/ migrate-up --database $(DB)
 
@@ -123,7 +125,7 @@ db-migrate-ci-up-%:
 	go run ./cmd/ migrate-up --database $(DB) --steps $*
 
 db-migrate-ci-down-%:
-	go run ./cmd/ migrate-down --database $(DB) --steps $*
+	@$(call require_owned_db,$(DB),--allow-no-git); go run ./cmd/ migrate-down --database $(DB) --steps $*
 
 db-migrate-ci-down:
-	go run ./cmd/ migrate-down --database $(DB)
+	@$(call require_owned_db,$(DB),--allow-no-git); go run ./cmd/ migrate-down --database $(DB)

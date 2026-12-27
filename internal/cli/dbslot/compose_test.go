@@ -53,7 +53,7 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 		t.Run("app 層の profile を付け attach override は重ねずに down する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			out := stubDocker(t, 0)
 
-			require.NoError(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1"))
+			require.NoError(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1", false))
 
 			b, err := os.ReadFile(out) //nolint:gosec // テスト内の固定パス
 			require.NoError(t, err)
@@ -62,6 +62,17 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 			assert.Contains(t, string(b), "--profile development -f docker-compose.yaml down")
 			// override は down が参照しない。重ねると片付け経路が compose の補間の癖に依存する。
 			assert.NotContains(t, string(b), "docker-compose.attach.yaml")
+			assert.NotContains(t, string(b), "--rmi")
+		})
+
+		t.Run("イメージの削除を求められたら、ビルドしたイメージだけを消す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			out := stubDocker(t, 0)
+
+			require.NoError(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1", true))
+
+			b, err := os.ReadFile(out) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			assert.Contains(t, string(b), "--profile development -f docker-compose.yaml down --rmi local")
 		})
 	})
 
@@ -69,7 +80,7 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 		t.Run("down が実失敗（docker 非 0 終了）ならエラーを伝播する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			stubDocker(t, 1)
 
-			require.Error(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1"))
+			require.Error(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1", false))
 		})
 	})
 }

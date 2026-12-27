@@ -9,18 +9,24 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 )
+
+// stopTimeout は、台帳のロックを保持したまま app コンテナの停止を待つ上限です。
+const stopTimeout = 2 * time.Minute
 
 var (
 	// errNoFreeSlot は、空きスロットが無くリースできなかった場合のエラーです。
 	errNoFreeSlot = xerrors.New("no free slot; release one or raise GOBP_DB_POOL_MAX")
 	// errDeployEnvRefused は、deploy 系 env で DB スロット操作を拒否した場合のエラーです。
 	errDeployEnvRefused = xerrors.New("db-slot refuses to run outside a local/ci/test environment")
-	// errSlotChanged は、解放を待つ間に .gobp-db-slot の指すスロットが変わった場合のエラーです。
-	errSlotChanged = xerrors.New("the recorded slot changed while waiting for the lock; nothing was released")
+	// errSlotChanged は、ロックを待つ間に .gobp-db-slot の指すスロットか、その保持者が変わった場合のエラーです。
+	errSlotChanged = xerrors.New("the recorded slot changed while waiting for the lock; nothing was stopped or released")
+	// errStopTimeout は、app コンテナの停止が上限までに終わらなかった場合のエラーです。
+	errStopTimeout = xerrors.New("stopping the containers did not finish in time; run the same command again")
 	// errOwnLeaseInUse は、.gobp-db-slot に記録の無い自分のリースが使用中の場合のエラーです。
 	errOwnLeaseInUse = xerrors.New("this checkout already leases a slot that is in use but not recorded in .gobp-db-slot")
 	// errNoOwner は、リースの記録に持ち主が書かれていない場合のエラーです。
@@ -52,6 +58,8 @@ type Pool struct {
 	cfg   Config
 	out   io.Writer // 標準出力（.gobp-db-slot の内容・status 表）
 	logw  io.Writer // 進捗ログ（stderr）
+
+	stopTimeout time.Duration
 }
 
 type leaseStep struct {
@@ -62,7 +70,7 @@ type leaseStep struct {
 
 // NewPool は Pool を生成します。
 func NewPool(reg *Registry, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer) *Pool {
-	return &Pool{reg: reg, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw}
+	return &Pool{reg: reg, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw, stopTimeout: stopTimeout}
 }
 
 // Acquire は、スロットを取得または再利用し、共有 DB 上に自 worktree の DB を用意して .gobp-db-slot を書き出します。
@@ -97,7 +105,8 @@ func (p *Pool) Acquire(ctx context.Context) error {
 // 他の worktree が保持しているか、リースの記録も稼働中のコンテナも無ければ、.gobp-db-slot だけを消します。
 // 保持者を確かめられないとき、記録の無いスロットでコンテナが稼働中のとき、停止に失敗したときは、
 // リースと .gobp-db-slot を残してエラーを返します。
-func (p *Pool) Release(ctx context.Context) error {
+// removeImages なら、停止と同時に、そのスロットの app がビルドしたイメージも消します。
+func (p *Pool) Release(ctx context.Context, removeImages bool) error {
 	requested, ok, err := p.recordedSlot()
 	if err != nil {
 		return err
@@ -117,12 +126,51 @@ func (p *Pool) Release(ctx context.Context) error {
 	defer unlock()
 
 	// ロックを待つ間に別の番号へ取り直されていれば、解放の対象はもう無い。
-	return p.releaseRecorded(ctx, requested)
+	return p.releaseRecorded(ctx, requested, removeImages)
+}
+
+// Stop は、解決済みの値 v が指すこの checkout の app コンテナを停止します。スロットは解放しません。
+// この checkout が app のプロジェクトを所有しなければ、何も停止せず成功します。
+func (p *Pool) Stop(ctx context.Context, v Values) error {
+	if v.AppProject == "" {
+		p.logf("this worktree holds no slot, so it owns no app containers; nothing to stop")
+		return nil
+	}
+	if !v.SlotHeld {
+		return p.stopApp(ctx, v.AppProject, false)
+	}
+
+	if err := p.reg.EnsureDir(); err != nil {
+		return err
+	}
+	p.logf("stopping %s (waits while another checkout uses the pool)", v.AppProject)
+	unlock, err := p.reg.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	slot, ok, err := p.recordedSlot()
+	if err != nil {
+		return err
+	}
+	if !ok || serveProject(slot) != v.AppProject {
+		return xerrors.Wrap(errSlotChanged, v.AppProject)
+	}
+	owned, err := p.reg.OwnedBySelf(slot)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return xerrors.Wrap(errSlotChanged, v.AppProject)
+	}
+
+	return p.stopLeased(ctx, slot, false)
 }
 
 // releaseRecorded は、.gobp-db-slot が requested を指したままかを確かめ、保持者に応じて解放か後片付けをします。
 // Lock を保持して呼びます。
-func (p *Pool) releaseRecorded(ctx context.Context, requested int) error {
+func (p *Pool) releaseRecorded(ctx context.Context, requested int, removeImages bool) error {
 	slot, ok, err := p.recordedSlot()
 	if err != nil {
 		return err
@@ -137,7 +185,7 @@ func (p *Pool) releaseRecorded(ctx context.Context, requested int) error {
 	}
 	switch holder {
 	case HolderSelf:
-		return p.releaseOwned(ctx, slot)
+		return p.releaseOwned(ctx, slot, removeImages)
 	case HolderOther:
 		// app コンテナは現保持者のものなので、compose には触れない。
 		if err := p.removeSlotFile(); err != nil {
@@ -322,8 +370,33 @@ func (p *Pool) leasedToSelf(slot int) bool {
 	return err == nil && owned
 }
 
-func (p *Pool) releaseOwned(ctx context.Context, slot int) error {
-	if err := p.comp.DownServe(ctx, serveProject(slot)); err != nil {
+// stopLeased は、自 worktree が保持する slot の app コンテナを停止します。Lock を保持して呼びます。
+func (p *Pool) stopLeased(ctx context.Context, slot int, removeImages bool) error {
+	// 待つのを打ち切っても docker 側の停止は続き得る。その間に期限切れとして回収されないよう、先に期限を延ばす。
+	if err := p.reg.WriteMeta(slot); err != nil {
+		return err
+	}
+
+	return p.stopApp(ctx, serveProject(slot), removeImages)
+}
+
+func (p *Pool) stopApp(ctx context.Context, project string, removeImages bool) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, p.stopTimeout, errStopTimeout)
+	defer cancel()
+
+	if err := p.comp.DownServe(ctx, project, removeImages); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return xerrors.Wrap(cause, err.Error())
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+func (p *Pool) releaseOwned(ctx context.Context, slot int, removeImages bool) error {
+	if err := p.stopLeased(ctx, slot, removeImages); err != nil {
 		return xerrors.Wrap(err, fmt.Sprintf("failed to stop serve containers; slot %d is still leased", slot))
 	}
 	leftover, err := p.reg.Release(slot)

@@ -72,6 +72,20 @@ func writeSlot(t *testing.T, root, content string) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".gobp-db-slot"), []byte(content), filePerm))
 }
 
+// assertOwnsNothing は、所有者の居ない worktree に、共有の名前が 1 つも渡らないことを確かめます。
+func assertOwnsNothing(t *testing.T, got Values) {
+	t.Helper()
+
+	assert.False(t, got.SlotHeld)
+	assert.Empty(t, got.DBLocal)
+	assert.Empty(t, got.DBTest)
+	assert.Empty(t, got.SchemaGenDB)
+	assert.Empty(t, got.AppProject)
+	assert.Empty(t, got.RealtimeTableSuffix)
+	assert.Empty(t, got.RealtimeQueuePrefix)
+	assert.Empty(t, got.RealtimeTopic)
+}
+
 func TestResolver_Resolve(t *testing.T) {
 	t.Parallel()
 
@@ -110,10 +124,10 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.Equal(t, "--no-recreate", got.InfraNoRecreate)
 		})
 
-		t.Run("git 実行ファイルが無ければ判定せず素通りさせる", func(t *testing.T) {
+		t.Run("git 実行ファイルも .git も無ければ判定せず素通りさせる", func(t *testing.T) {
 			t.Parallel()
 
-			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed, hasGitEntry: true})
+			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
 
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
@@ -152,15 +166,14 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime-fanout-local", got.RealtimeTopic)
 		})
 
-		t.Run("スロット未取得のリンク worktree には生成用データベースを割り当てない", func(t *testing.T) {
+		t.Run("スロット未取得のリンク worktree には、主 checkout の名前を 1 つも割り当てない", func(t *testing.T) {
 			t.Parallel()
 
 			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
-			assert.False(t, got.SlotHeld)
-			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
+			assertOwnsNothing(t, got)
 		})
 
 		t.Run("スロット取得済みならスロットの値を所有データベース・プロジェクトとする", func(t *testing.T) {
@@ -228,7 +241,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime-fanout-local-wt3", got.RealtimeTopic)
 		})
 
-		t.Run("スロット番号が壊れていれば既定へ落とす", func(t *testing.T) {
+		t.Run("スロット番号が壊れたリンク worktree には、何も割り当てない", func(t *testing.T) {
 			t.Parallel()
 
 			root := filepath.Join(t.TempDir(), "go-boilerplate")
@@ -238,13 +251,10 @@ func TestResolver_Resolve(t *testing.T) {
 
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
-			assert.False(t, got.SlotHeld)
-			assert.Equal(t, "local", got.DBLocal)
-			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
-			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
+			assertOwnsNothing(t, got)
 		})
 
-		t.Run("リースを他 worktree に回収されていればスロット定義を無視して既定へ落とす", func(t *testing.T) {
+		t.Run("リースを他 worktree に回収されたリンク worktree には、何も割り当てない", func(t *testing.T) {
 			t.Parallel()
 
 			root := filepath.Join(t.TempDir(), "go-boilerplate")
@@ -255,17 +265,24 @@ func TestResolver_Resolve(t *testing.T) {
 
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
-			assert.False(t, got.SlotHeld)
-			assert.Equal(t, "local", got.DBLocal)
-			assert.Equal(t, "test", got.DBTest)
-			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
-			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
+			assertOwnsNothing(t, got)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("リポジトリなのに git 実行ファイルが無ければ、スロットを保持していても止める", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolver(t, root, probeStub{lookErr: errGitFailed, hasGitEntry: true})
+
+			_, err := r.Resolve(t.Context())
+			require.ErrorIs(t, err, errGitMissing)
+		})
 
 		t.Run("リポジトリなのに git が失敗したら判定不能として止める", func(t *testing.T) {
 			t.Parallel()
@@ -298,15 +315,15 @@ func TestResolver_RequireOwner(t *testing.T) {
 
 			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: ".git\n.git\n"})
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{}))
 		})
 
-		t.Run("ツールランナー内（git 不在）は素通りさせる", func(t *testing.T) {
+		t.Run("git も .git も無い場所は素通りさせる", func(t *testing.T) {
 			t.Parallel()
 
-			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed, hasGitEntry: true})
+			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{}))
 		})
 
 		t.Run("スロット取得済みのリンク worktree は素通りさせる", func(t *testing.T) {
@@ -316,7 +333,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{}))
 		})
 
 		t.Run("スロット取得済みの主 checkout は素通りさせる", func(t *testing.T) {
@@ -326,7 +343,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{}))
 		})
 
 		t.Run("リポジトリでない場所は、リースの無いスロット定義があっても素通りさせる", func(t *testing.T) {
@@ -336,20 +353,10 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolverWithLease(t, root, probeStub{dirsErr: errGitFailed}, nil)
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{}))
 		})
 
-		t.Run("ツールランナー内は、リースを確認できないスロット定義が見えても素通りさせる", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeSlot(t, root, slotFileContent)
-			r, _ := newResolverWithLease(t, root, probeStub{lookErr: errGitFailed, hasGitEntry: true}, nil)
-
-			require.NoError(t, r.RequireOwner(t.Context()))
-		})
-
-		t.Run("ツールランナー内は、リースを読み取れなくても素通りさせる", func(t *testing.T) {
+		t.Run("ツールランナー内は、許可があれば、リースを読み取れなくても素通りさせる", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -357,19 +364,53 @@ func TestResolver_RequireOwner(t *testing.T) {
 			r, _ := newResolverWithLease(t, root, probeStub{lookErr: errGitFailed, hasGitEntry: true},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
 
-			require.NoError(t, r.RequireOwner(t.Context()))
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("wt9_local"), AllowNoGit: true}))
+		})
+
+		t.Run("所有する DB 名を渡されたら通す", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: ".git\n.git\n"})
+
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("local"), Role: "local"}))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("リポジトリなのに git 実行ファイルが無ければ、スロットを保持していても止める", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolver(t, root, probeStub{lookErr: errGitFailed, hasGitEntry: true})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errGitMissing)
+		})
+
+		t.Run("git があれば、許可があっても所有しない DB 名を通さない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: ".git\n.git\n"})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("wt3_local"), AllowNoGit: true}), errForeignDatabase)
+		})
+
+		t.Run("空の DB 名は、git の無いコンテナの中でも通さない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new(""), AllowNoGit: true}), errEmptyDatabase)
+		})
+
 		t.Run("スロット未取得のリンク worktree は取得方法を案内して失敗させる", func(t *testing.T) {
 			t.Parallel()
 
 			r, out := newResolver(t, t.TempDir(), probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errNoDatabaseOwner)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errNoDatabaseOwner)
 			assert.Contains(t, out.String(), "所有するデータベースがありません")
 			assert.Contains(t, out.String(), "make slot-acquire")
 		})
@@ -382,7 +423,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			r, out := newResolverWithLease(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, nil }})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errNoDatabaseOwner)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errNoDatabaseOwner)
 			assert.Contains(t, out.String(), "回収されている")
 		})
 
@@ -393,7 +434,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"}, nil)
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errNoDatabaseOwner)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errNoDatabaseOwner)
 		})
 
 		t.Run("スロット定義に DB 名が無ければ所有者とみなさない", func(t *testing.T) {
@@ -403,7 +444,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "SLOT=3\n")
 			r, out := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errNoDatabaseOwner)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errNoDatabaseOwner)
 			assert.Contains(t, out.String(), "make slot-acquire")
 		})
 
@@ -412,7 +453,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 
 			r, _ := newResolver(t, t.TempDir(), probeStub{dirsErr: errGitFailed, hasGitEntry: true})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errGitLayoutUnreadable)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errGitLayoutUnreadable)
 		})
 
 		t.Run("リースを確認できなければ、未取得の案内ではなくそのエラーを返す", func(t *testing.T) {
@@ -423,7 +464,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errBoom)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errBoom)
 		})
 
 		t.Run("回収済みのスロット定義が残る主 checkout は、片付け方を案内して失敗させる", func(t *testing.T) {
@@ -434,7 +475,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			r, out := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, nil }})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
 			assert.Contains(t, out.String(), `"wt3_local" / "wt3_test"`)
 			assert.Contains(t, out.String(), "make slot-free")
 		})
@@ -446,7 +487,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "DB_NAME_TEST=wt3_test\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
 		})
 
 		t.Run("リースした番号と違う DB 名を指すスロット定義は失敗させる", func(t *testing.T) {
@@ -456,7 +497,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "SLOT=3\nDB_NAME_LOCAL=wt9_local\nDB_NAME_TEST=wt3_test\n")
 			r, _ := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
 		})
 
 		t.Run("test の DB 名が欠けたスロット定義は、共有の test へ落とさず失敗させる", func(t *testing.T) {
@@ -466,7 +507,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "SLOT=3\nDB_NAME_LOCAL=wt3_local\n")
 			r, out := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
 			assert.Contains(t, out.String(), `"wt3_local" / ""`)
 		})
 
@@ -477,7 +518,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "SLOT=3\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
 		})
 
 		t.Run("make だけが読み取れる書き方の DB 名は、既定値とみなさず失敗させる", func(t *testing.T) {
@@ -487,7 +528,112 @@ func TestResolver_RequireOwner(t *testing.T) {
 			writeSlot(t, root, "DB_NAME_LOCAL := wt3_local\nDB_NAME_TEST := wt3_test\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{}), errSlotFileMismatch)
+		})
+	})
+}
+
+func TestOwnerCheck_validate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何も指定しない確認を受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, OwnerCheck{}.validate())
+		})
+
+		t.Run("local と test の役割を受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, OwnerCheck{Database: new("x"), Role: "local"}.validate())
+			require.NoError(t, OwnerCheck{Database: new("x"), Role: "test"}.validate())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の DB 名を、省略とみなさず断る", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, OwnerCheck{Database: new("")}.validate(), errEmptyDatabase)
+		})
+
+		t.Run("未知の役割を断る", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, OwnerCheck{Database: new("x"), Role: "prd"}.validate(), errUnknownRole)
+		})
+	})
+}
+
+func TestResolver_requireOwned(t *testing.T) {
+	t.Parallel()
+
+	owned := Values{DBLocal: "wt3_local", DBTest: "wt3_test", SchemaGenDB: "gen_schema_wt3"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB 名の指定が無ければ確かめない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{})
+
+			require.NoError(t, r.requireOwned(OwnerCheck{}, owned))
+		})
+
+		t.Run("役割の指定が無ければ、所有する 3 つのどれでも通す", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{})
+
+			require.NoError(t, r.requireOwned(OwnerCheck{Database: new("wt3_local")}, owned))
+			require.NoError(t, r.requireOwned(OwnerCheck{Database: new("wt3_test")}, owned))
+			require.NoError(t, r.requireOwned(OwnerCheck{Database: new("gen_schema_wt3")}, owned))
+		})
+
+		t.Run("役割に合う DB を通す", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{})
+
+			require.NoError(t, r.requireOwned(OwnerCheck{Database: new("wt3_local"), Role: "local"}, owned))
+			require.NoError(t, r.requireOwned(OwnerCheck{Database: new("wt3_test"), Role: "test"}, owned))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("他の checkout の DB は、使える名前を示して断る", func(t *testing.T) {
+			t.Parallel()
+
+			r, out := newResolver(t, t.TempDir(), probeStub{})
+
+			require.ErrorIs(t, r.requireOwned(OwnerCheck{Database: new("local")}, owned), errForeignDatabase)
+			assert.Contains(t, out.String(), `"local" は、この checkout のものではない`)
+			assert.Contains(t, out.String(), "wt3_local")
+		})
+
+		t.Run("所有していても、役割の違う DB は断る", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{})
+
+			require.ErrorIs(t, r.requireOwned(OwnerCheck{Database: new("wt3_test"), Role: "local"}, owned), errForeignDatabase)
+			require.ErrorIs(t, r.requireOwned(OwnerCheck{Database: new("wt3_local"), Role: "test"}, owned), errForeignDatabase)
+		})
+
+		t.Run("所有する名前の後ろに続きがあれば断る", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{})
+
+			require.ErrorIs(t, r.requireOwned(OwnerCheck{Database: new("wt3_local x")}, owned), errForeignDatabase)
 		})
 	})
 }
@@ -982,7 +1128,13 @@ func TestRenderValues(t *testing.T) {
 			got := RenderValues(Values{Git: GitMainCheckout})
 
 			assert.Contains(t, got, "INFRA_NO_RECREATE : （渡さない）")
+			assert.Contains(t, got, "DB_LOCAL          : （なし）")
+			assert.Contains(t, got, "DB_TEST           : （なし）")
 			assert.Contains(t, got, "SCHEMA_GEN_DB     : （なし）")
+			assert.Contains(t, got, "APP_PROJECT       : （なし）")
+			assert.Contains(t, got, "REALTIME_TABLE    : （なし）")
+			assert.Contains(t, got, "REALTIME_QUEUE    : （なし）")
+			assert.Contains(t, got, "REALTIME_TOPIC    : （なし）")
 			assert.Contains(t, got, "slot held         : no")
 		})
 	})
@@ -1028,10 +1180,10 @@ func TestResolver_inspectGit(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("git 実行ファイルが無ければ GitUnavailable を返し失敗させない", func(t *testing.T) {
+		t.Run("git 実行ファイルも .git も無ければ GitUnavailable を返し失敗させない", func(t *testing.T) {
 			t.Parallel()
 
-			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed, hasGitEntry: true})
+			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
 
 			got, err := r.inspectGit(t.Context())
 			require.NoError(t, err)
@@ -1082,6 +1234,15 @@ func TestResolver_inspectGit(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("git 実行ファイルが無いのに .git が在れば、errGitMissing を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed, hasGitEntry: true})
+
+			_, err := r.inspectGit(t.Context())
+			require.ErrorIs(t, err, errGitMissing)
+		})
 
 		t.Run("git が失敗しても .git があれば素通りさせず失敗させる", func(t *testing.T) {
 			t.Parallel()

@@ -44,9 +44,12 @@ schema-gen-db: require-db-owner
 	@$(DB_SLOT_ENV); set -e; \
 		printf '%s\n' "$$SCHEMA_GEN_DB" | grep -qxE 'gen_schema(_wt[0-9]+)?' \
 			|| { echo "❌ 生成用のデータベースではないため、作り直しません: '$$SCHEMA_GEN_DB'" >&2; exit 1; }; \
+		go run ./cmd/ db-slot require-owner --db "$$SCHEMA_GEN_DB"; \
 		echo "🔄 生成用の使い捨てデータベースを migration から作り直します (database=$$SCHEMA_GEN_DB)..."; \
 		docker compose exec -T database psql -U postgres -v ON_ERROR_STOP=1 \
-			-c "DROP DATABASE IF EXISTS $$SCHEMA_GEN_DB" -c "CREATE DATABASE $$SCHEMA_GEN_DB TEMPLATE template0"; \
+			-c "DROP DATABASE IF EXISTS $$SCHEMA_GEN_DB" -c "CREATE DATABASE $$SCHEMA_GEN_DB TEMPLATE template0"
+	@# 上と行を分ける: $(MAKE) を含む行は make -n でも実行され、DROP まで本当に走る。
+	@$(DB_SLOT_ENV); set -e; : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
 		$(MAKE) db-ensure DB="$$SCHEMA_GEN_DB"; \
 		$(MAKE) db-migrate-up DB="$$SCHEMA_GEN_DB"
 
@@ -56,13 +59,12 @@ dump-schema: schema-gen-db
 		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
-# compose 初期化 SQL(docker/database/sql) と同じ拡張で使い捨てスキーマ DB をブートストラップする
-# （dbslot の PgxAdmin.SetupDatabase と等価）。timezone は DB コンテナの TZ 由来のクラスタ既定を
-# そのまま継承するため、ここでは設定しない。DB コンテナが起動している前提（gen-query と同じ）。
+# timezone は DB コンテナのクラスタ既定を継承するため、データベースごとには設定しない。
 db-ensure: require-db-owner
-	@docker compose exec -T database psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$(DB)'" | grep -q 1 \
-		|| docker compose exec -T database psql -U postgres -c "CREATE DATABASE $(DB)"
-	@docker compose exec -T database psql -U postgres -d $(DB) -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+	@$(call require_owned_db,$(DB)); \
+		docker compose exec -T database psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$(DB)'" | grep -q 1 \
+		|| docker compose exec -T database psql -U postgres -c "CREATE DATABASE $(DB)" || exit 1; \
+		docker compose exec -T database psql -U postgres -d $(DB) -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
 
 # ----CI用ターゲット-----
 dump-schema-ci:

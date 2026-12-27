@@ -83,9 +83,9 @@ app-up: require-db-owner
 	}
 
 serve-stop:
-	@$(DB_SLOT_ENV); echo "🛑 app コンテナを停止します... (project=$$APP_PROJECT)"
-	@$(COMPOSE_APP) down
-	@echo "✅ app コンテナを停止しました（共有インフラは稼働したままです）。"
+	@$(refuse_ignored_errors)echo "🛑 この checkout の app コンテナを停止します..."
+	@go run ./cmd/ db-slot stop
+	@echo "✅ この checkout の app コンテナは動いていません（共有インフラは稼働したままです）。"
 
 # tools profile は database / garage も含むため、INFRA_NO_RECREATE を落とすと make tools が
 # 共有インフラの再作成経路として残る（理由は infra-up 参照）。

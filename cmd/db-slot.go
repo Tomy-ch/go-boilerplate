@@ -29,22 +29,69 @@ const (
 func newDBSlotCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "db-slot",
-		Short: "worktree 並列開発用の DB スロットプールを操作します（acquire/release/heartbeat/status）。",
+		Short: "worktree 並列開発用の DB スロットプールを操作します（acquire/release/stop/heartbeat/status）。",
 	}
 	cmd.AddCommand(
 		newDBSlotSubCommand("acquire", "空きスロットをリースし共有 DB に自 worktree の DB を用意します。",
 			func(ctx context.Context, p *dbslot.Pool) error { return p.Acquire(ctx) }),
-		newDBSlotSubCommand("release", "保持中のスロットを解放します（serve コンテナ停止・DB は warm 保持）。",
-			func(ctx context.Context, p *dbslot.Pool) error { return p.Release(ctx) }),
+		newDBSlotReleaseCommand(),
+		newDBSlotStopCommand(),
 		newDBSlotSubCommand("heartbeat", "保持中スロットの heartbeat を更新します。",
 			func(_ context.Context, p *dbslot.Pool) error { return p.Heartbeat() }),
 		newDBSlotStatusCommand(),
-		// env の標準出力は make が eval するため出力先を分ける。require-owner の案内は stderr。
+		// make が eval するため、env の標準出力には KEY=VALUE だけを出す。
 		newDBSlotResolverCommand("env", "スロットから導かれる値を KEY=VALUE で出力します（make が eval します）。",
 			os.Stdout, func(ctx context.Context, r *dbslot.Resolver) error { return r.PrintEnv(ctx) }),
-		newDBSlotResolverCommand("require-owner", "自分が所有するデータベースがあることを検証します。",
-			os.Stderr, func(ctx context.Context, r *dbslot.Resolver) error { return r.RequireOwner(ctx) }),
+		newDBSlotRequireOwnerCommand(),
 	)
+	return cmd
+}
+
+func newDBSlotReleaseCommand() *cobra.Command {
+	var removeImages bool
+
+	cmd := newDBSlotSubCommand("release", "保持中のスロットを解放します（serve コンテナ停止・DB は warm 保持）。",
+		func(ctx context.Context, p *dbslot.Pool) error { return p.Release(ctx, removeImages) })
+	cmd.Flags().BoolVar(&removeImages, "remove-images", false, "停止した app がビルドしたイメージも消します")
+
+	return cmd
+}
+
+func newDBSlotStopCommand() *cobra.Command {
+	return newDBSlotSubCommand("stop", "この checkout の app コンテナを停止します（スロットは保持したまま）。",
+		func(ctx context.Context, p *dbslot.Pool) error {
+			resolver, err := newSlotResolver(os.Stderr)
+			if err != nil {
+				return err
+			}
+			values, err := resolver.Resolve(ctx)
+			if err != nil {
+				return err
+			}
+
+			return p.Stop(ctx, values)
+		})
+}
+
+func newDBSlotRequireOwnerCommand() *cobra.Command {
+	const dbFlag = "db"
+
+	var (
+		database string
+		check    dbslot.OwnerCheck
+	)
+
+	cmd := newDBSlotResolverCommand("require-owner", "自分が所有するデータベースがあることを検証します。",
+		os.Stderr, func(ctx context.Context, r *dbslot.Resolver) error { return r.RequireOwner(ctx, check) })
+	cmd.PreRun = func(c *cobra.Command, _ []string) {
+		if c.Flags().Changed(dbFlag) {
+			check.Database = &database
+		}
+	}
+	cmd.Flags().StringVar(&database, dbFlag, "", "所有しているべきデータベースの名前（空は拒否します）")
+	cmd.Flags().StringVar(&check.Role, "role", "", "--db の役割（local / test）。省略時は、所有するどれでもよい")
+	cmd.Flags().BoolVar(&check.AllowNoGit, "allow-no-git", false, "git の無いコンテナの中では、確かめずに通します")
+
 	return cmd
 }
 
@@ -53,6 +100,7 @@ func newDBSlotStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "スロットの占有状況と、自 checkout の解決済みの値を表示します。",
+		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			pool, err := newSlotPool()
 			if err != nil {
@@ -74,6 +122,7 @@ func newDBSlotResolverCommand(use, short string, out io.Writer, run func(context
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
+		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			resolver, err := newSlotResolver(out)
 			if err != nil {
@@ -88,6 +137,7 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
+		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			pool, err := newSlotPool()
 			if err != nil {

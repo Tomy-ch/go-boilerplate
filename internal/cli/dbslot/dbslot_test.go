@@ -170,7 +170,7 @@ func TestPool_Acquire(t *testing.T) {
 			pool, admin, comp := newMockPool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
-			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").DoAndReturn(func(context.Context, string) error {
+			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").DoAndReturn(func(context.Context, string, bool) error {
 				requireScanLocked(t, pool.reg)
 
 				return errBoom
@@ -747,13 +747,52 @@ func TestPool_Release(t *testing.T) {
 			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
 			expectIdle(admin, comp, "1")
 			expectSlotDBs(admin, "1")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
 			require.NoError(t, pool.Acquire(context.Background()))
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 
 			assert.NoFileExists(t, pool.slotFilePath())
 			assert.False(t, pool.reg.Exists(1))
+		})
+
+		t.Run("イメージの削除を求められたら、停止と一緒に消す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", true).Return(nil)
+
+			require.NoError(t, pool.Release(context.Background(), true))
+
+			assert.False(t, pool.reg.Exists(1))
+		})
+
+		t.Run("イメージの削除を求められても、他の worktree のスロットでは docker に触れない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
+			writeSlot(t, root, "SLOT=1\n")
+
+			require.NoError(t, pool.Release(context.Background(), true))
+
+			assert.True(t, pool.reg.Exists(1))
+			assert.NoFileExists(t, pool.slotFilePath())
+		})
+
+		t.Run("イメージの削除を求められても、記録の無いスロットでは稼働を確かめるだけにする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			writeSlot(t, root, "SLOT=1\n")
+			comp.EXPECT().RunningContainers(gomock.Any(), "gobp-wt-1").Return(0, nil)
+
+			require.NoError(t, pool.Release(context.Background(), true))
 		})
 
 		t.Run("スロット未保持なら何もしない", func(t *testing.T) {
@@ -761,7 +800,7 @@ func TestPool_Release(t *testing.T) {
 
 			pool, _, _, _, logbuf := newMockPoolWithRegistry(t, t.TempDir(), t.TempDir())
 
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 
 			assert.Contains(t, logbuf.String(), "no slot held by this worktree")
 		})
@@ -774,7 +813,7 @@ func TestPool_Release(t *testing.T) {
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().RunningContainers(gomock.Any(), "gobp-wt-1").Return(0, nil)
 
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 
 			assert.NoFileExists(t, pool.slotFilePath())
 		})
@@ -786,13 +825,13 @@ func TestPool_Release(t *testing.T) {
 			pool, _, comp := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").DoAndReturn(func(context.Context, string) error {
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
 				requireScanLocked(t, pool.reg)
 
 				return nil
 			})
 
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 		})
 
 		t.Run("停止に失敗した後の再実行は、停止からやり直して解放する", func(t *testing.T) {
@@ -802,11 +841,11 @@ func TestPool_Release(t *testing.T) {
 			pool, _, comp := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(errBoom)
-			require.ErrorIs(t, pool.Release(context.Background()), errBoom)
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(errBoom)
+			require.ErrorIs(t, pool.Release(context.Background(), false), errBoom)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 
 			assert.False(t, pool.reg.Exists(1))
 			assert.NoFileExists(t, pool.slotFilePath())
@@ -819,16 +858,16 @@ func TestPool_Release(t *testing.T) {
 			pool, _, comp := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").DoAndReturn(func(context.Context, string) error {
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
 				// 停止の間にファイルをディレクトリへ替え、リースの解放の後の削除だけを失敗させる。
 				return errors.Join(os.Remove(pool.slotFilePath()), os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
 			})
-			require.ErrorContains(t, pool.Release(context.Background()), "failed to delete .gobp-db-slot")
+			require.ErrorContains(t, pool.Release(context.Background(), false), "failed to delete .gobp-db-slot")
 			require.NoError(t, os.RemoveAll(pool.slotFilePath()))
 			writeSlot(t, root, "SLOT=1\n")
 			other := leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1, 0))
 
-			require.NoError(t, pool.Release(context.Background()))
+			require.NoError(t, pool.Release(context.Background(), false))
 
 			owned, err := other.OwnedBySelf(1)
 			require.NoError(t, err)
@@ -848,7 +887,7 @@ func TestPool_Release(t *testing.T) {
 			writeSlot(t, root, "SLOT=1\n")
 			blockScanLock(t, pool.reg)
 
-			require.ErrorContains(t, pool.Release(context.Background()), "failed to open scan lock")
+			require.ErrorContains(t, pool.Release(context.Background(), false), "failed to open scan lock")
 
 			assert.FileExists(t, pool.slotFilePath())
 			assert.True(t, pool.leasedToSelf(1))
@@ -861,7 +900,7 @@ func TestPool_Release(t *testing.T) {
 			pool, _, _ := newMockPool(t, root, "")
 			writeSlot(t, root, "SLOT=abc\n")
 
-			require.ErrorIs(t, pool.Release(context.Background()), errSlotFileBroken)
+			require.ErrorIs(t, pool.Release(context.Background(), false), errSlotFileBroken)
 
 			assert.FileExists(t, pool.slotFilePath())
 		})
@@ -881,10 +920,244 @@ func TestPool_Release(t *testing.T) {
 				return len(p), nil
 			})
 
-			require.ErrorIs(t, pool.Release(context.Background()), errSlotChanged)
+			require.ErrorIs(t, pool.Release(context.Background(), false), errSlotChanged)
 
 			assert.True(t, pool.leasedToSelf(1))
 			assert.True(t, pool.leasedToSelf(2))
+		})
+	})
+}
+
+func TestPool_Stop(t *testing.T) {
+	t.Parallel()
+
+	leased := Values{SlotHeld: true, AppProject: "gobp-wt-1"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保持するスロットの app を、ロックの中で停止し、リースは残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
+				requireScanLocked(t, pool.reg)
+
+				return nil
+			})
+
+			require.NoError(t, pool.Stop(context.Background(), leased))
+
+			assert.True(t, pool.leasedToSelf(1))
+			assert.FileExists(t, pool.slotFilePath())
+		})
+
+		t.Run("スロットの無い主 checkout は、自分のプロジェクトを停止する", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).Return(nil)
+
+			require.NoError(t, pool.Stop(context.Background(), Values{AppProject: "gobp-app-x"}))
+		})
+
+		t.Run("プロジェクトを所有しない worktree は、何も停止しない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _, _, logbuf := newMockPoolWithRegistry(t, t.TempDir(), t.TempDir())
+
+			require.NoError(t, pool.Stop(context.Background(), Values{}))
+
+			assert.Contains(t, logbuf.String(), "nothing to stop")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを待つ間に他の worktree が取ったスロットの app は、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
+			writeSlot(t, root, "SLOT=1\n")
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
+		})
+
+		t.Run("ロックを待つ間に解放されていれば、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newMockPool(t, t.TempDir(), "")
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
+		})
+
+		t.Run("ロックを待つ間に別の番号へ取り直されていれば、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 2, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=2\n")
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
+		})
+
+		t.Run("保持者を読み取れなければ、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			breakMeta(t, pool.reg, 1)
+			writeSlot(t, root, "SLOT=1\n")
+
+			require.ErrorContains(t, pool.Stop(context.Background(), leased), "cannot tell who holds slot 1")
+		})
+
+		t.Run(".gobp-db-slot の番号が壊れていれば、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			writeSlot(t, root, "SLOT=abc\n")
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotFileBroken)
+		})
+
+		t.Run("ロックを取れなければ、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newMockPool(t, t.TempDir(), "")
+			blockScanLock(t, pool.reg)
+
+			require.ErrorContains(t, pool.Stop(context.Background(), leased), "failed to open scan lock")
+		})
+
+		t.Run("台帳のディレクトリが symlink なら、停止せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			link := filepath.Join(t.TempDir(), "pool")
+			require.NoError(t, os.Symlink(t.TempDir(), link))
+			pool, _, _, _, _ := newMockPoolWithRegistry(t, t.TempDir(), link)
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errPoolDirSymlink)
+		})
+	})
+}
+
+func TestPool_stopLeased(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止を始める前に、リースの期限を延ばす", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", true).DoAndReturn(func(context.Context, string, bool) error {
+				m, ok := pool.reg.ReadMeta(1)
+				require.True(t, ok)
+				assert.Equal(t, time.Unix(1_000_000, 0).UTC(), m.Heartbeat.UTC())
+
+				return nil
+			})
+
+			require.NoError(t, pool.stopLeased(context.Background(), 1, true))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を延ばせなければ、停止を始めない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newMockPool(t, t.TempDir(), "")
+
+			require.Error(t, pool.stopLeased(context.Background(), 1, false))
+		})
+
+		t.Run("期限切れのスロットで停止を打ち切っても、ほかの worktree は回収できない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			pool.stopTimeout = time.Millisecond
+			other := NewRegistry(pool.reg.dir, "/w/other", "b", 30*time.Minute, 8, func() time.Time { return time.Unix(1_000_001, 0) })
+			require.True(t, other.IsStale(1))
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				<-ctx.Done()
+
+				return errBoom
+			})
+
+			require.ErrorIs(t, pool.stopLeased(context.Background(), 1, false), errStopTimeout)
+
+			assert.False(t, other.IsStale(1))
+			assert.True(t, pool.leasedToSelf(1))
+		})
+	})
+}
+
+func TestPool_stopApp(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限を付けて、指定のプロジェクトを停止する", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", true).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				deadline, ok := ctx.Deadline()
+				assert.True(t, ok)
+				assert.LessOrEqual(t, time.Until(deadline), 2*time.Minute)
+
+				return nil
+			})
+
+			require.NoError(t, pool.stopApp(context.Background(), "gobp-app-x", true))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限に達したら、停止の失敗とは別のエラーと元の原因を返す", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			pool.stopTimeout = time.Millisecond
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				<-ctx.Done()
+
+				return errBoom
+			})
+
+			err := pool.stopApp(context.Background(), "gobp-app-x", false)
+			require.ErrorIs(t, err, errStopTimeout)
+			require.ErrorContains(t, err, "boom")
+		})
+
+		t.Run("上限の前の失敗は、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).Return(errBoom)
+
+			err := pool.stopApp(context.Background(), "gobp-app-x", false)
+			require.ErrorIs(t, err, errBoom)
+			require.NotErrorIs(t, err, errStopTimeout)
 		})
 	})
 }
@@ -903,7 +1176,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			other := leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
 			writeSlot(t, root, "SLOT=1\n")
 
-			require.NoError(t, pool.releaseRecorded(context.Background(), 1))
+			require.NoError(t, pool.releaseRecorded(context.Background(), 1, false))
 
 			owned, err := other.OwnedBySelf(1)
 			require.NoError(t, err)
@@ -924,7 +1197,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			leaseAt(t, pool.reg.dir, root, 2, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=2\n")
 
-			require.ErrorIs(t, pool.releaseRecorded(context.Background(), 1), errSlotChanged)
+			require.ErrorIs(t, pool.releaseRecorded(context.Background(), 1, false), errSlotChanged)
 
 			assert.FileExists(t, pool.slotFilePath())
 			assert.True(t, pool.leasedToSelf(2))
@@ -938,7 +1211,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			breakMeta(t, pool.reg, 1)
 			writeSlot(t, root, "SLOT=1\n")
 
-			require.ErrorContains(t, pool.releaseRecorded(context.Background(), 1), "cannot tell who holds slot 1")
+			require.ErrorContains(t, pool.releaseRecorded(context.Background(), 1, false), "cannot tell who holds slot 1")
 
 			assert.FileExists(t, pool.slotFilePath())
 			assert.True(t, pool.reg.Exists(1))
@@ -951,7 +1224,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			pool, _, _ := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 
-			require.ErrorIs(t, pool.releaseRecorded(context.Background(), 1), errSlotChanged)
+			require.ErrorIs(t, pool.releaseRecorded(context.Background(), 1, false), errSlotChanged)
 
 			assert.True(t, pool.leasedToSelf(1))
 		})
@@ -964,7 +1237,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			require.NoError(t, os.Mkdir(pool.slotFilePath(), dirPerm))
 
-			require.ErrorContains(t, pool.releaseRecorded(context.Background(), 1), "failed to read .gobp-db-slot")
+			require.ErrorContains(t, pool.releaseRecorded(context.Background(), 1, false), "failed to read .gobp-db-slot")
 
 			assert.True(t, pool.leasedToSelf(1))
 		})
@@ -984,9 +1257,9 @@ func TestPool_releaseOwned(t *testing.T) {
 			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
-			require.NoError(t, pool.releaseOwned(context.Background(), 1))
+			require.NoError(t, pool.releaseOwned(context.Background(), 1, false))
 
 			assert.False(t, pool.reg.Exists(1))
 			assert.NoFileExists(t, pool.slotFilePath())
@@ -1002,9 +1275,9 @@ func TestPool_releaseOwned(t *testing.T) {
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			lockUndeletable(t, pool.reg, 1)
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
-			require.NoError(t, pool.releaseOwned(context.Background(), 1))
+			require.NoError(t, pool.releaseOwned(context.Background(), 1, false))
 
 			assert.NoFileExists(t, pool.slotFilePath())
 			assert.Contains(t, logbuf.String(), "could not be deleted")
@@ -1021,24 +1294,23 @@ func TestPool_releaseOwned(t *testing.T) {
 			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(errBoom)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(errBoom)
 
-			require.ErrorIs(t, pool.releaseOwned(context.Background(), 1), errBoom)
+			require.ErrorIs(t, pool.releaseOwned(context.Background(), 1, false), errBoom)
 
 			assert.True(t, pool.leasedToSelf(1))
 			assert.FileExists(t, pool.slotFilePath())
 			assert.NotContains(t, logbuf.String(), "released slot")
 		})
 
-		t.Run("リースのロックが見つからなければ、.gobp-db-slot を残してエラーを返す", func(t *testing.T) {
+		t.Run("リースのロックが見つからなければ、停止せず、.gobp-db-slot を残してエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, comp := newMockPool(t, root, "")
+			pool, _, _ := newMockPool(t, root, "")
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
 
-			require.ErrorContains(t, pool.releaseOwned(context.Background(), 1), "failed to remove slot lock")
+			require.Error(t, pool.releaseOwned(context.Background(), 1, false))
 
 			assert.FileExists(t, pool.slotFilePath())
 		})
@@ -1050,12 +1322,32 @@ func TestPool_releaseOwned(t *testing.T) {
 			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			require.NoError(t, os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
-			require.ErrorContains(t, pool.releaseOwned(context.Background(), 1), "failed to delete .gobp-db-slot")
+			require.ErrorContains(t, pool.releaseOwned(context.Background(), 1, false), "failed to delete .gobp-db-slot")
 
 			assert.False(t, pool.reg.Exists(1))
 			assert.NotContains(t, logbuf.String(), "released slot")
+		})
+
+		t.Run("停止が上限に達したら、リースと .gobp-db-slot を残してエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			pool.stopTimeout = time.Millisecond
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				<-ctx.Done()
+
+				return errBoom
+			})
+
+			require.ErrorIs(t, pool.releaseOwned(context.Background(), 1, false), errStopTimeout)
+
+			assert.True(t, pool.leasedToSelf(1))
+			assert.FileExists(t, pool.slotFilePath())
 		})
 
 		t.Run("リースのロックを動かせなければ、リースも .gobp-db-slot も残し、解放したと言わない", func(t *testing.T) {
@@ -1067,9 +1359,9 @@ func TestPool_releaseOwned(t *testing.T) {
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			freezeDir(t, pool.reg.dir)
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1").Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
 
-			require.ErrorContains(t, pool.releaseOwned(context.Background(), 1), "failed to remove slot lock")
+			require.ErrorContains(t, pool.releaseOwned(context.Background(), 1, false), "failed to remove slot lock")
 
 			assert.True(t, pool.leasedToSelf(1))
 			assert.FileExists(t, pool.slotFilePath())

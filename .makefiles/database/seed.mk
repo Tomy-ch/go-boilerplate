@@ -14,7 +14,7 @@
 # ツールランナーは env/.env（2010 固定）を読むため、db-slot が導いた値を明示的に渡す。
 db-seed: require-db-owner
 	@echo "🌱 データベースにシードデータを投入します... (database=$(DB))"
-	@$(DB_SLOT_ENV); $(call tool_run,go_tool_runner,-e AUTH_ISSUER="$$AUTH_ISSUER") make db-seed-ci DB=$(DB)
+	@$(call require_owned_db,$(DB)); $(DB_SLOT_ENV); $(call tool_run,go_tool_runner,-e AUTH_ISSUER="$$AUTH_ISSUER") make db-seed-ci DB=$(DB)
 	@echo "✅ シードデータの投入が完了しました。 (database=$(DB))"
 
 # -----CI用ターゲット-----
@@ -24,9 +24,9 @@ db-seed-ci:
 	go run ./cmd/ db-seed --database $(DB)
 
 # -----LocalDBに対してのシードデータ投入エイリアス-----
-db-local-seed: DB=$(DB_LOCAL)
-db-local-seed: db-seed
+db-local-seed: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-seed DB=$(DB_LOCAL)
 
 # -----TestDBに対してのシードデータ投入エイリアス-----
-db-test-seed: DB=$(DB_TEST)
-db-test-seed: db-seed
+db-test-seed: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-seed DB=$(DB_TEST)
