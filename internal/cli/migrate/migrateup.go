@@ -12,6 +12,7 @@ import (
 
 // MigrateUpRun は、データベースマイグレーションを Up 方向に適用します。
 // steps=0 なら全マイグレーションを適用し、正数なら段数分だけ適用します。steps が負の場合はエラーを返します。既に最新の場合（ErrNoChange）は成功扱いです。
+// 取得した Migrator は ErrLockTimeout の場合を除き閉じます。Close の失敗はログに記録し、マイグレーションの結果を返します。
 func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator MigratorFactory) error {
 	ctx := context.Background()
 
@@ -34,11 +35,13 @@ func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator
 	} else {
 		logger.Named("migrateUpRun").Info(ctx, "running migration up steps", logging.Int("steps", steps))
 	}
-	if err := executeMigrateUp(m, steps); err != nil {
+	runErr := executeMigrateUp(m, steps)
+	closeMigrator(ctx, logger.Named("migrateUpRun.closeMigrator"), m, runErr)
+	if runErr != nil {
 		logger.Named("migrateUpRun.executeMigrateUp").Error(ctx, "migration failed",
-			logging.Error(logging.ErrorKey, err),
+			logging.Error(logging.ErrorKey, runErr),
 		)
-		return err
+		return runErr
 	}
 	logger.Named("migrateUpRun").Info(ctx, "✅ migration completed")
 

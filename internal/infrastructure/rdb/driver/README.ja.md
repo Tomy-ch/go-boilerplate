@@ -45,8 +45,10 @@ func NewTracedDB(..., tracer pgx.QueryTracer) (DatabaseDriver, error) // クエ�
 ```
 
 `NewTracedDB` はアプリ本体（DI）が利用し、pgx クエリトレーサーを `poolCfg.ConnConfig.Tracer`
-に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（マイグレーション /
-シード等）のために残しています。
+に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（seed コマンドと
+テストキット）のために残しています。マイグレーションコマンドはこのプールを使いません。同じ接続 URL
+（`DSNWithTimeZone`）から、golang-migrate の pgx v5 ドライバーで専用の接続を開きます。DSN の組み立ては
+このパッケージが受け持ち、マイグレーション用の接続のライフサイクルはマイグレーションコマンドが受け持ちます。
 
 処理内容:
 
@@ -158,9 +160,9 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 
 ### トランザクション cleanup タイムアウト
 
-rollback / commit 実行時は、リクエストの `context` がキャンセルされていても cleanup を必ず試行する必要があります。
+rollback は、リクエストの `context` がキャンセルされていても必ず試行する必要があります。
 
-そのため、以下のパターンを採用しています。
+そのため、rollback は以下のパターンを採用しています。
 
 ```go
 context.WithTimeout(
@@ -174,7 +176,7 @@ context.WithTimeout(
 cleanup は **リクエストライフサイクルに依存してはいけません**。
 
 - リクエストがキャンセル（timeout / client 切断）された場合、元の `ctx` をそのまま使うと次が起きます:
-  - rollback / commit がキャンセルされる
+  - rollback がキャンセルされる
   - トランザクションが開いたまま残る
   - connection が pool へ返らない
 
@@ -185,9 +187,11 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 > cleanup は「成功させること」ではなく「安全に試みること」が重要です。
 
+commit は cleanup ではありません。リクエストの `context` そのもので実行されるため、リクエストのキャンセルで中断され得ます。
+
 #### cleanupTimeout について
 
-- rollback / commit に許可する最大時間
+- rollback に許可する最大時間
 - 現在は `5秒` に固定
 
 この値は **ビジネス設定ではなくインフラ保護のためのセーフティ値** です。
