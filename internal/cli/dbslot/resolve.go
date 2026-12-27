@@ -2,11 +2,14 @@ package dbslot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +35,9 @@ const (
 
 	defaultSchemaGenDB = "gen_schema"
 
+	// slotFileName は、取得したスロットを checkout のルートに記録するファイルの名前です。
+	slotFileName = ".gobp-db-slot"
+
 	// noRecreateFlag は、共有インフラの稼働中コンテナを作り直させない compose のフラグです。
 	noRecreateFlag = "--no-recreate"
 
@@ -54,6 +60,16 @@ var (
 
 	// errNoDatabaseOwner は、リンク worktree がスロットを取得しておらず所有データベースが無いことを表します。
 	errNoDatabaseOwner = xerrors.New("this worktree owns no database; run `make slot-acquire`")
+
+	// errSlotFileMismatch は、.gobp-db-slot の DB 名が、この checkout のリースと食い違うことを表します。
+	errSlotFileMismatch = xerrors.New(
+		".gobp-db-slot names databases this checkout does not lease; run `make slot-acquire`, or `make slot-free` to drop it",
+	)
+
+	// gitRedirects は、呼び出し元の環境にあると、root ではない別のリポジトリを git に見せる変数です。
+	gitRedirects = []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_PREFIX",
+	}
 )
 
 // GitContext は、この checkout がどの git 文脈にあるかを表します。
@@ -74,7 +90,8 @@ type GitProbe struct {
 // ファイルの存在が所有の証明にならない理由は README.md「Slot file」）。
 type LeaseProbe struct {
 	// OwnedBySelf は、そのスロットのリースを自 worktree が保持しているかを返します。
-	OwnedBySelf func(slot int) bool
+	// 確認できなければエラーを返します。
+	OwnedBySelf func(slot int) (bool, error)
 }
 
 // Values は、スロットから導かれる解決済みの値です
@@ -139,7 +156,8 @@ func NewResolver(cfg Config, probe *GitProbe, lease *LeaseProbe, out io.Writer) 
 }
 
 // Resolve は、git 文脈と .gobp-db-slot から解決済みの値を組み立てます。
-// git リポジトリなのに構成を読めなかった場合だけエラーにします（inspectGit を参照）。
+// git の構成・スロット定義・リースのどれかが在るのに読めなかった場合はエラーにします。未取得とみなすと、
+// 主 checkout の資源名を返してしまうためです。
 func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 	gitCtx, err := r.inspectGit(ctx)
 	if err != nil {
@@ -161,7 +179,11 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 
 	// リースを保持しているスロットの値だけを、その番号から導く
 	// （.gobp-db-slot の他フィールドを読まない理由は README.md「Resolved values」）。
-	if slot, held := r.heldSlot(); held {
+	slot, held, err := r.heldSlot()
+	if err != nil {
+		return Values{}, err
+	}
+	if held {
 		num := strconv.Itoa(slot)
 		values.SlotHeld = true
 		values.DBLocal = dbLocal(slot)
@@ -186,8 +208,9 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 	return values, nil
 }
 
-// RequireOwner は、所有データベースを持たない状態（リンク worktree かつスロット未取得）を
-// 検出してエラーにします。主 checkout・ツールランナー内・CI は素通りします。
+// RequireOwner は、この checkout が触ってよいデータベースを持たない状態を検出してエラーにします。
+// リンク worktree でスロットを保持していない場合と、.gobp-db-slot の DB 名がリースと食い違う場合です。
+// ツールランナー内と、スロット定義の無い主 checkout・CI は素通りします。
 //
 // 判定は三値です。「git 実行ファイルが無い」「リポジトリでない」は素通り、
 // 「リポジトリなのに読めない」は失敗（理由は docs/maintenance/db-worktree-pool.md）。
@@ -197,17 +220,47 @@ func (r *Resolver) RequireOwner(ctx context.Context) error {
 		return err
 	}
 
-	if values.Git != GitLinkedWorktree || values.SlotHeld {
+	if values.Git == GitUnavailable || values.Git == GitNoRepository {
 		return nil
 	}
 
-	_, _ = fmt.Fprint(r.out, "❌ この worktree は DB スロットを取得していない（または取得したスロットが\n"+
-		"   他 worktree に回収されている）ため、所有するデータベースがありません。\n"+
-		"   1 つのデータベースを複数の checkout から触らないよう、既定の local / test へは\n"+
-		"   フォールバックしません。\n"+
-		"   → make slot-acquire でスロットを取得してください（make slot-status で空きを確認）。\n")
+	if values.Git == GitLinkedWorktree && !values.SlotHeld {
+		_, _ = fmt.Fprint(r.out, "❌ この worktree は DB スロットを取得していない（または取得したスロットが\n"+
+			"   他 worktree に回収されている）ため、所有するデータベースがありません。\n"+
+			"   1 つのデータベースを複数の checkout から触らないよう、既定の local / test へは\n"+
+			"   フォールバックしません。\n"+
+			"   → make slot-acquire でスロットを取得してください（make slot-status で空きを確認）。\n")
 
-	return errNoDatabaseOwner
+		return errNoDatabaseOwner
+	}
+
+	dbLocal, dbTest, err := r.makeDatabases()
+	if err != nil {
+		return err
+	}
+
+	if dbLocal != values.DBLocal || dbTest != values.DBTest {
+		_, _ = fmt.Fprintf(r.out, "❌ .gobp-db-slot の指すデータベース（%s / %s）が、この checkout の所有する\n"+
+			"   データベース（%s / %s）と違います。スロットが他 worktree に回収されたか、\n"+
+			"   ファイルが壊れています。\n"+
+			"   → make slot-acquire で取り直すか、スロットが要らなければ make slot-free で\n"+
+			"     ファイルを片付けてください。\n", dbLocal, dbTest, values.DBLocal, values.DBTest)
+
+		return errSlotFileMismatch
+	}
+
+	return nil
+}
+
+// makeDatabases は、make が .gobp-db-slot から決める DB 名（.makefiles/database/pool.mk の
+// DB_LOCAL / DB_TEST）を、local、test の順に返します。
+func (r *Resolver) makeDatabases() (string, string, error) {
+	slot, err := readSlotFile(filepath.Join(r.cfg.Root, slotFileName))
+	if err != nil {
+		return "", "", err
+	}
+
+	return orDefault(slot["DB_NAME_LOCAL"], defaultDBLocal), orDefault(slot["DB_NAME_TEST"], defaultDBTest), nil
 }
 
 // PrintEnv は、make のレシピが eval して読む KEY=VALUE を出力します。
@@ -236,19 +289,24 @@ func (r *Resolver) PrintValues(ctx context.Context) error {
 }
 
 // heldSlot は、.gobp-db-slot が宣言するスロットのうち、自 worktree がリースを保持しているものを返します。
-// 宣言が壊れている（スロット番号や DB 名が読めない）場合と、リースを確認できない場合は保持なしとします。
-func (r *Resolver) heldSlot() (int, bool) {
-	slot := readSlotFile(filepath.Join(r.cfg.Root, ".gobp-db-slot"))
-	if slot["DB_NAME_LOCAL"] == "" || r.lease.OwnedBySelf == nil {
-		return 0, false
-	}
-
-	n, err := strconv.Atoi(slot["SLOT"])
+// 宣言が壊れている（スロット番号や DB 名が無い）場合と、リースの判定点が無い場合は保持なしとします。
+func (r *Resolver) heldSlot() (int, bool, error) {
+	slot, err := readSlotFile(filepath.Join(r.cfg.Root, slotFileName))
 	if err != nil {
-		return 0, false
+		return 0, false, err
+	}
+	if slot["DB_NAME_LOCAL"] == "" || r.lease.OwnedBySelf == nil {
+		return 0, false, nil
 	}
 
-	return n, r.lease.OwnedBySelf(n)
+	n, ok := slotNumber(slot)
+	if !ok {
+		return 0, false, nil
+	}
+
+	held, err := r.lease.OwnedBySelf(n)
+
+	return n, held, err
 }
 
 // inspectGit は、git 文脈を判定します。
@@ -343,12 +401,22 @@ func realGitProbe() GitProbe {
 		GitDirs: func(ctx context.Context, root string) (string, error) {
 			cmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-dir", "--git-common-dir")
 			cmd.Dir = root
+			cmd.Env = withoutGitRedirects(os.Environ())
 			out, err := cmd.Output()
 
 			return string(out), err
 		},
 		HasGitEntry: hasGitEntry,
 	}
+}
+
+// withoutGitRedirects は、environ から gitRedirects を除いた複製を返します。
+func withoutGitRedirects(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+
+		return slices.Contains(gitRedirects, name)
+	})
 }
 
 // hasGitEntry は、dir か その祖先に .git（ディレクトリ、またはリンク worktree の .git ファイル）が
@@ -370,12 +438,15 @@ func hasGitEntry(dir string) bool {
 
 // readSlotFile は、.gobp-db-slot の KEY=VALUE を読み取ります。
 // ファイルが無い状態は「スロット未取得」という正常な状態なので、空の map を返します。
-func readSlotFile(path string) map[string]string {
+func readSlotFile(path string) (map[string]string, error) {
 	values := make(map[string]string)
 
 	b, err := os.ReadFile(path) //nolint:gosec // 読むのは自 worktree の .gobp-db-slot のみ
+	if errors.Is(err, fs.ErrNotExist) {
+		return values, nil
+	}
 	if err != nil {
-		return values
+		return nil, xerrors.Wrap(err, "failed to read "+slotFileName)
 	}
 
 	for line := range strings.SplitSeq(string(b), "\n") {
@@ -387,7 +458,14 @@ func readSlotFile(path string) map[string]string {
 		values[key] = value
 	}
 
-	return values
+	return values, nil
+}
+
+// slotNumber は、.gobp-db-slot の内容からスロット番号を返します（読み取れなければ ok=false）。
+func slotNumber(values map[string]string) (int, bool) {
+	n, err := strconv.Atoi(values["SLOT"])
+
+	return n, err == nil
 }
 
 // mockAuthIssuer は、mock 認証サーバーのホスト公開ポートから issuer URL を組み立てます。

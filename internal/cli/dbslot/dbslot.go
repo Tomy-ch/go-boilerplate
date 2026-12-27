@@ -2,12 +2,13 @@ package dbslot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
@@ -18,6 +19,12 @@ var (
 	errNoFreeSlot = xerrors.New("no free slot; release one or raise GOBP_DB_POOL_MAX")
 	// errDeployEnvRefused は、deploy 系 env で DB スロット操作を拒否した場合のエラーです。
 	errDeployEnvRefused = xerrors.New("db-slot refuses to run outside a local/ci/test environment")
+	// errSlotChanged は、解放を待つ間に .gobp-db-slot の指すスロットが変わった場合のエラーです。
+	errSlotChanged = xerrors.New("the recorded slot changed while waiting for the lock; nothing was released")
+	// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
+	errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
+	// errUnleasedServeRunning は、リースの記録が無いスロットで app コンテナが動いている場合のエラーです。
+	errUnleasedServeRunning = xerrors.New("containers are running for a slot with no lease on record; not stopping them")
 )
 
 // Config は、Pool の振る舞いを決めるパラメータです。
@@ -43,6 +50,13 @@ type Pool struct {
 	logw  io.Writer // 進捗ログ（stderr）
 }
 
+// leaseStep は、スロットの選び方の 1 段です。want に当てはまるスロットを take で取ります。
+type leaseStep struct {
+	verb string // ログに出す取り方
+	want func(slot int) bool
+	take func(slot int) (bool, error)
+}
+
 // NewPool は Pool を生成します。
 func NewPool(reg *Registry, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer) *Pool {
 	return &Pool{reg: reg, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw}
@@ -60,87 +74,99 @@ func (p *Pool) Acquire(ctx context.Context) error {
 		return err
 	}
 
-	// 既に自分が保持するスロットがあれば heartbeat 更新して再利用（冪等）。
-	if slot, ok := p.heldSlot(); ok && p.reg.OwnedBySelf(slot) {
-		return p.finishAcquire(ctx, slot, "reuse")
-	}
-
-	// flock で走査を直列化し二重リースを防ぐ。
+	// 所有の確認から meta の書き込みまでを flock で直列化し、二重リースと、回収後の持ち主の上書きを防ぐ。
 	unlock, err := p.reg.Lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
-		switch {
-		case p.reg.TryAcquireFresh(slot):
-		case p.reg.IsStale(slot):
-			// DB を作り直す前に serve 中でないことを確かめる
-			// （起動中でも stale になる理由は docs/maintenance/db-worktree-pool.md）。
-			busy, err := p.slotInUse(ctx, slot)
-			if err != nil {
-				return err
-			}
-			if busy {
-				continue
-			}
-			if !p.reg.TryReclaim(slot) {
-				p.logf("slot %d reclaim lost to another process, skip", slot)
-				continue
-			}
-			p.logf("reclaim stale slot %d", slot)
-		default:
-			continue
-		}
-		return p.finishAcquire(ctx, slot, "acquired")
+	slot, verb, err := p.leaseSlot(ctx)
+	if err != nil {
+		return err
 	}
-	return xerrors.Wrap(errNoFreeSlot, fmt.Sprintf("all %d slots in use", p.reg.MaxSlots()))
+
+	return p.finishAcquire(ctx, slot, verb)
 }
 
 // Release は、serve コンテナを停止し、リースと .gobp-db-slot を解放します（DB は warm 保持）。
+// 保持者を確かめられないときは何も変えず、停止に失敗したときはリースとファイルを残して、エラーを返します。
 func (p *Pool) Release(ctx context.Context) error {
-	slot, ok := p.heldSlot()
+	requested, ok, err := p.recordedSlot()
+	if err != nil {
+		return err
+	}
 	if !ok {
 		p.logf("no slot held by this worktree")
 		return nil
 	}
-	// 確認から down までを acquire の走査と直列化し、他 worktree の stale 回収と競合して
-	// 現保持者のコンテナを落とすことを防ぐ。ロックを取れなくても、孤児を残さないため実行する。
-	if unlock, err := p.reg.Lock(); err != nil {
-		p.logf("failed to take the scan lock for slot %d; releasing without it: %v", slot, err)
-	} else {
-		defer unlock()
+	if err := p.reg.EnsureDir(); err != nil {
+		return err
 	}
-	// リースが stale 回収で他 worktree へ渡っていれば、そのスロットの app コンテナは現保持者のもの。
-	// down すれば他人の serve を落とすため compose には触れず、失効した .gobp-db-slot だけを片付ける。
-	if p.reg.HeldByOther(slot) {
-		_ = os.Remove(p.slotFilePath())
-		p.logf("slot %d is held by another worktree; dropped the stale slot file only", slot)
-		return nil
+	unlock, err := p.reg.Lock()
+	if err != nil {
+		return err
 	}
-	// serve した app コンテナを停止する（放置すると再割当て・reinit 後の DB を孤児が掴む）。
-	// 停止失敗（docker 未起動・権限不足など）は孤児コンテナ検知のためログへ可視化し、リース解放自体は続行する。
-	if err := p.comp.DownServe(ctx, serveProject(slot)); err != nil {
-		p.logf("failed to stop serve containers for slot %d: %v", slot, err)
-	}
-	released := p.reg.Release(slot)
-	_ = os.Remove(p.slotFilePath())
-	if !released {
-		p.logf("slot %d lease could not be confirmed as ours; left it for stale reclaim", slot)
-		return nil
-	}
-	p.logf("released slot %d (databases left warm for reuse)", slot)
+	defer unlock()
 
-	return nil
+	// ロックを待つ間に同じ checkout が取り直していれば、解放の対象はもう別のリースになっている。
+	return p.releaseRecorded(ctx, requested)
+}
+
+// releaseRecorded は、.gobp-db-slot が requested を指したままなら、そのスロットを解放します。Lock を保持して呼びます。
+func (p *Pool) releaseRecorded(ctx context.Context, requested int) error {
+	slot, ok, err := p.recordedSlot()
+	if err != nil {
+		return err
+	}
+	if !ok || slot != requested {
+		return xerrors.Wrap(errSlotChanged, fmt.Sprintf("slot %d", requested))
+	}
+
+	holder, err := p.reg.LeaseHolder(slot)
+	if err != nil {
+		return err
+	}
+	switch holder {
+	case HolderSelf:
+		return p.releaseOwned(ctx, slot)
+	case HolderOther:
+		// app コンテナは現保持者のものなので、compose には触れない。
+		if err := p.removeSlotFile(); err != nil {
+			return err
+		}
+		p.logf("slot %d is held by another worktree; dropped the stale slot file only", slot)
+
+		return nil
+	default:
+		return p.releaseUnrecorded(ctx, slot)
+	}
 }
 
 // Heartbeat は、自 worktree の保持スロットの heartbeat を更新します。
 func (p *Pool) Heartbeat() error {
-	slot, ok := p.heldSlot()
-	if !ok || !p.reg.OwnedBySelf(slot) {
+	slot, ok, err := p.recordedSlot()
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return nil
 	}
+	if owned, err := p.reg.OwnedBySelf(slot); err != nil || !owned {
+		return err
+	}
+
+	unlock, err := p.reg.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	// ロックを待つ間に回収されていれば、書くと新しい保持者を上書きする。
+	if owned, err := p.reg.OwnedBySelf(slot); err != nil || !owned {
+		return err
+	}
+
 	return p.reg.WriteMeta(slot)
 }
 
@@ -176,7 +202,7 @@ func (p *Pool) logf(format string, a ...any) {
 	_, _ = fmt.Fprintf(p.logw, "[db-slot] "+format+"\n", a...)
 }
 
-func (p *Pool) slotFilePath() string { return filepath.Join(p.cfg.Root, ".gobp-db-slot") }
+func (p *Pool) slotFilePath() string { return filepath.Join(p.cfg.Root, slotFileName) }
 
 // ensureLocalEnv は、deploy 系 env（dev/stg/prd）での実行を拒否します
 // （理由は README.md「Env guard」。APP_ENV 未設定はローカル開発とみなし許可）。
@@ -187,7 +213,118 @@ func (p *Pool) ensureLocalEnv() error {
 	return nil
 }
 
-// slotInUse は、stale なスロットが実際にはまだ使われているかを返します
+// leaseSlot は、使うスロットを選んでリースし、その番号と選び方を返します。Lock を保持して呼びます。
+// 記録済みの自分のスロット、記録を失った自分のリース、空き、期限切れの順に選びます。
+func (p *Pool) leaseSlot(ctx context.Context) (int, string, error) {
+	if slot, ok, err := p.recordedSlot(); err == nil && ok && p.leasedToSelf(slot) {
+		return slot, "reuse", nil
+	}
+
+	for _, step := range []leaseStep{
+		{
+			verb: "reuse",
+			want: p.leasedToSelf,
+			take: func(int) (bool, error) { return true, nil },
+		},
+		{
+			verb: "acquired",
+			want: func(slot int) bool { return !p.reg.Exists(slot) },
+			take: p.reg.TryAcquireFresh,
+		},
+		{
+			verb: "reclaimed stale",
+			want: p.reg.IsStale,
+			take: func(slot int) (bool, error) { return p.reg.TryReclaim(slot), nil },
+		},
+	} {
+		for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
+			taken, err := p.takeIdle(ctx, slot, step)
+			if err != nil {
+				return 0, "", err
+			}
+			if taken {
+				return slot, step.verb, nil
+			}
+		}
+	}
+
+	return 0, "", xerrors.Wrap(errNoFreeSlot, fmt.Sprintf("all %d slots in use", p.reg.MaxSlots()))
+}
+
+// takeIdle は、step の対象で、かつ誰も使っていないスロットをリースします（取れたら true）。
+func (p *Pool) takeIdle(ctx context.Context, slot int, step leaseStep) (bool, error) {
+	if !step.want(slot) {
+		return false, nil
+	}
+
+	// リースが無くても使われ得る理由は docs/maintenance/db-worktree-pool.md。
+	busy, err := p.slotInUse(ctx, slot)
+	if err != nil || busy {
+		return false, err
+	}
+
+	return step.take(slot)
+}
+
+// leasedToSelf は、スロットが自 worktree の保持だと確かめられたかを返します。
+func (p *Pool) leasedToSelf(slot int) bool {
+	owned, err := p.reg.OwnedBySelf(slot)
+
+	return err == nil && owned
+}
+
+// releaseOwned は、自分が保持するスロットの app コンテナを停止し、リースと .gobp-db-slot を消します。
+func (p *Pool) releaseOwned(ctx context.Context, slot int) error {
+	if err := p.comp.DownServe(ctx, serveProject(slot)); err != nil {
+		return xerrors.Wrap(err, fmt.Sprintf("failed to stop serve containers; slot %d is still leased", slot))
+	}
+	leftover, err := p.reg.Release(slot)
+	if err != nil {
+		return err
+	}
+	if leftover != "" {
+		p.logf("slot %d lease is released, but %s could not be deleted", slot, leftover)
+	}
+	if err := p.removeSlotFile(); err != nil {
+		return err
+	}
+	p.logf("released slot %d (databases left warm for reuse)", slot)
+
+	return nil
+}
+
+// releaseUnrecorded は、リースの記録が無いスロットの .gobp-db-slot を片付けます。
+// 動いている app コンテナは誰のものか確かめられないため、停止せずエラーを返します。
+func (p *Pool) releaseUnrecorded(ctx context.Context, slot int) error {
+	project := serveProject(slot)
+
+	running, err := p.comp.RunningContainers(ctx, project)
+	if err != nil {
+		return err
+	}
+	if running > 0 {
+		return xerrors.Wrap(errUnleasedServeRunning, fmt.Sprintf(
+			"slot %d; if they are yours, run `COMPOSE_PROJECT_NAME=%s docker compose --profile %s -f docker-compose.yaml down` and retry",
+			slot, project, appProfile,
+		))
+	}
+	if err := p.removeSlotFile(); err != nil {
+		return err
+	}
+	p.logf("slot %d has no lease on record; dropped the slot file only", slot)
+
+	return nil
+}
+
+func (p *Pool) removeSlotFile() error {
+	if err := os.Remove(p.slotFilePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return xerrors.Wrap(err, "failed to delete "+slotFileName)
+	}
+
+	return nil
+}
+
+// slotInUse は、リースの状態にかかわらず、スロットが実際に使われているかを返します
 // （稼働と接続の両方を見る理由は README.md「In-use detection」）。
 func (p *Pool) slotInUse(ctx context.Context, slot int) (bool, error) {
 	running, err := p.comp.RunningContainers(ctx, serveProject(slot))
@@ -195,7 +332,7 @@ func (p *Pool) slotInUse(ctx context.Context, slot int) (bool, error) {
 		return false, err
 	}
 	if running > 0 {
-		p.logf("slot %d is stale but %s has running containers, skip", slot, serveProject(slot))
+		p.logf("slot %d is not leasable: %s has running containers, skip", slot, serveProject(slot))
 		return true, nil
 	}
 
@@ -204,7 +341,7 @@ func (p *Pool) slotInUse(ctx context.Context, slot int) (bool, error) {
 		return false, err
 	}
 	if conns > 0 {
-		p.logf("slot %d is stale but has active DB connections, skip", slot)
+		p.logf("slot %d is not leasable: it has active DB connections, skip", slot)
 		return true, nil
 	}
 
@@ -250,7 +387,7 @@ func (p *Pool) writeSlotFile(slot int) error {
 		p.cfg.APIBasePort+slot, p.cfg.MockAuthBase+slot, p.cfg.DlvBase+slot, p.cfg.PprofBase+slot,
 		p.cfg.SharedProject, serveProject(slot),
 	)
-	if err := os.WriteFile(p.slotFilePath(), []byte(content), filePerm); err != nil {
+	if err := replaceFile(p.slotFilePath(), []byte(content)); err != nil {
 		return xerrors.Wrap(err, "failed to write .gobp-db-slot")
 	}
 	return nil
@@ -265,19 +402,25 @@ func (p *Pool) printSlotFile() error {
 	return nil
 }
 
-// heldSlot は、.gobp-db-slot に記録された保持スロット番号を返します。
-func (p *Pool) heldSlot() (int, bool) {
-	b, err := os.ReadFile(p.slotFilePath())
+// recordedSlot は、.gobp-db-slot に記録されたスロット番号を返します（ファイルが無ければ ok=false）。
+// 記録はリースの証明ではないため、保持しているかは Registry で確かめます。
+func (p *Pool) recordedSlot() (int, bool, error) {
+	values, err := readSlotFile(p.slotFilePath())
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "SLOT="); ok {
-			n, err := strconv.Atoi(strings.TrimSpace(v))
-			return n, err == nil
+	if len(values) == 0 {
+		if _, err := os.Lstat(p.slotFilePath()); errors.Is(err, fs.ErrNotExist) {
+			return 0, false, nil
 		}
 	}
-	return 0, false
+
+	slot, ok := slotNumber(values)
+	if !ok {
+		return 0, false, xerrors.Wrap(errSlotFileBroken, p.slotFilePath())
+	}
+
+	return slot, true, nil
 }
 
 func dbLocal(slot int) string      { return fmt.Sprintf("wt%d_local", slot) }

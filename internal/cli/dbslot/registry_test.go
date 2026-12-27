@@ -1,8 +1,11 @@
 package dbslot
 
 import (
+	"io"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +21,23 @@ func newTestRegistry(t *testing.T, owner string, now time.Time) *Registry {
 	return r
 }
 
+// acquireFresh は、slot を r の owner でリースします（meta は書かない）。
+func acquireFresh(t *testing.T, r *Registry, slot int) {
+	t.Helper()
+
+	taken, err := r.TryAcquireFresh(slot)
+	require.NoError(t, err)
+	require.True(t, taken)
+}
+
+// breakMeta は、slot の meta をディレクトリに替え、在るのに読み取れない状態にします。
+func breakMeta(t *testing.T, r *Registry, slot int) {
+	t.Helper()
+
+	require.NoError(t, os.RemoveAll(r.metaPath(slot)))
+	require.NoError(t, os.MkdirAll(r.metaPath(slot), dirPerm))
+}
+
 func TestRegistry_TryAcquireFresh(t *testing.T) {
 	t.Parallel()
 
@@ -29,8 +49,11 @@ func TestRegistry_TryAcquireFresh(t *testing.T) {
 
 			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
 
-			assert.True(t, r.TryAcquireFresh(1))
-			assert.False(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
+
+			taken, err := r.TryAcquireFresh(1)
+			require.NoError(t, err)
+			assert.False(t, taken)
 		})
 
 		t.Run("並行取得でも成功は1つだけ（二重リースしない）", func(t *testing.T) {
@@ -46,7 +69,7 @@ func TestRegistry_TryAcquireFresh(t *testing.T) {
 			for range n {
 				go func() {
 					defer wg.Done()
-					if r.TryAcquireFresh(1) {
+					if taken, err := r.TryAcquireFresh(1); err == nil && taken {
 						mu.Lock()
 						wins++
 						mu.Unlock()
@@ -56,6 +79,21 @@ func TestRegistry_TryAcquireFresh(t *testing.T) {
 			wg.Wait()
 
 			assert.Equal(t, 1, wins)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得済み以外の理由で作れなければ、使用中とは扱わずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := NewRegistry(filepath.Join(t.TempDir(), "missing"), "/w/a", "b", time.Minute, 8, nil)
+
+			taken, err := r.TryAcquireFresh(1)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.False(t, taken)
 		})
 	})
 }
@@ -71,7 +109,7 @@ func TestRegistry_IsStale(t *testing.T) {
 
 			now := time.Unix(10_000, 0)
 			r := newTestRegistry(t, "/w/self", now)
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
 
 			// TTL を大きく超えて時間が進んでも、owner が自分なら stale ではない。
@@ -84,7 +122,7 @@ func TestRegistry_IsStale(t *testing.T) {
 
 			now := time.Unix(10_000, 0)
 			owner := newTestRegistry(t, "/w/other", now)
-			require.True(t, owner.TryAcquireFresh(1))
+			acquireFresh(t, owner, 1)
 			require.NoError(t, owner.WriteMeta(1))
 
 			// 別 worktree から見て、TTL(30分)以内は非 stale、超過で stale。
@@ -110,11 +148,31 @@ func TestRegistry_IsStale(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/me", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 			// heartbeat を持たない他 owner の meta を直接書く。
 			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("owner=/w/other\nbranch=b\nslot=1\n"), 0o600))
 
 			assert.True(t, r.IsStale(1))
+		})
+
+		t.Run("空の meta は stale 扱い", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/me", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), nil, 0o600))
+
+			assert.True(t, r.IsStale(1))
+		})
+
+		t.Run("在るのに読み取れない meta は、期限内かもしれないので stale 扱いしない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/me", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			breakMeta(t, r, 1)
+
+			assert.False(t, r.IsStale(1))
 		})
 	})
 }
@@ -131,7 +189,7 @@ func TestRegistry_TryReclaim(t *testing.T) {
 			now := time.Unix(10_000, 0)
 			// 他 worktree が古い heartbeat で保持中の状態を作る。
 			owner := newTestRegistry(t, "/w/other", now)
-			require.True(t, owner.TryAcquireFresh(1))
+			acquireFresh(t, owner, 1)
 			require.NoError(t, owner.WriteMeta(1))
 
 			late := now.Add(time.Hour)
@@ -185,22 +243,34 @@ func TestRegistry_Release(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("自分の保持スロットのみ解放できる", func(t *testing.T) {
+		t.Run("ロックを消し、退避先も残さない", func(t *testing.T) {
 			t.Parallel()
 
-			now := time.Unix(1000, 0)
-			r := newTestRegistry(t, "/w/self", now)
-			require.True(t, r.TryAcquireFresh(1))
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
 
-			// 別 owner からは解放されない。
-			other := NewRegistry(r.dir, "/w/other", "b", 30*time.Minute, 8, func() time.Time { return now })
-			assert.False(t, other.Release(1))
-			assert.True(t, r.Exists(1))
+			leftover, err := r.Release(1)
 
-			// 自分なら解放される。
-			assert.True(t, r.Release(1))
-			assert.False(t, r.Exists(1))
+			require.NoError(t, err)
+			assert.Empty(t, leftover)
+			entries, err := os.ReadDir(r.dir)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを動かせなければ、リースを残してエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+
+			_, err := r.Release(1)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
@@ -215,7 +285,7 @@ func TestRegistry_Exists(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 
 			assert.True(t, r.Exists(1))
 			assert.False(t, r.Exists(2))
@@ -225,9 +295,10 @@ func TestRegistry_Exists(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
-			require.True(t, r.Release(1))
+			_, err := r.Release(1)
+			require.NoError(t, err)
 
 			assert.False(t, r.Exists(1))
 		})
@@ -273,10 +344,12 @@ func TestRegistry_OwnedBySelf(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
 
-			assert.True(t, r.OwnedBySelf(1))
+			owned, err := r.OwnedBySelf(1)
+			require.NoError(t, err)
+			assert.True(t, owned)
 		})
 
 		t.Run("別 worktree が meta を書いたスロットは false", func(t *testing.T) {
@@ -284,11 +357,13 @@ func TestRegistry_OwnedBySelf(t *testing.T) {
 
 			now := time.Unix(1000, 0)
 			owner := newTestRegistry(t, "/w/other", now)
-			require.True(t, owner.TryAcquireFresh(1))
+			acquireFresh(t, owner, 1)
 			require.NoError(t, owner.WriteMeta(1))
 
 			viewer := NewRegistry(owner.dir, "/w/me", "b", 30*time.Minute, 8, func() time.Time { return now })
-			assert.False(t, viewer.OwnedBySelf(1))
+			owned, err := viewer.OwnedBySelf(1)
+			require.NoError(t, err)
+			assert.False(t, owned)
 		})
 	})
 
@@ -299,52 +374,133 @@ func TestRegistry_OwnedBySelf(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 
-			assert.False(t, r.OwnedBySelf(1))
+			owned, err := r.OwnedBySelf(1)
+			require.NoError(t, err)
+			assert.False(t, owned)
+		})
+
+		t.Run("在るのに読み取れない meta は、保持なしとせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			breakMeta(t, r, 1)
+
+			_, err := r.OwnedBySelf(1)
+
+			require.ErrorContains(t, err, "cannot tell who holds slot 1")
 		})
 	})
 }
 
-func TestRegistry_HeldByOther(t *testing.T) {
+func TestRegistry_LeaseHolder(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("別 worktree が meta を書いたスロットは true", func(t *testing.T) {
-			t.Parallel()
-
-			now := time.Unix(1000, 0)
-			owner := newTestRegistry(t, "/w/other", now)
-			require.True(t, owner.TryAcquireFresh(1))
-			require.NoError(t, owner.WriteMeta(1))
-
-			viewer := NewRegistry(owner.dir, "/w/me", "b", 30*time.Minute, 8, func() time.Time { return now })
-			assert.True(t, viewer.HeldByOther(1))
-		})
-
-		t.Run("自分が meta を書いたスロットは false", func(t *testing.T) {
+		t.Run("自分が meta を書いたスロットは自分の保持", func(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
 
-			assert.False(t, r.HeldByOther(1))
+			holder, err := r.LeaseHolder(1)
+
+			require.NoError(t, err)
+			assert.Equal(t, HolderSelf, holder)
+		})
+
+		t.Run("別 worktree が meta を書いたスロットは他者の保持", func(t *testing.T) {
+			t.Parallel()
+
+			owner := newTestRegistry(t, "/w/other", time.Unix(1000, 0))
+			acquireFresh(t, owner, 1)
+			require.NoError(t, owner.WriteMeta(1))
+			r := NewRegistry(owner.dir, "/w/me", "b", 30*time.Minute, 8, nil)
+
+			holder, err := r.LeaseHolder(1)
+
+			require.NoError(t, err)
+			assert.Equal(t, HolderOther, holder)
+		})
+
+		t.Run("meta の無いスロットは、自分の保持ではなく記録なし", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+
+			holder, err := r.LeaseHolder(1)
+
+			require.NoError(t, err)
+			assert.Equal(t, HolderNone, holder)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("meta を読めないスロットは他 worktree の保持とみなさない", func(t *testing.T) {
+		t.Run("在るのに読み取れない meta は、記録なしとせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
-			require.True(t, r.TryAcquireFresh(1))
+			acquireFresh(t, r, 1)
+			breakMeta(t, r, 1)
 
-			assert.False(t, r.HeldByOther(1))
+			_, err := r.LeaseHolder(1)
+
+			require.ErrorContains(t, err, "cannot tell who holds slot 1")
+		})
+	})
+}
+
+func TestRegistry_readMeta(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き出した owner と heartbeat を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, r.WriteMeta(1))
+
+			m, err := r.readMeta(1)
+
+			require.NoError(t, err)
+			assert.Equal(t, "/w/self", m.Owner)
+			assert.Equal(t, int64(1000), m.Heartbeat.Unix())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("meta が無ければ os.ErrNotExist を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newTestRegistry(t, "/w/self", time.Unix(1000, 0)).readMeta(1)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("在るのに読み取れなければ os.ErrNotExist 以外のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			breakMeta(t, r, 1)
+
+			_, err := r.readMeta(1)
+
+			require.Error(t, err)
+			require.NotErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
@@ -377,6 +533,77 @@ func TestRegistry_metaPath(t *testing.T) {
 			r := NewRegistry("/pool", "/w/a", "b", time.Minute, 8, nil)
 
 			assert.Equal(t, "/pool/slot-3.lock/meta", r.metaPath(3))
+		})
+	})
+}
+
+func TestRegistry_asideDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックと同じ場所に、呼ぶたびに違う名前を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := NewRegistry("/pool", "/w/a", "b", time.Minute, 8, nil)
+
+			first, second := r.asideDir(3), r.asideDir(3)
+
+			assert.True(t, strings.HasPrefix(first, "/pool/slot-3.lock.aside."), first)
+			assert.NotEqual(t, first, second)
+		})
+	})
+}
+
+func Test_replaceFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開いている読み手には古い内容を見せたまま、0600 の新しい内容へ替える", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "meta")
+			require.NoError(t, os.WriteFile(path, []byte("old"), filePerm))
+			reader, err := os.Open(path) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reader.Close() })
+
+			require.NoError(t, replaceFile(path, []byte("new")))
+
+			before, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(before))
+			after, err := os.ReadFile(path) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			assert.Equal(t, "new", string(after))
+			fi, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Len(t, entries, 1)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き換えられなければエラーを返し、一時ファイルを残さない", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "meta")
+			require.NoError(t, os.Mkdir(path, dirPerm))
+
+			require.Error(t, replaceFile(path, []byte("new")))
+
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Len(t, entries, 1)
 		})
 	})
 }

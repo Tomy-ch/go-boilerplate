@@ -6,7 +6,9 @@ package dbslot
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +21,15 @@ import (
 )
 
 const (
+	// HolderNone は、リースの記録が無い状態です。
+	HolderNone LeaseHolder = iota
+	// HolderSelf は、自 worktree が保持している状態です。
+	HolderSelf
+	// HolderOther は、他 worktree が保持している状態です。
+	HolderOther
+)
+
+const (
 	dirPerm  = 0o700 // レジストリ / ロックディレクトリ（ユーザー専有）
 	filePerm = 0o600 // meta / lock ファイル（ユーザー専有）
 )
@@ -26,8 +37,11 @@ const (
 // errPoolDirSymlink は、レジストリのプールディレクトリが symlink だった場合のエラーです。
 var errPoolDirSymlink = xerrors.New("pool dir is a symlink; set GOBP_DB_POOL_DIR to a safe path")
 
-// reclaimSeq は、回収時の一時名を一意にするためのカウンタ（プロセス内 goroutine 間の衝突回避）。
-var reclaimSeq atomic.Int64
+// asideSeq は、ロックを退避する一時名を一意にするためのカウンタ（プロセス内 goroutine 間の衝突回避）。
+var asideSeq atomic.Int64
+
+// LeaseHolder は、スロットのリースを誰が保持しているかを表します。
+type LeaseHolder int
 
 // Meta は、スロットのリース保持者情報です。
 type Meta struct {
@@ -88,15 +102,24 @@ func (r *Registry) EnsureDir() error {
 func (r *Registry) MaxSlots() int { return r.maxSlots }
 
 // TryAcquireFresh は、未使用スロットを os.Mkdir の原子性で取得します（成功で true）。
-func (r *Registry) TryAcquireFresh(slot int) bool {
-	return os.Mkdir(r.lockDir(slot), dirPerm) == nil
+// 取得済みなら false と nil を返し、それ以外の理由で作れなければエラーを返します。
+func (r *Registry) TryAcquireFresh(slot int) (bool, error) {
+	err := os.Mkdir(r.lockDir(slot), dirPerm)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, xerrors.Wrap(err, "failed to create slot lock")
+	}
+
+	return true, nil
 }
 
 // TryReclaim は、stale スロットを rename で原子的に奪って作り直します（勝者は1つ、負けは false）。
 // rename の source は一度しか成功しないのが要点。rm→mkdir は互いの mkdir を消して全員成功しうる。
 func (r *Registry) TryReclaim(slot int) bool {
 	d := r.lockDir(slot)
-	tmp := fmt.Sprintf("%s.claim.%d.%d", d, os.Getpid(), reclaimSeq.Add(1))
+	tmp := r.asideDir(slot)
 	if os.Rename(d, tmp) != nil {
 		return false // 先取りされた
 	}
@@ -114,17 +137,25 @@ func (r *Registry) Exists(slot int) bool {
 func (r *Registry) WriteMeta(slot int) error {
 	m := fmt.Sprintf("owner=%s\nheartbeat=%d\nbranch=%s\nslot=%d\n",
 		r.owner, r.now().Unix(), r.branch, slot)
-	if err := os.WriteFile(r.metaPath(slot), []byte(m), filePerm); err != nil {
+	if err := replaceFile(r.metaPath(slot), []byte(m)); err != nil {
 		return xerrors.Wrap(err, "failed to write slot meta")
 	}
 	return nil
 }
 
-// ReadMeta は、スロットの meta を読み取ります（存在しなければ ok=false）。
+// ReadMeta は、スロットの meta を読み取ります（存在しないか、読み取れなければ ok=false）。
 func (r *Registry) ReadMeta(slot int) (Meta, bool) {
+	m, err := r.readMeta(slot)
+
+	return m, err == nil
+}
+
+// readMeta は、スロットの meta を読み取ります。存在しなければ fs.ErrNotExist を、
+// 存在するのに読み取れなければそれ以外のエラーを返します。
+func (r *Registry) readMeta(slot int) (Meta, error) {
 	f, err := os.Open(r.metaPath(slot))
 	if err != nil {
-		return Meta{}, false
+		return Meta{}, xerrors.Wrap(err, "failed to open slot meta")
 	}
 	defer func() { _ = f.Close() }()
 
@@ -146,31 +177,42 @@ func (r *Registry) ReadMeta(slot int) (Meta, bool) {
 			}
 		}
 	}
-	if sc.Err() != nil {
-		return Meta{}, false
+	if err := sc.Err(); err != nil {
+		return Meta{}, xerrors.Wrap(err, "failed to read slot meta")
 	}
-	return m, true
+	return m, nil
 }
 
 // OwnedBySelf は、スロットが自 worktree の保持かを返します。
-func (r *Registry) OwnedBySelf(slot int) bool {
-	m, ok := r.ReadMeta(slot)
-	return ok && m.Owner == r.owner
+// 記録を読み取れなければ、保持していないとはみなさずエラーを返します。
+func (r *Registry) OwnedBySelf(slot int) (bool, error) {
+	holder, err := r.LeaseHolder(slot)
+
+	return holder == HolderSelf, err
 }
 
-// HeldByOther は、meta を読み取れて、かつ保持者が自分でないことを返します。
-// 読み取れなかった場合は false です。「他 worktree が保持している」と「判定できなかった」を
-// 同じ真に畳むと、レジストリを一度読めなかっただけで自分の後始末を取り下げることになります。
-func (r *Registry) HeldByOther(slot int) bool {
-	m, ok := r.ReadMeta(slot)
-	return ok && m.Owner != r.owner
+// LeaseHolder は、スロットのリースを誰が保持しているかを返します。
+// 記録を読み取れなければ判定できないため、エラーを返します。
+func (r *Registry) LeaseHolder(slot int) (LeaseHolder, error) {
+	m, err := r.readMeta(slot)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return HolderNone, nil
+	case err != nil:
+		return HolderNone, xerrors.Wrap(err, fmt.Sprintf("cannot tell who holds slot %d", slot))
+	case m.Owner == r.owner:
+		return HolderSelf, nil
+	default:
+		return HolderOther, nil
+	}
 }
 
 // IsStale は、他 worktree のリースが heartbeat TTL を超過しているかを返します（自分の保持は常に非 stale）。
+// 記録が無ければ stale、存在するのに読み取れなければ期限内かもしれないため非 stale とします。
 func (r *Registry) IsStale(slot int) bool {
-	m, ok := r.ReadMeta(slot)
-	if !ok {
-		return true
+	m, err := r.readMeta(slot)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
 	}
 	if m.Owner == r.owner {
 		return false
@@ -181,16 +223,18 @@ func (r *Registry) IsStale(slot int) bool {
 	return r.now().Sub(m.Heartbeat) > r.ttl
 }
 
-// Release は、スロットのロックを解放します（自分の保持のときのみ）。解放したかを返します。
-// 保持を確認できないロックは残します。meta を書く前の取得直後と区別できず、消せば他 worktree の
-// 取得を壊すためです。残っても meta の無いロックは stale として次の走査が回収します。
-func (r *Registry) Release(slot int) bool {
-	if !r.OwnedBySelf(slot) {
-		return false
+// Release は、スロットのロックを解放します。保持者の確認は呼び出し側が Lock の中で済ませます。
+// エラーのときリースは元のまま残ります。戻り値の文字列は、解放後に消し残した退避先です（無ければ空）。
+func (r *Registry) Release(slot int) (string, error) {
+	aside := r.asideDir(slot)
+	if err := os.Rename(r.lockDir(slot), aside); err != nil {
+		return "", xerrors.Wrap(err, "failed to remove slot lock")
 	}
-	_ = os.RemoveAll(r.lockDir(slot))
+	if os.RemoveAll(aside) != nil {
+		return aside, nil
+	}
 
-	return true
+	return "", nil
 }
 
 // AgeSeconds は、スロットの heartbeat からの経過秒数を返します（meta 無しは -1）。
@@ -208,4 +252,31 @@ func (r *Registry) lockDir(slot int) string {
 
 func (r *Registry) metaPath(slot int) string {
 	return filepath.Join(r.lockDir(slot), "meta")
+}
+
+func (r *Registry) asideDir(slot int) string {
+	return fmt.Sprintf("%s.aside.%d.%d", r.lockDir(slot), os.Getpid(), asideSeq.Add(1))
+}
+
+// replaceFile は、path を content で置き換えます。読み手に書きかけを見せません。
+func replaceFile(path string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp.*")
+	if err != nil {
+		return xerrors.Wrap(err, "failed to create temporary file")
+	}
+
+	_, err = tmp.Write(content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+
+		return xerrors.Wrap(err, "failed to replace file")
+	}
+
+	return nil
 }
