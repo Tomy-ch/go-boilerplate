@@ -27,7 +27,7 @@ type User struct {
 	DeletedAt    *time.Time `gorm:"column:deleted_at;type:timestamp with time zone" json:"deleted_at"`
 	CreatedAt    time.Time  `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`
 	UpdatedAt    time.Time  `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"`
-	SearchText   *string    `gorm:"column:search_text;type:text" json:"search_text"`
+	SearchText   *string    `gorm:"column:search_text;type:text;->" json:"search_text"`
 }
 
 // TableName User's table name

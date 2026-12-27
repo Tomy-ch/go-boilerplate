@@ -69,12 +69,7 @@ func Test_selectGenerator(t *testing.T) {
 	env := func(values map[string]string) func(string) string {
 		return func(key string) string { return values[key] }
 	}
-	echo := func(name string) ([]byte, error) {
-		if name == "" {
-			return nil, errRead
-		}
-		return []byte(name), nil
-	}
+	echo := func(name string) ([]byte, error) { return []byte(name + ";"), nil }
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -89,7 +84,7 @@ func Test_selectGenerator(t *testing.T) {
 			assert.Len(t, calls, 2)
 		})
 
-		t.Run("行き先の指定があれば、指定した DDL の表だけをそこへ生成する", func(t *testing.T) {
+		t.Run("行き先の指定があれば、列を落とした表だけをそこへ生成する", func(t *testing.T) {
 			t.Parallel()
 			var core, calls []generateCall
 			var gotDDL string
@@ -97,21 +92,56 @@ func Test_selectGenerator(t *testing.T) {
 				gotDDL = ddl
 				return recordCalls(&calls, nil)(name, dbCfg, outDir)
 			}
-			getenv := env(map[string]string{pgOutEnv: "elsewhere", pgDDLEnv: "x.sql"})
+			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
 			require.NoError(t, selectGenerator(getenv, recordCalls(&core, nil), pg, echo)("target_db", dbCfg, "out"))
 			assert.Empty(t, core)
 			assert.Equal(t, []generateCall{{name: "target_db", dbName: "target_db", outDir: "elsewhere"}}, calls)
-			assert.Equal(t, "x.sql", gotDDL)
+			assert.Equal(t, pgSchema+";"+pgDropColumn+";", gotDDL)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行き先だけを指定して DDL が無ければ、何も生成しない", func(t *testing.T) {
+		t.Run("行き先が commit する場所の中なら、生成しない", func(t *testing.T) {
 			t.Parallel()
-			getenv := env(map[string]string{pgOutEnv: "elsewhere"})
-			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, "out"), errRead)
+			getenv := env(map[string]string{droppedOutEnv: outDir + "/pg"})
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, "out"), errDroppedOut)
+		})
+
+		t.Run("表の DDL を読めなければ、生成しない", func(t *testing.T) {
+			t.Parallel()
+			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
+			read := func(string) ([]byte, error) { return nil, errRead }
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, "out"), errRead)
+		})
+
+		t.Run("列を落とす DDL を読めなければ、生成しない", func(t *testing.T) {
+			t.Parallel()
+			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
+			read := func(name string) ([]byte, error) {
+				if name == pgDropColumn {
+					return nil, errRead
+				}
+				return nil, nil
+			}
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, "out"), errRead)
+		})
+	})
+}
+
+func Test_inside(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ場所とその下だけを、中とみなす", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, inside("a/b", "a/b"))
+			assert.True(t, inside("a/b", "a/x/../b/c"))
+			assert.False(t, inside("a/b", "a/bc"))
+			assert.False(t, inside("a/b", "a"))
 		})
 	})
 }

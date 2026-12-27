@@ -16,15 +16,17 @@ import (
 )
 
 const (
-	outDir   = "internal/infrastructure/rdb/gormpoc/gen"
-	pgOutDir = "pg"
-	pgSchema = "internal/infrastructure/rdb/txpoc/testdata/pg/schema.sql"
-	pgDDLEnv = "GORMPOC_PG_DDL"
-	pgOutEnv = "GORMPOC_PG_OUT"
+	outDir        = "internal/infrastructure/rdb/gormpoc/gen"
+	pgOutDir      = "pg"
+	pgSchema      = "internal/infrastructure/rdb/txpoc/testdata/pg/schema.sql"
+	pgDropColumn  = "internal/infrastructure/rdb/txpoc/testdata/pg/drop_column.sql"
+	droppedOutEnv = "GORMPOC_PG_DROPPED_OUT"
 )
 
 // 原因には設定の値が入り得るため、含めません。
 var errConfig = xerrors.New("failed to load database config")
+
+var errDroppedOut = xerrors.New("the output for the dropped column must be outside the committed DAO")
 
 type (
 	generator   func(name string, dbCfg *config.DatabaseConfig, outDir string) error
@@ -43,21 +45,37 @@ func run(getenv func(string) string, stderr io.Writer, generate generator) int {
 	return 0
 }
 
-// selectGenerator は、pgOutEnv があれば、pgDDLEnv のファイルの表だけをそこへ生成し、commit する場所には触れません。
+// selectGenerator は、droppedOutEnv があれば、列を 1 つ落とした表の DAO だけをそこへ生成し、commit する場所には触れません。
+// 流す DDL を外から選ばせないのは、スキーマの名前を付けた文が、一時のスキーマの外も書き換えられるためです。
 func selectGenerator(
 	getenv func(string) string, core generator, pg pgGenerator, readFile func(string) ([]byte, error),
 ) generator {
-	out := getenv(pgOutEnv)
+	out := getenv(droppedOutEnv)
 	if out == "" {
 		return withPG(core, pg, readFile)
 	}
 	return func(name string, dbCfg *config.DatabaseConfig, _ string) error {
-		ddl, err := readFile(getenv(pgDDLEnv))
+		if inside(outDir, out) {
+			return errDroppedOut
+		}
+		ddl, err := readFile(pgSchema)
 		if err != nil {
 			return xerrors.Wrap(err, "failed to read ddl")
 		}
-		return pg(rand.Reader, name, dbCfg, out, string(ddl))
+		drop, err := readFile(pgDropColumn)
+		if err != nil {
+			return xerrors.Wrap(err, "failed to read ddl")
+		}
+		return pg(rand.Reader, name, dbCfg, out, string(ddl)+string(drop))
 	}
+}
+
+// inside は、path が dir かその下を指すか、比べられないときに true を返します。
+func inside(dir, path string) bool {
+	absDir, errDir := filepath.Abs(dir)
+	absPath, errPath := filepath.Abs(path)
+	rel, errRel := filepath.Rel(absDir, absPath)
+	return errDir != nil || errPath != nil || errRel != nil || filepath.IsLocal(rel)
 }
 
 // withPG は、core の後に、PostgreSQL 固有機能の PoC の表を outDir の下の pg へ生成します。

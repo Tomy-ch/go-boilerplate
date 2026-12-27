@@ -2,6 +2,7 @@ package daogen
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"io"
 	"strings"
@@ -182,7 +183,7 @@ func Test_generatePG(t *testing.T) {
 			require.NoError(t, db.Exec(pgDDL(t)).Error)
 			dir := newOutputModule(t)
 
-			generatePG(db, dir)
+			require.NoError(t, generatePG(db, dir))
 
 			requireRegenerated(t, committedPGDir, pgImport, dir)
 		})
@@ -198,9 +199,41 @@ func Test_generatePG(t *testing.T) {
 			db := openTest(t, schema)
 			dir := newOutputModule(t)
 
-			assert.Panics(t, func() { generatePG(db, dir) })
+			assert.Panics(t, func() { _ = generatePG(db, dir) })
 
 			requireUntouched(t, dir)
+		})
+	})
+}
+
+func Test_generatedColumns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB が値を計算する列だけを返し、採番の列と既定値のある列は含めない", func(t *testing.T) {
+			t.Parallel()
+			_, schema := fixedRandom(t)
+			createSchema(t, schema)
+			db := openTest(t, schema)
+			require.NoError(t, db.Exec(pgDDL(t)).Error)
+			got, err := generatedColumns(db)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{"users": {"search_text"}, "type_samples": {"source_upper"}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB から読めなければ、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, schema := fixedRandom(t)
+			_, err := generatedColumns(openTest(t, schema).WithContext(ctx))
+			require.ErrorIs(t, err, context.Canceled)
 		})
 	})
 }

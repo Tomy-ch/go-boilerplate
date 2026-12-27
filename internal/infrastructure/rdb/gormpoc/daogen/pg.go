@@ -49,11 +49,14 @@ func RunPG(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, 
 	if err := db.Exec(ddl).Error; err != nil {
 		return xerrors.Wrap(err, "failed to apply ddl")
 	}
-	generatePG(db, outDir)
-	return nil
+	return generatePG(db, outDir)
 }
 
-func generatePG(db *gorm.DB, outDir string) {
+func generatePG(db *gorm.DB, outDir string) error {
+	generated, err := generatedColumns(db)
+	if err != nil {
+		return err
+	}
 	cfg := gen.Config{
 		OutPath:          filepath.Join(outDir, queryPackage),
 		OutFile:          "query.gen.go",
@@ -74,13 +77,28 @@ func generatePG(db *gorm.DB, outDir string) {
 	models := make([]any, 0, len(tables))
 	for _, table := range tables {
 		opts := []gen.ModelOpt{uniqueColumns(), gen.FieldModify(pgField)}
-		if table == "type_samples" {
-			opts = append(opts, gen.FieldGORMTag("source_upper", readOnly))
+		for _, column := range generated[table] {
+			opts = append(opts, gen.FieldGORMTag(column, readOnly))
 		}
 		models = append(models, g.GenerateModel(table, opts...))
 	}
 	g.ApplyBasic(models...)
 	g.Execute()
+	return nil
+}
+
+// generatedColumns は、値を DB が計算する列を、表ごとに返します。
+func generatedColumns(db *gorm.DB) (map[string][]string, error) {
+	var rows []struct{ TableName, ColumnName string }
+	if err := db.Raw(`SELECT table_name, column_name FROM information_schema.columns
+WHERE table_schema = current_schema() AND is_generated = 'ALWAYS' ORDER BY 1, 2`).Scan(&rows).Error; err != nil {
+		return nil, xerrors.Wrap(err, "failed to read generated columns")
+	}
+	columns := map[string][]string{}
+	for _, row := range rows {
+		columns[row.TableName] = append(columns[row.TableName], row.ColumnName)
+	}
+	return columns, nil
 }
 
 func pgDataTypes() map[string]func(gorm.ColumnType) string {
