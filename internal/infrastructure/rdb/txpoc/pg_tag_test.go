@@ -1,10 +1,13 @@
 package txpoc_test
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
@@ -75,9 +78,32 @@ func builtStatements(t *testing.T, row, rows any) []string {
 		}, clause.Returning{}).Create(row),
 	} {
 		require.NoError(t, tx.Error)
-		out = append(out, db.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...), tx.Statement.SQL.String())
+		out = append(out, tx.Statement.SQL.String())
+		for _, v := range tx.Statement.Vars {
+			out = append(out, fmt.Sprintf("%T %s", v, db.Explain("$1", v)))
+		}
 	}
 	return out
+}
+
+// columnTypes は、試験の表の列の型です。スキーマの名前は、型の名前から除きます。
+func (e *pgEnv) columnTypes(ctx context.Context, t *testing.T) map[string]string {
+	t.Helper()
+	rows, err := e.admin.Query(ctx, `
+SELECT c.relname || '.' || a.attname, replace(format_type(a.atttypid, a.atttypmod), $1 || '.', '')
+FROM pg_attribute a
+JOIN pg_class c ON c.oid = a.attrelid
+WHERE c.relnamespace = to_regnamespace($1) AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped`, e.schema)
+	require.NoError(t, err)
+	defer rows.Close()
+	types := map[string]string{}
+	for rows.Next() {
+		var column, dbType string
+		require.NoError(t, rows.Scan(&column, &dbType))
+		types[column] = dbType
+	}
+	require.NoError(t, rows.Err())
+	return types
 }
 
 func TestPgPoCTypeTag(t *testing.T) {
@@ -94,8 +120,26 @@ func TestPgPoCTypeTag(t *testing.T) {
 				&taggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at}, &[]taggedRow{})
 			want := builtStatements(t,
 				&untaggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at}, &[]untaggedRow{})
-			assert.Contains(t, want[1], "INSERT INTO")
+			assert.Contains(t, want[0], "INSERT INTO")
 			assert.Equal(t, want, got)
+		})
+
+		t.Run("生成した model の type タグは、DB の列の型と一致する", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			got := map[string]string{}
+			for _, m := range []any{
+				&model.Outbox{}, &model.RealtimeStreamSequence{}, &model.IdempotencyKey{}, &model.Product{}, &model.ProductImage{},
+				&model.User{}, &model.Cart{}, &model.CartItem{}, &model.Purchase{}, &model.PurchaseDetail{}, &model.TypeSample{},
+			} {
+				stmt := &gorm.Statement{DB: dryRunGorm(t)}
+				require.NoError(t, stmt.Parse(m))
+				for _, f := range stmt.Schema.Fields {
+					got[stmt.Schema.Table+"."+f.DBName] = f.TagSettings["TYPE"]
+				}
+			}
+			assert.Equal(t, env.columnTypes(ctx, t), got)
 		})
 	})
 

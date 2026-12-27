@@ -2,11 +2,15 @@ package txpoc_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -60,6 +64,7 @@ func TestPgPoCSequence(t *testing.T) {
 				_, err := nextSequence(ctx, db, "s1")
 				return err
 			}))
+			require.Equal(t, int64(1), env.storedSequence(t))
 			env.recordSequence(t, "PG-Q01/second")
 		})
 	})
@@ -74,5 +79,20 @@ func (e *pgEnv) recordSequence(t *testing.T, id string) {
 		got, err = nextSequence(ctx, db, "s1")
 		return err
 	}))
-	recordPg(t, id, pgRecord(formGenClause, e.tap.Since(mark), map[string]any{"sequence": got}))
+	w := e.tap.Since(mark)
+	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"sequence": got}))
+	assert.Equal(t, got, e.storedSequence(t))
+	// 初回は、送る値も返る値も 1 なので、値だけでは RETURNING で受け取ったと言えない。
+	returned := slices.IndexFunc(w.Events, func(e pgverify.Event) bool {
+		return e.Kind == "result" && strings.HasPrefix(e.SQLShape, "INSERT") && e.RowsReturned != nil && *e.RowsReturned == 1
+	})
+	assert.NotEqual(t, -1, returned)
+}
+
+func (e *pgEnv) storedSequence(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, e.admin.QueryRow(context.Background(),
+		"SELECT last_sequence FROM "+e.table("realtime_stream_sequences")+" WHERE stream_id = $1", "s1").Scan(&n))
+	return n
 }

@@ -11,5 +11,5 @@ import (
 
 var call = func(ctx context.Context, db *gorm.DB, price decimal.Decimal) {
 	q := query.Use(db)
-	_, _ = q.Product.WithContext(ctx).Where(q.Product.ID.Eq(price)).Take() // want type-mismatch
+	_, _ = q.Product.WithContext(ctx).Where(q.Product.ID.Eq(price)).Take() // want type-mismatch "UUID value in argument to q.Product.ID.Eq"
 }

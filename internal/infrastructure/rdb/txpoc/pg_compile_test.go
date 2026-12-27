@@ -23,6 +23,7 @@ const pgNegatives = "testdata/pgneg"
 var (
 	pgBuildDir = flag.String("txpoc.pg-build-dir", "", "directory holding the build and type check results of the negatives")
 	wantRule   = regexp.MustCompile(`// want (.+)`)
+	wantBuild  = regexp.MustCompile(`// want ([\w-]+) "(.+)"`)
 	diagnostic = regexp.MustCompile(`([\w./-]+\.go):(\d+):\d+: (.*)`)
 )
 
@@ -44,10 +45,9 @@ type (
 		Output     string `json:"Output"`     //nolint:tagliatelle // go build -json の項目名
 	}
 
-	// buildResult は、1 つのパッケージのビルドの結果です。diagnostics は「ファイル:行:種類」です。
-	buildResult struct {
-		succeeded   bool
-		diagnostics []string
+	buildDiagnostic struct {
+		path, message string
+		line          int
 	}
 )
 
@@ -121,9 +121,11 @@ func recordScope(t *testing.T, id, name, reason string) {
 	recordNone(t, id, map[string]any{"checkPassed": res.Passed, "failedAsScope": res.ScopeError != "" && len(res.Violations) == 0})
 }
 
-func readBuild(t *testing.T, name, pkg string) buildResult {
+// readBuild は、pkg のビルドが失敗したかと、その診断を返します。
+func readBuild(t *testing.T, name, pkg string) (bool, []buildDiagnostic) {
 	t.Helper()
-	res := buildResult{succeeded: true}
+	var failed bool
+	var out []buildDiagnostic
 	dec := json.NewDecoder(bytes.NewReader(negativeResult(t, name)))
 	for dec.More() {
 		var e buildEvent
@@ -131,14 +133,14 @@ func readBuild(t *testing.T, name, pkg string) buildResult {
 		if !strings.HasSuffix(e.ImportPath, "/"+pgNegatives+"/"+pkg) {
 			continue
 		}
-		if e.Action == "build-fail" {
-			res.succeeded = false
-		}
+		failed = failed || e.Action == "build-fail"
 		if m := diagnostic.FindStringSubmatch(e.Output); m != nil {
-			res.diagnostics = append(res.diagnostics, m[2]+":"+diagnosticKind(m[3]))
+			line, err := strconv.Atoi(m[2])
+			require.NoError(t, err)
+			out = append(out, buildDiagnostic{path: m[1], line: line, message: m[3]})
 		}
 	}
-	return res
+	return failed, out
 }
 
 func diagnosticKind(message string) string {
@@ -148,24 +150,38 @@ func diagnosticKind(message string) string {
 	case strings.Contains(message, " undefined "):
 		return "undefined"
 	default:
-		return message
+		return "other"
 	}
 }
 
-// recordBuild は、pkg のビルドの成否と、止まった場所と種類を、f.go に書いた期待と比べて残します。
-func recordBuild(t *testing.T, id, name, pkg string) {
+// recordBuildError は、pkg の f.go が、「// want 種類 "診断の一部"」を書いた行だけで、その理由で止まったことを残します。
+func recordBuildError(t *testing.T, id, name, pkg string) {
 	t.Helper()
-	res := readBuild(t, name, pkg)
-	if res.succeeded {
-		recordNone(t, id, map[string]any{"buildSucceeded": true})
-		return
-	}
-	require.Len(t, res.diagnostics, 1)
-	_, kind, _ := strings.Cut(res.diagnostics[0], ":")
-	want := wantedRules(t, filepath.Join(pgNegatives, pkg, "f.go"))
+	failed, diagnostics := readBuild(t, name, pkg)
+	require.Len(t, diagnostics, 1)
+	got := diagnostics[0]
+	file := filepath.Join(pgNegatives, pkg, "f.go")
+	b, err := pkgfs.OS{}.ReadFile(file)
+	require.NoError(t, err)
+	lines := strings.Split(string(b), "\n")
+	require.LessOrEqual(t, got.line, len(lines))
+	want := wantBuild.FindStringSubmatch(lines[got.line-1])
+	matched := want != nil && strings.HasSuffix(got.path, file) &&
+		want[1] == diagnosticKind(got.message) && strings.Contains(got.message, want[2])
 	recordNone(t, id, map[string]any{
-		"buildSucceeded": false, "diagnosticAtMarkedLine": slices.Equal(want, res.diagnostics), "diagnostic": kind,
+		"buildSucceeded": !failed, "diagnosticAtMarkedLine": matched, "diagnostic": diagnosticKind(got.message),
 	})
+}
+
+// recordControl は、pkg をビルドした成果物があることを残します。失敗の記録が無いだけでは、成功とみなしません。
+func recordControl(t *testing.T, id, pkg string) {
+	t.Helper()
+	built := false
+	for line := range strings.Lines(string(negativeResult(t, "controls.txt"))) {
+		path, export, _ := strings.Cut(strings.TrimSpace(line), " ")
+		built = built || (strings.HasSuffix(path, "/"+pgNegatives+"/"+pkg) && export != "")
+	}
+	recordNone(t, id, map[string]any{"buildSucceeded": built})
 }
 
 func TestPgPoCCompileError(t *testing.T) {
@@ -176,7 +192,7 @@ func TestPgPoCCompileError(t *testing.T) {
 
 		t.Run("正しい型の呼び出しは、ビルドできる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N01/control", "build.json", "n01/control")
+			recordControl(t, "PG-N01/control", "n01/control")
 		})
 	})
 
@@ -185,17 +201,17 @@ func TestPgPoCCompileError(t *testing.T) {
 
 		t.Run("Eq に別の型の値を渡すと、その行でビルドが止まる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N01/eq", "build.json", "n01/eq")
+			recordBuildError(t, "PG-N01/eq", "build.json", "n01/eq")
 		})
 
 		t.Run("Value に別の型の値を渡すと、その行でビルドが止まる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N01/value", "build.json", "n01/value")
+			recordBuildError(t, "PG-N01/value", "build.json", "n01/value")
 		})
 
 		t.Run("UUID の列に decimal を渡すと、その行でビルドが止まる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N01/uuid-decimal", "build.json", "n01/uuiddecimal")
+			recordBuildError(t, "PG-N01/uuid-decimal", "build.json", "n01/uuiddecimal")
 		})
 	})
 }
@@ -208,7 +224,7 @@ func TestPgPoCDroppedColumn(t *testing.T) {
 
 		t.Run("列があれば、その列を使う呼び出しをビルドできる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N02/control", "build.json", "n02")
+			recordControl(t, "PG-N02/control", "n02")
 		})
 	})
 
@@ -217,7 +233,7 @@ func TestPgPoCDroppedColumn(t *testing.T) {
 
 		t.Run("列を落として生成し直すと、その列を使う行でビルドが止まる", func(t *testing.T) {
 			t.Parallel()
-			recordBuild(t, "PG-N02/dropped-column", "build-dropped.json", "n02")
+			recordBuildError(t, "PG-N02/dropped-column", "build-dropped.json", "n02")
 		})
 	})
 }
@@ -236,6 +252,24 @@ func TestPgPoCTypecheck(t *testing.T) {
 			recordNone(t, "PG-N04/dao-files", map[string]any{
 				"buildSucceeded": true, "checkPassed": res.Passed, "violations": len(res.Violations), "inspectedFiles": res.Files,
 			})
+		})
+
+		t.Run("見本の全体で、違反は「// want」と過不足なく一致する", func(t *testing.T) {
+			t.Parallel()
+			res := readCheck(t, "check.json")
+			files, err := pkgfs.OS{}.Glob(filepath.Join(pgNegatives, "check", "*.go"))
+			require.NoError(t, err)
+			require.Len(t, files, res.Files)
+			var want, got []string
+			for _, file := range files {
+				for _, rule := range wantedRules(t, file) {
+					want = append(want, filepath.Base(file)+":"+rule)
+				}
+			}
+			for _, v := range res.Violations {
+				got = append(got, v.File+":"+strconv.Itoa(v.Line)+":"+v.Rule)
+			}
+			assert.ElementsMatch(t, want, got)
 		})
 	})
 

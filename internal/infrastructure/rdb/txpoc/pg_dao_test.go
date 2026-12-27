@@ -3,6 +3,7 @@ package txpoc_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,11 @@ func deleteProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (int64, error
 	return res.RowsAffected, err
 }
 
+func listCategory(ctx context.Context, db *gorm.DB, category uuid.UUID) ([]*model.Product, error) {
+	q := query.Use(db)
+	return q.Product.WithContext(ctx).Where(q.Product.CategoryID.Eq(category)).Order(q.Product.Name.Asc()).Find()
+}
+
 func listLowStock(
 	ctx context.Context, db *gorm.DB, category uuid.UUID, below int32, minPrice decimal.Decimal,
 ) ([]*model.Product, error) {
@@ -114,6 +120,14 @@ func (e *pgEnv) productRow(ctx context.Context, id uuid.UUID) (string, error) {
 	return row, err
 }
 
+func (e *pgEnv) existingRow(ctx context.Context, t *testing.T, id uuid.UUID) string {
+	t.Helper()
+	row, err := e.productRow(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, row)
+	return row
+}
+
 func (e *pgEnv) seedProducts(ctx context.Context, t *testing.T, rows ...*model.Product) {
 	t.Helper()
 	db := e.gorm(ctx, t)
@@ -164,7 +178,12 @@ func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Cont
 	return res
 }
 
-// tapRows は、w の中で verb の文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
+const (
+	insertProduct = `INSERT INTO "products"`
+	selectProduct = `SELECT * FROM "products"`
+)
+
+// tapRows は、w の中で verb で始まる文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
 func tapRows(t *testing.T, w txpoc.PGWindow, verb string) int64 {
 	t.Helper()
 	var found []pgverify.Event
@@ -174,7 +193,7 @@ func tapRows(t *testing.T, w txpoc.PGWindow, verb string) int64 {
 		}
 	}
 	require.Len(t, found, 1)
-	if verb == "SELECT" {
+	if strings.HasPrefix(verb, "SELECT") {
 		require.NotNil(t, found[0].RowsReturned)
 		return *found[0].RowsReturned
 	}
@@ -209,7 +228,7 @@ func TestPgPoCCrud(t *testing.T) {
 			row := newProduct(t, 1, "p1")
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error { return createProduct(ctx, db, row) }, nil)
 			recordPg(t, "PG-A01/create", pgRecord(formGen, res.window, map[string]any{
-				"rowsAffected": tapRows(t, res.window, "INSERT"), "visibleInTx": res.inTx != "",
+				"rowsAffected": tapRows(t, res.window, insertProduct), "visibleInTx": res.inTx != "",
 				"visibleBeforeCommit": res.outside != "", "visibleAfterEnd": res.afterward == res.inTx && res.afterward != "",
 			}))
 		})
@@ -227,7 +246,7 @@ func TestPgPoCCrud(t *testing.T) {
 			w := env.tap.Since(mark)
 			got.CreatedAt, got.UpdatedAt = got.CreatedAt.UTC(), got.UpdatedAt.UTC()
 			recordPg(t, "PG-A01/get", pgRecord(formGen, w, map[string]any{
-				"rowsReturned": tapRows(t, w, "SELECT"), "valuesMatch": assert.ObjectsAreEqual(want, got),
+				"rowsReturned": tapRows(t, w, selectProduct), "valuesMatch": assert.ObjectsAreEqual(want, got),
 			}))
 		})
 
@@ -237,10 +256,7 @@ func TestPgPoCCrud(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
 			env.seedProducts(ctx, t, row, other)
-			before, err := env.productRow(ctx, row.ID)
-			require.NoError(t, err)
-			otherBefore, err := env.productRow(ctx, other.ID)
-			require.NoError(t, err)
+			before, otherBefore := env.existingRow(ctx, t, row.ID), env.existingRow(ctx, t, other.ID)
 			var updated productUpdate
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
 				var err error
@@ -254,6 +270,15 @@ func TestPgPoCCrud(t *testing.T) {
 				"visibleInTx": res.inTx != before, "visibleBeforeCommit": res.outside != before,
 				"visibleAfterEnd": res.afterward == res.inTx && res.afterward != before,
 			}))
+			got, err := takeProduct(ctx, env.gorm(ctx, t), row.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "renamed", got.Name)
+			assert.Equal(t, int32(2), got.LockVersion)
+
+			stale, err := renameProduct(ctx, env.gorm(ctx, t), row.ID, 1, "stale")
+			require.NoError(t, err)
+			assert.Zero(t, stale.affected)
+			assert.Equal(t, res.afterward, env.existingRow(ctx, t, row.ID))
 		})
 
 		t.Run("削除は 1 行だけを消し、ほかの行を変えない", func(t *testing.T) {
@@ -262,8 +287,7 @@ func TestPgPoCCrud(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
 			env.seedProducts(ctx, t, row, other)
-			otherBefore, err := env.productRow(ctx, other.ID)
-			require.NoError(t, err)
+			before, otherBefore := env.existingRow(ctx, t, row.ID), env.existingRow(ctx, t, other.ID)
 			var affected int64
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
 				var err error
@@ -274,7 +298,7 @@ func TestPgPoCCrud(t *testing.T) {
 			require.NoError(t, err)
 			recordPg(t, "PG-A01/delete", pgRecord(formGen, res.window, map[string]any{
 				"rowsAffected": affected, "othersUnchanged": otherAfter == otherBefore, "visibleInTx": res.inTx == "",
-				"visibleBeforeCommit": res.outside == "", "visibleAfterEnd": res.afterward == "",
+				"visibleBeforeCommit": res.outside != before, "visibleAfterEnd": res.afterward == "",
 			}))
 		})
 	})
@@ -306,28 +330,38 @@ func TestPgPoCAddFilter(t *testing.T) {
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			names := []string{"p5", "p4", "p3", "p2", "p1"}
-			quantities := []int32{100, 3, 5, 3, 100}
-			cheap := decimal.FromInt(1)
+			quantities := []int32{3, 3, 3, 3, 100}
 			minPrice := decimal.FromInt(1000)
+			otherCategory, err := uuid.New()
+			require.NoError(t, err)
+			nameOf := map[uuid.UUID]string{}
 			for i, name := range names {
 				row := newProduct(t, quantities[i], name)
-				if name == "p3" {
-					row.Price = cheap
+				switch name {
+				case "p3":
+					row.Price = decimal.FromInt(1)
+				case "p5":
+					row.CategoryID = otherCategory
 				}
 				env.seedProducts(ctx, t, row)
+				nameOf[row.ID] = name
 			}
 			category, err := uuid.Parse(pgOwnerID)
 			require.NoError(t, err)
 			db := env.gorm(ctx, t)
+			unfiltered, err := listCategory(ctx, db, category)
+			require.NoError(t, err)
+			require.Len(t, unfiltered, 4)
 			mark := env.tap.Mark()
 			rows, err := listLowStock(ctx, db, category, 10, minPrice)
 			require.NoError(t, err)
 			w := env.tap.Since(mark)
 			ids := make([]string, 0, len(rows))
 			for _, row := range rows {
-				ids = append(ids, row.Name)
+				ids = append(ids, nameOf[row.ID])
 			}
-			// スキーマも生成物も変えていないことは、逆生成の結果が commit 済みのものと同じことで、CI の別の工程が確かめる。
+			// 条件を足す前の一覧も後の一覧も、同じスキーマと同じ生成物で動いているので、どちらも変えずに足せたことになる。
+			// 生成物がそのスキーマのものであることは、CI の別の工程が生成し直して確かめる。
 			recordPg(t, "PG-A02/add-filter", pgRecord(formGen, w, map[string]any{
 				"ids": ids, "schemaChanged": false, "generatedChanged": false,
 			}))
@@ -367,16 +401,19 @@ func (e *pgEnv) observeRejected(
 	ctx := context.Background()
 	row := newProduct(t, 1, "p1")
 	e.seedProducts(ctx, t, row)
-	before, err := e.productRow(ctx, row.ID)
-	require.NoError(t, err)
+	before := e.existingRow(ctx, t, row.ID)
 	db := e.gorm(ctx, t)
 	mark := e.tap.Mark()
-	require.ErrorIs(t, write(ctx, db), gorm.ErrMissingWhereClause)
+	writeErr := write(ctx, db)
 	w := e.tap.Since(mark)
 	after, err := e.productRow(ctx, row.ID)
 	require.NoError(t, err)
+	name := "other"
+	if errors.Is(writeErr, gorm.ErrMissingWhereClause) {
+		name = "ErrMissingWhereClause"
+	}
 	return w, map[string]any{
-		"error": "ErrMissingWhereClause", "statements": w.Statements(), "rowsUnchanged": after == before,
+		"error": name, "statements": w.Statements(), "rowsUnchanged": after == before,
 	}
 }
 
@@ -392,17 +429,17 @@ func TestPgPoCForeignColumn(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row := newProduct(t, 1, "p1")
 			env.seedProducts(ctx, t, row)
-			before, err := env.productRow(ctx, row.ID)
-			require.NoError(t, err)
+			before := env.existingRow(ctx, t, row.ID)
 			db := env.gorm(ctx, t)
 			mark := env.tap.Mark()
-			requireSQLState(t, renameByForeignColumn(ctx, db, row.ID, "renamed"), "42P01")
+			writeErr := renameByForeignColumn(ctx, db, row.ID, "renamed")
 			w := env.tap.Since(mark)
 			after, err := env.productRow(ctx, row.ID)
 			require.NoError(t, err)
 			recordPg(t, "PG-N05/foreign-table", pgRecord(formGen, w, map[string]any{
 				"sqlState": tapSQLState(w), "rowsUnchanged": after == before,
 			}))
+			requireSQLState(t, writeErr, "42P01")
 		})
 	})
 }

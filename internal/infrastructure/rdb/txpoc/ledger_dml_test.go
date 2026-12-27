@@ -83,9 +83,7 @@ UNION ALL
 SELECT replace(pg_get_indexdef(i.indexrelid), c.relnamespace::regnamespace::text || '.', '')
 FROM pg_index i
 JOIN pg_class c ON c.oid = i.indrelid
-JOIN pg_class x ON x.oid = i.indexrelid
-JOIN pg_am m ON m.oid = x.relam
-WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND m.amname <> 'gin'
+WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND pg_get_indexdef(i.indexrelid) NOT LIKE '%gin\_trgm\_ops%'
 ORDER BY 1`
 
 func readShape(ctx context.Context, t *testing.T, schema string, tables []string) []string {

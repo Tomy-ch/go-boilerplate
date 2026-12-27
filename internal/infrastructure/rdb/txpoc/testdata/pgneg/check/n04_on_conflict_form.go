@@ -12,5 +12,9 @@ import (
 
 var onConflictForm = func(ctx context.Context, db *gorm.DB, row *model.Outbox) {
 	q := query.Use(db)
-	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(row) // want clause
+	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{"attempts": q.Outbox.Attempts.Add(1)}),
+		UpdateAll: true, // want clause
+	}).Create(row)
 }
