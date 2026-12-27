@@ -111,11 +111,8 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 	}
 
 	// 初回 replay の枠は確定より前に取ります（README「Runtime」）。
-	if err := r.admit(ctx); err != nil {
-		conn.close(rejectReasonAdmission)
-		r.metrics.ReplayAdmissionTimedOut(ctx)
-		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
-		HintRetryAfter(c)
+	if err := r.admit(ctx, conn); err != nil {
+		r.refuseAdmission(ctx, c, err)
 
 		return err
 	}
@@ -304,7 +301,7 @@ func (r *Registry) register(req StreamRequest) (*connection, error) {
 	}
 
 	r.nextID++
-	conn := newConnection(r.nextID, req.Subject, req.Destination)
+	conn := newConnection(r.nextID, req.Subject, req.Destination, req.Cursor)
 	r.conns[conn.id] = conn
 	addIndex(r.byStream, conn.stream, conn)
 	addIndex(r.bySubject, conn.subject, conn)
@@ -331,16 +328,55 @@ func (r *Registry) unregister(ctx context.Context, conn *connection) {
 	close(conn.done)
 }
 
-// admit は、初回 replay の枠を有界時間だけ待って確保します。取れなければ 503 で断ります。
-func (r *Registry) admit(ctx context.Context) error {
-	waitCtx, cancel := context.WithTimeout(ctx, admissionWait)
+// admit は、初回 replay の枠を有界時間だけ待って確保します。
+// 確保できなければ接続を閉じ、最初に閉じた理由に対応するエラーを返します。
+func (r *Registry) admit(ctx context.Context, conn *connection) error {
+	waitCtx, cancel := context.WithTimeoutCause(ctx, admissionWait, errAdmissionWaitElapsed)
 	defer cancel()
 
+	go func() {
+		select {
+		case <-conn.quit:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+
 	if err := r.sem.Acquire(waitCtx, 1); err != nil {
-		return ErrReplayAdmission
+		conn.close(waitEndReason(waitCtx))
+
+		return closedBeforeCommit(conn)
 	}
 
-	return nil
+	return r.confirmSlot(ctx, conn)
+}
+
+// confirmSlot は、枠を確保する間に接続か要求が終わっていないかを確かめます。終わっていれば枠を返して断ります。
+func (r *Registry) confirmSlot(ctx context.Context, conn *connection) error {
+	if ctx.Err() != nil {
+		conn.close(closeReasonCanceled)
+	}
+
+	select {
+	case <-conn.quit:
+		r.sem.Release(1)
+
+		return closedBeforeCommit(conn)
+	default:
+		return nil
+	}
+}
+
+func (r *Registry) refuseAdmission(ctx context.Context, c *echo.Context, err error) {
+	timedOut := xerrors.Is(err, ErrReplayAdmission)
+	if timedOut {
+		r.metrics.ReplayAdmissionTimedOut(ctx)
+	}
+
+	if timedOut || xerrors.Is(err, ErrDraining) {
+		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
+		HintRetryAfter(c)
+	}
 }
 
 // startDraining は、新規接続の受付を止め、そのとき保持していた接続を返します。
@@ -355,6 +391,29 @@ func (r *Registry) startDraining() []*connection {
 	}
 
 	return conns
+}
+
+// waitEndReason は、枠を取れずに終わった待ちを、接続を閉じる理由に写します。
+func waitEndReason(waitCtx context.Context) string {
+	if xerrors.Is(context.Cause(waitCtx), errAdmissionWaitElapsed) {
+		return rejectReasonAdmission
+	}
+
+	return closeReasonCanceled
+}
+
+// closedBeforeCommit は、確定前に閉じた接続を断るエラーを返します。conn が閉じた後に呼びます。
+func closedBeforeCommit(conn *connection) error {
+	switch conn.reason {
+	case rejectReasonAdmission:
+		return ErrReplayAdmission
+	case closeReasonDraining:
+		return ErrDraining
+	case closeReasonRevoked:
+		return ucrealtime.ErrTicketInvalid
+	default:
+		return xerrors.Wrap(apperror.ErrCanceled, "stream connection ended before commit")
+	}
 }
 
 // values は、索引の 1 区画を slice にします。
