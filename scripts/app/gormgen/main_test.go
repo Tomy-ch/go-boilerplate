@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"go-boilerplate/internal/config"
@@ -109,6 +110,15 @@ func Test_loadConfig(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "before", config.NewDatabaseConfig(cfg).DBName())
 		})
+
+		t.Run("元が未設定なら、読み込んだ後も未設定に戻す", func(t *testing.T) {
+			t.Setenv("DB_NAME", "")
+			require.NoError(t, os.Unsetenv("DB_NAME"))
+			_, err := loadConfig("target_db")
+			require.NoError(t, err)
+			_, set := os.LookupEnv("DB_NAME")
+			assert.False(t, set)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -117,6 +127,14 @@ func Test_loadConfig(t *testing.T) {
 			_, err := loadConfig("target_db")
 			require.ErrorIs(t, err, errConfig)
 			assert.NotContains(t, err.Error(), "not-a-port")
+		})
+
+		t.Run("設定が不正でも、環境変数は元に戻す", func(t *testing.T) {
+			t.Setenv("DB_NAME", "before")
+			t.Setenv("DB_PORT", "not-a-port")
+			_, err := loadConfig("target_db")
+			require.ErrorIs(t, err, errConfig)
+			assert.Equal(t, "before", os.Getenv("DB_NAME"))
 		})
 
 		t.Run("環境変数に入れられない DB 名は失敗する", func(t *testing.T) {
