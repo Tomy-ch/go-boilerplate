@@ -4,7 +4,8 @@ package architest
 //
 //  1. instrument 名はすべて `realtime.` で始まり、リテラルで書かれている（feature 中立）。
 //  2. label のキーは宣言した 4 つだけで、主体の識別子（subject / stream / event / …）を label にしない。
-//  3. `realtime` meter を取るのは検査対象の 1 ファイルだけ（走査の外へ計装が逃げない）。
+//  3. `realtime` meter を取るのは、internal/observability の配下で検査対象の 1 ファイルだけ
+//     （走査の外へ計装が逃げない）。
 //
 // 規約 2 が本体。ID を label にすると時系列の本数が使う側の都合で際限なく増え、いったん出した
 // 系列は取り消せない。lint も coverage もこれを見ないので、ここで止める。
@@ -35,6 +36,10 @@ const realtimeMetricsFile = "internal/observability/realtime_metrics.go"
 
 // realtimeMeterNameLiteral は、Realtime Delivery の meter 名。これを取れるのは上のファイルだけ。
 const realtimeMeterNameLiteral = `"go-boilerplate/realtime"`
+
+// realtimeMeterRefRe は、Realtime Delivery の meter 名を、文字列か宣言済みの定数で参照する形を捕捉する。
+// 同じ package の別ファイルは定数だけで meter を取れるので、文字列だけを探すと見逃す。
+var realtimeMeterRefRe = regexp.MustCompile(regexp.QuoteMeta(realtimeMeterNameLiteral) + `|\brealtimeMeterName\b`)
 
 // realtimeMetricPrefix は、instrument 名に要求する接頭辞。
 const realtimeMetricPrefix = "realtime."
@@ -201,34 +206,68 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 		t.Run("realtime meter を取るのは検査対象のファイルだけ", func(t *testing.T) {
 			t.Parallel()
 
-			// meter 名は文字列なので、別ファイルから同じ meter を取れば走査の外で
-			// realtime.* の系列を増やせてしまう。対象が 1 ファイルであること自体を固定する。
-			root := moduleRoot(t)
-			matches, err := pkgfs.OS{}.Glob(filepath.Join(root, "internal", "observability", "*.go"))
+			// 別ファイルから同じ meter を取れば、走査の外で realtime.* の系列を増やせてしまう。
+			// 対象が 1 ファイルであること自体を固定する。
+			holders, err := realtimeMeterHolders(moduleRoot(t))
 			require.NoError(t, err)
-			require.NotEmpty(t, matches)
-
-			var holders []string
-			for _, path := range matches {
-				if strings.HasSuffix(path, "_test.go") {
-					continue
-				}
-
-				b, err := pkgfs.OS{}.ReadFile(path)
-				require.NoError(t, err)
-
-				if strings.Contains(string(b), realtimeMeterNameLiteral) {
-					rel, err := filepath.Rel(root, path)
-					require.NoError(t, err)
-					holders = append(holders, rel)
-				}
-			}
-			slices.Sort(holders)
 
 			assert.Equal(t, []string{realtimeMetricsFile}, holders,
 				"realtime meter の宣言が増えると、そのファイルの label は検査されない")
 		})
+
+		t.Run("meter 名の定数は走査器が探す名前で宣言されている", func(t *testing.T) {
+			t.Parallel()
+
+			// 定数の名前が変わると、定数で meter を取る別ファイルを拾えなくなる。
+			assert.Contains(t, readRealtimeMetricsSource(t), "const realtimeMeterName = "+realtimeMeterNameLiteral)
+		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の package の文字列と同じ package の定数のどちらで取っても拾う", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			for rel, src := range map[string]string{
+				"declared.go":       `const realtimeMeterName = "go-boilerplate/realtime"`,
+				"same_package.go":   `var m = mp.Meter(realtimeMeterName)`,
+				"nested/literal.go": `var m = mp.Meter("go-boilerplate/realtime")`,
+				"nested/other.go":   `var m = mp.Meter("go-boilerplate/worker")`,
+				"declared_test.go":  `var m = mp.Meter(realtimeMeterName)`,
+			} {
+				path := filepath.Join(root, "internal", "observability", rel)
+				require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Dir(path), 0o750))
+				require.NoError(t, pkgfs.OS{}.WriteFile(path, []byte(src), 0o600))
+			}
+
+			holders, err := realtimeMeterHolders(root)
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{
+				"internal/observability/declared.go",
+				"internal/observability/nested/literal.go",
+				"internal/observability/same_package.go",
+			}, holders)
+		})
+	})
+}
+
+// realtimeMeterHolders は、internal/observability の配下で realtime meter の名前を参照する
+// production code を、root からの相対パスの昇順で返します。
+func realtimeMeterHolders(root string) ([]string, error) {
+	var holders []string
+
+	err := walkProductionGoFiles(filepath.Join(root, "internal", "observability"), func(path string, content []byte) {
+		if realtimeMeterRefRe.Match(content) {
+			rel, _ := filepath.Rel(root, path)
+			holders = append(holders, filepath.ToSlash(rel))
+		}
+	})
+	slices.Sort(holders)
+
+	return holders, err
 }
 
 // readRealtimeMetricsSource は、検査対象のソースを読み出します。
