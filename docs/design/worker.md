@@ -85,7 +85,7 @@ stateDiagram-v2
     [*] --> Received: obtained via Receive (in-flight token acquired)
     Received --> Returned: engine stopping before Handle starts → Nack (eligible for redelivery at once)
     Received --> AwaitRedelivery: DrainTimeout elapsed first, or the Nack failed
-    Received --> Handling: acquire concurrency semaphore → Handle (Extend heartbeat alongside)
+    Received --> Handling: acquire concurrency semaphore → Handle
     Handling --> Acked: success(nil) → Ack (A1) / circuit.onSuccess
     Handling --> Nacked: Retryable / recovered panic → NackWithBackoff (A2/A6) / circuit.onFailure
     Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
@@ -100,6 +100,14 @@ stateDiagram-v2
     Returned --> [*]
     EngineStop --> [*]
 
+    note right of Received
+      The Extend heartbeat runs from receipt until just before Ack / Nack, including the wait
+      for concurrency or for an earlier message with the same key, the FailureHandler call, and draining.
+      A message that is neither acked nor nacked stops extending when its processing ends.
+      The Ack / Nack call itself is not covered. Each Extend asks for twice the interval from that moment,
+      which can be shorter than what was left; the adapter may round it.
+      SQS caps the total at 12 hours from receipt; requests that would exceed it can fail before then.
+    end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable;
       unclassified defaults to Retryable (the "do not drop" side).
@@ -188,8 +196,8 @@ sequenceDiagram
     C->>Q: ReceiveMessage(long-poll)
     Q-->>C: messages
     C-->>E: []Message (ReceiveCount/PartitionKey/traceparent/handle normalized)
-    E->>E: dispatch (empty key = parallel / non-empty = per-key serialized) + count in-flight
-    E->>H: Handle(ctx, m)  // span continued, Extend heartbeat alongside
+    E->>E: count in-flight → start Extend heartbeat → dispatch (empty key = parallel / non-empty = per-key serialized)
+    E->>H: Handle(ctx, m)  // span continued
     alt success(nil)
         E->>C: Ack (= DeleteMessage)
     else Retryable / panic

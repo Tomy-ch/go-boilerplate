@@ -130,7 +130,7 @@ func (r *run) acquire(ctx context.Context) (int, *probeBatch, bool) {
 		// その間の trip() 割り込みで Open なのに BatchSize 件 Receive しうる TOCTOU を防ぐ）。
 		switch r.cb.phaseNow() {
 		case phaseOpen:
-			continue // スロット待ちの間に Open へ遷移したので Receive せず再評価
+			continue
 		case phaseHalfOpen:
 			if probe := r.cb.beginProbe(); probe != nil {
 				return min(r.e.set.CircuitHalfOpenProbe, free), probe, true
@@ -190,7 +190,7 @@ func (r *run) waitReceiveBackoff(ctx context.Context, attempt int) bool {
 	}
 }
 
-// dispatchAll は、受信メッセージを in-flight 計上のうえ dispatch へ回します。
+// dispatchAll は、受信メッセージを in-flight 計上し、可視性の延長を始めてから dispatch へ回します。
 func (r *run) dispatchAll(ctx context.Context, msgs []worker.Message, probe *probeBatch) {
 	if len(msgs) == 0 {
 		return
@@ -200,13 +200,14 @@ func (r *run) dispatchAll(ctx context.Context, msgs []worker.Message, probe *pro
 		r.inflight <- struct{}{}
 		r.e.met.InFlightAdd(ctx, 1)
 		r.wg.Add(1)
-		r.keyed.dispatch(ctx, delivery{msg: m, probe: probe})
+		r.keyed.dispatch(ctx, delivery{msg: m, probe: probe, stopExtend: r.startHeartbeat(ctx, m)})
 	}
 }
 
 // process は、1 メッセージの処理単位です（B1 の同時数制御・span・分類処理）。
 func (r *run) process(ctx context.Context, d delivery) {
 	defer r.finishMessage(ctx)
+	defer d.stopExtend() // Ack も Nack も呼ばない経路でも、延長を残さない
 
 	m := d.msg
 	ctx = r.withTrace(ctx, m) // D1: traceparent から trace 継続
@@ -214,19 +215,17 @@ func (r *run) process(ctx context.Context, d delivery) {
 	defer endSpan()
 
 	if !r.beginHandle(ctx, m) {
-		r.returnUnstarted(ctx, m)
+		r.returnUnstarted(ctx, d)
 		return
 	}
 	defer func() { <-r.conc }()
 
-	stopHeartbeat := r.startHeartbeat(ctx, m)
 	start := time.Now()
 	err := r.safeHandle(ctx, m)
 	r.e.met.RecordLatencyMs(ctx, msSince(start))
 	if err != nil && classify(err) == catFatal {
 		r.triggerFatal(err) // 通信中の Extend が戻らなくても停止を始められるよう、heartbeat を待つ前に記録する
 	}
-	stopHeartbeat()
 	r.handleResult(ctx, d, err)
 }
 
@@ -250,13 +249,14 @@ func (r *run) beginHandle(ctx context.Context, m worker.Message) bool {
 
 // returnUnstarted は、Handle を始めなかったメッセージを、遅延なしで再配送へ戻します。
 // 同じ Run が受け直さないよう、poll loop が戻るのを待ってから戻します。
-func (r *run) returnUnstarted(ctx context.Context, m worker.Message) {
+func (r *run) returnUnstarted(ctx context.Context, d delivery) {
 	<-r.intakeClosed
+	d.stopExtend()
 	if !r.canSettle(ctx) {
-		r.warnUnsettled(ctx, m, "drain deadline passed, nack skipped")
+		r.warnUnsettled(ctx, d.msg, "drain deadline passed, nack skipped")
 		return
 	}
-	if err := r.consumer.Nack(ctx, m); err != nil {
+	if err := r.consumer.Nack(ctx, d.msg); err != nil {
 		r.logErr(ctx, "worker.nack", "nack error", err)
 	}
 }
@@ -309,17 +309,17 @@ func (r *run) safeHandle(ctx context.Context, m worker.Message) (err error) {
 	return r.handler.Handle(ctx, m)
 }
 
-// startHeartbeat は、ExtendInterval ごとに Extend を呼ぶハートビート（A3）を開始し、停止関数を返します。
-// ハートビートは、ctx の完了か drain の期限でも終わります。
+// startHeartbeat は、ExtendInterval ごとに可視性を延長するハートビート（A3）を開始し、停止関数を返します。
+// ハートビートは、ctx の完了か drain の期限でも終わります。停止関数は、通信中の Extend が戻り、
+// ハートビートの goroutine が終わるまで待ちます。
 func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 	interval := r.e.set.ExtendInterval
 	if interval <= 0 {
 		return func() {}
 	}
 
+	ctx = r.withTrace(ctx, m)
 	done := make(chan struct{})
-	// stopped は goroutine の終了を通知する。停止クロージャがこれを待つことで、worker 停止後に
-	// heartbeat goroutine が残らないこと（graceful-stop 契約）を保証する。
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -332,29 +332,45 @@ func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if !r.canSettle(ctx) {
+				if !r.extend(ctx, m, done) {
 					return
-				}
-				if err := r.consumer.Extend(ctx, m, interval*ExtendVisibilityFactor); err != nil {
-					if ctx.Err() != nil {
-						return // 打ち切られた Extend の失敗は握り潰してよい（未 Ack なので再配送される）
-					}
-					// 握り潰さず可視化する。lease 延長失敗は早期再配送→重複処理の予兆。
-					r.e.met.ExtendError(ctx)
-					r.e.log.Named("worker.extend").Warn(
-						ctx,
-						"extend failed",
-						append(msgFields(r.name, m), logging.Error(logging.ErrorKey, err))...,
-					)
 				}
 			}
 		}
 	}()
 
-	return func() {
+	return sync.OnceFunc(func() {
 		close(done)
-		<-stopped // 待つ理由は stopped の宣言を参照
+		<-stopped
+	})
+}
+
+// extend は、可視性を ExtendInterval の ExtendVisibilityFactor 倍へ延長し、延長を続けてよければ true を返します。
+// done が閉じているか、drain の期限を過ぎていれば、延長せずに false を返します。
+func (r *run) extend(ctx context.Context, m worker.Message, done <-chan struct{}) bool {
+	select {
+	case <-done: // 周期と停止が同時に来ると、呼び出し元の select は周期を選び得る
+		return false
+	default:
 	}
+	if !r.canSettle(ctx) {
+		return false
+	}
+	err := r.consumer.Extend(ctx, m, r.e.set.ExtendInterval*ExtendVisibilityFactor)
+	if err == nil {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false // 打ち切られた Extend の失敗は握り潰してよい（未 Ack なので再配送される）
+	}
+	// 握り潰さず可視化する。lease 延長失敗は早期再配送→重複処理の予兆。
+	r.e.met.ExtendError(ctx)
+	r.e.log.Named("worker.extend").Warn(
+		ctx,
+		"extend failed",
+		append(msgFields(r.name, m), logging.Error(logging.ErrorKey, err))...,
+	)
+	return true
 }
 
 // handleResult は、Handle の結果を分類して Ack / Nack / FailureHandler に振り分けます。
@@ -362,7 +378,7 @@ func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 	m := d.msg
 	if err == nil {
-		acked := r.ack(ctx, m) // A1: 成功時のみ Ack
+		acked := r.ack(ctx, d) // A1: 成功時のみ Ack
 		r.cb.onSuccess(d.probe)
 		if !acked {
 			return
@@ -377,7 +393,7 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 
 	switch classify(err) {
 	case catRetryable:
-		nacked := r.nack(ctx, m) // A2
+		nacked := r.nack(ctx, d) // A2
 		r.cb.onFailure(d.probe)
 		if !nacked {
 			return
@@ -394,7 +410,7 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 			r.warnUnsettled(ctx, m, "drain deadline passed, dead-letter routing skipped")
 			return
 		}
-		if ferr := r.routePermanent(ctx, m, err); ferr != nil { // A5
+		if ferr := r.routePermanent(ctx, d, err); ferr != nil { // A5
 			// dead-letter 退避に失敗した。実際には退避できていないため DLQ 計上・成功ログは出さず、
 			// Ack もしない（暗黙の再配送へ委ねる）。退避先障害は下流失敗として circuit へ計上する。
 			r.cb.onFailure(d.probe)
@@ -412,36 +428,38 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 
 // routePermanent は、Permanent を FailureHandler へ退避してから Ack します。
 // 退避に失敗した場合は Ack せず、その error を返します（呼び出し元が circuit / ログを分岐する）。
-func (r *run) routePermanent(ctx context.Context, m worker.Message, cause error) error {
-	if err := r.failure.Fail(ctx, m, cause); err != nil {
+func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error {
+	if err := r.failure.Fail(ctx, d.msg, cause); err != nil {
 		r.logErr(ctx, "worker.failure", "failure handler error", err)
 		return err
 	}
-	r.ack(ctx, m)
+	r.ack(ctx, d)
 	return nil
 }
 
-// ack は、Ack を試みたかを返します。drain の期限を過ぎていれば試みません。
-func (r *run) ack(ctx context.Context, m worker.Message) bool {
+// ack は、可視性の延長を止めてから Ack を試み、試みたかを返します。drain の期限を過ぎていれば試みません。
+func (r *run) ack(ctx context.Context, d delivery) bool {
+	d.stopExtend()
 	if !r.canSettle(ctx) {
-		r.warnUnsettled(ctx, m, "drain deadline passed, ack skipped")
+		r.warnUnsettled(ctx, d.msg, "drain deadline passed, ack skipped")
 		return false
 	}
-	if err := r.consumer.Ack(ctx, m); err != nil {
+	if err := r.consumer.Ack(ctx, d.msg); err != nil {
 		r.logErr(ctx, "worker.ack", "ack error", err)
 	}
 	return true
 }
 
-// nack は、retryable 失敗時に per-message 再配送 backoff（指数 + full jitter）を計算し、
-// その遅延つきで再配送を試みたかを返します。drain の期限を過ぎていれば試みません。
-func (r *run) nack(ctx context.Context, m worker.Message) bool {
+// nack は、可視性の延長を止めてから、nackBackoff の遅延つきで再配送を試み、試みたかを返します。
+// drain の期限を過ぎていれば試みません。
+func (r *run) nack(ctx context.Context, d delivery) bool {
+	d.stopExtend()
 	if !r.canSettle(ctx) {
-		r.warnUnsettled(ctx, m, "drain deadline passed, nack skipped")
+		r.warnUnsettled(ctx, d.msg, "drain deadline passed, nack skipped")
 		return false
 	}
-	d := r.nackBackoff(m.ReceiveCount)
-	if err := r.consumer.NackWithBackoff(ctx, m, d); err != nil {
+	delay := r.nackBackoff(d.msg.ReceiveCount)
+	if err := r.consumer.NackWithBackoff(ctx, d.msg, delay); err != nil {
 		r.logErr(ctx, "worker.nack", "nack error", err)
 	}
 	return true

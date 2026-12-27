@@ -21,6 +21,6 @@ type Consumer interface {
 	// adapter は native 機構（SQS ChangeMessageVisibility 等）で遅延を honor します。
 	// d<=0 は Nack と等価です。delay は best-effort ではなく port が要求する capability です。
 	NackWithBackoff(ctx context.Context, m Message, d time.Duration) error
-	// Extend は処理 lease/visibility を延長します（長時間 handler のハートビート）。
+	// Extend は処理 lease/visibility を延長します（受信から確定の直前まで続くハートビート）。
 	Extend(ctx context.Context, m Message, d time.Duration) error
 }

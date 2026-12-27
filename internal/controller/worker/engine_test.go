@@ -298,7 +298,6 @@ func engineRunPanicIsolated(t *testing.T) {
 
 	require.Eventually(t, func() bool { return slices.Contains(f.AckedIDs(), "good") }, eventually, tick)
 	require.Eventually(t, func() bool { return slices.Contains(f.NackedIDs(), "bad") }, eventually, tick)
-	// panic は Retryable に変換され、per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("bad"), "NackWithBackoff で再配送されること")
 }
 
@@ -512,7 +511,6 @@ func engineRunUnknownWorkerError(t *testing.T) {
 func engineRunReceiveFailureContinuesPoll(t *testing.T) {
 	t.Parallel()
 
-	// Receive エラー（ctx 起因でない）はエラーとして記録・CB に計上され、loop は次 poll へ続く。
 	f := testkit.NewFake()
 	f.FailReceiveOnce(xerrors.New("broker unreachable"))
 	f.Enqueue(bw.Message{ID: "a"})
@@ -538,7 +536,6 @@ func engineRunRetryableNacked(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(f.NackedIDs()) >= 1 }, eventually, tick)
 	assert.Empty(t, f.AckedIDs())
-	// retryable は per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("a"), "NackWithBackoff で再配送されること")
 }
 
@@ -555,7 +552,7 @@ func engineRunAckErrorLogged(t *testing.T) {
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.ack(context.Background(), bw.Message{ID: "a"})
+	r.ack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("ack error").Len())
 }
@@ -573,7 +570,7 @@ func engineRunNackErrorLogged(t *testing.T) {
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 1})
+	r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 }
@@ -581,8 +578,6 @@ func engineRunNackErrorLogged(t *testing.T) {
 func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 	t.Parallel()
 
-	// Extend 失敗は握り潰さず log+metric で可視化しつつ、ハートビート goroutine は
-	// 生き続け、handler 完了で Ack される（lease 延長失敗は致命ではない）。
 	f := testkit.NewFake()
 	f.Enqueue(bw.Message{ID: "a"})
 	f.SetExtendErr(xerrors.New("extend boom"))
@@ -610,7 +605,6 @@ func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	t.Parallel()
 
-	// Extend が ctx キャンセル後に失敗した場合は再配送されるため、warn ログや ExtendError metric を出さない。
 	ctrl := gomock.NewController(t)
 	mc := mock_worker.NewMockConsumer(ctrl)
 	entered := make(chan struct{})
@@ -633,7 +627,7 @@ func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stop := r.startHeartbeat(ctx, bw.Message{ID: "a"})
 	<-entered // ticker 発火で Extend 呼び出し済み・ctx はまだ生存
-	cancel()  // 停止 → Extend が失敗するが ctx.Err() 済みなので握り潰される
+	cancel()
 	stop()
 
 	assert.Equal(t, 0, observed.FilterMessage("extend failed").Len())

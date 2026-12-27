@@ -41,7 +41,7 @@ type Settings struct {
 	MaxInFlight int
 	// BatchSize は、サーキットが Closed のときに 1 回の Receive で取得する最大件数です。
 	BatchSize int
-	// ExtendInterval は、長時間処理中に Extend を呼ぶ周期です（0 以下で無効）（A3）。
+	// ExtendInterval は、受信から確定の直前まで Extend を呼ぶ周期です（0 以下で無効）（A3）。
 	ExtendInterval time.Duration
 	// DrainTimeout は、停止時に in-flight の完了を待つ上限です。過ぎると、処理中の Handle の context をキャンセルします。
 	DrainTimeout time.Duration

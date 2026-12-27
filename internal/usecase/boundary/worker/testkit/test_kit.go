@@ -117,7 +117,7 @@ func (f *Fake) Nack(ctx context.Context, m worker.Message) error {
 }
 
 // NackWithBackoff は、要求された遅延 d を記録したうえでメッセージを再配送します。
-// in-memory fake は実時間の遅延は模さず、d の記録のみ行います（テストで NackBackoffOf により検証）。
+// in-memory fake は実時間の遅延は模さず、d の記録のみ行います。
 func (f *Fake) NackWithBackoff(ctx context.Context, m worker.Message, d time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

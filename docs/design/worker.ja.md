@@ -85,7 +85,7 @@ stateDiagram-v2
     [*] --> Received: Receive で取得（in-flight トークン取得）
     Received --> Returned: Handle を始める前に engine が停止 → Nack（すぐ再配送の対象になる）
     Received --> AwaitRedelivery: 先に DrainTimeout を過ぎた、または Nack に失敗した
-    Received --> Handling: concurrency セマフォ取得 → Handle（Extend ハートビート併走）
+    Received --> Handling: concurrency セマフォ取得 → Handle
     Handling --> Acked: 成功(nil) → Ack（A1） / circuit.onSuccess
     Handling --> Nacked: Retryable / panic recover → NackWithBackoff（A2/A6） / circuit.onFailure
     Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
@@ -100,6 +100,14 @@ stateDiagram-v2
     Returned --> [*]
     EngineStop --> [*]
 
+    note right of Received
+      Extend ハートビートは、受信から Ack / Nack の直前まで続く。concurrency の待ち、
+      同じ key の先行の待ち、FailureHandler の呼び出し、drain の間も含む。
+      Ack も Nack もしないメッセージは、処理が終わると延長を止める。
+      Ack / Nack の通信中は延長しない。Extend は毎回、その時点から周期の 2 倍を求めるので、
+      残りより短くなることがある。adapter が丸めることもある。
+      SQS の上限は受信から 12 時間で、超える分の要求は上限の前でも失敗し得る。
+    end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable、
       未分類は Retryable 既定（消さない側）。
@@ -189,8 +197,8 @@ sequenceDiagram
     C->>Q: ReceiveMessage(long-poll)
     Q-->>C: messages
     C-->>E: []Message (ReceiveCount/PartitionKey/traceparent/handle 正規化)
-    E->>E: dispatch（空 key=並列 / 非空=key 直列）+ in-flight 計上
-    E->>H: Handle(ctx, m)  // span 継続, Extend ハートビート併走
+    E->>E: in-flight 計上 → Extend ハートビート開始 → dispatch（空 key=並列 / 非空=key 直列）
+    E->>H: Handle(ctx, m)  // span 継続
     alt 成功(nil)
         E->>C: Ack（=DeleteMessage）
     else Retryable / panic

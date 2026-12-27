@@ -398,7 +398,7 @@ func Test_run_routePermanent(t *testing.T) {
 			w := testWorker{name: "w", cons: consumer, failure: failure}
 			r := newRun(newTestEngine(t, baseSettings(), w), w)
 
-			require.NoError(t, r.routePermanent(context.Background(), message, cause))
+			require.NoError(t, r.routePermanent(context.Background(), delivery{msg: message, stopExtend: noExtend}, cause))
 		})
 	})
 
@@ -417,7 +417,7 @@ func Test_run_routePermanent(t *testing.T) {
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, baseSettings(), w), w)
 
-			err := r.routePermanent(context.Background(), bw.Message{ID: "a"}, cause)
+			err := r.routePermanent(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, cause)
 
 			require.ErrorIs(t, err, boom)
 			assert.Empty(t, f.AckedIDs())
@@ -438,7 +438,7 @@ func Test_run_onPollError(t *testing.T) {
 			f := testkit.NewFake()
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			set := baseSettings()
-			set.CircuitFailureThreshold = 1 // 1 度の poll 失敗で Open へ遷移させる
+			set.CircuitFailureThreshold = 1
 			eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
@@ -487,6 +487,8 @@ func Test_run_dispatchAll(t *testing.T) {
 				assert.ElementsMatch(t, []string{"a", "b"}, []string{first.msg.ID, second.msg.ID})
 				assert.Same(t, probe, first.probe)
 				assert.Same(t, probe, second.probe)
+				first.stopExtend()
+				second.stopExtend()
 			})
 		})
 	})
@@ -679,7 +681,7 @@ func Test_run_waitCooldown(t *testing.T) {
 		f := testkit.NewFake()
 		w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 		set := baseSettings()
-		set.CircuitFailureThreshold = 1 // 1 度の失敗で Open へ遷移させる
+		set.CircuitFailureThreshold = 1
 		set.CircuitOpenBackoffInitial = 10 * time.Millisecond
 		return newRun(newTestEngine(t, set, w), w)
 	}
@@ -691,7 +693,7 @@ func Test_run_waitCooldown(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRun(t)
-			r.cb.onFailure(nil) // Open へ遷移させ cooldown を確定
+			r.cb.onFailure(nil)
 			require.Equal(t, phaseOpen, r.cb.phaseNow())
 
 			ok := r.waitCooldown(context.Background())
@@ -991,6 +993,12 @@ func Test_run_loop(t *testing.T) {
 		t.Run("同じキーの先行を待っていたメッセージは、先行の確定の後に差し戻す", runLoopReturnsSameKeyAfterEarlierSettles)
 		t.Run("同じキーの先行が期限まで終わらなければ、後ろにも何も伝えない", runLoopLeavesSameKeyAfterDeadline)
 		t.Run("未着手の差し戻しはReceiveが戻るのを待ち、停止と同時に届いた分も差し戻す", runLoopReturnsUnstartedAfterReceiveEnds)
+		t.Run("枠を待つ間も延長し、確定した後は延長しない", runLoopExtendsWhileWaitingForSlot)
+		t.Run("同じキーの先行を待つ間も延長する", runLoopExtendsWhileWaitingForSameKey)
+		t.Run("退避している間も、Ackの直前まで延長する", runLoopExtendsWhileDeadLettering)
+		t.Run("停止を待つ間も、確定か差し戻しの直前まで延長する", runLoopExtendsWhileDraining)
+		t.Run("通信中のExtendが戻ってから、AckやNackを送る", runLoopSettlesAfterExtendReturns)
+		t.Run("未着手の差し戻しも、通信中のExtendが戻ってから送る", runLoopReturnsUnstartedAfterExtendReturns)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1052,6 +1060,9 @@ func Test_run_loop(t *testing.T) {
 		t.Run("Fatalで止まるときも、ほかの処理は続けて結果を伝え、未着手は差し戻す", runLoopFatalLetsOthersFinish)
 		t.Run("通信中のExtendが戻らなくても、Fatalで停止を始める", runLoopFatalStopsDespiteHungExtend)
 		t.Run("drainの期限の後に起きたFatalは、記録だけして何も伝えない", runLoopRecordsFatalAfterDeadline)
+		t.Run("退避先の無いPermanentは、処理が終わったら延長を止める", runLoopStopsExtendingWithoutFailureHandler)
+		t.Run("退避に失敗したメッセージは、延長を止める", runLoopStopsExtendingWhenDeadLetterFails)
+		t.Run("処理中も待機中も、drainの期限で延長を止める", runLoopStopsExtendingAtDeadline)
 	})
 }
 
@@ -1150,7 +1161,7 @@ func Test_run_poll(t *testing.T) {
 				set.MaxInFlight = 1
 				set.BatchSize = 1
 				set.CircuitHalfOpenProbe = 1
-				set.CircuitFailureThreshold = 1 // 1 度の poll 失敗で Open へ
+				set.CircuitFailureThreshold = 1
 				set.CircuitOpenBackoffInitial = 10 * time.Millisecond
 				set.CircuitOpenBackoffMax = 10 * time.Millisecond
 				w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
@@ -1395,7 +1406,7 @@ func Test_run_process(t *testing.T) {
 			f := testkit.NewFake()
 			r := newDispatchedRun(t, baseSettings(), f, handlerFunc(func(context.Context, bw.Message) error { return nil }))
 
-			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, r.inflight)
@@ -1410,39 +1421,11 @@ func Test_run_process(t *testing.T) {
 				return xerrors.Wrap(apperror.ErrRetryable, "temporary")
 			}))
 
-			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 			assert.Equal(t, []string{"a"}, f.NackedIDs())
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, r.inflight)
-		})
-
-		t.Run("Handle 実行中は ExtendInterval ごとに可視性を延長する", func(t *testing.T) {
-			t.Parallel()
-
-			f := testkit.NewFake()
-			set := baseSettings()
-			set.ExtendInterval = 10 * time.Millisecond
-			release := make(chan struct{})
-			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
-				<-release // 延長が複数回発火するまで処理中の状態を保つ
-				return nil
-			})}
-			r := newRun(newTestEngine(t, set, w), w)
-
-			r.inflight <- struct{}{}
-			r.wg.Add(1)
-
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
-			}()
-
-			require.Eventually(t, func() bool { return f.ExtendCount("a") >= 2 }, eventually, tick)
-			close(release)
-			<-done
-			assert.Equal(t, []string{"a"}, f.AckedIDs())
 		})
 	})
 
@@ -1466,7 +1449,7 @@ func Test_run_process(t *testing.T) {
 			r.stopping = stopping
 			close(r.intakeClosed)
 
-			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 			assert.False(t, handled)
 			assert.Empty(t, f.AckedIDs())
@@ -1497,7 +1480,8 @@ func Test_run_process(t *testing.T) {
 				deadline := time.Now().Add(3 * time.Second)
 				r.drainDeadline.Store(&deadline)
 
-				r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
+				m := bw.Message{ID: "a"}
+				r.process(context.Background(), delivery{msg: m, stopExtend: r.startHeartbeat(context.Background(), m)})
 
 				assert.True(t, time.Now().After(deadline))
 				assert.Empty(t, r.inflight)
@@ -1570,7 +1554,7 @@ func Test_run_returnUnstarted(t *testing.T) {
 				f := testkit.NewFake()
 				logger, observed := logging.NewObservedTestLogger(t)
 				r := newTestRun(t, f, logger)
-				go r.returnUnstarted(context.Background(), bw.Message{ID: "a"})
+				go r.returnUnstarted(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 				synctest.Wait()
 				nackedEarly := f.NackedIDs()
 
@@ -1596,7 +1580,7 @@ func Test_run_returnUnstarted(t *testing.T) {
 			close(r.intakeClosed)
 			expireDrain(r)
 
-			r.returnUnstarted(context.Background(), bw.Message{ID: "a"})
+			r.returnUnstarted(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, nack skipped").Len())
 		})
@@ -1610,12 +1594,15 @@ func Test_run_returnUnstarted(t *testing.T) {
 			r := newTestRun(t, mc, logger)
 			close(r.intakeClosed)
 
-			r.returnUnstarted(context.Background(), bw.Message{ID: "a"})
+			r.returnUnstarted(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 			assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 		})
 	})
 }
+
+// noExtend は、可視性を延長していない delivery の停止関数です。
+func noExtend() {}
 
 // expireDrain は、context が有効なまま、drain の期限だけを過ぎた状態にします。
 func expireDrain(r *run) {
@@ -1794,8 +1781,6 @@ func Test_run_safeHandle(t *testing.T) {
 func Test_run_startHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	// ctx.Done() 停止経路は engine 経由だと done と競合し非決定になるため、ticker を実質無効化して
-	// 決定的に検証する（停止クロージャが goroutine 終了を待つ契約も併せて確認する）。
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -1804,16 +1789,16 @@ func Test_run_startHeartbeat(t *testing.T) {
 
 			f := testkit.NewFake()
 			set := baseSettings()
-			set.ExtendInterval = time.Hour // ticker.C を発火させず、停止トリガを ctx.Done() のみに限定する
+			set.ExtendInterval = time.Hour // engine 経由だと done と競合して決まらないので、ticker を発火させず、停止の契機を ctx.Done() だけにする
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, set, w), w)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			stop := r.startHeartbeat(ctx, bw.Message{ID: "a"})
-			cancel() // ctx.Done() を唯一の ready case にして goroutine を停止させる
-			stop()   // goroutine の完全終了（stopped の close）を待つ
+			cancel()
+			stop()
 
-			assert.Equal(t, 0, f.ExtendCount("a")) // ticker 未発火のため Extend は呼ばれない
+			assert.Equal(t, 0, f.ExtendCount("a"))
 		})
 
 		t.Run("ExtendIntervalが0以下の場合はハートビートを起動しない", func(t *testing.T) {
@@ -1826,7 +1811,7 @@ func Test_run_startHeartbeat(t *testing.T) {
 			r := newRun(newTestEngine(t, set, w), w)
 
 			stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
-			stop() // no-op クロージャ（goroutine を起動していない）
+			stop()
 
 			assert.Equal(t, 0, f.ExtendCount("a"))
 		})
@@ -1872,6 +1857,109 @@ func Test_run_startHeartbeat(t *testing.T) {
 
 				assert.Equal(t, []time.Duration{20 * time.Second}, requested)
 			})
+		})
+
+		t.Run("停止関数は、2 回目も同じく止まった状態で返る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				set := baseSettings()
+				set.ExtendInterval = time.Second
+				w := testWorker{
+					name: "w", cons: mock_worker.NewMockConsumer(gomock.NewController(t)),
+					handler: handlerFunc(func(context.Context, bw.Message) error { return nil }),
+				}
+				r := newRun(newTestEngine(t, set, w), w)
+
+				stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
+				stop()
+				assert.NotPanics(t, stop)
+
+				time.Sleep(3 * time.Second)
+			})
+		})
+	})
+}
+
+func Test_run_extend(t *testing.T) {
+	t.Parallel()
+
+	newTestRun := func(t *testing.T, cons bw.Consumer, logger logging.Logger) (*run, *otelmetrics.ObservedWorkerMetrics) {
+		t.Helper()
+		metrics := otelmetrics.NewObservedWorkerMetrics(t)
+		set := baseSettings()
+		set.ExtendInterval = 10 * time.Second
+		w := testWorker{name: "w", cons: cons, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+		eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logger)
+		require.NoError(t, err)
+		return newRun(eng, w), metrics
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("周期の 2 倍へ延長し、続けてよいことを返す", func(t *testing.T) {
+			t.Parallel()
+
+			mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+			mc.EXPECT().Extend(gomock.Any(), bw.Message{ID: "a"}, 20*time.Second).Return(nil)
+			r, _ := newTestRun(t, mc, logging.NewTestLogger(t))
+
+			assert.True(t, r.extend(context.Background(), bw.Message{ID: "a"}, make(chan struct{})))
+		})
+
+		t.Run("停止を指示された後は延長しない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newTestRun(t, mock_worker.NewMockConsumer(gomock.NewController(t)), logging.NewTestLogger(t))
+			done := make(chan struct{})
+			close(done)
+
+			assert.False(t, r.extend(context.Background(), bw.Message{ID: "a"}, done))
+		})
+
+		t.Run("drain の期限を過ぎたら延長しない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newTestRun(t, mock_worker.NewMockConsumer(gomock.NewController(t)), logging.NewTestLogger(t))
+			expireDrain(r)
+
+			assert.False(t, r.extend(context.Background(), bw.Message{ID: "a"}, make(chan struct{})))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("延長に失敗したら、記録して続ける", func(t *testing.T) {
+			t.Parallel()
+
+			mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+			mc.EXPECT().Extend(gomock.Any(), gomock.Any(), gomock.Any()).Return(xerrors.New("extend boom"))
+			logger, observed := logging.NewObservedTestLogger(t)
+			r, metrics := newTestRun(t, mc, logger)
+
+			assert.True(t, r.extend(context.Background(), bw.Message{ID: "a"}, make(chan struct{})))
+			assert.Equal(t, 1, observed.FilterMessage("extend failed").Len())
+			assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.extend_errors"))
+		})
+
+		t.Run("延長の途中で ctx がキャンセルされたら、記録せずに終わる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+			mc.EXPECT().Extend(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(context.Context, bw.Message, time.Duration) error {
+					cancel()
+					return ctx.Err()
+				},
+			)
+			logger, observed := logging.NewObservedTestLogger(t)
+			r, metrics := newTestRun(t, mc, logger)
+
+			assert.False(t, r.extend(ctx, bw.Message{ID: "a"}, make(chan struct{})))
+			assert.Zero(t, observed.Len())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.extend_errors"))
 		})
 	})
 }
@@ -1926,7 +2014,7 @@ func Test_run_handleResult(t *testing.T) {
 			r := newRun(engine, w)
 			probe := beginProbe(t, r)
 
-			r.handleResult(ctx, delivery{msg: bw.Message{ID: "a"}, probe: probe}, permErr)
+			r.handleResult(ctx, delivery{msg: bw.Message{ID: "a"}, probe: probe, stopExtend: noExtend}, permErr)
 
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
@@ -1949,7 +2037,7 @@ func Test_run_handleResult(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(engine, w)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r), stopExtend: noExtend}, permErr)
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
@@ -1970,7 +2058,7 @@ func Test_run_handleResult(t *testing.T) {
 			w := testWorker{name: "w", cons: mc, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, set, w), w)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r), stopExtend: noExtend}, permErr)
 
 			assert.Equal(t, phaseClosed, r.cb.phaseNow())
 		})
@@ -1985,7 +2073,7 @@ func Test_run_handleResult(t *testing.T) {
 			w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, set, w), w)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, nil)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r), stopExtend: noExtend}, nil)
 
 			assert.Equal(t, phaseClosed, r.cb.phaseNow())
 		})
@@ -2003,14 +2091,14 @@ func Test_run_handleResult(t *testing.T) {
 
 			f := testkit.NewFake()
 			set := baseSettings()
-			set.CircuitFailureThreshold = 1 // 1 度の失敗で Open へ遷移させる
+			set.CircuitFailureThreshold = 1
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
 			require.NoError(t, err)
 			r := newRun(engine, w)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r), stopExtend: noExtend}, permErr)
 
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs()) // Nack もしない（暗黙の再配送へ委ねる）
@@ -2032,7 +2120,7 @@ func Test_run_handleResult(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(engine, w)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, permErr)
 
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
@@ -2046,7 +2134,7 @@ func Test_run_handleResult(t *testing.T) {
 			logger, observed := logging.NewObservedTestLogger(t)
 			r, metrics := newExpiredRun(t, logger)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, nil)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, nil)
 
 			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, ack skipped").Len())
 			assert.Equal(t, 1, observed.Len())
@@ -2059,7 +2147,7 @@ func Test_run_handleResult(t *testing.T) {
 			logger, observed := logging.NewObservedTestLogger(t)
 			r, metrics := newExpiredRun(t, logger)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, apperror.ErrRetryable)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, apperror.ErrRetryable)
 
 			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, nack skipped").Len())
 			assert.Equal(t, 1, observed.Len())
@@ -2073,7 +2161,7 @@ func Test_run_handleResult(t *testing.T) {
 			logger, observed := logging.NewObservedTestLogger(t)
 			r, metrics := newExpiredRun(t, logger)
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, permErr)
 
 			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, dead-letter routing skipped").Len())
 			assert.Equal(t, 1, observed.Len())
@@ -2099,7 +2187,7 @@ func Test_run_handleResult(t *testing.T) {
 				return nil
 			})
 
-			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, permErr)
 
 			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, ack skipped").Len())
 			assert.Equal(t, 1, observed.FilterMessage("permanent failure, routed to dead-letter").Len())
@@ -2124,7 +2212,7 @@ func Test_run_ack(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
-			assert.True(t, r.ack(context.Background(), bw.Message{ID: "a"}))
+			assert.True(t, r.ack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}))
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Zero(t, observed.FilterMessage("ack error").Len())
@@ -2147,7 +2235,7 @@ func Test_run_ack(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
-			assert.True(t, r.ack(context.Background(), bw.Message{ID: "a"})) // 失敗しても、試みたことは変わらない
+			assert.True(t, r.ack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})) // 失敗しても、試みたことは変わらない
 
 			assert.Equal(t, 1, observed.FilterMessage("ack error").Len())
 		})
@@ -2175,7 +2263,7 @@ func Test_run_nack(t *testing.T) {
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, backoffSettings(), w), w)
 
-			r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 1})
+			r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
 
 			assert.Equal(t, []string{"a"}, f.NackedIDs())
 			require.True(t, f.NackBackoffApplied("a"))
@@ -2189,7 +2277,7 @@ func Test_run_nack(t *testing.T) {
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, backoffSettings(), w), w)
 
-			r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 3}) // attempt=2 -> 10ms * 2^2
+			r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 3}, stopExtend: noExtend}) // attempt=2 -> 10ms * 2^2
 
 			require.True(t, f.NackBackoffApplied("a"))
 			assert.LessOrEqual(t, f.NackBackoffOf("a"), 40*time.Millisecond)
@@ -2212,7 +2300,7 @@ func Test_run_nack(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
-			r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 1})
+			r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
 
 			assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 		})

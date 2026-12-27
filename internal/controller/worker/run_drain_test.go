@@ -17,20 +17,24 @@ import (
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 )
 
-// drainTest は、処理の結果を 1 つずつ進めながら、停止をまたいで loop を動かします。synctest の bubble の中で使います。
+// drainTest は、処理の結果を 1 つずつ進めながら loop を動かし、確定と延長の呼び出しを記録します。synctest の bubble の中で使います。
 type drainTest struct {
 	r         *run
 	feed      chan []bw.Message
 	gate      chan struct{} // nil でなければ、キャンセルされた Receive は、閉じるまで戻らない
 	late      []bw.Message  // キャンセルされた Receive が、エラーの代わりに返すもの
-	onHandle  func(ctx context.Context)
-	onExtend  func(ctx context.Context) error
+	onHandle  func(ctx context.Context, m bw.Message)
+	onExtend  func(ctx context.Context, m bw.Message) error // nil なら成功する
+	onFail    func() error                                  // nil なら成功する
+	onSettle  func(ctx context.Context, call string)
 	ignoreCtx bool // 処理が context のキャンセルに応じない
 	results   map[string]chan error
 
 	mu      sync.Mutex
 	started []string // 処理が始まった ID。始まった順
 	calls   []string // 確定の呼び出し（"ack:ID" など）。呼ばれた順。キャンセル済みの context なら "canceled:" が付く
+	begin   time.Time
+	extends map[string][]time.Duration // ID ごとの、Extend を呼んだ時刻（begin からの経過）
 
 	cancel context.CancelFunc
 	done   chan error
@@ -39,7 +43,7 @@ type drainTest struct {
 
 func newDrainTest(t *testing.T, edit func(*Settings), ids ...string) *drainTest {
 	t.Helper()
-	h := &drainTest{feed: make(chan []bw.Message), results: map[string]chan error{}, done: make(chan error, 1)}
+	h := &drainTest{feed: make(chan []bw.Message), results: map[string]chan error{}, done: make(chan error, 1), extends: map[string][]time.Duration{}}
 	h.wait = sync.OnceValue(func() error { return <-h.done })
 	for _, id := range ids {
 		h.results[id] = make(chan error, 1)
@@ -58,10 +62,15 @@ func newDrainTest(t *testing.T, edit func(*Settings), ids ...string) *drainTest 
 		func(ctx context.Context, m bw.Message, _ time.Duration) error { return h.record(ctx, "backoff:"+m.ID) },
 	)
 	mc.EXPECT().Extend(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
-		func(ctx context.Context, _ bw.Message, _ time.Duration) error { return h.onExtend(ctx) },
+		func(ctx context.Context, m bw.Message, _ time.Duration) error { return h.extend(ctx, m) },
 	)
 	fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
-		func(ctx context.Context, m bw.Message, _ error) error { return h.record(ctx, "fail:"+m.ID) },
+		func(ctx context.Context, m bw.Message, _ error) error {
+			if err := h.record(ctx, "fail:"+m.ID); err != nil || h.onFail == nil {
+				return err
+			}
+			return h.onFail()
+		},
 	)
 
 	set := Settings{Concurrency: 4, MaxInFlight: 8, BatchSize: 8, DrainTimeout: 10 * time.Second}
@@ -96,7 +105,7 @@ func (h *drainTest) handle(ctx context.Context, m bw.Message) error {
 	h.started = append(h.started, m.ID)
 	h.mu.Unlock()
 	if h.onHandle != nil {
-		h.onHandle(ctx)
+		h.onHandle(ctx, m)
 	}
 	if h.ignoreCtx {
 		return <-h.results[m.ID]
@@ -109,7 +118,20 @@ func (h *drainTest) handle(ctx context.Context, m bw.Message) error {
 	}
 }
 
+func (h *drainTest) extend(ctx context.Context, m bw.Message) error {
+	h.mu.Lock()
+	h.extends[m.ID] = append(h.extends[m.ID], time.Since(h.begin))
+	h.mu.Unlock()
+	if h.onExtend == nil {
+		return nil
+	}
+	return h.onExtend(ctx, m)
+}
+
 func (h *drainTest) record(ctx context.Context, call string) error {
+	if h.onSettle != nil {
+		h.onSettle(ctx, call)
+	}
 	if ctx.Err() != nil {
 		call = "canceled:" + call
 	}
@@ -123,6 +145,7 @@ func (h *drainTest) record(ctx context.Context, call string) error {
 func (h *drainTest) start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	h.cancel = cancel
+	h.begin = time.Now()
 	go func() { h.done <- h.r.loop(ctx) }()
 	synctest.Wait()
 }
@@ -161,6 +184,13 @@ func (h *drainTest) startedIDs() []string {
 	return slices.Clone(h.started)
 }
 
+// extendedAt は、id の Extend を呼んだ時刻を、start からの経過で返します。
+func (h *drainTest) extendedAt(id string) []time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.extends[id])
+}
+
 func (h *drainTest) settled() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -173,7 +203,7 @@ func runLoopHandleContextLivesUntilDeadline(t *testing.T) {
 		type ctxKey struct{}
 		h := newDrainTest(t, defaultDrainSettings, "a")
 		var handling context.Context
-		h.onHandle = func(ctx context.Context) { handling = ctx }
+		h.onHandle = func(ctx context.Context, _ bw.Message) { handling = ctx }
 		parent, cancelParent := context.WithTimeout(context.WithValue(context.Background(), ctxKey{}, "value"), time.Minute)
 		defer cancelParent()
 		h.start(parent)
@@ -317,7 +347,7 @@ func runLoopFatalStopsDespiteHungExtend(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newDrainTest(t, func(set *Settings) { set.ExtendInterval = time.Second }, "a")
-		h.onExtend = func(ctx context.Context) error {
+		h.onExtend = func(ctx context.Context, _ bw.Message) error {
 			<-ctx.Done()
 			return ctx.Err()
 		}
