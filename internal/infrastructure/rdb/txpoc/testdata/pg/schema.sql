@@ -1,4 +1,4 @@
--- PostgreSQL 固有機能の PoC が使う表。実物の定義から、外部キーと、一意でない索引を除いた写しです。
+-- PostgreSQL 固有機能の PoC が使う表。実物の定義から、外部キーと全文検索の索引を除いた写しです。索引は indexes.sql にあります。
 
 CREATE TABLE outbox (
     id bigint GENERATED ALWAYS AS IDENTITY,
@@ -23,8 +23,6 @@ CREATE TABLE outbox (
     CONSTRAINT outbox_id_primary PRIMARY KEY (id),
     CONSTRAINT outbox_message_id_unique UNIQUE (message_id)
 );
-
-CREATE UNIQUE INDEX outbox_ordering_unique_idx ON outbox USING btree (ordering_key, ordering_sequence) WHERE (ordering_key IS NOT NULL);
 
 CREATE TABLE realtime_stream_sequences (
     stream_id text NOT NULL,
@@ -78,8 +76,6 @@ CREATE TABLE product_images (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT product_images_id_primary PRIMARY KEY (id)
 );
-
-CREATE UNIQUE INDEX product_images_product_id_display_sort_unique ON product_images USING btree (product_id, display_sort) WHERE (deleted_at IS NULL);
 
 CREATE TABLE users (
     id uuid NOT NULL,
