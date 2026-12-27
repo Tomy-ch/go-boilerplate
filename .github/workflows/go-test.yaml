@@ -316,7 +316,6 @@ jobs:
           if [ "$code" -ne 0 ] && [ -f tmp/auditpoc/go-test.json ]; then
             jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/auditpoc/go-test.json || true
           fi
-          jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
           exit 0
 
       - name: Verify SQL audit PoC records
@@ -326,7 +325,12 @@ jobs:
         run: |
           set +e
           make auditpoc-records-verify-ci
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # Printed only after the target has found no planted value in these files.
+          if [ "$code" -eq 0 ]; then
+            jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
+          fi
           exit 0
 
       - name: Upload verified SQL audit PoC records
@@ -388,8 +392,14 @@ jobs:
             echo "SQL audit PoC: the database log could not be read"
             exit 1
           fi
-          if hits="$(grep -cE 'auditpoc-(marker|canary)' "$log")"; then
+          code=0
+          hits="$(grep -cE 'auditpoc-(marker|canary)|1831000719' "$log")" || code=$?
+          if [ "$code" -eq 0 ]; then
             echo "SQL audit PoC: the marker reached the database log ($hits lines)"
+            exit 1
+          fi
+          if [ "$code" -ne 1 ]; then
+            echo "SQL audit PoC: the database log could not be searched (exit $code)"
             exit 1
           fi
           echo "SQL audit PoC: the marker is absent from the database log"
