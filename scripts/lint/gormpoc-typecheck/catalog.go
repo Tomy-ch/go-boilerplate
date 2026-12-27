@@ -1,0 +1,168 @@
+package main
+
+import (
+	"go/types"
+	"strconv"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const doSuffix = "Do"
+
+var (
+	errNoQuery   = xerrors.New("the target package does not import the DAO")
+	errNoModel   = xerrors.New("the DAO has no model")
+	errUntagged  = xerrors.New("a model field has no column or type tag")
+	errUnmatched = xerrors.New("a model field has no DAO column")
+)
+
+type (
+	// table は、生成された 1 つの DAO です。columns の鍵は DB の列名です。
+	table struct {
+		name    string
+		columns map[string]*column
+	}
+
+	// column は、table の 1 つの列です。db は、桁数などを除いた PostgreSQL の型の名前です。
+	column struct {
+		table *table
+		db    string
+		model types.Type
+	}
+
+	// catalog は、生成された query のパッケージから読んだ、すべての表と列です。
+	catalog struct {
+		tables  map[types.Object]*table
+		columns map[types.Object]*column
+	}
+)
+
+func newCatalog(target *types.Package, query string) (*catalog, error) {
+	for _, p := range target.Imports() {
+		if p.Path() == query {
+			return readCatalog(p)
+		}
+	}
+	return nil, errNoQuery
+}
+
+func readCatalog(query *types.Package) (*catalog, error) {
+	root := structOf(query.Scope().Lookup("Query"))
+	if root == nil {
+		return nil, errNoQuery
+	}
+	cat := &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}}
+	for f := range root.Fields() {
+		if !f.Exported() {
+			continue
+		}
+		if err := cat.add(query, f); err != nil {
+			return nil, err
+		}
+	}
+	if len(cat.tables) == 0 {
+		return nil, errNoQuery
+	}
+	return cat, nil
+}
+
+func structOf(obj types.Object) *types.Struct {
+	if obj == nil {
+		return nil
+	}
+	s, _ := deref(obj.Type()).Underlying().(*types.Struct)
+	return s
+}
+
+func (c *catalog) add(query *types.Package, dao *types.Var) error {
+	t := &table{name: dao.Name(), columns: map[string]*column{}}
+	named, ok := dao.Type().(*types.Named)
+	if !ok {
+		return xerrors.Wrap(errNoModel, t.name)
+	}
+	model := modelOf(query, query.Scope().Lookup(named.Obj().Name()+doSuffix))
+	if model == nil {
+		return xerrors.Wrap(errNoModel, t.name)
+	}
+	vars := map[string]*types.Var{}
+	for f := range structOf(dao).Fields() {
+		vars[f.Name()] = f
+	}
+	for i := range model.NumFields() {
+		f := model.Field(i)
+		name, db := gormTag(model.Tag(i))
+		if name == "" || db == "" {
+			return xerrors.Wrap(errUntagged, t.name+"."+f.Name())
+		}
+		v, ok := vars[f.Name()]
+		if !ok {
+			return xerrors.Wrap(errUnmatched, t.name+"."+f.Name())
+		}
+		col := &column{table: t, db: db, model: types.Unalias(f.Type())}
+		t.columns[name], c.columns[v] = col, col
+	}
+	c.tables[dao] = t
+	return nil
+}
+
+// modelOf は、生成された Create の引数から、DAO のモデルを求めます。
+func modelOf(query *types.Package, do types.Object) *types.Struct {
+	if do == nil {
+		return nil
+	}
+	obj, _, _ := types.LookupFieldOrMethod(do.Type(), true, query, "Create")
+	fn, ok := obj.(*types.Func)
+	if !ok || fn.Signature().Params().Len() != 1 {
+		return nil
+	}
+	rows, ok := fn.Signature().Params().At(0).Type().(*types.Slice)
+	if !ok {
+		return nil
+	}
+	s, _ := deref(rows.Elem()).Underlying().(*types.Struct)
+	return s
+}
+
+func gormTag(tag string) (string, string) {
+	_, rest, ok := strings.Cut(tag, `gorm:`)
+	if !ok {
+		return "", ""
+	}
+	quoted, err := strconv.QuotedPrefix(rest)
+	if err != nil {
+		return "", ""
+	}
+	value, err := strconv.Unquote(quoted)
+	if err != nil {
+		return "", ""
+	}
+	name, db := "", ""
+	for setting := range strings.SplitSeq(value, ";") {
+		k, v, _ := strings.Cut(setting, ":")
+		switch k {
+		case "column":
+			name = v
+		case "type":
+			db = dbType(v)
+		}
+	}
+	return name, db
+}
+
+// dbType は、numeric(38,18) のような型の名前から、括弧の中を除きます。
+func dbType(name string) string {
+	head, rest, ok := strings.Cut(name, "(")
+	if !ok {
+		return name
+	}
+	_, tail, _ := strings.Cut(rest, ")")
+	return head + tail
+}
+
+func deref(t types.Type) types.Type {
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		return types.Unalias(p.Elem())
+	}
+	return types.Unalias(t)
+}

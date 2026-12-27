@@ -1,0 +1,300 @@
+package main
+
+import (
+	"go/ast"
+	"go/types"
+	"slices"
+)
+
+const timestamptz = "timestamp with time zone"
+
+var (
+	compares  = []string{"EqCol", "NeqCol", "GtCol", "GteCol", "LtCol", "LteCol"}
+	valued    = []string{"Eq", "Neq", "Gt", "Gte", "Lt", "Lte"}
+	lists     = []string{"In", "NotIn"}
+	nullTests = []string{"IsNull", "IsNotNull"}
+	numbers   = []string{"smallint", "integer", "bigint", "numeric"}
+	finishers = []string{"Find", "Take", "Create", "Delete", "UpdateSimple"}
+)
+
+// isChain は、call が DAO の操作の一部かを返します。
+func (c *checker) isChain(call *ast.CallExpr) bool {
+	_, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	fn := c.function(call)
+	return ok && isIn(fn, genPath, c.query) && fn.Signature().Recv() != nil
+}
+
+// chain は、WithContext から call までの操作を調べます。表と、終わりのメソッドかどうかを返します。
+// 表を決められなければ nil を返します。
+func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
+	s, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil, false
+	}
+	if s.Sel.Name == "WithContext" {
+		t := c.tableRef(s.X)
+		if t == nil {
+			c.walk(s.X)
+		}
+		c.walkAll(call.Args)
+		return t, false
+	}
+	var t *table
+	if inner, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && c.isChain(inner) {
+		t, _ = c.chain(inner)
+	} else {
+		c.walk(s.X)
+	}
+	finished := slices.Contains(finishers, s.Sel.Name)
+	if finished {
+		c.operations++
+	}
+	if !c.step(call, s.Sel, t) {
+		c.report(s.Sel.Pos(), ruleMethod, "許していないメソッド: "+s.Sel.Name)
+		return t, true
+	}
+	return t, finished
+}
+
+func (c *checker) walkAll(es []ast.Expr) {
+	for _, e := range es {
+		c.walk(e)
+	}
+}
+
+// step は、操作の 1 つのメソッドの引数を調べます。許していないメソッドなら偽を返します。
+func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
+	each := func(check func(ast.Expr)) {
+		for _, a := range call.Args {
+			check(a)
+		}
+	}
+	switch name.Name {
+	case "Select", "Omit":
+		each(func(e ast.Expr) { c.wantColumn(e) })
+	case "Order":
+		each(c.order)
+	case "Where", "Not":
+		each(c.condition)
+	case "Join":
+		c.join(call.Args)
+	case "Clauses":
+		each(func(e ast.Expr) { c.clause(e, t) })
+	case "UpdateSimple":
+		c.notEmpty(call, name)
+		each(func(e ast.Expr) { c.assignment(e, t) })
+	case "Create":
+		c.notEmpty(call, name)
+		c.walkAll(call.Args)
+	case "Find", "Take", "Delete", "Limit":
+		c.walkAll(call.Args)
+	default:
+		return false
+	}
+	return true
+}
+
+func (c *checker) notEmpty(call *ast.CallExpr, name *ast.Ident) {
+	if len(call.Args) == 0 {
+		c.report(name.Pos(), ruleEmpty, name.Name+" に引数が無い")
+	}
+}
+
+func (c *checker) misplaced(e ast.Expr) {
+	c.report(e.Pos(), rulePosition, "許した形でない: "+types.ExprString(e))
+}
+
+func (c *checker) wantColumn(e ast.Expr) *column {
+	col := c.columnRef(e)
+	if col == nil {
+		c.misplaced(e)
+	}
+	return col
+}
+
+func (c *checker) order(e ast.Expr) {
+	if call, s := c.columnCall(e); call != nil && (s.Sel.Name == "Desc" || s.Sel.Name == "Asc") {
+		e = s.X
+	}
+	c.wantColumn(e)
+}
+
+func (c *checker) join(args []ast.Expr) {
+	if c.tableRef(args[0]) == nil {
+		c.misplaced(args[0])
+	}
+	for _, on := range args[1:] {
+		c.condition(on)
+	}
+}
+
+// columnCall は、e が列や式のメソッドの呼び出しなら、その呼び出しと、呼んだメソッドを返します。
+func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return nil, nil
+	}
+	s, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if fn := c.function(call); !ok || !isIn(fn, fieldPath) || fn.Signature().Recv() == nil {
+		return nil, nil
+	}
+	return call, s
+}
+
+func (c *checker) condition(e ast.Expr) {
+	if c.exists(e) {
+		return
+	}
+	call, s := c.columnCall(e)
+	if call == nil {
+		c.misplaced(e)
+		return
+	}
+	col := c.wantColumn(s.X)
+	if col == nil {
+		return
+	}
+	switch name := s.Sel.Name; {
+	case slices.Contains(compares, name):
+		c.compare(call.Args[0], s, col)
+	case slices.Contains(valued, name):
+		c.values(call, col)
+	case slices.Contains(lists, name):
+		c.notEmpty(call, s.Sel)
+		c.values(call, col)
+	case slices.Contains(nullTests, name):
+	default:
+		c.report(s.Sel.Pos(), ruleMethod, "条件に使えないメソッド: "+name)
+	}
+}
+
+// exists は、e が gen.Exists なら真を返し、中の問い合わせを調べます。
+func (c *checker) exists(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	if fn := c.function(call); !isIn(fn, genPath) || fn.Name() != "Exists" {
+		return false
+	}
+	sub, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr)
+	if !ok || !c.isChain(sub) {
+		c.misplaced(call.Args[0])
+		return true
+	}
+	c.chain(sub)
+	return true
+}
+
+func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
+	db, _, ok := c.expression(arg)
+	switch {
+	case !ok:
+	case db != col.db:
+		c.report(arg.Pos(), ruleColType, s.Sel.Name+": "+col.db+" と "+db)
+	case types.ExprString(ast.Unparen(s.X)) == types.ExprString(ast.Unparen(arg)):
+		c.report(arg.Pos(), ruleTautology, s.Sel.Name+": 同じ列どうし")
+	}
+}
+
+// expression は、e の PostgreSQL の型を返します。元になる列があれば、その列も返します。
+// 決められない形なら、違反にして偽を返します。
+func (c *checker) expression(e ast.Expr) (string, *column, bool) {
+	if col := c.columnRef(e); col != nil {
+		return col.db, col, true
+	}
+	call, s := c.columnCall(e)
+	if call == nil {
+		c.misplaced(e)
+		return "", nil, false
+	}
+	if s.Sel.Name == "Now" && c.isBlankTime(s.X) {
+		return timestamptz, nil, true
+	}
+	col := c.wantColumn(s.X)
+	if col == nil {
+		return "", nil, false
+	}
+	if !c.isAddition(s, col) {
+		c.report(s.Sel.Pos(), ruleMethod, "式に使えないメソッド: "+s.Sel.Name)
+		return "", nil, false
+	}
+	c.values(call, col)
+	return col.db, col, true
+}
+
+func (*checker) isAddition(s *ast.SelectorExpr, col *column) bool {
+	return s.Sel.Name == "Add" && slices.Contains(numbers, col.db)
+}
+
+// isBlankTime は、e が、どの列でもないことを明示した field.NewTime("", "") かを返します。
+func (c *checker) isBlankTime(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn := c.function(call)
+	if !isIn(fn, fieldPath) || fn.Name() != "NewTime" {
+		return false
+	}
+	return !slices.ContainsFunc(call.Args, func(a ast.Expr) bool {
+		v, ok := c.text(a)
+		return !ok || v != ""
+	})
+}
+
+// assignment は、t の列への代入を調べます。
+func (c *checker) assignment(e ast.Expr, t *table) {
+	call, s := c.columnCall(e)
+	if call == nil {
+		c.misplaced(e)
+		return
+	}
+	col := c.wantColumn(s.X)
+	if col == nil {
+		return
+	}
+	if t != nil && col.table != t {
+		c.report(s.Pos(), ruleTable, t.name+" の操作で "+col.table.name+" の列を更新している")
+		return
+	}
+	switch name := s.Sel.Name; {
+	case name == "Value" || c.isAddition(s, col):
+		c.values(call, col)
+	case name == "SetCol":
+		if db, _, ok := c.expression(call.Args[0]); ok && db != col.db {
+			c.report(call.Args[0].Pos(), ruleColType, "SetCol: "+col.db+" と "+db)
+		}
+	default:
+		c.report(s.Sel.Pos(), ruleMethod, "代入に使えないメソッド: "+name)
+	}
+}
+
+func (c *checker) values(call *ast.CallExpr, col *column) {
+	if call.Ellipsis.IsValid() {
+		s, ok := c.typeOf(call.Args[0]).Underlying().(*types.Slice)
+		if !ok || !types.Identical(s.Elem(), deref(col.model)) {
+			c.report(call.Args[0].Pos(), ruleValueType, "展開した値の型が "+col.db+" の列と違う")
+			return
+		}
+		c.walk(call.Args[0])
+		return
+	}
+	for _, a := range call.Args {
+		c.value(a, col)
+	}
+}
+
+// value は、e の型が col のモデルの型と同じかを調べます。NULL を許す列では、ポインタを外した型も許します。
+func (c *checker) value(e ast.Expr, col *column) {
+	if c.info.Types[e].IsNil() {
+		c.report(e.Pos(), ruleNil, "型の無い nil を渡している")
+		return
+	}
+	t := c.typeOf(e)
+	if !types.Identical(t, col.model) && !types.Identical(t, deref(col.model)) {
+		c.report(e.Pos(), ruleValueType, col.db+" の列に "+types.TypeString(t, (*types.Package).Name)+" の値")
+		return
+	}
+	c.walk(e)
+}

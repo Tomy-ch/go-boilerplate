@@ -1,0 +1,136 @@
+package main
+
+import (
+	"encoding/json"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	testSuffix     = ".test]"
+	externalSuffix = "_test"
+)
+
+var (
+	errNotListed = xerrors.New("target is not in the package list")
+	errNoExport  = xerrors.New("no export data")
+	errImported  = xerrors.New("the DAO is imported outside the target package")
+)
+
+// listed は、go list -json の出力のうち、この検査が使う項目です。
+type listed struct {
+	ImportPath string            `json:"importPath"`
+	Dir        string            `json:"dir"`
+	Export     string            `json:"export"`
+	GoFiles    []string          `json:"goFiles"`
+	Imports    []string          `json:"imports"`
+	ImportMap  map[string]string `json:"importMap"`
+}
+
+// unit は、型検査を終えた 1 つのパッケージです。
+type unit struct {
+	fset  *token.FileSet
+	files []*ast.File
+	info  *types.Info
+	pkg   *types.Package
+}
+
+func decodeList(r io.Reader) (map[string]listed, error) {
+	pkgs := map[string]listed{}
+	dec := json.NewDecoder(r)
+	for {
+		var l listed
+		err := dec.Decode(&l)
+		if xerrors.Is(err, io.EOF) {
+			return pkgs, nil
+		}
+		if err != nil {
+			return nil, xerrors.Wrap(err, "failed to parse package list")
+		}
+		pkgs[l.ImportPath] = l
+	}
+}
+
+// loadUnits は、target を、内部のテストを含めた形と、外部のテストの形で読みます。
+func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
+	internal, ok := pkgs[target+" ["+target+testSuffix]
+	if !ok {
+		internal, ok = pkgs[target]
+	}
+	if !ok {
+		return nil, xerrors.Wrap(errNotListed, target)
+	}
+	sources := []listed{internal}
+	if external, ok := pkgs[target+externalSuffix+" ["+target+testSuffix]; ok {
+		sources = append(sources, external)
+	}
+	units := make([]*unit, 0, len(sources))
+	for _, s := range sources {
+		u, err := loadUnit(pkgs, s)
+		if err != nil {
+			return nil, err
+		}
+		units = append(units, u)
+	}
+	return units, nil
+}
+
+func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
+	u := &unit{fset: token.NewFileSet(), info: &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}}
+	for _, name := range source.GoFiles {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(source.Dir, name)
+		}
+		f, err := parser.ParseFile(u.fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, xerrors.Wrap(err, "failed to parse source")
+		}
+		u.files = append(u.files, f)
+	}
+	lookup := func(path string) (io.ReadCloser, error) {
+		if mapped, ok := source.ImportMap[path]; ok {
+			path = mapped
+		}
+		if pkgs[path].Export == "" {
+			return nil, xerrors.Wrap(errNoExport, path)
+		}
+		return os.Open(pkgs[path].Export)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(u.fset, "gc", lookup)}
+	pkg, err := conf.Check(source.ImportPath, u.fset, u.files, u.info)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to type-check")
+	}
+	u.pkg = pkg
+	return u, nil
+}
+
+// checkImports は、target とそのテストのほかに、query を import するパッケージが無いことを確かめます。
+func checkImports(pkgs map[string]listed, target, query string) error {
+	for _, path := range slices.Sorted(maps.Keys(pkgs)) {
+		plain, _, _ := strings.Cut(path, " ")
+		if plain == target || plain == target+externalSuffix {
+			continue
+		}
+		if slices.Contains(pkgs[path].Imports, query) {
+			return xerrors.Wrap(errImported, path)
+		}
+	}
+	return nil
+}
