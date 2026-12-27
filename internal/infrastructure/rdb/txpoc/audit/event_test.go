@@ -24,7 +24,7 @@ func TestCountOf(t *testing.T) {
 
 		t.Run("拒否された操作は届いた数だけに入り、実行していない文は不明に入れない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, Counts{Calls: 1, Reached: 1, Business: 1}, CountOf(rejectedBatchRecord().Events))
+			assert.Equal(t, Counts{Calls: 1, Reached: 1, Rejected: 1, Business: 1}, CountOf(rejectedBatchRecord().Events))
 		})
 
 		t.Run("送っていない文は不明に入れない", func(t *testing.T) {
@@ -37,11 +37,21 @@ func TestCountOf(t *testing.T) {
 
 		t.Run("証拠が 2 種類ある文も、届いた数は 1 件", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, Counts{Calls: 1, Reached: 1, Executed: 1, Business: 1}, CountOf([]Event{
+			assert.Equal(t, Counts{Calls: 1, Reached: 1, Executed: 1, Rejected: 1, Business: 1}, CountOf([]Event{
 				{OpSeq: 1, Kind: KindCall, SQLShape: "INSERT"},
 				{OpSeq: 1, Kind: KindReached, Evidence: EvidenceStatementLog},
 				{OpSeq: 1, Kind: KindReached, Evidence: EvidenceServerError},
 				{OpSeq: 1, Kind: KindResult, Outcome: OutcomeError},
+			}))
+		})
+
+		t.Run("準備の失敗が準備と操作の両方に SQLSTATE を残しても、拒否は 1 件", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, Counts{Calls: 1, Reached: 1, Rejected: 1, Business: 1}, CountOf([]Event{
+				{OpSeq: 1, Kind: KindCall, SQLShape: "SELEC $1"},
+				{OpSeq: 1, Kind: KindPrepare, SQLShape: "SELEC $1", Outcome: OutcomeError, SQLState: "42601"},
+				{OpSeq: 1, Kind: KindReached, Evidence: EvidenceServerError},
+				{OpSeq: 1, Kind: KindResult, Outcome: OutcomeError, SQLState: "42601"},
 			}))
 		})
 

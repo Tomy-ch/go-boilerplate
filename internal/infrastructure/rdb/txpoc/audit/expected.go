@@ -21,6 +21,11 @@ func expectedItems(shapes map[string]string, sub SubCaseSpec) []item {
 		items = append(items, item{
 			key: itemKey{group: groupNotice, op: op.OpSeq, kind: "endNotice"}, fields: map[string]any{"count": notices},
 		})
+		if op.ConnectionError != nil {
+			lost := *op.ConnectionError
+			lost.OpSeq = op.OpSeq
+			items = append(items, connectionItem(lost))
+		}
 		for _, b := range op.Batch {
 			each := base
 			each.BatchSeq = b.BatchSeq

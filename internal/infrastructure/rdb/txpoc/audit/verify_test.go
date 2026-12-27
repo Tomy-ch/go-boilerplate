@@ -132,6 +132,15 @@ func negativeCases() []negativeCase {
 		{"N10 必須の観測器が付いていなければ失敗する", 0, func(_ *testing.T, r *Record) {
 			r.Observers = r.Observers[:2]
 		}, []Violation{{Reason: ReasonObserverMissing, Detail: "spanRecorder"}}},
+		{"接続を切った理由を捨てれば失敗する", 0, func(_ *testing.T, r *Record) {
+			r.ConnectionErrors = nil
+		}, []Violation{{Reason: ReasonConnectionErrorMissing, OpSeq: 4, Detail: "connectionError"}}},
+		{"接続を切ったエラーの SQLSTATE が違えば失敗する", 0, func(_ *testing.T, r *Record) {
+			r.ConnectionErrors[0].SQLState = "57P02"
+		}, []Violation{{Reason: ReasonConnectionErrorMismatch, OpSeq: 4, Detail: "connectionError.sqlState"}}},
+		{"接続を切ったエラーを文の結果に入れれば失敗する", 0, func(t *testing.T, r *Record) {
+			r.Events[eventAt(t, *r, 4, 0, KindResult)].SQLState = "57P01"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 4, Detail: KindResult + ".sqlState"}}},
 		{"終わりの通知が 1 回になれば、版の事実が変わったと分かる", 2, func(_ *testing.T, r *Record) {
 			r.EndNotices[0].Count = 1
 		}, []Violation{{Reason: ReasonNoticeMismatch, OpSeq: 1, Detail: "endNotice.count"}}},
@@ -303,10 +312,10 @@ func Test_observedItems(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("イベント、span、終わりの通知を 1 件ずつ項目にする", func(t *testing.T) {
+		t.Run("イベント、span、終わりの通知、接続のエラーを 1 件ずつ項目にする", func(t *testing.T) {
 			t.Parallel()
-			r := batchRecord()
-			assert.Len(t, observedItems(r), len(r.Events)+len(r.Spans)+len(r.EndNotices))
+			r := txRecord()
+			assert.Len(t, observedItems(r), len(r.Events)+len(r.Spans)+len(r.EndNotices)+len(r.ConnectionErrors))
 		})
 	})
 }
@@ -351,6 +360,21 @@ func Test_spanItem(t *testing.T) {
 			assert.Equal(t,
 				map[string]any{"parent": ParentOp, "ended": false},
 				spanItem(Span{OpSeq: 1, Kind: SpanPrepare, Parent: ParentOp}).fields)
+		})
+	})
+}
+
+func Test_connectionItem(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQLSTATE と重さを、イベントとは別の項目として照合する", func(t *testing.T) {
+			t.Parallel()
+			it := connectionItem(ConnectionError{OpSeq: 3, SQLState: "57P01", Severity: "FATAL"})
+			assert.Equal(t, groupConnection, it.key.group)
+			assert.Equal(t, map[string]any{"sqlState": "57P01", "severity": "FATAL"}, it.fields)
 		})
 	})
 }

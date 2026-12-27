@@ -69,7 +69,8 @@ func txRecord() Record {
 			{OpSeq: 3, Kind: SpanOp, Parent: ParentRequest, Ended: true},
 			{OpSeq: 4, Kind: SpanOp, Parent: ParentRequest, Ended: true},
 		},
-		EndNotices: []EndNotice{{OpSeq: 1, Count: 1}, {OpSeq: 2, Count: 1}, {OpSeq: 3, Count: 1}, {OpSeq: 4, Count: 1}},
+		EndNotices:       []EndNotice{{OpSeq: 1, Count: 1}, {OpSeq: 2, Count: 1}, {OpSeq: 3, Count: 1}, {OpSeq: 4, Count: 1}},
+		ConnectionErrors: []ConnectionError{{OpSeq: 4, SQLState: "57P01", Severity: "FATAL"}},
 	}
 }
 

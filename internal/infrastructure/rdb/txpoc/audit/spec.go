@@ -19,12 +19,20 @@ var ErrInvalidSpec = xerrors.New("invalid audit expectations")
 
 // Spec は、手で固定した期待値です。
 type Spec struct {
+	BaseCommit        string            `json:"baseCommit"`
 	FixedVersions     map[string]string `json:"fixedVersions"`
 	RequiredObservers []string          `json:"requiredObservers"`
 	LibraryFacts      []LibraryFact     `json:"libraryFacts"`
 	Limits            []string          `json:"limits"`
 	Shapes            map[string]string `json:"shapes"`
 	Cases             []CaseSpec        `json:"cases"`
+	Corrections       []Correction      `json:"corrections"`
+}
+
+// Correction は、固定した後に期待値を変えた理由です。
+type Correction struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
 }
 
 // LibraryFact は、正しい動きではなく、その版で見られる事実です。
@@ -38,16 +46,19 @@ type LibraryFact struct {
 // CaseSpec は、1 つのケースの期待値です。
 type CaseSpec struct {
 	ID       string        `json:"id"`
+	Note     string        `json:"note"`
+	P1       []string      `json:"p1"`
 	SubCases []SubCaseSpec `json:"subCases"`
 }
 
 // SubCaseSpec は、1 つの区間の期待値です。
 type SubCaseSpec struct {
-	ID       string         `json:"id"`
-	Decision string         `json:"decision"`
-	Rows     map[string]int `json:"rows"`
-	Facts    map[string]any `json:"facts"`
-	Ops      []OpSpec       `json:"ops"`
+	ID          string         `json:"id"`
+	LibraryFact string         `json:"libraryFact"`
+	Decision    string         `json:"decision"`
+	Rows        map[string]int `json:"rows"`
+	Facts       map[string]any `json:"facts"`
+	Ops         []OpSpec       `json:"ops"`
 }
 
 // StatementSpec は、1 つの文の期待値です。Shape は Spec.Shapes の名前です。
@@ -67,17 +78,18 @@ type StatementSpec struct {
 type OpSpec struct {
 	StatementSpec
 
-	OpSeq          int         `json:"opSeq"`
-	Attempt        int         `json:"attempt"`
-	TxSeq          int         `json:"txSeq"`
-	ConnSeq        int         `json:"connSeq"`
-	Op             string      `json:"op"`
-	Tx             string      `json:"tx"`
-	Prepare        string      `json:"prepare"`
-	PrepareShape   string      `json:"prepareShape"`
-	EndNotices     *int        `json:"endNotices"`
-	SpanUnfinished bool        `json:"spanUnfinished"`
-	Batch          []BatchSpec `json:"batch"`
+	OpSeq           int              `json:"opSeq"`
+	Attempt         int              `json:"attempt"`
+	TxSeq           int              `json:"txSeq"`
+	ConnSeq         int              `json:"connSeq"`
+	Op              string           `json:"op"`
+	Tx              string           `json:"tx"`
+	Prepare         string           `json:"prepare"`
+	PrepareShape    string           `json:"prepareShape"`
+	EndNotices      *int             `json:"endNotices"`
+	SpanUnfinished  bool             `json:"spanUnfinished"`
+	ConnectionError *ConnectionError `json:"connectionError"`
+	Batch           []BatchSpec      `json:"batch"`
 }
 
 // BatchSpec は、Batch の中の 1 つの文の期待値です。
@@ -88,10 +100,10 @@ type BatchSpec struct {
 	NoSpan   bool `json:"noSpan"`
 }
 
-// LoadSpec は、期待値を読みます。ケースが無い、区間が重なる、または文の名前が一覧に無ければ ErrInvalidSpec を返します。
+// LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が重なる、または文の名前が一覧に無ければ ErrInvalidSpec を返します。
 func LoadSpec(b []byte) (Spec, error) {
 	var s Spec
-	if err := json.Unmarshal(b, &s); err != nil {
+	if err := decodeStrict(b, &s); err != nil {
 		return Spec{}, xerrors.Join(ErrInvalidSpec, err)
 	}
 	if len(s.Cases) == 0 {
@@ -138,10 +150,14 @@ func recordID(caseID, subCaseID string) string { return caseID + "/" + subCaseID
 
 func decodeRecord(b []byte) (Record, error) {
 	var r Record
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	if err := decodeStrict(b, &r); err != nil {
 		return Record{}, xerrors.Wrap(err, "failed to parse record")
 	}
 	return r, nil
+}
+
+func decodeStrict(b []byte, out any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(out)
 }

@@ -33,6 +33,7 @@ func TestLoadSpec(t *testing.T) {
 		for name, in := range map[string]string{
 			"JSON でない":    `{`,
 			"ケースが無い":      `{"cases": []}`,
+			"知らない項目がある":   `{"cases": [{"id": "A", "subCases": [{"id": "m", "decison": "none"}]}]}`,
 			"同じ区間が 2 つある": `{"cases": [{"id": "A", "subCases": [{"id": "m"}, {"id": "m"}]}]}`,
 			"文の名前が一覧に無い":  `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
 		} {
@@ -111,6 +112,20 @@ func Test_decodeRecord(t *testing.T) {
 			t.Parallel()
 			_, err := decodeRecord([]byte(`{"caseId": "T1", "args": ["x"]}`))
 			require.Error(t, err)
+		})
+	})
+}
+
+func Test_decodeStrict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ子の中の知らない項目も拒む", func(t *testing.T) {
+			t.Parallel()
+			var r Record
+			require.Error(t, decodeStrict([]byte(`{"events": [{"kind": "call", "args": 1}]}`), &r))
 		})
 	})
 }

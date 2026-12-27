@@ -6,7 +6,7 @@
       {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
       {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "write", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
       {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "write", "bind": 1, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
-      {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown"}
+      {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown", "connectionError": {"sqlState": "57P01", "severity": "FATAL"}}
     ]}]},
     {"id": "T2", "subCases": [
       {"id": "ok", "decision": "none", "facts": {"statementsWhileClosing": 0}, "ops": [

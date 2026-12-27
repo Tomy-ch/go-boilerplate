@@ -76,24 +76,33 @@ type EndNotice struct {
 	Count int `json:"count"`
 }
 
-// Record は、1 つの区間で観測したものです。
-type Record struct {
-	CaseID     string         `json:"caseId"`
-	SubCaseID  string         `json:"subCaseId"`
-	Observers  []string       `json:"observers"`
-	Events     []Event        `json:"events"`
-	Spans      []Span         `json:"spans"`
-	EndNotices []EndNotice    `json:"endNotices"`
-	Decision   string         `json:"decision"`
-	Rows       map[string]int `json:"rows,omitempty"`
-	Facts      map[string]any `json:"facts,omitempty"`
+// ConnectionError は、操作の途中で接続全体を終わらせたエラーです。その文の結果ではないので、Event には入れません。
+type ConnectionError struct {
+	OpSeq    int    `json:"opSeq"`
+	SQLState string `json:"sqlState"`
+	Severity string `json:"severity"`
 }
 
-// Counts は、互いに混ぜない数え方ごとの件数です。
+// Record は、1 つの区間で観測したものです。
+type Record struct {
+	CaseID           string            `json:"caseId"`
+	SubCaseID        string            `json:"subCaseId"`
+	Observers        []string          `json:"observers"`
+	Events           []Event           `json:"events"`
+	Spans            []Span            `json:"spans"`
+	EndNotices       []EndNotice       `json:"endNotices"`
+	ConnectionErrors []ConnectionError `json:"connectionErrors,omitempty"`
+	Decision         string            `json:"decision"`
+	Rows             map[string]int    `json:"rows,omitempty"`
+	Facts            map[string]any    `json:"facts,omitempty"`
+}
+
+// Counts は、互いに混ぜない数え方ごとの件数です。Rejected は、サーバーが ERROR を返した操作の数です。
 type Counts struct {
 	Calls        int `json:"calls"`
 	Reached      int `json:"reached"`
 	Executed     int `json:"executed"`
+	Rejected     int `json:"rejected"`
 	Business     int `json:"business"`
 	Undetermined int `json:"undetermined"`
 }
@@ -122,8 +131,11 @@ func CountOf(events []Event) Counts {
 			}
 		case KindReached:
 			reached[at] = true
-			if e.Evidence == EvidenceStatementLog {
+			switch e.Evidence {
+			case EvidenceStatementLog:
 				c.Executed++
+			case EvidenceServerError:
+				c.Rejected++
 			}
 		case KindResult:
 			excused[at] = e.Outcome == OutcomeNotSent || e.Outcome == OutcomeNotExecuted

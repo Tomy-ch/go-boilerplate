@@ -11,33 +11,38 @@ import (
 
 // 監査が失敗した理由です。
 const (
-	ReasonEmpty            = "empty"
-	ReasonCaseMissing      = "caseMissing"
-	ReasonCaseDuplicated   = "caseDuplicated"
-	ReasonCaseUnexpected   = "caseUnexpected"
-	ReasonObserverMissing  = "observerMissing"
-	ReasonEventMissing     = "eventMissing"
-	ReasonEventDuplicated  = "eventDuplicated"
-	ReasonEventUnexpected  = "eventUnexpected"
-	ReasonEventMismatch    = "eventMismatch"
-	ReasonEventOrder       = "eventOrder"
-	ReasonSpanMissing      = "spanMissing"
-	ReasonSpanDuplicated   = "spanDuplicated"
-	ReasonSpanUnexpected   = "spanUnexpected"
-	ReasonSpanMismatch     = "spanMismatch"
-	ReasonNoticeMissing    = "noticeMissing"
-	ReasonNoticeDuplicated = "noticeDuplicated"
-	ReasonNoticeUnexpected = "noticeUnexpected"
-	ReasonNoticeMismatch   = "noticeMismatch"
-	ReasonDecision         = "decisionMismatch"
-	ReasonRows             = "rowsMismatch"
-	ReasonFacts            = "factsMismatch"
+	ReasonEmpty                     = "empty"
+	ReasonCaseMissing               = "caseMissing"
+	ReasonCaseDuplicated            = "caseDuplicated"
+	ReasonCaseUnexpected            = "caseUnexpected"
+	ReasonObserverMissing           = "observerMissing"
+	ReasonEventMissing              = "eventMissing"
+	ReasonEventDuplicated           = "eventDuplicated"
+	ReasonEventUnexpected           = "eventUnexpected"
+	ReasonEventMismatch             = "eventMismatch"
+	ReasonEventOrder                = "eventOrder"
+	ReasonSpanMissing               = "spanMissing"
+	ReasonSpanDuplicated            = "spanDuplicated"
+	ReasonSpanUnexpected            = "spanUnexpected"
+	ReasonSpanMismatch              = "spanMismatch"
+	ReasonNoticeMissing             = "noticeMissing"
+	ReasonNoticeDuplicated          = "noticeDuplicated"
+	ReasonNoticeUnexpected          = "noticeUnexpected"
+	ReasonNoticeMismatch            = "noticeMismatch"
+	ReasonConnectionErrorMissing    = "connectionErrorMissing"
+	ReasonConnectionErrorDuplicated = "connectionErrorDuplicated"
+	ReasonConnectionErrorUnexpected = "connectionErrorUnexpected"
+	ReasonConnectionErrorMismatch   = "connectionErrorMismatch"
+	ReasonDecision                  = "decisionMismatch"
+	ReasonRows                      = "rowsMismatch"
+	ReasonFacts                     = "factsMismatch"
 )
 
 const (
 	groupEvent group = iota
 	groupSpan
 	groupNotice
+	groupConnection
 )
 
 var (
@@ -47,6 +52,10 @@ var (
 		groupEvent:  {ReasonEventMissing, ReasonEventDuplicated, ReasonEventUnexpected, ReasonEventMismatch},
 		groupSpan:   {ReasonSpanMissing, ReasonSpanDuplicated, ReasonSpanUnexpected, ReasonSpanMismatch},
 		groupNotice: {ReasonNoticeMissing, ReasonNoticeDuplicated, ReasonNoticeUnexpected, ReasonNoticeMismatch},
+		groupConnection: {
+			ReasonConnectionErrorMissing, ReasonConnectionErrorDuplicated,
+			ReasonConnectionErrorUnexpected, ReasonConnectionErrorMismatch,
+		},
 	}
 )
 
@@ -210,7 +219,7 @@ func checkOrder(events []Event) []Violation {
 }
 
 func observedItems(r Record) []item {
-	items := make([]item, 0, len(r.Events)+len(r.Spans)+len(r.EndNotices))
+	items := make([]item, 0, len(r.Events)+len(r.Spans)+len(r.EndNotices)+len(r.ConnectionErrors))
 	for _, e := range r.Events {
 		it := eventItem(e)
 		it.fields["owner"] = e.CaseID == r.CaseID && e.SubCaseID == r.SubCaseID
@@ -224,7 +233,17 @@ func observedItems(r Record) []item {
 			key: itemKey{group: groupNotice, op: n.OpSeq, kind: "endNotice"}, fields: map[string]any{"count": n.Count},
 		})
 	}
+	for _, c := range r.ConnectionErrors {
+		items = append(items, connectionItem(c))
+	}
 	return items
+}
+
+func connectionItem(c ConnectionError) item {
+	return item{
+		key:    itemKey{group: groupConnection, op: c.OpSeq, kind: "connectionError"},
+		fields: map[string]any{"sqlState": c.SQLState, "severity": c.Severity},
+	}
 }
 
 func eventItem(e Event) item {
