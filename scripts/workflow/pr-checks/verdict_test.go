@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -83,7 +84,8 @@ func (s *pullServer) serve(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 			panic(err)
 		}
-		if sent.Query != pullHistoryQuery || sent.Variables["number"] != float64(testNumber) {
+		if sent.Query != pullHistoryQuery || sent.Variables["number"] != float64(testNumber) ||
+			fmt.Sprintf("%v/%v", sent.Variables["owner"], sent.Variables["name"]) != testRepository {
 			kind = "unknown"
 		}
 	case "GET " + repo + "/pulls/7":
@@ -118,8 +120,8 @@ func openHistory(events ...historyEvent) pullHistory {
 	return h
 }
 
-func acted(run workflowRun, action string) workflowRun {
-	run.Title = strings.Replace(run.Title, "action=opened", "action="+action, 1)
+func startedAt(run workflowRun, at time.Time) workflowRun {
+	run.CreatedAt = at
 	return run
 }
 
@@ -232,6 +234,14 @@ func Test_inspection_verdict(t *testing.T) {
 			assert.Contains(t, logged, unseen)
 		})
 
+		t.Run("ci-gate の値が欠けていても、ほかの検査で決める", func(t *testing.T) {
+			gate := testRun(gateFile, statusCompleted, "success")
+			gate.Title = ""
+			head, _, err := judge(t, greenOrigin(), greenServer(passed("go.yaml"), gate))
+			require.NoError(t, err)
+			assert.Equal(t, headSHA, head)
+		})
+
 		t.Run("ci-gate が失敗していても数えない", func(t *testing.T) {
 			head, logged, err := judge(t, greenOrigin(), greenServer(passed("go.yaml"), testRun(gateFile, statusCompleted, "failure")))
 			require.NoError(t, err)
@@ -266,7 +276,7 @@ func Test_inspection_verdict(t *testing.T) {
 		t.Run("base の先端にだけ足された検査も求める", func(t *testing.T) {
 			git := greenOrigin()
 			git.tree.base = declare(goOnly, sqlOnly)
-			git.tree.merged = declare(goOnly, sqlOnly)
+			git.tree.merged = declare(goOnly)
 			git.tree.files = []string{"main.go", "a.sql"}
 			git.tree.workflows = []string{"go.yaml", "sql.yaml"}
 			logged := rejects(t, errNotSucceeded, git, greenServer(passed("go.yaml")))
@@ -295,6 +305,19 @@ func Test_inspection_verdict(t *testing.T) {
 			git := greenOrigin()
 			git.tips = []string{testTip, otherSHA}
 			rejects(t, errPullRequestMoved, git, greenServer(passed("go.yaml")))
+		})
+
+		t.Run("結果を読み直す間に base の先端が進んだ", func(t *testing.T) {
+			git := greenOrigin()
+			git.tips = []string{testTip, testTip, otherSHA}
+			rejects(t, errPullRequestMoved, git, greenServer(passed("go.yaml")))
+		})
+
+		t.Run("head を別のコミットから強制 push で戻したら、前の成功を数えない", func(t *testing.T) {
+			server := greenServer(passed("go.yaml"))
+			server.histories = []any{openHistory(historyEvent{Type: eventForcePushed, CreatedAt: testStart.Add(time.Minute)})}
+			logged := rejects(t, errNotSucceeded, greenOrigin(), server)
+			assert.Contains(t, logged, "❌ Go: 起動していません")
 		})
 
 		t.Run("読む間に開き直された", func(t *testing.T) {
@@ -351,7 +374,11 @@ func Test_inspection_judge(t *testing.T) {
 
 		t.Run("開き直した後の検査を数える", func(t *testing.T) {
 			t.Parallel()
-			got, err := judge(t, openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart}), acted(passed("go.yaml"), "reopened"))
+			got, err := judge(
+				t,
+				openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart}),
+				startedAt(passed("go.yaml"), testStart.Add(time.Second)),
+			)
 			require.NoError(t, err)
 			assert.True(t, got.passed())
 		})
@@ -620,7 +647,7 @@ func Test_inspection_selectChecks(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
 			assert.Contains(t, *git.calls, "fetch --quiet --no-tags --no-write-fetch-head --no-prune --no-recurse-submodules "+
-				"--no-auto-maintenance --refmap= origin "+testTip+" "+headSHA)
+				"--no-auto-maintenance --no-write-commit-graph --refmap= origin "+testTip+" "+headSHA)
 			assert.Contains(t, *git.calls, "merge-tree --write-tree "+testTip+" "+headSHA)
 			assert.Contains(t, strings.Join(*git.calls, "\n"), testTip+"..."+headSHA)
 		})
@@ -799,39 +826,33 @@ func Test_pullHistory_outdates(t *testing.T) {
 
 	reopened := openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart})
 	pushed := openHistory(historyEvent{Type: eventForcePushed, CreatedAt: testStart})
-	at := func(offset time.Duration, action string) workflowRun {
-		run := acted(passed("go.yaml"), action)
-		run.CreatedAt = testStart.Add(offset)
-		return run
-	}
+	at := func(offset time.Duration) workflowRun { return startedAt(passed("go.yaml"), testStart.Add(offset)) }
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("操作より後の run を残す", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, reopened.outdates(at(time.Second, "opened")))
-			assert.False(t, pushed.outdates(at(time.Second, "synchronize")))
+			assert.False(t, reopened.outdates(at(time.Second)))
+			assert.False(t, pushed.outdates(at(time.Second)))
 		})
 
 		t.Run("操作より前の run を捨てる", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, reopened.outdates(at(-time.Second, "reopened")))
-			assert.True(t, pushed.outdates(at(-time.Second, "synchronize")))
+			assert.True(t, reopened.outdates(at(-time.Second)))
+			assert.True(t, pushed.outdates(at(-time.Second)))
 		})
 
-		t.Run("同じ秒の run は、その操作で起きたものだけを残す", func(t *testing.T) {
+		t.Run("同じ秒の run は、前後が分からないので捨てる", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, reopened.outdates(at(0, "reopened")))
-			assert.True(t, reopened.outdates(at(0, "opened")))
-			assert.False(t, pushed.outdates(at(0, "synchronize")))
-			assert.True(t, pushed.outdates(at(0, "opened")))
+			assert.True(t, reopened.outdates(at(0)))
+			assert.True(t, pushed.outdates(at(0)))
 		})
 
 		t.Run("base の変更は、gate の判定に任せる", func(t *testing.T) {
 			t.Parallel()
-			h := openHistory(historyEvent{Type: eventBaseChanged, CreatedAt: testStart, To: mainLine})
-			assert.False(t, h.outdates(at(-time.Second, "opened")))
+			h := openHistory(historyEvent{Type: eventBaseChanged, CreatedAt: testStart, From: "a", To: mainLine})
+			assert.False(t, h.outdates(at(-time.Second)))
 		})
 	})
 }
@@ -857,10 +878,11 @@ func Test_historyEvent_readable(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("base の変更には変更先を求める", func(t *testing.T) {
+		t.Run("base の変更には変更元と変更先を求める", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, historyEvent{Type: eventBaseMoved, To: mainLine}.readable())
-			assert.False(t, historyEvent{Type: eventBaseMoved}.readable())
+			assert.True(t, historyEvent{Type: eventBaseMoved, From: "a", To: mainLine}.readable())
+			assert.False(t, historyEvent{Type: eventBaseMoved, From: "a"}.readable())
+			assert.False(t, historyEvent{Type: eventBaseMoved, To: mainLine}.readable())
 		})
 
 		t.Run("強制 push には変更先を求めない", func(t *testing.T) {
@@ -870,7 +892,7 @@ func Test_historyEvent_readable(t *testing.T) {
 
 		t.Run("知らない種類を読めないとする", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, historyEvent{Type: "ClosedEvent", To: mainLine}.readable())
+			assert.False(t, historyEvent{Type: "ClosedEvent", From: "a", To: mainLine}.readable())
 		})
 	})
 }

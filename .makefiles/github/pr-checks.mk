@@ -18,8 +18,11 @@ line-checks:
 	@go run ./scripts/workflow/pr-checks line-status
 
 # 番号を確かめるのは Go の側なので、make とシェルに値を解釈させない。コマンドラインの変数は
-# 展開してから export されるので、書かれたままの値で上書きする。
+# 展開してから export されるので、書かれたままの値で上書きする。PR はほかのターゲットも使うので、
+# 呼ばれたときだけにする。
+ifneq ($(filter ci-verdict ai-ci-verdict,$(MAKECMDGOALS)),)
 override PR := $(value PR)
-ci-verdict: export PR := $(PR)
+export PR
+endif
 ci-verdict:
 	@go run ./scripts/workflow/pr-checks verdict "$$PR"

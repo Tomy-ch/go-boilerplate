@@ -17,6 +17,7 @@ import (
 const (
 	verdictCommand = "verdict"
 	verdictArgs    = 2
+	verdictReads   = 2
 	stateOpen      = "open"
 	unseen         = "見ていないもの: 未解決の会話、レビュー、GitHub Actions 以外の検査（SonarCloud など）、静的解析の新しい指摘"
 
@@ -107,21 +108,21 @@ func (i inspection) verdict(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	result, err := i.judge(ctx, before, selected)
-	if err != nil {
-		return "", err
-	}
-	after, err := i.snapshot(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !before.same(after) {
-		return "", errPullRequestMoved
-	}
-	if result.passed() {
-		// 緑を読んだ後に始まった再実行は、head も base も変えない。
+	var result verdict
+	// 結果を読む間に base が、PR を読む間に再実行が始まり得るので、組で読み直す。
+	for range verdictReads {
 		if result, err = i.judge(ctx, before, selected); err != nil {
 			return "", err
+		}
+		var after snapshot
+		if after, err = i.snapshot(ctx); err != nil {
+			return "", err
+		}
+		if !before.same(after) {
+			return "", errPullRequestMoved
+		}
+		if !result.passed() {
+			break
 		}
 	}
 
@@ -143,6 +144,9 @@ func (i inspection) judge(ctx context.Context, s snapshot, selected selection) (
 		return verdict{}, err
 	}
 	for _, run := range runs {
+		if run.file() == gateFile {
+			continue
+		}
 		if run.RunNumber == 0 || run.Title == "" || run.HeadBranch == "" || run.HeadRepository.ID == 0 {
 			return verdict{}, &detailError{errRunList, fmt.Sprintf("run %d に欠けた値があります", run.ID)}
 		}
@@ -226,7 +230,7 @@ func (i inspection) history(ctx context.Context) (pullHistory, error) {
 func (i inspection) selectChecks(ctx context.Context, s snapshot) (selection, error) {
 	revs := revisions{base: s.tip, head: s.event.PullRequest.Head.SHA}
 	if _, err := i.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-prune", "--no-recurse-submodules",
-		"--no-auto-maintenance", "--refmap=", "origin", revs.base, revs.head); err != nil {
+		"--no-auto-maintenance", "--no-write-commit-graph", "--refmap=", "origin", revs.base, revs.head); err != nil {
 		return selection{}, err
 	}
 	tree, err := i.git(ctx, "merge-tree", "--write-tree", revs.base, revs.head)
@@ -271,14 +275,11 @@ func (h pullHistory) state() pullRequestState {
 	return state
 }
 
-// outdates は、開き直しか強制 push より前に起きた run かを返します。
-// 時刻は秒までしか無いので、同じ秒の run は、その操作で起きたと名前で分かるものだけを残します。
+// outdates は、最後の開き直しか強制 push より後に起きたと言えない run かを返します。
+// 時刻は秒までしか無いので、gate が base の変更を見るときと同じく、同じ秒の run も数えません。
 func (h pullHistory) outdates(run workflowRun) bool {
-	actions := map[string]string{eventReopened: "reopened", eventForcePushed: "synchronize"}
 	return slices.ContainsFunc(h.Timeline.Events, func(e historyEvent) bool {
-		action, restarts := actions[e.Type]
-		return restarts && (run.CreatedAt.Before(e.CreatedAt) ||
-			run.CreatedAt.Equal(e.CreatedAt) && !strings.HasSuffix(run.Title, " action="+action))
+		return !e.changesBase() && !run.CreatedAt.After(e.CreatedAt)
 	})
 }
 
@@ -287,7 +288,7 @@ func (e historyEvent) changesBase() bool {
 }
 
 func (e historyEvent) readable() bool {
-	return e.changesBase() && e.To != "" || e.Type == eventReopened || e.Type == eventForcePushed
+	return e.changesBase() && e.From != "" && e.To != "" || e.Type == eventReopened || e.Type == eventForcePushed
 }
 
 func verdictRows(result verdict, selected selection) []string {
