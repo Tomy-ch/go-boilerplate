@@ -171,7 +171,6 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 	}
 }
 
-// newSlotPool は、実依存（ホスト実行の registry / pgx admin / docker compose）を配線して Pool を生成します。
 func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 	root, err := os.Getwd()
 	if err != nil {
@@ -186,7 +185,6 @@ func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 	return dbslot.NewPool(newSlotRegistry(ctx, root), newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
 }
 
-// newSlotInfraGuard は、共有インフラを作り直してよいかの判定を実依存で配線して生成します。
 func newSlotInfraGuard(ctx context.Context) (*dbslot.InfraGuard, error) {
 	root, err := os.Getwd()
 	if err != nil {

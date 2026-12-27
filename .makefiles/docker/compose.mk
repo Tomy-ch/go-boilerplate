@@ -49,11 +49,8 @@ override DB_SLOT_ENV = eval "$$(go run ./cmd/ db-slot env || echo 'exit 1')"
 # host の go test へ渡す値は GO_TEST_ENV が選ぶ。
 override DB_SLOT_ENV_EXPORTED = set -a; $(DB_SLOT_ENV); set +a
 
-# 共有インフラへ up を打つレシピは、RESOLVE_INFRA_FLAG を先に走らせ、INFRA_NO_RECREATE_SH を up へ渡す。
-# ほかの checkout が使用中なら稼働中のコンテナを作り直さない（判定は internal/cli/dbslot の InfraGuard、
-# 理由は docs/maintenance/db-worktree-pool.md「Re-creation of the infra layer」）。
-# INFRA_NO_RECREATE をコマンド行で渡せば判定より優先し、空なら使用中でも定義に合わせて作り直す。
-# 環境の値は --no-recreate だけを読む。環境に残った空の値で保護が外れないようにするため。
+# 共有インフラの up と同じレシピ行で、先に RESOLVE_INFRA_FLAG を実行し、INFRA_NO_RECREATE_SH を up に渡す。
+# 判定と上書きの条件は .makefiles/README.md の INFRA_NO_RECREATE を参照。
 override infra_flag_on_command_line = $(filter command,$(firstword $(origin INFRA_NO_RECREATE)))
 override infra_flag_in_environment = $(filter --no-recreate,$(INFRA_NO_RECREATE))
 override RESOLVE_INFRA_FLAG = $(if $(infra_flag_on_command_line)$(infra_flag_in_environment),:,infra_flag="$$(go run ./cmd/ db-slot infra-flag)" || exit 1)

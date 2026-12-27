@@ -1,5 +1,5 @@
 ## アプリケーションサーバー関連
-.PHONY: serve ## 開発環境(API/mock認証)を起動する（人間用。共有インフラも定義に合わせる）
+.PHONY: serve ## 共有インフラと開発環境(API/mock認証)を起動する（人間用。再作成の条件は infra-up と同じ）
 .PHONY: serve-build ## キャッシュを利用したビルド後、開発環境を起動する（人間用）
 .PHONY: serve-build-clean ## キャッシュ無効・base image を pull したクリーンビルド後、開発環境を起動する（人間用）
 .PHONY: dev-up ## 共有インフラを作り直さずに、開発環境(API/mock認証)を起動する
@@ -7,7 +7,7 @@
 .PHONY: dev-up-build-clean ## クリーンビルド後、共有インフラを作り直さずに開発環境を起動する
 .PHONY: app-up ## app コンテナを起動し API が応答するまで待つ（serve 系から呼ぶ内部用）
 .PHONY: serve-stop ## この checkout の app コンテナを停止する
-.PHONY: infra-up ## 共有インフラを起動し、定義に合わせる（人間用）
+.PHONY: infra-up ## 共有インフラを起動する（人間用。稼働中のコンテナの再作成は INFRA_NO_RECREATE の判定に従う）
 .PHONY: infra-start ## 共有インフラを、動いているコンテナを作り直さずに起動する
 .PHONY: infra-down ## 共有インフラを停止する（人間用。全 checkout が止まる）
 .PHONY: tools ## 開発支援サービスを起動する（人間用）
@@ -31,7 +31,6 @@ infra-up:
 	@$(COMPOSE_INFRA) --profile development run --rm --build --no-deps -T garage_init > /dev/null
 	@echo "✅ 共有インフラが起動しています。Grafana: http://localhost:3000"
 
-# 対になるターゲットを、作り直さない指定で呼ぶだけにする。起動の手順を 2 つ持たないため。
 # ここの指定は、呼び出し側がコマンド行で渡した INFRA_NO_RECREATE より優先される。
 infra-start:
 	@$(refuse_ignored_errors)$(MAKE) infra-up INFRA_NO_RECREATE=--no-recreate

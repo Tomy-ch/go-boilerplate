@@ -25,7 +25,7 @@ const (
 	labelWorkingDir = "com.docker.compose.project.working_dir"
 )
 
-// Compose は、docker compose 操作を抽象化します（テストでフェイク可能）。
+// Compose は、docker compose 操作を抽象化します。
 type Compose interface {
 	// UpSharedDB は、共有 DB コンテナを固定プロジェクトで起動し healthcheck 完了まで待ちます。
 	UpSharedDB(ctx context.Context, project string) error

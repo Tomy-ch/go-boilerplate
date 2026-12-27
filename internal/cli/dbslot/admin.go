@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// DBAdmin は、共有 DB に対する管理操作を抽象化します（テストでフェイク可能）。
+// DBAdmin は、共有 DB に対する管理操作を抽象化します。
 type DBAdmin interface {
 	// EnsureDatabase は、データベースが無ければ作成します（冪等）。
 	EnsureDatabase(ctx context.Context, name string) error

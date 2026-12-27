@@ -8,9 +8,7 @@ AI_LOG_DIR ?= tmp/ai-logs
 
 .PHONY: clean-ai-logs ## エージェント用ログ（tmp/ai-logs）を削除する
 
-# `make ai-<target>` で <target> を静かに実行する。ターゲット名は `ai-` で始めない
-# （明示ルールはパターンルールより優先されるため壊れはしないが、読み手が迷う）。
-# `ai-` を重ねた名前は断る。`ai-infra-down` を禁止しても `ai-ai-infra-down` で届くため。
+# `ai-` を重ねた名前は断る。`ai-ai-infra-down` を受け付けると、子の make に `ai-infra-down` が渡るため。
 ai-%:
 	@$(if $(filter ai-%,$*),echo "❌ ai- を重ねた $@ は実行しません" >&2; exit 1)
 	@mkdir -p "$(AI_LOG_DIR)"

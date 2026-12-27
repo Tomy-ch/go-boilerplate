@@ -16,13 +16,11 @@ import (
 // infraCheckTimeout は、使用中かの確認で docker と PostgreSQL を待つ上限です。
 const infraCheckTimeout = 15 * time.Second
 
-// appProjects は、app 層の compose プロジェクトの名前の先頭です。
 var appProjects = []string{"gobp-app-", "gobp-wt-"}
 
 // slotDatabasePattern は、スロットの持つデータベースの名前です。
 var slotDatabasePattern = regexp.MustCompile(`^(wt[0-9]+_(local|test)|` + defaultSchemaGenDB + `_wt[0-9]+)$`)
 
-// errUnexpectedLabels は、docker の返したラベルの数が、求めた数と違うことを表します。
 var errUnexpectedLabels = xerrors.New("unexpected container labels")
 
 // InfraGuard は、共有インフラの稼働中コンテナを作り直してよいかを判定します。
@@ -36,7 +34,6 @@ type InfraGuard struct {
 	logw  io.Writer
 }
 
-// runningContainer は、compose が起動した稼働中のコンテナです。
 type runningContainer struct {
 	project    string
 	service    string
@@ -49,7 +46,8 @@ func NewInfraGuard(cfg Config, reg *Registry, comp Compose, admin DBAdmin, out, 
 }
 
 // PrintFlag は、共有インフラを起動する compose の up へ渡すフラグを 1 行で出力します。
-// ほかの checkout が使用中か、使用中かを確かめられなければ --no-recreate を、それ以外は空行を出力します。
+// values.InfraNoRecreate が空でなければ、その値を出力します。
+// 空の場合は、ほかの checkout が使用中か、使用中かを確かめられなければ --no-recreate を、それ以外は空行を出力します。
 func (g *InfraGuard) PrintFlag(ctx context.Context, values Values) error {
 	flag := values.InfraNoRecreate
 	if flag == "" {
@@ -121,7 +119,7 @@ func (g *InfraGuard) runningContainers(ctx context.Context) ([]runningContainer,
 }
 
 // otherApps は、ほかの checkout が起動した app のプロジェクトを、重複を除いて返します。
-// 同じフォルダ名の checkout はプロジェクト名も同じになるため、起動した場所で見分けます。
+// 起動ディレクトリで checkout を見分けます（README.md「Infra guard」）。
 func (g *InfraGuard) otherApps(containers []runningContainer) []string {
 	var apps []string
 
@@ -144,7 +142,7 @@ func (g *InfraGuard) isSharedDatabase(c runningContainer) bool {
 	return c.project == g.cfg.SharedProject && c.service == "database"
 }
 
-// otherSlotDatabases は、接続のあるデータベースのうち、ほかのスロットのものを返します。
+// otherSlotDatabases は、接続中のスロット用 DB のうち、自 checkout の DB を除いたものを表示用の文で返します。
 func otherSlotDatabases(databases []string, values Values) []string {
 	own := []string{values.DBLocal, values.DBTest, values.SchemaGenDB}
 

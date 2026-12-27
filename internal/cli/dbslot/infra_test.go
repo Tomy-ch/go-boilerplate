@@ -16,7 +16,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// guardFixture は、InfraGuard と、その依存・出力先です。
 type guardFixture struct {
 	guard *InfraGuard
 	admin *mock_dbslot.MockDBAdmin

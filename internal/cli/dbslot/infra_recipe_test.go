@@ -27,7 +27,6 @@ func infraUps(got recipeResult) []string {
 	return ups
 }
 
-// requireInfraUps は、共有インフラへの up が count 回で、作り直すかがどれも recreate のとおりだったことを確かめます。
 func requireInfraUps(t *testing.T, got recipeResult, count int, recreate bool) {
 	t.Helper()
 
