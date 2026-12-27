@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_retryBudget(t *testing.T) {
@@ -142,6 +143,42 @@ func Test_retryBudget_tryConsume(t *testing.T) {
 			}
 
 			assert.False(t, b.tryConsume("d"))
+		})
+	})
+}
+
+func Test_retryBudget_refund(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引いた分だけ対象のDownstreamへ戻す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newRetryBudget()
+			b.refill("d1", 0)
+			b.refill("d2", 0)
+			require.True(t, b.tryConsume("d1"))
+			require.True(t, b.tryConsume("d2"))
+
+			b.refund("d1")
+
+			assert.InDelta(t, retryBudgetInitialTokens, b.tokens["d1"], 1e-9)
+			assert.InDelta(t, retryBudgetInitialTokens-retryBudgetRetryCost, b.tokens["d2"], 1e-9)
+		})
+
+		t.Run("引いた後に上限まで補充されていれば上限を超えて戻さない", func(t *testing.T) {
+			t.Parallel()
+
+			b := newRetryBudget()
+			b.refill("d", retryBudgetMaxTokens)
+			require.True(t, b.tryConsume("d"))
+			b.refill("d", retryBudgetMaxTokens)
+
+			b.refund("d")
+
+			assert.InDelta(t, retryBudgetMaxTokens, b.tokens["d"], 1e-9)
 		})
 	})
 }
