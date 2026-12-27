@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/xerrors"
 
@@ -51,6 +52,7 @@ type envOptions struct {
 	maxConns       int32
 	tracer         pgx.QueryTracer
 	statementLog   pgconn.NoticeHandler
+	sleeper        clock.Sleeper
 }
 
 type pocEnv struct {
@@ -138,11 +140,14 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 	if opts.cleanupTimeout == 0 {
 		opts.cleanupTimeout = testCleanupTimeout
 	}
+	if opts.sleeper == nil {
+		opts.sleeper = sleeper{}
+	}
 
 	mgr := txpoc.NewManager(sqlDB, txpoc.Options{
 		MaxAttempts:    opts.maxAttempts,
 		Backoff:        backoff.Exponential{Initial: 5 * time.Millisecond, Max: 50 * time.Millisecond, Multiplier: 2},
-		Sleeper:        sleeper{},
+		Sleeper:        opts.sleeper,
 		CommitTimeout:  opts.commitTimeout,
 		CleanupTimeout: opts.cleanupTimeout,
 		BeginTxOptions: opts.txOptions,
