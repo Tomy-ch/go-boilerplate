@@ -467,7 +467,7 @@ The immutable, supersede-by-new-ADR model (do not edit; add a superseding ADR) a
 
 ## Phase 14: Decide the dependency-license policy
 
-The dependency-license scan (`make trivy-license`, and the license scan in the `trivy-fs` job of [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml)) is **report-only, permanently**. It stores every dependency's license in the `trivy-license` artifact, lists the ones that need review in the job summary and a PR comment. No license it finds fails the build.
+The dependency-license scan (`make trivy-license`, and the license scan in the `trivy-fs` job of [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml)) is **report-only, permanently**. It stores every dependency's license in the `trivy-license` artifact and lists the ones that need review in the job summary and a PR comment. No license it finds fails the build.
 
 That is a deliberate non-choice, not an unfinished gate. Which licenses are acceptable is a legal question owned by the organization adopting this template: copyleft that is disqualifying for a distributed binary can be entirely acceptable for a service whose binary never leaves your infrastructure, and the answer varies by company, product, and distribution model. Picking a threshold here would bake one company's legal posture into every project built on it, so the template ships the inventory and leaves the judgement to the adopter.
 
