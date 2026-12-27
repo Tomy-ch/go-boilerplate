@@ -15,13 +15,13 @@ module は配線の記述にすぎないからである。
 ```mermaid
 flowchart LR
     Module["Module()"] --> MiddlewareModule["MiddlewareModule()"]
-    MiddlewareModule --> HookModule["HookModule(onStartFailure)"]
+    MiddlewareModule --> HookModule["HookModule(grace)"]
     HookModule --> Start["サーバー起動"]
 ```
 
 1. `Module()` — Echo インスタンス生成
 2. `MiddlewareModule()` — 全ミドルウェア・Configurator を適用
-3. `HookModule(onStartFailure)` — 起動/停止フック登録（ここでサーバーが起動）。`onStartFailure` は起動の失敗を受け取る必須の引数。[hook/](hook/README.md) を参照
+3. `HookModule(grace)` — 起動/停止フック登録（ここでサーバーが起動）。`grace` はプロセスの停止の猶予で、必須の引数。[hook/](hook/README.md) を参照
 
 ## サブディレクトリ
 

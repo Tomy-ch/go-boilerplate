@@ -108,7 +108,7 @@ fx.New(
 
 |プロファイル|コマンド|Entrypoint|中心関数|用途|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, onStartFailure)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
 |Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / バッチ（ワンショット）|
 |Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|キュー consumer engine（常駐）|
 |Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|

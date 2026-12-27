@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -9,6 +10,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const testGrace = 65 * time.Second
@@ -118,6 +120,51 @@ func TestStopGrace_Fail(t *testing.T) {
 			for _, d := range deadlines {
 				assert.Equal(t, grace.Begin(), d)
 			}
+		})
+	})
+}
+
+func TestStopGrace_StopRequested(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("猶予が始まっていなければ nil", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, NewStopGrace(testGrace).StopRequested())
+		})
+
+		t.Run("シグナルで猶予が始まっていれば、やめる理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			grace.Begin()
+
+			require.ErrorIs(t, grace.StopRequested(), errStopRequested)
+		})
+	})
+}
+
+func TestStopGrace_Expired(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の直前までは nil、期限ちょうどからは期限切れを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				grace.Begin()
+
+				time.Sleep(testGrace - time.Nanosecond)
+				require.NoError(t, grace.Expired())
+				time.Sleep(time.Nanosecond)
+				require.ErrorIs(t, grace.Expired(), context.DeadlineExceeded)
+			})
 		})
 	})
 }

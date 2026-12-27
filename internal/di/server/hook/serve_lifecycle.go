@@ -15,10 +15,17 @@ import (
 
 const serveLifecycleLoggerName = "server.Lifecycle"
 
-// StartFailureNotifier は、serve の起動の失敗を、巻き戻しを始める前に受け取ります。
-// 続く巻き戻しで失敗した参加者のエラーも、分かった順に 1 件ずつ受け取ります。
-// 巻き戻しは起動用の context で動き、独自の期限を持ちません。通知を結線する側が、その context を期限で終わらせます。
-type StartFailureNotifier func(err error)
+// StopGrace は、プロセスの停止の猶予のうち、serve の起動が使う部分です。
+// 巻き戻しは起動用の context で動き、独自の期限を持ちません。実装する側が、その context を猶予の期限で終わらせます。
+type StopGrace interface {
+	// Fail は、起動の失敗を、巻き戻しを始める前に受け取り、猶予がまだなら始めます。
+	// 続く巻き戻しで失敗した参加者のエラーも、分かった順に 1 件ずつ受け取ります。
+	Fail(err error)
+	// StopRequested は、猶予が始まっていれば、HTTP を開かずに片付ける理由を返します。始まっていなければ nil です。
+	StopRequested() error
+	// Expired は、猶予の期限に達していれば、その理由を返します。
+	Expired() error
+}
 
 // HTTPServerHooksIn は、serve instance のライフサイクル hook が受け取る依存です。
 type HTTPServerHooksIn struct {
@@ -33,8 +40,7 @@ type HTTPServerHooksIn struct {
 	OSCfg  *config.OperatingSystemConfig
 	// Applied は、サーバー機能の拡張が適用されたことを示すトークンです。
 	Applied *extension.AppliedServerExtends
-	// OnStartFailure は、起動の失敗の通知先です。
-	OnStartFailure StartFailureNotifier
+	Grace   StopGrace
 
 	Startup      []StartupProbe `group:"serve.startup"`
 	Provisioners []Provisioner  `group:"serve.provisioners"`
@@ -59,7 +65,7 @@ type serveLifecycle struct {
 	httpStart    func(ctx context.Context) error
 	httpStop     func(ctx context.Context) error
 
-	onStartFailure StartFailureNotifier
+	grace StopGrace
 }
 
 // startProgress は、起動を終えた参加者の数です。
@@ -76,7 +82,7 @@ type startProgress struct {
 // fx の OnStop は登録の逆順で走るため、順序を hook の登録順に委ねず、start / stop 各 1 本の中で明示的に
 // 呼びます（参加者が増減しても順序が変わらず、drain が HTTP shutdown より前に完了することを固定する）。
 // Start は途中で失敗したら、そこまでに起動・作成したものを逆順に止めて片付けてから、
-// 起動の失敗と片付けの失敗をまとめて返します。
+// 起動の失敗と片付けの失敗をまとめて返します。HTTP listen の直前に停止を求められていたときも、listen せずに同じ順で片付けます。
 // Stop は参加者が失敗しても記録して次へ進み（途中で止めると resource が残る）、HTTP shutdown まで
 // 終えてからすべての失敗をまとめて返します。
 func RegisterHTTPServerHooks(in HTTPServerHooksIn) {
@@ -101,35 +107,44 @@ func newServeLifecycle(in HTTPServerHooksIn) *serveLifecycle {
 		httpStart:    newStartServerFunc(in.Srv, in.Log, in.AppCfg, in.SecCfg, in.SrvCfg, in.OSCfg),
 		httpStop:     newStopServerFunc(in.Srv, in.Log, in.OSCfg),
 
-		onStartFailure: in.OnStartFailure,
+		grace: in.Grace,
 	}
 }
 
 // start は、[RegisterHTTPServerHooks] が定める Start 順で起動し、失敗したら通知してから逆順に巻き戻します。
-// 巻き戻しの期限は [StartFailureNotifier] を参照してください。
+// 停止を求められてやめたときは、その理由は通知しません（片付けの失敗は通知します）。
+// 片付けがすべて成功すれば [StopGrace] の StopRequested の理由をそのまま返します。
 func (l *serveLifecycle) start(ctx context.Context) error {
 	progress, err := l.startInOrder(ctx)
+	if err == nil {
+		if stopped := l.grace.StopRequested(); stopped != nil {
+			return l.rollback(ctx, progress, stopped)
+		}
+
+		err = l.startHTTP(ctx)
+	}
+
 	if err == nil {
 		return nil
 	}
 
-	l.onStartFailure(err)
+	l.grace.Fail(err)
 
 	return l.rollback(ctx, progress, err)
 }
 
-// startInOrder は、最初の失敗で止まり、そこまでに起動を終えた数を返します。
+// startInOrder は、参加者を順に起動します。最初の失敗で止まり、そこまでに起動を終えた数を返します。
 func (l *serveLifecycle) startInOrder(ctx context.Context) (startProgress, error) {
 	var progress startProgress
 
 	for _, p := range l.startup {
-		if err := callUnlessDone(ctx, p.Probe); err != nil {
+		if err := l.callUnlessDone(ctx, p.Probe); err != nil {
 			return progress, xerrors.Wrap(err, "serve startup probe "+p.Name+" failed")
 		}
 	}
 
 	for _, p := range l.provisioners {
-		if err := callUnlessDone(ctx, p.Provision); err != nil {
+		if err := l.callUnlessDone(ctx, p.Provision); err != nil {
 			return progress, xerrors.Wrap(err, "serve provisioner "+p.Name+" failed")
 		}
 
@@ -137,41 +152,53 @@ func (l *serveLifecycle) startInOrder(ctx context.Context) (startProgress, error
 	}
 
 	for _, r := range l.runners {
-		if err := callUnlessDone(ctx, r.start); err != nil {
+		if err := l.callUnlessDone(ctx, r.start); err != nil {
 			return progress, xerrors.Wrap(err, "serve runner "+r.name+" failed to start")
 		}
 
 		progress.runners++
 	}
 
-	if err := callUnlessDone(ctx, l.httpStart); err != nil {
-		return progress, xerrors.Wrap(err, "serve http failed to start")
-	}
-
 	return progress, nil
 }
 
-// callUnlessDone は、ctx が終わっていれば fn を呼ばずにその理由を返します。
-// ctx が終わった後に起動したものは、巻き戻す時間が残っていません。
-func callUnlessDone(ctx context.Context, fn func(ctx context.Context) error) error {
+func (l *serveLifecycle) startHTTP(ctx context.Context) error {
+	if err := l.callUnlessDone(ctx, l.httpStart); err != nil {
+		return xerrors.Wrap(err, "serve http failed to start")
+	}
+
+	return nil
+}
+
+// callUnlessDone は、ctx が終わっているか猶予の期限に達していれば、fn を呼ばずにその理由を返します。
+// 期限に達しても ctx が終わるのは少し遅れることがあるので、両方を見ます。その後に起動したものは、巻き戻す時間が残っていません。
+func (l *serveLifecycle) callUnlessDone(ctx context.Context, fn func(ctx context.Context) error) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := l.grace.Expired(); err != nil {
 		return err
 	}
 
 	return fn(ctx)
 }
 
-// rollback は、起動を終えた参加者を逆順に片付け、cause と片付けの失敗をまとめて返します。
+// rollback は、起動を終えた参加者を逆順に片付け、cause と片付けの失敗をまとめて返します。失敗が無ければ cause をそのまま返します。
 func (l *serveLifecycle) rollback(ctx context.Context, progress startProgress, cause error) error {
 	errs := []error{cause}
 	report := func(err error) {
-		l.onStartFailure(err)
+		l.grace.Fail(err)
 
 		errs = append(errs, err)
 	}
 
 	l.stopRunners(ctx, progress.runners, report)
 	l.teardown(ctx, progress.provisioned, report)
+
+	if len(errs) == 1 {
+		return cause
+	}
 
 	return xerrors.Join(errs...)
 }

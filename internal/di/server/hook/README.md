@@ -38,14 +38,20 @@ a drain-before-shutdown requirement can rest on).
 
 - **Start**: every `StartupProbe` (a failure aborts startup — a dependency the runtime cannot do
   without fails fast, `docs/design/realtime-delivery.md` §2.6) → every `Provisioner.Provision` → every
-  `Runner` start → open the listener (a bind failure aborts startup), serve in a goroutine, log port /
+  `Runner` start → ask `StopGrace.StopRequested` → open the listener (a bind failure aborts startup), serve in a goroutine, log port /
   allowed_origins / CIDR / mode. A failure part-way is reported to
-  `StartFailureNotifier` first, then the runners and the provisioners already started are stopped and torn
+  `StopGrace.Fail` first, then the runners and the provisioners already started are stopped and torn
   down in reverse. The start failure and every rollback failure are joined into the returned error.
-- **Rollback deadline**: the rollback uses the start context and sets no deadline of its own. The receiver
-  of `StartFailureNotifier` ends that context when the stop grace expires (`internal/cli/server`), which also
+- **Stop requested during startup**: when `StopRequested` returns a reason, the listener is not opened and the
+  participants are rolled back in the same order. The reason is returned as it is when the rollback has no
+  failure, so the caller can tell it from a failed start; fx still logs it as a failed start. The question is
+  asked once, so a stop requested after it is handled as a stop of the running server. Drainers do not run,
+  because the HTTP server accepted no connection.
+- **Rollback deadline**: the rollback uses the start context and sets no deadline of its own. The
+  implementation of `StopGrace` ends that context when the grace expires (`internal/cli/server`), which also
   bounds the fx rollback that follows. Only this start hook reports, so a new `OnStart` hook in the serve
-  graph that can fail must report too. Once the context has ended, no further participant is started.
+  graph that can fail must report too. Once the context has ended or the grace has expired, no further
+  participant is started.
 - **Stop**: every `Drainer.Drain` (closes the long-lived responses and refuses new ones) → runners stop
   (reverse) → `Provisioner.Teardown` (reverse) → graceful Shutdown via `srv.Shutdown(ctx)`. A participant's
   failure is logged and the sequence continues — stopping half-way would leave resources behind — and
@@ -98,7 +104,7 @@ The logger is the generated `logging.Logger` mock with the expected `Named(...)`
 
 The HTTP half (`newStartServerFunc` / `newStopServerFunc`) has three paths, and each needs its own case because they fail in different directions:
 
-1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. A start context that has already ended aborts startup too: the listener is closed before anything is served. These are the only server errors that propagate to fx, so they are what stops a half-started process from being reported healthy.
+1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. A start context that has already ended aborts startup too: the listener is closed before anything is served. These are the only errors of the HTTP server itself that propagate to fx during startup, so they are what stops a half-started process from being reported healthy.
 2. **Graceful shutdown** — the stop function returns nil once no connection is in flight, and returns the error *plus* an error log when `Shutdown` cannot drain within the context deadline. Reproduce the latter by holding a handler open and passing an already-tight context.
 3. **Abnormal `Serve` exit is log-only** — `serveHTTP` runs in a goroutine, so its failure cannot surface as a start error. Assert that a normal stop (`http.ErrServerClosed`) logs nothing and that any other exit logs an error; a closed listener reproduces the latter.
 

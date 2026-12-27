@@ -60,12 +60,12 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	drained := false
-	var notified []error
+	grace := &fakeGrace{calls: &callLog{}}
 	RegisterHTTPServerHooks(HTTPServerHooksIn{
 		Srv: srv, Reg: mockReg, Log: mockLogger, AppCfg: appCfg, SecCfg: secCfg, SrvCfg: srvCfg, OSCfg: osCfg,
-		Applied:        &extension.AppliedServerExtends{},
-		OnStartFailure: func(err error) { notified = append(notified, err) },
-		Startup:        []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
+		Applied: &extension.AppliedServerExtends{},
+		Grace:   grace,
+		Startup: []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
 		Drainers: []Drainer{{Name: "sse", Drain: func(context.Context) error {
 			drained = true
 
@@ -79,8 +79,8 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	require.ErrorIs(t, startFn(t.Context()), errParticipant)
 	require.NoError(t, shutdownFn(t.Context()))
 	assert.True(t, drained)
-	require.Len(t, notified, 1, "渡した通知先が起動の失敗を受け取る")
-	require.ErrorIs(t, notified[0], errParticipant)
+	require.Len(t, grace.notified, 1, "渡した通知先が起動の失敗を受け取る")
+	require.ErrorIs(t, grace.notified[0], errParticipant)
 }
 
 func Test_newStartServerFunc(t *testing.T) {

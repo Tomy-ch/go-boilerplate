@@ -1,9 +1,14 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"time"
+
+	"go-boilerplate/pkg/xerrors"
 )
+
+var errStopRequested = xerrors.New("stop requested before http was opened")
 
 // StopGrace は、プロセスに 1 つだけ持つ停止の猶予です。最初の Begin か Fail で期限が決まり、以後は延びません。
 // 起動の残り・起動失敗後の巻き戻し・停止が、この 1 つの期限を分け合います。
@@ -36,6 +41,27 @@ func (g *StopGrace) Fail(err error) {
 
 	g.beginLocked()
 	g.failures = append(g.failures, err)
+}
+
+// StopRequested は、猶予が始まっていれば、起動をやめて片付ける理由を返します。始まっていなければ nil です。
+func (g *StopGrace) StopRequested() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.deadline.IsZero() {
+		return nil
+	}
+
+	return errStopRequested
+}
+
+// Expired は、いま期限に達していれば context.DeadlineExceeded を含むエラーを返します。
+func (g *StopGrace) Expired() error {
+	if !g.expiredBy(time.Now()) {
+		return nil
+	}
+
+	return xerrors.Wrap(context.DeadlineExceeded, "stop grace expired")
 }
 
 // beginLocked は、mu を取った状態で呼ぶ Begin です。

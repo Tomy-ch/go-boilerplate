@@ -50,7 +50,7 @@ func serveRun(_ *cobra.Command, _ []string) error {
 	})
 
 	grace := server.NewStopGrace(appCfg.ShutdownTimeout())
-	app := di.NewApplicationCore(cfg, grace.Fail)
+	app := di.NewApplicationCore(cfg, grace)
 	startApp, stopApp := di.NewApplicationServer(app)
 
 	return server.RunServer(ctx, grace, server.AppFuncs{Start: startApp, Stop: stopApp, StopMetrics: stopMetrics})

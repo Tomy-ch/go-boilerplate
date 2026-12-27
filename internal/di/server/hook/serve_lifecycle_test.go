@@ -17,6 +17,8 @@ var (
 	errParticipant = xerrors.New("participant failed")
 	errTeardown    = xerrors.New("teardown failed")
 	errRunnerStop  = xerrors.New("runner stop failed")
+	errStopping    = xerrors.New("stop requested")
+	errExpired     = xerrors.New("stop grace expired")
 )
 
 // callLog は、参加者・HTTP・起動の失敗の通知の呼び出し順を記録します。
@@ -25,14 +27,22 @@ type callLog struct {
 	calls []string
 }
 
+// fakeGrace は、停止を求められたか・期限に達したかを直接決められる [StopGrace] です。
+type fakeGrace struct {
+	calls *callLog
+	// notified は、Fail が受け取ったエラーです。
+	notified      []error
+	stopRequested error
+	expired       error
+}
+
 // fixture は、テスト対象の serveLifecycle と、呼び出し順・ログ件数・通知の記録を持ちます。
 type fixture struct {
 	lc  *serveLifecycle
 	log *callLog
 	// logCount は、msg のログの件数を返します。
 	logCount func(msg string) int
-	// notified は、起動の失敗の通知先が受け取ったエラーです。
-	notified []error
+	grace    *fakeGrace
 }
 
 func (c *callLog) add(name string) {
@@ -56,27 +66,33 @@ func (c *callLog) get() []string {
 	return append([]string(nil), c.calls...)
 }
 
+func (g *fakeGrace) Fail(err error) {
+	g.calls.add("notify")
+	g.notified = append(g.notified, err)
+}
+
+func (g *fakeGrace) StopRequested() error { return g.stopRequested }
+
+func (g *fakeGrace) Expired() error { return g.expired }
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 
 	logger, logs := logging.NewObservedTestLogger(t)
 	calls := &callLog{}
+	grace := &fakeGrace{calls: calls}
 
-	f := &fixture{
+	return &fixture{
 		lc: &serveLifecycle{
 			log:       logger,
+			grace:     grace,
 			httpStart: func(context.Context) error { calls.add("http.start"); return nil },
 			httpStop:  func(context.Context) error { calls.add("http.stop"); return nil },
 		},
 		log:      calls,
+		grace:    grace,
 		logCount: func(msg string) int { return logs.FilterMessage(msg).Len() },
 	}
-	f.lc.onStartFailure = func(err error) {
-		calls.add("notify")
-		f.notified = append(f.notified, err)
-	}
-
-	return f
 }
 
 func (f *fixture) probe(name string, err error) StartupProbe {
@@ -171,12 +187,46 @@ func Test_serveLifecycle_start(t *testing.T) {
 			f := newFixture(t)
 			require.NoError(t, f.lc.start(t.Context()))
 			assert.Equal(t, []string{"http.start"}, f.log.get())
-			assert.Empty(t, f.notified)
+			assert.Empty(t, f.grace.notified)
+		})
+
+		t.Run("HTTP を開く前に停止を求められていれば、参加者の起動を終えてから HTTP を開かず逆順に片付け、理由をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			first := f.provisioner("lease", nil, nil)
+			first.Provision = func(context.Context) error {
+				f.log.add("provision.lease")
+				f.grace.stopRequested = errStopping
+
+				return nil
+			}
+			f.lc.provisioners = []Provisioner{first, f.provisioner("inbox", nil, nil)}
+			f.lc.runners = []boundRunner{f.runner("consumer")}
+
+			assert.Same(t, errStopping, f.lc.start(t.Context()))
+			assert.Equal(t, []string{
+				"provision.lease", "provision.inbox", "runner.start.consumer",
+				"runner.stop.consumer", "teardown.inbox", "teardown.lease",
+			}, f.log.get())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("停止を求められてやめた後の片付けの失敗は、通知して理由と一緒に返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.grace.stopRequested = errStopping
+			f.lc.provisioners = []Provisioner{f.provisioner("inbox", nil, errTeardown)}
+
+			err := f.lc.start(t.Context())
+			require.ErrorIs(t, err, errStopping)
+			require.ErrorIs(t, err, errTeardown)
+			assert.Equal(t, []string{"provision.inbox", "teardown.inbox", "notify"}, f.log.get())
+		})
 
 		t.Run("到達確認の失敗は何も作らずに失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -299,19 +349,6 @@ func Test_serveLifecycle_startInOrder(t *testing.T) {
 			assert.Empty(t, f.log.get())
 		})
 
-		t.Run("最後の常駐処理の起動で context が終わったら、HTTP を起動しない", func(t *testing.T) {
-			t.Parallel()
-
-			f := newFixture(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			f.lc.runners = []boundRunner{{name: "last", start: func(context.Context) error { cancel(); return nil }}}
-
-			progress, err := f.lc.startInOrder(ctx)
-			require.ErrorIs(t, err, context.Canceled)
-			assert.Equal(t, startProgress{runners: 1}, progress)
-			assert.Empty(t, f.log.get())
-		})
-
 		t.Run("resource 作成の途中で context が終わったら、次の resource を作らない", func(t *testing.T) {
 			t.Parallel()
 
@@ -329,7 +366,49 @@ func Test_serveLifecycle_startInOrder(t *testing.T) {
 	})
 }
 
-func Test_callUnlessDone(t *testing.T) {
+func Test_serveLifecycle_startHTTP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("HTTP を起動する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			require.NoError(t, f.lc.startHTTP(t.Context()))
+			assert.Equal(t, []string{"http.start"}, f.log.get())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("HTTP の起動の失敗を、HTTP の失敗と分かる形で返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.lc.httpStart = func(context.Context) error { return errParticipant }
+
+			err := f.lc.startHTTP(t.Context())
+			require.ErrorIs(t, err, errParticipant)
+			assert.Contains(t, err.Error(), "serve http failed to start")
+		})
+
+		t.Run("context が終わっていれば、HTTP を起動しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			require.ErrorIs(t, f.lc.startHTTP(ctx), context.Canceled)
+			assert.Empty(t, f.log.get())
+		})
+	})
+}
+
+func Test_serveLifecycle_callUnlessDone(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -340,7 +419,7 @@ func Test_callUnlessDone(t *testing.T) {
 
 			called := false
 
-			require.NoError(t, callUnlessDone(t.Context(), func(context.Context) error { called = true; return nil }))
+			require.NoError(t, newFixture(t).lc.callUnlessDone(t.Context(), func(context.Context) error { called = true; return nil }))
 			assert.True(t, called)
 		})
 	})
@@ -351,7 +430,7 @@ func Test_callUnlessDone(t *testing.T) {
 		t.Run("呼んだ先の失敗を返す", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, callUnlessDone(t.Context(), func(context.Context) error { return errParticipant }), errParticipant)
+			require.ErrorIs(t, newFixture(t).lc.callUnlessDone(t.Context(), func(context.Context) error { return errParticipant }), errParticipant)
 		})
 
 		t.Run("context が終わっていれば呼ばずにその理由を返す", func(t *testing.T) {
@@ -361,8 +440,20 @@ func Test_callUnlessDone(t *testing.T) {
 			cancel()
 			called := false
 
-			err := callUnlessDone(ctx, func(context.Context) error { called = true; return nil })
+			err := newFixture(t).lc.callUnlessDone(ctx, func(context.Context) error { called = true; return nil })
 			require.ErrorIs(t, err, context.Canceled)
+			assert.False(t, called)
+		})
+
+		t.Run("context が有効でも、猶予の期限に達していれば呼ばずにその理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.grace.expired = errExpired
+			called := false
+
+			err := f.lc.callUnlessDone(t.Context(), func(context.Context) error { called = true; return nil })
+			require.ErrorIs(t, err, errExpired)
 			assert.False(t, called)
 		})
 	})
@@ -384,9 +475,9 @@ func Test_serveLifecycle_rollback(t *testing.T) {
 			f.lc.runners = []boundRunner{{name: "consumer", stop: func(ctx context.Context) error { return ctx.Err() }}}
 
 			require.ErrorIs(t, f.lc.rollback(ctx, startProgress{provisioned: 1, runners: 1}, errParticipant), errParticipant)
-			require.Len(t, f.notified, 2)
-			require.ErrorIs(t, f.notified[0], context.Canceled)
-			require.ErrorIs(t, f.notified[1], context.Canceled)
+			require.Len(t, f.grace.notified, 2)
+			require.ErrorIs(t, f.grace.notified[0], context.Canceled)
+			require.ErrorIs(t, f.grace.notified[1], context.Canceled)
 		})
 
 		t.Run("片付けが失敗しても続け、元の失敗とすべての片付けの失敗を返し、片付けの失敗を 1 件ずつ通知する", func(t *testing.T) {
@@ -405,11 +496,11 @@ func Test_serveLifecycle_rollback(t *testing.T) {
 			require.ErrorIs(t, err, errParticipant)
 			require.ErrorIs(t, err, errRunnerStop)
 			require.ErrorIs(t, err, errTeardown)
-			require.Len(t, f.notified, 2)
-			require.ErrorIs(t, f.notified[0], errRunnerStop)
-			assert.Contains(t, f.notified[0].Error(), "serve runner bad failed to stop")
-			require.ErrorIs(t, f.notified[1], errTeardown)
-			assert.Contains(t, f.notified[1].Error(), "serve provisioner inbox failed to tear down")
+			require.Len(t, f.grace.notified, 2)
+			require.ErrorIs(t, f.grace.notified[0], errRunnerStop)
+			assert.Contains(t, f.grace.notified[0].Error(), "serve runner bad failed to stop")
+			require.ErrorIs(t, f.grace.notified[1], errTeardown)
+			assert.Contains(t, f.grace.notified[1].Error(), "serve provisioner inbox failed to tear down")
 			assert.Equal(t, []string{"runner.stop.bad", "notify", "teardown.inbox", "notify", "teardown.lease"}, f.log.get())
 		})
 	})

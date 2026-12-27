@@ -30,14 +30,14 @@ import (
 )
 
 func TestNewApplicationCore(t *testing.T) {
-	// BootsWithMockedDB サブテストが EnsureRepoRootAndEnv 経由で t.Setenv/t.Chdir を使うため、
+	// 一部のサブテストが EnsureRepoRootAndEnv 経由で t.Setenv/t.Chdir を使うため、
 	// 親では t.Parallel() を付けない（cwd を変える serial サブテストと並列サブテストの競合を避ける）。
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("依存グラフの結線が検証を通る", func(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(&config.Config{}, ignoreStartFailure), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(&config.Config{}, cliserver.NewStopGrace(time.Minute)), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
@@ -57,7 +57,7 @@ func TestNewApplicationCore(t *testing.T) {
 			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
 				loadConfig(t),
-				ignoreStartFailure,
+				cliserver.NewStopGrace(time.Minute),
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
 				fx.Populate(&serverCfg),
@@ -81,39 +81,63 @@ func TestNewApplicationCore(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("HTTP のポートを使えず起動に失敗すると、渡した通知先がその失敗を受け取る", func(t *testing.T) {
-			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+		t.Run("HTTP のポートを使えず起動に失敗すると、渡した猶予が始まる", func(t *testing.T) {
+			grace := cliserver.NewStopGrace(time.Minute)
 
-			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":0")
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = ln.Close() })
+			require.ErrorIs(t, startOnOccupiedPort(t, grace), syscall.EADDRINUSE)
+			require.Error(t, grace.StopRequested())
+		})
 
-			addr, ok := ln.Addr().(*net.TCPAddr)
-			require.True(t, ok)
-			t.Setenv("SERVER_PORT", strconv.Itoa(addr.Port))
+		t.Run("渡した猶予が先に始まっていれば、HTTP のポートを開こうとせずに起動をやめる", func(t *testing.T) {
+			grace := cliserver.NewStopGrace(time.Minute)
+			grace.Begin()
 
-			ctrl := gomock.NewController(t)
-			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			mockDB.EXPECT().Close().Return(nil).AnyTimes()
-			mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
-			mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
-
-			var notified []error
-			start, _ := NewApplicationServer(NewApplicationCore(
-				loadConfig(t),
-				func(err error) { notified = append(notified, err) },
-				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
-				realtimeSubstrate(t, ctrl),
-				fx.NopLogger,
-			))
-
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			require.ErrorIs(t, start(ctx), syscall.EADDRINUSE)
-			require.Len(t, notified, 1)
-			require.ErrorIs(t, notified[0], syscall.EADDRINUSE)
+			err := startOnOccupiedPort(t, grace)
+			require.ErrorIs(t, err, grace.StopRequested())
+			require.NotErrorIs(t, err, syscall.EADDRINUSE)
 		})
 	})
+}
+
+// startOnOccupiedPort は、HTTP のポートが使用中の環境で本番のグラフを起動し、その結果を返します。
+func startOnOccupiedPort(t *testing.T, grace *cliserver.StopGrace) error {
+	t.Helper()
+
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
+
+	ctrl := gomock.NewController(t)
+	mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
+	mockDB.EXPECT().Close().Return(nil).AnyTimes()
+	mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
+	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
+
+	start, _ := NewApplicationServer(NewApplicationCore(
+		loadConfig(t),
+		grace,
+		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
+		realtimeSubstrate(t, ctrl),
+		fx.NopLogger,
+	))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	return start(ctx)
+}
+
+// occupiedPort は、テストが終わるまで使用中のポートを返します。
+func occupiedPort(t *testing.T) int {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+
+	return addr.Port
 }
 
 // realtimeSubstrate は、Realtime Delivery の外部依存を IF レベルで差し替えます。
@@ -189,8 +213,8 @@ func Test_serveBaseOptions(t *testing.T) {
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。
 			cfg := &config.Config{}
-			assert.NotEmpty(t, serveBaseOptions(cfg, ignoreStartFailure))
-			assert.Len(t, applicationCoreOptions(cfg, ignoreStartFailure), len(serveBaseOptions(cfg, ignoreStartFailure))+len(serveRealtimeOptions()))
+			assert.NotEmpty(t, serveBaseOptions(cfg, cliserver.NewStopGrace(time.Minute)))
+			assert.Len(t, applicationCoreOptions(cfg, cliserver.NewStopGrace(time.Minute)), len(serveBaseOptions(cfg, cliserver.NewStopGrace(time.Minute)))+len(serveRealtimeOptions()))
 		})
 	})
 }
@@ -267,7 +291,7 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(&config.Config{}, ignoreStartFailure), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(&config.Config{}, cliserver.NewStopGrace(time.Minute)), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
@@ -290,31 +314,36 @@ func TestServeStopGrace(t *testing.T) {
 		errClose    = xerrors.New("close failed")
 	)
 
+	// どのケースも HTTP を開かずに終わる。使用中のポートにしておき、開こうとすれば失敗させる。
+	port := occupiedPort(t)
+
 	// closeDependency は、serve の起動フックより先に登録される停止フック（DB の close に当たる）です。
-	run := func(
-		ctx context.Context, t *testing.T, closeDependency func(context.Context) error, provisioners ...hook.Provisioner,
-	) error {
+	newApp := func(
+		t *testing.T, stopGrace *cliserver.StopGrace, closeDependency func(context.Context) error, provisioners ...hook.Provisioner,
+	) *fx.App {
 		t.Helper()
 
-		stopGrace := cliserver.NewStopGrace(grace)
-		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = 0 })
-		app := fx.New(
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
+
+		return fx.New(
 			fx.NopLogger,
 			fx.Invoke(func(lc fx.Lifecycle) { lc.Append(fx.StopHook(closeDependency)) }),
 			fx.Invoke(func(lc fx.Lifecycle) {
 				hook.RegisterHTTPServerHooks(hook.HTTPServerHooksIn{
-					Srv:            &http.Server{ReadHeaderTimeout: time.Second},
-					Reg:            lifecycle.NewLifecycleRegistrar(lc),
-					Log:            logging.NewTestLogger(t),
-					AppCfg:         config.NewApplicationConfig(cfg),
-					SecCfg:         config.NewSecurityConfig(cfg),
-					SrvCfg:         config.NewServerConfig(cfg),
-					OSCfg:          config.NewOperatingSystemConfig(cfg),
-					OnStartFailure: stopGrace.Fail,
-					Provisioners:   provisioners,
+					Srv:          &http.Server{ReadHeaderTimeout: time.Second},
+					Reg:          lifecycle.NewLifecycleRegistrar(lc),
+					Log:          logging.NewTestLogger(t),
+					AppCfg:       config.NewApplicationConfig(cfg),
+					SecCfg:       config.NewSecurityConfig(cfg),
+					SrvCfg:       config.NewServerConfig(cfg),
+					OSCfg:        config.NewOperatingSystemConfig(cfg),
+					Grace:        stopGrace,
+					Provisioners: provisioners,
 				})
 			}),
 		)
+	}
+	run := func(ctx context.Context, stopGrace *cliserver.StopGrace, app *fx.App) error {
 		start, stop := NewApplicationServer(app)
 
 		return cliserver.RunServer(ctx, stopGrace, cliserver.AppFuncs{Start: start, Stop: stop})
@@ -325,28 +354,36 @@ func TestServeStopGrace(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("起動の途中のシグナルでは、起動を終えてから参加者と Fx の停止フックを終えて返す", func(t *testing.T) {
+		t.Run("起動の途中のシグナルでは、HTTP を開かず参加者と Fx の停止フックを終えて nil を返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, signal := context.WithCancel(t.Context())
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
 
-			var stopped []string
-			err := run(ctx, t, func(ctx context.Context) error {
-				stopped = append(stopped, "fx")
-
-				return ctx.Err()
-			}, hook.Provisioner{
-				Name:      "inbox",
-				Provision: func(context.Context) error { signal(); return nil },
-				Teardown: func(ctx context.Context) error {
-					stopped = append(stopped, "inbox")
+				var stopped []string
+				stopGrace := cliserver.NewStopGrace(grace)
+				app := newApp(t, stopGrace, func(ctx context.Context) error {
+					stopped = append(stopped, "fx")
 
 					return ctx.Err()
-				},
-			})
+				}, hook.Provisioner{
+					Name: "inbox",
+					Provision: func(context.Context) error {
+						signal()
+						synctest.Wait()
 
-			require.NoError(t, err)
-			assert.Equal(t, []string{"inbox", "fx"}, stopped)
+						return nil
+					},
+					Teardown: func(ctx context.Context) error {
+						stopped = append(stopped, "inbox")
+
+						return ctx.Err()
+					},
+				})
+
+				require.NoError(t, run(ctx, stopGrace, app))
+				assert.Equal(t, []string{"inbox", "fx"}, stopped)
+			})
 		})
 	})
 
@@ -358,7 +395,8 @@ func TestServeStopGrace(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				closed := false
-				err := run(t.Context(), t, func(context.Context) error {
+				stopGrace := cliserver.NewStopGrace(grace)
+				app := newApp(t, stopGrace, func(context.Context) error {
 					time.Sleep(time.Second)
 					closed = true
 
@@ -368,6 +406,7 @@ func TestServeStopGrace(t *testing.T) {
 					Provision: func(context.Context) error { return nil },
 					Teardown:  func(context.Context) error { return errTeardown },
 				}, failing)
+				err := run(t.Context(), stopGrace, app)
 
 				require.ErrorIs(t, err, errStart)
 				require.ErrorIs(t, err, errTeardown)
@@ -382,17 +421,32 @@ func TestServeStopGrace(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				tornDown, closed := false, false
-				err := run(ctx, t, func(ctx context.Context) error { closed = true; return ctx.Err() }, hook.Provisioner{
+				stopGrace := cliserver.NewStopGrace(grace)
+				app := newApp(t, stopGrace, func(ctx context.Context) error { closed = true; return ctx.Err() }, hook.Provisioner{
 					Name:      "inbox",
 					Provision: func(context.Context) error { signal(); return nil },
 					Teardown:  func(ctx context.Context) error { tornDown = true; return ctx.Err() },
 				}, failing)
+				err := run(ctx, stopGrace, app)
 
 				require.ErrorIs(t, err, errStart)
 				require.NotErrorIs(t, err, context.Canceled)
 				assert.True(t, tornDown)
 				assert.True(t, closed)
 			})
+		})
+
+		t.Run("起動の途中のシグナルで起動をやめた後の Fx の停止フックの失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			stopGrace := cliserver.NewStopGrace(grace)
+			app := newApp(t, stopGrace, func(context.Context) error { return errClose }, hook.Provisioner{
+				Name:      "inbox",
+				Provision: func(context.Context) error { stopGrace.Begin(); return nil },
+				Teardown:  func(context.Context) error { return nil },
+			})
+
+			require.ErrorIs(t, run(t.Context(), stopGrace, app), errClose)
 		})
 
 		t.Run("片付けで時間を使った後に Fx の巻き戻しが詰まっても、失敗から猶予 1 回分で返る", func(t *testing.T) {
@@ -402,7 +456,8 @@ func TestServeStopGrace(t *testing.T) {
 				release := make(chan struct{})
 				closeStarted := make(chan time.Duration, 1)
 				begin := time.Now()
-				err := run(t.Context(), t, func(context.Context) error {
+				stopGrace := cliserver.NewStopGrace(grace)
+				app := newApp(t, stopGrace, func(context.Context) error {
 					closeStarted <- time.Since(begin)
 					<-release
 
@@ -412,6 +467,7 @@ func TestServeStopGrace(t *testing.T) {
 					Provision: func(context.Context) error { time.Sleep(startup); return nil },
 					Teardown:  func(context.Context) error { time.Sleep(teardown); return errTeardown },
 				}, failing)
+				err := run(t.Context(), stopGrace, app)
 				elapsed := time.Since(begin)
 				close(release)
 
@@ -425,8 +481,6 @@ func TestServeStopGrace(t *testing.T) {
 		})
 	})
 }
-
-func ignoreStartFailure(error) {}
 
 func loadConfig(t *testing.T) *config.Config {
 	t.Helper()

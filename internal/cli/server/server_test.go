@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type ctxKey struct{}
+
 func TestStartMetricsAndResolveStop(t *testing.T) {
 	t.Parallel()
 
@@ -55,9 +57,6 @@ func TestStartMetricsAndResolveStop(t *testing.T) {
 		})
 	})
 }
-
-// ctxKey は、context の値が渡ることを確かめるためのキーです。
-type ctxKey struct{}
 
 func TestRunServer(t *testing.T) {
 	t.Parallel()
@@ -108,7 +107,27 @@ func TestRunServer(t *testing.T) {
 			})
 		})
 
-		t.Run("起動の途中のシグナルでは起動を終えてから、シグナルから数えた期限で 1 回止める", func(t *testing.T) {
+		t.Run("停止の求めで起動をやめて片付いていれば、本体は止めず補助サーバーだけを止めて nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			grace := NewStopGrace(testGrace)
+
+			var calls []string
+			require.NoError(t, RunServer(ctx, grace, AppFuncs{
+				Start: func(context.Context) error {
+					cancel()
+					grace.Begin()
+
+					return grace.StopRequested()
+				},
+				Stop:        func(context.Context) error { calls = append(calls, "stop"); return nil },
+				StopMetrics: func(context.Context) { calls = append(calls, "stopMetrics") },
+			}))
+			assert.Equal(t, []string{"stopMetrics"}, calls)
+		})
+
+		t.Run("起動の途中のシグナルの後に起動が成功で戻れば、シグナルから数えた期限で 1 回止める", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
@@ -205,29 +224,92 @@ func Test_startWithinGrace(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxKey{}, "value"))
 
-			require.NoError(t, startWithinGrace(ctx, NewStopGrace(testGrace), func(ctx context.Context) error {
+			started, err := startWithinGrace(ctx, NewStopGrace(testGrace), func(ctx context.Context) error {
 				cancel()
 				assert.Equal(t, "value", ctx.Value(ctxKey{}))
 
 				return ctx.Err()
-			}))
+			})
+			require.NoError(t, err)
+			assert.True(t, started)
 		})
 
 		t.Run("シグナルも失敗も無ければ、起動に時間の上限は無い", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				require.NoError(t, startWithinGrace(t.Context(), NewStopGrace(testGrace), func(ctx context.Context) error {
+				started, err := startWithinGrace(t.Context(), NewStopGrace(testGrace), func(ctx context.Context) error {
 					time.Sleep(10 * testGrace)
 
 					return ctx.Err()
-				}))
+				})
+				require.NoError(t, err)
+				assert.True(t, started)
 			})
+		})
+
+		t.Run("停止の求めで起動をやめた理由だけが返れば、起動を終えていないことだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+
+			started, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+				grace.Begin()
+
+				return grace.StopRequested()
+			})
+			require.NoError(t, err)
+			assert.False(t, started)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("起動をやめた理由に片付けの失敗が加わっていれば、その失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			closeErr := xerrors.New("close failed")
+
+			started, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+				grace.Begin()
+
+				return xerrors.Join(grace.StopRequested(), closeErr)
+			})
+			require.ErrorIs(t, err, closeErr)
+			assert.False(t, started)
+		})
+
+		t.Run("起動をやめた理由だけが返っても、記録済みの失敗があればそれを返す", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			teardownErr := xerrors.New("teardown failed")
+
+			_, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+				grace.Fail(teardownErr)
+
+				return grace.StopRequested()
+			})
+			require.ErrorIs(t, err, teardownErr)
+		})
+
+		t.Run("起動をやめた理由だけが返っても、期限に達していれば期限切れを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+
+				_, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+					grace.Begin()
+					time.Sleep(testGrace)
+
+					return grace.StopRequested()
+				})
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			})
+		})
 
 		t.Run("期限の前に巻き戻しが終われば、待たずに起動のエラーだけを返す", func(t *testing.T) {
 			t.Parallel()
@@ -237,7 +319,7 @@ func Test_startWithinGrace(t *testing.T) {
 				startErr := xerrors.New("start failed")
 				begin := time.Now()
 
-				err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+				_, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
 					grace.Fail(startErr)
 					time.Sleep(time.Second)
 
@@ -258,7 +340,7 @@ func Test_startWithinGrace(t *testing.T) {
 				startErr, teardownErr := xerrors.New("start failed"), xerrors.New("teardown failed")
 				begin := time.Now()
 
-				err := startWithinGrace(t.Context(), grace, func(ctx context.Context) error {
+				_, err := startWithinGrace(t.Context(), grace, func(ctx context.Context) error {
 					grace.Fail(startErr)
 					time.Sleep(20 * time.Second)
 					grace.Fail(teardownErr)
@@ -282,12 +364,14 @@ func Test_startWithinGrace(t *testing.T) {
 				startTaking := func(timeout, d time.Duration) error {
 					grace := NewStopGrace(timeout)
 
-					return startWithinGrace(t.Context(), grace, func(context.Context) error {
+					_, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
 						grace.Fail(startErr)
 						time.Sleep(d)
 
 						return startErr
 					})
+
+					return err
 				}
 
 				before := startTaking(testGrace, testGrace-time.Nanosecond)
@@ -309,7 +393,7 @@ func Test_startWithinGrace(t *testing.T) {
 			grace := NewStopGrace(testGrace)
 			startErr := xerrors.New("start failed")
 
-			err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+			_, err := startWithinGrace(t.Context(), grace, func(context.Context) error {
 				grace.Fail(startErr)
 
 				return xerrors.Wrap(startErr, "fx")
@@ -328,7 +412,7 @@ func Test_startWithinGrace(t *testing.T) {
 				startErr := xerrors.New("start failed")
 				begin := time.Now()
 
-				err := startWithinGrace(ctx, grace, func(ctx context.Context) error {
+				_, err := startWithinGrace(ctx, grace, func(ctx context.Context) error {
 					cancel()
 					time.Sleep(30 * time.Second)
 					grace.Fail(startErr)
