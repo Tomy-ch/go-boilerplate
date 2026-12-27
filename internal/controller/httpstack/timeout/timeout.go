@@ -13,6 +13,8 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+const appliedKey = "timeout.applied"
+
 // Middleware は、リクエスト context に timeout の deadline を設定するミドルウェアを返します。
 // deadline 超過は apperror.ErrUnavailable(503) へ、それ以外のエラーはそのまま伝播します。
 // SSE stream endpoint だけは deadline を持ちません — 接続は分単位で開き続けるのが正常な状態で、
@@ -21,16 +23,22 @@ import (
 // 単一 deadline budget の共有と ContextTimeout を基底に選んだ理由は README を参照してください。
 func Middleware(timeout time.Duration) echo.MiddlewareFunc {
 	return middleware.ContextTimeoutWithConfig(middleware.ContextTimeoutConfig{
-		Timeout:      timeout,
-		Skipper:      func(c *echo.Context) bool { return streampath.Is(c.Request().URL.Path) },
+		Timeout: timeout,
+		Skipper: func(c *echo.Context) bool {
+			if streampath.Is(c.Request().URL.Path) {
+				return true
+			}
+			c.Set(appliedKey, true)
+			return false
+		},
 		ErrorHandler: ConvertError,
 	})
 }
 
 // ConvertError は、[Middleware] が呼び出し元へ返すエラーを返します。
-// deadline 超過なら apperror.ErrUnavailable を加え、それ以外と、リクエストに deadline が設定されていないときは err をそのまま返します。
+// deadline 超過なら apperror.ErrUnavailable を加え、それ以外と、[Middleware] がこのリクエストに deadline を設定していないときは err をそのまま返します。
 func ConvertError(c *echo.Context, err error) error {
-	if _, limited := c.Request().Context().Deadline(); !limited || !xerrors.Is(err, context.DeadlineExceeded) {
+	if applied, _ := c.Get(appliedKey).(bool); !applied || !xerrors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	return xerrors.Join(apperror.ErrUnavailable, err)

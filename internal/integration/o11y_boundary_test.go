@@ -326,8 +326,10 @@ func TestErrorResponseStatus(t *testing.T) {
 		require.Len(t, handled, 1)
 		assert.EqualValues(t, status, handled[0].ContextMap()[logging.StatusKey])
 		code := strconv.Itoa(status)
+		measured := metrics.Render(t, "http.server.request.duration")
+		assert.Equal(t, 3, strings.Count(measured, "\n  {"))
 		points := map[string]string{}
-		for _, m := range recorded.FindAllStringSubmatch(metrics.Render(t, "http.server.request.duration"), -1) {
+		for _, m := range recorded.FindAllStringSubmatch(measured, -1) {
 			points[m[1]] = m[2]
 		}
 		assert.Equal(t, map[string]string{

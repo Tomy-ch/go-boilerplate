@@ -160,7 +160,9 @@ func TestMiddleware_ResponseStatus(t *testing.T) {
 		res := httptest.NewRecorder()
 		e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
-		found := recorded.FindAllStringSubmatch(metrics.Render(t, "http.server.request.duration"), -1)
+		rendered := metrics.Render(t, "http.server.request.duration")
+		found := recorded.FindAllStringSubmatch(rendered, -1)
+		require.Len(t, found, strings.Count(rendered, "\n  {"))
 		points := make([]string, len(found))
 		for i, m := range found {
 			points[i] = strings.Join(m[1:], " ")
@@ -234,17 +236,24 @@ func TestMiddleware_ResponseStatus(t *testing.T) {
 
 		t.Run("外側のtimeoutが503へ変えるdeadline超過も503で記録する", func(t *testing.T) {
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-			got := serve(t, func(c *echo.Context) error {
-				<-c.Request().Context().Done()
-
-				return c.Request().Context().Err()
-			}, timeout.Middleware(20*time.Millisecond))
+			got := serve(t, failWith(context.DeadlineExceeded), timeout.Middleware(time.Minute))
 
 			assert.Equal(t, http.StatusServiceUnavailable, got.code)
 			assert.Equal(t, "503", statusIn(t, got.span))
 			assert.Contains(t, got.span, ` status=Error:"context deadline exceeded" `)
 			assert.Contains(t, got.span, `error.type=STRING:"context.deadlineExceededError"`)
 			assert.Equal(t, metricsOf("503"), got.metrics)
+		})
+
+		t.Run("エラー範囲外のHTTPErrorResponseは組み立て直した応答のステータスで記録する", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			got := serve(t, failWith(&response.HTTPErrorResponse{
+				HTTPStatus: http.StatusContinue, Internal: apperror.ErrValidation,
+			}))
+
+			assert.Equal(t, http.StatusUnprocessableEntity, got.code)
+			assert.Equal(t, "422", statusIn(t, got.span))
+			assert.Equal(t, metricsOf("422"), got.metrics)
 		})
 
 		t.Run("timeoutを登録していなければdeadline超過を500で記録する", func(t *testing.T) {
