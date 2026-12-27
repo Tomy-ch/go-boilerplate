@@ -19,6 +19,7 @@ import (
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/internal/usecase/healthcheck"
@@ -56,7 +57,7 @@ type realtimeConsumerIn struct {
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
-	Metrics     *observability.RealtimeMetrics
+	Metrics     *otelmetrics.RealtimeMetrics
 }
 
 // ServeRealtimeModule は、Realtime Delivery の受信側 runtime を serve profile へ結線する入口です。
@@ -76,7 +77,7 @@ func realtimeModule() fx.Option {
 	return fx.Module("realtime",
 		RealtimeAdapterModule(),
 		fx.Provide(
-			observability.NewRealtimeMetrics,
+			otelmetrics.NewRealtimeMetrics,
 			provideEventLogStore,
 			provideInstanceLeaseStore,
 			provideCursorValidator,
@@ -234,7 +235,7 @@ func provideRealtimeHeartbeat(
 	sleeper clock.Sleeper,
 	log logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 ) *ctrlrealtime.Heartbeat {
 	return ctrlrealtime.NewHeartbeat(keeper, id, sleeper, log, tf, metrics)
 }
@@ -333,7 +334,7 @@ func provideConnectionRegistry(
 	sleeper clock.Sleeper,
 	log logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 	health *ucrealtime.Health,
 ) *stream.Registry {
 	return stream.NewRegistry(replayer, sleeper, log, tf, metrics, health, newStreamSettings(cfg))

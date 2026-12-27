@@ -5,6 +5,7 @@ import (
 
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 )
@@ -15,7 +16,7 @@ import (
 func realtimePublisherModule() fx.Option {
 	return fx.Module("realtime_publisher",
 		fx.Provide(
-			observability.NewRealtimeMetrics,
+			otelmetrics.NewRealtimeMetrics,
 			provideRealtimeClient,
 			provideEventLogStore,
 			provideRealtimeFanout,
@@ -28,7 +29,7 @@ func provideRealtimePublisher(
 	log rt.EventLogStore,
 	f realtimeFanout,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 ) publisherbndry.Publisher {
 	return realtimeinfra.NewPublisher(log, f.clients, f.topicARN, tf, metrics)
 }

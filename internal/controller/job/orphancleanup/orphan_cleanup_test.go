@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/realtime/mock"
 )
@@ -29,7 +30,7 @@ func newJob(t *testing.T, log logging.Logger) (*jobImpl, *mock_realtime.MockOrph
 	t.Helper()
 
 	sweeper, factory := newSweeperMock(t)
-	j, ok := New(log, observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t), factory).(*jobImpl)
+	j, ok := New(log, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopRealtimeMetrics(t), factory).(*jobImpl)
 	require.True(t, ok)
 
 	return j, sweeper
@@ -87,7 +88,7 @@ func Test_jobImpl_Execute(t *testing.T) {
 			// Realtime を配線していない環境ではここで初めて失敗し、他のジョブは影響を受けない。
 			factory := func(context.Context) (ucrealtime.OrphanSweeper, error) { return nil, apperror.ErrInvalidArgument }
 			j, ok := New(logging.NewTestLogger(t), observability.NewNoopTracerFactory(t),
-				observability.NewNoopRealtimeMetrics(t), factory).(*jobImpl)
+				otelmetrics.NewNoopRealtimeMetrics(t), factory).(*jobImpl)
 			require.True(t, ok)
 
 			require.ErrorIs(t, j.Execute(t.Context(), nil), apperror.ErrInvalidArgument)
@@ -145,7 +146,7 @@ func Test_jobImpl_recordOutcomes(t *testing.T) {
 		t.Run("内訳を outcome 別に計上し 0 件は記録しない", func(t *testing.T) {
 			t.Parallel()
 
-			metrics := observability.NewObservedRealtimeMetrics(t)
+			metrics := otelmetrics.NewObservedRealtimeMetrics(t)
 			j := &jobImpl{metrics: metrics.RealtimeMetrics}
 
 			j.recordOutcomes(context.Background(), ucrealtime.SweepResult{

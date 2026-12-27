@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -28,7 +29,7 @@ type publisher struct {
 	sns      SNSAPI
 	topicARN string
 	tracer   observability.LayerTracer
-	metrics  *observability.RealtimeMetrics
+	metrics  *otelmetrics.RealtimeMetrics
 }
 
 // NewPublisher は、log へ append し topicARN へ wakeup を publish する Publisher を返します。
@@ -37,7 +38,7 @@ func NewPublisher(
 	snsAPI SNSAPI,
 	topicARN string,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 ) publisherbndry.Publisher {
 	return &publisher{log: log, sns: snsAPI, topicARN: topicARN, tracer: tf.Infra(), metrics: metrics}
 }
@@ -67,7 +68,7 @@ func (p *publisher) Publish(ctx context.Context, m publisherbndry.Message) error
 		return classifyAppend(err)
 	}
 
-	p.metrics.EventLogAppended(ctx, observability.RealtimeResultOK)
+	p.metrics.EventLogAppended(ctx, otelmetrics.RealtimeResultOK)
 
 	// outbox に記録されてから EventLog に載るまでが、この経路の遅れです。
 	// 起点を持たない封筒（relay 以外の呼び出し元）は、ゼロ値の差で histogram を壊すので数えません。
@@ -123,10 +124,10 @@ func decodeEvent(m publisherbndry.Message) (rt.DeliveryEvent, error) {
 // 位置の衝突だけは「既に誰かが書いた」ことを表すので、substrate の失敗と分けて数えます。
 func appendResult(err error) string {
 	if xerrors.Is(err, rt.ErrSequenceConflict) {
-		return observability.RealtimeResultConflict
+		return otelmetrics.RealtimeResultConflict
 	}
 
-	return observability.RealtimeResultError
+	return otelmetrics.RealtimeResultError
 }
 
 // classifyAppend は、append の失敗を relay の分類（Publish の doc）へ写します。
