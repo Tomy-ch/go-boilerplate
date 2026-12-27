@@ -22,7 +22,7 @@ worker 名を一つ指定します。追加の位置引数や未対応のフラ�
 ## 注意点
 
 - `job` と異なり、worker は常駐プロセスです。1 回の実行で終了せず、engine の完了チャネルを待ち続けます。
-- SIGINT / SIGTERM を受けると engine を drain してグレースフルに停止し、engine の終了結果（drain 中に起きた `Fatal` を含む）を停止猶予が終わるまで待ちます。それまでに結果が届かなければ、待つのをやめて終了コード 1 で終了します。
+- SIGINT / SIGTERM を受けると engine を drain してグレースフルに停止し、engine の終了結果（drain 中に起きた `Fatal` を含む）を停止猶予が終わるまで待ちます。猶予が終わった時点で届いている結果があればそれに従い、無ければ、待つのをやめて終了コード 1 で終了します。
 - engine 側が自走停止する場合（例: `Fatal` や unknown worker）もあり、その際はその結果でプロセスが終了します。
-- グレースフルストップは停止猶予（`APP_SHUTDOWN_TIMEOUT`、停止タイムアウトの単一軸）で上限が設けられ、停止開始時点から計測されます。この猶予は、停止処理と engine の終了結果を待つ時間で共有します。停止用 context はキャンセルを切り離しつつ trace/baggage は引き継ぎます。同じ grace を `fx.StopTimeout` にも設定して fx 既定の 15 秒が drain を打ち切らないようにし、起動時に `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` を検証します。
+- グレースフルストップは停止猶予（`APP_SHUTDOWN_TIMEOUT`、停止タイムアウトの単一軸）で上限が設けられ、停止開始時点から計測されます。この猶予は、停止処理と engine の終了結果を待つ時間で共有します。停止用 context はキャンセルを切り離しつつ trace/baggage は引き継ぎます。起動時に `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` を検証します。
 - 本パッケージは、metrics/pprof サーバーとは別の専用 mux で health listener（`/healthz` liveness、`/readyz` readiness）を公開できます。
