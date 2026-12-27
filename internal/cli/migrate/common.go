@@ -15,20 +15,22 @@ import (
 // errNegativeSteps は、適用段数に負値が指定された場合のエラーです。
 var errNegativeSteps = xerrors.New("steps must be zero or positive")
 
-// Migrator は、golang-migrate のマイグレーション操作（Up / Down / Steps / Version / Force）を抽象化します。
+// Migrator は、マイグレーションの操作と終了処理を提供します。
+// Close は、マイグレーションソースとデータベースの終了エラーをこの順で返します。
 type Migrator interface {
 	Up() error
 	Down() error
 	Steps(n int) error
 	Version() (version uint, dirty bool, err error)
 	Force(version int) error
-	Close() (source error, database error)
+	Close() (source, database error)
 }
 
 // MigratorFactory は、対象 DB 名から Migrator を生成する関数型です。
 type MigratorFactory func(database string) (Migrator, error)
 
 func closeMigrator(ctx context.Context, logger logging.Logger, m Migrator, runErr error) {
+	// ErrLockTimeout の後もドライバーのロック取得は続いており、Close はその完了を待つことがあります。
 	if xerrors.Is(runErr, migrate.ErrLockTimeout) {
 		logger.Warn(ctx, "skipped closing migrate resources after lock timeout",
 			logging.Error(logging.ErrorKey, runErr),

@@ -19,6 +19,7 @@ import (
 // migrateFilePlace は、埋め込み FS 内のマイグレーションディレクトリのパスです。
 const migrateFilePlace = "database/migrations"
 
+// migrateDatabaseScheme は、database/pgx/v5 のブランク import が登録するドライバー名と一致させます。
 const migrateDatabaseScheme = "pgx5"
 
 // newCLIConfig は、設定を読み込み、CLI オプションの DB 名上書きを反映した Config を生成します。
