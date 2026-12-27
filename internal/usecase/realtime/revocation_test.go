@@ -2,9 +2,11 @@ package realtime
 
 import (
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -13,6 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// revokedAt は、テストで失効を起こす時刻です。
+var revokedAt = time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
+
+// revocation は、revokedAt の失効で store へ渡るべき記録です。
+var revocation = rt.TicketRevocation{
+	Subject: "subject-1", Destination: "stream-1",
+	RevokedUntil: revokedAt.Add(2 * time.Minute), ExpiresAt: revokedAt.Add(2 * time.Hour),
+}
 
 // errNotifyOff は、通知側の失敗を store 側の失敗（errStoreOff）と区別するための sentinel です。
 var errNotifyOff = xerrors.Wrap(apperror.ErrUnavailable, "notify off")
@@ -29,6 +40,7 @@ func newRevoker(
 	return &accessRevoker{
 		tickets:  tickets,
 		notifier: notifier,
+		clock:    clocktestkit.NewMockClock(t, revokedAt),
 		tracer:   observability.NewNoopTracerFactory(t).Usecase(),
 	}, tickets, notifier
 }
@@ -40,12 +52,30 @@ func TestNewAccessRevoker(t *testing.T) {
 	tickets := mock_realtime.NewMockStreamTicketStore(ctrl)
 	notifier := mock_realtime.NewMockRevocationNotifier(ctrl)
 
-	r, ok := NewAccessRevoker(tickets, notifier, observability.NewNoopTracerFactory(t)).(*accessRevoker)
+	clk := clocktestkit.NewMockClock(t, revokedAt)
+
+	r, ok := NewAccessRevoker(tickets, notifier, clk, observability.NewNoopTracerFactory(t)).(*accessRevoker)
 
 	require.True(t, ok)
 	assert.Same(t, tickets, r.tickets)
 	assert.Same(t, notifier, r.notifier)
+	assert.Equal(t, clk, r.clock)
 	assert.NotNil(t, r.tracer)
+}
+
+// TestRevocationBounds は、失効の記録を支える固定値どうしの関係を固定します（production の対応物は無い）。
+func TestRevocationBounds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("発行要求の制限時間の後に、時計のずれのための 30 秒が余白に残る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.GreaterOrEqual(t, RevocationMargin-MaxIssueRequestTimeout, 30*time.Second)
+		})
+	})
 }
 
 func Test_accessRevoker_Revoke(t *testing.T) {
@@ -59,7 +89,7 @@ func Test_accessRevoker_Revoke(t *testing.T) {
 
 			r, tickets, notifier := newRevoker(t)
 			gomock.InOrder(
-				tickets.EXPECT().Invalidate(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(nil),
+				tickets.EXPECT().Invalidate(gomock.Any(), revocation).Return(nil),
 				notifier.EXPECT().NotifyRevoked(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(nil),
 			)
 
@@ -74,7 +104,7 @@ func Test_accessRevoker_Revoke(t *testing.T) {
 			t.Parallel()
 
 			r, tickets, _ := newRevoker(t)
-			tickets.EXPECT().Invalidate(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(errStoreOff)
+			tickets.EXPECT().Invalidate(gomock.Any(), revocation).Return(errStoreOff)
 
 			err := r.Revoke(t.Context(), "subject-1", "stream-1")
 			require.ErrorIs(t, err, errStoreOff)
@@ -85,7 +115,7 @@ func Test_accessRevoker_Revoke(t *testing.T) {
 			t.Parallel()
 
 			r, tickets, notifier := newRevoker(t)
-			tickets.EXPECT().Invalidate(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(nil)
+			tickets.EXPECT().Invalidate(gomock.Any(), revocation).Return(nil)
 			notifier.EXPECT().NotifyRevoked(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(errNotifyOff)
 
 			err := r.Revoke(t.Context(), "subject-1", "stream-1")

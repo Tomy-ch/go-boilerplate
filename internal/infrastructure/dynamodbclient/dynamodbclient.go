@@ -40,6 +40,10 @@ const (
 	tableWaitTimeout = 60 * time.Second
 )
 
+// errCallTimedOut は、呼び出し元の context が生きているのに CallTimeout へ達したことを示します。
+// 呼び出し元の取り消しと分け、Normalize が ErrUnavailable に分類できるようにします。
+var errCallTimedOut = xerrors.New("dynamodb call timed out")
+
 // Config は、DynamoDB 互換 store への接続設定です。
 type Config struct {
 	// Endpoint は、DynamoDB 互換エンドポイントです（例 DynamoDB Local: "http://dynamodb_local:8000"）。
@@ -58,10 +62,9 @@ type Config struct {
 
 // TableSpec は、EnsureTable が作る table の定義です。各 adapter package が自分の table の定義を返します。
 type TableSpec struct {
-	Name                   string
-	Attributes             []types.AttributeDefinition
-	KeySchema              []types.KeySchemaElement
-	GlobalSecondaryIndexes []types.GlobalSecondaryIndex
+	Name       string
+	Attributes []types.AttributeDefinition
+	KeySchema  []types.KeySchemaElement
 	// TTLAttribute は、期限切れ item の掃除に使う属性名（epoch 秒）です。空なら TTL を設定しません。
 	TTLAttribute string
 }
@@ -103,10 +106,15 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 				func(
 					ctx context.Context, in smithymiddleware.InitializeInput, next smithymiddleware.InitializeHandler,
 				) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
-					ctx, cancel := context.WithTimeout(ctx, d)
+					callCtx, cancel := context.WithTimeout(ctx, d)
 					defer cancel()
 
-					return next.HandleInitialize(ctx, in)
+					out, metadata, err := next.HandleInitialize(callCtx, in)
+					if err != nil && ctx.Err() == nil && xerrors.Is(callCtx.Err(), context.DeadlineExceeded) {
+						err = xerrors.Wrap(errCallTimedOut, err.Error())
+					}
+
+					return out, metadata, err
 				},
 			),
 			smithymiddleware.Before,
@@ -137,11 +145,10 @@ func Normalize(err error, op string) error {
 // （application の起動時ではなく one-shot の初期化で呼びます）。
 func EnsureTable(ctx context.Context, c *dynamodb.Client, spec TableSpec) error {
 	_, err := c.CreateTable(ctx, &dynamodb.CreateTableInput{
-		TableName:              aws.String(spec.Name),
-		AttributeDefinitions:   spec.Attributes,
-		KeySchema:              spec.KeySchema,
-		GlobalSecondaryIndexes: spec.GlobalSecondaryIndexes,
-		BillingMode:            types.BillingModePayPerRequest,
+		TableName:            aws.String(spec.Name),
+		AttributeDefinitions: spec.Attributes,
+		KeySchema:            spec.KeySchema,
+		BillingMode:          types.BillingModePayPerRequest,
 	})
 	if err != nil && !isResourceInUse(err) {
 		return Normalize(err, "create table "+spec.Name)

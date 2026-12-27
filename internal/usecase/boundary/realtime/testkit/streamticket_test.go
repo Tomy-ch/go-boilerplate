@@ -101,13 +101,19 @@ func TestStreamTicketStore_Find(t *testing.T) {
 	})
 }
 
+func revocation(subject string, destination rt.StreamID, until time.Time) rt.TicketRevocation {
+	return rt.TicketRevocation{
+		Subject: subject, Destination: destination, RevokedUntil: until, ExpiresAt: until.Add(time.Hour),
+	}
+}
+
 func TestStreamTicketStore_Invalidate(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("subject と destination が一致する ticket だけを消す", func(t *testing.T) {
+		t.Run("subject と destination が一致する ticket だけを、後から保存した分も含めて無効にする", func(t *testing.T) {
 			t.Parallel()
 
 			s := testkit.NewStreamTicketStore()
@@ -115,23 +121,43 @@ func TestStreamTicketStore_Invalidate(t *testing.T) {
 			require.NoError(t, s.Save(context.Background(), ticket("h2", "subject-1", "stream-2")))
 			require.NoError(t, s.Save(context.Background(), ticket("h3", "subject-2", "stream-1")))
 
-			require.NoError(t, s.Invalidate(context.Background(), "subject-1", "stream-1"))
+			require.NoError(t, s.Invalidate(context.Background(), revocation("subject-1", "stream-1", ticketNow)))
+			require.NoError(t, s.Save(context.Background(), ticket("h4", "subject-1", "stream-1")))
 
-			assert.Equal(t, 2, s.Len())
-			_, ok, err := s.Find(context.Background(), "h1", ticketNow)
-			require.NoError(t, err)
-			assert.False(t, ok)
-			for _, hash := range []rt.TicketHash{"h2", "h3"} {
+			for hash, want := range map[rt.TicketHash]bool{"h1": false, "h2": true, "h3": true, "h4": false} {
 				_, ok, err := s.Find(context.Background(), hash, ticketNow)
 				require.NoError(t, err)
-				assert.True(t, ok, "%s は巻き添えにならないこと", hash)
+				assert.Equal(t, want, ok, string(hash))
 			}
 		})
 
-		t.Run("該当が無くてもエラーにならない", func(t *testing.T) {
+		t.Run("RevokedUntil より後に発行された ticket は有効のまま", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NoError(t, testkit.NewStreamTicketStore().Invalidate(context.Background(), "subject-1", "stream-1"))
+			s := testkit.NewStreamTicketStore()
+			require.NoError(t, s.Save(context.Background(), ticket("h1", "subject-1", "stream-1")))
+			require.NoError(t, s.Invalidate(
+				context.Background(), revocation("subject-1", "stream-1", ticketNow.Add(-time.Nanosecond)),
+			))
+
+			_, ok, err := s.Find(context.Background(), "h1", ticketNow)
+			require.NoError(t, err)
+			assert.True(t, ok)
+		})
+
+		t.Run("古い失効で新しい記録を縮めない", func(t *testing.T) {
+			t.Parallel()
+
+			s := testkit.NewStreamTicketStore()
+			require.NoError(t, s.Save(context.Background(), ticket("h1", "subject-1", "stream-1")))
+			require.NoError(t, s.Invalidate(context.Background(), revocation("subject-1", "stream-1", ticketNow)))
+			require.NoError(t, s.Invalidate(
+				context.Background(), revocation("subject-1", "stream-1", ticketNow.Add(-time.Minute)),
+			))
+
+			_, ok, err := s.Find(context.Background(), "h1", ticketNow)
+			require.NoError(t, err)
+			assert.False(t, ok)
 		})
 	})
 }

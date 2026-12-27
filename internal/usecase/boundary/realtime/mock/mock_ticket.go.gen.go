@@ -59,17 +59,17 @@ func (mr *MockStreamTicketStoreMockRecorder) Find(ctx, hash, asOf any) *gomock.C
 }
 
 // Invalidate mocks base method.
-func (m *MockStreamTicketStore) Invalidate(ctx context.Context, subject string, destination realtime.StreamID) error {
+func (m *MockStreamTicketStore) Invalidate(ctx context.Context, revocation realtime.TicketRevocation) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Invalidate", ctx, subject, destination)
+	ret := m.ctrl.Call(m, "Invalidate", ctx, revocation)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // Invalidate indicates an expected call of Invalidate.
-func (mr *MockStreamTicketStoreMockRecorder) Invalidate(ctx, subject, destination any) *gomock.Call {
+func (mr *MockStreamTicketStoreMockRecorder) Invalidate(ctx, revocation any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Invalidate", reflect.TypeOf((*MockStreamTicketStore)(nil).Invalidate), ctx, subject, destination)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Invalidate", reflect.TypeOf((*MockStreamTicketStore)(nil).Invalidate), ctx, revocation)
 }
 
 // Save mocks base method.

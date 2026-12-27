@@ -45,25 +45,19 @@ func ticket(hash realtime.TicketHash, subject string, destination realtime.Strea
 	}
 }
 
-// waitIndexed は、GSI（結果整合）に item が載るのを短く待ちます。
-func waitIndexed(t *testing.T, s *store, subject string, destination realtime.StreamID, want int) {
+func revocation(subject string, destination realtime.StreamID, until time.Time) realtime.TicketRevocation {
+	return realtime.TicketRevocation{
+		Subject: subject, Destination: destination, RevokedUntil: until, ExpiresAt: issuedAt.Add(2 * time.Hour),
+	}
+}
+
+func isValid(t *testing.T, s *store, hash realtime.TicketHash) bool {
 	t.Helper()
 
-	require.Eventually(t, func() bool {
-		out, err := s.c.Query(t.Context(), &dynamodb.QueryInput{
-			TableName:              aws.String(s.table),
-			IndexName:              aws.String(indexBySubjectDestination),
-			KeyConditionExpression: aws.String(attrSubject + " = :s AND " + attrDestination + " = :d"),
-			ExpressionAttributeValues: map[string]types.AttributeValue{
-				":s": &types.AttributeValueMemberS{Value: subject},
-				":d": &types.AttributeValueMemberS{Value: string(destination)},
-			},
-		})
+	_, ok, err := s.Find(t.Context(), hash, issuedAt)
+	require.NoError(t, err)
 
-		// 1 件でも見えた時点で打ち切ると、同じ subject × destination の残りが索引に載る前に
-		// Invalidate が走り、取りこぼした ticket が生き残る。期待件数まで待つ。
-		return err == nil && len(out.Items) >= want
-	}, 5*time.Second, 50*time.Millisecond)
+	return ok
 }
 
 func TestNew(t *testing.T) {
@@ -174,6 +168,21 @@ func Test_store_Find(t *testing.T) {
 			_, _, err := s.Find(t.Context(), "h1", issuedAt)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
+
+		t.Run("失効の記録の形が崩れていれば有効と答えず ErrInternal", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
+			broken := toRevocationItem(revocation("alice", "stream-a", issuedAt))
+			broken[attrRevokedUntil] = &types.AttributeValueMemberS{Value: "x"}
+			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: broken})
+			require.NoError(t, err)
+
+			_, ok, err := s.Find(t.Context(), "h1", issuedAt)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.False(t, ok)
+		})
 	})
 }
 
@@ -183,30 +192,67 @@ func Test_store_Invalidate(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("subject × destination の ticket だけを全て消す", func(t *testing.T) {
+		t.Run("subject × destination の ticket だけを、保存の直後の分も後から保存した分も無効にする", func(t *testing.T) {
 			t.Parallel()
 
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
-			require.NoError(t, s.Save(t.Context(), ticket("h2", "alice", "stream-a")))
-			require.NoError(t, s.Save(t.Context(), ticket("h3", "alice", "stream-b")))
-			require.NoError(t, s.Save(t.Context(), ticket("h4", "bob", "stream-a")))
-			waitIndexed(t, s, "alice", "stream-a", 2)
+			require.NoError(t, s.Save(t.Context(), ticket("h2", "alice", "stream-b")))
+			require.NoError(t, s.Save(t.Context(), ticket("h3", "bob", "stream-a")))
 
-			require.NoError(t, s.Invalidate(t.Context(), "alice", "stream-a"))
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, s.Save(t.Context(), ticket("h4", "alice", "stream-a")))
 
-			for hash, want := range map[realtime.TicketHash]bool{"h1": false, "h2": false, "h3": true, "h4": true} {
-				_, ok, err := s.Find(t.Context(), hash, issuedAt)
-				require.NoError(t, err)
-				assert.Equal(t, want, ok, string(hash))
-			}
+			assert.False(t, isValid(t, s, "h1"))
+			assert.True(t, isValid(t, s, "h2"))
+			assert.True(t, isValid(t, s, "h3"))
+			assert.False(t, isValid(t, s, "h4"))
 		})
 
-		t.Run("該当が無くてもエラーにならない", func(t *testing.T) {
+		t.Run("発行時刻が RevokedUntil ちょうどまでを無効にし、1 ナノ秒でも後なら有効のまま", func(t *testing.T) {
 			t.Parallel()
 
 			s := newStore(t)
-			require.NoError(t, s.Invalidate(t.Context(), "nobody", "nowhere"))
+			until := issuedAt.Add(500 * time.Millisecond)
+			for hash, at := range map[realtime.TicketHash]time.Time{
+				"before": until.Add(-time.Nanosecond), "at": until, "after": until.Add(time.Nanosecond),
+			} {
+				tk := ticket(hash, "alice", "stream-a")
+				tk.IssuedAt = at
+				require.NoError(t, s.Save(t.Context(), tk))
+			}
+
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", until)))
+
+			assert.False(t, isValid(t, s, "before"))
+			assert.False(t, isValid(t, s, "at"))
+			assert.True(t, isValid(t, s, "after"))
+		})
+
+		t.Run("新しい失効は記録を延ばす", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt.Add(-time.Nanosecond))))
+			require.True(t, isValid(t, s, "h1"))
+
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+
+			assert.False(t, isValid(t, s, "h1"))
+		})
+
+		t.Run("同じ失効と古い失効は成功し、記録を縮めない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt.Add(-time.Minute))))
+
+			assert.False(t, isValid(t, s, "h1"))
 		})
 	})
 
@@ -217,9 +263,81 @@ func Test_store_Invalidate(t *testing.T) {
 			t.Parallel()
 
 			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
-			require.ErrorIs(t, s.Invalidate(t.Context(), "alice", "stream-a"), apperror.ErrUnavailable)
+			require.ErrorIs(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)), apperror.ErrUnavailable)
 		})
 	})
+}
+
+func Test_store_revoked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録が無ければ失効していない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := newStore(t).revoked(t.Context(), ticket("h1", "alice", "stream-a"))
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録を読めなければ ErrUnavailable", func(t *testing.T) {
+			t.Parallel()
+
+			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
+			_, err := s.revoked(t.Context(), ticket("h1", "alice", "stream-a"))
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+	})
+}
+
+func Test_revocationHash(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ組は同じ key になり、ticket の hash に無い接頭辞が付く", func(t *testing.T) {
+			t.Parallel()
+
+			got := revocationHash("alice", "stream-a")
+			assert.Equal(t, got, revocationHash("alice", "stream-a"))
+			assert.Regexp(t, `^revocation#[0-9a-f]{64}$`, string(got))
+		})
+
+		t.Run("連結すると同じ文字列になる組を分ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotEqual(t, revocationHash("ab", "c"), revocationHash("a", "bc"))
+			assert.NotEqual(t, revocationHash("a", "1:b"), revocationHash("a1:", "b"))
+		})
+	})
+}
+
+func Test_toRevocationItem(t *testing.T) {
+	t.Parallel()
+
+	until := time.Unix(1_700_000_000, 5).UTC()
+	item := toRevocationItem(realtime.TicketRevocation{
+		Subject: "alice", Destination: "stream-a", RevokedUntil: until, ExpiresAt: time.Unix(1_700_007_200, 0).UTC(),
+	})
+
+	assert.Equal(t, map[string]types.AttributeValue{
+		attrTicketHash:   &types.AttributeValueMemberS{Value: string(revocationHash("alice", "stream-a"))},
+		attrRevokedUntil: &types.AttributeValueMemberN{Value: "1700000000000000005"},
+		attrExpiresAt:    &types.AttributeValueMemberN{Value: "1700007200"},
+	}, item)
+}
+
+func Test_nanosAttr(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, &types.AttributeValueMemberN{Value: "1000000001"}, nanosAttr(time.Unix(1, 1)))
 }
 
 func Test_key(t *testing.T) {
@@ -283,9 +401,7 @@ func TestTableSpec(t *testing.T) {
 	spec := TableSpec("realtime_stream_ticket_test")
 	assert.Equal(t, attrExpiresAt, spec.TTLAttribute)
 	assert.Equal(t, attrTicketHash, aws.ToString(spec.KeySchema[0].AttributeName))
-	require.Len(t, spec.GlobalSecondaryIndexes, 1)
-	assert.Equal(t, indexBySubjectDestination, aws.ToString(spec.GlobalSecondaryIndexes[0].IndexName))
-	assert.Equal(t, types.ProjectionTypeKeysOnly, spec.GlobalSecondaryIndexes[0].Projection.ProjectionType)
-	assert.Equal(t, attrSubject, aws.ToString(spec.GlobalSecondaryIndexes[0].KeySchema[0].AttributeName))
-	assert.Equal(t, attrDestination, aws.ToString(spec.GlobalSecondaryIndexes[0].KeySchema[1].AttributeName))
+	require.Len(t, spec.Attributes, 1)
+	assert.Equal(t, attrTicketHash, aws.ToString(spec.Attributes[0].AttributeName))
+	assert.Empty(t, spec.GlobalSecondaryIndexes)
 }

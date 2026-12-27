@@ -9,6 +9,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
+	domainuser "go-boilerplate/internal/domain/user"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -37,7 +38,10 @@ func Test_usecase_IssueStreamTicket(t *testing.T) {
 			i := newTestInquiry(t, userID)
 
 			var captured ucrealtime.IssueTicketInput
-			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			gomock.InOrder(
+				d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil),
+				d.userRepo.EXPECT().FindByID(gomock.Any(), userID).Return(&domainuser.User{}, nil),
+			)
 			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(4), true, nil)
 			d.tickets.EXPECT().Issue(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, in ucrealtime.IssueTicketInput) (ucrealtime.TicketView, error) {
@@ -68,6 +72,19 @@ func Test_usecase_IssueStreamTicket(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
 
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
+
+			_, err := u.IssueStreamTicket(context.Background(), IssueStreamTicketParams{UserID: userID})
+
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+		})
+
+		t.Run("問い合わせがあっても退会していればticketを発行せずNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			userID := uuidtestkit.NewTestFromSalt(t, "user")
+
+			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(newTestInquiry(t, userID), nil)
+			d.userRepo.EXPECT().FindByID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
 
 			_, err := u.IssueStreamTicket(context.Background(), IssueStreamTicketParams{UserID: userID})
 

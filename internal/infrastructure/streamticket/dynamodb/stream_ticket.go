@@ -2,6 +2,8 @@ package dynamodb
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"time"
 
@@ -16,8 +18,13 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// itemKind は、item の形が崩れていたときのエラー文に載せる種類です。
-const itemKind = "stream ticket"
+const (
+	// itemKind / revocationItemKind は、item の形が崩れていたときのエラー文に載せる種類です。
+	itemKind           = "stream ticket"
+	revocationItemKind = "stream ticket revocation"
+	// revocationKeyPrefix は、失効の記録の key を ticket の hash と分ける接頭辞です。
+	revocationKeyPrefix = "revocation#"
+)
 
 // store は、realtime.StreamTicketStore の DynamoDB 実装です。
 type store struct {
@@ -48,7 +55,8 @@ func (s *store) Save(ctx context.Context, ticket realtime.StreamTicket) error {
 	return nil
 }
 
-// Find は、hash の ticket を強い一貫性で読みます。無い、または asOf 時点で期限切れなら ok=false です。
+// Find は、hash の ticket と、その失効の記録を強い一貫性で読みます。
+// 無い、asOf 時点で期限切れ、または失効していれば ok=false です。
 func (s *store) Find(ctx context.Context, hash realtime.TicketHash, asOf time.Time) (realtime.StreamTicket, bool, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -75,52 +83,75 @@ func (s *store) Find(ctx context.Context, hash realtime.TicketHash, asOf time.Ti
 		return realtime.StreamTicket{}, false, nil
 	}
 
+	revoked, err := s.revoked(ctx, ticket)
+	if err != nil || revoked {
+		return realtime.StreamTicket{}, false, err
+	}
+
 	return ticket, true, nil
 }
 
-// Invalidate は、subject × destination の ticket を複合キーの GSI で引いてすべて削除します。
-// GSI は結果整合なので、直前に Save した ticket が見えないことがあります。revocation の主機構は
-// fan-out による接続の close で、ここは STOP を無視する client への保険です（設計正本 §2.4）。
-func (s *store) Invalidate(ctx context.Context, subject string, destination realtime.StreamID) error {
+// Invalidate は、失効の記録を書きます。revoked_until が同じか新しい記録が既にあれば、それを残して成功します。
+func (s *store) Invalidate(ctx context.Context, revocation realtime.TicketRevocation) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var start map[string]types.AttributeValue
-	for {
-		out, err := s.c.Query(ctx, &dynamodb.QueryInput{
-			TableName:              aws.String(s.table),
-			IndexName:              aws.String(indexBySubjectDestination),
-			KeyConditionExpression: aws.String(attrSubject + " = :s AND " + attrDestination + " = :d"),
-			ExpressionAttributeValues: map[string]types.AttributeValue{
-				":s": &types.AttributeValueMemberS{Value: subject},
-				":d": &types.AttributeValueMemberS{Value: string(destination)},
-			},
-			ExclusiveStartKey: start,
-		})
-		if err != nil {
-			return dynamodbclient.Normalize(err, "invalidate tickets")
-		}
-
-		for _, item := range out.Items {
-			hash, ok := item[attrTicketHash].(*types.AttributeValueMemberS)
-			if !ok {
-				return xerrors.Wrap(apperror.ErrInternal, "stream ticket index item: ticket_hash is not a string")
-			}
-
-			if _, err := s.c.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-				TableName: aws.String(s.table),
-				Key:       key(realtime.TicketHash(hash.Value)),
-			}); err != nil {
-				return dynamodbclient.Normalize(err, "invalidate tickets")
-			}
-		}
-
-		if len(out.LastEvaluatedKey) == 0 {
-			return nil
-		}
-
-		start = out.LastEvaluatedKey
+	_, err := s.c.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(s.table),
+		Item:                toRevocationItem(revocation),
+		ConditionExpression: aws.String("attribute_not_exists(" + attrTicketHash + ") OR " + attrRevokedUntil + " < :until"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":until": nanosAttr(revocation.RevokedUntil),
+		},
+	})
+	if err != nil && !dynamodbclient.IsConditionalCheckFailed(err) {
+		return dynamodbclient.Normalize(err, "invalidate tickets")
 	}
+
+	return nil
+}
+
+// revoked は、ticket が失効の記録の範囲に入るかを、強い一貫性で読んで返します。
+func (s *store) revoked(ctx context.Context, ticket realtime.StreamTicket) (bool, error) {
+	out, err := s.c.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName:      aws.String(s.table),
+		Key:            key(revocationHash(ticket.Subject, ticket.Destination)),
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil {
+		return false, dynamodbclient.Normalize(err, "find ticket revocation")
+	}
+
+	if len(out.Item) == 0 {
+		return false, nil
+	}
+
+	until, err := dynamodbclient.NumberAttr(out.Item, attrRevokedUntil, revocationItemKind)
+	if err != nil {
+		return false, err
+	}
+
+	return ticket.IssuedAt.UnixNano() <= until, nil
+}
+
+// revocationHash は、失効の記録の key を返します。接頭辞が ticket の hash（16 進）との衝突を、
+// subject の長さが連結すると同じになる組どうしの衝突を防ぎます。
+func revocationHash(subject string, destination realtime.StreamID) realtime.TicketHash {
+	sum := sha256.Sum256([]byte(strconv.Itoa(len(subject)) + ":" + subject + string(destination)))
+
+	return realtime.TicketHash(revocationKeyPrefix + hex.EncodeToString(sum[:]))
+}
+
+func toRevocationItem(r realtime.TicketRevocation) map[string]types.AttributeValue {
+	item := key(revocationHash(r.Subject, r.Destination))
+	item[attrRevokedUntil] = nanosAttr(r.RevokedUntil)
+	item[attrExpiresAt] = &types.AttributeValueMemberN{Value: strconv.FormatInt(r.ExpiresAt.Unix(), 10)}
+
+	return item
+}
+
+func nanosAttr(t time.Time) *types.AttributeValueMemberN {
+	return &types.AttributeValueMemberN{Value: strconv.FormatInt(t.UnixNano(), 10)}
 }
 
 func key(hash realtime.TicketHash) map[string]types.AttributeValue {

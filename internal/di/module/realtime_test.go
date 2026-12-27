@@ -238,13 +238,18 @@ func Test_provideCursorValidator(t *testing.T) {
 func Test_provideTicketIssuer(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	store := provideStreamTicketStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t))
-	clk := mock_clock.NewMockClock(gomock.NewController(t))
-	assert.NotNil(
-		t,
-		provideTicketIssuer(store, provideRealtimeSecretGenerator(), clk, observability.NewNoopTracerFactory(t)),
+	root := config.MockConfigForTest(t)
+	store := provideStreamTicketStore(
+		testkit.NewTestClient(t), config.NewRealtimeConfig(root), observability.NewNoopTracerFactory(t),
 	)
+	clk := mock_clock.NewMockClock(gomock.NewController(t))
+
+	issuer, err := provideTicketIssuer(
+		config.NewServerConfig(root), store, provideRealtimeSecretGenerator(), clk, observability.NewNoopTracerFactory(t),
+	)
+
+	require.NoError(t, err)
+	assert.NotNil(t, issuer)
 }
 
 func Test_provideTicketVerifier(t *testing.T) {
@@ -391,6 +396,7 @@ func Test_provideAccessRevoker(t *testing.T) {
 		provideAccessRevoker(
 			mock_rt.NewMockStreamTicketStore(ctrl),
 			mock_rt.NewMockRevocationNotifier(ctrl),
+			mock_clock.NewMockClock(ctrl),
 			observability.NewNoopTracerFactory(t),
 		),
 	)

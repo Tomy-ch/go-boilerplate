@@ -8,10 +8,13 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/labstack/echo/v5"
+	oapimw "github.com/oapi-codegen/echo-v5-middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -161,6 +164,25 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
 			_, ok := ctxhelper.GetStreamGrant(in.RequestValidationInput.Request.Context())
 			assert.False(t, ok)
+		})
+
+		t.Run("ticketを確かめられないときだけRetry-Afterを添える", func(t *testing.T) {
+			t.Parallel()
+			for cause, want := range map[error]string{
+				apperror.ErrUnavailable:     "5",
+				ucrealtime.ErrTicketInvalid: "",
+			} {
+				v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
+				v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).Return(rt.StreamGrant{}, cause)
+				in := newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true)
+				rec := httptest.NewRecorder()
+				c := echo.New().NewContext(in.RequestValidationInput.Request, rec)
+				//nolint:staticcheck // validator が echo.Context を渡すときの key をそのまま使う。
+				ctx := context.WithValue(context.Background(), oapimw.EchoContextKey, c)
+
+				require.ErrorIs(t, New(v).Authenticate(ctx, in), cause)
+				assert.Equal(t, want, rec.Header().Get("Retry-After"))
+			}
 		})
 
 		t.Run("schemeにパラメータ名が無ければ検証せずErrSchemeDeclarationMissing", func(t *testing.T) {

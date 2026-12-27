@@ -33,8 +33,8 @@ type EventLogStore interface {
 
 type StreamTicketStore interface {
     Save(ctx context.Context, ticket StreamTicket) error
-    Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)  // expired ⇒ ok=false
-    Invalidate(ctx context.Context, subject string, destination StreamID) error
+    Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)  // expired or revoked ⇒ ok=false
+    Invalidate(ctx context.Context, revocation TicketRevocation) error            // every ticket issued up to RevokedUntil, saved before or after
 }
 
 type InstanceLeaseStore interface {
@@ -79,6 +79,7 @@ type Notification struct {            // Kind selects which of the two is popula
 | Re-appending the same `EventID` at the same position succeeds; a different `EventID` there is `ErrSequenceConflict` | `EventLogStore.Append` (the outbox relay retries without a special case) |
 | A cursor is only meaningful for the ticket's own `Destination` | `StreamTicket.Destination`; the stream handler compares them |
 | Expiry is decided by the caller's clock (`asOf`), never by the store's clean-up | `StreamTicketStore.Find`, `InstanceLeaseStore.ListExpired` / `AcquireCleanup` |
+| A revocation covers every ticket issued up to `RevokedUntil`, whenever it is saved, and a later call never shortens it | `StreamTicketStore.Invalidate`; `Find` answers `ok=false`, and an error when it cannot tell |
 | A cleanup owner may close only a lease that is still expired — `Heartbeat` leaves `CleanupOwner` untouched, so ownership alone cannot tell a dead instance from one that came back | `InstanceLeaseStore.ReleaseCleanup` re-checks `ExpiredBefore` in the same condition |
 
 `EventLogRetention` (7 days) is defined here because both sides read it — the store to expire items, the
