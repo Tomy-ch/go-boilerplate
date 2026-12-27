@@ -79,7 +79,11 @@ func failureText(err error) string {
 	}
 	var exhausted *retry.MaxAttemptsError
 	if xerrors.As(err, &exhausted) {
-		details = append(details, attemptsText(exhausted))
+		attempts := attemptsText(exhausted)
+		if strings.HasPrefix(err.Error(), identityPrefix) {
+			attempts = "credentials " + attempts
+		}
+		details = append(details, attempts)
 	}
 	if text, ok := causeText(cause); ok || !isAPIError(err) {
 		details = append(details, text)
@@ -139,6 +143,8 @@ func failureStage(err error) (string, error) {
 		last = exhausted.Err
 	}
 	switch {
+	case strings.HasPrefix(err.Error(), identityPrefix):
+		return "credentials", err
 	case strings.HasPrefix(last.Error(), identityPrefix):
 		return "credentials", last
 	case xerrors.As(err, &serialize) && serialize.Err != nil:

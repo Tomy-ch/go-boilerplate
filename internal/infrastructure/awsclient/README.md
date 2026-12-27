@@ -79,7 +79,8 @@ recorded in
 - service and operation, HTTP status, error code, request ID
 - the stage that failed, the number of attempts when all of them were used, and the kind of the transport failure
 
-The error code and the request ID are shown only when they have the shape of one (`SafeToken`), and as `invalid` otherwise. The
+The error code and the request ID are shown only when they have the shape of one (`SafeToken`), and as `invalid` otherwise.
+A request ID that the response does not carry is left out. The
 description that the service returned is not shown; look it up on the AWS side with the request ID.
 
 Every adapter passes the errors of the SDK through `SafeError` where it normalizes them.

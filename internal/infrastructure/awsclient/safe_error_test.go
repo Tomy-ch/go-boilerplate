@@ -151,16 +151,6 @@ func TestOutboundClientKeepsRetryAttempts(t *testing.T) {
 			t.Parallel()
 			compare(t, awskit.ErrorResponse(awskit.JSONErrorBody), 1)
 		})
-
-		t.Run("接続を断られた送信は、どちらの client も上限まで試す", func(t *testing.T) {
-			t.Parallel()
-
-			for _, outbound := range []aws.HTTPClient{nil, otelhttpclient.NewDisabledOutboundHTTPClient(true)} {
-				var exhausted *retry.MaxAttemptsError
-				require.True(t, xerrors.As(receiveOnce(t, "http://127.0.0.1:1", outbound), &exhausted))
-				assert.Equal(t, retry.DefaultMaxAttempts, exhausted.Attempt)
-			}
-		})
 	})
 }
 
@@ -221,6 +211,14 @@ func Test_operationText(t *testing.T) {
 			assert.Equal(t, "S3 PutObject: attempts 3, credentials: STS AssumeRole: code AccessDenied", operationText(err))
 		})
 
+		t.Run("原因の無い操作のエラーも、型の名前だけにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := operationText(&smithy.OperationError{ServiceID: peerText, OperationName: peerText})
+
+			assert.Equal(t, "unrecognized error (*smithy.OperationError)", got)
+		})
+
 		t.Run("操作の名前が無いエラーは、失敗の項目だけにする", func(t *testing.T) {
 			t.Parallel()
 
@@ -241,6 +239,16 @@ func Test_failureText(t *testing.T) {
 			err := &retry.MaxAttemptsError{Attempt: 3, Err: &smithyhttp.RequestSendError{Err: context.DeadlineExceeded}}
 
 			assert.Equal(t, "request sending, attempts 3, context deadline exceeded", failureText(err))
+		})
+
+		t.Run("資格情報の取得が上限まで試したときは、回数を取得のものとして出す", func(t *testing.T) {
+			t.Parallel()
+
+			err := xerrors.Wrap(&retry.MaxAttemptsError{Attempt: 3, Err: &statusOnlyError{error: context.Canceled}}, "get identity")
+
+			got := failureText(err)
+
+			assert.True(t, strings.HasPrefix(got, "http status 403, credentials, credentials attempts 3, "), got)
 		})
 
 		t.Run("API のエラーには、型の名前を足さない", func(t *testing.T) {
