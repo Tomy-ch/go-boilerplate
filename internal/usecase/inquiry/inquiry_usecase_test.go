@@ -37,6 +37,15 @@ type deps struct {
 	authz     *mock_authz.MockAuthorizer
 }
 
+// txMarkKey は、newPassthroughTx が tx の中の context に付ける印のキーです。
+type txMarkKey struct{}
+
+// txMark は、何本目の tx かと、その tx がまだ終わっていないかを表します。
+type txMark struct {
+	number int
+	active bool
+}
+
 // newTestUsecase は、すべての依存をモックにしたユースケースを組み立てます。
 func newTestUsecase(t *testing.T) (*usecase, deps) {
 	t.Helper()
@@ -61,15 +70,6 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 		authorizer: d.authz,
 		tracer:     observability.NewMockUsecaseLayerTracer(t),
 	}, d
-}
-
-// txMarkKey は、newPassthroughTx が tx の中の context に付ける印のキーです。
-type txMarkKey struct{}
-
-// txMark は、何本目の tx かと、その tx がまだ終わっていないかを表します。
-type txMark struct {
-	number int
-	active bool
 }
 
 // inTx は、終わっていない 1 本目の tx の context だけに一致します。
