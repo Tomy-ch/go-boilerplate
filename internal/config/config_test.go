@@ -787,9 +787,88 @@ func Test_validateDatabaseConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		cfg := mockLoader(t)
-		err := validateDatabaseConfig(cfg.Database)
-		require.NoError(t, err)
+
+		t.Run("既定の設定は通る", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			err := validateDatabaseConfig(cfg.Database)
+			require.NoError(t, err)
+		})
+
+		t.Run("データベース名", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("local は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "local"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("wt4_test は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "wt4_test"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("my-app.db は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "my-app.db"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
+
+		t.Run("文の実行時間の上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("0 は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 0
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("1ms は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
+
+		t.Run("ロック待ちの上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("0 は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 0
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("1ms は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -832,6 +911,118 @@ func Test_validateDatabaseConfig(t *testing.T) {
 
 			err := validateDatabaseConfig(cfg.Database)
 			require.ErrorIs(t, err, ErrInvalidSlowQueryWarnThreshold)
+		})
+
+		t.Run("無効なデータベース名", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("空の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = ""
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("接続 URL の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "postgres://db.invalid/app"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("ユーザー名とホストを含む場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "app@db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("キーと値の形の接続文字列の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "host=db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("エラーの文に設定の値を含まない", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "host=db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+				assert.NotContains(t, err.Error(), "db.invalid")
+			})
+		})
+
+		t.Run("無効な文の実行時間の上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("負の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = -time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+
+			t.Run("1ms 未満の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+
+			t.Run("1ms 未満の端数がある場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 1500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+		})
+
+		t.Run("無効なロック待ちの上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("負の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = -time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
+
+			t.Run("1ms 未満の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
+
+			t.Run("1ms 未満の端数がある場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 1500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
 		})
 	})
 }

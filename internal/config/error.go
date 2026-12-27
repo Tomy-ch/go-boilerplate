@@ -110,6 +110,11 @@ var (
 		errInvalidConfig,
 		fmt.Sprintf("invalid database port range, must be between %d and %d", MinPort, MaxPort),
 	)
+	// ErrInvalidDBName は、データベース名が空か、接続文字列に使う文字を含むことを示すエラーです。
+	ErrInvalidDBName = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database name, DB_NAME must not be empty or contain '/', '@' or '='",
+	)
 	// ErrInvalidDBPingTimeout は、データベースの無効なPingタイムアウトに関するエラーを表します。
 	ErrInvalidDBPingTimeout = xerrors.Wrap(
 		errInvalidConfig,
@@ -119,6 +124,16 @@ var (
 	ErrInvalidSlowQueryWarnThreshold = xerrors.Wrap(
 		errInvalidConfig,
 		"invalid slow query warn threshold, must be greater than or equal to 0",
+	)
+	// ErrInvalidDBStatementTimeout は、StatementTimeout が負か、1ms 未満の端数を持つことを示すエラーです。
+	ErrInvalidDBStatementTimeout = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database statement timeout, must be 0 or a positive whole number of milliseconds",
+	)
+	// ErrInvalidDBLockTimeout は、LockTimeout が負か、1ms 未満の端数を持つことを示すエラーです。
+	ErrInvalidDBLockTimeout = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database lock timeout, must be 0 or a positive whole number of milliseconds",
 	)
 	// ErrInvalidExceedMaxConns は、MinConns が MaxConns を超えていることを示すエラーです。コネクションプールの最小接続数は最大接続数以下でなければなりません。
 	ErrInvalidExceedMaxConns = xerrors.Wrap(

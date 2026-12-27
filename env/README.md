@@ -106,12 +106,12 @@ The application and migrations both connect to PostgreSQL with pgx. The connecti
 |DB_PORT|DB port|int|5432|Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_USER|User|string|postgres|Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PASSWORD|Password|string|postgres-password|Secret management required. Injected at deploy time for `dev` / `stg` / `prd`|
-|DB_NAME|DB name|string|local|Secret management recommended. Per-environment value — `local` uses the development database, and `ci` / `dast` the test database. Injected at deploy time for `dev` / `stg` / `prd`|
+|DB_NAME|DB name|string|local|Database name only, not a connection string: startup fails when the value is empty or contains "/", "@" or "=". Secret management recommended. Per-environment value — `local` uses the development database, and `ci` / `dast` the test database. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_SSL_MODE|SSL setting|string|disable|require recommended in production. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PING_TIMEOUT|Connection check timeout|duration|5s|Per-environment value — `5s` in local, where the database sits on the same compose service so a slow ping means a broken startup and failing fast surfaces it; `30s` in `ci` / `dast`, where many test processes create a pool against one instance at the same moment, so a connect that is merely queued behind the others must not be read as a database that is down — the value is a deliberate margin over that contention, not a budget derived from any other timeout; `10s` from `dev` onward, where a managed database is reached over the network and a transient delay is expected|
 |DB_SLOW_QUERY_WARN_THRESHOLD|Slow query warning threshold|duration|500ms|Code default `500ms`. Integrated with observability|
-|DB_STATEMENT_TIMEOUT|Per-statement execution timeout (`statement_timeout`)|duration|30s|Code default `30s`. SQL-level backstop for queries that ignore ctx; 0 disables|
-|DB_LOCK_TIMEOUT|Lock acquisition wait timeout (`lock_timeout`)|duration|10s|Code default `10s`. Backstop against long lock waits; 0 disables|
+|DB_STATEMENT_TIMEOUT|Per-statement execution timeout (`statement_timeout`)|duration|30s|Code default `30s`. SQL-level backstop for queries that ignore ctx. 0 sends no setting, so the database or role default applies. Startup fails on a negative value or a fraction of a millisecond|
+|DB_LOCK_TIMEOUT|Lock acquisition wait timeout (`lock_timeout`)|duration|10s|Code default `10s`. Backstop against long lock waits. 0 sends no setting, so the database or role default applies. Startup fails on a negative value or a fraction of a millisecond|
 |DB_TX_MAX_RETRIES|Max tx retry attempts on serialization failure / deadlock|int|3|Code default `3`. 0 disables retry (single attempt)|
 |DB_TX_RETRY_BASE_BACKOFF|Initial backoff for tx retry|duration|5ms|Code default `5ms`. Exponential base (×2)|
 |DB_TX_RETRY_MAX_BACKOFF|Max backoff for tx retry|duration|100ms|Code default `100ms`. Upper bound per attempt|

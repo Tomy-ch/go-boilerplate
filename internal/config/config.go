@@ -224,11 +224,20 @@ func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if err := validatePortRange(dbCfg.Port, ErrInvalidDBPortRange); err != nil {
 		return err
 	}
+	if dbCfg.Name == "" || strings.ContainsAny(dbCfg.Name, "/@=") {
+		return ErrInvalidDBName
+	}
 	if dbCfg.PingTimeout <= 0 {
 		return ErrInvalidDBPingTimeout
 	}
 	if dbCfg.SlowQueryWarnThreshold < 0 {
 		return ErrInvalidSlowQueryWarnThreshold
+	}
+	if dbCfg.StatementTimeout < 0 || dbCfg.StatementTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBStatementTimeout
+	}
+	if dbCfg.LockTimeout < 0 || dbCfg.LockTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBLockTimeout
 	}
 	return nil
 }
