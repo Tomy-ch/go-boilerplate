@@ -237,10 +237,10 @@ td.section {
 <p>&#160;</p>
 
 <svg
- viewBox="0.00 0.00 4541.75 4051.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 4047)">
+ viewBox="0.00 0.00 4541.75 4071.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 4067)">
 <title>SchemaCrawler_Diagram</title>
-<polygon fill="white" stroke="none" points="-4,4 -4,-4047 4537.75,-4047 4537.75,4 -4,4"/>
+<polygon fill="white" stroke="none" points="-4,4 -4,-4067 4537.75,-4067 4537.75,4 -4,4"/>
 <!-- campaign_claims_69ef18dc -->
 <g id="node1" class="node">
 <title>campaign_claims_69ef18dc</title>
@@ -1286,111 +1286,113 @@ td.section {
 <!-- outbox_b609f2d3 -->
 <g id="node10" class="node">
 <title>outbox_b609f2d3</title>
-<polygon fill="#e9c2f2" stroke="none" points="3855.12,-3726.5 3855.12,-3747.75 3999.62,-3747.75 3999.62,-3726.5 3855.12,-3726.5"/>
-<text text-anchor="start" x="3857.12" y="-3733.45" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.outbox</text>
-<polygon fill="#e9c2f2" stroke="none" points="3999.62,-3726.5 3999.62,-3747.75 4474.62,-3747.75 4474.62,-3726.5 3999.62,-3726.5"/>
-<text text-anchor="start" x="4427.62" y="-3732.45" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
-<text text-anchor="start" x="3857.12" y="-3711.2" font-family="Helvetica,sans-Serif" font-size="14.00">トランザクショナル outbox（ドメインイベントの信頼 publish）</text>
-<text text-anchor="start" x="3857.12" y="-3690.95" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">id</text>
-<text text-anchor="start" x="3993.12" y="-3689.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3689.95" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
-<text text-anchor="start" x="3993.12" y="-3668.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3668.7" font-family="Helvetica,sans-Serif" font-size="14.00">auto&#45;incremented</text>
-<text text-anchor="start" x="3993.12" y="-3647.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3647.45" font-family="Helvetica,sans-Serif" font-size="14.00">ID</text>
-<text text-anchor="start" x="3857.12" y="-3626.2" font-family="Helvetica,sans-Serif" font-size="14.00">message_id</text>
-<text text-anchor="start" x="3993.12" y="-3626.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3626.2" font-family="Helvetica,sans-Serif" font-size="14.00">uuid not null</text>
-<text text-anchor="start" x="3993.12" y="-3604.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3604.95" font-family="Helvetica,sans-Serif" font-size="14.00">dedup の安定キー（INSERT 時採番、Idempotency&#45;Key へ伝搬）</text>
-<text text-anchor="start" x="3857.12" y="-3583.7" font-family="Helvetica,sans-Serif" font-size="14.00">aggregate_type</text>
-<text text-anchor="start" x="3993.12" y="-3583.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3583.7" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="3993.12" y="-3562.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3561.7" font-family="Helvetica,sans-Serif" font-size="14.00">集約種別（観測・調査用。順序キーではない）</text>
-<text text-anchor="start" x="3857.12" y="-3541.2" font-family="Helvetica,sans-Serif" font-size="14.00">aggregate_id</text>
-<text text-anchor="start" x="3993.12" y="-3541.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3541.2" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="3993.12" y="-3519.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3519.95" font-family="Helvetica,sans-Serif" font-size="14.00">集約ID（観測・調査用。順序キーではない）</text>
-<text text-anchor="start" x="3857.12" y="-3498.7" font-family="Helvetica,sans-Serif" font-size="14.00">event_type</text>
-<text text-anchor="start" x="3993.12" y="-3498.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3498.7" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="3993.12" y="-3477.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3477.45" font-family="Helvetica,sans-Serif" font-size="14.00">イベント種別 + version</text>
-<text text-anchor="start" x="3857.12" y="-3456.2" font-family="Helvetica,sans-Serif" font-size="14.00">payload</text>
-<text text-anchor="start" x="3993.12" y="-3456.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3456.2" font-family="Helvetica,sans-Serif" font-size="14.00">jsonb not null</text>
-<text text-anchor="start" x="3993.12" y="-3434.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3434.95" font-family="Helvetica,sans-Serif" font-size="14.00">ペイロード（snapshot + version の収束可能な自己完結ペイロード）</text>
-<text text-anchor="start" x="3857.12" y="-3413.7" font-family="Helvetica,sans-Serif" font-size="14.00">headers</text>
-<text text-anchor="start" x="3993.12" y="-3413.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3413.7" font-family="Helvetica,sans-Serif" font-size="14.00">jsonb not null</text>
-<text text-anchor="start" x="3993.12" y="-3392.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3392.45" font-family="Helvetica,sans-Serif" font-size="14.00">publish 時に伝搬するヘッダ（traceparent 等）</text>
-<text text-anchor="start" x="3857.12" y="-3371.2" font-family="Helvetica,sans-Serif" font-size="14.00">status</text>
-<text text-anchor="start" x="3993.12" y="-3371.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3371.2" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="3993.12" y="-3349.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3349.95" font-family="Helvetica,sans-Serif" font-size="14.00">状態（pending / published / dead）</text>
-<text text-anchor="start" x="3857.12" y="-3328.7" font-family="Helvetica,sans-Serif" font-size="14.00">attempts</text>
-<text text-anchor="start" x="3993.12" y="-3328.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3328.7" font-family="Helvetica,sans-Serif" font-size="14.00">int4 not null</text>
-<text text-anchor="start" x="3993.12" y="-3307.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3307.45" font-family="Helvetica,sans-Serif" font-size="14.00">publish 試行回数</text>
-<text text-anchor="start" x="3857.12" y="-3286.2" font-family="Helvetica,sans-Serif" font-size="14.00">last_error</text>
-<text text-anchor="start" x="3993.12" y="-3286.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3286.2" font-family="Helvetica,sans-Serif" font-size="14.00">text</text>
-<text text-anchor="start" x="3993.12" y="-3264.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3264.95" font-family="Helvetica,sans-Serif" font-size="14.00">直近の publish 失敗理由</text>
-<text text-anchor="start" x="3857.12" y="-3243.7" font-family="Helvetica,sans-Serif" font-size="14.00">created_at</text>
-<text text-anchor="start" x="3993.12" y="-3243.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3243.7" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz not null</text>
-<text text-anchor="start" x="3993.12" y="-3222.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3221.7" font-family="Helvetica,sans-Serif" font-size="14.00">作成日時</text>
-<text text-anchor="start" x="3857.12" y="-3201.2" font-family="Helvetica,sans-Serif" font-size="14.00">published_at</text>
-<text text-anchor="start" x="3993.12" y="-3201.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3201.2" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz</text>
-<text text-anchor="start" x="3993.12" y="-3179.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3179.95" font-family="Helvetica,sans-Serif" font-size="14.00">publish 完了日時（published 遷移時刻）</text>
-<text text-anchor="start" x="3857.12" y="-3158.7" font-family="Helvetica,sans-Serif" font-size="14.00">delivery_channel</text>
-<text text-anchor="start" x="3993.12" y="-3158.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3158.7" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="3993.12" y="-3137.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3137.45" font-family="Helvetica,sans-Serif" font-size="14.00">配送チャネル（http / realtime）。relay は 1 チャネルのみを claim する</text>
-<text text-anchor="start" x="3857.12" y="-3116.2" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_key</text>
-<text text-anchor="start" x="3993.12" y="-3116.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3116.2" font-family="Helvetica,sans-Serif" font-size="14.00">text</text>
-<text text-anchor="start" x="3993.12" y="-3094.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3094.95" font-family="Helvetica,sans-Serif" font-size="14.00">順序保証の単位（ストリーム）。順序を持たないチャネルは NULL</text>
-<text text-anchor="start" x="3857.12" y="-3073.7" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_sequence</text>
-<text text-anchor="start" x="3993.12" y="-3073.7" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3073.7" font-family="Helvetica,sans-Serif" font-size="14.00">int8</text>
-<text text-anchor="start" x="3993.12" y="-3052.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3052.45" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_key 内の位置。順序を持たないチャネルは NULL</text>
-<text text-anchor="start" x="3857.12" y="-3031.2" font-family="Helvetica,sans-Serif" font-size="14.00">next_attempt_at</text>
-<text text-anchor="start" x="3993.12" y="-3031.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3031.2" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz not null</text>
-<text text-anchor="start" x="3993.12" y="-3009.95" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4001.62" y="-3009.95" font-family="Helvetica,sans-Serif" font-size="14.00">次に claim してよい時刻（再試行のバックオフ）</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2982.75 3855.12,-3004 4474.62,-3004 4474.62,-2982.75 3855.12,-2982.75"/>
-<text text-anchor="start" x="3857.12" y="-2988.7" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_id_primary (id) [unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2961.5 3855.12,-2982.75 4474.62,-2982.75 4474.62,-2961.5 3855.12,-2961.5"/>
-<text text-anchor="start" x="3857.12" y="-2967.45" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_message_id_unique (message_id) [unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2940.25 3855.12,-2961.5 4474.62,-2961.5 4474.62,-2940.25 3855.12,-2940.25"/>
-<text text-anchor="start" x="3857.12" y="-2946.2" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_ordering_unique_idx (ordering_key, ordering_sequence) [unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2919 3855.12,-2940.25 4474.62,-2940.25 4474.62,-2919 3855.12,-2919"/>
-<text text-anchor="start" x="3857.12" y="-2924.95" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_dead_idx (id) [non&#45;unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2897.75 3855.12,-2919 4474.62,-2919 4474.62,-2897.75 3855.12,-2897.75"/>
-<text text-anchor="start" x="3857.12" y="-2903.7" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_ordering_head_idx (ordering_key, ordering_sequence) [non&#45;unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2876.5 3855.12,-2897.75 4474.62,-2897.75 4474.62,-2876.5 3855.12,-2876.5"/>
-<text text-anchor="start" x="3857.12" y="-2882.45" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_pending_claim_idx (delivery_channel, id) [non&#45;unique index]</text>
-<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2855.25 3855.12,-2876.5 4474.62,-2876.5 4474.62,-2855.25 3855.12,-2855.25"/>
-<text text-anchor="start" x="3857.12" y="-2861.2" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_published_gc_idx (published_at) [non&#45;unique index]</text>
-<polygon fill="#888888" stroke="#888888" points="3854.12,-3004 3854.12,-3004 3991.12,-3004 3991.12,-3004 3854.12,-3004"/>
-<polygon fill="#888888" stroke="#888888" points="3991.12,-3004 3991.12,-3004 3999.62,-3004 3999.62,-3004 3991.12,-3004"/>
-<polygon fill="#888888" stroke="#888888" points="3999.62,-3004 3999.62,-3004 4475.62,-3004 4475.62,-3004 3999.62,-3004"/>
-<polygon fill="none" stroke="#888888" points="3854.12,-2854.25 3854.12,-3748.75 4475.62,-3748.75 4475.62,-2854.25 3854.12,-2854.25"/>
+<polygon fill="#e9c2f2" stroke="none" points="3855.12,-3747.12 3855.12,-3768.38 3999.62,-3768.38 3999.62,-3747.12 3855.12,-3747.12"/>
+<text text-anchor="start" x="3857.12" y="-3754.07" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.outbox</text>
+<polygon fill="#e9c2f2" stroke="none" points="3999.62,-3747.12 3999.62,-3768.38 4474.62,-3768.38 4474.62,-3747.12 3999.62,-3747.12"/>
+<text text-anchor="start" x="4427.62" y="-3753.07" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
+<text text-anchor="start" x="3857.12" y="-3731.82" font-family="Helvetica,sans-Serif" font-size="14.00">トランザクショナル outbox（ドメインイベントの信頼 publish）</text>
+<text text-anchor="start" x="3857.12" y="-3711.57" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">id</text>
+<text text-anchor="start" x="3993.12" y="-3710.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3710.57" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
+<text text-anchor="start" x="3993.12" y="-3689.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3689.32" font-family="Helvetica,sans-Serif" font-size="14.00">auto&#45;incremented</text>
+<text text-anchor="start" x="3993.12" y="-3668.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3668.07" font-family="Helvetica,sans-Serif" font-size="14.00">ID</text>
+<text text-anchor="start" x="3857.12" y="-3646.82" font-family="Helvetica,sans-Serif" font-size="14.00">message_id</text>
+<text text-anchor="start" x="3993.12" y="-3646.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3646.82" font-family="Helvetica,sans-Serif" font-size="14.00">uuid not null</text>
+<text text-anchor="start" x="3993.12" y="-3625.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3625.57" font-family="Helvetica,sans-Serif" font-size="14.00">dedup の安定キー（INSERT 時採番、Idempotency&#45;Key へ伝搬）</text>
+<text text-anchor="start" x="3857.12" y="-3604.32" font-family="Helvetica,sans-Serif" font-size="14.00">aggregate_type</text>
+<text text-anchor="start" x="3993.12" y="-3604.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3604.32" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="3993.12" y="-3583.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3582.32" font-family="Helvetica,sans-Serif" font-size="14.00">集約種別（観測・調査用。順序キーではない）</text>
+<text text-anchor="start" x="3857.12" y="-3561.82" font-family="Helvetica,sans-Serif" font-size="14.00">aggregate_id</text>
+<text text-anchor="start" x="3993.12" y="-3561.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3561.82" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="3993.12" y="-3540.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3540.57" font-family="Helvetica,sans-Serif" font-size="14.00">集約ID（観測・調査用。順序キーではない）</text>
+<text text-anchor="start" x="3857.12" y="-3519.32" font-family="Helvetica,sans-Serif" font-size="14.00">event_type</text>
+<text text-anchor="start" x="3993.12" y="-3519.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3519.32" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="3993.12" y="-3498.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3498.07" font-family="Helvetica,sans-Serif" font-size="14.00">イベント種別 + version</text>
+<text text-anchor="start" x="3857.12" y="-3476.82" font-family="Helvetica,sans-Serif" font-size="14.00">payload</text>
+<text text-anchor="start" x="3993.12" y="-3476.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3476.82" font-family="Helvetica,sans-Serif" font-size="14.00">jsonb not null</text>
+<text text-anchor="start" x="3993.12" y="-3455.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3455.57" font-family="Helvetica,sans-Serif" font-size="14.00">ペイロード（snapshot + version の収束可能な自己完結ペイロード）</text>
+<text text-anchor="start" x="3857.12" y="-3434.32" font-family="Helvetica,sans-Serif" font-size="14.00">headers</text>
+<text text-anchor="start" x="3993.12" y="-3434.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3434.32" font-family="Helvetica,sans-Serif" font-size="14.00">jsonb not null</text>
+<text text-anchor="start" x="3993.12" y="-3413.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3413.07" font-family="Helvetica,sans-Serif" font-size="14.00">publish 時に伝搬するヘッダ（traceparent 等）</text>
+<text text-anchor="start" x="3857.12" y="-3391.82" font-family="Helvetica,sans-Serif" font-size="14.00">status</text>
+<text text-anchor="start" x="3993.12" y="-3391.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3391.82" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="3993.12" y="-3370.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3370.57" font-family="Helvetica,sans-Serif" font-size="14.00">状態（pending / published / dead）</text>
+<text text-anchor="start" x="3857.12" y="-3349.32" font-family="Helvetica,sans-Serif" font-size="14.00">attempts</text>
+<text text-anchor="start" x="3993.12" y="-3349.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3349.32" font-family="Helvetica,sans-Serif" font-size="14.00">int4 not null</text>
+<text text-anchor="start" x="3993.12" y="-3328.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3328.07" font-family="Helvetica,sans-Serif" font-size="14.00">publish 試行回数</text>
+<text text-anchor="start" x="3857.12" y="-3306.82" font-family="Helvetica,sans-Serif" font-size="14.00">last_error</text>
+<text text-anchor="start" x="3993.12" y="-3306.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3306.82" font-family="Helvetica,sans-Serif" font-size="14.00">text</text>
+<text text-anchor="start" x="3993.12" y="-3285.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3285.57" font-family="Helvetica,sans-Serif" font-size="14.00">直近の publish 失敗理由</text>
+<text text-anchor="start" x="3857.12" y="-3264.32" font-family="Helvetica,sans-Serif" font-size="14.00">created_at</text>
+<text text-anchor="start" x="3993.12" y="-3264.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3264.32" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz not null</text>
+<text text-anchor="start" x="3993.12" y="-3243.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3242.32" font-family="Helvetica,sans-Serif" font-size="14.00">作成日時</text>
+<text text-anchor="start" x="3857.12" y="-3221.82" font-family="Helvetica,sans-Serif" font-size="14.00">published_at</text>
+<text text-anchor="start" x="3993.12" y="-3221.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3221.82" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz</text>
+<text text-anchor="start" x="3993.12" y="-3200.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3200.57" font-family="Helvetica,sans-Serif" font-size="14.00">publish 完了日時（published 遷移時刻）</text>
+<text text-anchor="start" x="3857.12" y="-3179.32" font-family="Helvetica,sans-Serif" font-size="14.00">delivery_channel</text>
+<text text-anchor="start" x="3993.12" y="-3179.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3179.32" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="3993.12" y="-3158.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3158.07" font-family="Helvetica,sans-Serif" font-size="14.00">配送チャネル（http / realtime）。relay は 1 チャネルのみを claim する</text>
+<text text-anchor="start" x="3857.12" y="-3136.82" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_key</text>
+<text text-anchor="start" x="3993.12" y="-3136.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3136.82" font-family="Helvetica,sans-Serif" font-size="14.00">text</text>
+<text text-anchor="start" x="3993.12" y="-3115.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3115.57" font-family="Helvetica,sans-Serif" font-size="14.00">順序保証の単位（ストリーム）。順序を持たないチャネルは NULL</text>
+<text text-anchor="start" x="3857.12" y="-3094.32" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_sequence</text>
+<text text-anchor="start" x="3993.12" y="-3094.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3094.32" font-family="Helvetica,sans-Serif" font-size="14.00">int8</text>
+<text text-anchor="start" x="3993.12" y="-3073.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3073.07" font-family="Helvetica,sans-Serif" font-size="14.00">ordering_key 内の位置。順序を持たないチャネルは NULL</text>
+<text text-anchor="start" x="3857.12" y="-3051.82" font-family="Helvetica,sans-Serif" font-size="14.00">next_attempt_at</text>
+<text text-anchor="start" x="3993.12" y="-3051.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3051.82" font-family="Helvetica,sans-Serif" font-size="14.00">timestamptz not null</text>
+<text text-anchor="start" x="3993.12" y="-3030.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4001.62" y="-3030.57" font-family="Helvetica,sans-Serif" font-size="14.00">次に claim してよい時刻（再試行のバックオフ）</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-3003.38 3855.12,-3024.62 4474.62,-3024.62 4474.62,-3003.38 3855.12,-3003.38"/>
+<text text-anchor="start" x="3857.12" y="-3009.32" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_id_primary (id) [unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2982.12 3855.12,-3003.38 4474.62,-3003.38 4474.62,-2982.12 3855.12,-2982.12"/>
+<text text-anchor="start" x="3857.12" y="-2988.07" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_message_id_unique (message_id) [unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2960.88 3855.12,-2982.12 4474.62,-2982.12 4474.62,-2960.88 3855.12,-2960.88"/>
+<text text-anchor="start" x="3857.12" y="-2966.82" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_ordering_unique_idx (ordering_key, ordering_sequence) [unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2939.62 3855.12,-2960.88 4474.62,-2960.88 4474.62,-2939.62 3855.12,-2939.62"/>
+<text text-anchor="start" x="3857.12" y="-2945.57" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_dead_idx (id) [non&#45;unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2918.38 3855.12,-2939.62 4474.62,-2939.62 4474.62,-2918.38 3855.12,-2918.38"/>
+<text text-anchor="start" x="3857.12" y="-2924.32" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_ordering_head_idx (ordering_key, ordering_sequence) [non&#45;unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2897.12 3855.12,-2918.38 4474.62,-2918.38 4474.62,-2897.12 3855.12,-2897.12"/>
+<text text-anchor="start" x="3857.12" y="-2903.07" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_pending_claim_idx (delivery_channel, id) [non&#45;unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2875.88 3855.12,-2897.12 4474.62,-2897.12 4474.62,-2875.88 3855.12,-2875.88"/>
+<text text-anchor="start" x="3857.12" y="-2881.82" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_pending_oldest_idx (delivery_channel, created_at) [non&#45;unique index]</text>
+<polygon fill="#f4f4f4" stroke="none" points="3855.12,-2854.62 3855.12,-2875.88 4474.62,-2875.88 4474.62,-2854.62 3855.12,-2854.62"/>
+<text text-anchor="start" x="3857.12" y="-2860.57" font-family="Helvetica,sans-Serif" font-size="14.00">• outbox_published_gc_idx (published_at) [non&#45;unique index]</text>
+<polygon fill="#888888" stroke="#888888" points="3854.12,-3024.62 3854.12,-3024.62 3991.12,-3024.62 3991.12,-3024.62 3854.12,-3024.62"/>
+<polygon fill="#888888" stroke="#888888" points="3991.12,-3024.62 3991.12,-3024.62 3999.62,-3024.62 3999.62,-3024.62 3991.12,-3024.62"/>
+<polygon fill="#888888" stroke="#888888" points="3999.62,-3024.62 3999.62,-3024.62 4475.62,-3024.62 4475.62,-3024.62 3999.62,-3024.62"/>
+<polygon fill="none" stroke="#888888" points="3854.12,-2853.62 3854.12,-3769.38 4475.62,-3769.38 4475.62,-2853.62 3854.12,-2853.62"/>
 </g>
 <!-- prefectures_4fd20434 -->
 <g id="node11" class="node">
@@ -1730,27 +1732,27 @@ td.section {
 <!-- realtime_stream_sequences_4d19523d -->
 <g id="node19" class="node">
 <title>realtime_stream_sequences_4d19523d</title>
-<polygon fill="#e9c2f2" stroke="none" points="3898.5,-3903.62 3898.5,-3924.88 4200.33,-3924.88 4200.33,-3903.62 3898.5,-3903.62"/>
-<text text-anchor="start" x="3900.5" y="-3910.57" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.realtime_stream_sequences</text>
-<polygon fill="#e9c2f2" stroke="none" points="4200.33,-3903.62 4200.33,-3924.88 4431.25,-3924.88 4431.25,-3903.62 4200.33,-3903.62"/>
-<text text-anchor="start" x="4384.25" y="-3909.57" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
-<text text-anchor="start" x="3900.5" y="-3888.32" font-family="Helvetica,sans-Serif" font-size="14.00">ストリーム採番（1 ストリーム 1 行、gap なし単調増加）</text>
-<text text-anchor="start" x="3900.5" y="-3868.07" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">stream_id</text>
-<text text-anchor="start" x="4098.29" y="-3867.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4202.33" y="-3867.07" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
-<text text-anchor="start" x="4098.29" y="-3845.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4202.33" y="-3845.07" font-family="Helvetica,sans-Serif" font-size="14.00">ストリーム識別子</text>
-<text text-anchor="start" x="3900.5" y="-3824.57" font-family="Helvetica,sans-Serif" font-size="14.00">last_sequence</text>
-<text text-anchor="start" x="4098.29" y="-3824.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4202.33" y="-3824.57" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
-<text text-anchor="start" x="4098.29" y="-3803.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4202.33" y="-3803.32" font-family="Helvetica,sans-Serif" font-size="14.00">採番済みの最後の位置（1 起算）</text>
-<polygon fill="#f4f4f4" stroke="none" points="3898.5,-3776.12 3898.5,-3797.38 4431.25,-3797.38 4431.25,-3776.12 3898.5,-3776.12"/>
-<text text-anchor="start" x="3900.5" y="-3782.07" font-family="Helvetica,sans-Serif" font-size="14.00">• realtime_stream_sequences_stream_id_primary (stream_id) [unique index]</text>
-<polygon fill="#888888" stroke="#888888" points="3897.5,-3797.38 3897.5,-3797.38 4096.29,-3797.38 4096.29,-3797.38 3897.5,-3797.38"/>
-<polygon fill="#888888" stroke="#888888" points="4096.29,-3797.38 4096.29,-3797.38 4200.33,-3797.38 4200.33,-3797.38 4096.29,-3797.38"/>
-<polygon fill="#888888" stroke="#888888" points="4200.33,-3797.38 4200.33,-3797.38 4432.25,-3797.38 4432.25,-3797.38 4200.33,-3797.38"/>
-<polygon fill="none" stroke="#888888" points="3897.5,-3775.12 3897.5,-3925.88 4432.25,-3925.88 4432.25,-3775.12 3897.5,-3775.12"/>
+<polygon fill="#e9c2f2" stroke="none" points="3898.5,-3923.62 3898.5,-3944.88 4200.33,-3944.88 4200.33,-3923.62 3898.5,-3923.62"/>
+<text text-anchor="start" x="3900.5" y="-3930.57" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.realtime_stream_sequences</text>
+<polygon fill="#e9c2f2" stroke="none" points="4200.33,-3923.62 4200.33,-3944.88 4431.25,-3944.88 4431.25,-3923.62 4200.33,-3923.62"/>
+<text text-anchor="start" x="4384.25" y="-3929.57" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
+<text text-anchor="start" x="3900.5" y="-3908.32" font-family="Helvetica,sans-Serif" font-size="14.00">ストリーム採番（1 ストリーム 1 行、gap なし単調増加）</text>
+<text text-anchor="start" x="3900.5" y="-3888.07" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">stream_id</text>
+<text text-anchor="start" x="4098.29" y="-3887.07" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4202.33" y="-3887.07" font-family="Helvetica,sans-Serif" font-size="14.00">text not null</text>
+<text text-anchor="start" x="4098.29" y="-3865.82" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4202.33" y="-3865.07" font-family="Helvetica,sans-Serif" font-size="14.00">ストリーム識別子</text>
+<text text-anchor="start" x="3900.5" y="-3844.57" font-family="Helvetica,sans-Serif" font-size="14.00">last_sequence</text>
+<text text-anchor="start" x="4098.29" y="-3844.57" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4202.33" y="-3844.57" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
+<text text-anchor="start" x="4098.29" y="-3823.32" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4202.33" y="-3823.32" font-family="Helvetica,sans-Serif" font-size="14.00">採番済みの最後の位置（1 起算）</text>
+<polygon fill="#f4f4f4" stroke="none" points="3898.5,-3796.12 3898.5,-3817.38 4431.25,-3817.38 4431.25,-3796.12 3898.5,-3796.12"/>
+<text text-anchor="start" x="3900.5" y="-3802.07" font-family="Helvetica,sans-Serif" font-size="14.00">• realtime_stream_sequences_stream_id_primary (stream_id) [unique index]</text>
+<polygon fill="#888888" stroke="#888888" points="3897.5,-3817.38 3897.5,-3817.38 4096.29,-3817.38 4096.29,-3817.38 3897.5,-3817.38"/>
+<polygon fill="#888888" stroke="#888888" points="4096.29,-3817.38 4096.29,-3817.38 4200.33,-3817.38 4200.33,-3817.38 4096.29,-3817.38"/>
+<polygon fill="#888888" stroke="#888888" points="4200.33,-3817.38 4200.33,-3817.38 4432.25,-3817.38 4432.25,-3817.38 4200.33,-3817.38"/>
+<polygon fill="none" stroke="#888888" points="3897.5,-3795.12 3897.5,-3945.88 4432.25,-3945.88 4432.25,-3795.12 3897.5,-3795.12"/>
 </g>
 <!-- roles_f8739dd3 -->
 <g id="node20" class="node">
@@ -1867,22 +1869,22 @@ td.section {
 <!-- schema_migrations_99dc56d9 -->
 <g id="node22" class="node">
 <title>schema_migrations_99dc56d9</title>
-<polygon fill="#e9c2f2" stroke="none" points="3983.25,-4016.75 3983.25,-4038 4234.08,-4038 4234.08,-4016.75 3983.25,-4016.75"/>
-<text text-anchor="start" x="3985.25" y="-4023.7" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.schema_migrations</text>
-<polygon fill="#e9c2f2" stroke="none" points="4234.08,-4016.75 4234.08,-4038 4346.5,-4038 4346.5,-4016.75 4234.08,-4016.75"/>
-<text text-anchor="start" x="4299.5" y="-4022.7" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
-<text text-anchor="start" x="3985.25" y="-4002.45" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">version</text>
-<text text-anchor="start" x="4137.29" y="-4001.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4236.08" y="-4001.45" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
-<text text-anchor="start" x="3985.25" y="-3980.2" font-family="Helvetica,sans-Serif" font-size="14.00">dirty</text>
-<text text-anchor="start" x="4137.29" y="-3980.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
-<text text-anchor="start" x="4236.08" y="-3980.2" font-family="Helvetica,sans-Serif" font-size="14.00">bool not null</text>
-<polygon fill="#f4f4f4" stroke="none" points="3983.25,-3953 3983.25,-3974.25 4346.5,-3974.25 4346.5,-3953 3983.25,-3953"/>
-<text text-anchor="start" x="3985.25" y="-3958.95" font-family="Helvetica,sans-Serif" font-size="14.00">• schema_migrations_pkey (version) [unique index]</text>
-<polygon fill="#888888" stroke="#888888" points="3982.25,-3974.25 3982.25,-3974.25 4135.29,-3974.25 4135.29,-3974.25 3982.25,-3974.25"/>
-<polygon fill="#888888" stroke="#888888" points="4135.29,-3974.25 4135.29,-3974.25 4234.08,-3974.25 4234.08,-3974.25 4135.29,-3974.25"/>
-<polygon fill="#888888" stroke="#888888" points="4234.08,-3974.25 4234.08,-3974.25 4347.5,-3974.25 4347.5,-3974.25 4234.08,-3974.25"/>
-<polygon fill="none" stroke="#888888" points="3982.25,-3952 3982.25,-4039 4347.5,-4039 4347.5,-3952 3982.25,-3952"/>
+<polygon fill="#e9c2f2" stroke="none" points="3983.25,-4036.75 3983.25,-4058 4234.08,-4058 4234.08,-4036.75 3983.25,-4036.75"/>
+<text text-anchor="start" x="3985.25" y="-4043.7" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">public.schema_migrations</text>
+<polygon fill="#e9c2f2" stroke="none" points="4234.08,-4036.75 4234.08,-4058 4346.5,-4058 4346.5,-4036.75 4234.08,-4036.75"/>
+<text text-anchor="start" x="4299.5" y="-4042.7" font-family="Helvetica,sans-Serif" font-size="14.00">[table]</text>
+<text text-anchor="start" x="3985.25" y="-4022.45" font-family="Helvetica,sans-Serif" font-weight="bold" font-style="italic" font-size="14.00">version</text>
+<text text-anchor="start" x="4137.29" y="-4021.45" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4236.08" y="-4021.45" font-family="Helvetica,sans-Serif" font-size="14.00">int8 not null</text>
+<text text-anchor="start" x="3985.25" y="-4000.2" font-family="Helvetica,sans-Serif" font-size="14.00">dirty</text>
+<text text-anchor="start" x="4137.29" y="-4000.2" font-family="Helvetica,sans-Serif" font-size="14.00"> </text>
+<text text-anchor="start" x="4236.08" y="-4000.2" font-family="Helvetica,sans-Serif" font-size="14.00">bool not null</text>
+<polygon fill="#f4f4f4" stroke="none" points="3983.25,-3973 3983.25,-3994.25 4346.5,-3994.25 4346.5,-3973 3983.25,-3973"/>
+<text text-anchor="start" x="3985.25" y="-3978.95" font-family="Helvetica,sans-Serif" font-size="14.00">• schema_migrations_pkey (version) [unique index]</text>
+<polygon fill="#888888" stroke="#888888" points="3982.25,-3994.25 3982.25,-3994.25 4135.29,-3994.25 4135.29,-3994.25 3982.25,-3994.25"/>
+<polygon fill="#888888" stroke="#888888" points="4135.29,-3994.25 4135.29,-3994.25 4234.08,-3994.25 4234.08,-3994.25 4135.29,-3994.25"/>
+<polygon fill="#888888" stroke="#888888" points="4234.08,-3994.25 4234.08,-3994.25 4347.5,-3994.25 4347.5,-3994.25 4234.08,-3994.25"/>
+<polygon fill="none" stroke="#888888" points="3982.25,-3972 3982.25,-4059 4347.5,-4059 4347.5,-3972 3982.25,-3972"/>
 </g>
 <!-- user_identities_e11cc5e6 -->
 <g id="node23" class="node">
@@ -4812,6 +4814,30 @@ td.section {
 	<tr>
 		<td class='spacer'></td>
 		<td class='minwidth'>id</td>
+		<td class='minwidth'>ascending</td>
+	</tr>
+	<tr>
+		<td colspan='2' class='name'></td>
+		<td class='description right'>[filter condition]</td>
+	</tr>
+	<tr>
+		<td colspan='3' class='definition'>(status = 'pending'::text)</td>
+	</tr>
+	<tr>
+		<td colspan='3'></td>
+	</tr>
+	<tr>
+		<td colspan='2' class='name'>outbox_pending_oldest_idx</td>
+		<td class='description right'>[non-unique index]</td>
+	</tr>
+	<tr>
+		<td class='spacer'></td>
+		<td class='minwidth'>delivery_channel</td>
+		<td class='minwidth'>ascending</td>
+	</tr>
+	<tr>
+		<td class='spacer'></td>
+		<td class='minwidth'>created_at</td>
 		<td class='minwidth'>ascending</td>
 	</tr>
 	<tr>
