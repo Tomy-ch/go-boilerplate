@@ -118,6 +118,18 @@ exclusion ADR は `setup-review` タグを持ち、リポジトリセットア�
 
 **これは継承されない。** テンプレートから作られたプロジェクトには、各辺の向こう側に実在の相手方がおり、その組織的事実は誰かが確かめに行ける。そこで `未確定` のまま置かれた辺は正しい終着状態ではなく、まだ誰も尋ねていない問いである。
 
+## 上流である間だけ違う設定
+
+ここにあるのは、文書の論拠ではなく、セットアップが置き換える値である。
+
+### CI Gate が結果を読まずに成功する
+
+テンプレートから作られたプロジェクトは、[ADR-0116 (declared-ci-gate)](../adr/0116-declared-ci-gate.ja.md) が決めたとおり、宣言した検査を待つ必須の `ci-gate` を受け取る。**ここでは、このジョブはすぐ成功する。** このリポジトリでは多くの pull request が同時に開いていて、待っている gate の 1 つずつが、ほかの検査に使える runner を占有するためである。
+
+判定は merge する人へ移る。`make ci-verdict PR=<番号>` が gate の規則を 1 回だけ当てはめ、判定した head を出すので、それを `gh pr merge --match-head-commit` に渡す。その代わり、**検査が失敗した pull request を GitHub は止めなくなる。** 止めるのはこのコマンドだけである。
+
+違いを作る行には `setup-localize` の印があり、セットアップがこの検査を必須にする前に、`make setup-verify` が取り除く。
+
 ## セットアップ後に適用されるもの
 
 このファイルが消えた後は、[`docs/adr/README.md`](../adr/README.ja.md) がそのまま規約の全体であり、例外は付かない。ADR は不変の記録であり、変わった決定は新しい `accepted` な ADR で置き換え、古いものは `superseded` とする。それが [MADR](https://adr.github.io/madr/) の定義する ADR の形であり、[ADR-0000](../adr/0000-record-architecture-decisions.ja.md) が決定した内容である。

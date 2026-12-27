@@ -235,6 +235,11 @@ curl http://localhost:8080/ready
 check を適用する前に、宣言した各 context が PR で正常に報告されたことを確認してください。未報告の
 context を GitHub が待ち続けるとマージが止まります。
 
+`ci-gate` がほかの検査を待つことも確認してください。その PR で、`ci-gate` の要約にほかの検査が並んで
+いれば待っています。テンプレートの gate は結果を読まずに成功する形で配られ、`make setup-verify` が待つ形に
+変えます。`.github/workflows/ci-gate.yaml` に `READ_RESULTS` が残っていれば、その手順がまだです。
+そのまま必須にしても、何も守りません。
+
 ### required status check を入れる前に auto-PR 用の App を登録する
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。

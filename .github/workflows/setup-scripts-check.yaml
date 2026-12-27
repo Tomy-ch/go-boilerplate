@@ -152,6 +152,16 @@ jobs:
       - name: Verify localization and self-destruct
         run: make setup-verify
 
+      - name: Verify CI Gate reads the results
+        run: |
+          set -euo pipefail
+          gate=.github/workflows/ci-gate.yaml
+          grep -qF 'run: go run ./scripts/workflow/pr-checks gate' "$gate"
+          if grep -nE 'READ_RESULTS|^[[:space:]]+(- )?if:|setup-localize' "$gate"; then
+            echo "FAIL: CI Gate can still pass without reading the results"
+            exit 1
+          fi
+
       # The localization tools are one-shot: re-applying them to an already-localized repository
       # is wrong (replace-codeowners rewrites every rule's owner to one value). Leaving them
       # behind is what the self-destruct exists to prevent, so a path left un-removed has to fail
