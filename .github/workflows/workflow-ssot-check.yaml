@@ -115,7 +115,7 @@ jobs:
 
           exit 0
 
-      # Conditioned on the setup, not on the egress check, so that a failure there hides nothing.
+      # Keep this check runnable after the egress check fails or times out.
       - name: Check actions are pinned
         id: pin
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -142,8 +142,8 @@ jobs:
         if: always()
         shell: bash
         env:
-          EGRESS: ${{ steps.egress.outputs.status || 'failure' }}
-          PIN_ACTIONS: ${{ steps.pin.outputs.status || 'failure' }}
+          EGRESS: ${{ steps.egress.outputs.status || 'no result' }}
+          PIN_ACTIONS: ${{ steps.pin.outputs.status || 'no result' }}
         run: |
           {
             echo '| Check | Result |'
