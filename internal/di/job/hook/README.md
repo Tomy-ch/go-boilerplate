@@ -24,7 +24,7 @@ flowchart TB
 2. If `done == nil`: logs and triggers `sd.Shutdown()`
 3. Otherwise: executes `runner.Run(jobCtx, name, args)` in a goroutine, sends result to `done`, then calls `sd.Shutdown()`
 
-`jobCtx` is the run context supplied by `SupervisedRunner`: derived from `context.Background()` (so it is not affected by the start context being cancelled after `OnStart`) and **cancelled on `OnStop`**. This is what makes `--timeout` and signals work: when the CLI exceeds the timeout or receives SIGINT / SIGTERM and calls `app.Stop`, `OnStop` cancels `jobCtx`, interrupting the in-flight job (e.g. a long DB query). See `lifecycle/README.md` (SupervisedRunner).
+`jobCtx` is the run context supplied by `SupervisedRunner`: derived from `context.Background()` (so it is not affected by the start context being cancelled after `OnStart`) and **cancelled on `OnStop`**. This is what makes `--timeout` and signals work: when the CLI exceeds the timeout or receives SIGINT / SIGTERM and calls `app.Stop`, `OnStop` cancels `jobCtx` and waits within the grace; a job that observes the context (e.g. a long DB query) stops. See `lifecycle/README.md` (SupervisedRunner).
 
 ## Usage Flow
 
@@ -42,4 +42,4 @@ err := <-done
 - `state.Set(name, args, done)` must be called before application startup
 - Job execution starts asynchronously in a separate goroutine
 - The `done` channel is closed by the hook side (callers should not close it)
-- `shutdowner.Shutdown()` only signals completion to Fx; the CLI calls `app.Stop` once it receives the result or stops waiting
+- `shutdowner.Shutdown()` only notifies Fx; the CLI calls `app.Stop` once it receives the result or stops waiting

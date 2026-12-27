@@ -155,11 +155,13 @@ func Test_runJob(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				time.AfterFunc(time.Minute, cancel)
+				startedAt := time.Now()
 				stop := &recordingStop{}
 
 				err := runJob(ctx, "j", nil, -time.Second, testGrace, makeStart(make(chan error)), stop.fn())
 
 				require.ErrorIs(t, err, context.Canceled)
+				assert.Equal(t, time.Minute, time.Since(startedAt))
 			})
 		})
 
