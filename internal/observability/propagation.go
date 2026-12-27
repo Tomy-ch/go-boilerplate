@@ -15,19 +15,6 @@ const maxTraceStateBytes = 512
 // traceContextPropagator は、traceparent/tracestate のみを伝搬する propagator です（Baggage を含まない）。
 var traceContextPropagator propagation.TextMapPropagator = propagation.TraceContext{}
 
-// mapCarrier は、map[string]string を propagation のキャリアとして扱うアダプタです。
-type mapCarrier map[string]string
-
-func (c mapCarrier) Get(key string) string { return c[key] }
-func (c mapCarrier) Set(key, value string) { c[key] = value }
-func (c mapCarrier) Keys() []string {
-	keys := make([]string, 0, len(c))
-	for k := range c {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
 // ExtractFromCarrier は、attrs（traceparent 等）からグローバル伝播器で trace context を継続します。
 // producer → consumer → handler を 1 trace に繋ぐための公開ヘルパです。
 func ExtractFromCarrier(ctx context.Context, attrs map[string]string) context.Context {
@@ -39,7 +26,7 @@ func extractFromCarrier(ctx context.Context, attrs map[string]string, prop propa
 	if len(attrs) == 0 {
 		return ctx
 	}
-	return prop.Extract(ctx, mapCarrier(attrs))
+	return prop.Extract(ctx, propagation.MapCarrier(attrs))
 }
 
 // TraceContextFromCarrier は、attrs から trace context の項目だけを取り出した carrier を返します。
@@ -79,5 +66,5 @@ func injectToCarrier(ctx context.Context, attrs map[string]string, prop propagat
 	if attrs == nil {
 		return
 	}
-	prop.Inject(ctx, mapCarrier(attrs))
+	prop.Inject(ctx, propagation.MapCarrier(attrs))
 }

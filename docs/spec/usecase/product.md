@@ -490,6 +490,10 @@ notes:
     - カートの明細は取り除かない。以降の取得で discontinued の issue が立ち、理由が利用者に残る
     - クーポンの受給対象は実行時点で明細を保持していた確定済みユーザーのみ。ゲストと退会済み、および
       実行後に投入した利用者は対象外
+    - 期限切れのカートは影響件数に数えず、所有者も受給対象にしない。判定は Cart.IsExpired と同じ境界
+      （期限ちょうどは有効）で、基準は操作の開始時に取った時刻（発行日時と同じ値）。商品のロックを
+      待つ間に期限を迎えたカートは有効として扱う
+    - 影響カート数と受給者は同じ時点の明細から求める（AffectedUserCount <= AffectedCartCount）
     - 適用範囲は廃番商品のカテゴリで固定される
   errors:
     - 非 admin: 403
@@ -508,12 +512,15 @@ notes:
   calls:
     - authz.Authorize             # ActionProductDiscontinue（実行と同じ権限で守る）
     - product.Repository.FindByID
+    - clock.Now                   # カートの期限切れを判定する時刻
     - query.DiscontinueImpactQueryService.EstimateDiscontinueImpact
   behavior: |
     廃番にした場合の影響を実行前に件数で返す。行をロックしないため、返した値は実行時の件数と一致する
     保証を持たない。商品の存在は見積もりの前に確かめる（存在しない商品の影響は 0 件ではなく引けない）。
   invariants:
-    - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）
+    - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）。2 つの件数は同じ時点の
+      明細から求める
+    - 期限切れのカートの扱いと境界は DiscontinueProduct と同じ
   errors:
     - 非 admin: 403
     - 未存在: 404

@@ -13,26 +13,47 @@ import (
 	uuid "go-boilerplate/pkg/uuid"
 )
 
-const countDiscontinueImpactCarts = `-- name: CountDiscontinueImpactCarts :one
-SELECT COUNT(*)
+const countDiscontinueImpactCartsAndUsers = `-- name: CountDiscontinueImpactCartsAndUsers :one
+SELECT
+    COUNT(*) AS affected_cart_count,
+    COUNT(u.id) AS affected_user_count
 FROM cart_items AS ci
+INNER JOIN carts AS c ON ci.cart_id = c.id
+LEFT JOIN users AS u ON c.user_id = u.id AND u.deleted_at IS NULL
 WHERE ci.product_id = $1
+    AND c.expires_at >= $2
 `
 
-// === source: database/dml/query_service/product/count_discontinue_impact_carts.sql ===
-// 廃番の影響を受けるカートの件数を返す。ゲストのカートも数える。
-// 実行側の CountDiscontinueAffectedCarts と同じ条件を持つ。片方だけを変えてはならない
-// （見積もりと実行が食い違うと、押す前に見せた数字の意味が失われる）。
-// 見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
+type CountDiscontinueImpactCartsAndUsersParams struct {
+	ProductID uuid.UUID
+	Now       time.Time
+}
+
+type CountDiscontinueImpactCartsAndUsersRow struct {
+	AffectedCartCount int64
+	AffectedUserCount int64
+}
+
+// === source: database/dml/query_service/product/count_discontinue_impact_carts_and_users.sql ===
+// 廃番の影響を受けるカートの件数と、クーポンの受給対象になる確定済みユーザーの数を返す。
+// 1 文で数えるのは、2 つの件数を同じ時点の明細から求めるため。分けると、間に入った明細で受給者数が
+// カート数を上回り得る。
+// 実行側の SelectDiscontinueAffectedCarts と同じ条件を持つ。片方だけを変えてはならない。
+// 期限切れを決めるのは Cart.IsExpired で、expires_at の条件はその否定の実行形である。
 //
-//	SELECT COUNT(*)
+//	SELECT
+//	    COUNT(*) AS affected_cart_count,
+//	    COUNT(u.id) AS affected_user_count
 //	FROM cart_items AS ci
+//	INNER JOIN carts AS c ON ci.cart_id = c.id
+//	LEFT JOIN users AS u ON c.user_id = u.id AND u.deleted_at IS NULL
 //	WHERE ci.product_id = $1
-func (q *Queries) CountDiscontinueImpactCarts(ctx context.Context, productID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countDiscontinueImpactCarts, productID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+//	    AND c.expires_at >= $2
+func (q *Queries) CountDiscontinueImpactCartsAndUsers(ctx context.Context, arg *CountDiscontinueImpactCartsAndUsersParams) (*CountDiscontinueImpactCartsAndUsersRow, error) {
+	row := q.db.QueryRow(ctx, countDiscontinueImpactCartsAndUsers, arg.ProductID, arg.Now)
+	var i CountDiscontinueImpactCartsAndUsersRow
+	err := row.Scan(&i.AffectedCartCount, &i.AffectedUserCount)
+	return &i, err
 }
 
 const countDiscontinueImpactInProgressPurchases = `-- name: CountDiscontinueImpactInProgressPurchases :one
@@ -63,33 +84,6 @@ type CountDiscontinueImpactInProgressPurchasesParams struct {
 //	    AND NOT (ps.code = ANY($2::SMALLINT[]))
 func (q *Queries) CountDiscontinueImpactInProgressPurchases(ctx context.Context, arg *CountDiscontinueImpactInProgressPurchasesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countDiscontinueImpactInProgressPurchases, arg.ProductID, arg.TerminalStatusCodes)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countDiscontinueImpactUsers = `-- name: CountDiscontinueImpactUsers :one
-SELECT COUNT(DISTINCT c.user_id)
-FROM cart_items AS ci
-INNER JOIN carts AS c ON ci.cart_id = c.id
-INNER JOIN users AS u ON c.user_id = u.id
-WHERE ci.product_id = $1
-    AND u.deleted_at IS NULL
-`
-
-// === source: database/dml/query_service/product/count_discontinue_impact_users.sql ===
-// クーポンの受給対象になる確定済みユーザーの数を返す。
-// 実行側の SelectDiscontinueCouponRecipients と同じ条件を持つ。片方だけを変えてはならない。
-// 除外対象と見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
-//
-//	SELECT COUNT(DISTINCT c.user_id)
-//	FROM cart_items AS ci
-//	INNER JOIN carts AS c ON ci.cart_id = c.id
-//	INNER JOIN users AS u ON c.user_id = u.id
-//	WHERE ci.product_id = $1
-//	    AND u.deleted_at IS NULL
-func (q *Queries) CountDiscontinueImpactUsers(ctx context.Context, productID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countDiscontinueImpactUsers, productID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

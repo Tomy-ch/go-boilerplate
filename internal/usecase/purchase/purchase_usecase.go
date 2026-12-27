@@ -165,6 +165,7 @@ type DeliverPurchaseView struct {
 }
 
 // Usecase は、購入の作成・参照・状態遷移のユースケースを定義します。
+// 支払い・発送・配達・キャンセルの日時は、要求を受けた時刻ではなく、購入の行をロックした後の時刻です。
 type Usecase interface {
 	// CreatePurchase は、明細から購入を作成します。在庫の引当・購入の成立・イベント発行は単一 tx で
 	// 原子的に成立し、売り越しは 409 で成立させません。
@@ -177,7 +178,7 @@ type Usecase interface {
 	// （いずれもゼロ値は絞り込みなし）。
 	GetPurchases(ctx context.Context, authn *auth.Authn, params ListPurchasesParams) (*PurchaseListView, error)
 	// CancelPurchase は、本人の購入をキャンセルし、明細分の在庫を復元します。適用していたクーポンは
-	// 有効期限内なら未使用へ戻し、失効していれば使用済みのまま残します。キャンセル・クーポンの返却・
+	// キャンセルの日時に有効期限内なら未使用へ戻し、失効していれば使用済みのまま残します。キャンセル・クーポンの返却・
 	// 在庫復元・イベント発行は単一 tx で原子的に成立します。他ユーザーの購入・不存在はいずれも存在秘匿のため
 	// NotFound（404）、不正遷移は 409 を返します。
 	CancelPurchase(ctx context.Context, params CancelPurchaseParams) (CancelPurchaseView, error)
@@ -272,7 +273,6 @@ func detailProductIDs(details []purchase.PurchaseDetail) []uuid.UUID {
 }
 
 // newPurchaseDraft は、購入・購入コード・各明細の ID を採番し、ドメイン入力と商品 ID 列を組み立てます。
-// 採番はトランザクションの外で行うため、リトライされても同じ ID が再利用されることはありません。
 func newPurchaseDraft(details []DetailParam) (*purchaseDraft, error) {
 	purchaseID, err := uuid.New()
 	if err != nil {
@@ -368,13 +368,10 @@ func (u *usecase) CancelPurchase(ctx context.Context, params CancelPurchaseParam
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
-	// tx 境界は PayPurchase のコメントを参照。二重キャンセル対策は
-	// docs/spec/usecase/purchase.md § PATCH キャンセル を参照。
+	// 二重キャンセル対策は docs/spec/usecase/purchase.md § PATCH キャンセル を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
-		reread, cerr := u.cancelPurchaseInTx(ctx, params, now)
+		reread, cerr := u.cancelPurchaseInTx(ctx, params)
 		if cerr != nil {
 			return cerr
 		}
@@ -392,16 +389,14 @@ func (u *usecase) PayPurchase(ctx context.Context, params PayPurchaseParams) (Pa
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
-	// この Do が最外 tx（本経路は Idempotency-Key を配線しない）。
 	// 二重支払い対策は docs/spec/usecase/purchase.md § PATCH 支払い を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, params.PurchaseCode)
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
 		if locked.UserID() != params.UserID {
@@ -464,16 +459,14 @@ func (u *usecase) ShipPurchase(
 		return ShipPurchaseView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
-	// tx 境界は PayPurchase のコメントを参照。二重発送対策は
-	// docs/spec/usecase/purchase.md § PATCH 発送 を参照。
+	// 二重発送対策は docs/spec/usecase/purchase.md § PATCH 発送 を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, purchaseCode)
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		domainEvent, serr := locked.Ship(now)
 		if serr != nil {
@@ -531,16 +524,14 @@ func (u *usecase) DeliverPurchase(
 		return DeliverPurchaseView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
-	// tx 境界は PayPurchase のコメントを参照。二重配達対策は
-	// docs/spec/usecase/purchase.md § PATCH 配達完了 を参照。
+	// 二重配達対策は docs/spec/usecase/purchase.md § PATCH 配達完了 を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, purchaseCode)
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		domainEvent, derr := locked.Deliver(now)
 		if derr != nil {
@@ -775,15 +766,13 @@ func (u *usecase) restoreStock(ctx context.Context, details []purchase.PurchaseD
 // cancelPurchaseInTx は、購入キャンセルのトランザクション本体です。
 //
 // ロック順序（購入行 → クーポン行 → 商品行、id 昇順）は docs/spec/usecase/purchase.md の
-// § クーポンの返却（CancelPurchase）を参照。書き込み後は Repository 経由で再検証します
-// （internal/usecase/README.md の Verifying infrastructure against the domain）。
-func (u *usecase) cancelPurchaseInTx(
-	ctx context.Context, params CancelPurchaseParams, now time.Time,
-) (*purchase.Detail, error) {
+// § クーポンの返却（CancelPurchase）を参照。
+func (u *usecase) cancelPurchaseInTx(ctx context.Context, params CancelPurchaseParams) (*purchase.Detail, error) {
 	locked, lerr := u.repo.LockByCode(ctx, params.PurchaseCode)
 	if lerr != nil {
 		return nil, lerr
 	}
+	now := u.clock.Now()
 
 	// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
 	if locked.UserID() != params.UserID {

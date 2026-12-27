@@ -166,7 +166,7 @@ than left implicit:
 - **Product discontinuation — branch 3a, and the instance that reaches it by atomicity.** Discontinuing a
   product unpublishes it and issues a compensating coupon to everyone who was holding it in a cart.
   The recipients are defined by a predicate — a join through `cart_items` to `carts`, excluding
-  withdrawn users — so they cannot be named by identity, cannot be locked, and have no upper bound.
+  withdrawn users and expired carts — so they cannot be named by identity, cannot be locked, and have no upper bound.
   Decomposing the write would mean reconstructing one `Coupon` aggregate per recipient, which is the
   write-side mirror of `docs/design/data-access-pattern.md` §3.3. The requirement that settles it is
   that "coupons handed out while the product is still purchasable" must never be observable: the
