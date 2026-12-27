@@ -610,7 +610,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 | `make ci-verdict PR=<n>` | その pull request に必要な検査がすべて成功しているかを、待たずに 1 回だけ判定し、成功していれば head の SHA を出します。 | GitHub にも作業ツリーにも書き込みません。手元の `gh` のログインを使います。失敗・取り消し・未完了の検査、起動しなかった検査、競合、読む間に動いた head や base があれば失敗します。CI Gate の成功は数えません。未解決の会話、レビュー、GitHub Actions 以外の検査、静的解析の新しい指摘は見ません。 |
 | `make ci-queue [WORKERS=<n>]` | 開いている pull request を CI が始まった順に並べ、今の先頭での状態と実行の本数、最後にリポジトリ全体の順番待ちの件数を出します。`WORKERS` を渡すと、同時に CI を走らせてよい pull request の数（`WORKERS` を 3〜5 に収めた数）と空きも出します。空きが負の数なら、その分だけ超えています。 | 読むだけです。手元の `gh` のログインを使います。状態の意味: `scripts/workflow/README.md`。 |
-| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。`make ci-resume` で再実行するまで、`make ci-verdict` は通りません。 |
+| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。数える検査が取り消されている間、`make ci-verdict` は通りません。 |
 | `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
 
 ### コミットメッセージ Lint 関連
