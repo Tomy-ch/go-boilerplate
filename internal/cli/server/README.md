@@ -29,3 +29,4 @@ serve
 - On SIGINT / SIGTERM the server shuts down gracefully. The process has one stop grace (`APP_SHUTDOWN_TIMEOUT`). It starts when the signal is observed or the serve start hook fails, whichever comes first, and never restarts, so running time does not consume it.
 - A signal during startup does not abort it: startup finishes first, then the server stops. The rest of startup and the shutdown share the grace. A signal that arrives before startup begins ends the process without starting the application.
 - After a failed start, the rollback (started participants, then the remaining fx `OnStop` hooks) runs within the same grace. If it runs out, the returned error contains `context.DeadlineExceeded` and the failures reported until then.
+- The auxiliary metrics server (when present) is stopped before the application itself. It closes in-flight requests instead of waiting for them, so a long profile does not consume the application's grace.
