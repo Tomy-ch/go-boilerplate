@@ -37,6 +37,9 @@ var (
 	testCouponExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 )
 
+// inTxKey は、トランザクションの中で渡された ctx であることを表す印のキーです。
+type inTxKey struct{}
+
 type testDeps struct {
 	campaignRepo *mock_campaign.MockRepository
 	couponRepo   *mock_coupon.MockRepository
@@ -73,9 +76,6 @@ func newTestUsecase(t *testing.T) (*usecase, *testDeps) {
 
 	return u, deps
 }
-
-// inTxKey は、トランザクションの中で渡された ctx であることを表す印のキーです。
-type inTxKey struct{}
 
 func runInMarkedTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return fn(context.WithValue(ctx, inTxKey{}, true))
