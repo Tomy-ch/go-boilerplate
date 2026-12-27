@@ -123,6 +123,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io

@@ -242,8 +242,9 @@ Jobs that need no git credentials after checkout set `persist-credentials: false
   changes structure, filtering assumptions may need revisiting.
 - Secret scans run unconditionally on every PR (no path filter), adding fixed overhead.
 - bullfrog adds a third-party step to every job. Under `block` a destination the allowlist
-  omits fails the job, so a new outbound dependency surfaces as a red build rather than as a
-  warning.
+  omits fails the job only when the client needs it. A tool that treats the host as optional waits
+  for its timeout and carries on, sometimes skipping a check, so the blocked list in the job summary
+  has to be read as well.
 - The jobs that keep sudo can lift the filter, so for them the filter is a guard against
   accidents rather than against a compromised step.
 - TruffleHog's `--results=verified` deliberately drops `unknown` results, so a credential

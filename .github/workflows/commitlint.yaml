@@ -75,6 +75,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # fetch-depth: 0 is required. The default shallow checkout has neither the base branch tip
       # nor the PR's own commits, and both ends of the range resolve to a bad object.

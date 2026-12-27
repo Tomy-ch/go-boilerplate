@@ -15,66 +15,16 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # `Every skill still carries its frontmatter` が検査する。
 
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/**'
-      - 'scripts/lint/**'
-      - 'scripts/lib/reporoot/**'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'docs/portal/manifest.yaml'
-      - '.gitignore'
-      - '.gitleaksignore'
-      - '.graphifyignore'
-      - '.github/egress.toml'
-      - 'sonar-project.properties'
-      - '.agents/closed-loop/skill-meta.yaml'
-      - '.github/workflows/sync-versions-check.yaml'
-      - '.github/workflows/setup-scripts-check.yaml'
-      - 'scripts/docs/portal/**'
-      - 'pkg/exec/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '**/*.md'
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
-      - 'mise.toml'
-      - 'mise.tool.toml'
+      - '.github/release/**'
       - '.github/workflows/doc-language-removal-check.yaml'
       - 'scripts/setup/**'
-      - 'scripts/lint/**'
-      - 'scripts/lib/reporoot/**'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'docs/portal/manifest.yaml'
-      - '.gitignore'
-      - '.gitleaksignore'
-      - '.graphifyignore'
-      - '.github/egress.toml'
-      - 'sonar-project.properties'
-      - '.agents/closed-loop/skill-meta.yaml'
-      - '.github/workflows/sync-versions-check.yaml'
-      - '.github/workflows/setup-scripts-check.yaml'
-      - 'scripts/docs/portal/**'
-      - 'pkg/exec/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '**/*.md'
-      - '.github/settings/checks.json'
-      - 'scripts/workflow/pr-checks/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - '.github/actions/setup-mise/**'
   workflow_dispatch:
 
 permissions:
@@ -155,6 +105,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

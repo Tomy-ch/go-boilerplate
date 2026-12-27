@@ -4,6 +4,15 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 on:
   workflow_dispatch:
   pull_request:
+    paths:
+      - '.github/release/**'
+      - '.github/workflows/setup-scripts-check.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read
@@ -77,6 +86,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,7 +317,7 @@ jobs:
       #
       # The whole step leaves with the sample. It asserts that the remover's directory is still
       # present, which is exactly what stops being true once the remover has run — left behind,
-      # it fails on every pull request in the created project, for a tool that is gone on purpose.
+      # it fails whenever this check runs in the created project, for a tool that is gone on purpose.
       - name: Verify shared modules survive while the sample remover needs them
         run: |
           set -euo pipefail

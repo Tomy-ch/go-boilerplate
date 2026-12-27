@@ -67,6 +67,9 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
+            tuf-repo.github.com
+            releases.astral.sh
             claude.ai
             downloads.claude.ai
             api.anthropic.com
