@@ -374,7 +374,20 @@ func Test_client_attempt(t *testing.T) {
 
 			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
+			require.ErrorIs(t, err, ErrDestinationBlocked)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, resp)
+		})
+
+		t.Run("private 網の可否を書かない Profile は loopback 宛ての接続を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			t.Cleanup(srv.Close)
+
+			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+
+			require.ErrorIs(t, err, ErrDestinationBlocked)
 			assert.Nil(t, resp)
 		})
 
