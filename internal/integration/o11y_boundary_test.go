@@ -64,11 +64,11 @@ var (
 
 type failingBinder struct{}
 
+type exposeDetails struct{}
+
 func (failingBinder) Bind(*echo.Context, any) error {
 	return echo.NewHTTPError(http.StatusBadRequest, "synthetic bind failure")
 }
-
-type exposeDetails struct{}
 
 func (exposeDetails) Allows(*http.Request) bool { return true }
 
