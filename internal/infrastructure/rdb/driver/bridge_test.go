@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 const (
 	bridgeWait  = 20 * time.Second
 	bridgeStuck = 6 * bridgeWait
+	queuedSQL   = "SELECT 'queued'"
 
 	pgErrDivisionByZero = "22012"
 	pgErrInFailedTx     = "25P02"
@@ -36,10 +39,29 @@ type bridgeFixture struct {
 	tx     *sql.Tx
 	bridge *Bridge
 	txErr  func() error
-	sent   *recordingQueryTracer
+	sent   *bridgeTracer
+}
+
+// bridgeTracer は、recordingQueryTracer に加えて、pgx に届いた queuedSQL も数えます。
+type bridgeTracer struct {
+	recordingQueryTracer
+
+	queued atomic.Int64
+}
+
+type queuedResult struct {
+	firstErr, queuedErr error
+	recovered           any
 }
 
 type injectedArg struct{ inject func() error }
+
+func (b *bridgeTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if data.SQL == queuedSQL {
+		b.queued.Add(1)
+	}
+	return b.recordingQueryTracer.TraceQueryStart(ctx, conn, data)
+}
 
 func (a injectedArg) Value() (sqldriver.Value, error) { return "", a.inject() }
 
@@ -69,7 +91,7 @@ func openTracedBridge(t *testing.T) *bridgeFixture {
 		in.Database.Host = "localhost"
 		in.DBConnection.MaxConns = 1
 	})
-	sent := &recordingQueryTracer{}
+	sent := &bridgeTracer{}
 	db, err := NewTracedDB(
 		config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), sent,
 	)
@@ -179,21 +201,31 @@ func waitsForTurn(b *Bridge, done <-chan struct{}) bool {
 	return false
 }
 
-// queuedCall は、1 つ目の呼び出しを引数の変換で止め、2 つ目が順番を待ち始めてから whileQueued を呼び、
-// 1 つ目を leave で抜けさせて、2 つ目のエラーを返します。
-func queuedCall(ctx context.Context, t *testing.T, f *bridgeFixture, whileQueued func(), leave func() error) error {
+// execQueued は、queuedSQL を実行する関数と、その ctx を取り消す関数を返します。
+func execQueued(b *Bridge) (func() error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	return func() error {
+		_, err := b.Exec(ctx, queuedSQL)
+		return err
+	}, cancel
+}
+
+// queuedCall は、1 つ目の呼び出しを引数の変換で止め、queued が順番を待ち始めてから whileQueued を呼び、
+// 1 つ目を leave で抜けさせます。queued の SQL が pgx に届いていないことも確かめます。
+func queuedCall(t *testing.T, f *bridgeFixture, queued func() error, whileQueued func(), leave func() error) queuedResult {
 	t.Helper()
 
-	var secondErr error
-	queued := false
+	var got queuedResult
+	waited := false
 	require.True(t, f.finishes(func() {
 		entered, release := make(chan struct{}), make(chan struct{})
 		first, second := make(chan struct{}), make(chan struct{})
+		var once sync.Once
 		go func() {
 			defer close(first)
-			defer func() { _ = recover() }()
-			_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
-				close(entered)
+			defer func() { got.recovered = recover() }()
+			_, got.firstErr = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
+				once.Do(func() { close(entered) })
 				<-release
 				return leave()
 			}})
@@ -205,16 +237,17 @@ func queuedCall(ctx context.Context, t *testing.T, f *bridgeFixture, whileQueued
 		}
 		go func() {
 			defer close(second)
-			_, secondErr = f.bridge.Exec(ctx, "SELECT 2")
+			got.queuedErr = queued()
 		}()
-		queued = waitsForTurn(f.bridge, second)
+		waited = waitsForTurn(f.bridge, second)
 		whileQueued()
 		close(release)
 		<-first
 		<-second
 	}))
-	require.True(t, queued)
-	return secondErr
+	require.True(t, waited)
+	assert.Zero(t, f.sent.queued.Load())
+	return got
 }
 
 func requireReleased(t *testing.T, f *bridgeFixture) {
@@ -293,20 +326,21 @@ func TestBridge_End(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
+			queued, cancel := execQueued(f.bridge)
+			defer cancel()
 			ended := make(chan struct{})
-			before := f.sent.started.Load()
-			err := queuedCall(context.Background(), t, f, func() {
+			got := queuedCall(t, f, queued, func() {
 				go func() {
 					defer close(ended)
 					f.bridge.End()
 				}()
-				for !f.bridge.ended.Load() {
+				for limit := time.Now().Add(bridgeWait / 2); !f.bridge.ended.Load() && time.Now().Before(limit); {
 					time.Sleep(time.Millisecond)
 				}
 			}, func() error { return nil })
 			require.True(t, f.finishes(func() { <-ended }))
-			require.ErrorIs(t, err, ErrBridgeEnded)
-			assert.Equal(t, before+1, f.sent.started.Load())
+			require.NoError(t, got.firstErr)
+			require.ErrorIs(t, got.queuedErr, ErrBridgeEnded)
 			require.NoError(t, f.tx.Commit())
 		})
 
@@ -471,8 +505,11 @@ func TestBridge_use(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			err := queuedCall(context.Background(), t, f, func() {}, func() error { panic("injected") })
-			require.ErrorIs(t, err, ErrBridgeEnded)
+			queued, cancel := execQueued(f.bridge)
+			defer cancel()
+			got := queuedCall(t, f, queued, func() {}, func() error { panic("injected") })
+			assert.Equal(t, "injected", got.recovered)
+			require.ErrorIs(t, got.queuedErr, ErrBridgeEnded)
 			requireReleased(t, f)
 		})
 
@@ -480,11 +517,14 @@ func TestBridge_use(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			err := queuedCall(context.Background(), t, f, func() {}, func() error {
+			queued, cancel := execQueued(f.bridge)
+			defer cancel()
+			got := queuedCall(t, f, queued, func() {}, func() error {
 				runtime.Goexit()
 				return nil
 			})
-			require.ErrorIs(t, err, ErrBridgeEnded)
+			assert.Nil(t, got.recovered)
+			require.ErrorIs(t, got.queuedErr, ErrBridgeEnded)
 			requireReleased(t, f)
 		})
 
@@ -492,8 +532,12 @@ func TestBridge_use(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			err := queuedCall(context.Background(), t, f, func() {}, func() error { return sqldriver.ErrBadConn })
-			require.ErrorIs(t, err, ErrBridgeEnded)
+			queued, cancel := execQueued(f.bridge)
+			defer cancel()
+			got := queuedCall(t, f, queued, func() {}, func() error { return sqldriver.ErrBadConn })
+			assert.Nil(t, got.recovered)
+			require.ErrorIs(t, got.firstErr, sqldriver.ErrBadConn)
+			require.ErrorIs(t, got.queuedErr, ErrBridgeEnded)
 			requireReleased(t, f)
 		})
 
@@ -501,12 +545,10 @@ func TestBridge_use(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			before := f.sent.started.Load()
-			err := queuedCall(ctx, t, f, cancel, func() error { return nil })
-			require.ErrorIs(t, err, context.Canceled)
-			assert.Equal(t, before+1, f.sent.started.Load())
+			queued, cancel := execQueued(f.bridge)
+			got := queuedCall(t, f, queued, cancel, func() error { return nil })
+			require.NoError(t, got.firstErr)
+			require.ErrorIs(t, got.queuedErr, context.Canceled)
 			require.NoError(t, f.tx.Commit())
 		})
 
@@ -514,16 +556,17 @@ func TestBridge_use(t *testing.T) {
 			t.Parallel()
 
 			f := openTracedBridge(t)
-			ended, cancel := context.WithCancel(context.Background())
+			nested, cancel := execQueued(f.bridge)
 			cancel()
-			var nested error
+			var nestedErr error
 			require.True(t, f.finishes(func() {
 				_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
-					_, nested = f.bridge.Exec(ended, "SELECT 2")
+					nestedErr = nested()
 					return nil
 				}})
 			}))
-			require.ErrorIs(t, nested, context.Canceled)
+			require.ErrorIs(t, nestedErr, context.Canceled)
+			assert.Zero(t, f.sent.queued.Load())
 			require.NoError(t, f.tx.Commit())
 		})
 

@@ -60,7 +60,7 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 	return context.WithValue(ctx, bridgeKey{}, b)
 }
 
-// End は、橋渡しを終わらせ、実行中の呼び出しが終わるのを待ちます。まだ SQL を送っていない呼び出しは、
+// End は、橋渡しを終わらせ、実行中の呼び出しが終わるのを待ちます。順番を待っていた呼び出しと後から来た呼び出しは、
 // ctx が有効なら ErrBridgeEnded を返します。COMMIT か ROLLBACK の前に呼びます。引数の変換やトレーサーから呼ぶと、戻りません。
 func (b *Bridge) End() {
 	b.ended.Store(true)
