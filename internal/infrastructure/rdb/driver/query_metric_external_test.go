@@ -98,7 +98,7 @@ func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 	assert.True(t, sawError, "失敗クエリの属性が記録されていること")
 }
 
-// metricCounts は、指定名のメトリクスの各系列の記録回数を「query_name/指定ラベルの値」ごとに返します。
+// metricCounts は、指定名のメトリクスの各系列の記録回数を「query_name/operation/指定ラベルの値」ごとに返します。
 func metricCounts(t *testing.T, reg *prometheus.Registry, metric, label string) map[string]float64 {
 	t.Helper()
 
@@ -120,7 +120,7 @@ func metricCounts(t *testing.T, reg *prometheus.Registry, metric, label string) 
 			continue
 		}
 		for _, m := range family.GetMetric() {
-			key := labelValue(m, "query_name") + "/" + labelValue(m, label)
+			key := labelValue(m, "query_name") + "/" + labelValue(m, "operation") + "/" + labelValue(m, label)
 			counts[key] = m.GetCounter().GetValue() + float64(m.GetHistogram().GetSampleCount())
 		}
 	}
@@ -162,12 +162,14 @@ func TestTracedDB_SQLCQueryNames(t *testing.T) {
 
 			assert.Equal(t,
 				map[string]float64{
-					"GetDBHealthCheck/success": 1, "ClaimPendingOutbox/success": 1, "ClaimPendingOutbox/error": 1,
+					"GetDBHealthCheck/select/success":   1,
+					"ClaimPendingOutbox/select/success": 1,
+					"ClaimPendingOutbox/select/error":   1,
 				},
 				metricCounts(t, reg, "rdb_query_duration_seconds", "status"),
 			)
 			assert.Equal(t,
-				map[string]float64{"ClaimPendingOutbox/unknown": 1},
+				map[string]float64{"ClaimPendingOutbox/select/unknown": 1},
 				metricCounts(t, reg, "rdb_query_errors_total", "error_class"),
 			)
 		})

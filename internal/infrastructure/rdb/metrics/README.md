@@ -53,7 +53,7 @@ Label semantics (kept low-cardinality, never carrying secrets):
 
 `pgx.ErrNoRows` is treated as `status=success` and is NOT counted in `rdb_query_errors_total` (it is a normal "not found" outcome decided by the upper layers).
 
-The raw SQL text, bind values, table / column / constraint names, and PII are intentionally never used as labels. Use the query log / OTel trace for that level of detail.
+The raw SQL text, bind values, and table / column / constraint names are intentionally never used as labels. `query_name` is recorded as given, so secrets and runtime values must be kept out of the name (see [driver](../driver/README.md)). Use the query log / OTel trace for that level of detail.
 
 ## Notes
 

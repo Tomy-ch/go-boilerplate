@@ -44,7 +44,8 @@ const (
 var sqlcQueryNamePattern = regexp.MustCompile(`^-- name: ([A-Za-z0-9_]{1,64}) :[a-z]+$`)
 
 // QueryAttrs は、1 クエリの観測属性です。
-// SQL 本文・bind 値・テーブル名・制約名・PII などの高カーディナリティ／秘匿情報は持ちません。
+// SQL 本文・bind 値・テーブル名・制約名は持ちません。QueryName は渡された名前をそのまま持つため、
+// 秘匿情報や実行時の値を名前に入れないことは、名前を付ける側の責務です。
 type QueryAttrs struct {
 	QueryName  string
 	Operation  string
@@ -106,7 +107,7 @@ func buildQueryAttrs(ctx context.Context, sql string, duration time.Duration, er
 }
 
 // classifyOperation は、SQL の先頭トークンのみを見て低カーディナリティな operation へ分類します。
-// SQL 本文・テーブル名は一切ラベルに含めません。先頭コメントや WITH 句は select / other に丸めます。
+// SQL 本文・テーブル名は一切ラベルに含めません。先頭コメントは読み飛ばし、WITH 句は select とします。
 func classifyOperation(sql string) string {
 	switch firstSQLToken(sql) {
 	case "select", "with":

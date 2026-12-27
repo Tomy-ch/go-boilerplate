@@ -53,7 +53,7 @@ namespace: `rdb` / subsystem: `query`
 
 `pgx.ErrNoRows` は `status=success` として扱い、`rdb_query_errors_total` には数えません（上位層が判断する通常系の「not found」のため）。
 
-SQL 本文・bind 値・テーブル名 / カラム名 / 制約名・PII は意図的にラベルへ含めません。その粒度の詳細はクエリログ / OTel trace を利用してください。
+SQL 本文・bind 値・テーブル名 / カラム名 / 制約名は意図的にラベルへ含めません。`query_name` は渡された名前をそのまま記録するため、秘匿情報や実行時の値を名前に入れないでください（[driver](../driver/README.md) を参照）。その粒度の詳細はクエリログ / OTel trace を利用してください。
 
 ## 注意点
 
