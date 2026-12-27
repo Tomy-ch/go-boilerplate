@@ -142,7 +142,7 @@ func (s *Section) SetBusinessCount(n int64) {
 	}
 }
 
-// StatementsWhileClosing は、Batch のどの文の結果も読まれないまま届いた、実行の記録の数を返します。
+// StatementsWhileClosing は、Batch の結果の読み取りが、失敗か読み切りで終わった後に届いた実行の記録の数を返します。
 func (s *Section) StatementsWhileClosing() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

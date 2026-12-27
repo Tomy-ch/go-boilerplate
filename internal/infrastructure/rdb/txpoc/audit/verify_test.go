@@ -267,6 +267,25 @@ func Test_itemKey_violation(t *testing.T) {
 	})
 }
 
+func Test_printable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない種類の名前は、記録にある文字列のまま出さない", func(t *testing.T) {
+			t.Parallel()
+			secret := "leaked-value"
+			unknown := []Violation{{Reason: ReasonEventUnexpected, OpSeq: 1, Detail: unrecognizedKind}}
+			assert.Equal(t, KindCall, printable(KindCall))
+			assert.Equal(t, unknown, compareItems(nil, []item{eventItem(Event{OpSeq: 1, Kind: secret})}))
+			assert.Equal(t, unknown, compareItems(nil, []item{eventItem(Event{OpSeq: 1, Kind: KindReached, Evidence: secret})}))
+			assert.Equal(t, []Violation{{Reason: ReasonEventOrder, OpSeq: 1, Detail: unrecognizedKind}},
+				checkOrder([]Event{{OpSeq: 1, EventSeq: 2, Kind: KindCall}, {OpSeq: 1, EventSeq: 1, Kind: secret}}))
+		})
+	})
+}
+
 func Test_differingFields(t *testing.T) {
 	t.Parallel()
 

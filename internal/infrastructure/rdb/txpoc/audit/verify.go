@@ -39,6 +39,12 @@ const (
 )
 
 const (
+	itemEndNotice       = "endNotice"
+	itemConnectionError = "connectionError"
+	unrecognizedKind    = "unrecognized"
+)
+
+const (
 	groupEvent group = iota
 	groupSpan
 	groupNotice
@@ -47,6 +53,13 @@ const (
 
 var (
 	anyValue = unchecked{}
+
+	printableKinds = map[string]bool{
+		KindCall: true, KindPrepare: true, KindResult: true, KindTxBegin: true, KindTxCommit: true, KindTxRollback: true,
+		KindReached + ":" + EvidenceStatementLog: true, KindReached + ":" + EvidenceServerError: true,
+		KindReached + ":" + EvidenceActivity: true, SpanOp: true, SpanBatchQuery: true,
+		itemEndNotice: true, itemConnectionError: true,
+	}
 
 	groupReasons = map[group]reasons{
 		groupEvent:  {ReasonEventMissing, ReasonEventDuplicated, ReasonEventUnexpected, ReasonEventMismatch},
@@ -173,7 +186,7 @@ func compareItems(expected, observed []item) []Violation {
 		delete(byKey, e.key)
 	}
 	for key := range byKey {
-		found = append(found, key.violation(groupReasons[key.group].unexpected, key.kind))
+		found = append(found, key.violation(groupReasons[key.group].unexpected, printable(key.kind)))
 	}
 	slices.SortStableFunc(found, func(a, b Violation) int {
 		return cmp.Or(cmp.Compare(a.OpSeq, b.OpSeq), cmp.Compare(a.BatchSeq, b.BatchSeq),
@@ -184,6 +197,13 @@ func compareItems(expected, observed []item) []Violation {
 
 func (k itemKey) violation(reason, detail string) Violation {
 	return Violation{Reason: reason, OpSeq: k.op, BatchSeq: k.batch, Detail: detail}
+}
+
+func printable(kind string) string {
+	if printableKinds[kind] {
+		return kind
+	}
+	return unrecognizedKind
 }
 
 func differingFields(expected, observed map[string]any) []string {
@@ -212,7 +232,7 @@ func checkOrder(events []Event) []Violation {
 	}
 	for _, e := range events {
 		if at, ok := called[position{e.OpSeq, e.BatchSeq}]; ok && e.Kind != KindCall && e.EventSeq < at {
-			found = append(found, Violation{Reason: ReasonEventOrder, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, Detail: e.Kind})
+			found = append(found, Violation{Reason: ReasonEventOrder, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, Detail: printable(e.Kind)})
 		}
 	}
 	return found
@@ -230,7 +250,7 @@ func observedItems(r Record) []item {
 	}
 	for _, n := range r.EndNotices {
 		items = append(items, item{
-			key: itemKey{group: groupNotice, op: n.OpSeq, kind: "endNotice"}, fields: map[string]any{"count": n.Count},
+			key: itemKey{group: groupNotice, op: n.OpSeq, kind: itemEndNotice}, fields: map[string]any{"count": n.Count},
 		})
 	}
 	for _, c := range r.ConnectionErrors {
@@ -241,7 +261,7 @@ func observedItems(r Record) []item {
 
 func connectionItem(c ConnectionError) item {
 	return item{
-		key:    itemKey{group: groupConnection, op: c.OpSeq, kind: "connectionError"},
+		key:    itemKey{group: groupConnection, op: c.OpSeq, kind: itemConnectionError},
 		fields: map[string]any{"sqlState": c.SQLState, "severity": c.Severity},
 	}
 }

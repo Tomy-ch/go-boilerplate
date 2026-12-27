@@ -42,7 +42,7 @@ type Env struct {
 	Stderr io.Writer
 }
 
-// Verified は、監査を通った記録です。照合した期待値と commit を添えます。
+// Verified は、監査を通った記録です。照合した期待値のファイルの SHA-256 と commit を添えます。
 type Verified struct {
 	ExpectationsSHA256 string            `json:"expectationsSha256"`
 	Commit             string            `json:"commit"`
@@ -60,7 +60,7 @@ type VerifiedRecord struct {
 }
 
 // Write は、r を dir/<CaseID>-<SubCaseID>.json に書きます。
-// ID が英数字以外を含めば ErrInvalidID を返し、何も書きません。
+// どちらかの ID が空か、ASCII の英数字以外を含めば ErrInvalidID を返し、何も書きません。
 func Write(files pkgfs.FS, dir string, r Record) error {
 	if !idPattern.MatchString(r.CaseID) || !idPattern.MatchString(r.SubCaseID) {
 		return ErrInvalidID
@@ -73,7 +73,7 @@ func Write(files pkgfs.FS, dir string, r Record) error {
 }
 
 // Run は、auditpocverify の本体です。args は期待値、記録のフォルダ、出力先です。
-// 記録に秘匿の文字列が無く、照合もすべて一致したときだけ出力を書きます。Stderr に観測した値は出しません。
+// 記録に DB のパスワードと接続文字列が無く、照合もすべて一致したときだけ出力を書きます。Stderr に観測した値は出しません。
 func Run(args []string, env Env) int {
 	if len(args) != runArgs {
 		return env.fail(ExitUsage, "usage: auditpocverify <expectations.json> <raw-dir> <verified.json>")

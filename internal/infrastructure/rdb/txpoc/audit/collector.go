@@ -25,8 +25,8 @@ type DriverTracer interface {
 	pgxpool.AcquireTracer
 }
 
-// Health は、どの区間の操作にも結べなかったものの数です。Unassigned・UnmatchedNotices・UnlistedShapes のどれかが 0 でなければ、
-// 記録は使えません。PrepareMismatch は、引数のある文の準備が「その接続で初めてなら 1 回、2 回目からは 0 回」に合わなかった数です。
+// Health は、接続の確認（Setups・Pings）と、記録の異常の件数です。Unassigned・UnmatchedNotices・UnlistedShapes のどれかが 0 でなければ、
+// 記録は使えません。PrepareMismatch は、準備が「引数のある文をその接続で初めて使うときだけ 1 回」に合わなかった数です。
 // Batch と COPY が裏で行う準備は届かないので、それらと同じ文を使う接続では意味を持ちません。
 type Health struct {
 	Setups           int
@@ -37,8 +37,8 @@ type Health struct {
 	PrepareMismatch  int
 }
 
-// Collector は、DriverTracer を包み、ctx の区間へ操作を記録します。包んだ tracer には、一覧にある文と、
-// 引数を除いた呼び出し、エラーの写しだけを渡します。
+// Collector は、DriverTracer を包み、ctx の区間へ操作を記録します。包んだ tracer に渡すときは、一覧に無い文を固定の文字列に
+// 置き換え、引数を除き、エラーは分類だけを残した写しにします。
 type Collector struct {
 	DriverTracer
 
@@ -97,7 +97,7 @@ func (c *Collector) WithCase(ctx context.Context, caseID, subCaseID string) (con
 	return context.WithValue(ctx, sectionKey{}, sec), sec
 }
 
-// Health は、これまでに操作へ結べなかったものの数を返します。
+// Health は、いまの件数を返します。
 func (c *Collector) Health() Health {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -228,7 +228,7 @@ func (c *Collector) TraceCopyFromEnd(ctx context.Context, conn *pgx.Conn, data p
 	}
 }
 
-// TracePrepareStart は、包んだ tracer の開始を、一覧にある文だけで呼びます。
+// TracePrepareStart は、包んだ tracer の開始を呼びます。一覧に無い文は、固定の文字列に置き換えます。
 func (c *Collector) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx.TracePrepareStartData) context.Context {
 	shape := c.shapeOf(data.SQL)
 	parent := c.probe.ID(ctx)

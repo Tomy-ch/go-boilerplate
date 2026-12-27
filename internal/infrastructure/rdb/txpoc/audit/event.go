@@ -111,8 +111,8 @@ type position struct{ op, batch int }
 
 type tally struct{ statement, business, reached, executed, rejected, excused bool }
 
-// CountOf は、events を数えます。届いた証拠が無い文は、結果が不明でも Reached と Executed に入れず、
-// 送っていないと言えるものを除いて Undetermined に数えます。
+// CountOf は、events を数えます。届いた証拠が無い文は、送っていないか実行していないと分かるものを除いて
+// Undetermined に数え、Reached と Executed には入れません。
 func CountOf(events []Event) Counts {
 	var c Counts
 	tallies := map[position]*tally{}

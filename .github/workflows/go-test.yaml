@@ -303,7 +303,7 @@ jobs:
           fi
           exit "$failed"
 
-      # Both streams stay on the runner; only failed test names and the recorded facts are printed.
+      # Both `go test` streams stay on the runner: a failure message can carry a statement or its values.
       - name: Run SQL audit PoC tests
         id: auditpoc-test
         if: always() && steps.txpoc-gen.outputs.exit_code == '0'
@@ -339,7 +339,6 @@ jobs:
           path: tmp/auditpoc/verified.json
           if-no-files-found: error
 
-      # The same measurements must reach the same verdict with the production tracer attached.
       - name: Rerun tx ownership PoC tests with the production tracer
         id: txpoc-traced
         if: always() && steps.txpoc-gen.outputs.exit_code == '0'
