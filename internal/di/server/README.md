@@ -15,13 +15,13 @@ module is only a description of wiring.
 ```mermaid
 flowchart LR
     Module["Module()"] --> MiddlewareModule["MiddlewareModule()"]
-    MiddlewareModule --> HookModule["HookModule()"]
+    MiddlewareModule --> HookModule["HookModule(onStartFailure)"]
     HookModule --> Start["Server Start"]
 ```
 
 1. `Module()` — Create the Echo instance and the `http.Server` that serves it
 2. `MiddlewareModule()` — Apply all middleware and configurators
-3. `HookModule()` — Register start/stop hooks (server starts here)
+3. `HookModule(onStartFailure)` — Register start/stop hooks (server starts here). `onStartFailure` receives a failed start and is required; see [hook/](hook/README.md)
 
 ## Subdirectories
 

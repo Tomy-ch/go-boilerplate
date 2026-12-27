@@ -100,6 +100,71 @@ func TestStopGrace_Fail(t *testing.T) {
 				assert.Equal(t, first, grace.Begin())
 			})
 		})
+
+		t.Run("Begin と並行に呼んでも、期限は 1 つに決まり失敗はすべて残る", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			deadlines := make([]time.Time, 8)
+
+			var wg sync.WaitGroup
+			for i := range deadlines {
+				wg.Go(func() { grace.Fail(xerrors.New("start failed")) })
+				wg.Go(func() { deadlines[i] = grace.Begin() })
+			}
+			wg.Wait()
+
+			assert.Len(t, grace.recorded(), len(deadlines))
+			for _, d := range deadlines {
+				assert.Equal(t, grace.Begin(), d)
+			}
+		})
+	})
+}
+
+func TestStopGrace_beginLocked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最初の 1 回だけ期限を決め、始まったことを知らせる", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace := NewStopGrace(testGrace)
+				want := time.Now().Add(testGrace)
+
+				assert.Equal(t, want, grace.beginLocked())
+				<-grace.begun
+				time.Sleep(time.Second)
+				assert.Equal(t, want, grace.beginLocked())
+			})
+		})
+	})
+}
+
+func TestStopGrace_expiredBy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限ちょうどから期限切れになる", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			deadline := grace.Begin()
+
+			assert.False(t, grace.expiredBy(deadline.Add(-time.Nanosecond)))
+			assert.True(t, grace.expiredBy(deadline))
+		})
+
+		t.Run("始まっていなければ期限切れにならない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, NewStopGrace(testGrace).expiredBy(time.Now().Add(time.Hour)))
+		})
 	})
 }
 

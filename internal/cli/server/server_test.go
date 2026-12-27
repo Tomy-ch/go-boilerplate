@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -68,7 +69,7 @@ func TestRunServer(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
+				ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxKey{}, "value"))
 				time.AfterFunc(time.Hour, cancel)
 				want := time.Now().Add(time.Hour + testGrace)
 
@@ -78,7 +79,8 @@ func TestRunServer(t *testing.T) {
 					deadline, ok := ctx.Deadline()
 					assert.True(t, ok)
 					assert.Equal(t, want, deadline)
-					assert.NoError(t, ctx.Err())
+					assert.Equal(t, "value", ctx.Value(ctxKey{}))
+					require.NoError(t, ctx.Err())
 				}
 
 				require.NoError(t, RunServer(ctx, NewStopGrace(testGrace), AppFuncs{
@@ -270,6 +272,43 @@ func Test_startWithinGrace(t *testing.T) {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, testGrace, time.Since(begin))
 			})
+		})
+
+		t.Run("期限の直前に戻れば期限切れにせず、期限と同時に戻れば期限切れにする", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				startErr := xerrors.New("start failed")
+				startTaking := func(d time.Duration) error {
+					grace := NewStopGrace(testGrace)
+
+					return startWithinGrace(t.Context(), grace, func(context.Context) error {
+						grace.Fail(startErr)
+						time.Sleep(d)
+
+						return startErr
+					})
+				}
+
+				require.NotErrorIs(t, startTaking(testGrace-time.Nanosecond), context.DeadlineExceeded)
+				require.ErrorIs(t, startTaking(testGrace), context.DeadlineExceeded)
+			})
+		})
+
+		t.Run("起動のエラーに含まれる記録済みの失敗は、重ねて入れない", func(t *testing.T) {
+			t.Parallel()
+
+			grace := NewStopGrace(testGrace)
+			startErr := xerrors.New("start failed")
+
+			err := startWithinGrace(t.Context(), grace, func(context.Context) error {
+				grace.Fail(startErr)
+
+				return xerrors.Wrap(startErr, "fx")
+			})
+
+			require.ErrorIs(t, err, startErr)
+			assert.Equal(t, 1, strings.Count(err.Error(), "start failed"))
 		})
 
 		t.Run("シグナルの後に起動が失敗しても、シグナルからの期限のまま", func(t *testing.T) {

@@ -26,6 +26,20 @@ func (g *StopGrace) Begin() time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	return g.beginLocked()
+}
+
+// Fail は、起動または巻き戻しの失敗を記録し、猶予がまだなら始めます。
+func (g *StopGrace) Fail(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.beginLocked()
+	g.failures = append(g.failures, err)
+}
+
+// beginLocked は、mu を取った状態で呼ぶ Begin です。
+func (g *StopGrace) beginLocked() time.Time {
 	if g.deadline.IsZero() {
 		g.deadline = time.Now().Add(g.timeout)
 		close(g.begun)
@@ -34,14 +48,12 @@ func (g *StopGrace) Begin() time.Time {
 	return g.deadline
 }
 
-// Fail は、起動または巻き戻しの失敗を記録し、猶予がまだなら始めます。
-func (g *StopGrace) Fail(err error) {
-	g.Begin()
-
+// expiredBy は、at の時点で期限に達していたかを返します。始まっていない猶予は期限に達しません。
+func (g *StopGrace) expiredBy(at time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	g.failures = append(g.failures, err)
+	return !g.deadline.IsZero() && !at.Before(g.deadline)
 }
 
 // recorded は、これまでに記録した失敗を記録順に返します。

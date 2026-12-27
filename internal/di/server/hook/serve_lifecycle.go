@@ -123,7 +123,7 @@ func (l *serveLifecycle) startInOrder(ctx context.Context) (startProgress, error
 	var progress startProgress
 
 	for _, p := range l.startup {
-		if err := p.Probe(ctx); err != nil {
+		if err := callUnlessDone(ctx, p.Probe); err != nil {
 			return progress, xerrors.Wrap(err, "serve startup probe "+p.Name+" failed")
 		}
 	}
@@ -144,7 +144,11 @@ func (l *serveLifecycle) startInOrder(ctx context.Context) (startProgress, error
 		progress.runners++
 	}
 
-	return progress, callUnlessDone(ctx, l.httpStart)
+	if err := callUnlessDone(ctx, l.httpStart); err != nil {
+		return progress, xerrors.Wrap(err, "serve http failed to start")
+	}
+
+	return progress, nil
 }
 
 // callUnlessDone は、ctx が終わっていれば fn を呼ばずにその理由を返します。
@@ -199,33 +203,33 @@ func (l *serveLifecycle) stop(ctx context.Context) error {
 	return xerrors.Join(errs...)
 }
 
-// stopRunners は、先頭から n 個の常駐処理を逆順に止め、失敗をログに残して report へ渡します。
+// stopRunners は、先頭から n 個の常駐処理を逆順に止め、失敗を report へ渡してログに残します。
 func (l *serveLifecycle) stopRunners(ctx context.Context, n int, report func(error)) {
 	for i := n - 1; i >= 0; i-- {
 		if err := l.runners[i].stop(ctx); err != nil {
+			report(xerrors.Wrap(err, "serve runner "+l.runners[i].name+" failed to stop"))
 			l.log.Error(
 				ctx,
 				"serve runner failed to stop",
 				logging.String("participant", l.runners[i].name),
 				logging.Error(logging.ErrorKey, err),
 			)
-			report(err)
 		}
 	}
 }
 
-// teardown は、先頭から n 個の参加者の resource を逆順に片付け、失敗をログに残して report へ渡します。
+// teardown は、先頭から n 個の参加者の resource を逆順に片付け、失敗を report へ渡してログに残します。
 func (l *serveLifecycle) teardown(ctx context.Context, n int, report func(error)) {
 	for i := n - 1; i >= 0; i-- {
 		p := l.provisioners[i]
 		if err := p.Teardown(ctx); err != nil {
+			report(xerrors.Wrap(err, "serve provisioner "+p.Name+" failed to tear down"))
 			l.log.Error(
 				ctx,
 				"serve provisioner failed to tear down",
 				logging.String("participant", p.Name),
 				logging.Error(logging.ErrorKey, err),
 			)
-			report(err)
 		}
 	}
 }

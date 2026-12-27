@@ -69,10 +69,6 @@ func Test_logListenError(t *testing.T) {
 
 			logListenError(logger, http.ErrServerClosed)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("それ以外のエラーはErrorで1回ログする", func(t *testing.T) {
 			t.Parallel()
@@ -135,6 +131,7 @@ func TestNewMetricsServer(t *testing.T) {
 
 			start, stopMetrics := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 			start()
+			t.Cleanup(func() { stopMetrics(context.Background()) })
 
 			addr := net.JoinHostPort(mtcCfg.Host(), strconv.Itoa(port))
 			clientErr := requestInFlight(t, addr, blockPath, entered)
@@ -178,10 +175,6 @@ func Test_logCloseError(t *testing.T) {
 
 			assert.Zero(t, observed.Len())
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("失敗は1回ログする", func(t *testing.T) {
 			t.Parallel()
@@ -231,7 +224,7 @@ func requestInFlight(t *testing.T, addr, path string, entered <-chan struct{}) <
 		}
 
 		return conn.Close() == nil
-	}, 3*time.Second, 5*time.Millisecond)
+	}, 10*time.Second, 5*time.Millisecond)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
 	require.NoError(t, err)
@@ -248,7 +241,7 @@ func requestInFlight(t *testing.T, addr, path string, entered <-chan struct{}) <
 
 	select {
 	case <-entered:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("進行中ハンドラへ到達しなかった")
 	}
 

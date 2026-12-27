@@ -72,6 +72,7 @@ func startWithinGrace(ctx context.Context, grace *StopGrace, start func(context.
 	}()
 
 	err := start(startCtx)
+	returnedAt := time.Now()
 
 	close(returned)
 	<-watched
@@ -81,7 +82,7 @@ func startWithinGrace(ctx context.Context, grace *StopGrace, start func(context.
 	}
 
 	errs := []error{err}
-	if startCtx.Err() != nil {
+	if grace.expiredBy(returnedAt) {
 		errs = append(errs, xerrors.Wrap(context.DeadlineExceeded, "stop grace expired before startup returned"))
 	}
 
