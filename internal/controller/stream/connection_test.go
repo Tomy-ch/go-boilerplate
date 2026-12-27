@@ -183,7 +183,7 @@ func catchUpLag(t *testing.T, rec *testkit.MetricRecorder) string {
 
 	var got []string
 	for _, p := range metricPoints(t, rec, "realtime.catchup.lag_ms") {
-		for _, field := range strings.Fields(p) {
+		for field := range strings.FieldsSeq(p) {
 			if strings.HasPrefix(field, "count=") || strings.HasPrefix(field, "sum=") {
 				got = append(got, field)
 			}
