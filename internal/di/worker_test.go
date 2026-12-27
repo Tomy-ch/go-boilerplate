@@ -2,6 +2,8 @@ package di
 
 import (
 	"context"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -49,6 +51,27 @@ func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stopCancel()
 	require.NoError(t, app.Stop(stopCtx))
+}
+
+func TestNewWorkerCore_ClosesDBOnceWhenHealthPortIsOccupied(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("WORKER_HEALTH_LISTEN_ADDR", ":"+strconv.Itoa(occupiedPort(t)))
+
+	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	mockDB.EXPECT().Close().Return(nil).Times(1)
+	mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
+	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
+
+	app := fx.New(
+		NewWorkerCore(loadConfig(t)),
+		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
+		fx.NopLogger,
+	)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.ErrorIs(t, app.Start(ctx), syscall.EADDRINUSE)
+	require.NoError(t, app.Stop(ctx))
 }
 
 func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
@@ -120,6 +143,21 @@ func TestRunWorker(t *testing.T) {
 		})
 
 		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		t.Run("start: ヘルス用のポートが使用中だと起動の失敗を返してチャンネルを閉じ、続く stop は成功する", func(t *testing.T) {
+			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", ":"+strconv.Itoa(occupiedPort(t)))
+
+			start, stop := RunWorker(loadConfig(t))
+
+			done := start(context.Background(), "no-worker")
+			require.ErrorIs(t, <-done, syscall.EADDRINUSE)
+
+			_, ok := <-done
+			assert.False(t, ok)
+
+			require.NoError(t, stop(context.Background()))
+		})
+
+		//nolint:paralleltest // t.Setenv を使用するため並列化不可
 		t.Run("stop: 起動後にキャンセル済み context で停止すると context.Canceled を返す", func(t *testing.T) {
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
@@ -130,7 +168,6 @@ func TestRunWorker(t *testing.T) {
 			done := start(context.Background(), "no-worker")
 			require.ErrorIs(t, <-done, workerengine.ErrUnknownWorker)
 
-			// 既にキャンセル済みの context で停止すると app.Stop がエラーを返す。
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			require.ErrorIs(t, stop(ctx), context.Canceled)

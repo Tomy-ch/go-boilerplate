@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"time"
 
@@ -18,10 +19,10 @@ const (
 
 // NewHealthServer は、liveness(/healthz) と readiness(/readyz) を公開する health listener の
 // 開始・終了関数を返します。ready は readiness 判定（例: engine.Healthy）を渡します。
+// 開始関数は addr を確保してから戻り、確保できなければエラーを返します。
 // metrics サーバーと異なり専用の ServeMux を使い、pprof/metrics と衝突しません。
-func NewHealthServer(addr string, ready func() bool, logger logging.Logger) (func(), func(context.Context)) {
+func NewHealthServer(addr string, ready func() bool, logger logging.Logger) (func(context.Context) error, func(context.Context)) {
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           healthMux(ready),
 		ReadHeaderTimeout: healthReadHeaderTimeout,
 		ReadTimeout:       healthReadTimeout,
@@ -29,12 +30,17 @@ func NewHealthServer(addr string, ready func() bool, logger logging.Logger) (fun
 		IdleTimeout:       healthIdleTimeout,
 	}
 
-	start := func() {
+	start := func(ctx context.Context) error {
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		if err != nil {
+			return xerrors.Wrap(err, "failed to listen on worker health address "+addr)
+		}
 		go func() {
-			if err := srv.ListenAndServe(); err != nil && !xerrors.Is(err, http.ErrServerClosed) {
-				logger.Named("worker.health").Error(context.Background(), "health server error", logging.Error(logging.ErrorKey, err))
+			if err := srv.Serve(ln); err != nil && !xerrors.Is(err, http.ErrServerClosed) {
+				logger.Named("worker.health").Error(ctx, "health server error", logging.Error(logging.ErrorKey, err))
 			}
 		}()
+		return nil
 	}
 	stop := func(ctx context.Context) {
 		if err := srv.Shutdown(ctx); err != nil {

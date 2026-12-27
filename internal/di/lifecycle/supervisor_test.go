@@ -9,6 +9,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // captureHooks は、SupervisedRunner.Register が登録する start / stop 関数を
@@ -56,6 +57,25 @@ func TestSupervisedRunner_Bind(t *testing.T) {
 			require.NoError(t, stop(context.Background()))
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("OnStartAux が失敗したら Body を起動せずにそのエラーを返し、後の stop は期限が無くても戻る", func(t *testing.T) {
+			t.Parallel()
+
+			errAux := xerrors.New("aux failed")
+			bodyRan := false
+			start, stop := SupervisedRunner{
+				OnStartAux: func(context.Context) error { return errAux },
+				Body:       func(context.Context) { bodyRan = true },
+			}.Bind()
+
+			require.ErrorIs(t, start(context.Background()), errAux)
+			require.NoError(t, stop(context.Background()))
+			assert.False(t, bodyRan)
+		})
+	})
 }
 
 func TestSupervisedRunner_Register(t *testing.T) {
@@ -72,7 +92,7 @@ func TestSupervisedRunner_Register(t *testing.T) {
 			var bodyCtxErr error
 
 			start, stop := captureHooks(t, SupervisedRunner{
-				OnStartAux: func() { auxStarted = true },
+				OnStartAux: func(context.Context) error { auxStarted = true; return nil },
 				Body: func(ctx context.Context) {
 					<-ctx.Done() // OnStop の cancel で解放される
 					bodyCtxErr = ctx.Err()
@@ -126,7 +146,7 @@ func TestSupervisedRunner_Register(t *testing.T) {
 			})
 
 			require.NoError(t, start(context.Background()))
-			<-bodyDone // Body は即時完了
+			<-bodyDone
 
 			require.NoError(t, stop(context.Background()))
 		})

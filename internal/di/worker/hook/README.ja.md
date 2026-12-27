@@ -10,6 +10,8 @@
 flowchart TB
     Start["OnStart フック"]
     Health["startHealth()"]
+    Bound{"アドレスを確保できた?"}
+    Fail["OnStart が失敗 → engine 起動せず"]
     Snapshot["state.Snapshot()"]
     Check{"done == nil?"}
     NoWorker["ログ出力 → engine 起動せず"]
@@ -19,13 +21,15 @@ flowchart TB
     Cancel["cancel() → drain 待ち"]
     StopHealth["stopHealth()"]
 
-    Start --> Health --> Snapshot --> Check
+    Start --> Health --> Bound
+    Bound -- no --> Fail
+    Bound -- yes --> Snapshot --> Check
     Check -- yes --> NoWorker
     Check -- no --> RunWorker --> Done
     Stop --> Cancel --> StopHealth
 ```
 
-1. Start 時: health listener を起動し、`state.Snapshot()` で worker 名と done チャネルを取得する
+1. Start 時: health listener を起動する。アドレスを確保できなければ、フックはエラーを返し、engine を起動しない。確保できれば `state.Snapshot()` で worker 名と done チャネルを取得する
 2. `done == nil` の場合: 「実行する worker なし」をログに出し、engine を起動せず戻る
 3. それ以外: detached goroutine で `engine.Run(engineCtx, name)` を実行し、結果を `done` へ送る
 4. Stop 時: `engineCtx` をキャンセルし、`stopCtx` の範囲で engine の drain を待ってから health listener を停止する

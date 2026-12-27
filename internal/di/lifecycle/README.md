@@ -83,7 +83,7 @@ lifecycle.SupervisedRunner{
 }.Register(reg)
 ```
 
-- **OnStart**: runs `OnStartAux` (if any), then starts `Body` in a goroutine (does not block).
+- **OnStart**: runs `OnStartAux` (if any), then starts `Body` in a goroutine without waiting for it to finish. If `OnStartAux` fails, `Body` is not started and the error is returned. A runner that failed to start is not stopped afterwards, so `OnStartAux` releases whatever it acquired before returning an error.
 - **OnStop**: cancels the run context, waits for `Body` to finish bounded by the stop `ctx` (grace), then runs `OnStopAux`.
 
 The run context is derived from `context.Background()` with `WithCancel`, so the goroutine is **not** affected when fx cancels the start context after `OnStart`, yet **is** cancelled on `OnStop`. Standardizing this "Background-derived + cancel-on-stop" shape across the three hooks guarantees the stop signal propagates into in-flight work.

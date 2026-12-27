@@ -5,10 +5,10 @@ import (
 )
 
 // SupervisedRunner は、detached goroutine で常駐する background runner を fx ライフサイクルへ
-// 結線する共通プリミティブです。job / worker / outbox relay の各 hook が共有します。
+// 結線する共通プリミティブです。
 //
-//   - OnStart: [SupervisedRunner.OnStartAux]（任意）を同期実行した後、[SupervisedRunner.Body] を
-//     goroutine で起動する（OnStart はブロックしない）。
+//   - OnStart: [SupervisedRunner.OnStartAux]（任意）を同期実行し、成功したら [SupervisedRunner.Body] を
+//     goroutine で起動する（Body の完了は待たない）。失敗したら Body を起動せず、そのエラーを返す。
 //   - OnStop:  実行 context をキャンセルし、Body の完了を stopCtx（grace）の範囲で待ち、
 //     その後 [SupervisedRunner.OnStopAux]（任意）を実行する。
 //
@@ -18,8 +18,10 @@ type SupervisedRunner struct {
 	// nil の場合は何も起動しません。
 	Body func(ctx context.Context)
 	// OnStartAux は、Body 起動前に OnStart 内で同期実行される任意の処理です（例: health listener 起動）。
-	OnStartAux func()
-	// OnStopAux は、drain 完了後に実行される任意の処理です（例: health listener 停止）。
+	// 失敗を返すときは、途中で確保した資源を自分で解放します（開始に失敗した runner の停止は呼ばれません）。
+	OnStartAux func(ctx context.Context) error
+	// OnStopAux は、Body の完了を待った後に実行される任意の処理です（例: health listener 停止）。
+	// 猶予が切れたときは、Body の完了前に実行されます。
 	// 引数の stopCtx は OnStop の grace context です。
 	OnStopAux func(stopCtx context.Context)
 }
@@ -39,9 +41,13 @@ func (s SupervisedRunner) Bind() (func(ctx context.Context) error, func(ctx cont
 	runCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 
-	start := func(_ context.Context) error {
+	start := func(startCtx context.Context) error {
 		if s.OnStartAux != nil {
-			s.OnStartAux()
+			if err := s.OnStartAux(startCtx); err != nil {
+				cancel()
+				close(done)
+				return err
+			}
 		}
 		go func() {
 			defer close(done)
@@ -55,8 +61,8 @@ func (s SupervisedRunner) Bind() (func(ctx context.Context) error, func(ctx cont
 	stop := func(stopCtx context.Context) error {
 		cancel()
 		select {
-		case <-done: // Body 完了（drain 完了）
-		case <-stopCtx.Done(): // 猶予切れ
+		case <-done:
+		case <-stopCtx.Done():
 		}
 		if s.OnStopAux != nil {
 			s.OnStopAux(stopCtx)

@@ -13,7 +13,8 @@ import (
 )
 
 // RegisterWorkerHooks は、worker engine と health listener のライフサイクルフックを登録します。
-// health listener は OnStart で起動し OnStop で停止します。engine の起動・停止契約は
+// health listener は OnStart で起動し OnStop で停止します。待ち受けられなければ engine を起動せず、OnStart が失敗します。
+// engine の起動・停止契約は
 // [lifecycle.SupervisedRunner] に従います。
 func RegisterWorkerHooks(
 	reg lifecycle.Registrar,

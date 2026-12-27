@@ -2,7 +2,9 @@ package hook
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -158,6 +160,42 @@ func TestRegisterWorkerHooks(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ヘルス用のアドレスが使用中なら、受信を始めずに起動の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = occupied.Close() })
+
+			log := logging.NewTestLogger(t)
+			w := &drainFatalWorker{Fake: testkit.NewFake(), drained: make(chan struct{})}
+			engine, err := workerengine.New(
+				[]workerboundary.Worker{w},
+				workerengine.Settings{MaxInFlight: 1},
+				observability.NewNoopTracerFactory(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
+				log,
+			)
+			require.NoError(t, err)
+			state := workerengine.NewState()
+			done := make(chan error, 1)
+			state.Set(w.Name(), done)
+			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.HealthListenAddr = occupied.Addr().String()
+			}))
+			start, stop := captureWorkerHooks(t, engine, state, wc, log)
+
+			require.ErrorIs(t, start(t.Context()), syscall.EADDRINUSE)
+			require.NoError(t, stop(t.Context()))
+
+			assert.Zero(t, w.receives.Load())
+			select {
+			case <-done:
+				assert.Fail(t, "engine が実行された")
+			default:
+			}
+		})
 
 		t.Run("drain中のFatalが、CLIの戻り値まで届く", func(t *testing.T) {
 			t.Parallel()

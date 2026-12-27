@@ -10,6 +10,8 @@
 flowchart TB
     Start["OnStart hook"]
     Health["startHealth()"]
+    Bound{"address bound?"}
+    Fail["OnStart fails → engine not started"]
     Snapshot["state.Snapshot()"]
     Check{"done == nil?"}
     NoWorker["log → engine not started"]
@@ -19,13 +21,15 @@ flowchart TB
     Cancel["cancel() → await drain"]
     StopHealth["stopHealth()"]
 
-    Start --> Health --> Snapshot --> Check
+    Start --> Health --> Bound
+    Bound -- no --> Fail
+    Bound -- yes --> Snapshot --> Check
     Check -- yes --> NoWorker
     Check -- no --> RunWorker --> Done
     Stop --> Cancel --> StopHealth
 ```
 
-1. On Start: starts the health listener, then calls `state.Snapshot()` to get the worker name and done channel
+1. On Start: starts the health listener. If its address cannot be bound, the hook returns the error and the engine is not started. Otherwise it calls `state.Snapshot()` to get the worker name and done channel
 2. If `done == nil`: logs "No worker to run" and returns without starting the engine
 3. Otherwise: runs `engine.Run(engineCtx, name)` in a detached goroutine and sends the result to `done`
 4. On Stop: cancels `engineCtx`, waits for the engine to drain within `stopCtx`, then stops the health listener
