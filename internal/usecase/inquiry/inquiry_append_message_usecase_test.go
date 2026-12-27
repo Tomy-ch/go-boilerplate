@@ -18,15 +18,15 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// expectAppendSucceeds は、問い合わせが決まった後の追加経路が成功する期待を並べます。
+// expectAppendSucceeds は、問い合わせが決まった後の追加経路が、同じ tx の中で成功する期待を並べます。
 func expectAppendSucceeds(t *testing.T, d deps) {
 	t.Helper()
-	d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(1), nil).Times(2)
-	d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-	d.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
-	d.repo.EXPECT().ListMessages(gomock.Any(), gomock.Any(), gomock.Any()).
+	d.sequences.EXPECT().Allocate(inTx(), gomock.Any()).Return(rt.Sequence(1), nil).Times(2)
+	d.repo.EXPECT().CreateMessage(inTx(), gomock.Any(), gomock.Any()).Return(nil)
+	d.repo.EXPECT().Update(inTx(), gomock.Any()).Return(nil)
+	d.repo.EXPECT().ListMessages(inTx(), gomock.Any(), gomock.Any()).
 		Return([]*domaininquiry.Message{newTestMessage(t, domaininquiry.AuthorKindUser, 1)}, nil)
-	d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2)
+	d.emit.EXPECT().Emit(inTx(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2)
 }
 
 // appendCallsInTx は、ロックを取った後の追加が同じ tx の中で行う呼び出しを、行う順に並べて返します。
