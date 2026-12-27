@@ -38,6 +38,30 @@ func breakMeta(t *testing.T, r *Registry, slot int) {
 	require.NoError(t, os.MkdirAll(r.metaPath(slot), dirPerm))
 }
 
+// skipIfRoot は、権限で失敗を起こすケースを、権限の効かない root では飛ばします。
+func skipIfRoot(t *testing.T) {
+	t.Helper()
+
+	if os.Geteuid() == 0 {
+		t.Skip("root では権限による失敗を再現できない")
+	}
+}
+
+// lockUndeletable は、slot のロックを、移動はできるが中身を消せない状態にします。
+func lockUndeletable(t *testing.T, r *Registry, slot int) {
+	t.Helper()
+
+	sub := filepath.Join(r.lockDir(slot), "sub")
+	require.NoError(t, os.MkdirAll(filepath.Join(sub, "child"), dirPerm))
+	require.NoError(t, os.Chmod(sub, 0o500)) //nolint:gosec // 書き込みを塞ぐための権限
+	t.Cleanup(func() {
+		leftovers, _ := filepath.Glob(filepath.Join(r.dir, "*", "sub"))
+		for _, dir := range leftovers {
+			_ = os.Chmod(dir, dirPerm)
+		}
+	})
+}
+
 func TestRegistry_TryAcquireFresh(t *testing.T) {
 	t.Parallel()
 
@@ -132,10 +156,6 @@ func TestRegistry_IsStale(t *testing.T) {
 			viewerLate := NewRegistry(owner.dir, "/w/me", "b", 30*time.Minute, 8, func() time.Time { return now.Add(31 * time.Minute) })
 			assert.True(t, viewerLate.IsStale(1))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("meta が無いスロットは stale 扱い", func(t *testing.T) {
 			t.Parallel()
@@ -173,6 +193,26 @@ func TestRegistry_IsStale(t *testing.T) {
 			breakMeta(t, r, 1)
 
 			assert.False(t, r.IsStale(1))
+		})
+
+		t.Run("owner が欠けていても、期限内の heartbeat があれば stale 扱いしない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/me", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("heartbeat=1000\nslot=1\n"), 0o600))
+
+			assert.False(t, r.IsStale(1))
+		})
+
+		t.Run("heartbeat が数値でない meta（他 owner）は stale 扱い", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/me", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("owner=/w/other\nheartbeat=abc\n"), 0o600))
+
+			assert.True(t, r.IsStale(1))
 		})
 	})
 }
@@ -258,12 +298,27 @@ func TestRegistry_Release(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, entries)
 		})
+
+		t.Run("退避先を消せなくても解放は成功し、消し残した場所を返す", func(t *testing.T) {
+			t.Parallel()
+
+			skipIfRoot(t)
+			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			lockUndeletable(t, r, 1)
+
+			leftover, err := r.Release(1)
+
+			require.NoError(t, err)
+			assert.DirExists(t, leftover)
+			assert.False(t, r.Exists(1))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ロックを動かせなければ、リースを残してエラーを返す", func(t *testing.T) {
+		t.Run("ロックが無ければ、解放したことにせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRegistry(t, "/w/self", time.Unix(1000, 0))
@@ -365,10 +420,6 @@ func TestRegistry_OwnedBySelf(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, owned)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("meta が無いスロットは false", func(t *testing.T) {
 			t.Parallel()
@@ -380,6 +431,10 @@ func TestRegistry_OwnedBySelf(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, owned)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("在るのに読み取れない meta は、保持なしとせずエラーを返す", func(t *testing.T) {
 			t.Parallel()

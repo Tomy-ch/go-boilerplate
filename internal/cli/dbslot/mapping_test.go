@@ -87,6 +87,28 @@ func TestRegistry_WriteMeta(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 		})
+
+		t.Run("更新は置き換えで行い、開いている読み手には古い内容を見せたままにする", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
+			acquireFresh(t, r, 1)
+			require.NoError(t, r.WriteMeta(1))
+			reader, err := os.Open(r.metaPath(1)) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reader.Close() })
+			before, err := os.Stat(r.metaPath(1))
+			require.NoError(t, err)
+
+			require.NoError(t, r.WriteMeta(1))
+
+			opened, err := reader.Stat()
+			require.NoError(t, err)
+			assert.True(t, os.SameFile(before, opened))
+			after, err := os.Stat(r.metaPath(1))
+			require.NoError(t, err)
+			assert.False(t, os.SameFile(before, after))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -219,10 +241,6 @@ func TestPool_recordedSlot(t *testing.T) {
 			assert.True(t, ok)
 			assert.Equal(t, 3, slot)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run(".gobp-db-slot が無ければ false", func(t *testing.T) {
 			t.Parallel()
@@ -232,6 +250,10 @@ func TestPool_recordedSlot(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, ok)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("番号の無い空のファイルは、未取得とせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -299,49 +321,40 @@ func TestPool_Heartbeat(t *testing.T) {
 			require.NoError(t, pool.Heartbeat())
 		})
 
-		t.Run("他者が保持するスロットなら、ロックを待たずに戻り meta を変えない", func(t *testing.T) {
+		t.Run("他者が保持するスロットなら、ロックを取りに行かずに戻り meta を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			pool, _, _ := newMockPool(t, root, "")
-			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1, 0))
+			other := leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			unlock, err := pool.reg.Lock()
-			require.NoError(t, err)
-			defer unlock()
+			before, _ := other.ReadMeta(1)
+			blockScanLock(t, pool.reg)
 
 			require.NoError(t, pool.Heartbeat())
 
-			m, ok := pool.reg.ReadMeta(1)
-			require.True(t, ok)
-			assert.Equal(t, Meta{Owner: "/w/other", Heartbeat: time.Unix(1, 0), Branch: "b"}, m)
+			after, _ := other.ReadMeta(1)
+			assert.Equal(t, before, after)
 		})
 
-		t.Run("ロックを待つ間に回収されたら、新しい保持者の meta を上書きしない", func(t *testing.T) {
+		t.Run("meta を書く間、ロックを保持する", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			pool, _, _ := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			unlock, err := pool.reg.Lock()
-			require.NoError(t, err)
+			writes := 0
+			pool.reg.now = func() time.Time {
+				writes++
+				requireScanLocked(t, pool.reg)
 
-			done := make(chan error, 1)
-			go func() { done <- pool.Heartbeat() }()
-			select {
-			case <-done:
-				t.Error("ロックを待たずに戻った")
-			case <-time.After(100 * time.Millisecond):
+				return time.Unix(1_000_000, 0)
 			}
-			other := NewRegistry(pool.reg.dir, "/w/other", "b", 30*time.Minute, 8, nil)
-			require.NoError(t, other.WriteMeta(1))
-			unlock()
 
-			require.NoError(t, <-done)
-			owned, err := other.OwnedBySelf(1)
-			require.NoError(t, err)
-			assert.True(t, owned)
+			require.NoError(t, pool.Heartbeat())
+
+			assert.Equal(t, 1, writes)
 		})
 	})
 
@@ -373,6 +386,50 @@ func TestPool_Heartbeat(t *testing.T) {
 			writeSlot(t, root, "SLOT=1\n")
 
 			require.ErrorContains(t, pool.Heartbeat(), "cannot tell who holds slot 1")
+		})
+
+		t.Run("番号を読み取れないスロットファイルなら、更新したことにせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			writeSlot(t, root, "SLOT=abc\n")
+
+			require.ErrorIs(t, pool.Heartbeat(), errSlotFileBroken)
+		})
+	})
+}
+
+func TestPool_beat(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを待つ間に回収されていたら、新しい保持者の meta を上書きしない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newMockPool(t, t.TempDir(), "")
+			other := leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1, 0))
+			before, _ := other.ReadMeta(1)
+
+			require.NoError(t, pool.beat(1))
+
+			after, _ := other.ReadMeta(1)
+			assert.Equal(t, before, after)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保持者を読み取れなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newMockPool(t, t.TempDir(), "")
+			breakMeta(t, pool.reg, 1)
+
+			require.ErrorContains(t, pool.beat(1), "cannot tell who holds slot 1")
 		})
 	})
 }
@@ -592,6 +649,27 @@ func TestPool_writeSlotFile(t *testing.T) {
 			fi, err := os.Stat(path)
 			require.NoError(t, err)
 			assert.Equal(t, os.FileMode(filePerm), fi.Mode().Perm())
+		})
+
+		t.Run("更新は置き換えで行い、開いている読み手には古い内容を見せたままにする", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, _ := newCapturingPool(t, t.TempDir())
+			require.NoError(t, pool.writeSlotFile(5))
+			reader, err := os.Open(pool.slotFilePath()) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reader.Close() })
+			before, err := os.Stat(pool.slotFilePath())
+			require.NoError(t, err)
+
+			require.NoError(t, pool.writeSlotFile(6))
+
+			opened, err := reader.Stat()
+			require.NoError(t, err)
+			assert.True(t, os.SameFile(before, opened))
+			after, err := os.Stat(pool.slotFilePath())
+			require.NoError(t, err)
+			assert.False(t, os.SameFile(before, after))
 		})
 	})
 

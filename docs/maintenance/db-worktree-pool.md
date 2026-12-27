@@ -176,10 +176,9 @@ The order cannot be rearranged. Once `slot-free` deletes `.gobp-db-slot`, `SERVE
 `APP_PROJECT` falls back to `gobp-app-<dir>`, so releasing first would point the app shutdown at a
 different project. `git worktree remove` deletes the cwd along with everything else, so it must come
 last. Git refuses the removal when uncommitted or untracked files remain, which is why `--force` is
-not passed. Run by mistake in the main checkout, it exits with an error without doing anything.
-Its first step runs before that check, so a later failure leaves the app stopped and its images
-removed. The worktree stays, and whether the lease and the slot file remain depends on the step that
-failed.
+not passed. Its first step runs before that check, so a later failure leaves the app stopped and its
+images removed. The worktree stays, and whether the lease and the slot file remain depends on the step
+that failed. Run by mistake in the main checkout, it exits with an error without doing anything.
 
 ## Environment variables
 

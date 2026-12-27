@@ -86,8 +86,7 @@ type GitProbe struct {
 	HasGitEntry func(root string) bool
 }
 
-// LeaseProbe は、リース所有権の判定に使う外部依存の注入点です（テストで差し替えます。
-// ファイルの存在が所有の証明にならない理由は README.md「Slot file」）。
+// LeaseProbe は、リース所有権の判定に使う外部依存の注入点です。
 type LeaseProbe struct {
 	// OwnedBySelf は、そのスロットのリースを自 worktree が保持しているかを返します。
 	// 確認できなければエラーを返します。
@@ -156,8 +155,7 @@ func NewResolver(cfg Config, probe *GitProbe, lease *LeaseProbe, out io.Writer) 
 }
 
 // Resolve は、git 文脈と .gobp-db-slot から解決済みの値を組み立てます。
-// git の構成・スロット定義・リースのどれかが在るのに読めなかった場合はエラーにします。未取得とみなすと、
-// 主 checkout の資源名を返してしまうためです。
+// git の構成・スロット定義・リースのどれかが在るのに読めなかった場合はエラーを返します。
 func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 	gitCtx, err := r.inspectGit(ctx)
 	if err != nil {
@@ -208,20 +206,23 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 	return values, nil
 }
 
-// RequireOwner は、この checkout が触ってよいデータベースを持たない状態を検出してエラーにします。
-// リンク worktree でスロットを保持していない場合と、.gobp-db-slot の DB 名がリースと食い違う場合です。
-// ツールランナー内と、スロット定義の無い主 checkout・CI は素通りします。
+// RequireOwner は、リンク worktree がスロットを保持していないか、make が .gobp-db-slot から選ぶ DB 名が
+// この checkout の所有する DB 名と違うときに、エラーを返します。
 //
-// 判定は三値です。「git 実行ファイルが無い」「リポジトリでない」は素通り、
-// 「リポジトリなのに読めない」は失敗（理由は docs/maintenance/db-worktree-pool.md）。
+// git 実行ファイルが無いか、リポジトリでなければ、何も確かめずに通します。
+// リポジトリなのに構成を読めなければエラーです（理由は docs/maintenance/db-worktree-pool.md）。
 func (r *Resolver) RequireOwner(ctx context.Context) error {
-	values, err := r.Resolve(ctx)
+	gitCtx, err := r.inspectGit(ctx)
 	if err != nil {
 		return err
 	}
-
-	if values.Git == GitUnavailable || values.Git == GitNoRepository {
+	if gitCtx == GitUnavailable || gitCtx == GitNoRepository {
 		return nil
+	}
+
+	values, err := r.Resolve(ctx)
+	if err != nil {
+		return err
 	}
 
 	if values.Git == GitLinkedWorktree && !values.SlotHeld {
@@ -240,8 +241,8 @@ func (r *Resolver) RequireOwner(ctx context.Context) error {
 	}
 
 	if dbLocal != values.DBLocal || dbTest != values.DBTest {
-		_, _ = fmt.Fprintf(r.out, "❌ .gobp-db-slot の指すデータベース（%s / %s）が、この checkout の所有する\n"+
-			"   データベース（%s / %s）と違います。スロットが他 worktree に回収されたか、\n"+
+		_, _ = fmt.Fprintf(r.out, "❌ .gobp-db-slot の指すデータベース（%q / %q）が、この checkout の所有する\n"+
+			"   データベース（%q / %q）と違います。スロットが他 worktree に回収されたか、\n"+
 			"   ファイルが壊れています。\n"+
 			"   → make slot-acquire で取り直すか、スロットが要らなければ make slot-free で\n"+
 			"     ファイルを片付けてください。\n", dbLocal, dbTest, values.DBLocal, values.DBTest)
@@ -254,13 +255,18 @@ func (r *Resolver) RequireOwner(ctx context.Context) error {
 
 // makeDatabases は、make が .gobp-db-slot から決める DB 名（.makefiles/database/pool.mk の
 // DB_LOCAL / DB_TEST）を、local、test の順に返します。
+// 宣言があるのに名前を読み取れなければ空を返します。make の読み方が違い、別の DB を選ぶかもしれないためです。
 func (r *Resolver) makeDatabases() (string, string, error) {
 	slot, err := readSlotFile(filepath.Join(r.cfg.Root, slotFileName))
 	if err != nil {
 		return "", "", err
 	}
 
-	return orDefault(slot["DB_NAME_LOCAL"], defaultDBLocal), orDefault(slot["DB_NAME_TEST"], defaultDBTest), nil
+	if len(slot) == 0 {
+		return defaultDBLocal, defaultDBTest, nil
+	}
+
+	return slot["DB_NAME_LOCAL"], slot["DB_NAME_TEST"], nil
 }
 
 // PrintEnv は、make のレシピが eval して読む KEY=VALUE を出力します。
@@ -288,8 +294,8 @@ func (r *Resolver) PrintValues(ctx context.Context) error {
 	return nil
 }
 
-// heldSlot は、.gobp-db-slot が宣言するスロットのうち、自 worktree がリースを保持しているものを返します。
-// 宣言が壊れている（スロット番号や DB 名が無い）場合と、リースの判定点が無い場合は保持なしとします。
+// heldSlot は、.gobp-db-slot のスロット番号と、自 worktree がそのリースを保持しているかを返します。
+// DB_NAME_LOCAL が無い、SLOT を整数として読めない、リースの判定点が無い場合は、保持なしとします。
 func (r *Resolver) heldSlot() (int, bool, error) {
 	slot, err := readSlotFile(filepath.Join(r.cfg.Root, slotFileName))
 	if err != nil {
@@ -410,7 +416,6 @@ func realGitProbe() GitProbe {
 	}
 }
 
-// withoutGitRedirects は、environ から gitRedirects を除いた複製を返します。
 func withoutGitRedirects(environ []string) []string {
 	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
@@ -455,7 +460,7 @@ func readSlotFile(path string) (map[string]string, error) {
 			continue
 		}
 
-		values[key] = value
+		values[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 
 	return values, nil

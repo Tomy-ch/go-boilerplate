@@ -348,6 +348,17 @@ func TestResolver_RequireOwner(t *testing.T) {
 
 			require.NoError(t, r.RequireOwner(t.Context()))
 		})
+
+		t.Run("ツールランナー内は、リースを読み取れなくても素通りさせる", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolverWithLease(t, root, probeStub{lookErr: errGitFailed, hasGitEntry: true},
+				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
+
+			require.NoError(t, r.RequireOwner(t.Context()))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -424,7 +435,7 @@ func TestResolver_RequireOwner(t *testing.T) {
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, nil }})
 
 			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
-			assert.Contains(t, out.String(), "wt3_local / wt3_test")
+			assert.Contains(t, out.String(), `"wt3_local" / "wt3_test"`)
 			assert.Contains(t, out.String(), "make slot-free")
 		})
 
@@ -456,7 +467,27 @@ func TestResolver_RequireOwner(t *testing.T) {
 			r, out := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
 			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
-			assert.Contains(t, out.String(), "wt3_local / test")
+			assert.Contains(t, out.String(), `"wt3_local" / ""`)
+		})
+
+		t.Run("番号だけが残るスロット定義は、主 checkout でも失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=3\n")
+			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
+		})
+
+		t.Run("make だけが読み取れる書き方の DB 名は、既定値とみなさず失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "DB_NAME_LOCAL := wt3_local\nDB_NAME_TEST := wt3_test\n")
+			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context()), errSlotFileMismatch)
 		})
 	})
 }
@@ -491,6 +522,22 @@ func TestResolver_makeDatabases(t *testing.T) {
 
 			assert.Equal(t, "local", local)
 			assert.Equal(t, "test", test)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スロット定義を読み取れなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(root, slotFileName), dirPerm))
+			r, _ := newResolver(t, root, probeStub{})
+
+			_, _, err := r.makeDatabases()
+
+			require.ErrorContains(t, err, "failed to read .gobp-db-slot")
 		})
 	})
 }
@@ -632,7 +679,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			assert.Equal(t, 3, slot)
 		})
 
-		t.Run("リースを保持していなければ番号を返さない", func(t *testing.T) {
+		t.Run("リースを保持していなければ保持なしとする", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -645,10 +692,6 @@ func TestResolver_heldSlot(t *testing.T) {
 
 			assert.False(t, held)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("スロット定義が無ければ保持なしとする", func(t *testing.T) {
 			t.Parallel()
@@ -700,6 +743,10 @@ func TestResolver_heldSlot(t *testing.T) {
 
 			assert.False(t, held)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("リースを確認できなければ、保持なしとせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -1139,9 +1186,10 @@ func Test_withoutGitRedirects(t *testing.T) {
 		t.Run("別のリポジトリを見せる変数だけを除き、渡した環境は変えない", func(t *testing.T) {
 			t.Parallel()
 
-			environ := []string{"PATH=/bin", "GIT_AUTHOR_NAME=test"}
-			for _, name := range gitRedirects {
-				environ = append(environ, name+"=/other")
+			environ := []string{
+				"PATH=/bin", "GIT_AUTHOR_NAME=test",
+				"GIT_DIR=/other", "GIT_WORK_TREE=/other", "GIT_INDEX_FILE=/other", "GIT_COMMON_DIR=/other",
+				"GIT_OBJECT_DIRECTORY=/other", "GIT_NAMESPACE=other", "GIT_PREFIX=other",
 			}
 			before := slices.Clone(environ)
 
@@ -1198,10 +1246,6 @@ func Test_readSlotFile(t *testing.T) {
 			assert.Len(t, got, 1)
 			assert.Equal(t, "3", got["SLOT"])
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("ファイルが無ければ空の map を返し、スロット未取得として扱わせる", func(t *testing.T) {
 			t.Parallel()
@@ -1212,6 +1256,22 @@ func Test_readSlotFile(t *testing.T) {
 			assert.Empty(t, got)
 			assert.NotNil(t, got)
 		})
+
+		t.Run("make と同じく、= の前後の空白を値と名前に含めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "DB_NAME_LOCAL = wt3_local\n")
+
+			got, err := readSlotFile(filepath.Join(root, ".gobp-db-slot"))
+			require.NoError(t, err)
+
+			assert.Equal(t, map[string]string{"DB_NAME_LOCAL": "wt3_local"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("在るのに読み取れなければ、スロット未取得とせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -1237,10 +1297,6 @@ func Test_slotNumber(t *testing.T) {
 			assert.True(t, ok)
 			assert.Equal(t, 3, n)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("SLOT が無いか数値でなければ false を返す", func(t *testing.T) {
 			t.Parallel()

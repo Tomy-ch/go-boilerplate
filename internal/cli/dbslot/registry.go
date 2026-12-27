@@ -37,7 +37,6 @@ const (
 // errPoolDirSymlink は、レジストリのプールディレクトリが symlink だった場合のエラーです。
 var errPoolDirSymlink = xerrors.New("pool dir is a symlink; set GOBP_DB_POOL_DIR to a safe path")
 
-// asideSeq は、ロックを退避する一時名を一意にするためのカウンタ（プロセス内 goroutine 間の衝突回避）。
 var asideSeq atomic.Int64
 
 // LeaseHolder は、スロットのリースを誰が保持しているかを表します。
@@ -69,7 +68,7 @@ func NewRegistry(dir, owner, branch string, ttl time.Duration, maxSlots int, now
 	return &Registry{dir: dir, owner: owner, branch: branch, ttl: ttl, maxSlots: maxSlots, now: now}
 }
 
-// Lock は、持ち主の確認から書き込みまでを全プロセス・goroutine 横断で直列化する flock を取得します（戻り値で解放）。
+// Lock は、持ち主の確認から書き込みまでを全プロセス・goroutine 横断で直列化する排他ロックを取得します（戻り値で解放）。
 // ほかの保持者が放すまで待ちます。EnsureDir 後に呼ぶこと。
 func (r *Registry) Lock() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(r.dir, ".scan.lock"), os.O_CREATE|os.O_RDWR, filePerm)
@@ -101,7 +100,7 @@ func (r *Registry) EnsureDir() error {
 // MaxSlots は、スロット数を返します。
 func (r *Registry) MaxSlots() int { return r.maxSlots }
 
-// TryAcquireFresh は、未使用スロットを os.Mkdir の原子性で取得します（成功で true）。
+// TryAcquireFresh は、ロックの無いスロットの取得を試みます（成功で true）。
 // 取得済みなら false と nil を返し、それ以外の理由で作れなければエラーを返します。
 func (r *Registry) TryAcquireFresh(slot int) (bool, error) {
 	err := os.Mkdir(r.lockDir(slot), dirPerm)
@@ -115,8 +114,8 @@ func (r *Registry) TryAcquireFresh(slot int) (bool, error) {
 	return true, nil
 }
 
-// TryReclaim は、stale スロットを rename で原子的に奪って作り直します（勝者は1つ、負けは false）。
-// rename の source は一度しか成功しないのが要点。rm→mkdir は互いの mkdir を消して全員成功しうる。
+// TryReclaim は、既存のロックを退避し、ロックを作り直せたときに true を返します。
+// 呼び出し側は、Lock を保持したまま stale を確かめてから呼びます。
 func (r *Registry) TryReclaim(slot int) bool {
 	d := r.lockDir(slot)
 	tmp := r.asideDir(slot)
@@ -207,7 +206,7 @@ func (r *Registry) LeaseHolder(slot int) (LeaseHolder, error) {
 	}
 }
 
-// IsStale は、他 worktree のリースが heartbeat TTL を超過しているかを返します（自分の保持は常に非 stale）。
+// IsStale は、他 worktree のリースに heartbeat が無いか、TTL を超過しているかを返します（自分の保持は常に非 stale）。
 // 記録が無ければ stale、存在するのに読み取れなければ期限内かもしれないため非 stale とします。
 func (r *Registry) IsStale(slot int) bool {
 	m, err := r.readMeta(slot)
