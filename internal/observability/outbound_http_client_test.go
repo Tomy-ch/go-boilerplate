@@ -175,11 +175,13 @@ func Test_limitedRedirectForOutbound(t *testing.T) {
 			}
 		})
 
-		t.Run("追従回数の上限を超えたら 307 でも止める", func(t *testing.T) {
+		t.Run("9 回たどった後の 307 は追従し、10 回たどった後は止める", func(t *testing.T) {
 			t.Parallel()
 
-			req, via := redirectTo(t, http.StatusTemporaryRedirect, maxOutboundRedirects)
+			req, via := redirectTo(t, http.StatusTemporaryRedirect, 9)
+			require.NoError(t, limitedRedirectForOutbound(req, via))
 
+			req, via = redirectTo(t, http.StatusTemporaryRedirect, 10)
 			assert.Equal(t, http.ErrUseLastResponse, limitedRedirectForOutbound(req, via))
 		})
 

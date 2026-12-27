@@ -510,7 +510,7 @@ func (e *capturingSpanExporter) clientSpanText(t *testing.T) string {
 	return sb.String()
 }
 
-func Test_newHTTPClientTransport_redactsQueryFromSpanButPreservesRequest(t *testing.T) {
+func TestHTTPClientQueryRedactionKeepsRequest(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
