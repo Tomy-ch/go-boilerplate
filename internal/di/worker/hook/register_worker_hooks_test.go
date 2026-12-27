@@ -30,6 +30,7 @@ type drainFatalWorker struct {
 	handling  chan struct{} // Handle に入った
 	receiving chan struct{} // 処理中のまま、次の Receive に入った
 	drained   chan struct{} // 停止で Receive が終わった
+	abort     chan struct{} // テストが失敗したときに Handle を戻す
 }
 
 func (*drainFatalWorker) Name() string { return "w" }
@@ -42,8 +43,11 @@ func (*drainFatalWorker) FailureHandler() workerboundary.FailureHandler { return
 
 func (w *drainFatalWorker) Receive(ctx context.Context, limit int) ([]workerboundary.Message, error) {
 	if w.receives.Add(1) == 2 {
-		<-w.handling
-		close(w.receiving)
+		select {
+		case <-w.handling:
+			close(w.receiving)
+		case <-ctx.Done():
+		}
 	}
 	msgs, err := w.Fake.Receive(ctx, limit)
 	if err != nil {
@@ -54,8 +58,12 @@ func (w *drainFatalWorker) Receive(ctx context.Context, limit int) ([]workerboun
 
 func (w *drainFatalWorker) Handle(context.Context, workerboundary.Message) error {
 	close(w.handling)
-	<-w.drained
-	return apperror.ErrFatal
+	select {
+	case <-w.drained:
+		return apperror.ErrFatal
+	case <-w.abort:
+		return nil
+	}
 }
 
 // newTestEngine は、worker 未登録の Engine を生成する。engine.Run は未知 worker で
@@ -160,6 +168,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 				handling:  make(chan struct{}),
 				receiving: make(chan struct{}),
 				drained:   make(chan struct{}),
+				abort:     make(chan struct{}),
 			}
 			w.Enqueue(workerboundary.Message{ID: "a"})
 			engine, err := workerengine.New(
@@ -187,6 +196,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 					case <-w.receiving:
 					case <-time.After(10 * time.Second):
 						assert.Fail(t, "処理中のまま次の Receive に入らなかった")
+						close(w.abort)
 					}
 					cancel()
 					return done

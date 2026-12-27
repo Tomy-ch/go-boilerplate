@@ -1317,76 +1317,77 @@ func Test_run_poll(t *testing.T) {
 		// Fake は空スライスを返せないため、このケースは生成 mock で Receive の 0 件を作る。
 		t.Run("Half-openのprobeが0件でも再probeして成功メッセージをAckする", func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				mc := mock_worker.NewMockConsumer(ctrl)
 
-			ctrl := gomock.NewController(t)
-			mc := mock_worker.NewMockConsumer(ctrl)
+				var mu sync.Mutex
+				step := 0
+				mc.EXPECT().Receive(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+					func(ctx context.Context, _ int) ([]bw.Message, error) {
+						mu.Lock()
+						step++
+						s := step
+						mu.Unlock()
+						switch s {
+						case 1:
+							return nil, xerrors.New("broker unreachable") // poll 失敗で circuit を Open へ trip
+						case 2:
+							return []bw.Message{}, nil // Half-open の probe が空振り → abortProbe 経路
+						case 3:
+							return []bw.Message{{ID: "a"}}, nil // 再 probe で成功メッセージが届く
+						default:
+							<-ctx.Done() // 以降は intake を止め、ctx キャンセルで poll を終了させる
+							return nil, ctx.Err()
+						}
+					},
+				)
 
-			var mu sync.Mutex
-			step := 0
-			mc.EXPECT().Receive(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
-				func(ctx context.Context, _ int) ([]bw.Message, error) {
-					mu.Lock()
-					step++
-					s := step
-					mu.Unlock()
-					switch s {
-					case 1:
-						return nil, xerrors.New("broker unreachable") // poll 失敗で circuit を Open へ trip
-					case 2:
-						return []bw.Message{}, nil // Half-open の probe が空振り → abortProbe 経路
-					case 3:
-						return []bw.Message{{ID: "a"}}, nil // 再 probe で成功メッセージが届く
-					default:
-						<-ctx.Done() // 以降は intake を止め、ctx キャンセルで poll を終了させる
-						return nil, ctx.Err()
-					}
-				},
-			)
+				acked := make(chan string, 1)
+				mc.EXPECT().Ack(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+					func(_ context.Context, m bw.Message) error {
+						select {
+						case acked <- m.ID:
+						default:
+						}
+						return nil
+					},
+				)
 
-			acked := make(chan string, 1)
-			mc.EXPECT().Ack(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
-				func(_ context.Context, m bw.Message) error {
-					select {
-					case acked <- m.ID:
-					default:
-					}
-					return nil
-				},
-			)
+				set := baseSettings()
+				set.Concurrency = 1
+				set.MaxInFlight = 1
+				set.BatchSize = 1
+				set.CircuitHalfOpenProbe = 1
+				set.CircuitFailureThreshold = 1 // 1 度の poll 失敗で Open へ
+				set.CircuitOpenBackoffInitial = 10 * time.Millisecond
+				set.CircuitOpenBackoffMax = 10 * time.Millisecond
+				w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+				r := newRun(newTestEngine(t, set, w), w)
 
-			set := baseSettings()
-			set.Concurrency = 1
-			set.MaxInFlight = 1
-			set.BatchSize = 1
-			set.CircuitHalfOpenProbe = 1
-			set.CircuitFailureThreshold = 1 // 1 度の poll 失敗で Open へ
-			set.CircuitOpenBackoffInitial = 10 * time.Millisecond
-			set.CircuitOpenBackoffMax = 10 * time.Millisecond
-			w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, set, w), w)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				pollDone := make(chan struct{})
+				go func() {
+					r.poll(ctx)
+					close(pollDone)
+				}()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			pollDone := make(chan struct{})
-			go func() {
-				r.poll(ctx)
-				close(pollDone)
-			}()
+				select {
+				case id := <-acked:
+					assert.Equal(t, "a", id)
+				case <-time.After(eventually):
+					t.Fatal("Half-open の再 probe が行われず成功メッセージが Ack されなかった（半開デッドロック）")
+				}
 
-			select {
-			case id := <-acked:
-				assert.Equal(t, "a", id)
-			case <-time.After(eventually):
-				t.Fatal("Half-open の再 probe が行われず成功メッセージが Ack されなかった（半開デッドロック）")
-			}
-
-			cancel()
-			select {
-			case <-pollDone:
-			case <-time.After(eventually):
-				t.Fatal("ctx キャンセルで poll が終了しなかった")
-			}
-			r.drain()
+				cancel()
+				select {
+				case <-pollDone:
+				case <-time.After(eventually):
+					t.Fatal("ctx キャンセルで poll が終了しなかった")
+				}
+				r.wg.Wait()
+			})
 		})
 
 		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {
