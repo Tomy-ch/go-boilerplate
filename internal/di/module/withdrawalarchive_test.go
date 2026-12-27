@@ -93,7 +93,6 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 
 		t.Run("region が空なら起動時点で弾く", func(t *testing.T) {
 			t.Parallel()
-			// 空のまま署名すると不一致になり、受信時まで失敗が顕在化しない。
 			got, err := provideWithdrawalArchiveQueue(
 				newConsumerQueueConfig(t, testConsumerQueueURL, ""),
 				config.NewEndpointConfig(config.MockConfigForTest(t)),

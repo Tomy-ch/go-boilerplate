@@ -131,6 +131,22 @@ func Test_revocationUsecase_RevokeStreamAccess(t *testing.T) {
 			require.ErrorIs(t, u.RevokeStreamAccess(context.Background(), userID), apperror.ErrUnavailable)
 		})
 
+		t.Run("会話の失効だけが失敗しても残りを試し、その失敗を返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestRevocation(t)
+			i := newTestInquiry(t, userID)
+			conversation := rt.StreamID(i.ID().String())
+
+			d.subjects.EXPECT().FindSubjectsByUserID(gomock.Any(), userID).Return([]string{"s1", "s2"}, nil)
+			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil)
+			d.revoker.EXPECT().Revoke(gomock.Any(), "s1", conversation).Return(apperror.ErrUnavailable)
+			d.revoker.EXPECT().Revoke(gomock.Any(), "s1", feed).Return(nil)
+			d.revoker.EXPECT().Revoke(gomock.Any(), "s2", conversation).Return(nil)
+			d.revoker.EXPECT().Revoke(gomock.Any(), "s2", feed).Return(nil)
+
+			require.ErrorIs(t, u.RevokeStreamAccess(context.Background(), userID), apperror.ErrUnavailable)
+		})
+
 		t.Run("途中の失効が失敗しても残りを試し、すべての失敗を返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestRevocation(t)

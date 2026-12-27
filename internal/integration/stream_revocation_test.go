@@ -130,7 +130,7 @@ func (f *revocationFixture) passMinutes(t *testing.T, n int) {
 	}
 }
 
-// issue は、subject へ destination の ticket を発行し、生値を返します。
+// issue は、subject へ streamTestDestination の ticket を発行し、生値を返します。
 func (f *revocationFixture) issue(t *testing.T, subject string) string {
 	t.Helper()
 

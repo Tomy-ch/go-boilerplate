@@ -110,7 +110,6 @@ func Test_workerImpl_FailureHandler(t *testing.T) {
 
 		t.Run("退避先を注入しなければ nil を返す", func(t *testing.T) {
 			t.Parallel()
-			// nil は「engine 既定の扱いに委ねる」の表明で、退避先を持たない構成の正規の形。
 			ctrl := gomock.NewController(t)
 			w := New(
 				mock_worker.NewMockConsumer(ctrl),

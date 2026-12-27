@@ -3,6 +3,8 @@ package integration
 import (
 	"context"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,10 +15,13 @@ import (
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
 	mock_inquiry "go-boilerplate/internal/domain/inquiry/mock"
 	domainuser "go-boilerplate/internal/domain/user"
+	mock_domain_user "go-boilerplate/internal/domain/user/mock"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
+	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	rttestkit "go-boilerplate/internal/usecase/boundary/realtime/testkit"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/inquiry"
@@ -43,11 +48,14 @@ const (
 	inquiryFeed      = rt.StreamID("inquiry-feed")
 )
 
-// flakyTicketStore は、最初の failures 回だけ無効化に失敗する store です。
-type flakyTicketStore struct {
+// withdrawalTicketStore は、無効化の失敗と保存の待ち合わせを起こせる store です。無効化した stream も記録します。
+type withdrawalTicketStore struct {
 	*rttestkit.StreamTicketStore
 
-	failures int
+	mu         sync.Mutex
+	failures   int
+	revoked    []rt.StreamID
+	beforeSave func()
 }
 
 // flakyNotifier は、最初の failures 回だけ失効の通知に失敗します。
@@ -57,15 +65,22 @@ type flakyNotifier struct {
 	failures int
 }
 
-// withdrawalFixture は、退会 API から SSE の接続が閉じるまでを、退会の成否だけを stub にして繋いだ一式です。
+// withdrawalFixture は、退会 API と worker の Handler から SSE の接続が閉じるまでを、
+// 失効・発券のユースケースと AccessRevoker は実物で繋いだ一式です。
 type withdrawalFixture struct {
 	*revocationFixture
 
 	users        *mock_user.MockUsecase
 	archive      *mock_user.MockArchiveUsecase
 	usecase      withdrawal.Usecase
+	inquiries    inquiry.Usecase
+	tickets      *withdrawalTicketStore
 	target       uuid.UUID
 	conversation rt.StreamID
+
+	// withdrawn と hasThread は、mock の repository が答える状態です。
+	withdrawn atomic.Bool
+	hasThread atomic.Bool
 }
 
 func TestV1UsersDetail_Integration(t *testing.T) {
@@ -343,14 +358,37 @@ func TestV1UsersDetail_Integration(t *testing.T) {
 	})
 }
 
-func (s *flakyTicketStore) Invalidate(ctx context.Context, revocation rt.TicketRevocation) error {
+func (s *withdrawalTicketStore) Save(ctx context.Context, ticket rt.StreamTicket) error {
+	if s.beforeSave != nil {
+		s.beforeSave()
+	}
+
+	return s.StreamTicketStore.Save(ctx, ticket)
+}
+
+func (s *withdrawalTicketStore) Invalidate(ctx context.Context, revocation rt.TicketRevocation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if s.failures > 0 {
 		s.failures--
 
 		return apperror.ErrUnavailable
 	}
+	s.revoked = append(s.revoked, revocation.Destination)
 
 	return s.StreamTicketStore.Invalidate(ctx, revocation)
+}
+
+// takeRevoked は、前回の呼び出しから後に無効化した stream を返します。
+func (s *withdrawalTicketStore) takeRevoked() []rt.StreamID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	revoked := s.revoked
+	s.revoked = nil
+
+	return revoked
 }
 
 func (n *flakyNotifier) NotifyRevoked(ctx context.Context, subject string, destination rt.StreamID) error {
@@ -373,7 +411,7 @@ func newWithdrawalFixture(t *testing.T, invalidateFailures, notifyFailures int) 
 	})
 	require.NoError(t, err)
 
-	tickets := &flakyTicketStore{StreamTicketStore: rttestkit.NewStreamTicketStore(), failures: invalidateFailures}
+	tickets := &withdrawalTicketStore{StreamTicketStore: rttestkit.NewStreamTicketStore(), failures: invalidateFailures}
 	f := newRevocationServerWithStore(t, tickets)
 	conversation := rt.StreamID(thread.ID().String())
 	for _, destination := range []rt.StreamID{conversation, inquiryFeed} {
@@ -384,25 +422,61 @@ func newWithdrawalFixture(t *testing.T, invalidateFailures, notifyFailures int) 
 
 	ctrl := gomock.NewController(t)
 	tf := observability.NewNoopTracerFactory(t)
+	w := &withdrawalFixture{
+		revocationFixture: f,
+		users:             mock_user.NewMockUsecase(ctrl),
+		archive:           mock_user.NewMockArchiveUsecase(ctrl),
+		tickets:           tickets,
+		target:            target,
+		conversation:      conversation,
+	}
+	w.hasThread.Store(true)
+
 	inquiries := mock_inquiry.NewMockRepository(ctrl)
-	inquiries.EXPECT().FindActiveByUserID(gomock.Any(), target).Return(thread, nil).AnyTimes()
+	inquiries.EXPECT().FindActiveByUserID(gomock.Any(), target).DoAndReturn(
+		func(context.Context, uuid.UUID) (*domaininquiry.Inquiry, error) {
+			if !w.hasThread.Load() {
+				return nil, apperror.ErrNotFound
+			}
+
+			return thread, nil
+		},
+	).AnyTimes()
+	accounts := mock_domain_user.NewMockRepository(ctrl)
+	accounts.EXPECT().FindByID(gomock.Any(), target).DoAndReturn(
+		func(context.Context, uuid.UUID) (*domainuser.User, error) {
+			if w.withdrawn.Load() {
+				return nil, apperror.ErrNotFound
+			}
+
+			return &domainuser.User{}, nil
+		},
+	).AnyTimes()
+	sequences := mock_realtime.NewMockSequenceAllocator(ctrl)
+	sequences.EXPECT().Current(gomock.Any(), conversation).Return(rt.Sequence(0), false, nil).AnyTimes()
 	subjects := mock_auth.NewMockSubjectFinder(ctrl)
 	subjects.EXPECT().FindSubjectsByUserID(gomock.Any(), target).Return([]string{withdrawnSubject}, nil).AnyTimes()
 	notifier := &flakyNotifier{RevocationNotifier: fanoutToRegistry{registry: f.registry}, failures: notifyFailures}
 
-	users := mock_user.NewMockUsecase(ctrl)
-	archive := mock_user.NewMockArchiveUsecase(ctrl)
+	w.inquiries = inquiry.New(inquiry.Deps{
+		Clock: f.clk, Repo: inquiries, UserRepo: accounts, Sequences: sequences, Tickets: f.issuer, Tracer: tf,
+	})
+	w.usecase = withdrawal.New(w.users, w.archive,
+		inquiry.NewRevocation(inquiries, subjects, ucrealtime.NewAccessRevoker(tickets, notifier, f.clk, tf), tf),
+		logging.NewTestLogger(t), tf)
 
-	return &withdrawalFixture{
-		revocationFixture: f,
-		users:             users,
-		archive:           archive,
-		usecase: withdrawal.New(users, archive,
-			inquiry.NewRevocation(inquiries, subjects, ucrealtime.NewAccessRevoker(tickets, notifier, f.clk, tf), tf),
-			logging.NewTestLogger(t), tf),
-		target:       target,
-		conversation: conversation,
-	}
+	return w
+}
+
+// expectWithdrawal は、退会が成立し、以後は対象のユーザーが引けなくなるようにします。
+func (f *withdrawalFixture) expectWithdrawal() {
+	f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).DoAndReturn(
+		func(context.Context, *authbd.Authn, uuid.UUID) error {
+			f.withdrawn.Store(true)
+
+			return nil
+		},
+	)
 }
 
 // withdraw は、operator として退会 API を呼び、応答のステータスを返します。
@@ -484,7 +558,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			t.Helper()
 
 			f := newWithdrawalFixture(t, 0, 0)
-			f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).Return(nil)
+			f.expectWithdrawal()
 			thread, threadPath := f.open(t, withdrawnSubject, f.conversation)
 			feed, feedPath := f.open(t, withdrawnSubject, inquiryFeed)
 			other, _ := f.open(t, otherSubject, inquiryFeed)
@@ -510,18 +584,59 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			t.Parallel()
 
 			f := newWithdrawalFixture(t, 0, 0)
-			f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).Return(nil)
+			f.expectWithdrawal()
+			saving, resume := make(chan struct{}), make(chan struct{})
+			f.tickets.beforeSave = func() {
+				close(saving)
+				<-resume
+			}
+			issued := make(chan inquiry.TicketView, 1)
+			failed := make(chan error, 1)
+			go func() {
+				view, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
+					UserID: f.target, Subject: withdrawnSubject,
+				})
+				issued <- view
+				failed <- err
+			}()
+
+			select {
+			case <-saving:
+			case <-issued:
+				require.NoError(t, <-failed)
+				require.Fail(t, "発券が保存を待たずに終わった")
+			}
+			status := f.withdraw(t, f.target)
+			close(resume)
+			view := <-issued
+			require.NoError(t, <-failed)
+			require.Equal(t, http.StatusNoContent, status)
+
+			f.assertRefused(t, f.path(f.conversation, view.Ticket))
+		})
+
+		t.Run("退会の後に会話が作られても、そのticketは発行されない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newWithdrawalFixture(t, 0, 0)
+			f.hasThread.Store(false)
+			f.expectWithdrawal()
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
 
-			f.passMinutes(t, 1)
-			f.assertRefused(t, f.path(f.conversation, f.issueFor(t, withdrawnSubject, f.conversation)))
+			f.hasThread.Store(true)
+			_, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
+				UserID: f.target, Subject: withdrawnSubject,
+			})
+
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+			assert.Zero(t, f.tickets.Len())
 		})
 
 		t.Run("直後の無効化に失敗しても退会は成立し、退会イベントで接続が閉じる", func(t *testing.T) {
 			t.Parallel()
 
 			f := newWithdrawalFixture(t, 2, 0)
-			f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).Return(nil)
+			f.expectWithdrawal()
 			f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("path", nil)
 			c, path := f.open(t, withdrawnSubject, f.conversation)
 
@@ -536,7 +651,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			t.Parallel()
 
 			f := newWithdrawalFixture(t, 0, 2)
-			f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).Return(nil)
+			f.expectWithdrawal()
 			f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("path", nil)
 			c, path := f.open(t, withdrawnSubject, f.conversation)
 
@@ -548,7 +663,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			f.assertStopped(t, c, path)
 		})
 
-		t.Run("証跡の保存に失敗した配送でも接続は閉じ、再配送で保存まで終わる", func(t *testing.T) {
+		t.Run("証跡の保存に失敗した配送でも接続は閉じ、再配送では失効もやり直して保存まで終わる", func(t *testing.T) {
 			t.Parallel()
 
 			f := newWithdrawalFixture(t, 0, 0)
@@ -560,8 +675,10 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 
 			require.ErrorIs(t, f.deliverWithdrawn(t), apperror.ErrUnavailable)
 			f.assertStopped(t, c, path)
+			f.tickets.takeRevoked()
 
 			require.NoError(t, f.deliverWithdrawn(t))
+			assert.ElementsMatch(t, []rt.StreamID{f.conversation, inquiryFeed}, f.tickets.takeRevoked())
 		})
 	})
 

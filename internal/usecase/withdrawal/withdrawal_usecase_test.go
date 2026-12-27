@@ -2,6 +2,8 @@ package withdrawal
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -96,9 +98,12 @@ func Test_usecase_Withdraw(t *testing.T) {
 			entries := logs.All()
 			require.Len(t, entries, 1)
 			assert.Equal(t, "error", entries[0].Level.String())
+			assert.Equal(t, "failed to revoke stream access right after withdrawal", entries[0].Message)
 			fields := entries[0].ContextMap()
+			assert.ElementsMatch(t, []string{"user_id", "error"}, slices.Collect(maps.Keys(fields)))
 			assert.Equal(t, id.String(), fields["user_id"])
 			assert.Contains(t, fields["error"], apperror.ErrUnavailable.Error())
+			assert.NotContains(t, fields["error"], authn.Subject())
 		})
 
 		t.Run("退会の成立後に要求が取り消されても失効は続ける", func(t *testing.T) {
@@ -120,21 +125,22 @@ func Test_usecase_Withdraw(t *testing.T) {
 			assert.Empty(t, logs.All())
 		})
 
-		t.Run("失効が終わらなくても5秒で打ち切り、退会は成功する", func(t *testing.T) {
+		t.Run("失効が終わらなければ打ち切り、退会は成功する", func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				d := newDeps(t)
 				d.users.EXPECT().DeleteUser(gomock.Any(), authn, id).Return(nil)
+				var cause error
 				d.revocation.EXPECT().RevokeStreamAccess(gomock.Any(), id).DoAndReturn(
 					func(ctx context.Context, _ uuid.UUID) error {
 						<-ctx.Done()
-						return ctx.Err()
+						cause = ctx.Err()
+						return cause
 					},
 				)
-				start := time.Now()
 
 				require.NoError(t, newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(context.Background(), authn, id))
-				assert.Equal(t, 5*time.Second, time.Since(start))
+				require.ErrorIs(t, cause, context.DeadlineExceeded)
 			})
 		})
 	})
@@ -150,6 +156,16 @@ func Test_usecase_Withdraw(t *testing.T) {
 			err := newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(context.Background(), authn, id)
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
+		})
+
+		t.Run("退会が一時的に失敗したら失効させず、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			d := newDeps(t)
+			d.users.EXPECT().DeleteUser(gomock.Any(), authn, id).Return(apperror.ErrUnavailable)
+
+			err := newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(context.Background(), authn, id)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 	})
 }
@@ -210,7 +226,7 @@ func Test_usecase_CompleteWithdrawal(t *testing.T) {
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.ErrorIs(t, err, apperror.ErrValidation)
-			assert.NotErrorIs(t, err, ErrInvalidWithdrawal)
+			require.NotErrorIs(t, err, ErrInvalidWithdrawal)
 		})
 
 		t.Run("UserIDがUUIDでなければ何も行わずErrInvalidWithdrawalを返す", func(t *testing.T) {
@@ -224,7 +240,17 @@ func Test_usecase_CompleteWithdrawal(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
 
-		t.Run("Payloadが空なら何も行わずErrInvalidWithdrawalを返す", func(t *testing.T) {
+		t.Run("Payloadが長さ0なら何も行わずErrInvalidWithdrawalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := newTestUsecase(t, newDeps(t), logging.NewTestLogger(t)).CompleteWithdrawal(
+				context.Background(), CompleteWithdrawalParams{UserID: id.String(), Payload: []byte{}},
+			)
+
+			require.ErrorIs(t, err, ErrInvalidWithdrawal)
+		})
+
+		t.Run("Payloadが未設定なら何も行わずErrInvalidWithdrawalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			err := newTestUsecase(t, newDeps(t), logging.NewTestLogger(t)).CompleteWithdrawal(
@@ -232,6 +258,79 @@ func Test_usecase_CompleteWithdrawal(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, ErrInvalidWithdrawal)
+		})
+	})
+}
+
+func Test_immediateRevocationContext(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 5 * time.Second
+
+	// deadlineAfter は、いまから d 後の期限を返します。
+	deadlineAfter := func(t *testing.T, d time.Duration) time.Time {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		return deadline
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼び出し元に期限が無ければ5秒で打ち切る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := immediateRevocationContext(context.Background())
+				defer cancel()
+
+				got, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Equal(t, deadlineAfter(t, timeout), got)
+			})
+		})
+
+		t.Run("呼び出し元の期限が5秒より早ければ、その期限で打ち切る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				parent, cancelParent := context.WithTimeout(context.Background(), time.Second)
+				defer cancelParent()
+
+				ctx, cancel := immediateRevocationContext(parent)
+				defer cancel()
+
+				got, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Equal(t, deadlineAfter(t, time.Second), got)
+			})
+		})
+
+		t.Run("呼び出し元の期限が5秒より遅ければ、5秒で打ち切る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				parent, cancelParent := context.WithTimeout(context.Background(), time.Minute)
+				defer cancelParent()
+
+				ctx, cancel := immediateRevocationContext(parent)
+				defer cancel()
+
+				got, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Equal(t, deadlineAfter(t, timeout), got)
+			})
+		})
+
+		t.Run("期限のある呼び出し元が取り消されても、取り消しは引き継がない", func(t *testing.T) {
+			t.Parallel()
+			parent, cancelParent := context.WithTimeout(context.Background(), time.Minute)
+			cancelParent()
+
+			ctx, cancel := immediateRevocationContext(parent)
+			defer cancel()
+
+			require.NoError(t, ctx.Err())
 		})
 	})
 }

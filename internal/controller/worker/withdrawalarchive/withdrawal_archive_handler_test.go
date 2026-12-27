@@ -78,7 +78,6 @@ func Test_handler_Handle(t *testing.T) {
 
 		t.Run("種別が異なるメッセージは後始末をせず成功を返す", func(t *testing.T) {
 			t.Parallel()
-			// 1 つのキューに全種別が流れるため、他種別を Permanent 扱いにすると DLQ が埋まる。
 			h, _ := newHandlerUnderTest(t)
 			m := withdrawnMessage(`{"purchaseId":"p1"}`)
 			m.Attributes[workerbd.AttrEventType] = "purchase.created.v1"
@@ -90,7 +89,6 @@ func Test_handler_Handle(t *testing.T) {
 
 		t.Run("種別属性が無いメッセージは後始末をせず成功を返す", func(t *testing.T) {
 			t.Parallel()
-			// 属性を載せる前に publish された残留メッセージで DLQ を埋めないための扱い。
 			h, _ := newHandlerUnderTest(t)
 			m := withdrawnMessage(`{"userId":"` + testWithdrawnUserID + `"}`)
 			m.Attributes = nil
@@ -116,7 +114,6 @@ func Test_handler_Handle(t *testing.T) {
 
 		t.Run("不正な入力による失敗を Permanent として分類する", func(t *testing.T) {
 			t.Parallel()
-			// 何度配送されても同じ結果になるため、再配送させず退避側へ回す。
 			h, wd := newHandlerUnderTest(t)
 			wd.EXPECT().
 				CompleteWithdrawal(gomock.Any(), gomock.Any()).
@@ -129,7 +126,6 @@ func Test_handler_Handle(t *testing.T) {
 
 		t.Run("後始末の一時失敗は分類せずそのまま返す", func(t *testing.T) {
 			t.Parallel()
-			// engine 既定の Retryable として再配送させる。
 			h, wd := newHandlerUnderTest(t)
 			wd.EXPECT().
 				CompleteWithdrawal(gomock.Any(), gomock.Any()).
@@ -138,7 +134,7 @@ func Test_handler_Handle(t *testing.T) {
 			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("保存側の入力不正と失効の一時失敗が混ざったら再配送を優先する", func(t *testing.T) {
@@ -154,7 +150,23 @@ func Test_handler_Handle(t *testing.T) {
 			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
+		})
+
+		t.Run("入力の不正と示されない ErrValidation は分類せずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			h, wd := newHandlerUnderTest(t)
+			wd.EXPECT().
+				CompleteWithdrawal(gomock.Any(), gomock.Any()).
+				Return(xerrors.Wrap(apperror.ErrValidation, "rejected by archive"))
+
+			err := h.Handle(t.Context(), withdrawnMessage(`{"userId":"`+testWithdrawnUserID+`"}`))
+
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
 		})
 	})
 }
