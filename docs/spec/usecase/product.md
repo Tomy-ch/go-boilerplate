@@ -311,6 +311,7 @@ steps:
   - uuid.New で商品 ID を採番する
   - txm.Do 内で以下を実行する:
       - status_repository.FindByID / category_repository.FindByID で名称を解決する（未存在は整合性異常として ErrInternal=500）
+      - 画像ごとに、パスの UUIDv7 が持つ時刻から 23 時間を過ぎていないことを確認する（過ぎていれば 422）
       - product.New で商品エンティティを構築する（負在庫・名称長超過は 422）
       - product_repository.Create で登録する（DB の FK 制約は多層防御の保険。正典の 500 は上のマスタ確認）
   - 生成した Product を ProductView（Images / PublishedAt を含む）へ写像して返す
@@ -322,6 +323,7 @@ errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - status_id / category_id 不在は apperror.ErrInternal（500・整合性異常）
 ```
 
@@ -336,18 +338,21 @@ steps:
   - txm.Do 内で以下を実行する:
       - product_repository.FindByID で現在の商品を読み込む（未存在は 404。未公開商品も対象）
       - EnsureVersion で要求バージョンと現在バージョンの一致を確認する（不一致は 409。この時点で書き込みへ進まない）
+      - 指定された画像のうち、この商品がいま参照していないパスだけを、CreateProduct と同じ条件で確認する
       - statusId / categoryId のいずれかが指定された場合、status / category の参照をペアで再解決する（未指定側も現在の ID でマスタと突合し参照整合を再確認する）。両方とも未指定の場合のみ現在値を据え置き、マスタ問い合わせを行わない
       - 未指定は現在値、null 明示は nil へ解決した確定値で product.Update を呼ぶ（不変条件違反は 422）
       - product_repository.Update で読み込み時点のバージョンを条件に更新し、採番後のバージョンを受け取る（0 行は 409）。画像も確定値の集合へ併せて一致する
   - Product を ProductView へ写像し、Version を採番後の値で上書きして返す
 calls:
   - product_repository.FindByID
+  - clock.Now
   - status_repository.FindByID
   - category_repository.FindByID
   - product_repository.Update
 errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - 未存在は apperror.ErrNotFound（404）
   - バージョン不一致は product.ErrVersionConflict（apperror.ErrConflict → 409）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
@@ -429,11 +434,11 @@ errors:
 ```yaml
 tx_required: false   # DB は読み取りのみ。削除先はオブジェクトストレージで、2 相コミットできない
 steps:
-  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える
+  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える。grace が 24 時間より短ければ apperror.ErrInvalidArgument
   - clock.Now から grace を引いて打ち切り時刻 cutoff を決める
   - 列挙が尽きるまでページを反復
       - object_storage.List で prefix="products/" のオブジェクトを最大 batchSize 件取得する
-      - 接頭辞が products/ で、かつ ModifiedAt が cutoff より前のキーだけを候補に絞る（検査件数へ計上）
+      - 接頭辞が products/ で、ModifiedAt と、キーの UUIDv7 が持つ時刻の両方が cutoff より前のキーだけを候補に絞る（検査件数へ計上）。UUIDv7 でないキーは ModifiedAt だけで決める
       - 候補が 0 件ならそのページは照合も削除も行わない
       - product_image_query_service.FilterExistingImagePaths で参照済みのパスを特定し、候補から除外する
         （論理削除された画像は現在の参照ではないため、差し替えで外れた画像はここで孤児になる）
@@ -453,6 +458,13 @@ notes:
     「照合エラー = 未参照」と倒れるとバケット内の全画像を消すため、唯一の致命的な失敗モードにあたる。
   - 猶予期間が方式の核心。アップロード直後のオブジェクトは「商品作成フォーム記入中でまだ参照されていない」
     正常な状態と区別がつかないため、年齢述語なしでは正常なアップロードを削除してしまう。
+  - 商品が新しく参照できる画像は、キーの時刻から 23 時間以内のものに限る（CreateProduct / UpdateProduct）。
+    回収は同じ時刻から 24 時間を過ぎた画像だけを消すので、照合の後に、消す画像への参照が増えることはない。
+    成り立つのは、登録の判定から確定までの時間と、登録側と回収側の時計のずれを足して 1 時間に収まる間。
+    grace を 24 時間より短くできないのも、この差を保つため。
+  - 期限を過ぎた画像を使いたい時は、アップロードし直し、新しいパスで作成・更新する。
+    既に画像が無い商品も、同じ手順で直す。
+  - パスの画像が保存先にあることは確かめない。
   - 列挙が prefix を無視する実装に当たっても商品画像以外を消さないよう、候補を絞る際に接頭辞を再検査する。
 ```
 
