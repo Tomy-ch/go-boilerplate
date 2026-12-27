@@ -339,7 +339,7 @@ SELECT created_at
 FROM outbox
 WHERE status = 'pending'
     AND delivery_channel = $1
-ORDER BY id
+ORDER BY created_at
 LIMIT 1
 `
 
@@ -351,7 +351,7 @@ LIMIT 1
 //	FROM outbox
 //	WHERE status = 'pending'
 //	    AND delivery_channel = $1
-//	ORDER BY id
+//	ORDER BY created_at
 //	LIMIT 1
 func (q *Queries) OldestPendingOutbox(ctx context.Context, deliveryChannel string) (time.Time, error) {
 	row := q.db.QueryRow(ctx, oldestPendingOutbox, deliveryChannel)

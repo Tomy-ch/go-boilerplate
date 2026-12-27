@@ -113,7 +113,7 @@ SELECT created_at
 FROM outbox
 WHERE status = 'pending'
     AND delivery_channel = $1
-ORDER BY id
+ORDER BY created_at
 LIMIT 1;
 
 -- === source: database/dml/system_cqrs/outbox/replay_dead_outbox.sql ===
