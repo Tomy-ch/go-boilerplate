@@ -46,4 +46,8 @@ type Repository interface {
 	// ListMessages は、問い合わせのメッセージを位置の昇順で keyset ページネーションして取得します。
 	// History API の本体です。
 	ListMessages(ctx context.Context, inquiryID uuid.UUID, params HistoryParams) ([]*Message, error)
+
+	// FindUserIDsWithInquiries は、与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを返します。
+	// 送り手の種別は問わず、順序は保証しません。userIDs が空の場合は空を返します。
+	FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
 }

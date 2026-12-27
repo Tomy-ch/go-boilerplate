@@ -207,12 +207,29 @@ func Test_jobImpl_Execute(t *testing.T) {
 			require.NoError(t, job.Execute(t.Context(), []string{"--older-than=720h", "--batch-size=100", "--dry-run"}))
 		})
 
+		t.Run("dry-runの結果ログは、削除していないことを示す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			purge := mock_user.NewMockPurgeUsecase(ctrl)
+			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), true).
+				Return(user.PurgeResult{Purged: 1}, nil)
+
+			log, logs := logging.NewObservedTestLogger(t)
+			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
+			require.NoError(t, job.Execute(t.Context(), []string{"--dry-run"}))
+
+			entries := logs.All()
+			require.Len(t, entries, 1)
+			assert.Contains(t, entries[0].Message, "nothing deleted")
+			assert.NotContains(t, entries[0].Message, "aborted")
+		})
+
 		t.Run("削除件数とスキップ件数を結果ログのキーへ出力する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			purge := mock_user.NewMockPurgeUsecase(ctrl)
 			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(user.PurgeResult{Purged: 3, SkippedWithPurchases: 2}, nil)
+				Return(user.PurgeResult{Purged: 3, Skipped: 5, SkippedWithPurchases: 2, SkippedWithInquiries: 4}, nil)
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
@@ -220,8 +237,11 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "info", entries[0].Level.String())
 			assert.Equal(t, int64(3), entries[0].ContextMap()[logging.JobResultKey])
-			assert.Equal(t, int64(2), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(2), entries[0].ContextMap()["job_skipped_with_purchases"])
+			assert.Equal(t, int64(4), entries[0].ContextMap()["job_skipped_with_inquiries"])
 		})
 	})
 
@@ -249,22 +269,42 @@ func Test_jobImpl_Execute(t *testing.T) {
 			require.ErrorIs(t, job.Execute(t.Context(), nil), wantErr)
 		})
 
+		t.Run("dry-runが中断したときのログは、削除していないことを示す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			purge := mock_user.NewMockPurgeUsecase(ctrl)
+			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), true).
+				Return(user.PurgeResult{Purged: 1}, apperror.ErrUnavailable)
+
+			log, logs := logging.NewObservedTestLogger(t)
+			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
+			require.ErrorIs(t, job.Execute(t.Context(), []string{"--dry-run"}), apperror.ErrUnavailable)
+
+			entries := logs.All()
+			require.Len(t, entries, 1)
+			assert.Contains(t, entries[0].Message, "nothing deleted")
+			assert.Contains(t, entries[0].Message, "aborted")
+		})
+
 		t.Run("削除が失敗しても中断までに確定した件数はログへ出力する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			purge := mock_user.NewMockPurgeUsecase(ctrl)
 			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(user.PurgeResult{Purged: 5, SkippedWithPurchases: 1}, apperror.ErrUnavailable)
+				Return(user.PurgeResult{Purged: 5, Skipped: 2, SkippedWithPurchases: 1, SkippedWithInquiries: 2}, apperror.ErrUnavailable)
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
-			require.Error(t, job.Execute(t.Context(), nil))
+			require.ErrorIs(t, job.Execute(t.Context(), nil), apperror.ErrUnavailable)
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "warn", entries[0].Level.String())
 			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobResultKey])
-			assert.Equal(t, int64(1), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(2), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(1), entries[0].ContextMap()["job_skipped_with_purchases"])
+			assert.Equal(t, int64(2), entries[0].ContextMap()["job_skipped_with_inquiries"])
 		})
 	})
 }

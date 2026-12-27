@@ -221,6 +221,47 @@ func (q *Queries) ListInquiriesForOperatorFirst(ctx context.Context, pageSize in
 	return items, nil
 }
 
+const listUserIDsWithInquiries = `-- name: ListUserIDsWithInquiries :many
+SELECT i.user_id
+FROM inquiries AS i
+WHERE i.user_id = ANY($1::UUID[])
+UNION
+SELECT im.author_subject_id
+FROM inquiry_messages AS im
+WHERE im.author_subject_id = ANY($1::UUID[])
+`
+
+// === source: database/dml/repository/inquiry/select_user_ids_with_inquiries.sql ===
+// 与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを重複なく返す。
+// author_kind で絞らないこと。運営の返信も author_subject_id で users を参照する。
+//
+//	SELECT i.user_id
+//	FROM inquiries AS i
+//	WHERE i.user_id = ANY($1::UUID[])
+//	UNION
+//	SELECT im.author_subject_id
+//	FROM inquiry_messages AS im
+//	WHERE im.author_subject_id = ANY($1::UUID[])
+func (q *Queries) ListUserIDsWithInquiries(ctx context.Context, userIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listUserIDsWithInquiries, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchInquiry = `-- name: TouchInquiry :exec
 UPDATE inquiries
 SET updated_at = $1

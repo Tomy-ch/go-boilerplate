@@ -186,6 +186,19 @@ func (r *repository) ListMessages(
 	return messages, nil
 }
 
+// FindUserIDsWithInquiries は、候補のうち問い合わせを開始したか、メッセージを送ったユーザーの ID を返します。
+func (r *repository) FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	db := gen.New(driver.New(ctx, r.db))
+	ids, err := db.ListUserIDsWithInquiries(ctx, userIDs)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	return ids, nil
+}
+
 // listRows は、cursor の有無で 2 つのクエリを選び、行を同じ型で返します。
 func (r *repository) listRows(
 	ctx context.Context,
