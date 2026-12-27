@@ -105,14 +105,11 @@ func (i *Inquiry) CreatedAt() time.Time { return i.createdAt }
 func (i *Inquiry) UpdatedAt() time.Time { return i.updatedAt }
 
 // AppendMessage は、この問い合わせへ 1 通追加し、更新日時を now へ進めます。
+// now が現在の更新日時より前なら、追加は受け付け、更新日時を据え置きます。
 // メッセージの生成は必ずこの入口を通ります（internal/domain/README.md の Aggregate consistency）。
 //
-// now が現在の更新日時より前なら ErrInvalidTime を返します（更新日時は単調に進みます）。
 // 位置（sequence）は機構が採番した値を呼び出し側が渡します。
 func (i *Inquiry) AppendMessage(id uuid.UUID, attrs MessageAttributes, now time.Time) (*Message, error) {
-	if now.Before(i.updatedAt) {
-		return nil, xerrors.Wrap(ErrInvalidTime, "now must be at or after updatedAt")
-	}
 	// validateBody を先に呼ぶのは本文の違反だけを名指しするためです。newMessage が併せて検証する
 	// 項目は利用者が直せる入力ではありません（internal/domain/README.md の Validation を参照）。
 	if err := validateBody(attrs.Body); err != nil {
@@ -123,6 +120,8 @@ func (i *Inquiry) AppendMessage(id uuid.UUID, attrs MessageAttributes, now time.
 	if err != nil {
 		return nil, err
 	}
-	i.updatedAt = now
+	if now.After(i.updatedAt) {
+		i.updatedAt = now
+	}
 	return m, nil
 }

@@ -19,6 +19,16 @@ ON CONFLICT ON CONSTRAINT inquiries_user_id_unique DO UPDATE
         user_id = excluded.user_id
 RETURNING sqlc.embed(inquiries);
 
+-- === source: database/dml/repository/inquiry/lock_inquiry_by_id.sql ===
+-- name: LockInquiryByID :one
+-- ID から問い合わせを 1 件、悲観ロック（FOR UPDATE）して取得する。存在しない場合は 0 行（NotFound）。
+-- 取得位置の不変条件は docs/spec/usecase/inquiry.md の「追加のロックの順」を参照
+-- （ADR-0036 (ordered-pessimistic-row-locks)）。
+SELECT sqlc.embed(i)
+FROM inquiries AS i
+WHERE i.id = sqlc.arg('id')
+FOR UPDATE;
+
 -- === source: database/dml/repository/inquiry/select_inquiries_for_operator.sql ===
 -- name: ListInquiriesForOperatorFirst :many
 -- 運営向けに問い合わせを (updated_at DESC, id DESC) の安定順で先頭ページ取得する。
@@ -68,7 +78,7 @@ WHERE im.author_subject_id = ANY(sqlc.arg('user_ids')::UUID[]);
 
 -- === source: database/dml/repository/inquiry/update_inquiry.sql ===
 -- name: TouchInquiry :exec
--- 最後にメッセージが追加された日時を進める。単調性の検証はドメインが行う。
+-- 最後にメッセージが追加された日時を書き込む。後退させない判断はドメインが行う。
 UPDATE inquiries
 SET updated_at = sqlc.arg('updated_at')
 WHERE id = sqlc.arg('id');

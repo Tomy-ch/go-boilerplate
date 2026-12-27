@@ -25,7 +25,7 @@ func (u *usecase) AppendMessage(ctx context.Context, params AppendMessageParams)
 }
 
 func (u *usecase) appendForUser(ctx context.Context, params AppendMessageParams) (MessageView, error) {
-	i, err := u.resolveOrCreateInquiry(ctx, params.UserID)
+	i, err := u.lockOrCreateInquiry(ctx, params.UserID)
 	if err != nil {
 		return MessageView{}, err
 	}
@@ -38,13 +38,15 @@ func (u *usecase) appendForUser(ctx context.Context, params AppendMessageParams)
 	return u.appendMessage(ctx, i, author, params.Body)
 }
 
-func (u *usecase) resolveOrCreateInquiry(
+// lockOrCreateInquiry は、利用者の問い合わせをロックした状態で返します。無ければ作ります。
+// CreateIfAbsent が返す行はロック済みなので、ここで LockByID を足してはなりません。
+func (u *usecase) lockOrCreateInquiry(
 	ctx context.Context,
 	userID uuid.UUID,
 ) (*inquiry.Inquiry, error) {
 	found, err := u.repo.FindActiveByUserID(ctx, userID)
 	if err == nil {
-		return found, nil
+		return u.repo.LockByID(ctx, found.ID())
 	}
 	if !xerrors.Is(err, apperror.ErrNotFound) {
 		return nil, err

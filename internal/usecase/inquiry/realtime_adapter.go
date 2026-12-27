@@ -69,7 +69,7 @@ func (u *usecase) emitDelivery(
 		StreamID:      feedStreamID,
 		Sequence:      rt.Sequence(feedSequence),
 		Type:          event.TypeThreadUpdated,
-		OccurredAt:    i.UpdatedAt(),
+		OccurredAt:    m.CreatedAt(),
 		SchemaVersion: event.SchemaVersionThreadUpdated,
 		Payload:       threadPayload,
 	})

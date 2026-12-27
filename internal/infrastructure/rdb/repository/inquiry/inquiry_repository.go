@@ -44,6 +44,20 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*inquiry.Inqui
 	return reconstruct(row.Inquiries)
 }
 
+// LockByID は、行を FOR UPDATE で 1 行読み、行が無いことを pgerror が NotFound へ正規化します。
+func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*inquiry.Inquiry, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	db := gen.New(driver.New(ctx, r.db))
+
+	row, err := db.LockInquiryByID(ctx, id)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	return reconstruct(row.Inquiries)
+}
+
 // FindActiveByUserID は、user_id の一意索引で 1 行引き、行が無いことを pgerror が NotFound へ正規化します。
 func (r *repository) FindActiveByUserID(ctx context.Context, userID uuid.UUID) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)

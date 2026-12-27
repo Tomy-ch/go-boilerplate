@@ -113,9 +113,9 @@ func (u *usecase) Reply(
 	}
 
 	return tx.DoWithResult(ctx, u.txm, func(ctx context.Context) (MessageView, error) {
-		i, ferr := u.repo.FindByID(ctx, params.InquiryID)
-		if ferr != nil {
-			return MessageView{}, ferr
+		i, lerr := u.repo.LockByID(ctx, params.InquiryID)
+		if lerr != nil {
+			return MessageView{}, lerr
 		}
 		return u.appendMessage(ctx, i, author, params.Body)
 	})
