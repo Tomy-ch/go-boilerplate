@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -99,6 +100,16 @@ func Test_statusToAppError(t *testing.T) {
 func Test_normalizeTransportError(t *testing.T) {
 	t.Parallel()
 
+	blockedBy := func(t *testing.T, rawURL string) error {
+		t.Helper()
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		_, err = (&http.Client{Transport: otelhttpclient.NewGuardedHTTPClientTransport(t).RoundTripper()}).Do(req)
+		require.Error(t, err)
+		return err
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -123,16 +134,39 @@ func Test_normalizeTransportError(t *testing.T) {
 			assert.NotContains(t, got.Error(), "secret123")
 		})
 
+		t.Run("接続先の検査による拒否はErrDestinationBlockedに写像しURLをredactする", func(t *testing.T) {
+			t.Parallel()
+
+			got := normalizeTransportError(blockedBy(t, "http://127.0.0.1:1/rates?token=secret123#frag"))
+
+			require.ErrorIs(t, got, ErrDestinationBlocked)
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			assert.Contains(t, got.Error(), "http://127.0.0.1:1/rates")
+			assert.NotContains(t, got.Error(), "secret123")
+			assert.NotContains(t, got.Error(), "frag")
+		})
+
+		t.Run("ctxキャンセルは接続先の拒否より優先してErrCanceledに写像する", func(t *testing.T) {
+			t.Parallel()
+
+			got := normalizeTransportError(xerrors.Join(context.Canceled, blockedBy(t, "http://127.0.0.1:1")))
+
+			require.ErrorIs(t, got, apperror.ErrCanceled)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
+		})
+
 		t.Run("deadline超過はErrUnavailableに写像する", func(t *testing.T) {
 			t.Parallel()
 			got := normalizeTransportError(context.DeadlineExceeded)
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
 		})
 
 		t.Run("その他のtransport失敗はErrUnavailableに写像する", func(t *testing.T) {
 			t.Parallel()
 			got := normalizeTransportError(xerrors.New("dial tcp: connection refused"))
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
 		})
 	})
 }
@@ -187,11 +221,35 @@ func Test_redactErrMessage(t *testing.T) {
 			assert.NotContains(t, msg, "section-secret")
 		})
 
-		t.Run("url_Error以外はそのまま返す", func(t *testing.T) {
+		t.Run("解釈できないLocationは、値を落として固定の文にする", func(t *testing.T) {
+			t.Parallel()
+
+			msg := redactErrMessage(&url.Error{
+				Op:  "Get",
+				URL: "https://api.example.com/rates",
+				Err: xerrors.New(`failed to parse Location header "http://example.com/%zz": invalid URL escape`),
+			})
+			assert.Equal(t, "Get https://api.example.com/rates: failed to parse Location header", msg)
+		})
+
+		t.Run("同じ語を途中に含むだけの別の原因は、Locationの文にせず型の名前だけにする", func(t *testing.T) {
+			t.Parallel()
+
+			msg := redactErrMessage(&url.Error{
+				Op:  "Get",
+				URL: "https://api.example.com/rates",
+				Err: xerrors.New(`malformed HTTP response "failed to parse Location header"`),
+			})
+			assert.Contains(t, msg, "Get https://api.example.com/rates: unrecognized error (")
+			assert.NotContains(t, msg, "Location")
+		})
+
+		t.Run("url_Error以外で種類の分からないエラーは、型の名前だけにする", func(t *testing.T) {
 			t.Parallel()
 
 			msg := redactErrMessage(xerrors.New("plain error"))
-			assert.Equal(t, "plain error", msg)
+			assert.Contains(t, msg, "unrecognized error (")
+			assert.NotContains(t, msg, "plain error")
 		})
 	})
 }
@@ -225,34 +283,6 @@ func Test_statusClass(t *testing.T) {
 		t.Run("500番台は5xx", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "5xx", statusClass(http.StatusBadGateway))
-		})
-	})
-}
-
-func Test_redactURL(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("クエリ_userinfo_fragmentを除去しscheme_host_pathを残す", func(t *testing.T) {
-			t.Parallel()
-
-			out := redactURL("https://user:pass@api.example.com/rates?token=secret#frag")
-
-			assert.Equal(t, "https://api.example.com/rates", out)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("パース不能なURLはupstreamを返す", func(t *testing.T) {
-			t.Parallel()
-
-			out := redactURL("://not a url\x7f")
-
-			assert.Equal(t, "upstream", out)
 		})
 	})
 }

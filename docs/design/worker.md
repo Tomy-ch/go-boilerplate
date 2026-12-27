@@ -278,7 +278,7 @@ flowchart LR
 | **FailureHandler / DeadLetter / DLQ** | The dead-letter seam for permanent failures / its SQS implementation / the dead-letter queue. |
 | **redrive** | The SQS IaC setting that auto-sends to the DLQ past `maxReceiveCount`. The app's general path is the FailureHandler. |
 | **drain (`DrainTimeout`)** | On stop, intake ends first. For each message not started yet, a Nack with zero delay is attempted once the poll loop and any earlier message with the same key have ended; running handlers continue up to the deadline and settle normally. At the deadline their context is cancelled and no new settle call is started, so unsettled messages may be redelivered. A call started before the deadline may or may not have reached the broker. A broker that keeps serving the cancelled long-poll for a moment can hand a returned message to it; that message waits for its visibility timeout. |
-| **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. |
+| **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. The address is bound before the engine starts: if it cannot be bound, the worker fails at startup and does not start receiving. |
 | **Settings** | The engine-core behavior settings (an engine-local struct). Mapped from `config.WorkerConfig` via DI. |
 | **WorkerConfig** | The engine-core settings (broker-agnostic, `WORKER_*` with `default` tags). Broker-specific settings live in the adapter `Config`. |
 | **traceparent / continuation** | W3C trace context. `Extract`ed from `Message.Attributes` to continue the span (D1). |

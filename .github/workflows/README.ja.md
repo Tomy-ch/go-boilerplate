@@ -143,10 +143,11 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |
 | `secret-scan.yaml` | 30 | ステップごとの上限の合計に余裕を足した値。gitleaks は 15 分のままにしている。手動で起こした全履歴の走査は 38 秒で終わったが、履歴は増える一方のため。その前のステップにも専用の上限があるので、Trivy が止まっても gitleaks の時間は残る。ステップの時間切れなら、もう一方の走査の結果と判定は残る。ジョブ全体が時間切れになった場合は残らない |
 | `trivy-fs.yaml` | 30 | ステップごとの上限の合計より大きい値。片方のスキャンが時間切れになっても、もう片方の時間が残る |
+| `workflow-ssot-check.yaml` | 20 | step の上限の合計が 14 分なので、片方の検査が時間切れになっても、もう片方の時間が残る。残りは、上限を持たないランナーのハードニングと後片付けの分 |
 | `trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
 | `bearer.yaml` `bearer` | 20 | 完了実行が無く実測できないうえ、報告の前に自前ツリー全体のデータフローモデルを構築する |
 | `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |
-| `app-di-startup-check.yaml`、`gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
+| `gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
 | `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | 中の検査それぞれの上限の合計（20 分）と準備より長くする必要がある。短いと、1 つのハングで後の検査まで打ち切られる |
 | `claude.yaml`、`go-lint.yaml`、`sample-removal-check.yaml` | 30 | 同上。`go-lint` は golangci-lint 自身の timeout を無効化して走らせているため、これがそのジョブ唯一の打ち切り点でもある |
 | `graphify-extract.yaml` `graphify-extract` | 60 | 変更されたドキュメントの数だけアシスタントを走らせるうえ、後述の理由で `--max-turns` を持たないため、これがこのジョブ唯一の上限になる |
@@ -176,18 +177,13 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
 |Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
 |OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
-|App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
-|Job Boot Check|`job-boot-check.yaml`|`cmd` の単体テストを実行し、ジョブのエントリポイントが起動して未知のジョブを拒否するか検証|
-|Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|サーバー、job、worker、各チャネルの outbox relay を 1 つの job で起動し、`cmd` のユニットテストと `make worker` の引数の検査も実行。1 つ失敗しても次の検査は止まらず、それぞれの結果を job の要約に並べる|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。|
 |Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の 1 つの手順として走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックを飛ばした経路を担う）|
-|Pin Actions Check|`pin-actions-check.yaml`|GitHub Actions が SHA でピン留めされているか検証（サプライチェーン対策）|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
-|Egress Check|`egress-check.yaml`|各ジョブの bullfrog ステップが SSOT 通りか検証（[ランナーのハードニング](#ランナーのハードニング)を参照）|
+|Workflow SSOT Check|`workflow-ssot-check.yaml`|1 つの job で 2 つの検査を行い、判定は検査ごとに出す。外部の action が lockfile の SHA に固定されているか、各 job の bullfrog の step が SSOT と一致するか（[ランナーのハードニング](#ランナーのハードニング)を参照）。job の要約に両方の結果を並べ、終わらなかった検査は `no result` と出す|
 |Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること、識別情報の撤去の後もサンプル撤去が動くこと<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
@@ -553,7 +549,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 このステップは**全ジョブにインラインのまま置きます**。これは好みではなく制約です。ローカルの composite action（`uses: ./.github/actions/*`）はリポジトリが checkout 済みでなければ解決できず、bullfrog は checkout の**前**に走る必要があります。checkout 自体が外向き通信であり、それを守るのが目的だからです。括り出せば、塞ごうとしている窓がそのまま開きます。この案は繰り返し再提案されますが、答えは「検討して見送った」ではなく「そもそも成立しない」です。
 
-**固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-push フックと `egress-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
+**固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-push フックと `workflow-ssot-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
 
 **ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。ジョブは該当するクラスを名指しします。
 
@@ -581,7 +577,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 **sudo は既定で外します（`enable-sudo: false`）。** sudo があればステップはフィルタを外せます。sudo が無ければ、bullfrog は Docker API 経由の特権コンテナ、ホストパスのマウント、ホストの名前空間も拒否します。これらが無いと動かないジョブだけが、自分のセクションの `sudo = "<reason>"` 行で sudo を残します。ジョブを消せば例外も一緒に消えます。そうしたジョブには長期のシークレットを渡しません。`auto-generate-docs.yaml` が別の `open-pr` ジョブから pull request を開くのはそのためです。`open-pr` ジョブは、渡されたパッチのうち生成物のパスだけを取り込みます。
 
-**bullfrog の 2 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
+**bullfrog の 3 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。同じワークフローは、ランナー自身の名前も `/etc/hosts` に書きます。AWS のランナーでは、この名前がフィルタの拒む DNS 名で、1 回引くたびに約 20 秒待つためです。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
 
 **1 つだけ失敗の出方が逆転しているジョブがあり、その旨は当該ファイルに書いてあります。** `trufflehog.yaml` は候補の資格情報を発行元サービスへ問い合わせて検証しますが、その発行元の集合には上限がありません。ここでのエンドポイント漏れはジョブを赤くせず、本物の漏洩を「未検証」に変えます。このワークフローは検証済みのみを報告するため、結果として黙って緑になります。TruffleHog の検出が消えたときは allowlist の漏れをまず疑ってください。`egress-policy: audit` を持つ唯一のジョブで、SSOT 上もそう宣言してあるため、そのステップは許可ドメインを一切持ちません。両者が食い違えば `make egress-check` が落ちます。
 

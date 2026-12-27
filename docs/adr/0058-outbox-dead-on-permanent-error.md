@@ -28,11 +28,11 @@ pending backlog to `dead`, and recovery is an operator replaying every row by ha
 
 The realtime delivery channel ([ADR-0072]) turns that consequence from a nuisance into a
 correctness problem. Its ordering rule stops a stream at the first sequence that is not yet
-appended; if a transient outage can dead-letter that head row, a substrate blip of a minute halts
-every active stream until an operator intervenes. The channel also has no per-message permanent
-failure at all — a payload is validated before its row is written, and the substrate either
-accepts an append or is unreachable for everyone — so a count-based rule would only ever fire on
-transient failures there.
+appended; if a transient outage can dead-letter that head row, a substrate blip of a minute
+halts every active stream until an operator intervenes. On that channel a per-message permanent
+failure is a defect, not an operating condition — a feature builds the payload from data it has
+already validated, and the substrate either accepts an append or is unreachable for everyone —
+so a count-based rule would in practice fire only on transient failures there.
 
 ## Decision
 
@@ -41,9 +41,14 @@ transient failures there.
 - The publisher returns errors classified with the `apperror` sentinels ([ADR-0047],
   [ADR-0048]): `ErrPermanent` for a failure that a retry cannot change, `ErrRetryable` for one
   it might. The HTTP publisher derives the class from the outbound client's existing verdicts
-  ([ADR-0024]): a non-retryable response (4xx other than 429) is permanent; 5xx, 429, and
-  transport failures are retryable. The realtime publisher reports an unreachable substrate as
-  retryable; its payload validation happens before emit, so it has no permanent class.
+  ([ADR-0024]): a non-retryable response (4xx other than 429, an unfollowed redirect, or a body
+  over the size limit) is permanent; 5xx, 429, and transport failures are retryable. One verdict
+  differs from the client's on purpose: a destination the egress guard refuses ([ADR-0025]) is
+  not retried within a send but is retryable here, because a DNS answer or a setting can be
+  corrected without touching the row. The realtime publisher reports an unreachable substrate as
+  retryable. It validates the event before appending it, and its permanent class holds only
+  defects: an unreadable, invalid or oversized event, an `eventId` that differs from the row's,
+  a different event already at that sequence, or a wakeup that cannot be encoded.
 - **Permanent → `MarkDead` immediately.** `last_error` records the reason, `outbox.dead` is
   incremented, a warning is logged. Dead rows are terminal until an operator runs
   `outbox-relay replay [--message-id=<uuid>]`, exactly as before.
@@ -76,7 +81,7 @@ that introduces `next_attempt_at`); `docs/design/outbox.md` is updated in that c
 - A permanent failure is dead on its first occurrence, with the reason recorded, instead of
   after ten identical attempts that add nothing.
 - The realtime channel's head-of-line rule is safe to hold: a stream stalls only on a permanent
-  failure, which that channel does not produce, or on an outage, which resolves itself.
+  failure, which on that channel is a defect, or on an outage, which resolves itself.
 - The classification the relay uses is the one the rest of the codebase already speaks; no new
   error taxonomy is introduced.
 
@@ -85,11 +90,10 @@ that introduces `next_attempt_at`); `docs/design/outbox.md` is updated in that c
 - A permanent failure that nobody classified — a receiver returning `500` forever, a bug that
   surfaces as a transport error — retries indefinitely at the backoff cap. Nothing terminates it
   automatically; the lag SLI and the alert on it are the only guard, and they must be watched.
-  On the realtime channel this is the only way a stream head can stall, because that channel has
-  no permanent class at all: such a row never becomes `dead`, so `outbox-relay replay` does not
-  apply to it, and recovery is fixing the misclassified cause and deploying — deliberately, since
-  an operator command that forced the row to `dead` would be a way to skip a sequence, which
-  [ADR-0072] forbids.
+  On the realtime channel such a row stalls its stream without becoming `dead`, so `outbox-relay
+  replay` does not apply to it, and recovery is fixing the misclassified cause and deploying —
+  deliberately, since an operator command that forced the row to `dead` would be a way to skip a
+  sequence, which [ADR-0072] forbids.
 - The `next_attempt_at` column and the claim-predicate change are a schema migration and an
   index change, not a configuration flip.
 - Backoff parameters (initial interval, cap, jitter) are fixed values in code. A deployment that
@@ -127,9 +131,7 @@ principled value, and it re-creates the outage-to-dead path at a different scale
 
 ## Notes
 
-- Design reference: `docs/design/outbox.md` — its state diagram and glossary still describe the
-  previous count-based rule and are rewritten together with the implementation (see Decision);
-  until then this ADR is the only statement of the classification rule.
+- Design reference: `docs/design/outbox.md`.
 - This decision adopts item 3 of the hardening blueprint in [ADR-0111] (per-message backoff via
   `next_attempt_at`) on its own — not on operational evidence, but because the realtime channel
   cannot tolerate count-based dead-lettering. The other blueprint items stay deferred as that ADR
@@ -140,6 +142,7 @@ principled value, and it re-creates the outage-to-dead path at a different scale
   halts a stream).
 
 [ADR-0024]: 0024-outbound-http-resilience.md
+[ADR-0025]: 0025-egress-ssrf-guard.md
 [ADR-0047]: 0047-apperror-protocol-agnostic-errors.md
 [ADR-0048]: 0048-error-metadata-code-message-details.md
 [ADR-0055]: 0055-at-least-once-outbox-poll.md

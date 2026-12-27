@@ -84,12 +84,16 @@ func Test_newHTTPClientTransport(t *testing.T) {
 			defer srv.Close()
 
 			var gotAddr string
-			control := func(_ context.Context, _, address string, _ syscall.RawConn) error {
-				gotAddr = address
-				return nil
-			}
-
-			transport := newHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator(), control)
+			transport := newHTTPClientTransport(
+				noop.NewTracerProvider(),
+				observability.NewTextMapPropagator(),
+				func(bool) dialControl {
+					return func(_ context.Context, _, address string, _ syscall.RawConn) error {
+						gotAddr = address
+						return nil
+					}
+				},
+			)
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 			require.NoError(t, err)
 
@@ -116,7 +120,11 @@ func Test_newHTTPClientTransport(t *testing.T) {
 
 			control := func(context.Context, string, string, syscall.RawConn) error { return errTestDialBlocked }
 
-			transport := newHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator(), control)
+			transport := newHTTPClientTransport(
+				noop.NewTracerProvider(),
+				observability.NewTextMapPropagator(),
+				func(bool) dialControl { return control },
+			)
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 			require.NoError(t, err)
 

@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"go-boilerplate/internal/cli/server"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
 	"go-boilerplate/internal/logging"
@@ -49,7 +50,7 @@ func serveRun(_ *cobra.Command, _ []string) error {
 		return server.NewMetricsServer(mtcCfg, logger)
 	})
 
-	grace := server.NewStopGrace(appCfg.ShutdownTimeout())
+	grace := stopgrace.New(appCfg.ShutdownTimeout())
 	app := di.NewApplicationCore(cfg, grace)
 	startApp, stopApp := di.NewApplicationServer(app)
 

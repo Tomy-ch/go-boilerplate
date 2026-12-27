@@ -5,6 +5,7 @@ package awsclient
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -48,7 +49,10 @@ func Resolve(ctx context.Context, cfg Config) (aws.Config, error) {
 		return aws.Config{}, xerrors.Wrap(ErrInvalidCredentials, err.Error())
 	}
 
-	opts := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(cfg.Region)}
+	opts := []func(*awsconfig.LoadOptions) error{
+		awsconfig.WithRegion(cfg.Region),
+		awsconfig.WithLogger(newSDKLogger(log.Default().Writer())),
+	}
 
 	switch {
 	case cfg.AccessKeyID != "" && cfg.SecretAccessKey != "":
@@ -64,13 +68,13 @@ func Resolve(ctx context.Context, cfg Config) (aws.Config, error) {
 
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return aws.Config{}, xerrors.Wrap(ErrInvalidCredentials, err.Error())
+		return aws.Config{}, xerrors.Wrap(ErrInvalidCredentials, "load config: "+SafeError(err).Error())
 	}
 
 	retrieveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
 	if _, err := awsCfg.Credentials.Retrieve(retrieveCtx); err != nil {
-		return aws.Config{}, xerrors.Wrap(ErrInvalidCredentials, err.Error())
+		return aws.Config{}, xerrors.Wrap(ErrInvalidCredentials, "retrieve credentials: "+SafeError(err).Error())
 	}
 
 	awsCfg.HTTPClient = cfg.HTTPClient

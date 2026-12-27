@@ -1,4 +1,4 @@
-package server
+package stopgrace
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 
 const testGrace = 65 * time.Second
 
-func TestNewStopGrace(t *testing.T) {
+func TestNew(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -25,7 +25,7 @@ func TestNewStopGrace(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				time.Sleep(time.Hour)
 
 				assert.Equal(t, time.Now().Add(testGrace), grace.Begin())
@@ -34,7 +34,7 @@ func TestNewStopGrace(t *testing.T) {
 	})
 }
 
-func TestStopGrace_Begin(t *testing.T) {
+func TestGrace_Begin(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestStopGrace_Begin(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				first := grace.Begin()
 				time.Sleep(10 * time.Second)
 
@@ -55,7 +55,7 @@ func TestStopGrace_Begin(t *testing.T) {
 		t.Run("並行に呼んでも期限は 1 つに決まる", func(t *testing.T) {
 			t.Parallel()
 
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			deadlines := make([]time.Time, 8)
 
 			var wg sync.WaitGroup
@@ -71,7 +71,7 @@ func TestStopGrace_Begin(t *testing.T) {
 	})
 }
 
-func TestStopGrace_Fail(t *testing.T) {
+func TestGrace_Fail(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestStopGrace_Fail(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				failedAt := time.Now()
 				grace.Fail(xerrors.New("start failed"))
 				time.Sleep(time.Second)
@@ -94,7 +94,7 @@ func TestStopGrace_Fail(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				first := grace.Begin()
 				time.Sleep(time.Second)
 				grace.Fail(xerrors.New("start failed"))
@@ -106,7 +106,7 @@ func TestStopGrace_Fail(t *testing.T) {
 		t.Run("Begin と並行に呼んでも、期限は 1 つに決まり失敗はすべて残る", func(t *testing.T) {
 			t.Parallel()
 
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			deadlines := make([]time.Time, 8)
 
 			var wg sync.WaitGroup
@@ -124,7 +124,7 @@ func TestStopGrace_Fail(t *testing.T) {
 	})
 }
 
-func TestStopGrace_StopRequested(t *testing.T) {
+func TestGrace_StopRequested(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -133,13 +133,25 @@ func TestStopGrace_StopRequested(t *testing.T) {
 		t.Run("猶予が始まっていなければ nil", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, NewStopGrace(testGrace).StopRequested())
+			require.NoError(t, New(testGrace).StopRequested())
+		})
+
+		t.Run("猶予が始まる前でもシグナルが届いていれば、やめる理由を返して猶予を始める", func(t *testing.T) {
+			t.Parallel()
+
+			signaled := make(chan struct{})
+			close(signaled)
+			grace := New(testGrace)
+			grace.signaled = signaled
+
+			require.ErrorIs(t, grace.StopRequested(), stopRequestedError{})
+			<-grace.begun
 		})
 
 		t.Run("シグナルで猶予が始まっていれば、やめる理由を返す", func(t *testing.T) {
 			t.Parallel()
 
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			grace.Begin()
 
 			require.ErrorIs(t, grace.StopRequested(), stopRequestedError{})
@@ -153,15 +165,15 @@ func Test_stopRequestedError_Error(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("HTTP を開く前に停止を求められたことを述べる", func(t *testing.T) {
+		t.Run("起動を終える前に停止を求められたことを述べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "stop requested before http was opened", stopRequestedError{}.Error())
+			assert.Equal(t, "stop requested before startup completed", stopRequestedError{}.Error())
 		})
 	})
 }
 
-func TestStopGrace_Expired(t *testing.T) {
+func TestGrace_Expired(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -171,7 +183,7 @@ func TestStopGrace_Expired(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				grace.Begin()
 
 				time.Sleep(testGrace - time.Nanosecond)
@@ -183,7 +195,7 @@ func TestStopGrace_Expired(t *testing.T) {
 	})
 }
 
-func TestStopGrace_beginLocked(t *testing.T) {
+func TestGrace_beginLocked(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -193,7 +205,7 @@ func TestStopGrace_beginLocked(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				grace := NewStopGrace(testGrace)
+				grace := New(testGrace)
 				want := time.Now().Add(testGrace)
 
 				assert.Equal(t, want, grace.beginLocked())
@@ -205,7 +217,7 @@ func TestStopGrace_beginLocked(t *testing.T) {
 	})
 }
 
-func TestStopGrace_expiredBy(t *testing.T) {
+func TestGrace_expiredBy(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -214,7 +226,7 @@ func TestStopGrace_expiredBy(t *testing.T) {
 		t.Run("期限ちょうどから期限切れになる", func(t *testing.T) {
 			t.Parallel()
 
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			deadline := grace.Begin()
 
 			assert.False(t, grace.expiredBy(deadline.Add(-time.Nanosecond)))
@@ -224,12 +236,12 @@ func TestStopGrace_expiredBy(t *testing.T) {
 		t.Run("始まっていなければ期限切れにならない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, NewStopGrace(testGrace).expiredBy(time.Now().Add(time.Hour)))
+			assert.False(t, New(testGrace).expiredBy(time.Now().Add(time.Hour)))
 		})
 	})
 }
 
-func TestStopGrace_recorded(t *testing.T) {
+func TestGrace_recorded(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -239,7 +251,7 @@ func TestStopGrace_recorded(t *testing.T) {
 			t.Parallel()
 
 			first, second := xerrors.New("first"), xerrors.New("second")
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			grace.Begin()
 			grace.Fail(first)
 			grace.Fail(second)
@@ -250,7 +262,7 @@ func TestStopGrace_recorded(t *testing.T) {
 		t.Run("失敗が無ければ空", func(t *testing.T) {
 			t.Parallel()
 
-			grace := NewStopGrace(testGrace)
+			grace := New(testGrace)
 			grace.Begin()
 
 			assert.Empty(t, grace.recorded())

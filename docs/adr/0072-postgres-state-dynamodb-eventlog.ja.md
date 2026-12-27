@@ -60,14 +60,15 @@ correctness は「sequence が正しく採番されること」ではない。**
    より小さい sequence が未 published のうちは行を claim しない——既存の `FOR UPDATE SKIP LOCKED`
    （[ADR-0056]）と並ぶ claim 述語で表現する stream-local な head-of-line blocking。publish 中の行はまだ
    `pending` なので、述語は追加の状態なしに後続を除外する。
-3. **terminal failure は stream を止める。sequence を飛ばすことはない。** 先頭が dead になった stream は
-   metric（`realtime_blocked_streams`）で可視化し、dead 行を replay したときに再開する。failure marker、
-   tombstone、「sequence を消費して先へ進む」は存在しない。
+3. **terminal failure は stream を止める。sequence を飛ばすことはない。** 先頭が dead になった
+   stream は metric（`outbox.blocked_streams`）で可視化し、dead 行を replay したときに再開する。
+   failure marker、tombstone、「sequence を消費して先へ進む」は存在しない。
 
 head-of-line 規則を保つのが安価なのは、realtime channel の失敗 class が 3 つしかないからである:
-substrate に到達できない（全 event が同時に失敗する）、conditional write が衝突する（冪等な成功）、
-payload が不正（outbox 行を書く前に拒否済み）。「1 件だけ恒久的に失敗し次は成功する」には発生源が無い。
-だから規則が効くことはほぼ無く、効いたときの原因は系統的で、停止こそが正しい合図である。
+substrate に到達できない（全 event が同時に失敗する）、conditional write が衝突する（その sequence
+に別のイベントが無ければ、冪等な成功）、イベントが不正（append の前に publisher が拒否する）。「1
+件だけ恒久的に失敗し次は成功する」の発生源は不具合だけである。だから規則が効くことはほぼ無く、
+効いたときの原因は系統的な障害か不具合で、停止こそが正しい合図である。
 
 ### 不変条件が不要にするもの、そして 1 つだけそうでないもの
 
@@ -157,8 +158,8 @@ claim されない。
 
 ### sequence を消費する failure marker
 
-却下。存在しないケースを解いている（payload 固有の恒久失敗は emit 前に拒否される）。存在するケース
-（substrate が落ちている）では marker 自身の append も同じく失敗する。
+却下。不具合でしか起きないケースを解いている（payload は機能の側が検証済みの値から組み立てる）。
+運用で起きるケース（substrate が落ちている）では marker 自身の append も同じく失敗する。
 
 ### cleanup job で floor を進める replay metadata
 

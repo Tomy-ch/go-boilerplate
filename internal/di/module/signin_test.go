@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	cliserver "go-boilerplate/internal/cli/server"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/module/core"
 	"go-boilerplate/internal/di/server"
@@ -26,7 +26,7 @@ func TestServeSignInModule(t *testing.T) {
 		core.SecurityCookieModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
 		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
-		server.MiddlewareModule(), server.Module(), server.HookModule(cliserver.NewStopGrace(time.Minute)),
+		server.MiddlewareModule(), server.Module(), server.HookModule(stopgrace.New(time.Minute)),
 		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)

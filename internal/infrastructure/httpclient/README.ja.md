@@ -32,12 +32,12 @@ flowchart TB
 - `Downstream` ごとの resilient 設定は `Registry` が解決する: 各 gateway が `DownstreamProfile` を `httpclient_profiles` fx グループへ寄与し、未登録キーは `DefaultProfile` へ fallback する。
 - profile の欠落を無言で fallback させてはならない Downstream は、`RequiredDownstream()` でキーを `required_downstreams` fx グループへ寄与する（`internal/di/module/httpclient.go`）。必須キーが未登録なら `DefaultProfile` へ落ちるのではなく DI の起動が失敗する。
 - retry の安全性はメソッド依存: 冪等メソッド（GET / PUT / DELETE）は常に retry 安全、非冪等メソッド（POST / PATCH）は `AllowRetry` 明示時のみ安全で、その場合 `IdempotencyKey` が必須。
-- retry 対象は 5xx / 429 / transport 失敗。4xx / 成功 / ctx cancel は対象外。backoff は指数 + full jitter で、`Retry-After` ヘッダがあればそれを優先する。
+- retry 対象は 5xx / 429 / transport 失敗。対象外は、429 を除く 4xx / 追従しないリダイレクト / `MaxResponseBytes` を超えた本文 / 成功 / ctx cancel / dial guard が拒否した宛先。backoff は指数 + full jitter で、`Retry-After` ヘッダがあればそれを優先する。
 - Downstream ごとの retry budget（トークンバケット）が retry の増幅を抑え、Downstream ごとの circuit breaker（closed / half-open / open）が継続的な downstream 障害時に fail-fast する。closed の間は直近 `MinRequests` 件の試行だけで判定するため、正常な期間が長くても open は遅れない。この件数がそろい、失敗率が `FailureThreshold` 以上になると open になる（1.0 では、窓の全件が失敗したときだけ）。`NewRegistryFromProfiles` は、(0, 1] の範囲外の `FailureThreshold` と 1 未満の `MinRequests` を拒否するため、設定を誤った profile は DI の起動時に失敗する。
 - 2 段のタイムアウトを強制: 1 試行ごとの per-attempt timeout と、呼び出し全体の overall timeout。backoff 待機が overall deadline を超える場合は retry を打ち切る。
-- セキュリティ既定: リダイレクトは追従せず（`http.ErrUseLastResponse`、SSRF 面の縮小）、応答ボディは `MaxResponseBytes` までしか読まず、エラーメッセージは query / userinfo / fragment を redact し、trace 伝搬 / private-network 接続は Downstream ごとに opt-out できる。名前解決後の dial guard（`internal/observability/httpclient`）は link-local（クラウドメタデータ `169.254.169.254`）/ unspecified / bogon 予約帯（TEST-NET、将来予約、IETF 割当、ベンチマーク用、IPv6 ドキュメント用）を常時拒否し、loopback / private(RFC1918, ULA) / CGNAT(RFC 6598 `100.64.0.0/10`) は `AllowPrivateNetwork` 未設定時に拒否する。
-- transport / status 事象は `apperror` sentinel（`ErrUnavailable` / `ErrCanceled` / `ErrInvalidArgument` 等）へ正規化する。呼び出し側は raw status ではなく sentinel で分岐する（公開された例外は下段の再試行 verdict だけ。[ADR-0024](../../../docs/adr/0024-outbound-http-resilience.ja.md)）。
-- `RetryableOutcome` は substrate 唯一の retry verdict として公開する。恒久失敗と一時失敗を区別しなければならない呼び出し側（現在は outbox relay の dead 判定）のためであり、sentinel だけではこの区別を運べないことが理由である: substrate 内部の事情で決定的になる結果 —— `MaxResponseBytes` 超過の応答 —— は HTTP の語彙を保つため `ErrUnavailable` のままであり、再試行すべき 503 と分かれるのはここだけである。呼び出し側がステータス表を再現すると、この 1 件を黙って取りこぼし、規則が 2 つの package に割れる。
+- セキュリティ既定: リダイレクトは追従せず（`http.ErrUseLastResponse`、SSRF 面の縮小）、応答ボディは `MaxResponseBytes` までしか読まず、エラーメッセージには URL の scheme・host・path を残して query / userinfo / fragment を除き、原因は決まった項目だけで表し（[`SafeTransportError`](../../observability/httpclient/README.ja.md#トランスポート)）、trace 伝搬は Downstream ごとに opt-out、private-network 接続は opt-in とする（`DefaultProfile` は拒否する）。名前解決後の dial guard（`internal/observability/httpclient`）は link-local（クラウドメタデータ `169.254.169.254`）/ unspecified / bogon 予約帯（TEST-NET、将来予約、IETF 割当、ベンチマーク用、IPv6 ドキュメント用）を常時拒否し、loopback / private(RFC1918, ULA) / CGNAT(RFC 6598 `100.64.0.0/10`) は `AllowPrivateNetwork` 未設定時に拒否する。
+- transport / status 事象は `apperror` sentinel（`ErrUnavailable` / `ErrCanceled` / `ErrInvalidArgument` 等）へ正規化する。dial guard が拒否した宛先は、`ErrUnavailable` を包む `ErrDestinationBlocked` になる。呼び出し側は raw status ではなく sentinel で分岐する（公開された例外は下段の再試行 verdict だけ。[ADR-0024](../../../docs/adr/0024-outbound-http-resilience.ja.md)）。
+- `RetryableOutcome` は substrate 唯一の retry verdict として公開する。恒久失敗と一時失敗を区別しなければならない呼び出し側（現在は outbox relay の dead 判定）のためであり、sentinel だけではこの区別を運べないことが理由である: substrate 内部の事情で決定的になる結果 —— `MaxResponseBytes` 超過の応答、dial guard が拒否した宛先（`ErrDestinationBlocked` でも見分けられる）—— は HTTP の語彙を保つため `ErrUnavailable` のままであり、再試行すべき 503 と分かれるのはここだけである。呼び出し側がステータス表を再現すると、これらを黙って取りこぼし、規則が 2 つの package に割れる。
 
 ## DI 登録
 
@@ -58,7 +58,7 @@ DB を持たない substrate であるため、infrastructure 層の実 DB 戦�
 
 - **downstream はプロセス内の `httptest` サーバ**で、status / ヘッダ / body / トランスポート失敗を台本どおりに返す。実ネットワークにも外部サービスにも触れない。
 - **時刻は注入し、実時間を待たない。** `clock` testkit のダブル（`NewStepClock` / `NewNoopSleeper`）が backoff・`Retry-After`・試行ごとのタイムアウト・全体タイムアウトを決定的にする。実時間を sleep するテストは構造的に flaky であり、本パッケージが避けるべきアンチパターンそのもの。打ち切りのケースは実時間ではなく StepClock の進みと `OverallTimeout` の関係で固定する。
-- **リトライ方針を両側から固定する。** リトライする: 5xx / 429 / トランスポート失敗（冪等メソッド、または `WithRetry` を持つ場合）。リトライしない: 4xx・成功・context キャンセル・冪等キーを持たない非冪等メソッド。assert は raw な status code ではなく、`errors.Is` でマップ後の `apperror` sentinel に対して行う —— それが呼び出し側に与えている契約だから。
+- **リトライ方針を両側から固定する。** リトライする: 5xx / 429 / トランスポート失敗（冪等メソッド、または `WithRetry` を持つ場合）。リトライしない: 429 を除く 4xx・追従しないリダイレクト・`MaxResponseBytes` を超えた本文・成功・context キャンセル・dial guard が拒否した宛先・冪等キーを持たない非冪等メソッド。assert は raw な status code ではなく、`errors.Is` でマップ後の `apperror` sentinel に対して行う —— それが呼び出し側に与えている契約だから。
 - **breaker と budget は状態遷移ごとに固定する**（タイミングではなく）。継続的な失敗による closed → open、open → half-open、half-open → closed / open、およびトークンバケットの消費 / 補充の算術。各遷移がそれぞれ独立した subject として独立したテストを持つ。
 - **`Client` 経由では到達できない非公開ヘルパー**（リクエスト構築のガード、プロファイル解決）は、同一パッケージの `*_internal_test.go` で担保する。
 

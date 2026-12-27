@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
@@ -139,7 +140,7 @@ func TestNewMetricsServer(t *testing.T) {
 
 			ctx, signal := context.WithCancel(t.Context())
 			stopped := false
-			err := RunServer(ctx, NewStopGrace(5*time.Second), AppFuncs{
+			err := RunServer(ctx, stopgrace.New(5*time.Second), AppFuncs{
 				Start: func(context.Context) error { signal(); return nil },
 				Stop: func(ctx context.Context) error {
 					stopped = true

@@ -29,6 +29,9 @@ One directory per subcommand, named after it, paired with the `cmd/<name>.go` th
 The pairing is the point: `cmd/` stays a Cobra shell with a composition root and is excluded from
 coverage, while the testable core lives here and is covered like any other package.
 
+[`stopgrace/`](stopgrace/README.md) is the exception: it is not a command but the stop grace that
+`serve` and `worker` share.
+
 `registerCommands` in `cmd/commands.go` registers all subcommands to the Cobra root command.
 
 ## Design Policy
@@ -75,11 +78,9 @@ pushed out to `cmd/`. The package boundary equals the test boundary.
   establish, so it may be tested against the real thing. A package doing this declares the split in
   its own README — see [`dbslot/`](dbslot/README.md).
 - **The thin `cmd/` shells are excluded** from the coverage gate (`gen|cmd|mock|apperror|scripts`).
-  Their runtime correctness is covered by CI boot checks: `app-di-startup-check` (serve → `/ready`),
-  `job-boot-check` (job dispatch), `worker-boot-check` (worker dispatch),
-  `outbox-relay-boot-check` (relay start and drain), `migration-check`
-  (up/down round-trip), `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres
-  service. DB access behaviour is covered by
+  Their runtime correctness is covered by CI boot checks: `entrypoint-boot-check` (serve → `/ready`,
+  job dispatch, worker dispatch, relay start and drain), `migration-check` (up/down round-trip),
+  `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres service. DB access behaviour is covered by
   repository tests against a real Postgres (`internal/infrastructure/rdb/testkit`).
 
 ### When adding a command

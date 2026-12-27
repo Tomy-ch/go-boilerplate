@@ -24,7 +24,7 @@ Responsibility split (who owns what):
 | **Engine** (`controller/outbox/relay.go`) | controller | poll-loop orchestration: cadence, sleep/backoff, drain on ctx done, span | claim/publish/mark business (delegated to usecase) |
 | **outbox-gc job** (`controller/job/outboxgc`) | controller | one-shot GC entry point for an external scheduler | the loop (it is a cron, not a daemon) |
 | **httpPublisher** (`infrastructure/publisher`) | infrastructure | `Publisher` HTTP impl: POST + `Idempotency-Key` + non-standard client profile | retry (the poll loop is the retry) |
-| **realtime publisher** (`infrastructure/realtime`) | infrastructure | `Publisher` impl for the `realtime` channel: EventLog append (idempotent on `eventId`) → SNS wakeup publish; permanent on a sequence conflict, retryable on a substrate failure ([Realtime Delivery](realtime-delivery.md)) | retry, the Streamer |
+| **realtime publisher** (`infrastructure/realtime`) | infrastructure | `Publisher` impl for the `realtime` channel: EventLog append (idempotent on `eventId`) → SNS wakeup publish; permanent on an event that is unreadable, invalid or oversized, on an `eventId` mismatch, on a sequence conflict and on a wakeup that cannot be encoded; retryable on a substrate failure ([Realtime Delivery](realtime-delivery.md)) | retry, the Streamer |
 | **outbox store** (`infrastructure/rdb/system_cqrs/outbox`) | infrastructure | `Store` impl over sqlc gen + `pgerror.NormalizeError` | business decisions |
 | **DI / cli / cmd** | di / cli / cmd(main) | relay-process composition / subcommands / lifecycle | business logic |
 | **OutboxConfig** | config | relay tuning (`OUTBOX_*`) | broker/endpoint internals |
@@ -32,8 +32,8 @@ Responsibility split (who owns what):
 Design invariants:
 
 - **Dual-write avoidance**: `Emit` is called *inside* the same `tx.Manager.Do` as the domain change, so a rolled-back business tx discards its outbox row too — no lost and no phantom events.
-- **At-least-once, retry-by-poll**: a failed publish is **not** rolled back; the row stays `pending` and its `next_attempt_at` moves forward, and the *poll after that time is the retry*. Transport-level retry is therefore disabled (`MaxAttempts=1`, D10) to avoid double-retry.
-- **Dead by kind, not by count**: a row becomes `dead` only when the publisher classifies the failure as permanent ([ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)). A transient failure retries with an exponential backoff capped at 60 s and never dead-letters, so a downstream outage costs latency rather than a backlog to replay by hand.
+- **At-least-once, retry-by-poll**: a failed publish is **not** rolled back; unless the failure is permanent, the row stays `pending` and its `next_attempt_at` moves forward, and the *poll after that time is the retry*. Transport-level retry is therefore disabled (`MaxAttempts=1`, D10) to avoid double-retry.
+- **Dead by kind, not by count**: a row becomes `dead` only when the publisher classifies the failure as permanent ([ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)). A transient failure retries with an exponential backoff capped at 60 s and never dead-letters, so a downstream outage costs latency rather than a backlog to replay by hand. A destination that the egress guard refuses is transient too, because a DNS answer or a setting can be corrected without touching the row. The row keeps waiting until the destination is fixed, and `outbox.lag_seconds` is what shows it.
 - **Channel isolation**: every row carries a `delivery_channel`, and one relay process drains exactly one channel. Claim and failure progression never cross channels, so a stalled channel cannot hold up another.
 - **Ordering within a stream**: a row may carry an `ordering_key` (the stream) and an `ordering_sequence` (its position). The claim predicate refuses a row while an earlier sequence on the same key is unpublished, so what a consumer sees on a stream is a contiguous prefix with no holes ([ADR-0072](../adr/0072-postgres-state-dynamodb-eventlog.md)). Rows without an ordering key are unaffected.
 - **Multi-instance safety**: `ClaimPending` uses `FOR UPDATE SKIP LOCKED` and the whole claim→publish→mark runs in one tx, so a row's lock is held until delivery settles — two relay instances never publish the same row.
@@ -90,7 +90,7 @@ stateDiagram-v2
     end note
     note right of Batch
       A publish failure does NOT roll back the tx (row kept for
-      next poll). Only a DB or mark failure rolls back and is
+      a later poll, or dead if permanent). Only a DB or mark failure rolls back and is
       returned as a loop error.
     end note
 ```
@@ -251,7 +251,7 @@ flowchart LR
 | ④ | `ENDPOINT_OUTBOX` (required; empty/invalid URL = relay refuses to start) + optional `OUTBOX_POLL_INTERVAL` / `OUTBOX_ERROR_BACKOFF` / `OUTBOX_BATCH_SIZE` | `env/` & IaC | `OutboxConfig` defaults |
 | ⑤ | run `cmd outbox-relay --channel=<channel>` as a resident process, one per delivery channel in use (it stays up until SIGTERM, drains on stop) | deployment / IaC | `cmd/outbox_relay.go` |
 | ⑥ | schedule `cmd job outbox-gc [--batch-size=N]` (k8s CronJob / cron) to prune `published` rows past retention | scheduler | `controller/job/outboxgc` |
-| ⑦ | alert on `outbox.dead`, on `outbox.lag_seconds` per channel (the age alert that replaces the old try-count backstop, [ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)) and on `outbox.blocked_streams`, then run `outbox-relay replay [--message-id=<uuid>]` to recover | runbook | `cmd outbox-relay replay` |
+| ⑦ | alert on `outbox.dead`, on `outbox.lag_seconds` per channel (the age alert that replaces the old try-count backstop, [ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)) and on `outbox.blocked_streams`, then run `outbox-relay replay [--message-id=<uuid>]` to recover `dead` rows. Lag from `pending` rows, such as a destination the egress guard refuses, needs no replay: correct the DNS answer or the setting, and the next attempt delivers them | runbook | `cmd outbox-relay replay` |
 
 > The relay, GC, and replay all reuse the shared infra wiring; only the resident relay process carries the non-standard HTTP publisher profile. The GC job lives in the main server's job group, so `cmd job outbox-gc` is available from the same binary — it does not run on its own.
 
@@ -285,8 +285,8 @@ fields are present; only the arithmetic proves they still agree.
 | **relay** | The asynchronous half: a resident `Engine` poll loop that claims, publishes, and marks pending rows (`controller/outbox` + `usecase/outbox/relay.go`). |
 | **Store** | The persistence port for the outbox table (`usecase/boundary/outbox`). Implemented over sqlc gen in `infrastructure/rdb/system_cqrs/outbox`. |
 | **Publisher** | The send port (`usecase/boundary/publisher`). The HTTP impl POSTs to `ENDPOINT_OUTBOX`. |
-| **status** | The row's lifecycle column — exactly `pending` / `published` / `dead` (CHECK-constrained). There is no `failed` status; a failed publish stays `pending`. |
-| **attempts / last_error** | Publish try count and latest failure reason. `MarkFailed` advances both; `attempts` is kept for diagnosis only and is the criterion for nothing. |
+| **status** | The row's lifecycle column — exactly `pending` / `published` / `dead` (CHECK-constrained). There is no `failed` status; a publish that failed for a transient reason stays `pending`. |
+| **attempts / last_error** | Publish try count and latest failure reason. `MarkFailed` advances both; `attempts` sets the length of the next backoff and is kept for diagnosis; it never decides that a row becomes `dead`. |
 | **next_attempt_at** | The earliest time a row may be claimed again. A transient failure pushes it out by an exponential backoff with full jitter, capped at 60 s; the claim predicate simply skips a row whose time has not come, so a backed-off row is never locked. |
 | **delivery channel** | The lane a row is delivered on (`delivery_channel`, `NOT NULL`, no default — `http` / `realtime`). One relay process drains exactly one channel; nothing is shared across channels. |
 | **ordering key / ordering sequence** | The stream a row belongs to and its position in it (both `NULL` for channels that do not order). |
@@ -298,7 +298,7 @@ fields are present; only the arithmetic proves they still agree.
 | **message_id** | The stable per-row UUID (assigned at INSERT). Propagated as the HTTP `Idempotency-Key` for receiver dedup. |
 | **traceparent** | W3C trace context captured into `headers` at emit time and replayed by the publisher, so the receiver joins the originating trace. |
 | **FOR UPDATE SKIP LOCKED** | The claim mechanism that makes multi-instance relay safe — a locked row is skipped by other instances until the holding tx settles. |
-| **retry-by-poll** | The relay's at-least-once mechanism: a publish failure is left `pending` and retried on the first poll after `next_attempt_at`. Transport retry is disabled (`MaxAttempts=1`) to avoid doubling it (D10). |
+| **retry-by-poll** | The relay's at-least-once mechanism: a transient publish failure is left `pending` and retried on the first poll after `next_attempt_at`. Transport retry is disabled (`MaxAttempts=1`) to avoid doubling it (D10). |
 | **PollInterval / ErrorBackoff** | Sleep after a non-progressing poll (`OUTBOX_POLL_INTERVAL = 1s`) / after a DB-level `RelayBatch` error (`OUTBOX_ERROR_BACKOFF = 5s`). A full-but-zero-published batch is forced to wait. |
 | **BatchSize** | Rows claimed per poll (`OUTBOX_BATCH_SIZE = 100`; clamped to `DefaultBatchSize = 100` if ≤ 0). |
 | **outbox.lag_seconds / outbox.dead / outbox.blocked_streams** | The subsystem's own SLIs (meter `<module>/outbox`, where `<module>` is the Go module name), each carrying a `channel` attribute: age of the oldest pending row / count of rows dead-lettered / number of streams stalled behind a dead head. Publish latency/errors come from the `httpclient` downstream=`outbox` instrumentation. |

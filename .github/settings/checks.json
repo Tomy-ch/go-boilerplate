@@ -34,25 +34,6 @@
       ]
     },
     {
-      "name": "app-di-startup-check",
-      "workflow": "app-di-startup-check.yaml",
-      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
-      "paths": [
-        ".github/workflows/app-di-startup-check.yaml",
-        "scripts/app/app-boot-check/**",
-        "cmd/**.go",
-        "internal/**.go",
-        "pkg/**.go",
-        "*.go",
-        "env/.env.ci",
-        "env/.env",
-        "go.mod",
-        "go.sum",
-        ".makefiles/**/*.mk",
-        "makefile"
-      ]
-    },
-    {
       "name": "bearer",
       "workflow": "bearer.yaml",
       "removable": "ライセンスの条件が合わない利用先は、手順に沿って手で外す",
@@ -228,19 +209,6 @@
         "mise.tool.toml",
         ".makefiles/docker/lint.mk",
         ".github/workflows/docker-lint.yaml"
-      ]
-    },
-    {
-      "name": "egress-check",
-      "workflow": "egress-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/egress.toml",
-        "scripts/workflow/egress/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/egress.mk"
       ]
     },
     {
@@ -444,25 +412,6 @@
       ]
     },
     {
-      "name": "job-boot-check",
-      "workflow": "job-boot-check.yaml",
-      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
-      "paths": [
-        ".github/workflows/job-boot-check.yaml",
-        "scripts/app/entrypoint-boot-check/**",
-        "cmd/**.go",
-        "internal/**.go",
-        "pkg/**.go",
-        "*.go",
-        "env/.env.ci",
-        "env/.env",
-        "go.mod",
-        "go.sum",
-        ".makefiles/**/*.mk",
-        "makefile"
-      ]
-    },
-    {
       "name": "licensed-scanners-removal-check",
       "workflow": "licensed-scanners-removal-check.yaml",
       "removable": "make setup-remove-licensed-scanners が、自分の検査ごと外す",
@@ -590,41 +539,6 @@
       "absentPaths": {
         "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
       }
-    },
-    {
-      "name": "outbox-relay-boot-check",
-      "workflow": "outbox-relay-boot-check.yaml",
-      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
-      "paths": [
-        ".github/workflows/outbox-relay-boot-check.yaml",
-        "cmd/**.go",
-        "internal/**.go",
-        "pkg/**.go",
-        "*.go",
-        "env/.env.ci",
-        "env/.env",
-        "go.mod",
-        "go.sum",
-        ".makefiles/**/*.mk",
-        "makefile"
-      ]
-    },
-    {
-      "name": "pin-actions-check",
-      "workflow": "pin-actions-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/workflows/*.yml",
-        ".github/actions/**",
-        ".github/actions-pin.toml",
-        "scripts/toolchain/pin-actions/**",
-        "scripts/lib/ghfiles/**",
-        "scripts/lib/yamlblock/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/pin.mk"
-      ]
     },
     {
       "name": "pin-images-check",
@@ -901,22 +815,23 @@
       ]
     },
     {
-      "name": "worker-boot-check",
-      "workflow": "worker-boot-check.yaml",
-      "removable": "entrypoint-boot-check が同じ確認をまとめて行うので、次の pull request で消す",
+      "name": "workflow-ssot-check",
+      "workflow": "workflow-ssot-check.yaml",
       "paths": [
-        ".github/workflows/worker-boot-check.yaml",
-        "scripts/app/entrypoint-boot-check/**",
-        "cmd/**.go",
-        "internal/**.go",
-        "pkg/**.go",
-        "*.go",
-        "env/.env.ci",
-        "env/.env",
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/actions-pin.toml",
+        ".github/egress.toml",
+        "scripts/workflow/egress/**",
+        "scripts/toolchain/pin-actions/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/yamlblock/**",
         "go.mod",
         "go.sum",
-        ".makefiles/**/*.mk",
-        "makefile"
+        "pkg/xerrors/**",
+        ".makefiles/github/egress.mk",
+        ".makefiles/github/pin.mk"
       ]
     },
     {

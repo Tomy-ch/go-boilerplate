@@ -264,8 +264,7 @@ Most of this package (SubConfig getters, `New()` binding, `MockConfigForTest`) i
 stay near 100% unit coverage. The following are the **intentional exceptions**: their
 uncovered parts are error branches on the loading / composition boundary that cannot be
 exercised without failure injection, and the real path is already verified end-to-end by
-the boot-check CI (`app-di-startup-check` / `worker-boot-check` / `job-boot-check` /
-`outbox-relay-boot-check`, which run the actual binary through `SetUpConfig`).
+the boot-check CI (`entrypoint-boot-check`, which runs the actual binary through `SetUpConfig`).
 
 |File|Function|Why not unit-tested|
 |---|---|---|

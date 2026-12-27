@@ -544,6 +544,8 @@ func Test_fromItem(t *testing.T) {
 			item[attrIssuedAt] = &types.AttributeValueMemberS{Value: "yesterday"}
 			_, err := fromItem(item)
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), "issued_at is not a timestamp")
+			assert.NotContains(t, err.Error(), "yesterday")
 		})
 	})
 }

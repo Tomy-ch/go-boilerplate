@@ -4,7 +4,7 @@ Starts the outbox relay process and provides a `replay` subcommand for recoverin
 
 ## Role
 
-This command implements the delivery side of the transactional outbox pattern — see [`docs/design/outbox.md`](../../../docs/design/outbox.md) for the pattern itself. The long-running relay polls the outbox and publishes pending rows, while `replay` is the operational recovery path that returns rows which exhausted their retries (`dead`) back to `pending`. It is a separate, resident entry point so the publishing loop has its own process lifecycle, and its decision logic stays a unit-testable core apart from the thin command wiring.
+This command implements the delivery side of the transactional outbox pattern — see [`docs/design/outbox.md`](../../../docs/design/outbox.md) for the pattern itself. The long-running relay polls the outbox and publishes pending rows, while `replay` is the operational recovery path that returns rows whose delivery failed permanently (`dead`) back to `pending`. It is a separate, resident entry point so the publishing loop has its own process lifecycle, and its decision logic stays a unit-testable core apart from the thin command wiring.
 
 ## Command
 
@@ -48,4 +48,4 @@ outbox-relay replay [flags]
 - `--message-id` must be a valid UUID; when the flag is repeated, only the last value is used and checked. An invalid value returns a parse error before any replay runs.
 - `replay` rejects an empty `--message-id` and any positional argument before any replay runs. Only omitting the flag selects all `dead` rows, so an unset shell variable (`--message-id=$ID`) cannot widen the target.
 - `replay` prints the number of rows it returned to `pending`.
-- CI boots this entrypoint on every pull request that touches application code (`.github/workflows/outbox-relay-boot-check.yaml`, [ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.md)). It starts the relay on the `realtime` and `http` channels separately and requires, for each, both `Application started` and `Application stopped` from the fx event logger, so a graph that assembles but cannot drain fails the check.
+- CI boots this entrypoint on every pull request that touches application code (`.github/workflows/entrypoint-boot-check.yaml`, [ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.md)). It starts the relay on the `realtime` and `http` channels separately and requires, for each, both `Application started` and `Application stopped` from the fx event logger, so a graph that assembles but cannot drain fails the check.

@@ -48,7 +48,7 @@ a drain-before-shutdown requirement can rest on).
   asked once, so a stop requested after it is handled as a stop of the running server. Drainers do not run,
   because the HTTP server accepted no connection.
 - **Rollback deadline**: the rollback uses the start context and sets no deadline of its own. The
-  implementation of `StopGrace` ends that context when the grace expires (`internal/cli/server`), which also
+  implementation of `StopGrace` ends that context when the grace expires (`internal/cli/stopgrace`), which also
   bounds the fx rollback that follows. Only this start hook reports, so a new `OnStart` hook in the serve
   graph that can fail must report too. Once the context has ended or the grace has expired, no further
   participant is started.

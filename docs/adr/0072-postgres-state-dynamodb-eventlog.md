@@ -65,15 +65,16 @@ outbox → EventLog visibility → client cursor** is never broken. Three rules 
    blocking expressed in the claim predicate, alongside the existing `FOR UPDATE SKIP LOCKED`
    ([ADR-0056]). A row being published is still `pending`, so the predicate excludes its
    successors without any extra state.
-3. **A terminal failure stops the stream; it never skips a sequence.** A stream whose head is dead
-   is surfaced as a metric (`realtime_blocked_streams`) and resumes when the dead row is replayed.
-   No failure marker, tombstone, or "consume the sequence and move on" exists.
+3. **A terminal failure stops the stream; it never skips a sequence.** A stream whose head is
+   dead is surfaced as a metric (`outbox.blocked_streams`) and resumes when the dead row is
+   replayed. No failure marker, tombstone, or "consume the sequence and move on" exists.
 
 The head-of-line rule is cheap to hold because the realtime channel has only three failure
 classes: the substrate is unreachable (all events fail together), a conditional write collides
-(an idempotent success), or a payload is invalid (rejected before the outbox row is written).
-"One event permanently failing while the next succeeds" has no source, so the rule almost never
-engages, and when it does the cause is systemic and the stall is the correct signal.
+(an idempotent success, unless a different event holds that sequence), or an event is invalid
+(rejected by the publisher before the append). "One event permanently failing while the next
+succeeds" has no source but a defect, so the rule almost never engages, and when it does the
+cause is systemic or a defect and the stall is the correct signal.
 
 ### What the invariant makes unnecessary, and the one thing it does not
 
@@ -167,9 +168,9 @@ per stream length for nothing. The claim predicate stops the successor from bein
 
 ### A failure marker that consumes the sequence
 
-Rejected. It solves a case that does not exist (a payload-specific permanent failure is rejected
-before emit), and in the case that does exist (the substrate is down) the marker's own append
-fails identically.
+Rejected. It solves a case that only a defect produces (a feature builds the payload from data
+it has already validated), and in the case that operation does produce (the substrate is down)
+the marker's own append fails identically.
 
 ### Replay metadata with a floor advanced by a cleanup job
 

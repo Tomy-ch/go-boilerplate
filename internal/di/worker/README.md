@@ -34,6 +34,7 @@ flowchart TB
 ## DI Registration Example
 
 ```go
+fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace))))   // the stop grace shared with the command
 fx.Provide(
     otelmetrics.NewWorkerMetrics,
     worker.ProvideEngine,
@@ -45,7 +46,7 @@ fx.Invoke(hook.RegisterWorkerHooks)
 fx.Invoke(queuemetrics.RegisterStatsCollector)
 ```
 
-`WorkerModule()` in `internal/di/module/worker.go` also registers optional queue-stats targets via `provideQueueStatsTargets(...)` (the `group:"worker.queue_stats_targets"` group).
+`WorkerModule(grace)` in `internal/di/module/worker.go` also registers optional queue-stats targets via `provideQueueStatsTargets(...)` (the `group:"worker.queue_stats_targets"` group).
 
 ## Worker Execution Flow
 
