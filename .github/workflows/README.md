@@ -220,13 +220,13 @@ one-shot tooling a repository created from this template runs, and none of them 
 repository. The code they cover runs once, in someone else's checkout, and a failure there turns
 nothing red here — running them here is what puts that failure in front of someone who can still fix
 it. They start when a pull request changes the setup tooling, the check itself, the mise setup, or a
-release note, so a promotion that carries a new release note runs all four. Nothing starts them for
-a promotion without one. Before every promotion, follow
+release note, so a promotion that carries a new release note runs all four. A promotion that changes
+none of these does not start them. Before every promotion, follow
 [Unfiltered Run Before a Promotion](#unfiltered-run-before-a-promotion), which includes them. To
-check a fix, start the workflow by hand on that branch. Each performs the removal for real and then re-verifies the
-resulting repository, because what breaks is the checks written against the artefacts the removal
-took away. Each also goes with the tooling it exercises, so a created repository loses them one at a
-time as it takes the corresponding decision.
+check a fix, start the workflow by hand on that branch. Each performs the removal for real and then
+re-verifies the resulting repository, because what breaks is the checks written against the
+artefacts the removal took away. Each also goes with the tooling it exercises, so a created
+repository loses them one at a time as it takes the corresponding decision.
 <!-- boilerplate-only:end -->
 
 ### Security
