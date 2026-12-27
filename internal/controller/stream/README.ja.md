@@ -98,7 +98,7 @@ EventLog に届かなくても失敗せずに生き延びますし、先頭行�
 `REALTIME_REPLAY_CONCURRENCY` から来ます。どちらも Code default で、`env` ファイルには書きません
 （`env/README.md`）。0 以下の値は既定値へ落ちるので、`Settings` を自前で組む graph でも上限は必ず有界です。
 
-このパッケージは `observability.RealtimeMetrics` の接続・replay・配送の面を記録します
+このパッケージは `otelmetrics.RealtimeMetrics` の接続・replay・配送の面を記録します
 （`realtime.connections.*` / `realtime.replay.*` / `realtime.delivery.latency_ms`）。似て見える 2 つの数は
 意図して分けてあります: `active` は索引の在籍、`accepted` は**レスポンスを確定した接続だけ**です — 索引に載った
 直後に replay の枠が空かず断られる経路があるので、まとめるとどちらかの数が嘘になります。識別子は決して label に

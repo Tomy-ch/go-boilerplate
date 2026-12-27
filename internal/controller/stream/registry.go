@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -31,7 +32,7 @@ type Registry struct {
 	sleeper  clock.Sleeper
 	logging  logging.Logger
 	tracer   observability.LayerTracer
-	metrics  *observability.RealtimeMetrics
+	metrics  *otelmetrics.RealtimeMetrics
 	health   FanoutHealth
 	set      Settings
 	// sem は、初回 replay と catch-up が共有する同時実行数の枠です。
@@ -55,7 +56,7 @@ func NewRegistry(
 	sleeper clock.Sleeper,
 	log logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 	health FanoutHealth,
 	set Settings,
 ) *Registry {

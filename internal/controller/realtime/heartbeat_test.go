@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -40,7 +41,7 @@ func newHeartbeat(t *testing.T) (*Heartbeat, heartbeatMocks) {
 	}
 
 	return NewHeartbeat(m.keeper, "inst-1", m.sleeper, log,
-		observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t)), m
+		observability.NewNoopTracerFactory(t), otelmetrics.NewNoopRealtimeMetrics(t)), m
 }
 
 func TestNewHeartbeat(t *testing.T) {

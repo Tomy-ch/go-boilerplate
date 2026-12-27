@@ -15,7 +15,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_ucrealtime "go-boilerplate/internal/usecase/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -112,7 +112,7 @@ func testFetcher(t *testing.T, conn *connection, from rt.Sequence) (*fetcher, *m
 		sem:      semaphore.NewWeighted(1),
 		sleeper:  newFakeSleeper(),
 		log:      logging.NewTestLogger(t),
-		metrics:  observability.NewNoopRealtimeMetrics(t),
+		metrics:  otelmetrics.NewNoopRealtimeMetrics(t),
 		fetched:  from,
 	}, replayer
 }

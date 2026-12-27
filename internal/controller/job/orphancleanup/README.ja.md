@@ -9,7 +9,7 @@
 
 ## 公開 API
 
-- `New(logging logging.Logger, tf observability.TracerFactory, metrics *observability.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — DI コンストラクタ。Controller 層のトレーサを `tf.Controller()` で取得します。`group:"jobs"` への登録は `JobModule()` ではなく `internal/di/module/realtimecleanup.go` が行うため、共有のジョブモジュールは Realtime への依存を持ちません（[`internal/di/module/README.ja.md`](../../../di/module/README.ja.md) 参照）。
+- `New(logging logging.Logger, tf observability.TracerFactory, metrics *otelmetrics.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — DI コンストラクタ。Controller 層のトレーサを `tf.Controller()` で取得します。`group:"jobs"` への登録は `JobModule()` ではなく `internal/di/module/realtimecleanup.go` が行うため、共有のジョブモジュールは Realtime への依存を持ちません（[`internal/di/module/README.ja.md`](../../../di/module/README.ja.md) 参照）。
 - `SweeperFactory` — `func(ctx) (realtime.OrphanSweeper, error)`。掃除役そのものではなくファクトリを受け取るのは、fx が `Runner` を組むために登録済みジョブの constructor をすべて実行するためです。掃除役を graph に載せると、Realtime を設定していない環境で無関係なジョブ（`outbox-gc` ほか）まで起動できなくなります。ここで組み立てれば、`REALTIME_TOPIC` の欠落はこのジョブが実行されたときにこのジョブだけを失敗させます。
 - `job.Job` インターフェース（`internal/usecase/boundary/job`）を実装します:
   - `Name() string` — ジョブキー `"orphan-cleanup"` を返します。

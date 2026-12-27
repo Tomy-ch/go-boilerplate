@@ -1,4 +1,4 @@
-package observability_test
+package metrics_test
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -89,7 +89,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 
 			ctx := context.Background()
 			rec := testkit.NewMetricRecorder(t)
-			wm, err := observability.NewWorkerMetrics(rec.MeterProvider())
+			wm, err := metrics.NewWorkerMetrics(rec.MeterProvider())
 			require.NoError(t, err)
 
 			wm.Received(ctx, 3)
@@ -115,7 +115,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			wm, err := observability.NewWorkerMetrics(provider)
+			wm, err := metrics.NewWorkerMetrics(provider)
 			require.NoError(t, err)
 
 			// manual reader は測定のある計装のみ出力するため、各計装へ測定を入れる。
@@ -160,7 +160,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 		t.Run("計装生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			wm, err := observability.NewWorkerMetrics(failingMeterProvider{})
+			wm, err := metrics.NewWorkerMetrics(failingMeterProvider{})
 
 			require.ErrorIs(t, err, errMeter)
 			assert.Nil(t, wm)
@@ -169,7 +169,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 		t.Run("histogram 生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			wm, err := observability.NewWorkerMetrics(histogramFailingMeterProvider{})
+			wm, err := metrics.NewWorkerMetrics(histogramFailingMeterProvider{})
 
 			require.ErrorIs(t, err, errHistogram)
 			assert.Nil(t, wm)
@@ -178,7 +178,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 		t.Run("upDownCounter 生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			wm, err := observability.NewWorkerMetrics(upDownCounterFailingMeterProvider{})
+			wm, err := metrics.NewWorkerMetrics(upDownCounterFailingMeterProvider{})
 
 			require.ErrorIs(t, err, errUpDownCounter)
 			assert.Nil(t, wm)
@@ -219,10 +219,10 @@ func metricNamesOf(t *testing.T, rm metricdata.ResourceMetrics) []string {
 }
 
 // newWorkerMetricsForTest は、収集器付きの WorkerMetrics を生成します。
-func newWorkerMetricsForTest(t *testing.T) (*observability.WorkerMetrics, *sdkmetric.ManualReader) {
+func newWorkerMetricsForTest(t *testing.T) (*metrics.WorkerMetrics, *sdkmetric.ManualReader) {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
-	wm, err := observability.NewWorkerMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	wm, err := metrics.NewWorkerMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	require.NoError(t, err)
 	return wm, reader
 }

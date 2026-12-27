@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/realtime/aws"
 	"go-boilerplate/internal/infrastructure/realtime/local"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 )
@@ -39,7 +40,7 @@ func NewPublisher(
 	c Clients,
 	topicARN string,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 ) publisherbndry.Publisher {
 	return aws.NewPublisher(log, c.SNS, topicARN, tf, metrics)
 }

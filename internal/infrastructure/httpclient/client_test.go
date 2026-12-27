@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
@@ -51,7 +52,7 @@ func newClient(t *testing.T, registry httpclient.Registry) httpclient.Client {
 		clocktestkit.NewNoopSleeper(t),
 		system.NewClock(),
 		registry,
-		observability.NewNoopHTTPClientMetrics(t),
+		otelmetrics.NewNoopHTTPClientMetrics(t),
 	)
 }
 
@@ -69,7 +70,7 @@ func TestNew(t *testing.T) {
 				clocktestkit.NewNoopSleeper(t),
 				system.NewClock(),
 				httpclient.NewRegistry(nil),
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 
 			assert.NotNil(t, client)
@@ -588,7 +589,7 @@ func Test_client_Do_Retry(t *testing.T) {
 				sleeper,
 				system.NewClock(),
 				retryProfile(),
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 
 			callerCtx := context.WithValue(context.Background(), callerKey{}, "caller")
@@ -633,7 +634,7 @@ func Test_client_Do_Backoff(t *testing.T) {
 				sleeper,
 				system.NewClock(),
 				registry,
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "retry", srv.URL))
 
@@ -684,7 +685,7 @@ func Test_client_Do_Deadline(t *testing.T) {
 				fakeClock,
 				fakeClock,
 				registry,
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 			resp, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "retry", srv.URL))
 
@@ -1004,7 +1005,7 @@ func Test_client_Do_RetryAfter(t *testing.T) {
 				sleeper,
 				system.NewClock(),
 				registry,
-				observability.NewNoopHTTPClientMetrics(t),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "ra", srv.URL))
 

@@ -1,4 +1,5 @@
-package observability
+// Package metrics は、値を記録するサブシステムごとの OTel の計装を提供します。
+package metrics
 
 import (
 	"go.opentelemetry.io/otel/metric"

@@ -1,4 +1,4 @@
-package observability_test
+package metrics_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 )
 
@@ -38,11 +38,11 @@ func (failingUpDownMeter) Int64UpDownCounter(
 }
 
 // newTestRealtimeMetrics は、収集結果を読み出せる RealtimeMetrics を組み立てます。
-func newTestRealtimeMetrics(t *testing.T) (*observability.RealtimeMetrics, *sdkmetric.ManualReader) {
+func newTestRealtimeMetrics(t *testing.T) (*metrics.RealtimeMetrics, *sdkmetric.ManualReader) {
 	t.Helper()
 
 	reader := sdkmetric.NewManualReader()
-	rm, err := observability.NewRealtimeMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	rm, err := metrics.NewRealtimeMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	require.NoError(t, err)
 
 	return rm, reader
@@ -109,7 +109,7 @@ func TestNewRealtimeMetrics(t *testing.T) {
 
 			ctx := context.Background()
 			rec := testkit.NewMetricRecorder(t)
-			rm, err := observability.NewRealtimeMetrics(rec.MeterProvider())
+			rm, err := metrics.NewRealtimeMetrics(rec.MeterProvider())
 			require.NoError(t, err)
 
 			rm.ConnectionRegistered(ctx)
@@ -191,10 +191,26 @@ func TestNewRealtimeMetrics(t *testing.T) {
 		t.Run("計装生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			rm, err := observability.NewRealtimeMetrics(failingUpDownMeterProvider{})
+			rm, err := metrics.NewRealtimeMetrics(failingUpDownMeterProvider{})
 
 			require.ErrorIs(t, err, errMeter)
 			assert.Nil(t, rm)
+		})
+	})
+}
+
+func TestRealtimeResultLabels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("result の値として出る語は ok と error と conflict", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "ok", metrics.RealtimeResultOK)
+			assert.Equal(t, "error", metrics.RealtimeResultError)
+			assert.Equal(t, "conflict", metrics.RealtimeResultConflict)
 		})
 	})
 }

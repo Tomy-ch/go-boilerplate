@@ -6,7 +6,7 @@ import (
 	workercontroller "go-boilerplate/internal/controller/worker"
 	diworker "go-boilerplate/internal/di/worker"
 	"go-boilerplate/internal/di/worker/hook"
-	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 )
 
@@ -30,7 +30,7 @@ func WorkerModule() fx.Option {
 		),
 		RealtimeRevocationModule(), // sample-api:line
 		fx.Provide(
-			observability.NewWorkerMetrics,
+			otelmetrics.NewWorkerMetrics,
 			diworker.ProvideEngine,
 			workercontroller.NewState,
 			provideQueueStatsCollector,

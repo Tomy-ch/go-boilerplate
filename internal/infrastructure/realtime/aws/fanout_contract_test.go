@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/infrastructure/realtime/local"
 	"go-boilerplate/internal/infrastructure/realtime/testkit"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/uuid"
@@ -64,7 +65,7 @@ func (f *fanoutFixture) publisher(t *testing.T, topicARN string) publisherbndry.
 	t.Helper()
 
 	return aws.NewPublisher(f.log, f.clients.SNS, topicARN,
-		observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t))
+		observability.NewNoopTracerFactory(t), otelmetrics.NewNoopRealtimeMetrics(t))
 }
 
 // message は、stream の先頭位置（sequence 1）の event を payload に持つ outbox message を返します。

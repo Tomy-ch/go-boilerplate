@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -147,7 +148,7 @@ func newSSEServer(t *testing.T, set stream.Settings) *sseFixture {
 
 	cursors := ucrealtime.NewCursorValidator(cursorLog, clocktestkit.NewMockClock(t, sseNow), tf)
 	registry := stream.NewRegistry(ucrealtime.NewReplayer(replayLog, tf), sleeper, logger, tf,
-		observability.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(replayLog), set)
+		otelmetrics.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(replayLog), set)
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,

@@ -228,7 +228,7 @@ metric は feature 非依存（`realtime.*` という名前で、Prometheus expo
 
 close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表す——遅い client も通常の EOF も、その label で読み分ける同じ系列である。`result` と `outcome` も同様で、実行とその成功は別々の counter ではない。
 
-| 群 | metric（`internal/observability/realtime_metrics.go`） |
+| 群 | metric（`internal/observability/metrics/realtime_metrics.go`） |
 | --- | --- |
 | connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
 | replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms` |
