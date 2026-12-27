@@ -94,7 +94,8 @@ jobs:
       #
       # The range starts at the base branch tip. `pull_request.base.sha` does not follow the base,
       # so it would put commits that are already on the base inside the range. Merge commits need no
-      # exclusion: commitlint ignores the messages Git and GitHub generate for them.
+      # exclusion: commitlint ignores the messages Git and GitHub generate for them. It does check
+      # `Revert: ...`, because its ignore pattern expects no colon.
       - name: Run commitlint on the PR commit range
         id: commitlint
         if: github.event_name == 'pull_request'
