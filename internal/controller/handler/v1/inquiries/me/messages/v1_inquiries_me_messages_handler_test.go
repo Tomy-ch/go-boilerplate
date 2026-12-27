@@ -166,7 +166,6 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 			_, ok := actual.(gen.PostInquiriesMeMessages201JSONResponse)
 			assert.True(t, ok)
 			assert.Equal(t, userID, captured.UserID)
-			assert.Equal(t, "user-john-doe", captured.Subject)
 			assert.Equal(t, "本文", captured.Body)
 		})
 	})

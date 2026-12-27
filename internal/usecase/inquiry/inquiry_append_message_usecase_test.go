@@ -67,7 +67,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			expectAppendSucceeds(t, d)
 
 			view, err := u.AppendMessage(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.NoError(t, err)
@@ -88,7 +88,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindUser)...)...)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.NoError(t, err)
@@ -109,7 +109,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindUser)...)...)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.NoError(t, err)
@@ -129,7 +129,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			d.repo.EXPECT().CreateIfAbsent(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.ErrorIs(t, err, wantErr)
@@ -144,7 +144,7 @@ func Test_usecase_AppendMessage(t *testing.T) {
 			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, wantErr)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.ErrorIs(t, err, wantErr)
@@ -177,7 +177,7 @@ func Test_usecase_appendForUser(t *testing.T) {
 			d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2)
 
 			_, err := u.appendForUser(context.Background(), AppendMessageParams{
-				UserID: userID, Subject: "user-john-doe", Body: "本文",
+				UserID: userID, Body: "本文",
 			})
 
 			require.NoError(t, err)

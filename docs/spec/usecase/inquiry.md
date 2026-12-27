@@ -60,8 +60,6 @@ input:
     fields:
       - name: UserID          # 認証済みの内部ユーザー ID（IdentityResolver 解決済み）
         type: uuid.UUID
-      - name: Subject         # Realtime Delivery へ渡す feature 非依存の principal 識別子（identity の subject）
-        type: string
       - name: Body
         type: string
   - struct: HistoryParams
@@ -165,17 +163,18 @@ output:
 - method: AppendMessage
   tx_required: true
   steps:
-    - "message id を UUIDv7 で採番する"
     - "txm.Do 内で: inquiryRepo.FindActiveByUserID(UserID)。あれば inquiryRepo.LockByID で排他ロックして読み直す。無ければ inquiry.New で候補を鋳造し inquiryRepo.CreateIfAbsent（返った行はその文がロックを取っている）"
     - "CreateIfAbsent は一意インデックスが単一文の中で裁定するため、作成が並行して競合しても一意制約違反を上げず、勝ったほうの問い合わせを返す（docs/spec/usecase/cart.md の MergeOnLogin と同じ扱い）"
     - "取得または作成した問い合わせに対して、同じ txm.Do 内で:"
+    - "  author = NewAuthor(user, UserID)"
     - "  ① seq = seqAlloc.Allocate(inquiry.ID)（会話 stream の連番。行ロックは commit まで保持。同一問い合わせへの並行投稿は、手前の問い合わせの行のロックで直列化済み）"
-    - "  ② inquiry.AppendMessage(id, {NewAuthor(user, UserID), Body, seq}, now) で鋳造し repo.CreateMessage / repo.Update"
-    - "  ③ AppendMessage が進めた updatedAt を repo.Update で永続化"
+    - "  ② message id を UUIDv7 で生成し、inquiry.AppendMessage(id, {author, Body, seq}, now) で鋳造して repo.CreateMessage"
+    - "  ③ AppendMessage が決めた updatedAt を repo.Update で永続化"
     - "  ④ feedSeq = seqAlloc.Allocate(feedID)（feed stream の連番。組織全体の投稿・回答はここで直列化する）"
-    - "  ⑤ emit.Emit(inquiry.message.created.v1; channel=realtime, ordering_key=inquiry.ID, ordering_sequence=seq, payload={messageId, inquiryId, author{kind}, body, sequence, createdAt})"
-    - "  ⑥ emit.Emit(inquiry.thread.updated.v1; channel=realtime, ordering_key=feedID, ordering_sequence=feedSeq, payload={inquiryId, userId, sequence=seq, updatedAt})"
-    - MessageView へ写像して返す
+    - "  ⑤ repo.ListMessages で追加した 1 通を読み直す（作成日時は DB が刻むため）。読めなければ、発行せずに失敗する"
+    - "  ⑥ emit.Emit(inquiry.message.created.v1; channel=realtime, ordering_key=inquiry.ID, ordering_sequence=seq, payload={messageId, inquiryId, author{kind}, body, sequence, createdAt})"
+    - "  ⑦ emit.Emit(inquiry.thread.updated.v1; channel=realtime, ordering_key=feedID, ordering_sequence=feedSeq, payload={inquiryId, userId, sequence=seq, updatedAt})"
+    - 読み直したメッセージを MessageView へ写像して返す
   calls:
     - tx.Manager.Do
     - inquiry.Repository.FindActiveByUserID
@@ -186,20 +185,24 @@ output:
     - inquiry.Inquiry.AppendMessage
     - inquiry.Repository.CreateMessage
     - inquiry.Repository.Update
+    - inquiry.Repository.ListMessages
     - outbox.EmitUsecase.Emit
     - clock.Now
   errors:
     - ErrEmptyBody / ErrBodyTooLong → 422
+    - 読み直しで追加したメッセージが見つからない → 500（読み直しそのものの失敗は、そのまま伝播する）
 
 - method: GetHistory
   tx_required: true          # 読み取りのみの tx。cursor を先に読み、その位置までの messages を読む
   steps:
     - "txm.Do 内で（読み取りのみ）:"
     - "  ① inquiryRepo.FindActiveByUserID(UserID)。無ければ空の HistoryView（InquiryID ゼロ値、StreamCursor 0）を返す"
-    - "  ② cursor = seqAlloc.Current(inquiry.ID)（会話 stream の現在位置）"
-    - "  ③ repo.ListMessages(inquiry.ID, AfterSequence, upTo=cursor, Limit+1)"
-    - "  ④ StreamCursor = cursor"
-    - Limit を超えた分で NextAfterSequence を決め、HistoryView へ写像して返す
+    - "  ② limit = First を丸めた件数（既定 50、上限 200）"
+    - "  ③ cursor = seqAlloc.Current(inquiry.ID)（会話 stream の現在位置）。未採番なら、messages を読まずに、InquiryID だけを持つ空の HistoryView（StreamCursor 0）を返す"
+    - "  ④ repo.ListMessages(inquiry.ID, AfterSequence, upTo=cursor, limit+1)"
+    - "  ⑤ StreamCursor = cursor"
+    - "  ⑥ limit を超えた分があれば切り詰め、残した最後の位置を NextAfterSequence にする。無ければ nil"
+    - HistoryView へ写像して返す
   calls:
     - tx.Manager.Do
     - inquiry.Repository.FindActiveByUserID
@@ -213,11 +216,13 @@ output:
   steps:
     - "inquiryRepo.FindActiveByUserID(UserID)。無ければ ErrNotFound（購読する問い合わせが無い）"
     - "userRepo.FindByID(UserID)。退会していれば ErrNotFound（問い合わせを見つけた後に確かめる）"
-    - "ticket = ticketIssuer.Issue(subject=Subject, destination=inquiry.ID, scope=inquiry:read)"
+    - "cursor = seqAlloc.Current(inquiry.ID)（未採番なら 0）"
+    - "ticket = ticketIssuer.Issue(subject=Subject, destination=inquiry.ID, scope=inquiry:read, initialCursor=cursor)。初期位置は発行時点の会話 stream の現在位置"
     - TicketView（生値・StreamID・ExpiresAt）へ写像して返す。生値は log / trace に出さない
   calls:
     - inquiry.Repository.FindActiveByUserID
     - user.Repository.FindByID
+    - realtime.SequenceAllocator.Current
     - realtime.TicketIssuer.Issue
   errors:
     - ErrNotFound → 404
@@ -225,7 +230,7 @@ output:
 - method: ListInquiries
   tx_required: false
   steps:
-    - "authz.Authorize(authn, admin)。拒否は 403"
+    - "authz.Authorize(authn, admin)"
     - "ページの Cursor を検証する。nil と、境界を解けないものは ErrInvalidArgument"
     - "streamCursor = seqAlloc.Current(feedID)（未採番なら 0）。一覧より先に読む"
     - "inquiryRepo.ListForOperator(境界, Cursor.Limit()+1)"
@@ -236,6 +241,7 @@ output:
     - realtime.SequenceAllocator.Current
     - inquiry.Repository.ListForOperator
   errors:
+    - authn が nil なら ErrUnauthenticated → 401
     - ErrPermissionDenied → 403
     - ErrInvalidArgument → 400
 
@@ -243,7 +249,7 @@ output:
   tx_required: true          # 読み取りのみの tx（GetHistory と同じ手順）
   steps:
     - "authz.Authorize(authn, admin)"
-    - "txm.Do 内で repo.FindByID(InquiryID) → cursor = seqAlloc.Current(InquiryID) → repo.ListMessages(InquiryID, AfterSequence, upTo=cursor, Limit+1) → StreamCursor = cursor"
+    - "txm.Do 内で repo.FindByID(InquiryID) → GetHistory の ②〜⑥ と同じ手順"
     - HistoryView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
@@ -252,6 +258,7 @@ output:
     - realtime.SequenceAllocator.Current
     - inquiry.Repository.ListMessages
   errors:
+    - authn が nil なら ErrUnauthenticated → 401
     - ErrPermissionDenied → 403
     - ErrNotFound → 404
 
@@ -259,9 +266,9 @@ output:
   tx_required: true
   steps:
     - "authz.Authorize(authn, admin)"
-    - "message id を UUIDv7 で採番する"
-    - "txm.Do 内で: repo.LockByID(InquiryID) → seq = seqAlloc.Allocate(InquiryID) → inquiry.AppendMessage(author=NewAuthor(operator, OperatorID)) → repo.CreateMessage → repo.Update → feedSeq = seqAlloc.Allocate(feedID) → 2 行 emit（AppendMessage の ⑤⑥ と同じ）"
-    - MessageView へ写像して返す
+    - "author = NewAuthor(operator, OperatorID)"
+    - "txm.Do 内で: repo.LockByID(InquiryID) → AppendMessage の ①〜⑦ と同じ手順（送り手だけが author に替わる）"
+    - 読み直したメッセージを MessageView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
     - tx.Manager.Do
@@ -270,12 +277,15 @@ output:
     - inquiry.Inquiry.AppendMessage
     - inquiry.Repository.CreateMessage
     - inquiry.Repository.Update
+    - inquiry.Repository.ListMessages
     - outbox.EmitUsecase.Emit
     - clock.Now
   errors:
+    - authn が nil なら ErrUnauthenticated → 401
     - ErrPermissionDenied → 403
     - ErrNotFound → 404
     - ErrEmptyBody / ErrBodyTooLong → 422
+    - 読み直しで追加したメッセージが見つからない → 500（読み直しそのものの失敗は、そのまま伝播する）
 
 - method: IssueFeedTicket
   tx_required: false
@@ -289,6 +299,7 @@ output:
     - realtime.SequenceAllocator.Current
     - realtime.TicketIssuer.Issue
   errors:
+    - authn が nil なら ErrUnauthenticated → 401
     - ErrPermissionDenied → 403
 ```
 
@@ -325,7 +336,7 @@ output:
   （`inquiryId / userId / sequence / updatedAt`）。
 - **最初の投稿の競合。** 同じ利用者の初回投稿が並行しても、`CreateIfAbsent` は一意インデックスが単一文の中で裁定する
   形なので一意制約違反を上げない。負けた側にはその文が勝ったほうの行を返すため、トランザクションは中断せず、
-  どちらの投稿も成功する（`docs/spec/usecase/cart.md` の「引き継ぎ先を『無ければ作る』で確保する」と同じ。存在確認と
+  この競合ではどちらの投稿も失敗しない（`docs/spec/usecase/cart.md` の「引き継ぎ先を『無ければ作る』で確保する」と同じ。存在確認と
   作成を分けると、その間に他の要求が作った場合に 23505 でトランザクションごと中断してしまう）。
   `tx.Manager.Do` の自動 retry は serialization failure / deadlock だけが対象で UNIQUE 違反は対象外であり、
   さらに `idempotency.Run` の内側では `Manager.Do` が外側の tx を再利用するため、usecase が自前で tx をやり直しても
@@ -351,7 +362,7 @@ output:
   剥奪する書き込み経路は現時点で存在しない（`internal/usecase/user/role` は読み取りのみ）ため呼び出し元も存在しない。
   剥奪経路を追加する変更は、同時に feed stream について失効 seam を呼ぶ義務を負う。
 - **idempotency。** `AppendMessage` と `Reply` の handler は idempotency middleware に opt-in する。Idempotency-Key の scope は
-  認証済み主体。
+  認証済み主体。同じキーの初回がまだ処理中なら、再送はその完了を待ち、待ちきれなければ 409 になる。
 - **placeholder。** feed ID は単一組織の固定値。組織が複数になれば `ListInquiries` / `IssueFeedTicket` に組織の軸が入る。
 
 [ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
