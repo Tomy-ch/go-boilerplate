@@ -43,7 +43,7 @@ func closeMigrator(ctx context.Context, logger logging.Logger, m Migrator, runEr
 		return
 	}
 
-	fields := make([]*logging.Field, 0, 2)
+	var fields []*logging.Field
 	if srcErr != nil {
 		fields = append(fields, logging.Error("source_error", srcErr))
 	}
