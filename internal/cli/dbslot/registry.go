@@ -69,8 +69,8 @@ func NewRegistry(dir, owner, branch string, ttl time.Duration, maxSlots int, now
 	return &Registry{dir: dir, owner: owner, branch: branch, ttl: ttl, maxSlots: maxSlots, now: now}
 }
 
-// Lock は、acquire 走査を全プロセス・goroutine 横断で直列化する flock を取得します（戻り値で解放）。
-// fresh mkdir と reclaim rename の隙間で起きる二重取得を防ぐため。EnsureDir 後に呼ぶこと。
+// Lock は、持ち主の確認から書き込みまでを全プロセス・goroutine 横断で直列化する flock を取得します（戻り値で解放）。
+// ほかの保持者が放すまで待ちます。EnsureDir 後に呼ぶこと。
 func (r *Registry) Lock() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(r.dir, ".scan.lock"), os.O_CREATE|os.O_RDWR, filePerm)
 	if err != nil {
