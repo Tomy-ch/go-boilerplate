@@ -156,6 +156,7 @@ func Test_isCheckout(t *testing.T) {
 		t.Run("ローカルの action と空の値は認めない", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, isCheckout("./actions/checkout"))
+			assert.False(t, isCheckout("./actions/checkout@x"))
 			assert.False(t, isCheckout(""))
 		})
 	})

@@ -155,13 +155,13 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          WANT=$(git config user.email)
           make setup-remove-doc-language LANG_CHOICE=${{ matrix.lang }}
           if [ "$(git rev-parse HEAD)" = "${BEFORE}" ]; then
             echo "::error::撤去がコミットを積みませんでした"
             exit 1
           fi
           git log --oneline "${BEFORE}..HEAD"
-          WANT=$(git config user.email)
           GOT=$(git log --format=%ce "${BEFORE}..HEAD" | sort -u)
           if [ "${GOT}" != "${WANT}" ]; then
             echo "::error::a commit does not carry the committer email this job configured"

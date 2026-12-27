@@ -132,8 +132,10 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          COMMITTER=$(git config user.email)
           make setup-remove-licensed-scanners
           echo "before=${BEFORE}" >> "${GITHUB_ENV}"
+          echo "committer=${COMMITTER}" >> "${GITHUB_ENV}"
         shell: bash
 
       # 製品ごとに 1 つ + README で 1 つ。数が変わったら撤去の分割が壊れている。
@@ -147,9 +149,8 @@ jobs:
             exit 1
           fi
           git log --oneline "${before}..HEAD"
-          WANT=$(git config user.email)
           GOT=$(git log --format=%ce "${before}..HEAD" | sort -u)
-          if [ "${GOT}" != "${WANT}" ]; then
+          if [ "${GOT}" != "${committer}" ]; then
             echo "::error::a commit does not carry the committer email this job configured"
             exit 1
           fi

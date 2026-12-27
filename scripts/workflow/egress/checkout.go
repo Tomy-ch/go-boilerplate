@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -53,5 +52,5 @@ func checkoutsWithoutEmail(file workflow.File) []string {
 func isCheckout(uses string) bool {
 	action, _, pinned := strings.Cut(uses, "@")
 
-	return pinned && strings.EqualFold(path.Clean(action), checkoutAction)
+	return pinned && strings.EqualFold(strings.TrimRight(action, "/"), checkoutAction)
 }
