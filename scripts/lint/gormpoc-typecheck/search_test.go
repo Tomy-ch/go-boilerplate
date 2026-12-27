@@ -12,7 +12,7 @@ import (
 
 const partHead = "func parts(q *query.Query, on bool) []gen.Condition {\n"
 
-// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。別名は、許さない前に読ませてあります。
+// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。式の中の別名は、検索を許す前に読んであるので使えます。
 func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	t.Helper()
 	c, es := newChecker(t, exprs...)
@@ -20,7 +20,6 @@ func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	return c, es
 }
 
-// newPart は、decl を足した checker と、その関数を返します。
 func newPart(t *testing.T, decl string) (*checker, *ast.FuncDecl) {
 	t.Helper()
 	u := snippetUnit(t, snippetHead+"}\n"+decl)

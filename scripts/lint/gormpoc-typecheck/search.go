@@ -40,8 +40,7 @@ type (
 		table *table
 	}
 
-	// operation は、調べている途中の 1 つの操作です。
-	operation struct {
+		operation struct {
 		tables  []*table
 		used    []usage
 		steps   []string
@@ -55,7 +54,7 @@ func (o *operation) use(at token.Pos, t *table) {
 	}
 }
 
-// joined は、操作の中で列を使ってよい表に、t を足します。
+// joined は、検索のとき、操作の中で列を使ってよい表に、t を足します。
 func (c *checker) joined(t *table) {
 	if c.search {
 		c.op.tables = append(c.op.tables, t)

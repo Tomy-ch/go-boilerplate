@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// violationLines は、file に付いた違反を「行:規則」に並べます。
 func violationLines(res checkResult, file string) []string {
 	var out []string
 	for _, v := range res.Violations {

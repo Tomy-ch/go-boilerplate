@@ -284,7 +284,6 @@ published_at, discontinued_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $
 	}
 }
 
-// currentSearch は、今の商品のリポジトリをそのまま使います。
 func (e *pgEnv) currentSearch(t *testing.T) searchEngine {
 	t.Helper()
 	open := func() (*sentDB, product.Repository) {
@@ -642,7 +641,7 @@ func (e *pgEnv) timeSearch(ctx context.Context, t *testing.T, query, mode string
 	}
 }
 
-// planNodes は、計画の節の種類と索引の名前を、外側から順に返します。
+// planNodes は、計画の節の種類、索引の名前、索引の条件を、外側から順に返します。
 func planNodes(t *testing.T, plan string) []string {
 	t.Helper()
 	type node struct {
