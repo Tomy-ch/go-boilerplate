@@ -259,20 +259,28 @@ func strictRegistrations(src string) [][]strictMiddleware {
 	var registrations [][]strictMiddleware
 	for _, body := range strictBindHandlerRe.FindAllString(src, -1) {
 		for _, at := range strictRegistrationRe.FindAllStringIndex(body, -1) {
-			args := topLevelArguments(body[at[1]:])
-			middlewares := []strictMiddleware{}
-			if len(args) > 1 {
-				if m := strictSliceRe.FindStringSubmatch(args[1]); m != nil {
-					for _, element := range topLevelArguments(m[1]) {
-						middlewares = append(middlewares, parseStrictMiddleware(element, imports))
-					}
-				}
-			}
-			registrations = append(registrations, middlewares)
+			registrations = append(registrations, literalMiddlewares(topLevelArguments(body[at[1]:]), imports))
 		}
 	}
 
 	return registrations
+}
+
+func literalMiddlewares(args []string, imports map[string]string) []strictMiddleware {
+	if len(args) < 2 {
+		return nil
+	}
+	m := strictSliceRe.FindStringSubmatch(args[1])
+	if m == nil {
+		return nil
+	}
+
+	var middlewares []strictMiddleware
+	for _, element := range topLevelArguments(m[1]) {
+		middlewares = append(middlewares, parseStrictMiddleware(element, imports))
+	}
+
+	return middlewares
 }
 
 func parseStrictMiddleware(element string, imports map[string]string) strictMiddleware {
