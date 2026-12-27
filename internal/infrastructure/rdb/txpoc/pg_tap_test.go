@@ -102,6 +102,8 @@ type tapConn struct {
 	copyReply chan bool
 	gone      chan struct{}
 	left      chan struct{}
+	// forwarding は、COPY のデータを送って残し終えるまでと、応答の終わりを処理する間に、1 人だけが持ちます。
+	forwarding chan struct{}
 
 	statements map[string]string
 	portals    map[string]tapOp
@@ -278,7 +280,7 @@ func (p *PGTap) serve(client net.Conn) {
 	p.connSeq++
 	c := &tapConn{
 		tap: p, seq: p.connSeq, client: client, server: server,
-		copyReply: make(chan bool, 1), gone: make(chan struct{}), left: make(chan struct{}),
+		copyReply: make(chan bool, 1), gone: make(chan struct{}), left: make(chan struct{}), forwarding: make(chan struct{}, 1),
 		statements: map[string]string{}, portals: map[string]tapOp{}, answered: -1,
 	}
 	p.mu.Unlock()
@@ -336,17 +338,30 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 			return
 		}
 		c.observeClient(m.typ, m.raw[messageHeaderLen:])
-		if _, err := c.server.Write(m.raw); err != nil {
+		if err := c.forward(m); err != nil {
 			return
-		}
-		if m.typ == 'd' {
-			c.observeCopyForwarded()
 		}
 		if gate != nil {
 			close(gate.Forwarded)
 		}
 		held = gate
 	}
+}
+
+// forward は、m を DB へ送ります。COPY のデータは、転送を残し終えるまで、応答の終わりの処理を待たせます。
+// 待たせないと、送れたデータの記録が、先に片付いた文の後になって消えます。
+func (c *tapConn) forward(m tapMessage) error {
+	if m.typ != 'd' {
+		_, err := c.server.Write(m.raw)
+		return err
+	}
+	c.forwarding <- struct{}{}
+	defer func() { <-c.forwarding }()
+	if _, err := c.server.Write(m.raw); err != nil {
+		return err
+	}
+	c.observeCopyForwarded()
+	return nil
 }
 
 func (c *tapConn) discardCopyReply() {
@@ -420,7 +435,7 @@ func (c *tapConn) serverToClient() {
 		if err != nil {
 			return
 		}
-		c.observeServer(typ, msg[messageHeaderLen:])
+		c.receive(typ, msg[messageHeaderLen:])
 		if typ == 'G' || typ == 'Z' {
 			select {
 			case c.copyReply <- typ == 'G':
@@ -431,6 +446,15 @@ func (c *tapConn) serverToClient() {
 			return
 		}
 	}
+}
+
+// receive は、DB の応答を観測します。応答の終わりは、送っている途中の COPY のデータが残るまで待ちます。
+func (c *tapConn) receive(typ byte, body []byte) {
+	if typ == 'Z' {
+		c.forwarding <- struct{}{}
+		defer func() { <-c.forwarding }()
+	}
+	c.observeServer(typ, body)
 }
 
 func (c *tapConn) observeClient(typ byte, body []byte) {

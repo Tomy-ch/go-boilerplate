@@ -246,8 +246,8 @@ func Test_eventMismatches(t *testing.T) {
 		t.Run("COPY の受け入れとデータが別の接続のものなら、合わない所として返す", func(t *testing.T) {
 			t.Parallel()
 			got := eventMismatches(SubCase{RequiredEvents: []string{"copyAccepted", "copyData"}},
-				[]Event{{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 1}, {Kind: "copyData", ConnSeq: 2, OpSeq: 1}})
-			assert.Equal(t, []string{"copyAccepted and copyData are not of one copy"}, got)
+				[]Event{{Kind: "sent", ConnSeq: 1, OpSeq: 1}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 1}, {Kind: "copyData", ConnSeq: 2, OpSeq: 1}})
+			assert.Equal(t, []string{"sent, copyAccepted and copyData are not of one copy"}, got)
 		})
 	})
 }
@@ -258,10 +258,13 @@ func Test_copyConnected(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ接続の同じ文で、受け入れの後にデータがあれば真", func(t *testing.T) {
+		t.Run("同じ接続の同じ文で、送信、受け入れ、データの順にあれば真", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, copyConnected([]Event{
-				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "sent", ConnSeq: 2, OpSeq: 4}, {Kind: "copyData", ConnSeq: 1, OpSeq: 3},
+				{Kind: "sent", ConnSeq: 1, OpSeq: 3},
+				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3},
+				{Kind: "sent", ConnSeq: 2, OpSeq: 4},
+				{Kind: "copyData", ConnSeq: 1, OpSeq: 3},
 			}))
 		})
 	})
@@ -272,14 +275,21 @@ func Test_copyConnected(t *testing.T) {
 		t.Run("別の文のデータは偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, copyConnected([]Event{
-				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 4},
+				{Kind: "sent", ConnSeq: 1, OpSeq: 3}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 4},
+			}))
+		})
+
+		t.Run("文の送信が残っていなければ偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, copyConnected([]Event{
+				{Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 3},
 			}))
 		})
 
 		t.Run("受け入れより前のデータは偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, copyConnected([]Event{
-				{Kind: "copyData", ConnSeq: 1, OpSeq: 3}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3},
+				{Kind: "sent", ConnSeq: 1, OpSeq: 3}, {Kind: "copyData", ConnSeq: 1, OpSeq: 3}, {Kind: "copyAccepted", ConnSeq: 1, OpSeq: 3},
 			}))
 		})
 	})

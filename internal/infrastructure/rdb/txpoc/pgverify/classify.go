@@ -140,22 +140,26 @@ func eventMismatches(sub SubCase, events []Event) []string {
 		}
 	}
 	if slices.Contains(sub.RequiredEvents, "copyAccepted") && slices.Contains(sub.RequiredEvents, "copyData") && !copyConnected(events) {
-		out = append(out, "copyAccepted and copyData are not of one copy")
+		out = append(out, "sent, copyAccepted and copyData are not of one copy")
 	}
 	return out
 }
 
-// copyConnected は、同じ接続の同じ文で、COPY の受け入れの後にデータが送られたかを返します。
+// copyConnected は、同じ接続の同じ文で、文の送信、COPY の受け入れ、データの送信が、この順に起きたかを返します。
 func copyConnected(events []Event) bool {
 	type copyOp struct{ conn, op int }
-	accepted := map[copyOp]bool{}
+	last := map[copyOp]string{}
 	for _, e := range events {
 		key := copyOp{conn: e.ConnSeq, op: e.OpSeq}
 		switch e.Kind {
+		case "sent":
+			last[key] = e.Kind
 		case "copyAccepted":
-			accepted[key] = true
+			if last[key] == "sent" {
+				last[key] = e.Kind
+			}
 		case "copyData":
-			if accepted[key] {
+			if last[key] == "copyAccepted" {
 				return true
 			}
 		}
