@@ -73,6 +73,10 @@ func readWorkflow(t *testing.T, root, name string) workflow.File {
 	return file
 }
 
+func comparesMarkers(step workflow.Step) bool {
+	return step.Field("run").Text() == "go run ./scripts/lint/marker-baseline"
+}
+
 func Test_pullRequestTrigger(t *testing.T) {
 	t.Parallel()
 
@@ -122,18 +126,23 @@ func Test_pullRequestTrigger(t *testing.T) {
 			assert.False(t, job.Field("needs").Exists())
 			assert.False(t, job.Field("continue-on-error").Exists())
 
-			index := slices.IndexFunc(job.Steps, func(step workflow.Step) bool {
-				return step.Field("run").Text() == "go run ./scripts/lint/marker-baseline"
-			})
+			index := slices.IndexFunc(job.Steps, comparesMarkers)
 			require.GreaterOrEqual(t, index, 0)
 			assert.Equal(t, "${{ !cancelled() && inputs.check == 'pull-request' }}", job.Steps[index].Field("if").Text())
 			assert.False(t, job.Steps[index].Field("continue-on-error").Exists())
 		})
 
-		t.Run("照合する前に、pull request 以外の版を取り出さない", func(t *testing.T) {
+		t.Run("照合する前に、pull request の内容を取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			for _, step := range readWorkflow(t, repositoryRoot(t), called).Jobs[0].Steps {
+			steps := readWorkflow(t, repositoryRoot(t), called).Jobs[0].Steps
+			checkout := slices.IndexFunc(steps, func(step workflow.Step) bool {
+				return strings.HasPrefix(step.Field("uses").Text(), "actions/checkout@")
+			})
+			require.GreaterOrEqual(t, checkout, 0)
+			assert.Less(t, checkout, slices.IndexFunc(steps, comparesMarkers))
+
+			for _, step := range steps {
 				assert.False(t, step.Field("with").Field("ref").Exists())
 			}
 		})
@@ -141,11 +150,16 @@ func Test_pullRequestTrigger(t *testing.T) {
 		t.Run("照合の手順は、道具と一緒に撤去される区間に在る", func(t *testing.T) {
 			t.Parallel()
 
-			_, rest, begun := strings.Cut(read(t, repositoryRoot(t), workflow.Dir+"/"+called), "# "+"boilerplate-only"+":begin\n")
-			require.True(t, begun)
-			section, _, ended := strings.Cut(rest, "# "+"boilerplate-only"+":end\n")
-			require.True(t, ended)
-			assert.Contains(t, section, "run: go run ./scripts/lint/marker-baseline\n")
+			file := readWorkflow(t, repositoryRoot(t), called)
+			begin := slices.Index(file.Lines, "      # "+"boilerplate-only"+":begin")
+			end := slices.Index(file.Lines, "      # "+"boilerplate-only"+":end")
+			index := slices.IndexFunc(file.Jobs[0].Steps, comparesMarkers)
+			require.GreaterOrEqual(t, begin, 0)
+			require.GreaterOrEqual(t, index, 0)
+
+			command := file.Jobs[0].Steps[index].Field("run").Line - 1
+			assert.Less(t, begin, command)
+			assert.Less(t, command, end)
 		})
 	})
 }

@@ -487,10 +487,12 @@ func Test_workflow_usesMise(t *testing.T) {
 			assert.True(t, newWorkflow("a.yaml", "      - uses: >-\n          ./.github/actions/setup-mise").usesMise())
 		})
 
-		t.Run("エスケープを含む値は、読めないので使っているとみなす", func(t *testing.T) {
+		t.Run("値をそのまま読めない uses は、使っているとみなす", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup\\u002dmise\"").usesMise())
 			assert.True(t, newWorkflow("a.yaml", "      - uses:\n          \"./.github/actions/setup\\u002dmise\"").usesMise())
+			assert.True(t, newWorkflow("a.yaml", "      - uses: &mise\n          \"./.github/actions/setup\\u002dmise\"").usesMise())
+			assert.True(t, newWorkflow("a.yaml", "      - uses: *mise").usesMise())
 		})
 	})
 
@@ -502,6 +504,12 @@ func Test_workflow_usesMise(t *testing.T) {
 			assert.False(t, newWorkflow("a.yaml", "      # uses: ./.github/actions/setup-mise").usesMise())
 			assert.False(t, newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise-extra").usesMise())
 			assert.False(t, newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise.extra").usesMise())
+		})
+
+		t.Run("ほかの action と image は数えない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, newWorkflow("a.yaml", "      - uses: actions/checkout@3d3c42e5 # v7").usesMise())
+			assert.False(t, newWorkflow("a.yaml", "      - uses: 'docker://a/b:1@sha256:0a'").usesMise())
 		})
 
 		t.Run("on の中に書いたパスは数えない", func(t *testing.T) {
@@ -562,6 +570,8 @@ func Test_workflow_cancelsStaleRuns(t *testing.T) {
 			t.Parallel()
 			assert.False(t, cancels("${{ github.event_name == 'pull_request' && 'x' || format('x-{0}', github.ref) }}", "true"))
 			assert.False(t, cancels("${{ format('x', github.ref) }}", "true"))
+			assert.False(t, cancels("${{ format('x-{{0}}', github.ref) }}", "true"))
+			assert.False(t, cancels("${{ format('{0}-{1}', github.ref, github.job) }}", "true"))
 		})
 
 		t.Run("pull request で取り消さない書き方を認めない", func(t *testing.T) {

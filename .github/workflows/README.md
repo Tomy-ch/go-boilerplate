@@ -203,7 +203,7 @@ All three rules live in one check rather than three, because they are not three 
 |Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
-|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, except in generated files, with `scripts/lint/marker-baseline/baseline.json` on every PR, in the last step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in the last step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route that skips the `commit-msg` hook|
 |Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|

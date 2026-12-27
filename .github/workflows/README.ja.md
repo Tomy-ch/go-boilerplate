@@ -179,7 +179,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。|
-|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|生成物を除くリポジトリ全体の撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の最後の手順で走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の最後の手順で走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックを飛ばした経路を担う）|
 |Pin Actions Check|`pin-actions-check.yaml`|GitHub Actions が SHA でピン留めされているか検証（サプライチェーン対策）|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
