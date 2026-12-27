@@ -2,6 +2,7 @@ package module
 
 import (
 	"go-boilerplate/internal/config"                                 // sample-api:line
+	domaincampaign "go-boilerplate/internal/domain/campaign"         // sample-api:line
 	domaincart "go-boilerplate/internal/domain/cart"                 // sample-api:line
 	domaincoupon "go-boilerplate/internal/domain/coupon"             // sample-api:line
 	domaininquiry "go-boilerplate/internal/domain/inquiry"           // sample-api:line
@@ -105,6 +106,19 @@ type userUsecaseIn struct {
 	Tracer         observability.TracerFactory
 }
 
+type campaignUsecaseIn struct {
+	fx.In
+
+	CampaignRepo domaincampaign.Repository
+	CouponRepo   domaincoupon.Repository
+	ProductRepo  domainproduct.Repository
+	CategoryRepo domaincategory.Repository
+	Clock        clockbd.Clock
+	Txm          txbd.Manager
+	Authorizer   authzbd.Authorizer
+	Tracer       observability.TracerFactory
+}
+
 type couponUsecaseIn struct {
 	fx.In
 
@@ -171,8 +185,8 @@ func UsecaseModule() fx.Option {
 			productuc.NewImageGC,
 			providePurchaseUsecase,
 			purchasestatusuc.New,
-			campaignuc.New,       // sample-api:line
-			provideCouponUsecase, // sample-api:line
+			provideCampaignUsecase, // sample-api:line
+			provideCouponUsecase,   // sample-api:line
 			cartuc.New,
 			provideInquiryUsecase, // sample-api:line
 			inquiryuc.NewRevocation,
@@ -232,6 +246,19 @@ func provideUserUsecase(in userUsecaseIn) user.Usecase {
 		Identities:     in.Identities,
 		Emit:           in.Emit,
 		Tracer:         in.Tracer,
+	})
+}
+
+func provideCampaignUsecase(in campaignUsecaseIn) campaignuc.Usecase {
+	return campaignuc.New(campaignuc.Deps{
+		CampaignRepo: in.CampaignRepo,
+		CouponRepo:   in.CouponRepo,
+		ProductRepo:  in.ProductRepo,
+		CategoryRepo: in.CategoryRepo,
+		Clock:        in.Clock,
+		Txm:          in.Txm,
+		Authorizer:   in.Authorizer,
+		Tracer:       in.Tracer,
 	})
 }
 

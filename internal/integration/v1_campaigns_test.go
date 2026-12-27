@@ -197,6 +197,23 @@ func TestV1Campaigns_Integration(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, actual.StatusCode)
 		})
 
+		t.Run("適用範囲が指す対象が存在しない場合は 404 を返し、完了を記録しない", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			mockUC := mock_campaign.NewMockUsecase(gomock.NewController(t))
+			mockUC.EXPECT().DefineCampaign(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(campaignuc.CampaignView{}, apperror.ErrNotFound)
+
+			campaigns.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC, newIdempotencyDeps(t, 1, 0))
+
+			actual := StartServer(t, e).
+				DoJSON(http.MethodPost, campaignsPath, newBody(), availableAdmin(t, e, "define-missing-target"))
+
+			assert.Equal(t, http.StatusNotFound, actual.StatusCode)
+		})
+
 		t.Run("Idempotency-Key を欠く場合は 400 を返す", func(t *testing.T) {
 			t.Parallel()
 

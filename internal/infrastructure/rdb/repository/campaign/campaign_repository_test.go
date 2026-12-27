@@ -445,6 +445,40 @@ func Test_repository_FindList(t *testing.T) {
 			})
 		})
 
+		t.Run("期間の長さが1マイクロ秒のキャンペーンも日時を変えずに読み戻す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				startsAt := time.Now().UTC().Truncate(time.Microsecond)
+				endsAt := startsAt.Add(time.Microsecond)
+				couponExpiresAt := startsAt.Add(2 * time.Microsecond)
+				base := newTestCampaign(t, "LIST-MICROSECOND", func(attrs *domaincampaign.TemplateAttributes) {
+					attrs.UsableFrom = &endsAt
+					attrs.ExpiresAt = couponExpiresAt
+				})
+				want, err := domaincampaign.New(base.ID(), domaincampaign.Attributes{
+					Code:         base.Code(),
+					Template:     base.Template(),
+					StartsAt:     startsAt,
+					EndsAt:       endsAt,
+					TotalLimit:   base.TotalLimit(),
+					PerUserLimit: base.PerUserLimit(),
+				})
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, want))
+
+				list, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 100, Offset: 0})
+
+				require.NoError(t, err)
+				got := list[indexOfCampaign(t, list, want.ID())]
+				assert.WithinDuration(t, startsAt, got.StartsAt(), 0)
+				assert.WithinDuration(t, endsAt, got.EndsAt(), 0)
+				assert.WithinDuration(t, couponExpiresAt, got.Template().ExpiresAt(), 0)
+				require.NotNil(t, got.Template().UsableFrom())
+				assert.WithinDuration(t, endsAt, *got.Template().UsableFrom(), 0)
+			})
+		})
+
 		t.Run("取得件数の上限を超えて返さない", func(t *testing.T) {
 			t.Parallel()
 
