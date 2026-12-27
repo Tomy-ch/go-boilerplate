@@ -164,8 +164,7 @@ the link graph, and it holds however the repository is distributed.
 
 How the upstream *observes* it does not. Here the wiring that selects the adapter belongs to the
 removable sample set, so the condition is checked by running the sample removal and comparing the
-dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` repeats
-on every pull request.
+dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` runs.
 
 **This does not transfer.** A project built from the template has no sample set to remove and no
 pre-sample state to compare against. The condition survives; the removal was only how the upstream
