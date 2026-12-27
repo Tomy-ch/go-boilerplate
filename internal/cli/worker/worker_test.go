@@ -73,10 +73,25 @@ func Test_runWorker(t *testing.T) {
 				require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
 
 				require.NoError(t, stopErr)
-				require.True(t, hasDeadline)
+				assert.True(t, hasDeadline)
 				assert.Equal(t, testGrace, remaining)
 				assert.Equal(t, "trace", value)
 			})
+		})
+
+		t.Run("停止処理が失敗しても、実行結果がnilならnilを返す", func(t *testing.T) {
+			t.Parallel()
+
+			done := make(chan error, 1)
+			start := func(context.Context, string) <-chan error { return done }
+			stop := func(context.Context) error {
+				done <- nil
+				return xerrors.New("stop failed")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
 		})
 	})
 
@@ -93,6 +108,7 @@ func Test_runWorker(t *testing.T) {
 			start := func(context.Context, string) <-chan error { return done }
 			stop := func(context.Context) error {
 				stopped.Store(true)
+				done <- xerrors.New("unread")
 				return nil
 			}
 
@@ -100,6 +116,7 @@ func Test_runWorker(t *testing.T) {
 
 			require.ErrorIs(t, err, wantErr)
 			assert.True(t, stopped.Load())
+			assert.Len(t, done, 1, "自走停止の後は done を読まないこと")
 		})
 
 		t.Run("SIGTERM と drain 中の Fatal が競合しても Fatal を取りこぼさない", func(t *testing.T) {
@@ -133,9 +150,29 @@ func Test_runWorker(t *testing.T) {
 				cancel()
 				began := time.Now()
 
-				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), errResultTimeout)
+				err := runWorker(ctx, "w", testGrace, start, stop)
 
+				require.ErrorIs(t, err, errResultTimeout)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, testGrace, time.Since(began))
+			})
+		})
+
+		t.Run("停止処理が期限まで続いても、届いている結果を返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				wantErr := xerrors.New("fatal")
+				done := make(chan error, 1)
+				start := func(context.Context, string) <-chan error { return done }
+				stop := func(ctx context.Context) error {
+					<-ctx.Done()
+					done <- wantErr
+					return ctx.Err()
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+
+				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
 			})
 		})
 
@@ -159,35 +196,23 @@ func Test_runWorker(t *testing.T) {
 			})
 		})
 
-		t.Run("停止処理が失敗しても、実行結果がnilならnilを返す", func(t *testing.T) {
+		t.Run("停止処理が失敗しても、実行結果だけを返す", func(t *testing.T) {
 			t.Parallel()
 
-			done := make(chan error, 1)
-			start := func(context.Context, string) <-chan error { return done }
-			stop := func(context.Context) error {
-				done <- nil
-				return xerrors.New("stop failed")
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-
-			require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
-		})
-
-		t.Run("停止処理が失敗しても、実行結果を返す", func(t *testing.T) {
-			t.Parallel()
-
-			wantErr := xerrors.New("fatal")
+			wantErr, stopErr := xerrors.New("fatal"), xerrors.New("stop failed")
 			done := make(chan error, 1)
 			start := func(context.Context, string) <-chan error { return done }
 			stop := func(context.Context) error {
 				done <- wantErr
-				return xerrors.New("stop failed")
+				return stopErr
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
+			err := runWorker(ctx, "w", testGrace, start, stop)
+
+			require.ErrorIs(t, err, wantErr)
+			require.NotErrorIs(t, err, stopErr)
 		})
 	})
 }
