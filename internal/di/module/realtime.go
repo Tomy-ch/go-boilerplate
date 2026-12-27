@@ -19,6 +19,7 @@ import (
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -118,7 +119,7 @@ func realtimeModule() fx.Option {
 func provideRealtimeFanout(
 	cfg *config.RealtimeConfig,
 	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 ) (realtimeFanout, error) {
 	return newRealtimeFanout(context.Background(), cfg.Topic(), realtimeinfra.ClientConfig{
 		Endpoint:        epCfg.RealtimePubSub(),

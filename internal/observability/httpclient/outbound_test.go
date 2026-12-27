@@ -1,10 +1,12 @@
-package observability
+package httpclient
 
 import (
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"go-boilerplate/internal/observability"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,10 +29,10 @@ func TestNewOutboundHTTPClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ガード付き transport を持つクライアントを返す", func(t *testing.T) {
+		t.Run("接続先の方針を積む transport を持つクライアントを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()), true)
+			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()), true)
 
 			require.NotNil(t, got)
 			require.NotNil(t, got.Client)
@@ -40,7 +42,7 @@ func TestNewOutboundHTTPClient(t *testing.T) {
 		t.Run("リダイレクト方針を持つ", func(t *testing.T) {
 			t.Parallel()
 
-			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()), false)
+			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()), false)
 
 			require.NotNil(t, got.CheckRedirect)
 			// 追従範囲そのものは Test_limitedRedirectForOutbound が持つ。ここは方針の結線だけを見る。
@@ -55,7 +57,7 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("計装なしでもガード付き transport を持つ", func(t *testing.T) {
+		t.Run("接続先の方針を積む transport を持つ", func(t *testing.T) {
 			t.Parallel()
 
 			got := NewDisabledOutboundHTTPClient(true)
@@ -80,6 +82,10 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("private 網宛てを許可しない設定ではローカルの HTTP サーバーへ到達できない", func(t *testing.T) {
 			t.Parallel()
@@ -93,7 +99,7 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 			require.NoError(t, err)
 			_, err = NewDisabledOutboundHTTPClient(false).Do(req)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errSSRFPrivateAddress)
 		})
 	})
 }
@@ -175,11 +181,13 @@ func Test_limitedRedirectForOutbound(t *testing.T) {
 			}
 		})
 
-		t.Run("追従回数の上限を超えたら 307 でも止める", func(t *testing.T) {
+		t.Run("9 回目の 307 は追従し、10 回目は止める", func(t *testing.T) {
 			t.Parallel()
 
-			req, via := redirectTo(t, http.StatusTemporaryRedirect, maxOutboundRedirects)
+			req, via := redirectTo(t, http.StatusTemporaryRedirect, 9)
+			require.NoError(t, limitedRedirectForOutbound(req, via))
 
+			req, via = redirectTo(t, http.StatusTemporaryRedirect, 10)
 			assert.Equal(t, http.ErrUseLastResponse, limitedRedirectForOutbound(req, via))
 		})
 

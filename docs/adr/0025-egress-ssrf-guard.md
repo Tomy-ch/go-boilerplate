@@ -44,7 +44,7 @@ depth but does not prevent DNS rebinding and is not visible at the application l
 
 ## Decision
 
-All outbound HTTP transport runs through `internal/observability.HTTPClientTransport`, which
+All outbound HTTP transport runs through `internal/observability/httpclient.HTTPClientTransport`, which
 wraps the base `*http.Transport` with a `net.Dialer` whose `ControlContext` is set to
 `guardedDialControl`. The guard runs **post-DNS at dial time** — it inspects the resolved IP
 address in the `address` argument passed by the kernel after name resolution, not the original
@@ -192,7 +192,7 @@ guard.
 
 ## Notes
 
-- Guard implementation: `internal/observability/http_client_transport.go`
+- Guard implementation: `internal/observability/httpclient/egress_guard.go`
   (`guardedDialControl`, `reservedPrefixes`, `cgnatPrefix`, `allowPrivateNetworkFromContext`).
 - Transport construction: `NewHTTPClientTransport` wires `guardedDialControl` into the base
   transport and wraps it with `otelhttp`.
@@ -202,5 +202,5 @@ guard.
   `internal/infrastructure/httpclient/client.go` (`attempt`).
 - Related: [ADR-0024](0024-outbound-http-resilience.md) (resilience substrate that hosts
   this transport).
-- source: `internal/observability/http_client_transport.go`;
+- source: `internal/observability/httpclient/egress_guard.go`;
   `internal/infrastructure/httpclient/README.md` (§ "Design Policy", security defaults).

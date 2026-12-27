@@ -6,6 +6,7 @@ import (
 	"go-boilerplate/internal/config"
 	objectstorage "go-boilerplate/internal/infrastructure/objectstorage"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ func TestNew(t *testing.T) {
 				t.Context(),
 				config.NewObjectStorageConfig(cfg),
 				config.NewEndpointConfig(cfg),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 				observability.NewNoopTracerFactory(t),
 			)
 

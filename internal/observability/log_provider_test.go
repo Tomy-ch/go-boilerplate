@@ -269,8 +269,9 @@ func correlations(rendered string) [][]string {
 	records := strings.Split("\n"+rendered, "\nscope=")[1:]
 	got := make([][]string, 0, len(records))
 	for _, record := range records {
-		var parts []string
-		for _, m := range logCorrelation.FindAllStringSubmatch(record, -1) {
+		matches := logCorrelation.FindAllStringSubmatch(record, -1)
+		parts := make([]string, 0, len(matches))
+		for _, m := range matches {
 			parts = append(parts, m[1]+m[2]+m[3])
 		}
 		got = append(got, parts)

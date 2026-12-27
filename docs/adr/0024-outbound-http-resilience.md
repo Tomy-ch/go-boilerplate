@@ -153,7 +153,7 @@ with this project's goal of running with minimal external dependencies
 ## Notes
 
 - Substrate implementation: `internal/infrastructure/httpclient/`.
-- Transport (instrumentation + SSRF guard): `internal/observability/http_client_transport.go`
+- Transport (instrumentation + SSRF guard): `internal/observability/httpclient/`
   — see [ADR-0025](0025-egress-ssrf-guard.md).
 - DI registration: `internal/di/module/httpclient.go`.
 - Example consumer that disables transport retry in favour of relay-level at-least-once:

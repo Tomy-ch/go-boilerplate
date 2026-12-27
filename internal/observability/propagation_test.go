@@ -35,6 +35,25 @@ func newTestTraceState(t *testing.T) trace.TraceState {
 	return state
 }
 
+func TestNewTextMapPropagator(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("TraceContextとBaggageの複合伝播器を構築する", func(t *testing.T) {
+			t.Parallel()
+
+			prop := NewTextMapPropagator()
+			require.NotNil(t, prop)
+
+			fields := prop.Fields()
+			assert.Contains(t, fields, "traceparent")
+			assert.Contains(t, fields, "baggage")
+		})
+	})
+}
+
 func Test_extractFromCarrier(t *testing.T) {
 	t.Parallel()
 
@@ -187,7 +206,9 @@ func TestInjectTraceContextToCarrier(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("attrs が nil なら何もせずパニックしない", func(t *testing.T) {
-			assert.NotPanics(t, func() { InjectTraceContextToCarrier(newSampledContext(), nil) })
+			ctx := trace.ContextWithSpanContext(context.Background(), testSampledSpanContext(false))
+
+			assert.NotPanics(t, func() { InjectTraceContextToCarrier(ctx, nil) })
 		})
 	})
 }

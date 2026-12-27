@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/job"
 )
@@ -33,7 +34,7 @@ func realtimeCleanupRunDeps(t *testing.T) fx.Option {
 		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
-		fx.Provide(func() *observability.OutboundHTTPClient { return observability.NewDisabledOutboundHTTPClient(true) }),
+		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
 		fx.Replace(otelmetrics.NewNoopRealtimeMetrics(t)),
 	)
 }
@@ -82,7 +83,7 @@ func Test_provideOrphanSweeperFactory(t *testing.T) {
 	factory := provideOrphanSweeperFactory(
 		config.NewRealtimeConfig(cfg),
 		config.NewEndpointConfig(cfg),
-		observability.NewDisabledOutboundHTTPClient(true),
+		otelhttpclient.NewDisabledOutboundHTTPClient(true),
 		nil,
 		observability.NewNoopTracerFactory(t),
 	)
@@ -103,7 +104,7 @@ func Test_provideOrphanSweeperFactory(t *testing.T) {
 			sweeper, err := provideOrphanSweeperFactory(
 				rtCfg,
 				config.NewEndpointConfig(cfg),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 				nil,
 				observability.NewNoopTracerFactory(t),
 			)(t.Context())

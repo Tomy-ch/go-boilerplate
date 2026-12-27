@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/infrastructure/realtimesecret"
 	"go-boilerplate/internal/infrastructure/streamticket"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -46,7 +47,7 @@ func RealtimeAdapterModule() fx.Option {
 func provideRealtimeClient(
 	cfg *config.RealtimeConfig,
 	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 ) (*awsdynamodb.Client, error) {
 	return dynamodbclient.New(context.Background(), dynamodbclient.Config{
 		Endpoint:        epCfg.Realtime(),

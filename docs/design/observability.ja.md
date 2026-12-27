@@ -100,8 +100,8 @@ flowchart TD
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
-        HC["http_client_*.go: transport + RED metrics"]
-        MET["outbox / worker / idempotency / httpclient meter instruments"]
+        HC["httpclient/: outbound transport + SSRF guard"]
+        MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
         SD["shutdown.go: ProviderShutdowner"]
     end
@@ -174,7 +174,7 @@ substrate は以下の即利用可能な計装を同梱します。integrator �
 | **起点 trace への span link** | `LayerTracer.StartWithLink` | 親は呼び出し側の span のままで、carrier は link になる。起因となった trace とは別の時刻・別の場所で起きる処理のための形 |
 | **HTTP root span** | `echootel` middleware | リクエスト毎の root span（controller 層 span はこれとほぼ重複 — README 設計ポリシー 5 参照） |
 | **DB トレーシング + metrics** | `NewPgxTracer`（`otelpgx`） | 接続情報は属性から抑止 |
-| **外向き HTTP RED metrics** | `NewHTTPClientTransport` + `HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker 状態 gauge |
+| **外向き HTTP RED metrics** | `httpclient.NewHTTPClientTransport` + `metrics.HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker 状態 gauge |
 | **サブシステム metrics** | `OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `RealtimeMetrics` | lag & dead / engine RED + DLQ / 冪等性の結果 & GC / SSE の接続・replay・配送の lifecycle。低カーディナリティラベルのみ |
 | **ランタイム metrics** | `runtime.Start` | Go GC / mem / goroutine。`MetricsEnabled()` のときのみ |
 | **ビルド情報 gauge** | `metrics/buildinfo` → `app_build_info` | `/version` と同一 source of truth |

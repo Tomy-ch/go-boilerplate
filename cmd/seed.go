@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	"go-boilerplate/pkg/fs"
 
@@ -86,7 +87,7 @@ func openSeedObjectStorage(logger logging.Logger, database string) (string, seed
 		context.Background(),
 		osCfg,
 		epCfg,
-		observability.NewDisabledOutboundHTTPClient(config.IsLocalClassEnv(appEnv)),
+		otelhttpclient.NewDisabledOutboundHTTPClient(config.IsLocalClassEnv(appEnv)),
 		observability.NewDisabledTracerFactory(),
 	)
 	if err != nil {
