@@ -23,8 +23,8 @@ const pgNegatives = "testdata/pgneg"
 var (
 	pgBuildDir = flag.String("txpoc.pg-build-dir", "", "directory holding the build and type check results of the negatives")
 	wantRule   = regexp.MustCompile(`// want (.+)`)
-	wantBuild  = regexp.MustCompile(`// want ([\w-]+) "(.+)"`)
-	diagnostic = regexp.MustCompile(`([\w./-]+\.go):(\d+):\d+: (.*)`)
+	wantBuild  = regexp.MustCompile(`// want ([\w-]+):(\d+) "(.+)"`)
+	diagnostic = regexp.MustCompile(`([\w./-]+\.go):(\d+):(\d+): (.*)`)
 )
 
 type (
@@ -46,8 +46,8 @@ type (
 	}
 
 	buildDiagnostic struct {
-		path, message string
-		line          int
+		path, column, message string
+		line                  int
 	}
 )
 
@@ -137,7 +137,7 @@ func readBuild(t *testing.T, name, pkg string) (bool, []buildDiagnostic) {
 		if m := diagnostic.FindStringSubmatch(e.Output); m != nil {
 			line, err := strconv.Atoi(m[2])
 			require.NoError(t, err)
-			out = append(out, buildDiagnostic{path: m[1], line: line, message: m[3]})
+			out = append(out, buildDiagnostic{path: m[1], line: line, column: m[3], message: m[4]})
 		}
 	}
 	return failed, out
@@ -154,7 +154,7 @@ func diagnosticKind(message string) string {
 	}
 }
 
-// recordBuildError は、pkg の f.go が、「// want 種類 "診断の一部"」を書いた行だけで、その理由で止まったことを残します。
+// recordBuildError は、pkg の f.go が、「// want 種類:列 "診断の一部"」を書いた行のその列だけで、その理由で止まったことを残します。
 func recordBuildError(t *testing.T, id, name, pkg string) {
 	t.Helper()
 	failed, diagnostics := readBuild(t, name, pkg)
@@ -167,7 +167,7 @@ func recordBuildError(t *testing.T, id, name, pkg string) {
 	require.LessOrEqual(t, got.line, len(lines))
 	want := wantBuild.FindStringSubmatch(lines[got.line-1])
 	matched := want != nil && strings.HasSuffix(got.path, file) &&
-		want[1] == diagnosticKind(got.message) && strings.Contains(got.message, want[2])
+		want[1] == diagnosticKind(got.message) && want[2] == got.column && strings.Contains(got.message, want[3])
 	recordNone(t, id, map[string]any{
 		"buildSucceeded": !failed, "diagnosticAtMarkedLine": matched, "diagnostic": diagnosticKind(got.message),
 	})

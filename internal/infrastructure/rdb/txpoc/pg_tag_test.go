@@ -109,16 +109,25 @@ func TestPgPoCTypeTag(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		doc := "{}"
+		tagged := func(data []byte) *taggedRow { return &taggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at} }
+
 		t.Run("type タグの有無で、組み立てる SQL と bind は変わらない", func(t *testing.T) {
 			t.Parallel()
-			doc, data := "{}", []byte{0, 1}
-			at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-			got := builtStatements(t,
-				&taggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at}, &[]taggedRow{})
-			want := builtStatements(t,
-				&untaggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at}, &[]untaggedRow{})
+			data := []byte{0, 1}
+			got := builtStatements(t, tagged([]byte{0, 1}), &[]taggedRow{})
+			want := builtStatements(t, &untaggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at}, &[]untaggedRow{})
 			assert.Contains(t, want[0], "INSERT INTO")
 			assert.Equal(t, want, got)
+		})
+
+		t.Run("bytea の値だけが違えば、bind の違いとして見える", func(t *testing.T) {
+			t.Parallel()
+			got := builtStatements(t, tagged([]byte{0, 1}), &[]taggedRow{})
+			other := builtStatements(t, tagged([]byte{0, 2}), &[]taggedRow{})
+			assert.Equal(t, got[0], other[0])
+			assert.NotEqual(t, got, other)
 		})
 
 		t.Run("生成した model の type タグは、DB の列の型と一致する", func(t *testing.T) {
