@@ -562,10 +562,10 @@ func Test_pump_serverToClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("HoldResponse の応答は解放の後に渡し、渡したことを知らせる", func(t *testing.T) {
+		t.Run("HoldResponse の応答は、受け取ったことを知らせてから止め、解放の後に渡し、渡したことを知らせる", func(t *testing.T) {
 			t.Parallel()
 			p, client, server := newTestPump(t)
-			d := &Directive{Release: make(chan struct{}), Delivered: make(chan struct{})}
+			d := &Directive{Held: make(chan struct{}), Release: make(chan struct{}), Delivered: make(chan struct{})}
 			p.hold <- d
 			go p.serverToClient()
 
@@ -573,6 +573,7 @@ func Test_pump_serverToClient(t *testing.T) {
 			require.NoError(t, client.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
 			_, err := client.Read(make([]byte, 1))
 			require.Error(t, err)
+			<-d.Held
 
 			close(d.Release)
 			require.NoError(t, client.SetReadDeadline(time.Time{}))

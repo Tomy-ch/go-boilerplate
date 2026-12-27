@@ -385,6 +385,109 @@ jobs:
           fi
           exit "$failed"
 
+      # Both `go test` streams stay on the runner: a failure message can carry a statement or its values.
+      - name: Run SQL audit PoC tests
+        id: auditpoc-test
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make go-test-auditpoc-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ] && [ -f tmp/auditpoc/go-test.json ]; then
+            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/auditpoc/go-test.json || true
+          fi
+          exit 0
+
+      - name: Verify SQL audit PoC records
+        id: auditpoc-verify
+        if: always() && steps.auditpoc-test.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make auditpoc-records-verify-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # Printed only after the target has found no planted value in these files, and only as counts
+          # and booleans, so no text a test observed can reach this log.
+          if [ "$code" -eq 0 ]; then
+            jq -c '{caseId, observed: (.observed | with_entries(select(.value | type == "number" or type == "boolean")))}' \
+              tmp/auditpoc/raw/*.json || true
+          fi
+          exit 0
+
+      - name: Upload verified SQL audit PoC records
+        id: auditpoc-upload
+        if: always() && steps.auditpoc-verify.outputs.exit_code == '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: auditpoc-records
+          path: tmp/auditpoc/verified.json
+          if-no-files-found: error
+
+      - name: Rerun tx ownership PoC tests with the production tracer
+        id: txpoc-traced
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make go-test-txpoc-traced-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ] && [ -f tmp/auditpoc/traced/go-test.json ]; then
+            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/auditpoc/traced/go-test.json || true
+          fi
+          exit 0
+
+      # The tests send these markers only over connections that keep statements out of the server log.
+      # The readiness line proves the log was readable, so an empty log cannot pass.
+      - name: Check the database log for the audit PoC marker
+        if: always()
+        shell: bash
+        env:
+          TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
+          VERIFY_CODE: ${{ steps.auditpoc-verify.outputs.exit_code }}
+          UPLOAD_OUTCOME: ${{ steps.auditpoc-upload.outcome }}
+          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
+          DB_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          if [ "${TEST_CODE-}" != "0" ]; then
+            echo "SQL audit PoC tests: failed (exit '${TEST_CODE-}')"
+            exit 1
+          fi
+          if [ "${VERIFY_CODE-}" != "0" ]; then
+            echo "SQL audit PoC records: not verified (exit '${VERIFY_CODE-}'; the verify step's log has the reason)"
+            exit 1
+          fi
+          if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
+            echo "SQL audit PoC records: not stored (outcome '${UPLOAD_OUTCOME-}')"
+            exit 1
+          fi
+          if [ "${TRACED_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
+            exit 1
+          fi
+          log="$RUNNER_TEMP/database.log"
+          docker logs "$DB_CONTAINER" > "$log" 2>&1
+          if ! grep -q 'database system is ready to accept connections' "$log"; then
+            echo "SQL audit PoC: the database log could not be read"
+            exit 1
+          fi
+          code=0
+          hits="$(grep -cE 'auditpoc-(marker|canary)|1831000719' "$log")" || code=$?
+          if [ "$code" -eq 0 ]; then
+            echo "SQL audit PoC: the marker reached the database log ($hits lines)"
+            exit 1
+          fi
+          if [ "$code" -ne 1 ]; then
+            echo "SQL audit PoC: the database log could not be searched (exit $code)"
+            exit 1
+          fi
+          echo "SQL audit PoC: the marker is absent from the database log"
+
       # always() rather than the implicit `success() &&`: the DB setup steps run before the tests, so
       # an earlier step failing outright is an ordinary path here, not only a cut-off. Skipping would
       # answer it with the action's cut-off notice, which names no cause.

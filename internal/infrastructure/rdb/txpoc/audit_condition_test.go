@@ -1,0 +1,330 @@
+package txpoc_test
+
+import (
+	"context"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
+	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	auditPassed      = "passed"
+	auditNotObserved = "notObserved"
+)
+
+var spanName = regexp.MustCompile(`(?m)^\S+ "([^"\\]*)`)
+
+type auditCondition struct {
+	name        string
+	observation auditObservation
+	parent      func(context.Context, *auditEnv) (context.Context, func())
+	stop        func(*testing.T, *auditEnv)
+	stopAt      int
+}
+
+type auditScenario struct {
+	id  string
+	run func(context.Context, *testing.T, string, int) error
+}
+
+type businessResult struct {
+	Decision string
+	Class    string
+	Attempts int64
+	Outbox   int
+	Keys     int
+}
+
+func TestAuditPoCCondition(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("A20 観測の 7 つの条件で業務の結果は同じになり、欠けた観測は監査が理由つきで落とす", auditConditions)
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実際の記録を 1 か所だけ崩すと、監査がその理由と場所を示す", auditBrokenRecords)
+		t.Run("操作の span が別の span の下に付くと、監査が親の違いを示す", auditWrongParent)
+	})
+}
+
+func startRequest(ctx context.Context, e *auditEnv) (context.Context, func()) {
+	return e.spans.StartSpan(ctx, "request")
+}
+
+func stopProvider(t *testing.T, e *auditEnv) {
+	t.Helper()
+	require.NoError(t, e.spans.TracerProvider().Shutdown(context.Background()))
+}
+
+func (e *auditEnv) databaseSpans() int {
+	total := 0
+	for _, m := range spanName.FindAllStringSubmatch(e.spans.Render(), -1) {
+		if m[1] != "request" && m[1] != "wiring" {
+			total++
+		}
+	}
+	return total
+}
+
+func auditConditionList() []auditCondition {
+	all := auditObservation{tracer: true, collector: true}
+	return []auditCondition{
+		{name: "all", observation: all, parent: startRequest},
+		{name: "parentNotSampled", observation: all, parent: func(ctx context.Context, _ *auditEnv) (context.Context, func()) {
+			return testkit.WithUnsampledSpan(ctx), func() {}
+		}},
+		{name: "noParent", observation: all, parent: func(ctx context.Context, _ *auditEnv) (context.Context, func()) {
+			return ctx, func() {}
+		}},
+		{name: "productionOff", observation: auditObservation{tracer: true}, parent: startRequest, stop: stopProvider},
+		{name: "noTracer", parent: startRequest},
+		{name: "collectorStopped", observation: all, parent: startRequest, stopAt: 1, stop: func(_ *testing.T, e *auditEnv) {
+			e.collector.Stop()
+		}},
+		{name: "providerStopped", observation: all, parent: startRequest, stopAt: 1, stop: stopProvider},
+	}
+}
+
+func auditScenarios() []auditScenario {
+	return []auditScenario{
+		{"success", func(ctx context.Context, _ *testing.T, key string, _ int) error { return insertOutboxInTx(ctx, key) }},
+		{"retry", func(ctx context.Context, t *testing.T, key string, attempt int) error {
+			t.Helper()
+			if err := insertOutboxInTx(ctx, key); err != nil {
+				return err
+			}
+			if attempt == 1 {
+				return raise(ctx, txOf(t, ctx), "40001")
+			}
+			return nil
+		}},
+		{"constraint", func(ctx context.Context, t *testing.T, key string, _ int) error {
+			t.Helper()
+			if err := insertIdempotencyKey(ctx, txOf(t, ctx), key); err != nil {
+				return err
+			}
+			return insertIdempotencyKey(ctx, txOf(t, ctx), key)
+		}},
+	}
+}
+
+func classOf(err error) string {
+	for name, class := range map[string]error{
+		"conflict": apperror.ErrConflict, "unavailable": apperror.ErrUnavailable, "internal": apperror.ErrInternal,
+	} {
+		if xerrors.Is(err, class) {
+			return name
+		}
+	}
+	if err != nil {
+		return "other"
+	}
+	return ""
+}
+
+func scenarioRows(id string, result businessResult) map[string]int {
+	if id == "constraint" {
+		return map[string]int{"idempotencyKeys": result.Keys}
+	}
+	return map[string]int{"outbox": result.Outbox}
+}
+
+func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record, int) {
+	t.Helper()
+	env := newObservedEnv(t, "A20", envOptions{}, condition.observation)
+	scenarios := auditScenarios()
+	results := make([]businessResult, 0, len(scenarios))
+	sections := make([]*audit.Section, 0, len(scenarios))
+	spansAtStop := 0
+
+	for i, scenario := range scenarios {
+		if i == condition.stopAt && condition.stop != nil {
+			condition.stop(t, env)
+			spansAtStop = env.databaseSpans()
+		}
+		key := uniqueKey(t)
+		parentCtx, end := condition.parent(context.Background(), env)
+		ctx, sec := env.collector.WithCase(parentCtx, env.caseID, scenario.id)
+		before, attempt := env.mgr.Counters().Attempts, 0
+		err := env.mgr.Do(ctx, func(ctx context.Context) error {
+			attempt++
+			return scenario.run(ctx, t, key, attempt)
+		})
+		end()
+		sections = append(sections, sec)
+		results = append(results, businessResult{
+			Decision: decisionOf(err), Class: classOf(err), Attempts: env.mgr.Counters().Attempts - before,
+			Outbox: env.outboxRows(t, key), Keys: env.idempotencyRows(t, key),
+		})
+	}
+
+	env.shutdown(t)
+	records := make([]audit.Record, 0, len(sections)+1)
+	for i, sec := range sections {
+		id := scenarios[i].id
+		records = append(records, sec.Record(results[i].Decision, scenarioRows(id, results[i]), nil))
+	}
+	return env, results, records, spansAtStop
+}
+
+func auditVerdict(t *testing.T, env *auditEnv, observation auditObservation, everyRun bool, records []audit.Record) string {
+	t.Helper()
+	if !observation.collector {
+		for _, r := range records {
+			assert.Empty(t, r.Events)
+			assert.Empty(t, r.Spans)
+		}
+		return auditNotObserved
+	}
+	spec := caseSpec(t, env.spec, env.caseID)
+	spec.Cases[0].SubCases = slices.DeleteFunc(slices.Clone(spec.Cases[0].SubCases), func(s audit.SubCaseSpec) bool {
+		return s.ID == "comparison"
+	})
+	violations := audit.Verify(spec, records)
+	reasons := make([]string, 0, len(violations))
+	broken := map[string]bool{}
+	for _, v := range violations {
+		reasons = append(reasons, v.Reason)
+		broken[v.SubCaseID] = true
+	}
+	if !everyRun {
+		assert.Equal(t, map[string]bool{"retry": true, "constraint": true}, broken)
+	}
+	slices.Sort(reasons)
+	reasons = slices.Compact(reasons)
+	switch {
+	case len(reasons) == 0:
+		return auditPassed
+	case slices.Equal(reasons, []string{audit.ReasonEventMissing, audit.ReasonNoticeMissing, audit.ReasonSpanMissing}):
+		return audit.ReasonEventMissing
+	default:
+		return strings.Join(reasons, ",")
+	}
+}
+
+func auditConditions(t *testing.T) {
+	t.Parallel()
+	verdicts := map[string]any{}
+	var complete *auditEnv
+	var baseline []businessResult
+	var records []audit.Record
+	same := true
+	spans, spansAtStop := map[string]int{}, map[string]int{}
+
+	for _, condition := range auditConditionList() {
+		env, results, observed, atStop := runCondition(t, condition)
+		spans[condition.name], spansAtStop[condition.name] = env.databaseSpans(), atStop
+		verdicts[condition.name] = auditVerdict(t, env, condition.observation, condition.stopAt == 0, observed)
+		if condition.name == "collectorStopped" {
+			assert.Empty(t, slices.Concat(observed[1].Events, observed[2].Events))
+		}
+		if complete == nil {
+			complete, baseline, records = env, results, observed
+			continue
+		}
+		same = same && assert.Equal(t, baseline, results, condition.name)
+	}
+
+	assert.Positive(t, spansAtStop["collectorStopped"])
+	assert.Equal(t, map[string]int{
+		"all": spans["all"], "parentNotSampled": 0, "noParent": 0, "productionOff": 0, "noTracer": 0,
+		"collectorStopped": spans["all"], "providerStopped": spansAtStop["providerStopped"],
+	}, spans)
+	assert.Greater(t, spans["all"], spans["providerStopped"])
+
+	_, comparison := complete.collector.WithCase(context.Background(), complete.caseID, "comparison")
+	records = append(records, comparison.Record(decisionNone, nil, map[string]any{"sameBusinessResult": same, "audit": verdicts}))
+	complete.verify(t, records...)
+}
+
+func businessErrorRecord(t *testing.T, nested bool) (*auditEnv, audit.Record) {
+	t.Helper()
+	env := newAuditEnv(t, "A06", envOptions{})
+	key := uniqueKey(t)
+	errBusiness := xerrors.New("business")
+	ctx, sec := env.section(context.Background(), t, mainSection)
+	if nested {
+		var end func()
+		ctx, end = env.spans.StartSpan(ctx, "unrelated")
+		t.Cleanup(end)
+	}
+	err := env.mgr.Do(ctx, func(ctx context.Context) error {
+		if err := insertOutboxInTx(ctx, key); err != nil {
+			return err
+		}
+		return errBusiness
+	})
+	require.ErrorIs(t, err, errBusiness)
+	env.shutdown(t)
+	return env, sec.Record(decisionOf(err), env.outbox(t, key), nil)
+}
+
+func auditBrokenRecords(t *testing.T) {
+	t.Parallel()
+	env, intact := businessErrorRecord(t, false)
+	require.Empty(t, audit.Verify(env.spec, []audit.Record{intact}))
+	resultOf := func(op int) func(audit.Event) bool {
+		return func(e audit.Event) bool { return e.OpSeq == op && e.Kind == audit.KindResult }
+	}
+	at := func(reason string, op int, detail string) audit.Violation {
+		return audit.Violation{Reason: reason, CaseID: "A06", SubCaseID: mainSection, OpSeq: op, Detail: detail}
+	}
+
+	for name, tc := range map[string]struct {
+		edit func(*audit.Record)
+		want []audit.Violation
+	}{
+		"結果を 1 件落とす": {func(r *audit.Record) {
+			r.Events = slices.DeleteFunc(r.Events, resultOf(2))
+		}, []audit.Violation{at(audit.ReasonEventMissing, 2, audit.KindResult)}},
+		"1 件を落とし、別の 1 件を重ねる": {func(r *audit.Record) {
+			again := r.Events[slices.IndexFunc(r.Events, resultOf(3))]
+			r.Events = slices.DeleteFunc(r.Events, resultOf(2))
+			again.EventSeq = len(r.Events) + 10
+			r.Events = append(r.Events, again)
+		}, []audit.Violation{at(audit.ReasonEventMissing, 2, audit.KindResult), at(audit.ReasonEventDuplicated, 3, audit.KindResult)}},
+		"成功を不明に書き換える": {func(r *audit.Record) {
+			r.Events[slices.IndexFunc(r.Events, resultOf(2))].Outcome = audit.OutcomeUnknown
+		}, []audit.Violation{at(audit.ReasonEventMismatch, 2, audit.KindResult+".outcome")}},
+		"span を 1 件落とす": {func(r *audit.Record) {
+			r.Spans = slices.DeleteFunc(r.Spans, func(s audit.Span) bool { return s.OpSeq == 2 && s.Kind == audit.SpanOp })
+		}, []audit.Violation{at(audit.ReasonSpanMissing, 2, audit.SpanOp)}},
+		"必須の観測器を外す": {func(r *audit.Record) {
+			r.Observers = slices.DeleteFunc(r.Observers, func(o string) bool { return o == "statementLog" })
+		}, []audit.Violation{at(audit.ReasonObserverMissing, 0, "statementLog")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			broken := intact
+			broken.Events, broken.Spans, broken.Observers = slices.Clone(intact.Events), slices.Clone(intact.Spans), slices.Clone(intact.Observers)
+			tc.edit(&broken)
+			assert.Equal(t, tc.want, audit.Verify(env.spec, []audit.Record{broken}))
+		})
+	}
+}
+
+func auditWrongParent(t *testing.T) {
+	t.Parallel()
+	env, observed := businessErrorRecord(t, true)
+	violations := audit.Verify(env.spec, []audit.Record{observed})
+	require.Len(t, violations, 3)
+	for i, v := range violations {
+		assert.Equal(t, audit.Violation{
+			Reason: audit.ReasonSpanMismatch, CaseID: "A06", SubCaseID: mainSection, OpSeq: i + 1, Detail: audit.SpanOp + ".parent",
+		}, v)
+	}
+}

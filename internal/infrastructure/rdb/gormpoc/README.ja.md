@@ -88,11 +88,32 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 - pgx は、COPY で変換できない値（`PG-C03` の範囲外の整数）に当たると COPY を中止し、サーバーの返事の SQLSTATE `57014` を返す。
   `pgerror` はこれを service unavailable と扱い、文言にはその値が入る。
 
+## SQL の監査
+
+SQL の監査（#1831）は、すべての文・失敗・再試行を追えるかを実測します。`txpoc/audit/` に、本番のクエリの tracer を包む
+収集器と、照合器があります。ケースは `TestAuditPoC*` のテストで、それぞれが何を記録すべきかは、実測の前に
+`txpoc/testdata/audit_expectations.json` に固定しています。
+
+- 記録では、呼び出し、文がサーバーに届いた証拠、結果、tx の終わりを別々のイベントにします。クライアントから分からない
+  結果は、失敗ではなく不明と記録します。
+- 届いた証拠は、サーバー自身の文の記録を、試験の接続の通知として受け取ったものです。文と同じ接続を通るため、独立した
+  経路ではありません。書込みは、別の接続で読み直して確かめます。
+- 期待値の一覧に無い文、引数の値、エラー文は、包んだ tracer に渡しません。
+- クエリには、ログ 1 行とメトリクスの記録 1 件も必ずあり、span と操作の番号で結びます。本番の tracer は、Batch と COPY には
+  どちらも出しません。
+- アプリの出力から値を落としても、サーバーには及びません。PostgreSQL は、値の入ったエラー文を自身のログに書きます。GORM に
+  限りません。検査用の値を流す試験は、文とエラーをそのログに出さない接続だけを使い、CI はログから値を探します。
+- GORM のロガーは無効のままです。`Scan` は値の入った文をメモリの中で組み立てますが、どこにも出力しません。
+- `libraryFacts` は、pgx v5.13.0 と otelpgx v0.14.0 のいまの動きで、あるべき動きではありません。どちらかの版を変えたら
+  測り直します。
+
+CI は `make go-test-auditpoc-ci`、`make auditpoc-records-verify-ci` の順に実行します。
+
 ## リポジトリの規則の例外
 
 `internal/infrastructure/README.md` と `internal/infrastructure/rdb/README.md` は、データアクセスに sqlc を求めています。
 GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`、`txpoc/`、`internal/di/module` の
-`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者が PoC に限って承認した例外で（#1830、#1832）、
+`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者が PoC に限って承認した例外で（#1830、#1831、#1832）、
 規則そのものは変えていません。Repository や ORM が tx の境界を選ぶこと、GORM の型が Domain 層や Usecase 層に
 届くことは、この例外に含みません。
 
