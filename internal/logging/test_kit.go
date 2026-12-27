@@ -32,21 +32,21 @@ type fixedClock struct {
 // NewTestLogger は、テスト用のLoggerインスタンスを生成します。
 func NewTestLogger(t *testing.T) Logger {
 	t.Helper()
-	return &logger{log: zaptest.NewLogger(t)}
+	return newLogger(zaptest.NewLogger(t), nil)
 }
 
 // NewObservedTestLogger は、出力を捕捉できるテスト用 Logger と観測ログを返します。
 func NewObservedTestLogger(t *testing.T) (Logger, *observer.ObservedLogs) {
 	t.Helper()
 	core, observed := observer.New(zapcore.DebugLevel)
-	return &logger{log: zap.New(core)}, observed
+	return newLogger(zap.New(core), nil), observed
 }
 
 // NewObservedTestLoggerWithCaller は、caller 情報付きで出力を捕捉できるテスト用 Logger と観測ログを返します。
 func NewObservedTestLoggerWithCaller(t *testing.T) (Logger, *observer.ObservedLogs) {
 	t.Helper()
 	core, observed := observer.New(zapcore.DebugLevel)
-	return &logger{log: zap.New(core, zap.AddCaller())}, observed
+	return newLogger(zap.New(core, zap.AddCaller()), nil), observed
 }
 
 // NewJSONTestLogger は、NewJSONLogger と同じ構成で書き先だけをバッファに替えた Logger と、書かれた全文を返す関数を返します。

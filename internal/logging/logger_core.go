@@ -85,5 +85,5 @@ func buildLogger(
 		zap.AddStacktrace(stacktraceLevel),
 		zap.ErrorOutput(stderrSyncer),
 	)
-	return &logger{log: zl, extract: extract}
+	return newLogger(zl, extract)
 }

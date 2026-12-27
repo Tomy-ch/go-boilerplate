@@ -305,7 +305,7 @@ func Test_txManager_rollback(t *testing.T) {
 		t.Run("ロールバックが失敗した場合は追加フィールドを併記してエラーログを残す", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
+			logger, observed := logging.NewObservedTestLoggerWithCaller(t)
 			tx := &stubTx{rollbackErr: xerrors.New("rollback failed")}
 			m := &txManager{logger: logger}
 
@@ -314,6 +314,7 @@ func Test_txManager_rollback(t *testing.T) {
 			entries := observed.FilterMessage("Failed to rollback transaction").All()
 			require.Len(t, entries, 1)
 			assert.Equal(t, "error", entries[0].Level.String())
+			assert.Regexp(t, `/driver\.\(\*txManager\)\.rollback$`, entries[0].Caller.Function)
 			ctxMap := entries[0].ContextMap()
 			assert.Contains(t, ctxMap, string(logging.ErrorKey))
 			assert.Equal(t, "commit", ctxMap["phase"])

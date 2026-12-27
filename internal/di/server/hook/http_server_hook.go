@@ -14,8 +14,9 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// serverCallerSkip は、fx ライフサイクル経由のクロージャ呼び出しで挟まるフレームを飛ばしログの caller を実呼び出し位置へ合わせる段数です。
-const serverCallerSkip = 3
+// serverCallerSkip は、起動と停止のログの caller が飛ばすフレーム数です。
+// ログを出す深さは経路で違う（serveLifecycle.stop が直接出すものは 1 段浅い）ため、指す位置は揃いません。
+const serverCallerSkip = 2
 
 // newStartServerFunc は、HTTPサーバーを起動する関数を生成します。
 func newStartServerFunc(
