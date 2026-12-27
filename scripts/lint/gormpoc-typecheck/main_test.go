@@ -63,7 +63,7 @@ func Test_run(t *testing.T) {
 			o := fixtureOptions(t, "good")
 			var stdout, stderr bytes.Buffer
 			assert.Equal(t, 0, run(arguments(o), &stdout, &stderr))
-			assert.Equal(t, result{Passed: true, Files: 1, Violations: []violation{}}, readResult(t, o.out))
+			assert.Equal(t, result{Target: o.target, Passed: true, Files: 1, Violations: []violation{}}, readResult(t, o.out))
 			assert.Empty(t, stdout.String()+stderr.String())
 		})
 	})
@@ -134,7 +134,8 @@ func Test_inspect(t *testing.T) {
 
 		t.Run("調べたファイルの数と違反を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, result{Passed: true, Files: 1, Violations: []violation{}}, inspect(fixtureOptions(t, "good")))
+			o := fixtureOptions(t, "good")
+			assert.Equal(t, result{Target: o.target, Passed: true, Files: 1, Violations: []violation{}}, inspect(o))
 		})
 	})
 
@@ -191,6 +192,65 @@ func Test_check(t *testing.T) {
 			o.target, o.imports = "none", ""
 			_, err := check(o)
 			require.ErrorIs(t, err, errNotListed)
+		})
+	})
+}
+
+func Test_splitList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("カンマで分け、空を捨てる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"a", "b"}, splitList("a,,b"))
+			assert.Empty(t, splitList(""))
+		})
+	})
+}
+
+func Test_passedPackages(t *testing.T) {
+	t.Parallel()
+
+	refused := func(body, want string) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "res.json")
+			writeFile(t, path, body)
+			_, err := passedPackages([]string{"p=" + path})
+			require.ErrorContains(t, err, want)
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("合格した結果のあるパッケージは、DAO を import してよい", func(t *testing.T) {
+			t.Parallel()
+			o := fixtureOptions(t, "good")
+			other := filepath.Join(t.TempDir(), "res.json")
+			writeFile(t, other, `{"target":"other","passed":true,"files":1}`)
+			writeFile(t, o.imports, `{"ImportPath":"`+o.target+`"}{"ImportPath":"other","Imports":["`+queryPath+`"]}`)
+			o.also = []string{"other=" + other}
+			assert.Equal(t, result{Target: o.target, Passed: true, Files: 1, Violations: []violation{}}, inspect(o))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("不合格の結果", refused(`{"target":"p","files":1}`, errNotPassed.Error()))
+		t.Run("別のパッケージの結果", refused(`{"target":"q","passed":true,"files":1}`, errNotPassed.Error()))
+		t.Run("調べたファイルが無い結果", refused(`{"target":"p","passed":true}`, errNotPassed.Error()))
+		t.Run("読めない形の結果", refused("{", "failed to parse result"))
+
+		t.Run("結果が無ければ、合格にしない", func(t *testing.T) {
+			t.Parallel()
+			o := fixtureOptions(t, "good")
+			o.also = []string{"other=none"}
+			_, err := check(o)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }

@@ -1,0 +1,499 @@
+package main
+
+import (
+	"go/ast"
+	"go/types"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const partHead = "func parts(q *query.Query, on bool) []gen.Condition {\n"
+
+// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。別名は、許さない前に読ませてあります。
+func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
+	t.Helper()
+	c, es := newChecker(t, exprs...)
+	c.search, c.op = true, &operation{}
+	return c, es
+}
+
+// newPart は、decl を足した checker と、その関数を返します。
+func newPart(t *testing.T, decl string) (*checker, *ast.FuncDecl) {
+	t.Helper()
+	u := snippetUnit(t, snippetHead+"}\n"+decl)
+	cat, err := newCatalog(u.pkg, queryPath)
+	require.NoError(t, err)
+	c := &checker{
+		unit: u, catalog: cat, query: queryPath, search: true, op: &operation{},
+		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
+	}
+	fn, ok := u.files[0].Decls[len(u.files[0].Decls)-1].(*ast.FuncDecl)
+	require.True(t, ok)
+	return c, fn
+}
+
+// searched は、source の式に check を当て、残った違反の規則が want だけかを確かめる試験を返します。
+func searched(check func(*testing.T, *checker, ast.Expr), source, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		c, es := newSearcher(t, source)
+		check(t, c, es[0])
+		assert.Equal(t, want, strings.Join(c.rules(), " "))
+	}
+}
+
+// parted は、body を持つ部品の関数に残った違反の規則が、want だけかを確かめる試験を返します。
+func parted(body, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		c, _ := newPart(t, partHead+body+"\n}")
+		c.readParts(c.files[0])
+		assert.Equal(t, want, strings.Join(c.rules(), " "))
+	}
+}
+
+func Test_operation_use(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ場所の同じ表は、1 回だけ覚える", func(t *testing.T) {
+			t.Parallel()
+			o, a, b := &operation{}, &table{}, &table{}
+			o.use(1, a)
+			o.use(1, a)
+			o.use(1, b)
+			o.use(2, a)
+			assert.Len(t, o.used, 3)
+		})
+	})
+}
+
+func Test_checker_joined(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検索のときだけ、使ってよい表を足す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newSearcher(t)
+			c.joined(&table{})
+			assert.Len(t, c.op.tables, 1)
+			c.search = false
+			c.joined(&table{})
+			assert.Len(t, c.op.tables, 1)
+		})
+	})
+}
+
+func Test_checker_readParts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("部品の関数だけを覚え、使った表を残す", func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, partHead+"var out []gen.Condition\nout = append(out, q.Product.Quantity.Gt(0))\nreturn out\n}")
+			c.readParts(c.files[0])
+			require.Len(t, c.parts, 1)
+			used := c.parts[c.info.Defs[fn.Name]].used
+			require.Len(t, used, 1)
+			assert.Equal(t, "Product", used[0].table.name)
+			assert.Empty(t, c.rules())
+		})
+	})
+}
+
+func Test_checker_partKind(t *testing.T) {
+	t.Parallel()
+
+	kind := func(decl string, order, ok bool) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, decl)
+			gotOrder, gotOK := c.partKind(fn)
+			assert.Equal(t, []bool{order, ok}, []bool{gotOrder, gotOK})
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件の並びを返す", kind("func f(*query.Query) []gen.Condition { return nil }", false, true))
+		t.Run("式の並びを返す", kind("func f(*query.Query) []field.Expr { return nil }", true, true))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数が無い", kind("func f() []gen.Condition { return nil }", false, false))
+		t.Run("最初の引数が DAO の入口でない", kind("func f(int) []gen.Condition { return nil }", false, false))
+		t.Run("並びを返さない", kind("func f(*query.Query) gen.Condition { return nil }", false, false))
+		t.Run("ほかの型の並びを返す", kind("func f(*query.Query) []int { return nil }", false, false))
+	})
+}
+
+func Test_isNamed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パッケージと名前の両方が合う型だけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "id", "1")
+			assert.True(t, isNamed(c.typeOf(es[0]), "go-boilerplate/pkg/uuid", "UUID"))
+			assert.False(t, isNamed(c.typeOf(es[0]), "other", "UUID"))
+			assert.False(t, isNamed(c.typeOf(es[0]), "go-boilerplate/pkg/uuid", "Other"))
+			assert.False(t, isNamed(c.typeOf(es[1]), "", "int"))
+		})
+	})
+}
+
+func Test_checker_readPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変数の宣言で始まらない", parted("return nil", "part"))
+		t.Run("組み立てた変数を返さない", parted("var out []gen.Condition\n_ = out\nreturn nil", "part part"))
+		t.Run("名前の付いた戻り値を、書かずに返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newPart(
+				t,
+				"func f(q *query.Query) (r []gen.Condition) {\nvar out []gen.Condition\nout = append(out, q.Product.ID.IsNull())\nreturn\n}",
+			)
+			c.readParts(c.files[0])
+			assert.Equal(t, []string{rulePart}, c.rules())
+		})
+	})
+}
+
+func Test_checker_refusePart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文の場所に違反を残す", func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, partHead+"return nil\n}")
+			c.refusePart(fn.Body.List[0])
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, c.fset.Position(fn.Body.List[0].Pos()).Line, c.violations[0].Line)
+		})
+	})
+}
+
+func Test_checker_partParams(t *testing.T) {
+	t.Parallel()
+
+	params := func(list, want string) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, "func f("+list+") []gen.Condition { return nil }")
+			c.partParams(fn)
+			assert.Len(t, c.queries, 1)
+			assert.Equal(t, want, strings.Join(c.rules(), " "))
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DAO でない値は受け取れる", params("q *query.Query, n int, ids ...uuid.UUID", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 つめの入口", params("q, r *query.Query", "part"))
+		t.Run("条件の並び", params("q *query.Query, cs ...gen.Condition", "part"))
+	})
+}
+
+func Test_checker_partVariable(t *testing.T) {
+	t.Parallel()
+
+	declared := func(statement string, want bool) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, "func f() {\n"+statement+"\n}")
+			assert.Equal(t, want, c.partVariable(fn.Body.List[0]) != nil)
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("初期値の無い変数 1 つ", declared("var a int\n_ = a", true))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言でない文", declared("a := 1\n_ = a", false))
+		t.Run("型の宣言", declared("type a int", false))
+		t.Run("初期値がある", declared("var a = 1\n_ = a", false))
+		t.Run("変数が 2 つ", declared("var a, b int\n_, _ = a, b", false))
+		t.Run("宣言が 2 つ", declared("var (\na int\nb int\n)\n_, _ = a, b", false))
+	})
+}
+
+func Test_checker_isVariable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ変数の名前だけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "id", "(id)", "name", "1")
+			v := c.object(es[0])
+			assert.Equal(t, []bool{true, true, false, false}, verdicts(es, func(e ast.Expr) bool { return c.isVariable(e, v) }))
+		})
+	})
+}
+
+func Test_checker_partStmt(t *testing.T) {
+	t.Parallel()
+
+	const add = "out = append(out, q.Product.Quantity.Gt(0))"
+	body := func(statement string) string { return "var out []gen.Condition\n" + statement + "\nreturn out" }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件で分けて足す", parted(body("if on {\n"+add+"\n} else if !on {\n"+add+"\n} else {\n"+add+"\n}"), ""))
+		t.Run("並び順の部品では、列を足す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newPart(t, "func f(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Product.ID.Desc())\nreturn out\n}")
+			c.readParts(c.files[0])
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("if の前の文", parted(body("if x := on; x {\n"+add+"\n}"), "part"))
+		t.Run("分岐の条件が DAO の値を使う", parted(body("if q.Product.ID.Desc() != nil {\n"+add+"\n}"), "position"))
+		t.Run("繰り返し", parted(body("for on {\n"+add+"\n}"), "part"))
+		t.Run("別の値を入れる", parted(body("out = nil"), "part"))
+		t.Run("足す条件の誤り", parted(body("out = append(out, q.Product.Name.Like(\"a\"))"), "method"))
+	})
+}
+
+func Test_checker_appended(t *testing.T) {
+	t.Parallel()
+
+	appends := func(statement string, want int) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(t, "func f(a, b []int, n int, add func([]int, int) []int) {\n"+statement+"\n}")
+			s, ok := fn.Body.List[0].(*ast.AssignStmt)
+			require.True(t, ok)
+			assert.Len(t, c.appended(s, c.info.Defs[fn.Type.Params.List[0].Names[0]]), want)
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ変数へ足した式を返す", appends("a = append(a, 1, n)", 2))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の変数へ入れる", appends("b = append(a, 1)", 0))
+		t.Run("別の変数に足す", appends("a = append(b, 1)", 0))
+		t.Run("展開して足す", appends("a = append(a, b...)", 0))
+		t.Run("足す式が無い", appends("a = append(a)", 0))
+		t.Run("append でない関数", appends("a = add(a, 1)", 0))
+		t.Run("呼び出しでない", appends("a = b", 0))
+	})
+}
+
+func Test_checker_searchStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Not は許さず、Count は許し、ほかは扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newSearcher(t)
+			var got []bool
+			for _, name := range []string{"Not", "Count", "Where", "Find"} {
+				handled, ok := c.searchStep(&ast.CallExpr{}, name)
+				got = append(got, handled, ok)
+			}
+			assert.Equal(t, []bool{true, false, true, true, false, false, false, false}, got)
+		})
+	})
+}
+
+func Test_checker_expand(t *testing.T) {
+	t.Parallel()
+
+	const parts = "func parts(q *query.Query, n int) []gen.Condition {\nvar out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n"
+	expanded := func(arg, want string) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			c, fn := newPart(
+				t,
+				parts+"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n_, _ = q.Outbox.WithContext(ctx).Where("+arg+"...).Find()\n}",
+			)
+			c.readParts(c.files[0])
+			c.queries[c.info.Defs[fn.Type.Params.List[1].Names[0]]] = true
+			c.walk(fn.Body)
+			assert.Equal(t, want, strings.Join(c.rules(), " "))
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("部品の関数の戻り値を渡す", expanded("parts(q, 1)", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("その場に書いた並び", expanded("[]gen.Condition{nil}", "position"))
+		t.Run("関数の値の戻り値", expanded("other(q, 1)", "position"))
+		t.Run("入口を作り直して渡す", expanded("parts(query.Use(nil), 1)", "position"))
+		t.Run("引数に DAO の値を隠す", expanded("parts(q, len(fmt.Sprint(q.Outbox.ID)))", "position"))
+	})
+}
+
+func Test_checker_isQuery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("覚えた入口の変数だけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "q", "old", "query.Use(db)")
+			assert.Equal(t, []bool{true, false, false}, verdicts(es, c.isQuery))
+		})
+	})
+}
+
+func Test_checker_finish(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.walk(e) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.ID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
+		t.Run("更新では、表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("結合していない表の列", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Take()", "unjoined"))
+		t.Run("Count の前の Select", searched(check, "p.WithContext(ctx).Select(p.Name).Count()", "count"))
+		t.Run("部品の関数を使う Take", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newSearcher(t)
+			c.op.hasPart = true
+			c.finish(ast.NewIdent("Take"))
+			assert.Equal(t, []string{rulePart}, c.rules())
+		})
+	})
+}
+
+func Test_checker_searchCondition(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Or と ILIKE だけを扱う", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "field.Or(p.ID.IsNull(), p.Name.IsNull())",
+				`field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr(), name)`, "field.And()", "p.ID.IsNull()")
+			assert.Equal(t, []bool{true, true, false, false}, verdicts(es, c.searchCondition))
+			assert.Empty(t, c.rules())
+		})
+	})
+}
+
+func Test_checker_fieldFunction(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("field の関数の名前だけを返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "field.And()", "p.ID.IsNull()", "gen.Exists(nil)", "p")
+			got := make([]string, 0, len(es))
+			for _, e := range es {
+				_, name := c.fieldFunction(e)
+				got = append(got, name)
+			}
+			assert.Equal(t, []string{"And", "", "", ""}, got)
+		})
+	})
+}
+
+func Test_checker_combine(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.combine(callOf(t, e)) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Or の中の And と、その中の Or", searched(check,
+			"field.Or(p.ID.IsNull(), field.And(p.Name.IsNull(), field.Or(p.Name.Eq(name), p.ID.Eq(id))))", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数が 1 つ", searched(check, "field.Or(p.ID.IsNull())", "combine"))
+		t.Run("中の And の引数が 1 つ", searched(check, "field.Or(p.ID.IsNull(), field.And(p.Name.IsNull()))", "combine"))
+		t.Run("展開した並び", searched(check, "field.Or([]field.Expr{p.ID, p.Name}...)", "combine"))
+		t.Run("中の条件の誤り", searched(check, "field.Or(p.ID.IsNull(), p.ID.EqCol(p.Price))", "col-type"))
+	})
+}
+
+func Test_checker_ilike(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.ilike(callOf(t, e)) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("text の列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Description.RawExpr(), name)`, ""))
+		t.Run("character varying の列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr(), "%"+name)`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の SQL", searched(check, `field.NewUnsafeFieldRaw("? = ?", p.Name.RawExpr(), name)`, "ilike"))
+		t.Run("値が足りない", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr())`, "ilike"))
+		t.Run("RawExpr を通さない列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name, name)`, "ilike"))
+		t.Run("加工した列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.Lower().RawExpr(), name)`, "position"))
+		t.Run("文字でない列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.ID.RawExpr(), name)`, "col-type"))
+		t.Run("文字列でない値", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr(), n)`, "value-type"))
+		t.Run("値に隠した列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr(), fmt.Sprint(p.ID))`, "position"))
+	})
+}

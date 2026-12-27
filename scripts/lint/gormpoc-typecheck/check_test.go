@@ -53,14 +53,14 @@ func Test_checkUnits(t *testing.T) {
 
 		t.Run("正しい書き方の見本では、違反が無い", func(t *testing.T) {
 			t.Parallel()
-			got, err := checkUnits(fixtureUnits(t, "good"), queryPath, []string{"good.go"})
+			got, err := checkUnits(fixtureUnits(t, "good"), queryPath, false, []string{"good.go"})
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
 
 		t.Run("誤った書き方の見本では、期待した違反だけを行の順に返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := checkUnits(fixtureUnits(t, "bad"), queryPath, []string{"bad.go"})
+			got, err := checkUnits(fixtureUnits(t, "bad"), queryPath, false, []string{"bad.go"})
 			require.NoError(t, err)
 			requireWanted(t, "testdata/bad/bad.go", got)
 			assert.True(t, slices.IsSortedFunc(got, func(a, b violation) int { return a.Line - b.Line }))
@@ -72,45 +72,45 @@ func Test_checkUnits(t *testing.T) {
 
 		t.Run("調べるファイルの指定が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, nil)
+			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, false, nil)
 			require.ErrorIs(t, err, errNoFiles)
 		})
 
 		t.Run("指定したファイルが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, []string{"good.go", "none.go"})
+			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, false, []string{"good.go", "none.go"})
 			require.ErrorIs(t, err, errFileCount)
 		})
 
 		t.Run("同じファイルを 2 回指定すれば失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, []string{"good.go", "good.go"})
+			_, err := checkUnits(fixtureUnits(t, "good"), queryPath, false, []string{"good.go", "good.go"})
 			require.ErrorIs(t, err, errFileCount)
 		})
 
 		t.Run("同じファイルが 2 回あれば失敗する", func(t *testing.T) {
 			t.Parallel()
 			units := fixtureUnits(t, "good")
-			_, err := checkUnits(append(units, units...), queryPath, []string{"good.go"})
+			_, err := checkUnits(append(units, units...), queryPath, false, []string{"good.go"})
 			require.ErrorIs(t, err, errFileCount)
 		})
 
 		t.Run("調べるファイルに操作が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "idle"), queryPath, []string{"idle.go"})
+			_, err := checkUnits(fixtureUnits(t, "idle"), queryPath, false, []string{"idle.go"})
 			require.ErrorIs(t, err, errNoOperation)
 		})
 
 		t.Run("対象の外の、外部のテストのファイルが DAO を使っていれば失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "idle")[1:], queryPath, []string{"idle.go"})
+			_, err := checkUnits(fixtureUnits(t, "idle")[1:], queryPath, false, []string{"idle.go"})
 			require.ErrorIs(t, err, errOutside)
 			require.ErrorContains(t, err, "external_test.go")
 		})
 
 		t.Run("対象の外の、内部のテストだけのファイルが DAO を使っていれば失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnits(fixtureUnits(t, "outside"), queryPath, []string{"dao.go"})
+			_, err := checkUnits(fixtureUnits(t, "outside"), queryPath, false, []string{"dao.go"})
 			require.ErrorIs(t, err, errOutside)
 		})
 	})
@@ -142,7 +142,7 @@ func Test_checkFile(t *testing.T) {
 		t.Run("ファイルの中の違反を返す", func(t *testing.T) {
 			t.Parallel()
 			u := fixtureUnits(t, "bad")[0]
-			got, err := checkFile(u, u.files[0], queryPath)
+			got, err := checkFile(u, u.files[0], queryPath, false)
 			require.NoError(t, err)
 			assert.NotEmpty(t, got)
 		})
@@ -154,9 +154,9 @@ func Test_checkFile(t *testing.T) {
 		t.Run("DAO を読めないか、操作が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			u := fixtureUnits(t, "idle")[0]
-			_, err := checkFile(u, u.files[0], "no/such")
+			_, err := checkFile(u, u.files[0], "no/such", false)
 			require.ErrorIs(t, err, errNoQuery)
-			_, err = checkFile(u, u.files[0], queryPath)
+			_, err = checkFile(u, u.files[0], queryPath, false)
 			require.ErrorIs(t, err, errNoOperation)
 		})
 	})
