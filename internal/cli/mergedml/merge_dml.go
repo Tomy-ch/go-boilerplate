@@ -29,6 +29,9 @@ const (
 	minSQLCConcurrency = 2
 
 	genFilePerm = 0o644
+
+	// cleanupLoggerName は cleanupStaleGeneratedFiles のログ発生元名です（<package>.<method> 規約）。
+	cleanupLoggerName = "mergedml.cleanupStaleGeneratedFiles"
 )
 
 var (
@@ -161,7 +164,7 @@ func RunMerge(ctx context.Context, gen *Generator, targetType string) error {
 
 		// ★ 0件でも stale を消す（=このtypeの生成物を全消しに近い挙動）
 		if err := gen.cleanupStaleGeneratedFiles(ctx, nil, targetType); err != nil {
-			logger.Named("mergedml.cleanupStaleGeneratedFiles").Error(
+			logger.Named(cleanupLoggerName).Error(
 				ctx,
 				"failed to cleanup stale generated sql files",
 				logging.Error(logging.ErrorKey, err),
@@ -194,7 +197,7 @@ func RunMerge(ctx context.Context, gen *Generator, targetType string) error {
 	}
 
 	if err := gen.cleanupStaleGeneratedFiles(ctx, categories, targetType); err != nil {
-		gen.logger.Named("mergedml.cleanupStaleGeneratedFiles").Error(
+		gen.logger.Named(cleanupLoggerName).Error(
 			ctx,
 			"failed to cleanup stale generated sql files",
 			logging.Error(logging.ErrorKey, err),
@@ -358,7 +361,7 @@ func (g *Generator) cleanupStaleGeneratedFiles(ctx context.Context, categories [
 			return err
 		}
 
-		g.logger.Named("mergedml.cleanupStaleGeneratedFiles").Info(
+		g.logger.Named(cleanupLoggerName).Info(
 			ctx,
 			"remove stale generated sql",
 			logging.String("file", filepath.ToSlash(full)),
