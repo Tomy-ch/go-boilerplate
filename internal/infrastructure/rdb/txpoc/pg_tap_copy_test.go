@@ -67,6 +67,26 @@ func TestPgPoCTapCopyForwarded(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("送っている間に数えると、送れたかが決まるまで待ち、決まらなければ残さずに返る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				near, far := net.Pipe()
+				c := acceptedCopy(near)
+				go sendCopyData(c)
+				synctest.Wait()
+				assert.Empty(t, c.tap.Since(PGTapMark{}).Events)
+
+				got := make(chan PGWindow, 1)
+				go func() { got <- c.tap.Since(PGTapMark{}) }()
+				synctest.Wait()
+				_, err := io.ReadFull(far, make([]byte, messageHeaderLen+1))
+				require.NoError(t, err)
+				w := <-got
+				require.Len(t, w.Events, 1)
+				assert.Equal(t, tapKindCopyData, w.Events[0].Kind)
+			})
+		})
+
 		t.Run("DB へ送れなかったデータは、転送として残らない", func(t *testing.T) {
 			t.Parallel()
 			near, _ := net.Pipe()

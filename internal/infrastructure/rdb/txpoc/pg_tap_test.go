@@ -32,6 +32,9 @@ const (
 	// pgxpool が、しばらく使っていない接続を貸し出す前に送る文です。
 	poolPing       = "-- ping"
 	tapDialTimeout = 5 * time.Second
+
+	tapSettleLimit = time.Second
+	tapSettlePoll  = time.Millisecond
 )
 
 var (
@@ -56,6 +59,7 @@ type PGTap struct {
 	connSeq    int
 	txSeq      int
 	opSeq      int
+	forwarding int
 	gate       *PGCopyGate
 	closed     bool
 	stopped    chan struct{}
@@ -188,7 +192,11 @@ func (p *PGTap) Mark() PGTapMark {
 }
 
 // Since は、m より後の出来事を、すべての番号を現れた順に 1 から振り直して返します。
+// 送っている途中の COPY のデータがあれば、送れたかが決まるまで、tapSettleLimit を上限に待ちます。
 func (p *PGTap) Since(m PGTapMark) PGWindow {
+	for deadline := time.Now().Add(tapSettleLimit); p.isForwarding() && time.Now().Before(deadline); {
+		time.Sleep(tapSettlePoll)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	events := append([]pgverify.Event(nil), p.events[m.events:]...)
@@ -201,6 +209,12 @@ func (p *PGTap) Since(m PGTapMark) PGWindow {
 		e.ConnSeq = renumber(conns, e.ConnSeq, len(conns)+1)
 	}
 	return PGWindow{Events: events, RoundTrips: p.roundTrips - m.roundTrips}
+}
+
+func (p *PGTap) isForwarding() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.forwarding > 0
 }
 
 func renumber(seen map[int]int, seq, next int) int {
@@ -367,6 +381,7 @@ func (c *tapConn) setForwarding() {
 	c.tap.mu.Lock()
 	defer c.tap.mu.Unlock()
 	c.forwarding = true
+	c.tap.forwarding++
 }
 
 // settleForwarding は、送れたデータを転送として残し、待たせていた応答の終わりを処理します。
@@ -374,6 +389,7 @@ func (c *tapConn) settleForwarding(sent bool) {
 	c.tap.mu.Lock()
 	defer c.tap.mu.Unlock()
 	c.forwarding = false
+	c.tap.forwarding--
 	if sent {
 		c.copyForwarded = true
 		c.reportCopyData()
