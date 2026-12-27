@@ -27,9 +27,10 @@ path with strong consistency and covers both.
 
 ## Error normalization
 
-`dynamodbclient.Normalize` — `ErrUnavailable`, `ErrCanceled` when the caller's context ended. A ticket item of the
-wrong shape is `ErrInternal`; a revocation item of the wrong shape is `ErrUnavailable`, the same as one that cannot be
-read, because either way the revocation is unknown.
+`dynamodbclient.Normalize` — `ErrUnavailable`, `ErrCanceled` when the caller's context ended. A ticket item whose
+`initial_cursor`, `expires_at` or `issued_at` cannot be parsed is `ErrInternal`; a string attribute that is missing or
+of another type reads as empty. A revocation item whose `revoked_until` cannot be parsed is `ErrUnavailable`, the same
+as one that cannot be read, because either way the revocation is unknown.
 
 ## Test strategy
 

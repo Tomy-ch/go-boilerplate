@@ -66,17 +66,15 @@ func isValid(t *testing.T, s *store, hash realtime.TicketHash, destination realt
 	return ok
 }
 
-// observed は、GetItem の送信前に onGet を呼ぶ store を返します。onGet がエラーを返せば、送信せずにそのエラーになります。
-func observed(s *store, onGet func(*dynamodb.GetItemInput) error) *store {
+// observed は、API 呼び出しの送信前に before を呼ぶ store を返します。before がエラーを返せば、送信せずにそのエラーになります。
+func observed(s *store, before func(input any) error) *store {
 	c := dynamodb.New(s.c.Options(), func(o *dynamodb.Options) {
 		o.APIOptions = append(o.APIOptions, func(stack *smithymiddleware.Stack) error {
-			return stack.Initialize.Add(smithymiddleware.InitializeMiddlewareFunc("observeGetItem", func(
+			return stack.Initialize.Add(smithymiddleware.InitializeMiddlewareFunc("observe", func(
 				ctx context.Context, in smithymiddleware.InitializeInput, next smithymiddleware.InitializeHandler,
 			) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
-				if get, ok := in.Parameters.(*dynamodb.GetItemInput); ok {
-					if err := onGet(get); err != nil {
-						return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, err
-					}
+				if err := before(in.Parameters); err != nil {
+					return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, err
 				}
 
 				return next.HandleInitialize(ctx, in)
@@ -87,14 +85,16 @@ func observed(s *store, onGet func(*dynamodb.GetItemInput) error) *store {
 	return &store{c: c, table: s.table, tracer: s.tracer}
 }
 
-// failRevocationRead は、失効の記録の読み取りだけを失敗させる onGet です。
-func failRevocationRead(in *dynamodb.GetItemInput) error {
-	hash := dynamodbclient.StringAttr(in.Key, attrTicketHash)
-	if strings.HasPrefix(hash, revocationKeyPrefix) {
-		return errReadOff
-	}
+// storedRevocation は、alice × stream-a の失効の記録を、保存された形のまま返します。
+func storedRevocation(t *testing.T, s *store) map[string]types.AttributeValue {
+	t.Helper()
 
-	return nil
+	out, err := s.c.GetItem(t.Context(), &dynamodb.GetItemInput{
+		TableName: aws.String(s.table), Key: key(revocationHash("alice", "stream-a")), ConsistentRead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+
+	return out.Item
 }
 
 func TestNew(t *testing.T) {
@@ -199,8 +199,18 @@ func Test_store_Find(t *testing.T) {
 
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
+			var read []string
 
-			assert.False(t, isValid(t, observed(s, failRevocationRead), "h1", "stream-b"))
+			got := isValid(t, observed(s, func(input any) error {
+				if in, ok := input.(*dynamodb.GetItemInput); ok {
+					read = append(read, dynamodbclient.StringAttr(in.Key, attrTicketHash))
+				}
+
+				return nil
+			}), "h1", "stream-b")
+
+			assert.False(t, got)
+			assert.Equal(t, []string{"h1"}, read)
 		})
 
 		t.Run("ticket と失効の記録を、どちらも強い一貫性で読む", func(t *testing.T) {
@@ -210,13 +220,37 @@ func Test_store_Find(t *testing.T) {
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
 			consistent := map[string]bool{}
 
-			require.True(t, isValid(t, observed(s, func(in *dynamodb.GetItemInput) error {
-				consistent[dynamodbclient.StringAttr(in.Key, attrTicketHash)] = aws.ToBool(in.ConsistentRead)
+			got := isValid(t, observed(s, func(input any) error {
+				if in, ok := input.(*dynamodb.GetItemInput); ok {
+					consistent[dynamodbclient.StringAttr(in.Key, attrTicketHash)] = aws.ToBool(in.ConsistentRead)
+				}
 
 				return nil
-			}), "h1", "stream-a"))
+			}), "h1", "stream-a")
 
+			assert.True(t, got)
 			assert.Equal(t, map[string]bool{"h1": true, string(revocationHash("alice", "stream-a")): true}, consistent)
+		})
+
+		t.Run("RevokedUntil を過ぎた時点で照合しても、それまでに発行された ticket は ok=false のまま", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			until := issuedAt.Add(2 * time.Minute)
+			inside, outside := ticket("inside", "alice", "stream-a"), ticket("outside", "alice", "stream-a")
+			inside.IssuedAt = until.Add(-time.Minute)
+			outside.IssuedAt = until.Add(time.Minute)
+			require.NoError(t, s.Save(t.Context(), inside))
+			require.NoError(t, s.Save(t.Context(), outside))
+			require.NoError(t, s.Invalidate(t.Context(), revocation("alice", "stream-a", until)))
+
+			_, ok, err := s.Find(t.Context(), "inside", "stream-a", until.Add(2*time.Minute))
+			require.NoError(t, err)
+			assert.False(t, ok)
+
+			_, ok, err = s.Find(t.Context(), "outside", "stream-a", until.Add(2*time.Minute))
+			require.NoError(t, err)
+			assert.True(t, ok)
 		})
 	})
 
@@ -237,7 +271,14 @@ func Test_store_Find(t *testing.T) {
 			s := newStore(t)
 			require.NoError(t, s.Save(t.Context(), ticket("h1", "alice", "stream-a")))
 
-			_, ok, err := observed(s, failRevocationRead).Find(t.Context(), "h1", "stream-a", issuedAt)
+			_, ok, err := observed(s, func(input any) error {
+				in, isGet := input.(*dynamodb.GetItemInput)
+				if isGet && strings.HasPrefix(dynamodbclient.StringAttr(in.Key, attrTicketHash), revocationKeyPrefix) {
+					return errReadOff
+				}
+
+				return nil
+			}).Find(t.Context(), "h1", "stream-a", issuedAt)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.False(t, ok)
 		})
@@ -339,38 +380,25 @@ func Test_store_Invalidate(t *testing.T) {
 
 			require.NoError(t, s.Invalidate(t.Context(), shorter))
 
-			out, err := s.c.GetItem(t.Context(), &dynamodb.GetItemInput{
-				TableName: aws.String(s.table), Key: key(revocationHash("alice", "stream-a")), ConsistentRead: aws.Bool(true),
-			})
-			require.NoError(t, err)
-			assert.Equal(t, toRevocationItem(first), out.Item)
+			assert.Equal(t, toRevocationItem(first), storedRevocation(t, s))
 		})
 
-		t.Run("新旧の失効が並行しても、どれも成功し最も新しいものが残る", func(t *testing.T) {
+		t.Run("古い失効を書く直前に新しい失効が割り込んでも、どちらも成功し新しいほうが残る", func(t *testing.T) {
 			t.Parallel()
 
 			s := newStore(t)
-			const writers = 10
-			latest := issuedAt.Add((writers - 1) * time.Second)
-			tk := ticket("h1", "alice", "stream-a")
-			tk.IssuedAt = latest
-			require.NoError(t, s.Save(t.Context(), tk))
+			newer := revocation("alice", "stream-a", issuedAt.Add(time.Minute))
+			interrupted := observed(s, func(input any) error {
+				if _, ok := input.(*dynamodb.PutItemInput); ok {
+					return s.Invalidate(t.Context(), newer)
+				}
 
-			start := make(chan struct{})
-			errs := make(chan error, writers)
-			for i := range writers {
-				go func() {
-					<-start
-					until := issuedAt.Add(time.Duration(i) * time.Second)
-					errs <- s.Invalidate(t.Context(), revocation("alice", "stream-a", until))
-				}()
-			}
-			close(start)
+				return nil
+			})
 
-			for range writers {
-				require.NoError(t, <-errs)
-			}
-			assert.False(t, isValid(t, s, "h1", "stream-a"))
+			require.NoError(t, interrupted.Invalidate(t.Context(), revocation("alice", "stream-a", issuedAt)))
+
+			assert.Equal(t, toRevocationItem(newer), storedRevocation(t, s))
 		})
 	})
 

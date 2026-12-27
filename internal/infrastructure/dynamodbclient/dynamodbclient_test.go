@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -354,33 +355,37 @@ func Test_withCallTimeout(t *testing.T) {
 		t.Run("応答しない store への呼び出しは上限で打ち切られ ErrUnavailable に分類される", func(t *testing.T) {
 			t.Parallel()
 
-			stack := smithymiddleware.NewStack("test", func() any { return nil })
-			require.NoError(t, withCallTimeout(time.Millisecond)(stack))
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout(CallTimeout)(stack))
 
-			ctx, cancel := context.WithTimeout(context.Background(), CallTimeout)
-			defer cancel()
+				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				defer cancel()
 
-			_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
+				_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
 
-			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+				require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+			})
 		})
 
 		t.Run("上限を過ぎても、store が返した条件の不成立は判定できる", func(t *testing.T) {
 			t.Parallel()
 
-			stack := smithymiddleware.NewStack("test", func() any { return nil })
-			require.NoError(t, withCallTimeout(time.Millisecond)(stack))
-			ctx, cancel := context.WithTimeout(context.Background(), CallTimeout)
-			defer cancel()
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout(CallTimeout)(stack))
+				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				defer cancel()
 
-			_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(
-				func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
-					<-ctx.Done()
-					return nil, smithymiddleware.Metadata{}, &types.ConditionalCheckFailedException{}
-				},
-			))
+				_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(
+					func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+						<-ctx.Done()
+						return nil, smithymiddleware.Metadata{}, &types.ConditionalCheckFailedException{}
+					},
+				))
 
-			assert.True(t, IsConditionalCheckFailed(err))
+				assert.True(t, IsConditionalCheckFailed(err))
+			})
 		})
 
 		t.Run("呼び出し元の期限切れは ErrCanceled に分類される", func(t *testing.T) {

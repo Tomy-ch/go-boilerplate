@@ -25,8 +25,9 @@ ticket を消さずに記録を置く理由: 削除が届くのは保存済み�
 
 ## エラー正規化
 
-`dynamodbclient.Normalize` — `ErrUnavailable`、呼び出し元の context の終了は `ErrCanceled`。形の違う ticket の item は
-`ErrInternal`。形の違う失効の item は、読めないときと同じ `ErrUnavailable`。どちらの場合も、失効しているかが分からないため。
+`dynamodbclient.Normalize` — `ErrUnavailable`、呼び出し元の context の終了は `ErrCanceled`。ticket の item は、
+`initial_cursor`・`expires_at`・`issued_at` を解釈できなければ `ErrInternal`。文字列の属性は、無いか型が違えば空文字として読む。
+失効の item は、`revoked_until` を解釈できなければ、読めないときと同じ `ErrUnavailable`。どちらの場合も、失効しているかが分からないため。
 
 ## テスト戦略
 
