@@ -4,6 +4,8 @@
   ".agents/ddd-audit/pattern-ledger.yaml": 6,
   ".agents/glossary-drift/exclusions.yaml": 3,
   ".claude/agents/drift-detector-glossary.md": 1,
+  ".claude/skills/cluster-bootstrap/references/local.md": 3,
+  ".claude/skills/cluster-lead/references/local-merge.md": 1,
   ".claude/skills/glossary/SKILL.ja.md": 2,
   ".claude/skills/glossary/SKILL.md": 2,
   ".claude/skills/manage-skill/SKILL.md": 14,
