@@ -453,7 +453,7 @@ func Test_workflow_inspect(t *testing.T) {
 			t.Parallel()
 			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n")
 			require.Len(t, problems, 1)
-			assert.ErrorIs(t, problems[0], errConcurrency)
+			require.ErrorIs(t, problems[0], errConcurrency)
 		})
 	})
 }

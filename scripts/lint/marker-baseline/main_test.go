@@ -140,6 +140,7 @@ func Test_pullRequestTrigger(t *testing.T) {
 				return strings.HasPrefix(step.Field("uses").Text(), "actions/checkout@")
 			})
 			require.GreaterOrEqual(t, checkout, 0)
+			assert.False(t, steps[checkout].Field("if").Exists())
 			assert.Less(t, checkout, slices.IndexFunc(steps, comparesMarkers))
 
 			for _, step := range steps {
