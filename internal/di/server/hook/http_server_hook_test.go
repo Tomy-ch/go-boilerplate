@@ -166,6 +166,27 @@ func Test_newStartServerFunc(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "failed to listen on port")
 		})
+
+		t.Run("context が終わっていれば、待ち受けを閉じてその理由を返すこと", func(t *testing.T) {
+			t.Parallel()
+
+			port := freePort(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
+			srvCfg := config.NewServerConfig(cfg)
+			_, srv := newTestHTTPServer(t, srvCfg)
+			fn := newStartServerFunc(
+				srv, mock_logging.NewMockLogger(gomock.NewController(t)), config.NewApplicationConfig(cfg),
+				config.NewSecurityConfig(cfg), srvCfg, config.NewOperatingSystemConfig(cfg),
+			)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, fn(ctx), context.Canceled)
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":"+strconv.Itoa(port))
+			require.NoError(t, err)
+			require.NoError(t, ln.Close())
+		})
 	})
 }
 

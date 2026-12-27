@@ -121,7 +121,6 @@ func TestNewMetricsServer(t *testing.T) {
 
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
-			t.Cleanup(func() { close(release) })
 
 			blockPath := fmt.Sprintf("/__metrics_stop_block__%d", metricsBlockPathSeq.Add(1))
 			http.HandleFunc(blockPath, blockingHandler(entered, release))
@@ -132,13 +131,15 @@ func TestNewMetricsServer(t *testing.T) {
 			start, stopMetrics := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 			start()
 			t.Cleanup(func() { stopMetrics(context.Background()) })
+			// 停止がハンドラを待つ実装に戻っても後始末が止まらないよう、停止より先に解放する。
+			t.Cleanup(func() { close(release) })
 
 			addr := net.JoinHostPort(mtcCfg.Host(), strconv.Itoa(port))
 			clientErr := requestInFlight(t, addr, blockPath, entered)
 
 			ctx, signal := context.WithCancel(t.Context())
 			stopped := false
-			err := RunServer(ctx, NewStopGrace(time.Minute), AppFuncs{
+			err := RunServer(ctx, NewStopGrace(5*time.Second), AppFuncs{
 				Start: func(context.Context) error { signal(); return nil },
 				Stop: func(ctx context.Context) error {
 					stopped = true

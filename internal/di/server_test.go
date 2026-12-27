@@ -329,16 +329,24 @@ func TestServeStopGrace(t *testing.T) {
 			t.Parallel()
 
 			ctx, signal := context.WithCancel(t.Context())
-			tornDown, closed := false, false
-			err := run(ctx, t, func(ctx context.Context) error { closed = true; return ctx.Err() }, hook.Provisioner{
+
+			var stopped []string
+			err := run(ctx, t, func(ctx context.Context) error {
+				stopped = append(stopped, "fx")
+
+				return ctx.Err()
+			}, hook.Provisioner{
 				Name:      "inbox",
 				Provision: func(context.Context) error { signal(); return nil },
-				Teardown:  func(ctx context.Context) error { tornDown = true; return ctx.Err() },
+				Teardown: func(ctx context.Context) error {
+					stopped = append(stopped, "inbox")
+
+					return ctx.Err()
+				},
 			})
 
 			require.NoError(t, err)
-			assert.True(t, tornDown)
-			assert.True(t, closed)
+			assert.Equal(t, []string{"inbox", "fx"}, stopped)
 		})
 	})
 
@@ -410,6 +418,7 @@ func TestServeStopGrace(t *testing.T) {
 				require.ErrorIs(t, err, errStart)
 				require.ErrorIs(t, err, errTeardown)
 				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Len(t, closeStarted, 1)
 				assert.Equal(t, startup+teardown, <-closeStarted)
 				assert.Equal(t, startup+grace, elapsed)
 			})

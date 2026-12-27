@@ -48,7 +48,7 @@ func (g *StopGrace) beginLocked() time.Time {
 	return g.deadline
 }
 
-// expiredBy は、at の時点で期限に達していたかを返します。始まっていない猶予は期限に達しません。
+// expiredBy は、at の時点で期限に達していたかを返します。
 func (g *StopGrace) expiredBy(at time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
