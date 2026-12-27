@@ -224,6 +224,7 @@ func (c *checker) walk(n ast.Node) {
 		case *ast.CallExpr:
 			if c.isChain(n) {
 				if c.op != nil && c.op.inPart {
+					c.operations++
 					c.report(n.Pos(), rulePart, "部品の関数の中に DAO の操作がある")
 					return false
 				}

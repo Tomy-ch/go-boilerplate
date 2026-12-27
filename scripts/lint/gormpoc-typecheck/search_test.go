@@ -51,6 +51,7 @@ func parted(body, want string) func(*testing.T) {
 		c, _ := newPart(t, partHead+body+"\n}")
 		c.readParts(c.files[0])
 		assert.Equal(t, want, strings.Join(c.rules(), " "))
+		assert.Equal(t, strings.Count(body, "WithContext("), c.operations)
 	}
 }
 
@@ -428,10 +429,10 @@ func Test_checker_checkJoined(t *testing.T) {
 		t.Run("from から後だけを調べ、調べた分を忘れる", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newSearcher(t)
-			c.op.used = []usage{{table: &table{}}, {table: &table{}}}
+			c.op.used = []usage{{at: 1}, {at: 2, table: &table{}}}
 			c.checkJoined(1)
 			assert.Equal(t, []string{ruleUnjoined}, c.rules())
-			assert.Len(t, c.op.used, 1)
+			assert.Equal(t, []usage{{at: 1}}, c.op.used)
 		})
 	})
 }
