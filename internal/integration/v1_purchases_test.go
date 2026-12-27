@@ -173,7 +173,6 @@ func rememberingStore(t *testing.T) *mock_idempotency.MockStore {
 }
 
 // purchaseWithKey は、userID の購入を同じキーと本文で path へ送ります。購入が実行されれば、応答の code は code になります。code が空なら、購入が実行された時点で失敗します。
-// displayCurrency の指定があれば、応答に参考換算額が付きます。
 func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uuid.UUID, code, path string) *http.Response {
 	t.Helper()
 
