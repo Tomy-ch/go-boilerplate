@@ -8,6 +8,7 @@ node_modules/
 .pnpm-store/
 
 tmp/
+internal/infrastructure/rdb/dao/tmp-*/
 
 # scripts 配下ツールのビルド出力（make build-scripts）。出力先をここへ固定することで、
 # リポジトリ直下に go build の成果物が散らばるのを防ぐ

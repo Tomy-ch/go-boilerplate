@@ -39,6 +39,7 @@ The following exist as supporting components.
 |Component|Role|
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
+|dao|GORM Gen models and DAOs generated from the tables|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
 |system_cqrs|System operational queries (health check, etc.)|
@@ -51,7 +52,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` for generated code, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -107,6 +108,34 @@ Generated code is placed at:
 See details below.
 
 [sqlc directory README](sqlc/README.md)
+
+## dao
+
+`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Nothing uses them yet: until a data access
+is migrated, it goes through `sqlc`.
+
+|Directory|Tables|
+|---|---|
+|`dao/gen/system/`|The ones idempotency, the outbox and realtime delivery use: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
+|`dao/gen/app/`|Every other table. A table added by a migration appears here without further setup|
+
+The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
+
+`make gen-dao` rebuilds both from the migrations: every table of the default schema (`public`) except
+`schema_migrations`. It replaces `dao/gen/` as a whole, and only after everything has been generated; a failure during
+generation leaves the previous output as it was. If the command is killed while it swaps the directories, restore
+`dao/gen/` with `git restore` and delete any `dao/tmp-*` that is left. Keep hand-written files out of `dao/gen/`.
+
+The command fails on a column whose type `daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes`
+when the generator's own choice would lose the value. It also fails on two tables that would get the same Go name, such
+as `item` and `items`.
+
+Two properties of the generated models matter to a write:
+
+- A column default in the database is used only when the column is left out with `Omit`. Otherwise the Go zero value is
+  written, so that an explicit zero is never replaced by the default. Identity columns are the exception: a zero is left
+  out, and the database assigns the value.
+- `created_at` and `updated_at` are not filled in by GORM.
 
 ## driver
 

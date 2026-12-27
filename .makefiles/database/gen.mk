@@ -3,10 +3,12 @@
 # -----Dockerコンテナ内で実行するターゲット-----
 .PHONY: schema-gen-db ## 生成用の使い捨てDBを migration から作り直す
 .PHONY: dump-schema ## スキーマのダンプを実行
+.PHONY: gen-dao ## GORM Gen の model と DAO を、使い捨てDBから作り直す
 .PHONY: db-ensure ## 指定DBを無ければ作成し、拡張(pg_trgm)を初期化する
 # ----CI用ターゲット-----
 .PHONY: gen-db-schema-pages-ci ## 指定した出力先にDBスキーマHTMLを生成する（CI用）
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
+.PHONY: gen-dao-ci ## GORM Gen の model と DAO を、接続先のDBから作り直す（CI用）
 
 gen-db-schema: schema-gen-db
 	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
@@ -59,6 +61,12 @@ dump-schema: schema-gen-db
 		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
+gen-dao: schema-gen-db
+	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+		echo "🔄 DAOを生成します (database=$$SCHEMA_GEN_DB)..."; \
+		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make gen-dao-ci
+	@echo "✅ DAOの生成が完了しました。"
+
 # timezone は DB コンテナのクラスタ既定を継承するため、データベースごとには設定しない。
 db-ensure: require-db-owner
 	@$(call require_owned_db,$(DB)); \
@@ -69,3 +77,6 @@ db-ensure: require-db-owner
 # ----CI用ターゲット-----
 dump-schema-ci:
 	go run ./cmd/ dump-schema --work-dir=$(work-dir)
+
+gen-dao-ci:
+	go run ./scripts/app/dao-gen
