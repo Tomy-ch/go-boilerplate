@@ -224,7 +224,7 @@ flowchart LR
 | **no-op fallback** | A resource-only provider used when a signal is disabled: no exporter, no batch processor / periodic reader, no goroutine. |
 | **resource** | The shared OTel identity (`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`) built by `NewResource` from app config + `system.BuildInfo`. |
 | **`TracerFactory` / `LayerTracer`** | Factory yielding a per-layer tracer; the layer tracer produces spans named `layer.package.function`. It writes no log lines. |
-| **`RunWithSpan`** | Helper that runs an arbitrary function inside a span + observability log, layer-agnostic. |
+| **`RunWithSpan`** | Helper that runs an arbitrary function inside a span, layer-agnostic. It writes no log lines. |
 | **propagator** | The W3C `TraceContext` + `Baggage` composite that carries trace context across service / worker boundaries. |
 | **otelzap core** | The `NewLogCore` bridge that exports `zap` logs over OTLP. `nil` when `LogsEnabled()` is false. |
 | **`ProviderShutdowner`** | An otel-agnostic shutdown handle so the DI hook can register `Shutdown` without `observability` depending on `di/lifecycle`. |

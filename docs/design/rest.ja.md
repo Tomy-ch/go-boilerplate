@@ -93,7 +93,7 @@ stateDiagram-v2
       検証/認証失敗はここで短絡 → error handler（400/401）。
     end note
     note right of Handler
-      どの handler も NewStrictHandler に観測の StrictMiddleware を渡し、採用 handler はその後ろにほかのもの（例: 冪等性）を足す。
+      NewStrictHandler で登録する handler は、どれもそこに観測の StrictMiddleware を渡し、採用 handler はその後ろにほかのもの（例: 冪等性）を足す。
     end note
 ```
 

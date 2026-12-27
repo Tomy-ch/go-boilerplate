@@ -92,7 +92,7 @@ stateDiagram-v2
       validation/auth failure short-circuits here → error handler (400/401).
     end note
     note right of Handler
-      every handler passes the observability StrictMiddleware in NewStrictHandler; adopting handlers add others (e.g. idempotency) after it.
+      every handler registered through NewStrictHandler passes the observability StrictMiddleware to it; adopting handlers add others (e.g. idempotency) after it.
     end note
 ```
 

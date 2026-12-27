@@ -223,7 +223,7 @@ flowchart LR
 | **no-op フォールバック** | シグナル無効時に使う resource のみの provider。exporter 無し・batch processor / periodic reader 無し・goroutine 無し。 |
 | **resource** | `NewResource` がアプリ設定 + `system.BuildInfo` から構築する共有 OTel 識別情報（`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`）。 |
 | **`TracerFactory` / `LayerTracer`** | レイヤー別 tracer を生む factory と、`layer.package.function` 名の span を生む layer tracer。ログ行は書かない。 |
-| **`RunWithSpan`** | 任意関数を span + observability ログ内で実行する layer 非依存の helper。 |
+| **`RunWithSpan`** | 任意関数を span の中で実行する layer 非依存の helper。ログは出さない。 |
 | **propagator** | サービス / worker 境界を越えてトレースコンテキストを運ぶ W3C `TraceContext` + `Baggage` 複合。 |
 | **otelzap core** | `zap` ログを OTLP 送出する `NewLogCore` の bridge。`LogsEnabled()` が偽なら `nil`。 |
 | **`ProviderShutdowner`** | `observability` が `di/lifecycle` に依存せず DI hook が `Shutdown` を登録できるようにする otel 非依存の後始末ハンドル。 |
