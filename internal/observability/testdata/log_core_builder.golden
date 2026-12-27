@@ -1,8 +1,8 @@
 scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"request"
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
-  code.file.path=STRING:"<root>/internal/logging/logger.go"
+  code.file.path=STRING:"<root>/internal/observability/log_provider_test.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"<module>/internal/logging.(*logger).Info"
+  code.function.name=STRING:"<module>/internal/observability.TestNewLogCore<closure>"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   event_type=STRING:"start"
@@ -22,9 +22,9 @@ scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=
   path_params=MAP:{id=STRING:"7"}
 scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"response"
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
-  code.file.path=STRING:"<root>/internal/logging/logger.go"
+  code.file.path=STRING:"<root>/internal/observability/log_provider_test.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"<module>/internal/logging.(*logger).Info"
+  code.function.name=STRING:"<module>/internal/observability.TestNewLogCore<closure>"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   event_type=STRING:"end"
@@ -38,9 +38,9 @@ scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=
   request_id=STRING:"req-1"
 scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"sql"
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
-  code.file.path=STRING:"<root>/internal/logging/logger.go"
+  code.file.path=STRING:"<root>/internal/observability/log_provider_test.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"<module>/internal/logging.(*logger).Info"
+  code.function.name=STRING:"<module>/internal/observability.TestNewLogCore<closure>"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   event_type=STRING:"end"
@@ -59,9 +59,9 @@ scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=
   parent_span_id=STRING:"1112131415161718"
 scope="TestApp" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"types"
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
-  code.file.path=STRING:"<root>/internal/logging/logger.go"
+  code.file.path=STRING:"<root>/internal/observability/log_provider_test.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"<module>/internal/logging.(*logger).Info"
+  code.function.name=STRING:"<module>/internal/observability.TestNewLogCore<closure>"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   time=STRING:"2026-01-02T03:04:05.6789+09:00"

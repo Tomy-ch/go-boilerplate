@@ -18,8 +18,7 @@ import (
 )
 
 const (
-	callerSkipCount = 1
-	cleanupTimeout  = 5 * time.Second
+	cleanupTimeout = 5 * time.Second
 
 	// defaultTxMaxAttempts は、tx リトライの最大試行回数の既定値です。
 	defaultTxMaxAttempts = 3
@@ -151,7 +150,7 @@ func (t *txManager) rollback(ctx context.Context, tx pgx.Tx, fields ...*logging.
 
 	if pgErr := tx.Rollback(cleanupCtx); pgErr != nil {
 		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, pgErr)}, fields...)
-		t.logger.CallerSkip(callerSkipCount).Named("TransactionManager").Error(
+		t.logger.Named("TransactionManager").Error(
 			ctx, "Failed to rollback transaction", logFields...,
 		)
 	}

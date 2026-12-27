@@ -16,6 +16,9 @@ import (
 // 注入後スライスの容量見積もりに使う。
 const traceFieldCount = 2
 
+// ownCallerSkip は、出力メソッド自身のフレーム数。出力メソッドと zap の Check の間に関数を挟むと、この数もずれる。
+const ownCallerSkip = 1
+
 // LogCore は、Logger に追加で Tee できるログ core の型です。
 type LogCore = zapcore.Core
 
@@ -38,6 +41,8 @@ type Logger interface {
 	// Named は、新しい名前付きの Logger を返す。
 	Named(name string) Logger
 	// CallerSkip は、既存のスキップ数へ skip を加算した新しい Logger を返す。
+	// 既定の caller は出力メソッドを呼んだ行であり、skip には利用側の包みの段数だけを渡す。
+	// 自動の stacktrace も同じ段数だけ先頭を飛ばす。
 	// 絶対値の設定ではないため、CallerSkip 済みの Logger へ重ねて呼ぶと積み上がる。
 	CallerSkip(skip int) Logger
 }
@@ -91,6 +96,10 @@ func (c levelGatedCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapc
 // With は、フィールドを付与しつつゲートを維持した core を返します。
 func (c levelGatedCore) With(fields []zapcore.Field) zapcore.Core {
 	return levelGatedCore{Core: c.Core.With(fields), min: c.min}
+}
+
+func newLogger(log *zap.Logger, extract TraceExtractor) *logger {
+	return &logger{log: log.WithOptions(zap.AddCallerSkip(ownCallerSkip)), extract: extract}
 }
 
 func (l *logger) Named(name string) Logger {
