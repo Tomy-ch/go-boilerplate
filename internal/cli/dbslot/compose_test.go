@@ -87,10 +87,8 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 		t.Run("待つ上限に達したら、docker の終わりを待たずに戻る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			dir := t.TempDir()
 			started := filepath.Join(dir, "started")
-			require.NoError(
-				t,
-				os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n: > '"+started+"'\nexec sleep 30\n"), 0o755),
-			) //nolint:gosec // 実行可能スタブ
+			script := "#!/bin/sh\n: > '" + started + "'\nexec sleep 30\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755)) //nolint:gosec // 実行可能スタブ
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()

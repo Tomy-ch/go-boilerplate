@@ -367,6 +367,14 @@ func TestResolver_RequireOwner(t *testing.T) {
 			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("wt9_local"), AllowNoGit: true}))
 		})
 
+		t.Run("末尾に空白のある場所の主 checkout を、リンク worktree と取り違えない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: "/my repo /.git \n/my repo /.git \n"})
+
+			require.NoError(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("local")}))
+		})
+
 		t.Run("所有する DB 名を渡されたら通す", func(t *testing.T) {
 			t.Parallel()
 
