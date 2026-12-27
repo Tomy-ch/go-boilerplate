@@ -141,7 +141,8 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `fuzz.yaml`、`scorecard.yaml`、`notify.yaml`、`osv-release-gate.yaml`、`checkov.yaml`、`closed-loop-weekly.yaml`、`scan-issue-report.yaml` | 15 | 直近に完了実行が無く実測できない |
 | `zap-api-scan.yaml` `dast` | 30 | 完了実行が無く実測できないうえ、スキャンの前にアプリケーションをビルドして起動し、スキャン自体の長さは OpenAPI 定義の規模で決まる |
 | `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |
-| `secret-scan.yaml`、`trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
+| `secret-scan.yaml` | 30 | ステップごとの上限の合計に余裕を足した値。gitleaks は 15 分のままにしている。週次は全履歴を走査するが、その完了実行が一度も無く実測できないため。その前のステップにも専用の上限があるので、Trivy が止まっても gitleaks の時間は残る。ステップの時間切れなら、もう一方の走査の結果と判定は残る。ジョブ全体が時間切れになった場合は残らない |
+| `trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
 | `bearer.yaml` `bearer` | 20 | 完了実行が無く実測できないうえ、報告の前に自前ツリー全体のデータフローモデルを構築する |
 | `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |
 | `app-di-startup-check.yaml`、`gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
@@ -172,7 +173,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済みの sqlc コード、DAO、DB スキーマのページが、コミット済み成果物と一致するかの検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
 |Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
-|OpenAPI Lint|`oapi-lint.yaml`|OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）|
+|OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|`cmd` の単体テストを実行し、ジョブのエントリポイントが起動して未知のジョブを拒否するか検証|
 |Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
@@ -216,7 +217,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Vulnerability Scan|`vulnerability-check.yaml`|govulncheck による Go パッケージ脆弱性検出|
 |OSV Scan|`osv-scanner.yaml`|OSV データベースによる Go モジュール / npm lockfile 横断の脆弱性スキャン|
 |Release OSV Scan|`osv-release-gate.yaml`|develop/staging/production 向け PR での OSV スキャン。HIGH 以上で fail|
-|Secret Scan|`secret-scan.yaml`|ワーキングツリーに対する 2 系統の独立したシークレット検出。gitleaks（正規表現 / エントロピーの広い網）と Trivy（誤検知の少ない固定ルール）を、判定を分けた別ジョブとして実行する|
+|Secret Scan|`secret-scan.yaml`|ワーキングツリーに対する 2 系統の独立したシークレット検出。gitleaks（正規表現 / エントロピーの広い網）と Trivy（誤検知の少ない固定ルール）を、1 つのジョブの中で、判定を分けて実行する|
 |Secret Scan (TruffleHog)|`trufflehog.yaml`|TruffleHog による**検証済み**シークレット（実際に有効なクレデンシャル）の検出|
 |Actions Static Analysis|`zizmor.yaml`|zizmor によるワークフロー / composite action 定義自体の静的解析|
 |Dependency Review|`dependency-review.yaml`|PR が新たに持ち込む脆弱な依存をマージ前にブロック|
