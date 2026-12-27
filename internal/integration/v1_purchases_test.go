@@ -73,7 +73,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 		e, rec := tracedEcho(t)
 		ctrl := gomock.NewController(t)
 		checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-		checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+		checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil).Times(purchases)
 		store := mock_idempotency.NewMockStore(ctrl)
 		store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
@@ -143,7 +143,9 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil)
+			checkout.EXPECT().
+				CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
 
@@ -165,7 +167,13 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
+						return checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil
+					})
+				},
+			)
 
 			store := mock_idempotency.NewMockStore(ctrl)
 			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
@@ -205,7 +213,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 				},
 			}
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(view, nil)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
 
@@ -227,7 +235,9 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil)
+			checkout.EXPECT().
+				CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
 
@@ -253,7 +263,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, domainpurchase.ErrInsufficientStock)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
@@ -272,7 +282,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, domainpurchase.ErrProductDiscontinued)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
@@ -291,7 +301,14 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Times(0)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
+						assert.Fail(t, "別の要求に使われたキーで購入してはならない")
+						return checkoutuc.PurchaseView{}, nil
+					})
+				},
+			)
 
 			store := mock_idempotency.NewMockStore(ctrl)
 			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(false, nil)
@@ -323,7 +340,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, domainpurchase.ErrEmptyDetails)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
@@ -342,7 +359,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			e := echo.New()
 			UseAppErrorHandler(t, e)
 			checkout := mock_checkoutuc.NewMockUsecase(gomock.NewController(t))
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Times(0)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			v1purchases.BindHandler(e, observability.NewNoopTracerFactory(t), nil, checkout, idempotency.Deps{})
 			headers := availablePurchaseUser(t, e)
 			useOpenAPIValidation(t, e)
@@ -384,7 +401,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, domainpurchase.ErrDuplicateProductID)
 
 			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})

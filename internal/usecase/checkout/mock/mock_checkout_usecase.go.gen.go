@@ -42,16 +42,16 @@ func (m *MockUsecase) EXPECT() *MockUsecaseMockRecorder {
 }
 
 // CreatePurchase mocks base method.
-func (m *MockUsecase) CreatePurchase(ctx context.Context, params checkout.CreatePurchaseParams) (checkout.PurchaseView, error) {
+func (m *MockUsecase) CreatePurchase(ctx context.Context, params checkout.CreatePurchaseParams, runOnce checkout.RunOnce) (checkout.PurchaseView, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreatePurchase", ctx, params)
+	ret := m.ctrl.Call(m, "CreatePurchase", ctx, params, runOnce)
 	ret0, _ := ret[0].(checkout.PurchaseView)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CreatePurchase indicates an expected call of CreatePurchase.
-func (mr *MockUsecaseMockRecorder) CreatePurchase(ctx, params any) *gomock.Call {
+func (mr *MockUsecaseMockRecorder) CreatePurchase(ctx, params, runOnce any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreatePurchase", reflect.TypeOf((*MockUsecase)(nil).CreatePurchase), ctx, params)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreatePurchase", reflect.TypeOf((*MockUsecase)(nil).CreatePurchase), ctx, params, runOnce)
 }
