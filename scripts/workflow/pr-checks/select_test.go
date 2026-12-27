@@ -126,6 +126,38 @@ func Test_runGit(t *testing.T) {
 	})
 }
 
+func Test_selectFrom(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したコミットと木だけを読む", func(t *testing.T) {
+			t.Parallel()
+			var read []string
+			tree := fakeTree{files: []string{"main.go"}, base: declare(goOnly), merged: declare(goOnly), workflows: []string{"go.yaml"}}
+			git := func(ctx context.Context, args ...string) (string, error) {
+				read = append(read, strings.Join(args, " "))
+				renamed := make([]string, 0, len(args))
+				for _, arg := range args {
+					renamed = append(renamed, strings.NewReplacer("base-rev", "HEAD^1", "merged-rev", "HEAD").Replace(arg))
+				}
+				return tree.run(ctx, renamed...)
+			}
+			got, err := selectFrom(
+				t.Context(),
+				git,
+				revisions{base: "base-rev", head: "head-rev", merged: "merged-rev"},
+				destination{branch: mainLine},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"go.yaml"}, got.required)
+			assert.Contains(t, strings.Join(read, "\n"), "base-rev...head-rev")
+			assert.NotContains(t, strings.Join(read, "\n"), "HEAD")
+		})
+	})
+}
+
 func Test_changedFiles(t *testing.T) {
 	t.Parallel()
 

@@ -12,7 +12,6 @@ const nameOnly = "--name-only"
 
 type gitRunner func(ctx context.Context, args ...string) (string, error)
 
-// revisions は、検査を選ぶために読む git のコミットか木です。
 type revisions struct {
 	base   string
 	head   string

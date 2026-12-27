@@ -15,7 +15,6 @@ package main
 
 import (
 	"context"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -74,6 +73,7 @@ const (
 	errPullNumber        checkError = "PR=<番号> を指定してください"
 	errNotOpen           checkError = "開いている pull request ではありません"
 	errPullRequest       checkError = "pull request の値が欠けています"
+	errHistory           checkError = "pull request の履歴を読めません"
 	errBaseGone          checkError = "base のブランチが origin にありません"
 	errMergeTree         checkError = "merge した後の木を作れません（base と競合しているか、git が 2.38 より古い）"
 )
@@ -122,12 +122,7 @@ func main() {
 func run(args []string, wd func() (string, error)) error {
 	ctx, wall := context.Background(), clock{now: time.Now, sleep: time.Sleep}
 	if len(args) == verdictArgs && args[0] == verdictCommand {
-		head, err := runVerdict(ctx, args[1], runGit, ghToken, wall, defaultAPIURL)
-		if err != nil {
-			return err
-		}
-		_, err = io.WriteString(os.Stdout, head+"\n")
-		return err
+		return runVerdict(ctx, args[1], os.Stdout, runGit, ghToken, wall, defaultAPIURL)
 	}
 	if len(args) != 1 {
 		return errUsage

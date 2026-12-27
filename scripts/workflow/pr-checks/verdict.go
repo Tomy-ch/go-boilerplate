@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -18,6 +19,33 @@ const (
 	verdictArgs    = 2
 	stateOpen      = "open"
 	unseen         = "見ていないもの: 未解決の会話、レビュー、GitHub Actions 以外の検査（SonarCloud など）、静的解析の新しい指摘"
+
+	eventBaseChanged = "BaseRefChangedEvent"
+	eventBaseMoved   = "AutomaticBaseChangeSucceededEvent"
+	eventReopened    = "ReopenedEvent"
+	eventForcePushed = "HeadRefForcePushedEvent"
+
+	pullHistoryQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      headRefOid
+      baseRefName
+      createdAt
+      timelineItems(last: 100, itemTypes: [
+        BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT
+      ]) {
+        nodes {
+          __typename
+          ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
+          ... on ReopenedEvent { createdAt }
+          ... on HeadRefForcePushedEvent { createdAt }
+        }
+      }
+    }
+  }
+}`
 )
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -28,25 +56,46 @@ type inspection struct {
 	number int
 }
 
-// snapshot は、判定の前と後で比べる pull request の状態です。
 type snapshot struct {
 	event   event
 	tip     string
-	history pullRequestState
+	history pullHistory
+}
+
+type pullHistory struct {
+	State     string    `json:"state"`
+	HeadSHA   string    `json:"headRefOid"`
+	BaseRef   string    `json:"baseRefName"`
+	CreatedAt time.Time `json:"createdAt"`
+	Timeline  struct {
+		Events []historyEvent `json:"nodes"`
+	} `json:"timelineItems"`
+}
+
+type historyEvent struct {
+	Type      string    `json:"__typename"` //nolint:tagliatelle // GraphQL の項目名
+	CreatedAt time.Time `json:"createdAt"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
 }
 
 func runVerdict(
-	ctx context.Context, number string, git gitRunner, token tokenSource, c clock, apiURL string,
-) (string, error) {
+	ctx context.Context, number string, out io.Writer, git gitRunner, token tokenSource, c clock, apiURL string,
+) error {
 	n, err := strconv.Atoi(number)
 	if err != nil || n <= 0 {
-		return "", errPullNumber
+		return errPullNumber
 	}
 	api, err := openClient(ctx, git, token, c, apiURL)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return inspection{client: api, git: git, number: n}.verdict(ctx)
+	head, err := inspection{client: api, git: git, number: n}.verdict(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(out, head+"\n")
+	return err
 }
 
 func (i inspection) verdict(ctx context.Context) (string, error) {
@@ -54,12 +103,11 @@ func (i inspection) verdict(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	head := before.event.PullRequest.Head.SHA
 	selected, err := i.selectChecks(ctx, before)
 	if err != nil {
 		return "", err
 	}
-	runs, err := i.client.workflowRuns(ctx, head)
+	result, err := i.judge(ctx, before, selected)
 	if err != nil {
 		return "", err
 	}
@@ -70,8 +118,13 @@ func (i inspection) verdict(ctx context.Context) (string, error) {
 	if !before.same(after) {
 		return "", errPullRequestMoved
 	}
+	if result.passed() {
+		// 緑を読んだ後に始まった再実行は、head も base も変えない。
+		if result, err = i.judge(ctx, before, selected); err != nil {
+			return "", err
+		}
+	}
 
-	result := (&gate{event: before.event, selected: selected}).judge(runs, before.history)
 	for _, row := range verdictRows(result, selected) {
 		log.Print(row)
 	}
@@ -79,8 +132,23 @@ func (i inspection) verdict(ctx context.Context) (string, error) {
 	if !result.passed() {
 		return "", errNotSucceeded
 	}
-	log.Printf("✅ #%d の検査 %d 本の成功を確認しました（base %s、head は次の行）", i.number, len(result.succeeded), before.event.PullRequest.Base.Ref)
-	return head, nil
+	pull := before.event.PullRequest
+	log.Printf("✅ #%d の検査 %d 本の成功を確認しました（base %s、head は次の行）", i.number, len(result.succeeded), pull.Base.Ref)
+	return pull.Head.SHA, nil
+}
+
+func (i inspection) judge(ctx context.Context, s snapshot, selected selection) (verdict, error) {
+	runs, err := i.client.workflowRuns(ctx, s.event.PullRequest.Head.SHA)
+	if err != nil {
+		return verdict{}, err
+	}
+	for _, run := range runs {
+		if run.RunNumber == 0 || run.Title == "" || run.HeadBranch == "" || run.HeadRepository.ID == 0 {
+			return verdict{}, &detailError{errRunList, fmt.Sprintf("run %d に欠けた値があります", run.ID)}
+		}
+	}
+	runs = slices.DeleteFunc(runs, s.history.outdates)
+	return (&gate{event: s.event, selected: selected}).judge(runs, s.history.state()), nil
 }
 
 func (i inspection) snapshot(ctx context.Context) (snapshot, error) {
@@ -96,14 +164,12 @@ func (i inspection) snapshot(ctx context.Context) (snapshot, error) {
 	if s.tip == "" {
 		return snapshot{}, &detailError{errBaseGone, pull.Base.Ref}
 	}
-	owner, name, _ := strings.Cut(i.client.repository, "/")
-	if s.history, err = i.client.queryPullRequest(ctx, pullRequestHistoryQuery, owner, name, i.number); err != nil {
+	if s.history, err = i.history(ctx); err != nil {
 		return snapshot{}, err
 	}
-	if s.history.HeadSHA != pull.Head.SHA || !s.history.settledOn(pull.Base.Ref) {
+	if !s.history.settledOn(pull.Head.SHA, pull.Base.Ref) {
 		return snapshot{}, errPullRequestMoved
 	}
-	s.history.Timeline.Changes = widenReopened(s.history.Timeline.Changes)
 	return s, nil
 }
 
@@ -134,11 +200,33 @@ func (i inspection) pullRequest(ctx context.Context) (event, error) {
 	return e, nil
 }
 
+func (i inspection) history(ctx context.Context) (pullHistory, error) {
+	owner, name, _ := strings.Cut(i.client.repository, "/")
+	raw, err := i.client.queryPullRequest(ctx, pullHistoryQuery, owner, name, i.number)
+	if err != nil {
+		return pullHistory{}, err
+	}
+	var h pullHistory
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return pullHistory{}, err
+	}
+	if h.CreatedAt.IsZero() || h.Timeline.Events == nil {
+		return pullHistory{}, &detailError{errHistory, "作成時刻か履歴の一覧がありません"}
+	}
+	for _, e := range h.Timeline.Events {
+		if e.CreatedAt.IsZero() || !e.readable() {
+			return pullHistory{}, &detailError{errHistory, "読めない項目があります: " + label(e.Type)}
+		}
+	}
+	return h, nil
+}
+
 // selectChecks は、base の先端へいま merge した木を手元で作り、その木で検査を選びます。
 // GitHub の merge commit は base が進んでも作り直されないことがあるため使いません。
 func (i inspection) selectChecks(ctx context.Context, s snapshot) (selection, error) {
 	revs := revisions{base: s.tip, head: s.event.PullRequest.Head.SHA}
-	if _, err := i.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", revs.base, revs.head); err != nil {
+	if _, err := i.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-prune", "--no-recurse-submodules",
+		"--no-auto-maintenance", "--refmap=", "origin", revs.base, revs.head); err != nil {
 		return selection{}, err
 	}
 	tree, err := i.git(ctx, "merge-tree", "--write-tree", revs.base, revs.head)
@@ -161,30 +249,45 @@ func (i inspection) selectChecks(ctx context.Context, s snapshot) (selection, er
 func (s snapshot) same(other snapshot) bool {
 	return s.event.PullRequest.Head == other.event.PullRequest.Head &&
 		s.event.PullRequest.Base == other.event.PullRequest.Base &&
-		s.tip == other.tip && slices.Equal(s.history.Timeline.Changes, other.history.Timeline.Changes)
+		s.tip == other.tip && slices.Equal(s.history.Timeline.Events, other.history.Timeline.Events)
 }
 
-// settledOn は、base の変更の履歴が、いまの base まで届いているかを返します。
-func (s pullRequestState) settledOn(base string) bool {
+func (h pullHistory) settledOn(head, base string) bool {
 	last := base
-	for _, change := range s.Timeline.Changes {
-		if change.To != "" {
-			last = change.To
-		}
+	for _, change := range h.state().Timeline.Changes {
+		last = change.To
 	}
-	return last == base
+	return strings.EqualFold(h.State, stateOpen) && h.HeadSHA == head && h.BaseRef == base && last == base
 }
 
-// widenReopened は、開き直しの時刻を 1 秒早めます。
-// 時刻は秒までしか無く、開き直しで起きた run が同じ秒に作られると、前の run と一緒に捨ててしまうためです。
-func widenReopened(changes []baseChange) []baseChange {
-	widened := slices.Clone(changes)
-	for i, change := range widened {
-		if change.To == "" {
-			widened[i].CreatedAt = change.CreatedAt.Add(-time.Second)
+// state は、base の変更だけを、gate の判定が読む形で返します。
+func (h pullHistory) state() pullRequestState {
+	state := pullRequestState{HeadSHA: h.HeadSHA, CreatedAt: h.CreatedAt}
+	for _, e := range h.Timeline.Events {
+		if e.changesBase() {
+			state.Timeline.Changes = append(state.Timeline.Changes, baseChange{CreatedAt: e.CreatedAt, From: e.From, To: e.To})
 		}
 	}
-	return widened
+	return state
+}
+
+// outdates は、開き直しか強制 push より前に起きた run かを返します。
+// 時刻は秒までしか無いので、同じ秒の run は、その操作で起きたと名前で分かるものだけを残します。
+func (h pullHistory) outdates(run workflowRun) bool {
+	actions := map[string]string{eventReopened: "reopened", eventForcePushed: "synchronize"}
+	return slices.ContainsFunc(h.Timeline.Events, func(e historyEvent) bool {
+		action, restarts := actions[e.Type]
+		return restarts && (run.CreatedAt.Before(e.CreatedAt) ||
+			run.CreatedAt.Equal(e.CreatedAt) && !strings.HasSuffix(run.Title, " action="+action))
+	})
+}
+
+func (e historyEvent) changesBase() bool {
+	return e.Type == eventBaseChanged || e.Type == eventBaseMoved
+}
+
+func (e historyEvent) readable() bool {
+	return e.changesBase() && e.To != "" || e.Type == eventReopened || e.Type == eventForcePushed
 }
 
 func verdictRows(result verdict, selected selection) []string {

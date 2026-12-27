@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,7 +20,6 @@ const (
 	testTree = "4444444444444444444444444444444444444444"
 )
 
-// fakeOrigin は、base の先端と、手元で作った merge 後の木を文字列で表した git の代わりです。
 type fakeOrigin struct {
 	tree   fakeTree
 	tips   []string
@@ -27,11 +27,11 @@ type fakeOrigin struct {
 	calls  *[]string
 }
 
-// pullServer は、1 つの PR の状態を返す GitHub の代わりです。後ろの要素ほど後の読み取りで返し、最後の要素を繰り返します。
+// pullServer は、読み取りのたびに次の要素を返し、最後の要素を繰り返します。
 type pullServer struct {
 	pulls     []map[string]any
-	histories []pullRequestState
-	runs      []workflowRun
+	histories []any
+	runs      [][]workflowRun
 	refuse    string
 	reads     map[string]int
 }
@@ -71,28 +71,56 @@ func (f fakeOrigin) run(ctx context.Context, args ...string) (string, error) {
 }
 
 func (s *pullServer) serve(w http.ResponseWriter, r *http.Request) {
-	kind := "runs"
-	switch {
-	case r.URL.Path == "/graphql":
+	repo := "/repos/" + testRepository
+	kind := r.Method + " " + r.URL.Path
+	switch kind {
+	case "POST /graphql":
 		kind = "graphql"
-	case strings.Contains(r.URL.Path, "/pulls/"):
+		var sent struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			panic(err)
+		}
+		if sent.Query != pullHistoryQuery || sent.Variables["number"] != float64(testNumber) {
+			kind = "unknown"
+		}
+	case "GET " + repo + "/pulls/7":
 		kind = "pulls"
+	case "GET " + repo + "/actions/runs":
+		kind = "runs"
+		if r.URL.Query().Get("head_sha") != headSHA || r.URL.Query().Get("event") != "pull_request" {
+			kind = "unknown"
+		}
 	}
 	at := s.reads[kind]
 	s.reads[kind]++
-	if kind == s.refuse {
+	switch {
+	case kind == s.refuse:
 		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	switch kind {
-	case "graphql":
+	case kind == "graphql":
 		history := s.histories[min(at, len(s.histories)-1)]
 		writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": history}}})
-	case "pulls":
+	case kind == "pulls":
 		writeJSON(w, s.pulls[min(at, len(s.pulls)-1)])
+	case kind == "runs":
+		runs := s.runs[min(at, len(s.runs)-1)]
+		writeJSON(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
 	default:
-		writeJSON(w, map[string]any{"total_count": len(s.runs), "workflow_runs": s.runs})
+		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func openHistory(events ...historyEvent) pullHistory {
+	h := pullHistory{State: "OPEN", HeadSHA: headSHA, BaseRef: mainLine, CreatedAt: testStart.Add(-time.Hour)}
+	h.Timeline.Events = append([]historyEvent{}, events...)
+	return h
+}
+
+func acted(run workflowRun, action string) workflowRun {
+	run.Title = strings.Replace(run.Title, "action=opened", "action="+action, 1)
+	return run
 }
 
 func testPull(changes map[string]any) map[string]any {
@@ -117,7 +145,7 @@ func greenOrigin() fakeOrigin {
 
 func greenServer(runs ...workflowRun) *pullServer {
 	return &pullServer{
-		pulls: []map[string]any{testPull(nil)}, histories: []pullRequestState{openState()}, runs: runs, reads: map[string]int{},
+		pulls: []map[string]any{testPull(nil)}, histories: []any{openHistory()}, runs: [][]workflowRun{runs}, reads: map[string]int{},
 	}
 }
 
@@ -133,27 +161,42 @@ func Test_runVerdict(t *testing.T) {
 		t.Helper()
 		captureLog(t)
 		c, fake := newTestClient(t, server.serve)
-		return runVerdict(t.Context(), number, git.run, fixedToken, fake.clock(), c.apiURL)
+		var out strings.Builder
+		err := runVerdict(t.Context(), number, &out, git.run, fixedToken, fake.clock(), c.apiURL)
+		return out.String(), err
+	}
+	refuses := func(t *testing.T, number string) {
+		t.Helper()
+		git, server := greenOrigin(), greenServer(passed("go.yaml"))
+		out, err := execute(t, number, git, server)
+		require.ErrorIs(t, err, errPullNumber)
+		assert.Empty(t, out)
+		assert.Empty(t, *git.calls)
+		assert.Empty(t, server.reads)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
-		t.Run("検査がすべて成功していれば head の SHA を返す", func(t *testing.T) {
-			got, err := execute(t, "7", greenOrigin(), greenServer(passed("go.yaml")))
+		t.Run("検査がすべて成功していれば head の SHA だけを書く", func(t *testing.T) {
+			out, err := execute(t, "7", greenOrigin(), greenServer(passed("go.yaml")))
 			require.NoError(t, err)
-			assert.Equal(t, headSHA, got)
+			assert.Equal(t, headSHA+"\n", out)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("番号が正の整数でなければ何も読まない", func(t *testing.T) {
-			git, server := greenOrigin(), greenServer(passed("go.yaml"))
-			for _, number := range []string{"", "0", "-7", "7x"} {
-				_, err := execute(t, number, git, server)
-				require.ErrorIs(t, err, errPullNumber, number)
-			}
-			assert.Empty(t, *git.calls)
-			assert.Empty(t, server.reads)
+		t.Run("検査が失敗していれば何も書かない", func(t *testing.T) {
+			out, err := execute(t, "7", greenOrigin(), greenServer(testRun("go.yaml", statusCompleted, "failure")))
+			require.ErrorIs(t, err, errNotSucceeded)
+			assert.Empty(t, out)
 		})
+
+		t.Run("番号が空なら何も読まない", func(t *testing.T) { refuses(t, "") })
+
+		t.Run("番号が 0 なら何も読まない", func(t *testing.T) { refuses(t, "0") })
+
+		t.Run("番号が負なら何も読まない", func(t *testing.T) { refuses(t, "-7") })
+
+		t.Run("番号に数字以外が混ざれば何も読まない", func(t *testing.T) { refuses(t, "7x") })
 
 		t.Run("origin を読めない失敗を伝播する", func(t *testing.T) {
 			git := greenOrigin()
@@ -189,12 +232,11 @@ func Test_inspection_verdict(t *testing.T) {
 			assert.Contains(t, logged, unseen)
 		})
 
-		t.Run("開き直しと同じ秒に起きた検査を数える", func(t *testing.T) {
-			server := greenServer(passed("go.yaml"))
-			server.histories = []pullRequestState{openState(baseChange{CreatedAt: testStart})}
-			head, _, err := judge(t, greenOrigin(), server)
+		t.Run("ci-gate が失敗していても数えない", func(t *testing.T) {
+			head, logged, err := judge(t, greenOrigin(), greenServer(passed("go.yaml"), testRun(gateFile, statusCompleted, "failure")))
 			require.NoError(t, err)
 			assert.Equal(t, headSHA, head)
+			assert.NotContains(t, logged, gateFile)
 		})
 	})
 
@@ -205,8 +247,8 @@ func Test_inspection_verdict(t *testing.T) {
 		})
 
 		t.Run("取り消された検査を通さない", func(t *testing.T) {
-			logged := rejects(t, errNotSucceeded, greenOrigin(), greenServer(testRun("go.yaml", statusCompleted, "cancelled")))
-			assert.Contains(t, logged, "❌ Go: cancelled")
+			logged := rejects(t, errNotSucceeded, greenOrigin(), greenServer(testRun("go.yaml", statusCompleted, conclusionStopped)))
+			assert.Contains(t, logged, "❌ Go: "+conclusionStopped)
 		})
 
 		t.Run("待たずに、終わっていない検査を返す", func(t *testing.T) {
@@ -221,21 +263,26 @@ func Test_inspection_verdict(t *testing.T) {
 			assert.Contains(t, logged, "❌ Go: 起動していません")
 		})
 
-		t.Run("ci-gate の成功を検査の成功に数えない", func(t *testing.T) {
-			logged := rejects(t, errNotSucceeded, greenOrigin(), greenServer(passed(gateFile)))
-			assert.Contains(t, logged, "❌ Go: 起動していません")
+		t.Run("base の先端にだけ足された検査も求める", func(t *testing.T) {
+			git := greenOrigin()
+			git.tree.base = declare(goOnly, sqlOnly)
+			git.tree.merged = declare(goOnly, sqlOnly)
+			git.tree.files = []string{"main.go", "a.sql"}
+			git.tree.workflows = []string{"go.yaml", "sql.yaml"}
+			logged := rejects(t, errNotSucceeded, git, greenServer(passed("go.yaml")))
+			assert.Contains(t, logged, "❌ SQL: 起動していません")
 		})
 
-		t.Run("開き直す前の成功を数えない", func(t *testing.T) {
+		t.Run("緑を読んだ後に始まった再実行を見落とさない", func(t *testing.T) {
 			server := greenServer(passed("go.yaml"))
-			server.histories = []pullRequestState{openState(baseChange{CreatedAt: testStart.Add(2 * time.Second)})}
+			server.runs = append(server.runs, []workflowRun{testRun("go.yaml", "queued", "")})
 			logged := rejects(t, errNotSucceeded, greenOrigin(), server)
-			assert.Contains(t, logged, "❌ Go: 起動していません")
+			assert.Contains(t, logged, "⏳ Go: 終わっていません")
 		})
 
 		t.Run("読む間に head が動いた", func(t *testing.T) {
 			server := greenServer(passed("go.yaml"))
-			moved := openState()
+			moved := openHistory()
 			moved.HeadSHA = otherSHA
 			server.pulls = append(server.pulls, testPull(map[string]any{
 				"head": map[string]any{"sha": otherSHA, "ref": "feature", "repo": map[string]any{"id": testHeadRepoID}},
@@ -252,7 +299,7 @@ func Test_inspection_verdict(t *testing.T) {
 
 		t.Run("読む間に開き直された", func(t *testing.T) {
 			server := greenServer(passed("go.yaml"))
-			server.histories = append(server.histories, openState(baseChange{CreatedAt: testStart}))
+			server.histories = append(server.histories, openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart}))
 			rejects(t, errPullRequestMoved, greenOrigin(), server)
 		})
 
@@ -282,6 +329,73 @@ func Test_inspection_verdict(t *testing.T) {
 	})
 }
 
+func Test_inspection_judge(t *testing.T) {
+	t.Parallel()
+
+	judge := func(t *testing.T, history pullHistory, runs ...workflowRun) (verdict, error) {
+		t.Helper()
+		s := snapshot{event: testEvent(), tip: testTip, history: history}
+		return newInspection(t, greenOrigin(), greenServer(runs...)).judge(t.Context(), s, selection{required: []string{"go.yaml"}})
+	}
+	incomplete := func(t *testing.T, spoil func(*workflowRun)) {
+		t.Helper()
+		newer := testRun("go.yaml", statusCompleted, "failure")
+		newer.ID, newer.RunNumber = 99, 4
+		spoil(&newer)
+		_, err := judge(t, openHistory(), passed("go.yaml"), newer)
+		require.ErrorIs(t, err, errRunList)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開き直した後の検査を数える", func(t *testing.T) {
+			t.Parallel()
+			got, err := judge(t, openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart}), acted(passed("go.yaml"), "reopened"))
+			require.NoError(t, err)
+			assert.True(t, got.passed())
+		})
+
+		t.Run("開き直す前の成功を、起動していないと数える", func(t *testing.T) {
+			t.Parallel()
+			got, err := judge(t, openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart.Add(time.Second)}), passed("go.yaml"))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"go.yaml"}, got.missing)
+		})
+
+		t.Run("base を変える前の成功を、起動していないと数える", func(t *testing.T) {
+			t.Parallel()
+			got, err := judge(t, openHistory(historyEvent{Type: eventBaseChanged, CreatedAt: testStart, From: "a", To: mainLine}), passed("go.yaml"))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"go.yaml"}, got.missing)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新しい失敗の番号が欠けていれば、古い成功で通さない", func(t *testing.T) {
+			t.Parallel()
+			incomplete(t, func(run *workflowRun) { run.RunNumber = 0 })
+		})
+
+		t.Run("新しい失敗の題が欠けている", func(t *testing.T) {
+			t.Parallel()
+			incomplete(t, func(run *workflowRun) { run.Title = "" })
+		})
+
+		t.Run("新しい失敗のブランチが欠けている", func(t *testing.T) {
+			t.Parallel()
+			incomplete(t, func(run *workflowRun) { run.HeadBranch = "" })
+		})
+
+		t.Run("新しい失敗のリポジトリが欠けている", func(t *testing.T) {
+			t.Parallel()
+			incomplete(t, func(run *workflowRun) { run.HeadRepository.ID = 0 })
+		})
+	})
+}
+
 func Test_inspection_snapshot(t *testing.T) {
 	t.Parallel()
 
@@ -291,13 +405,13 @@ func Test_inspection_snapshot(t *testing.T) {
 		t.Run("PR と base の先端と履歴をそろえる", func(t *testing.T) {
 			t.Parallel()
 			server := greenServer()
-			change := baseChange{CreatedAt: testStart, From: "parent", To: mainLine}
-			server.histories = []pullRequestState{openState(change)}
+			want := openHistory(historyEvent{Type: eventBaseChanged, CreatedAt: testStart, From: "parent", To: mainLine})
+			server.histories = []any{want}
 			got, err := newInspection(t, greenOrigin(), server).snapshot(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, headSHA, got.event.PullRequest.Head.SHA)
 			assert.Equal(t, testTip, got.tip)
-			assert.Equal(t, []baseChange{change}, got.history.Timeline.Changes)
+			assert.Equal(t, want, got.history)
 		})
 	})
 
@@ -332,17 +446,83 @@ func Test_inspection_snapshot(t *testing.T) {
 		t.Run("2 つの API が違う head を返す", func(t *testing.T) {
 			t.Parallel()
 			server := greenServer()
-			server.histories[0].HeadSHA = otherSHA
+			history := openHistory()
+			history.HeadSHA = otherSHA
+			server.histories = []any{history}
 			_, err := newInspection(t, greenOrigin(), server).snapshot(t.Context())
 			require.ErrorIs(t, err, errPullRequestMoved)
 		})
+	})
+}
 
-		t.Run("base の変更の履歴が今の base に届いていない", func(t *testing.T) {
+func Test_inspection_history(t *testing.T) {
+	t.Parallel()
+
+	read := func(t *testing.T, timeline any) (pullHistory, error) {
+		t.Helper()
+		server := greenServer()
+		server.histories = []any{map[string]any{
+			"state": "OPEN", "headRefOid": headSHA, "baseRefName": mainLine, "createdAt": testStart, "timelineItems": timeline,
+		}}
+		return newInspection(t, greenOrigin(), server).history(t.Context())
+	}
+	node := func(fields map[string]any) any { return map[string]any{"nodes": []any{fields}} }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の履歴を、変更なしとして読む", func(t *testing.T) {
 			t.Parallel()
-			server := greenServer()
-			server.histories = []pullRequestState{openState(baseChange{CreatedAt: testStart, From: mainLine, To: "other"})}
-			_, err := newInspection(t, greenOrigin(), server).snapshot(t.Context())
-			require.ErrorIs(t, err, errPullRequestMoved)
+			got, err := read(t, map[string]any{"nodes": []any{}})
+			require.NoError(t, err)
+			assert.Empty(t, got.Timeline.Events)
+		})
+
+		t.Run("4 種類の操作を問い合わせる", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, pullHistoryQuery,
+				"BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("履歴が無い応答を、変更なしと読まない", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, nil)
+			require.ErrorIs(t, err, errHistory)
+		})
+
+		t.Run("履歴の一覧が無い応答を、変更なしと読まない", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, map[string]any{"nodes": nil})
+			require.ErrorIs(t, err, errHistory)
+		})
+
+		t.Run("操作の時刻が無い", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, node(map[string]any{"__typename": eventReopened}))
+			require.ErrorIs(t, err, errHistory)
+		})
+
+		t.Run("base の変更に変更先が無い", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, node(map[string]any{"__typename": eventBaseChanged, "createdAt": testStart}))
+			require.ErrorIs(t, err, errHistory)
+		})
+
+		t.Run("種類の無い操作", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, node(map[string]any{"createdAt": testStart}))
+			require.ErrorIs(t, err, errHistory)
+		})
+
+		t.Run("型の違う応答", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, "timeline")
+			var typeErr *json.UnmarshalTypeError
+			require.ErrorAs(t, err, &typeErr)
 		})
 	})
 }
@@ -439,14 +619,16 @@ func Test_inspection_selectChecks(t *testing.T) {
 			got, err := newInspection(t, git, greenServer()).selectChecks(t.Context(), target(testTip, headSHA))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
-			assert.Contains(t, *git.calls, "fetch --quiet --no-tags --no-write-fetch-head origin "+testTip+" "+headSHA)
+			assert.Contains(t, *git.calls, "fetch --quiet --no-tags --no-write-fetch-head --no-prune --no-recurse-submodules "+
+				"--no-auto-maintenance --refmap= origin "+testTip+" "+headSHA)
 			assert.Contains(t, *git.calls, "merge-tree --write-tree "+testTip+" "+headSHA)
 			assert.Contains(t, strings.Join(*git.calls, "\n"), testTip+"..."+headSHA)
 		})
 
 		t.Run("実際の git で、作業ツリーと ref を変えずに選ぶ", func(t *testing.T) {
 			t.Parallel()
-			dir, head := mergedRepo(t)
+			source, head := mergedRepo(t)
+			dir := t.TempDir()
 			git := func(ctx context.Context, args ...string) (string, error) {
 				return runGit(ctx, append([]string{"-C", dir}, args...)...)
 			}
@@ -455,15 +637,26 @@ func Test_inspection_selectChecks(t *testing.T) {
 				require.NoError(t, err)
 				return strings.TrimSpace(out)
 			}
-			read("remote", "add", "origin", dir)
-			tip, refs := read("rev-parse", "HEAD^1"), read("for-each-ref")
+			tip, err := runGit(t.Context(), "-C", source, "rev-parse", "HEAD^1")
+			require.NoError(t, err)
+			tip = strings.TrimSpace(tip)
+			read("init", "--quiet")
+			read("remote", "add", "origin", source)
+			fetchHead := filepath.Join(dir, ".git", "FETCH_HEAD")
+			require.NoError(t, os.WriteFile(fetchHead, []byte("前の取得\n"), filePerm))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("未コミット"), filePerm))
+			_, err = git(t.Context(), "cat-file", "-e", head)
+			require.ErrorIs(t, err, errGit)
+
 			got, err := inspection{git: git, number: testNumber}.selectChecks(t.Context(), target(tip, head))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
 			assert.Equal(t, 2, got.changedFiles)
-			assert.Equal(t, refs, read("for-each-ref"))
-			assert.Empty(t, read("status", "--porcelain"))
-			assert.NoFileExists(t, filepath.Join(dir, ".git", "FETCH_HEAD"))
+			assert.Empty(t, read("for-each-ref"))
+			assert.Equal(t, "?? draft.txt", read("status", "--porcelain"))
+			kept, err := os.ReadFile(fetchHead) //nolint:gosec // path from t.TempDir
+			require.NoError(t, err)
+			assert.Equal(t, "前の取得\n", string(kept))
 		})
 	})
 
@@ -520,7 +713,7 @@ func Test_inspection_selectChecks(t *testing.T) {
 func Test_snapshot_same(t *testing.T) {
 	t.Parallel()
 
-	base := func() snapshot { return snapshot{event: testEvent(), tip: testTip, history: openState()} }
+	base := func() snapshot { return snapshot{event: testEvent(), tip: testTip, history: openHistory()} }
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -541,39 +734,143 @@ func Test_snapshot_same(t *testing.T) {
 	})
 }
 
-func Test_pullRequestState_settledOn(t *testing.T) {
+func Test_pullHistory_settledOn(t *testing.T) {
 	t.Parallel()
+
+	moved := func(from, to string) historyEvent {
+		return historyEvent{Type: eventBaseChanged, CreatedAt: testStart, From: from, To: to}
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("変更が無ければ今の base に届いている", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, openState().settledOn(mainLine))
+			assert.True(t, openHistory().settledOn(headSHA, mainLine))
 		})
 
-		t.Run("最後の変更の先で決め、開き直しは飛ばす", func(t *testing.T) {
+		t.Run("最後の変更の先が今の base なら届いている", func(t *testing.T) {
 			t.Parallel()
-			state := openState(baseChange{From: "a", To: "b"}, baseChange{From: "b", To: mainLine}, baseChange{CreatedAt: testStart})
-			assert.True(t, state.settledOn(mainLine))
-			assert.False(t, state.settledOn("b"))
+			h := openHistory(moved("a", "b"), moved("b", mainLine), historyEvent{Type: eventReopened, CreatedAt: testStart})
+			assert.True(t, h.settledOn(headSHA, mainLine))
+		})
+
+		t.Run("最後の変更の先が違えば届いていない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, openHistory(moved(mainLine, "b")).settledOn(headSHA, mainLine))
+		})
+
+		t.Run("閉じていれば届いていない", func(t *testing.T) {
+			t.Parallel()
+			h := openHistory()
+			h.State = "CLOSED"
+			assert.False(t, h.settledOn(headSHA, mainLine))
+		})
+
+		t.Run("base の名前が違えば届いていない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, openHistory().settledOn(headSHA, "other"))
 		})
 	})
 }
 
-func Test_widenReopened(t *testing.T) {
+func Test_pullHistory_state(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("開き直しだけを 1 秒早め、元の値を変えない", func(t *testing.T) {
+		t.Run("手動と自動の base の変更だけを渡す", func(t *testing.T) {
 			t.Parallel()
-			changes := []baseChange{{CreatedAt: testStart, From: "a", To: "b"}, {CreatedAt: testStart}}
-			assert.Equal(t, []baseChange{
-				{CreatedAt: testStart, From: "a", To: "b"}, {CreatedAt: testStart.Add(-time.Second)},
-			}, widenReopened(changes))
-			assert.Equal(t, testStart, changes[1].CreatedAt)
+			h := openHistory(
+				historyEvent{Type: eventBaseChanged, CreatedAt: testStart, From: "a", To: "b"},
+				historyEvent{Type: eventReopened, CreatedAt: testStart},
+				historyEvent{Type: eventBaseMoved, CreatedAt: testStart, From: "b", To: "c"},
+			)
+			assert.Equal(t, openState(
+				baseChange{CreatedAt: testStart, From: "a", To: "b"}, baseChange{CreatedAt: testStart, From: "b", To: "c"},
+			), h.state())
+		})
+	})
+}
+
+func Test_pullHistory_outdates(t *testing.T) {
+	t.Parallel()
+
+	reopened := openHistory(historyEvent{Type: eventReopened, CreatedAt: testStart})
+	pushed := openHistory(historyEvent{Type: eventForcePushed, CreatedAt: testStart})
+	at := func(offset time.Duration, action string) workflowRun {
+		run := acted(passed("go.yaml"), action)
+		run.CreatedAt = testStart.Add(offset)
+		return run
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("操作より後の run を残す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, reopened.outdates(at(time.Second, "opened")))
+			assert.False(t, pushed.outdates(at(time.Second, "synchronize")))
+		})
+
+		t.Run("操作より前の run を捨てる", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, reopened.outdates(at(-time.Second, "reopened")))
+			assert.True(t, pushed.outdates(at(-time.Second, "synchronize")))
+		})
+
+		t.Run("同じ秒の run は、その操作で起きたものだけを残す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, reopened.outdates(at(0, "reopened")))
+			assert.True(t, reopened.outdates(at(0, "opened")))
+			assert.False(t, pushed.outdates(at(0, "synchronize")))
+			assert.True(t, pushed.outdates(at(0, "opened")))
+		})
+
+		t.Run("base の変更は、gate の判定に任せる", func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(historyEvent{Type: eventBaseChanged, CreatedAt: testStart, To: mainLine})
+			assert.False(t, h.outdates(at(-time.Second, "opened")))
+		})
+	})
+}
+
+func Test_historyEvent_changesBase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("base の変更だけに当たる", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, historyEvent{Type: eventBaseChanged}.changesBase())
+			assert.True(t, historyEvent{Type: eventBaseMoved}.changesBase())
+			assert.False(t, historyEvent{Type: eventReopened}.changesBase())
+		})
+	})
+}
+
+func Test_historyEvent_readable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("base の変更には変更先を求める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, historyEvent{Type: eventBaseMoved, To: mainLine}.readable())
+			assert.False(t, historyEvent{Type: eventBaseMoved}.readable())
+		})
+
+		t.Run("強制 push には変更先を求めない", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, historyEvent{Type: eventForcePushed}.readable())
+		})
+
+		t.Run("知らない種類を読めないとする", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, historyEvent{Type: "ClosedEvent", To: mainLine}.readable())
 		})
 	})
 }
@@ -601,7 +898,7 @@ func Test_verdictRows(t *testing.T) {
 				"❌ lint.yaml: failure https://example.com/lint.yaml",
 				"⏳ docs.yaml: 終わっていません https://example.com/docs.yaml",
 				"✅ Go: 成功",
-				selected.note(),
+				"変更が 3001 ファイルあり、GitHub が paths を判定する上限の 3000 を超えています。検査が起動しなかったときの手順は " + setupGuide + " にあります",
 			}, verdictRows(result, selected))
 		})
 	})

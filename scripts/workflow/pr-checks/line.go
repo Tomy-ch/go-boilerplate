@@ -88,7 +88,6 @@ func openLine(ctx context.Context, git gitRunner, token tokenSource, c clock, ap
 	return &line{client: api, branch: branch, sha: sha, decls: decls}, nil
 }
 
-// openClient は、origin のリポジトリを gh の認証で読む client を返します。
 func openClient(ctx context.Context, git gitRunner, token tokenSource, c clock, apiURL string) (*client, error) {
 	remote, err := git(ctx, "remote", "get-url", "origin")
 	if err != nil {

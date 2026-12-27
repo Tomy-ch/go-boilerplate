@@ -37,22 +37,6 @@ const pullRequestQuery = `query($owner: String!, $name: String!, $number: Int!) 
   }
 }`
 
-const pullRequestHistoryQuery = `query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      headRefOid
-      createdAt
-      timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT]) {
-        nodes {
-          ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
-          ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
-          ... on ReopenedEvent { createdAt }
-        }
-      }
-    }
-  }
-}`
-
 type clock struct {
 	now   func() time.Time
 	sleep func(time.Duration)
@@ -193,21 +177,32 @@ func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, erro
 }
 
 func (c *client) pullRequest(ctx context.Context, owner, name string, number int) (pullRequestState, error) {
-	return c.queryPullRequest(ctx, pullRequestQuery, owner, name, number)
+	raw, err := c.queryPullRequest(ctx, pullRequestQuery, owner, name, number)
+	if err != nil {
+		return pullRequestState{}, err
+	}
+	var state pullRequestState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return pullRequestState{}, err
+	}
+	if slices.ContainsFunc(state.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
+		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
+	}
+	return state, nil
 }
 
-func (c *client) queryPullRequest(ctx context.Context, query, owner, name string, number int) (pullRequestState, error) {
+func (c *client) queryPullRequest(ctx context.Context, query, owner, name string, number int) (json.RawMessage, error) {
 	payload, err := json.Marshal(map[string]any{
 		"query":     query,
 		"variables": map[string]any{"owner": owner, "name": name, "number": number},
 	})
 	if err != nil {
-		return pullRequestState{}, err
+		return nil, err
 	}
 	var body struct {
 		Data struct {
 			Repository struct {
-				PullRequest *pullRequestState `json:"pullRequest"`
+				PullRequest *json.RawMessage `json:"pullRequest"`
 			} `json:"repository"`
 		} `json:"data"`
 		Errors []struct {
@@ -215,16 +210,13 @@ func (c *client) queryPullRequest(ctx context.Context, query, owner, name string
 		} `json:"errors"`
 	}
 	if err := c.call(ctx, http.MethodPost, c.graphqlURL, payload, &body); err != nil {
-		return pullRequestState{}, err
+		return nil, err
 	}
 	if len(body.Errors) > 0 {
-		return pullRequestState{}, &detailError{errAPI, body.Errors[0].Message}
+		return nil, &detailError{errAPI, body.Errors[0].Message}
 	}
 	if body.Data.Repository.PullRequest == nil {
-		return pullRequestState{}, &detailError{errAPI, "pull request がありません"}
-	}
-	if slices.ContainsFunc(body.Data.Repository.PullRequest.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
-		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
+		return nil, &detailError{errAPI, "pull request がありません"}
 	}
 	return *body.Data.Repository.PullRequest, nil
 }
