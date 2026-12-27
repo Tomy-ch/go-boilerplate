@@ -28,7 +28,16 @@ const (
 
 // CaseTests は、親ケースごとの、受け持ちの試験の関数名です。
 var CaseTests = map[string]string{
+	"PG-A01": "TestPgPoCCrud",
+	"PG-A02": "TestPgPoCAddFilter",
+	"PG-N01": "TestPgPoCCompileError",
+	"PG-N02": "TestPgPoCDroppedColumn",
+	"PG-N03": "TestPgPoCMissingWhere",
+	"PG-N04": "TestPgPoCTypecheck",
+	"PG-N05": "TestPgPoCForeignColumn",
+	"PG-N06": "TestPgPoCTypecheckMisses",
 	"PG-O01": "TestPgPoCObserver",
+	"PG-Q01": "TestPgPoCSequence",
 	"PG-R04": "TestPgPoCHang",
 }
 

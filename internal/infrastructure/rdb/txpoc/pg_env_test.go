@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const pgObserverTap = "pgTap"
@@ -92,6 +93,13 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: testCommitTimeout, CleanupTimeout: testCleanupTimeout,
 	})
 	return &pgEnv{admin: admin(t), schema: schema, tap: tap, measured: measured, sqlDB: sqlDB, mgr: mgr}
+}
+
+func (e *pgEnv) gorm(ctx context.Context, t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := txpoc.OpenGorm(e.sqlDB, txpoc.GormConfig())
+	require.NoError(t, err)
+	return db.WithContext(ctx)
 }
 
 func applyPgDDL(t *testing.T, schema string, files []string) {

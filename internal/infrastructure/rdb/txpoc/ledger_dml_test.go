@@ -2,6 +2,7 @@ package txpoc_test
 
 // sample-api:begin
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -60,6 +61,65 @@ func TestTxPoCLedger(t *testing.T) {
 
 			diff := txpoc.CompareLedger(loadLedger(t), extracted)
 			assert.True(t, diff.Empty(), "%+v", diff)
+		})
+	})
+}
+
+// realShape は、schema の表の、列・制約・索引の定義を並べます。外部キーと、全文検索の索引は除きます。
+const realShape = `
+SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+       || ' notnull=' || a.attnotnull || ' identity=' || a.attidentity::text || ' generated=' || a.attgenerated::text
+       || ' default=' || COALESCE(pg_get_expr(d.adbin, d.adrelid), '')
+FROM pg_attribute a
+JOIN pg_class c ON c.oid = a.attrelid
+LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND a.attnum > 0 AND NOT a.attisdropped
+UNION ALL
+SELECT c.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid)
+FROM pg_constraint k
+JOIN pg_class c ON c.oid = k.conrelid
+WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND k.contype <> 'f'
+UNION ALL
+SELECT replace(pg_get_indexdef(i.indexrelid), c.relnamespace::regnamespace::text || '.', '')
+FROM pg_index i
+JOIN pg_class c ON c.oid = i.indrelid
+JOIN pg_class x ON x.oid = i.indexrelid
+JOIN pg_am m ON m.oid = x.relam
+WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND m.amname <> 'gin'
+ORDER BY 1`
+
+func readShape(ctx context.Context, t *testing.T, schema string, tables []string) []string {
+	t.Helper()
+	rows, err := admin(t).Query(ctx, realShape, schema, tables)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		out = append(out, line)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func TestPgPoCSchemaCopy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("試験の表の列・制約・索引は、実物と一致する", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			tables := []string{
+				"outbox", "realtime_stream_sequences", "idempotency_keys", "products", "product_images",
+				"users", "carts", "cart_items", "purchases", "purchase_details",
+			}
+			want := readShape(ctx, t, "public", tables)
+			require.NotEmpty(t, want)
+			assert.Equal(t, want, readShape(ctx, t, env.schema, tables))
 		})
 	})
 }

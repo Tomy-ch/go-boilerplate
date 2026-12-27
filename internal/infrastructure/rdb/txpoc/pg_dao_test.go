@@ -1,0 +1,408 @@
+package txpoc_test
+
+import (
+	"cmp"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
+	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
+	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gen/field"
+	"gorm.io/gorm"
+)
+
+const (
+	formGen   = "gen"
+	pgOwnerID = "00000000-0000-4000-8000-0000000000ff"
+)
+
+var errPgRollback = xerrors.New("roll back on purpose")
+
+func pgFiles() []string { return []string{"schema.sql", "indexes.sql"} }
+
+func createProduct(ctx context.Context, db *gorm.DB, row *model.Product) error {
+	q := query.Use(db)
+	return q.Product.WithContext(ctx).Create(row)
+}
+
+func takeProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (*model.Product, error) {
+	q := query.Use(db)
+	return q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).Take()
+}
+
+type productUpdate struct {
+	affected int64
+	version  int32
+}
+
+func renameProduct(ctx context.Context, db *gorm.DB, id uuid.UUID, version int32, name string) (productUpdate, error) {
+	q := query.Use(db)
+	var row model.Product
+	res, err := q.Product.WithContext(ctx).Returning(&row, "lock_version").
+		Where(q.Product.ID.Eq(id), q.Product.LockVersion.Eq(version)).
+		UpdateSimple(q.Product.Name.Value(name), q.Product.LockVersion.Add(1), q.Product.UpdatedAt.SetCol(field.NewTime("", "").Now()))
+	return productUpdate{affected: res.RowsAffected, version: row.LockVersion}, err
+}
+
+func deleteProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (int64, error) {
+	q := query.Use(db)
+	res, err := q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).Delete()
+	return res.RowsAffected, err
+}
+
+func listLowStock(
+	ctx context.Context, db *gorm.DB, category uuid.UUID, below int32, minPrice decimal.Decimal,
+) ([]*model.Product, error) {
+	q := query.Use(db)
+	return q.Product.WithContext(ctx).
+		Where(q.Product.CategoryID.Eq(category), q.Product.Quantity.Lt(below), q.Product.Price.Gte(minPrice)).
+		Order(q.Product.Name.Asc()).Find()
+}
+
+func renameEveryProduct(ctx context.Context, db *gorm.DB, name string) error {
+	q := query.Use(db)
+	_, err := q.Product.WithContext(ctx).UpdateSimple(q.Product.Name.Value(name))
+	return err
+}
+
+func deleteEveryProduct(ctx context.Context, db *gorm.DB) error {
+	q := query.Use(db)
+	_, err := q.Product.WithContext(ctx).Delete()
+	return err
+}
+
+func renameByForeignColumn(ctx context.Context, db *gorm.DB, cart uuid.UUID, name string) error {
+	q := query.Use(db)
+	_, err := q.Product.WithContext(ctx).Where(q.CartItem.CartID.Eq(cart)).UpdateSimple(q.Product.Name.Value(name))
+	return err
+}
+
+func newProduct(t *testing.T, n int32, name string) *model.Product {
+	t.Helper()
+	owner, err := uuid.Parse(pgOwnerID)
+	require.NoError(t, err)
+	price, err := decimal.Parse("1234.56")
+	require.NoError(t, err)
+	id, err := uuid.New()
+	require.NoError(t, err)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	return &model.Product{
+		ID: id, Name: name, Price: price, Quantity: n, StatusID: owner, CategoryID: owner,
+		LockVersion: 1, CreatedAt: at, UpdatedAt: at,
+	}
+}
+
+func (e *pgEnv) table(name string) string { return pgx.Identifier{e.schema, name}.Sanitize() }
+
+// productRow は、測定の外の接続から見た 1 行の中身です。行が無ければ空の文字列を返します。
+func (e *pgEnv) productRow(ctx context.Context, id uuid.UUID) (string, error) {
+	var row string
+	err := e.admin.QueryRow(ctx,
+		"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table("products")+" p WHERE p.id = $1), '')", id.String(),
+	).Scan(&row)
+	return row, err
+}
+
+func (e *pgEnv) seedProducts(ctx context.Context, t *testing.T, rows ...*model.Product) {
+	t.Helper()
+	db := e.gorm(ctx, t)
+	for _, row := range rows {
+		require.NoError(t, createProduct(ctx, db, row))
+	}
+}
+
+// writeResult は、1 つの tx での書込みを、tx の中・確定の前の外・終わった後の外から見た結果です。
+type writeResult struct {
+	window                   txpoc.PGWindow
+	inTx, outside, afterward string
+}
+
+// observeWrite は、write を 1 つの tx で実行し、対象の行を 3 つの場所から読みます。
+// write の後に fail を返し、fail が nil なら確定します。
+func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Context, *gorm.DB) error, fail error) writeResult {
+	t.Helper()
+	ctx := context.Background()
+	var res writeResult
+	mark := e.tap.Mark()
+	err := e.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+		if err := write(ctx, db); err != nil {
+			return err
+		}
+		tx, err := ctxTx(ctx)
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COALESCE((SELECT to_jsonb(p)::text FROM products p WHERE p.id = $1), '')", id.String(),
+		).Scan(&res.inTx); err != nil {
+			return err
+		}
+		if res.outside, err = e.productRow(ctx, id); err != nil {
+			return err
+		}
+		return fail
+	})
+	if fail == nil {
+		require.NoError(t, err)
+	} else {
+		require.ErrorIs(t, err, fail)
+	}
+	res.window = e.tap.Since(mark)
+	res.afterward, err = e.productRow(ctx, id)
+	require.NoError(t, err)
+	return res
+}
+
+// tapRows は、w の中で verb の文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
+func tapRows(t *testing.T, w txpoc.PGWindow, verb string) int64 {
+	t.Helper()
+	var found []pgverify.Event
+	for _, e := range w.Events {
+		if e.Kind == "result" && strings.HasPrefix(e.SQLShape, verb) {
+			found = append(found, e)
+		}
+	}
+	require.Len(t, found, 1)
+	if verb == "SELECT" {
+		require.NotNil(t, found[0].RowsReturned)
+		return *found[0].RowsReturned
+	}
+	require.NotNil(t, found[0].RowsAffected)
+	return *found[0].RowsAffected
+}
+
+// tapSQLState は、w の中で PostgreSQL が最後に返したエラーの番号です。無ければ空です。
+func tapSQLState(w txpoc.PGWindow) string {
+	state := ""
+	for _, e := range w.Events {
+		state = cmp.Or(e.SQLState, state)
+	}
+	return state
+}
+
+func pgRecord(form string, w txpoc.PGWindow, observed map[string]any) pgverify.Record {
+	return pgverify.Record{
+		Reached: true, Form: form, Events: w.Events, Observers: []string{pgObserverTap}, Observed: observed,
+	}
+}
+
+func TestPgPoCCrud(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作成した 1 行は、確定した後に外から見える", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row := newProduct(t, 1, "p1")
+			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error { return createProduct(ctx, db, row) }, nil)
+			recordPg(t, "PG-A01/create", pgRecord(formGen, res.window, map[string]any{
+				"rowsAffected": tapRows(t, res.window, "INSERT"), "visibleInTx": res.inTx != "",
+				"visibleBeforeCommit": res.outside != "", "visibleAfterEnd": res.afterward == res.inTx && res.afterward != "",
+			}))
+		})
+
+		t.Run("ID で取った行は、入れた値と一致する", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			want := newProduct(t, 1, "p1")
+			env.seedProducts(ctx, t, want, newProduct(t, 2, "p2"))
+			db := env.gorm(ctx, t)
+			mark := env.tap.Mark()
+			got, err := takeProduct(ctx, db, want.ID)
+			require.NoError(t, err)
+			w := env.tap.Since(mark)
+			got.CreatedAt, got.UpdatedAt = got.CreatedAt.UTC(), got.UpdatedAt.UTC()
+			recordPg(t, "PG-A01/get", pgRecord(formGen, w, map[string]any{
+				"rowsReturned": tapRows(t, w, "SELECT"), "valuesMatch": assert.ObjectsAreEqual(want, got),
+			}))
+		})
+
+		t.Run("version を付けた更新は、新しい version を返し、ほかの行を変えない", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
+			env.seedProducts(ctx, t, row, other)
+			before, err := env.productRow(ctx, row.ID)
+			require.NoError(t, err)
+			otherBefore, err := env.productRow(ctx, other.ID)
+			require.NoError(t, err)
+			var updated productUpdate
+			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				updated, err = renameProduct(ctx, db, row.ID, 1, "renamed")
+				return err
+			}, nil)
+			otherAfter, err := env.productRow(ctx, other.ID)
+			require.NoError(t, err)
+			recordPg(t, "PG-A01/update", pgRecord(formGen, res.window, map[string]any{
+				"rowsAffected": updated.affected, "returnedVersion": updated.version, "othersUnchanged": otherAfter == otherBefore,
+				"visibleInTx": res.inTx != before, "visibleBeforeCommit": res.outside != before,
+				"visibleAfterEnd": res.afterward == res.inTx && res.afterward != before,
+			}))
+		})
+
+		t.Run("削除は 1 行だけを消し、ほかの行を変えない", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
+			env.seedProducts(ctx, t, row, other)
+			otherBefore, err := env.productRow(ctx, other.ID)
+			require.NoError(t, err)
+			var affected int64
+			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				affected, err = deleteProduct(ctx, db, row.ID)
+				return err
+			}, nil)
+			otherAfter, err := env.productRow(ctx, other.ID)
+			require.NoError(t, err)
+			recordPg(t, "PG-A01/delete", pgRecord(formGen, res.window, map[string]any{
+				"rowsAffected": affected, "othersUnchanged": otherAfter == otherBefore, "visibleInTx": res.inTx == "",
+				"visibleBeforeCommit": res.outside == "", "visibleAfterEnd": res.afterward == "",
+			}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Do がエラーで終わると、作成した行は残らない", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row := newProduct(t, 1, "p1")
+			res := env.observeWrite(t, row.ID,
+				func(ctx context.Context, db *gorm.DB) error { return createProduct(ctx, db, row) }, errPgRollback)
+			recordPg(t, "PG-A01/rollback", pgRecord(formGen, res.window, map[string]any{
+				"visibleInTx": res.inTx != "", "visibleAfterEnd": res.afterward != "",
+			}))
+		})
+	})
+}
+
+func TestPgPoCAddFilter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("価格の条件を足した一覧は、合う 2 行だけを名前の順に返す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			names := []string{"p5", "p4", "p3", "p2", "p1"}
+			quantities := []int32{100, 3, 5, 3, 100}
+			cheap := decimal.FromInt(1)
+			minPrice := decimal.FromInt(1000)
+			for i, name := range names {
+				row := newProduct(t, quantities[i], name)
+				if name == "p3" {
+					row.Price = cheap
+				}
+				env.seedProducts(ctx, t, row)
+			}
+			category, err := uuid.Parse(pgOwnerID)
+			require.NoError(t, err)
+			db := env.gorm(ctx, t)
+			mark := env.tap.Mark()
+			rows, err := listLowStock(ctx, db, category, 10, minPrice)
+			require.NoError(t, err)
+			w := env.tap.Since(mark)
+			ids := make([]string, 0, len(rows))
+			for _, row := range rows {
+				ids = append(ids, row.Name)
+			}
+			// スキーマも生成物も変えていないことは、逆生成の結果が commit 済みのものと同じことで、CI の別の工程が確かめる。
+			recordPg(t, "PG-A02/add-filter", pgRecord(formGen, w, map[string]any{
+				"ids": ids, "schemaChanged": false, "generatedChanged": false,
+			}))
+		})
+	})
+}
+
+func TestPgPoCMissingWhere(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Where の無い更新は、送信の前に止まる", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			w, observed := env.observeRejected(t, func(ctx context.Context, db *gorm.DB) error {
+				return renameEveryProduct(ctx, db, "renamed")
+			})
+			recordPg(t, "PG-N03/update", pgRecord(formGen, w, observed))
+		})
+
+		t.Run("Where の無い削除は、送信の前に止まる", func(t *testing.T) {
+			t.Parallel()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			w, observed := env.observeRejected(t, deleteEveryProduct)
+			recordPg(t, "PG-N03/delete", pgRecord(formGen, w, observed))
+		})
+	})
+}
+
+// observeRejected は、送る前に止まるはずの書込みを実行し、そのエラーと、送った文の数と、行が変わらないことを返します。
+func (e *pgEnv) observeRejected(
+	t *testing.T, write func(context.Context, *gorm.DB) error,
+) (txpoc.PGWindow, map[string]any) {
+	t.Helper()
+	ctx := context.Background()
+	row := newProduct(t, 1, "p1")
+	e.seedProducts(ctx, t, row)
+	before, err := e.productRow(ctx, row.ID)
+	require.NoError(t, err)
+	db := e.gorm(ctx, t)
+	mark := e.tap.Mark()
+	require.ErrorIs(t, write(ctx, db), gorm.ErrMissingWhereClause)
+	w := e.tap.Since(mark)
+	after, err := e.productRow(ctx, row.ID)
+	require.NoError(t, err)
+	return w, map[string]any{
+		"error": "ErrMissingWhereClause", "statements": w.Statements(), "rowsUnchanged": after == before,
+	}
+}
+
+func TestPgPoCForeignColumn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("結合していない表の列を条件にすると、PostgreSQL が拒否する", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			row := newProduct(t, 1, "p1")
+			env.seedProducts(ctx, t, row)
+			before, err := env.productRow(ctx, row.ID)
+			require.NoError(t, err)
+			db := env.gorm(ctx, t)
+			mark := env.tap.Mark()
+			requireSQLState(t, renameByForeignColumn(ctx, db, row.ID, "renamed"), "42P01")
+			w := env.tap.Since(mark)
+			after, err := env.productRow(ctx, row.ID)
+			require.NoError(t, err)
+			recordPg(t, "PG-N05/foreign-table", pgRecord(formGen, w, map[string]any{
+				"sqlState": tapSQLState(w), "rowsUnchanged": after == before,
+			}))
+		})
+	})
+}
