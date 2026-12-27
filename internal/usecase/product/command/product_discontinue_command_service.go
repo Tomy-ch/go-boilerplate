@@ -27,13 +27,13 @@ type IssueDiscontinuationCouponsParams struct {
 	Discount coupon.Discount
 	// ExpiresAt は、発行するクーポンの有効期限です。
 	ExpiresAt time.Time
-	// IssuedAt は、発行日時です。
+	// IssuedAt は、発行日時です。カートが期限切れかどうかも、この時刻で判定します。
 	IssuedAt time.Time
 }
 
 // IssueDiscontinuationCouponsResult は、一括発行の結果です。
 type IssueDiscontinuationCouponsResult struct {
-	// AffectedCartCount は、対象商品の明細を持っていたカートの件数です。ゲストのカートも含みます。
+	// AffectedCartCount は、対象商品の明細を持っていた、期限切れでないカートの件数です。ゲストのカートも含みます。
 	AffectedCartCount int64
 	// AffectedUserCount は、受給対象になった確定済みユーザーの数です。
 	AffectedUserCount int64
@@ -46,8 +46,8 @@ type IssueDiscontinuationCouponsResult struct {
 // 載せてよい書き込みの基準と、強制する条件がドメイン不変条件からの導出でなければならない規律は
 // ADR-0034 (commandservice-atomicity-criterion) の Eligibility / Derivation を参照。
 type CommandService interface {
-	// IssueDiscontinuationCoupons は、params.ProductID の明細を持つカートの所有者のうち退会していない
-	// ユーザーへ、同一条件のクーポンを 1 枚ずつ発行します。渡された ctx のトランザクション内で実行します。
+	// IssueDiscontinuationCoupons は、params.ProductID の明細を持つ期限切れでないカートの所有者のうち
+	// 退会していないユーザーへ、同一条件のクーポンを 1 枚ずつ発行します。渡された ctx のトランザクション内で実行します。
 	//
 	// 集約ではなく発行条件を受け取る理由と、往復数が母集団に比例しない根拠は
 	// ADR-0034 (commandservice-atomicity-criterion) の Worked instances を参照。

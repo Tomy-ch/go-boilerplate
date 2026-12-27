@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,10 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +30,20 @@ const (
 	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
+
+// interleavingDB は、2 本目の問い合わせの直前に interleave を 1 回だけ実行する DB です。
+type interleavingDB struct {
+	driver.DatabaseDriver
+
+	queries    int
+	interleave func()
+}
+
+// committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
+type committedRow struct {
+	deleteSQL string
+	id        uuid.UUID
+}
 
 // insertRecipientUser は、クーポンの受給者となる確定済みユーザーを挿入します。
 // deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
@@ -64,7 +82,79 @@ func insertCartWithItem(
 	)
 	require.NoError(t, err)
 
-	_, err = db.Exec(ctx,
+	insertCartItem(ctx, t, db, cartID, productID)
+}
+
+func (d *interleavingDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	d.beforeQuery()
+
+	return d.DatabaseDriver.Exec(ctx, sql, args...)
+}
+
+func (d *interleavingDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	d.beforeQuery()
+
+	return d.DatabaseDriver.Query(ctx, sql, args...)
+}
+
+func (d *interleavingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	d.beforeQuery()
+
+	return d.DatabaseDriver.QueryRow(ctx, sql, args...)
+}
+
+func (d *interleavingDB) beforeQuery() {
+	d.queries++
+	if d.queries == 2 {
+		d.interleave()
+	}
+}
+
+// setCartExpiry は、カートの有効期限を書き換えます。
+func setCartExpiry(ctx context.Context, t *testing.T, db driver.DBTX, cartID uuid.UUID, expiresAt time.Time) {
+	t.Helper()
+	_, err := db.Exec(ctx, "UPDATE carts SET expires_at = $2 WHERE id = $1", cartID, expiresAt)
+	require.NoError(t, err)
+}
+
+// deleteCommittedRows は、コミット済みの検証用の行を、子から順に削除します。
+// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
+func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targets []committedRow) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var failures error
+	for _, target := range targets {
+		_, err := db.Exec(ctx, target.deleteSQL, target.id)
+		failures = xerrors.Join(failures, err)
+	}
+	require.NoError(t, failures)
+}
+
+// commitRecipientCart は、対象商品と、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// 呼び出し側が先に testkit.HoldSuiteSerialization を呼んでおきます。
+func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, productID, userID, cartID uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		deleteCommittedRows(ctx, t, db, []committedRow{
+			{"DELETE FROM coupons WHERE user_id = $1", userID},
+			{"DELETE FROM cart_items WHERE cart_id = $1", cartID},
+			{"DELETE FROM carts WHERE id = $1", cartID},
+			{"DELETE FROM users WHERE id = $1", userID},
+			{"DELETE FROM products WHERE id = $1", productID},
+		})
+	})
+	insertDiscontinuedProduct(ctx, t, db, productID)
+	insertRecipientUser(ctx, t, db, userID, false)
+	_, err := db.Exec(ctx,
+		"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 day')", cartID, userID)
+	require.NoError(t, err)
+}
+
+// insertCartItem は、既にあるカートへ対象商品の明細を 1 件挿入します。
+func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID) {
+	t.Helper()
+	_, err := db.Exec(ctx,
 		"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)",
 		uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID,
 	)
@@ -295,6 +385,120 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Zero(t, got.IssuedCouponCount)
 			})
 		})
+
+		t.Run("ゲスト・退会済み・期限切れ・別の商品が混ざっても、カート数と受給者を条件どおりに分ける", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "cs_mixed_product")
+				active := uuidtestkit.NewTestFromSalt(t, "cs_mixed_active")
+				withdrawn := uuidtestkit.NewTestFromSalt(t, "cs_mixed_withdrawn")
+				expired := uuidtestkit.NewTestFromSalt(t, "cs_mixed_expired")
+				otherProductID := uuidtestkit.NewTestFromSalt(t, "cs_mixed_other_product")
+				otherOwner := uuidtestkit.NewTestFromSalt(t, "cs_mixed_other_owner")
+				expiredCart := uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_expired")
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertRecipientUser(ctx, t, drv, active, false)
+				insertRecipientUser(ctx, t, drv, withdrawn, true)
+				insertRecipientUser(ctx, t, drv, expired, false)
+				insertDiscontinuedProduct(ctx, t, drv, otherProductID)
+				insertRecipientUser(ctx, t, drv, otherOwner, false)
+				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_other"), otherProductID, &otherOwner)
+				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_guest"), productID, nil)
+				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_withdrawn"), productID, &withdrawn)
+				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_active"), productID, &active)
+				insertCartWithItem(ctx, t, drv, expiredCart, productID, &expired)
+				params := newIssueParams(t, productID)
+				setCartExpiry(ctx, t, drv, expiredCart, params.IssuedAt.Add(-time.Microsecond))
+
+				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(3), got.AffectedCartCount)
+				assert.Equal(t, int64(1), got.AffectedUserCount)
+				assert.Equal(t, int64(1), got.IssuedCouponCount)
+				rows, err := drv.Query(ctx,
+					"SELECT user_id FROM coupons WHERE scope_target_id = $1", *params.Scope.TargetID())
+				require.NoError(t, err)
+				owners, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+				require.NoError(t, err)
+				assert.Equal(t, []uuid.UUID{active}, owners)
+			})
+		})
+
+		t.Run("期限切れのカートしか無ければ、影響件数も発行も0になる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "cs_expired_product")
+				userID := uuidtestkit.NewTestFromSalt(t, "cs_expired_user")
+				cartID := uuidtestkit.NewTestFromSalt(t, "cs_expired_cart")
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertRecipientUser(ctx, t, drv, userID, false)
+				insertCartWithItem(ctx, t, drv, cartID, productID, &userID)
+				params := newIssueParams(t, productID)
+				setCartExpiry(ctx, t, drv, cartID, params.IssuedAt.Add(-time.Microsecond))
+
+				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+				assert.Equal(t, 0, countCoupons(ctx, t, drv, *params.Scope.TargetID()))
+			})
+		})
+
+		t.Run("期限ちょうどのカートの所有者には発行する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "cs_edge_product")
+				userID := uuidtestkit.NewTestFromSalt(t, "cs_edge_user")
+				cartID := uuidtestkit.NewTestFromSalt(t, "cs_edge_cart")
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertRecipientUser(ctx, t, drv, userID, false)
+				insertCartWithItem(ctx, t, drv, cartID, productID, &userID)
+				params := newIssueParams(t, productID)
+				setCartExpiry(ctx, t, drv, cartID, params.IssuedAt)
+
+				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), got.AffectedCartCount)
+				assert.Equal(t, int64(1), got.IssuedCouponCount)
+			})
+		})
+
+		t.Run("問い合わせの間に明細が増えても受給者数はカート数を上回らない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+
+			productID := uuidtestkit.NewTestFromSalt(t, "cs_race_product")
+			userID := uuidtestkit.NewTestFromSalt(t, "cs_race_user")
+			cartID := uuidtestkit.NewTestFromSalt(t, "cs_race_cart")
+			commitRecipientCart(ctx, t, testDB, productID, userID, cartID)
+			params := newIssueParams(t, productID)
+			addItem := sync.OnceFunc(func() { insertCartItem(ctx, t, testDB, cartID, productID) })
+			racing := &commandService{
+				db:     &interleavingDB{DatabaseDriver: testDB, interleave: addItem},
+				tracer: observability.NewMockInfraLayerTracer(t),
+			}
+
+			got, err := racing.IssueDiscontinuationCoupons(ctx, params)
+			require.NoError(t, err)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+
+			addItem()
+			reread, err := svc.IssueDiscontinuationCoupons(ctx, params)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), reread.AffectedCartCount)
+			assert.Equal(t, int64(1), reread.IssuedCouponCount)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -311,6 +515,30 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("クーポンの挿入が失敗したときもErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			setupCtx, cancelSetup := context.WithTimeout(t.Context(), time.Minute)
+			defer cancelSetup()
+
+			productID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_product")
+			userID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_user")
+			cartID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_cart")
+			commitRecipientCart(setupCtx, t, testDB, productID, userID, cartID)
+			insertCartItem(setupCtx, t, testDB, cartID, productID)
+
+			ctx, cancel := context.WithCancel(setupCtx)
+			defer cancel()
+			interrupted := &interleavingDB{DatabaseDriver: testDB, interleave: cancel}
+			canceling := &commandService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
+
+			_, err := canceling.IssueDiscontinuationCoupons(ctx, newIssueParams(t, productID))
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, 2, interrupted.queries)
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {

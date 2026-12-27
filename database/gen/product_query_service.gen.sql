@@ -1,13 +1,19 @@
 
--- === source: database/dml/query_service/product/count_discontinue_impact_carts.sql ===
--- name: CountDiscontinueImpactCarts :one
--- 廃番の影響を受けるカートの件数を返す。ゲストのカートも数える。
--- 実行側の CountDiscontinueAffectedCarts と同じ条件を持つ。片方だけを変えてはならない
--- （見積もりと実行が食い違うと、押す前に見せた数字の意味が失われる）。
--- 見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
-SELECT COUNT(*)
+-- === source: database/dml/query_service/product/count_discontinue_impact_carts_and_users.sql ===
+-- name: CountDiscontinueImpactCartsAndUsers :one
+-- 廃番の影響を受けるカートの件数と、クーポンの受給対象になる確定済みユーザーの数を返す。
+-- 1 文で数えるのは、2 つの件数を同じ時点の明細から求めるため。分けると、間に入った明細で受給者数が
+-- カート数を上回り得る。
+-- 実行側の SelectDiscontinueAffectedCarts と同じ条件を持つ。片方だけを変えてはならない。
+-- 期限切れを決めるのは Cart.IsExpired で、expires_at の条件はその否定の実行形である。
+SELECT
+    COUNT(*) AS affected_cart_count,
+    COUNT(u.id) AS affected_user_count
 FROM cart_items AS ci
-WHERE ci.product_id = sqlc.arg('product_id');
+INNER JOIN carts AS c ON ci.cart_id = c.id
+LEFT JOIN users AS u ON c.user_id = u.id AND u.deleted_at IS NULL
+WHERE ci.product_id = sqlc.arg('product_id')
+    AND c.expires_at >= sqlc.arg('now');
 
 -- === source: database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql ===
 -- name: CountDiscontinueImpactInProgressPurchases :one
@@ -21,18 +27,6 @@ INNER JOIN purchase_details AS pd ON p.id = pd.purchase_id
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 WHERE pd.product_id = sqlc.arg('product_id')
     AND NOT (ps.code = ANY(sqlc.arg('terminal_status_codes')::SMALLINT[]));
-
--- === source: database/dml/query_service/product/count_discontinue_impact_users.sql ===
--- name: CountDiscontinueImpactUsers :one
--- クーポンの受給対象になる確定済みユーザーの数を返す。
--- 実行側の SelectDiscontinueCouponRecipients と同じ条件を持つ。片方だけを変えてはならない。
--- 除外対象と見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
-SELECT COUNT(DISTINCT c.user_id)
-FROM cart_items AS ci
-INNER JOIN carts AS c ON ci.cart_id = c.id
-INNER JOIN users AS u ON c.user_id = u.id
-WHERE ci.product_id = sqlc.arg('product_id')
-    AND u.deleted_at IS NULL;
 
 -- === source: database/dml/query_service/product/select_existing_image_paths.sql ===
 -- name: ListExistingProductImagePaths :many
