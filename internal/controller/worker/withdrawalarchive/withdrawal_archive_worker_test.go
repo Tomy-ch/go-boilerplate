@@ -10,7 +10,7 @@ import (
 	"go-boilerplate/internal/observability"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
-	mock_user "go-boilerplate/internal/usecase/user/mock"
+	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 )
 
 // newWorkerUnderTest は、mock を差した worker と、注入した broker adapter を返します。
@@ -23,7 +23,7 @@ func newWorkerUnderTest(t *testing.T) (workerbd.Worker, workerbd.Consumer, worke
 	w := New(
 		consumer,
 		failure,
-		mock_user.NewMockArchiveUsecase(ctrl),
+		mock_withdrawal.NewMockUsecase(ctrl),
 		observability.NewNoopTracerFactory(t),
 		logging.NewTestLogger(t),
 	)
@@ -115,7 +115,7 @@ func Test_workerImpl_FailureHandler(t *testing.T) {
 			w := New(
 				mock_worker.NewMockConsumer(ctrl),
 				nil,
-				mock_user.NewMockArchiveUsecase(ctrl),
+				mock_withdrawal.NewMockUsecase(ctrl),
 				observability.NewNoopTracerFactory(t),
 				logging.NewTestLogger(t),
 			)

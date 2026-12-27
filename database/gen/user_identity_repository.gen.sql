@@ -1,4 +1,11 @@
 
+-- === source: database/dml/repository/user_identity/find_subjects_by_user_id.sql ===
+-- name: FindSubjectsByUserID :many
+SELECT DISTINCT ui.subject
+FROM user_identities AS ui
+WHERE ui.user_id = sqlc.arg('user_id_param')
+ORDER BY ui.subject;
+
 -- === source: database/dml/repository/user_identity/insert_user_identity.sql ===
 -- name: CreateUserIdentity :exec
 INSERT INTO user_identities (

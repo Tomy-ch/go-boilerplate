@@ -368,7 +368,7 @@ steps:
       - purchase_repository.FindStatusesByUserID で購入のステータスを取得し、membership.EnsureWithdrawable で退会可否を判定する。進行中の購入が残っていれば Conflict で拒否（論理削除もイベントも残さない）
       - user.MarkAsDeleted で deletedAt を設定（ドメイン不変条件として既削除なら ErrAlreadyDeleted を返すが、LockByID フィルタにより通常経路では到達しない防御的チェック）
       - user_repository.Update で永続化（論理削除）
-      - event.BuildWithdrawn で自己完結スナップショットを構築し、outbox_emit.Emit で user.withdrawn.v1 を発行（退会に伴う関連データの後始末は受信側の結果整合に委ねる）
+      - event.BuildWithdrawn で自己完結スナップショットを構築し、outbox_emit.Emit で user.withdrawn.v1 を発行（証跡の保存と、購読の権利の失効のやり直しは、受信側の結果整合に委ねる）
 calls:
   - authorizer.Authorize
   - tx_manager.Do
@@ -396,7 +396,16 @@ errors:
 
 不変条件は入口で閉じているため、**退会側に補償処理は置かない**。`user.withdrawn.v1` の consumer が残った
 進行中購入をキャンセルする設計も考えられるが、閉じた不変条件のもとでは対象が存在しない。既存 consumer
-（`internal/controller/worker/withdrawalarchive`）はアーカイブの責務のみを持ち、キャンセルの責務は負わない。
+（`internal/controller/worker/withdrawalarchive`）は購読の権利の失効とアーカイブの責務を持ち、キャンセルの責務は負わない。
+
+**退会した利用者の購読の権利は、退会の確定の直後と、退会イベントの受信側の両方で失効させる。** 失効させるのは
+[`docs/spec/usecase/inquiry.md`](./inquiry.md) の `RevokeStreamAccess` で、`DeleteUser` は呼ばない。両者を束ねるのは
+`internal/usecase/withdrawal` で、退会 API は `DeleteUser` ではなくこちらを呼ぶ。
+
+- 直後の失効は、`DeleteUser` が成功した後にだけ行う。最長 5 秒で打ち切り、要求の取り消しでは止めない。失敗しても退会は
+  成立したままで、応答は変えず、対象のユーザー ID と原因をエラーとして記録する。
+- 受信側は、直後の成否を知らないので毎回失効させる。失効と証跡の保存は、片方が失敗してももう片方を試し、どちらかが
+  失敗していれば再配送でやり直す。
 
 ### PurgeDeleted（PurgeUsecase）
 

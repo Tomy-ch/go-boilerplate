@@ -2,10 +2,24 @@
 
 outbox 経路の**消費側**を一通り動かして見せる実例です。ユーザーが退会すると、outbox が同一トランザ
 クションで `user.withdrawn.v1` を emit し、relay がそれを broker へ publish し、この worker が消費して
-退会証跡をオブジェクトストレージへ書き出します。
+問い合わせの stream を購読する権利を失効させ、退会証跡をオブジェクトストレージへ書き出します。この 2 つは
+`withdrawal.Usecase.CompleteWithdrawal` の 1 回の呼び出しで行います。
 
 削除可能なサンプル一式の一部です。`make setup-remove-sample-api` はこのパッケージと、ここへ到達する
 2 行の登録を削除し、`provideWorkers()` を再び空へ戻します。
+
+## なぜ配送のたびに失効させるのか
+
+API は退会の commit の直後にも失効させますが、それはベストエフォートです。数秒で打ち切り、失敗しても退会は
+失敗にしません。成功したかどうかはイベントに載らないので、この worker は毎回あらためて失効させます。2 回
+失効させても害はありません。
+
+2 つの処理は独立しています。片方が失敗しても、配送のたびに両方を試します。両方が成功するか broker が諦める
+まで、メッセージは再配送されます。
+
+そのため、この worker には `REALTIME_TOPIC` と Realtime の DynamoDB / SNS の設定が要り、topic が空なら起動に
+失敗します。必要な権限は [realtime-delivery](../../../../docs/design/realtime-delivery.ja.md) の「最小 IAM」に
+あります。
 
 ## 何を証跡として残すか、なぜそれなのか
 
@@ -22,7 +36,8 @@ purge の対象になるような個人情報を含みません。
 
 at-least-once 配信である以上、この Handler は 1 回の退会に対して 2 回走ることがあります。再実行を
 検出するのではなく、**操作自体を冪等に**しています。キーはユーザー ID だけから決まり、本文は payload を
-加工しないため、2 回目の実行は同一のバイト列で上書きします。
+加工しないため、2 回目の実行は同一のバイト列で上書きします。失効も同じく冪等で、繰り返しても失効の記録が
+延びるだけです。
 
 だからここでは冪等性ストアを参照しません。HTTP の idempotency サブシステムは HTTP レスポンスの
 再生のために作られており、そのレコードは method / path / レスポンスステータスを持ちます。ここで
@@ -38,7 +53,7 @@ at-least-once 配信である以上、この Handler は 1 回の退会に対し
 それ以外には成功を返します — engine がそれを ack し、メッセージはキューから消えます。他人のイベントを
 永久失敗として扱うと、購入イベントが軒並み DLQ へ送られます。`event_type` 属性を持たないメッセージも
 同じ扱いにするため、属性が存在する前に publish されたメッセージが DLQ を埋めることもありません。その代わり、`event_type` を
-付けずに DLQ から戻した退会イベントは、証跡が書かれないまま ack されます。
+付けずに DLQ から戻した退会イベントは、権利の失効も証跡の保存もされないまま ack されます。
 [Dead-letter / redrive](../../../infrastructure/queue/sqs/README.ja.md#dead-letter--redrive) を参照してください。
 
 これが成立するのは、サンプルが `gobp-events` の唯一の consumer だからです。1 つのキューに複数の
@@ -49,10 +64,10 @@ consumer がいるデプロイでは、代わりにサブスクリプション�
 
 | 状況 | 分類 | 効果 |
 | --- | --- | --- |
-| 他種別 / `event_type` 欠落 | 成功 | ack され、証跡は書かれない |
+| 他種別 / `event_type` 欠落 | 成功 | ack され、失効も証跡の保存もしない |
 | payload を復元できない | `ErrPermanent` | DLQ へ退避してから ack |
-| ユースケースが入力を拒否（`ErrValidation`） | `ErrPermanent` | DLQ へ退避してから ack |
-| ストレージが利用不能 | 未分類 | engine 既定（retryable）→ backoff 付きで再配送 |
+| ユースケースが入力を拒否（`ErrInvalidWithdrawal`） | `ErrPermanent` | DLQ へ退避してから ack |
+| 失効か保存の片方、または両方が失敗 | 未分類 | engine 既定（retryable）→ backoff 付きで再配送 |
 
 なお broker 側にも redrive policy があり（`docker/elasticmq/elasticmq.conf` の
 `maxReceiveCount = 5`）、*retryable* な理由で失敗し続けたメッセージも受信回数を使い切れば DLQ へ

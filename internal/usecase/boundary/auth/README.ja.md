@@ -35,6 +35,13 @@
 - 該当するアイデンティティが無い場合は `ErrIdentityNotFound`、解決したユーザーが利用不可（例: 論理削除済み）の場合は `ErrUserUnavailable`（いずれも fail-closed）
 - 認証成功後に適用されるため、トークン検証の関心事（`Authenticator`）はユーザー検索から独立したままになります
 
+## SubjectFinder の詳細
+
+`SubjectFinder` は逆向きで、内部ユーザーから、結び付いた subject を引きます。仕組みの側が subject をキーにしていて、呼び出し側が内部ユーザーしか知らないとき（ユーザーの stream の購読の権利を失効させるときなど）に usecase が使います。
+
+- `FindSubjectsByUserID(ctx, uuid.UUID) ([]string, error)` — すべての issuer の subject を重複なしで返す。結び付きが無ければ空
+- ユーザーが利用可能かどうかは見ないので、退会の後も答える
+
 ## エラー
 
 |エラー|説明|

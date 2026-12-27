@@ -28,6 +28,7 @@ func WorkerModule() fx.Option {
 			// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
 			provideWithdrawalArchiveQueueStats, // sample-api:line
 		),
+		RealtimeRevocationModule(), // sample-api:line
 		fx.Provide(
 			observability.NewWorkerMetrics,
 			diworker.ProvideEngine,

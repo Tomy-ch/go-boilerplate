@@ -13,7 +13,7 @@ import (
 	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
-	mock_user "go-boilerplate/internal/usecase/user/mock"
+	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 )
 
 const (
@@ -137,7 +137,7 @@ func Test_provideWithdrawalArchiveWorker(t *testing.T) {
 
 			got := provideWithdrawalArchiveWorker(
 				newWithdrawalArchiveQueueForTest(t),
-				mock_user.NewMockArchiveUsecase(gomock.NewController(t)),
+				mock_withdrawal.NewMockUsecase(gomock.NewController(t)),
 				observability.NewNoopTracerFactory(t),
 				logging.NewTestLogger(t),
 			)
@@ -165,7 +165,7 @@ func Test_provideWithdrawalArchiveWorker(t *testing.T) {
 
 			got := provideWithdrawalArchiveWorker(
 				queue,
-				mock_user.NewMockArchiveUsecase(gomock.NewController(t)),
+				mock_withdrawal.NewMockUsecase(gomock.NewController(t)),
 				observability.NewNoopTracerFactory(t),
 				logging.NewTestLogger(t),
 			)

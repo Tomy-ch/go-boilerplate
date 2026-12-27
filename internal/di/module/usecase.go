@@ -46,6 +46,7 @@ import (
 	userregistrationuc "go-boilerplate/internal/usecase/user/registration" // sample-api:line
 	userroleuc "go-boilerplate/internal/usecase/user/role"                 // sample-api:line
 	"go-boilerplate/internal/usecase/user/search"                          // sample-api:line
+	withdrawaluc "go-boilerplate/internal/usecase/withdrawal"              // sample-api:line
 
 	"go.uber.org/fx"
 )
@@ -174,6 +175,8 @@ func UsecaseModule() fx.Option {
 			provideCouponUsecase, // sample-api:line
 			cartuc.New,
 			provideInquiryUsecase, // sample-api:line
+			inquiryuc.NewRevocation,
+			withdrawaluc.New,
 			checkoutuc.New,
 			purchasesummaryuc.New,
 			dashboarduc.New,
