@@ -500,7 +500,7 @@ jobs:
             echo "not readable"
           fi
 
-          echo "== exceptions in the ZAP log"
+          echo "== error names that appear in the ZAP log"
           if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
             fragments "${work}/zap.log" \
               '\bjava\.lang\.(OutOfMemory|StackOverflow|NoClassDefFound|UnsatisfiedLink|Internal|Linkage)Error\b|\bjava\.net\.(UnknownHost|Connect|Bind|Socket|SocketTimeout)Exception\b|\borg\.hsqldb\.HsqlException\b'
