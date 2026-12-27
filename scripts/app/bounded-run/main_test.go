@@ -80,10 +80,10 @@ func Test_run(t *testing.T) {
 		t.Run("上限を過ぎたら、SIGTERM を無視する孫まで止めて 124 を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got := runToEnd(t.Context(), t, "1s", "sh", "-c", `sh -c "trap '' TERM; sleep 60; sleep 60" & wait`)
+			got := runToEnd(t.Context(), t, "3s", "sh", "-c", `sh -c "trap '' TERM; echo ready; sleep 60; sleep 60" & wait`)
 
 			assert.Equal(t, exitTimeout, got.code)
-			assert.Contains(t, got.output, "FAIL: timed out after 1s: sh -c")
+			assert.Contains(t, got.output, "ready\nFAIL: timed out after 3s: sh -c")
 		})
 
 		t.Run("中断されたら、上限を待たずにコマンドを止めて 1 を返す", func(t *testing.T) {
