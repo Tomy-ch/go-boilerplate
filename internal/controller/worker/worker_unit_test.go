@@ -1365,6 +1365,58 @@ func Test_run_loop(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("受信が終わった後のdrain中に起きた最初のFatalを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				first, second := xerrors.Wrap(apperror.ErrFatal, "first"), xerrors.Wrap(apperror.ErrFatal, "second")
+				results := make(chan error)
+				h := handlerFunc(func(context.Context, bw.Message) error { return <-results })
+				f := testkit.NewFake()
+				f.Enqueue(bw.Message{ID: "a"}, bw.Message{ID: "b"})
+				w := testWorker{name: "w", cons: f, handler: h}
+				r := newRun(newTestEngine(t, baseSettings(), w), w)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan error, 1)
+				go func() { done <- r.loop(ctx) }()
+				synctest.Wait()
+
+				cancel()
+				synctest.Wait() // 受信のループが抜け、drain が処理中の 2 件を待っている
+				results <- first
+				synctest.Wait()
+				results <- second
+
+				require.ErrorIs(t, <-done, first)
+			})
+		})
+
+		t.Run("drainが打ち切られるまでにFatalが無ければnilを返し、未完了のメッセージはAckしていない", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				f := testkit.NewFake()
+				f.Enqueue(bw.Message{ID: "a"})
+				w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
+					<-release
+					return apperror.ErrFatal
+				})}
+				set := baseSettings()
+				r := newRun(newTestEngine(t, set, w), w)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan error, 1)
+				go func() { done <- r.loop(ctx) }()
+				synctest.Wait()
+				cancel()
+				stopped := time.Now()
+
+				require.NoError(t, <-done)
+
+				assert.Equal(t, set.DrainTimeout, time.Since(stopped))
+				assert.Empty(t, f.AckedIDs())
+				close(release)
+			})
+		})
+
 		t.Run("待機の途中でFatalになるとすぐに終わりFatalを返す", func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -1379,6 +1431,41 @@ func Test_run_loop(t *testing.T) {
 
 				assert.Equal(t, 50*ms, time.Since(start))
 				assert.Len(t, *calls, 2)
+			})
+		})
+	})
+}
+
+func Test_run_poll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止を要求されると、処理中のメッセージを待たずに戻る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				f := testkit.NewFake()
+				f.Enqueue(bw.Message{ID: "a"})
+				w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
+					<-release
+					return nil
+				})}
+				r := newRun(newTestEngine(t, baseSettings(), w), w)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() {
+					r.poll(ctx)
+					close(done)
+				}()
+				synctest.Wait()
+
+				cancel()
+				<-done
+
+				assert.Len(t, r.inflight, 1)
+				close(release)
 			})
 		})
 	})

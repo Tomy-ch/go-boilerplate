@@ -54,28 +54,34 @@ func newRun(e *Engine, w worker.Worker) *run {
 	return r
 }
 
-// loop は、poll loop 本体です。ctx 完了 or Fatal で抜け、drain して返ります。
+// loop は、ctx 完了 or Fatal まで受信を続け、drain してから、記録された Fatal を返します。
 func (r *run) loop(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	r.cancel = cancel
 	defer cancel()
-	defer r.drain()
 
+	r.poll(ctx)
+	r.drain()
+	return r.fatalErr()
+}
+
+// poll は、poll loop 本体です。ctx 完了まで受信と dispatch を繰り返します。
+func (r *run) poll(ctx context.Context) {
 	receiveFailures := 0
 	for {
 		r.e.markProgress() // stuck 検出用に進捗時刻を更新
 		n, ok := r.acquire(ctx)
 		if !ok {
-			return r.fatalErr()
+			return
 		}
 		msgs, err := r.consumer.Receive(ctx, n)
 		if err != nil {
 			if ctx.Err() != nil {
-				return r.fatalErr()
+				return
 			}
 			r.onPollError(ctx, err)
 			if !r.waitReceiveBackoff(ctx, receiveFailures) {
-				return r.fatalErr()
+				return
 			}
 			receiveFailures++
 			continue
