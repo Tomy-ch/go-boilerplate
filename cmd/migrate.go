@@ -140,8 +140,6 @@ func openMigrate(src source.Driver, dsn *url.URL) (climigrate.Migrator, error) {
 	return m, nil
 }
 
-// concealDSN は、接続 URL を保持するエラーを、接続 URL を含まない設定エラーに置き換えます。
-// それ以外のエラーは、そのまま返します。
 func concealDSN(err error) error {
 	var (
 		urlErr    *url.Error

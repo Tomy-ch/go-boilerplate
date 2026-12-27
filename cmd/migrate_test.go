@@ -14,13 +14,13 @@ import (
 
 const fakeDBPassword = "fake" + "-db-" + "pass"
 
-func fakeMigrateDSN(host, sslMode string) *url.URL {
+func fakeMigrateDSN(host string) *url.URL {
 	return &url.URL{
 		Scheme:   migrateDatabaseScheme,
 		User:     url.UserPassword("fake-user", fakeDBPassword),
 		Host:     host,
 		Path:     "fake-db",
-		RawQuery: url.Values{"sslmode": {sslMode}}.Encode(),
+		RawQuery: "sslmode=disable",
 	}
 }
 
@@ -47,20 +47,24 @@ func Test_openMigrate(t *testing.T) {
 		t.Run("ホストに空白がありURLとして解釈できなければ接続URLを含まず確かめる設定名を示す", func(t *testing.T) {
 			t.Parallel()
 
-			m, err := openMigrate(nil, fakeMigrateDSN("bad host:5432", "disable"))
+			m, err := openMigrate(nil, fakeMigrateDSN("bad host:5432"))
 			require.ErrorIs(t, err, errInvalidDatabaseURL)
 			requireDSNConcealed(t, err)
-			assert.Contains(t, err.Error(), "DB_HOST")
+			assert.Contains(t, err.Error(), "check DB_HOST and DB_PORT")
 			assert.Nil(t, m)
 		})
 
-		t.Run("SSLモードが不正でpgxが解釈できなければ接続URLを含まず確かめる設定名を示す", func(t *testing.T) {
+		t.Run("ポートが範囲外でpgxが解釈できなければ接続URLを含まず確かめる設定名を示す", func(t *testing.T) {
 			t.Parallel()
 
-			m, err := openMigrate(nil, fakeMigrateDSN("127.0.0.1:5432", "invalid-mode"))
+			m, err := openMigrate(nil, fakeMigrateDSN("127.0.0.1:99999"))
 			require.ErrorIs(t, err, errInvalidDatabaseOptions)
 			requireDSNConcealed(t, err)
+			assert.Contains(t, err.Error(), "DB_HOST")
+			assert.Contains(t, err.Error(), "DB_PORT")
 			assert.Contains(t, err.Error(), "DB_SSL_MODE")
+			assert.Contains(t, err.Error(), "PGSERVICE")
+			assert.Contains(t, err.Error(), "PGSSLROOTCERT")
 			assert.Nil(t, m)
 		})
 	})
@@ -75,7 +79,7 @@ func Test_concealDSN(t *testing.T) {
 		t.Run("包まれたURLの解析エラーは元のエラーをたどれない設定エラーに替える", func(t *testing.T) {
 			t.Parallel()
 
-			dsn := fakeMigrateDSN("bad host:5432", "disable").String()
+			dsn := fakeMigrateDSN("bad host:5432").String()
 			err := concealDSN(xerrors.Wrap(&url.Error{Op: "parse", URL: dsn, Err: xerrors.New("invalid")}, "wrapped"))
 			require.ErrorIs(t, err, errInvalidDatabaseURL)
 			requireDSNConcealed(t, err)
@@ -84,7 +88,7 @@ func Test_concealDSN(t *testing.T) {
 		t.Run("包まれたpgxの設定解析エラーは元のエラーをたどれない設定エラーに替える", func(t *testing.T) {
 			t.Parallel()
 
-			dsn := fakeMigrateDSN("127.0.0.1:5432", "invalid-mode").String()
+			dsn := fakeMigrateDSN("127.0.0.1:99999").String()
 			err := concealDSN(xerrors.Wrap(pgconn.NewParseConfigError(dsn, "invalid", nil), "wrapped"))
 			require.ErrorIs(t, err, errInvalidDatabaseOptions)
 			requireDSNConcealed(t, err)
