@@ -59,6 +59,10 @@ type bootCheck struct {
 	stopTimeout  time.Duration
 }
 
+type exitResult struct {
+	err error
+}
+
 func newBootCheck() bootCheck {
 	return bootCheck{startTimeout: startTimeout, pollInterval: pollInterval, settleTime: settleTime, stopTimeout: stopTimeout}
 }
@@ -117,8 +121,8 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 		return xerrors.Wrap(err, "start relay")
 	}
 
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	exited := make(chan exitResult, 1)
+	go func() { exited <- exitResult{err: cmd.Wait()} }()
 
 	if err := c.waitStarted(logPath, exited); err != nil {
 		if !xerrors.Is(err, errExitedEarly) {
@@ -142,7 +146,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 
 // waitStarted は、起動を終えたログが出て、その後も settleTime の間、停止のログを出さずに動き続けるのを待ちます。
 // その前に exited へ結果が届くか、起動の上限を過ぎた後の読み取りにもログが無ければ、エラーを返します。
-func (c bootCheck) waitStarted(logPath string, exited <-chan error) error {
+func (c bootCheck) waitStarted(logPath string, exited <-chan exitResult) error {
 	deadline := time.After(c.startTimeout)
 
 	for expired := false; !logged(logPath, startedMessage); {
@@ -173,15 +177,15 @@ func (c bootCheck) waitStarted(logPath string, exited <-chan error) error {
 }
 
 // stop は、process に SIGTERM を送って終わるのを待ちます。待つ上限を過ぎたら強制終了します。
-func (c bootCheck) stop(process *os.Process, exited <-chan error) error {
+func (c bootCheck) stop(process *os.Process, exited <-chan exitResult) error {
 	if err := process.Signal(syscall.SIGTERM); err != nil {
 		return xerrors.Wrap(errExitedEarly, err.Error())
 	}
 
 	select {
-	case err := <-exited:
-		if err != nil {
-			return xerrors.Wrap(errStopStatus, err.Error())
+	case result := <-exited:
+		if result.err != nil {
+			return xerrors.Wrap(errStopStatus, result.err.Error())
 		}
 
 		return nil

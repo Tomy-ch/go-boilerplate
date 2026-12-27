@@ -301,7 +301,7 @@ func Test_bootCheck_waitStarted(t *testing.T) {
 			path := logFile(t)
 			require.NoError(t, os.WriteFile(path, []byte("INFO\tApplication started\n"), 0o600))
 
-			require.NoError(t, bootCheck{}.waitStarted(path, make(chan error)))
+			require.NoError(t, bootCheck{}.waitStarted(path, make(chan exitResult)))
 		})
 	})
 
@@ -314,7 +314,7 @@ func Test_bootCheck_waitStarted(t *testing.T) {
 			path := logFile(t)
 			require.NoError(t, os.WriteFile(path, []byte("INFO\tApplication stopped\n"), 0o600))
 
-			require.ErrorIs(t, bootCheck{}.waitStarted(path, make(chan error)), errNeverStarted)
+			require.ErrorIs(t, bootCheck{}.waitStarted(path, make(chan exitResult)), errNeverStarted)
 		})
 	})
 }
@@ -333,7 +333,7 @@ func Test_bootCheck_stop(t *testing.T) {
 			_, err = process.Wait()
 			require.NoError(t, err)
 
-			require.ErrorIs(t, patient().stop(process, make(chan error)), errExitedEarly)
+			require.ErrorIs(t, patient().stop(process, make(chan exitResult)), errExitedEarly)
 		})
 	})
 }
