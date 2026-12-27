@@ -3,7 +3,22 @@ package httpclient
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
 )
+
+const (
+	// unparsableLocationPrefix は、解釈できない Location を受け取った net/http のエラーの文の、値より前の部分です。
+	unparsableLocationPrefix = `failed to parse Location header "`
+	// maskedPassword は、net/http がエラーの URL のパスワードと置き換える文字です。
+	maskedPassword = ":***@"
+	// unredactableURL は、伏せる部分の境目が分からない URL の代わりに使う文字です。
+	unredactableURL = "upstream"
+)
+
+var errUnparsableLocation = xerrors.New("failed to parse Location header")
 
 // spanQueryRedactionKey は、span 記録用に URL から一時退避した機密構成要素を運ぶ ctx キーです。
 type spanQueryRedactionKey struct{}
@@ -18,7 +33,7 @@ type redactedURLParts struct {
 
 // spanURLRedactingRoundTripper は、otelhttp が span の url.full へ記録する URL からクエリ・フラグメントを
 // ctx へ退避して取り除きます（チェーン全体の順序は newHTTPClientTransport を参照）。
-// クエリ・フラグメントは機密になり得るため既定で全除去します（infrastructure/httpclient のエラーメッセージ redaction＝redactURL と同方針）。
+// クエリ・フラグメントは機密になり得るため既定で全除去します（エラーの URL を直す RedactURLError と同方針）。
 // userinfo は otelhttp が url.full 算出時に別途除去するため、ここでは扱いません。
 type spanURLRedactingRoundTripper struct {
 	inner http.RoundTripper
@@ -28,6 +43,32 @@ type spanURLRedactingRoundTripper struct {
 // otelhttp は復元前に url.full を記録済みのため、ここでの復元は span へ影響しません。
 type urlSecretRestoringRoundTripper struct {
 	base http.RoundTripper
+}
+
+// RedactURLError は、err の URL からクエリ・userinfo・フラグメントを除いた新しい *url.Error を返します。
+// Op と原因は同じ値を保ちます。解釈できない Location の値は、原因を固定のエラーに替えて除きます。
+func RedactURLError(err *url.Error) *url.Error {
+	cause := err.Err
+	if cause != nil && strings.HasPrefix(cause.Error(), unparsableLocationPrefix) {
+		cause = errUnparsableLocation
+	}
+	return &url.Error{Op: err.Op, URL: redactURL(err.URL), Err: cause}
+}
+
+// redactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。
+func redactURL(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return unredactableURL
+	}
+	// net/http は userinfo を復号して書き戻すため、名前に区切りの文字があると userinfo として読めない。
+	if parsed.User == nil && strings.Contains(rawURL, maskedPassword) {
+		return unredactableURL
+	}
+	parsed.RawQuery = ""
+	parsed.User = nil
+	parsed.Fragment = ""
+	return parsed.String()
 }
 
 // RoundTrip は、クエリ・フラグメントを ctx へ退避し URL から除去した clone を otelhttp へ渡します。

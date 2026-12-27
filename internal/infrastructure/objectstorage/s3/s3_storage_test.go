@@ -311,6 +311,21 @@ func Test_storage_List(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("接続に失敗しても、接頭辞とカーソルをエラーの文に残さない", func(t *testing.T) {
+			t.Parallel()
+
+			ts, _, _ := newFakeS3(t)
+			s := newStorageWithOutbound(t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(false))
+
+			_, err := s.List(context.Background(), boundary.ListQuery{Prefix: "prefixmark", Cursor: "cursormark"})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), ts.URL+"/"+testBucket)
+			assert.NotContains(t, err.Error(), "prefixmark")
+			assert.NotContains(t, err.Error(), "cursormark")
+			assert.NotContains(t, err.Error(), "continuation-token")
+		})
+
 		t.Run("存在しないバケットの列挙は ErrUnavailable へ正規化する", func(t *testing.T) {
 			t.Parallel()
 

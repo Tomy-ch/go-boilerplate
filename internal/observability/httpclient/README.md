@@ -17,7 +17,7 @@ of that package.
 |---|---|
 |`transport.go`|`HTTPClientTransport` and the order of the transport chain|
 |`propagation.go`|Per-call switch for injecting the trace context|
-|`url_redaction.go`|Keeps the query and the fragment out of the span, not out of the request|
+|`url_redaction.go`|Keeps the query and the fragment out of the span, and those and the userinfo out of the error, not out of the request|
 |`egress_guard.go`|The destination check made at dial time, and the connection pools split by it|
 |`outbound.go`|`OutboundHTTPClient`, the client for external SDKs|
 |`test_kit.go`|Transports for tests|
@@ -55,6 +55,9 @@ that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its o
   the same destination check.
 - A redirect to another host removes the same headers as the client that the AWS SDK uses by default.
   `Test_sensitiveRedirectHeaders` fails when the SDK changes its list.
+- `Do` is the only way to send. The URL in the `*url.Error` it returns has no query, userinfo or
+  fragment (`RedactURLError`). The cause in the error stays the same value, so the SDK decides on
+  retries as before.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
 

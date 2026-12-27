@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"go-boilerplate/internal/apperror"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
@@ -18,9 +17,6 @@ const (
 	statusRedirectMin    = 300
 	statusClientErrorMin = 400
 	statusServerErrorMin = 500
-
-	// unparsableLocationMessage は、解釈できない Location を受け取った net/http のエラーの文の、値より前の部分です。
-	unparsableLocationMessage = "failed to parse Location header"
 )
 
 // ErrDestinationBlocked は、接続先の検査が接続を拒否したことを示すエラーです（ErrUnavailable を内包します）。
@@ -92,31 +88,14 @@ func normalizeTransportError(err error) error {
 }
 
 // redactErrMessage は、エラーメッセージから URL のクエリ等の機密になり得る情報を除去します。
-// *url.Error は完全 URL（クエリ込み）を出力するため、クエリ・userinfo・fragment を除去し scheme/host/path を残します。
-// net/http は、解釈できない Location を内側のエラーの文へそのまま入れるため、その文は固定の文に置き換えます。
+// 除去の規則は otelhttpclient.RedactURLError が持ちます。
 func redactErrMessage(err error) string {
 	var urlErr *url.Error
 	if xerrors.As(err, &urlErr) {
-		cause := urlErr.Err.Error()
-		if strings.HasPrefix(cause, unparsableLocationMessage+` "`) {
-			cause = unparsableLocationMessage
-		}
-		return fmt.Sprintf("%s %s: %s", urlErr.Op, redactURL(urlErr.URL), cause)
+		redacted := otelhttpclient.RedactURLError(urlErr)
+		return fmt.Sprintf("%s %s: %v", redacted.Op, redacted.URL, redacted.Err)
 	}
 	return err.Error()
-}
-
-// redactURL は、URL から機密になり得るクエリ・userinfo・fragment のみを除去し、
-// 診断に有用な scheme/host/path は残します。パース不能時のみ "upstream" を返します。
-func redactURL(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return "upstream"
-	}
-	parsed.RawQuery = ""
-	parsed.User = nil
-	parsed.Fragment = ""
-	return parsed.String()
 }
 
 // statusClass は、ステータスコードを metrics ラベル用のクラス文字列に変換します。

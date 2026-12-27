@@ -2,8 +2,10 @@ package httpclient
 
 import (
 	"net/http"
+	"net/url"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/xerrors"
 
 	"go.opentelemetry.io/otel/trace/noop"
 )
@@ -26,8 +28,9 @@ var sensitiveRedirectHeaders = []string{
 // OutboundHTTPClient は、SSRF ガード付き transport を持つ外部 SDK 向けの HTTP クライアントです。
 // 自前の substrate（infrastructure/httpclient）を通せない SDK へ渡すための型で、素の *http.Client と
 // 取り違えないよう名前を持たせています。
+// 送信の口は Do だけです。*http.Client を公開すると、エラーの URL を直さずに送れてしまいます。
 type OutboundHTTPClient struct {
-	*http.Client
+	client *http.Client
 }
 
 // policyStampingRoundTripper は、通過する全リクエストへ固定の SSRF ガード方針を適用する RoundTripper です。
@@ -46,7 +49,7 @@ type policyStampingRoundTripper struct {
 // 通ってしまいます。link-local（クラウドメタデータ等）の拒否はフラグに依らず常に効きます。
 func NewOutboundHTTPClient(t *HTTPClientTransport, allowPrivateNetwork bool) *OutboundHTTPClient {
 	return &OutboundHTTPClient{
-		Client: &http.Client{
+		client: &http.Client{
 			Transport: policyStampingRoundTripper{
 				inner:               t.RoundTripper(),
 				allowPrivateNetwork: allowPrivateNetwork,
@@ -54,6 +57,16 @@ func NewOutboundHTTPClient(t *HTTPClientTransport, allowPrivateNetwork bool) *Ou
 			CheckRedirect: limitedRedirectForOutbound,
 		},
 	}
+}
+
+// Do は、req を送ります。失敗したときの *url.Error は、RedactURLError を通して返します。
+func (c *OutboundHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	var urlErr *url.Error
+	if xerrors.As(err, &urlErr) {
+		return resp, RedactURLError(urlErr)
+	}
+	return resp, err
 }
 
 // RoundTrip は、方針を ctx へ積んだ clone を内側へ委譲します。

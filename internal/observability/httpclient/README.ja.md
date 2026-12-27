@@ -14,7 +14,7 @@
 |---|---|
 |`transport.go`|`HTTPClientTransport` と、トランスポートのチェーンの順序|
 |`propagation.go`|trace context を注入するかの、呼び出し単位の切り替え|
-|`url_redaction.go`|クエリとフラグメントを span に残さない（リクエストからは落とさない）|
+|`url_redaction.go`|クエリとフラグメントを span に、それらと userinfo をエラーに残さない（リクエストからは落とさない）|
 |`egress_guard.go`|dial 時に行う宛先の検査と、それに合わせて分けた接続プール|
 |`outbound.go`|外部 SDK 向けのクライアント `OutboundHTTPClient`|
 |`test_kit.go`|テスト用のトランスポート|
@@ -46,6 +46,7 @@
 - `allowPrivateNetwork` は、このクライアントの全リクエストに適用されます。値の異なるクライアントで、1 つのトランスポートを共有できます。
 - 追従するのは、メソッドと本文を保つ `307` と `308` だけです。ほかの `3xx` と、続けて 10 回目になる転送は、そのまま返します。転送先にも同じ宛先の検査が効きます。
 - 別のホストへの転送では、AWS SDK が既定で使うクライアントと同じヘッダを外します。SDK の一覧が変わると `Test_sensitiveRedirectHeaders` が失敗します。
+- 送信の口は `Do` だけです。返す `*url.Error` の URL には、クエリ・userinfo・フラグメントがありません（`RedactURLError`）。エラーの原因は同じ値のままなので、SDK の再試行の判断は変わりません。
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` は span を出しません。DI グラフを組まない CLI 用です。ガードは有効なままです。
 
 ## テストサポート

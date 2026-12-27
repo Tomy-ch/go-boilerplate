@@ -3,6 +3,7 @@ package sqs
 import (
 	"context"
 	"net"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // staticClientConfig は、資格情報だけをダミーの静的値で埋めた設定を返します。
@@ -142,6 +144,8 @@ func TestNewClient(t *testing.T) {
 
 			require.Error(t, err)
 			assert.False(t, otelhttpclient.IsDestinationBlocked(err))
+			var urlErr *url.Error
+			assert.True(t, xerrors.As(err, &urlErr))
 			assert.Equal(t, retry.DefaultMaxAttempts, attempts)
 		})
 

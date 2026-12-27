@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,6 +43,94 @@ func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 		return nil, c.err
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
+}
+
+func TestRedactURLError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("URL だけを直した新しい値を返し、渡した値は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			original := &url.Error{Op: "Get", URL: "https://api.example.com/rates?mark=querymark", Err: errTestRoundTrip}
+
+			got := RedactURLError(original)
+
+			assert.Equal(t, &url.Error{Op: "Get", URL: "https://api.example.com/rates", Err: errTestRoundTrip}, got)
+			assert.Same(t, errTestRoundTrip, got.Err)
+			assert.Equal(t, "https://api.example.com/rates?mark=querymark", original.URL)
+		})
+
+		t.Run("解釈できない Location の原因は、値を含まない固定のエラーに替える", func(t *testing.T) {
+			t.Parallel()
+
+			got := RedactURLError(&url.Error{
+				Op:  "Get",
+				URL: "https://api.example.com/rates",
+				Err: xerrors.New(`failed to parse Location header "http://example.com/%zz": invalid URL escape`),
+			})
+
+			assert.Equal(t, errUnparsableLocation, got.Err)
+		})
+
+		t.Run("同じ語を途中に含むだけの原因は替えない", func(t *testing.T) {
+			t.Parallel()
+
+			cause := xerrors.New(`malformed: failed to parse Location header "x"`)
+
+			assert.Equal(t, cause, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com", Err: cause}).Err)
+		})
+
+		t.Run("原因の無い値も、そのまま直す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NoError(t, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com"}).Err)
+		})
+	})
+}
+
+func Test_redactURL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("クエリ_userinfo_fragmentを除去しscheme_host_pathを残す", func(t *testing.T) {
+			t.Parallel()
+
+			u := url.URL{
+				Scheme: "https", User: url.UserPassword("usermark", "x"), Host: "api.example.com",
+				Path: "/rates", RawQuery: "mark=querymark", Fragment: "fragmentmark",
+			}
+
+			assert.Equal(t, "https://api.example.com/rates", redactURL(u.String()))
+		})
+
+		t.Run("パスワードを伏せた userinfo も除去する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "https://api.example.com/rates", redactURL("https://usermark:***@api.example.com/rates"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パース不能なURLはupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", redactURL("://not a url\x7f"))
+		})
+
+		t.Run("名前に区切りの文字を含み、userinfo として読めないURLはupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", redactURL("https://user/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redactURL("https://user?mark:***@api.example.com/rates"))
+		})
+	})
 }
 
 func Test_spanURLRedactingRoundTripper_RoundTrip(t *testing.T) {
