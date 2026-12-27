@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-27
 deciders: [maintainers]
 tags: [config]
 ---
@@ -25,8 +25,8 @@ value unclear.
 
 ## Decision
 
-Each subsystem has its own **typed struct** in `internal/config/envspec.go`, and the
-root `Loader` struct embeds all subsystems as named fields with a matching `envPrefix`
+Each subsystem has its own **unexported typed struct** in `internal/config/envspec.go`, and
+the root `Loader` struct embeds all subsystems as named fields with a matching `envPrefix`
 tag. Environment variable names follow `{SUBSYSTEM}_{NAME}` in `UPPER_SNAKE_CASE`.
 
 The root `Loader` in `internal/config/envspec.go` embeds each subsystem as a named
@@ -35,8 +35,8 @@ field with a matching `envPrefix` tag. The illustrative shape is:
 ```go
 // Abbreviated — see internal/config/envspec.go for the definitive list of subsystems.
 type Loader struct {
-    OS     OperatingSystem `envPrefix:"OS_"`
-    Server Server          `envPrefix:"SERVER_"`
+    OS     operatingSystemEnv `envPrefix:"OS_"`
+    Server serverEnv          `envPrefix:"SERVER_"`
     // … one field per subsystem
 }
 ```
@@ -47,9 +47,11 @@ loading flow in `internal/config/README.md`.
 `env.ParseAs[Loader]()` (via `github.com/caarlos0/env/v11`) maps the prefixed
 environment variables into the corresponding typed struct fields automatically.
 
-After loading, `config.New()` converts `Loader` into the internal `Config` type and
-exposes narrowly scoped SubConfig providers (`NewServerConfig`, `NewDatabaseConfig`,
-etc.) so each component receives only the fields it needs.
+After loading, `config.New()` builds the internal `Config` type from `Loader`. A SubConfig
+keeps its subsystem's input struct in an unexported field and its getters read from it; only
+a value that needs conversion, such as the parsed CIDR, is held separately. Narrowly scoped
+SubConfig providers (`NewServerConfig`, `NewDatabaseConfig`, etc.) give each component only
+the fields it needs.
 
 ## Consequences
 
@@ -81,6 +83,13 @@ becomes unnavigable at scale.
 Separate `envspec_*.go` files, one per subsystem, each with its own `ParseAs` call.
 Rejected: multiple parse passes lose the benefit of a single, validated `Loader` and
 require manual aggregation before validation.
+
+### Exported input structs, copied field by field
+
+Export each subsystem's input struct and copy its fields one by one into a separate
+finished struct. Rejected: every setting is written twice, a wrong assignment between two
+fields of the same type compiles, and the exported types widen the package's API although
+nothing outside the package needs them.
 
 ## Notes
 

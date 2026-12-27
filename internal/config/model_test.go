@@ -1036,14 +1036,14 @@ func TestApplicationConfig_IsProductionMode(t *testing.T) {
 		t.Run("本番環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = ProductionMode
+			cfg.app.env.Mode = ProductionMode
 			assert.True(t, cfg.app.IsProductionMode())
 		})
 
 		t.Run("開発環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = DevelopmentMode
+			cfg.app.env.Mode = DevelopmentMode
 			assert.False(t, cfg.app.IsProductionMode())
 		})
 	})
@@ -1056,14 +1056,14 @@ func TestApplicationConfig_IsDevelopmentMode(t *testing.T) {
 		t.Run("開発環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = DevelopmentMode
+			cfg.app.env.Mode = DevelopmentMode
 			assert.True(t, cfg.app.IsDevelopmentMode())
 		})
 
 		t.Run("本番環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = ProductionMode
+			cfg.app.env.Mode = ProductionMode
 			assert.False(t, cfg.app.IsDevelopmentMode())
 		})
 	})
@@ -1119,7 +1119,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("全部otlpなら全て有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "otlp", metricsExporter: "otlp", logsExporter: "otlp"}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "otlp", MetricsExporter: "otlp", LogsExporter: "otlp"}}
 			assert.True(t, o.TracesEnabled())
 			assert.True(t, o.MetricsEnabled())
 			assert.True(t, o.LogsEnabled())
@@ -1128,7 +1128,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("traceのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "otlp", metricsExporter: "", logsExporter: ""}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "otlp", MetricsExporter: "", LogsExporter: ""}}
 			assert.True(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1137,7 +1137,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("metricのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "otlp", logsExporter: ""}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "otlp", LogsExporter: ""}}
 			assert.False(t, o.TracesEnabled())
 			assert.True(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1146,7 +1146,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("logのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "", logsExporter: "otlp"}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "", LogsExporter: "otlp"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.True(t, o.LogsEnabled())
@@ -1155,7 +1155,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("全部空なら無効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "", logsExporter: ""}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "", LogsExporter: ""}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1164,7 +1164,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("noneは無効として扱う", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "none", metricsExporter: "none", logsExporter: "none"}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "none", MetricsExporter: "none", LogsExporter: "none"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1173,7 +1173,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("大文字NONEも無効として扱う", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "NONE", metricsExporter: "None", logsExporter: "nOnE"}
+			o := &ObservabilityConfig{env: observabilityEnv{TracesExporter: "NONE", MetricsExporter: "None", LogsExporter: "nOnE"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())

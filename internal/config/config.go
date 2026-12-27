@@ -43,161 +43,42 @@ func New() (*Config, error) {
 // buildConfig は、入力から Config を組み立てます。入力の検証はしません。
 // 引数が持つスライスとポインタは複製するため、組み立てた後に引数を書き換えても Config は変わりません。
 func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
-	var secure *bool
-	if cfg.SecureCookie.Secure != nil {
-		secure = new(*cfg.SecureCookie.Secure)
+	observability := cfg.Observability
+	observability.TargetStatusCodes = nil
+
+	security := cfg.Security
+	security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
+	security.CIDR = ""
+
+	secureCookie := cfg.SecureCookie
+	if secureCookie.Secure != nil {
+		secureCookie.Secure = new(*secureCookie.Secure)
 	}
+
+	auth := cfg.Auth
+	auth.AllowedAlgorithms = slices.Clone(auth.AllowedAlgorithms)
 
 	return &Config{
 		localSignIn: buildLocalSignInConfig(cfg.LocalSignIn),
-		os: OperatingSystemConfig{
-			timezone: cfg.OS.Timezone,
-		},
-		app: ApplicationConfig{
-			env:             cfg.App.Env,
-			name:            cfg.App.Name,
-			mode:            cfg.App.Mode,
-			logLevel:        cfg.App.LogLevel,
-			shutdownTimeout: cfg.App.ShutdownTimeout,
-		},
-		server: ServerConfig{
-			host:              cfg.Server.Host,
-			port:              cfg.Server.Port,
-			readHeaderTimeout: cfg.Server.ReadHeaderTimeout,
-			readTimeout:       cfg.Server.ReadTimeout,
-			writeTimeout:      cfg.Server.WriteTimeout,
-			idleTimeout:       cfg.Server.IdleTimeout,
-			bodyLimitMB:       cfg.Server.BodyLimitMB,
-			requestTimeout:    cfg.Server.RequestTimeout,
-		},
-		metrics: MetricsConfig{
-			host:     cfg.Metrics.Host,
-			port:     cfg.Metrics.Port,
-			userName: cfg.Metrics.UserName,
-			password: cfg.Metrics.Password,
-		},
+		os:          OperatingSystemConfig{env: cfg.OS},
+		app:         ApplicationConfig{env: cfg.App},
+		server:      ServerConfig{env: cfg.Server},
+		metrics:     MetricsConfig{env: cfg.Metrics},
 		observability: ObservabilityConfig{
-			tracesExporter:      cfg.Observability.TracesExporter,
-			metricsExporter:     cfg.Observability.MetricsExporter,
-			logsExporter:        cfg.Observability.LogsExporter,
-			otlpProtocol:        cfg.Observability.OTLPProtocol,
-			maskedDBQueryArgs:   cfg.Observability.MaskedDBQueryArgs,
+			env:                 observability,
 			targetStatusCodeSet: buildStatusCodeSet(cfg.Observability.TargetStatusCodes),
 		},
-		database: DatabaseConfig{
-			host:                   cfg.Database.Host,
-			port:                   cfg.Database.Port,
-			user:                   cfg.Database.User,
-			password:               cfg.Database.Password,
-			name:                   cfg.Database.Name,
-			sslMode:                cfg.Database.SSLMode,
-			pingTimeout:            cfg.Database.PingTimeout,
-			slowQueryWarnThreshold: cfg.Database.SlowQueryWarnThreshold,
-			statementTimeout:       cfg.Database.StatementTimeout,
-			lockTimeout:            cfg.Database.LockTimeout,
-			txMaxRetries:           cfg.Database.TxMaxRetries,
-			txRetryBaseBackoff:     cfg.Database.TxRetryBaseBackoff,
-			txRetryMaxBackoff:      cfg.Database.TxRetryMaxBackoff,
-		},
-		dbconnection: DBConnectionConfig{
-			maxConns:    cfg.DBConnection.MaxConns,
-			minConns:    cfg.DBConnection.MinConns,
-			maxLifetime: cfg.DBConnection.MaxLifetime,
-			maxIdleTime: cfg.DBConnection.MaxIdleTime,
-		},
-		security: SecurityConfig{
-			allowedOrigins:            slices.Clone(cfg.Security.AllowedOrigins),
-			cidr:                      cloneIPNet(cidr),
-			contentTypeNosniff:        cfg.Security.ContentTypeNosniff,
-			xFrameOptions:             cfg.Security.XFrameOptions,
-			hstsMaxAge:                cfg.Security.HSTSMaxAge,
-			hstsExcludeSubdomains:     cfg.Security.HSTSExcludeSubdomains,
-			hstsPreloadEnabled:        cfg.Security.HSTSPreloadEnabled,
-			referrerPolicy:            cfg.Security.ReferrerPolicy,
-			crossOriginResourcePolicy: cfg.Security.CrossOriginResourcePolicy,
-		},
-		secureCookie: SecureCookieConfig{
-			secure:   secure,
-			sameSite: cfg.SecureCookie.SameSite,
-			domain:   cfg.SecureCookie.Domain,
-		},
-		worker: WorkerConfig{
-			concurrency:               cfg.Worker.Concurrency,
-			maxInFlight:               cfg.Worker.MaxInFlight,
-			batchSize:                 cfg.Worker.BatchSize,
-			extendInterval:            cfg.Worker.ExtendInterval,
-			drainTimeout:              cfg.Worker.DrainTimeout,
-			receiveCountWarnThreshold: cfg.Worker.ReceiveCountWarnThreshold,
-			circuitFailureThreshold:   cfg.Worker.CircuitFailureThreshold,
-			circuitOpenBackoffInitial: cfg.Worker.CircuitOpenBackoffInitial,
-			circuitOpenBackoffMax:     cfg.Worker.CircuitOpenBackoffMax,
-			circuitHalfOpenProbe:      cfg.Worker.CircuitHalfOpenProbe,
-			healthListenAddr:          cfg.Worker.HealthListenAddr,
-			progressStaleAfter:        cfg.Worker.ProgressStaleAfter,
-			nackBackoffInitial:        cfg.Worker.NackBackoffInitial,
-			nackBackoffMax:            cfg.Worker.NackBackoffMax,
-		},
-		consumerQueue: ConsumerQueueConfig{
-			region:            cfg.ConsumerQueue.Region,
-			url:               cfg.ConsumerQueue.URL,
-			dlqURL:            cfg.ConsumerQueue.DLQURL,
-			accessKeyID:       cfg.ConsumerQueue.AccessKeyID,
-			secretAccessKey:   cfg.ConsumerQueue.SecretAccessKey,
-			maxMessages:       cfg.ConsumerQueue.MaxMessages,
-			waitTimeSeconds:   cfg.ConsumerQueue.WaitTimeSeconds,
-			visibilityTimeout: cfg.ConsumerQueue.VisibilityTimeout,
-		},
-		outbox: OutboxConfig{
-			publisher:            cfg.Outbox.Publisher,
-			pollInterval:         cfg.Outbox.PollInterval,
-			errorBackoff:         cfg.Outbox.ErrorBackoff,
-			batchSize:            cfg.Outbox.BatchSize,
-			queueRegion:          cfg.Outbox.QueueRegion,
-			queueURL:             cfg.Outbox.QueueURL,
-			queueAccessKeyID:     cfg.Outbox.QueueAccessKeyID,
-			queueSecretAccessKey: cfg.Outbox.QueueSecretAccessKey,
-		},
-		auth: AuthConfig{
-			issuer:             cfg.Auth.Issuer,
-			audience:           cfg.Auth.Audience,
-			allowedAlgorithms:  slices.Clone(cfg.Auth.AllowedAlgorithms),
-			clockSkew:          cfg.Auth.ClockSkew,
-			jwksCacheTTL:       cfg.Auth.JWKSCacheTTL,
-			discoveryTTL:       cfg.Auth.JWKSDiscoveryTTL,
-			unknownKidCooldown: cfg.Auth.JWKSUnknownKIDCooldown,
-		},
-		objectStorage: ObjectStorageConfig{
-			region:          cfg.ObjectStorage.Region,
-			bucket:          cfg.ObjectStorage.Bucket,
-			accessKeyID:     cfg.ObjectStorage.AccessKeyID,
-			secretAccessKey: cfg.ObjectStorage.SecretAccessKey,
-			usePathStyle:    cfg.ObjectStorage.UsePathStyle,
-			maxUploadBytes:  cfg.ObjectStorage.MaxUploadBytes,
-		},
-		realtime: RealtimeConfig{
-			region:            cfg.Realtime.Region,
-			tableSuffix:       cfg.Realtime.TableSuffix,
-			topic:             cfg.Realtime.Topic,
-			queuePrefix:       cfg.Realtime.QueuePrefix,
-			dlq:               cfg.Realtime.DLQ,
-			accessKeyID:       cfg.Realtime.AccessKeyID,
-			secretAccessKey:   cfg.Realtime.SecretAccessKey,
-			maxConnections:    cfg.Realtime.MaxConnections,
-			replayConcurrency: cfg.Realtime.ReplayConcurrency,
-		},
-		endpoint: EndpointConfig{
-			otlp:           cfg.Endpoint.OTLP,
-			jwks:           cfg.Endpoint.JWKS,
-			objectStorage:  cfg.Endpoint.ObjectStorage,
-			realtime:       cfg.Endpoint.Realtime,
-			realtimePubSub: cfg.Endpoint.RealtimePubSub,
-			outbox:         cfg.Endpoint.Outbox,
-			outboxQueue:    cfg.Endpoint.OutboxQueue,
-			consumerQueue:  cfg.Endpoint.ConsumerQueue,
-			// sample-api:begin
-			exchangeRate: cfg.Endpoint.ExchangeRate,
-			// sample-api:end
-		},
+		database:      DatabaseConfig{env: cfg.Database},
+		dbconnection:  DBConnectionConfig{env: cfg.DBConnection},
+		security:      SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
+		secureCookie:  SecureCookieConfig{env: secureCookie},
+		worker:        WorkerConfig{env: cfg.Worker},
+		consumerQueue: ConsumerQueueConfig{env: cfg.ConsumerQueue},
+		outbox:        OutboxConfig{env: cfg.Outbox},
+		auth:          AuthConfig{env: auth},
+		objectStorage: ObjectStorageConfig{env: cfg.ObjectStorage},
+		realtime:      RealtimeConfig{env: cfg.Realtime},
+		endpoint:      EndpointConfig{env: cfg.Endpoint},
 	}
 }
 
@@ -237,7 +118,7 @@ func validateConfig(cfg Loader) error {
 // validateEmbeddedEnv は、production モードで、バイナリに焼き込まれた env の APP_ENV が非本番なら
 // ErrEmbeddedEnvMismatch を返します。deny 型なので未知の環境ラベルは通し、development モードは検査しません
 // （何を防ぐ検査かは env/README.md「Notes」の Embedded-env provenance guard）。
-func validateEmbeddedEnv(appCfg Application) error {
+func validateEmbeddedEnv(appCfg applicationEnv) error {
 	if appCfg.Mode != ProductionMode {
 		return nil
 	}
@@ -251,7 +132,7 @@ func validateEmbeddedEnv(appCfg Application) error {
 }
 
 // validateApplicationConfig は、アプリケーション設定を検証します。
-func validateApplicationConfig(appCfg Application) error {
+func validateApplicationConfig(appCfg applicationEnv) error {
 	if appCfg.Mode != DevelopmentMode && appCfg.Mode != ProductionMode {
 		return ErrInvalidAppMode
 	}
@@ -272,7 +153,7 @@ func validatePortRange(port int, outOfRangeErr error) error {
 }
 
 // validateServerConfig は、サーバー設定を検証します。
-func validateServerConfig(srvCfg Server) error {
+func validateServerConfig(srvCfg serverEnv) error {
 	if err := validatePortRange(srvCfg.Port, ErrInvalidPortRange); err != nil {
 		return err
 	}
@@ -304,7 +185,7 @@ func validateServerConfig(srvCfg Server) error {
 }
 
 // validateMetricsConfig は、メトリクスサーバーのポート番号が有効範囲内であることを検証します。
-func validateMetricsConfig(metricsCfg Metrics) error {
+func validateMetricsConfig(metricsCfg metricsEnv) error {
 	return validatePortRange(metricsCfg.Port, ErrInvalidMetricsPortRange)
 }
 
@@ -339,7 +220,7 @@ func validateUploadBodyLimit(bodyLimitMB int, maxUploadBytes int64) error {
 }
 
 // validateDatabaseConfig は、データベース設定を検証します。
-func validateDatabaseConfig(dbCfg Database) error {
+func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if err := validatePortRange(dbCfg.Port, ErrInvalidDBPortRange); err != nil {
 		return err
 	}
@@ -353,7 +234,7 @@ func validateDatabaseConfig(dbCfg Database) error {
 }
 
 // validateDBConnectionConfig は、データベース接続設定を検証します。
-func validateDBConnectionConfig(dbConnCfg DBConnection) error {
+func validateDBConnectionConfig(dbConnCfg dbConnectionEnv) error {
 	if dbConnCfg.MinConns > dbConnCfg.MaxConns {
 		return ErrInvalidExceedMaxConns
 	}
@@ -365,7 +246,7 @@ func validateDBConnectionConfig(dbConnCfg DBConnection) error {
 // ワイルドカードの許可オリジンを production モードで拒否するのは、url.Parse がこれを scheme 無しの
 // 相対参照として受理し、下の HTTP 判定にも掛からないためです（env/README.md「Notes」の
 // Wildcard origin guard）。
-func validateSecurityConfig(secCfg Security, appCfg Application) error {
+func validateSecurityConfig(secCfg securityEnv, appCfg applicationEnv) error {
 	if len(secCfg.AllowedOrigins) == 0 {
 		return ErrEmptyAllowedOrigins
 	}
