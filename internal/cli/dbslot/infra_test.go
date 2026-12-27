@@ -32,7 +32,7 @@ func newGuardFixture(t *testing.T) guardFixture {
 	ctrl := gomock.NewController(t)
 	f := guardFixture{
 		admin: mock_dbslot.NewMockDBAdmin(ctrl), comp: mock_dbslot.NewMockCompose(ctrl),
-		root: t.TempDir(), pool: filepath.Join(t.TempDir(), "pool"),
+		root: t.TempDir(), pool: t.TempDir(),
 		out: &bytes.Buffer{}, log: &bytes.Buffer{},
 	}
 	now := func() time.Time { return time.Unix(1_000_000, 0) }
