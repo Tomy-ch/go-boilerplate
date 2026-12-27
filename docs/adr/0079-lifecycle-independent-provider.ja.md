@@ -31,7 +31,7 @@ DI ライフサイクルフックが自然な選択肢となる。
 `*sdktrace.TracerProvider`・`*sdkmetric.MeterProvider`）を返すため、呼び出し元は具体的な
 `Shutdown` メソッドを利用できるが、コンストラクタ自身はシャットダウンフックを登録しない。
 
-`ProviderShutdowner` 型（`shutdown.go`）は DI モジュールが具体的なプロバイダーから
+`ProviderShutdowner` 型（`provider/shutdown.go`）は DI モジュールが具体的なプロバイダーから
 組み立てる OTel 非依存のシャットダウンハンドルを提供する。DI レイヤー
 （`internal/di` 内の `hook.RegisterObservabilityShutdownHooks`）がシャットダウン登録を所有する。
 これにより `internal/observability` は `internal/di/lifecycle` への依存を持たない。
@@ -79,8 +79,8 @@ DI ライフサイクルフックが自然な選択肢となる。
   「プロバイダーはライフサイクルに依存しない — 具体的な SDK プロバイダー（`Shutdown` を
   公開する）を返し、DI フックにシャットダウン登録を委ねることで、`observability` が
   `di/lifecycle` をインポートしない」。
-- 実装: `internal/observability/shutdown.go`（`ProviderShutdowner`）、
-  `internal/observability/provider.go`（`NewTracerProvider`・`NewMeterProvider`・
+- 実装: `internal/observability/provider/shutdown.go`（`ProviderShutdowner`）、
+  `internal/observability/provider/provider.go`（`NewTracerProvider`・`NewMeterProvider`・
   `ProvideTracerProvider`・`ProvideMeterProvider`）、
-  `internal/observability/log_provider.go`（`NewLoggerProvider`）。
+  `internal/observability/provider/log_provider.go`（`NewLoggerProvider`）。
 - 親: [ADR-0075](0075-config-driven-observability-gating.ja.md)。

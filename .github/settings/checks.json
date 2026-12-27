@@ -212,19 +212,6 @@
       ]
     },
     {
-      "name": "egress-check",
-      "workflow": "egress-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/egress.toml",
-        "scripts/workflow/egress/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/egress.mk"
-      ]
-    },
-    {
       "name": "entrypoint-boot-check",
       "workflow": "entrypoint-boot-check.yaml",
       "paths": [
@@ -554,23 +541,6 @@
       }
     },
     {
-      "name": "pin-actions-check",
-      "workflow": "pin-actions-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/workflows/*.yml",
-        ".github/actions/**",
-        ".github/actions-pin.toml",
-        "scripts/toolchain/pin-actions/**",
-        "scripts/lib/ghfiles/**",
-        "scripts/lib/yamlblock/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/pin.mk"
-      ]
-    },
-    {
       "name": "pin-images-check",
       "workflow": "pin-images-check.yaml",
       "paths": [
@@ -842,6 +812,26 @@
         "docker/database/sql/**",
         "go.mod",
         "go.sum"
+      ]
+    },
+    {
+      "name": "workflow-ssot-check",
+      "workflow": "workflow-ssot-check.yaml",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/actions-pin.toml",
+        ".github/egress.toml",
+        "scripts/workflow/egress/**",
+        "scripts/toolchain/pin-actions/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/yamlblock/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
+        ".makefiles/github/egress.mk",
+        ".makefiles/github/pin.mk"
       ]
     },
     {

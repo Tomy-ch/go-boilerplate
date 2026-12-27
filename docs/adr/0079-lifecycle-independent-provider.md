@@ -31,7 +31,7 @@ Provider constructors (`NewTracerProvider`, `NewMeterProvider`, `NewLoggerProvid
 is available to the caller, but the constructors do not register any shutdown hook
 themselves.
 
-The `ProviderShutdowner` type (in `shutdown.go`) provides an otel-agnostic shutdown handle
+The `ProviderShutdowner` type (in `provider/shutdown.go`) provides an otel-agnostic shutdown handle
 that the DI module composes from the concrete providers. The DI layer
 (`hook.RegisterObservabilityShutdownHooks`, in `internal/di`) owns shutdown registration.
 This keeps `internal/observability` free of any `internal/di/lifecycle` dependency.
@@ -80,8 +80,8 @@ exit, producing incomplete traces and metric gaps.
   "the providers are lifecycle-agnostic — they return the concrete SDK providers (which
   expose `Shutdown`) and let the DI hook own shutdown registration, so `observability`
   never imports `di/lifecycle`."
-- Implementation: `internal/observability/shutdown.go` (`ProviderShutdowner`),
-  `internal/observability/provider.go` (`NewTracerProvider`, `NewMeterProvider`,
+- Implementation: `internal/observability/provider/shutdown.go` (`ProviderShutdowner`),
+  `internal/observability/provider/provider.go` (`NewTracerProvider`, `NewMeterProvider`,
   `ProvideTracerProvider`, `ProvideMeterProvider`),
-  `internal/observability/log_provider.go` (`NewLoggerProvider`).
+  `internal/observability/provider/log_provider.go` (`NewLoggerProvider`).
 - Parent: [ADR-0075](0075-config-driven-observability-gating.md).
