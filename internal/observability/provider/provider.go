@@ -1,9 +1,10 @@
-package observability
+package provider
 
 import (
 	"context"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/system"
 	"go-boilerplate/pkg/xerrors"
 
@@ -63,7 +64,7 @@ func NewTracerProvider(
 	tp := sdktrace.NewTracerProvider(opts...)
 
 	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(NewTextMapPropagator())
+	otel.SetTextMapPropagator(observability.NewTextMapPropagator())
 
 	return tp, nil
 }

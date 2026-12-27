@@ -81,12 +81,6 @@ Roles of each component:
 
 |Component|Role|
 |---|---|
-|`NewResource`|Build the OTel resource (service identity) from app config + build info|
-|`NewTracerProvider`|OpenTelemetry tracer provider + context propagator|
-|`NewMeterProvider`|OpenTelemetry meter provider + Go runtime metrics|
-|`NewLoggerProvider` / `NewLogCore`|OTLP log provider + otelzap core bridging `zap` logs (in `log_provider.go`)|
-|`shutdown.go`|`ProviderShutdowner` (otel-agnostic shutdown handle) + `NewProviderShutdowner`, consumed by the DI shutdown hook|
-|`ProvideTracerProvider` / `ProvideMeterProvider`|Adapters exposing the concrete providers as the `trace.TracerProvider` / `metric.MeterProvider` interfaces (in `provider.go`)|
 |`NewPgxTracer`|`otelpgx` tracer for DB spans + metrics, with connection details suppressed (in `pgx_tracer.go`)|
 |`LayerTracer.StartWithLink`|A span whose parent is the caller but whose **link** is the trace carried in a `map[string]string`; for work that happens later and elsewhere than the trace that caused it (SSE delivery, replay)|
 |`propagation.go`|Cross-service / cross-carrier trace propagation (`ExtractFromCarrier` / `InjectTraceContextToCarrier`)|
@@ -95,64 +89,17 @@ Roles of each component:
 |`helper.go`|Read IDs from the span in a Context (`SpanIDFromContext` / `NewTraceExtractor`)|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`provider/`|OTel resource, tracer / meter / logger providers with their OTLP export, and their shutdown handle ([README](provider/README.md))|
 |`httpclient/`|SSRF-guarded, instrumented outbound HTTP transport, and the client for external SDKs ([README](httpclient/README.md))|
 |`metrics/`|OTel meter instruments of each subsystem, and the Prometheus collectors ([README](metrics/README.md))|
 |`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
 ## Provided Features
 
-### 1. NewTracerProvider
+### 1. Providers
 
-Initializes the OpenTelemetry tracer provider.
-
-```go
-func NewTracerProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
-```
-
-Characteristics
-
-- Creates OpenTelemetry TracerProvider with the given resource
-- Registers it with `otel.SetTracerProvider`
-- Registers the W3C `TraceContext` + `Baggage` propagator via `otel.SetTextMapPropagator`
-  (required for cross-service trace continuity)
-- Builds the OTLP `SpanExporter` (batch processor) only when `TracesEnabled()`; otherwise falls back to no-op and skips the batch processor (no goroutine)
-- Uses the SDK default sampler (`ParentBased(AlwaysSample)`); sampling is not currently env-configurable
-- Lifecycle-agnostic: returns the concrete `*sdktrace.TracerProvider` (which exposes `Shutdown`)
-  so the DI layer (`hook.RegisterObservabilityShutdownHooks`) owns the shutdown registration.
-  This keeps the `observability` package free of any `di/lifecycle` dependency.
-
-Used during application DI initialization.
-
-### 1.1 NewResource / NewMeterProvider
-
-```go
-func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
-func NewMeterProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
-```
-
-- `NewResource` builds the shared OTel resource carrying `service.name` /
-  `deployment.environment` / `service.version` / `service.revision` / `service.build_date`
-  from app config + build info.
-- `NewMeterProvider` mirrors `NewTracerProvider`: it registers the meter provider via
-  `otel.SetMeterProvider` and builds its periodic `MetricReader` only when `MetricsEnabled()`.
-  Go **runtime metrics** instrumentation starts only in that case (the no-op fallback skips
-  it). It is likewise lifecycle-agnostic — it returns the concrete `*sdkmetric.MeterProvider`
-  and the DI hook registers its `Shutdown`. Because the shutdown hook depends on the concrete
-  provider, constructing the hook forces the providers to be built.
-
-### 1.2 NewLoggerProvider / NewLogCore (OTLP logs)
-
-```go
-func NewLoggerProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
-func NewLogCore(obsCfg *config.ObservabilityConfig, appCfg *config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
-```
-
-- `NewLoggerProvider` builds an OTLP log exporter (batch processor) only when `LogsEnabled()`;
-  otherwise it returns a resource-only provider with no processor (no goroutine).
-- `NewLogCore` returns an `otelzap` core that bridges the application's `zap` logs to the
-  LoggerProvider so they are exported over OTLP. When `LogsEnabled()` is false it returns
-  `nil`, and `zap` keeps writing to stdout only. This is the third signal alongside traces
-  and metrics — application code does not change; only the exporter toggle does.
+The resource, the three providers, their OTLP destination and their shutdown are in
+[`provider/`](provider/README.md).
 
 ### 2. TracerFactory
 
@@ -255,7 +202,7 @@ Returns the value instrumentation records in the `error.type` attribute for an e
 its own ID, its trace ID and, when it has a parent, the parent's span ID, and the span
 name encodes `layer.package.function`.
 
-Log ↔ trace correlation is provided by the `otelzap` `LogCore` (§1.2): when `LogsEnabled()`,
+Log ↔ trace correlation is provided by the `otelzap` `LogCore` ([`provider/`](provider/README.md)): when `LogsEnabled()`,
 the application's `zap` logs are exported over OTLP with the active trace context attached, so
 logs and spans line up in the backend under the same `trace_id`.
 
@@ -429,8 +376,8 @@ only branches reachable as-is would be tested, and none of these are.
 |File|Function|Uncovered branch|Why exempt|
 |---|---|---|---|
 |`caller.go`|`getCallerFullName`|`runtime.Caller` `!ok` / `runtime.FuncForPC` `nil` guards|Cannot be triggered deterministically without manipulating the runtime stack|
-|`provider.go`|`NewResource`|`resource.Merge` error|Inputs are fixed (default + schemaless) → no schema conflict is possible|
-|`provider.go`|`NewMeterProvider`|`runtime.Start` error|Only fails on instrument-registration failure; not reachable without a faulty provider|
+|`provider/provider.go`|`NewResource`|`resource.Merge` error|Inputs are fixed (default + schemaless) → no schema conflict is possible|
+|`provider/provider.go`|`NewMeterProvider`|`runtime.Start` error|Only fails on instrument-registration failure; not reachable without a faulty provider|
 
 > **Governance:** coverage exceptions are **not added at will**. A new entry may be recorded
 > in this section **only with an appropriate approver's (e.g. architect) sign-off**. The
