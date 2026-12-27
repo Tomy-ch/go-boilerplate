@@ -21,9 +21,8 @@ func TestStartMetricsAndResolveStop(t *testing.T) {
 		t.Run("非本番モードはメトリクスを起動し停止関数を返す", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.App.Mode = config.DevelopmentMode })
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.DevelopmentMode)
 
 			started := false
 			stopFn := func(_ context.Context) {}
@@ -39,9 +38,8 @@ func TestStartMetricsAndResolveStop(t *testing.T) {
 		t.Run("本番モードはメトリクスを起動せずnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.App.Mode = config.ProductionMode })
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.ProductionMode)
 
 			called := false
 			newMetrics := func() (func(), func(context.Context)) {

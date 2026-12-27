@@ -30,11 +30,10 @@ func Test_txManager_Do(t *testing.T) {
 	nonRetryablePgErr := &pgconn.PgError{Code: "23505"} // unique_violation
 
 	// 実 DB を共有する非モック系ケース用のマネージャ。
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
 	dbConnCfg := config.NewDBConnectionConfig(cfg)
 	osCfg := config.NewOperatingSystemConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 
 	db, err := driver.NewDB(dbCfg, osCfg, dbConnCfg)
 	require.NoError(t, err)
@@ -78,13 +77,10 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("1回目のリトライ可能エラー後に2回目の試行でコミットが成功する", func(t *testing.T) {
 			t.Parallel()
 
-			// pgx.Tx のモックが存在しないため Begin を mock で差し替える方式は採れない。
-			// 実 DB を用い fn 内でカウンタにより1回目のみリトライ可能エラーを返す方式とする。
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 
 			realDB, err := driver.NewDB(dbCfg, osCfg, dbConnCfg)
 			require.NoError(t, err)
@@ -265,11 +261,10 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("fnがruntime.Goexitで中断しても接続がリークしない", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 
 			goexitDB, err := driver.NewDB(dbCfg, osCfg, dbConnCfg)
 			require.NoError(t, err)

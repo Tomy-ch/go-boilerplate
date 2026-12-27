@@ -95,10 +95,9 @@ func TestNewMetricsServer(t *testing.T) {
 		t.Run("起動から停止までのライフサイクルがpanicせず完了する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
-			mtcCfg := config.NewMetricsConfig(cfg)
 			// 固定ポートの bind 衝突を避けるため、エフェメラルポート(:0)で待ち受けさせる。
-			mtcCfg.SetMetricsPort(t, 0)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = 0 })
+			mtcCfg := config.NewMetricsConfig(cfg)
 
 			start, end := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 			require.NotNil(t, start)
@@ -138,9 +137,8 @@ func TestNewMetricsServer(t *testing.T) {
 			blockPath := fmt.Sprintf("/__metrics_shutdown_block__%d", metricsBlockPathSeq.Add(1))
 			http.HandleFunc(blockPath, blockingHandler(entered, release))
 
-			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t))
-			port := reservePort(t, mtcCfg.Host())
-			mtcCfg.SetMetricsPort(t, port)
+			port := reservePort(t, config.NewMetricsConfig(config.MockConfigForTest(t)).Host())
+			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
 
 			start, end := NewMetricsServer(mtcCfg, logger)
 			start()

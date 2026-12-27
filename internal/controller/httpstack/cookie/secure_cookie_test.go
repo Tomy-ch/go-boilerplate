@@ -42,9 +42,8 @@ func TestNewSecurityCookie(t *testing.T) {
 
 		t.Run("SameSiteが非許容値の場合はSameSite上書きを行わない", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.SecureCookie.SameSite = "bogus" })
 			scfg := config.NewSecureCookieConfig(cfg)
-			scfg.SetSameSite(t, "bogus")
 			sec := NewSecurityCookie(scfg)
 
 			_, _, attrs, ok := parseSetCookie(sec.RewriteSetCookie("a=1"))
@@ -55,9 +54,8 @@ func TestNewSecurityCookie(t *testing.T) {
 
 		t.Run("Domainが空の場合はDomain上書きを行わない", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.SecureCookie.Domain = "  " })
 			scfg := config.NewSecureCookieConfig(cfg)
-			scfg.SetDomain(t, "  ")
 			sec := NewSecurityCookie(scfg)
 
 			_, _, attrs, ok := parseSetCookie(sec.RewriteSetCookie("a=1"))

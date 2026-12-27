@@ -94,7 +94,7 @@ func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.L
 |`*echo.Echo` / ルータ / `*echo.Context`|実体（`echo.New()` + `httptest`）|
 |後続ハンドラ（`next`）|受け取った内容を記録する / 固定エラーを返すテスト用クロージャ|
 |`logging.Logger`|`logging.NewTestLogger` / `NewObservedTestLogger` — observed エントリ（メッセージ・フィールド）で検証し、整形済みログ文字列では検証しない|
-|`config.*Config`|`config.MockConfigForTest`。ケースに要る値は編集の関数（または `Set*(t, …)` セッタ）で与える|
+|`config.*Config`|`config.MockConfigForTest`。ケースに要る値は編集の関数で与える|
 |パッケージが宣言する協調オブジェクトのインターフェース（例: `redmetrics.Recorder`）|`*/mock/` の生成モック|
 
 戻り値のエラーを検証するときはミドルウェアを直接駆動し（`Middleware(...)(next)(c)`）、実際に書き出されたレスポンス（status / ヘッダ / ボディ）を検証するときは `e.ServeHTTP` 経由で駆動する — レスポンスが commit されるのは実 Echo 経路のみ。oapi-codegen の `StrictMiddleware` スロットに入るミドルウェア（`idempotency`）は `e.Use` ではなくそのシグネチャ経由で駆動する。
@@ -115,7 +115,7 @@ func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.L
 - **運用系パスの除外** — `ops.IsOpsPath` を参照するミドルウェア（`logging` / `redmetrics`、および `oapi/skipper` の skipper）は両側を検証する。運用系パス（`/health`・`/metrics` 等）ではログ／メトリクスが出ず、アプリケーションパスでは出ること。
 - **stream の除外** — タイミングの異なる 2 つの述語なので、別々に検証する。`timeout` が参照するのは `streampath.Is`（path、handler の前）で、`/v1/streams/…` には deadline が付かず、アプリケーションパスには付くこと。`logging` / `redmetrics` が参照するのは `streampath.IsCommittedStream`（レスポンスの content type、handler の後）で、`text/event-stream` として確定したレスポンスにはレスポンスのログもメトリクスも付かず、*同じパス* での拒否には両方とも付くこと。確定した側だけを通すテストは拒否側について何も証明しないが、ticket の総当たりや容量の枯渇が現れるのはその拒否側である。`oapi/skipper` はどちらの述語も**一切**参照してはならない。stream のリクエストを OpenAPI 検証の外へ逃がすことは、その ticket の security scheme を飛ばすことになるため。
 - **`server.ResponseOf` の縮退** — Echo のレスポンスを取り出すミドルウェアは、ライタを unwrap できない場合に単なる素通しへ縮退する。`c.SetResponse(httptest.NewRecorder())` で再現し、失敗もせず何も記録しないことを検証する。この分岐は本番スタック経由では到達しないため、パッケージ単体テストだけが担保となる。
-- **環境依存の分岐** — 設定によって振る舞いが切り替わる場合（`recovery` のスタックサイズ、`ipextractor` の抽出方式）は、config セッタで各モードを網羅する。不明モードのフォールバックも含めること。
+- **環境依存の分岐** — 設定によって振る舞いが切り替わる場合（`recovery` のスタックサイズ、`ipextractor` の抽出方式）は、`MockConfigForTest` の編集の関数で各モードを網羅する。不明モードのフォールバックも含めること。
 
 ### `Before` / `After` フックの観点
 

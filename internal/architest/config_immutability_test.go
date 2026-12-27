@@ -1,0 +1,373 @@
+package architest
+
+import (
+	"bytes"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"text/scanner"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type goToken struct {
+	text string
+	line int
+	col  int
+}
+
+type funcDecl struct {
+	name      string
+	isMethod  bool
+	hasParams bool
+}
+
+// TestConfigHasNoSetter は、config に Set で始まるメソッドと、引数を取る Set で始まる関数が無いことを機械検証する。
+// 非公開の型のメソッドも、別名や埋め込みを通して公開の型から呼べるため、レシーバーの型を問わない。
+func TestConfigHasNoSetter(t *testing.T) {
+	t.Parallel()
+
+	methods := 0
+	var violations []string
+	err := walkProductionGoFiles(filepath.Join(moduleRoot(t), "internal", "config"), func(path string, content []byte) {
+		found, setters := collectConfigSetters(content, path)
+		methods += found
+		violations = append(violations, setters...)
+	})
+	require.NoError(t, err)
+
+	require.NotZero(t, methods, "config のメソッドが 0 件（走査か字句の読み取りを疑う）")
+
+	sort.Strings(violations)
+	assert.Empty(t, violations,
+		"config に Setter がある。テストごとの値は MockConfigForTest の編集の関数で与えること。")
+}
+
+// TestMockConfigIsConfinedToTestSupport は、_test.go 以外で MockConfigForTest を参照するファイルが、
+// testing を import するものに限られることを機械検証する。
+func TestMockConfigIsConfinedToTestSupport(t *testing.T) {
+	t.Parallel()
+
+	users := 0
+	var violations []string
+	for _, root := range moduleSubdirs(t, "cmd", "internal", "pkg", "scripts") {
+		files := 0
+		err := walkProductionGoFiles(root, func(path string, content []byte) {
+			files++
+			found, outside := collectMockConfigOutsideTestSupport(content, path)
+			users += found
+			violations = append(violations, outside...)
+		})
+		require.NoError(t, err)
+		require.NotZero(t, files, "%s の Go ファイルが 0 件（走査を疑う）", root)
+	}
+
+	require.NotZero(t, users, "MockConfigForTest の参照が 0 件（走査か字句の読み取りを疑う）")
+
+	sort.Strings(violations)
+	assert.Empty(t, violations,
+		"production code が MockConfigForTest を使っている。検証を通した設定は config.New から受け取ること。")
+}
+
+func Test_collectConfigSetters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Set で始まるメソッドを、レシーバーの書き方によらず行番号つきで挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			methods, got := collectConfigSetters(goSource(
+				"func (s *ServerConfig) SetPort(port int) { s.port = port }",
+				"func (*ServerConfig) Set(port int) {}",
+				"func (s *serverAlias) Setport(port int) {}",
+				"func (s *ServerConfig[T]) SetHost(host T) {}",
+				"func (",
+				"\ts /* 対象 */ *ServerConfig,",
+				") SetMode(mode string) {}",
+				"func (s *ServerConfig) Port() int { return s.port }",
+			), "config.go")
+
+			assert.Equal(t, 6, methods)
+			assert.Equal(t, []string{
+				"config.go:1: 設定の Setter: func (s *ServerConfig) SetPort(port int) { s.port = port }",
+				"config.go:2: 設定の Setter: func (*ServerConfig) Set(port int) {}",
+				"config.go:3: 設定の Setter: func (s *serverAlias) Setport(port int) {}",
+				"config.go:4: 設定の Setter: func (s *ServerConfig[T]) SetHost(host T) {}",
+				"config.go:5: 設定の Setter: func (",
+			}, got)
+		})
+
+		t.Run("引数を取る Set で始まる関数を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			methods, got := collectConfigSetters(goSource(
+				"func SetServerPort(s *ServerConfig, port int) {}",
+				"func SetValue[T any](s *T) {}",
+			), "config.go")
+
+			assert.Zero(t, methods)
+			assert.Equal(t, []string{
+				"config.go:1: 設定の Setter: func SetServerPort(s *ServerConfig, port int) {}",
+				"config.go:2: 設定の Setter: func SetValue[T any](s *T) {}",
+			}, got)
+		})
+
+		t.Run("引数の無い関数、別の名前、コメントと文字列の中は挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			methods, got := collectConfigSetters(goSource(
+				"func SetUpConfig() (*Config, error) {",
+				"}",
+				"func (s *ServerConfig) TargetSet() bool { return true }",
+				"// func (s *ServerConfig) SetPort(port int) {}",
+				"const sample = `",
+				"func (s *ServerConfig) SetPort(port int) {}",
+				"`",
+			), "config.go")
+
+			assert.Equal(t, 1, methods)
+			assert.Empty(t, got)
+		})
+
+		t.Run("バッククォートのルーンの後にある Setter も挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			_, got := collectConfigSetters(goSource(
+				"const quote = '`'",
+				"func (s *ServerConfig) SetPort(port int) {}",
+			), "config.go")
+
+			assert.Equal(t, []string{
+				"config.go:2: 設定の Setter: func (s *ServerConfig) SetPort(port int) {}",
+			}, got)
+		})
+	})
+}
+
+func Test_collectMockConfigOutsideTestSupport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("testing を import しないファイルは、関数の値としての参照も挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				`import "go-boilerplate/internal/config"`,
+				"var build = config.MockConfigForTest",
+			), "module.go")
+
+			assert.Equal(t, 1, users)
+			assert.Equal(t, []string{
+				"module.go:2: テストの支援ではないファイルの MockConfigForTest: var build = config.MockConfigForTest",
+			}, got)
+		})
+
+		t.Run("testing に似た名前の import と、import ではない文字列は、支援とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				"import (",
+				"\t\"net/http/httptest\"",
+				"\t\"testing/fstest\"",
+				")",
+				"var names = []string{",
+				"\t\"testing\",",
+				"}",
+				"var build = config.MockConfigForTest",
+			), "module.go")
+
+			assert.Equal(t, 1, users)
+			assert.Len(t, got, 1)
+		})
+
+		t.Run("単独の import で testing を読むファイルは挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				`import "testing"`,
+				"var build = config.MockConfigForTest",
+			), "test_kit.go")
+
+			assert.Equal(t, 1, users)
+			assert.Empty(t, got)
+		})
+
+		t.Run("別名の import で testing を読むファイルは挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				`import stdtesting "testing"`,
+				"var build = config.MockConfigForTest",
+			), "test_kit.go")
+
+			assert.Equal(t, 1, users)
+			assert.Empty(t, got)
+		})
+
+		t.Run("raw string の import で testing を読むファイルは挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				"import `testing`",
+				"var build = config.MockConfigForTest",
+			), "test_kit.go")
+
+			assert.Equal(t, 1, users)
+			assert.Empty(t, got)
+		})
+
+		t.Run("まとめた import で testing を読むファイルは、行末のコメントがあっても挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				"import (",
+				"\t\"context\"",
+				"\t\"testing\" // 支援",
+				")",
+				"var build = config.MockConfigForTest",
+			), "test_kit.go")
+
+			assert.Equal(t, 1, users)
+			assert.Empty(t, got)
+		})
+
+		t.Run("宣言、コメント、文字列の中の名前は参照に数えない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				"// MockConfigForTest を使わない。",
+				"func MockConfigForTest() {}",
+				`const name = "MockConfigForTest"`,
+			), "module.go")
+
+			assert.Zero(t, users)
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func goSource(lines ...string) []byte {
+	return []byte(strings.Join(lines, "\n"))
+}
+
+func collectConfigSetters(content []byte, file string) (int, []string) {
+	lines := strings.Split(string(content), "\n")
+	tokens := scanGoTokens(content)
+	methods := 0
+	var setters []string
+	for i, tok := range tokens {
+		if !isTopLevel(tok, "func") {
+			continue
+		}
+		decl := parseFuncDecl(tokens[i+1:])
+		if decl.isMethod {
+			methods++
+		}
+		if strings.HasPrefix(decl.name, "Set") && (decl.isMethod || decl.hasParams) {
+			setters = append(setters, describe(file, tok.line-1, lines[tok.line-1], "設定の Setter"))
+		}
+	}
+	return methods, setters
+}
+
+func collectMockConfigOutsideTestSupport(content []byte, file string) (int, []string) {
+	lines := strings.Split(string(content), "\n")
+	tokens := scanGoTokens(content)
+	var refs []string
+	for i, tok := range tokens {
+		if tok.text == "MockConfigForTest" && tokenText(tokens, i-1) != "func" {
+			refs = append(refs, describe(file, tok.line-1, lines[tok.line-1], "テストの支援ではないファイルの MockConfigForTest"))
+		}
+	}
+	if importsTesting(tokens) {
+		return len(refs), nil
+	}
+	return len(refs), refs
+}
+
+func scanGoTokens(content []byte) []goToken {
+	var s scanner.Scanner
+	s.Init(bytes.NewReader(content))
+	s.Mode = scanner.GoTokens
+	s.Error = func(*scanner.Scanner, string) {}
+
+	var tokens []goToken
+	for r := s.Scan(); r != scanner.EOF; r = s.Scan() {
+		tokens = append(tokens, goToken{text: s.TokenText(), line: s.Line, col: s.Column})
+	}
+	return tokens
+}
+
+// isTopLevel は、tok がパッケージ直下の宣言を始める keyword かを返す。gofmt はそれを必ず行頭に置く。
+func isTopLevel(tok goToken, keyword string) bool {
+	return tok.col == 1 && tok.text == keyword
+}
+
+func parseFuncDecl(rest []goToken) funcDecl {
+	var decl funcDecl
+	if tokenText(rest, 0) == "(" {
+		decl.isMethod = true
+		rest = skipGroup(rest, "(", ")")
+	}
+	decl.name = tokenText(rest, 0)
+	if tokenText(rest, 1) == "[" {
+		rest = skipGroup(rest[1:], "[", "]")
+	} else if len(rest) > 0 {
+		rest = rest[1:]
+	}
+	decl.hasParams = tokenText(rest, 0) == "(" && tokenText(rest, 1) != ")"
+	return decl
+}
+
+func skipGroup(tokens []goToken, open, closing string) []goToken {
+	depth := 0
+	for i, tok := range tokens {
+		switch tok.text {
+		case open:
+			depth++
+		case closing:
+			depth--
+		}
+		if depth == 0 {
+			return tokens[i+1:]
+		}
+	}
+	return nil
+}
+
+func importsTesting(tokens []goToken) bool {
+	for i, tok := range tokens {
+		if !isTopLevel(tok, "import") {
+			continue
+		}
+		if tokenText(tokens, i+1) != "(" {
+			if isTestingPath(tokenText(tokens, i+1)) || isTestingPath(tokenText(tokens, i+2)) {
+				return true
+			}
+			continue
+		}
+		for j := i + 2; j < len(tokens) && tokens[j].text != ")"; j++ {
+			if isTestingPath(tokens[j].text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isTestingPath(literal string) bool {
+	return literal == `"testing"` || literal == "`testing`"
+}
+
+func tokenText(tokens []goToken, i int) string {
+	if i < 0 || i >= len(tokens) {
+		return ""
+	}
+	return tokens[i].text
+}
