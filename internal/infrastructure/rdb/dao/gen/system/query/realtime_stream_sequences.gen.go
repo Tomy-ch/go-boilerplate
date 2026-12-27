@@ -16,7 +16,7 @@ import (
 
 	"gorm.io/plugin/dbresolver"
 
-	"go-boilerplate/internal/infrastructure/rdb/dao/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 )
 
 func newRealtimeStreamSequence(db *gorm.DB, opts ...gen.DOOption) realtimeStreamSequence {

@@ -197,8 +197,8 @@ make db-migrate-up-10 DB=local
 | `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema`・`gen-db-schema`・`gen-dao` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成が読んでいる間は止まります。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
-| `make gen-dao` | `internal/infrastructure/rdb/dao/` の GORM Gen の model と DAO を作り直します。 | `schema-gen-db` を実行し、そのデータベースのすべての表を読みます。migration を足しても、直す一覧はありません。`gen-query` からも実行します。 |
-| `make gen-dao-ci` | Docker を介さず、環境変数が指すデータベースから作り直します。 | CI 用ターゲットです。 |
+| `make gen-dao` | `internal/infrastructure/rdb/dao/gen/` の GORM Gen の model と DAO を作り直します。 | `schema-gen-db` を実行し、そのデータベースのすべての表を読みます。migration を足しても、直す一覧はありません。`gen-query` からも実行します。 |
+| `make gen-dao-ci` | Docker を介さず、`DB_NAME` が指すデータベースから作り直します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | データベースのコラテーションを修正します。 | なし |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。 |
 | `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |

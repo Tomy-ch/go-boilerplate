@@ -18,7 +18,7 @@ import (
 
 	"go-boilerplate/pkg/uuid"
 
-	"go-boilerplate/internal/infrastructure/rdb/dao/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 )
 
 func newProductImage(db *gorm.DB, opts ...gen.DOOption) productImage {

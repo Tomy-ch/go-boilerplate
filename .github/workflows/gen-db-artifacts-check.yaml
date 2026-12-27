@@ -172,6 +172,8 @@ jobs:
         run: |
           export PATH="${PG_BIN_DIR}:${PATH}"
           make dump-schema-ci work-dir="."
+      - name: Remove generated DAO
+        run: find internal/infrastructure/rdb/dao/gen -name '*.gen.go' -delete
       - name: Generate DAO
         run: make gen-dao-ci
       - name: Generate the schema page

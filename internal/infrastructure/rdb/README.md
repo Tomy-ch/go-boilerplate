@@ -111,19 +111,26 @@ See details below.
 
 ## dao
 
-`dao/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Nothing uses them yet: until a data access
+`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Nothing uses them yet: until a data access
 is migrated, it goes through `sqlc`.
 
 |Directory|Tables|
 |---|---|
-|`dao/system/`|The ones the boilerplate itself uses: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
-|`dao/app/`|Every other table. A table added by a migration appears here without further setup|
+|`dao/gen/system/`|The ones the boilerplate itself uses: `idempotency_keys`, `outbox`, `realtime_stream_sequences`|
+|`dao/gen/app/`|Every other table. A table added by a migration appears here without further setup|
 
-The two are separate so that removing every application table leaves `dao/system/` building as it is.
+The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
 
-`make gen-dao` rebuilds both from the migrations. It fails on a column whose type `daogen/` does not map yet: add the
-type to `checkTypes`, and to `pgDataTypes` when the generator's own choice would lose the value. Files other than
-`*.gen.go` are left alone.
+`make gen-dao` rebuilds both from the migrations, reading the `public` schema only. It fails on a column whose type
+`daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes` when the generator's own choice would
+lose the value. It also fails on two tables that would get the same Go name, such as `item` and `items`. A failure
+leaves the previous output as it was. Files other than `*.gen.go` are left alone.
+
+Two properties of the generated models matter to a write:
+
+- A column default in the database is used only when the column is left out with `Omit`. Otherwise the Go zero value is
+  written, so that an explicit zero is never replaced by the default.
+- `created_at` and `updated_at` are not filled in by GORM.
 
 ## driver
 

@@ -16,7 +16,8 @@ const (
 	decimalType = "decimal.Decimal"
 )
 
-// Write は、tables の model と DAO を outDir の下に書きます。同じ名前のファイルは上書きし、ほかは残します。tables の表が無ければ panic します。
+// Write は、tables の model と DAO を outDir の下に書きます。同じ名前のファイルは上書きし、ほかは残します。
+// tables の表が無いか、ファイルを書けなければ panic します。
 func Write(db *gorm.DB, outDir string, tables []string) error {
 	generated, err := generatedColumns(db)
 	if err != nil {
@@ -48,7 +49,6 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	return nil
 }
 
-// generatedColumns は、値を DB が計算する列を、表ごとに返します。
 func generatedColumns(db *gorm.DB) (map[string][]string, error) {
 	var rows []struct{ TableName, ColumnName string }
 	if err := db.Raw(`SELECT table_name, column_name FROM information_schema.columns

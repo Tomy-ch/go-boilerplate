@@ -3,11 +3,13 @@ package daogen
 import (
 	"crypto/rand"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	pkgfs "go-boilerplate/pkg/fs"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +60,24 @@ func newSchema(t *testing.T, ddl string) *gorm.DB {
 	return db
 }
 
+// newDatabase は、ddl を流した一時の DB の設定を返し、終わるときに DB を消します。
+func newDatabase(t *testing.T, ddl string) *config.DatabaseConfig {
+	t.Helper()
+	name := "daogen_" + strings.ToLower(rand.Text())
+	admin, err := open(testDBConfig(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { closeDB(admin) })
+	require.NoError(t, admin.Exec(`CREATE DATABASE "`+name+`" TEMPLATE template0`).Error)
+	t.Cleanup(func() { require.NoError(t, admin.Exec(`DROP DATABASE "`+name+`"`).Error) })
+
+	dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Name = name })
+	db, err := open(dbCfg)
+	require.NoError(t, err)
+	defer closeDB(db)
+	require.NoError(t, db.Exec(ddl).Error)
+	return dbCfg
+}
+
 func writeFile(t *testing.T, dir, name string) {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -96,11 +116,11 @@ func TestRun(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("migration を流した DB から、基盤の表の DAO を作る", func(t *testing.T) {
+		t.Run("設定の DB の既定のスキーマから、DAO を作る", func(t *testing.T) {
 			t.Parallel()
 			dir := newOutputModule(t)
 
-			require.NoError(t, Run(testDBConfig(t), dir))
+			require.NoError(t, Run(newDatabase(t, systemDDL), dir))
 
 			got := outputs(t, filepath.Join(dir, systemDir))
 			for _, name := range []string{"idempotency_keys", "outbox", "realtime_stream_sequences"} {
@@ -219,14 +239,24 @@ func Test_generate(t *testing.T) {
 			requireUntouched(t, newSchema(t, systemDDL+"CREATE TABLE added (at time)"), ErrUnknownType)
 		})
 
-		t.Run("古い生成物を消せなければ、書かずに失敗する", func(t *testing.T) {
+		t.Run("同じ名前になる表があれば、生成先に触れない", func(t *testing.T) {
 			t.Parallel()
+			requireUntouched(t, newSchema(t, systemDDL+"CREATE TABLE item (id bigint); CREATE TABLE items (id bigint)"), ErrNameConflict)
+		})
+
+		t.Run("途中で書けなくなったら、書き終えた分も元に戻す", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, systemDDL+"CREATE TABLE added (id bigint)")
 			dir := newOutputModule(t)
-			writeFile(t, dir, filepath.Join(systemDir, "model", "blocked.gen.go", "inside"))
+			writeFile(t, dir, filepath.Join(systemDir, staleFile))
+			writeFile(t, dir, filepath.Join(appDir, staleFile))
+			writeFile(t, dir, filepath.Join(systemDir, queryPackage))
 
-			require.ErrorContains(t, generate(newSchema(t, systemDDL), dir), "failed to remove a generated file")
+			require.ErrorIs(t, generate(db, dir), ErrGenerate)
 
-			assert.Empty(t, outputs(t, filepath.Join(dir, systemDir, queryPackage)))
+			for _, group := range []string{systemDir, appDir} {
+				assert.Equal(t, map[string]string{staleFile: "package model\n"}, outputs(t, filepath.Join(dir, group)))
+			}
 		})
 	})
 }
@@ -238,8 +268,197 @@ func requireUntouched(t *testing.T, db *gorm.DB, want error) {
 
 	require.ErrorIs(t, generate(db, dir), want)
 
-	assert.Contains(t, outputs(t, filepath.Join(dir, appDir)), staleFile)
+	assert.Equal(t, map[string]string{staleFile: "package model\n"}, outputs(t, filepath.Join(dir, appDir)))
 	assert.Empty(t, outputs(t, filepath.Join(dir, systemDir)))
+}
+
+func Test_replace(t *testing.T) {
+	t.Parallel()
+
+	errWrite := xerrors.New("write failed")
+	groupsOf := func(t *testing.T) (string, map[string][]string) {
+		t.Helper()
+		dir := newOutputModule(t)
+		return dir, map[string][]string{dir: {"a"}}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("古い生成物を消してから書き、書いたものを残す", func(t *testing.T) {
+			t.Parallel()
+			dir, groups := groupsOf(t)
+			require.NoError(t, replace(groups, func(dir string, _ []string) error {
+				assert.NotContains(t, outputs(t, dir), staleFile)
+				writeFile(t, dir, "model/new.gen.go")
+				return nil
+			}))
+			got := outputs(t, dir)
+			assert.Contains(t, got, "model/new.gen.go")
+			assert.NotContains(t, got, staleFile)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書くのに失敗したら、書きかけを消して元に戻す", func(t *testing.T) {
+			t.Parallel()
+			dir, groups := groupsOf(t)
+			before := outputs(t, dir)
+			require.ErrorIs(t, replace(groups, func(dir string, _ []string) error {
+				writeFile(t, dir, "model/new.gen.go")
+				return errWrite
+			}), errWrite)
+			assert.Equal(t, before, outputs(t, dir))
+		})
+
+		t.Run("今の生成物を読めなければ、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir, groups := groupsOf(t)
+			writeFile(t, dir, "model/blocked.gen.go/inside")
+			before := outputs(t, filepath.Join(dir))
+			require.ErrorContains(t, replace(groups, nil), "failed to read a generated file")
+			assert.Equal(t, before, outputs(t, dir))
+		})
+	})
+}
+
+func Test_rewrite(t *testing.T) {
+	t.Parallel()
+
+	errWrite := xerrors.New("write failed")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表があれば、生成物を消してから書く", func(t *testing.T) {
+			t.Parallel()
+			dir := newOutputModule(t)
+			var got []string
+			require.NoError(t, rewrite(dir, []string{"a"}, func(_ string, tables []string) error {
+				assert.NotContains(t, outputs(t, dir), staleFile)
+				got = tables
+				return nil
+			}))
+			assert.Equal(t, []string{"a"}, got)
+		})
+
+		t.Run("表が無ければ、生成物を消すだけにする", func(t *testing.T) {
+			t.Parallel()
+			dir := newOutputModule(t)
+			require.NoError(t, rewrite(dir, nil, nil))
+			assert.NotContains(t, outputs(t, dir), staleFile)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消せなければ、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, rewrite("[", []string{"a"}, nil), "failed to list generated files")
+		})
+
+		t.Run("書くのに失敗したら、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			err := rewrite(newOutputModule(t), []string{"a"}, func(string, []string) error { return errWrite })
+			require.ErrorIs(t, err, errWrite)
+		})
+
+		t.Run("書く途中の panic を、理由の付いたエラーにする", func(t *testing.T) {
+			t.Parallel()
+			err := rewrite(newOutputModule(t), []string{"a"}, func(string, []string) error { panic("disk full") })
+			require.ErrorIs(t, err, ErrGenerate)
+			assert.Contains(t, err.Error(), "disk full")
+		})
+	})
+}
+
+func Test_readGenerated(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成物の内容だけを読む", func(t *testing.T) {
+			t.Parallel()
+			dir := newOutputModule(t)
+			got, err := readGenerated(map[string][]string{dir: nil})
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]byte{filepath.Join(dir, staleFile): []byte("package model\n")}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("探せない名前のディレクトリなら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := readGenerated(map[string][]string{"[": nil})
+			require.ErrorContains(t, err, "failed to list generated files")
+		})
+	})
+}
+
+func Test_restore(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した内容だけの生成物にする", func(t *testing.T) {
+			t.Parallel()
+			dir := newOutputModule(t)
+			old := filepath.Join(dir, "model", "old.gen.go")
+			require.NoError(t, restore(map[string][]string{dir: nil}, map[string][]byte{old: []byte("old")}))
+			assert.Equal(t, map[string]string{"model/old.gen.go": "old", handWrittenFile: "package model\n"}, outputs(t, dir))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消せなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorContains(t, restore(map[string][]string{"[": nil}, nil), "failed to list generated files")
+		})
+
+		t.Run("書けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			missing := filepath.Join(t.TempDir(), "none", "a.gen.go")
+			require.ErrorContains(t, restore(nil, map[string][]byte{missing: nil}), "failed to restore a generated file")
+		})
+	})
+}
+
+func Test_checkNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前が重ならなければ成功する", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkNames(newSchema(t, ""), []string{"items", "users"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("単数形にすると同じ型になる表を、両方挙げる", func(t *testing.T) {
+			t.Parallel()
+			err := checkNames(newSchema(t, ""), []string{"item", "items"})
+			require.ErrorIs(t, err, ErrNameConflict)
+			assert.Contains(t, err.Error(), "item, items")
+		})
+
+		t.Run("集約のファイルと重なる表は使えない", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkNames(newSchema(t, ""), []string{"query"}), ErrNameConflict)
+		})
+	})
 }
 
 func Test_readTables(t *testing.T) {
@@ -278,10 +497,20 @@ func Test_split(t *testing.T) {
 
 		t.Run("基盤の 3 表と、それ以外のすべてに分ける", func(t *testing.T) {
 			t.Parallel()
-			system, app, err := split([]string{"added", "idempotency_keys", "outbox", "realtime_stream_sequences", "users"})
+			got, err := split([]string{"added", "idempotency_keys", "outbox", "realtime_stream_sequences", "users"})
 			require.NoError(t, err)
-			assert.Equal(t, []string{"idempotency_keys", "outbox", "realtime_stream_sequences"}, system)
-			assert.Equal(t, []string{"added", "users"}, app)
+			assert.Equal(t, map[string][]string{
+				systemDir: {"idempotency_keys", "outbox", "realtime_stream_sequences"},
+				appDir:    {"added", "users"},
+			}, got)
+		})
+
+		t.Run("それ以外の表が無くても、その出力先を残す", func(t *testing.T) {
+			t.Parallel()
+			got, err := split([]string{"idempotency_keys", "outbox", "realtime_stream_sequences"})
+			require.NoError(t, err)
+			assert.Contains(t, got, appDir)
+			assert.Empty(t, got[appDir])
 		})
 	})
 
@@ -290,7 +519,7 @@ func Test_split(t *testing.T) {
 
 		t.Run("基盤の表が 1 つでも無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := split([]string{"idempotency_keys", "outbox", "users"})
+			_, err := split([]string{"idempotency_keys", "outbox", "users"})
 			require.ErrorIs(t, err, ErrMissingTable)
 		})
 	})
@@ -319,11 +548,48 @@ func Test_checkTypes(t *testing.T) {
 			assert.Contains(t, err.Error(), "a.at time, a.tags _text")
 		})
 
+		t.Run("組み込みの型と同じ名前の、別の型を通さない", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, "")
+			require.NoError(t, db.Exec(`DO $$ BEGIN
+EXECUTE format('CREATE DOMAIN %I.uuid AS text', current_schema());
+EXECUTE format('CREATE TABLE a (id %I.uuid)', current_schema()); END $$`).Error)
+			require.ErrorIs(t, checkTypes(db, []string{"a"}), ErrUnknownType)
+		})
+
 		t.Run("DB から読めなければ、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, "")
 			closeDB(db)
 			require.ErrorContains(t, checkTypes(db, []string{"a"}), "failed to read column types")
+		})
+	})
+}
+
+func Test_generatedFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("model と query の生成物だけを挙げる", func(t *testing.T) {
+			t.Parallel()
+			dir := newOutputModule(t)
+			writeFile(t, dir, "query/a.gen.go")
+			writeFile(t, dir, "other/a.gen.go")
+			got, err := generatedFiles(dir)
+			require.NoError(t, err)
+			assert.Equal(t, []string{filepath.Join(dir, staleFile), filepath.Join(dir, "query", "a.gen.go")}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("探せない名前のディレクトリなら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := generatedFiles("[")
+			require.ErrorContains(t, err, "failed to list generated files")
 		})
 	})
 }

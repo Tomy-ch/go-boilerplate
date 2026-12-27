@@ -18,7 +18,7 @@ import (
 
 	"go-boilerplate/pkg/uuid"
 
-	"go-boilerplate/internal/infrastructure/rdb/dao/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 )
 
 func newOutbox(db *gorm.DB, opts ...gen.DOOption) outbox {

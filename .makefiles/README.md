@@ -197,8 +197,8 @@ make db-migrate-up-10 DB=local
 | `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema`, `gen-db-schema` and `gen-dao`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
-| `make gen-dao` | Regenerates the GORM Gen models and DAOs under `internal/infrastructure/rdb/dao/`. | Runs `schema-gen-db` and reads every table of that database, so a new migration needs no list to be edited. Also run by `gen-query`. |
-| `make gen-dao-ci` | Regenerates them from the database the environment points to, without Docker. | CI target |
+| `make gen-dao` | Regenerates the GORM Gen models and DAOs under `internal/infrastructure/rdb/dao/gen/`. | Runs `schema-gen-db` and reads every table of that database, so a new migration needs no list to be edited. Also run by `gen-query`. |
+| `make gen-dao-ci` | Regenerates them from the database named by `DB_NAME`, without Docker. | CI target |
 | `make sql-fix-collation` | Fixes database collation. | None |
 | `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target |
 | `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |

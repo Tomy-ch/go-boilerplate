@@ -11,7 +11,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const outDir = "internal/infrastructure/rdb/dao"
+const outDir = "internal/infrastructure/rdb/dao/gen"
 
 // 原因には設定の値が入り得るため、含めません。
 var errConfig = xerrors.New("failed to load database config")

@@ -31,7 +31,7 @@ func Test_run(t *testing.T) {
 
 			assert.Equal(t, 0, code)
 			assert.Equal(t, config.NewDatabaseConfig(config.MockConfigForTest(t)).DBName(), name)
-			assert.Equal(t, "internal/infrastructure/rdb/dao", out)
+			assert.Equal(t, "internal/infrastructure/rdb/dao/gen", out)
 			assert.Empty(t, stderr.String())
 		})
 	})

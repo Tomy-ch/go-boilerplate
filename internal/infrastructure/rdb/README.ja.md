@@ -109,19 +109,26 @@ QueryService は検索用途に特化します。
 
 ## dao
 
-`dao/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。まだどこからも使っていません。
+`dao/gen/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。まだどこからも使っていません。
 移行が済むまで、データアクセスは `sqlc` を通します。
 
 |ディレクトリ|表|
 |---|---|
-|`dao/system/`|基盤が使う表（`idempotency_keys`・`outbox`・`realtime_stream_sequences`）|
-|`dao/app/`|それ以外のすべての表。migration で足した表は、ほかに何もしなくてもここに入る|
+|`dao/gen/system/`|基盤が使う表（`idempotency_keys`・`outbox`・`realtime_stream_sequences`）|
+|`dao/gen/app/`|それ以外のすべての表。migration で足した表は、ほかに何もしなくてもここに入る|
 
-分けているのは、アプリの表をすべて消しても `dao/system/` がそのままビルドできるようにするためです。
+分けているのは、アプリの表をすべて消しても `dao/gen/system/` がそのままビルドできるようにするためです。
 
-`make gen-dao` は、両方を migration から作り直します。`daogen/` がまだ対応付けていない型の列があると失敗します。その型を
-`checkTypes` に足し、生成器に任せると値が落ちる型なら `pgDataTypes` にも足してください。`*.gen.go` でないファイルには
-触れません。
+`make gen-dao` は、両方を migration から作り直します。読むのは `public` スキーマだけです。`daogen/` がまだ対応付けて
+いない型の列があると失敗します。その型を `checkTypes` に足し、生成器に任せると値が落ちる型なら `pgDataTypes` にも足して
+ください。`item` と `items` のように、Go の名前が同じになる表があるときも失敗します。失敗したときは、前の生成物が
+そのまま残ります。`*.gen.go` でないファイルには触れません。
+
+書き込みで気を付ける性質が 2 つあります。
+
+- DB の列の既定値は、`Omit` で列を外したときだけ使われます。外さなければ Go のゼロ値を書きます。明示したゼロが、既定値に
+  置き換わらないようにするためです。
+- `created_at` と `updated_at` を、GORM は埋めません。
 
 ## driver
 

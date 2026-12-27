@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,8 +34,35 @@ func TestWrite(t *testing.T) {
 			assert.ElementsMatch(t, []string{
 				"model/a.gen.go", "query/a.gen.go", "query/query.gen.go", staleFile, handWrittenFile,
 			}, slices.Collect(maps.Keys(got)))
-			assert.Contains(t, got["query/a.gen.go"], "ValuerNumber[uuid.UUID]")
-			assert.Contains(t, got["query/a.gen.go"], "ValuerNumber[decimal.Decimal]")
+		})
+
+		t.Run("値を落とさない型と、DB の決める値に合うタグにする", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, `CREATE TABLE a (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key uuid DEFAULT gen_random_uuid() NOT NULL, amount numeric,
+	small smallint NOT NULL, raw bytea, body jsonb DEFAULT '{}' NOT NULL, created_at timestamptz DEFAULT now() NOT NULL,
+	twice int GENERATED ALWAYS AS (1 + 1) STORED
+)`)
+			dir := newOutputModule(t)
+
+			require.NoError(t, Write(db, dir, []string{"a"}))
+
+			got := outputs(t, dir)
+			for _, want := range []string{
+				`ID int64 ` + "`" + `gorm:"column:id;type:bigint;primaryKey;autoIncrement:true"`,
+				`Key uuid.UUID ` + "`" + `gorm:"column:key;type:uuid;not null"`,
+				`Amount *decimal.Decimal ` + "`" + `gorm:"column:amount;type:numeric"`,
+				`Small int16 ` + "`" + `gorm:"column:small;type:smallint;not null"`,
+				`Raw *[]byte ` + "`" + `gorm:"column:raw;type:bytea"`,
+				`Body string ` + "`" + `gorm:"column:body;type:jsonb;not null"`,
+				`CreatedAt time.Time ` + "`" + `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false"`,
+				`Twice *int32 ` + "`" + `gorm:"column:twice;type:integer;->"`,
+			} {
+				assert.Contains(t, strings.Join(strings.Fields(got["model/a.gen.go"]), " "), want)
+			}
+			query := strings.Join(strings.Fields(got["query/a.gen.go"]), " ")
+			assert.Contains(t, query, "Key field.ValuerNumber[uuid.UUID]")
+			assert.Contains(t, query, "Amount field.ValuerNumber[decimal.Decimal]")
 		})
 	})
 
