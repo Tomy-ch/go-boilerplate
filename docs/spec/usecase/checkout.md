@@ -9,9 +9,9 @@
 購入側は表示通貨も参考換算額も知らない。
 
 checkout は、購入の入力に表示通貨（`DisplayCurrency`）を加えて受け取り、購入の結果に参考換算額（`ReferenceAmount`）を添えて返す。
-為替レートは、表示通貨の指定があり、完了済みの冪等キーの再送でないときだけ、冪等性の保護（`RunOnce`）に入る前に 1 回取る。
+為替レートは、表示通貨の指定があり、冪等キーの事前の確認が応答もエラーも返さなかったときだけ、冪等性の保護（`RunOnce`）に入る前に 1 回取る。
 外部通信の間、トランザクションも冪等キーの行も押さえないためである。レートを取れなくても、要求が打ち切られたか期限が切れた場合を除いて
-購入へ進み、参考換算額だけが nil になる。
+`RunOnce` へ進み、参考換算額だけが nil になる。
 
 ## Interface
 
@@ -57,7 +57,7 @@ output:
 
 ```yaml
 - name: purchase.Usecase                 # CreatePurchase（購入の成立）
-- name: boundary/exchangerate.Gateway    # GetRate（USD → 表示通貨）
+- name: exchangerate.Gateway             # GetRate（USD → 表示通貨）
 - name: idempotency.Deps                 # idempotency.Replay（完了済みの冪等キーの事前の確認）に渡す
 - name: observability.TracerFactory
 ```
@@ -79,9 +79,9 @@ output:
     - "  ⑤ レートがあれば、確定した合計から参考換算額を計算する（外部通信なし）"
     - 購入の結果と参考換算額の組を返す
   calls:
-    - idempotency.Replay
-    - exchangerate_gateway.GetRate
-    - purchase_usecase.CreatePurchase
+    - idempotency.Replay                   # パッケージの関数。idempotency.Deps を渡す
+    - exchangerate.Gateway.GetRate
+    - purchase.Usecase.CreatePurchase
   errors:
     - 完了済みの冪等キーを別の要求に使った → 422（idempotency.ErrKeyReused。①で分かれば為替を呼ばない）
     - レートを取る間に要求が打ち切られた → apperror.ErrCanceled
@@ -89,7 +89,7 @@ output:
     - 冪等キーと購入のエラーはそのまま伝播
 ```
 
-冪等キーの状態によって、レートの扱いと、参考換算額を計算する時が変わる。表示通貨の指定があり、要求が打ち切られていない場合は次のとおり。
+冪等キーの状態によって、レートの扱いと、参考換算額を計算する時が変わる。表示通貨の指定があり、レートを取り終えた時点で要求が打ち切られても期限が切れてもいない場合は次のとおり。
 
 | 状態 | 為替 | 参考換算額 |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ output:
 
 - カートから購入を作る経路は未実装で、採否は決まっていないため、この spec に手順は無い（[`docs/spec/usecase/cart.md`](./cart.md) の Notes）。
 - **表示通貨も「同じ要求」の一部である。** 冪等キーの指紋は、本文だけでなく、操作が宣言するパラメータも対象にする。
-  完了済みのキーの再送で `displayCurrency` の指定の有無が変われば、本文が同じでも 422 になる。
+  同じ認証主体が、保持されている完了済みのキーで再送した時に `displayCurrency` の指定の有無が変われば、本文が同じでも 422 になる。
 - 参考換算額は表示専用で、購入のデータには保存しない。冪等キーがあれば、応答の JSON の一部として冪等ストアに残る。
 - 丸めは half-up で、決済額（切り捨て）とは規則が分かれる。決済額は課金される権威的な値、参考換算額は表示だけの値で、
   目的が異なるためである（[ADR-0038 (two-scale-quantity-model)]）。

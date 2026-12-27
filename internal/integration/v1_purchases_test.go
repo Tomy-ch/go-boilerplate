@@ -309,7 +309,12 @@ func TestV1Purchases_Integration(t *testing.T) {
 			require.Equal(t, http.StatusCreated, first.StatusCode)
 			var firstBody gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(first.Body).Decode(&firstBody))
+			require.Equal(t, "first", firstBody.Code)
 			require.NotNil(t, firstBody.ReferenceAmount)
+			require.Equal(t, "JPY", firstBody.ReferenceAmount.Currency)
+			require.Equal(t, int64(26475), firstBody.ReferenceAmount.Amount)
+			require.Equal(t, "150.5", firstBody.ReferenceAmount.Rate)
+			require.Equal(t, "2026-07-21", firstBody.ReferenceAmount.RateDate)
 
 			replayed := purchaseWithKey(t, store, owner, "", path)
 			require.Equal(t, http.StatusCreated, replayed.StatusCode)

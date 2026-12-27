@@ -237,6 +237,7 @@ func Test_handle(t *testing.T) {
 			fingerprintOf := func(query string, header http.Header) []byte {
 				ec := newEcho(t, "key-abc", true, testSubject)
 				ec.Request().URL.RawQuery = query
+				ec.Request().RequestURI = ec.Request().URL.RequestURI()
 				maps.Copy(ec.Request().Header, header)
 				_, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
 				require.NoError(t, err)
