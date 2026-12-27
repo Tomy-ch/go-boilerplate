@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -290,10 +291,10 @@ func Test_journey_request(t *testing.T) {
 		t.Parallel()
 		t.Run("応答を得られなければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(http.NotFoundHandler())
-			server.Close()
-			status, err := (&journey{baseURL: server.URL}).request(t.Context(), http.MethodGet, "/ready", "")
-			require.ErrorIs(t, err, syscall.ECONNREFUSED)
+			baseURL := apiStub(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+			status, err := (&journey{baseURL: baseURL}).request(t.Context(), http.MethodGet, "/ready", "")
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
 			assert.Zero(t, status)
 		})
 		t.Run("要求を組み立てられなければ失敗する", func(t *testing.T) {
