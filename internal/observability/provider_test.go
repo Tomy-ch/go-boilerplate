@@ -3,7 +3,8 @@ package observability
 import (
 	"context"
 	"io"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -214,63 +215,43 @@ func Test_newSpanExporter(t *testing.T) {
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
 
-		t.Run("grpc 指定で HTTP/2 の接続の先頭を送る", func(t *testing.T) {
+		t.Run("grpc 指定で ENDPOINT_OTLP の宛先へ gRPC の Export を呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			const (
-				http2Preface = "PRI * HTTP/2.0"
-				limit        = 10 * time.Second
-			)
+			received := make(chan []string, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				received <- []string{r.Proto, r.Host, r.URL.Path, r.Header.Get("Content-Type")}
 
-			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = listener.Close() })
-
-			received := make(chan string, 1)
-			go func() {
-				defer close(received)
-
-				conn, acceptErr := listener.Accept()
-				if acceptErr != nil {
-					return
-				}
-				defer func() { _ = conn.Close() }()
-				_ = conn.SetReadDeadline(time.Now().Add(limit))
-
-				head := make([]byte, len(http2Preface))
-				if _, readErr := io.ReadFull(conn, head); readErr == nil {
-					received <- string(head)
-				}
-			}()
+				w.Header().Set("Content-Type", "application/grpc")
+				w.Header().Set("Trailer", "Grpc-Status")
+				_, _ = w.Write(make([]byte, 5))
+				w.Header().Set("Grpc-Status", "0")
+			}))
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetHTTP1(true)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
-			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "http://" + listener.Addr().String() })
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = server.URL })
 
-			exp, err := newSpanExporter(t.Context(), obsCfg, epCfg)
+			exp, err := newSpanExporter(context.Background(), obsCfg, epCfg)
 			require.NoError(t, err)
 
-			tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()), sdktrace.WithBatcher(exp))
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-				defer cancel()
-
-				_ = tp.Shutdown(ctx)
-			})
-
-			_, span := tp.Tracer("test").Start(t.Context(), "op")
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp), sdktrace.WithSampler(sdktrace.AlwaysSample()))
+			_, span := tp.Tracer("test").Start(context.Background(), "op")
 			span.End()
+			require.NoError(t, tp.Shutdown(context.Background()))
 
-			flushCtx, cancelFlush := context.WithTimeout(t.Context(), limit)
-			defer cancelFlush()
-
-			go func() { _ = tp.ForceFlush(flushCtx) }()
-
-			select {
-			case got := <-received:
-				assert.Equal(t, http2Preface, got)
-			case <-flushCtx.Done():
-				assert.Fail(t, "期限までに接続の先頭が届かない")
-			}
+			require.Len(t, received, 1)
+			assert.Equal(t, []string{
+				"HTTP/2.0",
+				server.Listener.Addr().String(),
+				"/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+				"application/grpc",
+			}, <-received)
 		})
 
 		t.Run("途中のパスを残して信号のパスへ送る", func(t *testing.T) {
