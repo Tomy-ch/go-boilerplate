@@ -46,8 +46,9 @@ func realtimeDeps() []fx.Option {
 }
 
 // realtimeRunDeps は、constructor を実際に走らせて value group を集めるための依存です。
-// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため、並列テストと競合する。realtime が要るのは設定 3 つと Logger / TracerFactory / outbound クライアントだけ
-// なので、いずれも test 用の実装を直接差し込む。
+// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため、並列テストと
+// 競合する。realtime が要るのは設定 3 つと Logger / TracerFactory / outbound クライアントだけなので、
+// いずれも test 用の実装を直接差し込む。
 func realtimeRunDeps(t *testing.T) fx.Option {
 	t.Helper()
 
