@@ -191,6 +191,8 @@ fields:
     - 業務語彙で名前を持つ条件はドメインに述語として存在する（docs/rules.md § Domain Layer Constraints）
 ```
 
+`paidAt`・`shippedAt`・`deliveredAt`・`canceledAt` は、`LockByCode` の成功後に採った時刻とする。同じ時計の下では、この 4 つは状態の遷移の順に並ぶ。サーバー間の時計のずれによる前後は保証しない。`orderedAt` は DB の時計で採るため、この 4 つとの前後も保証しない。
+
 ## Domain Service
 
 集合についての問いはどの Purchase 1 件のメソッドにもなり得ないため、購入集約の外の
