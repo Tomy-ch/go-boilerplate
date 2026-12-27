@@ -3,36 +3,17 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 
 on:
   workflow_dispatch:
-  # Mirrors scripts/setup/remove-sample-api/manifest.go, plus what the rebuild reads.
+  # A change to the sample itself does not start this check. The next release note does.
   pull_request:
     paths:
+      - '.github/release/**'
       - '.github/workflows/sample-removal-check.yaml'
-      - 'scripts/app/app-boot-check/**'
-      - '.github/actions/setup-mise/action.yaml'
-      - '.github/actions/setup-postgres/action.yaml'
-      - 'cmd/**.go'
-      - 'internal/**'
-      - 'pkg/**.go'
-      - '*.go'
-      - 'database/**'
-      - 'docker-compose.yaml'
-      - 'docker/tools/**'
-      - '.dockerignore'
-      - 'python/*.txt'
-      - 'docker/database/sql/004-init-extensions-test-db.sql'
-      - 'openapi/**'
-      - 'docs/**'
-      - 'scripts/**'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'go.mod'
-      - 'go.sum'
-      - 'sqlc.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - 'env/.env'
-      - 'env/.env.ci'
-      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read
