@@ -284,7 +284,7 @@ flowchart LR
 | **Store** | outbox テーブルの永続化ポート（`usecase/boundary/outbox`）。`infrastructure/rdb/system_cqrs/outbox` で sqlc gen 上に実装。 |
 | **Publisher** | 送出ポート（`usecase/boundary/publisher`）。HTTP 実装が `ENDPOINT_OUTBOX` へ POST する。 |
 | **status** | 行のライフサイクル列 — 厳密に `pending` / `published` / `dead`（CHECK 制約）。`failed` という status は無く、一時的な理由で失敗した publish は `pending` のまま。 |
-| **attempts / last_error** | publish 試行回数と直近失敗理由。`MarkFailed` が両方を進める。`attempts` は診断のためだけに残り、何かの判定基準ではない。 |
+| **attempts / last_error** | publish 試行回数と直近失敗理由。`MarkFailed` が両方を進める。`attempts` は次のバックオフの長さを決め、診断のためにも残る。行を `dead` にする判定には使わない。 |
 | **next_attempt_at** | その行を再び claim してよくなる時刻。一時失敗のたびに、上限 60 秒の指数バックオフ + full jitter だけ先へ進む。claim 述語は時刻の来ていない行を単に選ばないので、バックオフ中の行はロックもされない。 |
 | **delivery channel** | 行を配送するレーン（`delivery_channel`、`NOT NULL`・既定値なし — `http` / `realtime`）。relay プロセスはちょうど 1 チャネルを捌き、チャネル間で何も共有しない。 |
 | **ordering key / ordering sequence** | 行が属するストリームと、その中の位置（順序を持たないチャネルではいずれも `NULL`）。 |

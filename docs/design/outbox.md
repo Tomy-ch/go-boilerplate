@@ -286,7 +286,7 @@ fields are present; only the arithmetic proves they still agree.
 | **Store** | The persistence port for the outbox table (`usecase/boundary/outbox`). Implemented over sqlc gen in `infrastructure/rdb/system_cqrs/outbox`. |
 | **Publisher** | The send port (`usecase/boundary/publisher`). The HTTP impl POSTs to `ENDPOINT_OUTBOX`. |
 | **status** | The row's lifecycle column — exactly `pending` / `published` / `dead` (CHECK-constrained). There is no `failed` status; a publish that failed for a transient reason stays `pending`. |
-| **attempts / last_error** | Publish try count and latest failure reason. `MarkFailed` advances both; `attempts` is kept for diagnosis only and is the criterion for nothing. |
+| **attempts / last_error** | Publish try count and latest failure reason. `MarkFailed` advances both; `attempts` sets the length of the next backoff and is kept for diagnosis; it never decides that a row becomes `dead`. |
 | **next_attempt_at** | The earliest time a row may be claimed again. A transient failure pushes it out by an exponential backoff with full jitter, capped at 60 s; the claim predicate simply skips a row whose time has not come, so a backed-off row is never locked. |
 | **delivery channel** | The lane a row is delivered on (`delivery_channel`, `NOT NULL`, no default — `http` / `realtime`). One relay process drains exactly one channel; nothing is shared across channels. |
 | **ordering key / ordering sequence** | The stream a row belongs to and its position in it (both `NULL` for channels that do not order). |

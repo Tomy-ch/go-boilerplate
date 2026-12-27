@@ -64,9 +64,10 @@ Everything closes in-process: an `httptest` server for the downstream, an inject
   sleeps real time is flaky by construction and is the anti-pattern this package guards against — a
   deadline case pins the abort using the step clock's advance against `OverallTimeout`, not wall time.
 - **Retry policy is pinned from both sides.** Retried: 5xx / 429 / transport failure, for an idempotent
-  method or one carrying `WithRetry`. Not retried: 4xx, success, context cancellation, a
-  destination the dial guard refused, and a non-idempotent method without an idempotency key.
-  Assertions go through the mapped `apperror` sentinel with `errors.Is`, never a raw status code — that is the contract callers are given.
+  method or one carrying `WithRetry`. Not retried: 4xx other than 429, an unfollowed redirect, a
+  body over `MaxResponseBytes`, success, context cancellation, a destination the dial guard refused,
+  and a non-idempotent method without an idempotency key. Assertions go through the mapped `apperror`
+  sentinel with `errors.Is`, never a raw status code — that is the contract callers are given.
 - **Breaker and budget are pinned per state transition**, not by timing: closed → open on sustained
   faults, open → half-open, half-open → closed / open, and the token bucket's consume / refill
   arithmetic. Each transition is its own subject with its own test.
