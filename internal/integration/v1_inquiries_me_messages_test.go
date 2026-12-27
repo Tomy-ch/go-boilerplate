@@ -57,6 +57,7 @@ func TestV1InquiriesMeMessages_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodGet, meInquiryMessagesPath, nil, headers)
 
 			require.Equal(t, http.StatusOK, actual.StatusCode)
+			assertStreamCursor(t, actual, "1")
 			AssertJSONResponseType[gen.InquiryHistoryResponse](t, actual)
 		})
 

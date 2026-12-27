@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	realtimesq "go-boilerplate/internal/infrastructure/rdb/system_cqrs/realtime"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -110,53 +111,64 @@ func TestListCursorContract(t *testing.T) {
 	sequences := realtimesq.NewSequenceAllocator(testDB, observability.NewNoopTracerFactory(t))
 	txm := testkit.NewTestTransactionRunner(t)
 
-	// 実際の feed の行を使うと、並行する他のテストと同じ行のロックを待ち合う。
 	const feed = rt.StreamID("list-cursor-contract")
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("一覧の後に確定した既存と新規の更新は、一覧の位置より後ろ、ticketの位置以下になる", func(t *testing.T) {
+		t.Run("一覧の後の更新と新規は取得済みの一覧に無く、一覧の位置より後ろ、発券時の位置以下になる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				clearInquiries(ctx, t, testDB)
+				base := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
 				existing := createInquiry(ctx, t, repo, testDB, 9)
+				updateUpdatedAt(ctx, t, repo, existing, base)
 				_, err := sequences.Allocate(ctx, feed)
 				require.NoError(t, err)
 
 				listed, ok, err := sequences.Current(ctx, feed)
 				require.NoError(t, err)
 				require.True(t, ok)
-				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				before, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
 				require.NoError(t, err)
 
-				updateUpdatedAt(ctx, t, repo, existing, time.Now().UTC().Add(time.Hour))
+				updateUpdatedAt(ctx, t, repo, existing, base.Add(2*time.Hour))
 				updated, err := sequences.Allocate(ctx, feed)
 				require.NoError(t, err)
 				added := createInquiry(ctx, t, repo, testDB, 10)
+				updateUpdatedAt(ctx, t, repo, added, base.Add(time.Hour))
 				created, err := sequences.Allocate(ctx, feed)
 				require.NoError(t, err)
 
 				ticket, ok, err := sequences.Current(ctx, feed)
 				require.NoError(t, err)
 				require.True(t, ok)
+				after, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				require.NoError(t, err)
 
-				assert.NotContains(t, inquiryIDs(got), added.ID())
+				require.Equal(t, []uuid.UUID{existing.ID()}, inquiryIDs(before))
+				assert.True(t, base.Equal(before[0].UpdatedAt()))
+				require.Equal(t, []uuid.UUID{existing.ID(), added.ID()}, inquiryIDs(after))
+				assert.True(t, base.Add(2*time.Hour).Equal(after[0].UpdatedAt()))
 				assert.Greater(t, updated, listed)
-				assert.Greater(t, created, listed)
+				assert.Greater(t, created, updated)
 				assert.Equal(t, created, ticket)
 			})
 		})
 
-		t.Run("ページの間に先頭へ移った行は次ページに載らず、最初のページの位置からだけ辿れる", func(t *testing.T) {
+		t.Run("ページの間に先頭へ移った行は次ページから消え、最初のページの位置からだけ辿れる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				clearInquiries(ctx, t, testDB)
 				base := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
 				top := createInquiry(ctx, t, repo, testDB, 9)
-				updateUpdatedAt(ctx, t, repo, top, base.Add(time.Hour))
+				updateUpdatedAt(ctx, t, repo, top, base.Add(2*time.Hour))
 				moved := createInquiry(ctx, t, repo, testDB, 10)
-				updateUpdatedAt(ctx, t, repo, moved, base)
+				updateUpdatedAt(ctx, t, repo, moved, base.Add(time.Hour))
+				rest := createInquiry(ctx, t, repo, testDB, 11)
+				updateUpdatedAt(ctx, t, repo, rest, base)
 				_, err := sequences.Allocate(ctx, feed)
 				require.NoError(t, err)
 
@@ -165,25 +177,35 @@ func TestListCursorContract(t *testing.T) {
 				firstPage, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
 				require.NoError(t, err)
 				require.Equal(t, []uuid.UUID{top.ID()}, inquiryIDs(firstPage))
+				next := domaininquiry.ListParams{
+					Cursor: &domaininquiry.Cursor{UpdatedAt: firstPage[0].UpdatedAt(), ID: firstPage[0].ID()},
+					Limit:  100,
+				}
+				unmoved, err := repo.ListForOperator(ctx, next)
+				require.NoError(t, err)
+				require.Equal(t, []uuid.UUID{moved.ID(), rest.ID()}, inquiryIDs(unmoved))
 
-				updateUpdatedAt(ctx, t, repo, moved, base.Add(2*time.Hour))
+				updateUpdatedAt(ctx, t, repo, moved, base.Add(3*time.Hour))
 				raced, err := sequences.Allocate(ctx, feed)
 				require.NoError(t, err)
 
 				secondCursor, _, err := sequences.Current(ctx, feed)
 				require.NoError(t, err)
-				secondPage, err := repo.ListForOperator(ctx, domaininquiry.ListParams{
-					Cursor: &domaininquiry.Cursor{UpdatedAt: firstPage[0].UpdatedAt(), ID: firstPage[0].ID()},
-					Limit:  100,
-				})
+				secondPage, err := repo.ListForOperator(ctx, next)
 				require.NoError(t, err)
 
-				assert.NotContains(t, inquiryIDs(secondPage), moved.ID())
+				assert.Equal(t, []uuid.UUID{rest.ID()}, inquiryIDs(secondPage))
 				assert.Greater(t, raced, firstCursor)
 				assert.Equal(t, raced, secondCursor)
 			})
 		})
 	})
+}
+
+func clearInquiries(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) {
+	t.Helper()
+	_, err := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM inquiries")
+	require.NoError(t, err)
 }
 
 func inquiryIDs(inquiries []*domaininquiry.Inquiry) []uuid.UUID {

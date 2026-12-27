@@ -50,7 +50,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryList, gomock.Any()).Return(nil)
 			gomock.InOrder(
-				d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(10), true, nil),
+				d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(42), true, nil),
 				d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
 					Return([]*domaininquiry.Inquiry{i}, nil),
 			)
@@ -63,7 +63,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.Len(t, view.Items, 1)
 			assert.Equal(t, i.ID(), view.Items[0].ID)
 			assert.Nil(t, view.NextCursor)
-			assert.Equal(t, int64(10), view.StreamCursor)
+			assert.Equal(t, int64(42), view.StreamCursor)
 		})
 
 		t.Run("feedがまだ採番されていなければ、空の一覧でも位置0を返す", func(t *testing.T) {
@@ -90,7 +90,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			second := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user2"))
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
 			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
 				Return([]*domaininquiry.Inquiry{first, second}, nil)
 
@@ -102,24 +102,27 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			assert.Len(t, view.Items, 1)
 			require.NotNil(t, view.NextCursor)
 			assert.NotEmpty(t, *view.NextCursor)
+			assert.Equal(t, int64(42), view.StreamCursor)
 		})
 
-		t.Run("カーソルを渡すと境界を解いてリポジトリへ伝える", func(t *testing.T) {
+		t.Run("カーソルを渡すと、feedの現在位置を先に読み、境界を解いてリポジトリへ伝える", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			boundaryID := uuidtestkit.NewTestFromSalt(t, "boundary")
 
 			var captured domaininquiry.ListParams
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
-			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, params domaininquiry.ListParams) ([]*domaininquiry.Inquiry, error) {
-					captured = params
-					return nil, nil
-				},
+			gomock.InOrder(
+				d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(42), true, nil),
+				d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, params domaininquiry.ListParams) ([]*domaininquiry.Inquiry, error) {
+						captured = params
+						return nil, nil
+					},
+				),
 			)
 
-			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
 				Cursor: newTestCursor(t, baseTime, boundaryID, 10),
 			})
 
@@ -127,6 +130,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.NotNil(t, captured.Cursor)
 			assert.Equal(t, boundaryID, captured.Cursor.ID)
 			assert.True(t, baseTime.Equal(captured.Cursor.UpdatedAt))
+			assert.Equal(t, int64(42), view.StreamCursor)
 		})
 	})
 
@@ -158,7 +162,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 
 			_, err = u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{Cursor: cursor})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("feedの位置を読めなければ、一覧を読まずに失敗を返す", func(t *testing.T) {
@@ -182,7 +186,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			wantErr := xerrors.New("list failed")
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(42), true, nil)
 			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
 			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
