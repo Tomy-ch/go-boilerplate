@@ -29,8 +29,8 @@ path with strong consistency and covers both.
 
 `dynamodbclient.Normalize` — `ErrUnavailable`, `ErrCanceled` when the caller's context ended. A ticket item whose
 `initial_cursor`, `expires_at` or `issued_at` cannot be parsed is `ErrInternal`; a string attribute that is missing or
-of another type reads as empty. A revocation item whose `revoked_until` cannot be parsed is `ErrUnavailable`, the same
-as one that cannot be read, because either way the revocation is unknown.
+of another type reads as empty. A revocation item whose `revoked_until` cannot be parsed is `ErrUnavailable`, because
+whether the ticket is revoked is unknown.
 
 ## Test strategy
 

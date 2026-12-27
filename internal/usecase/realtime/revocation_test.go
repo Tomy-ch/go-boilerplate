@@ -139,10 +139,13 @@ func Test_accessRevoker_Revoke(t *testing.T) {
 				notifier.EXPECT().NotifyRevoked(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(nil),
 			)
 			require.ErrorIs(t, r.Revoke(t.Context(), "subject-1", "stream-1"), errNotifyOff)
+			_, ok, err := store.Find(t.Context(), "h1", "stream-1", revokedAt)
+			require.NoError(t, err)
+			require.False(t, ok, "通知に失敗しても無効化は残ること")
 
 			require.NoError(t, r.Revoke(t.Context(), "subject-1", "stream-1"))
 
-			_, ok, err := store.Find(t.Context(), "h1", "stream-1", revokedAt)
+			_, ok, err = store.Find(t.Context(), "h1", "stream-1", revokedAt)
 			require.NoError(t, err)
 			assert.False(t, ok)
 		})

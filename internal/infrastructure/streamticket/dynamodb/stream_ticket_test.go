@@ -78,7 +78,7 @@ func observed(s *store, before func(input any) error) *store {
 				}
 
 				return next.HandleInitialize(ctx, in)
-			}), smithymiddleware.After)
+			}), smithymiddleware.Before)
 		})
 	})
 

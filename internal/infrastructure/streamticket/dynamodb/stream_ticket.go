@@ -113,7 +113,7 @@ func (s *store) Invalidate(ctx context.Context, revocation realtime.TicketRevoca
 }
 
 // revoked は、ticket が失効の記録の範囲に入るかを、強い一貫性で読んで返します。
-// 記録の形が崩れていて判定できない場合も、読めない場合と同じ ErrUnavailable です。
+// 記録の形が崩れていて判定できない場合は ErrUnavailable です。
 func (s *store) revoked(ctx context.Context, ticket realtime.StreamTicket) (bool, error) {
 	out, err := s.c.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName:      aws.String(s.table),
