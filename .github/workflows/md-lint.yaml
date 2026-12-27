@@ -113,11 +113,26 @@ jobs:
 
           if [ "$code" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Commitlint: PASS" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Commitlint: FAIL" >> "$GITHUB_OUTPUT"
           fi
 
           exit 0
+
+      - name: Comment commitlint result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- commitlint-result -->'
+          status: ${{ steps.commitlint.outputs.status }}
+          title: "${{ steps.commitlint.outputs.title || '## ⚠️ Commitlint: CUT OFF (no result produced)' }}"
+          body-file: /tmp/commitlint.log
+          details-summary: 'commitlint log'
 
       # The document checks depend on the checkout, so a commitlint failure hides none of them.
       - name: Setup Go
