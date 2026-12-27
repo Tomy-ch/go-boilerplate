@@ -163,6 +163,42 @@ func TestMetricsConfig_Password(t *testing.T) {
 	})
 }
 
+func TestObservabilityConfig_TracesExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("trace exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TracesExporter = " trace " })
+			assert.Equal(t, " trace ", NewObservabilityConfig(cfg).TracesExporter())
+		})
+	})
+}
+
+func TestObservabilityConfig_MetricsExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("metric exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.MetricsExporter = " metric " })
+			assert.Equal(t, " metric ", NewObservabilityConfig(cfg).MetricsExporter())
+		})
+	})
+}
+
+func TestObservabilityConfig_LogsExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("log exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.LogsExporter = " log " })
+			assert.Equal(t, " log ", NewObservabilityConfig(cfg).LogsExporter())
+		})
+	})
+}
+
 func TestObservabilityConfig_TracesEnabled(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {

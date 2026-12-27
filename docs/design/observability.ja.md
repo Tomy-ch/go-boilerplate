@@ -11,7 +11,7 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 以下すべてを規定する 2 つの不変条件：
 
 - **ベンダー非依存な OTLP のみ。** 本パッケージは Collector / Agent サイドカーへ OTLP を話す土台を配線するだけです。ベンダー固有（Grafana / Datadog / New Relic）はその Collector 側にあり、ここには持ち込みません。
-- **config 駆動・独立ゲート・フェールセーフ。** 各シグナルは自分の `OBS_*_EXPORTER` 値で有効化され、無効時は no-op フォールバック（exporter 無し・goroutine 無し）になります。observability の失敗が業務処理に影響してはなりません。
+- **config 駆動・独立ゲート・フェールセーフ。** 各シグナルは自分の `OBS_*_EXPORTER` 値で有効化され、無効時は no-op フォールバック（exporter 無し・goroutine 無し）になります。observability の失敗が業務処理に影響してはなりません。ただし、有効にしたシグナルの設定で送出できないのは設定の誤りなので、起動を止めます。
 
 責務分担（誰が何を持つか）：
 
@@ -23,7 +23,8 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 | **Prometheus collectors**（`buildinfo` / `queue`） | observability | scrape エンドポイントにプロセス/broker 状態を公開 | OTLP push |
 | **アプリケーションコード**（handler / usecase / repository） | controller / usecase / infra | 適切な瞬間に span を `Start` / metric を記録 | provider 構築・exporter 選択 |
 | **DI 配線**（`ObservabilityModule` + shutdown hook） | di | providers の提供・`Shutdown` 登録 | 業務ロジック |
-| **`ObservabilityConfig`** | config | `OBS_*` の typed 設定（exporter トグル・endpoint・protocol・masking・対象ステータス） | ベンダー固有 OTLP キー |
+| **`ObservabilityConfig`** | config | `OBS_*` の typed 設定（exporter トグル・protocol・masking・対象ステータス） | ベンダー固有 OTLP キー |
+| **`EndpointConfig`** | config | 共用の送出先 `ENDPOINT_OTLP` | 資格情報（Collector 側に置く） |
 
 設計原則（不変条件）：**providers はライフサイクル非依存**である — 具象 SDK provider（`Shutdown` を公開）を返し、shutdown 登録は DI hook に委ねる。ゆえに `observability` は `di/lifecycle` を import しない。
 
@@ -37,7 +38,10 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Deciding: New{Tracer,Meter,Logger}Provider(obsCfg, res)
+    [*] --> Checking: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
+    Checking --> Invalid: 有効なシグナルのどれかの設定に誤りがある
+    Checking --> Deciding: 有効なシグナルの設定はすべて正しい
+    Invalid --> [*]: 起動エラー
     Deciding --> Exporting: <Signal>Enabled()  (OBS_*_EXPORTER active)
     Deciding --> NoOp: disabled (empty / none)
     Exporting --> Registered: exporter 接続 (BatchProcessor / PeriodicReader) + otel.Set*
@@ -50,7 +54,7 @@ stateDiagram-v2
       logs 経路は otelzap core を返す。無効時は nil core (zap → stdout のみ)。
     end note
     note right of Registered
-      isActiveExporter(v) = v != "" && v != "none"
+      isActiveExporter(v) = v != "" && !EqualFold(v, "none")
       各シグナルは独立にゲートされる。
     end note
 ```
@@ -61,17 +65,18 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Protocol: new<Signal>Exporter(obsCfg)
+    [*] --> Settings: new<Signal>Exporter(obsCfg, epCfg)
+    Settings --> Invalid: exporter が otlp でない / 未知のプロトコル / 使えない endpoint
+    Settings --> Protocol: 正しい
     Protocol --> GRPC: OBS_OTLP_PROTOCOL = grpc
     Protocol --> HTTP: http/protobuf (default) or ""
-    Protocol --> Invalid: それ以外 → errInvalidOTLPProtocol
-    GRPC --> [*]: otlp<signal>grpc.New(endpoint?)
-    HTTP --> [*]: otlp<signal>http.New(ensureOTLPPath(endpoint, /v1/<signal>))
+    Invalid --> [*]: 起動エラー
+    GRPC --> [*]: otlp<signal>grpc.New(endpoint)
+    HTTP --> [*]: otlp<signal>http.New(endpoint + /v1/<signal>)
 
     note right of HTTP
-      ensureOTLPPath は URL に path が無いとき
-      シグナル別パス (/v1/traces, /v1/metrics, /v1/logs) を補い、
-      root/空 endpoint での 404 を防ぐ。
+      endpoint は土台の URL。付いているパスの後ろへ
+      シグナル別パス (/v1/traces, /v1/metrics, /v1/logs) を足す。
     end note
 ```
 
@@ -87,7 +92,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph cfgL["internal/config"]
-        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter トグル / endpoint / protocol / masking)"]
+        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter トグル / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
         PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
@@ -203,7 +208,7 @@ flowchart LR
 | ④ | 環境で送出を有効化 | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP`（+ `OBS_OTLP_PROTOCOL`） | `env/.env.*` / `env/README.md` |
 | ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止 |
 
-> 送出の有効化は **config/IaC** の操作でありコード変更ではない。同一バイナリがローカルでは no-op（`OBS_*_EXPORTER` 空）、staging/prod では OTLP を push する。
+> 送出の有効化は **config/IaC** の操作でありコード変更ではない。同一バイナリが、`OBS_*_EXPORTER` が空の環境では no-op、`otlp` の環境では OTLP を push する。
 
 ---
 
@@ -213,7 +218,7 @@ flowchart LR
 | --- | --- |
 | **signal** | テレメトリ 3 種（traces / metrics / logs）のいずれか。各々が固有の provider と `OBS_*_EXPORTER` トグルを持つ。 |
 | **OTLP** | OpenTelemetry Protocol。ここでの唯一の送出トランスポート（`http/protobuf` 既定、または `grpc`）。 |
-| **exporter / `isActiveExporter`** | シグナル別トグル。`OBS_*_EXPORTER` 値が空でも `none` でもないとき有効。 |
+| **exporter / `isActiveExporter`** | シグナル別トグル。`OBS_*_EXPORTER` 値が空でも `none` でもないとき有効（大文字小文字は区別しない）。有効な値が `otlp` でなければ起動エラー。 |
 | **no-op フォールバック** | シグナル無効時に使う resource のみの provider。exporter 無し・batch processor / periodic reader 無し・goroutine 無し。 |
 | **resource** | `NewResource` がアプリ設定 + `system.BuildInfo` から構築する共有 OTel 識別情報（`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`）。 |
 | **`TracerFactory` / `LayerTracer`** | レイヤー別 tracer を生む factory と、`layer.package.function` 名の span を生み開始/終了の構造化ログを出す layer tracer。 |
