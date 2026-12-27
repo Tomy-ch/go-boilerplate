@@ -41,8 +41,10 @@ func TestMigrateUpRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Up().Return(nil)
+			gomock.InOrder(
+				m.EXPECT().Up().Return(nil),
+				m.EXPECT().Close().Return(nil, nil),
+			)
 
 			err := MigrateUpRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.NoError(t, err)
@@ -65,8 +67,10 @@ func TestMigrateUpRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Steps(2).Return(nil)
+			gomock.InOrder(
+				m.EXPECT().Steps(2).Return(nil),
+				m.EXPECT().Close().Return(nil, nil),
+			)
 
 			err := MigrateUpRun(2, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.NoError(t, err)
@@ -84,16 +88,22 @@ func TestMigrateUpRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("Upが成功しCloseが失敗しても成功を返す", func(t *testing.T) {
+		t.Run("Upが成功しCloseが失敗したらErrorログを1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
 			m.EXPECT().Up().Return(nil)
-			m.EXPECT().Close().Return(nil, errBoom)
+			m.EXPECT().Close().Return(nil, errClose)
+			logger, logs := logging.NewObservedTestLogger(t)
 
-			err := MigrateUpRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
+			err := MigrateUpRun(0, "", logger, factoryReturning(m))
 			require.NoError(t, err)
+
+			closing := logs.FilterMessage("failed to close migrate resources").All()
+			require.Len(t, closing, 1)
+			assert.Equal(t, "error", closing[0].Level.String())
+			assert.Equal(t, errClose.Error(), closing[0].ContextMap()["database_error"])
 		})
 	})
 
@@ -156,6 +166,7 @@ func TestMigrateUpRun(t *testing.T) {
 
 			err := MigrateUpRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
+			assert.NotErrorIs(t, err, errClose)
 		})
 
 		t.Run("UpがErrLockTimeoutならCloseを呼ばずにそのエラーを返す", func(t *testing.T) {
@@ -182,9 +193,11 @@ func TestMigrateDownRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Version().Return(uint(3), false, nil)
-			m.EXPECT().Down().Return(nil)
+			gomock.InOrder(
+				m.EXPECT().Version().Return(uint(3), false, nil),
+				m.EXPECT().Down().Return(nil),
+				m.EXPECT().Close().Return(nil, nil),
+			)
 
 			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.NoError(t, err)
@@ -195,10 +208,12 @@ func TestMigrateDownRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Version().Return(uint(4), true, nil)
-			m.EXPECT().Force(4).Return(nil)
-			m.EXPECT().Down().Return(nil)
+			gomock.InOrder(
+				m.EXPECT().Version().Return(uint(4), true, nil),
+				m.EXPECT().Force(4).Return(nil),
+				m.EXPECT().Down().Return(nil),
+				m.EXPECT().Close().Return(nil, nil),
+			)
 
 			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.NoError(t, err)
@@ -209,8 +224,10 @@ func TestMigrateDownRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Steps(-2).Return(nil)
+			gomock.InOrder(
+				m.EXPECT().Steps(-2).Return(nil),
+				m.EXPECT().Close().Return(nil, nil),
+			)
 
 			err := MigrateDownRun(2, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.NoError(t, err)
@@ -228,16 +245,22 @@ func TestMigrateDownRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("段数指定Downが成功しCloseが失敗しても成功を返す", func(t *testing.T) {
+		t.Run("段数指定Downが成功しCloseが失敗したらErrorログを1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
 			m.EXPECT().Steps(-1).Return(nil)
-			m.EXPECT().Close().Return(nil, errBoom)
+			m.EXPECT().Close().Return(nil, errClose)
+			logger, logs := logging.NewObservedTestLogger(t)
 
-			err := MigrateDownRun(1, "", logging.NewTestLogger(t), factoryReturning(m))
+			err := MigrateDownRun(1, "", logger, factoryReturning(m))
 			require.NoError(t, err)
+
+			closing := logs.FilterMessage("failed to close migrate resources").All()
+			require.Len(t, closing, 1)
+			assert.Equal(t, "error", closing[0].Level.String())
+			assert.Equal(t, errClose.Error(), closing[0].ContextMap()["database_error"])
 		})
 	})
 
@@ -302,6 +325,31 @@ func TestMigrateDownRun(t *testing.T) {
 
 			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
+			assert.NotErrorIs(t, err, errClose)
+		})
+
+		t.Run("全件DownのForceがErrLockTimeoutならDownもCloseも呼ばずにそのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Version().Return(uint(4), true, nil)
+			m.EXPECT().Force(4).Return(migrate.ErrLockTimeout)
+
+			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
+			require.ErrorIs(t, err, migrate.ErrLockTimeout)
+		})
+
+		t.Run("全件DownがErrLockTimeoutならCloseを呼ばずにそのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Version().Return(uint(3), false, nil)
+			m.EXPECT().Down().Return(migrate.ErrLockTimeout)
+
+			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
+			require.ErrorIs(t, err, migrate.ErrLockTimeout)
 		})
 
 		t.Run("段数指定DownがErrLockTimeoutならCloseを呼ばずにそのエラーを返す", func(t *testing.T) {
