@@ -26,6 +26,11 @@ type CreateOrderParams struct {
 	Limit int
 }
 
+type StrictServerInterface interface {
+	// CreateOrder 注文を作る
+	CreateOrder(ctx context.Context, request CreateOrderRequestObject) (CreateOrderResponseObject, error)
+}
+
 func NewStrictHandler(ssi StrictServerInterface, middlewares []StrictMiddlewareFunc) ServerInterface {
 }
 
@@ -45,19 +50,24 @@ func (sh *strictHandler) CreateOrder(ctx *echo.Context) error {
 var (
 	strictImportRe       = regexp.MustCompile(`(?m)^\t(?:(\w+) )?"([^"]+)"`)
 	strictBindHandlerRe  = regexp.MustCompile(`(?ms)^func BindHandler\(.*?^\}`)
-	strictRegistrationRe = regexp.MustCompile(`\bRegisterHandlers\(\w+, \w+\.NewStrictHandler\(`)
-	strictMiddlewareRe   = regexp.MustCompile(`^(\w+)\.StrictMiddleware\[[^\]]*\]\((.*)\)$`)
+	strictRegistrationRe = regexp.MustCompile(`\bRegisterHandlers\(\s*\w+,\s*\w+\.NewStrictHandler\(`)
+	strictSliceRe        = regexp.MustCompile(`(?s)^\[\]\w+\.StrictMiddlewareFunc\{(.*\})$`)
+	strictMiddlewareRe   = regexp.MustCompile(`(?s)^(\w+)\.StrictMiddleware\[[^\]]*\]\(\s*(.*?),?\s*\)$`)
+	strictInterfaceRe    = regexp.MustCompile(`(?ms)^type StrictServerInterface interface \{\n.*?^\}`)
+	strictDeclarationRe  = regexp.MustCompile(`(?m)^\t(\w+)\(ctx context\.Context`)
 	strictOperationRe    = regexp.MustCompile(`(?ms)^func \(sh \*strictHandler\) (\w+)\(.*?^\}`)
-	strictCommentRe      = regexp.MustCompile(`(?m)^\s*//.*$`)
 )
 
-// strictPackage は、handler の 1 パッケージを照合する材料です。
-type strictPackage struct {
-	generated   string
-	handwritten []string
+type strictSource struct {
+	file string
+	src  string
 }
 
-// strictMiddleware は、登録に並ぶミドルウェアを import のパスと引数で表したものです。
+type strictPackage struct {
+	generated   string
+	handwritten []strictSource
+}
+
 type strictMiddleware struct {
 	path string
 	args string
@@ -70,6 +80,7 @@ type strictMiddleware struct {
 //
 // X ⊆ Y と登録の中身の照合は、ミドルウェアの渡し忘れを捕まえる。渡し忘れてもビルドは通り、
 // Controller の span か冪等性だけが消える。Y ⊆ X は、生成コードの走査が空振りしていないことを確かめる。
+// 操作の単位では、StrictServerInterface が宣言する操作のすべてに、ミドルウェアを通す実装があることを検証する。
 func TestStrictMiddlewareRegistration(t *testing.T) {
 	t.Parallel()
 
@@ -131,13 +142,20 @@ func addStrictSource(packages map[string]*strictPackage, rel, src string) {
 
 		return
 	}
-	pkg.handwritten = append(pkg.handwritten, src)
+	pkg.handwritten = append(pkg.handwritten, strictSource{file: file, src: src})
 }
 
-// strictViolations は、1 パッケージの登録の誤りを列挙します。
 func strictViolations(pkg strictPackage) []string {
-	handwritten := strictCommentRe.ReplaceAllString(strings.Join(pkg.handwritten, "\n"), "")
-	calls := strings.Count(handwritten, ".NewStrictHandler(")
+	var registrations [][]strictMiddleware
+	var registered string
+	calls := 0
+	for _, source := range pkg.handwritten {
+		calls += strings.Count(withoutComments(source.src), ".NewStrictHandler(")
+		if found := strictRegistrations(source.src); len(found) > 0 {
+			registrations = append(registrations, found...)
+			registered = source.file
+		}
+	}
 	if !strings.Contains(pkg.generated, "func NewStrictHandler(") {
 		if calls > 0 {
 			return []string{"生成コードに NewStrictHandler が無い"}
@@ -145,24 +163,31 @@ func strictViolations(pkg strictPackage) []string {
 
 		return nil
 	}
-
-	var registrations [][]strictMiddleware
-	for _, src := range pkg.handwritten {
-		registrations = append(registrations, strictRegistrations(src)...)
-	}
 	if calls != 1 || len(registrations) != 1 {
 		return []string{fmt.Sprintf("BindHandler での登録が %d 件、NewStrictHandler の呼び出しが %d 件ある", len(registrations), calls)}
 	}
 
-	violations := middlewareViolations(registrations[0], declaresIdempotencyKey(pkg.generated))
-	if strings.Contains(handwritten, "LayerTracer") || strings.Count(handwritten, ".Controller()") > 1 {
-		violations = append(violations, "ミドルウェアのほかに Controller のトレーサーを使っている")
+	var violations []string
+	for _, v := range middlewareViolations(registrations[0], declaresIdempotencyKey(pkg.generated)) {
+		violations = append(violations, registered+": "+v)
 	}
-	for _, op := range mismatchedStrictOperations(pkg.generated) {
-		violations = append(violations, op+" の名前か Context が、生成コードの中でミドルウェアと合わない")
+	for _, source := range pkg.handwritten {
+		if usesOwnTracer(source, registered) {
+			violations = append(violations, source.file+": ミドルウェアのほかに Controller のトレーサーを使っている")
+		}
 	}
 
-	return violations
+	return append(violations, operationViolations(pkg.generated)...)
+}
+
+func usesOwnTracer(source strictSource, registered string) bool {
+	allowed := 0
+	if source.file == registered {
+		allowed = 1
+	}
+	src := withoutComments(source.src)
+
+	return strings.Contains(src, "LayerTracer") || strings.Count(src, ".Controller()") > allowed
 }
 
 func middlewareViolations(middlewares []strictMiddleware, idempotent bool) []string {
@@ -196,24 +221,32 @@ func declaresIdempotencyKey(generated string) bool {
 	return len(marked) > 0
 }
 
-// mismatchedStrictOperations は、ミドルウェアへ渡す名前が操作名と違うか、
-// ミドルウェアが差し替えた Request から Context を取らない操作を返します。
-func mismatchedStrictOperations(generated string) []string {
-	var mismatched []string
+func operationViolations(generated string) []string {
+	implementations := map[string]string{}
 	for _, m := range strictOperationRe.FindAllStringSubmatch(generated, -1) {
-		block, op := m[0], m[1]
-		if !strings.Contains(block, "sh.ssi."+op+"(ctx.Request().Context()") ||
-			!strings.Contains(block, `middleware(handler, "`+op+`")`) {
-			mismatched = append(mismatched, op)
+		implementations[m[1]] = m[0]
+	}
+	declared := strictDeclarationRe.FindAllStringSubmatch(strictInterfaceRe.FindString(generated), -1)
+	if len(declared) == 0 {
+		return []string{"生成コードの StrictServerInterface から操作を 1 件も検出できない（走査の誤りを疑う）"}
+	}
+
+	var violations []string
+	for _, m := range declared {
+		op := m[1]
+		if !strings.Contains(implementations[op], "sh.ssi."+op+"(ctx.Request().Context()") ||
+			!strings.Contains(implementations[op], `handler = middleware(handler, "`+op+`")`) {
+			violations = append(violations, op+" の実装が、生成コードの中でミドルウェアと合わない")
 		}
 	}
 
-	return mismatched
+	return violations
 }
 
-// strictRegistrations は、src の BindHandler が登録する Strict Handler ごとに、渡しているミドルウェアを並びの順で返します。
+// strictRegistrations は、StrictMiddlewareFunc のスライスのリテラルをその場で渡す登録だけを読みます。
+// ほかの式を渡す登録は、ミドルウェアが 1 つも無いものとして返します。
 func strictRegistrations(src string) [][]strictMiddleware {
-	src = strictCommentRe.ReplaceAllString(src, "")
+	src = withoutComments(src)
 	imports := map[string]string{}
 	for _, m := range strictImportRe.FindAllStringSubmatch(src, -1) {
 		name := m[1]
@@ -229,9 +262,10 @@ func strictRegistrations(src string) [][]strictMiddleware {
 			args := topLevelArguments(body[at[1]:])
 			middlewares := []strictMiddleware{}
 			if len(args) > 1 {
-				_, elements, _ := strings.Cut(args[1], "{")
-				for _, element := range topLevelArguments(elements) {
-					middlewares = append(middlewares, parseStrictMiddleware(element, imports))
+				if m := strictSliceRe.FindStringSubmatch(args[1]); m != nil {
+					for _, element := range topLevelArguments(m[1]) {
+						middlewares = append(middlewares, parseStrictMiddleware(element, imports))
+					}
 				}
 			}
 			registrations = append(registrations, middlewares)
@@ -241,7 +275,6 @@ func strictRegistrations(src string) [][]strictMiddleware {
 	return registrations
 }
 
-// parseStrictMiddleware は、StrictMiddleware の呼び出しでない要素を、パスの無い値として返します。
 func parseStrictMiddleware(element string, imports map[string]string) strictMiddleware {
 	m := strictMiddlewareRe.FindStringSubmatch(element)
 	if m == nil {
@@ -251,7 +284,7 @@ func parseStrictMiddleware(element string, imports map[string]string) strictMidd
 	return strictMiddleware{path: imports[m[1]], args: m[2]}
 }
 
-// topLevelArguments は、開き括弧の直後から始まる src を、対応する閉じ括弧まで、入れ子の外のカンマで分けます。
+// topLevelArguments は、文字列の中の括弧とカンマも区切りとして数えます。
 func topLevelArguments(src string) []string {
 	var args []string
 	depth, start := 0, 0
@@ -307,13 +340,18 @@ func Test_strictViolations(t *testing.T) {
 
 	idempotent := strings.Replace(strictGeneratedSource, "Limit int", "IdempotencyKey *string", 1)
 	violationsOf := func(generated string, handwritten ...string) []string {
-		return strictViolations(strictPackage{generated: generated, handwritten: handwritten})
+		pkg := strictPackage{generated: generated}
+		for i, src := range handwritten {
+			pkg.handwritten = append(pkg.handwritten, strictSource{file: fmt.Sprintf("%d.go", i), src: src})
+		}
+
+		return strictViolations(pkg)
 	}
 	const (
-		wrongObservability = "観測のミドルウェアが、tf.Controller() を引数に先頭に 1 回だけ並んでいない"
-		wrongIdempotency   = "Idempotency-Key を宣言する操作があるのに、冪等性のミドルウェアが 1 回だけ並んでいない"
-		extraTracer        = "ミドルウェアのほかに Controller のトレーサーを使っている"
-		wrongOperation     = "CreateOrder の名前か Context が、生成コードの中でミドルウェアと合わない"
+		wrongObservability = "0.go: 観測のミドルウェアが、tf.Controller() を引数に先頭に 1 回だけ並んでいない"
+		wrongIdempotency   = "0.go: Idempotency-Key を宣言する操作があるのに、冪等性のミドルウェアが 1 回だけ並んでいない"
+		extraTracer        = ": ミドルウェアのほかに Controller のトレーサーを使っている"
+		wrongOperation     = "CreateOrder の実装が、生成コードの中でミドルウェアと合わない"
 	)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -331,6 +369,16 @@ func Test_strictViolations(t *testing.T) {
 			assert.Empty(t, violationsOf(idempotent, strictHandlerSource(strictObservability, strictIdempotency)))
 		})
 
+		t.Run("引数ごとに改行した登録も読む", func(t *testing.T) {
+			t.Parallel()
+
+			src := strings.NewReplacer(
+				"(e, gen.New", "(\n\t\te,\n\t\tgen.New", "(tf.Controller())", "(\n\t\t\ttf.Controller(),\n\t\t)",
+			).Replace(strictHandlerSource(strictObservability))
+
+			assert.Empty(t, violationsOf(strictGeneratedSource, src))
+		})
+
 		t.Run("Strict Handlerを使わないパッケージは対象にしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -341,7 +389,7 @@ func Test_strictViolations(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, violationsOf(strictGeneratedSource,
-				strictHandlerSource(strictObservability), "package orders\n\n// LayerTracer は使わない。tf.Controller() も呼ばない。\n"))
+				strictHandlerSource(strictObservability), "package orders\n\n// LayerTracer は使わない。\nvar limit = 1 // tf.Controller() も呼ばない。\n"))
 		})
 	})
 
@@ -360,6 +408,18 @@ func Test_strictViolations(t *testing.T) {
 			assert.Equal(t, []string{wrongIdempotency}, violationsOf(idempotent, strictHandlerSource(strictObservability)))
 		})
 
+		t.Run("リテラルを切り詰めて渡す登録と変数で渡す登録を見つける", func(t *testing.T) {
+			t.Parallel()
+
+			literal := strictHandlerSource(strictObservability, strictIdempotency)
+			sliced := strings.Replace(literal, ",\n\t}))", ",\n\t}[:1]))", 1)
+			variable := strings.Replace(strictHandlerSource(), "nil))", "middlewares))", 1)
+			require.NotEqual(t, literal, sliced)
+
+			assert.Equal(t, []string{wrongObservability, wrongIdempotency}, violationsOf(idempotent, sliced))
+			assert.Equal(t, []string{wrongObservability, wrongIdempotency}, violationsOf(idempotent, variable))
+		})
+
 		t.Run("冪等性が先頭にある順を見つける", func(t *testing.T) {
 			t.Parallel()
 
@@ -370,7 +430,7 @@ func Test_strictViolations(t *testing.T) {
 		t.Run("観測を2回渡す登録を見つける", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{wrongObservability, extraTracer},
+			assert.Equal(t, []string{wrongObservability, "0.go" + extraTracer},
 				violationsOf(strictGeneratedSource, strictHandlerSource(strictObservability, strictObservability)))
 		})
 
@@ -393,7 +453,7 @@ func Test_strictViolations(t *testing.T) {
 		t.Run("同じパッケージの別ファイルに残るトレーサーを見つける", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{extraTracer}, violationsOf(strictGeneratedSource,
+			assert.Equal(t, []string{"1.go" + extraTracer}, violationsOf(strictGeneratedSource,
 				strictHandlerSource(strictObservability), "package orders\n\nvar tracer observability.LayerTracer\n"))
 		})
 
@@ -415,15 +475,29 @@ func Test_strictViolations(t *testing.T) {
 			assert.Equal(t, []string{"生成コードに NewStrictHandler が無い"}, violationsOf("", strictHandlerSource(strictObservability)))
 		})
 
+		t.Run("宣言された操作の実装を読めていないことを見つける", func(t *testing.T) {
+			t.Parallel()
+
+			handler := strictHandlerSource(strictObservability)
+			receiver := strings.Replace(strictGeneratedSource, "(sh *strictHandler)", "(h *strictHandler)", 1)
+			undeclared := strings.Replace(strictGeneratedSource, "type StrictServerInterface", "type Renamed", 1)
+
+			assert.Equal(t, []string{wrongOperation}, violationsOf(receiver, handler))
+			assert.Equal(t, []string{"生成コードの StrictServerInterface から操作を 1 件も検出できない（走査の誤りを疑う）"},
+				violationsOf(undeclared, handler))
+		})
+
 		t.Run("ミドルウェアへ渡す名前とContextの取り方の変化を見つける", func(t *testing.T) {
 			t.Parallel()
 
 			handler := strictHandlerSource(strictObservability)
 			renamed := strings.Replace(strictGeneratedSource, `handler, "CreateOrder"`, `handler, "createOrder"`, 1)
+			discarded := strings.Replace(strictGeneratedSource, "handler = middleware(", "_ = middleware(", 1)
 			captured := strings.Replace(strictGeneratedSource, "(ctx.Request().Context(), request", "(requestCtx, request", 1)
 
 			assert.Equal(t, []string{wrongOperation}, violationsOf(renamed, handler))
 			assert.Equal(t, []string{wrongOperation}, violationsOf(captured, handler))
+			assert.Equal(t, []string{wrongOperation}, violationsOf(discarded, handler))
 		})
 	})
 }
@@ -444,8 +518,8 @@ func Test_addStrictSource(t *testing.T) {
 			addStrictSource(packages, "v1/orders/detail/detail_handler.go", "detail")
 
 			assert.Equal(t, map[string]*strictPackage{
-				"v1/orders":        {generated: "server\ntype\n", handwritten: []string{"handler"}},
-				"v1/orders/detail": {handwritten: []string{"detail"}},
+				"v1/orders":        {generated: "server\ntype\n", handwritten: []strictSource{{file: "orders_handler.go", src: "handler"}}},
+				"v1/orders/detail": {handwritten: []strictSource{{file: "detail_handler.go", src: "detail"}}},
 			}, packages)
 		})
 	})
