@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/apperror"
+	awskit "go-boilerplate/internal/infrastructure/awsclient/testkit"
 	s3adapter "go-boilerplate/internal/infrastructure/objectstorage/s3"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
@@ -320,7 +321,8 @@ func Test_storage_List(t *testing.T) {
 			_, err := s.List(context.Background(), boundary.ListQuery{Prefix: "prefixmark", Cursor: "cursormark"})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.Contains(t, err.Error(), ts.URL+"/"+testBucket)
+			assert.Contains(t, err.Error(), "S3 ListObjectsV2: request sending")
+			assert.NotContains(t, err.Error(), ts.URL)
 			assert.NotContains(t, err.Error(), "prefixmark")
 			assert.NotContains(t, err.Error(), "cursormark")
 			assert.NotContains(t, err.Error(), "continuation-token")
@@ -337,6 +339,16 @@ func Test_storage_List(t *testing.T) {
 			require.Error(t, err)
 			assert.True(t, xerrors.Is(err, apperror.ErrUnavailable))
 		})
+	})
+}
+
+func TestErrorTextContract(t *testing.T) {
+	t.Parallel()
+
+	awskit.CheckErrorText(t, awskit.RESTErrorBody, func(t *testing.T, endpoint string) error {
+		t.Helper()
+		_, err := newStorage(t, endpoint, testBucket).List(t.Context(), boundary.ListQuery{})
+		return err
 	})
 }
 
@@ -417,8 +429,9 @@ func Test_storage_Delete(t *testing.T) {
 
 			err := s.Delete(context.Background(), []string{"products/ok.png", "products/ng.png"})
 
-			require.Error(t, err)
-			assert.True(t, xerrors.Is(err, apperror.ErrUnavailable))
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), "failed for 1 keys: code AccessDenied")
+			assert.NotContains(t, err.Error(), awskit.Mark)
 		})
 	})
 }
@@ -431,7 +444,7 @@ func newPartialDeleteFailureS3(t *testing.T) *httptest.Server {
 
 	const body = `<?xml version="1.0" encoding="UTF-8"?>` +
 		`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
-		`<Error><Key>products/ng.png</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>` +
+		`<Error><Key>products/ng.png</Key><Code>AccessDenied</Code><Message>` + awskit.Mark + `</Message></Error>` +
 		`</DeleteResult>`
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

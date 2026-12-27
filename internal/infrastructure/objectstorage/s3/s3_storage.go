@@ -92,7 +92,7 @@ func (s *storage) Put(ctx context.Context, obj boundary.PutObject) (boundary.Pat
 
 	_, err := s.client.PutObject(ctx, input)
 	if err != nil {
-		return "", xerrors.Wrap(apperror.ErrUnavailable, "objectstorage put failed: "+err.Error())
+		return "", xerrors.Wrap(apperror.ErrUnavailable, "objectstorage put failed: "+awsclient.SafeError(err).Error())
 	}
 	return boundary.Path(obj.Key), nil
 }
@@ -119,7 +119,7 @@ func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.
 
 	out, err := s.client.ListObjectsV2(ctx, input)
 	if err != nil {
-		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: "+err.Error())
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: "+awsclient.SafeError(err).Error())
 	}
 
 	objects := make([]boundary.Object, 0, len(out.Contents))
@@ -158,13 +158,13 @@ func (s *storage) Delete(ctx context.Context, keys []string) error {
 		Delete: &s3types.Delete{Objects: ids, Quiet: aws.Bool(true)},
 	})
 	if err != nil {
-		return xerrors.Wrap(apperror.ErrUnavailable, "objectstorage delete failed: "+err.Error())
+		return xerrors.Wrap(apperror.ErrUnavailable, "objectstorage delete failed: "+awsclient.SafeError(err).Error())
 	}
 	// DeleteObjects は一部のキーだけが失敗しても呼び出し自体は成功を返す。
 	// 消えていないキーを消えたものとして扱うと GC が同じ孤児を報告しなくなるため、明示的に失敗させる。
 	if len(out.Errors) > 0 {
 		return xerrors.Wrap(apperror.ErrUnavailable,
-			"objectstorage delete failed for "+strconv.Itoa(len(out.Errors))+" keys: "+aws.ToString(out.Errors[0].Message))
+			"objectstorage delete failed for "+strconv.Itoa(len(out.Errors))+" keys: code "+awsclient.SafeToken(aws.ToString(out.Errors[0].Code)))
 	}
 	return nil
 }

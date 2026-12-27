@@ -1,0 +1,141 @@
+package awsclient
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
+
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	// maxTokenLength は、相手が送ったコードや request ID を文に載せる長さの上限です。
+	maxTokenLength = 128
+	invalidToken   = "invalid"
+	// identityPrefix は、資格情報を得られなかったときに SDK が付ける、文の先頭です。
+	identityPrefix = "get identity: "
+	// waitExceededText は、table の作成を待ち切れなかったときに SDK が返す、値を含まない文です。
+	waitExceededText = "exceeded max wait time for TableExists waiter"
+)
+
+// SafeError は、AWS SDK のエラーの文を、決まった項目だけの文に替えたエラーを返します。
+// errors.Is と errors.As の判定は変わりません。err が nil なら nil を返します。
+//
+// 載せるのは、サービス、操作、HTTP の状態、エラーコード、request ID、失敗の段階、試行の回数、送信の失敗の種類です。
+// サービスが返した説明の文は載せません。
+func SafeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return otelhttpclient.NewSafeError(operationText(err), err)
+}
+
+// SafeToken は、相手が送ったコードや request ID を、形が合うときだけそのまま返します。
+func SafeToken(token string) string {
+	if token == "" || len(token) > maxTokenLength {
+		return invalidToken
+	}
+	for _, r := range token {
+		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isDigit := r >= '0' && r <= '9'
+		if !isLetter && !isDigit && !strings.ContainsRune("-_.:", r) {
+			return invalidToken
+		}
+	}
+	return token
+}
+
+// operationText は、サービスと操作の名前に、失敗の項目を続けた文を返します。
+// 操作の中の操作は、資格情報の取得の呼び出しです。
+func operationText(err error) string {
+	var op *smithy.OperationError
+	if !xerrors.As(err, &op) || op.Err == nil {
+		return failureText(err)
+	}
+	text := op.Service() + " " + op.Operation() + ": "
+	var inner *smithy.OperationError
+	if xerrors.As(op.Err, &inner) {
+		return text + "credentials: " + operationText(inner)
+	}
+	return text + failureText(op.Err)
+}
+
+func failureText(err error) string {
+	details := responseDetails(err)
+	stage, cause := failureStage(err)
+	if stage != "" {
+		details = append(details, stage)
+	}
+	var exhausted *retry.MaxAttemptsError
+	if xerrors.As(err, &exhausted) {
+		details = append(details, "attempts "+strconv.Itoa(exhausted.Attempt))
+	}
+	if text, ok := causeText(cause); ok || !isAPIError(err) {
+		details = append(details, text)
+	}
+	return strings.Join(details, ", ")
+}
+
+// responseDetails は、応答から分かる項目を返します。応答が無いときは空です。
+func responseDetails(err error) []string {
+	var details []string
+	var response *smithyhttp.ResponseError
+	if xerrors.As(err, &response) && hasStatus(response) {
+		details = append(details, "http status "+strconv.Itoa(response.HTTPStatusCode()))
+	}
+	var api smithy.APIError
+	if xerrors.As(err, &api) {
+		details = append(details, "code "+SafeToken(api.ErrorCode()))
+	}
+	var identified interface{ ServiceRequestID() string }
+	if xerrors.As(err, &identified) && identified.ServiceRequestID() != "" {
+		details = append(details, "request id "+SafeToken(identified.ServiceRequestID()))
+	}
+	return details
+}
+
+// hasStatus は、応答が実際にあるかを返します。送信に失敗したとき、SDK は状態が 0 の空の応答を付けます。
+func hasStatus(response *smithyhttp.ResponseError) bool {
+	return response.Response != nil && response.Response.Response != nil && response.HTTPStatusCode() != 0
+}
+
+// failureStage は、失敗した段階と、その段階が包んでいた原因を返します。分からなければ段階は空です。
+func failureStage(err error) (string, error) {
+	var (
+		serialize   *smithy.SerializationError
+		signing     *v4.SigningError
+		send        *smithyhttp.RequestSendError
+		deserialize *smithy.DeserializationError
+	)
+	switch {
+	case strings.HasPrefix(err.Error(), identityPrefix):
+		return "credentials", err
+	case xerrors.As(err, &serialize) && serialize.Err != nil:
+		return "request encoding", serialize.Err
+	case xerrors.As(err, &signing) && signing.Err != nil:
+		return "request signing", signing.Err
+	case xerrors.As(err, &send) && send.Err != nil:
+		return "request sending", send.Err
+	case xerrors.As(err, &deserialize) && deserialize.Err != nil:
+		return "response decoding", deserialize.Err
+	default:
+		return "", err
+	}
+}
+
+func causeText(err error) (string, bool) {
+	if err.Error() == waitExceededText {
+		return waitExceededText, true
+	}
+	return otelhttpclient.SafeTransportText(err)
+}
+
+func isAPIError(err error) bool {
+	var api smithy.APIError
+	return xerrors.As(err, &api)
+}

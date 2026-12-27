@@ -71,6 +71,24 @@ The full reasoning, including why a link-local-permitting variant of the guard w
 recorded in
 [ADR-0025 (egress-ssrf-guard)](../../../docs/adr/0025-egress-ssrf-guard.md#guarding-the-aws-credential-chain).
 
+## Errors carry fixed items only
+
+The text of an SDK error holds what the service or the SDK wrote. `SafeError(err)` replaces it with these
+items, and leaves `errors.Is` and `errors.As` to the original:
+
+- service and operation, HTTP status, error code, request ID
+- the stage that failed, the number of attempts, and the kind of the transport failure
+
+The error code and the request ID are shown only when they have the shape of one (`SafeToken`). The
+description that the service returned is not shown; look it up on the AWS side with the request ID.
+
+Every adapter passes the errors of the SDK through `SafeError` where it normalizes them.
+`TestAWSErrorsAreSanitized` in `internal/architest` fails for a package that uses `Resolve` without
+`SafeError` or without the contract test, `CheckErrorText` in `testkit/`.
+
+The SDK also writes warnings to standard error by itself. `Resolve` gives it a logger that keeps the
+wording of the warning, drops the values, and writes no debug output.
+
 ## Notes
 
 - `Region` may be left empty to let the SDK resolve it (environment, shared profile). The adapters

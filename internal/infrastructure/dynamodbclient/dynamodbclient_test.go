@@ -322,6 +322,8 @@ func TestNumberAttr(t *testing.T) {
 
 			_, err := NumberAttr(map[string]types.AttributeValue{"n": &types.AttributeValueMemberN{Value: "1.5"}}, "n", "test")
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), "test item: n is not an integer")
+			assert.NotContains(t, err.Error(), "1.5")
 		})
 	})
 }
@@ -364,7 +366,9 @@ func Test_withCallTimeout(t *testing.T) {
 
 				_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
 
-				require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+				got := Normalize(err, "find")
+				require.ErrorIs(t, got, apperror.ErrUnavailable)
+				assert.Contains(t, got.Error(), errCallTimedOut.Error())
 			})
 		})
 

@@ -16,6 +16,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/awsclient"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -111,7 +112,8 @@ func withCallTimeout() func(*smithymiddleware.Stack) error {
 
 					out, metadata, err := next.HandleInitialize(callCtx, in)
 					if ctx.Err() == nil && xerrors.Is(err, context.DeadlineExceeded) {
-						err = xerrors.Wrap(errCallTimedOut, err.Error())
+						timedOut := xerrors.Wrap(errCallTimedOut, awsclient.SafeError(err).Error())
+						err = otelhttpclient.NewSafeError(timedOut.Error(), timedOut)
 					}
 
 					return out, metadata, err
@@ -131,12 +133,13 @@ func IsConditionalCheckFailed(err error) bool {
 
 // Normalize は、SDK の失敗を apperror sentinel へ正規化します。context の取り消しは ErrCanceled、
 // それ以外は ErrUnavailable です。条件式の不成立は呼び出し側が IsConditionalCheckFailed で先に判定します。
+// 文は awsclient.SafeError を通します。
 func Normalize(err error, op string) error {
 	if xerrors.Is(err, context.Canceled) || xerrors.Is(err, context.DeadlineExceeded) {
-		return xerrors.Wrap(apperror.ErrCanceled, op+": "+err.Error())
+		return xerrors.Wrap(apperror.ErrCanceled, op+": "+awsclient.SafeError(err).Error())
 	}
 
-	return xerrors.Wrap(apperror.ErrUnavailable, op+": "+err.Error())
+	return xerrors.Wrap(apperror.ErrUnavailable, op+": "+awsclient.SafeError(err).Error())
 }
 
 // EnsureTable は、table が無ければ作り、ACTIVE を待ち、TTL が未設定なら設定します。
@@ -215,7 +218,7 @@ func NumberAttr(item map[string]types.AttributeValue, name, kind string) (int64,
 
 	v, err := strconv.ParseInt(n.Value, 10, 64)
 	if err != nil {
-		return 0, xerrors.Wrap(apperror.ErrInternal, kind+" item: "+name+": "+err.Error())
+		return 0, xerrors.Wrap(apperror.ErrInternal, kind+" item: "+name+" is not an integer")
 	}
 
 	return v, nil

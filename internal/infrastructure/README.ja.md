@@ -170,7 +170,7 @@ flowchart TB
 |---|---|---|---|
 |`auth/`|認証基盤（環境別 Authenticator 実装）|Usecase boundary|[README](auth/README.ja.md)|
 |`authz/`|認可基盤（Authorizer 実装。本番以外はデフォルトの `allowall`）|Usecase boundary|[README](authz/README.ja.md)|
-|`awsclient/`|`objectstorage/s3`・`queue/sqs`・`dynamodbclient` が共用する AWS 資格情報の解決|—（substrate、domain/usecase IF なし）|[README](awsclient/README.ja.md)|
+|`awsclient/`|`objectstorage/s3`・`queue/sqs`・`realtime/aws`・`dynamodbclient` が共用する、AWS 資格情報の解決と SDK のエラーの文。エラーの文の契約の試験は `testkit/`|—（substrate、domain/usecase IF なし）|[README](awsclient/README.ja.md)|
 |`dynamodbclient/`|Realtime Delivery の store が共用する DynamoDB client substrate: endpoint 上書き、固定の retry 上限、エラー正規化、冪等な `EnsureTable`。`testkit/` は contract test 用|—（substrate、domain/usecase IF なし）|[README](dynamodbclient/README.ja.md)|
 |`eventlog/`|Realtime Delivery の EventLog adapter（`realtime.EventLogStore` の DynamoDB 実装。有界の replay store）|Usecase boundary|[README](eventlog/README.ja.md)|
 |`streamticket/`|Realtime Delivery の stream ticket adapter（`realtime.StreamTicketStore` の DynamoDB 実装）|Usecase boundary|[README](streamticket/README.ja.md)|
