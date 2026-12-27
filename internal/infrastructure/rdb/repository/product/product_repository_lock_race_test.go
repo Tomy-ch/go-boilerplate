@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,13 +26,8 @@ import (
 const (
 	readCompletionGracePeriod = 3 * time.Second
 
-	// raceBlockedGracePeriod は、後続役が先行役のロック解放を待たされていることを確認するために待つ時間です。
-	// 待たされた事実は、後続役がロックを取れた時刻が先行役の解放より後であることでも確かめます。
-	// 最終状態の一致だけを見ると、ロックが外れていても後続役の往復がこの時間を超えれば同じ観測になり、
-	// 退行を見逃します。所要時間そのものを閾値と比べないのは、後続役の計測開始が先行役の待機開始より
-	// 遅れるぶん、ロックが効いていても閾値を下回るためです。
-	// 高負荷でこの時間内に完了しない場合も「まだ完了していない」側へ倒れるため、負荷は偽陽性を生みません。
-	raceBlockedGracePeriod = 300 * time.Millisecond
+	// raceTestTimeout は、検証用商品の作成から 2 本の処理の完了までの上限です。後始末には別に同じ長さを与えます。
+	raceTestTimeout = time.Minute
 )
 
 // errRollbackHolderTx は、ロック保持役の tx をロールバックさせるための番兵です。
@@ -60,17 +56,20 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 		)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
 	targetID := "cccccccc-0000-4000-8003-000000000001"
 	targetUUID := mustParse(t, targetID)
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
-		probeKeyword+"-FINDS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
-		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM products WHERE id = $1", targetID)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
+		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-FINDS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 
 	var (
 		lockHeld  = make(chan struct{})
@@ -80,18 +79,21 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	)
 
 	var (
-		read    domainproduct.Products
-		readErr error
+		read      domainproduct.Products
+		readErr   error
+		holderErr error
 	)
 
 	// 保持役: 商品行を排他ロックし、読み取り役の完了を確認するまで保持し続ける。
 	go func() {
 		defer close(holderEnd)
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByID(txCtx, targetUUID); lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+				return lockErr
 			}
-			close(lockHeld)
+			signalLockHeld()
 			<-release
 			return errRollbackHolderTx
 		})
@@ -107,14 +109,16 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 
 	select {
 	case <-readDone:
-		require.NoError(t, readErr)
-		assert.Len(t, read, 1)
 	case <-time.After(readCompletionGracePeriod):
 		t.Error("FindByIDs が行ロックの解放を待たされた")
 	}
 
 	close(release)
 	<-holderEnd
+	<-readDone
+	require.ErrorIs(t, holderErr, errRollbackHolderTx)
+	require.NoError(t, readErr)
+	assert.Len(t, read, 1)
 }
 
 // Test_lockByIDsSerializesConcurrentUpdates は、LockByIDs が同一商品への並行取得を直列化することを
@@ -140,35 +144,41 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 		)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
 	targetID := "cccccccc-0000-4000-8004-000000000001"
 	targetUUID := mustParse(t, targetID)
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
-		probeKeyword+"-LOCKS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
-		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM products WHERE id = $1", targetID)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
+		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-LOCKS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 
 	var (
-		lockHeld         = make(chan struct{})
-		secondDone       = make(chan struct{})
-		holderEnd        = make(chan struct{})
-		secondAcquiredAt = make(chan time.Time, 1)
-		holderReleasedAt = make(chan time.Time, 1)
+		lockHeld   = make(chan struct{})
+		secondPID  = make(chan int, 1)
+		secondDone = make(chan struct{})
+		holderEnd  = make(chan struct{})
+
+		secondErr error
+		holderErr error
 	)
 
 	// 後続役: 先行役が商品行を押さえている間にロックを取りに行き、解放まで待たされる。
 	go func() {
 		defer close(secondDone)
 		<-lockHeld
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			_, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID})
-			secondAcquiredAt <- time.Now()
-			if lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+		secondErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); pidErr != nil {
+				return pidErr
+			}
+			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
+				return lockErr
 			}
 
 			return errRollbackHolderTx
@@ -178,18 +188,17 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	// 先行役: 商品行を排他ロックし、後続役が待たされていることを確認してから解放する。
 	go func() {
 		defer close(holderEnd)
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+				return lockErr
 			}
-			close(lockHeld)
+			signalLockHeld()
 
-			select {
-			case <-secondDone:
-				t.Error("後続役が先行役のロックを待たずに完了した")
-			case <-time.After(raceBlockedGracePeriod):
+			if waitErr := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondDone); waitErr != nil {
+				return waitErr
 			}
-			holderReleasedAt <- time.Now()
 
 			return errRollbackHolderTx
 		})
@@ -197,6 +206,99 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 
 	<-holderEnd
 	<-secondDone
-	// 後続役が完了したのがロック待ちの結果であることを、取得時刻の前後で裏づける。
-	assert.True(t, (<-secondAcquiredAt).After(<-holderReleasedAt))
+	require.ErrorIs(t, holderErr, errRollbackHolderTx)
+	require.ErrorIs(t, secondErr, errRollbackHolderTx)
+}
+
+// 廃番の更新と商品行の取得を別々の tx で重ねるため、tx を 1 本だけ開く testkit.WithinTx は使えません。
+func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	// 検証用商品の作成から 2 本の tx の完了までを、他パッケージの CASCADE TRUNCATE から守る。
+	testkit.HoldSuiteSerialization(t, testDB)
+
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	newTxManager := func() tx.Manager {
+		return driver.NewTransactionManager(
+			testDB,
+			config.NewDatabaseConfig(config.MockConfigForTest(t)),
+			logging.NewTestLogger(t),
+			system.NewSleeper(),
+		)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	targetID := "cccccccc-0000-4000-8005-000000000001"
+	targetUUID := mustParse(t, targetID)
+	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+	discontinuedAt := published.Add(time.Hour)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
+		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
+		require.NoError(t, cleanupErr)
+	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-DISCONTINUE-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
+
+	var (
+		lockHeld  = make(chan struct{})
+		waiterPID = make(chan int, 1)
+		waiterEnd = make(chan struct{})
+		holderEnd = make(chan struct{})
+
+		locked    domainproduct.Products
+		waiterErr error
+		holderErr error
+	)
+
+	// 後続役: 先行役の通知を受けて商品行の取得に進む。
+	go func() {
+		defer close(waiterEnd)
+		<-lockHeld
+		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); pidErr != nil {
+				return pidErr
+			}
+
+			var lockErr error
+			locked, lockErr = repo.LockByIDs(txCtx, []uuid.UUID{targetUUID})
+
+			return lockErr
+		})
+	}()
+
+	// 先行役: 後続役が自分のロックを待っていることを確かめてから、廃番を確定する。
+	go func() {
+		defer close(holderEnd)
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			entity, lockErr := repo.LockByID(txCtx, targetUUID)
+			if lockErr != nil {
+				return lockErr
+			}
+			if discontinueErr := entity.Discontinue(discontinuedAt); discontinueErr != nil {
+				return discontinueErr
+			}
+			if _, updateErr := repo.Update(txCtx, entity); updateErr != nil {
+				return updateErr
+			}
+			signalLockHeld()
+
+			return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd)
+		})
+	}()
+
+	<-holderEnd
+	<-waiterEnd
+	require.NoError(t, holderErr)
+	require.NoError(t, waiterErr)
+	require.Len(t, locked, 1)
+	require.NotNil(t, locked[0].DiscontinuedAt())
+	assert.True(t, discontinuedAt.Equal(*locked[0].DiscontinuedAt()))
 }

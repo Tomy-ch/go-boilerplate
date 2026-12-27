@@ -221,7 +221,7 @@ curl http://localhost:8080/ready
 
 いくつかのサブシステムは、範囲外の値を起動失敗にせず安全な既定値へ **clamp** します。設定を誤ったプロセスでも走り続けられるようにする回復性のための選択です。clamp が働くのは `0` / 負値 / 不正値を明示的に設定したときだけで（同梱の env 変数は妥当な `envDefault` を持ちます）、それでも補正は実行時に黙って適用されるため、対応する `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` を調整する際は以下を確認してください。
 
-- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。
+- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。`WORKER_DRAIN_TIMEOUT` は clamp されず、`0` または負値では起動が失敗する。
 - **Outbox relay**（`OUTBOX_*`）— `provideRelaySettings`。[internal/controller/outbox/README.ja.md](../../internal/controller/outbox/README.ja.md)（Settings → clamp）を参照。
 - **セキュアクッキー**（`SECURE_COOKIE_SAME_SITE`）— `normalizeSameSite` が `Lax` / `Strict` / `None` 以外の値を「上書きしない」へ clamp します。[internal/controller/httpstack/cookie/README.ja.md](../../internal/controller/httpstack/cookie/README.ja.md) を参照。
 
@@ -487,8 +487,8 @@ make setup-remove-sample-api
 補足:
 
 - core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002` と `000020`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
-- `gen-query` は、残ったマイグレーションから生成専用の DB を作ってダンプします。削除したテーブルは `models.gen.go` に戻りません。
-- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは `models.gen.go` にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
+- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 
 ### 規則から例が消えるので、自分の例を置き直す
@@ -531,8 +531,9 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
         - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
         - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
         - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. `make gen-query` を実行して、SQLCのコードを再生成して、サンプル用のSQLCコードを削除する。
-    4. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
+    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、コアのもの（`000001`、`000002`、`000020`）は残す。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
+    4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
+    5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
 4. サンプルAPIのドメインコードの削除。
     - [internal/domain/](../../internal/domain) の配下のサンプルAPIで使っているコードとそのテストコードを削除してください。このディレクトリの配下のディレクトリはサンプルAPIのドメインコードのみなので、配下のディレクトリごと削除しても構いません。
 

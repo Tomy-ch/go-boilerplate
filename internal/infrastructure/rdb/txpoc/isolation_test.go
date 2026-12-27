@@ -16,9 +16,8 @@ import (
 
 func newInternalDriver(t *testing.T) driver.DatabaseDriver {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	drv, err := driver.NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = drv.Close() })

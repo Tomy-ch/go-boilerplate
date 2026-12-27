@@ -1,13 +1,30 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go-boilerplate/pkg/xerrors"
 )
+
+var errTestStopped = xerrors.New("テストが中断された")
+
+type stoppedTB struct {
+	testing.TB
+
+	message string
+}
+
+func (*stoppedTB) Helper() {}
+
+func (tb *stoppedTB) Errorf(format string, args ...any) { tb.message = fmt.Sprintf(format, args...) }
+
+func (*stoppedTB) FailNow() { panic(errTestStopped) }
 
 func TestMockConfigForTest(t *testing.T) {
 	t.Parallel()
@@ -54,7 +71,6 @@ func TestMockConfigForTest(t *testing.T) {
 					targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 				},
 				database: DatabaseConfig{
-					driver:                 expectedDBDriver,
 					host:                   expectedDBHost,
 					port:                   expectedDBPort,
 					user:                   expectedDBUser,
@@ -180,6 +196,55 @@ func TestMockConfigForTest(t *testing.T) {
 
 			assert.Zero(t, NewDBConnectionConfig(MockConfigForTest(t)).MinConns())
 		})
+
+		t.Run("編集の関数を渡した順に適用し、触れていない項目は既定値のまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := MockConfigForTest(
+				t,
+				func(in *Loader) { in.Outbox.BatchSize = 7; in.Server.Port = 1 },
+				func(in *Loader) { in.Server.Port = 0 },
+			)
+
+			assert.Equal(t, 7, NewOutboxConfig(cfg).BatchSize())
+			assert.Zero(t, NewServerConfig(cfg).Port())
+			assert.Equal(t, expectedServerHost, NewServerConfig(cfg).Host())
+		})
+
+		t.Run("開発専用サインインの入力は、本番の検証を通らない組み合わせでも設定へ届く", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := MockConfigForTest(t, func(in *Loader) {
+				in.LocalSignIn.Enabled = true
+				in.LocalSignIn.MockIssuerPort = 2014
+			})
+
+			assert.True(t, NewLocalSignInConfig(cfg).Enabled())
+			assert.Equal(t, "localhost:2014", NewLocalSignInConfig(cfg).IssuerHost())
+		})
+
+		t.Run("編集した CIDR を解析した結果が設定へ届く", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Security.CIDR = "10.1.0.0/16" })
+
+			assert.Equal(t, "10.1.0.0/16", NewSecurityConfig(cfg).CIDR().String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("編集した CIDR が解析できなければ、その場でテストを失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			tb := &stoppedTB{TB: t}
+
+			assert.PanicsWithValue(t, errTestStopped, func() {
+				MockConfigForTest(tb, func(in *Loader) { in.Security.CIDR = "invalid_cidr" })
+			})
+			assert.Contains(t, tb.message, "invalid_cidr")
+		})
 	})
 }
 
@@ -211,6 +276,48 @@ func Test_mockLoader(t *testing.T) {
 					IdleTimeout:       expectedServerIdleTimeout,
 					BodyLimitMB:       expectedServerBodyLimitMB,
 					RequestTimeout:    expectedServerRequestTimeout,
+				},
+				Worker: Worker{
+					Concurrency:               expectedWorkerConcurrency,
+					MaxInFlight:               expectedWorkerMaxInFlight,
+					BatchSize:                 expectedWorkerBatchSize,
+					ExtendInterval:            expectedWorkerExtendInterval,
+					DrainTimeout:              expectedWorkerDrainTimeout,
+					ReceiveCountWarnThreshold: expectedWorkerReceiveCountWarnThreshold,
+					CircuitFailureThreshold:   expectedWorkerCircuitFailureThreshold,
+					CircuitOpenBackoffInitial: expectedWorkerCircuitOpenBackoffInitial,
+					CircuitOpenBackoffMax:     expectedWorkerCircuitOpenBackoffMax,
+					CircuitHalfOpenProbe:      expectedWorkerCircuitHalfOpenProbe,
+					HealthListenAddr:          expectedWorkerHealthListenAddr,
+					ProgressStaleAfter:        expectedWorkerProgressStaleAfter,
+					NackBackoffInitial:        expectedWorkerNackBackoffInitial,
+					NackBackoffMax:            expectedWorkerNackBackoffMax,
+				},
+				ConsumerQueue: ConsumerQueue{
+					MaxMessages:       expectedConsumerQueueMaxMessagesInt32,
+					WaitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
+					VisibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
+				},
+				Outbox: Outbox{
+					Publisher:    expectedOutboxPublisher,
+					PollInterval: expectedOutboxPollInterval,
+					ErrorBackoff: expectedOutboxErrorBackoff,
+					BatchSize:    expectedOutboxBatchSize,
+				},
+				Auth: Auth{
+					AllowedAlgorithms:      expectedAuthAllowedAlgorithms,
+					ClockSkew:              expectedAuthClockSkew,
+					JWKSCacheTTL:           expectedAuthJWKSCacheTTL,
+					JWKSDiscoveryTTL:       expectedAuthDiscoveryTTL,
+					JWKSUnknownKIDCooldown: expectedAuthUnknownKidCooldown,
+				},
+				ObjectStorage: ObjectStorage{
+					Region:          expectedObjectStorageRegion,
+					Bucket:          expectedObjectStorageBucket,
+					AccessKeyID:     expectedObjectStorageAccessKeyID,
+					SecretAccessKey: expectedObjectStorageSecretAccessKey,
+					UsePathStyle:    expectedObjectStorageUsePathStyle,
+					MaxUploadBytes:  expectedObjectStorageMaxUploadBytes,
 				},
 				Metrics: Metrics{
 					Host:     expectedMetricsHost,
@@ -329,7 +436,6 @@ func Test_setEnvVarsForTesting(t *testing.T) { //nolint:paralleltest // t.Setenv
 			assert.Equal(t, strconv.FormatBool(expectedObservabilityMaskedDBQueryArgs), os.Getenv("OBS_MASKED_DB_QUERY_ARGS"))
 			assert.Equal(t, expectedObservabilityTargetStatusCodesStr, os.Getenv("OBS_TARGET_STATUS_CODES"))
 			// Database
-			assert.Equal(t, expectedDBDriver, os.Getenv("DB_DRIVER"))
 			assert.Equal(t, expectedDBHost, os.Getenv("DB_HOST"))
 			assert.Equal(t, strconv.Itoa(expectedDBPort), os.Getenv("DB_PORT"))
 			assert.Equal(t, expectedDBUser, os.Getenv("DB_USER"))

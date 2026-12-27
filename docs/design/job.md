@@ -33,19 +33,19 @@ stateDiagram-v2
     Idle --> Started: start(ctx, name, args) — state.Set + app.Start(ctx)
     Started --> Running: RegisterJobHooks OnStart spawns runJobAndShutdown goroutine
     Running --> Completed: runner.Run(name, args) → Job.Execute returns; result sent to done
-    Running --> TimedOut: timeout>0 and waitCtx done first (DeadlineExceeded / parent Canceled)
+    Running --> Interrupted: waitCtx done first (DeadlineExceeded when timeout>0 / Canceled on SIGINT or SIGTERM)
     Completed --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
-    TimedOut --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
+    Interrupted --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
     Stopping --> Stopped: sd.Shutdown requested + app.Stop done
     Stopped --> [*]: runJob returns err (job result / waitCtx.Err())
 
     note right of Running
-      the job runs on a detached goroutine via context.WithoutCancel(startCtx),
+      the job runs on a detached goroutine whose context derives from context.Background(),
       so OnStart completion does not cancel the job.
       done==nil (no job selected) → log "No job to run" → shutdown.
     end note
-    note right of TimedOut
-      stop uses a fresh context, not the expired waitCtx, to grant a grace window.
+    note right of Interrupted
+      stop uses a fresh context, not the finished waitCtx, to grant a grace window.
     end note
 ```
 
@@ -169,12 +169,12 @@ sequenceDiagram
     DI->>DI: state.Set(name, args, done) + app.Start(ctx)
     DI-->>Hook: OnStart fires → go runJobAndShutdown
     Hook->>Hook: name,args,done := state.Snapshot()
-    Hook->>Run: runner.Run(WithoutCancel(ctx), name, args)
+    Hook->>Run: runner.Run(runCtx, name, args)
     Run->>J: Execute(ctx, args)  // span started, usecase called
     J-->>Run: nil / error
     Run-->>Hook: result
-    Hook->>Hook: done <- result, close(done), sd.Shutdown()
-    CLI->>CLI: err := <-done (or waitCtx.Done() on timeout)
+    Hook->>Hook: done <- result, sd.Shutdown(), close(done)
+    CLI->>CLI: err := <-done (or waitCtx.Done() on timeout or signal)
     CLI->>DI: gracefulStop → stop(ctx) = app.Stop (≤ grace)
     CLI-->>Cobra: return err (exit code)
 ```
@@ -228,9 +228,9 @@ flowchart LR
 | **StartFunc / StopFunc** | The start/stop pair returned by `di.RunJob`. `start` does `state.Set` + `app.Start` and returns `done`; `stop` is `app.Stop`. |
 | **RunJobWith** | The `cli/job` facade that makes the provider swappable, then delegates to `runJob` (timeout branch + graceful stop). |
 | **runJobAndShutdown** | The detached goroutine spawned by `RegisterJobHooks` OnStart. Snapshots state, runs the job, sends the result, requests shutdown. |
-| **context.WithoutCancel** | Used so the job's context is not cancelled when the fx OnStart hook returns (the job runs past OnStart). |
-| **timeout (`--timeout`)** | Optional CLI deadline. `>0` → wait for the job or the deadline (whichever first); `≤0` → wait indefinitely. |
-| **gracefulStop / stopTimeout** | On completion or timeout, `app.Stop` is given a fresh context (not the expired one) bounded by the shutdown grace (`APP_SHUTDOWN_TIMEOUT`, default 65s) to finish cleanup. |
+| **run context** | Derived from `context.Background()`, so the job outlives the fx OnStart hook. Only OnStop cancels it. |
+| **timeout (`--timeout`)** | Optional CLI deadline. `>0` → wait for the job or the deadline (whichever first); `≤0` → no deadline. SIGINT / SIGTERM ends the wait in both cases, and an interrupted job exits non-zero. |
+| **gracefulStop / stopTimeout** | On completion, timeout, or a signal, `app.Stop` is given a fresh context (not the expired one) bounded by the shutdown grace (`APP_SHUTDOWN_TIMEOUT`, default 65s) to finish cleanup. |
 | **Shutdowner** | The fx shutdown requester the hook calls after the job finishes, so the app exits. |
 | **provideJobs / `group:"jobs"`** | The Fx aggregation that collects all job constructors into the slice `NewRunner` consumes. |
 | **ErrUnknownJob / ErrDuplicateJob** | Dispatch-time unknown-name error (lists available jobs) / build-time duplicate-name error. |

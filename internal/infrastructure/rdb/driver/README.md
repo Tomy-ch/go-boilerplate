@@ -44,7 +44,10 @@ func NewTracedDB(..., tracer pgx.QueryTracer) (DatabaseDriver, error) // with qu
 
 `NewTracedDB` is used by the application (DI) and wires the pgx query tracer at
 `poolCfg.ConnConfig.Tracer`. `NewDB` (no tracer) is kept for tooling paths that do not need
-query instrumentation (e.g. migration / seed).
+query instrumentation (the seed command and the test kit). The migration command does not use
+this pool: it opens its own connection through golang-migrate's pgx v5 driver from the same
+connection URL (`DSNWithTimeZone`), so DSN construction stays here while the migration
+connection's lifecycle stays with the migration command.
 
 Processing details:
 

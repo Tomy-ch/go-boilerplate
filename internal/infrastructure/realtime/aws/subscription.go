@@ -7,8 +7,10 @@ import (
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
+	snstypes "github.com/aws/aws-sdk-go-v2/service/sns/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/aws/smithy-go"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
@@ -27,8 +29,15 @@ const (
 	attrRawMessageDelivery = "RawMessageDelivery"
 )
 
+// nonExistentSubscriptionCode は、GoAWS が無い subscription の解除に返すエラーコードです。SDK はこれを型付きの
+// NotFoundException へ写像しません。
+const nonExistentSubscriptionCode = "AWS.SimpleNotificationService.NonExistentSubscription"
+
 // ErrInvalidQueueName は、prefix と instance の識別子から作った queue 名が SQS の制約を満たさないことを示すエラーです。
 var ErrInvalidQueueName = xerrors.Wrap(apperror.ErrInvalidArgument, "realtime: invalid instance queue name")
+
+// errLeftoverUnconfirmed は、作成の結果が分からないまま終わり、受信先が残っている可能性があることを示すエラーです。
+var errLeftoverUnconfirmed = xerrors.Wrap(apperror.ErrUnavailable, "realtime: creation outcome unknown, resources may remain")
 
 // queueNameRe は、SQS の queue 名に使える文字です（standard queue）。
 var queueNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -57,6 +66,11 @@ type subscription struct {
 	queueURL        string
 	queueARN        string
 	subscriptionARN string
+	// ready は、Provision が最後まで成功し、受信に使える状態かを示します。識別子が残っていても false のことがあります。
+	ready bool
+	// unconfirmed は、作成を試みて識別子を得られず、その後まだ Provision が成功していないことを示します。
+	// 作成済みで応答だけを失った場合、識別子が無いので Teardown では消せません。
+	unconfirmed bool
 }
 
 // NewInstanceSubscription は、target の topic に対する instance 固有の受信先を管理する InstanceSubscription を返します。
@@ -67,10 +81,10 @@ func NewInstanceSubscription(
 }
 
 // QueueName は、prefix と instance の識別子から instance queue の名前を返します。SQS の制約（使える文字と長さ）を
-// 満たさなければ ErrInvalidQueueName を返します。
+// 満たさないか、識別子が空なら ErrInvalidQueueName を返します。
 func QueueName(prefix string, id rt.InstanceID) (string, error) {
 	name := prefix + "-" + string(id)
-	if len(name) > maxQueueNameLen || !queueNameRe.MatchString(name) {
+	if id == "" || len(name) > maxQueueNameLen || !queueNameRe.MatchString(name) {
 		return "", xerrors.Wrap(ErrInvalidQueueName, name)
 	}
 
@@ -78,7 +92,7 @@ func QueueName(prefix string, id rt.InstanceID) (string, error) {
 }
 
 // Provision は、queue を作り、属性を設定し、topic へ subscribe して RawMessageDelivery を有効にします。
-// 途中で失敗したら作った分を片付けてから返します（起動失敗の instance が resource を残さないため）。
+// 途中で失敗したら、識別子の分かる受信先の片付けを試みてから返します。
 func (s *subscription) Provision(ctx context.Context, id rt.InstanceID) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -86,16 +100,22 @@ func (s *subscription) Provision(ctx context.Context, id rt.InstanceID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.subscriptionARN != "" {
-		if s.instanceID == id {
-			return nil
-		}
-
+	if s.instanceID != "" && s.instanceID != id {
 		return xerrors.Wrap(apperror.ErrConflict, "realtime: already provisioned for another instance")
+	}
+
+	if s.ready {
+		return nil
 	}
 
 	name, err := QueueName(s.target.QueuePrefix, id)
 	if err != nil {
+		return err
+	}
+
+	s.instanceID = id
+
+	if err := s.unsubscribe(ctx); err != nil {
 		return err
 	}
 
@@ -104,7 +124,7 @@ func (s *subscription) Provision(ctx context.Context, id rt.InstanceID) error {
 		return xerrors.Join(err, s.teardown(ctx))
 	}
 
-	s.instanceID = id
+	s.ready, s.unconfirmed = true, false
 
 	return nil
 }
@@ -160,8 +180,8 @@ func (s *subscription) Delete(ctx context.Context, n rt.Notification) error {
 	return nil
 }
 
-// Teardown は、unsubscribe → queue 削除の順に片付けます。片方が失敗しても残りを試み、失敗をまとめて返します
-// （残った resource は orphan cleanup が lease から辿って回収する）。Provision していなければ何もしません。
+// Teardown は、unsubscribe → queue 削除の順に片付けます。片方が失敗しても残りを試み、失敗をまとめて返します。
+// 作成の結果が分からないままなら、識別子の分かるものを片付けたうえで失敗を返します。
 func (s *subscription) Teardown(ctx context.Context) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -169,7 +189,12 @@ func (s *subscription) Teardown(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.teardown(ctx)
+	err := s.teardown(ctx)
+	if s.unconfirmed {
+		return xerrors.Join(err, errLeftoverUnconfirmed)
+	}
+
+	return err
 }
 
 // classifyReceivingEnd は、受信の失敗を分類します。受信先がもう無いなら、キャッシュした識別子を捨てて
@@ -185,23 +210,31 @@ func (s *subscription) classifyReceivingEnd(cause error, op string) error {
 	return xerrors.Join(rt.ErrReceivingEndGone, normalize(cause, op))
 }
 
-// invalidate は、キャッシュした受信先の識別子を捨てます。Provision は subscription の ARN が残っていると
-// 早期に返るため、作り直しを受け付ける状態へ戻すにはこれが要ります。捨てるのは受信先の識別子だけで、
-// どの instance のものかという帰属は失われていません。
+// invalidate は、消えた queue の識別子を捨て、次の Provision が作り直す状態へ戻します。subscription は queue と
+// 一緒に消えたとは限らないので、識別子を残して解除の対象にします。
 func (s *subscription) invalidate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.queueURL, s.queueARN, s.subscriptionARN = "", "", ""
+	s.queueURL, s.queueARN, s.ready = "", "", false
 }
 
 func (s *subscription) provision(ctx context.Context, name string) error {
 	created, err := s.sqs.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: awssdk.String(name)})
 	if err != nil {
+		s.unconfirmed = true
+
 		return normalize(err, "create instance queue")
 	}
 
-	s.queueURL = awssdk.ToString(created.QueueUrl)
+	url := awssdk.ToString(created.QueueUrl)
+	if url == "" {
+		s.unconfirmed = true
+
+		return xerrors.Wrap(apperror.ErrUnavailable, "create instance queue: empty QueueUrl")
+	}
+
+	s.queueURL = url
 
 	got, err := s.sqs.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{
 		QueueUrl:       awssdk.String(s.queueURL),
@@ -236,11 +269,15 @@ func (s *subscription) provision(ctx context.Context, name string) error {
 		ReturnSubscriptionArn: true,
 	})
 	if err != nil {
+		s.unconfirmed = true
+
 		return normalize(err, "subscribe instance queue")
 	}
 
 	s.subscriptionARN = awssdk.ToString(sub.SubscriptionArn)
 	if s.subscriptionARN == "" {
+		s.unconfirmed = true
+
 		return xerrors.Wrap(apperror.ErrUnavailable, "subscribe instance queue: empty SubscriptionArn")
 	}
 
@@ -256,14 +293,12 @@ func (s *subscription) provision(ctx context.Context, name string) error {
 }
 
 func (s *subscription) teardown(ctx context.Context) error {
+	s.ready = false
+
 	var errs []error
 
-	if s.subscriptionARN != "" {
-		if _, err := s.sns.Unsubscribe(ctx, &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(s.subscriptionARN)}); err != nil {
-			errs = append(errs, normalize(err, "unsubscribe instance queue"))
-		} else {
-			s.subscriptionARN = ""
-		}
+	if err := s.unsubscribe(ctx); err != nil {
+		errs = append(errs, err)
 	}
 
 	if s.queueURL != "" {
@@ -274,19 +309,47 @@ func (s *subscription) teardown(ctx context.Context) error {
 		}
 	}
 
-	if len(errs) == 0 {
+	if len(errs) == 0 && !s.unconfirmed {
 		s.instanceID = ""
 	}
 
 	return xerrors.Join(errs...)
 }
 
-// currentQueueURL は、Provision 済みの queue URL を返します。未 provision なら ErrReceivingEndGone です。
+// unsubscribe は、覚えている subscription を解除します。既に無ければ解除できたものとして扱い、失敗すれば識別子を残します。
+func (s *subscription) unsubscribe(ctx context.Context) error {
+	if s.subscriptionARN == "" {
+		return nil
+	}
+
+	_, err := s.sns.Unsubscribe(ctx, &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(s.subscriptionARN)})
+	if err != nil && !subscriptionGone(err) {
+		return normalize(err, "unsubscribe instance queue")
+	}
+
+	s.subscriptionARN = ""
+
+	return nil
+}
+
+// subscriptionGone は、subscription が既に無いことを示す失敗かを返します。
+func subscriptionGone(err error) bool {
+	var notFound *snstypes.NotFoundException
+	if xerrors.As(err, &notFound) {
+		return true
+	}
+
+	var api smithy.APIError
+
+	return xerrors.As(err, &api) && api.ErrorCode() == nonExistentSubscriptionCode
+}
+
+// currentQueueURL は、Provision 済みの queue URL を返します。Provision が完了していなければ ErrReceivingEndGone です。
 func (s *subscription) currentQueueURL() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.queueURL == "" {
+	if !s.ready {
 		// 未 provision も同じ sentinel に畳む — 分けると復旧経路が割れる（README の Port mapping）。
 		return "", rt.ErrReceivingEndGone
 	}

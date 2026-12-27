@@ -82,9 +82,10 @@ Roles of each component:
 |`propagation.go`|Cross-service / cross-carrier trace propagation (`ExtractFromCarrier` / `InjectTraceContextToCarrier`)|
 |`TracerFactory`|Generate tracers per layer|
 |`LayerTracer`|Per-layer span emission (spans only — it does not write log lines itself)|
-|`helper.go`|Span / trace helper, ShouldLogWithSpan, BuildSpanName|
+|`helper.go`|Read IDs from the span in a Context (`SpanIDFromContext` / `NewTraceExtractor`)|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
 ## Provided Features
 
@@ -182,7 +183,7 @@ graph, so that the `otel` packages stay confined to this layer.
 Main features
 
 - Span generation
-- traceID / spanID exposed via the span context (see `TraceContext`)
+- The new span is carried by the returned Context (see `SpanIDFromContext`)
 - Automatic span name generation
 
 #### Start
@@ -199,19 +200,6 @@ Example
 - `usecase.user.CreateUser`
 - `controller.user.GetUsers`
 - `infrastructure.user.FindByID`
-
-#### StartWithSuffix
-
-Starts a span with an additional suffix appended to the span name.
-
-```go
-ctx, end := tracer.StartWithSuffix(ctx, "detail")
-defer end()
-```
-
-Generated span name: `usecase.user.CreateUser.detail`
-
-Use this when you need to distinguish multiple spans within the same function.
 
 ### 4. Span Helper (RunWithSpan)
 
@@ -237,31 +225,22 @@ By using this function, the following are handled automatically:
 - span start
 - span end (via `defer`)
 
-### 5. ShouldLogWithSpan
+### 5. SpanIDFromContext
 
-Determines whether the observability mode is enabled and a valid Span exists in the current Context.
-
-```go
-if observability.ShouldLogWithSpan(ctx, obsCfg) {
-    // log output assuming span is present
-}
-```
-
-Combines `config.ObservabilityConfig`'s `Enabled()` with the validity of the Span in the Context.
-
-### 6. BuildSpanName
-
-A helper that constructs a span name from layer name, package name, and function name.
+Returns the hexadecimal span ID of the span in the Context, or an empty string when there is no valid span. A valid span that is not recorded still has an ID.
 
 ```go
-name := observability.BuildSpanName("usecase", "user", "CreateUser")
-// => "usecase.user.CreateUser"
+parentSpanID := observability.SpanIDFromContext(ctx)
 ```
+
+### 6. ErrorType
+
+Returns the value instrumentation records in the `error.type` attribute for an error, for packages that cannot import OTel.
 
 ## Span / Log Correlation
 
 `LayerTracer` emits **spans only** — it does not write log lines itself. Each span carries
-its `trace_id` / `span_id` / `parent_span_id` (retrievable via `TraceContext`), and the span
+its own ID, its trace ID and, when it has a parent, the parent's span ID, and the span
 name encodes `layer.package.function`.
 
 Log ↔ trace correlation is provided by the `otelzap` `LogCore` (§1.2): when `LogsEnabled()`,
@@ -271,55 +250,6 @@ logs and spans line up in the backend under the same `trace_id`.
 The `trace_id` / `span_id` fields on each log line come from `NewTraceExtractor(obsCfg)`, which
 returns the `logging.TraceExtractor` closure that DI injects into the `Logger`. Gating lives in
 that one closure, so callers never decide whether trace fields are attached.
-
-## TraceContext
-
-TraceContext holds span identification information.
-
-```go
-type TraceContext struct {
-    traceID
-    spanID
-    parentSpanID
-}
-```
-
-Retrieval
-
-```go
-tc := observability.ExtractTraceContext(ctx)
-```
-
-Usage example
-
-```go
-tc.TraceID()
-tc.SpanID()
-tc.ParentSpanID()
-```
-
-## Span Helper
-
-### StartSpanWithParent
-
-Generates a child span inheriting the parent span.
-
-```go
-tc, ctx, end := observability.StartSpanWithParent(
-    ctx,
-    tracer,
-    "usecase.user.CreateUser",
-)
-defer end()
-```
-
-Return values
-
-|Value|Description|
-|---|---|
-|TraceContext|trace/span information|
-|context|child context|
-|func()|span end|
 
 ## Caller Helper
 
@@ -370,7 +300,7 @@ ctx, cleanup := observability.NewStubSpanContext(t)
 defer cleanup()
 ```
 
-Uses an actual `sdktrace.TracerProvider` to generate a valid span, making it suitable for testing `ShouldLogWithSpan` and similar functions.
+Uses an actual `sdktrace.TracerProvider` to generate a valid span, making it suitable for testing code that reads the span from the Context, such as `SpanIDFromContext`.
 
 ### Metrics / transport test helpers
 

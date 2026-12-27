@@ -21,13 +21,12 @@ const testWorkDir = "/work"
 func newTestGenerator(t *testing.T, fs FileSystem) *Generator {
 	t.Helper()
 	return &Generator{
-		logger:          logging.NewTestLogger(t),
-		callerSkipCount: 1,
-		workDir:         testWorkDir,
-		dmlRootDir:      "database/dml/",
-		genRootDir:      "database/gen/",
-		sqlcCfg:         "sqlc.yaml",
-		fs:              fs,
+		logger:     logging.NewTestLogger(t),
+		workDir:    testWorkDir,
+		dmlRootDir: "database/dml/",
+		genRootDir: "database/gen/",
+		sqlcCfg:    "sqlc.yaml",
+		fs:         fs,
 	}
 }
 
@@ -403,7 +402,6 @@ func TestNewGenerator(t *testing.T) {
 			assert.Equal(t, "/custom", g.workDir)
 			assert.Equal(t, "database/dml/", g.dmlRootDir)
 			assert.Equal(t, "database/gen/", g.genRootDir)
-			assert.Equal(t, 1, g.callerSkipCount)
 			assert.NotNil(t, g.fs)
 		})
 	})

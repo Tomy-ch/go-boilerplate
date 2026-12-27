@@ -1,19 +1,19 @@
 {
-  "baseCommit": "f06daf655b0e",
+  "baseCommit": "ec479ea11f23",
   "source": "database/dml/**/*.sql",
   "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
   "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
   "comparisonFacts": {
-    "sqlFiles": 112,
-    "namedQueries": 149,
+    "sqlFiles": 114,
+    "namedQueries": 152,
     "byArea": {
       "command_service": 4,
       "query_service": 17,
-      "repository": 112,
+      "repository": 115,
       "system_cqrs": 16
     },
     "byCategory": {
-      "M1": 133,
+      "M1": 136,
       "M2": 16
     },
     "note": "件数は比較元の事実であり、合格条件ではない。合格条件は再抽出した (file, name) との双方向の差分 0 件・重複 0 件"
@@ -387,6 +387,13 @@
       "file": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
       "name": "GetInquiryByUserID",
       "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/select_user_ids_with_inquiries.sql",
+      "name": "ListUserIDsWithInquiries",
+      "kind": ":many",
       "area": "repository",
       "category": "M1"
     },
@@ -825,6 +832,13 @@
       "category": "M1"
     },
     {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteCartsByUserIDs",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
       "file": "database/dml/repository/user/insert_user.sql",
       "name": "CreateUser",
       "kind": ":exec",
@@ -933,6 +947,13 @@
       "file": "database/dml/repository/user/update_user.sql",
       "name": "UpdateUser",
       "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user_identity/find_subjects_by_user_id.sql",
+      "name": "FindSubjectsByUserID",
+      "kind": ":many",
       "area": "repository",
       "category": "M1"
     },

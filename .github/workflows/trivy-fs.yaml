@@ -127,6 +127,7 @@ jobs:
           ' trivy-fs.json)
           
           echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${COUNT}" '{count: $count}' > scan-result.json
 
           if [ "$COUNT" -eq 0 ]; then
             echo "title=## ✅ Trivy FS: PASS (no vulnerabilities)" >> "$GITHUB_OUTPUT"
@@ -161,6 +162,7 @@ jobs:
           path: |
             trivy-fs.json
             trivy-fs-summary.md
+            scan-result.json
 
       - name: Comment Trivy FS result on PR
         if: always() && github.event_name == 'pull_request'

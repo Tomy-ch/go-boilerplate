@@ -49,7 +49,7 @@ func serveRun(_ *cobra.Command, _ []string) error {
 		return server.NewMetricsServer(mtcCfg, logger)
 	})
 
-	app := di.NewApplicationCore()
+	app := di.NewApplicationCore(cfg)
 	startApp, stopApp := di.NewApplicationServer(app)
 
 	return server.RunServer(ctx, appCfg.ShutdownTimeout(), startApp, stopApp, stopMetrics)

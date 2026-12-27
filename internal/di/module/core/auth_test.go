@@ -27,20 +27,28 @@ type recordingLifecycle struct {
 	hooks []fx.Hook
 }
 
-// newAuthParams は、指定した環境で provideAuthenticator を呼ぶための依存を組み立てます。
-func newAuthParams(t *testing.T, env string, logger logging.Logger) authenticatorParams {
+// newAuthParams は、env を入れた後に edits を順に当てるため、同じ項目は edits が勝ちます。
+func newAuthParams(t *testing.T, env string, logger logging.Logger, edits ...func(*config.Loader)) authenticatorParams {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
-	appCfg := config.NewApplicationConfig(cfg)
-	appCfg.SetApplicationEnv(t, env)
+	cfg := config.MockConfigForTest(t, append([]func(*config.Loader){
+		func(in *config.Loader) { in.App.Env = env },
+	}, edits...)...)
 
 	return authenticatorParams{
-		AppCfg:      appCfg,
+		AppCfg:      config.NewApplicationConfig(cfg),
 		AuthCfg:     config.NewAuthConfig(cfg),
 		EndpointCfg: config.NewEndpointConfig(cfg),
 		Clock:       system.NewClock(),
 		Logger:      logger,
 		Lifecycle:   &recordingLifecycle{},
+	}
+}
+
+func withJWKSAuth(jwksURL string) func(*config.Loader) {
+	return func(in *config.Loader) {
+		in.Auth.Issuer = "https://issuer.example.com"
+		in.Auth.Audience = "go-boilerplate-api"
+		in.Endpoint.JWKS = jwksURL
 	}
 }
 
@@ -190,27 +198,24 @@ func Test_provideAuthenticator(t *testing.T) {
 		t.Run("local環境でAUTH設定とHTTPClientが揃えばJWKS authenticatorが返る", func(t *testing.T) {
 			t.Parallel()
 
-			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvLocal, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "https://issuer.example.com/.well-known/jwks.json")
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+			p := newAuthParams(t, config.EnvLocal, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideAuthenticator(p)
 			require.NoError(t, err)
 			// local.Authenticator も非 nil なので、非 nil だけでは local 分岐へ巻き込まれた回帰と区別できない。
 			assert.NotEqual(t, local.New(), authenticator)
+			wired := logs.FilterMessage("JWKS JWT authenticator wired").All()
+			require.Len(t, wired, 1)
+			assert.Regexp(t, `/core\.provideJWKSAuthenticator$`, wired[0].Caller.Function)
 		})
 
 		t.Run("dast環境でAUTH設定とHTTPClientが揃えばJWKS authenticatorが返る", func(t *testing.T) {
 			t.Parallel()
 
 			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvDast, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "https://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvDast, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideAuthenticator(p)
@@ -223,10 +228,7 @@ func Test_provideAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvDevelopment, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "https://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvDevelopment, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideAuthenticator(p)
@@ -330,10 +332,7 @@ func Test_provideJWKSAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger, logs := logging.NewObservedTestLogger(t)
-			p := newAuthParams(t, config.EnvLocal, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "https://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvLocal, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideJWKSAuthenticator(p, logger)
@@ -346,10 +345,7 @@ func Test_provideJWKSAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvLocal, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "http://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvLocal, logger, withJWKSAuth("http://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideJWKSAuthenticator(p, logger)
@@ -361,10 +357,7 @@ func Test_provideJWKSAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvDevelopment, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "https://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvDevelopment, logger, withJWKSAuth("https://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideJWKSAuthenticator(p, logger)
@@ -380,8 +373,7 @@ func Test_provideJWKSAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger, logs := logging.NewObservedTestLogger(t)
-			p := newAuthParams(t, config.EnvLocal, logger)
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
+			p := newAuthParams(t, config.EnvLocal, logger, func(in *config.Loader) { in.Auth.Audience = "go-boilerplate-api" })
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideJWKSAuthenticator(p, logger)
@@ -394,10 +386,7 @@ func Test_provideJWKSAuthenticator(t *testing.T) {
 			t.Parallel()
 
 			logger := logging.NewTestLogger(t)
-			p := newAuthParams(t, config.EnvDevelopment, logger)
-			p.AuthCfg.SetAuthIssuer(t, "https://issuer.example.com")
-			p.AuthCfg.SetAuthAudience(t, "go-boilerplate-api")
-			p.EndpointCfg.SetEndpointJWKS(t, "http://issuer.example.com/.well-known/jwks.json")
+			p := newAuthParams(t, config.EnvDevelopment, logger, withJWKSAuth("http://issuer.example.com/.well-known/jwks.json"))
 			p.HTTPClient = mock_httpclient.NewMockClient(gomock.NewController(t))
 
 			authenticator, err := provideJWKSAuthenticator(p, logger)

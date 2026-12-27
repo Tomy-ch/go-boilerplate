@@ -14,6 +14,50 @@ import (
 	"go-boilerplate/internal/apperror"
 )
 
+func TestConvertError(t *testing.T) {
+	t.Parallel()
+
+	contextAfter := func(t *testing.T, ctx context.Context, path string) *echo.Context {
+		t.Helper()
+
+		c := echo.New().NewContext(httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil), httptest.NewRecorder())
+		require.NoError(t, Middleware(time.Minute)(func(*echo.Context) error { return nil })(c))
+
+		return c
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("deadline超過にErrUnavailableを加え元のエラーも残す", func(t *testing.T) {
+			t.Parallel()
+
+			err := ConvertError(contextAfter(t, t.Context(), "/"), context.DeadlineExceeded)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("deadline超過でなければそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Same(t, apperror.ErrNotFound, ConvertError(contextAfter(t, t.Context(), "/"), apperror.ErrNotFound))
+		})
+
+		t.Run("Middlewareが対象外としたリクエストでは上流のdeadlineがあってもそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+
+			err := ConvertError(contextAfter(t, ctx, "/v1/streams/destination-1"), context.DeadlineExceeded)
+
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+		})
+	})
+}
+
 func TestMiddleware(t *testing.T) {
 	t.Parallel()
 

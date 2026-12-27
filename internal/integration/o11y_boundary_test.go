@@ -1,0 +1,379 @@
+package integration
+
+import (
+	"context"
+	_ "embed"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/controller/handler/health"
+	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
+	"go-boilerplate/internal/controller/httpstack/errorhandler"
+	"go-boilerplate/internal/controller/httpstack/oapi/auth"
+	"go-boilerplate/internal/controller/httpstack/oapi/validator"
+	"go-boilerplate/internal/controller/httpstack/redaction"
+	mock_redmetrics "go-boilerplate/internal/controller/httpstack/redmetrics/mock"
+	"go-boilerplate/internal/di/server/extension"
+	"go-boilerplate/internal/di/server/extension/inbound"
+	"go-boilerplate/internal/di/server/extension/instrumentation"
+	"go-boilerplate/internal/di/server/extension/outbound"
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
+	authmock "go-boilerplate/internal/usecase/boundary/auth/mock"
+	signinboundary "go-boilerplate/internal/usecase/boundary/signin"
+	signinusecase "go-boilerplate/internal/usecase/signin"
+	mock_signin "go-boilerplate/internal/usecase/signin/mock"
+
+	"github.com/labstack/echo/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+)
+
+const (
+	tracesSamplerEnv = "OTEL_TRACES_SAMPLER"
+
+	outerTraceID   = "0102030405060708090a0b0c0d0e0f10"
+	outerSampled   = "00-" + outerTraceID + "-0102030405060708-01"
+	outerUnsampled = "00-" + outerTraceID + "-0102030405060708-00"
+)
+
+var (
+	//go:embed testdata/o11y/health.golden
+	healthSpansGolden string
+	//go:embed testdata/o11y/signin_success.golden
+	signInSuccessSpansGolden string
+	//go:embed testdata/o11y/signin_invalid.golden
+	signInInvalidSpansGolden string
+	//go:embed testdata/o11y/signin_error.golden
+	signInErrorSpansGolden string
+	//go:embed testdata/o11y/signin_panic.golden
+	signInPanicSpansGolden string
+
+	peerPort = regexp.MustCompile(`(network\.peer\.port)=INT64:"[1-9][0-9]*"`)
+)
+
+type failingBinder struct{}
+
+type exposeDetails struct{}
+
+func (failingBinder) Bind(*echo.Context, any) error {
+	return echo.NewHTTPError(http.StatusBadRequest, "synthetic bind failure")
+}
+
+func (exposeDetails) Allows(*http.Request) bool { return true }
+
+// tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
+func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *testkit.SpanRecorder) {
+	t.Helper()
+
+	rec := testkit.NewSpanRecorder(t)
+	rec.InstallGlobal(t, observability.NewTextMapPropagator())
+
+	spec, err := validator.GetValidator()
+	require.NoError(t, err)
+	cfg := config.MockConfigForTest(t)
+	logger := logging.NewTestLogger(t)
+
+	e := echo.New()
+	UseAppErrorHandlerWithLogger(t, e, logger, append(extra,
+		instrumentation.ObservabilityMiddleware(config.NewObservabilityConfig(cfg)).Middleware,
+		outbound.RecoveryMiddleware(logger, logging.NewTestLogFieldBuilder(t),
+			config.NewApplicationConfig(cfg), redaction.FromSpec(spec)).Middleware,
+	)...)
+
+	return e, rec
+}
+
+func tracedSignIns(
+	t *testing.T, uc signinusecase.Usecase, configure ...func(*echo.Echo),
+) (*Server, *testkit.SpanRecorder) {
+	t.Helper()
+
+	spec, err := validator.GetValidator()
+	require.NoError(t, err)
+	ctrl := gomock.NewController(t)
+	authenticate, err := auth.NewAuthenticator(
+		authmock.NewMockAuthenticator(ctrl), authmock.NewMockIdentityResolver(ctrl),
+		[]auth.SchemeAuthenticator{mockBFF(t, 1)},
+	)
+	require.NoError(t, err)
+	e, rec := tracedEcho(t, inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware)
+	for _, apply := range configure {
+		apply(e)
+	}
+
+	signin.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), uc)
+
+	return StartServer(t, e), rec
+}
+
+func postSignIn(srv *Server, body, traceparent string) *http.Response {
+	headers := http.Header{serviceHeader: {serviceFixture}}
+	headers.Set("Baggage", "tenant=example")
+	if traceparent != "" {
+		headers.Set("Traceparent", traceparent)
+	}
+
+	return srv.Do(http.MethodPost, signInsPath, strings.NewReader(body), echo.MIMEApplicationJSON, headers)
+}
+
+func renderBoundary(t *testing.T, srv *Server, rec *testkit.SpanRecorder) string {
+	t.Helper()
+
+	parsed, err := url.Parse(srv.baseURL)
+	require.NoError(t, err)
+	listening := `port=INT64:"` + parsed.Port() + `"`
+	spans := rec.Render()
+	assert.NotContains(t, spans, "network.peer."+listening)
+	spans = strings.ReplaceAll(spans, "server."+listening, `server.port=INT64:"<port>"`)
+
+	return peerPort.ReplaceAllString(spans, `$1=INT64:"<port>"`)
+}
+
+func expandSizes(golden, request, response string) string {
+	return strings.NewReplacer(
+		"<request>", strconv.Itoa(len(request)), "<response>", strconv.Itoa(len(response)),
+	).Replace(golden)
+}
+
+func responseText(t *testing.T, res *http.Response) string {
+	t.Helper()
+
+	raw, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+
+	return string(raw)
+}
+
+// TestHealthSpans は、OTel の global を差し替えるため直列に実行します。
+func TestHealthSpans(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("要求ごとに別のtraceでHTTPのspanの下にControllerのspanを作る", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			e, rec := tracedEcho(t)
+			health.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()))
+			srv := StartServer(t, e)
+
+			first := srv.Do(http.MethodGet, "/health", nil, "", nil)
+			second := srv.Do(http.MethodGet, "/health", nil, "", nil)
+
+			require.Equal(t, http.StatusOK, first.StatusCode)
+			require.Equal(t, http.StatusOK, second.StatusCode)
+			assert.Equal(t, expandSizes(healthSpansGolden, "", responseText(t, first)), renderBoundary(t, srv, rec))
+		})
+	})
+}
+
+// TestSignInSpans は、OTel の global を差し替えるため直列に実行します。
+func TestSignInSpans(t *testing.T) {
+	authenticated := signinusecase.Result{Token: &signinboundary.Token{
+		Value: "synthetic-api-token", Issuer: "example", Subject: "subject",
+		ExpiresAt: time.Date(2030, time.January, 1, 1, 0, 0, 0, time.UTC),
+	}}
+	usecaseOf := func(
+		t *testing.T, calls int, start func(context.Context, signinusecase.StartParams) (signinusecase.Result, error),
+	) signinusecase.Usecase {
+		t.Helper()
+
+		uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+		uc.EXPECT().Start(gomock.Any(), gomock.Any()).DoAndReturn(start).Times(calls)
+
+		return uc
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("外の親を継いだControllerのspanとBaggageをusecaseへ渡す", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			received := make(chan context.Context, 1)
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
+					received <- ctx
+					assert.Equal(t, testkit.SpanState{Valid: true, Recording: true}, testkit.SpanStateOf(ctx))
+
+					return authenticated, nil
+				}))
+
+			res := postSignIn(srv, startFixture, outerSampled)
+
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, expandSizes(signInSuccessSpansGolden, startFixture, responseText(t, res)), renderBoundary(t, srv, rec))
+			require.Len(t, received, 1)
+			got := <-received
+			traceID, spanID := testkit.SpanIDsOf(got)
+			assert.Equal(t, outerTraceID, traceID)
+			assert.Equal(t, "1.1", rec.Relabel(spanID))
+			assert.Equal(t, "tenant=example", testkit.BaggageOf(got))
+		})
+
+		t.Run("採取しない外の親ならspanを記録せずtraceだけを継ぐ", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			received := make(chan context.Context, 1)
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
+					received <- ctx
+
+					return authenticated, nil
+				}))
+
+			res := postSignIn(srv, startFixture, outerUnsampled)
+
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Empty(t, rec.Render())
+			require.Len(t, received, 1)
+			got := <-received
+			assert.Equal(t, testkit.SpanState{Valid: true}, testkit.SpanStateOf(got))
+			traceID, _ := testkit.SpanIDsOf(got)
+			assert.Equal(t, outerTraceID, traceID)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("入力の検証に失敗すればControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			const invalid = `{"attemptId":"attempt-example-0001"}`
+			srv, rec := tracedSignIns(t, usecaseOf(t, 0, nil))
+
+			res := postSignIn(srv, invalid, "")
+
+			require.Equal(t, http.StatusBadRequest, res.StatusCode)
+			assert.Equal(t, expandSizes(signInInvalidSpansGolden, invalid, ""), renderBoundary(t, srv, rec))
+		})
+
+		t.Run("検証を通った本文のバインドに失敗してもControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 0, nil), func(e *echo.Echo) { e.Binder = failingBinder{} })
+
+			res := postSignIn(srv, startFixture, "")
+
+			require.Equal(t, http.StatusBadRequest, res.StatusCode)
+			assert.Equal(t, expandSizes(signInInvalidSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
+		})
+
+		t.Run("usecaseのエラーをHTTPのspanにだけ記録する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(context.Context, signinusecase.StartParams) (signinusecase.Result, error) {
+					return signinusecase.Result{}, apperror.ErrUnavailable
+				}))
+
+			res := postSignIn(srv, startFixture, "")
+
+			require.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
+			assert.Equal(t, expandSizes(signInErrorSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
+		})
+
+		t.Run("panicしても両方のspanを終了する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(context.Context, signinusecase.StartParams) (signinusecase.Result, error) {
+					panic(apperror.ErrInternal)
+				}))
+
+			res := postSignIn(srv, startFixture, "")
+
+			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
+			assert.Equal(t, expandSizes(signInPanicSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
+		})
+	})
+}
+
+// TestErrorResponseStatus は、OTel の global を差し替えるため直列に実行します。
+func TestErrorResponseStatus(t *testing.T) {
+	const path = "/example"
+	recorded := regexp.MustCompile(
+		`(?m)^\S+ (http\.server\.\S+) .*\n  \{.*http\.response\.status_code=INT64:"(\d+)".*\} count=1 `,
+	)
+	serve := func(t *testing.T, failure error, status int, statusClass string) (*http.Response, string) {
+		t.Helper()
+
+		spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
+		spans.InstallGlobal(t, observability.NewTextMapPropagator())
+		metrics.InstallGlobal(t)
+		red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+		red.EXPECT().Observe(http.MethodPost, path, status, statusClass, gomock.Any())
+		spec, err := validator.GetValidator()
+		require.NoError(t, err)
+		cfg := config.MockConfigForTest(t)
+		obsCfg, lf := config.NewObservabilityConfig(cfg), logging.NewTestLogFieldBuilder(t)
+		logger, logs := logging.NewObservedTestLogger(t)
+
+		e := echo.New()
+		require.NoError(t, extension.ApplyPreMiddlewares(e, logger, []extension.PreMiddleware{
+			inbound.TimeoutPreMiddleware(config.NewServerConfig(cfg)).Middleware,
+		}))
+		UseAppErrorHandlerWithLogger(t, e, logger,
+			instrumentation.LoggingMiddleware(logger, lf, redaction.FromSpec(spec)).Middleware,
+			instrumentation.HTTPRedMetricsMiddleware(red).Middleware,
+			instrumentation.ObservabilityMiddleware(obsCfg).Middleware,
+		)
+		errorhandler.New(e, errorhandler.NewPolicies(exposeDetails{}, nil, redaction.FromSpec(spec)), logger, lf, obsCfg)
+		e.POST(path, func(*echo.Context) error { return failure })
+		srv := StartServer(t, e)
+
+		res := srv.Do(http.MethodPost, path, http.NoBody, echo.MIMEApplicationJSON, nil)
+
+		handled := logs.FilterMessage("request handled").All()
+		require.Len(t, handled, 1)
+		assert.EqualValues(t, status, handled[0].ContextMap()[logging.StatusKey])
+		code := strconv.Itoa(status)
+		measured := metrics.Render(t, "http.server.request.duration")
+		assert.Equal(t, 3, strings.Count(measured, "\n  {"))
+		points := map[string]string{}
+		for _, m := range recorded.FindAllStringSubmatch(measured, -1) {
+			points[m[1]] = m[2]
+		}
+		assert.Equal(t, map[string]string{
+			"http.server.request.duration":   code,
+			"http.server.request.body.size":  code,
+			"http.server.response.body.size": code,
+		}, points)
+		rendered := spans.Render()
+		assert.Contains(t, rendered, `http.response.status_code=INT64:"`+code+`"`)
+
+		return res, rendered
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("4xxのステータスが全信号で一致し応答の内容を保つ", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			meta := apperror.NewMeta("EXAMPLE_CONFLICT", "exampleField").WithMessage("example message")
+
+			res, spans := serve(t, apperror.WithMeta(apperror.ErrConflict, meta), http.StatusConflict, "4xx")
+
+			body := AssertErrorResponseBody(t, res, http.StatusConflict)
+			assert.Equal(t, "EXAMPLE_CONFLICT", body.Code)
+			assert.Equal(t, "example message", body.Message)
+			require.NotNil(t, body.Details)
+			assert.Equal(t, []string{"exampleField"}, *body.Details)
+			assert.Contains(t, spans, ` kind=server status=Unset:"" `)
+		})
+
+		t.Run("5xxのステータスが全信号で一致する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+
+			res, spans := serve(t, apperror.ErrUnavailable, http.StatusServiceUnavailable, "5xx")
+
+			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
+			assert.Contains(t, spans, ` kind=server status=Error:"service unavailable" `)
+		})
+
+		t.Run("deadline超過の503が全信号で一致する", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+
+			res, spans := serve(t, context.DeadlineExceeded, http.StatusServiceUnavailable, "5xx")
+
+			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
+			assert.Contains(t, spans, ` kind=server status=Error:"context deadline exceeded" `)
+		})
+	})
+}

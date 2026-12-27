@@ -4,6 +4,7 @@ package config
 import (
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 // exporterNone は、送出を明示的に無効化する exporter 値。
 const exporterNone = "none"
 
-// New は、環境変数から設定を読み込み、検証したうえで Config を構築して返します。
+// New は、環境変数から設定を読み込み、埋め込まれた env との組み合わせも含めて検証したうえで Config を構築して返します。
 // 型変換の失敗、値の範囲・相互整合性の違反、CIDR の解析失敗のいずれでもエラーを返します。
 func New() (*Config, error) {
 	cfg, err := env.ParseAs[Loader]()
@@ -26,19 +27,29 @@ func New() (*Config, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
-	localSignIn, err := localSignInConfig(cfg, embeddedAppEnv)
-	if err != nil {
+
+	if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
 		return nil, err
 	}
 
-	// CIDR の検証は parseCIDR が兼ねる。
 	cidr, err := parseCIDR(cfg.Security.CIDR)
 	if err != nil {
 		return nil, err
 	}
 
+	return buildConfig(cfg, cidr), nil
+}
+
+// buildConfig は、入力から Config を組み立てます。入力の検証はしません。
+// 引数が持つスライスとポインタは複製するため、組み立てた後に引数を書き換えても Config は変わりません。
+func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+	var secure *bool
+	if cfg.SecureCookie.Secure != nil {
+		secure = new(*cfg.SecureCookie.Secure)
+	}
+
 	return &Config{
-		localSignIn: localSignIn,
+		localSignIn: buildLocalSignInConfig(cfg.LocalSignIn),
 		os: OperatingSystemConfig{
 			timezone: cfg.OS.Timezone,
 		},
@@ -74,7 +85,6 @@ func New() (*Config, error) {
 			targetStatusCodeSet: buildStatusCodeSet(cfg.Observability.TargetStatusCodes),
 		},
 		database: DatabaseConfig{
-			driver:                 cfg.Database.Driver,
 			host:                   cfg.Database.Host,
 			port:                   cfg.Database.Port,
 			user:                   cfg.Database.User,
@@ -96,8 +106,8 @@ func New() (*Config, error) {
 			maxIdleTime: cfg.DBConnection.MaxIdleTime,
 		},
 		security: SecurityConfig{
-			allowedOrigins:            cfg.Security.AllowedOrigins,
-			cidr:                      cidr,
+			allowedOrigins:            slices.Clone(cfg.Security.AllowedOrigins),
+			cidr:                      cloneIPNet(cidr),
 			contentTypeNosniff:        cfg.Security.ContentTypeNosniff,
 			xFrameOptions:             cfg.Security.XFrameOptions,
 			hstsMaxAge:                cfg.Security.HSTSMaxAge,
@@ -107,7 +117,7 @@ func New() (*Config, error) {
 			crossOriginResourcePolicy: cfg.Security.CrossOriginResourcePolicy,
 		},
 		secureCookie: SecureCookieConfig{
-			secure:   cfg.SecureCookie.Secure,
+			secure:   secure,
 			sameSite: cfg.SecureCookie.SameSite,
 			domain:   cfg.SecureCookie.Domain,
 		},
@@ -150,7 +160,7 @@ func New() (*Config, error) {
 		auth: AuthConfig{
 			issuer:             cfg.Auth.Issuer,
 			audience:           cfg.Auth.Audience,
-			allowedAlgorithms:  cfg.Auth.AllowedAlgorithms,
+			allowedAlgorithms:  slices.Clone(cfg.Auth.AllowedAlgorithms),
 			clockSkew:          cfg.Auth.ClockSkew,
 			jwksCacheTTL:       cfg.Auth.JWKSCacheTTL,
 			discoveryTTL:       cfg.Auth.JWKSDiscoveryTTL,
@@ -188,7 +198,7 @@ func New() (*Config, error) {
 			exchangeRate: cfg.Endpoint.ExchangeRate,
 			// sample-api:end
 		},
-	}, nil
+	}
 }
 
 // validateConfig は、Loaderの内容を検証します。
@@ -351,7 +361,6 @@ func validateDBConnectionConfig(dbConnCfg DBConnection) error {
 }
 
 // validateSecurityConfig は、セキュリティ設定を検証します。
-// CIDR は parseCIDR に委ねる。
 //
 // ワイルドカードの許可オリジンを production モードで拒否するのは、url.Parse がこれを scheme 無しの
 // 相対参照として受理し、下の HTTP 判定にも掛からないためです（env/README.md「Notes」の
@@ -384,13 +393,20 @@ func validateSecurityConfig(secCfg Security, appCfg Application) error {
 }
 
 // parseCIDR は、CIDR 文字列を *net.IPNet へ解析します。解析が検証を兼ねる（parse, don't validate）ので
-// validateConfig には CIDR の検査を置かず、値が要る New が一度だけ呼んで結果を Config へ格納します。
+// validateConfig には CIDR の検査を置きません。
 func parseCIDR(s string) (*net.IPNet, error) {
 	_, cidr, err := net.ParseCIDR(s)
 	if err != nil {
 		return nil, xerrors.Join(ErrFailedToParseCIDR, err)
 	}
 	return cidr, nil
+}
+
+func cloneIPNet(n *net.IPNet) *net.IPNet {
+	if n == nil {
+		return nil
+	}
+	return &net.IPNet{IP: slices.Clone(n.IP), Mask: slices.Clone(n.Mask)}
 }
 
 // buildStatusCodeSet は、HTTPステータスコードのセットを構築します。

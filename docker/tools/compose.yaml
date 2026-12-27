@@ -1,0 +1,18 @@
+# ツールランナーのイメージに、入力の中身から決めた名前を付ける override。make が docker-compose.yaml に重ねる。
+# build を外すのは、名前の付いたイメージが無いときに docker compose run が黙って組むのを止めるため。
+# 仕組みは docker/tools/README.md「Image names」を参照。
+services:
+  go_tool_runner:
+    image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make のターゲットから起動すること}
+    pull_policy: never
+    build: !reset null
+
+  node_tool_runner:
+    image: localhost/gobp-tools/node_tools:${TOOL_IMAGE_TAG:?make のターゲットから起動すること}
+    pull_policy: never
+    build: !reset null
+
+  python_tool_runner:
+    image: localhost/gobp-tools/python_tools:${TOOL_IMAGE_TAG:?make のターゲットから起動すること}
+    pull_policy: never
+    build: !reset null

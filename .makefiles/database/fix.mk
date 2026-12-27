@@ -7,7 +7,7 @@
 # -----Dockerコンテナ内で実行するコマンド群-----
 sql-fix-collation:
 	@echo "🔄 データベースのコラテーションを修正します..."
-	@docker compose run --rm go_tool_runner make sql-fix-collation-ci
+	@$(call tool_run,go_tool_runner) make sql-fix-collation-ci
 	@echo "✅ データベースのコラテーション修正が完了しました。"
 
 # ----CI用ターゲット-----

@@ -32,6 +32,9 @@ var (
 	// ErrInsufficientStock は、在庫不足（売り越し）の場合のエラーです。
 	ErrInsufficientStock = xerrors.Wrap(apperror.ErrConflict, "insufficient stock")
 
+	// ErrProductDiscontinued は、廃番の商品を購入しようとした場合のエラーです。
+	ErrProductDiscontinued = xerrors.Wrap(apperror.ErrConflict, "product is discontinued")
+
 	// ErrAlreadyCanceled は、既にキャンセル済みの購入を再度キャンセルしようとした場合のエラーです。
 	ErrAlreadyCanceled = xerrors.Wrap(apperror.ErrConflict, "purchase already canceled")
 

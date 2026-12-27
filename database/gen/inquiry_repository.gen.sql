@@ -54,6 +54,18 @@ SELECT sqlc.embed(i)
 FROM inquiries AS i
 WHERE i.user_id = sqlc.arg('user_id');
 
+-- === source: database/dml/repository/inquiry/select_user_ids_with_inquiries.sql ===
+-- name: ListUserIDsWithInquiries :many
+-- 与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを重複なく返す。
+-- author_kind で絞らないこと。運営の返信も author_subject_id で users を参照する。
+SELECT i.user_id
+FROM inquiries AS i
+WHERE i.user_id = ANY(sqlc.arg('user_ids')::UUID[])
+UNION
+SELECT im.author_subject_id
+FROM inquiry_messages AS im
+WHERE im.author_subject_id = ANY(sqlc.arg('user_ids')::UUID[]);
+
 -- === source: database/dml/repository/inquiry/update_inquiry.sql ===
 -- name: TouchInquiry :exec
 -- 最後にメッセージが追加された日時を進める。単調性の検証はドメインが行う。

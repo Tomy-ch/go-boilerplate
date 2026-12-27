@@ -45,8 +45,10 @@ func NewTracedDB(..., tracer pgx.QueryTracer) (DatabaseDriver, error) // クエ�
 ```
 
 `NewTracedDB` はアプリ本体（DI）が利用し、pgx クエリトレーサーを `poolCfg.ConnConfig.Tracer`
-に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（マイグレーション /
-シード等）のために残しています。
+に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（seed コマンドと
+テストキット）のために残しています。マイグレーションコマンドはこのプールを使いません。同じ接続 URL
+（`DSNWithTimeZone`）から、golang-migrate の pgx v5 ドライバーで専用の接続を開きます。DSN の組み立ては
+このパッケージが受け持ち、マイグレーション用の接続のライフサイクルはマイグレーションコマンドが受け持ちます。
 
 処理内容:
 

@@ -41,7 +41,7 @@ All three are needed: dropping the first would leave the application at the clus
 2. `docker-compose.yaml`, the `database` service — `TZ` and `PGTZ`. `TZ` only takes effect during `initdb`, so an existing volume keeps its old cluster default until the volume is recreated; `docs/maintenance/db-worktree-pool.md` owns that procedure and its worktree caveat. `PGTZ` applies per `psql` session and therefore takes effect immediately, even on an old volume.
 3. The PostgreSQL service block of each workflow under `.github/workflows/` that provisions a database — `TZ` and `PGTZ`. GitHub Actions cannot share a service definition between workflows, so the value is repeated in every one of them. Enumerate them by the service image rather than by the variable (`grep -rl 'image: postgres' .github/workflows/`) — grepping for `PGTZ` finds only the workflows that already set it and silently skips the one that still needs it.
 4. `docker/server/Dockerfile` — the `ENV TZ` of the `runtime` and `tooling` stages. Both are stated because they are separate images: `runtime` is what a deployment runs, `tooling` is what `make serve` runs. A deployment can override the value at run time without a rebuild, so treat the `ENV` as the default rather than as the only place it can come from. `ENV` is baked at build time, so — like the `initdb` caveat in item 2 — an image built before the change keeps the old value: `make serve` reuses the cached `gobp-wt-<N>-api_server` image and reports success while the container still reports the previous timezone, so run `make serve-build` to pick the change up.
-5. Test expectations that pin the value as a literal — `expectedOSTimeZone` in `internal/config/config_testing_mock.go`, plus the assertions in `internal/di/job_test.go`, `internal/di/server/hook/http_server_hook_test.go`, and `internal/infrastructure/rdb/driver/config_test.go`.
+5. Test expectations that pin the value as a literal — `expectedOSTimeZone` in `internal/config/config_testing_fixtures.go`, plus the assertions in `internal/di/job_test.go`, `internal/di/server/hook/http_server_hook_test.go`, and `internal/infrastructure/rdb/driver/config_test.go`.
 
 `internal/architest` fails on a partially propagated change, so it is caught by `make go-test` rather than by reading a timestamp in production: `TestTimezoneMechanismValuesMatch` when items 1 through 4 hold different values, and `TestPostgresProvisionersDeclareTimeZone` / `TestDockerfileTzdataStagesDeclareTimeZone` when a declaration is missing outright. Item 5 is not machine-checked — a stale literal there surfaces as a failing assertion in the test that pins it.
 
@@ -74,7 +74,7 @@ All three are needed: dropping the first would leave the application at the clus
 |SERVER_WRITE_TIMEOUT|Response write timeout|duration|65s|Code default `65s`. Must be >= SERVER_REQUEST_TIMEOUT; net/http cuts the connection before the deadline budget fires if this is shorter|
 |SERVER_IDLE_TIMEOUT|KeepAlive timeout|duration|60s|Code default `60s`|
 |SERVER_BODY_LIMIT_MB|Request body size limit in MB (decimal, 1MB=1,000,000 bytes); 413 on exceed|int|6|Code default `6`. Pre middleware, applied before OpenAPI validation reads the body. Must stay above `OBJECT_STORAGE_MAX_UPLOAD_BYTES` (plus multipart overhead) or the per-endpoint upload limit is unreachable. Enforced at server startup by `config.ValidateUploadBodyLimit`|
-|SERVER_REQUEST_TIMEOUT|Per-request deadline budget (set once at the entry, propagated to all layers via ctx)|duration|60s|Code default `60s`. Single stop-timeout axis; statement_timeout etc. are backstops|
+|SERVER_REQUEST_TIMEOUT|Per-request deadline budget (set once at the entry, propagated to all layers via ctx)|duration|60s|Code default `60s`. Single stop-timeout axis; statement_timeout etc. are backstops. At most `90s`: the API does not start above it|
 
 ### Metrics
 
@@ -98,9 +98,10 @@ All three are needed: dropping the first would leave the application at the clus
 
 ### Database
 
+The application and migrations both connect to PostgreSQL with pgx. The connection driver cannot be selected through an environment variable.
+
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
-|DB_DRIVER|DB driver|string|pgx|Code default `pgx`. Recommended fixed|
 |DB_HOST|DB host|string|database|docker service name (change per environment). Per-environment value — the compose service name in `local`, `localhost` in `ci` / `dast`. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PORT|DB port|int|5432|Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_USER|User|string|postgres|Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
@@ -155,8 +156,8 @@ Engine-core settings for the worker engine (broker-agnostic).
 |WORKER_CONCURRENCY|Max number of Handle executions running concurrently|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|Max received-but-unsettled messages|int|8|Code default `8`|
 |WORKER_BATCH_SIZE|Max messages fetched per Receive|int|4|Code default `4`|
-|WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`|
-|WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`|
+|WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
+|WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|Redelivery-count warning threshold (`<= 0` disables)|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|Consecutive failures that open the circuit (`<= 0` disables)|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Initial cooldown while the circuit is Open|duration|1s|Code default `1s`|
@@ -187,8 +188,8 @@ startup check would otherwise fail there.
 |CONSUMER_QUEUE_ACCESS_KEY_ID|Static credential access key ID|string|local-dummy-access-key|Code default empty. Empty (together with the secret) hands credential resolution to the SDK's default chain, which is how an IAM role is used. ElasticMQ does not verify signatures locally, so any dummy works there|
 |CONSUMER_QUEUE_SECRET_ACCESS_KEY|Static credential secret access key|string|local-dummy-secret-key|Code default empty. Must be set together with the access key ID — setting exactly one fails startup, because it reads as neither an explicit credential nor a hand-off to the chain|
 |CONSUMER_QUEUE_MAX_MESSAGES|Max messages fetched per receive|int|10|Code default `10`, which is SQS's own ceiling|
-|CONSUMER_QUEUE_WAIT_TIME_SECONDS|Long-poll wait seconds (0–20)|int|20|Code default `20`. The maximum minimises empty-poll round trips|
-|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. A handler that runs longer than this without `WORKER_EXTEND_INTERVAL` heartbeats gets its message redelivered|
+|CONSUMER_QUEUE_WAIT_TIME_SECONDS|Long-poll wait seconds (0–20)|int|20|Code default `20`. The maximum minimises empty-poll round trips. `0` leaves the wait to the queue's own setting. A value outside the range fails startup|
+|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|Visibility timeout for a received message, in seconds|int|30|Code default `30`, matching the local `elasticmq.conf`. A handler that runs longer than this without `WORKER_EXTEND_INTERVAL` heartbeats gets its message redelivered. `0` leaves it to the queue's own setting; otherwise 1–43200. A value outside the range fails startup|
 
 ### Outbox
 

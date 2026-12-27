@@ -41,7 +41,7 @@
 2. `docker-compose.yaml` の `database` サービス — `TZ` と `PGTZ`。`TZ` は `initdb` 時にしか効かないため、volume を作り直すまで既存 volume は旧クラスタ既定を保持する。その手順と worktree 特有の注意は `docs/maintenance/db-worktree-pool.md` が所有する。`PGTZ` は `psql` セッション単位で効くため、古い volume でも即座に反映される。
 3. `.github/workflows/` 配下で DB を用意する各 workflow の PostgreSQL サービス定義 — `TZ` と `PGTZ`。GitHub Actions はサービス定義を workflow 間で共有できないため、値は全ファイルに重複して書かれている。列挙は変数ではなくサービスの image で行うこと（`grep -rl 'image: postgres' .github/workflows/`）— `PGTZ` で grep すると既に設定済みの workflow しか見つからず、まだ設定が要る workflow を黙って取りこぼす。
 4. `docker/server/Dockerfile` — `runtime` / `tooling` の両ステージの `ENV TZ`。両方を挙げているのは別のイメージだからである。`runtime` はデプロイ先が動かすもの、`tooling` は `make serve` が動かすものである。デプロイ先は再ビルドせず実行時に値を上書きできるため、`ENV` は唯一の供給元ではなく既定値として扱うこと。`ENV` はビルド時に焼かれるため、項目 2 の `initdb` と同じく、変更前にビルドしたイメージは旧い値を保持する。`make serve` はキャッシュ済みの `gobp-wt-<N>-api_server` イメージを再利用し、コンテナが旧いタイムゾーンを返したまま成功を報告するので、変更を反映するには `make serve-build` を実行すること。
-5. 値をリテラルで固定しているテストの期待値 — `internal/config/config_testing_mock.go` の `expectedOSTimeZone`、および `internal/di/job_test.go` / `internal/di/server/hook/http_server_hook_test.go` / `internal/infrastructure/rdb/driver/config_test.go` のアサーション。
+5. 値をリテラルで固定しているテストの期待値 — `internal/config/config_testing_fixtures.go` の `expectedOSTimeZone`、および `internal/di/job_test.go` / `internal/di/server/hook/http_server_hook_test.go` / `internal/infrastructure/rdb/driver/config_test.go` のアサーション。
 
 `internal/architest` は伝播漏れで失敗するため、本番の時刻を読んでではなく `make go-test` で捕まる。値が食い違う場合は 1 から 4 の項目について `TestTimezoneMechanismValuesMatch` が、宣言そのものが消えた場合は `TestPostgresProvisionersDeclareTimeZone` / `TestDockerfileTzdataStagesDeclareTimeZone` が失敗する。項目 5 は機械検証していない。陳腐化したリテラルは、それを固定しているテストのアサーションが落ちる形で表面化する。
 
@@ -74,7 +74,7 @@
 |SERVER_WRITE_TIMEOUT|レスポンス書き込みタイムアウト|duration|65s|Code default `65s`。SERVER_REQUEST_TIMEOUT 以上であること必須。短いと deadline budget より先に net/http が接続を切断し budget 制御が無効化される|
 |SERVER_IDLE_TIMEOUT|KeepAliveタイムアウト|duration|60s|Code default `60s`|
 |SERVER_BODY_LIMIT_MB|リクエストボディ上限（MB, 10進・1MB=1,000,000 byte）。超過時 413|int|6|Code default `6`。Pre middleware。OpenAPI 検証がボディを読む前に適用。`OBJECT_STORAGE_MAX_UPLOAD_BYTES`（＋ multipart オーバーヘッド）を上回る値に保つこと。下回るとエンドポイント側のアップロード上限が到達不能になる。サーバー起動時に `config.ValidateUploadBodyLimit` が強制する|
-|SERVER_REQUEST_TIMEOUT|リクエスト全体の deadline budget（入口で1点設定し ctx で全層伝播）|duration|60s|Code default `60s`。停止/期限の単一軸。statement_timeout 等は backstop|
+|SERVER_REQUEST_TIMEOUT|リクエスト全体の deadline budget（入口で1点設定し ctx で全層伝播）|duration|60s|Code default `60s`。停止/期限の単一軸。statement_timeout 等は backstop。上限は `90s` で、超えると API は起動しない|
 
 ### Metrics
 
@@ -98,9 +98,10 @@
 
 ### Database
 
+PostgreSQL への接続には、アプリケーションもマイグレーションも pgx を使用する。接続ドライバーは環境変数では選択できない。
+
 |変数名|説明|型|例|備考|
 |---|---|---|---|---|
-|DB_DRIVER|DBドライバ|string|pgx|Code default `pgx`。固定推奨|
 |DB_HOST|DBホスト|string|database|docker service名（環境ごとに変更）。Per-environment value — `local` は compose のサービス名、`ci` / `dast` は `localhost`。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_PORT|DBポート|int|5432|Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_USER|ユーザー|string|postgres|シークレット管理推奨。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
@@ -155,8 +156,8 @@ worker engine の engine-core 設定（broker 非依存）。
 |WORKER_CONCURRENCY|同時に Handle を実行する最大数|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|受信済み・未確定の最大メッセージ数|int|8|Code default `8`|
 |WORKER_BATCH_SIZE|1 回の Receive で取得する最大件数|int|4|Code default `4`|
-|WORKER_EXTEND_INTERVAL|Extend を呼ぶ周期（`0` 以下で無効）|duration|0s|Code default `0s`|
-|WORKER_DRAIN_TIMEOUT|停止時に in-flight の完了を待つ上限|duration|30s|Code default `30s`|
+|WORKER_EXTEND_INTERVAL|Extend を呼ぶ周期（`0` 以下で無効）|duration|0s|Code default `0s`。SQS の adapter では、正の値は `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` より短く（それが `0` のときを除く）、かつ 4 時間未満でなければ、worker の起動が失敗する|
+|WORKER_DRAIN_TIMEOUT|停止時に in-flight の完了を待つ上限|duration|30s|Code default `30s`。正の値で、`APP_SHUTDOWN_TIMEOUT` より短くなければ、worker の起動が失敗する|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|再配送回数の警告閾値（`0` 以下で無効）|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|サーキットを Open にする連続失敗数（`0` 以下で無効）|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Open の初回 cooldown|duration|1s|Code default `1s`|
@@ -185,8 +186,8 @@ worker が consume する broker の adapter 設定。`WORKER_*` は engine-core
 |CONSUMER_QUEUE_ACCESS_KEY_ID|静的資格情報のアクセスキー ID|string|local-dummy-access-key|Code default は空。シークレットとあわせて空にすると SDK 既定の chain へ資格情報の解決を委ね、それが IAM ロールの使い方になる。ElasticMQ は署名を検証しないためローカルは任意のダミーでよい|
 |CONSUMER_QUEUE_SECRET_ACCESS_KEY|静的資格情報のシークレットアクセスキー|string|local-dummy-secret-key|Code default は空。アクセスキー ID とセットで設定すること — 片方だけの指定は起動時に落ちる。明示注入とも chain への委譲とも読めないため|
 |CONSUMER_QUEUE_MAX_MESSAGES|1 回の受信で取得する最大件数|int|10|Code default `10`。SQS 自身の上限|
-|CONSUMER_QUEUE_WAIT_TIME_SECONDS|long-poll の待機秒数（0〜20）|int|20|Code default `20`。上限にすると空ポーリングの往復が最も減る|
-|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|受信メッセージの可視性タイムアウト秒数|int|30|Code default `30`。ローカルの `elasticmq.conf` と対。`WORKER_EXTEND_INTERVAL` のハートビート無しでこれを超える Handler は、メッセージを再配送される|
+|CONSUMER_QUEUE_WAIT_TIME_SECONDS|long-poll の待機秒数（0〜20）|int|20|Code default `20`。上限にすると空ポーリングの往復が最も減る。`0` はキュー側の設定に委ねる。範囲の外の値は起動が失敗する|
+|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|受信メッセージの可視性タイムアウト秒数|int|30|Code default `30`。ローカルの `elasticmq.conf` と対。`WORKER_EXTEND_INTERVAL` のハートビート無しでこれを超える Handler は、メッセージを再配送される。`0` はキュー側の設定に委ね、それ以外は 1〜43200。範囲の外の値は起動が失敗する|
 
 ### Outbox
 

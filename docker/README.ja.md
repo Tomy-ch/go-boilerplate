@@ -67,6 +67,8 @@ DB スロットでずれるのは app 層のホスト公開ポート（`8080+N` 
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI バンドル、Markdown / コミットの lint、スクリプトのテスト（[一覧](tools/README.ja.md#node_tools)）|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL の lint（[一覧](tools/README.ja.md#python_tools)）|
 
+`docker/tools` の 3 つのランナーのイメージには、`make` が入力から決めた名前を付けるので、checkout どうしで置き換え合いません（[イメージの名前](tools/README.ja.md#イメージの名前)）。
+
 ## server
 
 アプリケーションサーバのイメージです。1 つのマルチステージ Dockerfile が 3 つのターゲットを作ります。`builder`（Go バイナリ）、`runtime`（本番用・非 root。マイグレーションもこの同一イメージを command override で実行するため専用イメージは持たない）、`tooling`（ローカルのホットリロード開発）。ベースイメージと各ターゲットが持つツールは [`server/README.ja.md`](server/README.ja.md) を参照してください。
@@ -124,7 +126,7 @@ Web API（`3902`、Garage の `[s3_web]`）はバケットのオブジェクト�
 
 ## schemacrawler
 
-データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。Git で追跡しない `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages 用）が組み立て、読み取るデータベースのネットワークで実行します。
+データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。コミットする `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages と差分の検査用）が組み立て、読み取るデータベースのネットワークで実行します。
 
 ## database
 

@@ -58,8 +58,8 @@ checkout 毎の **app 層**（`api_server` / `mock_auth_server`）は自 checkou
 | `make infra-down` | 共有インフラのプロジェクトを停止します（名前付きボリュームは保持）。 | インフラを落とす。**全 checkout / worktree に影響します** |
 | `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。こちらも `INFRA_NO_RECREATE` を渡します（プロファイルに `database` / `garage` が含まれるため） |
 | `make all` | `tools` → `serve-build` の順に全サービスを一括起動します。 | ローカルスタック全体を一度に立ち上げる |
-| `make tool-runners-build` | オンデマンド実行のツールランナー画像(go/node/python)をキャッシュ利用でビルドします（起動はしません）。 | ツールランナーの Dockerfile や依存変更の反映 |
-| `make tool-runners-build-clean` | ツールランナー画像を `--no-cache --pull` 付きでクリーンビルドします（起動はしません）。 | ツールランナーの base image 更新の取り込み |
+| `make tool-runners-build` | オンデマンド実行のツールランナー画像(go/node/python)をキャッシュ利用でビルドします（起動はしません）。 | ふだんは不要です。ランナーを使うターゲットが、無いイメージを組みます。3 つを先に組んでおくときに使います |
+| `make tool-runners-build-clean` | ツールランナー画像を `--no-cache --pull` 付きでクリーンビルドします（起動はしません）。 | ディストリビューションの新しいパッケージなど、[イメージの名前](../docker/tools/README.ja.md#イメージの名前)に含まれない変化の取り込み |
 
 #### `make job NAME=<job名> ARGS="<引数>"`
 
@@ -192,9 +192,10 @@ make db-migrate-up-10 DB=local
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make gen-db-schema` | 所有している local データベースから、SchemaCrawler の HTML を Git で追跡しない `docs/db-schema/` に生成します。 | 共有 PostgreSQL に対して `gen-db-schema-pages-ci` を実行します。起動している必要があります（`make infra-up`）。読み取るのは常に `local`（スロット保持中は `wt<N>_local`）で、`DB=` は無視します。スロットの無い worktree では止まります。 |
-| `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | Pages CI 用。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
-| `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直してダンプします。 |
+| `make gen-db-schema` | 当該ブランチの migration から、SchemaCrawler の HTML を `docs/db-schema/` に生成します。出力はコミットします。 | `schema-gen-db` を実行し、そのデータベースに対して `gen-db-schema-pages-ci` を実行します。共有 PostgreSQL が起動している必要があります（`make infra-up`）。`DB=` は無視します。スロットの無い worktree では止まります。 |
+| `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | CI 用（GitHub Pages と差分の検査）。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
+| `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema` と `gen-db-schema` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成が読んでいる間は止まります。 |
+| `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | データベースのコラテーションを修正します。 | なし |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。 |
@@ -349,7 +350,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | --- | --- | --- |
 | `make docker-lint` | `docker/*/Dockerfile` を hadolint で lint します。 | `go_tool_runner` コンテナ内で `make docker-lint-ci` を呼び出します。 |
 | `make docker-lint-ci` | `hadolint docker/*/Dockerfile` を直接実行します。 | CI 用ターゲット。無効化ルールは `.hadolint.yaml`。 |
-| `make compose-lint` | compose のサービス宣言を [`scripts/lint/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
+| `make compose-lint` | compose のサービス宣言を [`scripts/lint/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。規則は、`APP_SERVICES` の各サービスが `healthcheck` を宣言していることと、ツールランナーの override が手元のイメージの名前だけを決めていることです。ツールランナーのイメージの入力を読み取れることも検査します。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
 | `make pin-images-resolve` | registry を指す参照すべて——`FROM`、`docker-compose*.yaml` の `image:`、workflow の `uses: docker://` と `services.*.image`——を現在の digest へ解決し `docker/images-pin.toml` lockfile を更新します。 | `PIN_IMAGES_MIN_AGE_DAYS`（既定 14、0 で無効）より新しい digest は quarantine します。`PIN_IMAGES_ONLY` はカンマ区切りの `image:tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_IMAGES_EXPECT` は選択対象すべての正確な digest を照合します。`PIN_IMAGES_ALLOW_FRESH` にはカンマ区切りで正確な `image:tag=sha256:<64-hex>` の例外を指定できます。registry への到達（`docker`）が要ります。 |
 | `make pin-images-apply` | 同じ 4 種の参照を lockfile を元に `image:tag@sha256:...` へ固定します（quarantine 中の image は tag のまま）。 | なし |
 | `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI ゲート。 |
@@ -564,8 +565,8 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gen` | 各種コード・ドキュメント生成をまとめて実行します。 | `gen-api` → `gen-query` → `gen-docs` を順に実行します。 |
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
 | `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
-| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは Pages CI が生成します。 |
-| `make gen-query` | SQLC コード生成をまとめて実行します。 | `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。 |
+| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは、Pages CI が別に生成します。 |
+| `make gen-query` | SQLC コードと DB スキーマのページの生成をまとめて実行します。 | `dump-schema` と `gen-db-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。範囲を絞った `gen-query-*` は、スキーマのページを更新しません。 |
 | `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |
 | `make gen-query-qs` | Query Service 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-qs` → `gen-sqlc` を実行します。 |
 | `make gen-query-sysq` | System Query 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-sysq` → `gen-sqlc` を実行します。 |

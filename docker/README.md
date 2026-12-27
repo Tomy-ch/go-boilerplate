@@ -73,6 +73,8 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, script tests ([list](tools/README.md#node_tools))|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
 
+`make` names the images of the three `docker/tools` runners after their inputs, so checkouts do not replace each other's: [Image names](tools/README.md#image-names).
+
 ## server
 
 Application server images. One multi-stage Dockerfile produces three targets: `builder` (Go binary), `runtime` (production, non-root; migrations run from this same image via command override, so there is no dedicated migration image), and `tooling` (local hot-reload development). Base images and the tools each target carries: [`server/README.md`](server/README.md).
@@ -144,7 +146,7 @@ Development OIDC provider. Nothing is built here — the service runs the upstre
 
 ## schemacrawler
 
-Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the untracked `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages) build it, then run it on the network of the database they read.
+Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the committed `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages and the drift check) build it, then run it on the network of the database they read.
 
 ## database
 

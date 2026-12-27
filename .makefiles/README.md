@@ -58,8 +58,8 @@ per-checkout **app** layer (`api_server` / `mock_auth_server`) runs in this chec
 | `make infra-down` | Stops the shared infra project (named volumes are kept). | Shut the infra down — **affects every checkout / worktree** |
 | `make tools` | Starts development support tools with the `tools` profile in the shared infra project. | When using development tools (SQL editor `:2000` / documentation server `:2001`). Also passes `INFRA_NO_RECREATE` — the profile covers `database` / `garage` too |
 | `make all` | Starts everything: `tools` followed by `serve-build`. | Bring up the whole local stack at once |
-| `make tool-runners-build` | Builds the on-demand tool runner images (go/node/python, cache enabled, no startup). | When updating tool runner Dockerfile or dependencies |
-| `make tool-runners-build-clean` | Cleanly builds the tool runner images with `--no-cache --pull` (no startup). | Pick up base image updates for tool runners |
+| `make tool-runners-build` | Builds the on-demand tool runner images (go/node/python, cache enabled, no startup). | Not needed in ordinary work: a target that uses a runner builds its image when it is missing. Use it to build all three ahead of time |
+| `make tool-runners-build-clean` | Cleanly builds the tool runner images with `--no-cache --pull` (no startup). | Pick up a change that the [image name](../docker/tools/README.md#image-names) does not cover, such as a newer distribution package |
 
 #### `make job NAME=<job_name> ARGS="<arguments>"`
 
@@ -192,9 +192,10 @@ make db-migrate-up-10 DB=local
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-db-schema` | Generates SchemaCrawler HTML from the owned local database into the untracked `docs/db-schema/`. | Runs `gen-db-schema-pages-ci` against the shared PostgreSQL, which must be up (`make infra-up`). Always reads `local`, or `wt<N>_local` while a slot is held; `DB=` is ignored, and a worktree without a slot is refused. |
-| `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | Pages CI target. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
-| `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations and dumps that. |
+| `make gen-db-schema` | Generates SchemaCrawler HTML from this branch's migrations into `docs/db-schema/`, which is committed. | Runs `schema-gen-db`, then `gen-db-schema-pages-ci` against that database. The shared PostgreSQL must be up (`make infra-up`). `DB=` is ignored, and a worktree without a slot is refused. |
+| `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | CI target for GitHub Pages and the drift check. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
+| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema` and `gen-db-schema`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
+| `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
 | `make sql-fix-collation` | Fixes database collation. | None |
 | `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target |
@@ -352,7 +353,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | --- | --- | --- |
 | `make docker-lint` | Lints `docker/*/Dockerfile` with hadolint. | Invokes `make docker-lint-ci` inside the `go_tool_runner` container. |
 | `make docker-lint-ci` | Runs `hadolint docker/*/Dockerfile` directly. | CI target. Ignored rules are in `.hadolint.yaml`. |
-| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
+| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — that every `APP_SERVICES` member declares a `healthcheck`, and that the tool runner override only names local images. Also checks that the inputs of the tool runner images can be read. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
 | `make pin-images-resolve` | Resolves every registry reference — `FROM`, `docker-compose*.yaml` `image:`, and a workflow's `uses: docker://` and `services.*.image` — to its current digest and updates the `docker/images-pin.toml` lockfile. | Quarantines digests younger than `PIN_IMAGES_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_IMAGES_ONLY` limits resolution to comma-separated `image:tag` keys and retains other existing pins; apply uses the same selection. `PIN_IMAGES_EXPECT` requires exact digests for every selected key. `PIN_IMAGES_ALLOW_FRESH` accepts comma-separated exact `image:tag=sha256:<64-hex>` exceptions. Needs registry access (`docker`). |
 | `make pin-images-apply` | Pins those same four reference forms to `image:tag@sha256:...` from the lockfile (quarantined images stay tag-only). | None |
 | `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI gate. |
@@ -635,8 +636,8 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen` | Executes all code and documentation generation in batch. | Executes `gen-api` → `gen-query` → `gen-docs`. |
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
-| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates the DB report. |
-| `make gen-query` | Executes SQLC code generation in batch. | Executes `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt`. |
+| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates its own copy of the DB report. |
+| `make gen-query` | Executes SQLC code generation and the DB schema page in batch. | Executes `dump-schema` and `gen-db-schema` → `merge-dml` → `gen-sqlc` → `fmt`. The narrower `gen-query-*` targets leave the schema page alone. |
 | `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
 | `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |
 | `make gen-query-sysq` | Executes SQLC code generation for System Query. | Executes `dump-schema` → `merge-dml-sysq` → `gen-sqlc`. |

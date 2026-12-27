@@ -15,12 +15,15 @@ func Test_identityModule(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("IdentityRegistrar が解決できる", func(t *testing.T) {
+		t.Run("IdentityRegistrar と SubjectFinder が解決できる", func(t *testing.T) {
 			t.Parallel()
 
 			// 型を要求しないと fx.ValidateApp はコンストラクタを検査しないため、Populate で名指しする。
-			var registrar authbd.IdentityRegistrar
-			validateGraph(t, append(commonDeps(), identityModule(), fx.Populate(&registrar))...)
+			var (
+				registrar authbd.IdentityRegistrar
+				subjects  authbd.SubjectFinder
+			)
+			validateGraph(t, append(commonDeps(), identityModule(), fx.Populate(&registrar, &subjects))...)
 		})
 	})
 

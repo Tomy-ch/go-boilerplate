@@ -51,7 +51,7 @@ stateDiagram-v2
     [*] --> Pending: Emit INSERT（業務 tx 内）<br/>status=pending, attempts=0, next_attempt_at=NOW
     Pending --> Published: publish 成功 → MarkPublished<br/>published_at=NOW（status=pending に対し冪等）
     Pending --> Pending: 一時失敗 → MarkFailed<br/>attempts++, last_error 記録, next_attempt_at を先送り<br/>（pending のまま・その時刻まで claim されない）
-    Pending --> Dead: 恒久失敗 → MarkFailed の後 MarkDead<br/>（IncDead メトリクス + warn ログ）
+    Pending --> Dead: 恒久失敗 → MarkFailed の後 MarkDead<br/>（確定後に IncDead メトリクス + warn ログ）
     Dead --> Pending: ReplayDead（運用者）→ attempts=0, last_error=NULL, next_attempt_at=NOW
     Published --> [*]: GC が now-Retention(7d) より古い行を削除
 
@@ -84,7 +84,8 @@ stateDiagram-v2
 
     note right of WaitPoll
       publish 0 件の満杯バッチは必ず待機させる。さもないと
-      下流停止時にホットループしてバッチ全体を即時 dead 化する。
+      下流停止時にホットループし、待機なしで claim と失敗を
+      バッチごとに繰り返し続ける。
     end note
     note right of Batch
       publish 失敗は tx を巻き戻さない（行は次 poll 用に保持）。
@@ -106,7 +107,7 @@ flowchart TD
     end
     subgraph cliL["internal/cli/outbox"]
         CLIR["relay.go: RunRelay（start → ctx 待ち → grace 付き stop）"]
-        CLIP["replay.go: RunReplayWith（UUID parse → di.RunOutboxReplay）"]
+        CLIP["replay.go: RunReplayWith（UUID parse → cmd で設定を読み込み → di.RunOutboxReplay）"]
     end
     subgraph diL["internal/di"]
         DIM["module/outboxrelay.go: OutboxRelayModule（relay 専用プロセス）"]
@@ -200,11 +201,12 @@ sequenceDiagram
             R-->>P: error (apperror)
             U->>S: MarkFailed(id, err, nextAttemptAt)
             opt 失敗が恒久的
-                U->>S: MarkDead(id) + IncDead + warn
+                U->>S: MarkDead(id)
             end
         end
     end
-    T-->>U: RelayResult{Claimed, Published}
+    T-->>U: 確定（Claimed, Published, dead にした行）
+    U->>U: dead にした行ごとに IncDead + warn
     U-->>E: result
     E->>U: RecordLag() + RecordBlockedStreams()  // best-effort SLI
     E->>E: sleep 判定（continue / PollInterval / ErrorBackoff）

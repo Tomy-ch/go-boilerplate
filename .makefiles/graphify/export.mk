@@ -41,7 +41,7 @@ graphify-query:
 	PATH="$$bin:$$PATH" go run ./scripts/agent/graphify-share query
 
 graphify-update:
-	@docker compose run --rm python_tool_runner make graphify-update-ci
+	@$(call tool_run,python_tool_runner) make graphify-update-ci
 
 # 走査ルートは省略不可。graphify は graphify-out/.graphify_root から復元するが、あれは未追跡かつ
 # マシン固有の絶対パスを持つ。
@@ -49,7 +49,7 @@ graphify-update-ci:
 	@graphify update .
 
 graphify-export:
-	@docker compose run --rm go_tool_runner make graphify-export-ci
+	@$(call tool_run,go_tool_runner) make graphify-export-ci
 
 graphify-export-ci:
 	@go run ./scripts/agent/graphify-export graphify-out/graph.json graphify-out

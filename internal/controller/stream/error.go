@@ -24,8 +24,8 @@ var (
 	ErrDegraded = xerrors.Wrap(apperror.ErrUnavailable, "realtime fan-out is degraded")
 )
 
-// hintRetryAfter は、レスポンス確定前の 503 拒否に Retry-After（秒）の目安を添えます。
+// HintRetryAfter は、レスポンス確定前の 503 拒否に Retry-After（秒）の目安を添えます。
 // client 契約は確定前のどの 503 にも Retry-After を求めます（設計 §2.3 / §2.6 / §4.3）。
-func hintRetryAfter(c *echo.Context) {
+func HintRetryAfter(c *echo.Context) {
 	c.Response().Header().Set("Retry-After", strconv.Itoa(int(retryAfterHint.Seconds())))
 }

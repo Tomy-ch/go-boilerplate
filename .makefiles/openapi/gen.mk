@@ -14,16 +14,16 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 gen-bundle-oapi:
-	@docker compose run --rm node_tool_runner make gen-bundle-oapi-ci
+	@$(call tool_run,node_tool_runner) make gen-bundle-oapi-ci
 
 gen-api-docs:
-	@docker compose run --rm node_tool_runner make gen-api-docs-ci
+	@$(call tool_run,node_tool_runner) make gen-api-docs-ci
 
 oapi-lint:
-	@docker compose run --rm node_tool_runner make oapi-lint-ci
+	@$(call tool_run,node_tool_runner) make oapi-lint-ci
 
 openapi-client-check:
-	@docker compose run --rm node_tool_runner make openapi-client-check-ci
+	@$(call tool_run,node_tool_runner) make openapi-client-check-ci
 
 # REF 未指定なら環境変数 GITHUB_REF_NAME を使う。release/vX.Y.Z 以外の ref は no-op（スキップして正常終了）。
 stamp-openapi-version:

@@ -1,6 +1,9 @@
 package config
 
 import (
+	"net"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -9,8 +12,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func setLocalSignInEnvForTesting(t *testing.T) {
+	t.Helper()
+
+	saved := embeddedAppEnv
+	t.Cleanup(func() { embeddedAppEnv = saved })
+
+	setEnvVarsForTesting(t)
+	in := localSignInLoader()
+	t.Setenv("APP_ENV", in.App.Env)
+	t.Setenv("APP_MODE", in.App.Mode)
+	t.Setenv(authIssuerEnvKey, in.Auth.Issuer)
+	t.Setenv("AUTH_AUDIENCE", in.Auth.Audience)
+	t.Setenv("AUTH_ALLOWED_ALGORITHMS", strings.Join(in.Auth.AllowedAlgorithms, ","))
+	t.Setenv("ENDPOINT_JWKS", in.Endpoint.JWKS)
+	t.Setenv("LOCAL_SIGN_IN_ENABLED", strconv.FormatBool(in.LocalSignIn.Enabled))
+	t.Setenv("LOCAL_SIGN_IN_CONTAINER_LISTEN", strconv.FormatBool(in.LocalSignIn.ContainerListen))
+	t.Setenv("LOCAL_SIGN_IN_TLS_CERT", in.LocalSignIn.TLSCertificate)
+	t.Setenv("LOCAL_SIGN_IN_TLS_KEY", in.LocalSignIn.TLSKey)
+	t.Setenv("LOCAL_SIGN_IN_BFF_PUBLIC_KEY", in.LocalSignIn.BFFPublicKey)
+	t.Setenv("LOCAL_SIGN_IN_MOCK_ISSUER_PORT", strconv.Itoa(int(in.LocalSignIn.MockIssuerPort)))
+	t.Setenv("LOCAL_SIGN_IN_FIXTURE_INPUT", in.LocalSignIn.FixtureInput)
+}
+
 func TestNew(t *testing.T) {
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
+	t.Run("正常系", func(t *testing.T) {
 		t.Run("configに必要な環境変数が全て設定されている場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、mock 側期待値との重複は不可避
@@ -50,7 +76,6 @@ func TestNew(t *testing.T) {
 					targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 				},
 				database: DatabaseConfig{
-					driver:                 expectedDBDriver,
 					host:                   expectedDBHost,
 					port:                   expectedDBPort,
 					user:                   expectedDBUser,
@@ -171,9 +196,92 @@ func TestNew(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, expected, actual)
 		})
+
+		t.Run("DB_DRIVERの有無と値によらずDB設定が変わらないこと", func(t *testing.T) {
+			setEnvVarsForTesting(t)
+			restoreEnvAfterTest(t)
+			require.NoError(t, os.Unsetenv("DB_DRIVER"))
+
+			unset, err := New()
+			require.NoError(t, err)
+
+			t.Run("DB_DRIVERがpgxの場合", func(t *testing.T) {
+				t.Setenv("DB_DRIVER", "pgx")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが未対応のmysqlの場合", func(t *testing.T) {
+				t.Setenv("DB_DRIVER", "mysql")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが空文字の場合", func(t *testing.T) {
+				t.Setenv("DB_DRIVER", "")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが大文字のPGXの場合", func(t *testing.T) {
+				t.Setenv("DB_DRIVER", "PGX")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが前後に空白を含むpgxの場合", func(t *testing.T) {
+				t.Setenv("DB_DRIVER", " pgx ")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("埋め込み環境がlocalでなければ、実行時の設定がlocalでも開発専用サインインを拒否する", func(t *testing.T) { //nolint:paralleltest // t.Setenv とパッケージ変数を使うため並列化不可
+			setLocalSignInEnvForTesting(t)
+
+			embeddedAppEnv = EnvLocal
+			accepted, err := New()
+			require.NoError(t, err)
+			assert.True(t, NewLocalSignInConfig(accepted).Enabled())
+
+			embeddedAppEnv = EnvDevelopment
+			rejected, err := New()
+			assert.Nil(t, rejected)
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+		})
+
+		t.Run("開発専用サインインの違反は、全体の検証より後、CIDRの解析より先に返す", func(t *testing.T) {
+			setLocalSignInEnvForTesting(t)
+			embeddedAppEnv = EnvDevelopment
+			t.Setenv("SECURITY_CIDR", "invalid_cidr")
+
+			_, err := New()
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.NotErrorIs(t, err, ErrFailedToParseCIDR)
+
+			t.Setenv("APP_LOG_LEVEL", "invalid_level")
+
+			_, err = New()
+			require.ErrorIs(t, err, ErrInvalidLogLevel)
+		})
+
 		t.Run("configに必要な環境変数が不足している場合", func(t *testing.T) {
 			t.Setenv("SERVER_ENV", expectedApplicationEnv)
 
@@ -808,6 +916,75 @@ func Test_validateSecurityConfig(t *testing.T) {
 
 			err := validateSecurityConfig(cfg.Security, cfg.App)
 			require.ErrorIs(t, err, ErrHTTPOnlyAllowedForLocalhost)
+		})
+	})
+}
+
+func Test_buildConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("組み立てた後に入力を書き換えても、設定は変わらない", func(t *testing.T) {
+			t.Parallel()
+			in := Loader{
+				Observability: Observability{TargetStatusCodes: []int{500}},
+				Security:      Security{AllowedOrigins: []string{"https://example.com"}},
+				SecureCookie:  SecureCookie{Secure: new(true)},
+				Auth:          Auth{AllowedAlgorithms: []string{"RS256"}},
+			}
+
+			cidr := &net.IPNet{IP: net.IP{10, 1, 0, 0}, Mask: net.CIDRMask(16, 32)}
+
+			cfg := buildConfig(in, cidr)
+			cidr.IP[0] = 192
+			cidr.Mask[1] = 0
+			in.Observability.TargetStatusCodes[0] = 404
+			in.Security.AllowedOrigins[0] = "https://changed.example"
+			*in.SecureCookie.Secure = false
+			in.Auth.AllowedAlgorithms[0] = "none"
+
+			assert.True(t, NewObservabilityConfig(cfg).IsTargetStatusCode(500))
+			assert.False(t, NewObservabilityConfig(cfg).IsTargetStatusCode(404))
+			assert.Equal(t, []string{"https://example.com"}, NewSecurityConfig(cfg).AllowedOrigins())
+			assert.Equal(t, new(true), NewSecureCookieConfig(cfg).Secure())
+			assert.Equal(t, []string{"RS256"}, NewAuthConfig(cfg).AllowedAlgorithms())
+			assert.Equal(t, "10.1.0.0/16", NewSecurityConfig(cfg).CIDR().String())
+		})
+
+		t.Run("Secure 属性の未指定と false の指定を区別して保つ", func(t *testing.T) {
+			t.Parallel()
+			unset := buildConfig(Loader{}, nil)
+			disabled := buildConfig(Loader{SecureCookie: SecureCookie{Secure: new(false)}}, nil)
+
+			assert.Nil(t, NewSecureCookieConfig(unset).Secure())
+			assert.Equal(t, new(false), NewSecureCookieConfig(disabled).Secure())
+		})
+	})
+}
+
+func Test_cloneIPNet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ範囲を返し、複製を書き換えても元は変わらない", func(t *testing.T) {
+			t.Parallel()
+			original := &net.IPNet{IP: net.IP{10, 1, 0, 0}, Mask: net.CIDRMask(16, 32)}
+
+			cloned := cloneIPNet(original)
+			assert.Equal(t, original, cloned)
+			cloned.IP[0] = 192
+			cloned.Mask[1] = 0
+
+			assert.Equal(t, "10.1.0.0/16", original.String())
+		})
+
+		t.Run("nil なら nil を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, cloneIPNet(nil))
 		})
 	})
 }

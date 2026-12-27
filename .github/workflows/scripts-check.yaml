@@ -19,6 +19,7 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/workflows/scripts-check.yaml'
+      - '.github/workflows/**'
       - '.github/settings/checks.json'
       - '.lefthook.yaml'
       - '**.go'

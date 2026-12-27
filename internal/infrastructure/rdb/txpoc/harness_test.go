@@ -70,12 +70,15 @@ func (sleeper) Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func testConfigs(t *testing.T) (*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig) {
+func testConfigs(
+	t *testing.T, edits ...func(*config.Loader),
+) (*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig) {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
-	return dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
+	edits = append([]func(*config.Loader){
+		func(in *config.Loader) { in.Database.Host = "localhost" },
+	}, edits...)
+	cfg := config.MockConfigForTest(t, edits...)
+	return config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 }
 
 func admin(t *testing.T) driver.DatabaseDriver {
@@ -99,10 +102,11 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 		require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin(t), schema))
 	})
 
-	dbCfg, osCfg, connCfg := testConfigs(t)
-	if opts.maxConns > 0 {
-		connCfg.SetMaxConns(t, opts.maxConns)
-	}
+	dbCfg, osCfg, connCfg := testConfigs(t, func(in *config.Loader) {
+		if opts.maxConns > 0 {
+			in.DBConnection.MaxConns = opts.maxConns
+		}
+	})
 
 	relay, err := txpoc.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)

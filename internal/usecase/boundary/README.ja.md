@@ -113,7 +113,7 @@ type Sleeper interface {
 }
 ```
 
-Domain / Usecase が `time.Now()` に直接依存しないための抽象。テスト時にモック差し替え可能。`Sleeper` は待機について同じ役割を果たし、実時間 sleep なしで backoff とリトライを検証できます。
+Domain / Usecase が `time.Now()` に直接依存しないための抽象。テスト時にモック差し替え可能。`Now()` はマイクロ秒未満の端数を持たないので、マイクロ秒精度の DB の列に保存しても、イベントに載せた同じ時刻との差は生じません。テスト用の時計は、渡された時刻を切り捨てずにそのまま返します。`Sleeper` は待機について同じ役割を果たし、実時間 sleep なしで backoff とリトライを検証できます。
 
 <!-- sample-api:begin -->
 ### exchangerate

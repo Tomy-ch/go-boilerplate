@@ -24,9 +24,8 @@ func (immediateSleeper) Sleep(ctx context.Context, _ time.Duration) error { retu
 
 func newInternalSQLDB(t *testing.T) *sql.DB {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	drv, err := driver.NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
 	require.NoError(t, err)
 	sqlDB, err := driver.OpenSharedSQLDB(drv)

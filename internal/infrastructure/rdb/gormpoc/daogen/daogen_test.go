@@ -20,11 +20,12 @@ const (
 	otherOutput      = "package query // generator does not produce this file\n"
 )
 
-func testDBConfig(t *testing.T) *config.DatabaseConfig {
+func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
 	t.Helper()
-	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
-	dbCfg.SetDatabaseHost(t, "localhost")
-	return dbCfg
+	edits = append([]func(*config.Loader){
+		func(in *config.Loader) { in.Database.Host = "localhost" },
+	}, edits...)
+	return config.NewDatabaseConfig(config.MockConfigForTest(t, edits...))
 }
 
 func newOutputModule(t *testing.T) string {
@@ -168,8 +169,7 @@ func Test_open(t *testing.T) {
 
 		t.Run("接続に失敗したら、接続先の情報を含まない ErrOpen を返す", func(t *testing.T) {
 			t.Parallel()
-			dbCfg := testDBConfig(t)
-			dbCfg.SetDatabaseName(t, "no_such_db")
+			dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Name = "no_such_db" })
 			db, err := open(dbCfg)
 			require.ErrorIs(t, err, ErrOpen)
 			assert.NotContains(t, err.Error(), "no_such_db")
@@ -218,8 +218,7 @@ func Test_generate(t *testing.T) {
 
 		t.Run("対象のテーブルが無ければ、既存の生成物に触れずに panic する", func(t *testing.T) {
 			t.Parallel()
-			dbCfg := testDBConfig(t)
-			dbCfg.SetDatabaseName(t, "postgres")
+			dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Name = "postgres" })
 			db, err := open(dbCfg)
 			require.NoError(t, err)
 			t.Cleanup(func() { closeDB(db) })

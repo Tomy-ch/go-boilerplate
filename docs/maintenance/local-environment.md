@@ -223,6 +223,9 @@ common gotcha is that generated artifacts become root-owned on the host and `git
 touch them. **See the `repo-ops` skill for the exact recovery commands** (not restated here).
 Target list: [`.makefiles/README.md`](../../.makefiles/README.md).
 
+Unlike the rest of the infra layer, the images are not one set for every checkout: each is named after its
+inputs, and `make` builds it on first use. See [Image names](../../docker/tools/README.md#image-names).
+
 ### Image builds borrow the host's GitHub token
 
 Both the tool-runner image and the `api_server` tooling image resolve their tools with `mise`, which

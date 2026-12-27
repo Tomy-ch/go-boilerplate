@@ -17,14 +17,15 @@ import (
 
 type foreignDriver struct{ DatabaseDriver }
 
-func newMeasurementConfigs(t *testing.T) (
+func newMeasurementConfigs(t *testing.T, edits ...func(*config.Loader)) (
 	*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig,
 ) {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
-	return dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
+	edits = append([]func(*config.Loader){
+		func(in *config.Loader) { in.Database.Host = "localhost" },
+	}, edits...)
+	cfg := config.MockConfigForTest(t, edits...)
+	return config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 }
 
 func randomSchemaName(t *testing.T) string {
@@ -308,8 +309,9 @@ func Test_openPool(t *testing.T) {
 		t.Run("疎通に失敗すると pool を閉じてエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t)
-			dbCfg.SetDatabaseName(t, "nonexistentdb")
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) {
+				in.Database.Name = "nonexistentdb"
+			})
 			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_unused"})
 			require.NoError(t, err)
 

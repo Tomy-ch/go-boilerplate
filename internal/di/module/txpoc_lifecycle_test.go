@@ -42,9 +42,8 @@ func (l *stopLog) snapshot() []string {
 
 func newTxpocLifecycleApp(t *testing.T, log *stopLog) (*fx.App, *txpocLifecycle) {
 	t.Helper()
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	osCfg, connCfg := config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 
 	adminDB, err := driver.NewDB(dbCfg, osCfg, connCfg)

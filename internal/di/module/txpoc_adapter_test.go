@@ -76,9 +76,8 @@ func (w txpocWorker) FailureHandler() bw.FailureHandler { return nil }
 func newTxpocAdapterEnv(t *testing.T) *txpocAdapterEnv {
 	t.Helper()
 	ctx := context.Background()
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	osCfg, connCfg := config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 
 	adminDB, err := driver.NewDB(dbCfg, osCfg, connCfg)

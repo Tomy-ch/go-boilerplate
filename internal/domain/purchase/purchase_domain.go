@@ -30,9 +30,10 @@ type DetailInput struct {
 
 // LockedProduct は、在庫ロック取得直後の商品スナップショットです。Price は単価スナップショットの元値（価格スケール）です。
 type LockedProduct struct {
-	id       uuid.UUID
-	price    money.Price
-	quantity int
+	id           uuid.UUID
+	price        money.Price
+	quantity     int
+	discontinued bool
 }
 
 // PurchaseDetail は、購入明細を表す値オブジェクトです。UnitPrice は購入時点の単価スナップショット（価格スケール）です。
@@ -109,8 +110,8 @@ type settlementBasis struct {
 }
 
 // NewLockedProduct は、ロック済み商品スナップショットを生成します。price は価格スケール（ドル decimal）です。
-func NewLockedProduct(id uuid.UUID, price money.Price, quantity int) LockedProduct {
-	return LockedProduct{id: id, price: price, quantity: quantity}
+func NewLockedProduct(id uuid.UUID, price money.Price, quantity int, discontinued bool) LockedProduct {
+	return LockedProduct{id: id, price: price, quantity: quantity, discontinued: discontinued}
 }
 
 // NewPurchaseDetail は、永続化済みの明細を組み立てます（Repository の読み出しで使用）。
@@ -160,15 +161,13 @@ func buildDetails(inputs []DetailInput, locked []LockedProduct) ([]PurchaseDetai
 		lockedByID[l.id] = l
 	}
 
-	seen := make(map[uuid.UUID]struct{}, len(inputs))
 	details := make([]PurchaseDetail, 0, len(inputs))
 	subtotalDollars := decimal.FromInt(0)
 	for _, in := range inputs {
-		l, err := resolveLocked(in, lockedByID, seen)
+		l, err := resolveLocked(in, lockedByID)
 		if err != nil {
 			return nil, decimal.FromInt(0), err
 		}
-		seen[in.ProductID] = struct{}{}
 
 		details = append(details, PurchaseDetail{
 			id:        in.ID,
@@ -182,13 +181,23 @@ func buildDetails(inputs []DetailInput, locked []LockedProduct) ([]PurchaseDetai
 	return details, subtotalDollars, nil
 }
 
-// resolveLocked は、明細 1 件の入力を検証し、対応するロック済み商品を返します。
-// seen は既出の商品 ID の集合で、呼び出し元が返却後に in.ProductID を追加します。
-func resolveLocked(
-	in DetailInput,
-	lockedByID map[uuid.UUID]LockedProduct,
-	seen map[uuid.UUID]struct{},
-) (LockedProduct, error) {
+// EnsureDistinctProducts は、明細の商品 ID が重複していないことを検証します。
+// 重複していれば ErrDuplicateProductID（422）を返します。
+func EnsureDistinctProducts(inputs []DetailInput) error {
+	seen := make(map[uuid.UUID]struct{}, len(inputs))
+	for _, in := range inputs {
+		if _, dup := seen[in.ProductID]; dup {
+			return apperror.WithDetails(xerrors.Wrap(
+				ErrDuplicateProductID, fmt.Sprintf("product %s appears more than once", in.ProductID),
+			), FieldDetails)
+		}
+		seen[in.ProductID] = struct{}{}
+	}
+
+	return nil
+}
+
+func resolveLocked(in DetailInput, lockedByID map[uuid.UUID]LockedProduct) (LockedProduct, error) {
 	if in.ID.IsNil() {
 		return LockedProduct{}, xerrors.Wrap(ErrInvalidID, "detail id is required")
 	}
@@ -197,15 +206,13 @@ func resolveLocked(
 			ErrInvalidQuantity, fmt.Sprintf("quantity must be %d or greater, got %d", minQuantity, in.Quantity),
 		)
 	}
-	if _, dup := seen[in.ProductID]; dup {
-		return LockedProduct{}, xerrors.Wrap(
-			ErrDuplicateProductID, fmt.Sprintf("product %s appears more than once", in.ProductID),
-		)
-	}
 
 	l, ok := lockedByID[in.ProductID]
 	if !ok {
 		return LockedProduct{}, xerrors.Wrap(ErrProductNotFound, fmt.Sprintf("product %s is not available", in.ProductID))
+	}
+	if l.discontinued {
+		return LockedProduct{}, xerrors.Wrap(ErrProductDiscontinued, fmt.Sprintf("product %s", in.ProductID))
 	}
 	if in.Quantity > l.quantity {
 		return LockedProduct{}, xerrors.Wrap(
@@ -219,7 +226,8 @@ func resolveLocked(
 
 // New は、購入明細の入力とロック済み在庫から購入集約を生成します。
 // 明細が空、同一 productID が重複、数量が最小値未満、明細に対応するロック済み商品が無い場合はそれぞれ
-// 検証エラー（422）を返し、要求数量がロック済み在庫を超える場合は ErrInsufficientStock（409）を返します。
+// 検証エラー（422）を返し、要求数量がロック済み在庫を超える場合は ErrInsufficientStock（409）、
+// 廃番の商品を含む場合は ErrProductDiscontinued（409）を返します。
 // 単価は対応するロック済み商品の価格スナップショットとし、金額（小計・税・送料・合計）を整数で計算します
 // （税・送料の丸めは切り捨てで本メソッド内 1 箇所に集約）。ステータスは「未処理」で生成します。
 func New(
@@ -238,11 +246,11 @@ func New(
 	if userID.IsNil() {
 		return nil, xerrors.Wrap(ErrInvalidUserID, "userID is required")
 	}
-	// 名指しするのは検証エラーだけです。buildDetails は在庫不足（409）と採番済み明細 ID の不正
-	// （サーバ内部）も返し、どちらも「送った項目が不正」ではありません（付与の一般形は
-	// internal/domain/README.md の Validation を参照）。
 	if len(inputs) == 0 {
 		return nil, apperror.WithDetails(ErrEmptyDetails, FieldDetails)
+	}
+	if err := EnsureDistinctProducts(inputs); err != nil {
+		return nil, err
 	}
 
 	details, subtotalDollars, err := buildDetails(inputs, locked)

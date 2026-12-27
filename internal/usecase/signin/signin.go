@@ -1,3 +1,5 @@
+//go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
+
 // Package signin は、BFF を介した認証試行の開始と継続を管理します。
 package signin
 

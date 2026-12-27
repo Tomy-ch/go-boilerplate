@@ -21,6 +21,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/outbox"
@@ -164,7 +165,19 @@ func TestNew(t *testing.T) {
 				clock:       clk,
 				authorizer:  authorizer,
 			}
-			actual := New(txm, repo, productRepo, couponRepo, userLock, detailQS, feedQS, emit, clk, authorizer, tf)
+			actual := New(Deps{
+				Txm:         txm,
+				Repo:        repo,
+				ProductRepo: productRepo,
+				CouponRepo:  couponRepo,
+				UserLock:    userLock,
+				DetailQS:    detailQS,
+				FeedQS:      feedQS,
+				Emit:        emit,
+				Clock:       clk,
+				Authorizer:  authorizer,
+				Tracer:      tf,
+			})
 			assert.Equal(t, expected, actual)
 		})
 	})
@@ -226,7 +239,6 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				Details: []DetailParam{{ProductID: productA, Quantity: 2}},
 			})
 			require.NoError(t, err)
-			// 再検証で読み直したエンティティが DTO へ写像される。
 			assert.Equal(t, reread.Code(), view.Code)
 			assert.Equal(t, reread.UserID(), view.UserID)
 			assert.Equal(t, reread.StatusID(), view.StatusID)
@@ -257,7 +269,6 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			userLock.EXPECT().LockShareByID(gomock.Any(), validParams.UserID).
 				Return(withdrawnPurchaser(t, validParams.UserID), nil)
 
-			// 在庫ロック・書き込み・emit・再検証に EXPECT を張らないことで未呼び出しを担保する。
 			u := newUsecase(
 				t,
 				userLock,
@@ -275,7 +286,6 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			productRepo := mock_product.NewMockRepository(ctrl)
-			// 在庫 1 に対し 2 を要求 → domain New が ErrInsufficientStock
 			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productA, 1), nil)
 
 			u := newUsecase(
@@ -288,6 +298,63 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			_, err := u.CreatePurchase(context.Background(), validParams)
 			require.ErrorIs(t, err, domainpurchase.ErrInsufficientStock)
+		})
+
+		t.Run("ロックした商品が廃番の場合、在庫・購入・クーポンを更新せずイベントも発行しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			products := lockedProducts(t, productA, 20)
+			require.NoError(t, products[0].Discontinue(testCreatedAt.Add(time.Hour)))
+			c := newRedemptionCoupon(t, "cp_discontinued_coupon", validParams.UserID, domaincoupon.NewAllScope())
+			userLock := mock_user.NewMockLockRepository(ctrl)
+			couponRepo := mock_coupon.NewMockRepository(ctrl)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			gomock.InOrder(
+				userLock.EXPECT().LockShareByID(gomock.Any(), validParams.UserID).
+					Return(activePurchaser(t, validParams.UserID), nil),
+				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil),
+				productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productA}).Return(products, nil),
+			)
+
+			u := newUsecase(
+				t,
+				userLock,
+				mock_purchase.NewMockRepository(ctrl),
+				productRepo,
+				mock_outbox.NewMockEmitUsecase(ctrl),
+			)
+			u.couponRepo = couponRepo
+
+			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
+				UserID:   validParams.UserID,
+				CouponID: ptr.To(c.ID()),
+				Details:  validParams.Details,
+			})
+			require.ErrorIs(t, err, domainpurchase.ErrProductDiscontinued)
+		})
+
+		t.Run("商品IDが重複する場合、トランザクションを始めずErrDuplicateProductIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			u := newUsecase(
+				t,
+				mock_user.NewMockLockRepository(ctrl),
+				mock_purchase.NewMockRepository(ctrl),
+				mock_product.NewMockRepository(ctrl),
+				mock_outbox.NewMockEmitUsecase(ctrl),
+			)
+			u.txm = mock_tx.NewMockManager(ctrl)
+
+			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
+				UserID: validParams.UserID,
+				Details: []DetailParam{
+					{ProductID: productA, Quantity: 1},
+					{ProductID: productA, Quantity: 2},
+				},
+			})
+			require.ErrorIs(t, err, domainpurchase.ErrDuplicateProductID)
 		})
 
 		t.Run("商品の悲観ロックが失敗した場合はエラーを伝播する", func(t *testing.T) {
@@ -341,7 +408,6 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productA, 20), nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
 			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
-			// 注文日時は DB 採番なので、emit は再検証の読み直しのあとに走る。
 			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(rereadPurchase(t), nil)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, apperror.ErrInternal)
 
@@ -362,7 +428,6 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
 			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrNotFound)
-			// emit に EXPECT を張らないことで、読み直しに失敗したら発行へ進まないことを担保する。
 
 			u := newUsecase(t, activeUserLock(ctrl), repo, productRepo, emit)
 
@@ -601,12 +666,28 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			productRepo := mock_product.NewMockRepository(ctrl)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 
-			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed), nil)
+			clk := mock_clock.NewMockClock(ctrl)
+			gomock.InOrder(
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed), nil),
+				clk.EXPECT().Now().Return(time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)),
+			)
 			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
 				Return(lockedProducts(t, uuidtestkit.NewTestFromSalt(t, "cancel_uc_p1"), 10), nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
-			repo.EXPECT().UpdateCancelled(gomock.Any(), gomock.Any()).Return(nil)
-			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
+			var written *time.Time
+			repo.EXPECT().UpdateCancelled(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.CanceledAt()
+					return nil
+				},
+			)
+			var emitted outbox.EmitInput
+			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in outbox.EmitInput) (uuid.UUID, error) {
+					emitted = in
+					return uuid.UUID{}, nil
+				},
+			)
 
 			canceledAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
 			detail := &domainpurchase.Detail{
@@ -633,6 +714,7 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
 
 			u := newUC(t, repo, productRepo, emit)
+			u.clock = clk
 			view, err := u.CancelPurchase(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 			require.NoError(t, err)
 			assert.Equal(t, detail.StatusID, view.StatusID)
@@ -640,6 +722,13 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			require.NotNil(t, view.CanceledAt)
 			assert.Equal(t, canceledAt, *view.CanceledAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &canceledAt, written)
+
+			var payload struct {
+				CanceledAt string `json:"canceledAt"`
+			}
+			require.NoError(t, json.Unmarshal(emitted.Payload, &payload))
+			assert.Equal(t, canceledAt.Format(time.RFC3339Nano), payload.CanceledAt)
 		})
 	})
 
@@ -688,6 +777,7 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(nil, apperror.ErrUnavailable)
 
 			u := newUC(t, repo, productRepo, emit)
+			u.clock = mock_clock.NewMockClock(ctrl)
 			_, err := u.CancelPurchase(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
@@ -760,7 +850,9 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 	userID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_user")
 	purchaseID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_id")
 	purchaseCode := "cancel-uc-code"
-	cancelAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
+	// expiresAt は、newRedemptionCoupon が作るクーポンの有効期限です。
+	expiresAt := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)
+	cancelAt := expiresAt.Add(-time.Microsecond)
 	// couponID は、クーポンを適用した購入が指すクーポンの ID です。
 	couponID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_coupon")
 
@@ -793,26 +885,27 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 		return p
 	}
 
-	// newUCWithCoupon は、クーポンリポジトリも注入した usecase を生成するローカルヘルパーです。
 	newUCWithCoupon := func(
 		t *testing.T,
 		repo *mock_purchase.MockRepository,
 		productRepo *mock_product.MockRepository,
 		emit *mock_outbox.MockEmitUsecase,
 		couponRepo *mock_coupon.MockRepository,
+		now time.Time,
 	) *usecase {
 		t.Helper()
 
 		return &usecase{
 			tracer: observability.NewNoopTracerFactory(t).Usecase(),
 			repo:   repo, productRepo: productRepo, emit: emit, couponRepo: couponRepo,
+			clock: clocktestkit.NewMockClockOnce(t, now),
 		}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("クーポン適用済みの購入は、クーポン行を商品行より先にロックして未使用へ戻す", func(t *testing.T) {
+		t.Run("有効期限の直前なら、クーポン行を商品行より先にロックして未使用へ戻す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -840,14 +933,14 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 				OrderedAt: time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
 			}, nil)
 
-			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo)
-			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID}, cancelAt)
+			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo, cancelAt)
+			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 
 			require.NoError(t, err)
 			assert.False(t, c.IsUsed())
 		})
 
-		t.Run("失効したクーポンは戻さず、キャンセル自体は成立する", func(t *testing.T) {
+		t.Run("有効期限ちょうどなら失効したクーポンを戻さず、キャンセル自体は成立する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -856,8 +949,6 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
 
-			// 有効期限（2026-10-01）より後の時刻でキャンセルする。
-			expiredAt := time.Date(2026, time.October, 2, 0, 0, 0, 0, time.UTC)
 			expired := newRedemptionCoupon(t, "cancel_uc_coupon", userID, domaincoupon.NewAllScope())
 			require.NoError(t, expired.Redeem(time.Date(2026, time.July, 24, 0, 0, 0, 0, time.UTC)))
 
@@ -874,8 +965,8 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 				OrderedAt: time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
 			}, nil)
 
-			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo)
-			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID}, expiredAt)
+			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo, expiresAt)
+			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 
 			require.NoError(t, err)
 			assert.True(t, expired.IsUsed())
@@ -897,8 +988,8 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockableWithCoupon(t), nil)
 			couponRepo.EXPECT().LockByID(gomock.Any(), couponID).Return(nil, apperror.ErrNotFound)
 
-			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo)
-			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID}, cancelAt)
+			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo, cancelAt)
+			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
@@ -963,7 +1054,11 @@ func Test_usecase_PayPurchase(t *testing.T) {
 			repo := mock_purchase.NewMockRepository(ctrl)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 
-			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed, nil), nil)
+			clk := mock_clock.NewMockClock(ctrl)
+			gomock.InOrder(
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed, nil), nil),
+				clk.EXPECT().Now().Return(time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)),
+			)
 			repo.EXPECT().UpdatePaid(gomock.Any(), gomock.Any()).Return(nil)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
 
@@ -992,6 +1087,7 @@ func Test_usecase_PayPurchase(t *testing.T) {
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
 
 			u := newUC(t, repo, emit)
+			u.clock = clk
 			view, err := u.PayPurchase(context.Background(), PayPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 			require.NoError(t, err)
 			assert.Equal(t, detail.StatusID, view.StatusID)
@@ -999,6 +1095,63 @@ func Test_usecase_PayPurchase(t *testing.T) {
 			require.NotNil(t, view.PaidAt)
 			assert.Equal(t, paidAt, *view.PaidAt)
 			require.Len(t, view.Details, 1)
+		})
+
+		t.Run("トランザクションが再試行されたら時刻を取り直し書き込みとイベントに使う", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			repo := mock_purchase.NewMockRepository(ctrl)
+			emit := mock_outbox.NewMockEmitUsecase(ctrl)
+			clk := mock_clock.NewMockClock(ctrl)
+
+			firstAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
+			retriedAt := firstAt.Add(time.Second)
+			gomock.InOrder(
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed, nil), nil),
+				clk.EXPECT().Now().Return(firstAt),
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed, nil), nil),
+				clk.EXPECT().Now().Return(retriedAt),
+			)
+
+			var written []*time.Time
+			repo.EXPECT().UpdatePaid(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = append(written, p.PaidAt())
+					return nil
+				},
+			)
+			var emitted outbox.EmitInput
+			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
+				func(_ context.Context, in outbox.EmitInput) (uuid.UUID, error) {
+					emitted = in
+					return uuid.UUID{}, nil
+				},
+			)
+			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Times(2).Return(&domainpurchase.Detail{}, nil)
+
+			retryingTx := mock_tx.NewMockManager(ctrl)
+			retryingTx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return fn(ctx)
+				},
+			)
+
+			u := newUC(t, repo, emit)
+			u.clock = clk
+			u.txm = retryingTx
+			_, err := u.PayPurchase(context.Background(), PayPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
+			require.NoError(t, err)
+			assert.Equal(t, []*time.Time{&firstAt, &retriedAt}, written)
+
+			var payload struct {
+				PaidAt string `json:"paidAt"`
+			}
+			require.NoError(t, json.Unmarshal(emitted.Payload, &payload))
+			assert.Equal(t, "2026-07-25T12:00:01Z", payload.PaidAt)
 		})
 	})
 
@@ -1059,6 +1212,7 @@ func Test_usecase_PayPurchase(t *testing.T) {
 			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(nil, apperror.ErrUnavailable)
 
 			u := newUC(t, repo, emit)
+			u.clock = mock_clock.NewMockClock(ctrl)
 			_, err := u.PayPurchase(context.Background(), PayPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
@@ -1305,13 +1459,30 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 
 			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(paidLockable(t), nil)
-			repo.EXPECT().UpdateShipped(gomock.Any(), gomock.Any()).Return(nil)
-			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
+			clk := mock_clock.NewMockClock(ctrl)
+			gomock.InOrder(
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(paidLockable(t), nil),
+				clk.EXPECT().Now().Return(shippedAt),
+			)
+			var written *time.Time
+			repo.EXPECT().UpdateShipped(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.ShippedAt()
+					return nil
+				},
+			)
+			var emitted outbox.EmitInput
+			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in outbox.EmitInput) (uuid.UUID, error) {
+					emitted = in
+					return uuid.UUID{}, nil
+				},
+			)
 			detail := shippedDetail(t)
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
 
 			u := newUC(t, repo, emit, authorizer)
+			u.clock = clk
 			view, err := u.ShipPurchase(context.Background(), &auth.Authn{}, purchaseCode)
 			require.NoError(t, err)
 			assert.Equal(t, detail.StatusID, view.StatusID)
@@ -1319,6 +1490,13 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			require.NotNil(t, view.ShippedAt)
 			assert.Equal(t, shippedAt, *view.ShippedAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &shippedAt, written)
+
+			var payload struct {
+				ShippedAt string `json:"shippedAt"`
+			}
+			require.NoError(t, json.Unmarshal(emitted.Payload, &payload))
+			assert.Equal(t, shippedAt.Format(time.RFC3339Nano), payload.ShippedAt)
 		})
 
 		t.Run("購入の所有者と異なる認証主体でも発送でき所有権を問わない", func(t *testing.T) {
@@ -1456,6 +1634,7 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(nil, apperror.ErrNotFound)
 
 			u := newUC(t, repo, emit, authorizer)
+			u.clock = mock_clock.NewMockClock(ctrl)
 			_, err := u.ShipPurchase(context.Background(), &auth.Authn{}, purchaseCode)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
@@ -1660,13 +1839,24 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 
 			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(shippedLockable(t), nil)
-			repo.EXPECT().UpdateDelivered(gomock.Any(), gomock.Any()).Return(nil)
+			clk := mock_clock.NewMockClock(ctrl)
+			gomock.InOrder(
+				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(shippedLockable(t), nil),
+				clk.EXPECT().Now().Return(deliveredAt),
+			)
+			var written *time.Time
+			repo.EXPECT().UpdateDelivered(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.DeliveredAt()
+					return nil
+				},
+			)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
 			detail := deliveredDetail(t)
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
 
 			u := newUC(t, repo, emit, authorizer)
+			u.clock = clk
 			view, err := u.DeliverPurchase(context.Background(), &auth.Authn{}, purchaseCode)
 			require.NoError(t, err)
 			assert.Equal(t, detail.StatusID, view.StatusID)
@@ -1674,6 +1864,7 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			require.NotNil(t, view.DeliveredAt)
 			assert.Equal(t, deliveredAt, *view.DeliveredAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &deliveredAt, written)
 		})
 
 		t.Run("配達完了イベントをpurchase.delivered.v1として同一tx内で発行する", func(t *testing.T) {
@@ -1855,6 +2046,7 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(nil, apperror.ErrNotFound)
 
 			u := newUC(t, repo, emit, authorizer)
+			u.clock = mock_clock.NewMockClock(ctrl)
 			_, err := u.DeliverPurchase(context.Background(), &auth.Authn{}, purchaseCode)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
@@ -2157,7 +2349,7 @@ func newPurchaseForCoupon(t *testing.T) (*domainpurchase.Purchase, error) {
 			Quantity:  1,
 		}},
 		[]domainpurchase.LockedProduct{
-			domainpurchase.NewLockedProduct(productID, mustPrice(t, "100"), 10),
+			domainpurchase.NewLockedProduct(productID, mustPrice(t, "100"), 10, false),
 		},
 	)
 }
@@ -2632,12 +2824,15 @@ func Test_usecase_createPurchaseInTx(t *testing.T) {
 			now := time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)
 
 			userLock := mock_user.NewMockLockRepository(ctrl)
-			userLock.EXPECT().LockShareByID(gomock.Any(), userID).Return(activePurchaser(t, userID), nil)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
-			couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil)
-			couponRepo.EXPECT().UpdateUsed(gomock.Any(), c.ID(), now).Return(nil)
 			productRepo := mock_product.NewMockRepository(ctrl)
-			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productID, 20), nil)
+			gomock.InOrder(
+				userLock.EXPECT().LockShareByID(gomock.Any(), userID).Return(activePurchaser(t, userID), nil),
+				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil),
+				productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productID}).
+					Return(lockedProducts(t, productID, 20), nil),
+			)
+			couponRepo.EXPECT().UpdateUsed(gomock.Any(), c.ID(), now).Return(nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
 			repo := mock_purchase.NewMockRepository(ctrl)
 			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
@@ -2777,7 +2972,7 @@ func Test_usecase_emitCreated(t *testing.T) {
 				"emit-zero-code",
 				uuidtestkit.NewTestFromSalt(t, "emit_zero_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "emit_zero_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
 			)
 			require.NoError(t, nerr)
 			require.True(t, entity.OrderedAt().IsZero())

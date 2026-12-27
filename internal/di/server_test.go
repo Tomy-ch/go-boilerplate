@@ -2,7 +2,9 @@ package di
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,15 +30,14 @@ func TestNewApplicationCore(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(&config.Config{}), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
-		//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 		t.Run("モック DB で全コンストラクタとライフサイクルが起動・停止する", func(t *testing.T) {
-			// 実 DB とポート衝突を避けつつ、全コンストラクタの実行とライフサイクル(OnStart/OnStop)を検証する。
-			// DB ドライバを IF レベルでモックに差し替えて実 Ping を回避し、サーバポートは 0（エフェメラル）にする。
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+			port := freePort(t)
+			t.Setenv("SERVER_PORT", strconv.Itoa(port))
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
@@ -46,13 +47,12 @@ func TestNewApplicationCore(t *testing.T) {
 			mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
 			mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
+			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
+				loadConfig(t),
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
-				fx.Decorate(func(s *config.ServerConfig) *config.ServerConfig {
-					s.SetServerPort(t, 0)
-					return s
-				}),
+				fx.Populate(&serverCfg),
 				fx.NopLogger,
 			)
 
@@ -61,6 +61,7 @@ func TestNewApplicationCore(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			require.NoError(t, start(ctx))
+			assert.Equal(t, port, serverCfg.Port())
 
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer stopCancel()
@@ -145,8 +146,9 @@ func Test_serveBaseOptions(t *testing.T) {
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。ここで固定するのは
 			// 「2 つの差が serveRealtimeOptions だけである」という分割の形です。
-			assert.NotEmpty(t, serveBaseOptions())
-			assert.Len(t, applicationCoreOptions(), len(serveBaseOptions())+len(serveRealtimeOptions()))
+			cfg := &config.Config{}
+			assert.NotEmpty(t, serveBaseOptions(cfg))
+			assert.Len(t, applicationCoreOptions(cfg), len(serveBaseOptions(cfg))+len(serveRealtimeOptions()))
 		})
 	})
 }
@@ -223,8 +225,41 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(&config.Config{}), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
+}
+
+func loadConfig(t *testing.T) *config.Config {
+	t.Helper()
+
+	cfg, err := config.SetUpConfig()
+	require.NoError(t, err)
+
+	return cfg
+}
+
+func brokenLoggerConfig(t *testing.T) *config.Config {
+	t.Helper()
+
+	return config.MockConfigForTest(t, func(in *config.Loader) {
+		in.App.LogLevel = "invalid"
+		in.Observability.TracesExporter = "none"
+		in.Observability.MetricsExporter = "none"
+		in.Observability.LogsExporter = "none"
+	})
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+
+	lc := &net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	require.NoError(t, ln.Close())
+
+	return addr.Port
 }

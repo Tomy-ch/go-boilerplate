@@ -36,9 +36,8 @@ var (
 
 // Generator は、スキーマダンプと整形に必要な依存と設定を保持します。
 type Generator struct {
-	logger          logging.Logger
-	callerSkipCount int
-	permission      os.FileMode
+	logger     logging.Logger
+	permission os.FileMode
 
 	workDir       string
 	schemaRelPath string
@@ -53,15 +52,14 @@ type Generator struct {
 // NewGenerator は、dump-schema 用のジェネレーターインスタンスを生成します。
 func NewGenerator(logger logging.Logger, workDir string) *Generator {
 	return &Generator{
-		logger:          logger,
-		callerSkipCount: 1,
-		permission:      schemaFilePerm,
-		workDir:         workDir,
-		schemaRelPath:   "database/gen/schema.gen.sql",
-		dumpCommand:     dumpCommand,
-		dumpArgs:        dumpSubArgs,
-		fs:              fs.OS{},
-		runner:          exec.OS{},
+		logger:        logger,
+		permission:    schemaFilePerm,
+		workDir:       workDir,
+		schemaRelPath: "database/gen/schema.gen.sql",
+		dumpCommand:   dumpCommand,
+		dumpArgs:      dumpSubArgs,
+		fs:            fs.OS{},
+		runner:        exec.OS{},
 	}
 }
 
@@ -80,13 +78,13 @@ func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) erro
 	args := append([]string{dbURL}, g.dumpArgs...)
 	env := []string{"PGPASSWORD=" + password}
 
-	g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Info(ctx, "start pg_dump schema",
+	g.logger.Named(dumpSchemaLoggerName).Info(ctx, "start pg_dump schema",
 		logging.String("out", g.schemaRelPath),
 	)
 
 	out, err := g.runner.Output(ctx, g.workDir, env, g.dumpCommand, args)
 	if err != nil {
-		g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Warn(ctx, "pg_dump failed",
+		g.logger.Named(dumpSchemaLoggerName).Warn(ctx, "pg_dump failed",
 			logging.String("out", g.schemaRelPath),
 			logging.Error(logging.ErrorKey, err),
 		)
@@ -98,7 +96,7 @@ func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) erro
 		return xerrors.Wrap(err, "failed to write schema file")
 	}
 
-	g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Info(ctx, "pg_dump schema completed",
+	g.logger.Named(dumpSchemaLoggerName).Info(ctx, "pg_dump schema completed",
 		logging.String("out", g.schemaRelPath),
 	)
 

@@ -148,9 +148,10 @@ func provideRevocationNotifier(f realtimeFanout, tf observability.TracerFactory)
 func provideAccessRevoker(
 	tickets rt.StreamTicketStore,
 	notifier rt.RevocationNotifier,
+	clk clock.Clock,
 	tf observability.TracerFactory,
 ) ucrealtime.AccessRevoker {
-	return ucrealtime.NewAccessRevoker(tickets, notifier, tf)
+	return ucrealtime.NewAccessRevoker(tickets, notifier, clk, tf)
 }
 
 // provideInstanceID は、この process の serve instance の識別子を起動ごとに採番します。

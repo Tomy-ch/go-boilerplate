@@ -45,6 +45,7 @@ outbox-relay replay [flags]
 - `outbox-relay` は outbox テーブルを周期的に poll し、未 publish のメッセージを送信して、終了シグナルを受け取るまで常駐します。
 - シャットダウン時、停止用 context のタイムアウト（`APP_SHUTDOWN_TIMEOUT`）は停止開始時点から計測されるため、稼働時間に消費されません。
 - `replay` は `dead` 行を `pending` へ戻し、再 publish の対象に復帰させます。
-- `--message-id` は有効な UUID である必要があり、不正な値の場合は replay を実行する前にパースエラーを返します。
+- `--message-id` は有効な UUID である必要があります。フラグを複数回指定した場合は、最後の値だけを使い、検査します。不正な値の場合は replay を実行する前にパースエラーを返します。
+- `replay` は、空の `--message-id` と位置引数を、replay を実行する前に拒みます。全 `dead` 行が対象になるのはフラグを省いたときだけなので、シェル変数が未設定（`--message-id=$ID`）でも対象は広がりません。
 - `replay` は `pending` へ戻した行数を出力します。
 - CI はアプリケーションコードに触れるすべてのプルリクエストでこのエントリポイントを起動します（`.github/workflows/outbox-relay-boot-check.yaml`、[ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.ja.md)）。`realtime` と `http` のチャネルごとに relay を起動し、それぞれに fx event logger からの `Application started` と `Application stopped` の両方を要求するため、グラフは組み立つが drain できない relay はこのチェックに失敗します。

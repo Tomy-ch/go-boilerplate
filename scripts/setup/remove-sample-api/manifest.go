@@ -10,6 +10,7 @@ var (
 			paths: []string{
 				"internal/domain/user",
 				"internal/usecase/user",
+				"internal/usecase/withdrawal",
 				"internal/infrastructure/rdb/repository/user",
 				"internal/controller/handler/v1/users",
 				"internal/controller/job/usercount",
@@ -506,6 +507,8 @@ var (
 				"database/migrations/000021_create_inquiries.down.sql",
 				"database/migrations/000022_create_inquiry_messages.up.sql",
 				"database/migrations/000022_create_inquiry_messages.down.sql",
+				"database/migrations/000029_add_inquiry_messages_author_subject_id_index.up.sql",
+				"database/migrations/000029_add_inquiry_messages_author_subject_id_index.down.sql",
 
 				"internal/domain/inquiry",
 				"internal/infrastructure/rdb/repository/inquiry",

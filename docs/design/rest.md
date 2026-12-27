@@ -34,7 +34,7 @@ Design principles (invariants):
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore() → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore(cfg) → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) + ApplyExtends (sort & apply middleware) + RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
     Listening --> Serving: request → middleware chain → handler → response (resident)

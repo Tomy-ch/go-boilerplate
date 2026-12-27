@@ -225,7 +225,7 @@ Phase 5 already set `AUTH_AUDIENCE` in `env/.env` and `env/.env.dast` to match t
 
 A few subsystems **clamp** out-of-range values to safe defaults instead of failing startup — a resilience choice so a misconfigured process still runs. A clamp only triggers when you explicitly set `0` / a negative / an invalid value (the shipped env vars carry sane `envDefault`s), but because the correction is applied silently at runtime, review these when you tune the corresponding `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` values:
 
-- **Worker engine** (`WORKER_*`) — `Settings.normalize()`; see [internal/controller/worker/README.md](../../internal/controller/worker/README.md) (Config clamping).
+- **Worker engine** (`WORKER_*`) — `Settings.normalize()`; see [internal/controller/worker/README.md](../../internal/controller/worker/README.md) (Config clamping). `WORKER_DRAIN_TIMEOUT` is not clamped: `0` or a negative value fails startup.
 - **Outbox relay** (`OUTBOX_*`) — `provideRelaySettings`; see [internal/controller/outbox/README.md](../../internal/controller/outbox/README.md) (Settings → Clamping).
 - **Secure cookie** (`SECURE_COOKIE_SAME_SITE`) — `normalizeSameSite` clamps any non-`Lax`/`Strict`/`None` value to "do not override"; see [internal/controller/httpstack/cookie/README.md](../../internal/controller/httpstack/cookie/README.md).
 
@@ -502,8 +502,8 @@ make setup-remove-sample-api
 Notes:
 
 - The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
-- `gen-query` builds a DB used only for generation from the remaining migrations and dumps that one, so the removed tables do not come back in `models.gen.go`.
-- Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
+- `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in `models.gen.go` or in the schema page (`docs/db-schema/index.html`).
+- Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the published DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 
 ### Rules keep their examples only until you remove the sample
@@ -549,8 +549,9 @@ filling it back in stay on the page.
         - Delete directories under [database/dml/repository](../../database/dml/repository).
         - Delete directories under [database/dml/query_service](../../database/dml/query_service).
         - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Run `make gen-query` to regenerate SQLC code and remove sample SQLC code.
-    4. Remove sample Infra code and its test code that now cause errors.
+    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep the core ones (`000001`, `000002` and `000020`). Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
+    4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
+    5. Remove sample Infra code and its test code that now cause errors.
 4. Remove sample API domain code
     - Delete code used by the sample API and its test code under [internal/domain/](../../internal/domain/). Since directories under this path contain only sample domain code, you may delete entire directories.
 

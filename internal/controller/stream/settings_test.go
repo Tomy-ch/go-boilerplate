@@ -4,7 +4,27 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	ucrealtime "go-boilerplate/internal/usecase/realtime"
 )
+
+// TestRevocationRetentionCoversConnection は、失効の記録の保持期間と他の固定値の関係を固定します
+// （production の対応物は無い）。
+func TestRevocationRetentionCoversConnection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("余白と ticket の期限と接続の寿命の合計が記録の保持期間に収まる", func(t *testing.T) {
+			t.Parallel()
+
+			longest := ucrealtime.RevocationMargin + ucrealtime.TicketTTL + maxConnectionLifetime
+
+			assert.LessOrEqual(t, longest, ucrealtime.RevocationRetention)
+		})
+	})
+}
 
 func TestSettings_withDefaults(t *testing.T) {
 	t.Parallel()
