@@ -164,7 +164,19 @@ func TestNew(t *testing.T) {
 				clock:       clk,
 				authorizer:  authorizer,
 			}
-			actual := New(txm, repo, productRepo, couponRepo, userLock, detailQS, feedQS, emit, clk, authorizer, tf)
+			actual := New(Deps{
+				Txm:         txm,
+				Repo:        repo,
+				ProductRepo: productRepo,
+				CouponRepo:  couponRepo,
+				UserLock:    userLock,
+				DetailQS:    detailQS,
+				FeedQS:      feedQS,
+				Emit:        emit,
+				Clock:       clk,
+				Authorizer:  authorizer,
+				Tracer:      tf,
+			})
 			assert.Equal(t, expected, actual)
 		})
 	})
