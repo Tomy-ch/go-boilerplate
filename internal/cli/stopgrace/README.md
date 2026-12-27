@@ -5,8 +5,8 @@ One stop grace per process, shared by the rest of startup, the rollback after a 
 ## Role
 
 - `New(timeout)` returns a grace that has not started. The first `Begin` or `Fail` fixes the deadline, and nothing extends it afterwards.
-- `Start(ctx, start)` runs `start` with a context that is detached from the signal and ends only at the deadline, so a signal does not cut a startup or a rollback short.
-- `StopRequested` lets a start hook ask, just before it begins to accept work, whether it should give up and roll back instead.
+- `Start(ctx, start)` runs `start` with a context that is detached from the signal and ends only at the deadline or when `Start` returns, so a signal does not cut a startup or a rollback short.
+- `StopRequested` lets a start hook ask, just before it begins to accept work, whether it should give up and roll back instead. It also checks the context given to `Start` directly, so a signal that has already arrived is not missed.
 
 ## Result of `Start`
 

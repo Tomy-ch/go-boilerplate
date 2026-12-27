@@ -16,6 +16,7 @@ type Grace struct {
 	begun   chan struct{}
 
 	mu       sync.Mutex
+	signaled func() error
 	deadline time.Time
 	failures []error
 }
@@ -47,13 +48,18 @@ func (g *Grace) Fail(err error) {
 	g.failures = append(g.failures, err)
 }
 
-// StopRequested は、猶予が始まっていれば、起動をやめて片付ける理由を返します。始まっていなければ nil です。
+// StopRequested は、猶予が始まっているか、Start に渡した ctx が終わっていれば、起動をやめて片付ける理由を返します。
+// どちらでもなければ nil です。ctx が終わっていて猶予がまだなら、ここで始めます。
 func (g *Grace) StopRequested() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	if g.deadline.IsZero() {
-		return nil
+		if g.signaled == nil || g.signaled() == nil {
+			return nil
+		}
+
+		g.beginLocked()
 	}
 
 	return stopRequestedError{}

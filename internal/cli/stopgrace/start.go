@@ -7,7 +7,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Start は、シグナル（ctx の終了）から切り離した context で start を呼びます。その context は猶予の期限にだけ終わります。
+// Start は、シグナル（ctx の終了）から切り離した context で start を呼びます。その context は、猶予の期限か Start が戻るときにだけ終わります。
 // ctx がすでに終わっていれば、start を呼ばずにその理由を返します。
 // 起動を終えたかを返します。停止の求めで起動をやめ、記録済みの失敗も期限切れも無いときは false と nil です。
 // 起動に失敗すると、エラーは記録済みの失敗も含み、期限切れなら context.DeadlineExceeded も含みます。
@@ -15,6 +15,10 @@ func (g *Grace) Start(ctx context.Context, start func(context.Context) error) (b
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+
+	g.mu.Lock()
+	g.signaled = ctx.Err
+	g.mu.Unlock()
 
 	startCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()

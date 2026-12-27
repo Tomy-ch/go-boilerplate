@@ -50,6 +50,25 @@ func TestGrace_Start(t *testing.T) {
 			})
 		})
 
+		t.Run("シグナルの直後に確かめても、停止の求めを見落とさず、その時点から猶予を数える", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				grace := New(testGrace)
+				want := time.Now().Add(testGrace)
+
+				started, err := grace.Start(ctx, func(context.Context) error {
+					cancel()
+
+					return grace.StopRequested()
+				})
+				require.NoError(t, err)
+				assert.False(t, started)
+				assert.Equal(t, want, grace.Begin())
+			})
+		})
+
 		t.Run("停止の求めで起動をやめた理由だけが返れば、起動を終えていないことだけを返す", func(t *testing.T) {
 			t.Parallel()
 
