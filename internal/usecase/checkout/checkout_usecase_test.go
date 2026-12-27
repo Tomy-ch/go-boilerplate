@@ -89,9 +89,9 @@ func passThrough(ctx context.Context, fn func(context.Context) (PurchaseView, er
 	return fn(ctx)
 }
 
-func keyedContext(fingerprint string) context.Context {
+func keyedContext() context.Context {
 	return idempotency.WithRequest(context.Background(), idempotency.Request{
-		Scope: "scope", Key: "key", Fingerprint: []byte(fingerprint),
+		Scope: "scope", Key: "key", Fingerprint: []byte("same"),
 	})
 }
 
@@ -146,7 +146,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				return created, nil
 			})
 
-			view, err := f.uc.CreatePurchase(keyedContext("same"), params,
+			view, err := f.uc.CreatePurchase(keyedContext(), params,
 				func(ctx context.Context, fn func(context.Context) (PurchaseView, error)) (PurchaseView, error) {
 					return fn(context.WithValue(ctx, insideRunOnce{}, true))
 				})
@@ -246,11 +246,11 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			f.gateway.EXPECT().GetRate(gomock.Any(), "USD", "JPY").Return(jpyRate(t, "150.5"), nil).Times(1)
 			f.purchase.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(created, nil).Times(1)
 
-			first, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			first, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 			require.NoError(t, err)
 			require.NotNil(t, first.ReferenceAmount)
 
-			again, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			again, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 			require.NoError(t, err)
 			require.NotNil(t, again.ReferenceAmount)
 			assert.Equal(t, "first", again.Purchase.Code)
@@ -268,10 +268,10 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			f.gateway.EXPECT().GetRate(gomock.Any(), "USD", "JPY").Return(nil, apperror.ErrUnavailable).Times(1)
 			f.purchase.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(created, nil).Times(1)
 
-			_, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			_, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 			require.NoError(t, err)
 
-			again, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			again, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 			require.NoError(t, err)
 			assert.Equal(t, "first", again.Purchase.Code)
 			assert.Nil(t, again.ReferenceAmount)
@@ -292,7 +292,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				}, nil),
 			)
 
-			view, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			view, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 
 			require.NoError(t, err)
 			assert.Equal(t, "other", view.Purchase.Code)
@@ -356,7 +356,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				Status: idempotencybndry.StatusCompleted, Fingerprint: []byte("another"),
 			}, nil)
 
-			_, err := f.uc.CreatePurchase(keyedContext("same"), withJPY, f.runWithKey)
+			_, err := f.uc.CreatePurchase(keyedContext(), withJPY, f.runWithKey)
 
 			require.ErrorIs(t, err, idempotency.ErrKeyReused)
 		})
