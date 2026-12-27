@@ -12,11 +12,11 @@ placement); ADR-0074 (query-ticket-stream-authentication).
 
 | Order | Step | Where | Refusal |
 | --- | --- | --- | --- |
-| 1 | The query `ticket` is verified against the path `destination` and its bindings are placed in the `StreamGrant` context slot | `auth/` — the `StreamTicket` security scheme, run by the OpenAPI validator before any parameter validation | 401 (`UNAUTHORIZED`) — unknown, expired, revoked and wrong-destination tickets are indistinguishable |
+| 1 | The query `ticket` is verified against the path `destination` and its bindings are placed in the `StreamGrant` context slot | `auth/` — the `StreamTicket` security scheme, run by the OpenAPI validator before any parameter validation | 401 (`UNAUTHORIZED`) — unknown, expired, revoked and wrong-destination tickets are indistinguishable; 503 + `Retry-After` when the ticket or its revocation cannot be read |
 | 2 | `after` / `Last-Event-ID` are checked against the spec pattern | OpenAPI validator | 400 (`BAD_REQUEST`) |
 | 3 | The cursor is resolved: `Last-Event-ID` → `after` → the ticket's initial cursor | `cursor.go` | 400 (`INVALID_STREAM_CURSOR`) for a negative or out-of-range value |
 | 4 | The cursor is checked against the replay floor | `usecase/realtime.CursorValidator` | 410 (`STREAM_CURSOR_EXPIRED`) when replay can no longer start there; 503 when the EventLog cannot be read |
-| 5 | The verified `StreamRequest` is handed to `Streamer`, which indexes the connection and then verifies the ticket **once more** | `registry.go` | 503 (`SERVICE_UNAVAILABLE`) + `Retry-After` when the instance is at its connection cap, has no initial-replay slot within the bounded wait, is draining, or is not receiving fan-out notifications |
+| 5 | The verified `StreamRequest` is handed to `Streamer`, which indexes the connection and then verifies the ticket **once more** | `registry.go` | 503 (`SERVICE_UNAVAILABLE`) + `Retry-After` when the instance is at its connection cap, has no initial-replay slot within the bounded wait, is draining, or is not receiving fan-out notifications, and when the second verification cannot read the store; 401 when that verification refuses the ticket |
 
 Step 5's second verification exists because steps 1 and 4 are separated by external I/O. A revocation
 that lands in that gap finds nothing to close — the connection is not in the registry's index yet —

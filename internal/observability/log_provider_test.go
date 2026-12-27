@@ -35,6 +35,7 @@ var (
 	)
 	logPosition     = regexp.MustCompile(`(?m)^  code\.(file\.path|line\.number|function\.name)=\w+:"([^"]*)"$`)
 	logSeverityBody = regexp.MustCompile(`severity=(\d+) .* body=STRING:"(.+)"\n`)
+	logCorrelation  = regexp.MustCompile(`(?m)body=STRING:"(.+)"$|^  (trace_id=\S+ span_id=\S+ flags=\S+)$|^  ((?:trace_id|span_id|other)=[A-Z].*)$`)
 	logStackTop     = regexp.MustCompile(`body=STRING:"([^"]+)"\n(?:  .*\n)*?  (code|exception)\.stacktrace=STRING:"([^\\]+)\\n`)
 )
 
@@ -240,6 +241,125 @@ func Test_ensureOTLPPath(t *testing.T) {
 		t.Run("パース不能ならそのまま", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "://bad", ensureOTLPPath("://bad", otlpLogsPath))
+		})
+	})
+}
+
+// correlations は、記録ごとの本文、標準の相関欄、相関に関わる属性を、受け取った順に返します。
+func correlations(rendered string) [][]string {
+	records := strings.Split("\n"+rendered, "\nscope=")[1:]
+	got := make([][]string, 0, len(records))
+	for _, record := range records {
+		var parts []string
+		for _, m := range logCorrelation.FindAllStringSubmatch(record, -1) {
+			parts = append(parts, m[1]+m[2]+m[3])
+		}
+		got = append(got, parts)
+	}
+
+	return got
+}
+
+func TestLogCoreCorrelation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		ids       = "trace_id=0102030405060708090a0b0c0d0e0f10 span_id=0102030405060708 flags="
+		sampled   = ids + "01"
+		noSpan    = "trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00"
+		traceAttr = `trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"`
+		spanAttr  = `span_id=STRING:"0102030405060708"`
+	)
+
+	withFlags := func(ctx context.Context, flags trace.TraceFlags) context.Context {
+		return trace.ContextWithSpanContext(ctx, trace.SpanContextFromContext(ctx).WithTraceFlags(flags))
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("標準の相関欄はレベルや派生の仕方によらず呼び出しのctxのspanを写す", func(t *testing.T) {
+			t.Parallel()
+
+			l, ctx, rec := newRecordedLogger(t, logging.LevelDebug())
+			l.Debug(ctx, "debug")
+			l.Info(ctx, "info")
+			l.Warn(ctx, "warn")
+			l.Error(ctx, "error")
+			l.Named("component").Info(ctx, "named")
+			infoThroughWrapper(ctx, l, "wrapper")
+			l.Info(withFlags(ctx, 0), "not sampled")
+			l.Info(withFlags(ctx, trace.FlagsRandom), "random")
+
+			assert.Equal(t, [][]string{
+				{"debug", sampled, traceAttr, spanAttr},
+				{"info", sampled, traceAttr, spanAttr},
+				{"warn", sampled, traceAttr, spanAttr},
+				{"error", sampled, traceAttr, spanAttr},
+				{"named", sampled, traceAttr, spanAttr},
+				{"wrapper", sampled, traceAttr, spanAttr},
+				{"not sampled", ids + "00", traceAttr, spanAttr},
+				{"random", ids + "02", traceAttr, spanAttr},
+			}, correlations(rec.Render()))
+		})
+
+		t.Run("spanの無いctxでは標準の相関欄も文字列の属性も付かない", func(t *testing.T) {
+			t.Parallel()
+
+			l, _, rec := newRecordedLogger(t, logging.LevelInfo())
+			l.Info(context.Background(), "no span")
+
+			assert.Equal(t, [][]string{{"no span", noSpan}}, correlations(rec.Render()))
+		})
+
+		t.Run("項目に別のctxがあってもnilでない限り呼び出しのctxを使う", func(t *testing.T) {
+			t.Parallel()
+
+			var nilCtx context.Context
+			l, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
+			field := logging.Any("other", trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+				TraceID: trace.TraceID{15: 2}, SpanID: trace.SpanID{7: 3}, TraceFlags: trace.FlagsRandom,
+			})))
+			l.Info(ctx, "span", field)
+			l.Info(context.Background(), "no span", field)
+			l.Info(nilCtx, "nil", field)
+
+			assert.Equal(t, [][]string{
+				{"span", sampled, traceAttr, spanAttr},
+				{"no span", noSpan},
+				{"nil", "trace_id=00000000000000000000000000000002 span_id=0000000000000003 flags=02"},
+			}, correlations(rec.Render()))
+		})
+
+		t.Run("文字列の属性を付けない構成でも標準の相関欄は入る", func(t *testing.T) {
+			t.Parallel()
+
+			_, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
+			base, _ := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, logTime())
+			core := NewLogCore(newTestObsCfg(t), newTestAppCfg(t), rec.LoggerProvider())
+			logging.WithCore(base, core).Info(ctx, "no extractor")
+
+			assert.Equal(t, [][]string{{"no extractor", sampled}}, correlations(rec.Render()))
+		})
+
+		t.Run("取り消し済みのctxのログもBatchProcessorを通って相関欄を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			_, ctx, rec := newRecordedLogger(t, logging.LevelInfo())
+			lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(
+				rec, sdklog.WithMaxQueueSize(2), sdklog.WithExportMaxBatchSize(2),
+				sdklog.WithExportInterval(time.Hour), sdklog.WithExportTimeout(10*time.Second),
+			)))
+			t.Cleanup(func() { shutdownLoggerProvider(t, lp) })
+			base, _ := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, logTime())
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			logging.WithCore(base, NewLogCore(newTestObsCfg(t), newTestAppCfg(t), lp)).Info(canceled, "canceled")
+
+			flushCtx, cancelFlush := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelFlush()
+			require.NoError(t, lp.ForceFlush(flushCtx))
+			assert.Equal(t, [][]string{{"canceled", sampled}}, correlations(rec.Render()))
 		})
 	})
 }

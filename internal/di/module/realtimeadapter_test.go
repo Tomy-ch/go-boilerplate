@@ -2,6 +2,7 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,33 @@ func TestRealtimeAdapterModule(t *testing.T) {
 			)...)
 
 			require.Error(t, err)
+		})
+	})
+}
+
+func Test_validateIssueRequestTimeout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限ちょうどまでを許す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, validateIssueRequestTimeout(time.Nanosecond))
+			require.NoError(t, validateIssueRequestTimeout(90*time.Second))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限を超える値と、制限が無い値を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, validateIssueRequestTimeout(90*time.Second+time.Nanosecond), ErrIssueRequestTimeoutOutOfRange)
+			require.ErrorIs(t, validateIssueRequestTimeout(0), ErrIssueRequestTimeoutOutOfRange)
+			require.ErrorIs(t, validateIssueRequestTimeout(-time.Nanosecond), ErrIssueRequestTimeoutOutOfRange)
 		})
 	})
 }

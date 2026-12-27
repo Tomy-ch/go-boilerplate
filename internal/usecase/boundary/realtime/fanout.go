@@ -53,6 +53,7 @@ type InstanceSubscription interface {
 	Receive(ctx context.Context, limit int) ([]Notification, error)
 	// Delete は、処理済みの 1 件を受信先から取り除きます。取り除かなかった通知は再配送されます。
 	Delete(ctx context.Context, n Notification) error
-	// Teardown は、登録を解除して受信先を削除します。Provision していなければ何もしません。
+	// Teardown は、登録を解除して受信先を削除します。
+	// 受信先が残っていないと言い切れなければ失敗を返します。
 	Teardown(ctx context.Context) error
 }

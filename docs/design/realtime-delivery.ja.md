@@ -124,7 +124,7 @@ stateDiagram-v2
     Revoked --> [*]
 ```
 
-ticket の TTL は *新しい* 接続を開始できる期限を定める。確立済みの接続は別途 **maximum connection lifetime（1 時間）**で有界であり、到達するとサーバーは `REAUTHENTICATE` を送って閉じる。クライアントは feature の認可経路で新しい ticket を得る。この service 内での失効（membership の soft-delete、destination アクセスの剥奪）は即時——ticket を無効化し、fan-out 経由で該当接続を閉じる。identity provider での失効は観測せず、lifetime だけで収束する（[ADR-0074]、`auth.md` §2）。
+ticket の TTL は *新しい* 接続を開始できる期限を定める。確立済みの接続は別途 **maximum connection lifetime（1 時間）**で有界であり、到達するとサーバーは `REAUTHENTICATE` を送って閉じる。クライアントは feature の認可経路で新しい ticket を得る。この service 内での失効（membership の soft-delete、destination アクセスの剥奪）は即時——ticket を無効化し、fan-out 経由で該当接続を閉じる。無効化は ticket の table に置く記録で、接続のたびに強い一貫性で読む。失効から 2 分後までに発行された ticket をすべて拒否するので、アクセスが剥奪される直前に認可された発行要求も、使える ticket を残さない。ただし、request timeout と instance 間の時計の差の合計がその 2 分に収まる限りである。この余白の間に発行された ticket は、余白が過ぎても拒否されたままになる。同じ destination を再び許可された subject は、新しい ticket を取る。記録を読めないときは 503 で接続を断る。identity provider での失効は観測せず、lifetime だけで収束する（[ADR-0074]、`auth.md` §2）。
 
 ### 2.5 serve instance の lifecycle と instance lease
 
@@ -220,7 +220,7 @@ outbox の delivery-channel の作業で追加され、全 channel で共有さ�
 | 種別 | 値 |
 | --- | --- |
 | **typed config**（deployment 依存） | EventLog endpoint / region、各 store の table 名を導く table suffix（`<store>_<suffix>`。並行する checkout が 1 つの DynamoDB を共有できるのはこれによる）、credentials（空 → SDK default chain）、fan-out endpoint、SNS topic、SQS resource prefix、DLQ（空 → redrive しない）、いずれも AWS では ARN、**instance あたりの最大 SSE 接続数**、**replay / catch-up の並行数** |
-| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、maximum connection lifetime 1 時間、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
+| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、失効の余白 2 分 / 記録の保持 2 時間、maximum connection lifetime 1 時間、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
 
 ### 3.4 observability の契約
 

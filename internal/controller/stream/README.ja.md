@@ -11,11 +11,11 @@ ADR-0074 (query-ticket-stream-authentication)。
 
 | 順 | 段 | 場所 | 拒否 |
 | --- | --- | --- | --- |
-| 1 | query の `ticket` を path の `destination` に対して検証し、束縛を `StreamGrant` context スロットへ置く | `auth/` — `StreamTicket` security scheme。OpenAPI validator がパラメータ検証より先に呼ぶ | 401（`UNAUTHORIZED`）— 未知・期限切れ・失効・destination 違いは区別しない |
+| 1 | query の `ticket` を path の `destination` に対して検証し、束縛を `StreamGrant` context スロットへ置く | `auth/` — `StreamTicket` security scheme。OpenAPI validator がパラメータ検証より先に呼ぶ | 401（`UNAUTHORIZED`）— 未知・期限切れ・失効・destination 違いは区別しない。ticket かその失効を読めなければ 503 + `Retry-After` |
 | 2 | `after` / `Last-Event-ID` を spec の pattern で検査する | OpenAPI validator | 400（`BAD_REQUEST`） |
 | 3 | cursor を解決する: `Last-Event-ID` → `after` → ticket の初期位置 | `cursor.go` | 負数・範囲外は 400（`INVALID_STREAM_CURSOR`） |
 | 4 | cursor を replay floor と突き合わせる | `usecase/realtime.CursorValidator` | そこから replay を始められなければ 410（`STREAM_CURSOR_EXPIRED`）、EventLog を読めなければ 503 |
-| 5 | 検証済みの `StreamRequest` を `Streamer` へ渡す。`Streamer` は接続を索引へ載せ、そのうえで ticket を**もう一度**検証する | `registry.go` | instance が接続上限に達している・有限の待ち時間内に初回 replay の枠が取れない・drain 中・fan-out の通知を受け取れていない、のいずれかなら 503（`SERVICE_UNAVAILABLE`）+ `Retry-After` |
+| 5 | 検証済みの `StreamRequest` を `Streamer` へ渡す。`Streamer` は接続を索引へ載せ、そのうえで ticket を**もう一度**検証する | `registry.go` | instance が接続上限に達している・有限の待ち時間内に初回 replay の枠が取れない・drain 中・fan-out の通知を受け取れていない、のいずれか、または 2 回目の検証で store を読めなければ 503（`SERVICE_UNAVAILABLE`）+ `Retry-After`。その検証が ticket を拒否すれば 401 |
 
 段 5 の 2 度目の検証があるのは、段 1 と段 4 の間に外部 I/O が挟まるからです。その隙間に届いた失効通知は、
 閉じるべき相手を見つけられません — 接続はまだ registry の索引に無いためです。`AccessRevoker` は通知より先に

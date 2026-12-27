@@ -64,7 +64,7 @@ func (s *server) GetStream(c *echo.Context, destination gen.StreamDestinationPar
 
 		// EventLog に届かないための拒否も、容量の拒否と同じく再試行できる 503 として返す。
 		if xerrors.Is(err, apperror.ErrUnavailable) {
-			hintRetryAfter(c)
+			HintRetryAfter(c)
 		}
 
 		return err

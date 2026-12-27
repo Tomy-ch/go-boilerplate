@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
@@ -84,7 +85,7 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 	conn, err := r.register(req)
 	if err != nil {
 		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
-		hintRetryAfter(c)
+		HintRetryAfter(c)
 
 		return err
 	}
@@ -100,6 +101,10 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 			// unregister の既定（client の切断）が理由になり、拒否と切断が同じ値で混ざります。
 			conn.close(closeReasonRevalidationFailed)
 
+			if xerrors.Is(err, apperror.ErrUnavailable) {
+				HintRetryAfter(c)
+			}
+
 			return err
 		}
 	}
@@ -109,7 +114,7 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 		conn.close(rejectReasonAdmission)
 		r.metrics.ReplayAdmissionTimedOut(ctx)
 		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
-		hintRetryAfter(c)
+		HintRetryAfter(c)
 
 		return err
 	}

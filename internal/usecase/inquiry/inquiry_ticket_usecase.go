@@ -17,7 +17,7 @@ const (
 )
 
 // IssueStreamTicket は、利用者の会話 stream を購読するための ticket を発行します。
-// 購読する問い合わせが無い場合は NotFound を返します。
+// 購読する問い合わせが無い場合と、利用者が退会している場合は NotFound を返します。
 func (u *usecase) IssueStreamTicket(
 	ctx context.Context,
 	params IssueStreamTicketParams,
@@ -27,6 +27,11 @@ func (u *usecase) IssueStreamTicket(
 
 	i, err := u.repo.FindActiveByUserID(ctx, params.UserID)
 	if err != nil {
+		return TicketView{}, err
+	}
+
+	// 問い合わせを見つけた後に確かめること。先に確かめると、退会の後に作られた問い合わせの ticket を発行できる。
+	if _, err := u.userRepo.FindByID(ctx, params.UserID); err != nil {
 		return TicketView{}, err
 	}
 
