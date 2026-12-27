@@ -315,3 +315,15 @@ jobs:
       - name: Fail if diff exists
         if: steps.gen_diff.outputs.has_diff == 'true'
         run: exit 1
+      # migration-check only pairs the files by name, so nothing else in CI executes a down migration.
+      # The step above guarantees that the index holds the dump taken before the round trip.
+      - name: Roll back the newest migration and apply it again
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          make materialize-env
+          make db-migrate-ci-down-1 DB="$DB"
+          make db-migrate-ci-up DB="$DB"
+          make dump-schema-ci work-dir="."
+          git diff --exit-code -- database/gen/schema.gen.sql
