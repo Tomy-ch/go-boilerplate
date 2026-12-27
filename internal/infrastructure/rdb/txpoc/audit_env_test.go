@@ -5,6 +5,8 @@ import (
 	"flag"
 	"maps"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +38,13 @@ const (
 
 var auditRecordsDir = flag.String("auditpoc.records-dir", "", "directory to write SQL audit records into")
 
+type auditObservation struct{ tracer, collector bool }
+
+type queryNames struct {
+	mu    sync.Mutex
+	names []string
+}
+
 type auditEnv struct {
 	*pocEnv
 
@@ -43,9 +52,45 @@ type auditEnv struct {
 	spec      audit.Spec
 	collector *audit.Collector
 	spans     *testkit.SpanRecorder
+	names     *queryNames
+}
+
+func (q *queryNames) Observe(_ context.Context, attrs driver.QueryAttrs) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.names = append(q.names, attrs.QueryName)
+}
+
+func (q *queryNames) snapshot() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Clone(q.names)
+}
+
+func batchQueriesOf(spans *testkit.SpanRecorder) func(context.Context) []bool {
+	return func(ctx context.Context) []bool {
+		id := observability.SpanIDFromContext(ctx)
+		if id == "" {
+			return nil
+		}
+		parent := " parent=" + spans.Relabel(id)
+		var ended []bool
+		for line := range strings.Lines(spans.Render()) {
+			line = strings.TrimSuffix(line, "\n")
+			if finished := strings.HasSuffix(line, parent); finished || strings.HasSuffix(line, parent+" unfinished") {
+				ended = append(ended, finished)
+			}
+		}
+		return ended
+	}
 }
 
 func newAuditEnv(t *testing.T, caseID string, opts envOptions) *auditEnv {
+	t.Helper()
+	return newObservedEnv(t, caseID, opts, auditObservation{tracer: true, collector: true})
+}
+
+func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation auditObservation) *auditEnv {
 	t.Helper()
 	b, err := pkgfs.OS{}.ReadFile(auditExpectations)
 	require.NoError(t, err)
@@ -54,17 +99,19 @@ func newAuditEnv(t *testing.T, caseID string, opts envOptions) *auditEnv {
 
 	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
 	logger, _ := logging.NewObservedTestLogger(t)
+	names := &queryNames{}
 	cfg := config.MockConfigForTest(t)
 	inner, ok := driver.NewQueryTracer(
 		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
-		observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider()), nil, logger, logging.NewTestLogFieldBuilder(t),
+		observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider()), names, logger, logging.NewTestLogFieldBuilder(t),
 	).(audit.DriverTracer)
 	require.True(t, ok)
 
 	collector := audit.NewCollector(inner, audit.Options{
 		Probe: audit.SpanProbe{
-			ID:        observability.SpanIDFromContext,
-			Recording: func(ctx context.Context) bool { return testkit.SpanStateOf(ctx).Recording },
+			ID:           observability.SpanIDFromContext,
+			Recording:    func(ctx context.Context) bool { return testkit.SpanStateOf(ctx).Recording },
+			BatchQueries: batchQueriesOf(spans),
 		},
 		Shapes: slices.Collect(maps.Values(spec.Shapes)),
 		Setup: []string{
@@ -77,9 +124,23 @@ func newAuditEnv(t *testing.T, caseID string, opts envOptions) *auditEnv {
 	if opts.maxConns == 0 {
 		opts.maxConns = 1
 	}
-	opts.tracer, opts.statementLog = collector, collector.OnNotice
+	switch {
+	case observation.collector:
+		opts.tracer, opts.statementLog = collector, collector.OnNotice
+	case observation.tracer:
+		opts.tracer = inner
+	}
 	opts.sleeper = audit.AttemptSleeper{Inner: sleeper{}}
-	return &auditEnv{pocEnv: newPocEnv(t, opts), caseID: caseID, spec: spec, collector: collector, spans: spans}
+	return &auditEnv{
+		pocEnv: newPocEnv(t, opts), caseID: caseID, spec: caseSpec(t, spec, caseID), collector: collector, spans: spans, names: names,
+	}
+}
+
+func caseSpec(t *testing.T, spec audit.Spec, caseID string) audit.Spec {
+	t.Helper()
+	spec.Cases = slices.DeleteFunc(slices.Clone(spec.Cases), func(c audit.CaseSpec) bool { return c.ID != caseID })
+	require.Len(t, spec.Cases, 1)
+	return spec
 }
 
 func (e *auditEnv) section(ctx context.Context, t *testing.T, subCaseID string) (context.Context, *audit.Section) {
@@ -95,17 +156,18 @@ func (e *auditEnv) shutdown(t *testing.T) {
 	require.NoError(t, e.measured.Close())
 }
 
+func (e *auditEnv) requireHealthy(t *testing.T) {
+	t.Helper()
+	health := e.collector.Health()
+	require.Zero(t, health.Unassigned)
+	require.Zero(t, health.UnmatchedNotices)
+	require.Zero(t, health.UnlistedShapes)
+}
+
 func (e *auditEnv) verify(t *testing.T, records ...audit.Record) {
 	t.Helper()
-	spec := e.spec
-	spec.Cases = slices.DeleteFunc(slices.Clone(spec.Cases), func(c audit.CaseSpec) bool { return c.ID != e.caseID })
-	require.Len(t, spec.Cases, 1)
-	assert.Empty(t, audit.Verify(spec, records))
-
-	health := e.collector.Health()
-	assert.Zero(t, health.Unassigned)
-	assert.Zero(t, health.UnmatchedNotices)
-	assert.Zero(t, health.UnlistedShapes)
+	assert.Empty(t, audit.Verify(e.spec, records))
+	e.requireHealthy(t)
 
 	if *auditRecordsDir == "" {
 		return
