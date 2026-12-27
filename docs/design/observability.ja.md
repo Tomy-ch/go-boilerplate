@@ -93,7 +93,7 @@ flowchart TD
         PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
         LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
-        HELP["helper.go: RunWithSpan / StartSpanWithParent / ShouldLogWithSpan / NewTraceExtractor"]
+        HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["http_client_*.go: transport + RED metrics"]
         MET["outbox / worker / idempotency / httpclient meter instruments"]
@@ -165,7 +165,7 @@ substrate は以下の即利用可能な計装を同梱します。integrator �
 | 機能 | 面 | 備考 |
 | --- | --- | --- |
 | **レイヤー別トレーシング** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start` | span 名 `layer.package.function`。開始/終了 + `trace_id`/`span_id` の構造化ログを自動出力 |
-| **アドホック span helper** | `RunWithSpan` / `StartSpanWithParent` / `StartWithSuffix` | layer tracer 無しに任意関数を span 化。suffix で同一関数内の複数 span を区別 |
+| **アドホック span helper** | `RunWithSpan`（`layer_tracer.go`） | 渡した `LayerTracer` の上で、任意の関数を span の中で実行。レイヤー名・パッケージ名・関数名を引数で渡すので、同一関数内の複数の span を区別できる |
 | **起点 trace への span link** | `LayerTracer.StartWithLink` | 親は呼び出し側の span のままで、carrier は link になる。起因となった trace とは別の時刻・別の場所で起きる処理のための形 |
 | **HTTP root span** | `echootel` middleware | リクエスト毎の root span（controller 層 span はこれとほぼ重複 — README 設計ポリシー 5 参照） |
 | **DB トレーシング + metrics** | `NewPgxTracer`（`otelpgx`） | 接続情報は属性から抑止 |

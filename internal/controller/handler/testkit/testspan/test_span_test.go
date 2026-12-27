@@ -18,7 +18,7 @@ func TestStartTestSpanForEcho(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("リクエストにspanが付与されSpanID/TraceIDが非空になる", func(t *testing.T) {
+		t.Run("リクエストに有効なspanが付与される", func(t *testing.T) {
 			t.Parallel()
 
 			e := echo.New()
@@ -31,9 +31,7 @@ func TestStartTestSpanForEcho(t *testing.T) {
 			assert.NotNil(t, end)
 			assert.Equal(t, c, nc)
 
-			sc := observability.ExtractTraceContext(nc.Request().Context())
-			assert.NotEmpty(t, sc.SpanID())
-			assert.NotEmpty(t, sc.TraceID())
+			assert.NotEmpty(t, observability.SpanIDFromContext(nc.Request().Context()))
 		})
 	})
 }

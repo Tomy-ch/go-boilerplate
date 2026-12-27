@@ -93,7 +93,7 @@ flowchart TD
         PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
         LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
-        HELP["helper.go: RunWithSpan / StartSpanWithParent / ShouldLogWithSpan / NewTraceExtractor"]
+        HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["http_client_*.go: transport + RED metrics"]
         MET["outbox / worker / idempotency / httpclient meter instruments"]
@@ -165,7 +165,7 @@ The substrate ships the following ready-to-use instrumentation. An integrator mo
 | Capability | Surface | Notes |
 | --- | --- | --- |
 | **Per-layer tracing** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start` | span name `layer.package.function`; auto start/end + `trace_id`/`span_id` structured logs |
-| **Ad-hoc span helper** | `RunWithSpan` / `StartSpanWithParent` / `StartWithSuffix` | span any function without a layer tracer; suffix to disambiguate multiple spans in one function |
+| **Ad-hoc span helper** | `RunWithSpan` (`layer_tracer.go`) | run any function inside a span on a given `LayerTracer`; the layer, package and function names are passed in, so multiple spans in one function can be told apart |
 | **Span link to an origin trace** | `LayerTracer.StartWithLink` | parent stays the caller's span, the carrier becomes a link; for work that happens long after — and elsewhere than — the trace that caused it |
 | **HTTP root spans** | `echootel` middleware | per-request root span (the controller-layer span largely duplicates it — see README §Design Policy 5) |
 | **DB tracing + metrics** | `NewPgxTracer` (`otelpgx`) | connection details suppressed from attributes |

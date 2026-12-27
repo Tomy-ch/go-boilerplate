@@ -3,10 +3,10 @@ package outbox_test
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"testing"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/boundary/outbox/mock"
 	"go-boilerplate/internal/usecase/outbox"
@@ -22,9 +22,6 @@ import (
 // spacedAuthorization は、前後空白付きの機微ヘッダ名です。map リテラルのキーに空白を書くと
 // gocritic が誤記として弾くため、定数を経由して与えます。
 const spacedAuthorization = " Authorization"
-
-// traceparentPattern は、W3C traceparent（00-<traceID>-<spanID>-<flags>）の形式を検証する正規表現です。
-var traceparentPattern = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
 
 func TestNewEmit(t *testing.T) {
 	t.Parallel()
@@ -143,11 +140,11 @@ func Test_emitUsecase_Emit(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 
-		t.Run("有効スパン環境では Headers が無くても traceparent を注入して INSERT する", func(t *testing.T) {
+		t.Run("有効スパン環境では Headers が無くても Emit の span の traceparent を注入して INSERT する", func(t *testing.T) {
 			t.Parallel()
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
-			wantTraceID := observability.ExtractTraceContext(ctx).TraceID()
+			traceID, parentSpanID := testkit.SpanIDsOf(ctx)
 
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -155,16 +152,18 @@ func Test_emitUsecase_Emit(t *testing.T) {
 
 			store.EXPECT().
 				Insert(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, p outboxbndry.EmitParams) (uuid.UUID, error) {
+				DoAndReturn(func(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID, error) {
 					var h map[string]string
 					require.NoError(t, json.Unmarshal(p.Headers, &h))
 					require.Contains(t, h, "traceparent")
-					assert.Regexp(t, traceparentPattern, h["traceparent"])
-					assert.Contains(t, h["traceparent"], wantTraceID)
+					_, spanID := testkit.SpanIDsOf(ctx)
+					require.NotEqual(t, parentSpanID, spanID)
+					assert.Equal(t, "00-"+traceID+"-"+spanID+"-01", h["traceparent"])
 					return want, nil
 				})
 
-			got, err := outbox.NewEmit(store, observability.NewNoopTracerFactory(t)).
+			tp, _ := observability.NewRecordingTracerProvider(t)
+			got, err := outbox.NewEmit(store, observability.NewTracerFactory(tp)).
 				Emit(ctx, outbox.EmitInput{
 					EventType: "e.v1",
 					Payload:   []byte(`{}`),
@@ -179,7 +178,7 @@ func Test_emitUsecase_Emit(t *testing.T) {
 			t.Parallel()
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
-			wantTraceID := observability.ExtractTraceContext(ctx).TraceID()
+			traceID, spanID := testkit.SpanIDsOf(ctx)
 
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -191,8 +190,7 @@ func Test_emitUsecase_Emit(t *testing.T) {
 					var h map[string]string
 					require.NoError(t, json.Unmarshal(p.Headers, &h))
 					require.Contains(t, h, "traceparent")
-					assert.Regexp(t, traceparentPattern, h["traceparent"])
-					assert.Contains(t, h["traceparent"], wantTraceID)
+					assert.Equal(t, "00-"+traceID+"-"+spanID+"-01", h["traceparent"])
 					assert.NotEqual(t, "00-abc", h["traceparent"])
 					assert.Equal(t, "bar", h["foo"])
 					return want, nil
