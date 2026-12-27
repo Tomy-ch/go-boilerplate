@@ -4,7 +4,7 @@
 
 It implements two interfaces from `internal/usecase/boundary/clock`:
 
-- `clock.Clock` (`NewClock`) — `Now()` returns the current time
+- `clock.Clock` (`NewClock`) — `Now()` returns the current time, truncated to the microsecond while keeping the monotonic clock reading
 - `clock.Sleeper` (`NewSleeper`) — `Sleep(ctx, d)` waits until `d` elapses, returning `ctx.Err()` if the context is canceled first (a non-positive `d` returns immediately with `ctx.Err()`)
 
 Both are backed by the same unexported `systemClock` type.

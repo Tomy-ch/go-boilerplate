@@ -113,7 +113,7 @@ type Sleeper interface {
 }
 ```
 
-Abstraction to prevent Domain / Usecase from depending directly on `time.Now()`. Allows mock substitution in tests. `Sleeper` does the same for waiting, so backoff and retry can be exercised without real sleeping.
+Abstraction to prevent Domain / Usecase from depending directly on `time.Now()`. Allows mock substitution in tests. `Now()` carries no sub-microsecond fraction, so a time put into an event equals the one read back from the DB. `Sleeper` does the same for waiting, so backoff and retry can be exercised without real sleeping.
 
 <!-- sample-api:begin -->
 ### exchangerate
