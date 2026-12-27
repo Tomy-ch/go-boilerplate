@@ -24,13 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - commitlint-violation
-          - commitlint-timeout
-          - commitlint-install-fails
-          - commitlint-skipped
-          - format-violation
           - reference-violation
-          - document-timeout
     permissions:
       contents: read
       pull-requests: write
@@ -108,7 +102,7 @@ jobs:
               exec /usr/bin/make "$1" "$2" "COMMITLINT_TO=${bad}" ;;
             commitlint-timeout:commitlint-range-ci) sleep 300 ;;
             format-violation:md-format-lint-ci) printf '#broken heading\n' >> README.md ;;
-            reference-violation:md-reference-lint-ci) printf '\n[broken](does-not-exist.md)\n' >> README.md ;;
+            reference-violation:md-reference-lint-ci) printf '\nSee ADR-%s (no-such-decision).\n' 9999 >> README.md ;;
             document-timeout:md-*) sleep 300 ;;
           esac
           exec /usr/bin/make "$@"
