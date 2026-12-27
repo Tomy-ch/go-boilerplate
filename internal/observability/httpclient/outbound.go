@@ -59,6 +59,16 @@ func NewOutboundHTTPClient(t *HTTPClientTransport, allowPrivateNetwork bool) *Ou
 	}
 }
 
+// NewDisabledOutboundHTTPClient は、スパンを一切送出しない OutboundHTTPClient を返します。
+// DI グラフを組まない CLI が infra 実装を直接組み立てる場合に用います。SSRF ガードは計装の有無に
+// 依らず効くため、この経路でも link-local は拒否されます。
+func NewDisabledOutboundHTTPClient(allowPrivateNetwork bool) *OutboundHTTPClient {
+	return NewOutboundHTTPClient(
+		NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()),
+		allowPrivateNetwork,
+	)
+}
+
 // Do は、req を送ります。失敗したときの *url.Error は、RedactURLError を通して返します。
 func (c *OutboundHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	resp, err := c.client.Do(req)
@@ -117,14 +127,4 @@ func redirectLeftOriginalHost(req *http.Request, via []*http.Request) bool {
 		}
 	}
 	return false
-}
-
-// NewDisabledOutboundHTTPClient は、スパンを一切送出しない OutboundHTTPClient を返します。
-// DI グラフを組まない CLI が infra 実装を直接組み立てる場合に用います。SSRF ガードは計装の有無に
-// 依らず効くため、この経路でも link-local は拒否されます。
-func NewDisabledOutboundHTTPClient(allowPrivateNetwork bool) *OutboundHTTPClient {
-	return NewOutboundHTTPClient(
-		NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()),
-		allowPrivateNetwork,
-	)
 }

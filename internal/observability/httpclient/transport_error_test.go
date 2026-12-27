@@ -35,20 +35,20 @@ type failingBody struct {
 	err  error
 }
 
-func (b failingBody) Read(p []byte) (int, error) { return copy(p, b.text), b.err }
-
-func (b failingBody) Close() error { return b.err }
-
 // selfNamedError は、種類として任意の文字を名乗るエラーです。
 type selfNamedError struct{ error }
-
-func (e *selfNamedError) ErrorType() string { return peerText }
 
 // respondRoundTripper は、決めた応答を返す RoundTripper です。
 type respondRoundTripper struct {
 	resp *http.Response
 	err  error
 }
+
+func (b failingBody) Read(p []byte) (int, error) { return copy(p, b.text), b.err }
+
+func (b failingBody) Close() error { return b.err }
+
+func (e *selfNamedError) ErrorType() string { return peerText }
 
 func (rt respondRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 	return rt.resp, rt.err
@@ -610,12 +610,10 @@ func Test_tlsText(t *testing.T) {
 		t.Run("接続の相手が送った alert の文を残す", func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewUnstartedServer(http.NotFoundHandler())
-			srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAnyClientCert}
-			srv.StartTLS()
+			srv := httptest.NewTLSServer(http.NotFoundHandler())
 			t.Cleanup(srv.Close)
 			conn, err := (&tls.Dialer{Config: &tls.Config{
-				MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, RootCAs: rootsOf(srv),
+				MinVersion: tls.VersionTLS12, NextProtos: []string{"unknown"},
 			}}).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
 			if err == nil {
 				_ = conn.Close()
@@ -634,13 +632,6 @@ func Test_tlsText(t *testing.T) {
 			assert.False(t, ok)
 		})
 	})
-}
-
-// rootsOf は、srv の証明書だけを信頼する一覧を返します。
-func rootsOf(srv *httptest.Server) *x509.CertPool {
-	pool := x509.NewCertPool()
-	pool.AddCert(srv.Certificate())
-	return pool
 }
 
 func Test_errnoText(t *testing.T) {
