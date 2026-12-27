@@ -69,7 +69,7 @@ type ErrorResponseWithDetails struct {
 }
 
 // InquiryHistoryResponse 問い合わせの履歴 1 ページ。
-// streamCursor はこのページを読んだ時点の stream の現在位置で、messages はこれ以下の位置だけを含む。
+// streamCursor はメッセージを読む前の stream の現在位置で、messages はこれ以下の位置だけを含む。まだ 1 通も無ければ "0"。
 // 購読を始めるときにこの値を開始位置として渡せば、履歴の取得と購読の間の event を取りこぼさない。
 type InquiryHistoryResponse struct {
 	// InquiryId 対象の問い合わせ。まだ問い合わせを持たない利用者では null。

@@ -1,8 +1,8 @@
 type: object
 description: |
   運営向け一覧 1 ページ。更新日時の新しい順。
-  streamCursor は、このページを読む直前の更新フィードの現在位置。最初のページの値を開始位置として購読すれば、
-  一覧の取得と購読の間の更新を取りこぼさない。
+  streamCursor は items を読む前の更新フィードの現在位置で、items はこれより後の更新を含むことがある。
+  更新がまだ 1 件も無ければ "0"。
 required:
   - items
   - streamCursor
