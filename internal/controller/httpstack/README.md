@@ -65,7 +65,7 @@ Middleware registration is done in `internal/di/server/extension`.
 
 ```go
 // Conceptual example in internal/di/server/extension
-func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
+func ConfigureHTTP(e *echo.Echo, cfg config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
     e.Use(requestid.Middleware())
     e.Use(logging.Middleware(logger, lf))
     e.Use(recovery.Middleware(logger, lf, cfg))

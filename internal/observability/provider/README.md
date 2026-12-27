@@ -25,7 +25,7 @@ The branches of this package that are exempt from unit coverage are listed in th
 Initializes the OpenTelemetry tracer provider.
 
 ```go
-func NewTracerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
+func NewTracerProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
 ```
 
 Characteristics
@@ -45,8 +45,8 @@ Used during application DI initialization.
 ## NewResource / NewMeterProvider
 
 ```go
-func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
-func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
+func NewResource(appCfg config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
+func NewMeterProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
 ```
 
 - `NewResource` builds the shared OTel resource carrying `service.name` /
@@ -62,8 +62,8 @@ func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoint
 ## NewLoggerProvider / NewLogCore (OTLP logs)
 
 ```go
-func NewLoggerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
-func NewLogCore(obsCfg *config.ObservabilityConfig, appCfg *config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
+func NewLoggerProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
+func NewLogCore(obsCfg config.ObservabilityConfig, appCfg config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
 ```
 
 - `NewLoggerProvider` builds an OTLP log exporter (batch processor) only when `LogsEnabled()`;

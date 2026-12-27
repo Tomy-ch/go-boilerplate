@@ -52,7 +52,7 @@ func TestNewTraceExtractor(t *testing.T) {
 		t.Run("obs無効の場合、スパンありでも空とfalseを返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := &config.ObservabilityConfig{}
+			obsCfg := config.ObservabilityConfig{}
 
 			tp := sdktrace.NewTracerProvider()
 			tracer := tp.Tracer("test")

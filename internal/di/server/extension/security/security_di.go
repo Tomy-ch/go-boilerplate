@@ -21,7 +21,7 @@ func Module() fx.Option {
 }
 
 // Middleware は、セキュリティミドルウェアを提供します。
-func Middleware(secCfg *config.SecurityConfig) extension.UseMiddlewareOut {
+func Middleware(secCfg config.SecurityConfig) extension.UseMiddlewareOut {
 	return extension.UseMiddlewareOut{
 		Middleware: extension.UseMiddleware{
 			Name:       "security",

@@ -187,7 +187,7 @@ case config.EnvLocal:
 |モジュール|役割|
 |---|---|
 |`lifecycle.Module()`|Start/Stop の registrar（全プロファイル）|
-|`module.ConfigModule(cfg)`|読み込み済みの `*Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
+|`module.ConfigModule(cfg)`|読み込み済みの `Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
 |`module.LoggingModule()`|Logger + log-field builder（全プロファイル）|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook（全プロファイル）|
 |`module.DatabaseModule()`|`*pgxpool.Pool`・tracer・tx manager・pool metrics + DB-close hook（全プロファイル）|

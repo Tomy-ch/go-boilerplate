@@ -20,6 +20,7 @@ import (
 	"go-boilerplate/internal/infrastructure/instancelease"
 	instanceleasedynamo "go-boilerplate/internal/infrastructure/instancelease/dynamodb"
 	"go-boilerplate/internal/infrastructure/realtime/aws"
+	mock_aws "go-boilerplate/internal/infrastructure/realtime/aws/mock"
 	"go-boilerplate/internal/infrastructure/realtime/local"
 	"go-boilerplate/internal/infrastructure/realtime/testkit"
 	"go-boilerplate/internal/observability"
@@ -30,7 +31,11 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-var errResponseLost = xerrors.New("response lost")
+var (
+	errResponseLost  = xerrors.New("response lost")
+	errDeleteRefused = xerrors.New("delete refused")
+	errUnsubRefused  = xerrors.New("unsubscribe refused")
+)
 
 // cleanupFixture は、実 GoAWS に 1 instance ぶんの受信先を作り、実 DynamoDB Local に lease を置いた状態です。
 type cleanupFixture struct {
@@ -136,12 +141,20 @@ func (f *cleanupFixture) failStart(t *testing.T, id rt.InstanceID, snsAPI aws.SN
 func (f *cleanupFixture) sweeper(t *testing.T, owner string) ucrealtime.OrphanSweeper {
 	t.Helper()
 
+	return f.sweeperOn(t, owner, f.clients.SNS, f.clients.SQS)
+}
+
+func (f *cleanupFixture) sweeperOn(
+	t *testing.T, owner string, snsAPI aws.SNSAPI, sqsAPI aws.SQSAPI,
+) ucrealtime.OrphanSweeper {
+	t.Helper()
+
 	tf := observability.NewNoopTracerFactory(t)
 
 	return ucrealtime.NewOrphanSweeper(
 		f.leases,
 		aws.NewOrphanReclaimer(
-			f.clients.SNS, f.clients.SQS,
+			snsAPI, sqsAPI,
 			aws.SubscriptionTarget{TopicARN: f.topicARN, QueuePrefix: f.prefix}, tf,
 		),
 		owner,
@@ -288,6 +301,63 @@ func TestOrphanCleanupContract(t *testing.T) {
 
 			assert.Equal(t, 0, f.subscriptionCount(t, "i-lost-subscription"))
 			assert.False(t, f.leaseExists(t, "i-lost-subscription"))
+		})
+
+		t.Run("prefix を変えた後に queue の削除が一度失敗しても、次の回収が見つけ直して片付ける", func(t *testing.T) {
+			t.Parallel()
+
+			f := newCleanupFixture(t)
+			f.crash(t, "i-old-prefix")
+
+			renamed := *f
+			renamed.prefix = testkit.Name(t, "renamed")
+
+			undeletable := mock_aws.NewMockSQSAPI(gomock.NewController(t))
+			undeletable.EXPECT().GetQueueUrl(gomock.Any(), gomock.Any()).DoAndReturn(f.clients.SQS.GetQueueUrl).AnyTimes()
+			undeletable.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(nil, errDeleteRefused)
+
+			_, err := renamed.sweeperOn(t, "job-a", f.clients.SNS, undeletable).Sweep(t.Context())
+			require.ErrorIs(t, err, errDeleteRefused)
+			require.True(t, f.queueExists(t, "i-old-prefix"))
+			require.Equal(t, 1, f.subscriptionCount(t, "i-old-prefix"))
+			require.True(t, f.leaseExists(t, "i-old-prefix"))
+
+			renamed.sweepAt = f.sweepAt.Add(ucrealtime.LeaseCleanupOwnershipTTL + time.Minute)
+
+			got, err := renamed.sweeper(t, "job-b").Sweep(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ucrealtime.SweepResult{Detected: 1, Claimed: 1, Reclaimed: 1}, got)
+
+			assert.False(t, f.queueExists(t, "i-old-prefix"))
+			assert.Equal(t, 0, f.subscriptionCount(t, "i-old-prefix"))
+			assert.False(t, f.leaseExists(t, "i-old-prefix"))
+		})
+
+		t.Run("queue を削除した後に登録の解除が一度失敗しても、次の回収が登録と lease を片付ける", func(t *testing.T) {
+			t.Parallel()
+
+			f := newCleanupFixture(t)
+			f.crash(t, "i-unsub-failed")
+
+			unremovable := mock_aws.NewMockSNSAPI(gomock.NewController(t))
+			unremovable.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
+				DoAndReturn(f.clients.SNS.ListSubscriptionsByTopic).AnyTimes()
+			unremovable.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errUnsubRefused)
+
+			_, err := f.sweeperOn(t, "job-a", unremovable, f.clients.SQS).Sweep(t.Context())
+			require.ErrorIs(t, err, errUnsubRefused)
+			require.False(t, f.queueExists(t, "i-unsub-failed"))
+			require.Equal(t, 1, f.subscriptionCount(t, "i-unsub-failed"))
+			require.True(t, f.leaseExists(t, "i-unsub-failed"))
+
+			f.sweepAt = f.sweepAt.Add(ucrealtime.LeaseCleanupOwnershipTTL + time.Minute)
+
+			got, err := f.sweeper(t, "job-b").Sweep(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ucrealtime.SweepResult{Detected: 1, Claimed: 1, Reclaimed: 1}, got)
+
+			assert.Equal(t, 0, f.subscriptionCount(t, "i-unsub-failed"))
+			assert.False(t, f.leaseExists(t, "i-unsub-failed"))
 		})
 
 		t.Run("2 つの掃除役が同時に走っても 1 つしか引き受けない", func(t *testing.T) {

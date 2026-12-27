@@ -139,7 +139,7 @@ func Test_newOutboxReplayRun(t *testing.T) {
 
 			id := uuidtestkit.NewTestFromSalt(t, "replay-run")
 			wantErr := xerrors.New("replay failed")
-			run := newOutboxReplayRun(func(_ context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error) {
+			run := newOutboxReplayRun(func(_ context.Context, cfg config.Config, messageID *uuid.UUID) (int64, error) {
 				assert.Equal(t, 123*time.Second, config.NewApplicationConfig(cfg).ShutdownTimeout())
 				assert.Equal(t, &id, messageID)
 				return 3, wantErr
@@ -157,7 +157,7 @@ func Test_newOutboxReplayRun(t *testing.T) {
 			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
 
 			calls := 0
-			run := newOutboxReplayRun(func(context.Context, *config.Config, *uuid.UUID) (int64, error) {
+			run := newOutboxReplayRun(func(context.Context, config.Config, *uuid.UUID) (int64, error) {
 				calls++
 				return 1, nil
 			})

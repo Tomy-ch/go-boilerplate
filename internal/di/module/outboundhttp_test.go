@@ -19,7 +19,7 @@ import (
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 )
 
-func newAppCfgForEnv(t *testing.T, env string) *config.ApplicationConfig {
+func newAppCfgForEnv(t *testing.T, env string) config.ApplicationConfig {
 	t.Helper()
 	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = env }))
 

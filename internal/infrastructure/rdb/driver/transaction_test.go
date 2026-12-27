@@ -96,7 +96,7 @@ func TestNewTransactionManager(t *testing.T) {
 			t.Parallel()
 
 			// ゼロ値の DatabaseConfig は各リトライ設定が 0 のため、既定値へフォールバックする。
-			manager := NewTransactionManager(db, &config.DatabaseConfig{}, testLogger, system.NewSleeper())
+			manager := NewTransactionManager(db, config.DatabaseConfig{}, testLogger, system.NewSleeper())
 			require.NotNil(t, manager)
 
 			txm, ok := manager.(*txManager)

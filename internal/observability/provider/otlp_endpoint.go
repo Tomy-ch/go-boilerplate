@@ -45,28 +45,28 @@ var (
 var (
 	tracesSignal = otlpSignal{
 		exporterEnv: "OBS_TRACES_EXPORTER", path: otlpTracesPath,
-		enabled: (*config.ObservabilityConfig).TracesEnabled, exporter: (*config.ObservabilityConfig).TracesExporter,
+		enabled: config.ObservabilityConfig.TracesEnabled, exporter: config.ObservabilityConfig.TracesExporter,
 	}
 	metricsSignal = otlpSignal{
 		exporterEnv: "OBS_METRICS_EXPORTER", path: otlpMetricsPath,
-		enabled: (*config.ObservabilityConfig).MetricsEnabled, exporter: (*config.ObservabilityConfig).MetricsExporter,
+		enabled: config.ObservabilityConfig.MetricsEnabled, exporter: config.ObservabilityConfig.MetricsExporter,
 	}
 	logsSignal = otlpSignal{
 		exporterEnv: "OBS_LOGS_EXPORTER", path: otlpLogsPath,
-		enabled: (*config.ObservabilityConfig).LogsEnabled, exporter: (*config.ObservabilityConfig).LogsExporter,
+		enabled: config.ObservabilityConfig.LogsEnabled, exporter: config.ObservabilityConfig.LogsExporter,
 	}
 )
 
 type otlpSignal struct {
 	exporterEnv string
 	path        string
-	enabled     func(*config.ObservabilityConfig) bool
-	exporter    func(*config.ObservabilityConfig) string
+	enabled     func(config.ObservabilityConfig) bool
+	exporter    func(config.ObservabilityConfig) string
 }
 
 // validateOTLP は、有効な信号のどれかが送出できない設定ならエラーを返します。
 // どの Provider も、グローバル登録や送出の goroutine を始める前に呼びます。
-func validateOTLP(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig) error {
+func validateOTLP(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig) error {
 	for _, signal := range []otlpSignal{tracesSignal, metricsSignal, logsSignal} {
 		if !signal.enabled(obsCfg) {
 			continue
@@ -82,7 +82,7 @@ func validateOTLP(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConf
 // endpoint は、有効な信号の送信先を、exporter の WithEndpointURL に渡す形で返します。
 // WithEndpointURL はパスを補わないので、HTTP では信号のパスまで含めます。
 // URL は資格情報を含み得るため、エラーに設定値や url.Parse のエラーを含めません。
-func (s otlpSignal) endpoint(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig) (string, error) {
+func (s otlpSignal) endpoint(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig) (string, error) {
 	if !strings.EqualFold(s.exporter(obsCfg), exporterOTLP) {
 		return "", xerrors.Wrap(errInvalidExporter, s.exporterEnv)
 	}

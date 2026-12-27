@@ -2,12 +2,18 @@ package hook
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
@@ -47,6 +53,20 @@ type fixture struct {
 	grace    *fakeGrace
 }
 
+// pipeListener は、メモリ上の接続を受け付ける [net.Listener] です。閉じた後は、新しい接続を断ります。
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	close  func()
+}
+
+// response は、クライアントが受け取った応答です。
+type response struct {
+	status int
+	body   string
+	err    error
+}
+
 func (c *callLog) add(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -83,6 +103,69 @@ func (g *fakeGrace) StopRequested() error {
 }
 
 func (g *fakeGrace) Expired() error { return g.expired }
+
+func newPipeListener() *pipeListener {
+	closed := make(chan struct{})
+
+	return &pipeListener{conns: make(chan net.Conn), closed: closed, close: sync.OnceFunc(func() { close(closed) })}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.close()
+
+	return nil
+}
+
+func (*pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func (l *pipeListener) dial(context.Context, string, string) (net.Conn, error) {
+	client, server := net.Pipe()
+
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+// getAfter は、wait の後にリクエストを 1 件送ります。
+func (l *pipeListener) getAfter(t *testing.T, wait time.Duration) <-chan response {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://serve.test/", nil)
+	require.NoError(t, err)
+
+	client := &http.Client{Transport: &http.Transport{DialContext: l.dial, DisableKeepAlives: true}}
+	got := make(chan response, 1)
+
+	go func() {
+		time.Sleep(wait)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			got <- response{err: err}
+
+			return
+		}
+
+		defer func() { _ = resp.Body.Close() }()
+
+		body, err := io.ReadAll(resp.Body)
+		got <- response{status: resp.StatusCode, body: string(body), err: err}
+	}()
+
+	return got
+}
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -128,6 +211,32 @@ func (f *fixture) runner(name string) boundRunner {
 
 func (f *fixture) drainer(name string, err error) Drainer {
 	return Drainer{Name: name, Drain: func(context.Context) error { f.log.add("drain." + name); return err }}
+}
+
+// serveHTTP は、応答に took かかる本物の HTTP サーバーを起動し、f の停止につなぎます。synctest の中で呼びます。
+func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
+	t.Helper()
+
+	ln := newPipeListener()
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(took)
+			_, _ = io.WriteString(w, "done")
+		}),
+	}
+
+	go func() { _ = srv.Serve(ln) }()
+
+	t.Cleanup(func() {
+		_ = srv.Close()
+
+		time.Sleep(2 * took) // テストが途中で失敗しても、残ったリクエストが終わるまで仮の時計を進める
+	})
+
+	f.lc.httpStop = newStopServerFunc(srv, f.lc.log, config.NewOperatingSystemConfig(config.MockConfigForTest(t)))
+
+	return ln
 }
 
 func Test_newServeLifecycle(t *testing.T) {
@@ -534,6 +643,9 @@ func Test_serveLifecycle_rollback(t *testing.T) {
 func Test_serveLifecycle_stop(t *testing.T) {
 	t.Parallel()
 
+	// 既定の APP_SHUTDOWN_TIMEOUT と SERVER_REQUEST_TIMEOUT の組です。
+	const stopTimeout, requestTimeout = 65 * time.Second, 60 * time.Second
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -563,6 +675,26 @@ func Test_serveLifecycle_stop(t *testing.T) {
 			assert.Equal(t, []string{
 				"drain.sse", "runner.stop.consumer", "runner.stop.heartbeat", "teardown.inbox", "teardown.lease", "http.stop",
 			}, f.log.get())
+		})
+
+		t.Run("参加者の停止の途中に届いたリクエストも受け付け、猶予のうちに終わるなら、応答を返し終えてから戻る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				got := f.serveHTTP(t, requestTimeout).getAfter(t, 4*time.Second)
+				f.lc.drainers = []Drainer{{Name: "sse", Drain: func(context.Context) error { time.Sleep(10 * time.Second); return nil }}}
+
+				ctx, cancel := context.WithTimeout(t.Context(), stopTimeout)
+				defer cancel()
+
+				began := time.Now()
+				require.NoError(t, f.lc.stop(ctx))
+				elapsed := time.Since(began)
+				assert.GreaterOrEqual(t, elapsed, 4*time.Second+requestTimeout)
+				assert.Less(t, elapsed, stopTimeout)
+				assert.Equal(t, response{status: http.StatusOK, body: "done"}, <-got)
+			})
 		})
 
 		t.Run("参加者がゼロなら HTTP shutdown だけ", func(t *testing.T) {
@@ -596,6 +728,33 @@ func Test_serveLifecycle_stop(t *testing.T) {
 			assert.Equal(t, []string{"drain.sse", "runner.stop.bad", "teardown.inbox", "http.stop"}, f.log.get())
 			assert.Equal(t, 1, f.logCount("serve drainer failed"))
 			assert.Equal(t, 1, f.logCount("serve provisioner failed to tear down"))
+		})
+
+		t.Run("参加者の停止の途中に届いたリクエストが終わる前に猶予が尽きると、HTTP の受け付けを閉じ、待たずにその理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				ln := f.serveHTTP(t, requestTimeout)
+				got := ln.getAfter(t, 6*time.Second)
+				f.lc.drainers = []Drainer{{Name: "sse", Drain: func(ctx context.Context) error { <-ctx.Done(); return nil }}}
+
+				ctx, cancel := context.WithTimeout(t.Context(), stopTimeout)
+				defer cancel()
+
+				began := time.Now()
+				require.ErrorIs(t, f.lc.stop(ctx), context.DeadlineExceeded)
+				assert.Equal(t, stopTimeout, time.Since(began))
+				assert.Empty(t, got, "リクエストはまだ処理中")
+
+				select {
+				case <-ln.closed:
+				default:
+					assert.Fail(t, "HTTP の受け付けが閉じていない")
+				}
+
+				assert.Equal(t, response{status: http.StatusOK, body: "done"}, <-got)
+			})
 		})
 
 		t.Run("HTTP shutdown の失敗は返す", func(t *testing.T) {

@@ -57,9 +57,9 @@ func realtimeRunDeps(t *testing.T) fx.Option {
 
 	return fx.Options(
 		lifecycle.Module(), clockModule(), realtimeModule(),
-		fx.Provide(func() *config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
-		fx.Provide(func() *config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
-		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
+		fx.Provide(func() config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
+		fx.Provide(func() config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
+		fx.Provide(func() config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
 		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
@@ -239,7 +239,7 @@ func Test_provideCursorValidator(t *testing.T) {
 func Test_provideTicketIssuer(t *testing.T) {
 	t.Parallel()
 
-	provide := func(t *testing.T, root *config.Config) (ucrealtime.TicketIssuer, error) {
+	provide := func(t *testing.T, root config.Config) (ucrealtime.TicketIssuer, error) {
 		t.Helper()
 
 		store := provideStreamTicketStore(

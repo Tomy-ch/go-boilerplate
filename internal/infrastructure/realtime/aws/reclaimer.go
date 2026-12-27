@@ -11,6 +11,7 @@ import (
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/aws/smithy-go"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -19,6 +20,8 @@ import (
 // nonExistentQueueCode は、受信先が無いことを表す旧来のエラーコードです。SDK はこれを型付きの
 // QueueDoesNotExist へ写像しません。
 const nonExistentQueueCode = "AWS.SimpleQueueService.NonExistentQueue"
+
+var errListingStalled = xerrors.New("listing did not advance")
 
 var _ rt.OrphanReclaimer = (*reclaimer)(nil)
 
@@ -32,6 +35,11 @@ type reclaimer struct {
 	tracer observability.LayerTracer
 }
 
+type orphanSubscription struct {
+	arn   string
+	queue string
+}
+
 // NewOrphanReclaimer は、target の topic と queue 名の規則に対する OrphanReclaimer を返します。
 func NewOrphanReclaimer(
 	snsAPI SNSAPI, sqsAPI SQSAPI, target SubscriptionTarget, tf observability.TracerFactory,
@@ -39,12 +47,9 @@ func NewOrphanReclaimer(
 	return &reclaimer{sns: snsAPI, sqs: sqsAPI, target: target, tracer: tf.Infra()}
 }
 
-// Reclaim は、id の instance が残した登録を解除してから受信先を削除します。順序は固定です
-// （先に受信先を消すと、登録が宛先の無いまま topic に残る）。既に無いものは何もしません。
-// 片方が失敗しても残りを試み、失敗をまとめて返します。
-//
-// 削除する名前は topic の登録の endpoint から引き当て、設定から導ける名前も候補に足します。
-// 片方だけでは届かない残骸がそれぞれにあります（README の Port mapping / Reclaim）。
+// Reclaim は、id の instance が残した受信先を削除してから登録を解除します。既に無いものは成功として扱います。
+// 列挙が途中で失敗しても、見つけた登録と設定から導ける名前で回収を続け、失敗をまとめて返します。
+// 削除できなかった受信先の登録は残します（README の Port mapping / Reclaim）。
 func (r *reclaimer) Reclaim(ctx context.Context, id rt.InstanceID) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -56,13 +61,26 @@ func (r *reclaimer) Reclaim(ctx context.Context, id rt.InstanceID) error {
 
 	var errs []error
 
-	found, err := r.unsubscribeAll(ctx, id)
+	found, err := r.listSubscriptions(ctx, id)
 	if err != nil {
 		errs = append(errs, err)
 	}
 
+	remaining := make(map[string]struct{})
+
 	for _, name := range candidateQueues(configured, found) {
 		if err := r.deleteQueue(ctx, name); err != nil {
+			errs = append(errs, err)
+			remaining[name] = struct{}{}
+		}
+	}
+
+	for _, sub := range found {
+		if _, kept := remaining[sub.queue]; kept {
+			continue
+		}
+
+		if err := r.unsubscribe(ctx, sub.arn); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -70,14 +88,15 @@ func (r *reclaimer) Reclaim(ctx context.Context, id rt.InstanceID) error {
 	return xerrors.Join(errs...)
 }
 
-// unsubscribeAll は、id の instance の受信先を指す登録をすべて解除し、その受信先の名前を返します。
-// 同じ受信先に複数の登録がぶら下がる状態（Provision の途中失敗の残骸）も畳みます。
-func (r *reclaimer) unsubscribeAll(ctx context.Context, id rt.InstanceID) ([]string, error) {
+// listSubscriptions は、id の instance の受信先を指す登録をすべて返します。途中で失敗しても、
+// それまでに見つけた登録をエラーと一緒に返します。
+func (r *reclaimer) listSubscriptions(ctx context.Context, id rt.InstanceID) ([]orphanSubscription, error) {
 	var (
-		errs  []error
-		found []string
+		found []orphanSubscription
 		token *string
 	)
+
+	seen := make(map[string]struct{})
 
 	for {
 		out, err := r.sns.ListSubscriptionsByTopic(ctx, &sns.ListSubscriptionsByTopicInput{
@@ -85,35 +104,45 @@ func (r *reclaimer) unsubscribeAll(ctx context.Context, id rt.InstanceID) ([]str
 			NextToken: token,
 		})
 		if err != nil {
-			// 途中のページで止まっても、それまでに解除できなかった分は診断に要る。
-			return found, xerrors.Join(append(errs, normalize(err, "list subscriptions by topic"))...)
+			return found, normalize(err, "list subscriptions by topic")
 		}
 
 		for _, s := range out.Subscriptions {
 			name := queueNameFromEndpoint(awssdk.ToString(s.Endpoint))
-			if !queueBelongsTo(name, id) {
-				continue
-			}
-
-			found = append(found, name)
-
-			arn := awssdk.ToString(s.SubscriptionArn)
-			if !isUnsubscribable(arn) {
-				continue
-			}
-
-			if _, err := r.sns.Unsubscribe(ctx, &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(arn)}); err != nil {
-				errs = append(errs, normalize(err, "unsubscribe orphan queue"))
+			if queueBelongsTo(name, id) {
+				found = append(found, orphanSubscription{arn: awssdk.ToString(s.SubscriptionArn), queue: name})
 			}
 		}
 
-		// 続きが無いことを空の token でも表す substrate がある（GoAWS は空文字への非 nil ポインタを返す）。
-		// nil だけを終端と見なすと、同じページを取り続けて戻らない。
+		// GoAWS は最後のページで空文字への非 nil ポインタを返すので、空文字も終端として扱う。
+		next := awssdk.ToString(out.NextToken)
+		if next == "" {
+			return found, nil
+		}
+
+		if _, repeated := seen[next]; repeated {
+			return found, xerrors.Join(
+				apperror.ErrUnavailable, xerrors.Wrap(errListingStalled, "list subscriptions by topic"),
+			)
+		}
+
+		seen[next] = struct{}{}
 		token = out.NextToken
-		if awssdk.ToString(token) == "" {
-			return found, xerrors.Join(errs...)
-		}
 	}
+}
+
+// unsubscribe は、arn の登録を解除します。既に無い登録と、確認待ちで解除できない登録には何もしません。
+func (r *reclaimer) unsubscribe(ctx context.Context, arn string) error {
+	if !isUnsubscribable(arn) {
+		return nil
+	}
+
+	_, err := r.sns.Unsubscribe(ctx, &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(arn)})
+	if err != nil && !subscriptionGone(err) {
+		return normalize(err, "unsubscribe orphan queue")
+	}
+
+	return nil
 }
 
 // deleteQueue は、name の受信先を削除します。既に無ければ何もしません。
@@ -139,8 +168,14 @@ func (r *reclaimer) deleteQueue(ctx context.Context, name string) error {
 }
 
 // candidateQueues は、削除を試みる受信先の名前を重複なく昇順で返します。
-func candidateQueues(configured string, found []string) []string {
-	names := append(slices.Clone(found), configured)
+func candidateQueues(configured string, found []orphanSubscription) []string {
+	names := make([]string, 0, len(found)+1)
+	names = append(names, configured)
+
+	for _, sub := range found {
+		names = append(names, sub.queue)
+	}
+
 	slices.Sort(names)
 
 	return slices.Compact(names)

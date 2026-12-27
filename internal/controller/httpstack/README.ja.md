@@ -65,7 +65,7 @@ Echo サーバ起動時に登録する **HTTP 周りの共通ミドルウェア�
 
 ```go
 // internal/di/server/extension での呼び出し例（概念）
-func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
+func ConfigureHTTP(e *echo.Echo, cfg config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
     e.Use(requestid.Middleware())
     e.Use(logging.Middleware(logger, lf))
     e.Use(recovery.Middleware(logger, lf, cfg))

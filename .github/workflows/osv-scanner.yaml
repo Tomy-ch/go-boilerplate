@@ -106,6 +106,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -284,6 +286,8 @@ jobs:
       # can only place a tree inside the workspace where the head scan would walk it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -316,7 +320,7 @@ jobs:
             fi
           }
 
-          git worktree add --detach "${RUNNER_TEMP}/osv-base" "${BASE_SHA}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git worktree add --detach "${RUNNER_TEMP}/osv-base" "${BASE_SHA}"
 
           scan "${GITHUB_WORKSPACE}" "${GITHUB_WORKSPACE}/osv-head.json"
           scan "${RUNNER_TEMP}/osv-base" "${GITHUB_WORKSPACE}/osv-base.json"

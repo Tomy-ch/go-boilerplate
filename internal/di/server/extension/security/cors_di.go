@@ -20,7 +20,7 @@ func CORSModule() fx.Option {
 }
 
 // CORSMiddleware は、CORS制御のミドルウェアを生成します。
-func CORSMiddleware(secCfg *config.SecurityConfig) extension.UseMiddlewareOut {
+func CORSMiddleware(secCfg config.SecurityConfig) extension.UseMiddlewareOut {
 	return extension.UseMiddlewareOut{
 		Middleware: extension.UseMiddleware{
 			Name:       "cors",

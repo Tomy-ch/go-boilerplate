@@ -22,10 +22,10 @@ const serverCallerSkip = 2
 func newStartServerFunc(
 	srv *http.Server,
 	log logging.Logger,
-	appCfg *config.ApplicationConfig,
-	secCfg *config.SecurityConfig,
-	srvCfg *config.ServerConfig,
-	osCfg *config.OperatingSystemConfig,
+	appCfg config.ApplicationConfig,
+	secCfg config.SecurityConfig,
+	srvCfg config.ServerConfig,
+	osCfg config.OperatingSystemConfig,
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
 		port := srvCfg.Port()
@@ -63,7 +63,7 @@ func serveHTTP(ctx context.Context, srv *http.Server, ln net.Listener, log loggi
 
 // newStopServerFunc は、HTTPサーバーを停止する関数を生成します。
 func newStopServerFunc(
-	srv *http.Server, log logging.Logger, osCfg *config.OperatingSystemConfig,
+	srv *http.Server, log logging.Logger, osCfg config.OperatingSystemConfig,
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
 		l := log.Named("server.Stop").CallerSkip(serverCallerSkip)

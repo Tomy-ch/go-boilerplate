@@ -184,7 +184,7 @@ func Test_newDB(t *testing.T) {
 	t.Parallel()
 
 	newConfigs := func(t *testing.T) (
-		*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig,
+		config.DatabaseConfig, config.OperatingSystemConfig, config.DBConnectionConfig,
 	) {
 		t.Helper()
 		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })

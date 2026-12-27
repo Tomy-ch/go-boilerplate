@@ -24,13 +24,13 @@ func BindHandler(
     tf observability.TracerFactory,
     loc *time.Location,
     bi system.BuildInfo,
-    ac *config.ApplicationConfig,
+    ac config.ApplicationConfig,
 )
 ```
 
 - `bi system.BuildInfo` provides the `ldflags`-injected `Version()`,
   `Revision()`, and `BuildDate()` values.
-- `ac *config.ApplicationConfig` provides the running `Env()` and `Name()`.
+- `ac config.ApplicationConfig` provides the running `Env()` and `Name()`.
 - `loc *time.Location` is the location used to render the build date.
 - `tf observability.TracerFactory` yields the controller-layer
   `LayerTracer` for the observability middleware.
