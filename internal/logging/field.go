@@ -5,129 +5,51 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
-)
 
-const (
-	fieldUnknown fieldKind = iota
-	fieldString
-	fieldStrings
-	fieldInt
-	fieldInt64
-	fieldFloat64
-	fieldBool
-	fieldError
-	fieldAny
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 type fieldKey string
 
-type fieldKind int
-
 // Field は、ログフィールドを表します。
 type Field struct {
-	key  string
-	kind fieldKind
-
-	stringValue  string
-	stringsValue []string
-	intValue     int
-	int64Value   int64
-	float64Value float64
-	boolValue    bool
-	errorValue   error
-	anyValue     any
+	// zf の Type が zapcore.UnknownType なのは Any とゼロ値で、そのまま zap へ渡すと panic する。
+	zf zap.Field
 }
 
 // String は、文字列のログフィールドを作成します。
-func String(key fieldKey, v string) *Field {
-	return &Field{
-		key:         string(key),
-		kind:        fieldString,
-		stringValue: v,
-	}
-}
+func String(key fieldKey, v string) *Field { return &Field{zf: zap.String(string(key), v)} }
 
 // Int は、整数のログフィールドを作成します。
-func Int(key fieldKey, v int) *Field {
-	return &Field{
-		key:      string(key),
-		kind:     fieldInt,
-		intValue: v,
-	}
-}
+func Int(key fieldKey, v int) *Field { return &Field{zf: zap.Int(string(key), v)} }
 
 // Strings は、文字列のスライスのログフィールドを作成します。
-func Strings(key fieldKey, v []string) *Field {
-	return &Field{
-		key:          string(key),
-		kind:         fieldStrings,
-		stringsValue: v,
-	}
-}
+func Strings(key fieldKey, v []string) *Field { return &Field{zf: zap.Strings(string(key), v)} }
 
 // Int64 は、64ビット整数のログフィールドを作成します。
-func Int64(key fieldKey, v int64) *Field {
-	return &Field{
-		key:        string(key),
-		kind:       fieldInt64,
-		int64Value: v,
-	}
-}
+func Int64(key fieldKey, v int64) *Field { return &Field{zf: zap.Int64(string(key), v)} }
 
 // Float64 は、64ビット浮動小数点数のログフィールドを作成します。
-func Float64(key fieldKey, v float64) *Field {
-	return &Field{
-		key:          string(key),
-		kind:         fieldFloat64,
-		float64Value: v,
-	}
-}
+func Float64(key fieldKey, v float64) *Field { return &Field{zf: zap.Float64(string(key), v)} }
 
 // Bool は、真偽値のログフィールドを作成します。
-func Bool(key fieldKey, v bool) *Field {
-	return &Field{
-		key:       string(key),
-		kind:      fieldBool,
-		boolValue: v,
-	}
-}
+func Bool(key fieldKey, v bool) *Field { return &Field{zf: zap.Bool(string(key), v)} }
 
 // Time は、時間のログフィールドを作成します。
-func Time(key fieldKey, v time.Time) *Field {
-	return &Field{
-		key:         string(key),
-		kind:        fieldString,
-		stringValue: v.Format(time.RFC3339Nano),
-	}
-}
+func Time(key fieldKey, v time.Time) *Field { return String(key, v.Format(time.RFC3339Nano)) }
 
 // DurationMs は、時間間隔のログフィールドをミリ秒単位で作成します。
-func DurationMs(key fieldKey, v time.Duration) *Field {
-	return &Field{
-		key:          string(key),
-		kind:         fieldFloat64,
-		float64Value: latencyMs(v),
-	}
-}
+func DurationMs(key fieldKey, v time.Duration) *Field { return Float64(key, latencyMs(v)) }
 
 // Error は、エラーのログフィールドを作成します。
-func Error(key fieldKey, err error) *Field {
-	return &Field{
-		key:        string(key),
-		kind:       fieldError,
-		errorValue: err,
-	}
-}
+func Error(key fieldKey, err error) *Field { return &Field{zf: zap.NamedError(string(key), err)} }
 
 // Stacktrace は、エラースタックトレースのログフィールドを作成します。
 // JSON ビューア（Grafana / Loki 等）で改行が可読に表示されるよう、
 // 単一文字列ではなく行ごとに分割した []string を保持します。
 func Stacktrace(key fieldKey, err error) *Field {
-	return &Field{
-		key:          string(key),
-		kind:         fieldStrings,
-		stringsValue: SplitStackLines(xerrors.StackTrace(err)),
-	}
+	return Strings(key, SplitStackLines(xerrors.StackTrace(err)))
 }
 
 // SplitStackLines は、スタックトレース文字列を改行で分割し行配列に変換します。
@@ -148,12 +70,9 @@ func SplitStackLines(s string) []string {
 }
 
 // Any は、任意の型のログフィールドを作成します。
+// v が基本型へのポインタのとき、出力されるのはログを書く時点で指している値です。
 func Any(key fieldKey, v any) *Field {
-	return &Field{
-		key:      string(key),
-		kind:     fieldAny,
-		anyValue: v,
-	}
+	return &Field{zf: zap.Field{Key: string(key), Type: zapcore.UnknownType, Interface: v}}
 }
 
 // latencyMs は、latency をミリ秒単位の float64 に変換します。
