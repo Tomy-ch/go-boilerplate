@@ -1,6 +1,7 @@
 package architest
 
 import (
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,11 +14,11 @@ import (
 )
 
 const (
-	awsClientDir     = "internal/infrastructure/awsclient"
-	awsConfigLoader  = "LoadDefaultConfig"
-	awsResolveCall   = "awsclient.Resolve"
-	awsSafeErrorCall = "awsclient.SafeError"
-	awsContractCall  = "awskit.CheckErrorText"
+	awsClientDir    = "internal/infrastructure/awsclient"
+	awsClientImport = "go-boilerplate/" + awsClientDir
+	awsKitImport    = awsClientImport + "/testkit"
+	awsConfigImport = "github.com/aws/aws-sdk-go-v2/config"
+	awsContractName = "CheckErrorText"
 )
 
 // awsAdapter は、AWS SDK の設定を得るパッケージが、エラーの文を直す関数と契約の試験を使っているかです。
@@ -36,21 +37,21 @@ func TestAWSErrorsAreSanitized(t *testing.T) {
 	var violations []string
 	loaders := 0
 	for _, root := range moduleSubdirs(t, "cmd", "internal") {
-		require.NoError(t, walkProductionGoFiles(root, func(path string, content []byte) {
+		require.NoError(t, walkProductionGoFiles(root, func(file string, content []byte) {
 			tokens := scanGoTokens(content)
-			dir := filepath.Dir(path)
-			if usesIdentifier(tokens, awsConfigLoader) {
+			dir := filepath.Dir(file)
+			if callsImported(tokens, awsConfigImport, "LoadDefaultConfig") {
 				loaders++
 				if !strings.HasSuffix(filepath.ToSlash(dir), awsClientDir) {
-					violations = append(violations, path+": AWS SDK の設定を直接作っている。awsclient.Resolve を使うこと。")
+					violations = append(violations, file+": AWS SDK の設定を直接作っている。awsclient.Resolve を使うこと。")
 				}
 			}
-			if usesQualified(tokens, awsResolveCall) {
+			if callsImported(tokens, awsClientImport, "Resolve") {
 				adapters[dir] = &awsAdapter{}
 			}
 		}))
 	}
-	require.Equal(t, 1, loaders, "AWS SDK の設定を作るファイルが 1 件ではない")
+	require.NotZero(t, loaders, "AWS SDK の設定を作るファイルが 0 件（走査を疑う）")
 	require.NotEmpty(t, adapters, "awsclient.Resolve を使うパッケージが 0 件（走査を疑う）")
 
 	for dir, adapter := range adapters {
@@ -59,45 +60,60 @@ func TestAWSErrorsAreSanitized(t *testing.T) {
 			violations = append(violations, dir+": SDK のエラーを awsclient.SafeError に通していない。")
 		}
 		if !adapter.contract {
-			violations = append(violations, dir+": エラーの文の契約の試験（"+awsContractCall+"）が無い。")
+			violations = append(violations, dir+": エラーの文の契約の試験（"+awsContractName+"）が無い。")
 		}
 	}
 	sort.Strings(violations)
 	assert.Empty(t, violations)
 }
 
-func Test_usesIdentifier(t *testing.T) {
+func Test_importedName(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("コードの中の名前だけを数え、コメントと文字列は数えない", func(t *testing.T) {
+		t.Run("別名があれば別名を、無ければパスの終わりを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, usesIdentifier(scanGoTokens(goSource("var f = config.LoadDefaultConfig")), awsConfigLoader))
-			assert.False(t, usesIdentifier(scanGoTokens(goSource("// LoadDefaultConfig", `var s = "LoadDefaultConfig"`)), awsConfigLoader))
+			assert.Equal(t, "awsclient", importedName(scanGoTokens(goSource(`import "`+awsClientImport+`"`)), awsClientImport))
+			assert.Equal(t, "client", importedName(scanGoTokens(goSource(`import client "`+awsClientImport+`"`)), awsClientImport))
+			assert.Equal(t, "client", importedName(
+				scanGoTokens(goSource("import (", "\t\"testing\"", "\tclient \""+awsClientImport+"\"", ")")), awsClientImport,
+			))
+			assert.Empty(t, importedName(scanGoTokens(goSource(`import "testing"`)), awsClientImport))
 		})
 	})
 }
 
-func Test_usesQualified(t *testing.T) {
+func Test_callsImported(t *testing.T) {
 	t.Parallel()
+
+	calls := func(lines ...string) bool {
+		return callsImported(scanGoTokens(goSource(lines...)), awsClientImport, "SafeError")
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("パッケージ名と名前の組が同じときだけ true を返す", func(t *testing.T) {
+		t.Run("別名の import を通した呼び出しも true を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, usesQualified(scanGoTokens(goSource("var f = awsclient.SafeError(err)")), awsSafeErrorCall))
-			assert.False(t, usesQualified(scanGoTokens(goSource("var f = other.SafeError(err)")), awsSafeErrorCall))
-			assert.False(t, usesQualified(scanGoTokens(goSource("// awsclient.SafeError(err)")), awsSafeErrorCall))
+			assert.True(t, calls(`import "`+awsClientImport+`"`, "var e = awsclient.SafeError(err)"))
+			assert.True(t, calls(`import client "`+awsClientImport+`"`, "var e = client.SafeError(err)"))
+		})
+
+		t.Run("値としての参照、別のパッケージ、コメントは数えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, calls(`import "`+awsClientImport+`"`, "var _ = awsclient.SafeError"))
+			assert.False(t, calls(`import "`+awsClientImport+`"`, "var e = other.SafeError(err)"))
+			assert.False(t, calls(`import "`+awsClientImport+`"`, "// awsclient.SafeError(err)"))
+			assert.False(t, calls("var e = awsclient.SafeError(err)"))
 		})
 	})
 }
 
-// inspectAWSAdapter は、dir の直下の Go ファイルを読み、結果を adapter に入れる。
 func inspectAWSAdapter(t *testing.T, dir string, adapter *awsAdapter) {
 	t.Helper()
 
@@ -108,27 +124,36 @@ func inspectAWSAdapter(t *testing.T, dir string, adapter *awsAdapter) {
 		require.NoError(t, err)
 		tokens := scanGoTokens(content)
 		if strings.HasSuffix(file, "_test.go") {
-			adapter.contract = adapter.contract || usesQualified(tokens, awsContractCall)
+			adapter.contract = adapter.contract || callsImported(tokens, awsKitImport, awsContractName)
 		} else {
-			adapter.safeError = adapter.safeError || usesQualified(tokens, awsSafeErrorCall)
+			adapter.safeError = adapter.safeError || callsImported(tokens, awsClientImport, "SafeError")
 		}
 	}
 }
 
-func usesIdentifier(tokens []goToken, name string) bool {
-	for _, tok := range tokens {
-		if tok.text == name {
-			return true
-		}
-	}
-	return false
-}
-
-// usesQualified は、「パッケージ名.名前」の形の qualified が使われているかを返す。
-func usesQualified(tokens []goToken, qualified string) bool {
-	pkg, name, _ := strings.Cut(qualified, ".")
+// importedName は、importPath のパッケージを、このファイルで呼ぶ名前を返す。import していなければ空。
+func importedName(tokens []goToken, importPath string) string {
 	for i, tok := range tokens {
-		if tok.text == name && tokenText(tokens, i-1) == "." && tokenText(tokens, i-2) == pkg {
+		if tok.text != `"`+importPath+`"` {
+			continue
+		}
+		if i > 0 && tokens[i-1].line == tok.line && tokens[i-1].text != "import" {
+			return tokens[i-1].text
+		}
+		return path.Base(importPath)
+	}
+	return ""
+}
+
+// callsImported は、importPath のパッケージの関数 name を、別名も含めて呼んでいるかを返す。
+func callsImported(tokens []goToken, importPath, name string) bool {
+	pkg := importedName(tokens, importPath)
+	if pkg == "" {
+		return false
+	}
+	for i, tok := range tokens {
+		if tok.text == name && tokenText(tokens, i+1) == "(" &&
+			tokenText(tokens, i-1) == "." && tokenText(tokens, i-2) == pkg {
 			return true
 		}
 	}

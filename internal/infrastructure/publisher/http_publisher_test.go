@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
@@ -218,6 +219,9 @@ func Test_httpPublisher_Publish(t *testing.T) {
 					return
 				}
 				defer func() { _ = conn.Close() }()
+				if conn.SetDeadline(time.Now().Add(10*time.Second)) != nil {
+					return
+				}
 				_, _ = conn.Read(make([]byte, 4096))
 				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\ntoo long body"))
 				_, _ = conn.Read(make([]byte, 1))

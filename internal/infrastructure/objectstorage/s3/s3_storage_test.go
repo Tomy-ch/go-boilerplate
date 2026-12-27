@@ -350,6 +350,22 @@ func TestErrorTextContract(t *testing.T) {
 		_, err := newStorage(t, endpoint, testBucket).List(t.Context(), boundary.ListQuery{})
 		return err
 	})
+
+	t.Run("保存と削除も、サービスが返した説明の文を残さない", func(t *testing.T) {
+		t.Parallel()
+
+		s := newStorage(t, awskit.NewServer(t, awskit.ErrorResponse(awskit.RESTErrorBody)).URL, testBucket)
+
+		_, putErr := s.Put(t.Context(), boundary.PutObject{Key: "a.txt", Body: []byte("x"), ContentType: "text/plain"})
+		deleteErr := s.Delete(t.Context(), []string{"a.txt"})
+
+		require.ErrorIs(t, putErr, apperror.ErrUnavailable)
+		assert.Contains(t, putErr.Error(), "S3 PutObject: http status 403, code AccessDenied, request id request-1")
+		assert.NotContains(t, putErr.Error(), awskit.Mark)
+		require.ErrorIs(t, deleteErr, apperror.ErrUnavailable)
+		assert.Contains(t, deleteErr.Error(), "S3 DeleteObjects: http status 403, code AccessDenied, request id request-1")
+		assert.NotContains(t, deleteErr.Error(), awskit.Mark)
+	})
 }
 
 func Test_storage_Delete(t *testing.T) {
@@ -424,7 +440,7 @@ func Test_storage_Delete(t *testing.T) {
 
 			// S3 はキー単位の失敗を呼び出しエラーではなく応答本文で返す。これを成功として扱うと、
 			// 消えていないオブジェクトを消えたものとして数え、回収ジョブが以後その孤児を報告しなくなる。
-			ts := newPartialDeleteFailureS3(t)
+			ts := newPartialDeleteFailureS3(t, "AccessDenied")
 			s := newStorage(t, ts.URL, testBucket)
 
 			err := s.Delete(context.Background(), []string{"products/ok.png", "products/ng.png"})
@@ -433,18 +449,30 @@ func Test_storage_Delete(t *testing.T) {
 			assert.Contains(t, err.Error(), "failed for 1 keys: code AccessDenied")
 			assert.NotContains(t, err.Error(), awskit.Mark)
 		})
+
+		t.Run("キー単位の失敗のコードが形に合わなければ、invalid にする", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStorage(t, newPartialDeleteFailureS3(t, awskit.Mark+" text").URL, testBucket)
+
+			err := s.Delete(context.Background(), []string{"products/ng.png"})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), "failed for 1 keys: code invalid")
+			assert.NotContains(t, err.Error(), awskit.Mark)
+		})
 	})
 }
 
 // newPartialDeleteFailureS3 は、DeleteObjects に対してキー単位の失敗を含む応答を返す
 // テスト専用の S3 サーバを起動します。gofakes3 のインメモリ実装は部分失敗を作れないため、
 // 応答本文を直接組み立てます。
-func newPartialDeleteFailureS3(t *testing.T) *httptest.Server {
+func newPartialDeleteFailureS3(t *testing.T, code string) *httptest.Server {
 	t.Helper()
 
-	const body = `<?xml version="1.0" encoding="UTF-8"?>` +
+	body := `<?xml version="1.0" encoding="UTF-8"?>` +
 		`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
-		`<Error><Key>products/ng.png</Key><Code>AccessDenied</Code><Message>` + awskit.Mark + `</Message></Error>` +
+		`<Error><Key>products/ng.png</Key><Code>` + code + `</Code><Message>` + awskit.Mark + `</Message></Error>` +
 		`</DeleteResult>`
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

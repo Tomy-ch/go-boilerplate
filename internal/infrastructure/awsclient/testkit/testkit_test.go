@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -70,6 +71,22 @@ func TestNewServer(t *testing.T) {
 			require.ErrorContains(t, receive(t, NewServer(t, ErrorResponse(JSONErrorBody)).URL), Mark)
 			require.ErrorContains(t, publish(t, NewServer(t, ErrorResponse(QueryErrorBody)).URL), Mark)
 			require.ErrorContains(t, list(t, NewServer(t, ErrorResponse(RESTErrorBody)).URL), Mark)
+		})
+
+		t.Run("SDK 既定の client が返すエラーには、読めない応答の印が入る", func(t *testing.T) {
+			t.Parallel()
+
+			for _, response := range []string{MalformedResponse, MalformedTrailer} {
+				endpoint := NewServer(t, response).URL
+				client := sqs.NewFromConfig(resolve(t), func(o *sqs.Options) {
+					o.BaseEndpoint = aws.String(endpoint)
+					o.HTTPClient = awshttp.NewBuildableClient()
+				})
+
+				_, err := client.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String(endpoint + "/queue")})
+
+				require.ErrorContains(t, err, Mark)
+			}
 		})
 	})
 }

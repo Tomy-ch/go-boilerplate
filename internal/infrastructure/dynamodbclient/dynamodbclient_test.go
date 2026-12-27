@@ -372,6 +372,28 @@ func Test_withCallTimeout(t *testing.T) {
 			})
 		})
 
+		t.Run("上限で打ち切られた呼び出しは、内側のエラーの文を残さない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout()(stack))
+				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				defer cancel()
+
+				_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(
+					func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+						<-ctx.Done()
+						return nil, smithymiddleware.Metadata{}, xerrors.Wrap(ctx.Err(), "responsemark")
+					},
+				))
+
+				require.Error(t, err)
+				assert.NotContains(t, err.Error(), "responsemark")
+				require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+			})
+		})
+
 		t.Run("上限を過ぎても、store が返した条件の不成立は判定できる", func(t *testing.T) {
 			t.Parallel()
 

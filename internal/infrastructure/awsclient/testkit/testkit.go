@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,10 @@ const (
 	MalformedResponse = Mark + " is not http\r\n\r\n"
 	// TruncatedResponse は、本文が途中で切れる応答です。
 	TruncatedResponse = "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n<" + Mark
+	// MalformedTrailer は、本文の終わりが読めない応答です。読み取りのエラーの文に Mark が入ります。
+	MalformedTrailer = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n" + Mark + "\r\n\r\n"
+
+	connectionLimit = 10 * time.Second
 )
 
 // Server は、どの要求にも同じ応答を返して接続を切る loopback のサーバーです。
@@ -68,6 +73,9 @@ func (s *Server) Requests() int {
 
 func (s *Server) answer(conn net.Conn, response string) {
 	defer func() { _ = conn.Close() }()
+	if conn.SetDeadline(time.Now().Add(connectionLimit)) != nil {
+		return
+	}
 
 	reader := bufio.NewReader(conn)
 	length := int64(0)
@@ -114,10 +122,12 @@ func CheckErrorText(t *testing.T, errorBody string, call func(t *testing.T, endp
 		assert.Contains(t, errorText(t, call(t, NewServer(t, MalformedResponse).URL)), "request sending")
 	})
 
-	t.Run("途中で切れた本文は残さず、状態を残す", func(t *testing.T) {
+	t.Run("途中で切れた本文と、終わりの読めない本文は残さず、状態を残す", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Contains(t, errorText(t, call(t, NewServer(t, TruncatedResponse).URL)), "http status 200")
+		for _, response := range []string{TruncatedResponse, MalformedTrailer} {
+			assert.Contains(t, errorText(t, call(t, NewServer(t, response).URL)), "http status 200")
+		}
 	})
 }
 
