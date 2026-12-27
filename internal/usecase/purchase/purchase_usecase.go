@@ -272,7 +272,6 @@ func detailProductIDs(details []purchase.PurchaseDetail) []uuid.UUID {
 }
 
 // newPurchaseDraft は、購入・購入コード・各明細の ID を採番し、ドメイン入力と商品 ID 列を組み立てます。
-// 採番はトランザクションの外で行うため、リトライされても同じ ID が再利用されることはありません。
 func newPurchaseDraft(details []DetailParam) (*purchaseDraft, error) {
 	purchaseID, err := uuid.New()
 	if err != nil {
@@ -368,13 +367,11 @@ func (u *usecase) CancelPurchase(ctx context.Context, params CancelPurchaseParam
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
 	// tx 境界は PayPurchase のコメントを参照。二重キャンセル対策は
 	// docs/spec/usecase/purchase.md § PATCH キャンセル を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
-		reread, cerr := u.cancelPurchaseInTx(ctx, params, now)
+		reread, cerr := u.cancelPurchaseInTx(ctx, params)
 		if cerr != nil {
 			return cerr
 		}
@@ -392,8 +389,6 @@ func (u *usecase) PayPurchase(ctx context.Context, params PayPurchaseParams) (Pa
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
 	// この Do が最外 tx（本経路は Idempotency-Key を配線しない）。
 	// 二重支払い対策は docs/spec/usecase/purchase.md § PATCH 支払い を参照。
@@ -402,6 +397,7 @@ func (u *usecase) PayPurchase(ctx context.Context, params PayPurchaseParams) (Pa
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
 		if locked.UserID() != params.UserID {
@@ -464,8 +460,6 @@ func (u *usecase) ShipPurchase(
 		return ShipPurchaseView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
 	// tx 境界は PayPurchase のコメントを参照。二重発送対策は
 	// docs/spec/usecase/purchase.md § PATCH 発送 を参照。
@@ -474,6 +468,7 @@ func (u *usecase) ShipPurchase(
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		domainEvent, serr := locked.Ship(now)
 		if serr != nil {
@@ -531,8 +526,6 @@ func (u *usecase) DeliverPurchase(
 		return DeliverPurchaseView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var detail *purchase.Detail
 	// tx 境界は PayPurchase のコメントを参照。二重配達対策は
 	// docs/spec/usecase/purchase.md § PATCH 配達完了 を参照。
@@ -541,6 +534,7 @@ func (u *usecase) DeliverPurchase(
 		if lerr != nil {
 			return lerr
 		}
+		now := u.clock.Now()
 
 		domainEvent, derr := locked.Deliver(now)
 		if derr != nil {
@@ -777,13 +771,12 @@ func (u *usecase) restoreStock(ctx context.Context, details []purchase.PurchaseD
 // ロック順序（購入行 → クーポン行 → 商品行、id 昇順）は docs/spec/usecase/purchase.md の
 // § クーポンの返却（CancelPurchase）を参照。書き込み後は Repository 経由で再検証します
 // （internal/usecase/README.md の Verifying infrastructure against the domain）。
-func (u *usecase) cancelPurchaseInTx(
-	ctx context.Context, params CancelPurchaseParams, now time.Time,
-) (*purchase.Detail, error) {
+func (u *usecase) cancelPurchaseInTx(ctx context.Context, params CancelPurchaseParams) (*purchase.Detail, error) {
 	locked, lerr := u.repo.LockByCode(ctx, params.PurchaseCode)
 	if lerr != nil {
 		return nil, lerr
 	}
+	now := u.clock.Now()
 
 	// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
 	if locked.UserID() != params.UserID {
