@@ -21,9 +21,9 @@ type generateCall struct {
 	outDir string
 }
 
-func targetEnv(dbTest, dbNameTest string) func(string) string {
+func targetEnv(dbNameTest string) func(string) string {
 	return func(key string) string {
-		return map[string]string{"GORMPOC_DB_TEST": dbTest, "GORMPOC_DB_NAME_TEST": dbNameTest}[key]
+		return map[string]string{"GORMPOC_DB_TEST": "wt1_test", "GORMPOC_DB_NAME_TEST": dbNameTest}[key]
 	}
 }
 
@@ -42,7 +42,7 @@ func Test_run(t *testing.T) {
 		t.Run("生成できれば何も書かずに 0 を返す", func(t *testing.T) {
 			var calls []generateCall
 			var stderr bytes.Buffer
-			assert.Equal(t, 0, run(targetEnv("wt1_test", "wt1_test"), &stderr, recordCalls(&calls, nil)))
+			assert.Equal(t, 0, run(targetEnv("wt1_test"), &stderr, recordCalls(&calls, nil)))
 			assert.Len(t, calls, 1)
 			assert.Empty(t, stderr.String())
 		})
@@ -52,7 +52,7 @@ func Test_run(t *testing.T) {
 		t.Run("失敗したら理由を書いて 1 を返す", func(t *testing.T) {
 			var calls []generateCall
 			var stderr bytes.Buffer
-			assert.Equal(t, 1, run(targetEnv("wt1_test", "wt1_test"), &stderr, recordCalls(&calls, errGenerate)))
+			assert.Equal(t, 1, run(targetEnv("wt1_test"), &stderr, recordCalls(&calls, errGenerate)))
 			assert.Equal(t, "generate failed\n", stderr.String())
 		})
 	})
@@ -65,7 +65,7 @@ func Test_generateFromEnv(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("指定された DB の設定で、コミットする場所へ 1 回だけ生成する", func(t *testing.T) {
 			var calls []generateCall
-			require.NoError(t, generateFromEnv(targetEnv("wt1_test", "wt1_test"), recordCalls(&calls, nil)))
+			require.NoError(t, generateFromEnv(targetEnv("wt1_test"), recordCalls(&calls, nil)))
 			assert.Equal(t, []generateCall{{
 				name: "wt1_test", dbName: "wt1_test", outDir: "internal/infrastructure/rdb/gormpoc/gen",
 			}}, calls)
@@ -75,7 +75,7 @@ func Test_generateFromEnv(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("2 つの DB 名が違えば生成しない", func(t *testing.T) {
 			var calls []generateCall
-			err := generateFromEnv(targetEnv("wt1_test", "wt2_test"), recordCalls(&calls, nil))
+			err := generateFromEnv(targetEnv("wt2_test"), recordCalls(&calls, nil))
 			require.ErrorIs(t, err, dbguard.ErrTargetMismatch)
 			assert.Empty(t, calls)
 		})
@@ -83,14 +83,14 @@ func Test_generateFromEnv(t *testing.T) {
 		t.Run("設定が不正なら生成しない", func(t *testing.T) {
 			t.Setenv("DB_PORT", "not-a-port")
 			var calls []generateCall
-			err := generateFromEnv(targetEnv("wt1_test", "wt1_test"), recordCalls(&calls, nil))
+			err := generateFromEnv(targetEnv("wt1_test"), recordCalls(&calls, nil))
 			require.ErrorIs(t, err, errConfig)
 			assert.Empty(t, calls)
 		})
 
 		t.Run("生成の失敗を返す", func(t *testing.T) {
 			var calls []generateCall
-			err := generateFromEnv(targetEnv("wt1_test", "wt1_test"), recordCalls(&calls, errGenerate))
+			err := generateFromEnv(targetEnv("wt1_test"), recordCalls(&calls, errGenerate))
 			require.ErrorIs(t, err, errGenerate)
 		})
 	})
