@@ -178,16 +178,19 @@ jobs:
         run: sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
 
       # Some runners know their own name only through a DNS name the filter refuses, and ZAP waits about 20
-      # seconds per lookup. ZAP shares the host network, so its container gets this file too.
+      # seconds per lookup. Docker copies this file into ZAP's container, which runs on the host network.
       - name: Resolve the runner's own name locally
         run: |
-          set -euo pipefail
+          set +e -uo pipefail
 
           name="$(hostname)"
-          echo "127.0.1.1 ${name}" | sudo tee -a /etc/hosts > /dev/null
+          if [ -z "${name}" ] || ! echo "127.0.1.1 ${name}" | sudo tee -a /etc/hosts > /dev/null; then
+            echo "::warning::the runner's own name was not added to /etc/hosts; ZAP may start slowly"
+            exit 0
+          fi
           started="$(date +%s%N)"
-          address="$(getent ahostsv4 "${name}" | awk 'NR == 1 { print $1 }')"
-          echo "own name resolves to ${address} in $(( ($(date +%s%N) - started) / 1000000 )) ms"
+          getent ahostsv4 "${name}" > /dev/null
+          echo "own name lookup: exit $?, $(( ($(date +%s%N) - started) / 1000000 )) ms"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -452,42 +455,54 @@ jobs:
           allow_issue_writing: false
           artifact_name: zap-dast-report
 
-      # Prints selected lines and names only: the ZAP log and a JVM crash report can hold the scan credential.
+      # Prints only matched fragments: the ZAP log and a JVM crash report can hold the scan credential.
       - name: Report why ZAP stopped
         if: always() && steps.zap.outcome == 'failure'
         run: |
           set +e -uo pipefail
+          work="$(mktemp -d)" || exit 0
+
+          # $1 is the file, $2 the pattern of the fragments to print.
+          fragments() {
+            grep -oE "$2" "$1" | sort | uniq -c | head -n 30 || echo "none found"
+          }
 
           echo "== machine"
           free -m
           lscpu | grep -E '^(Model name|CPU\(s\)|Hypervisor vendor):'
 
           echo "== kernel"
-          sudo dmesg | grep -E 'oom-kill:|Out of memory|Killed process|segfault at|traps: |general protection' \
-            || echo "no kill or fault recorded"
+          if sudo dmesg | tee "${work}/kernel.log" > /dev/null; then
+            fragments "${work}/kernel.log" \
+              'Killed process [0-9]+ \([A-Za-z0-9_. -]+\)|[A-Za-z0-9_. -]+\[[0-9]+\]: segfault|traps: [A-Za-z0-9_. -]+\[[0-9]+\] [a-z ]+'
+          else
+            echo "not readable"
+          fi
 
           container="$(docker ps -aq --filter ancestor=ghcr.io/zaproxy/zaproxy:stable | head -n 1)"
           if [ -z "${container}" ]; then
             echo "no ZAP container is left"
             exit 0
           fi
-          echo "== container"
-          docker inspect --format 'oom-killed={{.State.OOMKilled}} exit={{.State.ExitCode}}' "${container}"
 
-          work="$(mktemp -d)"
           echo "== JVM crash report"
-          docker diff "${container}" | awk '$2 ~ /\/hs_err_pid[0-9]+\.log$/ { print $2 }' > "${work}/crashes"
-          [ -s "${work}/crashes" ] || echo "none"
-          while IFS= read -r path; do
-            docker cp "${container}:${path}" "${work}/crash.log" > /dev/null
-            grep -E '^# +(SIG[A-Z]+ |Internal Error|Out of Memory Error|There is insufficient memory|Native memory allocation|JRE version|Java VM|[CJVjv] )|^siginfo:' \
-              "${work}/crash.log" | cut -c 1-300
-          done < "${work}/crashes"
+          if ! docker diff "${container}" > "${work}/changed"; then
+            echo "not readable"
+          elif ! crash="$(grep -oE -m 1 '/[A-Za-z0-9_./-]*/hs_err_pid[0-9]+\.log$' "${work}/changed")"; then
+            echo "none found"
+          elif docker cp "${container}:${crash}" "${work}/crash.log" > /dev/null; then
+            fragments "${work}/crash.log" \
+              '^# +SIG[A-Z]+|^# +Internal Error|^# There is insufficient memory|^# [CJVjv] +[][A-Za-z0-9_.$:()<>/;~+ -]{1,160}'
+          else
+            echo "not readable"
+          fi
 
-          echo "== exception types in the ZAP log"
+          echo "== exceptions in the ZAP log"
           if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
-            grep -oE '\b(java|javax|org|com|net)(\.[A-Za-z_][A-Za-z0-9_]*)+(Error|Exception)\b' "${work}/zap.log" \
-              | sort | uniq -c || echo "none"
+            fragments "${work}/zap.log" \
+              '^(Caused by: )?(java|javax|org|com|net)(\.[A-Za-z_][A-Za-z0-9_]*)+(Error|Exception)\b'
+          else
+            echo "not readable"
           fi
 
       # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every retained alert
