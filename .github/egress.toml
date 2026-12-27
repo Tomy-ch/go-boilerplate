@@ -150,9 +150,6 @@ extra = [
   "uploads.github.com",
 ]
 
-[job."commitlint.yaml:commitlint"]
-classes = ["mise"]
-
 [job."dependency-review.yaml:dependency-review"]
 classes = []
 # OpenSSF Scorecard の要約（show-openssf-scorecard は既定で有効）が引くデータ源。
