@@ -98,12 +98,15 @@ func Test_usecase_AppendMessage(t *testing.T) {
 		t.Run("作成が競合しても先に作られた問い合わせへ追加する", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
+			clk := mock_clock.NewMockClock(gomock.NewController(t))
+			u.clock = clk
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
 			i := newTestInquiry(t, userID)
 
-			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
-			d.repo.EXPECT().CreateIfAbsent(inTx(), gomock.Any()).Return(i, nil)
-			expectAppendSucceeds(t, d)
+			gomock.InOrder(append([]any{
+				d.repo.EXPECT().FindActiveByUserID(inTx(), userID).Return(nil, apperror.ErrNotFound),
+				d.repo.EXPECT().CreateIfAbsent(inTx(), gomock.Any()).Return(i, nil),
+			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindUser)...)...)
 
 			_, err := u.AppendMessage(context.Background(), AppendMessageParams{
 				UserID: userID, Subject: "user-john-doe", Body: "本文",
