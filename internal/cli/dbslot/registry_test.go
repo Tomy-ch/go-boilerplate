@@ -2,6 +2,7 @@ package dbslot
 
 import (
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -302,6 +303,188 @@ func TestRegistry_TryReclaim(t *testing.T) {
 
 			require.ErrorContains(t, err, "failed to reclaim stale slot 1")
 			assert.FileExists(t, r.metaPath(1))
+		})
+	})
+}
+
+func TestRegistry_LiveOthers(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_000_000, 0)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("台帳が無ければ空を返し、台帳を作らない", func(t *testing.T) {
+			t.Parallel()
+
+			dir := filepath.Join(t.TempDir(), "pool")
+			got, err := NewRegistry(dir, "/w/self", "b", time.Minute, 8, nil).LiveOthers()
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.NoDirExists(t, dir)
+		})
+
+		t.Run("スロット数の上限を超える番号も含めて、他 worktree の期限内のリースだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/self", 1, now)
+			leaseAt(t, r.dir, "/w/expired", 2, now.Add(-31*time.Minute))
+			leaseAt(t, r.dir, "/w/live", 3, now.Add(-29*time.Minute))
+			leaseAt(t, r.dir, "/w/far", 99, now)
+			require.NoError(t, os.Mkdir(r.lockDir(5)+".aside.1.1", dirPerm))
+
+			got, err := r.LiveOthers()
+			require.NoError(t, err)
+
+			owners := make(map[int]string, len(got))
+			for _, m := range got {
+				owners[m.Slot] = m.Owner
+			}
+			assert.Equal(t, map[int]string{3: "/w/live", 99: "/w/far"}, owners)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読み取れない記録があれば、読めたリースと一緒にエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/live", 1, now)
+			breakMeta(t, leaseAt(t, r.dir, "/w/broken", 2, now), 2)
+
+			got, err := r.LiveOthers()
+			require.ErrorIs(t, err, errLeaseUnreadable)
+			require.ErrorContains(t, err, "slot 2")
+			require.Len(t, got, 1)
+			assert.Equal(t, "/w/live", got[0].Owner)
+		})
+
+		t.Run("取得の途中のスロットがあれば、読めたリースと一緒にエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/live", 1, now)
+			acquireFresh(t, r, 2)
+
+			got, err := r.LiveOthers()
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.Len(t, got, 1)
+			assert.Equal(t, "/w/live", got[0].Owner)
+		})
+
+		t.Run("番号として大きすぎる名前はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			require.NoError(t, os.Mkdir(filepath.Join(r.dir, "slot-99999999999999999999.lock"), dirPerm))
+
+			_, err := r.LiveOthers()
+			require.ErrorContains(t, err, "unexpected slot lock")
+		})
+
+		t.Run("台帳がディレクトリでなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "pool")
+			require.NoError(t, os.WriteFile(path, nil, filePerm))
+
+			_, err := NewRegistry(path, "/w/self", "b", time.Minute, 8, nil).LiveOthers()
+			require.ErrorContains(t, err, "failed to read pool dir")
+		})
+	})
+}
+
+func TestRegistry_readLease(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_000_000, 0)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保持者と heartbeat を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/other", 1, now)
+
+			got, err := r.readLease(1)
+			require.NoError(t, err)
+			assert.Equal(t, Meta{Owner: "/w/other", Branch: "b", Heartbeat: now, Slot: 1}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得の途中で meta がまだ無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			acquireFresh(t, r, 1)
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+
+		t.Run("meta が通常のファイルでなければ、開かずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			breakMeta(t, r, 1)
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, errLeaseUnreadable)
+		})
+
+		t.Run("heartbeat が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("owner=/w/other\n"), filePerm))
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, errLeaseUnreadable)
+		})
+
+		t.Run("heartbeat が数でなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("owner=/w/other\nheartbeat=broken\n"), filePerm))
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, errLeaseUnreadable)
+		})
+
+		t.Run("保持者が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			acquireFresh(t, r, 1)
+			require.NoError(t, os.WriteFile(r.metaPath(1), []byte("heartbeat=1000000\n"), filePerm))
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, errLeaseUnreadable)
+		})
+
+		t.Run("meta を読む権限が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			skipIfRoot(t)
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/other", 1, now)
+			require.NoError(t, os.Chmod(r.metaPath(1), 0))
+
+			_, err := r.readLease(1)
+			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
 }

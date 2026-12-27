@@ -70,7 +70,7 @@ root です。復旧コマンドは `repo-ops` スキルにあり、機構の説
 ### `make gen-query` が `connection refused` で落ちる
 
 `gen-query` は生成前に `pg_dump` で**実データベース**のスキーマをダンプするため、データベースコンテナが
-起動している必要があります（`docker compose up -d database` または `make serve`）。
+起動している必要があります（`make infra-start`）。
 
 ### `CREATE DATABASE` が collation version mismatch で落ちる
 

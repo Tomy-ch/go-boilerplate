@@ -177,7 +177,7 @@ So a Go upgrade and its base-image pin are coupled, and the upgrade cannot be la
 Because the Go base image tag changes with this upgrade, use the clean (`--no-cache --pull`) variants so the new image is actually pulled and rebuilt:
 
 ```sh
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 
@@ -211,7 +211,7 @@ make install-tools
 make gen
 make go-test
 make go-lint
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 

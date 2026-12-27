@@ -60,6 +60,21 @@ func (mr *MockDBAdminMockRecorder) ActiveConnections(ctx any, names ...any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ActiveConnections", reflect.TypeOf((*MockDBAdmin)(nil).ActiveConnections), varargs...)
 }
 
+// ConnectedDatabases mocks base method.
+func (m *MockDBAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ConnectedDatabases", ctx)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ConnectedDatabases indicates an expected call of ConnectedDatabases.
+func (mr *MockDBAdminMockRecorder) ConnectedDatabases(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConnectedDatabases", reflect.TypeOf((*MockDBAdmin)(nil).ConnectedDatabases), ctx)
+}
+
 // EnsureDatabase mocks base method.
 func (m *MockDBAdmin) EnsureDatabase(ctx context.Context, name string) error {
 	m.ctrl.T.Helper()

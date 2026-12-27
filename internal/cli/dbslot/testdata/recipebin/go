@@ -7,7 +7,7 @@ list) echo pkg/a; exit 0 ;;
 clean | tool) exit 0 ;;
 esac
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
-log go "$@"
+if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
 [ "$1" = run ] || exit 97
 case "$2" in
 ./scripts/agent/load-band) echo "GO_TEST_LOAD_ENV=''"; exit 0 ;;
@@ -25,6 +25,13 @@ env)
 	exit 0
 	;;
 stop | heartbeat) exit 0 ;;
+infra-flag)
+	[ ! -e "$STATE/env-fails" ] || exit 1
+	. "$STATE/env"
+	[ ! -e "$STATE/others-in-use" ] || INFRA_NO_RECREATE=--no-recreate
+	echo "$INFRA_NO_RECREATE"
+	exit 0
+	;;
 release) [ ! -e "$STATE/release-fails" ] || exit 1; mv "$STATE/env.released" "$STATE/env"; rm -f .gobp-db-slot; exit 0 ;;
 acquire) mv "$STATE/env.acquired" "$STATE/env"; mv "$STATE/slot.acquired" .gobp-db-slot; exit 0 ;;
 require-owner) ;;

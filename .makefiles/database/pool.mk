@@ -65,7 +65,7 @@ slot-acquire:
 	@# （理由は docs/maintenance/db-worktree-pool.md「A slot's two stores are reset together」）。
 	@$(MAKE) realtime-reset
 	@go run ./cmd/ db-slot heartbeat
-	@echo "✅ DB スロットを取得しました。make go-test は自 worktree DB(wt<N>_test)、make serve は共有 DB の wt<N>_local を使います。"
+	@echo "✅ DB スロットを取得しました。make go-test は自 worktree DB(wt<N>_test)、make dev-up（人間は make serve も可）は共有 DB の wt<N>_local を使います。"
 
 slot-free:
 	@$(refuse_ignored_errors)go run ./cmd/ db-slot release

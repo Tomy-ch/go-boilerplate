@@ -41,6 +41,7 @@ func newDBSlotCommand() *cobra.Command {
 		newDBSlotResolverCommand("env", "スロットから導かれる値を KEY=VALUE で出力します（make が eval します）。",
 			os.Stdout, func(ctx context.Context, r *dbslot.Resolver) error { return r.PrintEnv(ctx) }),
 		newDBSlotRequireOwnerCommand(),
+		newDBSlotInfraFlagCommand(),
 	)
 	return cmd
 }
@@ -91,6 +92,30 @@ func newDBSlotRequireOwnerCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&check.AllowNoGit, "allow-no-git", false, "git の無いコンテナの中では、確かめずに通します")
 
 	return cmd
+}
+
+func newDBSlotInfraFlagCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "infra-flag",
+		Short: "共有インフラの up へ渡すフラグを出力します（ほかの checkout が使用中なら --no-recreate）。",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			resolver, err := newSlotResolver(c.Context(), os.Stderr)
+			if err != nil {
+				return err
+			}
+			values, err := resolver.Resolve(c.Context())
+			if err != nil {
+				return err
+			}
+			guard, err := newSlotInfraGuard(c.Context())
+			if err != nil {
+				return err
+			}
+
+			return guard.PrintFlag(c.Context(), values)
+		},
+	}
 }
 
 // newDBSlotStatusCommand は、スロットの占有状況に続けて自 checkout の解決済みの値を表示します。
@@ -146,26 +171,41 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 	}
 }
 
-// newSlotPool は、実依存（ホスト実行の registry / pgx admin / docker compose）を配線して Pool を生成します。
 func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
 
-	admin := dbslot.NewPgxAdmin(
+	cfg, err := slotConfig(root)
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewPool(newSlotRegistry(ctx, root), newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+}
+
+func newSlotInfraGuard(ctx context.Context) (*dbslot.InfraGuard, error) {
+	root, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := slotConfig(root)
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewInfraGuard(cfg, newSlotRegistry(ctx, root), dbslot.ExecCompose{}, newSlotAdmin(), os.Stdout, os.Stderr), nil
+}
+
+func newSlotAdmin() *dbslot.PgxAdmin {
+	return dbslot.NewPgxAdmin(
 		envStr("GOBP_DB_POOL_PGHOST", "localhost"),
 		envInt("GOBP_DB_POOL_PGPORT", defaultPoolPGPort),
 		envStr("GOBP_DB_POOL_PGUSER", "postgres"),
 		envStr("GOBP_DB_POOL_PGPASSWORD", "postgres-password"),
 		envStr("GOBP_DB_POOL_PGMAINTDB", "postgres"),
 	)
-	cfg, err := slotConfig(root)
-	if err != nil {
-		return nil, err
-	}
-
-	return dbslot.NewPool(newSlotRegistry(ctx, root), admin, dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
 }
 
 // newSlotRegistry は、ホスト上のリースレジストリを配線して生成します。

@@ -77,13 +77,15 @@ func slotWorld(git GitContext) recipeWorld {
 	world := recipeWorld{
 		env: Values{
 			Git: git, SlotHeld: true, DBLocal: "wt3_local", DBTest: "wt3_test", SchemaGenDB: "gen_schema_wt3",
-			AppProject: "gobp-wt-3", RealtimeTableSuffix: "local_wt3", InfraNoRecreate: noRecreateFlag,
+			AppProject: "gobp-wt-3", RealtimeTableSuffix: "local_wt3",
 		},
-		released: Values{Git: GitLinkedWorktree},
+		released: Values{Git: GitLinkedWorktree, InfraNoRecreate: noRecreateFlag},
 		slotFile: slotThreeFile,
 	}
 	if git == GitMainCheckout {
 		world.released = mainCheckoutWorld().env
+	} else {
+		world.env.InfraNoRecreate = noRecreateFlag
 	}
 
 	return world
@@ -92,10 +94,10 @@ func slotWorld(git GitContext) recipeWorld {
 // noSlotWorld は、スロットを保持しないリンク worktree です。取得するとスロット 5 になります。
 func noSlotWorld() recipeWorld {
 	return recipeWorld{
-		env: Values{Git: GitLinkedWorktree},
+		env: Values{Git: GitLinkedWorktree, InfraNoRecreate: noRecreateFlag},
 		acquired: Values{
 			Git: GitLinkedWorktree, SlotHeld: true, DBLocal: "wt5_local", DBTest: "wt5_test", SchemaGenDB: "gen_schema_wt5",
-			AppProject: "gobp-wt-5", RealtimeTableSuffix: "local_wt5",
+			AppProject: "gobp-wt-5", RealtimeTableSuffix: "local_wt5", InfraNoRecreate: noRecreateFlag,
 		},
 	}
 }
@@ -158,7 +160,7 @@ func stubBin(t *testing.T, root string) string {
 	for _, stub := range []string{"go", "docker", "git", "gh"} {
 		require.NoError(t, os.Symlink(filepath.Join(root, "internal", "cli", "dbslot", "testdata", "recipebin", stub), filepath.Join(bin, stub)))
 	}
-	for _, tool := range []string{"sh", "cat", "echo", "grep", "mkdir", "mv", "rm", "sed", "tr", "env"} {
+	for _, tool := range []string{"sh", "cat", "echo", "grep", "mkdir", "mv", "rm", "sed", "tr", "env", "mktemp", "ln"} {
 		path, err := exec.LookPath(tool)
 		require.NoError(t, err)
 		require.NoError(t, os.Symlink(path, filepath.Join(bin, tool)))

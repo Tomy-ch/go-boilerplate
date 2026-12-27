@@ -32,8 +32,8 @@ migrations, or as a generated artifact rebuilt from a schema someone else was mi
 `make require-db-owner` (`.makefiles/database/pool.mk`) is therefore a prerequisite of every target
 that resolves a database name — `db-migrate-*` / `db-seed` / `db-drop-tables` / `db-ensure` /
 `dump-schema`, plus `make go-test` / `go-test-cached` / `gen-test-repo` (a host-run `go test` reads
-`DB_NAME_TEST`) and `make serve` / `serve-build` / `serve-build-clean` (the app container reads
-the resolved `DB_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
+`DB_NAME_TEST`) and `make serve` / `serve-build` / `serve-build-clean` and their `dev-up` counterparts
+(the app container reads the resolved `DB_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
 `git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The exception
 is a `.gobp-db-slot` that disagrees with the lease — it declares databases this checkout holds no lease
 for, or names other than those of the leased slot. The check then fails in the main checkout too,
@@ -62,7 +62,7 @@ That is the point — before this guard it quietly ran against the shared `test`
 - **infra layer** = the fixed compose project `gobp-shared` (`GOBP_DB_SHARED_PROJECT`). A worktree
   gets a different default compose project name per directory, so the shared side is pinned to an
   explicit fixed name. `make infra-up` starts it; `make serve` / `make job` / `make worker` also call
-  it idempotently first. Idempotent here means non-destructive too: an already-running container is
+  it idempotently first. While another checkout is in use, an already-running container is
   left alone rather than re-created (see Caveats).
 - **app layer** = `APP_PROJECT`: `gobp-app-<directory name>` in a main checkout that holds no slot,
   `gobp-wt-N` when one is held. `docker-compose.attach.yaml` is overlaid so the shared infra is reached through
@@ -149,7 +149,7 @@ That is the point — before this guard it quietly ran against the shared `test`
   `GOBP_DB_POOL_TTL`) can be re-acquired by another worktree, so a crashed worktree does not hold a
   slot forever. Free slots are taken first; a stale lease is reclaimed only when no slot is free. A free
   slot goes through the same two checks, because a container or a connection can outlive the lease.
-  Because the heartbeat is sent only by `make slot-acquire` and at the end of `make serve`, a slot whose
+  Because the heartbeat is sent only by `make slot-acquire` and at the end of `make serve` / `make dev-up`, a slot whose
   app is left running also goes stale once the TTL passes. Before rebuilding the databases, therefore, two checks confirm
   the slot is genuinely unused; if it is in use, the slot is skipped rather than destroyed:
   1. the app project (`gobp-wt-N`) has no running container
@@ -174,10 +174,20 @@ Acquire a slot when working in a worktree in parallel.
 ```sh
 make slot-acquire    # lease a free slot and create/rebuild this worktree's databases
 make go-test            # connects from the host through localhost:5432 to wt<N>_test
-make serve           # start the app as gobp-wt-N → curl localhost:$API_HOST_PORT (DB is the shared wt<N>_local)
+make dev-up          # start the app as gobp-wt-N → curl localhost:$API_HOST_PORT (DB is the shared wt<N>_local)
 make slot-status     # show slot occupancy (database names / API ports)
 make slot-free       # release only the slot (databases stay warm, the worktree stays)
 ```
+
+**In a worktree, start the app with `make dev-up`.** It starts whatever part of the shared infra is
+missing or stopped and never re-creates a running container; `make infra-start` does the same for the
+infra alone. `make serve`, `serve-build`, `serve-build-clean`, `infra-up`, `tools` and `all` are for
+humans. From the main checkout they also bring the shared infra in line with that checkout's definition,
+which can re-create the PostgreSQL, garage and queue emulators every checkout shares and drop their open
+connections. While another checkout is in use, or when that cannot be determined, they start without
+re-creating and say so; from a linked worktree they never re-create. To apply a definition change anyway,
+run `make infra-up INFRA_NO_RECREATE=` once every checkout can afford the interruption. AI agents are
+denied these targets and `make infra-down`.
 
 Use `slot-release` when the work is done and the worktree itself is being retired. It stops the app
 and removes locally built images, releases the slot, and removes the worktree, in that order.
@@ -229,16 +239,18 @@ that failed. Run by mistake in the main checkout, it exits with an error without
   resolved service definition, and that hash includes bind-mount sources and build contexts as
   *absolute* paths. Every worktree resolves them under its own directory, so the hash differs
   between checkouts of the very same commit — re-creation is the norm, not a branch-divergence edge
-  case. `database` and `garage` are affected (they bind-mount `docker/database/sql` and
-  `docker/garage/garage.toml`); `observability` is not, because it mounts nothing. An `up` against
+  case. `database`, `garage`, `elasticmq` and `goaws` are affected, because each bind-mounts files from the
+  checkout; `observability` is not, because it mounts nothing. An `up` against
   `gobp-shared` from a worktree therefore passes `--no-recreate` (`INFRA_NO_RECREATE` in
   `.makefiles/docker/compose.mk`), which keeps a container another checkout is using rather than
-  replacing it. The cost is that a *legitimate* definition change — a new image digest pin, an
-  edited `garage.toml` — no longer takes effect on its own: run `make infra-down && make infra-up`
-  at a point where every checkout can afford the interruption. The same applies to the `tools`
+  replacing it. The cost is that a *legitimate* definition change, such as a new image digest pin,
+  no longer takes effect on its own: run `make infra-up INFRA_NO_RECREATE=` at a point where every
+  checkout can afford the interruption. An edit inside a mounted file such as `garage.toml` does not
+  change the definition, so it needs `make infra-down && make infra-up`. The same applies to the `tools`
   profile, so `docs_server` keeps serving the `docs/` of whichever checkout first created it.
-  A single checkout has no one to contend with, so the flag stays empty there and compose
-  re-converges on a definition change as usual.
+  In the main checkout, the targets for humans pass the flag only while another checkout is in use, or
+  when that cannot be determined. Otherwise the flag stays empty there and compose re-converges on a
+  definition change as usual. `make dev-up` and `make infra-start` always pass it.
 - **Object storage is shared**: the `garage` bucket is common to every checkout (unlike a database it
   has no schema, so it does not break across branches). Point a branch at a different
   `OBJECT_STORAGE_BUCKET` to isolate it. The access key is shared the same way — `garage_init` imports

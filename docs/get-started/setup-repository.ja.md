@@ -71,9 +71,11 @@ make graphify-install                              # Graphify（本体はマシ�
 ローカルで起動してみて、問題なく動作することを確認してください。
 
 ```sh
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->
@@ -474,7 +476,7 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ```bash
 # 0. DB コンテナを起動
-docker compose up -d database
+make infra-start
 
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api

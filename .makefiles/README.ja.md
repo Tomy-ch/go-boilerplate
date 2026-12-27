@@ -27,7 +27,7 @@ Make ターゲットは主に以下の単位で整理されています。
 - ターゲットは 2 種類:
   - **通常ターゲット**: 開発者がローカルで呼ぶ。再現性のため Docker コンテナ経由で実行。ただし一部はホスト上のツールを解決する（`lint` / `fix` の `golangci-lint`、`actions-zizmor` の `zizmor`、`go-cooldown-gate` / `go-cooldown-audit`、`tool-cooldown-gate` / `tool-cooldown-audit`、`pnpm-cooldown-check`）。tool-runner が Alpine であり、上流が musl ビルドを配布していないためである。これは規約の例外ではなく [ツールチェイン実行ルール](../docs/rules.ja.md#ツールチェイン実行ルール) が定める最終手段であり、供給は `make install-tools` が担い、イメージが担うはずだった再現性は `mise.toml` のピンが引き受ける
   - **`-ci` ターゲット**: CI ランナー、またはツールをローカルインストール済みの開発者向け低レベルコマンド
-  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
+  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue`）や、完了しないターゲット（`worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと。`ai-` を重ねた名前（`ai-ai-<target>`）は断る。エージェントに `ai-` の形を許可していないターゲットへ届いてしまうためである
 - すべて `.PHONY` 指定し、末尾 `##` コメントで `make help` 出力に載せること
 
 ## 補足
@@ -49,14 +49,18 @@ checkout 毎の **app 層**（`api_server` / `mock_auth_server`）は自 checkou
 
 | コマンド | 説明 | 主な用途 |
 | --- | --- | --- |
-| `make serve` | 共有インフラを起動（`infra-up`）したうえで、自 checkout の app サービスを `app-up` 経由で起動し、DB スロットの heartbeat を更新します。 | 通常のローカル開発開始 |
+| `make serve` | 人間用です（`serve-build` / `serve-build-clean` / `infra-up` / `infra-down` / `tools` / `all` も同じ）。全 checkout が共有するインフラを作り直すか止めることがあります。共有インフラを起動（`infra-up`）したうえで、自 checkout の app サービスを `app-up` 経由で起動し、DB スロットの heartbeat を更新します。 | 通常のローカル開発開始 |
 | `make serve-build` | app イメージをキャッシュ利用で再ビルドし、共有インフラを起動したうえで app サービスを `app-up` 経由で起動します。 | Dockerfile や依存変更の反映 |
 | `make serve-build-clean` | app イメージを `--no-cache --pull` でクリーンビルドし、共有インフラを起動したうえで app サービスを `app-up` 経由で起動します。 | base image 更新の取り込み（例: Go バージョンアップ） |
-| `make app-up` | 自 checkout の app サービスを起動し、`api_server` の healthcheck が通るまで待ちます（`up --wait`）。呼び出し元の成功メッセージが「コンテナが存在する」ではなく「API が応答できる」を意味するようになります。失敗時は `api_server` ログの末尾 `APP_LOG_TAIL` 行（既定 `50`）を出して非ゼロで終了します。 | 内部用 — 3 つの `serve` 系ターゲットが呼びます。起動失敗後にインフラ起動と provisioning を飛ばして app だけ上げ直すのにも使えます |
+| `make dev-up` | `serve` を `INFRA_NO_RECREATE=--no-recreate` で実行します。動いている共有インフラのコンテナは作り直しません。 | worktree や AI エージェントから app を起動する |
+| `make dev-up-build` | `serve-build` を同じ形で実行します。 | 共有インフラを作り直さずに app イメージを再ビルドする |
+| `make dev-up-build-clean` | `serve-build-clean` を同じ形で実行します。 | 共有インフラを作り直さずに base image 更新を取り込む |
+| `make app-up` | 自 checkout の app サービスを起動し、`api_server` の healthcheck が通るまで待ちます（`up --wait`）。呼び出し元の成功メッセージが「コンテナが存在する」ではなく「API が応答できる」を意味するようになります。失敗時は `api_server` ログの末尾 `APP_LOG_TAIL` 行（既定 `50`）を出して非ゼロで終了します。 | 内部用 — 3 つの `serve` 系ターゲットと、それを通して `dev-up` 系が呼びます。起動失敗後にインフラ起動と provisioning を飛ばして app だけ上げ直すのにも使えます |
 | `make serve-stop` | 自 checkout の app プロジェクトだけを停止します。 | 共有インフラや他 checkout に触れず API を止める |
-| `make infra-up` | 共有インフラのサービス（`--wait`）と one-shot の `garage_init` を `gobp-shared` プロジェクトで起動します。 | 共有インフラだけを起動する（`serve` / `job` / `worker` が冪等に呼びます）。worktree では `INFRA_NO_RECREATE` も渡し、他の checkout が使っている可能性のある稼働中コンテナは残します。このとき定義変更の反映は `infra-down` → `infra-up` になります |
+| `make infra-up` | 共有インフラのサービス（`--wait`）と one-shot の `garage_init` を `gobp-shared` プロジェクトで起動します。 | 共有インフラだけを起動し（`serve` / `job` / `worker` も呼びます）、この checkout の定義に合わせる。worktree と、ほかの checkout が使用中の間は、動いているコンテナをそのまま残します。下の `INFRA_NO_RECREATE` を参照 |
+| `make infra-start` | `infra-up` を `INFRA_NO_RECREATE=--no-recreate` で実行します。 | 動いているコンテナを作り直さずに、無いか止まっているものを起動する |
 | `make infra-down` | 共有インフラのプロジェクトを停止します（名前付きボリュームは保持）。 | インフラを落とす。**全 checkout / worktree に影響します** |
-| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。こちらも `INFRA_NO_RECREATE` を渡します（プロファイルに `database` / `garage` が含まれるため） |
+| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。`infra-up` と同じく `INFRA_NO_RECREATE` に従います（プロファイルに `database` / `garage` が含まれるため）。動いているコンテナを残したときは、`make tools INFRA_NO_RECREATE=` で再ビルドした `docs_server` が反映されます |
 | `make all` | `tools` → `serve-build` の順に全サービスを一括起動します。 | ローカルスタック全体を一度に立ち上げる |
 | `make tool-runners-build` | オンデマンド実行のツールランナー画像(go/node/python)をキャッシュ利用でビルドします（起動はしません）。 | ふだんは不要です。ランナーを使うターゲットが、無いイメージを組みます。3 つを先に組んでおくときに使います |
 | `make tool-runners-build-clean` | ツールランナー画像を `--no-cache --pull` 付きでクリーンビルドします（起動はしません）。 | ディストリビューションの新しいパッケージなど、[イメージの名前](../docker/tools/README.ja.md#イメージの名前)に含まれない変化の取り込み |
@@ -337,7 +341,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | 固定ポートでしか動けないため共有するサービス。 |
 | `APP_SERVICES` | `api_server mock_auth_server` | checkout 毎に起動するサービス。 |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | infra 層向けの compose 呼び出し。 |
-| `INFRA_NO_RECREATE` | worktree では `--no-recreate`、それ以外は空 | 他の checkout が使っている共有インフラのコンテナを作り直さずそのまま使います。単一 checkout では空で、compose は従来どおり定義変更へ再収束します。独立した clone を複数持つなど worktree 判定で拾えない構成では明示的に指定してください。解決は make のパース時ではなく、レシピ内の `db-slot env` が行います。 |
+| `INFRA_NO_RECREATE` | worktree、ほかの checkout が使用中のとき、使用中かを確かめられないときは `--no-recreate`。それ以外は空 | 他の checkout が使っている共有インフラのコンテナを作り直さずそのまま使います。解決するのはレシピ内の `db-slot infra-flag` で、共有プロジェクトへの `up`（`infra-up` / `tools` / `realtime-reset`）の直前に行います。コマンド行の値は判定より優先します。空を渡すと（`make infra-up INFRA_NO_RECREATE=`）、ほかが使用中でも定義の変更を反映します。環境変数から読むのは `--no-recreate` だけなので、残っていた空の値で保護が外れることはありません。 |
 | `COMPOSE_APP` | `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` | app 層向けの compose 呼び出し。`docker-compose.attach.yaml` が app サービスの接続先を `host.docker.internal` 経由の共有インフラへ差し替えます。 |
 | `APP_LOG_TAIL` | `50` | API が起動できなかったとき `app-up` が出す `api_server` ログの行数。失敗が末尾より古いときに増やす。 |
 | `API_HOST_PORT` / `MOCK_AUTH_HOST_PORT` | `8080` / `2010` | API / mock 認証サーバーのホスト公開ポート。 |

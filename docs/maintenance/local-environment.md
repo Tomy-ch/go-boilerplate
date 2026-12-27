@@ -168,7 +168,7 @@ disagreement. On a local dataset this takes seconds. CI is unaffected: its `data
 container starts from an empty volume every run.
 
 The shared instance is what makes this bite twice. While one checkout runs the new `database`
-image and another still runs the old one, whichever ran `make infra-up` last owns the container,
+image and another still runs the old one, whichever last re-created the container owns it,
 and the volume's recorded collation version follows it — so the mismatch reappears in the other
 direction and has to be refreshed again. Until every checkout is on the same `database` image,
 expect to re-run the command above after another checkout brings the shared infra up.
