@@ -1005,6 +1005,8 @@ func Test_run_loop(t *testing.T) {
 		t.Run("通信中のExtendが戻ってから、AckやNackを送る", runLoopSettlesAfterExtendReturns)
 		t.Run("未着手の差し戻しも、通信中のExtendが戻ってから送る", runLoopReturnsUnstartedAfterExtendReturns)
 		t.Run("AckやNackの通信中は延長しない", runLoopDoesNotExtendWhileSettling)
+		t.Run("未着手を差し戻す通信中も延長しない", runLoopDoesNotExtendWhileReturningUnstarted)
+		t.Run("ExtendIntervalが0なら、処理が長引いても延長しない", runLoopDoesNotExtendWhenIntervalNonPositive)
 		t.Run("退避できたことは、通信中のExtendを待つ前に計上する", runLoopRecordsDeadLetterBeforeExtendReturns)
 		t.Run("drainの期限の後に起きたFatalは、記録だけして何も伝えない", runLoopRecordsFatalAfterDeadline)
 		t.Run("退避先の無いPermanentは、処理が終わったら延長を止める", runLoopStopsExtendingWithoutFailureHandler)
@@ -1419,6 +1421,26 @@ func Test_run_process(t *testing.T) {
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, r.inflight)
 			assert.Empty(t, r.conc)
+		})
+
+		t.Run("停止後の未着手は、差し戻すだけで件数には数えない", func(t *testing.T) {
+			t.Parallel()
+
+			f := testkit.NewFake()
+			r := newDispatchedRun(t, baseSettings(), f, handlerFunc(func(context.Context, bw.Message) error { return nil }))
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
+			r.e.met = metrics.WorkerMetrics
+			stopping := make(chan struct{})
+			close(stopping)
+			r.stopping = stopping
+			close(r.intakeClosed)
+
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
+
+			assert.Equal(t, []string{"a"}, f.NackedIDs())
+			for _, name := range []string{"worker.processed", "worker.failed", "worker.retried", "worker.dlq"} {
+				assert.Equal(t, int64(-1), metrics.CounterValue(t, name), name)
+			}
 		})
 
 		t.Run("Handle が retryable を返した場合は Nack する", func(t *testing.T) {

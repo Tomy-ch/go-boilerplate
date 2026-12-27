@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -123,7 +122,6 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("ctx が cancel されると nil を返して終了する", engineRunCtxCancelReturnsNil)
 		t.Run("成功時に Ack され Nack されない", engineRunAcksOnSuccess)
 		t.Run("長時間処理中に Extend が周期的に呼ばれる", engineRunExtendCalledPeriodically)
-		t.Run("ExtendInterval が 0 以下の場合は Extend が呼ばれない", engineRunNoExtendWhenIntervalNonPositive)
 		t.Run("同一 ID の重複配送がそのまま Handler に届く", engineRunDuplicateDeliveryReachesHandler)
 		t.Run("Permanent は FailureHandler へ退避してから Ack される", engineRunPermanentGoesToFailureHandler)
 		t.Run("Fatal は cancel 無しでも engine を停止させる", engineRunFatalStopsEngine)
@@ -201,22 +199,6 @@ func engineRunExtendCalledPeriodically(t *testing.T) {
 	defer func() { close(release); cancel(); assert.NoError(t, <-done) }()
 
 	require.Eventually(t, func() bool { return f.ExtendCount("a") >= 2 }, eventually, tick)
-}
-
-func engineRunNoExtendWhenIntervalNonPositive(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		h := newDrainTest(t, func(set *Settings) { set.ExtendInterval = 0 }, "a")
-		h.start(context.Background())
-		defer h.close()
-		h.receive(bw.Message{ID: "a"})
-
-		after(time.Hour)
-		h.finish("a", nil)
-
-		assert.Equal(t, []string{"ack:a"}, h.settled())
-		assert.Empty(t, h.extendedAt("a"))
-	})
 }
 
 func engineRunDuplicateDeliveryReachesHandler(t *testing.T) {

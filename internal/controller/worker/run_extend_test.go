@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	obstestkit "go-boilerplate/internal/observability/testkit"
@@ -154,12 +155,52 @@ func runLoopDoesNotExtendWhileSettling(t *testing.T) {
 	})
 }
 
+func runLoopDoesNotExtendWhileReturningUnstarted(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) {
+			extendEvery10s(set)
+			singleSlot(set)
+		}, "a", "b")
+		h.onSettle = func(context.Context, string) { time.Sleep(20 * time.Second) }
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		h.receive(bw.Message{ID: "b"})
+
+		after(5 * time.Second)
+		h.stop()
+		after(30 * time.Second)
+
+		assert.Equal(t, []string{"nack:b"}, h.settled())
+		assert.Empty(t, h.extendedAt("b"))
+		assert.Len(t, h.extendedAt("a"), 3)
+	})
+}
+
+func runLoopDoesNotExtendWhenIntervalNonPositive(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) { set.ExtendInterval = 0 }, "a")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+
+		after(time.Hour)
+		h.finish("a", nil)
+
+		assert.Equal(t, []string{"ack:a"}, h.settled())
+		assert.Empty(t, h.extendedAt("a"))
+	})
+}
+
 func runLoopRecordsDeadLetterBeforeExtendReturns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newDrainTest(t, extendEvery10s, "a")
 		metrics := otelmetrics.NewObservedWorkerMetrics(t)
-		h.r.e.met = metrics.WorkerMetrics
+		logger, observed := logging.NewObservedTestLogger(t)
+		h.r.e.met, h.r.e.log = metrics.WorkerMetrics, logger
 		h.onExtend = func(ctx context.Context, _ bw.Message) error {
 			<-ctx.Done()
 			return ctx.Err()
@@ -173,6 +214,7 @@ func runLoopRecordsDeadLetterBeforeExtendReturns(t *testing.T) {
 
 		assert.Equal(t, []string{"fail:a"}, h.settled())
 		assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.dlq"))
+		assert.Equal(t, 1, observed.FilterMessage("permanent failure, routed to dead-letter").Len())
 	})
 }
 

@@ -30,6 +30,7 @@ type drainTest struct {
 	lease     time.Duration // 受信した時の可視性。0 なら追わない
 	ignoreCtx bool          // 処理が context のキャンセルに応じない
 	results   map[string]chan error
+	released  chan struct{} // close で閉じる。途中で失敗しても、待っている mock を残さない
 
 	mu      sync.Mutex
 	started []string // 処理が始まった ID。始まった順
@@ -48,7 +49,7 @@ func newDrainTest(t *testing.T, edit func(*Settings), ids ...string) *drainTest 
 	t.Helper()
 	h := &drainTest{
 		feed: make(chan []bw.Message), results: map[string]chan error{}, done: make(chan error, 1),
-		extends: map[string][]time.Duration{}, leases: map[string]time.Time{},
+		extends: map[string][]time.Duration{}, leases: map[string]time.Time{}, released: make(chan struct{}),
 	}
 	h.wait = sync.OnceValue(func() error { return <-h.done })
 	for _, id := range ids {
@@ -96,7 +97,10 @@ func (h *drainTest) receiveNext(ctx context.Context, _ int) ([]bw.Message, error
 	case <-ctx.Done():
 	}
 	if h.gate != nil {
-		<-h.gate
+		select {
+		case <-h.gate:
+		case <-h.released:
+		}
 	}
 	if h.late != nil {
 		return h.late, nil
@@ -172,6 +176,7 @@ func (h *drainTest) start(parent context.Context) {
 // close は、loop を止めて、処理中のものがすべて終わるまで進めます。
 func (h *drainTest) close() {
 	h.cancel()
+	close(h.released)
 	_ = h.wait()
 	for _, result := range h.results {
 		close(result)
@@ -384,7 +389,11 @@ func runLoopCancelsSettlingAtDeadline(t *testing.T) {
 		canceledAt := map[string]time.Duration{}
 		var stopped time.Time
 		h.onSettle = func(ctx context.Context, call string) {
-			<-ctx.Done()
+			select {
+			case <-ctx.Done():
+			case <-h.released:
+				return
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			canceledAt[call] = time.Since(stopped)
