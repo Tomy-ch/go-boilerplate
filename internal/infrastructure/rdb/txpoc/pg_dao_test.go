@@ -180,20 +180,20 @@ func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Cont
 
 const (
 	insertProduct = `INSERT INTO "products"`
-	selectProduct = `SELECT * FROM "products"`
+	selectProduct = `FROM "products"`
 )
 
-// tapRows は、w の中で verb で始まる文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
-func tapRows(t *testing.T, w txpoc.PGWindow, verb string) int64 {
+// tapRows は、w の中で part を含む文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
+func tapRows(t *testing.T, w txpoc.PGWindow, part string) int64 {
 	t.Helper()
 	var found []pgverify.Event
 	for _, e := range w.Events {
-		if e.Kind == "result" && strings.HasPrefix(e.SQLShape, verb) {
+		if e.Kind == "result" && strings.Contains(e.SQLShape, part) {
 			found = append(found, e)
 		}
 	}
 	require.Len(t, found, 1)
-	if strings.HasPrefix(verb, "SELECT") {
+	if part == selectProduct {
 		require.NotNil(t, found[0].RowsReturned)
 		return *found[0].RowsReturned
 	}

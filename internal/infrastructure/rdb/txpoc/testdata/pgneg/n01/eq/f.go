@@ -11,7 +11,6 @@ import (
 var call = func(ctx context.Context, db *gorm.DB) {
 	q := query.Use(db)
 	_, _ = q.Product.WithContext(ctx).
-		Where(q.Product.Quantity.Eq("x")).
+		Where(q.Product.Quantity.Eq("x")). // want type-mismatch "(untyped string constant) as int32 value in argument to q.Product.Quantity.Eq"
 		Take()
-	// want type-mismatch "as int32 value in argument to q.Product.Quantity.Eq"
 }

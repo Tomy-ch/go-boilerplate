@@ -11,6 +11,5 @@ import (
 var call = func(ctx context.Context, db *gorm.DB) {
 	q := query.Use(db)
 	_, _ = q.Product.WithContext(ctx).
-		UpdateSimple(q.Product.Name.Value(1))
-	// want type-mismatch "as string value in argument to q.Product.Name.Value"
+		UpdateSimple(q.Product.Name.Value(1)) // want type-mismatch "(untyped int constant) as string value in argument to q.Product.Name.Value"
 }

@@ -3,7 +3,6 @@ package txpoc_test
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -61,13 +60,13 @@ func dryRunGorm(t *testing.T) *gorm.DB {
 }
 
 // builtStatements は、row の作成・取得・更新・削除・衝突時の更新で組み立てた SQL と bind を返します。DB へは送りません。
-func builtStatements(t *testing.T, row, rows any) []string {
+func builtStatements(t *testing.T, row, rows any) []any {
 	t.Helper()
 	db := dryRunGorm(t)
 	byID := clause.Eq{Column: clause.Column{Name: "id"}, Value: uuid.UUID{}}
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	price := decimal.FromInt(1)
-	var out []string
+	var out []any
 	for _, tx := range []*gorm.DB{
 		db.Create(row),
 		db.Where(byID).Find(rows),
@@ -79,9 +78,7 @@ func builtStatements(t *testing.T, row, rows any) []string {
 	} {
 		require.NoError(t, tx.Error)
 		out = append(out, tx.Statement.SQL.String())
-		for _, v := range tx.Statement.Vars {
-			out = append(out, fmt.Sprintf("%T %s", v, db.Explain("$1", v)))
-		}
+		out = append(out, tx.Statement.Vars...)
 	}
 	return out
 }
