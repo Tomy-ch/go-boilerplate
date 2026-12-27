@@ -9,7 +9,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
-	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,11 +107,12 @@ func readTwo(ctx context.Context, key string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	defer func() { _ = rows.Close() }()
 	n := int64(0)
 	for rows.Next() {
 		n++
 	}
-	return n, xerrors.Join(rows.Err(), rows.Close())
+	return n, rows.Err()
 }
 
 func auditCounts(t *testing.T) {
