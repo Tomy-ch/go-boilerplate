@@ -92,7 +92,7 @@ type (
 	}
 )
 
-// fixedSQL は、testdata/pg の SQL を、先頭の名前の行を除いて返します。
+// fixedSQL は、testdata/pg の SQL を、先頭の 1 行を除いて返します。
 func fixedSQL(name string) (string, error) {
 	b, err := pkgfs.OS{}.ReadFile(filepath.Join("testdata", "pg", name+".sql"))
 	if err != nil {
@@ -206,8 +206,7 @@ func couponRoute() issueRoute {
 	}
 }
 
-// discontinueRoute は、廃番にする商品をカートに入れた利用者に配る経路です。
-// 対象の商品のカートには、ゲスト 2 人、退会者、期限切れを混ぜ、別の商品だけのカートも置きます。
+// discontinueRoute は、廃番にする商品をカートに入れた利用者に配る経路です。混ぜるカートは seedCarts が入れます。
 func discontinueRoute(t *testing.T) issueRoute {
 	t.Helper()
 	product := fixedID(t, 1)
@@ -393,7 +392,7 @@ func checkIssue(run *issueRun) func(*testing.T) {
 	}
 }
 
-// checkInvariance は、1・3・8,192 人のどれでも、文の数・各文の bind の数とその合計・往復の数が同じことを記録します。
+// checkInvariance は、人数の違う 3 回の測定で、文の数・各文の bind の数とその合計・往復の数が同じかを記録します。
 func checkInvariance(first, second, third *issueRun) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()

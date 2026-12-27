@@ -15,7 +15,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Run の終了コードです。ExitIncomplete は不成立か未検証があることを、ExitSecret は秘匿の値を見つけて何も書かなかったことを表します。
+// Run の終了コードです。ExitIncomplete は Report.Complete が偽であることを、ExitSecret は秘匿の値を見つけて何も書かなかったことを表します。
 const (
 	ExitOK         = 0
 	ExitFailure    = 1

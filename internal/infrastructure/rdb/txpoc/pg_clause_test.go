@@ -110,7 +110,6 @@ func claimOutbox(ctx context.Context, db *gorm.DB, limit int) ([]*model.Outbox, 
 		Order(o.ID).Limit(limit).Find()
 }
 
-// inTx は、fn を 1 つの tx で実行します。
 func (e *pgEnv) inTx(ctx context.Context, fn func(context.Context, *gorm.DB) error) error {
 	return e.mgr.Do(ctx, func(ctx context.Context) error {
 		db, err := gormTx(ctx)

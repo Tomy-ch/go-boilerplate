@@ -155,7 +155,6 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	return c, out
 }
 
-// verdicts は、es の 1 つずつに f を当てた結果を、順に返します。
 func verdicts(es []ast.Expr, f func(ast.Expr) bool) []bool {
 	out := make([]bool, 0, len(es))
 	for _, e := range es {

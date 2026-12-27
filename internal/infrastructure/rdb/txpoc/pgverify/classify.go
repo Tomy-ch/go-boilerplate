@@ -37,8 +37,8 @@ type Result struct {
 	Observers     []string       `json:"observers,omitempty"`
 }
 
-// Classify は、記録 rec を sub と照合します。記録が無い、確かめる場所に届いていない、試験の成功の記録が無い場合は、
-// 成立にせず ClassUnverified を返します。
+// Classify は、記録 rec を sub と照合します。記録が無いか、確かめる場所に届いていなければ ClassUnverified を返します。
+// 違いも試験の失敗も無くても、試験の成功の記録が無ければ、成立にせず ClassUnverified を返します。
 func Classify(sub SubCase, rec *Record, log TestLog) Result {
 	res := Result{SubCaseID: sub.ID, Class: ClassUnverified, PredictedForm: sub.Forms.Predicted}
 	if rec == nil {

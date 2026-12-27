@@ -213,7 +213,7 @@ CREATE TABLE coupons (
     CONSTRAINT coupons_id_primary PRIMARY KEY (id)
 );
 
--- 実物の表に無い型を確かめるための表。
+-- 型と既定値の扱いを確かめるための表。実物の表の写しではありません。
 CREATE TYPE sample_kind AS ENUM ('draft', 'active', 'closed');
 
 CREATE TABLE type_samples (

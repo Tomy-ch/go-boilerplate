@@ -31,7 +31,7 @@ const (
 var sharedClaim claimRun
 
 type (
-	// openTx は、work を終えた後、release を閉じるまで確定も取り消しもしない tx です。
+	// openTx は、work を終えた後、release を閉じるか ctx が終わるまで開いたままの tx です。
 	openTx struct {
 		pid                    int
 		xact                   string

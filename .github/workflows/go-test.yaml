@@ -318,9 +318,7 @@ jobs:
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Every case that has no record yet counts as unverified and fails the last of these steps, so
-      # the job stays red until the PoC covers all of them. A failing test does not skip the
-      # verification: its record is what says which case failed.
+      # A failing test does not skip the verification: its record is what says which case failed.
       - name: Run PostgreSQL feature PoC tests
         id: pgpoc-test
         if: always() && steps.txpoc-gen.outputs.exit_code == '0'

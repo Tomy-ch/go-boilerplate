@@ -122,7 +122,6 @@ func TestPgPoCSchemaCopy(t *testing.T) {
 	})
 }
 
-// TestPgPoCDMLCopy は、固定の SQL が、現行の SQL から作られた文と、本文・引数の番号・型の変換まで同じことを確かめます。
 func TestPgPoCDMLCopy(t *testing.T) {
 	t.Parallel()
 

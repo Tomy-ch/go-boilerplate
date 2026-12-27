@@ -158,7 +158,7 @@ func settled(cond func() bool) bool {
 }
 
 // runCopy は、種の 1 行を書いた tx の中で body を実行し、終わり方と、その後の接続・行・次の tx を調べます。
-// body は、確かめる場所に届いたら injected を 1 回だけ呼びます。戻る期限の hangLimit は、呼んだ時刻から終わった時刻までで見ます。
+// body は、確かめる場所に届いたら injected を 1 回だけ呼びます。戻る期限の判定は awaitCopyEnd が持ちます。
 // copyWait を過ぎても戻らなければ、後の項目は調べません。
 func (e *pgEnv) runCopy(ctx context.Context, t *testing.T, body func(ctx context.Context, injected func()) error) copyRun {
 	t.Helper()

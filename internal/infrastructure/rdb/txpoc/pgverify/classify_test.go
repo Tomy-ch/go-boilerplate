@@ -283,7 +283,6 @@ func Test_needsCopy(t *testing.T) {
 	})
 }
 
-// connected は、events の copyConnected が want になるかを確かめる試験を返します。
 func connected(want bool, events ...Event) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()

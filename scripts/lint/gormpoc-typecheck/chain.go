@@ -27,7 +27,7 @@ func (c *checker) isChain(call *ast.CallExpr) bool {
 }
 
 // chain は、WithContext から call までの操作を調べます。表と、終わりのメソッドかどうかを返します。
-// 表を決められなければ nil を返します。
+// 表を決められなければ nil を返します。許していないメソッドは、終わりのメソッドと同じに扱います。
 func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	s, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {

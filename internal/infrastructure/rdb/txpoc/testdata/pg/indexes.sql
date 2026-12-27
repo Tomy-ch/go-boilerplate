@@ -1,4 +1,4 @@
--- schema.sql の表の索引。実物の定義から、全文検索の索引を除いた写しです。
+-- schema.sql の表の索引です。
 
 CREATE INDEX outbox_dead_idx ON outbox USING btree (id) WHERE (status = 'dead'::text);
 
