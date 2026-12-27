@@ -75,7 +75,7 @@ stateDiagram-v2
 - `RelayBatch(ctx, batchSize) (RelayResult, error)` は当該チャネルの pending のエントリを
   最大 `batchSize` 件 claim して publish します。すべて **1 トランザクション** 内で
   行うため、複数の relay インスタンスが同一行を同時に持つことはありません。配送は
-  at-least-once のままで、送信済みの行も、後の失敗でバッチが巻き戻ると再送されます。
+  at-least-once のままで、送信済みの行も、後の失敗でバッチが巻き戻ると再送され得ます。
   `batchSize <= 0` は `DefaultBatchSize`（100）にフォールバックします。
   `RelayResult` は `Claimed` と `Published` を報告します。
   - **publish 失敗はトランザクションを巻き戻しません**。次に何が起きるかは失敗の分類で
@@ -84,7 +84,7 @@ stateDiagram-v2
     トランザクションの確定後に `Metrics.IncDead` を計上して warning をログ出力します。それ以外は — 分類を一切
     持たないエラーも含めて — エントリを `pending` のまま残し、次に claim してよい時刻を
     上限 60 秒の指数バックオフ + full jitter だけ先へ進めます。
-  - **DB アクセス失敗**（claim / mark）のみ、トランザクションを巻き戻すエラー
+  - **DB アクセス失敗**（claim / mark / commit）のみ、トランザクションを巻き戻すエラー
     として返します。
   - 巻き戻った試行の `dead` は計上もログ出力もせず、自動再試行で成功したバッチは確定した試行の分だけを
     報告します。そのため `RelayBatch` は最外のトランザクションを開く必要があります。既存のトランザクションの
