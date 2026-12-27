@@ -335,6 +335,51 @@ since that is the only place a reader can see what was left out.
 
 - Interface name should be unified as `Usecase` (e.g., `user.Usecase`).
 - Constructor should be named `New`, registered in `di/module/usecase.go`.
+- A constructor too long to list its dependencies (the limit is *Function Signature Rules* in [`docs/rules.md`](../../docs/rules.md#function-signature-rules)) takes them as one `Deps` struct, and `di/module/usecase.go` registers, in place of `New`, a provider that fills it:
+
+  ```go
+  // internal/usecase/<package>
+  type Deps struct {
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func New(deps Deps) Usecase {
+      return &usecase{
+          tracer: deps.Tracer.Usecase(),
+          txm:    deps.Txm,
+          clock:  deps.Clock,
+          repo:   deps.Repo,
+          // ...
+      }
+  }
+
+  // internal/di/module/usecase.go
+  type <package>UsecaseIn struct {
+      fx.In
+
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func provide<Package>Usecase(in <package>UsecaseIn) <package>.Usecase {
+      return <package>.New(<package>.Deps{
+          Txm:    in.Txm,
+          Clock:  in.Clock,
+          Repo:   in.Repo,
+          // ...
+          Tracer: in.Tracer,
+      })
+  }
+  ```
+
+  `fx.In` stays in `di/module`, so the usecase does not depend on the DI framework. The provider's test asserts that neither `Deps` nor the built usecase has a zero field.
 
 ### `event/payload_parity.yaml` — the one non-Go file in a usecase package
 
