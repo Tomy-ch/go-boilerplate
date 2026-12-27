@@ -4,11 +4,11 @@ import (
 	"context"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
@@ -56,7 +56,7 @@ const (
 
 // 読み進めを起こした契機。realtime.replay.* の trigger label に載る安定値です。
 const (
-	// triggerInitial は、接続を確定する前の初回 replay です。
+	// triggerInitial は、接続を確定した直後の初回 replay です。
 	triggerInitial = "initial"
 	// triggerWakeup は、fan-out で届いた通知です。
 	triggerWakeup = "wakeup"
@@ -64,8 +64,8 @@ const (
 	triggerCatchUp = "catchup"
 )
 
-// connection は、確定済みの 1 本の SSE 接続です。読む側（fetcher）と書く側（pump）の 2 つの goroutine が
-// channel だけで繋がります（README「Runtime」）。
+// connection は、索引に載ってから終わるまでの 1 本の SSE 接続です。
+// 確定した後は、読む側（fetcher）と書く側（pump）の 2 つの goroutine が channel だけで繋がります（README「Runtime」）。
 type connection struct {
 	// id は、registry の索引に使う instance 内で一意な番号です。
 	id uint64
@@ -82,16 +82,16 @@ type connection struct {
 	control chan gen.ControlEvent
 	// signal は、wakeup が届いたことを fetcher へ伝えます。
 	signal chan struct{}
-	// pending は、wakeup が伝えてきた最大の位置です。fetcher が追いついていれば読み直しません。
-	pending atomic.Int64
+	// backlog は、wakeup が伝えてきた位置のうち、fetcher がまだ読み始めていない分です。
+	backlog backlog
 
 	// quit は、接続を閉じると決まったときに閉じられます。
 	quit chan struct{}
-	// done は、pump が戻って接続が実際に終わったときに閉じられます。drain はこれを待ちます。
+	// done は、接続が索引から外れたときに閉じられます。drain はこれを待ちます。
 	done chan struct{}
 
 	quitOnce sync.Once
-	// reason は、最初に close を呼んだ側が記録した理由です。quitOnce の完了後にだけ読みます。
+	// reason は、最初に接続を閉じた側が記録した理由です。close が戻るか quit が閉じた後にだけ読みます。
 	reason string
 }
 
@@ -106,12 +106,14 @@ type fetcher struct {
 	metrics  *otelmetrics.RealtimeMetrics
 	// fetched は、buffer へ入れ終えた位置です。次の読み取りはこの後ろから始めます。
 	fetched rt.Sequence
+	// catchingUp は、読み始めたがまだ追いついていない通知の一群です。
+	catchingUp wakeupBatch
 	// holdsSlot は、初回 replay のために Stream が確保した枠をまだ持っているかどうかです。
 	holdsSlot bool
 }
 
-// newConnection は、subject × stream の接続を生成します。
-func newConnection(id uint64, subject string, stream rt.StreamID) *connection {
+// newConnection は、subject × stream の接続を生成します。cursor は、client が既に持っている位置です。
+func newConnection(id uint64, subject string, stream rt.StreamID, cursor rt.Sequence) *connection {
 	return &connection{
 		id:       id,
 		subject:  subject,
@@ -120,6 +122,7 @@ func newConnection(id uint64, subject string, stream rt.StreamID) *connection {
 		events:   make(chan rt.DeliveryEvent, connectionBuffer),
 		control:  make(chan gen.ControlEvent, 1),
 		signal:   make(chan struct{}, 1),
+		backlog:  backlog{read: cursor},
 		quit:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
@@ -161,19 +164,10 @@ func (c *connection) takeControl() (gen.ControlEvent, bool) {
 	}
 }
 
-// wake は、stream の位置が upTo まで進んだことを伝えます。重複と後戻りは冪等に吸収し、
-// batch をまたぐ通知は pending の最大値へ畳まれます（ADR-0073）。
+// wake は、stream の位置が upTo まで進んだことを、読み取りを待たずに伝えます。
+// 重複と後戻りがあってもよく、どちらも待っている位置を下げません（ADR-0073）。
 func (c *connection) wake(upTo rt.Sequence) {
-	for {
-		cur := c.pending.Load()
-		if int64(upTo) <= cur {
-			break
-		}
-
-		if c.pending.CompareAndSwap(cur, int64(upTo)) {
-			break
-		}
-	}
+	c.backlog.note(upTo)
 
 	select {
 	case c.signal <- struct{}{}:
@@ -219,6 +213,17 @@ func writeFailureReason(err error) string {
 	return closeReasonClientGone
 }
 
+// contiguousPrefix は、after の次から位置が 1 ずつ続く先頭の件数を返します。
+func contiguousPrefix(after rt.Sequence, events []rt.DeliveryEvent) int {
+	for i, e := range events {
+		if e.Sequence != after+rt.Sequence(i)+1 {
+			return i
+		}
+	}
+
+	return len(events)
+}
+
 // run は、初回 replay を Stream が確保した枠のまま走らせ、以降は wakeup と周期 catch-up で読み直します。
 func (f *fetcher) run(ctx context.Context) {
 	defer f.releaseSlot()
@@ -233,20 +238,13 @@ func (f *fetcher) run(ctx context.Context) {
 			return
 		}
 
-		// CatchUpLag は通知を受けてから追いつき終わるまで — client から見た遅れ — なので、計測は枠を取る前から
-		// 始めます。枠待ちも設計 §2.6 が縮退の一形態として挙げる遅れです。
-		startedAt := time.Now()
-
 		if err := f.sem.Acquire(ctx, 1); err != nil {
 			return
 		}
 
+		f.catchingUp = f.catchingUp.merge(f.conn.backlog.take())
 		f.drainPages(ctx, trigger)
 		f.sem.Release(1)
-
-		if trigger == triggerWakeup {
-			f.metrics.CatchUpLag(ctx, float64(time.Since(startedAt).Milliseconds()))
-		}
 	}
 }
 
@@ -262,7 +260,7 @@ func (f *fetcher) awaitTrigger(ctx context.Context, catchUp <-chan struct{}) (st
 		case <-catchUp:
 			return triggerCatchUp, true
 		case <-f.conn.signal:
-			if f.conn.pending.Load() > int64(f.fetched) {
+			if f.conn.backlog.waiting() {
 				return triggerWakeup, true
 			}
 		}
@@ -283,7 +281,11 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 	for {
 		events, hasMore, err := f.replayer.ReadPage(ctx, f.conn.stream, f.fetched)
 		if err != nil {
-			// 依存の不調でこの接続は閉じず、次の catch-up に委ねます（docs/design/realtime-delivery.md §2.6）。
+			if f.interrupted(ctx, err) {
+				return
+			}
+
+			// 依存の不調でこの接続は閉じず、次の読み直しに委ねます（docs/design/realtime-delivery.md §2.6）。
 			f.log.Warn(ctx, "failed to read the event log for a stream connection",
 				logging.String(logging.StreamIDKey, string(f.conn.stream)),
 				logging.Error(logging.ErrorKey, err))
@@ -296,30 +298,69 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 			return
 		}
 
-		if events[0].Sequence != f.fetched+1 {
+		n := contiguousPrefix(f.fetched, events)
+		pushed := f.push(events[:n])
+		replayed += int64(pushed)
+		f.settle(ctx)
+
+		if pushed < n {
+			return
+		}
+
+		if n < len(events) {
 			f.conn.closeWith(resyncControl(), closeReasonResync)
 
 			return
 		}
 
-		pushed := f.push(events)
-		replayed += int64(pushed)
-
-		if pushed < len(events) || !hasMore {
+		if !hasMore {
 			return
 		}
 	}
 }
 
+// settle は、読み終えた位置を backlog へ伝え、追いついた一群があれば遅れを記録します。
+func (f *fetcher) settle(ctx context.Context) {
+	f.conn.backlog.advance(f.fetched)
+
+	if f.catchingUp.empty() || f.fetched < f.catchingUp.upTo {
+		return
+	}
+
+	f.metrics.CatchUpLag(ctx, float64(time.Since(f.catchingUp.since).Milliseconds()))
+	f.catchingUp = wakeupBatch{}
+}
+
+// interrupted は、読み取りの失敗が、接続が終わって取り消されたことによるものかどうかを返します。
+func (f *fetcher) interrupted(ctx context.Context, err error) bool {
+	if !xerrors.Is(err, apperror.ErrCanceled) {
+		return false
+	}
+
+	select {
+	case <-f.conn.quit:
+		return true
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 // push は、読んだ event を送出 buffer へ入れ、入れられた件数を返します。
-// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。
+// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。既に閉じていれば入れません。
 func (f *fetcher) push(events []rt.DeliveryEvent) int {
 	for i, e := range events {
+		// 次の select に混ぜると、既に閉じた接続でも、空いた buffer へ入れることがあります。
+		select {
+		case <-f.conn.quit:
+			return i
+		default:
+		}
+
 		select {
 		case f.conn.events <- e:
 			f.fetched = e.Sequence
-		case <-f.conn.quit:
-			return i
 		default:
 			f.conn.closeWith(retryLaterControl(), closeReasonSlowClient)
 

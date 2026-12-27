@@ -22,6 +22,10 @@ var (
 	// ErrDegraded は、fan-out から通知を受け取れておらず、新規接続に配信を約束できないことを示します。
 	// 新規接続の拒否にだけ使い、既存の接続は閉じません（README「Degraded operation」）。
 	ErrDegraded = xerrors.Wrap(apperror.ErrUnavailable, "realtime fan-out is degraded")
+
+	// errAdmissionWaitElapsed は、枠待ちの期限が尽きたことを表す内部の原因です。応答には使いません。
+	// 要求の側の取り消しの原因と混ざらないよう、ErrReplayAdmission とは分けます。
+	errAdmissionWaitElapsed = xerrors.New("admission wait elapsed")
 )
 
 // HintRetryAfter は、レスポンス確定前の 503 拒否に Retry-After（秒）の目安を添えます。
