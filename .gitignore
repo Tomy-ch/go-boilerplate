@@ -57,6 +57,7 @@ docs/portal/index.html
 /actions-shellcheck
 /app-boot-check
 /base-branch
+/bounded-run
 /ci-queue
 /closed-loop
 /compose-lint

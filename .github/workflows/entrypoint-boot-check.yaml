@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/entrypoint-boot-check.yaml'
       - 'scripts/app/app-boot-check/**'
+      - 'scripts/app/bounded-run/**'
       - 'scripts/app/entrypoint-boot-check/**'
       - 'scripts/app/relay-boot-check/**'
       - 'cmd/**.go'
@@ -140,10 +141,12 @@ jobs:
       # Built before the first check, so that a compile error is not reported as that check's failure.
       - name: Build the application
         id: build
-        run: go build -o "${RUNNER_TEMP}/app" ./cmd/
+        run: |
+          go build -o "${RUNNER_TEMP}/bounded-run" ./scripts/app/bounded-run
+          go build -o "${RUNNER_TEMP}/app" ./cmd/
 
-      # Every check runs under `timeout -s KILL`, which ends its whole process group at once. With SIGTERM,
-      # `go run` would exit first and leave behind an application that is slow to stop.
+      # Every check runs under `bounded-run`, which leaves no process behind for the next one. The `timeout`
+      # of the runner image stops only its direct child, `go run`, and the application lives on.
 
       # Why realtime-init must run before the server starts: README.md § Notes.
       - name: 'Check: server becomes ready'
@@ -155,14 +158,15 @@ jobs:
         run: |
           set -euo pipefail
           echo '== Initialize the Realtime Delivery store and topic'
-          timeout -s KILL 50 go run ./cmd/ realtime-init
+          "${RUNNER_TEMP}/bounded-run" 50s go run ./cmd/ realtime-init
           echo '== Boot the server'
-          timeout -s KILL 170 go run ./scripts/app/app-boot-check
+          "${RUNNER_TEMP}/bounded-run" 170s go run ./scripts/app/app-boot-check
 
       # The checks below run without the emulators, so that a connection to them added by mistake to
       # another entrypoint's startup still fails. The server ran first, with only the database that the
       # service creates, so that a wrong DB_NAME in env/.env.ci fails too.
       - name: Stop the emulators and create a database for each remaining check
+        id: isolate
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 1
         env:
@@ -180,15 +184,17 @@ jobs:
         id: cmd-test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 3
-        run: timeout -s KILL 170 go test ./cmd
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 170s go test ./cmd
 
       - name: 'Check: job rejects an unknown job'
         id: job
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
         timeout-minutes: 2
         env:
           DB_NAME: boot_job
-        run: timeout -s KILL 110 go run ./scripts/app/entrypoint-boot-check job
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 110s go run ./scripts/app/entrypoint-boot-check job
 
       - name: 'Check: make worker rejects ARGS'
         id: worker-args
@@ -196,39 +202,45 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          if output="$(timeout -s KILL 50 make -n -f .makefiles/app/worker.mk -o require-db-owner worker NAME=ci-worker ARGS=unused 2>&1)"; then
-            echo "FAIL: make worker accepted unsupported ARGS"
+          status=0
+          output="$("${RUNNER_TEMP}/bounded-run" 50s make -n -f .makefiles/app/worker.mk -o require-db-owner worker NAME=ci-worker ARGS=unused 2>&1)" || status=$?
+          printf '%s\n' "${output}"
+          # 2 is the status of a make error. A timeout ends with 124.
+          if [ "${status}" -ne 2 ]; then
+            echo "FAIL: make worker did not reject ARGS (exit status ${status})"
             exit 1
           fi
-          printf '%s\n' "${output}"
           grep -Fq 'ARGS を外してください' <<< "${output}"
 
       - name: 'Check: worker rejects an unknown worker'
         id: worker
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
         timeout-minutes: 2
         env:
           DB_NAME: boot_worker
-        run: timeout -s KILL 110 go run ./scripts/app/entrypoint-boot-check worker
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 110s go run ./scripts/app/entrypoint-boot-check worker
 
       - name: 'Check: realtime relay starts and stops'
         id: relay-realtime
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
         timeout-minutes: 4
         env:
           DB_NAME: boot_relay_realtime
           ENDPOINT_OUTBOX: ''
-        run: timeout -s KILL 200 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" realtime
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 200s go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" realtime
 
       - name: 'Check: http relay starts and stops'
         id: relay-http
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
         timeout-minutes: 4
         env:
           DB_NAME: boot_relay_http
           # The http publisher only parses this URL at construction; nothing dials it during boot.
           ENDPOINT_OUTBOX: http://127.0.0.1:9/outbox
-        run: timeout -s KILL 200 go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" http
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 200s go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" http
 
       # `skipped` and an empty outcome count as failures, so a check that produced no result cannot
       # leave the job green.
@@ -237,6 +249,7 @@ jobs:
         env:
           RESULTS: |
             server=${{ steps.server.outcome }}
+            isolate=${{ steps.isolate.outcome }}
             cmd-test=${{ steps.cmd-test.outcome }}
             job=${{ steps.job.outcome }}
             worker-args=${{ steps.worker-args.outcome }}

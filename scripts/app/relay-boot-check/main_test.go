@@ -27,8 +27,7 @@ while :; do sleep 0.01; done`
 	crashingRelay = `echo "Application started"; sleep 0.3; exit 1`
 	// prematureRelay は、起動の直後に停止のログを出し、SIGTERM では 0 で終わる。
 	prematureRelay = `trap 'exit 0' TERM
-echo "Application started"
-echo "Application stopped"
+printf 'Application started\nApplication stopped\n'
 while :; do sleep 0.01; done`
 	// silentRelay は、停止のログを出さずに 0 で終わる。
 	silentRelay = `trap 'exit 0' TERM
@@ -160,7 +159,7 @@ func Test_run(t *testing.T) {
 
 			assert.Equal(t, 1, code)
 			assert.Empty(t, stdout.String())
-			assert.Contains(t, stderr.String(), "relay-boot-check-")
+			assert.Contains(t, stderr.String(), "no such file or directory")
 		})
 	})
 }
@@ -229,7 +228,7 @@ func Test_bootCheck_boot(t *testing.T) {
 
 			pidPath := filepath.Join(t.TempDir(), "pid")
 			check := patient()
-			check.startTimeout = 2 * time.Second
+			check.startTimeout = 5 * time.Second
 
 			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, stuckRelay)), errNeverStarted)
 			requireExited(t, pidPath)

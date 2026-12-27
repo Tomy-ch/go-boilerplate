@@ -41,8 +41,8 @@ var (
 	errExitedEarly = xerrors.New("the relay exited before SIGTERM")
 	// errNeverStarted は、待つ間に起動を終えなかったことを表す。
 	errNeverStarted = xerrors.New("'" + startedMessage + "' never appeared (DI construction or an OnStart hook is stuck)")
-	// errStoppedEarly は、SIGTERM を送る前に fx の停止が始まったことを表す。
-	errStoppedEarly = xerrors.New("the relay began to shut down before SIGTERM")
+	// errStoppedEarly は、SIGTERM を送る前に fx の停止が終わったことを表す。
+	errStoppedEarly = xerrors.New("the relay shut down through the fx lifecycle before SIGTERM")
 	// errNeverStopped は、SIGTERM の後、待つ間に終わらなかったことを表す。
 	errNeverStopped = xerrors.New("the relay did not exit after SIGTERM")
 	// errNoStopMessage は、fx の停止を経ずに終わったことを表す。
@@ -59,7 +59,6 @@ type bootCheck struct {
 	stopTimeout  time.Duration
 }
 
-// newBootCheck は、CI で使う待つ時間の設定を返します。
 func newBootCheck() bootCheck {
 	return bootCheck{startTimeout: startTimeout, pollInterval: pollInterval, settleTime: settleTime, stopTimeout: stopTimeout}
 }
@@ -141,7 +140,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 	return nil
 }
 
-// waitStarted は、起動を終えたログが出て、その後も settleTime の間、停止を始めずに動き続けるのを待ちます。
+// waitStarted は、起動を終えたログが出て、その後も settleTime の間、停止のログを出さずに動き続けるのを待ちます。
 // その前に exited へ結果が届くか、起動の上限を過ぎたらエラーを返します。
 func (c bootCheck) waitStarted(logPath string, exited <-chan error) error {
 	deadline := time.After(c.startTimeout)

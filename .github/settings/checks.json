@@ -270,6 +270,7 @@
       "paths": [
         ".github/workflows/entrypoint-boot-check.yaml",
         "scripts/app/app-boot-check/**",
+        "scripts/app/bounded-run/**",
         "scripts/app/entrypoint-boot-check/**",
         "scripts/app/relay-boot-check/**",
         "cmd/**.go",
