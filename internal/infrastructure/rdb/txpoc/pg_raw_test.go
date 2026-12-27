@@ -231,12 +231,7 @@ func discontinueRoute(t *testing.T) issueRoute {
 			if err != nil {
 				return issued{}, err
 			}
-			var users []uuid.UUID
-			for _, c := range carts {
-				if c.Recipient != nil {
-					users = append(users, *c.Recipient)
-				}
-			}
+			users, _ := splitCarts(carts)
 			return issueCoupons(ctx, db, users)
 		},
 		check: func(ctx context.Context, t *testing.T, e *pgEnv) {
@@ -245,15 +240,26 @@ func discontinueRoute(t *testing.T) issueRoute {
 				"SELECT string_agg(concat_ws(' ', name, (discontinued_at IS NOT NULL)::text, lock_version), ', ' ORDER BY name) FROM {products}"))
 			carts, err := listAffectedCarts(ctx, e.gorm(ctx, t), product, couponIssuedAt)
 			require.NoError(t, err)
-			var nobody []int64
-			for _, c := range carts {
-				if c.Recipient == nil {
-					nobody = append(nobody, c.CartCount)
-				}
-			}
+			_, nobody := splitCarts(carts)
 			assert.Equal(t, []int64{3}, nobody, "ゲスト 2 人と退会者のカートは、1 行にまとまる")
 		},
 	}
+}
+
+// splitCarts は、受給者と、受給者のいない行のカートの数を分けます。
+func splitCarts(carts []affectedCart) ([]uuid.UUID, []int64) {
+	var (
+		users  []uuid.UUID
+		nobody []int64
+	)
+	for _, c := range carts {
+		if c.Recipient == nil {
+			nobody = append(nobody, c.CartCount)
+			continue
+		}
+		users = append(users, *c.Recipient)
+	}
+	return users, nobody
 }
 
 // fixedID は、番号 n の固定の ID です。番号の順と ID の順は同じです。
@@ -305,7 +311,7 @@ SELECT id(i), CASE WHEN i <= $1::int + 3 THEN id(i) END, CASE WHEN i > $1::int +
 CASE WHEN i = $1::int + 2 THEN timestamptz '2000-01-01' ELSE timestamptz '2100-01-01' END
 FROM generate_series(1, $1::int + 5) AS i`, n)
 	e.seedSQL(ctx, t, `INSERT INTO {cart_items} (id, cart_id, product_id, quantity)
-SELECT id(i), id(i), CASE WHEN i = $1::int + 3 THEN id(2) ELSE id(1) END, 1 FROM generate_series(1, $1::int + 5) AS i`, n)
+SELECT id(i) AS id, id(i) AS cart_id, CASE WHEN i = $1::int + 3 THEN id(2) ELSE id(1) END, 1 FROM generate_series(1, $1::int + 5) AS i`, n)
 }
 
 // issueOnce は、route を 1 つの tx で実行し、発行の結果とその間の通信を返します。
@@ -602,6 +608,24 @@ func feedCodes(rows []feedRow) []string {
 	return codes
 }
 
+// pageFeed は、limit 件ずつ、行が無くなるまで続きを読み、ページごとの購入の番号を返します。
+// 続きの位置が進まない書き方でも終わるよう、4 ページで止めます。
+func pageFeed(ctx context.Context, db *gorm.DB, user uuid.UUID, limit int32) ([][]string, error) {
+	var (
+		pages [][]string
+		after *feedRow
+	)
+	for range 4 {
+		rows, err := listFeed(ctx, db, user, after, limit)
+		if err != nil || len(rows) == 0 {
+			return pages, err
+		}
+		pages = append(pages, feedCodes(rows))
+		after = &rows[len(rows)-1]
+	}
+	return pages, nil
+}
+
 func TestPgPoCPurchaseFeed(t *testing.T) {
 	t.Parallel()
 
@@ -645,7 +669,7 @@ func TestPgPoCPurchaseFeed(t *testing.T) {
 			)
 			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { rows, err = listPurchaseItems(ctx, db, fixedID(t, 1)) })
 			require.NoError(t, err)
-			lines := []string{}
+			lines := make([]string, 0, len(rows))
 			for i, row := range rows {
 				lines = append(lines, row.ProductName)
 				assert.Equal(t, 11+i, int(row.Quantity))
@@ -660,27 +684,20 @@ func TestPgPoCPurchaseFeed(t *testing.T) {
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			env.seedPurchases(ctx, t)
-			pages := [][]string{}
-			seen := map[string]int{}
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) {
-				var after *feedRow
-				for range 3 {
-					rows, err := listFeed(ctx, db, fixedID(t, 1), after, 2)
-					require.NoError(t, err)
-					if len(rows) == 0 {
-						return
-					}
-					pages = append(pages, feedCodes(rows))
-					after = &rows[len(rows)-1]
-				}
-			})
-			duplicates := 0
-			for _, code := range slices.Concat(pages...) {
-				if seen[code]++; seen[code] > 1 {
-					duplicates++
+			var (
+				pages [][]string
+				err   error
+			)
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { pages, err = pageFeed(ctx, db, fixedID(t, 1), 2) })
+			require.NoError(t, err)
+			codes := slices.Concat(pages...)
+			distinct := slices.Compact(slices.Sorted(slices.Values(codes)))
+			duplicates, missing := len(codes)-len(distinct), 0
+			for _, code := range []string{"b1", "b2", "b3"} {
+				if !slices.Contains(distinct, code) {
+					missing++
 				}
 			}
-			missing := 3 - seen["b1"] - seen["b2"] - seen["b3"] + duplicates
 			recordPg(t, "PG-L06/page-boundary", pgRecord(formRaw, w, map[string]any{
 				"pages": pages, "duplicates": duplicates, "missing": missing,
 			}))

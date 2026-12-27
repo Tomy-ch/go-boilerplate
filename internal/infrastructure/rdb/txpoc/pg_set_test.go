@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
@@ -43,7 +44,7 @@ func removeImages(ctx context.Context, db *gorm.DB, product uuid.UUID, keep []*u
 func (e *pgEnv) seedImages(ctx context.Context, t *testing.T) {
 	t.Helper()
 	e.seedSQL(ctx, t, `INSERT INTO {product_images} (id, product_id, image_path, display_sort, deleted_at)
-SELECT id(i), CASE WHEN i = 5 THEN id(2) ELSE id(1) END, 'i' || i, i, CASE WHEN i = 4 THEN timestamptz '2020-01-01' END
+SELECT id(i), CASE WHEN i = 5 THEN id(2) ELSE id(1) END, 'i' || i AS image_path, i AS display_sort, CASE WHEN i = 4 THEN timestamptz '2020-01-01' END
 FROM generate_series(1, 5) AS i`)
 }
 
@@ -71,13 +72,13 @@ func checkRemove(id string, keep ...int) func(*testing.T) {
 		ctx := context.Background()
 		env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 		env.seedImages(ctx, t)
-		kept := []*uuid.UUID{}
-		others := "p.image_path IN ('i4', 'i5'"
+		kept := make([]*uuid.UUID, 0, len(keep))
+		unchanged := []string{"'i4'", "'i5'"}
 		for _, n := range keep {
 			kept = append(kept, new(fixedID(t, n)))
-			others += fmt.Sprintf(", 'i%d'", n)
+			unchanged = append(unchanged, fmt.Sprintf("'i%d'", n))
 		}
-		others += ")"
+		others := "p.image_path IN (" + strings.Join(unchanged, ", ") + ")"
 		ref := rowRef{table: "product_images", cond: "p.id = $1", args: []any{fixedID(t, 1).String()}}
 		target, err := env.storedRow(ctx, ref)
 		require.NoError(t, err)

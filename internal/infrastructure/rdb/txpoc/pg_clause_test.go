@@ -193,7 +193,11 @@ func contendSequence(t *testing.T, end error) (map[string]any, txpoc.PGWindow) {
 	require.NoError(t, second.finish(t))
 	seen["first"], seen["second"] = one, two
 	assert.Equal(t, two, env.storedSequence(t))
-	return seen, env.tap.Since(mark)
+	w := env.tap.Since(mark)
+	other, err := nextSequence(ctx, env.gorm(ctx, t), "s2")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), other, "番号は、ストリームごとに数える")
+	return seen, w
 }
 
 func (e *pgEnv) recordSequence(t *testing.T, id string) {
