@@ -6,9 +6,9 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-// StrictMiddleware は、生成された Strict Handler の操作を、operationID を名前とする span の中で実行するミドルウェアを返します。
+// StrictMiddleware は、生成された Strict Handler の操作を span の中で実行するミドルウェアを返します。
+// span の名前は、lt の層とパッケージの後ろに operationID を付けたものです。パッケージは、lt を作った関数のものです。
 // 後段は span を持つ Context を Request から受け取ります。後段がエラーを返しても panic しても、Request は受け取ったものに戻します。
-// lt は BindHandler の中で作ります。span の名前に入るパッケージは、lt を作った関数のものです。
 func StrictMiddleware[H ~func(c *echo.Context, request any) (any, error)](
 	lt obs.LayerTracer,
 ) func(f H, operationID string) H {

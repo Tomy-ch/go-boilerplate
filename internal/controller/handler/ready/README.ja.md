@@ -25,8 +25,8 @@ DB クエリが失敗した場合、`CheckHealth` はエラーを返し、ハン
 
 これは[親ハンドラガイド](../README.md)に記載された標準パターンに従う恒久ハンドラ
 です。`server` 構造体を `BindHandler` が `gen.NewStrictHandler` /
-`gen.RegisterHandlers` を通じて組み立て、観測のミドルウェアが操作を span の中で実行し、
-単一の usecase 呼び出しを行います。
+`gen.RegisterHandlers` を通じて組み立て、観測のミドルウェアが操作を span の中で実行します。
+ハンドラは単一の usecase 呼び出しを行います。
 
 ```go
 func BindHandler(

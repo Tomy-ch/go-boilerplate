@@ -31,7 +31,7 @@ func BindHandler(
   `BuildDate()` の値を提供します。
 - `ac config.ApplicationConfig` は、稼働中の `Env()` と `Name()` を提供します。
 - `loc *time.Location` は、ビルド日時の描画に用いる location です。
-- `tf observability.TracerFactory` は、controller 層の `LayerTracer` を生成します。
+- `tf observability.TracerFactory` は、観測のミドルウェアに渡す controller 層の `LayerTracer` を生成します。
 
 `BindHandler` は controller DI モジュール
 （[`internal/di/module/controller.go`](../../../di/module/controller.go)）で
