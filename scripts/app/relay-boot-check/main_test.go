@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -56,6 +57,20 @@ func patient() bootCheck {
 // withPID は、自分のプロセスの番号を pidPath に書いてから script を続けるスクリプトを返します。
 func withPID(pidPath, script string) string {
 	return "echo $$ > '" + pidPath + "'\n" + script
+}
+
+// bootWithin は、script の relay を boot で確かめ、その結果を返します。
+// boot が relay を止め損ねて待ち続けたら、1 分で止めて試験を失敗させます。
+func bootWithin(t *testing.T, check bootCheck, script string) error {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	err := check.boot(ctx, logFile(t), "sh", "-c", script)
+	require.NoError(t, ctx.Err(), "boot が relay を止めなかった")
+
+	return err
 }
 
 // requireExited は、pidPath に番号を書いたプロセスが、もう無いことを確かめます。
@@ -219,7 +234,7 @@ func Test_bootCheck_boot(t *testing.T) {
 
 			pidPath := filepath.Join(t.TempDir(), "pid")
 
-			require.ErrorIs(t, patient().boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, prematureRelay)), errStoppedEarly)
+			require.ErrorIs(t, bootWithin(t, patient(), withPID(pidPath, prematureRelay)), errStoppedEarly)
 			requireExited(t, pidPath)
 		})
 
@@ -230,7 +245,7 @@ func Test_bootCheck_boot(t *testing.T) {
 			check := patient()
 			check.startTimeout = 5 * time.Second
 
-			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, stuckRelay)), errNeverStarted)
+			require.ErrorIs(t, bootWithin(t, check, withPID(pidPath, stuckRelay)), errNeverStarted)
 			requireExited(t, pidPath)
 		})
 
@@ -256,7 +271,7 @@ func Test_bootCheck_boot(t *testing.T) {
 			check := patient()
 			check.stopTimeout = 50 * time.Millisecond
 
-			require.ErrorIs(t, check.boot(t.Context(), logFile(t), "sh", "-c", withPID(pidPath, stubbornRelay)), errNeverStopped)
+			require.ErrorIs(t, bootWithin(t, check, withPID(pidPath, stubbornRelay)), errNeverStopped)
 			requireExited(t, pidPath)
 		})
 

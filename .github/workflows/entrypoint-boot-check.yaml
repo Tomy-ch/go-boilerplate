@@ -145,8 +145,9 @@ jobs:
           go build -o "${RUNNER_TEMP}/bounded-run" ./scripts/app/bounded-run
           go build -o "${RUNNER_TEMP}/app" ./cmd/
 
-      # Every check runs under `bounded-run`, which leaves no process behind for the next one. The `timeout`
-      # of the runner image stops only its direct child, `go run`, and the application lives on.
+      # Every check runs under `bounded-run`, which leaves no process behind for the next one. Do not use
+      # `timeout -s KILL` instead: on the ubuntu-26.04 runner it stopped only `go run`, and the application
+      # lived on.
 
       # Why realtime-init must run before the server starts: README.md § Notes.
       - name: 'Check: server becomes ready'

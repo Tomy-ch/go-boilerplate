@@ -4,17 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go-boilerplate/pkg/xerrors"
 )
 
-// outcome は、run の結果と、コマンドとその子孫が書いた出力。
+// outcome は、run の終了コードと、run、コマンド、その子孫が書いた出力。
 type outcome struct {
 	code   int
 	output string
@@ -72,6 +69,14 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, 3, runToEnd(t.Context(), t, "1m", "sh", "-c", "exit 3").code)
 		})
 
+		t.Run("コマンドが自分でシグナルを受けて終わったら、時間切れとせずに 1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runToEnd(t.Context(), t, "1m", "sh", "-c", "kill -KILL $$")
+
+			assert.Equal(t, outcome{code: 1}, got)
+		})
+
 		t.Run("上限を過ぎたら、SIGTERM を無視する孫まで止めて 124 を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -124,36 +129,6 @@ func Test_run(t *testing.T) {
 
 			assert.Equal(t, exitUsage, got.code)
 			assert.NotContains(t, got.output, "started")
-		})
-	})
-}
-
-func Test_exitStatus(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("エラーが無ければ 0 を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 0, exitStatus(nil))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("シグナルで終わったコマンドなら 1 を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 1, exitStatus(exec.CommandContext(t.Context(), "sh", "-c", "kill -KILL $$").Run()))
-		})
-
-		t.Run("終了コードを持たないエラーなら 1 を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 1, exitStatus(xerrors.New("start failed")))
 		})
 	})
 }

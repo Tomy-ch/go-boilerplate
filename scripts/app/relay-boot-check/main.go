@@ -141,7 +141,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 }
 
 // waitStarted は、起動を終えたログが出て、その後も settleTime の間、停止のログを出さずに動き続けるのを待ちます。
-// その前に exited へ結果が届くか、起動の上限を過ぎたらエラーを返します。
+// その前に exited へ結果が届くか、起動の上限を過ぎた後の読み取りにもログが無ければ、エラーを返します。
 func (c bootCheck) waitStarted(logPath string, exited <-chan error) error {
 	deadline := time.After(c.startTimeout)
 

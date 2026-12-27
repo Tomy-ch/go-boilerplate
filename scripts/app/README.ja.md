@@ -29,5 +29,5 @@ Realtime Delivery の table を `cmd/` のサブコマンドとして作り（[`
 |`withdrawal-archive-journey/`|退会イベントが配送され、再配信の後も証跡が正しいことを照合する|`make withdrawal-archive-journey-ci` <!-- sample-api:line -->|
 |`app-boot-check/`|サーバーをビルドして起動し、`GET /ready` が 200 を返すことを確かめる|`app-di-startup-check.yaml` / `entrypoint-boot-check.yaml` / `sample-removal-check.yaml`|
 |`entrypoint-boot-check/`|`job` か `worker` の入口を存在しない名前で起動し、その名前を拒否する所まで進むことを確かめる|`job-boot-check.yaml` / `worker-boot-check.yaml` / `entrypoint-boot-check.yaml`|
-|`bounded-run/`|コマンドを時間の上限つきで走らせ、終わったときも上限を過ぎたときも、子孫のプロセスを残さない|`entrypoint-boot-check.yaml`|
+|`bounded-run/`|コマンドを時間の上限つきで走らせ、終わったときも上限を過ぎたときも、そのプロセスグループを残さない|`entrypoint-boot-check.yaml`|
 |`relay-boot-check/`|1 つのチャネルで outbox relay を起動し、起動を終えるのを待って SIGTERM を送り、fx のライフサイクルを経て終了コード 0 で止まることを確かめる|`entrypoint-boot-check.yaml`|
