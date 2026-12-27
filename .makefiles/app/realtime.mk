@@ -29,7 +29,7 @@ override REQUIRE_REALTIME_TABLES = : "$${REALTIME_TABLE_SUFFIX:?この worktree 
 
 realtime-reset: require-db-owner
 	@echo "🧹 この checkout の Realtime Delivery の table を削除します..."
-	@$(DB_SLOT_ENV); $(REQUIRE_REALTIME_TABLES); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) dynamodb_local
+	@$(DB_SLOT_ENV); $(REQUIRE_REALTIME_TABLES); $(RESOLVE_INFRA_FLAG); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) dynamodb_local
 	@$(DB_SLOT_ENV_EXPORTED); $(REQUIRE_REALTIME_TABLES); go run ./scripts/app/realtime-reset $(ARGS)
 
 # 共有インフラ上で走るため、資源は実行ごとに一意な名前で作り終了時に消す（scripts/app/realtime-smoke）。

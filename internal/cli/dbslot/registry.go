@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,9 @@ const (
 
 // errPoolDirSymlink は、レジストリのプールディレクトリが symlink だった場合のエラーです。
 var errPoolDirSymlink = xerrors.New("pool dir is a symlink; set GOBP_DB_POOL_DIR to a safe path")
+
+// slotLockPattern は、スロットのロックディレクトリの名前です。退避先（.aside）には一致しません。
+var slotLockPattern = regexp.MustCompile(`^slot-([0-9]+)\.lock$`)
 
 var asideSeq atomic.Int64
 
@@ -197,6 +201,59 @@ func (r *Registry) IsStale(slot int) bool {
 		return true
 	}
 	return r.now().Sub(m.Heartbeat) > r.ttl
+}
+
+// LiveOthers は、他 worktree が保持する期限内のリースを返します。
+// 台帳に在るスロットをすべて見ます（スロット数の上限が違う checkout のリースも拾うため）。
+// 台帳が無ければ空です。読み取れない記録があれば、読めた分と一緒にエラーを返します。
+func (r *Registry) LiveOthers() ([]Meta, error) {
+	entries, err := os.ReadDir(r.dir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to read pool dir")
+	}
+
+	var (
+		leases []Meta
+		errs   []error
+	)
+
+	for _, entry := range entries {
+		match := slotLockPattern.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+
+		slot, err := strconv.Atoi(match[1])
+		if err != nil {
+			errs = append(errs, xerrors.Wrap(err, "unexpected slot lock "+entry.Name()))
+
+			continue
+		}
+
+		holder, err := r.LeaseHolder(slot)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+		if holder != HolderOther || r.IsStale(slot) {
+			continue
+		}
+
+		m, err := r.readMeta(slot)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		leases = append(leases, m)
+	}
+
+	return leases, xerrors.Join(errs...)
 }
 
 // Release は、スロットのロックを解放します。保持者の確認は呼び出し側が Lock の中で済ませます。

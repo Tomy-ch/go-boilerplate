@@ -10,7 +10,9 @@ AI_LOG_DIR ?= tmp/ai-logs
 
 # `make ai-<target>` で <target> を静かに実行する。ターゲット名は `ai-` で始めない
 # （明示ルールはパターンルールより優先されるため壊れはしないが、読み手が迷う）。
+# `ai-` を重ねた名前は断る。`ai-infra-down` を禁止しても `ai-ai-infra-down` で届くため。
 ai-%:
+	@$(if $(filter ai-%,$*),echo "❌ ai- を重ねた $@ は実行しません" >&2; exit 1)
 	@mkdir -p "$(AI_LOG_DIR)"
 	@log=$$(mktemp "$(AI_LOG_DIR)/$*.XXXXXX") || exit $$?; \
 	$(MAKE) --no-print-directory "$*" >"$$log" 2>&1; \

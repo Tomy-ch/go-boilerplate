@@ -159,6 +159,45 @@ func TestPgxAdmin_ActiveConnections(t *testing.T) {
 	})
 }
 
+func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続のあるデータベースの名前を、重複なく返す", func(t *testing.T) {
+			t.Parallel()
+
+			a := testAdmin()
+			conn, err := a.connect(t.Context(), a.maintenanceDB)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close(context.Background()) }()
+
+			names, err := a.ConnectedDatabases(t.Context())
+			require.NoError(t, err)
+
+			count := 0
+			for _, name := range names {
+				if name == a.maintenanceDB {
+					count++
+				}
+			}
+			assert.Equal(t, 1, count)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続不能ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").ConnectedDatabases(t.Context())
+			require.Error(t, err)
+		})
+	})
+}
+
 func TestNewPgxAdmin(t *testing.T) {
 	t.Parallel()
 

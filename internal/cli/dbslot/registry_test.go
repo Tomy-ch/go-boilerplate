@@ -306,6 +306,85 @@ func TestRegistry_TryReclaim(t *testing.T) {
 	})
 }
 
+func TestRegistry_LiveOthers(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_000_000, 0)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("台帳が無ければ空を返し、台帳を作らない", func(t *testing.T) {
+			t.Parallel()
+
+			dir := filepath.Join(t.TempDir(), "pool")
+			got, err := NewRegistry(dir, "/w/self", "b", time.Minute, 8, nil).LiveOthers()
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.NoDirExists(t, dir)
+		})
+
+		t.Run("スロット数の上限を超える番号も含めて、他 worktree の期限内のリースだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/self", 1, now)
+			leaseAt(t, r.dir, "/w/expired", 2, now.Add(-31*time.Minute))
+			leaseAt(t, r.dir, "/w/live", 3, now.Add(-29*time.Minute))
+			leaseAt(t, r.dir, "/w/far", 99, now)
+			acquireFresh(t, r, 4)
+			require.NoError(t, os.Mkdir(r.lockDir(5)+".aside.1.1", dirPerm))
+
+			got, err := r.LiveOthers()
+			require.NoError(t, err)
+
+			owners := make(map[int]string, len(got))
+			for _, m := range got {
+				owners[m.Slot] = m.Owner
+			}
+			assert.Equal(t, map[int]string{3: "/w/live", 99: "/w/far"}, owners)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読み取れない記録があれば、読めたリースと一緒にエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			leaseAt(t, r.dir, "/w/live", 1, now)
+			breakMeta(t, leaseAt(t, r.dir, "/w/broken", 2, now), 2)
+
+			got, err := r.LiveOthers()
+			require.ErrorContains(t, err, "cannot tell who holds slot 2")
+			require.Len(t, got, 1)
+			assert.Equal(t, "/w/live", got[0].Owner)
+		})
+
+		t.Run("番号として大きすぎる名前はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRegistry(t, "/w/self", now)
+			require.NoError(t, os.Mkdir(filepath.Join(r.dir, "slot-99999999999999999999.lock"), dirPerm))
+
+			_, err := r.LiveOthers()
+			require.ErrorContains(t, err, "unexpected slot lock")
+		})
+
+		t.Run("台帳がディレクトリでなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "pool")
+			require.NoError(t, os.WriteFile(path, nil, filePerm))
+
+			_, err := NewRegistry(path, "/w/self", "b", time.Minute, 8, nil).LiveOthers()
+			require.ErrorContains(t, err, "failed to read pool dir")
+		})
+	})
+}
+
 func TestRegistry_Release(t *testing.T) {
 	t.Parallel()
 

@@ -135,6 +135,38 @@ func TestExecCompose_RunningContainers(t *testing.T) { //nolint:paralleltest // 
 	})
 }
 
+func TestExecCompose_RunningLabels(t *testing.T) { //nolint:paralleltest // stubDocker が t.Setenv を使うため並列化不可
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("compose のコンテナに絞り、求めたラベルを順に尋ねる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			out := stubDocker(t, 0)
+
+			_, err := ExecCompose{}.RunningLabels(t.Context(), "a", "b")
+			require.NoError(t, err)
+
+			b, err := os.ReadFile(out) //nolint:gosec // テスト内の固定パス
+			require.NoError(t, err)
+			assert.Contains(t, string(b), "args=ps --filter label=com.docker.compose.project --format {{.Label \"a\"}}\t{{.Label \"b\"}}\n")
+		})
+
+		t.Run("コンテナごとに、空のラベルも含めて値を返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			stubDockerStdout(t, "p1\ts1\t/w one\np2\ts2\t\n", 0)
+
+			got, err := ExecCompose{}.RunningLabels(t.Context(), "a", "b", "c")
+			require.NoError(t, err)
+			assert.Equal(t, [][]string{{"p1", "s1", "/w one"}, {"p2", "s2", ""}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("docker が失敗すればエラーを返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			stubDockerStdout(t, "", 1)
+
+			_, err := ExecCompose{}.RunningLabels(t.Context(), "a")
+			require.Error(t, err)
+		})
+	})
+}
+
 func TestExecCompose_run(t *testing.T) { //nolint:paralleltest // stubDocker が t.Setenv を使うため並列化不可
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 		t.Run("docker が非 0 終了ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用

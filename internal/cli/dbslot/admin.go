@@ -20,6 +20,8 @@ type DBAdmin interface {
 	SetupDatabase(ctx context.Context, name string) error
 	// ActiveConnections は、指定データベース群への稼働中接続数を返します。
 	ActiveConnections(ctx context.Context, names ...string) (int, error)
+	// ConnectedDatabases は、稼働中の接続があるデータベースの名前を返します。
+	ConnectedDatabases(ctx context.Context) ([]string, error)
 }
 
 // PgxAdmin は、pgx でホストから共有 DB へ接続する DBAdmin 実装です。
@@ -89,6 +91,27 @@ func (a *PgxAdmin) ActiveConnections(ctx context.Context, names ...string) (int,
 		return 0, xerrors.Wrap(err, "failed to count active connections")
 	}
 	return count, nil
+}
+
+// ConnectedDatabases は、接続のあるデータベースの名前を、重複を除いて返します。
+func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
+	conn, err := a.connect(ctx, a.maintenanceDB)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	rows, err := conn.Query(ctx, "SELECT DISTINCT datname::text FROM pg_stat_activity WHERE datname IS NOT NULL ORDER BY 1")
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to list connected databases")
+	}
+
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to list connected databases")
+	}
+
+	return names, nil
 }
 
 func (a *PgxAdmin) dsn(dbName string) string {

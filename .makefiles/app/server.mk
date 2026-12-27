@@ -1,13 +1,17 @@
 ## アプリケーションサーバー関連
-.PHONY: serve ## 開発環境(API/mock認証)を起動する
-.PHONY: serve-build ## キャッシュを利用したビルド後、開発環境を起動する
-.PHONY: serve-build-clean ## キャッシュ無効・base image を pull したクリーンビルド後、開発環境を起動する
+.PHONY: serve ## 開発環境(API/mock認証)を起動する（人間用。共有インフラも定義に合わせる）
+.PHONY: serve-build ## キャッシュを利用したビルド後、開発環境を起動する（人間用）
+.PHONY: serve-build-clean ## キャッシュ無効・base image を pull したクリーンビルド後、開発環境を起動する（人間用）
+.PHONY: dev-up ## 共有インフラを作り直さずに、開発環境(API/mock認証)を起動する
+.PHONY: dev-up-build ## キャッシュを利用したビルド後、共有インフラを作り直さずに開発環境を起動する
+.PHONY: dev-up-build-clean ## クリーンビルド後、共有インフラを作り直さずに開発環境を起動する
 .PHONY: app-up ## app コンテナを起動し API が応答するまで待つ（serve 系から呼ぶ内部用）
 .PHONY: serve-stop ## この checkout の app コンテナを停止する
-.PHONY: infra-up ## 共有インフラを起動する
-.PHONY: infra-down ## 共有インフラを停止する
-.PHONY: tools ## 開発支援サービスを起動する
-.PHONY: all ## 全サービス(共有インフラ/開発/ツール)を一括起動する
+.PHONY: infra-up ## 共有インフラを起動し、定義に合わせる（人間用）
+.PHONY: infra-start ## 共有インフラを、動いているコンテナを作り直さずに起動する
+.PHONY: infra-down ## 共有インフラを停止する（人間用。全 checkout が止まる）
+.PHONY: tools ## 開発支援サービスを起動する（人間用）
+.PHONY: all ## 全サービス(共有インフラ/開発/ツール)を一括起動する（人間用）
 .PHONY: tool-runners-build ## ツールランナー(go/node/python)をビルドする（キャッシュ利用・起動はしない）
 .PHONY: tool-runners-build-clean ## ツールランナーをクリーンビルドする（--no-cache --pull・起動はしない）
 
@@ -17,16 +21,29 @@
 # garage_init の CLI は garage server と RPC バージョンが一致しないと接続できないため、server の
 # image 更新に取り残された古いイメージで走らないよう --build を付ける（キャッシュは効く）。
 #
-# INFRA_NO_RECREATE の意味と判定は compose.mk。稼働中の共有インフラを優先するため、この状態では
-# 定義変更の反映が infra-down → infra-up の明示操作になる。
+# INFRA_NO_RECREATE の意味と判定は compose.mk。
 # --no-deps: run は依存サービスも converge するため、直前の up で残した garage を
 # ここで作り直してしまう（garage_init の depends_on は garage のみ）。稼働は直前行の --wait が
 # 保証済み。
 infra-up:
 	@$(refuse_ignored_errors)echo "🔄 共有インフラを起動します... (project=$(INFRA_PROJECT))"
-	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) $(INFRA_SERVICES)
+	@$(RESOLVE_INFRA_FLAG); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) $(INFRA_SERVICES)
 	@$(COMPOSE_INFRA) --profile development run --rm --build --no-deps -T garage_init > /dev/null
 	@echo "✅ 共有インフラが起動しています。Grafana: http://localhost:3000"
+
+# 対になるターゲットを、作り直さない指定で呼ぶだけにする。起動の手順を 2 つ持たないため。
+# ここの指定は、呼び出し側がコマンド行で渡した INFRA_NO_RECREATE より優先される。
+infra-start:
+	@$(refuse_ignored_errors)$(MAKE) infra-up INFRA_NO_RECREATE=--no-recreate
+
+dev-up:
+	@$(refuse_ignored_errors)$(MAKE) serve INFRA_NO_RECREATE=--no-recreate
+
+dev-up-build:
+	@$(refuse_ignored_errors)$(MAKE) serve-build INFRA_NO_RECREATE=--no-recreate
+
+dev-up-build-clean:
+	@$(refuse_ignored_errors)$(MAKE) serve-build-clean INFRA_NO_RECREATE=--no-recreate
 
 infra-down:
 	@echo "🛑 共有インフラを停止します。全 checkout / worktree に影響します... (project=$(INFRA_PROJECT))"
@@ -91,7 +108,7 @@ serve-stop:
 # 共有インフラの再作成経路として残る（理由は infra-up 参照）。
 tools:
 	@echo "🔄 開発ツールを起動します。"
-	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile tools up -d --build $(INFRA_NO_RECREATE_SH)
+	@$(RESOLVE_INFRA_FLAG); $(COMPOSE_INFRA) --profile tools up -d --build $(INFRA_NO_RECREATE_SH)
 	@echo "✅ 開発ツールの起動が完了しました。SQL editor: http://localhost:2000 / docs: http://localhost:2001"
 
 all:
