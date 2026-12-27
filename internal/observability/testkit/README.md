@@ -13,7 +13,9 @@ can use it without an import cycle.
   description, and every data point with its full label set. Name a histogram in `measured` when its
   values come from a real clock: the count and the bucket bounds stay, the measured values are hidden.
   A negative value is shown as `<invalid>` instead. `HistogramSum(t, name)` returns the sum before it
-  is hidden, to check it against a time range measured by the test.
+  is hidden, to check it against a time range measured by the test. Use `InstallGlobal(t)` for
+  instrumentation that reads the global `MeterProvider`; call it after `PreserveGlobalProviders` or
+  the `InstallGlobal` of `SpanRecorder`, which would otherwise remove it.
 - `NewSpanRecorder(t) *SpanRecorder` - pass `TracerProvider()` to the instrumentation, then read
   `Render()`. Every span appears in start order with its kind, status, scope, attributes, events and
   links. IDs are replaced by names that show the relation: `T1` is the first trace, and `1.2` is the
