@@ -99,7 +99,7 @@ func (s *storage) Put(ctx context.Context, obj boundary.PutObject) (boundary.Pat
 
 // List は、バケットから query.Prefix 配下のオブジェクトを 1 ページ分列挙します。
 // 続きがある場合は NextCursor に S3 の continuation token を載せて返します。
-// 更新日時の無いオブジェクトがあるか、続きの有無を応答から決められない場合は、結果を返さず失敗にします。
+// 更新日時の無いオブジェクトがあるか、続きの有無か続きの位置を応答から決められない場合は、結果を返さず失敗にします。
 // S3 の失敗は apperror.ErrUnavailable へ正規化します。
 func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.ListResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)

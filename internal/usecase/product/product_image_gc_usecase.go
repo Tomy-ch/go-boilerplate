@@ -40,8 +40,8 @@ type ImageGCUsecase interface {
 	// dryRun が true の場合は削除を行わず、Deleted に削除対象の件数を返します。
 	// grace / batchSize が 0 以下の場合は、それぞれ既定値を用います。正の grace が DefaultImageGCGrace より短い場合は
 	// apperror.ErrInvalidArgument を返します。
-	// 一覧に更新時刻の分からない画像があるか、続きの位置が無いか使用済みの場合は、そのページを 1 件も削除せず
-	// apperror.ErrUnavailable を返します。
+	// 一覧に更新時刻の分からない画像があるか、続きの有無か位置がはっきりしないか、位置が使用済みの場合は、
+	// そのページを 1 件も削除せず apperror.ErrUnavailable を返します。
 	// エラーを返す場合も、失敗したページより前に削除済みの累計を結果に含めます
 	// （理由は docs/spec/usecase/product.md の SweepOrphans errors）。
 	SweepOrphans(ctx context.Context, grace time.Duration, batchSize int32, dryRun bool) (ImageGCResult, error)
