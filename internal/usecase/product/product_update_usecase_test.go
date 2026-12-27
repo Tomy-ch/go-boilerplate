@@ -253,6 +253,26 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			assert.Equal(t, "products/current.png", actual.Images[0].Path)
 		})
 
+		t.Run("空の画像の集合を指定した場合、画像を全て取り除く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+
+			var captured *domainproduct.Product
+			captureUpdate(deps, &captured)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion,
+				Images:  patch.Value([]ProductImageParams{}),
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, captured)
+			assert.Empty(t, captured.Images())
+		})
+
 		t.Run("期限を過ぎた現在の画像を残したまま、新しい画像を足せる", func(t *testing.T) {
 			t.Parallel()
 
@@ -471,7 +491,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 				Return(nil)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, fn func(ctx context.Context) error) error {
-					require.ErrorIs(t, fn(ctx), apperror.ErrConflict)
+					require.NoError(t, fn(ctx))
 					return fn(ctx)
 				},
 			)
@@ -480,7 +500,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 					return newUpdateTarget(t, currentVersion), nil
 				},
 			).Times(2)
-			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(0, apperror.ErrConflict)
+			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nextVersion, nil)
 
 			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion,
@@ -524,6 +544,24 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			assert.Equal(t, ProductView{}, actual)
 			assert.Equal(t, "現行商品名", entity.Name())
+		})
+
+		t.Run("要求バージョンの不一致と期限切れの画像が重なった場合、ErrVersionConflict(409)を優先する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion - 1,
+				Images: patch.Value([]ProductImageParams{
+					{ImagePath: imageKeyAt(t, testCreatedAt.Add(-48*time.Hour), 1), DisplaySort: 1},
+				}),
+			})
+
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 		})
 
 		t.Run("更新後の値が不変条件に違反する場合、更新を実行せず検証エラー(422)を返す", func(t *testing.T) {

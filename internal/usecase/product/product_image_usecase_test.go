@@ -2,6 +2,7 @@ package product
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,14 @@ func Test_ensureImagesReferenceable(t *testing.T) {
 			require.NoError(t, ensureImagesReferenceable(images, current, now))
 		})
 
+		t.Run("判定する側の時計より後に採番されたパスも参照できる", func(t *testing.T) {
+			t.Parallel()
+
+			ahead := imageAt(t, imageKeyAt(t, now.Add(time.Minute), 1), 1)
+
+			require.NoError(t, ensureImagesReferenceable([]domainproduct.Image{ahead}, nil, now))
+		})
+
 		t.Run("画像が無ければ通る", func(t *testing.T) {
 			t.Parallel()
 
@@ -103,6 +112,16 @@ func Test_ensureImagesReferenceable(t *testing.T) {
 			assertRejected(t, ensureImagesReferenceable([]domainproduct.Image{img}, nil, now))
 		})
 
+		t.Run("現在のパスと拡張子だけが違う、期限を過ぎたパスは拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			png := imageKeyAt(t, expired, 1)
+			current := []domainproduct.Image{imageAt(t, png, 1)}
+			webp := imageAt(t, strings.TrimSuffix(png, ".png")+".webp", 1)
+
+			assertRejected(t, ensureImagesReferenceable([]domainproduct.Image{webp}, current, now))
+		})
+
 		t.Run("据え置くパスと期限を過ぎた新しいパスが混ざれば拒否する", func(t *testing.T) {
 			t.Parallel()
 
@@ -137,6 +156,30 @@ func Test_imageKeyTime(t *testing.T) {
 			t.Parallel()
 
 			_, ok := imageKeyTime("products/a.png")
+
+			assert.False(t, ok)
+		})
+
+		t.Run("接頭辞の無いキーは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := imageKeyTime("017f22e2-79b0-7cc3-98c4-dc0c0c07398f.png")
+
+			assert.False(t, ok)
+		})
+
+		t.Run("拡張子の無いキーは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := imageKeyTime("products/017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+
+			assert.False(t, ok)
+		})
+
+		t.Run("小文字の36桁でないUUIDのキーは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := imageKeyTime("products/017F22E2-79B0-7CC3-98C4-DC0C0C07398F.png")
 
 			assert.False(t, ok)
 		})

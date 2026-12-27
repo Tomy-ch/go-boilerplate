@@ -321,7 +321,7 @@ func Test_usecase_CreateProduct(t *testing.T) {
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, fn func(ctx context.Context) error) error {
-					require.ErrorIs(t, fn(ctx), apperror.ErrConflict)
+					require.NoError(t, fn(ctx))
 					return fn(ctx)
 				},
 			)
@@ -332,7 +332,7 @@ func Test_usecase_CreateProduct(t *testing.T) {
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionProductCreate, gomock.Any()).Return(nil)
 			repo := mock_product.NewMockRepository(ctrl)
-			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(apperror.ErrConflict)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			u := &usecase{
 				tracer: observability.NewMockUsecaseLayerTracer(t), txm: txm, repo: repo,

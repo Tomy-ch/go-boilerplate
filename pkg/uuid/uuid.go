@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// version7 は、UUIDv7 の version です。
 const version7 = 7
 
 // UUID は、128 ビットの一意識別子を表す値オブジェクトです。
@@ -40,7 +39,7 @@ func (u UUID) IsNil() bool { return u.b == [16]byte{} }
 // Time は、UUIDv7 に含まれる生成時刻（ミリ秒精度、UTC）を返します。UUIDv7 でない場合は false を返します。
 func (u UUID) Time() (time.Time, bool) {
 	g := toGoogle(u)
-	if g.Version() != version7 {
+	if g.Variant() != uuid.RFC4122 || g.Version() != version7 {
 		return time.Time{}, false
 	}
 	return time.Unix(g.Time().UnixTime()).UTC(), true

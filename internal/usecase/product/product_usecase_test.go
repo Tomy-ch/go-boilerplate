@@ -27,6 +27,7 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -225,8 +226,34 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(view.Path, "products/"))
 			assert.True(t, strings.HasSuffix(view.Path, ".png"))
-			_, ok := imageKeyTime(view.Path)
-			assert.True(t, ok, "商品から参照するには、パスから採番時刻を読める必要がある")
+		})
+
+		t.Run("返したパスは、直後に商品から参照できる", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			storage := mock_objectstorage.NewMockStorage(ctrl)
+			storage.EXPECT().Put(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, obj objectstorage.PutObject) (objectstorage.Path, error) {
+					return objectstorage.Path(obj.Key), nil
+				},
+			)
+			u := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), authorizer: authorizer, storage: storage, maxUploadBytes: 1024,
+			}
+
+			view, err := u.UploadProductImage(context.Background(), &auth.Authn{},
+				UploadProductImageParams{ContentType: "image/png", Data: pngData})
+			require.NoError(t, err)
+
+			// 現在時刻は、アップロードの後に採番した UUIDv7 から得る。
+			issuedLater, err := uuid.New()
+			require.NoError(t, err)
+			now, ok := issuedLater.Time()
+			require.True(t, ok)
+			require.NoError(t, ensureImagesReferenceable([]domainproduct.Image{imageAt(t, view.Path, 1)}, nil, now))
 		})
 
 		t.Run("サイズ上限ちょうどの画像はアップロードできる", func(t *testing.T) {

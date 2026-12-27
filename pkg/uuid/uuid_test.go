@@ -66,7 +66,31 @@ func TestUUID_Time(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("UUIDv7が持つミリ秒精度の時刻をUTCで返す", func(t *testing.T) {
+		t.Run("ミリ秒の端数を落とさない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-7a2b-7cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.Equal(t, time.Date(2022, time.February, 22, 19, 22, 22, 123*int(time.Millisecond), time.UTC), actual)
+		})
+
+		t.Run("48ビットで表せる最大の時刻も桁あふれせずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("ffffffff-ffff-7cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.Equal(t, int64(281474976710655), actual.UnixMilli())
+		})
+
+		t.Run("UUIDv7が持つ時刻をUTCで返す", func(t *testing.T) {
 			t.Parallel()
 
 			// RFC 9562 の UUIDv7 の例。
@@ -82,6 +106,28 @@ func TestUUID_Time(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("version 7より大きいUUIDは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-79b0-8cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			_, ok := u.Time()
+
+			assert.False(t, ok)
+		})
+
+		t.Run("version 7でもvariantがRFC 9562と異なるUUIDは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-79b0-7cc3-08c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			_, ok := u.Time()
+
+			assert.False(t, ok)
+		})
 
 		t.Run("UUIDv7でなければ時刻を返さない", func(t *testing.T) {
 			t.Parallel()

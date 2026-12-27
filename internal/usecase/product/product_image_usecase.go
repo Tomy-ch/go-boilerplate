@@ -22,7 +22,6 @@ const imageKeyPrefix = "products/"
 // 画像の差し替えは既存キーを上書きせず別の UUID を採番するため、同一キーの内容は不変です。
 const imageCacheControl = "public, max-age=31536000, immutable"
 
-// imageReferenceMargin は、画像を新しく参照できる期限を、回収の猶予期間より手前に置く幅です。
 const imageReferenceMargin = time.Hour
 
 // imageReferenceWindow は、アップロードした画像を商品から新しく参照できる期間です。
@@ -92,7 +91,6 @@ func (u *usecase) UploadProductImage(ctx context.Context, authn *auth.Authn, par
 }
 
 // ensureImagesReferenceable は、images のうち current に無いパスが、now の時点で新しく参照できることを検証します。
-// 期限を過ぎたパスと、時刻を読めないパスは apperror.ErrValidation を返します。
 func ensureImagesReferenceable(images, current []product.Image, now time.Time) error {
 	for _, img := range images {
 		if slices.ContainsFunc(current, func(c product.Image) bool { return c.ImagePath() == img.ImagePath() }) {
@@ -107,11 +105,15 @@ func ensureImagesReferenceable(images, current []product.Image, now time.Time) e
 	return nil
 }
 
-// imageKeyTime は、商品画像オブジェクトのキーが持つ採番時刻を返します。UUIDv7 のキーでなければ false を返します。
+// imageKeyTime は、アップロードが採番する形（products/{UUIDv7}.{拡張子}）のキーが持つ時刻を返します。
 func imageKeyTime(key string) (time.Time, bool) {
-	name, _, _ := strings.Cut(strings.TrimPrefix(key, imageKeyPrefix), ".")
+	file, hasPrefix := strings.CutPrefix(key, imageKeyPrefix)
+	name, _, hasExt := strings.Cut(file, ".")
+	if !hasPrefix || !hasExt {
+		return time.Time{}, false
+	}
 	id, err := uuid.Parse(name)
-	if err != nil {
+	if err != nil || id.String() != name {
 		return time.Time{}, false
 	}
 	return id.Time()
