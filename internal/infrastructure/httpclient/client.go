@@ -32,6 +32,14 @@ type client struct {
 	breakers   *breakerManager
 }
 
+// retryDeadline は、次の試行を始めてよい期限です。
+type retryDeadline struct {
+	// overall は、注入 clock 基準の overall デッドラインです。
+	overall time.Time
+	// caller は、呼び出し元の ctx の期限（実時刻）です。期限が無ければゼロ値です。
+	caller time.Time
+}
+
 // New は、resilient な外部 HTTP 通信の substrate を生成します。
 // transport は observability が計装した不透明な outbound transport で、公開 API に net/http 型を露出しません。
 func New(
@@ -101,19 +109,21 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	}
 	ds := string(req.downstream)
 
+	callerDeadline, _ := ctx.Deadline()
+
 	// overall I/O デッドラインは実時間で設定する。context のタイマーは実時刻基準のため、
 	// 注入 clock を絶対期限に使うと実時刻とのズレで期限が意図せずずれる。
 	ctx, cancel := context.WithTimeoutCause(ctx, profile.OverallTimeout, errClientTimeout)
 	defer cancel()
 	// retry 可否は注入 clock のタイムライン上で決定的に判定するため、期限を注入 clock 基準でも保持する。
-	overallDeadline := c.clk.Now().Add(profile.OverallTimeout)
+	deadline := retryDeadline{overall: c.clk.Now().Add(profile.OverallTimeout), caller: callerDeadline}
 
 	c.metrics.InFlightAdd(ctx, ds, 1)
 	defer c.metrics.InFlightAdd(ctx, ds, -1)
 	c.budget.refill(req.downstream, profile.RetryBudgetRatio)
 
 	start := c.clk.Now()
-	resp, err := c.doWithRetry(ctx, req, profile, ds, overallDeadline)
+	resp, err := c.doWithRetry(ctx, req, profile, ds, deadline)
 	c.metrics.RecordLatencyMs(ctx, ds, float64(c.clk.Now().Sub(start).Milliseconds()))
 
 	c.recordOutcome(ctx, ds, resp, err)
@@ -121,8 +131,7 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 }
 
 // doWithRetry は、breaker / budget / backoff を伴う retry ループを回します。
-// overallDeadline は注入 clock 基準の overall デッドラインで、retry 可否判定に用います。
-func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, overallDeadline time.Time) (*Response, error) {
+func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, deadline retryDeadline) (*Response, error) {
 	retrySafe := isRetrySafe(req)
 	br := c.breakers.get(req.downstream, profile.Breaker)
 
@@ -137,45 +146,52 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		allowed, generation := br.allow(c.clk.Now())
 		if !allowed {
+			if attempt > 1 {
+				c.budget.refund(req.downstream)
+			}
 			if resp == nil {
 				return nil, xerrors.Wrap(errCircuitOpen, ds)
 			}
 			return resp, err
 		}
 
+		if attempt > 1 {
+			c.metrics.RecordRetry(ctx, ds)
+		}
+
 		var outcome attemptOutcome
 		resp, outcome, err = c.attempt(ctx, req, profile)
 		br.record(outcome, c.clk.Now(), generation)
 
-		if !retrySafe || !RetryableOutcome(resp, err) {
-			return resp, err
-		}
-		if attempt == maxAttempts {
+		if !retrySafe || !RetryableOutcome(resp, err) || attempt == maxAttempts {
 			return resp, err
 		}
 
-		// budget は「retry を実際に行うとき」だけ消費する。副作用のない overall デッドライン判定を
-		// 先に済ませ、待機で期限超過して retry しない場合にトークンを無駄消費しないようにする。
 		wait := retryWait(attempt, profile, resp, c.clk.Now())
-		if !c.canRetryWithin(overallDeadline, wait) {
+		if !c.canRetryWithin(deadline, wait) || !c.budget.tryConsume(req.downstream) {
 			return resp, err
 		}
-		if !c.budget.tryConsume(req.downstream) {
-			return resp, err
-		}
-
-		c.metrics.RecordRetry(ctx, ds)
-		if serr := c.sleeper.Sleep(ctx, wait); serr != nil {
+		if serr := c.sleepBeforeRetry(ctx, wait); serr != nil {
+			c.budget.refund(req.downstream)
 			return nil, normalizeTransportError(serr)
 		}
 	}
 	return resp, err
 }
 
-// canRetryWithin は、backoff 待機後も overall デッドライン内に次の試行を開始できるかを、
-// 注入 clock のタイムライン上で判定します（実時間・jitter に依存しない決定的判定）。
-func (c *client) canRetryWithin(overallDeadline time.Time, backoff time.Duration) bool {
-	return c.clk.Now().Add(backoff).Before(overallDeadline)
+// canRetryWithin は、backoff 待機後に期限より前に次の試行を開始できるかを判定します。
+func (c *client) canRetryWithin(deadline retryDeadline, backoff time.Duration) bool {
+	if !c.clk.Now().Add(backoff).Before(deadline.overall) {
+		return false
+	}
+	return deadline.caller.IsZero() || backoff < time.Until(deadline.caller)
+}
+
+func (c *client) sleepBeforeRetry(ctx context.Context, wait time.Duration) error {
+	if err := c.sleeper.Sleep(ctx, wait); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // attempt は、1 回の HTTP 試行を行います。

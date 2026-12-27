@@ -11,11 +11,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/internal/usecase/boundary/clock"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -560,6 +564,46 @@ func Test_client_doWithRetry(t *testing.T) {
 		return c, c.breakers.get(breakerDS, profile.Breaker)
 	}
 
+	// newRetryClient は、40 秒後の再試行を求める 503 を常に返す server へ送る client と、計測の記録器と、届いた要求の数を返します。
+	newRetryClient := func(
+		t *testing.T, sleeper clock.Sleeper, clk clock.Clock, profile Profile,
+	) (*client, *testkit.MetricRecorder, *atomic.Int32, string) {
+		t.Helper()
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Retry-After", "40")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+		rec := testkit.NewMetricRecorder(t)
+		hm, err := otelmetrics.NewHTTPClientMetrics(rec.MeterProvider())
+		require.NoError(t, err)
+		c, ok := New(
+			otelhttpclient.NewNoopHTTPClientTransport(t),
+			sleeper,
+			clk,
+			NewRegistry(map[Downstream]Profile{breakerDS: profile}),
+			hm,
+		).(*client)
+		require.True(t, ok)
+		return c, rec, &hits, srv.URL
+	}
+
+	retryingProfile := func() Profile {
+		profile := breakerProfile()
+		profile.MaxAttempts = 3
+		profile.RetryBudgetRatio = 1
+		return profile
+	}
+	initialTokens := retryBudgetInitialTokens + retryingProfile().RetryBudgetRatio
+
+	assertNoRetryCounted := func(t *testing.T, c *client, rec *testkit.MetricRecorder) {
+		t.Helper()
+		assert.InDelta(t, initialTokens, c.budget.tokens[breakerDS], 1e-9)
+		assert.NotContains(t, rec.Render(t), "httpclient.retries")
+	}
+
 	// newHangingServer は、応答せずに切断を待つ server と、要求が届くたびに値を流す channel を返します。
 	newHangingServer := func(t *testing.T) (*httptest.Server, <-chan struct{}) {
 		t.Helper()
@@ -574,6 +618,20 @@ func Test_client_doWithRetry(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("始めた retry の数だけ budget と計測が動く", func(t *testing.T) {
+			t.Parallel()
+
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c, rec, hits, url := newRetryClient(t, clk, clk, retryingProfile())
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, int32(3), hits.Load())
+			assert.InDelta(t, initialTokens-2*retryBudgetRetryCost, c.budget.tokens[breakerDS], 1e-9)
+			assert.Regexp(t, `httpclient\.retries .*\n  \{downstream=STRING:"breaker"\} value=2\n`, rec.Render(t))
+		})
 
 		t.Run("half-open のプローブを呼び出し元がキャンセルしても復旧せず次のプローブを通す", func(t *testing.T) {
 			t.Parallel()
@@ -644,6 +702,91 @@ func Test_client_doWithRetry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("待機中に中断された retry は budget と計測に残らない", func(t *testing.T) {
+			t.Parallel()
+
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled)
+			c, rec, hits, url := newRetryClient(t, sleeper, clocktestkit.NewStepClock(time.Now(), 0), retryingProfile())
+
+			resp, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, resp)
+			assert.Equal(t, int32(1), hits.Load())
+			assertNoRetryCounted(t, c, rec)
+		})
+
+		t.Run("待機が成功を返しても呼び出し元が終わっていれば retry しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(context.Context, time.Duration) error {
+					cancel()
+					return nil
+				})
+			c, rec, hits, url := newRetryClient(t, sleeper, clocktestkit.NewStepClock(time.Now(), 0), retryingProfile())
+
+			_, err := c.Do(ctx, NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, int32(1), hits.Load())
+			assertNoRetryCounted(t, c, rec)
+		})
+
+		t.Run("自分の失敗で breaker が開いた場合は budget と計測が動かない", func(t *testing.T) {
+			t.Parallel()
+
+			profile := retryingProfile()
+			profile.Breaker.MinRequests = 1
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c, rec, hits, url := newRetryClient(t, clk, clk, profile)
+
+			resp, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+			assert.Equal(t, int32(1), hits.Load())
+			assertNoRetryCounted(t, c, rec)
+		})
+
+		t.Run("呼び出し元の期限までに待機が終わらない場合は待たずに直前の応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			c, rec, hits, url := newRetryClient(t, sleeper, clocktestkit.NewStepClock(time.Unix(0, 0), 0), retryingProfile())
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			t.Cleanup(cancel)
+
+			resp, err := c.Do(ctx, NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+			assert.Equal(t, int32(1), hits.Load())
+			assertNoRetryCounted(t, c, rec)
+		})
+
+		t.Run("budget が尽きていれば待機せずに直前の応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			profile := retryingProfile()
+			profile.RetryBudgetRatio = 0
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			c, _, hits, url := newRetryClient(t, sleeper, clocktestkit.NewStepClock(time.Now(), 0), profile)
+			c.budget.tokens[breakerDS] = 0
+
+			resp, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, url))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.NotNil(t, resp)
+			assert.Equal(t, int32(1), hits.Load())
+		})
 
 		t.Run("PerAttemptTimeout の超過は breaker の失敗に数える", func(t *testing.T) {
 			t.Parallel()
@@ -849,7 +992,15 @@ func Test_client_canRetryWithin(t *testing.T) {
 		t.Run("backoff待機後も期限より前なら次の試行を許可する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, newFixedClockClient().canRetryWithin(base.Add(time.Second), 999*time.Millisecond))
+			assert.True(t, newFixedClockClient().canRetryWithin(retryDeadline{overall: base.Add(time.Second)}, 999*time.Millisecond))
+		})
+
+		t.Run("呼び出し元の期限は注入した時計ではなく実時刻で比べる", func(t *testing.T) {
+			t.Parallel()
+
+			deadline := retryDeadline{overall: base.Add(time.Hour), caller: time.Now().Add(time.Hour)}
+
+			assert.True(t, newFixedClockClient().canRetryWithin(deadline, time.Minute))
 		})
 	})
 
@@ -859,19 +1010,27 @@ func Test_client_canRetryWithin(t *testing.T) {
 		t.Run("backoff待機後が期限ちょうどなら次の試行を許可しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, newFixedClockClient().canRetryWithin(base.Add(time.Second), time.Second))
+			assert.False(t, newFixedClockClient().canRetryWithin(retryDeadline{overall: base.Add(time.Second)}, time.Second))
 		})
 
 		t.Run("backoff待機後が期限を超えるなら次の試行を許可しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, newFixedClockClient().canRetryWithin(base.Add(time.Second), 2*time.Second))
+			assert.False(t, newFixedClockClient().canRetryWithin(retryDeadline{overall: base.Add(time.Second)}, 2*time.Second))
 		})
 
 		t.Run("既に期限を過ぎている場合は待機なしでも次の試行を許可しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, newFixedClockClient().canRetryWithin(base.Add(-time.Second), 0))
+			assert.False(t, newFixedClockClient().canRetryWithin(retryDeadline{overall: base.Add(-time.Second)}, 0))
+		})
+
+		t.Run("backoff待機後が呼び出し元の期限を超えるなら次の試行を許可しない", func(t *testing.T) {
+			t.Parallel()
+
+			deadline := retryDeadline{overall: base.Add(time.Hour), caller: time.Now().Add(time.Minute)}
+
+			assert.False(t, newFixedClockClient().canRetryWithin(deadline, 2*time.Minute))
 		})
 	})
 }
