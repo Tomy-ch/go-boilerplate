@@ -1,5 +1,5 @@
 {
-  "baseCommit": "e39b69866ba88d9278956fc27afaac50cd82245d",
+  "baseCommit": "e39b69866ba8",
   "fixedVersions": {
     "go": "1.27.5",
     "pgx": "v5.13.0",
@@ -25,14 +25,14 @@
     {
       "id": "batch-error-metric-twice",
       "version": "pgx v5.13.0, otelpgx v0.14.0",
-      "status": "unverified",
-      "statement": "準備で失敗した Batch を閉じると、otelpgx のエラー数と時間の記録が 2 件になる。コードを読んだだけで、未確認"
+      "status": "confirmed",
+      "statement": "準備で失敗した Batch を閉じると、otelpgx のエラー数と時間の記録が 2 件になる。正しい動きではなく、この版の事実。M-12 で測った"
     },
     {
       "id": "copy-span-unfinished",
       "version": "pgx v5.13.0, otelpgx v0.14.0",
-      "status": "unverified",
-      "statement": "準備で失敗した COPY の span は終了しない。コードを読んだだけで、未確認"
+      "status": "confirmed",
+      "statement": "準備で失敗した COPY の span は終了せず、時間の記録も 0 件になる。正しい動きではなく、この版の事実。M-13 で測った"
     }
   ],
   "limits": [
