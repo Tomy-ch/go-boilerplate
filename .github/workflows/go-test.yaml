@@ -303,6 +303,48 @@ jobs:
           fi
           exit "$failed"
 
+      # Both streams stay on the runner; only failed test names and the recorded facts are printed.
+      - name: Run SQL audit PoC tests
+        id: auditpoc-test
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make go-test-auditpoc-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ] && [ -f tmp/auditpoc/go-test.json ]; then
+            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/auditpoc/go-test.json || true
+          fi
+          jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
+          exit 0
+
+      # The tests send this marker only over connections that keep statements out of the server log.
+      # The readiness line proves the log was readable, so an empty log cannot pass.
+      - name: Check the database log for the audit PoC marker
+        if: always()
+        shell: bash
+        env:
+          TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
+          DB_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          if [ "${TEST_CODE-}" != "0" ]; then
+            echo "SQL audit PoC tests: failed (exit '${TEST_CODE-}')"
+            exit 1
+          fi
+          log="$RUNNER_TEMP/database.log"
+          docker logs "$DB_CONTAINER" > "$log" 2>&1
+          if ! grep -q 'database system is ready to accept connections' "$log"; then
+            echo "SQL audit PoC: the database log could not be read"
+            exit 1
+          fi
+          if hits="$(grep -c 'auditpoc-marker' "$log")"; then
+            echo "SQL audit PoC: the marker reached the database log ($hits lines)"
+            exit 1
+          fi
+          echo "SQL audit PoC: the marker is absent from the database log"
+
       # always() rather than the implicit `success() &&`: the DB setup steps run before the tests, so
       # an earlier step failing outright is an ordinary path here, not only a cut-off. Skipping would
       # answer it with the action's cut-off notice, which names no cause.
