@@ -1,30 +1,41 @@
 package driver
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/config"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 	t.Parallel()
 
 	const settingQuery = "SELECT setting, source FROM pg_settings WHERE name = $1"
 
-	openDB := func(t *testing.T, statementTimeout, lockTimeout time.Duration) DatabaseDriver {
+	newCfg := func(t *testing.T, statementTimeout, lockTimeout time.Duration) config.Config {
 		t.Helper()
 
-		cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		return config.MockConfigForTest(t, func(in *config.Loader) {
 			in.Database.Host = "localhost"
 			in.Database.StatementTimeout = statementTimeout
 			in.Database.LockTimeout = lockTimeout
 			in.DBConnection.MaxConns = 1
 			in.DBConnection.MinConns = 0
 		})
+	}
+
+	openDB := func(t *testing.T, cfg config.Config) DatabaseDriver {
+		t.Helper()
+
 		db, err := NewDB(
 			config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg),
 		)
@@ -33,7 +44,7 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 		return db
 	}
 
-	readSetting := func(t *testing.T, db DBTX, name string) (string, string) {
+	readSetting := func(t *testing.T, db rowQuerier, name string) (string, string) {
 		t.Helper()
 
 		var setting, source string
@@ -47,12 +58,14 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 		t.Run("正の値は接続の直後とトランザクションの中で効く", func(t *testing.T) {
 			t.Parallel()
 
-			db := openDB(t, 7*time.Second, 3*time.Second)
+			db := openDB(t, newCfg(t, 7*time.Second, 3*time.Second))
 
-			statement, _ := readSetting(t, db, "statement_timeout")
-			lock, _ := readSetting(t, db, "lock_timeout")
+			statement, statementSource := readSetting(t, db, "statement_timeout")
+			lock, lockSource := readSetting(t, db, "lock_timeout")
 			assert.Equal(t, "7000", statement)
 			assert.Equal(t, "3000", lock)
+			assert.Equal(t, "client", statementSource)
+			assert.Equal(t, "client", lockSource)
 
 			tx, err := db.Begin(t.Context())
 			require.NoError(t, err)
@@ -64,15 +77,23 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 			assert.Equal(t, "3000", lock)
 		})
 
-		t.Run("0 は接続から値を送らず、DB の側の既定に従う", func(t *testing.T) {
+		t.Run("0 は上限を指定しない接続と同じ値と設定元になる", func(t *testing.T) {
 			t.Parallel()
 
-			db := openDB(t, 0, 0)
+			cfg := newCfg(t, 0, 0)
+			db := openDB(t, cfg)
 
-			_, statementSource := readSetting(t, db, "statement_timeout")
-			_, lockSource := readSetting(t, db, "lock_timeout")
-			assert.NotEqual(t, "client", statementSource)
-			assert.NotEqual(t, "client", lockSource)
+			dsn := DSNWithTimeZoneString(config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg))
+			plain, err := pgx.Connect(t.Context(), dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, plain.Close(context.WithoutCancel(t.Context()))) })
+
+			for _, name := range []string{"statement_timeout", "lock_timeout"} {
+				wantSetting, wantSource := readSetting(t, plain, name)
+				setting, source := readSetting(t, db, name)
+				assert.Equal(t, wantSetting, setting, name)
+				assert.Equal(t, wantSource, source, name)
+			}
 		})
 	})
 }

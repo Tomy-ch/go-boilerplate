@@ -110,7 +110,7 @@ var (
 		errInvalidConfig,
 		fmt.Sprintf("invalid database port range, must be between %d and %d", MinPort, MaxPort),
 	)
-	// ErrInvalidDBName は、データベース名が空か、接続文字列に使う文字を含むことを示すエラーです。
+	// ErrInvalidDBName は、データベース名が空か、'/'・'@'・'=' のどれかを含むことを示すエラーです。
 	ErrInvalidDBName = xerrors.Wrap(
 		errInvalidConfig,
 		"invalid database name, DB_NAME must not be empty or contain '/', '@' or '='",
