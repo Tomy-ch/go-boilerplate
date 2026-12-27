@@ -21,6 +21,7 @@ type (
 	// table は、生成された 1 つの DAO です。columns の鍵は DB の列名です。
 	table struct {
 		name    string
+		model   *types.Struct
 		columns map[string]*column
 	}
 
@@ -89,6 +90,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	for f := range structOf(dao).Fields() {
 		vars[f.Name()] = f
 	}
+	t.model = model
 	for i := range model.NumFields() {
 		f := model.Field(i)
 		name, db := gormTag(model.Tag(i))

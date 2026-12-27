@@ -126,6 +126,21 @@ func (c *checker) columnNames(e ast.Expr, t *table) {
 	}
 }
 
+// returning は、Returning の受け取り先が t のモデルで、名前が t の列であることを調べます。
+func (c *checker) returning(args []ast.Expr, t *table) {
+	c.walkAll(args[:1])
+	if t == nil {
+		return
+	}
+	p, ok := types.Unalias(c.typeOf(args[0])).(*types.Pointer)
+	if !ok || p.Elem().Underlying() != types.Type(t.model) {
+		c.report(args[0].Pos(), ruleValueType, t.name+" のモデルでない: "+types.ExprString(args[0]))
+	}
+	for _, name := range args[1:] {
+		c.named(name, t)
+	}
+}
+
 // named は、e の文字列が指す t の列を返します。
 func (c *checker) named(e ast.Expr, t *table) *column {
 	if t == nil {

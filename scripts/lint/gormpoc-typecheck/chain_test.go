@@ -111,6 +111,7 @@ func Test_checker_step(t *testing.T) {
 				{`o.WithContext(ctx).Join(p, p.ID.EqCol(o.MessageID))`, ""},
 				{`o.WithContext(ctx).Clauses(clause.Returning{})`, ""},
 				{`o.WithContext(ctx).Limit(1)`, ""},
+				{`o.WithContext(ctx).Returning(row, "id")`, ""},
 				{`o.WithContext(ctx).Create(row)`, ""},
 				{`o.WithContext(ctx).Select(o.ID.Desc())`, "position"},
 				{`o.WithContext(ctx).Omit(o.ALL)`, "position"},

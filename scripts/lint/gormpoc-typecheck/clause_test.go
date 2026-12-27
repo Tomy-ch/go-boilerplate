@@ -167,6 +167,24 @@ func Test_checker_columnNames(t *testing.T) {
 	})
 }
 
+func Test_checker_returning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ表のモデルと列だけを通す", func(t *testing.T) {
+			t.Parallel()
+			assertRules(t, func(c *checker, e ast.Expr) { c.returning(callOf(t, e).Args, outboxOf(t, c)) }, []ruled{
+				{`o.Returning(row, "id", "attempts")`, ""},
+				{`o.Returning(*row, "id")`, "value-type"},
+				{`o.Returning(&model.Product{}, "id")`, "value-type"},
+				{`o.Returning(o, name)`, "position value-type column"},
+			})
+		})
+	})
+}
+
 func Test_checker_named(t *testing.T) {
 	t.Parallel()
 

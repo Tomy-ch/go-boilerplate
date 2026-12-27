@@ -80,6 +80,8 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		c.join(call.Args)
 	case "Clauses":
 		each(func(e ast.Expr) { c.clause(e, t) })
+	case "Returning":
+		c.returning(call.Args, t)
 	case "UpdateSimple":
 		c.notEmpty(call, name)
 		each(func(e ast.Expr) { c.assignment(e, t) })

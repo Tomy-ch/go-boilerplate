@@ -84,10 +84,8 @@ func checkUnits(units []*unit, query string, names []string) ([]violation, error
 			out = append(out, vs...)
 		}
 	}
-	for _, name := range names {
-		if found[name] != 1 {
-			return nil, xerrors.Wrap(errFileCount, name)
-		}
+	if i := slices.IndexFunc(names, func(name string) bool { return found[name] != 1 }); i >= 0 {
+		return nil, xerrors.Wrap(errFileCount, names[i])
 	}
 	slices.SortFunc(out, func(a, b violation) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
@@ -145,21 +143,15 @@ func (u *unit) belongs(t types.Type, paths []string) bool {
 		if t.Obj().Pkg() != nil && slices.Contains(paths, t.Obj().Pkg().Path()) {
 			return true
 		}
-		for arg := range t.TypeArgs().Types() {
-			if u.belongs(arg, paths) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(slices.Collect(t.TypeArgs().Types()),
+			func(arg types.Type) bool { return u.belongs(arg, paths) })
 	case *types.Map:
 		return u.belongs(t.Key(), paths) || u.belongs(t.Elem(), paths)
 	case interface{ Elem() types.Type }:
 		return u.belongs(t.Elem(), paths)
 	case *types.Tuple:
-		for v := range t.Variables() {
-			if u.belongs(v.Type(), paths) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(slices.Collect(t.Variables()),
+			func(v *types.Var) bool { return u.belongs(v.Type(), paths) })
 	}
 	return false
 }
