@@ -1,7 +1,12 @@
 package dynamodb
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +45,78 @@ func missingStore(t *testing.T) *store {
 
 	return &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
 }
+
+type scanStep struct {
+	wantStart string
+	body      string
+	before    func()
+}
+
+// scriptedScan は、Scan の応答を台本の順に返す HTTP クライアントです。
+type scriptedScan struct {
+	t     *testing.T
+	steps []scanStep
+	calls int
+}
+
+func (s *scriptedScan) Do(req *http.Request) (*http.Response, error) {
+	s.calls++
+	if s.calls > len(s.steps) {
+		s.t.Errorf("台本に無い %d 回目の Scan", s.calls)
+
+		return nil, io.ErrUnexpectedEOF
+	}
+
+	step := s.steps[s.calls-1]
+	if step.before != nil {
+		step.before()
+	}
+
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+
+	var in struct {
+		ExclusiveStartKey map[string]struct{ S string }
+	}
+	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+		return nil, err
+	}
+
+	assert.Equal(s.t, step.wantStart, in.ExclusiveStartKey[attrInstanceID].S)
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/x-amz-json-1.0"}},
+		Body:       io.NopCloser(strings.NewReader(step.body)),
+		Request:    req,
+	}, nil
+}
+
+func scriptedStore(t *testing.T, steps ...scanStep) (*store, *scriptedScan) {
+	t.Helper()
+
+	script := &scriptedScan{t: t, steps: steps}
+	c, err := dynamodbclient.New(t.Context(), dynamodbclient.Config{
+		Endpoint: "http://dynamodb.invalid", Region: "us-east-1",
+		AccessKeyID: "dummy", SecretAccessKey: "dummy", HTTPClient: script,
+	})
+	require.NoError(t, err)
+
+	return &store{c: c, table: "scripted", tracer: observability.NewNoopTracerFactory(t).Infra()}, script
+}
+
+// scanPage は、id の lease を 1 件持つ Scan の応答です。lastKey は LastEvaluatedKey の JSON で、空なら最後のページです。
+func scanPage(id, lastKey string) string {
+	page := `{"Items":[{"instance_id":{"S":"` + id + `"},"heartbeat_at":{"N":"1"},"expires_at":{"N":"2"}}]`
+	if lastKey != "" {
+		page += `,"LastEvaluatedKey":` + lastKey
+	}
+
+	return page + "}"
+}
+
+func instanceKey(id string) string { return `{"instance_id":{"S":"` + id + `"}}` }
 
 // claimAt は、asOf 時点で id の回収を owner が引き受ける要求です（expiry + margin を過ぎたものだけ）。
 func claimAt(id realtime.InstanceID, owner string, asOf time.Time) realtime.CleanupClaim {
@@ -176,10 +253,90 @@ func Test_store_ListExpired(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, expired)
 		})
+
+		t.Run("続きのページを空の位置まで辿り、該当の無いページがあっても止まらない", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{wantStart: "i-1", body: `{"Items":[],"LastEvaluatedKey":` + instanceKey("i-2") + `}`},
+				scanStep{wantStart: "i-2", body: scanPage("i-3", "")},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, realtime.InstanceID("i-1"), got[0].InstanceID)
+			assert.Equal(t, realtime.InstanceID("i-3"), got[1].InstanceID)
+			assert.Equal(t, 3, script.calls)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("続きの位置が同じままなら、途中までの lease を返さずに止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{wantStart: "i-1", body: scanPage("i-1", instanceKey("i-1"))},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 2, script.calls)
+		})
+
+		t.Run("続きの位置が前に使った位置へ戻っても止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{wantStart: "i-1", body: scanPage("i-2", instanceKey("i-2"))},
+				scanStep{wantStart: "i-2", body: scanPage("i-1", instanceKey("i-1"))},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 3, script.calls)
+		})
+
+		t.Run("続きの位置を読めなければ止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{body: scanPage("i-1", `{"instance_id":{"N":"1"}}`)},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 1, script.calls)
+		})
+
+		t.Run("続きを読む間に取り消されたら ErrCanceled で、進まない場合とは区別できる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			s, script := scriptedStore(t,
+				scanStep{body: scanPage("i-1", instanceKey("i-1"))},
+				scanStep{wantStart: "i-1", before: cancel},
+			)
+
+			got, err := s.ListExpired(ctx, now)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, errListingStalled)
+			assert.Nil(t, got)
+			assert.Equal(t, 2, script.calls)
+		})
 
 		t.Run("table が無ければ ErrUnavailable", func(t *testing.T) {
 			t.Parallel()

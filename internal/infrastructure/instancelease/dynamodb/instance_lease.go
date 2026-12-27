@@ -19,6 +19,8 @@ import (
 // itemKind は、item の形が崩れていたときのエラー文に載せる種類です。
 const itemKind = "instance lease"
 
+var errListingStalled = xerrors.New("listing did not advance")
+
 // store は、realtime.InstanceLeaseStore の DynamoDB 実装です。時刻は比較を条件式で行うため
 // epoch ナノ秒（N）で持ちます。
 type store struct {
@@ -70,7 +72,7 @@ func (s *store) Delete(ctx context.Context, id realtime.InstanceID) error {
 	return nil
 }
 
-// ListExpired は、asOf 時点で期限切れの lease を返します。instance の数は小さいので Scan で足ります。
+// ListExpired は、asOf より前に期限を迎えた lease を返します。列挙に失敗したら、途中までの lease は返しません。
 func (s *store) ListExpired(ctx context.Context, asOf time.Time) ([]realtime.InstanceLease, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -79,6 +81,8 @@ func (s *store) ListExpired(ctx context.Context, asOf time.Time) ([]realtime.Ins
 		leases []realtime.InstanceLease
 		start  map[string]types.AttributeValue
 	)
+
+	seen := make(map[string]struct{})
 
 	for {
 		out, err := s.c.Scan(ctx, &dynamodb.ScanInput{
@@ -105,6 +109,12 @@ func (s *store) ListExpired(ctx context.Context, asOf time.Time) ([]realtime.Ins
 			return leases, nil
 		}
 
+		next := dynamodbclient.StringAttr(out.LastEvaluatedKey, attrInstanceID)
+		if _, repeated := seen[next]; repeated || next == "" {
+			return nil, xerrors.Join(apperror.ErrUnavailable, xerrors.Wrap(errListingStalled, "list expired leases"))
+		}
+
+		seen[next] = struct{}{}
 		start = out.LastEvaluatedKey
 	}
 }
