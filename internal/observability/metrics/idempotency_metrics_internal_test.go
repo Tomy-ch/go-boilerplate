@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newRecordedIdempotency は、計上した点を読み出せる IdempotencyMetrics を返します。
 func newRecordedIdempotency(t *testing.T) (*IdempotencyMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 

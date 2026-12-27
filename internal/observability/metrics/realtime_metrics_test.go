@@ -34,7 +34,6 @@ func (failingUpDownMeter) Int64UpDownCounter(
 	return nil, errMeter
 }
 
-// newRecordedRealtimeMetrics は、計上した点を読み出せる RealtimeMetrics を返します。
 func newRecordedRealtimeMetrics(t *testing.T) (*metrics.RealtimeMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 
@@ -205,7 +204,6 @@ func TestRealtimeMetrics_ConnectionClosed(t *testing.T) {
 
 			rm, rec := newRecordedRealtimeMetrics(t)
 
-			// 載せた分を外したら索引の数はゼロに戻る。
 			rm.ConnectionRegistered(context.Background())
 			rm.ConnectionClosed(context.Background(), "slow_client", 250)
 
@@ -438,10 +436,12 @@ func TestRealtimeMetrics_RecoveryExecuted(t *testing.T) {
 
 			rm, rec := newRecordedRealtimeMetrics(t)
 
+			rm.RecoveryExecuted(context.Background(), "ok")
 			rm.RecoveryExecuted(context.Background(), "error")
 
 			assert.Equal(t, `realtime.recovery.executions
   {result=STRING:"error"} value=1
+  {result=STRING:"ok"} value=1
 `, metrics.RenderPoints(t, rec))
 		})
 	})

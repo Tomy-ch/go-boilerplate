@@ -56,7 +56,6 @@ func TestNewIdempotencyMetrics(t *testing.T) {
 	})
 }
 
-// newRecordedIdempotencyMetrics は、計上した点を読み出せる IdempotencyMetrics を返します。
 func newRecordedIdempotencyMetrics(t *testing.T) (*metrics.IdempotencyMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 

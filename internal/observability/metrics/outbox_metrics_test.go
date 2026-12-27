@@ -68,7 +68,6 @@ func TestNewOutboxMetrics(t *testing.T) {
 	})
 }
 
-// newRecordedOutboxMetrics は、計上した点を読み出せる OutboxMetrics を返します。
 func newRecordedOutboxMetrics(t *testing.T) (*metrics.OutboxMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 
@@ -136,7 +135,6 @@ func TestOutboxMetrics_SetLagSeconds(t *testing.T) {
 
 			om, rec := newRecordedOutboxMetrics(t)
 
-			// pending 無しは 0 を記録する運用のため、直近値へ落ちることを固定する。
 			om.SetLagSeconds(context.Background(), "http", 42)
 			om.SetLagSeconds(context.Background(), "http", 0)
 
@@ -189,6 +187,20 @@ func TestOutboxMetrics_SetBlockedStreams(t *testing.T) {
 
 			assert.Equal(t, `outbox.blocked_streams
   {channel=STRING:"realtime"} value=0
+`, metrics.RenderPoints(t, rec))
+		})
+
+		t.Run("チャネルごとに独立した系列として記録する", func(t *testing.T) {
+			t.Parallel()
+
+			om, rec := newRecordedOutboxMetrics(t)
+
+			om.SetBlockedStreams(context.Background(), "http", 1)
+			om.SetBlockedStreams(context.Background(), "realtime", 2)
+
+			assert.Equal(t, `outbox.blocked_streams
+  {channel=STRING:"http"} value=1
+  {channel=STRING:"realtime"} value=2
 `, metrics.RenderPoints(t, rec))
 		})
 	})

@@ -138,7 +138,6 @@ func TestNewWorkerMetrics(t *testing.T) {
 	})
 }
 
-// newRecordedWorkerMetrics は、計上した点を読み出せる WorkerMetrics を返します。
 func newRecordedWorkerMetrics(t *testing.T) (*metrics.WorkerMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 

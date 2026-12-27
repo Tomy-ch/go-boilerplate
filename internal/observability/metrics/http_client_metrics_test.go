@@ -66,7 +66,6 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 	})
 }
 
-// newRecordedHTTPClientMetrics は、計上した点を読み出せる HTTPClientMetrics を返します。
 func newRecordedHTTPClientMetrics(t *testing.T) (*metrics.HTTPClientMetrics, *testkit.MetricRecorder) {
 	t.Helper()
 

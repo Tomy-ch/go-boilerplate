@@ -1,22 +1,51 @@
 package metrics
 
 import (
+	"context"
 	"regexp"
 	"testing"
 
 	"go-boilerplate/internal/observability/testkit"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// metricHeaderRe は、描画の見出しから計装名を捕捉します。
 var metricHeaderRe = regexp.MustCompile(`(?m)^\S+ (\S+) .*$`)
 
-// histogramBucketsRe は、histogram の点に付く境界と区間ごとの件数を捕捉します。
-var histogramBucketsRe = regexp.MustCompile(` (?:bounds|buckets)=\[[^\]]*\]`)
+var histogramPointRe = regexp.MustCompile(
+	`(?m)^(  \{.*\} count=\d+) bounds=\[[^\]]*\] (sum=\S+ min=\S+ max=\S+) buckets=\[[^\]]*\]$`,
+)
 
-// RenderPoints は、計上した点だけを、計装名とその下の点の並びで返します。
-// 単位・説明・種類・区間は、期待値のファイルと比べる試験が固定します。
+// RenderPoints は、計上した点を、計装名とその下の属性・値の並びで返します。
+// 種類・単位・説明と histogram の区間は含みません。
 func RenderPoints(t *testing.T, rec *testkit.MetricRecorder) string {
 	t.Helper()
 
-	return histogramBucketsRe.ReplaceAllString(metricHeaderRe.ReplaceAllString(rec.Render(t), "$1"), "")
+	return histogramPointRe.ReplaceAllString(metricHeaderRe.ReplaceAllString(rec.Render(t), "$1"), "$1 $2")
+}
+
+func TestRenderPoints(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区間に似た文字列が属性の値にあっても、値はそのまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			hm.RecordRetry(context.Background(), "outbox bounds=[1] buckets=[2]")
+			hm.RecordLatencyMs(context.Background(), "outbox bounds=[1] buckets=[2]", 12.5)
+
+			assert.Equal(t, `httpclient.request_latency_ms
+  {downstream=STRING:"outbox bounds=[1] buckets=[2]"} count=1 sum=12.5 min=12.5 max=12.5
+httpclient.retries
+  {downstream=STRING:"outbox bounds=[1] buckets=[2]"} value=1
+`, RenderPoints(t, rec))
+		})
+	})
 }
