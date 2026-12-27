@@ -47,8 +47,8 @@ including added and missing files.
 - `Query.Transaction` and `Query.Begin` are never called. The Manager is the only owner of a transaction;
   the measurements that let GORM open one are negative cases and say so in their names.
 - A `*gorm.DB` taken from the Manager is valid only inside the `Do` attempt that provided it.
-- `pg_dao_test.go` and `pg_clause_test.go` are the only files that use `gen/pg/query`, and only in the forms
-  `scripts/lint/gormpoc-typecheck` allows. What it cannot see is listed by the `PG-N06` cases.
+- `pg_dao_test.go` and `pg_clause_test.go` are the only measurements that use `gen/pg/query`, and only in the forms
+  `scripts/lint/gormpoc-typecheck` allows. The samples in `txpoc/testdata/pgneg/` use it to show what the build and the check stop. What it cannot see is listed by the `PG-N06` cases.
 - Each measurement, and each generation of `gen/pg/`, creates its own schema, `txpoc_<random>`, and drops exactly that schema. A process
   killed midway leaves its schema behind. The name is random, so later runs do not collide with it. List
   leftovers with `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` and drop them by hand

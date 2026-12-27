@@ -4,6 +4,7 @@
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
 .PHONY: gormpoc-typecheck-ci ## CI用: PostgreSQL 固有機能の PoC の DAO の書き方を型まで調べ、負例のビルドと検査の結果を実測テストの前に書く
+.PHONY: gormpoc-typecheck-cover-ci ## CI用: DAO の書き方の検査だけのカバレッジが、scripts の下限以上かを検証
 .PHONY: go-test-pgpoc-ci ## CI用: PostgreSQL 固有機能の PoC の実測テストを実行
 .PHONY: pgpoc-verify-ci ## CI用: PostgreSQL 固有機能の PoC の記録を期待値と照合し、区分を付けた JSON を書く
 
@@ -53,7 +54,7 @@ TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
 gormpoc-typecheck-ci:
 	@mkdir -p $(dir $(PGPOC_BUILD_DIR)) && mkdir $(PGPOC_BUILD_DIR) $(PGPOC_BUILD_DIR)/dropped
 	go list -race -export -deps -test -json ./$(TYPECHECK_DAO) > $(PGPOC_BUILD_DIR)/dao.json
-	go list -test -json ./... > $(PGPOC_BUILD_DIR)/imports.json
+	go list -race -test -json ./... > $(PGPOC_BUILD_DIR)/imports.json
 	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
 	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
 		$(PGPOC_BUILD_DIR)/neg.json > $(PGPOC_BUILD_DIR)/neg-noexport.json
@@ -71,9 +72,10 @@ gormpoc-typecheck-ci:
 	-@$(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg-noexport.json \
 		-target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/nooperation \
 		-out $(PGPOC_BUILD_DIR)/load-error.json -files dao.go
-	-@go build -json ./$(TYPECHECK_NEG)/n01/... ./$(TYPECHECK_NEG)/n02 > $(PGPOC_BUILD_DIR)/build.json
-	cat $(TYPECHECK_DAO)/testdata/pg/schema.sql $(TYPECHECK_DAO)/testdata/pg/drop_column.sql > $(PGPOC_BUILD_DIR)/dropped/schema.sql
-	GORMPOC_PG_DDL=$(PGPOC_BUILD_DIR)/dropped/schema.sql GORMPOC_PG_OUT=$(PGPOC_BUILD_DIR)/dropped go run ./scripts/app/gormgen
+	go list -export -f '{{.ImportPath}} {{.Export}}' ./$(TYPECHECK_NEG)/n01/control ./$(TYPECHECK_NEG)/n02 \
+		> $(PGPOC_BUILD_DIR)/controls.txt
+	-@go build -json ./$(TYPECHECK_NEG)/n01/... > $(PGPOC_BUILD_DIR)/build.json
+	GORMPOC_PG_DROPPED_OUT=$(PGPOC_BUILD_DIR)/dropped go run ./scripts/app/gormgen
 	perl -pi -e 's{$(TYPECHECK_MODULE)/\Q$(PGPOC_BUILD_DIR)\E/dropped/}{$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/}' \
 		$(PGPOC_BUILD_DIR)/dropped/query/*.go
 	jq -n --arg gen "$(CURDIR)/$(TYPECHECK_GEN)/pg/" --arg out "$(abspath $(PGPOC_BUILD_DIR))/dropped/" \
@@ -83,6 +85,12 @@ gormpoc-typecheck-ci:
 	$(TYPECHECK_PG_CMD) -imports $(PGPOC_BUILD_DIR)/imports.json \
 		-list $(PGPOC_BUILD_DIR)/dao.json -target $(TYPECHECK_MODULE)/$(TYPECHECK_DAO) \
 		-out $(PGPOC_BUILD_DIR)/dao-files.json -files pg_dao_test.go,pg_clause_test.go
+
+# scripts 全体の合計では、この検査だけの低下が隠れる。
+gormpoc-typecheck-cover-ci:
+	@mkdir -p $(dir $(PGPOC_BUILD_DIR))
+	go test ./scripts/lint/gormpoc-typecheck -count=1 -covermode=atomic -coverprofile=$(PGPOC_BUILD_DIR)-coverage.out
+	go run ./scripts/lint/cover-gate -profile $(PGPOC_BUILD_DIR)-coverage.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
 
 go-test-pgpoc-ci:
 	@rm -rf $(PGPOC_RAW_DIR) && mkdir -p $(PGPOC_RAW_DIR) $(dir $(PGPOC_TEST_LOG))

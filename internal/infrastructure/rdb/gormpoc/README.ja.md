@@ -50,8 +50,8 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 - `Query.Transaction` と `Query.Begin` は呼ばない。tx の所有者は Manager だけ。GORM に tx を開かせる実測は負の
   ケースで、名前にそう書いてある。
 - Manager から受け取った `*gorm.DB` は、それを渡した `Do` の試行の中でだけ有効。
-- `gen/pg/query` を使うのは `pg_dao_test.go` と `pg_clause_test.go` だけで、`scripts/lint/gormpoc-typecheck` が許す形に
-  限る。この検査が見つけられないものは、`PG-N06` のケースに挙げてある。
+- 実測で `gen/pg/query` を使うのは `pg_dao_test.go` と `pg_clause_test.go` だけで、`scripts/lint/gormpoc-typecheck` が許す形に
+  限る。`txpoc/testdata/pgneg/` の見本は、ビルドと検査が何を止めるかを示すために使う。この検査が見つけられないものは、`PG-N06` のケースに挙げてある。
 - 実測と `gen/pg/` の生成は、それぞれ専用のスキーマ `txpoc_<乱数>` を作り、そのスキーマだけを削除する。途中で強制終了したプロセスはスキーマを
   残す。名前は乱数なので、後の実行とは衝突しない。残ったものは
   `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` で一覧し、試験が動いていないことを確かめてから
