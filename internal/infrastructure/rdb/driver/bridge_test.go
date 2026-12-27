@@ -123,7 +123,9 @@ func requireRefusedUnsent(ctx context.Context, t *testing.T, f *bridgeFixture, w
 	assert.Equal(t, before, f.sent.started.Load())
 }
 
-func finishes(run func()) bool {
+// finishes は、run が期限の中で終わったかを返します。終わらなければ tx を取り消して終わらせ、
+// それでも終わらなければ、後始末も止まるので試験のプロセスごと終わらせます。
+func (f *bridgeFixture) finishes(run func()) bool {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -133,7 +135,28 @@ func finishes(run func()) bool {
 	case <-done:
 		return true
 	case <-time.After(bridgeWait):
+	}
+	f.bridge.cancelTx()
+	select {
+	case <-done:
 		return false
+	case <-time.After(bridgeWait):
+		panic("取り消しても終わらない")
+	}
+}
+
+// endWaits は、End が実行中の呼び出しを待ち始めれば true、待たずに終われば false を返します。
+func endWaits(b *Bridge, ended <-chan struct{}) bool {
+	for {
+		select {
+		case <-ended:
+			return false
+		case <-time.After(time.Millisecond):
+		}
+		if !b.mu.TryRLock() {
+			return true
+		}
+		b.mu.RUnlock()
 	}
 }
 
@@ -141,7 +164,7 @@ func requireReleased(t *testing.T, f *bridgeFixture) {
 	t.Helper()
 
 	require.ErrorIs(t, f.txErr(), context.Canceled)
-	require.True(t, finishes(func() { _ = f.conn.Close() }))
+	require.True(t, f.finishes(func() { _ = f.conn.Close() }))
 	require.ErrorIs(t, f.conn.PingContext(context.Background()), sql.ErrConnDone)
 	require.Eventually(t, func() bool { return f.db.Stats().AcquiredConns() == 0 }, bridgeWait, 10*time.Millisecond)
 }
@@ -177,30 +200,34 @@ func TestBridge_End(t *testing.T) {
 
 			f := openTracedBridge(t)
 			entered, release := make(chan struct{}), make(chan struct{})
-			executed, ended := make(chan error, 1), make(chan struct{})
-			go func() {
-				_, err := f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
-					close(entered)
-					<-release
-					return nil
-				}})
-				executed <- err
-			}()
-			<-entered
-			go func() {
-				defer close(ended)
-				f.bridge.End()
-			}()
-			returnedEarly := false
-			select {
-			case <-ended:
-				returnedEarly = true
-			case <-time.After(100 * time.Millisecond):
-			}
-			close(release)
-			require.NoError(t, <-executed)
-			<-ended
-			assert.False(t, returnedEarly)
+			var execErr error
+			waited := false
+			require.True(t, f.finishes(func() {
+				executed, ended := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(executed)
+					_, execErr = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
+						close(entered)
+						<-release
+						return nil
+					}})
+				}()
+				select {
+				case <-entered:
+				case <-executed:
+					return
+				}
+				go func() {
+					defer close(ended)
+					f.bridge.End()
+				}()
+				waited = endWaits(f.bridge, ended)
+				close(release)
+				<-executed
+				<-ended
+			}))
+			require.NoError(t, execErr)
+			assert.True(t, waited)
 			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
 			require.NoError(t, f.tx.Commit())
 		})
@@ -323,7 +350,7 @@ func TestBridge_use(t *testing.T) {
 
 			f := openTracedBridge(t)
 			var got any
-			require.True(t, finishes(func() {
+			require.True(t, f.finishes(func() {
 				defer func() { got = recover() }()
 				_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error { panic("injected") }})
 			}))
@@ -336,7 +363,7 @@ func TestBridge_use(t *testing.T) {
 
 			f := openTracedBridge(t)
 			reached, returned := false, false
-			require.True(t, finishes(func() {
+			require.True(t, f.finishes(func() {
 				_, _ = f.bridge.Exec(context.Background(), "SELECT $1::text", injectedArg{func() error {
 					reached = true
 					runtime.Goexit()
@@ -354,12 +381,22 @@ func TestBridge_use(t *testing.T) {
 
 			f := openTracedBridge(t)
 			var err error
-			require.True(t, finishes(func() {
+			require.True(t, f.finishes(func() {
 				_, err = f.bridge.Exec(context.Background(), "SELECT $1::text",
 					injectedArg{func() error { return sqldriver.ErrBadConn }})
 			}))
 			require.ErrorIs(t, err, sqldriver.ErrBadConn)
+			assert.True(t, f.bridge.aborted)
 			requireReleased(t, f)
+		})
+
+		t.Run("異常で抜けた後は、取り消しが届く前でも SQL を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			f.bridge.aborted = true
+			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
+			require.NoError(t, f.tx.Commit())
 		})
 
 		t.Run("ふつうのエラーでは tx を取り消さず、続けて使える", func(t *testing.T) {
@@ -384,7 +421,7 @@ func TestBridge_use(t *testing.T) {
 			rows.Close()
 			requirePgCode(t, rows.Err(), pgErrAdminShutdown)
 
-			require.True(t, finishes(func() {
+			require.True(t, f.finishes(func() {
 				_ = f.tx.Rollback()
 				_ = f.conn.Close()
 			}))
@@ -493,6 +530,8 @@ func Test_usablePgxConn(t *testing.T) {
 			_, err := f.bridge.Exec(context.Background(), "SELECT pg_terminate_backend(pg_backend_pid())")
 			requirePgCode(t, err, pgErrAdminShutdown)
 			requireRefusedUnsent(context.Background(), t, f, pgconn.ErrConnClosed)
+			_, err = f.bridge.Exec(context.Background(), "SELECT 1")
+			assert.True(t, pgconn.SafeToRetry(err))
 		})
 
 		t.Run("終わりを告げ忘れても、確定した後の接続では SQL を送らない", func(t *testing.T) {

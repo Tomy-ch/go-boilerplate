@@ -36,7 +36,19 @@ type Bridge struct {
 
 	mu    sync.RWMutex
 	ended bool
+
+	aborted bool
 }
+
+// closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
+type closedConnError struct{}
+
+func (closedConnError) Error() string { return pgconn.ErrConnClosed.Error() }
+
+func (closedConnError) Unwrap() error { return pgconn.ErrConnClosed }
+
+// SafeToRetry は、常に true を返します。
+func (closedConnError) SafeToRetry() bool { return true }
 
 // NewBridge は、conn で開いている tx の橋渡しを返します。
 // cancelTx には、その tx の BeginTx に渡した ctx を取り消す関数を渡します。
@@ -50,7 +62,7 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 }
 
 // End は、橋渡しを終わらせます。実行中の呼び出しが終わるのを待ち、その後の呼び出しは ErrBridgeEnded を返します。
-// COMMIT か ROLLBACK の前に呼びます。
+// COMMIT か ROLLBACK の前に呼びます。引数の変換やトレーサーから呼ぶと、戻りません。
 func (b *Bridge) End() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -94,8 +106,12 @@ func (b *Bridge) QueryRow(ctx context.Context, query string, args ...any) pgx.Ro
 
 // use は、panic か Goexit で抜けるときと driver.ErrBadConn を返すときに、先に tx を取り消します。
 // Raw はその後に接続を閉じ、閉じる処理は tx の終わりを待つためです。
+// 接続のロックを待っていた別の呼び出しは、取り消しが届く前に続くことがあるので、aborted で断ります。
 // run の間は接続のロックを持っているので、引数の変換やトレーサーから同じ tx を使うと、戻りません。
 func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.ended {
@@ -105,9 +121,14 @@ func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
 		finished := false
 		defer func() {
 			if !finished || xerrors.Is(err, sqldriver.ErrBadConn) {
+				b.aborted = true
 				b.cancelTx()
 			}
 		}()
+		if b.aborted {
+			finished = true
+			return ErrBridgeEnded
+		}
 		c, err := usablePgxConn(ctx, dc)
 		if err == nil {
 			err = run(c)
@@ -117,7 +138,7 @@ func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
 	})
 }
 
-// TxStatus と IsBusy は、切れた接続でも最後の状態のままなので、IsClosed も見ます。
+// TxStatus は、切れた接続でも最後に受け取った状態のままなので、IsClosed も見ます。
 // pgx は、使用中と分かる前に読みかけの結果を上書きすることがあるので、IsBusy は pgx を呼ぶ前に見ます。
 func usablePgxConn(ctx context.Context, dc any) (*pgx.Conn, error) {
 	sc, ok := dc.(*stdlib.Conn)
@@ -126,7 +147,7 @@ func usablePgxConn(ctx context.Context, dc any) (*pgx.Conn, error) {
 	}
 	pc := sc.Conn().PgConn()
 	if pc.IsClosed() {
-		return nil, pgconn.ErrConnClosed
+		return nil, closedConnError{}
 	}
 	if pc.TxStatus() == txStatusIdle {
 		return nil, ErrBridgeEnded

@@ -143,7 +143,7 @@ flowchart TB
 ```go
 b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
 err := func() error {
-    defer b.End() // waits for running calls
+    defer b.End() // waits for running calls, as COMMIT and ROLLBACK do
     return fn(driver.WithBridge(ctx, b))
 }()
 // COMMIT / ROLLBACK
@@ -156,9 +156,10 @@ err := func() error {
   文の列を返します。pgx が列の説明の置き場を使い回すためで、橋渡しを使わない `*sql.Tx` だけでも起きます。先に行を閉じるか、列を
   読んでください。
 - `Rows.Conn()` は nil を返します。
-- 行の変換は、文が終わった後に行います。そのため、変換のエラーは、SQL の trace にもクエリのメトリクスにも残りません。
-- **文を実行している間、橋渡しは接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから同じトランザクションを使うと、
-  そのロックを待ち続けて戻りません。
+- 行の変換は、文が終わった後に行います。そのため、変換のエラーは、SQL の trace にもクエリのメトリクスにも
+  残らず、pgx の文のキャッシュも無効にしません。
+- **文を実行している間、橋渡しは接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから、同じトランザクションを使うか
+  `End` を呼ぶと、待ち続けて戻りません。
 
 ## トランザクション管理
 

@@ -31,7 +31,7 @@ const (
 var errRowScanner = xerrors.New("row scanner refused")
 
 type rowsSeen struct {
-	fields    []string
+	fields    []pgconn.FieldDescription
 	values    [][]any
 	raw       [][][]byte
 	beforeTag string
@@ -90,9 +90,7 @@ func readAll(t *testing.T, q DBTX, query string) rowsSeen {
 
 	rows := queryRows(t, q, query)
 	seen := rowsSeen{beforeTag: rows.CommandTag().String(), beforeErr: errText(rows.Err())}
-	for _, f := range rows.FieldDescriptions() {
-		seen.fields = append(seen.fields, f.Name)
-	}
+	seen.fields = append(seen.fields, rows.FieldDescriptions()...)
 	for rows.Next() {
 		row := make([][]byte, 0, len(rows.RawValues()))
 		for _, v := range rows.RawValues() {
@@ -135,7 +133,8 @@ func Test_bufferRows(t *testing.T) {
 			t.Parallel()
 
 			direct, bridged := onBoth(t, func(q DBTX) rowsSeen { return readAll(t, q, noRowsSQL) })
-			assert.Equal(t, []string{"n"}, direct.fields)
+			require.Len(t, direct.fields, 1)
+			assert.Equal(t, "n", direct.fields[0].Name)
 			assert.Equal(t, direct, bridged)
 		})
 

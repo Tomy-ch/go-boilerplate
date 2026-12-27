@@ -142,7 +142,7 @@ no sqlc DAO is left. Do not build anything new on it. No production wiring uses 
 ```go
 b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
 err := func() error {
-    defer b.End() // waits for running calls
+    defer b.End() // waits for running calls, as COMMIT and ROLLBACK do
     return fn(driver.WithBridge(ctx, b))
 }()
 // COMMIT / ROLLBACK
@@ -156,9 +156,9 @@ err := func() error {
   descriptions, and it happens on a plain `*sql.Tx` without the bridge too. Close the rows, or read the columns, first.
 - `Rows.Conn()` returns nil.
 - A row is converted after the statement has finished, so a conversion error is not recorded in the SQL trace or the query
-  metrics.
-- **While a statement runs, the bridge holds the lock of the connection.** Using the same transaction from an argument's
-  `driver.Valuer` or from a query tracer waits for that lock forever.
+  metrics, and it does not invalidate the statement cache of pgx.
+- **While a statement runs, the bridge holds the lock of the connection.** Using the same transaction, or calling `End`,
+  from an argument's `driver.Valuer` or from a query tracer waits forever.
 
 ## Transaction Management
 

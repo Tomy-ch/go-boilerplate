@@ -40,6 +40,21 @@ func newBridgeEnv(t *testing.T, opts envOptions) *pocEnv {
 	return e
 }
 
+// failInsertWith40001 は、aggregateID の outbox の行を入れる文を 40001 で失敗させます。
+func (e *pocEnv) failInsertWith40001(t *testing.T, aggregateID string) {
+	t.Helper()
+	fn := e.table("raise_40001")
+	for _, stmt := range []string{
+		"CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS " +
+			"$$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '40001'; END $$",
+		"CREATE TRIGGER raise_40001 BEFORE INSERT ON " + e.table("outbox") +
+			" FOR EACH ROW WHEN (NEW.aggregate_id = '" + aggregateID + "') EXECUTE FUNCTION " + fn + "()",
+	} {
+		_, err := e.admin.Exec(context.Background(), stmt)
+		require.NoError(t, err)
+	}
+}
+
 func (e *pocEnv) oldDAO(ctx context.Context) *gen.Queries {
 	return gen.New(driver.New(ctx, e.measured))
 }
@@ -198,6 +213,21 @@ func TestBridgeSharedTx(t *testing.T) {
 			e.requireBoth(t, key, 0)
 		})
 
+		t.Run("古い DAO で outbox、新しい DAO でキーを書いた後に古い DAO が失敗しても、両方消える", func(t *testing.T) {
+			t.Parallel()
+
+			e := newBridgeEnv(t, envOptions{maxAttempts: 1})
+			key, failing := uniqueKey(t), uniqueKey(t)
+			e.failInsertWith40001(t, failing)
+			err := e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+				require.NoError(t, e.oldInsertOutbox(ctx, key))
+				require.NoError(t, newClaimKey(ctx, key))
+				return e.oldInsertOutbox(ctx, failing)
+			}))
+			requireSQLState(t, err, "40001")
+			e.requireBoth(t, key, 0)
+		})
+
 		t.Run("両方書けた後に親が取り消されたら、fn が nil を返しても COMMIT を送らず、両方消える", func(t *testing.T) {
 			t.Parallel()
 
@@ -294,6 +324,7 @@ func TestBridgeAfterTx(t *testing.T) {
 			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			first, second := uniqueKey(t), uniqueKey(t)
+			e.failInsertWith40001(t, first)
 			attempts := []func() *gen.Queries{}
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				attempts = append(attempts, func() *gen.Queries { return e.oldDAO(ctx) })
@@ -303,8 +334,8 @@ func TestBridgeAfterTx(t *testing.T) {
 					e.requireUnusable(ctx, t, attempts[0], key)
 					return nil
 				}
-				require.NoError(t, e.oldInsertOutbox(ctx, first))
-				_, err := driver.New(ctx, e.measured).Exec(ctx, "DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '40001'; END $$")
+				err := e.oldInsertOutbox(ctx, first)
+				requireSQLState(t, err, "40001")
 				return err
 			})))
 			assert.Len(t, attempts, 2)

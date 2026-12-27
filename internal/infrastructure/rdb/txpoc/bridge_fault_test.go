@@ -74,13 +74,20 @@ func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX)
 			cancel()
 		default:
 		}
+		select {
+		case <-done:
+		case <-time.After(bridgeFaultLimit):
+			panic("取り消しても終わらない。後始末も止まるので、試験のプロセスごと終わらせる")
+		}
 		require.Fail(t, "Do が期限の中で終わらない")
 	}
 	require.NotZero(t, got.pid, "fault に届いていない")
 
 	require.Eventually(t, func() bool { return e.acquiredConns() == 0 }, bridgeFaultLimit, hangPoll)
 	e.requireBoth(t, key, 0)
-	require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+	next, cancel := context.WithTimeout(context.Background(), bridgeFaultLimit)
+	defer cancel()
+	require.NoError(t, e.mgr.Do(next, txpoc.Bridged(func(ctx context.Context) error {
 		if err := driver.New(ctx, e.measured).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&got.nextPID); err != nil {
 			return err
 		}
