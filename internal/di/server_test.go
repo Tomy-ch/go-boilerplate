@@ -30,7 +30,7 @@ func TestNewApplicationCore(t *testing.T) {
 			t.Parallel()
 
 			// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-			opts := append(applicationCoreOptions(), fx.WithLogger(NewFxEventLogger))
+			opts := append(applicationCoreOptions(&config.Config{}), fx.WithLogger(NewFxEventLogger))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
@@ -49,6 +49,7 @@ func TestNewApplicationCore(t *testing.T) {
 
 			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
+				loadConfig(t),
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
 				fx.Populate(&serverCfg),
@@ -145,8 +146,9 @@ func Test_serveBaseOptions(t *testing.T) {
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。ここで固定するのは
 			// 「2 つの差が serveRealtimeOptions だけである」という分割の形です。
-			assert.NotEmpty(t, serveBaseOptions())
-			assert.Len(t, applicationCoreOptions(), len(serveBaseOptions())+len(serveRealtimeOptions()))
+			cfg := &config.Config{}
+			assert.NotEmpty(t, serveBaseOptions(cfg))
+			assert.Len(t, applicationCoreOptions(cfg), len(serveBaseOptions(cfg))+len(serveRealtimeOptions()))
 		})
 	})
 }
@@ -223,9 +225,29 @@ func Test_applicationCoreOptions(t *testing.T) {
 				srv *http.Server
 			)
 
-			opts := append(applicationCoreOptions(), fx.Populate(&e, &srv), fx.NopLogger)
+			opts := append(applicationCoreOptions(&config.Config{}), fx.Populate(&e, &srv), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
+	})
+}
+
+func loadConfig(t *testing.T) *config.Config {
+	t.Helper()
+
+	cfg, err := config.SetUpConfig()
+	require.NoError(t, err)
+
+	return cfg
+}
+
+func brokenLoggerConfig(t *testing.T) *config.Config {
+	t.Helper()
+
+	return config.MockConfigForTest(t, func(in *config.Loader) {
+		in.App.LogLevel = "invalid"
+		in.Observability.TracesExporter = "none"
+		in.Observability.MetricsExporter = "none"
+		in.Observability.LogsExporter = "none"
 	})
 }
 

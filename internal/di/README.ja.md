@@ -83,7 +83,7 @@ DI は **アプリケーションの起動処理を管理します**
 
 ```go
 fx.New(
-    module.ConfigModule(),
+    module.ConfigModule(cfg),
     module.LoggingModule(),
     module.DatabaseModule(),
 )
@@ -108,14 +108,18 @@ fx.New(
 
 |プロファイル|コマンド|Entrypoint|中心関数|用途|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore()` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
-|Job|`job`|`internal/di/job.go`|`NewJobCore()` / `RunJob(grace)`|CLI / バッチ（ワンショット）|
-|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore()` / `RunWorker(grace)`|キュー consumer engine（常駐）|
-|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(grace, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay()`|transactional outbox の relay（常駐）＋ dead 行の replay|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
+|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / バッチ（ワンショット）|
+|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|キュー consumer engine（常駐）|
+|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|
 
 4つはすべて **同じアーキテクチャ**・同じ内側レイヤ（domain / usecase /
 infrastructure）を共有し、異なるのは DI グラフがどの外側モジュールを結線するかと、
 プロセスの駆動方式（常駐かワンショットか）だけです。
+
+設定は `cmd/*` のサブコマンドが 1 回だけ読み込み、`cfg` として渡します。`internal/config` を除く
+`internal/` の production code は読み込みません。こちらの側は `internal/architest` の
+`TestConfigIsLoadedOnlyByEntrypoints` が守ります。
 
 ### 各プロファイルが結線するもの
 
@@ -137,9 +141,9 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
   同じ共通基盤を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
 
-server 以外の3プロファイルは `APP_SHUTDOWN_TIMEOUT` を `fx.StopTimeout(grace)` に
-設定して停止軸を一本化し、fx 既定の 15s teardown が graceful shutdown / drain を
-先に打ち切らないようにします。
+job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
+アプリを止めるときに渡す context と同じ長さなので、fx 既定の 15s が graceful shutdown / drain の
+上限になることはありません。`RunOutboxReplay` は自分でアプリを止め、その長さも同じです。
 
 ## 3. 環境ごとの依存関係切り替え
 
@@ -182,7 +186,7 @@ case config.EnvLocal:
 |モジュール|役割|
 |---|---|
 |`lifecycle.Module()`|Start/Stop の registrar（全プロファイル）|
-|`module.ConfigModule()`|Config providers + `*time.Location`（全プロファイル）|
+|`module.ConfigModule(cfg)`|読み込み済みの `*Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
 |`module.LoggingModule()`|Logger + log-field builder（全プロファイル）|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook（全プロファイル）|
 |`module.DatabaseModule()`|`*pgxpool.Pool`・tracer・tx manager・pool metrics + DB-close hook（全プロファイル）|

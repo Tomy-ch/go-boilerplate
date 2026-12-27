@@ -112,8 +112,8 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
-      - name: Check Job, Worker and outbox relay command arguments
-        run: go test ./cmd -run '^(Test_newJobCommand|Test_newWorkerCommand|Test_newOutboxRelayCommand|Test_newOutboxReplayCommand)$'
+      - name: Test the command entrypoints
+        run: go test ./cmd
 
       # Boot with a non-existent job name so this check does not depend on any sample job name.
       - name: Boot job entrypoint and expect "unknown job"

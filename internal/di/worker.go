@@ -2,11 +2,11 @@ package di
 
 import (
 	"context"
-	"time"
 
 	"go.uber.org/fx"
 
 	cliworker "go-boilerplate/internal/cli/worker"
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/shutdowner"
@@ -15,11 +15,11 @@ import (
 )
 
 // NewWorkerCore は、worker 実行用の fx.App を構成する fx.Option を返します。
-func NewWorkerCore() fx.Option {
+func NewWorkerCore(cfg *config.Config) fx.Option {
 	return fx.Options(
 		shutdowner.Module(),
 		lifecycle.Module(),
-		module.ConfigModule(),
+		module.ConfigModule(cfg),
 		module.LoggingModule(),
 		module.ObservabilityModule(),
 		module.DatabaseModule(),
@@ -31,17 +31,16 @@ func NewWorkerCore() fx.Option {
 }
 
 // RunWorker は、worker 実行用の開始関数・停止関数を生成して返します。
-// grace はアプリケーションの停止猶予です。
 // DI グラフの構築に失敗した場合、返す start／stop はいずれもその構築エラーを返します。
-func RunWorker(grace time.Duration) (cliworker.StartFunc, StopFunc) {
+func RunWorker(cfg *config.Config) (cliworker.StartFunc, StopFunc) {
 	var (
 		state  workerboundary.State
 		logger logging.Logger
 	)
 
 	app := fx.New(
-		NewWorkerCore(),
-		fx.StopTimeout(grace),
+		NewWorkerCore(cfg),
+		fx.StopTimeout(config.NewApplicationConfig(cfg).ShutdownTimeout()),
 		fx.Populate(&state, &logger),
 		fx.WithLogger(NewFxEventLogger),
 	)

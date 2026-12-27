@@ -37,14 +37,14 @@ func failClosedChan(err error) <-chan error {
 }
 
 // NewJobCore は、ジョブ実行用の fx.App を構成する fx.Option を返します。
-func NewJobCore() fx.Option {
+func NewJobCore(cfg *config.Config) fx.Option {
 	return fx.Options(
 		// Shutdowner Module
 		shutdowner.Module(),
 		// Lifecycle Module
 		lifecycle.Module(),
 		// Common Module
-		module.ConfigModule(),
+		module.ConfigModule(cfg),
 		module.LoggingModule(),
 		module.ObservabilityModule(),
 		module.DatabaseModule(),
@@ -60,10 +60,8 @@ func NewJobCore() fx.Option {
 }
 
 // RunJob は、ジョブ実行用の開始関数・停止関数を生成して返します。context／タイムアウトの制御は返した関数の呼出側が担います。
-// grace（APP_SHUTDOWN_TIMEOUT）を fx.StopTimeout に設定し、停止時に fx 既定（15s）が
-// 停止猶予より先に teardown を打ち切らないようにします（停止軸を grace に一本化）。
 // DI グラフの構築に失敗した場合、返す start／stop はいずれもその構築エラーを返します。
-func RunJob(grace time.Duration) (StartFunc, StopFunc) {
+func RunJob(cfg *config.Config) (StartFunc, StopFunc) {
 	var (
 		state  job.State
 		logger logging.Logger
@@ -71,8 +69,8 @@ func RunJob(grace time.Duration) (StartFunc, StopFunc) {
 	)
 
 	app := fx.New(
-		NewJobCore(),
-		fx.StopTimeout(grace),
+		NewJobCore(cfg),
+		fx.StopTimeout(config.NewApplicationConfig(cfg).ShutdownTimeout()),
 		fx.Populate(&state, &logger, &osCfg),
 		fx.WithLogger(NewFxEventLogger),
 	)

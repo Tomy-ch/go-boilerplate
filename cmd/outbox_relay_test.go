@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	outboxcli "go-boilerplate/internal/cli/outbox"
+	"go-boilerplate/internal/config"
+	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -106,6 +109,63 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 			cmd := newOutboxReplayCommand(func(context.Context, *uuid.UUID) (int64, error) { return 0, wantErr })
 			_, err := executeCLICommand(t, cmd)
 			require.ErrorIs(t, err, wantErr)
+		})
+	})
+}
+
+func Test_outboxRelayRun(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、読み込みのエラーを包まずに返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			requireConfigLoadError(t, outboxRelayRun("http"))
+		})
+
+		t.Run("不正なチャネルは、設定を読み込む前に弾く", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			require.ErrorIs(t, outboxRelayRun("unknown"), outboxbndry.ErrUnknownChannel)
+		})
+	})
+}
+
+func Test_newOutboxReplayRun(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("読み込んだ設定と message-id を渡し、件数とエラーをそのまま返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "123s")
+
+			id := uuidtestkit.NewTestFromSalt(t, "replay-run")
+			wantErr := xerrors.New("replay failed")
+			run := newOutboxReplayRun(func(_ context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error) {
+				assert.Equal(t, 123*time.Second, config.NewApplicationConfig(cfg).ShutdownTimeout())
+				assert.Equal(t, &id, messageID)
+				return 3, wantErr
+			})
+
+			count, err := run(t.Context(), &id)
+			require.ErrorIs(t, err, wantErr)
+			assert.Equal(t, int64(3), count)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、replay を呼ばずに読み込みのエラーを返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			calls := 0
+			run := newOutboxReplayRun(func(context.Context, *config.Config, *uuid.UUID) (int64, error) {
+				calls++
+				return 1, nil
+			})
+
+			count, err := run(t.Context(), nil)
+			requireConfigLoadError(t, err)
+			assert.Zero(t, count)
+			assert.Zero(t, calls)
 		})
 	})
 }
