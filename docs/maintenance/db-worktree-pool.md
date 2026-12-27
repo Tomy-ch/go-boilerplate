@@ -22,8 +22,8 @@ worktree that takes none owns *no database* — it does not fall back to the def
 
 | Who | Owns |
 | --- | --- |
-| main checkout | `local` / `test` / `gen_schema` |
-| worktree holding slot N | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
+| main checkout holding no slot | `local` / `test` / `gen_schema` |
+| any checkout holding slot N | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
 | worktree holding no slot | nothing — targets that touch a database fail |
 
 Falling back to the defaults would put the main checkout's databases under two owners, and it would
@@ -34,8 +34,10 @@ that resolves a database name — `db-migrate-*` / `db-seed` / `db-drop-tables` 
 `dump-schema`, plus `make go-test` / `go-test-cached` / `gen-test-repo` (a host-run `go test` reads
 `DB_NAME_TEST`) and `make serve` / `serve-build` / `serve-build-clean` (the app container reads
 the resolved `DB_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
-`git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The cases
-where `git` cannot answer at all are not treated alike: no `git` executable (the tool-runner
+`git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The exception
+is a `.gobp-db-slot` that disagrees with the lease — it declares databases this checkout holds no lease
+for, or names other than those of the leased slot. The check then fails in the main checkout too,
+because `make` takes the database names from that file. The cases where `git` cannot answer at all are not treated alike: no `git` executable (the tool-runner
 containers) and no repository both pass through, since neither can be a worktree, while a directory
 that *is* a repository whose layout `git` will not report fails instead — a worktree cannot be ruled
 out there, and falling back silently is precisely what this guard exists to prevent.
@@ -65,9 +67,11 @@ That is the point — before this guard it quietly ran against the shared `test`
   `go run ./cmd/ db-slot <sub>`.
 - **lease** = the lock directory `${GOBP_DB_POOL_DIR:-~/.cache/gobp-db-pool}/slot-N.lock` on the
   host. A new acquisition relies on the atomicity of `os.Mkdir`, stale reclaim seizes ownership
-  atomically via `rename`, and the whole acquire scan is serialized with `flock`, so two worktrees
-  never double-lease the same slot. `meta` (owner / heartbeat / branch) is `0600`, and a pool dir
-  pointing at a symlink is rejected as a pre-read attack countermeasure.
+  atomically via `rename`, and every step that checks an owner and then writes — the acquire scan,
+  re-acquiring a held slot, the heartbeat, and release — runs under one `flock`, so two worktrees never
+  double-lease the same slot and a late heartbeat never overwrites the next owner. `meta` is replaced
+  by `rename`, so a reader never sees it half-written. `meta` (owner / heartbeat / branch) is `0600`,
+  and a pool dir pointing at a symlink is rejected as a pre-read attack countermeasure.
 - **runtime environment guard** = db-slot refuses to run when `APP_ENV` is a deploy environment
   (dev/stg/prd), since it creates and destroys databases and is therefore dev/test only. The test
   configuration in `internal/config` likewise ignores the DB_NAME override in deploy environments.
@@ -121,10 +125,17 @@ That is the point — before this guard it quietly ran against the shared `test`
   `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
+  It exits non-zero, and can be retried, in three cases. When it cannot tell who holds the slot (the
+  lock, the lease, or the slot file cannot be read, or the lease is gone while the app still runs), it
+  leaves the containers, the lease, and the slot file as they are. When the containers do not stop, it
+  keeps the lease and the slot file, so a retry starts again from the stop. When the lease or the slot
+  file cannot be deleted, it reports which one.
 - **safe stale reclaim**: a lease whose heartbeat has exceeded the TTL (1800 seconds by default,
   `GOBP_DB_POOL_TTL`) can be re-acquired by another worktree, so a crashed worktree does not hold a
-  slot forever. Because the heartbeat is only sent on `make serve`, a slot whose app is left running
-  also goes stale once the TTL passes. Before rebuilding the databases, therefore, two checks confirm
+  slot forever. Free slots are taken first; a stale lease is reclaimed only when no slot is free. A free
+  slot goes through the same two checks, because a container or a connection can outlive the lease.
+  Because the heartbeat is sent only by `make slot-acquire` and at the end of `make serve`, a slot whose
+  app is left running also goes stale once the TTL passes. Before rebuilding the databases, therefore, two checks confirm
   the slot is genuinely unused; if it is in use, the slot is skipped rather than destroyed:
   1. the app project (`gobp-wt-N`) has no running container
   2. `pg_stat_activity` shows no connection to that slot's databases
@@ -166,6 +177,9 @@ The order cannot be rearranged. Once `slot-free` deletes `.gobp-db-slot`, `SERVE
 different project. `git worktree remove` deletes the cwd along with everything else, so it must come
 last. Git refuses the removal when uncommitted or untracked files remain, which is why `--force` is
 not passed. Run by mistake in the main checkout, it exits with an error without doing anything.
+Its first step runs before that check, so a later failure leaves the app stopped and its images
+removed. The worktree stays, and whether the lease and the slot file remain depends on the step that
+failed.
 
 ## Environment variables
 

@@ -20,8 +20,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 
 | 誰が | 何を所有するか |
 | --- | --- |
-| 主 checkout | `local` / `test` / `gen_schema` |
-| スロット N を保持する worktree | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
+| スロットを持たない主 checkout | `local` / `test` / `gen_schema` |
+| スロット N を保持する checkout | `wt<N>_local` / `wt<N>_test` / `gen_schema_wt<N>` |
 | スロットを持たない worktree | 無し（データベースを触るターゲットは失敗する） |
 
 既定値へフォールバックさせると主 checkout のデータベースに所有者が 2 つできる。しかもそれは*黙って*
@@ -32,7 +32,10 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 `make go-test` / `go-test-cached` / `gen-test-repo`（host 実行の `go test` が `DB_NAME_TEST` を読む）と
 `make serve` / `serve-build` / `serve-build-clean`（app コンテナが解決値 `DB_LOCAL` を読む）。
 判定の実体は `internal/cli/dbslot` にある。リンク worktree は `git-dir` ≠ `git-common-dir` の
-食い違いで識別するため、主 checkout と CI は素通りする。`git` がそもそも答えられない場合も一律には
+食い違いで識別するため、主 checkout と CI は素通りする。例外は、`.gobp-db-slot` がリースと食い違う
+場合である（この checkout がリースしていないデータベースを宣言しているか、リースしたスロットのものと
+違う名前を書いている）。`make` はこのファイルからデータベース名を決めるため、主 checkout でも失敗する。
+`git` がそもそも答えられない場合も一律には
 扱わない。git 実行ファイルが無い場合（ツールランナーのコンテナ）と、git リポジトリでない場合は
 どちらも worktree ではありえないため素通りする。一方、git リポジトリではあるのに構成を読み取れない
 場合は失敗する — そこでは worktree でないと断定できず、黙ってフォールバックしないことこそが
@@ -58,8 +61,10 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 - **実装** = ホスト実行の Go CLI `cmd/db-slot`（コアは `internal/cli/dbslot`）。リース判定・DB 作成・
   compose 起動をテスト可能な形で担う。make ターゲットは `go run ./cmd/ db-slot <sub>` を呼ぶ。
 - **リース** = ホスト上のロックディレクトリ `${GOBP_DB_POOL_DIR:-~/.cache/gobp-db-pool}/slot-N.lock`。
-  新規取得は `os.Mkdir` の原子性、stale 回収は `rename` で原子的に占有権を奪い、acquire の走査全体を
-  `flock` で直列化するため、2 worktree が同一スロットを二重リースしない。`meta`（owner / heartbeat /
+  新規取得は `os.Mkdir` の原子性、stale 回収は `rename` で原子的に占有権を奪う。持ち主を確かめてから
+  書く段階（acquire の走査、保持中のスロットの再取得、heartbeat、解放）はすべて 1 つの `flock` の中で
+  行うため、2 worktree が同一スロットを二重リースせず、遅れた heartbeat が次の持ち主を上書きしない。
+  `meta` は `rename` で置き換えるので、読み手が書きかけを見ることはない。`meta`（owner / heartbeat /
   branch）は `0600`、symlink を向いた pool dir は先読み攻撃対策として拒否する。
 - **実行環境ガード** = `APP_ENV` が deploy 系（dev/stg/prd）のとき db-slot は実行を拒否する（DB を
   作成/破棄するため dev/test 専用）。`internal/config` のテスト設定も同様に deploy 系では DB_NAME 上書きを
@@ -105,9 +110,15 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して
   から lease と `.gobp-db-slot` を削除する。データベースは warm 保持で次に貸す。
+  次の 3 つの場合は 0 以外で終了し、やり直せる。誰がスロットを保持しているか判定できないとき（ロック・
+  リース・スロットファイルを読めない、またはリースが無いのに app が動いている）は、コンテナ・リース・
+  スロットファイルをそのまま残す。コンテナが止まらないときは、リースとスロットファイルを残すので、
+  やり直しは停止から始まる。リースかスロットファイルを削除できないときは、どちらなのかを報告する。
 - **stale 回収の安全化**: heartbeat が TTL（既定 1800 秒、`GOBP_DB_POOL_TTL`）超過したリースは acquire 時に
-  別 worktree が再取得できる（crash した worktree がスロットを握り続けない）。heartbeat は `make serve` 時に
-  しか打たないため、起動しっぱなしの app を持つスロットも TTL 超過で stale になる。そこで DB を作り直す前に
+  別 worktree が再取得できる（crash した worktree がスロットを握り続けない）。空きスロットを先に取り、stale な
+  リースを回収するのは空きが無いときだけである。コンテナや接続はリースより長く残り得るので、空き
+  スロットにも同じ 2 段の確認を行う。heartbeat は `make slot-acquire` と `make serve` の末尾でしか
+  打たないため、起動しっぱなしの app を持つスロットも TTL 超過で stale になる。そこで DB を作り直す前に
   そのスロットが実際に使われていないかを 2 段で確かめ、使用中なら破壊せず skip する:
   1. app プロジェクト（`gobp-wt-N`）に稼働中コンテナが無いこと
   2. `pg_stat_activity` にそのスロットの DB への接続が無いこと
@@ -148,6 +159,8 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 別プロジェクトを対象にしてしまう。`git worktree remove` は cwd ごと消すので必ず最後に置く。
 未コミット・未追跡ファイルがあれば git が削除を拒否するので、`--force` は付けていない。
 主 checkout で誤って叩いた場合は、何もせずエラー終了する。
+最初の段階はこの確認より先に走るので、後の段階で失敗すると、app は停止しイメージは削除されたままに
+なる。worktree は残り、リースとスロットファイルが残るかは、失敗した段階による。
 
 ## 環境変数
 
