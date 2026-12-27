@@ -112,15 +112,15 @@ func Test_publisher_Publish(t *testing.T) {
 			assert.Equal(t, messageID.String(), aws.ToString((*got).MessageAttributes[AttrMessageID].StringValue))
 		})
 
-		t.Run("MessageAttributes が上限ちょうどなら送信する", func(t *testing.T) {
+		t.Run("送らないヘッダを除いて 10 属性ちょうどなら送信する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 			got := captureSendMessage(t, api)
 
-			headers := make(map[string]string, maxMessageAttributes-reservedAttributes)
-			for i := range maxMessageAttributes - reservedAttributes {
+			headers := map[string]string{"Authorization": "Bearer secret", "x-empty": ""}
+			for i := range 8 {
 				headers[fmt.Sprintf("x-h%d", i)] = "v"
 			}
 
@@ -131,7 +131,7 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.NoError(t, err)
-			assert.Len(t, (*got).MessageAttributes, maxMessageAttributes)
+			assert.Len(t, (*got).MessageAttributes, 10)
 		})
 	})
 
@@ -167,14 +167,14 @@ func Test_publisher_Publish(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
-		t.Run("MessageAttributes が上限を超えたら送信前にエラーにする", func(t *testing.T) {
+		t.Run("11 属性になるなら送信前にエラーにする", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 
-			headers := make(map[string]string, maxMessageAttributes-reservedAttributes+1)
-			for i := range maxMessageAttributes - reservedAttributes + 1 {
+			headers := make(map[string]string, 9)
+			for i := range 9 {
 				headers[fmt.Sprintf("x-h%d", i)] = "v"
 			}
 

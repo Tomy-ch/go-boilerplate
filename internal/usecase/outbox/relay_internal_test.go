@@ -163,8 +163,10 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			wantCause := xerrors.Join(apperror.ErrPermanent, xerrors.New("rejected"))
 
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(wantCause)
-			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), deliverNow).Return(nil)
-			store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(nil)
+			gomock.InOrder(
+				store.EXPECT().MarkFailed(gomock.Any(), msg.ID, wantCause.Error(), deliverNow).Return(nil),
+				store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(nil),
+			)
 
 			u := newDeliverUsecase(t, store, pub, metrics)
 			got, err := u.deliver(context.Background(), msg)

@@ -580,6 +580,13 @@ func Test_deadLetter_Fail(t *testing.T) {
 			err := NewDeadLetter(api, "dlq", observability.NewNoopTracerFactory(t)).
 				Fail(context.Background(), received, assert.AnError)
 			require.NoError(t, err)
+			require.NotNil(t, *sent)
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				AttrMessageID:     stringAttribute("outbox-1"),
+				AttrEventType:     stringAttribute("resource.deleted.v1"),
+				attrTraceparent:   stringAttribute("00-trace-span-01"),
+				attrFailureReason: stringAttribute("permanent"),
+			}, (*sent).MessageAttributes)
 
 			again := toMessage(types.Message{
 				MessageId:         aws.String("broker-2"),
@@ -607,10 +614,11 @@ func Test_deadLetter_Fail(t *testing.T) {
 				Fail(context.Background(), worker.Message{Body: []byte("body")}, xerrors.New("secret detail"))
 
 			require.NoError(t, err)
+			require.NotNil(t, *sent)
 			assert.Equal(t, "body", aws.ToString((*sent).MessageBody))
-			for _, v := range (*sent).MessageAttributes {
-				assert.NotContains(t, aws.ToString(v.StringValue), "secret detail")
-			}
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				attrFailureReason: stringAttribute("permanent"),
+			}, (*sent).MessageAttributes)
 		})
 	})
 
