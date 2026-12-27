@@ -1721,8 +1721,8 @@
           "id": "out-of-range",
           "setup": "integer の列に、範囲外の整数",
           "contract": {
-            "copyError": "encode",
-            "sqlState": null,
+            "copyError": "postgres",
+            "sqlState": "57014",
             "returnedWithinLimit": true,
             "acquiredConns": 0,
             "sqlInUse": 0,
