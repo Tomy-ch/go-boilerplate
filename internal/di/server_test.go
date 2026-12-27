@@ -82,27 +82,30 @@ func TestNewApplicationCore(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("HTTP のポートを使えず起動に失敗すると、渡した猶予が始まる", func(t *testing.T) {
+			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
+
 			grace := cliserver.NewStopGrace(time.Minute)
 
-			require.ErrorIs(t, startOnOccupiedPort(t, grace), syscall.EADDRINUSE)
+			require.ErrorIs(t, startWithMockedDB(t, grace), syscall.EADDRINUSE)
 			require.Error(t, grace.StopRequested())
 		})
 
 		t.Run("渡した猶予が先に始まっていれば、HTTP のポートを開こうとせずに起動をやめる", func(t *testing.T) {
+			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
+
 			grace := cliserver.NewStopGrace(time.Minute)
 			grace.Begin()
 
-			assert.Equal(t, grace.StopRequested(), startOnOccupiedPort(t, grace))
+			assert.Equal(t, grace.StopRequested(), startWithMockedDB(t, grace))
 		})
 	})
 }
 
-// startOnOccupiedPort は、HTTP のポートが使用中の環境で本番のグラフを起動し、その結果を返します。
-func startOnOccupiedPort(t *testing.T, grace *cliserver.StopGrace) error {
+// startWithMockedDB は、DB をモックに差し替えた本番のグラフを起動し、その結果を返します。
+func startWithMockedDB(t *testing.T, grace *cliserver.StopGrace) error {
 	t.Helper()
-
-	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
-	t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
 
 	ctrl := gomock.NewController(t)
 	mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
@@ -211,8 +214,9 @@ func Test_serveBaseOptions(t *testing.T) {
 			// base だけで fx を組めるのは sample 撤去後だけ（撤去前は feature が realtime adapter を要る）なので、
 			// 撤去後の graph が起動することは sample-removal-check が受け持ちます。
 			cfg := &config.Config{}
-			assert.NotEmpty(t, serveBaseOptions(cfg, cliserver.NewStopGrace(time.Minute)))
-			assert.Len(t, applicationCoreOptions(cfg, cliserver.NewStopGrace(time.Minute)), len(serveBaseOptions(cfg, cliserver.NewStopGrace(time.Minute)))+len(serveRealtimeOptions()))
+			grace := cliserver.NewStopGrace(time.Minute)
+			assert.NotEmpty(t, serveBaseOptions(cfg, grace))
+			assert.Len(t, applicationCoreOptions(cfg, grace), len(serveBaseOptions(cfg, grace))+len(serveRealtimeOptions()))
 		})
 	})
 }
