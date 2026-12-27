@@ -234,7 +234,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Capability Diff|`capability-diff.yaml`|capslock による Go 依存グラフの capability 差分報告（report-only）|
 |Agent Config Scan|`trustabl.yaml`|AI エージェント設定—— `.claude/` 配下の subagent / skill 宣言と MCP サーバー宣言——に対する trustabl のスキャン（報告専用。[エージェント設定スキャン](#エージェント設定スキャン)を参照）|
 |Notify|`notify.yaml`|定期実行の失敗、および非ブロッキングなスキャナの検出を人へ届ける `workflow_call` の再利用ワークフロー|
-|Scan Issue Report|`scan-issue-report.yaml`|完了したスキャナの報告をツールごとの `Code Scan Report: <tool>` issue へ集約し、件数が 0 になったらその issue を閉じる。PR にとってのコメントに当たる、定期実行にとっての常設の記録（[検出通知のトリガー](#検出通知のトリガー)を参照）|
+|Scan Issue Report|`scan-issue-report.yaml`|完了したスキャナの報告をツールごとの `Code Scan Report: <tool>` issue へ集約し、件数が 0 になったらその issue を閉じる。PR にとってのコメントに当たる、定期実行にとっての常設の記録（[検出通知のトリガー](#検出通知のトリガー)と[スキャンの報告](#スキャンの報告)を参照）|
 
 各スキャナは可能な限り SARIF を GitHub code scanning へ送り、検出は共通の `upsert-pr-comment` アクションで PR にコメントします（そもそもコメントを書くのがどういうときかは [結果コメント](#結果コメント) を参照）。
 
@@ -302,6 +302,15 @@ SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取�
 | `devskim.yaml` | 検出あり | schedule |
 
 他の定期実行スキャナに検出通知は不要です。gitleaks / Trivy secret / TruffleHog / Opengrep / zizmor（high）/ image-scan のゲート / fuzzing はいずれも検出時にジョブが落ちるため、失敗モードが既に届けています。意図的に未接続のものが 4 つあります。Trivy のライセンス集計は「まだ誰も問題だと合意していないライセンス」を並べるもので（SARIF を書かないのと同じ理由）、CodeQL と Scorecard は結果を code scanning ダッシュボードへ publish するだけでワークフロー側に検出件数が出てきません。Scorecard の「スコア低下」通知には加えて前回スコアの保持が要りますが、それを持つ仕組みはここにありません。Checkov も同じ条件で未接続です。このリポジトリに対するベースラインが 20 件あり、その大半は 1 つのルールがワークフローファイルごとに 1 回ずつ出ているものです。Dockle と `trivy sbom` は自前の配線が要りません。どちらも `image-scan.yaml` の中で走り、その定期実行の失敗は既に人へ届きます。ESLint と Bearer と trustabl は理由が別で未接続です。ベースラインが 0 件ではない（ESLint は 100 件超の warning、Bearer は 14 件の検出、trustabl は `.claude/agents/` 配下の読み取り専用 subagent 1 本につき high が 1 件）ため「検出あり」で発火する通知は変更の内容によらず毎週鳴り続けます。それは人が読まなくなる形の通知です。SonarQube Cloud はもっと単純な理由で未接続です。通知の元になる定期実行を持っていません。
+
+#### スキャンの報告
+
+`scan-issue-report.yaml` は、完了した run の成果物から件数を読みます。読むのは SARIF か、`{"count": N}` だけを持つ `scan-result.json` です。要約の Markdown は人が読む文なので、件数の元にはしません。どちらも持たない対象は `codeScanningTargets` に分けて書いてあり、code scanning の開いている警告から数えます。Fuzz は run の結論で決めます。スキャナを足すときは、どちらかのファイルを成果物に入れ、`workflow_run` の一覧と `targets` の両方に登録します。
+
+- **issue を閉じるのは、0 件を確認できたときだけです。** run が成功し、ファイルを全部読めたときに限ります。結果が無い、読めない、成功しなかった run が 0 件、のどれかなら、その旨の issue を作るか、開いている issue にコメントします。
+- **報告かどうかは、題、本文の先頭の目印、作成者 `github-actions[bot]` で見分けます。** `tool-outdated-report.yaml` も同じです。当てはまる issue が 2 件開いていれば、job は失敗し、どちらも変えません。片方を手で閉じてください。別のアカウントで issue を作るリポジトリでは、両方の workflow の作成者を変えます。
+- **報告するのは、デフォルトブランチの run だけです。** 古い run がきっかけでも、完了した最新の run を読んで報告します。
+- **`scan-result.json` には検出の中身を入れません。** シークレットのスキャナの検出は、場所も issue に出してはいけません。
 
 #### 検知が重なる面
 

@@ -47,8 +47,10 @@ row that produced the body.
 SQS accepts at most ten message attributes, and the two reserved ones occupy two of them. A message that
 would exceed the limit is rejected before the send with `ErrTooManyAttributes` rather than trimmed:
 which headers survived a trim would follow Go's map iteration order, so a lost `traceparent` would
-be neither reproducible nor visible. The relay records the error on the outbox row and the message
-goes dead once it runs out of attempts, which is the correct end for a payload no queue will take.
+be neither reproducible nor visible. A message with no event type is rejected before the send too, with
+`ErrMissingEventType`. The stored row decides both outcomes, so a resend cannot change them: both errors
+carry `apperror.ErrPermanent`, and the relay records the reason and marks the row `dead` on the first
+failure ([ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
 The limit is SQS's own, so it stays here — `publisher.Message` carries no attribute count.
 
 `NewClient` builds the client; swapping endpoint and credentials is enough to target ElasticMQ,
@@ -79,7 +81,7 @@ them to a `worker.Worker` registered in `WorkerModule`.
 | `Nack` | `ChangeMessageVisibility(0)` (immediate redelivery, no delay) |
 | `NackWithBackoff(ctx, m, d)` | `ChangeMessageVisibility(d)` (redelivery after at least `d`; sub-second `d` is rounded up with a 1s floor via `visibilitySeconds`, so a positive `d` never collapses to immediate. `d<=0` is equivalent to `Nack`) |
 | `Extend` | `ChangeMessageVisibility(d)` (same `visibilitySeconds` rounding) |
-| `FailureHandler.Fail` | `SendMessage` to the DLQ with a `failure_reason="permanent"` attribute. The `cause` detail is intentionally **not** included (PII/internal-detail leak guard); it is logged engine-side instead. |
+| `FailureHandler.Fail` | `SendMessage` to the DLQ with a `failure_reason="permanent"` attribute and the forwarded attributes (see *Dead-letter / redrive*). The `cause` detail is intentionally **not** included (PII/internal-detail leak guard); it is logged engine-side instead. |
 | `QueueStatsProvider.QueueStats` | `GetQueueAttributes` for the source queue (and the DLQ when `DLQURL` is set). `ApproximateNumberOfMessages` → `Visible`, `ApproximateNumberOfMessagesNotVisible` → `InFlight`, `ApproximateNumberOfMessagesDelayed` → `Delayed`. Missing / unparseable attributes are treated as `0`. |
 
 ## Queue depth / DLQ (optional capability)
@@ -101,6 +103,18 @@ The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` h
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
 the app only monitor `ReceiveCount` (see worker invariant A7). Redrive policy is infrastructure
 configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
+Configure one even when `NewDeadLetter` is wired: the body, the forwarded attributes and the added
+`failure_reason` count toward the message size limit together. When they exceed it, the DLQ refuses the
+message, which stays unacked and is redelivered until the redrive policy moves it.
+
+`NewDeadLetter` forwards `event_type`, `message_id`, and `traceparent` with their received values. An
+attribute that is missing or empty on the received message stays absent: the broker's own message ID
+never stands in for `message_id`. No other received attribute is forwarded.
+
+When you move a message back to the source queue, send these attributes with it. A consumer selects its
+messages by `event_type`, so a message sent back without it can be acknowledged without being processed.
+If a dead-lettered message has no `event_type`, establish the original event type before you add one;
+the DLQ can hold more than one kind of event.
 
 ## Config
 

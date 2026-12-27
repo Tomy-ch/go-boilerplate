@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // newExtractSpyLogger は、extract の呼び出しを記録する logger と呼び出し有無のフラグを返すテストヘルパーです。
@@ -185,6 +186,27 @@ func Test_levelGatedCore_With(t *testing.T) {
 			var m map[string]any
 			require.NoError(t, json.Unmarshal(bytes.TrimRight(buf.Bytes(), "\n"), &m))
 			assert.Equal(t, "demo", m["svc"])
+		})
+	})
+}
+
+func Test_newLogger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("出力メソッド自身の1段だけを飛ばし相関IDの抽出を引き継ぐ", func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zapcore.DebugLevel)
+			extract := func(context.Context) (string, string, bool) { return "t", "s", true }
+			newLogger(zap.New(core, zap.AddCaller()), extract).Info(context.Background(), sourceLine())
+
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			assert.Equal(t, entry.Message, entry.Caller.TrimmedPath())
+			assert.Equal(t, map[string]any{"trace_id": "t", "span_id": "s"}, entry.ContextMap())
 		})
 	})
 }
