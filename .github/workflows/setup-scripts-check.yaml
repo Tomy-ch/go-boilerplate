@@ -4,6 +4,14 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 on:
   workflow_dispatch:
   pull_request:
+    paths:
+      - '.github/release/**'
+      - '.github/workflows/setup-scripts-check.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read

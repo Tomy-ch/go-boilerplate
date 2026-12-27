@@ -198,38 +198,16 @@
       "workflow": "doc-language-removal-check.yaml",
       "removable": "文書の言語を選ぶ道具が、自分の検査ごと外す",
       "paths": [
-        ".github/actions/setup-mise/**",
-        "mise.toml",
-        "mise.tool.toml",
+        ".github/release/**",
         ".github/workflows/doc-language-removal-check.yaml",
         "scripts/setup/**",
-        "scripts/lint/**",
-        "scripts/lib/reporoot/**",
-        "scripts/package.json",
-        "scripts/pnpm-lock.yaml",
-        ".makefiles/**",
-        "makefile",
-        "docs/portal/manifest.yaml",
-        ".gitignore",
-        ".gitleaksignore",
-        ".graphifyignore",
-        ".github/egress.toml",
-        "sonar-project.properties",
-        ".agents/closed-loop/skill-meta.yaml",
-        ".github/workflows/sync-versions-check.yaml",
-        ".github/workflows/setup-scripts-check.yaml",
-        "scripts/docs/portal/**",
-        "pkg/exec/**",
-        "pkg/xerrors/**",
-        "go.mod",
-        "go.sum",
-        "**/*.md",
-        ".github/settings/checks.json",
-        "scripts/workflow/pr-checks/**"
+        ".makefiles/github/operation/setup-repository.mk",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/actions/setup-mise/**"
       ],
       "absentPaths": {
-        "sonar-project.properties": "スキャナを撤去すると消える",
-        ".github/workflows/setup-scripts-check.yaml": "雛形の記述を撤去すると消える"
+        ".github/release/**": "初期化が古いリリースノートを消すと、次のノートを書くまで無い"
       }
     },
     {
@@ -465,33 +443,17 @@
       "workflow": "licensed-scanners-removal-check.yaml",
       "removable": "make setup-remove-licensed-scanners が、自分の検査ごと外す",
       "paths": [
-        ".github/actions/setup-mise/**",
+        ".github/release/**",
         ".github/workflows/licensed-scanners-removal-check.yaml",
-        "scripts/setup/remove-licensed-scanners/**",
-        "scripts/setup/lib/**",
-        "scripts/lib/reporoot/**",
-        "pkg/xerrors/**",
-        "go.mod",
-        "go.sum",
-        "scripts/package.json",
-        "scripts/pnpm-lock.yaml",
-        ".makefiles/**",
-        "makefile",
-        ".github/workflows/README.md",
-        ".github/workflows/README.ja.md",
-        ".github/actions-pin.toml",
-        ".github/egress.toml",
-        ".github/workflows/sonarqube.yaml",
-        ".github/workflows/code-ql.yaml",
-        ".github/codeql/**",
-        "sonar-project.properties",
-        ".gitignore",
-        ".github/workflows/scan-issue-report.yaml",
+        "scripts/setup/**",
+        ".makefiles/github/operation/setup-repository.mk",
         "mise.toml",
         "mise.tool.toml",
-        ".github/settings/checks.json",
-        "scripts/workflow/pr-checks/**"
-      ]
+        ".github/actions/setup-mise/**"
+      ],
+      "absentPaths": {
+        ".github/release/**": "初期化が古いリリースノートを消すと、次のノートを書くまで無い"
+      }
     },
     {
       "name": "lockfile-integrity",
@@ -678,34 +640,17 @@
       "workflow": "sample-removal-check.yaml",
       "removable": "make setup-remove-sample-api が、自分の検査ごと外す",
       "paths": [
+        ".github/release/**",
         ".github/workflows/sample-removal-check.yaml",
-        "scripts/app/app-boot-check/**",
-        ".github/actions/setup-mise/action.yaml",
-        ".github/actions/setup-postgres/action.yaml",
-        "cmd/**.go",
-        "internal/**",
-        "pkg/**.go",
-        "*.go",
-        "database/**",
-        "docker-compose.yaml",
-        "docker/tools/**",
-        ".dockerignore",
-        "python/*.txt",
-        "docker/database/sql/004-init-extensions-test-db.sql",
-        "openapi/**",
-        "docs/**",
-        "scripts/**",
-        ".makefiles/**",
-        "makefile",
-        "go.mod",
-        "go.sum",
-        "sqlc.yaml",
+        "scripts/setup/**",
+        ".makefiles/github/operation/setup-repository.mk",
         "mise.toml",
         "mise.tool.toml",
-        "env/.env",
-        "env/.env.ci",
-        ".github/settings/checks.json"
-      ]
+        ".github/actions/setup-mise/**"
+      ],
+      "absentPaths": {
+        ".github/release/**": "初期化が古いリリースノートを消すと、次のノートを書くまで無い"
+      }
     },
     {
       "name": "scripts-check",
@@ -754,7 +699,18 @@
       "name": "setup-scripts-check",
       "workflow": "setup-scripts-check.yaml",
       "removable": "初期化の道具が、自分の検査ごと外す",
-      "always": "初期化の道具はリポジトリ全体を書き換えるので、どのファイルの変更でも壊れ得る"
+      "paths": [
+        ".github/release/**",
+        ".github/workflows/setup-scripts-check.yaml",
+        "scripts/setup/**",
+        ".makefiles/github/operation/setup-repository.mk",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/actions/setup-mise/**"
+      ],
+      "absentPaths": {
+        ".github/release/**": "初期化が古いリリースノートを消すと、次のノートを書くまで無い"
+      }
     },
     {
       "name": "sonarqube",

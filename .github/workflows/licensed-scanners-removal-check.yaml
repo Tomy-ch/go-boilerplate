@@ -14,63 +14,15 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # 先に踏んでおく。
 
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - 'mise.toml'
-      - 'mise.tool.toml'
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
+      - '.github/release/**'
       - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - '.github/workflows/scan-issue-report.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - '.github/settings/checks.json'
-      - 'scripts/workflow/pr-checks/**'
+      - '.github/actions/setup-mise/**'
   workflow_dispatch:
 
 permissions:
