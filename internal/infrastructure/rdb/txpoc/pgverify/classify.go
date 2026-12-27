@@ -17,6 +17,8 @@ const (
 	ClassFailed      Class = "failed"
 )
 
+const reasonNoCopy = "no copy observed from its transaction to its data"
+
 var sqlStatePattern = regexp.MustCompile(`^[0-9A-Z]{5}$`)
 
 // Class は、照合の結果の区分です。
@@ -50,8 +52,10 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 		return res
 	}
 
-	if needsCopy(sub) && !copyConnected(rec.Events) {
-		res.Reasons = []string{"no copy observed from its transaction to its data"}
+	connected := !needsCopy(sub) || copyConnected(rec.Events)
+	if !connected && slices.Contains(sub.AbsentEvents, "copyDone") {
+		// COPY の途中で起こす異常は、データが送られたところまで進んでいなければ、起こせていない。
+		res.Reasons = []string{reasonNoCopy}
 		return res
 	}
 
@@ -59,6 +63,9 @@ func Classify(sub SubCase, rec *Record, log TestLog) Result {
 	res.Reasons = append(contractMismatches(sub.Contract, rec.Observed), eventMismatches(sub, rec.Events)...)
 	if !allowed || slices.Contains(sub.Forms.Forbidden, rec.Form) {
 		res.Reasons = append(res.Reasons, "form not allowed: "+res.Form)
+	}
+	if !connected {
+		res.Reasons = append(res.Reasons, reasonNoCopy)
 	}
 	status := log.tests[rec.TestName]
 	if status == actionFail {

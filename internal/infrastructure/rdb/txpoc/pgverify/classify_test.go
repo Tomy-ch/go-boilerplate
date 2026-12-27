@@ -55,14 +55,26 @@ func TestClassify(t *testing.T) {
 			assert.Equal(t, []string{"injection point not reached"}, got.Reasons)
 		})
 
-		t.Run("COPY を前提にするケースで、つながった COPY の記録が無ければ未検証", func(t *testing.T) {
+		t.Run("COPY の途中で異常を起こすケースで、つながった COPY の記録が無ければ未検証", func(t *testing.T) {
+			t.Parallel()
+			sub := miniSpec(t).Cases[0].SubCases[0]
+			sub.RequiredEvents = []string{"copyAccepted", "copyData"}
+			sub.AbsentEvents = []string{"copyDone"}
+			rec := getRecord()
+			rec.Events = []Event{{Kind: "copyAccepted", ConnSeq: 1}, {Kind: "copyData", ConnSeq: 1}}
+			got := Classify(sub, &rec, passedLog())
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, []string{"no copy observed from its transaction to its data"}, got.Reasons)
+		})
+
+		t.Run("そのほかの COPY のケースで、つながった COPY の記録が無ければ不成立", func(t *testing.T) {
 			t.Parallel()
 			sub := miniSpec(t).Cases[0].SubCases[0]
 			sub.RequiredEvents = []string{"copyAccepted", "copyData"}
 			rec := getRecord()
 			rec.Events = []Event{{Kind: "copyAccepted", ConnSeq: 1}, {Kind: "copyData", ConnSeq: 1}}
 			got := Classify(sub, &rec, passedLog())
-			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, ClassFailed, got.Class)
 			assert.Equal(t, []string{"no copy observed from its transaction to its data"}, got.Reasons)
 		})
 
