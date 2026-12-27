@@ -54,12 +54,14 @@ TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
 
 # 前の実行の結果を読まないよう、置き場所が既にあれば止まる。
 # ./... は testdata を含まないため、DAO を使うと決めた見本のほかは、名前を渡して import を調べる。
+# 負例の見本は import を調べずにビルドだけするので、ビルドが読まない _test.go があれば止まる。
 # 先頭が - の行は、失敗して終わるのが正しい負例。合否は、書いた JSON を読む実測テストが決める。
 # 列を落とした DAO は、別の場所へ生成し、-overlay で commit 済みのものと差し替えてビルドする。
 gormpoc-typecheck-ci:
 	@mkdir -p $(dir $(PGPOC_BUILD_DIR)) && mkdir $(PGPOC_BUILD_DIR) $(PGPOC_BUILD_DIR)/dropped
 	go list -race -export -deps -test -json ./$(TYPECHECK_DAO) > $(PGPOC_BUILD_DIR)/dao.json
 	git ls-files 'testdata/*.go' '*/testdata/*.go' > $(PGPOC_BUILD_DIR)/testdata.txt
+	! grep '^$(TYPECHECK_NEG)/.*_test[.]go$$' $(PGPOC_BUILD_DIR)/testdata.txt
 	go list -race -test -json ./... $$(sed -e 's|/[^/]*$$||' $(PGPOC_BUILD_DIR)/testdata.txt | sort -u \
 		| grep -vxF $(addprefix -e ,$(TYPECHECK_SAMPLES)) | sed -e 's|^|./|') > $(PGPOC_BUILD_DIR)/imports.json
 	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
