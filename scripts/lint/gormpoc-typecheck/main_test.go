@@ -111,7 +111,7 @@ func Test_parseOptions(t *testing.T) {
 			t.Parallel()
 			o, err := parseOptions([]string{"-files", "a.go,,b.go", "-target", "t"}, &bytes.Buffer{})
 			require.NoError(t, err)
-			assert.Equal(t, options{target: "t", files: []string{"a.go", "b.go"}}, o)
+			assert.Equal(t, options{target: "t", files: []string{"a.go", "b.go"}, also: []string{}}, o)
 		})
 	})
 

@@ -45,6 +45,7 @@ type (
 		used    []usage
 		steps   []string
 		hasPart bool
+		inPart  bool
 	}
 )
 
@@ -72,6 +73,7 @@ func (c *checker) readParts(f *ast.File) {
 			p := &part{decl: fn, order: order}
 			c.parts[c.info.Defs[fn.Name]] = p
 			c.readPart(p)
+			c.op = nil
 		}
 	}
 }
@@ -97,7 +99,7 @@ func isNamed(t types.Type, path, name string) bool {
 }
 
 func (c *checker) readPart(p *part) {
-	c.op = &operation{}
+	c.op = &operation{inPart: true}
 	c.partParams(p.decl)
 	body := p.decl.Body.List
 	out := c.partVariable(body[0])
@@ -255,11 +257,17 @@ func (c *checker) finish(name *ast.Ident) {
 	if !slices.Contains(readers, name.Name) {
 		return
 	}
-	for _, u := range c.op.used {
+	c.checkJoined(0)
+}
+
+// checkJoined は、操作の from 番目から後に使った列が、それまでに結合した表のものかを調べます。
+func (c *checker) checkJoined(from int) {
+	for _, u := range c.op.used[from:] {
 		if !slices.Contains(c.op.tables, u.table) {
 			c.report(u.at, ruleUnjoined, "結合していない表の列を使っている: "+u.table.name)
 		}
 	}
+	c.op.used = c.op.used[:from]
 }
 
 // searchCondition は、e が検索のときだけ許す条件の形なら真を返し、中を調べます。

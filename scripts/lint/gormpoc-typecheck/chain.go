@@ -141,9 +141,11 @@ func (c *checker) join(args []ast.Expr) {
 		c.refuse(args[0], rulePosition)
 	}
 	c.joined(t)
+	from := len(c.op.used)
 	for _, on := range args[1:] {
 		c.condition(on)
 	}
+	c.checkJoined(from)
 }
 
 // columnCall は、e が列や式のメソッドの呼び出しなら、その呼び出しと、呼んだメソッドを返します。

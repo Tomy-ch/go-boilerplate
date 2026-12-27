@@ -223,6 +223,10 @@ func (c *checker) walk(n ast.Node) {
 			return !c.entry(n)
 		case *ast.CallExpr:
 			if c.isChain(n) {
+				if c.op != nil && c.op.inPart {
+					c.report(n.Pos(), rulePart, "部品の関数の中に DAO の操作がある")
+					return false
+				}
 				outer := c.op
 				c.op = &operation{}
 				if _, finished := c.chain(n); !finished {

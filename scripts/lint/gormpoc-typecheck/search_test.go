@@ -284,6 +284,8 @@ func Test_checker_partStmt(t *testing.T) {
 
 		t.Run("if の前の文", parted(body("if x := on; x {\n"+add+"\n}"), "part"))
 		t.Run("分岐の条件が DAO の値を使う", parted(body("if q.Product.ID.Desc() != nil {\n"+add+"\n}"), "position"))
+		t.Run("分岐の条件の中の操作",
+			parted(body("if fmt.Sprint(q.Product.WithContext(nil).Where(q.Product.ID.IsNull()).Delete()) != \"\" {\n"+add+"\n}"), "part"))
 		t.Run("繰り返し", parted(body("for on {\n"+add+"\n}"), "part"))
 		t.Run("別の値を入れる", parted(body("out = nil"), "part"))
 		t.Run("足す条件の誤り", parted(body("out = append(out, q.Product.Name.Like(\"a\"))"), "method"))
@@ -395,7 +397,7 @@ func Test_checker_finish(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.ID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
+		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
 		t.Run("更新では、表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
 	})
 
@@ -403,6 +405,9 @@ func Test_checker_finish(t *testing.T) {
 		t.Parallel()
 
 		t.Run("結合していない表の列", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Take()", "unjoined"))
+		t.Run("後で結合する表の列を、先の結合の条件に使う",
+			searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Join(t, p.ID.IsNull()).Find()", "unjoined"))
+		t.Run("結合しない表の列を、結合の条件に使う", searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Take()", "unjoined"))
 		t.Run("Count の前の Select", searched(check, "p.WithContext(ctx).Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
@@ -410,6 +415,23 @@ func Test_checker_finish(t *testing.T) {
 			c.op.hasPart = true
 			c.finish(ast.NewIdent("Take"))
 			assert.Equal(t, []string{rulePart}, c.rules())
+		})
+	})
+}
+
+func Test_checker_checkJoined(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("from から後だけを調べ、調べた分を忘れる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newSearcher(t)
+			c.op.used = []usage{{table: &table{}}, {table: &table{}}}
+			c.checkJoined(1)
+			assert.Equal(t, []string{ruleUnjoined}, c.rules())
+			assert.Len(t, c.op.used, 1)
 		})
 	})
 }
