@@ -1373,19 +1373,11 @@ func Test_run_poll(t *testing.T) {
 					close(pollDone)
 				}()
 
-				select {
-				case id := <-acked:
-					assert.Equal(t, "a", id)
-				case <-time.After(eventually):
-					t.Fatal("Half-open の再 probe が行われず成功メッセージが Ack されなかった（半開デッドロック）")
-				}
+				// 再 probe が行われなければ、bubble の全員が待ったままになり synctest が失敗させる。
+				assert.Equal(t, "a", <-acked)
 
 				cancel()
-				select {
-				case <-pollDone:
-				case <-time.After(eventually):
-					t.Fatal("ctx キャンセルで poll が終了しなかった")
-				}
+				<-pollDone
 				r.wg.Wait()
 			})
 		})
