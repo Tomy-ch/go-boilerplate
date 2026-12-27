@@ -299,6 +299,21 @@ func TestStreamSSE_Integration(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("ページの途中が欠けていれば欠番の先を配らずRESYNCで閉じ、新しい位置からは続きが届く", func(t *testing.T) {
+			t.Parallel()
+
+			f := newSSEServer(t, stream.Settings{})
+			f.add(sseEvent(1), sseEvent(3))
+
+			requireResyncBeforeGap(t, f)
+			requireResyncBeforeGap(t, f)
+
+			f.add(sseEvent(4))
+			c, res := connectSSE(t, f.srv, streamPath(3))
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, "4", c.next().id)
+		})
+
 		t.Run("接続数の上限を超えると503とRetry-Afterで断られ、閉じれば戻る", func(t *testing.T) {
 			t.Parallel()
 
@@ -346,6 +361,28 @@ func TestStreamSSE_Integration(t *testing.T) {
 			assert.Equal(t, "5", refused.Header.Get("Retry-After"))
 		})
 	})
+}
+
+// requireResyncBeforeGap は、2 が欠けた stream に先頭から繋ぎ、3 が届かずに RESYNC を受けることを確かめます。
+// 1 が届くかどうかは問いません。指示は、送出を待つ event より先に出ることがあるためです。
+func requireResyncBeforeGap(t *testing.T, f *sseFixture) {
+	t.Helper()
+
+	c, res := connectSSE(t, f.srv, streamPath(0))
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	frame := c.next()
+	if frame.event != "control" {
+		require.Equal(t, "1", frame.id)
+		frame = c.next()
+	}
+
+	require.Equal(t, "control", frame.event)
+	require.Empty(t, frame.id)
+	require.NotNil(t, c.lastControl)
+	require.Equal(t, "RESYNC", string(c.lastControl.Action))
+	require.Equal(t, "CURSOR_TOO_OLD", string(c.lastControl.Reason))
+	require.True(t, c.closedBySelf)
 }
 
 // parseSequence は、client が保持している Last-Event-ID を cursor に直します。

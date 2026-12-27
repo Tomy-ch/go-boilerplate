@@ -219,6 +219,17 @@ func writeFailureReason(err error) string {
 	return closeReasonClientGone
 }
 
+// contiguousPrefix は、after の次から位置が 1 ずつ続く先頭の件数を返します。
+func contiguousPrefix(after rt.Sequence, events []rt.DeliveryEvent) int {
+	for i, e := range events {
+		if e.Sequence != after+rt.Sequence(i)+1 {
+			return i
+		}
+	}
+
+	return len(events)
+}
+
 // run は、初回 replay を Stream が確保した枠のまま走らせ、以降は wakeup と周期 catch-up で読み直します。
 func (f *fetcher) run(ctx context.Context) {
 	defer f.releaseSlot()
@@ -296,30 +307,40 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 			return
 		}
 
-		if events[0].Sequence != f.fetched+1 {
+		n := contiguousPrefix(f.fetched, events)
+		pushed := f.push(events[:n])
+		replayed += int64(pushed)
+
+		if pushed < n {
+			return
+		}
+
+		if n < len(events) {
 			f.conn.closeWith(resyncControl(), closeReasonResync)
 
 			return
 		}
 
-		pushed := f.push(events)
-		replayed += int64(pushed)
-
-		if pushed < len(events) || !hasMore {
+		if !hasMore {
 			return
 		}
 	}
 }
 
 // push は、読んだ event を送出 buffer へ入れ、入れられた件数を返します。
-// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。
+// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。閉じた接続へは入れません。
 func (f *fetcher) push(events []rt.DeliveryEvent) int {
 	for i, e := range events {
+		// 次の select に混ぜると、閉じた接続の空いた buffer へ入れることがあります。
+		select {
+		case <-f.conn.quit:
+			return i
+		default:
+		}
+
 		select {
 		case f.conn.events <- e:
 			f.fetched = e.Sequence
-		case <-f.conn.quit:
-			return i
 		default:
 			f.conn.closeWith(retryLaterControl(), closeReasonSlowClient)
 

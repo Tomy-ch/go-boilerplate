@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/internal/observability/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_ucrealtime "go-boilerplate/internal/usecase/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -122,6 +124,66 @@ func testEvent(seq rt.Sequence) rt.DeliveryEvent {
 	return rt.DeliveryEvent{
 		EventID: "evt-" + seq.String(), StreamID: "stream-1", Sequence: seq,
 		Type: "sample.thing.created.v1", OccurredAt: sseTestOccurredAt, SchemaVersion: 1,
+	}
+}
+
+// recordedMetrics は、rec へ計上する RealtimeMetrics を作ります。
+func recordedMetrics(t *testing.T, rec *testkit.MetricRecorder) *otelmetrics.RealtimeMetrics {
+	t.Helper()
+
+	m, err := otelmetrics.NewRealtimeMetrics(rec.MeterProvider())
+	require.NoError(t, err)
+
+	return m
+}
+
+// metricPoints は、name に計上された点を「{label} value=値」の形で返します。未計上なら nil です。
+func metricPoints(t *testing.T, rec *testkit.MetricRecorder, name string) []string {
+	t.Helper()
+
+	var (
+		points []string
+		found  bool
+	)
+	for line := range strings.Lines(rec.Render(t, "realtime.connections.duration_ms")) {
+		if !strings.HasPrefix(line, "  ") {
+			found = strings.Contains(line, " "+name+" ")
+
+			continue
+		}
+		if found {
+			points = append(points, strings.TrimSpace(line))
+		}
+	}
+
+	return points
+}
+
+// requireResync は、接続が RESYNC の指示を積んで閉じていることを確かめます。
+func requireResync(t *testing.T, conn *connection) {
+	t.Helper()
+
+	select {
+	case <-conn.quit:
+	default:
+		t.Fatal("接続が閉じていない")
+	}
+	require.Equal(t, closeReasonResync, conn.reason)
+	got, ok := conn.takeControl()
+	require.True(t, ok)
+	require.Equal(t, gen.RESYNC, got.Action)
+}
+
+// bufferedSequences は、送出を待つ event の位置を、積まれた順に取り出します。
+func bufferedSequences(conn *connection) []rt.Sequence {
+	var seqs []rt.Sequence
+	for {
+		select {
+		case e := <-conn.events:
+			seqs = append(seqs, e.Sequence)
+		default:
+			return seqs
+		}
 	}
 }
 
@@ -394,6 +456,38 @@ func Test_writeFailureReason(t *testing.T) {
 	})
 }
 
+func Test_contiguousPrefix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべて続いていれば全件を数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2, contiguousPrefix(4, []rt.DeliveryEvent{testEvent(5), testEvent(6)}))
+		})
+
+		t.Run("空なら 0 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 0, contiguousPrefix(4, nil))
+		})
+
+		t.Run("途切れた位置の手前までを数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 1, contiguousPrefix(4, []rt.DeliveryEvent{testEvent(5), testEvent(7), testEvent(8)}))
+		})
+
+		t.Run("先頭が続いていなければ 0 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 0, contiguousPrefix(4, []rt.DeliveryEvent{testEvent(6), testEvent(7)}))
+		})
+	})
+}
+
 func Test_fetcher_run(t *testing.T) {
 	t.Parallel()
 
@@ -598,6 +692,115 @@ func Test_fetcher_drainPages(t *testing.T) {
 			assert.Equal(t, gen.RESYNC, got.Action)
 			assert.Equal(t, gen.CURSORTOOOLD, got.Reason)
 		})
+
+		t.Run("ページの途中に欠番があれば、手前までを入れて RESYNC で閉じ、続きを読まない", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			rec := testkit.NewMetricRecorder(t)
+			f.metrics = recordedMetrics(t, rec)
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(13)}, true, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			requireResync(t, conn)
+			assert.Equal(t, []rt.Sequence{11}, bufferedSequences(conn))
+			assert.Equal(t, rt.Sequence(11), f.fetched)
+			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=1`}, metricPoints(t, rec, "realtime.replay.events"))
+		})
+
+		t.Run("次のページの先頭が欠番なら、前のページまでを入れて RESYNC で閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			rec := testkit.NewMetricRecorder(t)
+			f.metrics = recordedMetrics(t, rec)
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12)}, true, nil)
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(12)).
+				Return([]rt.DeliveryEvent{testEvent(14)}, false, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			requireResync(t, conn)
+			assert.Equal(t, []rt.Sequence{11, 12}, bufferedSequences(conn))
+			assert.Equal(t, rt.Sequence(12), f.fetched)
+			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=2`}, metricPoints(t, rec, "realtime.replay.events"))
+		})
+
+		t.Run("同じ位置の event が重なっていれば、その手前で RESYNC で閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			rec := testkit.NewMetricRecorder(t)
+			f.metrics = recordedMetrics(t, rec)
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(11), testEvent(12)}, false, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			requireResync(t, conn)
+			assert.Equal(t, []rt.Sequence{11}, bufferedSequences(conn))
+			assert.Equal(t, rt.Sequence(11), f.fetched)
+			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=1`}, metricPoints(t, rec, "realtime.replay.events"))
+		})
+
+		t.Run("位置が逆順なら、その手前で RESYNC で閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			rec := testkit.NewMetricRecorder(t)
+			f.metrics = recordedMetrics(t, rec)
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12), testEvent(10)}, false, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			requireResync(t, conn)
+			assert.Equal(t, []rt.Sequence{11, 12}, bufferedSequences(conn))
+			assert.Equal(t, rt.Sequence(12), f.fetched)
+			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=2`}, metricPoints(t, rec, "realtime.replay.events"))
+		})
+
+		t.Run("手前までで buffer をちょうど使い切っても、理由は RESYNC になる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			for range connectionBuffer - 1 {
+				conn.events <- testEvent(1)
+			}
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(13)}, false, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			requireResync(t, conn)
+			assert.Equal(t, rt.Sequence(11), f.fetched)
+		})
+
+		t.Run("欠番の手前で buffer が溢れたら、理由は slow_client になる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			for range connectionBuffer - 1 {
+				conn.events <- testEvent(1)
+			}
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12), testEvent(14)}, false, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			<-conn.quit
+			assert.Equal(t, closeReasonSlowClient, conn.reason)
+			assert.Equal(t, rt.Sequence(11), f.fetched)
+		})
 	})
 }
 
@@ -640,7 +843,23 @@ func Test_fetcher_push(t *testing.T) {
 			assert.Equal(t, gen.RETRYLATER, got.Action)
 		})
 
-		t.Run("閉じられた接続へは入れない", func(t *testing.T) {
+		t.Run("閉じられた接続へは buffer が空いていても入れない", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, _ := testFetcher(t, conn, 0)
+			conn.close(closeReasonDraining)
+			events := make([]rt.DeliveryEvent, 0, connectionBuffer)
+			for i := range connectionBuffer {
+				events = append(events, testEvent(rt.Sequence(i+1)))
+			}
+
+			assert.Equal(t, 0, f.push(events))
+			assert.Equal(t, rt.Sequence(0), f.fetched)
+			assert.Empty(t, conn.events)
+		})
+
+		t.Run("閉じられた接続の満杯の buffer では閉じた理由を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			conn := testConn()
