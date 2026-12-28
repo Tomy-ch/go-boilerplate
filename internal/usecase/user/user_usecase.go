@@ -116,7 +116,7 @@ type usecase struct {
 
 // Usecase は、ユーザーに関するユースケースを定義します。
 type Usecase interface {
-	// ListUsersWithTotal は、認可を確認したうえでユーザー一覧と総件数をまとめて取得します。他ユーザーを列挙する操作のため
+	// ListUsersWithTotal は、認可を確認したうえでユーザー一覧と総件数をまとめて取得します。
 	// admin ロールを持つ主体のみ許可し、拒否された場合は authz.ErrForbidden を返します。
 	ListUsersWithTotal(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) (*UserListView, error)
 	// ListUsersFeed は、認可を確認したうえで未削除ユーザーを作成日時の降順（cursor ページネーション）で

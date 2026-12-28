@@ -125,7 +125,7 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 				Return(user.Users{userDomain}, nil)
 			userRepo.EXPECT().
 				CountByKeyword(gomock.Any(), keywords, active).
-				Return(int64(1), nil)
+				Return(int64(10), nil)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().
 				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
@@ -137,7 +137,7 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, actual)
 			require.Len(t, actual.Items, 1)
-			assert.Equal(t, int64(1), actual.Total)
+			assert.Equal(t, int64(10), actual.Total)
 			assert.Equal(t, userDomain.ID(), actual.Items[0].ID)
 			assert.Equal(t, prefectureDomain.Name(), actual.Items[0].PrefectureName)
 		})
@@ -216,6 +216,25 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			u := &usecase{tracer: observability.NewNoopTracerFactory(t).Usecase(), authorizer: newAllowAuthorizer(ctrl)}
 			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), nil, p)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.Nil(t, actual)
+		})
+
+		t.Run("都道府県取得でエラーが発生した場合、エラーが返り総件数を取得しない", func(t *testing.T) {
+			t.Parallel()
+			expectedErr := testkit.ExpectedDBError()
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
+				Return(user.Users{newSearchTestUser(t, prefectureID, now)}, nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(nil, expectedErr)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
+			require.ErrorIs(t, err, expectedErr)
 			require.Nil(t, actual)
 		})
 

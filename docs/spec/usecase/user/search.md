@@ -20,7 +20,7 @@
 package: internal/usecase/user/search
 name: Usecase
 methods:
-  # いずれも他ユーザーを開示するため admin 限定。認可判定のため認証主体 authn を受け取る
+  # 他ユーザーを開示するため admin 限定。認可判定のため認証主体 authn を受け取る
   - name: ListUsersByKeywordWithTotal
     signature: ListUsersByKeywordWithTotal(ctx context.Context, authn *auth.Authn, filter *SearchParams, page *paging.Page) (*UserSearchListView, error)
 ```

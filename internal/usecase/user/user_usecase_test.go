@@ -434,7 +434,7 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userRepo.EXPECT().FindByActive(gomock.Any(), active, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
-			userRepo.EXPECT().CountByActive(gomock.Any(), active).Return(int64(1), nil)
+			userRepo.EXPECT().CountByActive(gomock.Any(), active).Return(int64(10), nil)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{prefectureDomain}, nil)
 
@@ -444,7 +444,7 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, actual.Items, 1)
 			assert.Equal(t, userDomain.ID(), actual.Items[0].ID)
-			assert.Equal(t, int64(1), actual.Total)
+			assert.Equal(t, int64(10), actual.Total)
 		})
 
 		t.Run("該当ユーザーが0件の場合、空リストと総件数0が返る", func(t *testing.T) {
@@ -477,6 +477,22 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(nil, expectedErr)
 			uc := &usecase{tracer: lt, userRepo: userRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
+			require.ErrorIs(t, err, expectedErr)
+			require.Nil(t, actual)
+		})
+
+		t.Run("都道府県取得でエラーが発生した場合、エラーが返り総件数を取得しない", func(t *testing.T) {
+			t.Parallel()
+			expectedErr := testkit.ExpectedDBError()
+			ctrl := gomock.NewController(t)
+
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(nil, expectedErr)
+			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
 
 			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
 			require.ErrorIs(t, err, expectedErr)

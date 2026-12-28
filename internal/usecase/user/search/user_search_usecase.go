@@ -63,8 +63,7 @@ type usecase struct {
 // Usecase は、キーワード検索によるユーザー検索ユースケースを定義します。
 type Usecase interface {
 	// ListUsersByKeywordWithTotal は、認可を確認したうえで検索一覧と総件数をまとめて取得します。
-	// 一覧は他ユーザーを列挙し、件数も特定ユーザーの存在を推測させるため、admin ロールを持つ主体のみ許可し、
-	// 拒否された場合は authz.ErrForbidden を返します。
+	// admin ロールを持つ主体のみ許可し、拒否された場合は authz.ErrForbidden を返します。
 	ListUsersByKeywordWithTotal(ctx context.Context, authn *authbd.Authn, filter *SearchParams, page *paging.Page) (*UserSearchListView, error)
 }
 
