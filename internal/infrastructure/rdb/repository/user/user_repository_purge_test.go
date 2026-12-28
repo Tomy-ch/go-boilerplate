@@ -410,6 +410,12 @@ func Test_purgeForeignKeyProblems(t *testing.T) {
 				purgeForeignKeyProblems([]purgeForeignKey{keys[1], sameName}, map[purgeForeignKeyID]purgeHandling{
 					ticketsUser: purgeDeleted,
 				}))
+			assert.Equal(t, []string{
+				"tickets_user（notes → users）: 物理削除での扱いが決まっていない",
+				"tickets_user（tickets）: 物理削除が消す表を参照する外部キーに無い",
+			}, purgeForeignKeyProblems([]purgeForeignKey{sameName}, map[purgeForeignKeyID]purgeHandling{
+				ticketsUser: purgeDeleted,
+			}))
 		})
 
 		t.Run("もう無い外部キーの分類を返す", func(t *testing.T) {
