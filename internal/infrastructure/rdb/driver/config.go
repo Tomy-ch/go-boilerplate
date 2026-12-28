@@ -1,8 +1,9 @@
 package driver
 
 import (
-	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 
 	"go-boilerplate/internal/config"
 )
@@ -20,7 +21,7 @@ func buildDSN(dbCfg config.DatabaseConfig, extra url.Values) *url.URL {
 	return &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: q.Encode(),
 	}

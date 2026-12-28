@@ -120,6 +120,11 @@ var (
 		errInvalidConfig,
 		fmt.Sprintf("invalid database port range, must be between %d and %d", MinPort, MaxPort),
 	)
+	// ErrInvalidDBHost は、データベースのホストが、単独のホスト名でも IP アドレスでもないことを示すエラーです。
+	ErrInvalidDBHost = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database host, DB_HOST must be a host name or an IP address without brackets or a port",
+	)
 	// ErrInvalidDBName は、データベース名が空か、'/'・'@'・'=' のどれかを含むことを示すエラーです。
 	ErrInvalidDBName = xerrors.Wrap(
 		errInvalidConfig,

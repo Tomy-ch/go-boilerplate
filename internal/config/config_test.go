@@ -944,6 +944,38 @@ func Test_validateDatabaseConfig(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidSlowQueryWarnThreshold)
 		})
 
+		t.Run("無効なデータベースのホスト", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("空の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = ""
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+			})
+
+			t.Run("ポートを含む場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = "db.invalid:5432"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+			})
+
+			t.Run("エラーの文に設定の値を含まない", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = "db.invalid:5432"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+				assert.NotContains(t, err.Error(), "db.invalid")
+			})
+		})
+
 		t.Run("無効なデータベース名", func(t *testing.T) {
 			t.Parallel()
 
@@ -1415,6 +1447,108 @@ func Test_isActiveExporter(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, isActiveExporter("NoNe"))
+		})
+	})
+}
+
+func Test_isHostNameOrIP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ドットを含むホスト名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("db-1.example.invalid"))
+		})
+
+		t.Run("下線を含むサービス名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("db_primary"))
+		})
+
+		t.Run("IPv4 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("192.0.2.1"))
+		})
+
+		t.Run("括弧の無い IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("2001:db8::1"))
+		})
+
+		t.Run("ゾーン付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("fe80::1%eth0"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP(""))
+		})
+
+		t.Run("括弧付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("[2001:db8::1]"))
+		})
+
+		t.Run("ポートを含むホスト名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db.invalid:5432"))
+		})
+
+		t.Run("ポートを含む括弧付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("[2001:db8::1]:5432"))
+		})
+
+		t.Run("カンマで並べた複数のホスト", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db1.invalid,db2.invalid"))
+		})
+
+		t.Run("ソケットのパス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("/var/run/postgresql"))
+		})
+
+		t.Run("ユーザー名を含む値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("app@db.invalid"))
+		})
+
+		t.Run("空白を含む値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db invalid"))
+		})
+
+		t.Run("改行で終わる値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db.invalid\n"))
+		})
+
+		t.Run("ゾーンに区切り文字を含む IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("fe80::1%eth0/app"))
 		})
 	})
 }

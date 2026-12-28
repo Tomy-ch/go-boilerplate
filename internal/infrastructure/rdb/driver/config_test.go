@@ -2,9 +2,12 @@ package driver
 
 import (
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,7 +23,7 @@ func TestDSN(t *testing.T) {
 	expected := &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: "sslmode=" + dbCfg.SSLMode(),
 	}
@@ -41,7 +44,7 @@ func TestDSNWithTimeZone(t *testing.T) {
 	expected := &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: rawQuery,
 	}
@@ -59,7 +62,7 @@ func TestDSNString(t *testing.T) {
 	urlCfg := &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: "sslmode=" + dbCfg.SSLMode(),
 	}
@@ -78,7 +81,7 @@ func TestDSNStringWithoutPassword(t *testing.T) {
 	urlCfg := &url.URL{
 		Scheme:   "postgres",
 		User:     url.User(dbCfg.User()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: "sslmode=" + dbCfg.SSLMode(),
 	}
@@ -102,7 +105,7 @@ func TestDSNWithTimeZoneString(t *testing.T) {
 	urlCfg := &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: rawQuery,
 	}
@@ -143,10 +146,62 @@ func Test_buildDSN(t *testing.T) {
 
 			assert.Equal(t, "postgres", actual.Scheme)
 			assert.Equal(t, dbCfg.DBName(), actual.Path)
-			assert.Equal(t, fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()), actual.Host)
+			assert.Equal(t, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())), actual.Host)
 			q := actual.Query()
 			assert.Equal(t, dbCfg.SSLMode(), q.Get("sslmode"))
 			assert.Equal(t, "Asia/Tokyo", q.Get("timezone"))
+		})
+
+		t.Run("予約文字を含むユーザー名・パスワード・DB 名が、読み戻しても変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.Host = "db.invalid"
+				in.Database.Port = 5433
+				in.Database.User = "dummy:user@x"
+				in.Database.Password = "dummy@:/?#%41 x"
+				in.Database.Name = "dummy?db#x"
+			})
+
+			parsed, err := pgconn.ParseConfig(buildDSN(config.NewDatabaseConfig(cfg), nil).String())
+			require.NoError(t, err)
+
+			assert.Equal(t, "db.invalid", parsed.Host)
+			assert.Equal(t, uint16(5433), parsed.Port)
+			assert.Equal(t, "dummy:user@x", parsed.User)
+			assert.Equal(t, "dummy@:/?#%41 x", parsed.Password)
+			assert.Equal(t, "dummy?db#x", parsed.Database)
+		})
+
+		t.Run("IPv6 のホストは括弧で囲まれ、読み戻しても変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.Host = "2001:db8::1"
+				in.Database.Port = 5433
+			})
+
+			actual := buildDSN(config.NewDatabaseConfig(cfg), nil)
+			assert.Equal(t, "[2001:db8::1]:5433", actual.Host)
+
+			parsed, err := pgconn.ParseConfig(actual.String())
+			require.NoError(t, err)
+
+			assert.Equal(t, "2001:db8::1", parsed.Host)
+			assert.Equal(t, uint16(5433), parsed.Port)
+		})
+
+		t.Run("ゾーン付きの IPv6 のホストが、読み戻しても変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.Host = "fe80::1%eth0"
+			})
+
+			parsed, err := pgconn.ParseConfig(buildDSN(config.NewDatabaseConfig(cfg), nil).String())
+			require.NoError(t, err)
+
+			assert.Equal(t, "fe80::1%eth0", parsed.Host)
 		})
 	})
 }
