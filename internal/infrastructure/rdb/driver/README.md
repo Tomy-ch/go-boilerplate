@@ -30,7 +30,7 @@ With this, the Repository layer can execute the same query code with either:
 ```mermaid
 flowchart TB
     A["pgxpool.Pool"]
-    B["pgx.Tx"]
+    B["Transaction (through Bridge)"]
 ```
 
 ## DB Initialization
@@ -80,6 +80,7 @@ environment for that shape of load rather than reading the failure as a broken d
      DBTX
 
      Begin(ctx context.Context) (pgx.Tx, error)
+     Conn(ctx context.Context) (*sql.Conn, error)
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -93,6 +94,11 @@ Purpose:
 - Abstract transaction start
 
 Implementation is provided by `dbDriver`.
+
+`Conn` lends one connection of the same pool as a `*sql.Conn`; the transaction manager opens its transactions on it. The
+`*sql.DB` behind it keeps no idle connections, so the pool stays the only place that limits and counts connections, and the
+timeouts and the query tracer of the pool apply to it. `Close` first refuses new `Conn` calls, then waits until every borrowed
+connection has been returned.
 
 ## DBTX
 
@@ -111,7 +117,7 @@ With this interface, sqlc can execute the same query code with either:
 ```mermaid
 flowchart TB
     A["pgxpool.Pool"]
-    B["pgx.Tx"]
+    B["Transaction (through Bridge)"]
 ```
 
 ## Transaction Transparent Layer
@@ -126,8 +132,7 @@ Behavior:
 
 ```mermaid
 flowchart TB
-    HasBridge["Bridge exists in context (migration only, takes precedence)"] --> ReturnBridge["Return Bridge"]
-    HasTx["Tx exists in context"] --> ReturnTx["Return pgx.Tx"]
+    HasTx["Tx exists in context"] --> ReturnBridge["Return Bridge (migration only)"]
     NoTx["No Tx"] --> ReturnDB["Return pgxpool.Pool (DatabaseDriver)"]
 ```
 
@@ -137,7 +142,7 @@ With this, the Repository layer can execute queries without being aware of the d
 
 `Bridge` lets the sqlc-generated DAOs run inside a transaction that was opened on a `*sql.Conn`, so that they share one
 connection and one transaction with the GORM DAOs. It exists only while the DAOs are being moved to GORM, and it is deleted when
-no sqlc DAO is left. Do not build anything new on it. No production wiring uses it yet.
+no sqlc DAO is left. Do not build anything new on it. The transaction manager creates one for each attempt.
 
 ```go
 b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
@@ -183,7 +188,9 @@ Internally, it performs the following:
 5. Success → commit
 6. error → rollback
 
-- Uses pgx.Tx for transaction management.
+- The transaction is a `*sql.Tx`, opened on one connection that is borrowed for each attempt and returned at its end.
+- Use one transaction from one goroutine at a time, close the rows before the next statement, and finish every statement before
+  `fn` returns.
 
 This enables **safe handling of nested transactions**.
 
@@ -192,14 +199,8 @@ This enables **safe handling of nested transactions**.
 ### Transaction cleanup timeout
 
 A rollback must run even if the request context is canceled.  
-To achieve this, the rollback uses the following pattern:
-
-```go
-context.WithTimeout(
-    context.WithoutCancel(ctx),
-    cleanupTimeout,
-)
-```
+To achieve this, the transaction is opened on `context.WithoutCancel(ctx)`, and a timer cancels it when the rollback takes
+longer than `cleanupTimeout`.
 
 #### Why `context.WithoutCancel(ctx)`?
 
@@ -217,22 +218,37 @@ Using `context.WithoutCancel(ctx)` ensures:
 
 > Cleanup is about **attempting safely**, not guaranteeing success.
 
-A commit is not cleanup: it runs on the request context itself, so canceling the request can interrupt it.
+### Cancellation and COMMIT
 
-#### About `cleanupTimeout`
+The transaction does not inherit the cancellation of the request; it follows the request only at these points.
 
-- Maximum time allowed for the rollback
-- Currently fixed to `5 seconds`
+|When the request ends|Result|
+|---|---|
+|While waiting for a connection or for `BEGIN`|`fn` does not run, and the reason of the request is returned|
+|While `fn` runs|Its statements stop, and the transaction is rolled back without sending `COMMIT`|
+|After the check that follows `fn`|`COMMIT` is not interrupted, and its real result is returned|
 
-This value is **not a business configuration but a safety mechanism for infrastructure protection**.
+`Do` returns `apperror.ErrOutcomeUnknown` when it cannot tell whether the transaction was committed: the response to `COMMIT` did
+not arrive within `commitTimeout`, the connection was lost, or `COMMIT` itself returned an error. It is never retried, even
+when the cause is `40001`. A rollback that PostgreSQL reported (`pgx.ErrTxCommitRollback`) and a `COMMIT` that was certainly not
+sent are not unknown.
+
+#### About `cleanupTimeout` and `commitTimeout`
+
+- Maximum time to wait for the response to `ROLLBACK` / `COMMIT`, counted from when it is sent
+- Currently fixed to `5 seconds` each
+- The wait for statements still running when `fn` returns is not included
+
+These values are **not business configuration but a safety mechanism for infrastructure protection**.
 
 - If too large:
   - Goroutine blocking
   - Connection pool exhaustion
 - If too small:
   - Cleanup may not complete
+  - More commits end as an unknown outcome
 
-Therefore, it is intentionally kept as a constant inside the driver and not exposed via environment variables.
+Therefore, they are intentionally kept as constants inside the driver and not exposed via environment variables.
 
 ### Always propagate Context
 
