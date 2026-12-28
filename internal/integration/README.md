@@ -17,6 +17,13 @@ The third is the sign-in continuation test in `v1_signins_test.go`: it runs the 
 over a substituted provider and store, because whether a continuation works only once shows only
 across several requests.
 
+<!-- sample-api:begin -->
+One purchase test also departs from *Mock Usecase* below: it runs the real checkout usecase and
+exchange-rate gateway against a local HTTP server, while the purchase usecase stays mocked, because
+whether a failure that checkout absorbs still reaches the outbound HTTP metrics shows only when these
+run together.
+<!-- sample-api:end -->
+
 ## Test Strategy
 
 This project adopts the following test strategy.
