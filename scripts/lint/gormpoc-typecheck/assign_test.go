@@ -100,6 +100,11 @@ func Test_checker_setSubquery(t *testing.T) {
 		t.Run("別の表の Columns", produces(setting("q.RealtimeStreamSequence.Columns(q.Outbox.Status).Set("+matched+")"), "position"))
 		t.Run("Where の無い副問い合わせ", produces(set("q.Outbox.Status", sub), "empty"))
 		t.Run("Where が空の副問い合わせ", produces(set("q.Outbox.Status", sub+".Where()"), "empty"))
+		t.Run("Where に部品の関数を展開する副問い合わせ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "empty", productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+set("q.Outbox.Status", sub+".Where(p(q)...)")+"\n}\n"))
+		})
 		t.Run("どの問い合わせにも無い表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
 			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.IdempotencyKey.Scope))"), "unjoined"))
 		t.Run(

@@ -52,7 +52,8 @@ func (c *checker) valueOrNull(e ast.Expr, t *table) bool {
 	return true
 }
 
-// setSubquery は、e が GORM Gen の Set の呼び出しなら真を返し、更新する表の Columns(列).Set(副問い合わせ) の形かを調べます。
+// setSubquery は、e が、呼び出しの結果に続けた GORM Gen の Set なら、違反があっても真を返します。
+// 許すのは、更新する表の Columns(列).Set(副問い合わせ) だけです。
 func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || !isIn(c.function(call), genPath) {
@@ -72,8 +73,8 @@ func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 	if col == nil || sub == nil {
 		return true
 	}
-	if !slices.Contains(sub.steps, "Where") {
-		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無い")
+	if !slices.Contains(sub.steps, "Where") || sub.hasPart {
+		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無いか、空になり得る部品の関数を使っている")
 	}
 	if len(sub.selected) != 1 || sub.selected[0].col == nil {
 		c.report(call.Args[0].Pos(), ruleScan, "代入する副問い合わせが、Select で列を 1 つだけ選んでいない")
