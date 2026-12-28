@@ -20,6 +20,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const purchaseNotFoundMessage = "purchase not found"
+
 type (
 	repository struct {
 		db     driver.DatabaseDriver
@@ -91,7 +93,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 		return nil, pgerror.NormalizeError(err)
 	}
 	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
+		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
 	}
 
 	details, err := r.findDetails(ctx, rows[0].ID)
@@ -118,7 +120,7 @@ func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Pur
 		return nil, pgerror.NormalizeError(err)
 	}
 	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
+		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
 	}
 
 	// 状態のマスタとの結合を、ロックの文に含めてはならない。ロックを待つ間に status_id が変わると、
@@ -271,7 +273,7 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 		return nil, pgerror.NormalizeError(err)
 	}
 	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
+		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
 	}
 
 	details, err := r.findDetails(ctx, rows[0].ID)

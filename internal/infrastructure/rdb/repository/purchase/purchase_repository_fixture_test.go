@@ -34,6 +34,9 @@ const (
 	tryDetailLockSQL   = "SELECT id FROM purchase_details WHERE id = $1 FOR UPDATE NOWAIT"
 )
 
+// errRollbackTx は、成功した tx をロールバックさせるための番兵です。
+var errRollbackTx = xerrors.New("rollback tx")
+
 type (
 	storedPurchase struct {
 		Code                                                string
@@ -65,9 +68,6 @@ type (
 		PaidAt, CanceledAt, ShippedAt, DeliveredAt *time.Time
 	}
 )
-
-// errRollbackTx は、成功した tx をロールバックさせるための番兵です。
-var errRollbackTx = xerrors.New("rollback tx")
 
 // newTxManager は、再試行しない tx.Manager を返します。同じ処理が 2 度動くと、試験の中の待ち合わせが崩れるためです。
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
@@ -277,18 +277,23 @@ func newStoredDetails(t *testing.T, seq string) (storedDetail, storedDetail) {
 // 並列のサブテストでは、testkit.HoldSuiteSerialization をサブテストの t で先に取ってから呼びます。
 func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUID, p storedPurchase, details ...storedDetail) {
 	t.Helper()
+	inserted := false
+	// 確定の後に登録すると、確定の応答だけが失われたときに、行が残る。
+	// 挿入に失敗したときに消さないのは、ID が重なった相手の、元からある行を消さないためである。
+	t.Cleanup(func() {
+		if inserted {
+			deletePurchase(context.Background(), t, db, id)
+		}
+	})
 	require.NoError(t, newTxManager(t, db).Do(context.Background(), func(ctx context.Context) error {
 		insertStoredPurchase(ctx, t, driver.New(ctx, db), id, p, details...)
-		// 挿入の前に登録すると、ID が重なって失敗したときに、元からある行を消してしまう。
-		// 確定の後に登録すると、確定の応答だけが失われたときに、行が残る。
-		t.Cleanup(func() { deletePurchase(t, db, id) })
+		inserted = true
 		return nil
 	}))
 }
 
-func deletePurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+func deletePurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
-	ctx := context.Background()
 	_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM purchase_details WHERE purchase_id = $1", id)
 	require.NoError(t, err)
 	_, err = driver.New(ctx, db).Exec(ctx, "DELETE FROM purchases WHERE id = $1", id)
@@ -346,6 +351,82 @@ func waitUntilBlocking(ctx context.Context, t *testing.T, db driver.DBTX, pid in
 		require.True(t, time.Now().Before(deadline), "後続の接続がロックを待たない")
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// lockAfterShipped は、先の tx が購入をロックして発送済みに変え、確定するまでの間に、後の tx に LockByCode を呼ばせ、
+// 後の tx が受け取った購入を返します。
+func lockAfterShipped(t *testing.T, db driver.DatabaseDriver, repo *repository, code string, shippedAt time.Time) purchaseSnapshot {
+	t.Helper()
+	firstTx, secondTx := newTxManager(t, db), newTxManager(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	firstLocked, secondPID := make(chan struct{}), make(chan int, 1)
+	secondErr, secondDone := make(chan error, 1), make(chan struct{})
+	var got purchaseSnapshot
+	go func() {
+		defer close(secondDone)
+		defer close(secondErr)
+		select {
+		case <-firstLocked:
+		case <-ctx.Done():
+			return
+		}
+		secondErr <- secondTx.Do(ctx, func(txCtx context.Context) error {
+			pid, err := readBackendPID(txCtx, driver.New(txCtx, db))
+			if err != nil {
+				return err
+			}
+			secondPID <- pid
+			locked, err := repo.LockByCode(txCtx, code)
+			if err != nil {
+				return err
+			}
+			got = snapshotPurchase(locked)
+			return errRollbackTx
+		})
+	}()
+	// 途中で失敗しても、後続の tx が終わってから購入を消す。
+	t.Cleanup(func() {
+		cancel()
+		<-secondDone
+	})
+
+	require.NoError(t, firstTx.Do(ctx, func(txCtx context.Context) error {
+		locked, err := repo.LockByCode(txCtx, code)
+		if err != nil {
+			return err
+		}
+		close(firstLocked)
+		select {
+		case pid := <-secondPID:
+			waitUntilBlocking(txCtx, t, driver.New(txCtx, db), pid)
+		case err = <-secondErr:
+			return xerrors.Wrap(err, "second tx finished before locking")
+		}
+		if _, err = locked.Ship(shippedAt); err != nil {
+			return err
+		}
+		return repo.UpdateShipped(txCtx, locked)
+	}))
+
+	require.ErrorIs(t, <-secondErr, errRollbackTx)
+	return got
+}
+
+// reconstructWithStatusCode は、p の状態のコードだけを statusCode に替えて再構築し、そのエラーを返します。
+func reconstructWithStatusCode(p *domainpurchase.Purchase, statusCode int) error {
+	_, err := domainpurchase.Reconstruct(p.ID(), domainpurchase.Attributes{
+		Code:           p.Code(),
+		UserID:         p.UserID(),
+		StatusID:       p.StatusID(),
+		StatusCode:     statusCode,
+		SubtotalAmount: p.SubtotalAmount(),
+		TaxAmount:      p.TaxAmount(),
+		ShippingFee:    p.ShippingFee(),
+		TotalAmount:    p.TotalAmount(),
+		Details:        p.Details(),
+		OrderedAt:      p.OrderedAt(),
+	})
+	return err
 }
 
 // tryLock は、ctx の tx の外の接続で、行ロックを待たずに取ります。

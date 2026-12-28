@@ -15,7 +15,6 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
-	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -493,59 +492,9 @@ func Test_repository_LockByCode(t *testing.T) {
 			detail, _ := newStoredDetails(t, "e")
 			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000003"), row, detail)
 
-			firstTx, secondTx := newTxManager(t, testDB), newTxManager(t, testDB)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			firstLocked, secondPID := make(chan struct{}), make(chan int, 1)
-			secondErr, secondDone := make(chan error, 1), make(chan struct{})
-			var got purchaseSnapshot
-			go func() {
-				defer close(secondDone)
-				defer close(secondErr)
-				select {
-				case <-firstLocked:
-				case <-ctx.Done():
-					return
-				}
-				secondErr <- secondTx.Do(ctx, func(txCtx context.Context) error {
-					pid, err := readBackendPID(txCtx, driver.New(txCtx, testDB))
-					if err != nil {
-						return err
-					}
-					secondPID <- pid
-					locked, err := repo.LockByCode(txCtx, row.Code)
-					if err != nil {
-						return err
-					}
-					got = snapshotPurchase(locked)
-					return errRollbackTx
-				})
-			}()
-			// 途中で失敗しても、後続の tx が終わってから購入を消す。
-			t.Cleanup(func() {
-				cancel()
-				<-secondDone
-			})
-
 			shippedAt := row.OrderedAt.Add(2 * time.Hour)
-			require.NoError(t, firstTx.Do(ctx, func(txCtx context.Context) error {
-				locked, err := repo.LockByCode(txCtx, row.Code)
-				if err != nil {
-					return err
-				}
-				close(firstLocked)
-				select {
-				case pid := <-secondPID:
-					waitUntilBlocking(txCtx, t, driver.New(txCtx, testDB), pid)
-				case err = <-secondErr:
-					return xerrors.Wrap(err, "second tx finished before locking")
-				}
-				if _, err = locked.Ship(shippedAt); err != nil {
-					return err
-				}
-				return repo.UpdateShipped(txCtx, locked)
-			}))
+			got := lockAfterShipped(t, testDB, repo, row.Code, shippedAt)
 
-			require.ErrorIs(t, <-secondErr, errRollbackTx)
 			assert.Equal(t, domainpurchase.StatusShipped.Code(), got.StatusCode)
 			assert.Equal(t, mustParse(t, statusShippedID), got.StatusID)
 			assert.Equal(t, &shippedAt, got.ShippedAt)
@@ -910,19 +859,7 @@ func Test_repository_UpdateShipped(t *testing.T) {
 				locked, err := repo.LockByCode(ctx, purchaseCode)
 				require.NoError(t, err)
 
-				_, err = domainpurchase.Reconstruct(locked.ID(), domainpurchase.Attributes{
-					Code:           locked.Code(),
-					UserID:         locked.UserID(),
-					StatusID:       locked.StatusID(),
-					StatusCode:     unknownStatusCode,
-					SubtotalAmount: locked.SubtotalAmount(),
-					TaxAmount:      locked.TaxAmount(),
-					ShippingFee:    locked.ShippingFee(),
-					TotalAmount:    locked.TotalAmount(),
-					Details:        locked.Details(),
-					OrderedAt:      locked.OrderedAt(),
-				})
-				require.ErrorIs(t, err, domainpurchase.ErrInvalidStatusID)
+				require.ErrorIs(t, reconstructWithStatusCode(locked, unknownStatusCode), domainpurchase.ErrInvalidStatusID)
 			})
 		})
 	})
@@ -1082,19 +1019,7 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 				locked, err := repo.LockByCode(ctx, purchaseCode)
 				require.NoError(t, err)
 
-				_, err = domainpurchase.Reconstruct(locked.ID(), domainpurchase.Attributes{
-					Code:           locked.Code(),
-					UserID:         locked.UserID(),
-					StatusID:       locked.StatusID(),
-					StatusCode:     unknownStatusCode,
-					SubtotalAmount: locked.SubtotalAmount(),
-					TaxAmount:      locked.TaxAmount(),
-					ShippingFee:    locked.ShippingFee(),
-					TotalAmount:    locked.TotalAmount(),
-					Details:        locked.Details(),
-					OrderedAt:      locked.OrderedAt(),
-				})
-				require.ErrorIs(t, err, domainpurchase.ErrInvalidStatusID)
+				require.ErrorIs(t, reconstructWithStatusCode(locked, unknownStatusCode), domainpurchase.ErrInvalidStatusID)
 			})
 		})
 	})
