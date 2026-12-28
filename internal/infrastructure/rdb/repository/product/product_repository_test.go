@@ -101,6 +101,52 @@ func mustPriceFilter(t *testing.T) money.Price {
 	return price
 }
 
+// insertProbeImages は、商品ごとに、その ID を名前に持つ画像を 1 枚ずつ挿入します。
+func insertProbeImages(ctx context.Context, t *testing.T, db driver.DBTX, probes ...searchProbe) {
+	t.Helper()
+	for i, p := range probes {
+		_, err := db.Exec(ctx,
+			"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
+			probeIDs[i], p.id, p.id+".png")
+		require.NoError(t, err)
+	}
+}
+
+// assertOwnMastersAndImage は、actual が、want の状態とカテゴリの名前と、insertProbeImages の画像を持つことを検証します。
+func assertOwnMastersAndImage(
+	ctx context.Context, t *testing.T, db driver.DBTX, want searchProbe, actual *domainproduct.Product,
+) {
+	t.Helper()
+	var status, category string
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
+			"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
+	assert.Equal(t, status, actual.Status().Name())
+	assert.Equal(t, category, actual.Category().Name())
+	require.Len(t, actual.Images(), 1)
+	assert.Equal(t, want.id+".png", actual.Images()[0].ImagePath())
+}
+
+// assertSinglePages は、1 件ずつのページが wantIDs の順に並び、その後が空になることを検証します。
+// fetch は、直前の商品の続きを返します。最初のページでは nil を受け取ります。
+func assertSinglePages(
+	t *testing.T, wantIDs []string, fetch func(last *domainproduct.Product) (domainproduct.Products, error),
+) {
+	t.Helper()
+	var last *domainproduct.Product
+	for _, want := range wantIDs {
+		page, err := fetch(last)
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, mustParse(t, want), page[0].ID())
+		last = page[0]
+	}
+
+	page, err := fetch(last)
+	require.NoError(t, err)
+	assert.Empty(t, page)
+}
+
 func Test_repository_FindPublishedList(t *testing.T) {
 	t.Parallel()
 
@@ -507,21 +553,20 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.ListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
-					Limit:        1,
-					Ascending:    true,
+					Keyword:   ptr.To(probeKeyword),
+					Limit:     1,
+					Ascending: true,
 				}
-				for _, want := range []string{probeIDs[0], probeIDs[1], probeIDs[2]} {
-					page, err := repo.FindPublishedList(ctx, params)
-					require.NoError(t, err)
-					require.Len(t, page, 1)
-					assert.Equal(t, mustParse(t, want), page[0].ID())
-					params.AfterPublishedAt, params.AfterID = page[0].PublishedAt(), ptr.To(page[0].ID())
-				}
-
-				last, err := repo.FindPublishedList(ctx, params)
-				require.NoError(t, err)
-				assert.Empty(t, last)
+				assertSinglePages(
+					t,
+					[]string{probeIDs[0], probeIDs[1], probeIDs[2]},
+					func(last *domainproduct.Product) (domainproduct.Products, error) {
+						if last != nil {
+							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), ptr.To(last.ID())
+						}
+						return repo.FindPublishedList(ctx, params)
+					},
+				)
 			})
 		})
 
@@ -536,21 +581,20 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.ListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
-					Limit:        1,
-					Ascending:    false,
+					Keyword:   ptr.To(probeKeyword),
+					Limit:     1,
+					Ascending: false,
 				}
-				for _, want := range []string{probeIDs[2], probeIDs[1], probeIDs[0]} {
-					page, err := repo.FindPublishedList(ctx, params)
-					require.NoError(t, err)
-					require.Len(t, page, 1)
-					assert.Equal(t, mustParse(t, want), page[0].ID())
-					params.AfterPublishedAt, params.AfterID = page[0].PublishedAt(), ptr.To(page[0].ID())
-				}
-
-				last, err := repo.FindPublishedList(ctx, params)
-				require.NoError(t, err)
-				assert.Empty(t, last)
+				assertSinglePages(
+					t,
+					[]string{probeIDs[2], probeIDs[1], probeIDs[0]},
+					func(last *domainproduct.Product) (domainproduct.Products, error) {
+						if last != nil {
+							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), ptr.To(last.ID())
+						}
+						return repo.FindPublishedList(ctx, params)
+					},
+				)
 			})
 		})
 
@@ -576,28 +620,15 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
 				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
 				insertSearchProbes(ctx, t, drv, first, second)
-				for i, id := range []string{first.id, second.id} {
-					_, err := drv.Exec(ctx,
-						"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
-						probeIDs[i+2], id, id+".png")
-					require.NoError(t, err)
-				}
+				insertProbeImages(ctx, t, drv, first, second)
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)}, Limit: 10, Ascending: true,
+					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
-				for i, want := range []searchProbe{first, second} {
-					var status, category string
-					require.NoError(t, drv.QueryRow(ctx,
-						"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
-							"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
-					assert.Equal(t, status, actual[i].Status().Name())
-					assert.Equal(t, category, actual[i].Category().Name())
-					require.Len(t, actual[i].Images(), 1)
-					assert.Equal(t, want.id+".png", actual[i].Images()[0].ImagePath())
-				}
+				assertOwnMastersAndImage(ctx, t, drv, first, actual[0])
+				assertOwnMastersAndImage(ctx, t, drv, second, actual[1])
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
 				assert.Equal(t, ptr.To("説明"), actual[1].Description())
@@ -2549,21 +2580,20 @@ func Test_repository_FindAllList(t *testing.T) {
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.AllListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
-					Limit:        1,
-					Ascending:    true,
+					Keyword:   ptr.To(probeKeyword),
+					Limit:     1,
+					Ascending: true,
 				}
-				for _, want := range []string{probeIDs[0], probeIDs[1], probeIDs[2]} {
-					page, err := repo.FindAllList(ctx, params)
-					require.NoError(t, err)
-					require.Len(t, page, 1)
-					assert.Equal(t, mustParse(t, want), page[0].ID())
-					params.AfterCreatedAt, params.AfterID = ptr.To(page[0].CreatedAt()), ptr.To(page[0].ID())
-				}
-
-				last, err := repo.FindAllList(ctx, params)
-				require.NoError(t, err)
-				assert.Empty(t, last)
+				assertSinglePages(
+					t,
+					[]string{probeIDs[0], probeIDs[1], probeIDs[2]},
+					func(last *domainproduct.Product) (domainproduct.Products, error) {
+						if last != nil {
+							params.AfterCreatedAt, params.AfterID = ptr.To(last.CreatedAt()), ptr.To(last.ID())
+						}
+						return repo.FindAllList(ctx, params)
+					},
+				)
 			})
 		})
 
@@ -2578,21 +2608,20 @@ func Test_repository_FindAllList(t *testing.T) {
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.AllListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
-					Limit:        1,
-					Ascending:    false,
+					Keyword:   ptr.To(probeKeyword),
+					Limit:     1,
+					Ascending: false,
 				}
-				for _, want := range []string{probeIDs[2], probeIDs[1], probeIDs[0]} {
-					page, err := repo.FindAllList(ctx, params)
-					require.NoError(t, err)
-					require.Len(t, page, 1)
-					assert.Equal(t, mustParse(t, want), page[0].ID())
-					params.AfterCreatedAt, params.AfterID = ptr.To(page[0].CreatedAt()), ptr.To(page[0].ID())
-				}
-
-				last, err := repo.FindAllList(ctx, params)
-				require.NoError(t, err)
-				assert.Empty(t, last)
+				assertSinglePages(
+					t,
+					[]string{probeIDs[2], probeIDs[1], probeIDs[0]},
+					func(last *domainproduct.Product) (domainproduct.Products, error) {
+						if last != nil {
+							params.AfterCreatedAt, params.AfterID = ptr.To(last.CreatedAt()), ptr.To(last.ID())
+						}
+						return repo.FindAllList(ctx, params)
+					},
+				)
 			})
 		})
 
@@ -2620,28 +2649,15 @@ func Test_repository_FindAllList(t *testing.T) {
 				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
 				second.publishedAt, second.discontinuedAt = nil, &discontinuedAt
 				insertSearchProbes(ctx, t, drv, first, second)
-				for i, id := range []string{first.id, second.id} {
-					_, err := drv.Exec(ctx,
-						"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
-						probeIDs[i+2], id, id+".png")
-					require.NoError(t, err)
-				}
+				insertProbeImages(ctx, t, drv, first, second)
 
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{
-					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)}, Limit: 10, Ascending: true,
+					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
-				for i, want := range []searchProbe{first, second} {
-					var status, category string
-					require.NoError(t, drv.QueryRow(ctx,
-						"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
-							"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
-					assert.Equal(t, status, actual[i].Status().Name())
-					assert.Equal(t, category, actual[i].Category().Name())
-					require.Len(t, actual[i].Images(), 1)
-					assert.Equal(t, want.id+".png", actual[i].Images()[0].ImagePath())
-				}
+				assertOwnMastersAndImage(ctx, t, drv, first, actual[0])
+				assertOwnMastersAndImage(ctx, t, drv, second, actual[1])
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
 				assert.Nil(t, actual[0].DiscontinuedAt())

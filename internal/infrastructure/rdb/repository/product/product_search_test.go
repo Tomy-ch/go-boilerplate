@@ -20,6 +20,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// searchBase は、検索の試験の基準の日時です。
+var searchBase = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
+
+// probeIDs は、検索の試験で使う、小さい順の ID です。
+var probeIDs = []string{
+	"eeeeeeee-3333-4000-8000-000000000001",
+	"eeeeeeee-3333-4000-8000-000000000002",
+	"eeeeeeee-3333-4000-8000-000000000003",
+	"eeeeeeee-3333-4000-8000-000000000004",
+	"eeeeeeee-3333-4000-8000-000000000005",
+}
+
 // searchProbe は、検索の試験で挿入する商品です。
 type searchProbe struct {
 	id             string
@@ -33,18 +45,6 @@ type searchProbe struct {
 	publishedAt    *time.Time
 	createdAt      time.Time
 	discontinuedAt *time.Time
-}
-
-// searchBase は、検索の試験の基準の日時です。
-var searchBase = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
-
-// probeIDs は、検索の試験で使う、小さい順の ID です。
-var probeIDs = []string{
-	"eeeeeeee-3333-4000-8000-000000000001",
-	"eeeeeeee-3333-4000-8000-000000000002",
-	"eeeeeeee-3333-4000-8000-000000000003",
-	"eeeeeeee-3333-4000-8000-000000000004",
-	"eeeeeeee-3333-4000-8000-000000000005",
 }
 
 func newSearchProbe(id, name string) searchProbe {
@@ -129,6 +129,42 @@ func boundaryProbes() []searchProbe {
 	probes[0].publishedAt, probes[0].createdAt = &before, before
 	probes[4].publishedAt, probes[4].createdAt = &after, after
 	return probes
+}
+
+// assertAfterContract は、続きのページの条件が、日時と ID の境目で商品を分けることを検証します。
+func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) []string) {
+	t.Helper()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
+		})
+
+		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
+		})
+
+		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, matched(t, searchPage{afterAt: &searchBase}), len(probeIDs))
+		})
+
+		t.Run("IDだけでは絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
+			assert.Len(t, matched(t, p), len(probeIDs))
+		})
+	})
 }
 
 func Test_searchedProduct_toRow(t *testing.T) {
@@ -470,36 +506,7 @@ func Test_afterPublished(t *testing.T) {
 		return names
 	}
 
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
-		})
-
-		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
-		})
-
-		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Len(t, matched(t, searchPage{afterAt: &searchBase}), len(probeIDs))
-		})
-
-		t.Run("IDだけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.Len(t, matched(t, p), len(probeIDs))
-		})
-	})
+	assertAfterContract(t, matched)
 }
 
 func Test_afterCreated(t *testing.T) {
@@ -528,36 +535,7 @@ func Test_afterCreated(t *testing.T) {
 		return names
 	}
 
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
-		})
-
-		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
-		})
-
-		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Len(t, matched(t, searchPage{afterAt: &searchBase}), len(probeIDs))
-		})
-
-		t.Run("IDだけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.Len(t, matched(t, p), len(probeIDs))
-		})
-	})
+	assertAfterContract(t, matched)
 }
 
 func Test_publishedOrder(t *testing.T) {
