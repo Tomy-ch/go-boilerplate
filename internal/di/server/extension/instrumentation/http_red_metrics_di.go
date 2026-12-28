@@ -9,7 +9,7 @@ import (
 
 // httpRedMetricsPriority は、HTTP RED メトリクスミドルウェアの適用順序です。
 // 順序設計の根拠は README「Priority Order」を参照してください。
-const httpRedMetricsPriority = 8
+const httpRedMetricsPriority = 6
 
 // HTTPRedMetricsModule は、HTTP RED（Rate / Errors / Duration）メトリクスのミドルウェアを提供するfxモジュールを返します。
 func HTTPRedMetricsModule() fx.Option {

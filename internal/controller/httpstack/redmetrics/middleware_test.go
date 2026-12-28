@@ -126,6 +126,18 @@ func TestMiddleware(t *testing.T) {
 			})
 		})
 
+		t.Run("標準でないメソッドはotherとして計測される", func(t *testing.T) {
+			t.Parallel()
+
+			rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			rec.EXPECT().Observe(methodOther, "/users/:id", http.StatusMethodNotAllowed, "4xx", gomock.Any()).Times(1)
+			e := echo.New()
+			e.Use(Middleware(rec))
+			e.GET("/users/:id", okHandler())
+
+			e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "EXAMPLE", "/users/123", nil))
+		})
+
 		t.Run("運用系パスは計測対象外", func(t *testing.T) {
 			t.Parallel()
 

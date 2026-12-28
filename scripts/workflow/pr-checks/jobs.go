@@ -58,6 +58,7 @@ func (d *declarations) inspectJobs(workflows []workflow) []error {
 	for _, name := range d.names {
 		if w, found := set[name]; found {
 			problems = append(problems, set.inspect(w, d.checks[name].skippableJobs)...)
+			problems = append(problems, set.inspectMise(w, d.checks[name])...)
 		}
 	}
 	return problems
@@ -81,6 +82,41 @@ func (s workflowSet) inspect(w workflow, reasons map[string]string) []error {
 		}
 	}
 	return problems
+}
+
+func (s workflowSet) inspectMise(w workflow, check *prCheck) []error {
+	if check.paths == nil || slices.ContainsFunc(miseFiles, check.watched.matches) {
+		return nil
+	}
+	user, found := s.miseUser(w, nil)
+	switch {
+	case !found:
+		return nil
+	case user == w.name:
+		return []error{&detailError{errMiseUnwatched, w.name}}
+	}
+	return []error{&detailError{errMiseUnwatched, w.name + "（呼び出しの先の " + user + " が使っています）"}}
+}
+
+func (s workflowSet) miseUser(w workflow, callers []string) (string, bool) {
+	if w.usesMise() {
+		return w.name, true
+	}
+	jobs, err := w.jobs()
+	if err != nil {
+		return "", false
+	}
+	callers = append(slices.Clone(callers), w.name)
+	for _, j := range jobs {
+		called, found := s[strings.TrimPrefix(j.calls, localCallPrefix)]
+		if !found || slices.Contains(callers, called.name) {
+			continue
+		}
+		if user, uses := s.miseUser(called, callers); uses {
+			return user, true
+		}
+	}
+	return "", false
 }
 
 func (s workflowSet) examine(w workflow, callers []string) ([]skippableJob, []error) {

@@ -2,6 +2,9 @@ package dbslot
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +16,20 @@ import (
 // 共有 DB（localhost:5432）へ実接続する。
 func testAdmin() *PgxAdmin {
 	return NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", "postgres")
+}
+
+// testDBName は、checkout ごとに違うデータベース名を返します。
+// 途中で止めた試験の残りを次の実行が消せるよう、同じ checkout ではいつも同じ名前にします。
+func testDBName(t *testing.T, purpose string) string {
+	t.Helper()
+
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	checkout := fnv.New128a()
+	_, _ = checkout.Write([]byte(dir))
+
+	return fmt.Sprintf("dbslot_it_%s_%x", purpose, checkout.Sum(nil))
 }
 
 func dropTestDB(t *testing.T, a *PgxAdmin, name string) {
@@ -71,7 +88,7 @@ func TestPgxAdmin_connect(t *testing.T) {
 func TestPgxAdmin_EnsureDatabase(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
-	const name = "dbslot_it_ensure"
+	name := testDBName(t, "ensure")
 	dropTestDB(t, a, name)
 	t.Cleanup(func() { dropTestDB(t, a, name) })
 
@@ -102,7 +119,7 @@ func TestPgxAdmin_EnsureDatabase(t *testing.T) {
 func TestPgxAdmin_SetupDatabase(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
-	const name = "dbslot_it_setup"
+	name := testDBName(t, "setup")
 	dropTestDB(t, a, name)
 	t.Cleanup(func() { dropTestDB(t, a, name) })
 	require.NoError(t, a.EnsureDatabase(ctx, name))
@@ -134,7 +151,7 @@ func TestPgxAdmin_SetupDatabase(t *testing.T) {
 func TestPgxAdmin_ActiveConnections(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
-	const name = "dbslot_it_conns"
+	name := testDBName(t, "conns")
 	dropTestDB(t, a, name)
 	t.Cleanup(func() { dropTestDB(t, a, name) })
 	require.NoError(t, a.EnsureDatabase(ctx, name))
@@ -175,11 +192,11 @@ func TestPgxAdmin_ActiveConnections(t *testing.T) {
 func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
-	const name = "dbslot_it_connected"
+	name := testDBName(t, "connected")
 	dropTestDB(t, a, name)
 	t.Cleanup(func() { dropTestDB(t, a, name) })
 	// name を使い回すと、閉じた接続がサーバー側にしばらく残り得る。
-	const own = "dbslot_it_connected_self"
+	own := testDBName(t, "connected_self")
 	dropTestDB(t, a, own)
 	t.Cleanup(func() { dropTestDB(t, a, own) })
 
