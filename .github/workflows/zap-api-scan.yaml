@@ -672,7 +672,7 @@ jobs:
           GOAWS_CONTAINER: ${{ job.services.goaws.id }}
         run: |
           set +e
-          docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -aq '^fatal error: concurrent map'
+          timeout 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -aq '^fatal error: concurrent map'
           codes=("${PIPESTATUS[@]}")
           if [ "${codes[1]}" -eq 0 ]; then
             echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
