@@ -964,9 +964,13 @@ func Test_txManager_commit(t *testing.T) {
 
 		t.Run("DB が返したほかのエラーは、原因を残して結果不明にする", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40003"})
+			err := commit(&pgconn.PgError{Severity: "FATAL", Code: "40003", Message: "valuemark"})
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			requirePgCode(t, err, "40003")
+			assert.Contains(t, err.Error(), "FATAL (SQLSTATE 40003)")
+			assert.NotContains(t, err.Error(), "valuemark")
 		})
 	})
 }

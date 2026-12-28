@@ -233,7 +233,7 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 		return err
 	}
 	// 期限切れには直さない。HTTP の timeout ミドルウェアが、期限切れを含むエラーに ErrUnavailable を足すため。
-	return xerrors.Join(apperror.ErrOutcomeUnknown, err)
+	return xerrors.Join(apperror.ErrOutcomeUnknown, pgerror.SafeError(err))
 }
 
 // rollback はロールバックし、失敗時に fields を併記してログを残します。

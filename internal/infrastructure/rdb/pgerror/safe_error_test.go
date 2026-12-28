@@ -3,6 +3,7 @@ package pgerror
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"net"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const valueText = "valuemark"
@@ -40,6 +42,11 @@ func newConnectError(t *testing.T, cause error) error {
 // newRefusedError は、ホスト名の入った接続先を持つ、通信の失敗を作ります。
 func newRefusedError() error {
 	return &net.OpError{Op: "read", Net: "tcp", Addr: &net.UnixAddr{Name: valueText, Net: "unix"}, Err: syscall.ECONNRESET}
+}
+
+// newSQLScanError は、値と列の名前の入った、database/sql の列の読み取りの失敗を作ります。
+func newSQLScanError() error {
+	return fmt.Errorf(`sql: Scan error on column index %d, name %q: %w`, 3, valueText, xerrors.New(valueText))
 }
 
 // requireNoValue は、known をどう包んでも並べても、替えた後の文にも詳細にも valueText が出ないことを確かめます。
@@ -119,6 +126,37 @@ func TestSafeError(t *testing.T) {
 		t.Run("列の読み取りの失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
 			requireNoValue(t, pgx.ScanArgError{FieldName: valueText, Err: xerrors.New(valueText)})
+		})
+
+		t.Run("database/sqlの列の読み取りの失敗は包んでも並べても値を出さない", func(t *testing.T) {
+			t.Parallel()
+			requireNoValue(t, newSQLScanError())
+		})
+
+		t.Run("database/sqlとGORMの失敗は包んでも並べても値を出さない", func(t *testing.T) {
+			t.Parallel()
+			requireNoValue(t, driver.ErrBadConn)
+			requireNoValue(t, gorm.ErrMissingWhereClause)
+		})
+
+		t.Run("取り消しと重なった接続の失敗は、取り消しの文と判定になる", func(t *testing.T) {
+			t.Parallel()
+
+			got := SafeError(xerrors.Join(context.Canceled, driver.ErrBadConn))
+
+			assert.Equal(t, "context canceled", got.Error())
+			require.ErrorIs(t, got, context.Canceled)
+			require.ErrorIs(t, got, driver.ErrBadConn)
+		})
+
+		t.Run("期限切れと重なった接続の失敗は、期限切れの文と判定になる", func(t *testing.T) {
+			t.Parallel()
+
+			got := SafeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn))
+
+			assert.Equal(t, "context deadline exceeded", got.Error())
+			require.ErrorIs(t, got, context.DeadlineExceeded)
+			require.ErrorIs(t, got, driver.ErrBadConn)
 		})
 
 		t.Run("閉じたプールの失敗は包んでも並べても値を出さない", func(t *testing.T) {
@@ -377,6 +415,47 @@ func Test_scanText(t *testing.T) {
 	})
 }
 
+func Test_sqlScanText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何番目の列かだけの文になる", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := sqlScanText(newSQLScanError())
+
+			assert.True(t, ok)
+			assert.Equal(t, "sql: Scan error on column index 3", got)
+		})
+
+		t.Run("文の途中にある同じ形の文字には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := sqlScanText(xerrors.New(valueText + ` sql: Scan error on column index 3, name "code"`))
+
+			assert.False(t, ok)
+		})
+
+		t.Run("5桁以上の数字には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := sqlScanText(xerrors.New(`sql: Scan error on column index 12345, name "code"`))
+
+			assert.False(t, ok)
+		})
+
+		t.Run("番号の後の区切りが違えば当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := sqlScanText(xerrors.New("sql: Scan error on column index 3: " + valueText))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
 func Test_encodeText(t *testing.T) {
 	t.Parallel()
 
@@ -476,6 +555,62 @@ func Test_fixedText(t *testing.T) {
 			t.Parallel()
 
 			_, ok := fixedText(xerrors.Wrap(xerrors.New("closed pool"), valueText))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_adapterText(t *testing.T) {
+	t.Parallel()
+
+	// requireFixed は、want を包んだエラーが、want の文だけになることを確かめます。
+	requireFixed := func(t *testing.T, want error) {
+		t.Helper()
+
+		got, ok := adapterText(xerrors.Wrap(want, valueText))
+
+		require.True(t, ok)
+		require.Equal(t, want.Error(), got)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("終わったトランザクションの失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, sql.ErrTxDone)
+		})
+
+		t.Run("返した接続の失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, sql.ErrConnDone)
+		})
+
+		t.Run("切れた接続の失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, driver.ErrBadConn)
+		})
+
+		t.Run("GORMの行なしは固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, gorm.ErrRecordNotFound)
+		})
+
+		t.Run("GORMの条件なしの更新は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, gorm.ErrMissingWhereClause)
+		})
+
+		t.Run("GORMの無い列の指定は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, gorm.ErrInvalidField)
+		})
+
+		t.Run("どれでもなければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := adapterText(xerrors.New(valueText))
 
 			assert.False(t, ok)
 		})

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/error/response"
+	"go-boilerplate/pkg/xerrors"
 )
 
 func TestConvertError(t *testing.T) {
@@ -36,6 +38,25 @@ func TestConvertError(t *testing.T) {
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, http.StatusServiceUnavailable, response.NewHTTPErrorFromAppError(err).HTTPStatus)
+		})
+
+		t.Run("結果不明はHTTP 500のまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := ConvertError(contextAfter(t, t.Context(), "/"), apperror.ErrOutcomeUnknown)
+
+			assert.Same(t, apperror.ErrOutcomeUnknown, err)
+			assert.Equal(t, http.StatusInternalServerError, response.NewHTTPErrorFromAppError(err).HTTPStatus)
+		})
+
+		t.Run("deadline超過を含む結果不明もHTTP 500のまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := ConvertError(contextAfter(t, t.Context(), "/"), xerrors.Join(apperror.ErrOutcomeUnknown, context.DeadlineExceeded))
+
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, http.StatusInternalServerError, response.NewHTTPErrorFromAppError(err).HTTPStatus)
 		})
 
 		t.Run("deadline超過でなければそのまま返す", func(t *testing.T) {

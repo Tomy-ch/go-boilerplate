@@ -37,8 +37,12 @@ func Middleware(timeout time.Duration) echo.MiddlewareFunc {
 
 // ConvertError は、[Middleware] が呼び出し元へ返すエラーを返します。
 // deadline 超過なら apperror.ErrUnavailable を加え、それ以外と、[Middleware] がこのリクエストに deadline を設定していないときは err をそのまま返します。
+// apperror.ErrOutcomeUnknown を含むエラーには加えません。確定したかもしれない処理に、やり直してよいという応答を返さないためです。
 func ConvertError(c *echo.Context, err error) error {
 	if applied, _ := c.Get(appliedKey).(bool); !applied || !xerrors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if xerrors.Is(err, apperror.ErrOutcomeUnknown) {
 		return err
 	}
 	return xerrors.Join(apperror.ErrUnavailable, err)

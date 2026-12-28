@@ -134,7 +134,10 @@ func auditSecrets(t *testing.T) {
 	values := bare.canaries(t, *auditCanary)
 	sendCanaries(context.Background(), t, bare)
 	bare.shutdown(t)
-	require.Positive(t, values.countIn(bare.output(t)))
+	shown := bare.output(t)
+	require.Positive(t, values.countIn(shown))
+	t.Logf("包まない tracer で出た件数: 引数 %d、直接書いた値 %d、エラー文 %d、整数 %d", strings.Count(shown, values.bind),
+		strings.Count(shown, values.raw), strings.Count(shown, values.failure), strings.Count(shown, strconv.Itoa(auditCanaryNumber)))
 
 	refused := newAuditEnv(t, "A19", envOptions{quiet: true})
 	refusedCtx, refusedSection := refused.section(context.Background(), t, mainSection)

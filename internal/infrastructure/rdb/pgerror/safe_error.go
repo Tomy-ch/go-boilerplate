@@ -2,6 +2,7 @@ package pgerror
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 // argumentCountText は、SQL の引数の数が合わないときの文です。
@@ -29,6 +31,13 @@ var (
 		"cannot use QueryExecModeCacheStatement with disabled statement cache",
 		"cannot use QueryExecModeCacheDescribe with disabled description cache",
 	}
+	// adapterErrors は、database/sql と GORM が返す、文が固定で、値を含まないエラーです。
+	adapterErrors = []error{
+		sql.ErrTxDone, sql.ErrConnDone, driver.ErrBadConn,
+		gorm.ErrRecordNotFound, gorm.ErrMissingWhereClause, gorm.ErrInvalidField,
+	}
+	// sqlScanPattern は、database/sql が列の読み取りの失敗の先頭に付ける番号です。後ろに続く列の名前と原因は取り出しません。
+	sqlScanPattern = regexp.MustCompile(`^(sql: Scan error on column index \d{1,4}), name "`)
 	// encodeArgPattern は、pgx が変換の失敗の先頭に付ける番号です。途中や、引数の上限（65535 個）を超える桁には当てません。
 	encodeArgPattern     = regexp.MustCompile(`^failed to encode args\[\d{1,5}\]`)
 	argumentCountPattern = regexp.MustCompile(`^expected \d+ arguments, got \d+$`)
@@ -70,7 +79,8 @@ func (e *safeError) As(target any) bool {
 
 func safeText(err error) string {
 	rules := []func(error) (string, bool){
-		rebuiltText, connectText, serverText, scanText, encodeText, fixedText, httpclient.SafeTransportText,
+		rebuiltText, connectText, serverText, scanText, sqlScanText, encodeText, fixedText,
+		httpclient.SafeTransportText, adapterText,
 	}
 	for _, rule := range rules {
 		if text, ok := rule(err); ok {
@@ -129,6 +139,15 @@ func scanText(err error) (string, bool) {
 	return "can't scan into dest[" + strconv.Itoa(scan.ColumnIndex) + "]", true
 }
 
+// sqlScanText は、database/sql の列の読み取りの失敗から、何番目の列かだけを取り出します。database/sql はこの失敗に型を持たせていません。
+func sqlScanText(err error) (string, bool) {
+	found := sqlScanPattern.FindStringSubmatch(err.Error())
+	if found == nil {
+		return "", false
+	}
+	return found[1], true
+}
+
 // encodeText は、引数の変換の失敗から、何番目の引数かだけを取り出します。pgx はこの失敗に型を持たせていません。
 func encodeText(err error) (string, bool) {
 	text := encodeArgPattern.FindString(err.Error())
@@ -146,4 +165,15 @@ func fixedText(err error) (string, bool) {
 		return argumentCountText, true
 	}
 	return text, slices.Contains(fixedTexts, text)
+}
+
+// adapterText は、adapterErrors の文を返します。driver.ErrBadConn は取り消しや期限切れと重なって返るので、
+// そちらの文を返す規則より後に当てます。
+func adapterText(err error) (string, bool) {
+	for _, fixed := range adapterErrors {
+		if xerrors.Is(err, fixed) {
+			return fixed.Error(), true
+		}
+	}
+	return "", false
 }
