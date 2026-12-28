@@ -81,7 +81,6 @@ func newRecordingPool(t *testing.T, poolDir, recorded string,
 	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), admin, comp, cfg, io.Discard, logbuf), admin, comp, logbuf
 }
 
-// lastLine は、進捗ログの最後の 1 行を返します。
 func lastLine(log *bytes.Buffer) string {
 	lines := strings.Split(strings.TrimRight(log.String(), "\n"), "\n")
 
@@ -116,7 +115,7 @@ func TestPool_requireRegistry(t *testing.T) {
 			assert.Equal(t, dir, admin.recorded)
 		})
 
-		t.Run("途中のフォルダがリンクで、別の書き方になっていても、同じフォルダなら通す", func(t *testing.T) {
+		t.Run("記録された側が、リンクを含む別の書き方でも、同じフォルダなら通す", func(t *testing.T) {
 			t.Parallel()
 
 			parent := realTempDir(t)
@@ -124,7 +123,7 @@ func TestPool_requireRegistry(t *testing.T) {
 			require.NoError(t, os.Mkdir(dir, dirPerm))
 			link := filepath.Join(realTempDir(t), "alias")
 			require.NoError(t, os.Symlink(parent, link))
-			pool, _, _, _ := newRecordingPool(t, filepath.Join(link, "pool"), dir)
+			pool, _, _, _ := newRecordingPool(t, dir, filepath.Join(link, "pool"))
 
 			require.NoError(t, pool.requireRegistry(context.Background()))
 		})
@@ -179,14 +178,6 @@ func TestPool_requireRegistry(t *testing.T) {
 			assert.NoDirExists(t, recorded)
 		})
 
-		t.Run("台帳の置き場所を確かめられなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, _, _ := newRecordingPool(t, filepath.Join(realTempDir(t), "gone"), "")
-
-			require.ErrorContains(t, pool.requireRegistry(context.Background()), "failed to locate the pool dir")
-		})
-
 		t.Run("記録を読めなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -200,35 +191,25 @@ func TestPool_requireRegistry(t *testing.T) {
 	})
 }
 
-func TestPool_recordedRegistry(t *testing.T) {
+func TestPool_recordFirst(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("記録があれば、既定の台帳にリースが在っても、それを返す", func(t *testing.T) {
+		t.Run("この checkout の台帳が既定の場所なら、リンクを含む書き方でも、リースが在っても記録する", func(t *testing.T) {
 			t.Parallel()
 
-			fallback := realTempDir(t)
-			leaseAt(t, fallback, "/w/other", 1, time.Unix(1_000_000, 0))
-			pool, _, _, _ := newRecordingPool(t, realTempDir(t), "/recorded")
-			pool.cfg.DefaultRegistries = []string{fallback}
-
-			got, err := pool.recordedRegistry(context.Background(), "/own")
-
-			require.NoError(t, err)
-			assert.Equal(t, "/recorded", got)
-		})
-
-		t.Run("この checkout の台帳が既定の場所なら、自分のリースが在っても記録する", func(t *testing.T) {
-			t.Parallel()
-
-			own := realTempDir(t)
+			parent := realTempDir(t)
+			own := filepath.Join(parent, "pool")
+			require.NoError(t, os.Mkdir(own, dirPerm))
+			link := filepath.Join(realTempDir(t), "alias")
+			require.NoError(t, os.Symlink(parent, link))
 			leaseAt(t, own, "/w/other", 1, time.Unix(1_000_000, 0))
 			pool, _, _, _ := newRecordingPool(t, own, "")
-			pool.cfg.DefaultRegistries = []string{own, filepath.Join(realTempDir(t), "missing")}
+			pool.cfg.DefaultRegistries = []string{filepath.Join(link, "pool"), filepath.Join(parent, "missing")}
 
-			got, err := pool.recordedRegistry(context.Background(), own)
+			got, err := pool.recordFirst(context.Background())
 
 			require.NoError(t, err)
 			assert.Equal(t, own, got)
@@ -239,11 +220,10 @@ func TestPool_recordedRegistry(t *testing.T) {
 
 			pool, _, _, _ := newRecordingPool(t, realTempDir(t), "")
 			admin := mock_dbslot.NewMockDBAdmin(gomock.NewController(t))
-			admin.EXPECT().RecordedRegistry(gomock.Any()).Return("", nil)
-			admin.EXPECT().RecordRegistry(gomock.Any(), "/own").Return("/winner", nil)
+			admin.EXPECT().RecordRegistry(gomock.Any(), pool.reg.dir).Return("/winner", nil)
 			pool.admin = admin
 
-			got, err := pool.recordedRegistry(context.Background(), "/own")
+			got, err := pool.recordFirst(context.Background())
 
 			require.NoError(t, err)
 			assert.Equal(t, "/winner", got)
@@ -253,15 +233,15 @@ func TestPool_recordedRegistry(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ほかの既定の場所のどれかにリースが在れば、期限切れでも、番号と持ち主を示して記録しない", func(t *testing.T) {
+		t.Run("この checkout の台帳が先頭の既定の場所でも、もう一方にリースが在れば、期限切れでも記録しない", func(t *testing.T) {
 			t.Parallel()
 
-			fallback := realTempDir(t)
+			own, fallback := realTempDir(t), realTempDir(t)
 			leaseAt(t, fallback, "/w/expired", 3, time.Unix(1, 0))
-			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), "")
-			pool.cfg.DefaultRegistries = []string{realTempDir(t), fallback}
+			pool, admin, _, _ := newRecordingPool(t, own, "")
+			pool.cfg.DefaultRegistries = []string{own, fallback}
 
-			_, err := pool.recordedRegistry(context.Background(), "/own")
+			_, err := pool.recordFirst(context.Background())
 
 			require.ErrorIs(t, err, errDefaultRegistryInUse)
 			require.ErrorContains(t, err, "slot 3 held by /w/expired")
@@ -276,10 +256,49 @@ func TestPool_recordedRegistry(t *testing.T) {
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), "")
 			pool.cfg.DefaultRegistries = []string{broken}
 
-			_, err := pool.recordedRegistry(context.Background(), "/own")
+			_, err := pool.recordFirst(context.Background())
 
 			require.ErrorContains(t, err, "failed to read pool dir")
 			assert.Empty(t, admin.recorded)
+		})
+	})
+}
+
+func TestPool_pinRegistry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("固定した後に途中のリンクが替わっても、固定した台帳を使い続ける", func(t *testing.T) {
+			t.Parallel()
+
+			first, second := realTempDir(t), realTempDir(t)
+			link := filepath.Join(realTempDir(t), "current")
+			require.NoError(t, os.Symlink(first, link))
+			pool, _, _, _ := newRecordingPool(t, filepath.Join(link, "pool"), "")
+
+			require.NoError(t, pool.pinRegistry())
+			require.NoError(t, os.Remove(link))
+			require.NoError(t, os.Symlink(second, link))
+
+			acquireFresh(t, pool.reg, 1)
+			assert.DirExists(t, filepath.Join(first, "pool", "slot-1.lock"))
+			assert.NoDirExists(t, filepath.Join(second, "pool"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("台帳のフォルダがリンクなら断る", func(t *testing.T) {
+			t.Parallel()
+
+			link := filepath.Join(realTempDir(t), "link")
+			require.NoError(t, os.Symlink(realTempDir(t), link))
+			pool, _, _, _ := newRecordingPool(t, link, "")
+
+			require.ErrorIs(t, pool.pinRegistry(), errPoolDirSymlink)
 		})
 	})
 }
@@ -332,6 +351,20 @@ func TestPool_MoveRegistry(t *testing.T) {
 			assert.Equal(t, dir, admin.recorded)
 			assert.Contains(t, logbuf.String(), "nothing to move")
 		})
+
+		t.Run("移す先が、消えた元の台帳の下に在っても、リースを確かめずに移したことを最後の行で示す", func(t *testing.T) {
+			t.Parallel()
+
+			from := filepath.Join(realTempDir(t), "gone")
+			to := filepath.Join(from, "new")
+			pool, admin, comp, logbuf := newRecordingPool(t, to, from)
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+
+			require.NoError(t, pool.MoveRegistry(context.Background()))
+
+			assert.Equal(t, to, admin.recorded)
+			assert.Equal(t, "[db-slot] moved the registry to "+to+" WITHOUT checking the leases of "+from, lastLine(logbuf))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -351,7 +384,8 @@ func TestPool_MoveRegistry(t *testing.T) {
 
 			link := filepath.Join(realTempDir(t), "link")
 			require.NoError(t, os.Symlink(realTempDir(t), link))
-			pool, admin, _, _ := newRecordingPool(t, link, "")
+			pool, admin, comp, _ := newRecordingPool(t, link, "")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 
 			require.ErrorIs(t, pool.MoveRegistry(context.Background()), errPoolDirSymlink)
 
@@ -380,6 +414,35 @@ func TestPool_MoveRegistry(t *testing.T) {
 
 			require.ErrorIs(t, pool.MoveRegistry(context.Background()), errBoom)
 		})
+
+		t.Run("元の台帳の場所を調べられなければ、記録を替えずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			file := filepath.Join(realTempDir(t), "file")
+			require.NoError(t, os.WriteFile(file, nil, filePerm))
+			from := filepath.Join(file, "pool")
+			pool, admin, comp, _ := newRecordingPool(t, realTempDir(t), from)
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+
+			err := pool.MoveRegistry(context.Background())
+
+			require.ErrorContains(t, err, "failed to inspect the recorded lease registry")
+			assert.Equal(t, from, admin.recorded)
+		})
+
+		t.Run("最初の記録を断られたら、移したことにせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			fallback := realTempDir(t)
+			leaseAt(t, fallback, "/w/other", 1, time.Unix(1_000_000, 0))
+			pool, admin, comp, _ := newRecordingPool(t, realTempDir(t), "")
+			pool.cfg.DefaultRegistries = []string{fallback}
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+
+			require.ErrorIs(t, pool.MoveRegistry(context.Background()), errDefaultRegistryInUse)
+
+			assert.Empty(t, admin.recorded)
+		})
 	})
 }
 
@@ -395,7 +458,7 @@ func TestPool_replaceRegistry(t *testing.T) {
 			from := realTempDir(t)
 			pool, _, _, _ := newRecordingPool(t, realTempDir(t), from)
 			admin := mock_dbslot.NewMockDBAdmin(gomock.NewController(t))
-			admin.EXPECT().ReplaceRegistry(gomock.Any(), from, "/new").DoAndReturn(
+			admin.EXPECT().ReplaceRegistry(gomock.Any(), from, pool.reg.dir).DoAndReturn(
 				func(context.Context, string, string) (bool, error) {
 					requireScanLocked(t, pool.reg.at(from))
 
@@ -404,7 +467,7 @@ func TestPool_replaceRegistry(t *testing.T) {
 			)
 			pool.admin = admin
 
-			require.NoError(t, pool.replaceRegistry(context.Background(), from, "/new"))
+			require.NoError(t, pool.replaceRegistry(context.Background(), from, false))
 
 			requireScanUnlocked(t, pool.reg.at(from))
 		})
@@ -415,11 +478,30 @@ func TestPool_replaceRegistry(t *testing.T) {
 			from := filepath.Join(realTempDir(t), "gone")
 			pool, admin, _, logbuf := newRecordingPool(t, realTempDir(t), from)
 
-			require.NoError(t, pool.replaceRegistry(context.Background(), from, "/new"))
+			require.NoError(t, pool.replaceRegistry(context.Background(), from, true))
 
-			assert.Equal(t, "/new", admin.recorded)
-			assert.Contains(t, logbuf.String(), from+" does not exist, so its leases cannot be checked\n")
-			assert.Equal(t, "[db-slot] moved the registry to /new WITHOUT checking the leases of "+from, lastLine(logbuf))
+			assert.Equal(t, pool.reg.dir, admin.recorded)
+			assert.Contains(t, logbuf.String(), from+" did not exist, so its leases cannot be checked\n")
+			assert.Equal(t,
+				"[db-slot] moved the registry to "+pool.reg.dir+" WITHOUT checking the leases of "+from, lastLine(logbuf))
+		})
+
+		t.Run("元の台帳のフォルダが無くても、作ってロックを持ったまま記録を替える", func(t *testing.T) {
+			t.Parallel()
+
+			from := filepath.Join(realTempDir(t), "gone")
+			pool, _, _, _ := newRecordingPool(t, realTempDir(t), from)
+			admin := mock_dbslot.NewMockDBAdmin(gomock.NewController(t))
+			admin.EXPECT().ReplaceRegistry(gomock.Any(), from, pool.reg.dir).DoAndReturn(
+				func(context.Context, string, string) (bool, error) {
+					requireScanLocked(t, pool.reg.at(from))
+
+					return true, nil
+				},
+			)
+			pool.admin = admin
+
+			require.NoError(t, pool.replaceRegistry(context.Background(), from, true))
 		})
 	})
 
@@ -433,13 +515,34 @@ func TestPool_replaceRegistry(t *testing.T) {
 			leaseAt(t, from, "/w/gone", 99, time.Unix(1, 0))
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
 
-			err := pool.replaceRegistry(context.Background(), from, "/new")
+			err := pool.replaceRegistry(context.Background(), from, false)
 
 			require.ErrorIs(t, err, errRegistryNotEmpty)
 			require.ErrorContains(t, err, "slot 99 held by /w/gone ("+filepath.Join(from, "slot-99.lock")+")")
 			require.ErrorContains(t, err, "GOBP_DB_POOL_DIR="+from)
 			assert.Equal(t, from, admin.recorded)
 			requireScanUnlocked(t, pool.reg.at(from))
+		})
+
+		t.Run("ロックを待つ間に元の台帳でリースが取られたら、移さない", func(t *testing.T) {
+			t.Parallel()
+
+			from := realTempDir(t)
+			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
+			old := pool.reg.at(from)
+			unlock, err := old.Lock()
+			require.NoError(t, err)
+			waiting := make(chan struct{})
+			beforeLock(pool, sync.OnceFunc(func() { close(waiting) }))
+
+			moved := make(chan error, 1)
+			go func() { moved <- pool.replaceRegistry(context.Background(), from, false) }()
+			<-waiting
+			leaseAt(t, from, "/w/other", 1, time.Unix(1_000_000, 0))
+			unlock()
+
+			require.ErrorIs(t, <-moved, errRegistryNotEmpty)
+			assert.Equal(t, from, admin.recorded)
 		})
 
 		t.Run("元の台帳を読めなければ断る", func(t *testing.T) {
@@ -449,22 +552,8 @@ func TestPool_replaceRegistry(t *testing.T) {
 			require.NoError(t, os.Mkdir(filepath.Join(from, "slot-99999999999999999999.lock"), dirPerm))
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
 
-			require.ErrorContains(t, pool.replaceRegistry(context.Background(), from, "/new"), "unexpected slot lock")
+			require.ErrorContains(t, pool.replaceRegistry(context.Background(), from, false), "unexpected slot lock")
 
-			assert.Equal(t, from, admin.recorded)
-		})
-
-		t.Run("元の台帳の場所を調べられなければ断る", func(t *testing.T) {
-			t.Parallel()
-
-			file := filepath.Join(realTempDir(t), "file")
-			require.NoError(t, os.WriteFile(file, nil, filePerm))
-			from := filepath.Join(file, "pool")
-			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
-
-			err := pool.replaceRegistry(context.Background(), from, "/new")
-
-			require.ErrorContains(t, err, "failed to inspect the recorded lease registry")
 			assert.Equal(t, from, admin.recorded)
 		})
 
@@ -475,7 +564,7 @@ func TestPool_replaceRegistry(t *testing.T) {
 			require.NoError(t, os.Symlink(realTempDir(t), from))
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
 
-			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, "/new"), errPoolDirSymlink)
+			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, false), errPoolDirSymlink)
 
 			assert.Equal(t, from, admin.recorded)
 		})
@@ -487,7 +576,7 @@ func TestPool_replaceRegistry(t *testing.T) {
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
 			blockScanLock(t, pool.reg.at(from))
 
-			require.ErrorContains(t, pool.replaceRegistry(context.Background(), from, "/new"), "failed to open scan lock")
+			require.ErrorContains(t, pool.replaceRegistry(context.Background(), from, false), "failed to open scan lock")
 
 			assert.Equal(t, from, admin.recorded)
 		})
@@ -498,7 +587,7 @@ func TestPool_replaceRegistry(t *testing.T) {
 			from := realTempDir(t)
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), "/elsewhere")
 
-			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, "/new"), errRegistryChanged)
+			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, false), errRegistryChanged)
 
 			assert.Equal(t, "/elsewhere", admin.recorded)
 		})
@@ -509,12 +598,47 @@ func TestPool_replaceRegistry(t *testing.T) {
 			from := realTempDir(t)
 			pool, _, _, logbuf := newRecordingPool(t, realTempDir(t), from)
 			admin := mock_dbslot.NewMockDBAdmin(gomock.NewController(t))
-			admin.EXPECT().ReplaceRegistry(gomock.Any(), from, "/new").Return(false, errBoom)
+			admin.EXPECT().ReplaceRegistry(gomock.Any(), from, pool.reg.dir).Return(false, errBoom)
 			pool.admin = admin
 
-			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, "/new"), errBoom)
+			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, false), errBoom)
 
 			assert.NotContains(t, logbuf.String(), "moved the registry")
+		})
+	})
+}
+
+func Test_isMissing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いフォルダだけを true とし、記録が無い場合は false とする", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			for path, want := range map[string]bool{"": false, dir: false, filepath.Join(dir, "gone"): true} {
+				got, err := isMissing(path)
+
+				require.NoError(t, err)
+				assert.Equal(t, want, got, path)
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("調べられなければ、無いとみなさずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			file := filepath.Join(t.TempDir(), "file")
+			require.NoError(t, os.WriteFile(file, nil, filePerm))
+
+			_, err := isMissing(filepath.Join(file, "pool"))
+
+			require.ErrorContains(t, err, "failed to inspect the recorded lease registry")
 		})
 	})
 }
@@ -531,7 +655,8 @@ func Test_describeLeases(t *testing.T) {
 			got := describeLeases(&Registry{dir: "/pool"}, []Meta{{Slot: 1, Owner: "/w/a"}, {Slot: 2}})
 
 			assert.Equal(t, "slot 1 held by /w/a (/pool/slot-1.lock); slot 2 held by unknown (/pool/slot-2.lock); "+
-				"run `make slot-free` with GOBP_DB_POOL_DIR=/pool in each of those checkouts, "+
+				"run `make slot-free` with GOBP_DB_POOL_DIR=/pool in each of those checkouts "+
+				"(where .gobp-db-slot is missing, run `make slot-acquire` first; it rebuilds that slot's databases), "+
 				"or delete the lease directory when its checkout no longer exists", got)
 		})
 	})

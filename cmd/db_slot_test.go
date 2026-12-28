@@ -47,6 +47,9 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GOBP_DB_POOL_DIR", poolDir)
 	t.Setenv("GOBP_DB_POOL_TTL", "3600")
+	// 取得まで進んでも、共有の PostgreSQL に使い捨ての台帳を記録させない。
+	t.Setenv("GOBP_DB_POOL_PGHOST", "127.0.0.1")
+	t.Setenv("GOBP_DB_POOL_PGPORT", "1")
 	t.Chdir(t.TempDir())
 	root, err := os.Getwd()
 	require.NoError(t, err)
@@ -303,6 +306,20 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a schema generation is running")
 
 			assert.NoFileExists(t, calls)
+		})
+	})
+}
+
+func Test_newDBSlotCommand_moveRegistry(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("move-registry は、台帳の記録を読みに行き、読めなければスロットに触れずに失敗する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			registry, calls := enterLeasedCheckout(t)
+
+			err := executeQuietly(t, newDBSlotCommand(), "move-registry")
+
+			require.ErrorContains(t, err, "failed to connect to postgres")
+			assert.Equal(t, "gobp-shared compose --profile database up -d --wait --no-recreate database\n", readCalls(t, calls))
+			assert.True(t, registry.Exists(1))
 		})
 	})
 }

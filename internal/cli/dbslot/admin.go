@@ -12,14 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const (
-	// registryDB は、台帳の記録を置くデータベースです。
-	// GOBP_DB_POOL_PGMAINTDB の値で変えると、checkout ごとに別の記録を見るため、固定します。
-	registryDB = "postgres"
-
-	// registryLockKey は、台帳の記録を直列化する advisory lock のキーです。
-	registryLockKey = 2_166_001
-)
+// registryLockKey は、台帳の記録を直列化する advisory lock のキーです。
+const registryLockKey = 2_166_001
 
 // DBAdmin は、共有 DB に対する管理操作を抽象化します。
 type DBAdmin interface {
@@ -40,7 +34,6 @@ type DBAdmin interface {
 }
 
 // PgxAdmin は、pgx でホストから共有 DB へ接続する DBAdmin 実装です。
-// CREATE DATABASE / pg_stat_activity は maintenance DB へ、拡張は対象 DB へ接続します。
 type PgxAdmin struct {
 	host, user, password, maintenanceDB, registryDB string
 	port                                            int
@@ -49,7 +42,9 @@ type PgxAdmin struct {
 // NewPgxAdmin は PgxAdmin を生成します。
 func NewPgxAdmin(host string, port int, user, password, maintenanceDB string) *PgxAdmin {
 	return &PgxAdmin{
-		host: host, port: port, user: user, password: password, maintenanceDB: maintenanceDB, registryDB: registryDB,
+		host: host, port: port, user: user, password: password, maintenanceDB: maintenanceDB,
+		// maintenanceDB に合わせると、GOBP_DB_POOL_PGMAINTDB の違う checkout が別の記録を見る。
+		registryDB: "postgres",
 	}
 }
 
@@ -135,7 +130,7 @@ func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
 
 // RecordedRegistry は、記録された台帳の置き場所を返します。表が無いときも、作らずに空を返します。
 func (a *PgxAdmin) RecordedRegistry(ctx context.Context) (string, error) {
-	conn, err := a.connect(ctx, a.registryDB)
+	conn, err := a.connectRegistry(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -162,9 +157,9 @@ func (a *PgxAdmin) RecordedRegistry(ctx context.Context) (string, error) {
 	return dir, nil
 }
 
-// RecordRegistry は、表の作成から読み戻しまでを 1 つのトランザクションで行います。
+// RecordRegistry は、記録が無ければ dir を記録し、終わった時点の記録を返します。
 func (a *PgxAdmin) RecordRegistry(ctx context.Context, dir string) (string, error) {
-	conn, err := a.connect(ctx, a.registryDB)
+	conn, err := a.connectRegistry(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +193,7 @@ func (a *PgxAdmin) RecordRegistry(ctx context.Context, dir string) (string, erro
 
 // ReplaceRegistry は、比較と書き換えを 1 つの文で行います。
 func (a *PgxAdmin) ReplaceRegistry(ctx context.Context, from, to string) (bool, error) {
-	conn, err := a.connect(ctx, a.registryDB)
+	conn, err := a.connectRegistry(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -221,6 +216,11 @@ func (a *PgxAdmin) dsn(dbName string) string {
 		RawQuery: "sslmode=disable",
 	}
 	return u.String()
+}
+
+// connectRegistry は、台帳の記録を置くデータベースへ接続します。
+func (a *PgxAdmin) connectRegistry(ctx context.Context) (*pgx.Conn, error) {
+	return a.connect(ctx, a.registryDB)
 }
 
 func (a *PgxAdmin) connect(ctx context.Context, dbName string) (*pgx.Conn, error) {

@@ -87,11 +87,12 @@ func NewPool(reg *Registry, gen *SchemaGenLocks, admin DBAdmin, comp Compose, cf
 }
 
 // Acquire は、スロットを取得または再利用し、共有 DB 上に自 worktree の DB を用意して .gobp-db-slot を書き出します。
+// PostgreSQL に別の台帳が記録されていれば、リースせずにエラーを返します。
 func (p *Pool) Acquire(ctx context.Context) error {
 	if err := p.ensureLocalEnv(); err != nil {
 		return err
 	}
-	if err := p.reg.EnsureDir(); err != nil {
+	if err := p.pinRegistry(); err != nil {
 		return err
 	}
 	if err := p.comp.UpSharedDB(ctx, p.cfg.SharedProject); err != nil {
