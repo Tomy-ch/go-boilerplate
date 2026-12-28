@@ -135,36 +135,39 @@ func boundaryProbes() []searchProbe {
 func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) []string) {
 	t.Helper()
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
-		})
-
-		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
-		})
-
-		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Len(t, matched(t, searchPage{afterAt: &searchBase}), len(probeIDs))
-		})
-
-		t.Run("IDだけでは絞り込まない", func(t *testing.T) {
-			t.Parallel()
-
-			p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.Len(t, matched(t, p), len(probeIDs))
-		})
+		p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
 	})
+
+	t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
+		t.Parallel()
+
+		p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
+	})
+
+	t.Run("日時だけでは絞り込まない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Len(t, matched(t, searchPage{afterAt: &searchBase}), len(probeIDs))
+	})
+
+	t.Run("IDだけでは絞り込まない", func(t *testing.T) {
+		t.Parallel()
+
+		p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		assert.Len(t, matched(t, p), len(probeIDs))
+	})
+}
+
+// clearPublishedAt は、商品をすべて、公開日の無いものにします。
+func clearPublishedAt(probes []searchProbe) {
+	for i := range probes {
+		probes[i].publishedAt = nil
+	}
 }
 
 func Test_checkLimit(t *testing.T) {
@@ -465,7 +468,7 @@ func Test_afterPublished(t *testing.T) {
 
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
-	matched := func(t *testing.T, p searchPage) []string {
+	matched := func(t *testing.T, p searchPage, edits ...func([]searchProbe)) []string {
 		t.Helper()
 		var names []string
 		txm.WithinTx(func(ctx context.Context) {
@@ -474,6 +477,9 @@ func Test_afterPublished(t *testing.T) {
 			probes[0].createdAt, probes[4].createdAt = probes[4].createdAt, probes[0].createdAt
 			// 同じ日時の商品も、登録日時だけをずらします。
 			probes[1].createdAt, probes[3].createdAt = probes[0].createdAt, probes[4].createdAt
+			for _, edit := range edits {
+				edit(probes)
+			}
 			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_published")).
@@ -486,7 +492,25 @@ func Test_afterPublished(t *testing.T) {
 		return names
 	}
 
-	assertAfterContract(t, matched)
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		assertAfterContract(t, func(t *testing.T, p searchPage) []string {
+			t.Helper()
+			return matched(t, p)
+		})
+
+		t.Run("公開日の無い商品は、昇順でも降順でも返さない", func(t *testing.T) {
+			t.Parallel()
+			afterID := ptr.To(mustParse(t, probeIDs[2]))
+
+			ascending := matched(t, searchPage{ascending: true, afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
+			descending := matched(t, searchPage{afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
+
+			assert.Empty(t, ascending)
+			assert.Empty(t, descending)
+		})
+	})
 }
 
 func Test_afterCreated(t *testing.T) {
@@ -494,7 +518,7 @@ func Test_afterCreated(t *testing.T) {
 
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
-	matched := func(t *testing.T, p searchPage) []string {
+	matched := func(t *testing.T, p searchPage, edits ...func([]searchProbe)) []string {
 		t.Helper()
 		var names []string
 		txm.WithinTx(func(ctx context.Context) {
@@ -503,6 +527,9 @@ func Test_afterCreated(t *testing.T) {
 			probes[0].publishedAt, probes[4].publishedAt = probes[4].publishedAt, probes[0].publishedAt
 			// 同じ日時の商品も、公開日時だけをずらします。
 			probes[1].publishedAt, probes[3].publishedAt = probes[0].publishedAt, probes[4].publishedAt
+			for _, edit := range edits {
+				edit(probes)
+			}
 			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_created")).
@@ -515,7 +542,25 @@ func Test_afterCreated(t *testing.T) {
 		return names
 	}
 
-	assertAfterContract(t, matched)
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		assertAfterContract(t, func(t *testing.T, p searchPage) []string {
+			t.Helper()
+			return matched(t, p)
+		})
+
+		t.Run("公開日の無い商品も、登録日時とIDの境目で分けて返す", func(t *testing.T) {
+			t.Parallel()
+			afterID := ptr.To(mustParse(t, probeIDs[2]))
+
+			ascending := matched(t, searchPage{ascending: true, afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
+			descending := matched(t, searchPage{afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
+
+			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, ascending)
+			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, descending)
+		})
+	})
 }
 
 func Test_publishedOrder(t *testing.T) {
