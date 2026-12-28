@@ -1,0 +1,45 @@
+// Package zstdlog は、zstd で圧縮されたセッションの記録を展開します。
+package zstdlog
+
+import (
+	"bytes"
+	"io"
+
+	"github.com/klauspost/compress/zstd"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+// Suffix は、圧縮された記録の名前の末尾です。
+const Suffix = ".zst"
+
+const expandedLimit = 512 << 20
+
+var errTooLarge = xerrors.New("展開したセッションの記録が大きすぎます")
+
+// Expand は、r を展開した中身を返します。展開した大きさが 512 MiB を超えれば失敗します。
+func Expand(r io.Reader) (string, error) {
+	return expand(r, expandedLimit)
+}
+
+func expand(r io.Reader, limit int64) (string, error) {
+	decoder, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return "", err
+	}
+
+	defer decoder.Close()
+
+	var content bytes.Buffer
+
+	size, err := io.Copy(&content, io.LimitReader(decoder, limit+1))
+	if err != nil {
+		return "", err
+	}
+
+	if size > limit {
+		return "", errTooLarge
+	}
+
+	return content.String(), nil
+}

@@ -1,0 +1,95 @@
+package zstdlog
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestExpand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("圧縮された記録を展開する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Expand(strings.NewReader(compressed(t, "記録\n")))
+
+			require.NoError(t, err)
+			assert.Equal(t, "記録\n", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("圧縮されていない中身は失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Expand(strings.NewReader("記録"))
+			require.ErrorIs(t, err, zstd.ErrMagicMismatch)
+		})
+	})
+}
+
+func Test_expand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限ちょうどの大きさまで展開する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := expand(strings.NewReader(compressed(t, "12345")), 5)
+
+			require.NoError(t, err)
+			assert.Equal(t, "12345", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限を超えれば、途中までの中身を返さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := expand(strings.NewReader(compressed(t, "123456")), 5)
+
+			require.ErrorIs(t, err, errTooLarge)
+			assert.Empty(t, got)
+		})
+
+		t.Run("末尾が欠けていれば、途中までの中身を返さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			whole := compressed(t, strings.Repeat("記録", 100))
+
+			got, err := expand(strings.NewReader(whole[:len(whole)-4]), expandedLimit)
+
+			require.Error(t, err)
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func compressed(t *testing.T, content string) string {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	w, err := zstd.NewWriter(&out)
+	require.NoError(t, err)
+
+	_, err = w.Write([]byte(content))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	return out.String()
+}
