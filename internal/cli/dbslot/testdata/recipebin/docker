@@ -1,6 +1,8 @@
 #!/bin/sh
 # 呼び出しを $STATE/calls へ記録する偽の docker。
 { printf 'docker DB=%s' "$DB"; printf '[%s]' "$@"; printf '\036'; } >> "$STATE/calls"
+# LOCKER があれば、この時点でも本物のロックを引き継いでいることを確かめる。
+[ -z "$LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER" || exit 96
 case "$*" in
 *"SELECT 1 FROM pg_database"*) [ -e "$STATE/db-missing" ] || echo 1 ;;
 *"CREATE DATABASE"*) [ ! -e "$STATE/create-fails" ] || exit 1 ;;

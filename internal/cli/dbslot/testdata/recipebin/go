@@ -4,7 +4,7 @@ log() { { printf '%s' "$1"; shift; printf '[%s]' "$@"; printf '\036'; } >> "$STA
 case "$1" in
 test) log "go LOCAL=$DB_NAME_LOCAL TEST=$DB_NAME_TEST" "$@"; exit 0 ;;
 list) echo pkg/a; exit 0 ;;
-clean | tool) exit 0 ;;
+clean | tool | fmt) exit 0 ;;
 esac
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
 if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
@@ -25,6 +25,18 @@ env)
 	exit 0
 	;;
 stop | heartbeat) exit 0 ;;
+with-schema-gen)
+	. "$STATE/env"
+	[ -n "$SCHEMA_GEN_DB" ] || { echo "no schema-generation database" >&2; exit 1; }
+	shift 5
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=run "$LOCKER" "$@"
+	export SCHEMA_GEN_DB GOBP_SCHEMA_GEN_LOCK_FD=64
+	exec "$@"
+	;;
+require-schema-gen)
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER"
+	[ -z "$GOBP_SCHEMA_GEN_LOCK_FD" ] || exit 0; echo "lock not held" >&2; exit 1
+	;;
 infra-flag)
 	[ ! -e "$STATE/env-fails" ] || exit 1
 	. "$STATE/env"
