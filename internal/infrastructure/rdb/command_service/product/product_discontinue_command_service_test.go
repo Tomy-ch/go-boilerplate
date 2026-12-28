@@ -133,7 +133,6 @@ func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, p
 	require.NoError(t, err)
 }
 
-// insertRecipientsWithItem は、対象商品の明細を持つカートの所有者を count 人まとめて挿入し、その ID を返します。
 func insertRecipientsWithItem(
 	ctx context.Context, t *testing.T, db driver.DBTX, productID uuid.UUID, count int,
 ) []uuid.UUID {
@@ -245,8 +244,6 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		return row
 	}
 
-	// requireOnePerRecipient は、count 人へ発行し、1 人 1 枚であること、前からあるクーポンが変わらないこと、
-	// 確定するまで外から見えないことを確かめます。
 	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
 		t.Helper()
 		drv := driver.New(ctx, testDB)
@@ -285,7 +282,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("3人へ発行すると、1人1枚ずつ増え、前からあるクーポンは変わらず、確定するまで外から見えない", func(t *testing.T) {
+		t.Run("3人へ発行すると、1人1枚ずつ増え、前からあるクーポンは変わらず、確定する前は外から見えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -293,7 +290,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("8,192人へ発行しても、1人1枚ずつ増え、前からあるクーポンは変わらず、確定するまで外から見えない", func(t *testing.T) {
+		t.Run("8,192人へ発行しても、1人1枚ずつ増え、前からあるクーポンは変わらず、確定する前は外から見えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -327,6 +324,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		t.Run("対象が0人のときは、受給者の取得だけを送る", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
 			var queries []testkit.ObservedQuery
 			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
