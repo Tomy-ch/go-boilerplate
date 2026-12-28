@@ -431,7 +431,8 @@ func Test_store_Insert_withSequence(t *testing.T) {
 		execSQL(context.Background(), t, s, "DELETE FROM outbox WHERE ordering_key = $1", streamID)
 		execSQL(context.Background(), t, s, "DELETE FROM realtime_stream_sequences WHERE stream_id = $1", streamID)
 	})
-	count := func(ctx context.Context, condition string) (n int) {
+	count := func(ctx context.Context, condition string) int {
+		var n int
 		require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `SELECT
 			(SELECT count(*) FROM outbox WHERE ordering_key = $1`+condition+`)
 			+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1`+condition+`)`, streamID).Scan(&n))
@@ -558,17 +559,8 @@ func assertSkipLockedContention(
 
 	go func() {
 		holderDone <- do(context.Background(), func(ctx context.Context) error {
-			claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, holderLimit)
-			if err != nil {
+			if err := claimAndPublish(ctx, s, holderLimit, wantHolder); err != nil {
 				return err
-			}
-			if len(claimed) != wantHolder {
-				return xerrors.New(fmt.Sprintf("holder: expected to claim %d rows, got %d", wantHolder, len(claimed)))
-			}
-			for _, m := range claimed {
-				if err := s.MarkPublished(ctx, m.ID); err != nil {
-					return err
-				}
 			}
 			close(holderClaimed)
 			<-release
@@ -595,6 +587,23 @@ func assertSkipLockedContention(
 
 	rel()
 	require.ErrorIs(t, <-holderDone, errRollbackForTest)
+}
+
+// claimAndPublish は、limit 件までを claim して published にします。want 件でなければエラーを返します。
+func claimAndPublish(ctx context.Context, s *store, limit int32, want int) error {
+	claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, limit)
+	if err != nil {
+		return err
+	}
+	if len(claimed) != want {
+		return xerrors.New(fmt.Sprintf("holder: expected to claim %d rows, got %d", want, len(claimed)))
+	}
+	for _, m := range claimed {
+		if err := s.MarkPublished(ctx, m.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func Test_store_MarkPublished(t *testing.T) {
@@ -733,7 +742,7 @@ func Test_store_MarkFailed(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				want := insertRow(ctx, t, s, emitParams())
 				other := insertRow(ctx, t, s, emitParams())
-				lastErr, nextAttemptAt := "boom", time.Date(2030, 1, 2, 3, 4, 5, 678000, time.UTC)
+				lastErr, nextAttemptAt := "boom", time.Date(2030, time.January, 2, 3, 4, 5, 678000, time.UTC)
 
 				require.NoError(t, s.MarkFailed(ctx, want.ID, "first", nextAttemptAt))
 				require.NoError(t, s.MarkFailed(ctx, want.ID, lastErr, nextAttemptAt))
@@ -1054,7 +1063,7 @@ func Test_store_DeletePublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				cutoff := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+				cutoff := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
 				newer := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
 				older := insertPublished(ctx, t, s, cutoff.Add(-2*time.Hour))
 				atCutoff := insertPublished(ctx, t, s, cutoff)
@@ -1079,7 +1088,7 @@ func Test_store_DeletePublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				cutoff := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+				cutoff := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
 				pending := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
 				dead := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
 				execSQL(ctx, t, s, "UPDATE outbox SET status = 'pending' WHERE message_id = $1", pending)
@@ -1096,7 +1105,7 @@ func Test_store_DeletePublished(t *testing.T) {
 			t.Parallel()
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
-				_, err := s.DeletePublished(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
+				_, err := s.DeletePublished(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), 1)
 				return err
 			})
 			assert.Equal(t, []testkit.ObservedQuery{{Name: "DeletePublishedOutbox", Status: "success"}}, queries)
@@ -1117,7 +1126,7 @@ func Test_store_DeletePublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				_, err := s.DeletePublished(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), -1)
+				_, err := s.DeletePublished(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 			})
 		})
