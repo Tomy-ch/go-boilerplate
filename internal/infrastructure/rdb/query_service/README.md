@@ -162,13 +162,13 @@ Reasons:
 
 ## LIKE Search Helper
 
-For keyword search, use helpers from `internal/infrastructure/rdb/sqlc`.
+For keyword search, use helpers from `internal/infrastructure/rdb/like`.
 
 Example
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 Purpose:
@@ -511,8 +511,8 @@ func buildLikeTokens(keywords []string) []string {
     }
     tokens := make([]string, len(keywords))
     for i, kw := range keywords {
-        escaped := sqlc.EscapeForLike(kw, sqlc.DefaultLikeEscapeChar)
-        tokens[i] = sqlc.WrapContainsLikePattern(escaped)
+        escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
+        tokens[i] = like.WrapContainsLikePattern(escaped)
     }
     return tokens
 }

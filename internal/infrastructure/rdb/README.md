@@ -40,6 +40,7 @@ The following exist as supporting components.
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
+|like|Escaping and patterns for LIKE / ILIKE searches|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
 |system_cqrs|System operational queries (health check, etc.)|
@@ -52,7 +53,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -94,13 +95,6 @@ See details below.
 
 `sqlc` is a tool that generates Go code from SQL.
 
-In this directory:
-
-- sqlc generated code
-- LIKE search helper
-
-are provided.
-
 Generated code is placed at:
 
 `internal/infrastructure/rdb/sqlc/gen`
@@ -108,6 +102,23 @@ Generated code is placed at:
 See details below.
 
 [sqlc directory README](sqlc/README.md)
+
+## like
+
+`like` builds the patterns for `LIKE` / `ILIKE` searches. Escape the keyword first, then build the pattern:
+
+```go
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
+```
+
+`EscapeForLike` escapes `%`, `_` and the escape character itself, so a keyword that contains them matches as plain text.
+
+|Function|Match|Result|
+|---|---|---|
+|`WrapPrefixLikePattern`|Prefix|`token%`|
+|`WrapSuffixLikePattern`|Suffix|`%token`|
+|`WrapContainsLikePattern`|Partial|`%token%`|
 
 ## dao
 
