@@ -143,7 +143,7 @@ flowchart TD
     end
     subgraph seamL["internal/usecase/boundary/worker  = seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]
-        FAKE["fake/: test 2nd impl"]
+        FAKE["testkit/: test 2nd impl (fake)"]
         MOCK["mock/: generated mocks"]
     end
     subgraph infraL["internal/infrastructure/queue/*  = broker adapter"]
@@ -229,7 +229,7 @@ flowchart LR
     FW["③ Worker impl<br/>bundle Name/Consumer/Handler/FailureHandler + constructor"]:::need
     R["④ register in WorkerModule<br/>provideWorkers(<pkg>.New)"]:::need
     W["⑤ DI-provide the broker client/config<br/>(client, adapter Config)"]:::need
-    ENVV["⑥ env / IaC<br/>WORKER_*(optional) + broker auth + redrive(maxReceiveCount→DLQ)"]:::need
+    ENVV["⑥ env / IaC<br/>WORKER_*(optional) + broker auth + redrive(max receive count→DLQ)"]:::need
     H --> FW
     C --> FW
     FW --> R --> W --> ENVV
@@ -275,7 +275,7 @@ flowchart LR
 | **cooldown** | How long it stays Open. Grows per trip via the exponential backoff in `pkg/backoff`. |
 | **Ack / Nack / Extend** | Confirm-and-delete / return for redelivery / extend lease (visibility). Methods of the Consumer port. |
 | **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to an app or broker dead-letter path / stop the engine. |
-| **FailureHandler / DeadLetter / DLQ** | The dead-letter seam for permanent failures / its implementation in the adapter / the dead-letter queue. |
+| **FailureHandler / DLQ** | The dead-letter seam for permanent failures, implemented by the adapter / the dead-letter queue. |
 | **redrive** | The broker-side setting (IaC) that auto-sends to the DLQ past the maximum receive count. The app's general path is the FailureHandler. |
 | **drain (`DrainTimeout`)** | On stop, intake ends first. For each message not started yet, a Nack with zero delay is attempted once the poll loop and any earlier message with the same key have ended; running handlers continue up to the deadline and settle normally. At the deadline their context is cancelled and no new settle call is started, so unsettled messages may be redelivered. A call started before the deadline may or may not have reached the broker. A broker that keeps serving the cancelled long-poll for a moment can hand a returned message to it; that message waits for its visibility timeout. |
 | **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. The address is bound before the engine starts: if it cannot be bound, the worker fails at startup and does not start receiving. |

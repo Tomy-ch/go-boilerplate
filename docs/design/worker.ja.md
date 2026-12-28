@@ -143,7 +143,7 @@ flowchart TD
     end
     subgraph seamL["internal/usecase/boundary/worker  ＝ seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]
-        FAKE["fake/: テスト用 2nd impl"]
+        FAKE["testkit/: テスト用 2nd impl (fake)"]
         MOCK["mock/: 生成モック"]
     end
     subgraph infraL["internal/infrastructure/queue/*  ＝ broker adapter"]
@@ -230,7 +230,7 @@ flowchart LR
     FW["③ Worker 実装<br/>Name/Consumer/Handler/FailureHandler を束ねる + コンストラクタ"]:::need
     R["④ WorkerModule に登録<br/>provideWorkers(<pkg>.New)"]:::need
     W["⑤ broker クライアント/設定の DI provide<br/>(client, adapter Config)"]:::need
-    ENVV["⑥ env / IaC<br/>WORKER_*(任意) + broker 認証 + redrive(maxReceiveCount→DLQ)"]:::need
+    ENVV["⑥ env / IaC<br/>WORKER_*(任意) + broker 認証 + redrive(受信回数の上限→DLQ)"]:::need
     H --> FW
     C --> FW
     FW --> R --> W --> ENVV
@@ -276,7 +276,7 @@ flowchart LR
 | **cooldown** | Open でいる時間。`pkg/backoff` の指数バックオフで trip ごとに伸長。 |
 | **Ack / Nack / Extend** | 確定削除 / 再配送へ戻す / lease（可視性）延長。Consumer port のメソッド。 |
 | **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
-| **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / adapter の中のその実装 / dead-letter queue。 |
+| **FailureHandler / DLQ** | 永久失敗の退避 seam（adapter が実装する） / dead-letter queue。 |
 | **redrive** | 受信回数の上限を超えると自動的に DLQ へ送る、broker 側の設定（IaC）。app の一般経路は FailureHandler。 |
 | **drain（`DrainTimeout`）** | 停止時は、まず受信を終える。未着手のメッセージは、poll loop と同じ key の先行が終わり次第、遅延なしの Nack を試みる。処理中の Handle は期限まで続け、通常どおり確定する。期限で Handle の context をキャンセルし、新しい確定の呼び出しは始めないため、確定していないものは再配送され得る。期限の前に始めた呼び出しは、broker に届いたかどうかが分からないことがある。キャンセルした long-poll を少しの間続ける broker では、差し戻したメッセージがそこへ渡ることがあり、そのメッセージは可視性が切れるのを待つ。 |
 | **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。アドレスは engine の開始より先に確保し、確保できなければ worker は起動に失敗して、受信を始めない。 |
