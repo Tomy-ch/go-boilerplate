@@ -6,6 +6,8 @@
 [ -z "$LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER" || exit 96
 case "$*" in
 *"SELECT 1 FROM pg_database"*) [ -e "$STATE/db-missing" ] || echo 1 ;;
+*" db-migrate-ci-down "*) [ ! -e "$STATE/down-fails" ] || exit 1 ;;
+*" -d "*ON_ERROR_STOP*) [ ! -e "$STATE/drop-fails" ] || exit 1 ;;
 *"CREATE DATABASE"*) [ ! -e "$STATE/create-fails" ] || exit 1 ;;
 *" up "*) [ ! -e "$STATE/up-fails" ] || exit 1 ;;
 *) echo '<svg >' ;;

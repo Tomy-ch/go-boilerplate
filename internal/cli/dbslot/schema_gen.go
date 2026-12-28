@@ -109,7 +109,7 @@ func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
 // Verify は、fd が name のロックを持つことを確かめます。fd は閉じません。
 func (l *SchemaGenLocks) Verify(name string, fd int) error {
 	// 先に複製する。後にすると、閉じている番号を want が使い、want を渡されたものと取り違える。
-	dup, err := syscall.Dup(fd)
+	dup, err := dupCloseOnExec(fd)
 	if err != nil {
 		return xerrors.Wrap(errSchemaGenLockMissing, err.Error())
 	}
@@ -247,6 +247,20 @@ func (g *SchemaGen) ownedDB(ctx context.Context) (string, error) {
 	}
 
 	return values.SchemaGenDB, nil
+}
+
+// dupCloseOnExec は、fd の複製を返します。複製は、このプロセスの起動するコマンドへ引き継がれません。
+func dupCloseOnExec(fd int) (int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	dup, err := syscall.Dup(fd)
+	if err != nil {
+		return 0, err
+	}
+	syscall.CloseOnExec(dup)
+
+	return dup, nil
 }
 
 // openLockFile は、dir の下の name のロックのファイルを、無ければ作って開きます。what は、エラーに出すロックの呼び名です。

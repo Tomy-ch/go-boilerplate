@@ -58,7 +58,8 @@ func (l *SlotUseLocks) TryExclusive(slot int) (*os.File, bool, error) {
 }
 
 // Hold は、fd に使用中のロックを付けてから、check の所有を確かめます。
-// ロックは、fd を開いた側が閉じるまで残ります。エラーを返すときは、付けたロックを外します。
+// fd は、開いたばかりで、まだロックを付けていないものにします。
+// ロックは、fd を開いた側が閉じるまで残ります。エラーを返すときは、fd のロックを外します。
 // check.AllowNoGit で git 実行ファイルが無ければ、起動した側が持っているものとして、ロックを付けません。
 func (u *SlotUse) Hold(ctx context.Context, fd int, check OwnerCheck) error {
 	if check.AllowNoGit && u.resolver.probe.LookGit() != nil {
@@ -66,7 +67,7 @@ func (u *SlotUse) Hold(ctx context.Context, fd int, check OwnerCheck) error {
 	}
 
 	// 先に複製する。後にすると、閉じている番号をこのプロセスの開いたファイルが使い、渡されたものと取り違える。
-	dup, err := syscall.Dup(fd)
+	dup, err := dupCloseOnExec(fd)
 	if err != nil {
 		return xerrors.Wrap(errSlotUseFD, err.Error())
 	}
@@ -112,11 +113,9 @@ func (u *SlotUse) SwitchSlot(ctx context.Context, switchSlot func(context.Contex
 	return switchSlot(ctx)
 }
 
-// requireHeld は、check の所有と、held がいま使うスロットのロックのファイルを指すことを確かめます。
+// requireHeld は、ロックの付いた held が、いま使うスロットのロックのファイルを指すことと、check の所有を確かめます。
 func (u *SlotUse) requireHeld(ctx context.Context, held *os.File, check OwnerCheck) error {
-	if err := u.resolver.RequireOwner(ctx, check); err != nil {
-		return err
-	}
+	// 番号は所有より先に読む。held がその番号のロックなら、所有を確かめる間に番号は替わらない。
 	slot, leased, err := u.resolver.heldSlot()
 	if err != nil {
 		return err
@@ -124,26 +123,56 @@ func (u *SlotUse) requireHeld(ctx context.Context, held *os.File, check OwnerChe
 	if !leased {
 		slot = defaultSlot
 	}
-
-	want, err := u.locks.open(slot)
+	matched, err := u.locks.matches(slot, held)
 	if err != nil {
 		return err
+	}
+
+	if err := u.resolver.RequireOwner(ctx, check); err != nil {
+		return err
+	}
+	if !matched {
+		return xerrors.Wrap(errSlotUseFD, slotUseName(slot))
+	}
+	if leased {
+		return nil
+	}
+
+	return u.requireDefaultHeld(ctx)
+}
+
+// requireDefaultHeld は、既定のロックで取得を止められない checkout を断ります。
+// リンク worktree の取得は既定のロックを取らないため、所有を確かめる直前にスロットを取ると、所有だけは通ります。
+func (u *SlotUse) requireDefaultHeld(ctx context.Context) error {
+	gitCtx, err := u.resolver.inspectGit(ctx)
+	if err != nil {
+		return err
+	}
+	if gitCtx == GitLinkedWorktree {
+		return errSlotChanging
+	}
+
+	return nil
+}
+
+// matches は、f が slot のロックのファイルを指すかを返します。
+func (l *SlotUseLocks) matches(slot int, f *os.File) (bool, error) {
+	want, err := l.open(slot)
+	if err != nil {
+		return false, err
 	}
 	defer func() { _ = want.Close() }()
 
 	wantInfo, err := want.Stat()
 	if err != nil {
-		return xerrors.Wrap(err, "failed to inspect the slot-use lock")
+		return false, xerrors.Wrap(err, "failed to inspect the slot-use lock")
 	}
-	heldInfo, err := held.Stat()
+	gotInfo, err := f.Stat()
 	if err != nil {
-		return xerrors.Wrap(err, "failed to inspect the inherited lock")
-	}
-	if !os.SameFile(wantInfo, heldInfo) {
-		return xerrors.Wrap(errSlotUseFD, slotUseName(slot))
+		return false, xerrors.Wrap(err, "failed to inspect the inherited lock")
 	}
 
-	return nil
+	return os.SameFile(wantInfo, gotInfo), nil
 }
 
 func (l *SlotUseLocks) open(slot int) (*os.File, error) {

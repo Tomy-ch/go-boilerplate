@@ -37,8 +37,7 @@ override sh_quote = '$(subst ','\'',$(1))'
 override hold_slot = slot_use=$$(sed -n 's/^SLOT=//p' .gobp-db-slot 2>/dev/null); \
 	case "$$slot_use" in ''|*[!0-9]*) slot_use=default ;; *) slot_use=wt$$slot_use ;; esac; \
 	slot_use="$$HOME/.cache/gobp-slot-use/$$slot_use.lock"; \
-	mkdir -p "$${slot_use%/*}" 2>/dev/null; \
-	if (: >>"$$slot_use") 2>/dev/null; then exec 9>>"$$slot_use"; else exec 9>&-; fi; \
+	if [ -n "$$HOME" ] && mkdir -p "$${slot_use%/*}" 2>/dev/null && (: >>"$$slot_use") 2>/dev/null; then exec 9>>"$$slot_use"; else exec 9>&-; fi; \
 	go run ./cmd/ db-slot hold-slot --fd 9 $(1) || exit 1
 
 # $(1) がこの checkout の所有する DB 名でなければ、同じレシピ行の残りを実行させずに止める。$(2) は hold-slot へ足すフラグ。
@@ -62,6 +61,9 @@ override require_role_db = $(call refuse_other_db,$(1)); $(call require_owned_db
 override ignores_errors = $(findstring i,$(filter-out --% -I% -O%,$(filter -%,$(MFLAGS))))
 override refuse_ignored_errors = $(if $(ignores_errors),$(error make -i では実行しません。-i を外してください))
 
+# $(MAKE) を含む行は make -n でも実行されるため、同じ行に置く書き込みは、これを見て外す。
+override only_prints = $(findstring n,$(filter-out --% -I% -O%,$(filter -%,$(MFLAGS))))
+
 # 所有データベースの無い checkout を止める。判定は internal/cli/dbslot の RequireOwner に任せる。
 require-db-owner:
 	@$(refuse_ignored_errors)go run ./cmd/ db-slot require-owner
@@ -76,7 +78,7 @@ slot-acquire:
 	@$(call hold_slot); \
 		set -a; . ./.gobp-db-slot || exit 1; set +a; \
 		$(MAKE) db-reinit DB=$$DB_NAME_LOCAL && $(MAKE) db-reinit DB=$$DB_NAME_TEST \
-		&& $(MAKE) realtime-reset && go run ./cmd/ db-slot heartbeat
+		&& $(MAKE) realtime-reset $(if $(only_prints),,&& go run ./cmd/ db-slot heartbeat)
 	@echo "✅ DB スロットを取得しました。make go-test は自 worktree DB(wt<N>_test)、make dev-up（人間は make serve も可）は共有 DB の wt<N>_local を使います。"
 
 slot-free:

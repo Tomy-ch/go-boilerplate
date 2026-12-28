@@ -312,7 +312,8 @@ func newSlotUse(ctx context.Context) (*dbslot.SlotUse, error) {
 	}
 	locks, err := newSlotUseLocks()
 	if err != nil {
-		return nil, err
+		// git の無いコンテナはロックを使わないので、ここでは止めない。使うときは、空の置き場所を開けずに失敗する。
+		locks = dbslot.NewSlotUseLocks("")
 	}
 
 	return dbslot.NewSlotUse(resolver, locks), nil

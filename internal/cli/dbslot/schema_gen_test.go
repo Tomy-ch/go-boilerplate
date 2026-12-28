@@ -748,6 +748,52 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 	})
 }
 
+func Test_dupCloseOnExec(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じファイルを指し、起動するコマンドには引き継がれない", func(t *testing.T) {
+			t.Parallel()
+
+			f, err := os.Create(filepath.Join(t.TempDir(), "lock")) //nolint:gosec // テストの一時フォルダの中だけ
+			require.NoError(t, err)
+			defer func() { _ = f.Close() }()
+
+			fd, err := dupCloseOnExec(int(f.Fd()))
+			require.NoError(t, err)
+			dup := os.NewFile(uintptr(fd), "dup")
+			defer func() { _ = dup.Close() }()
+
+			want, err := f.Stat()
+			require.NoError(t, err)
+			got, err := dup.Stat()
+			require.NoError(t, err)
+			assert.True(t, os.SameFile(want, got))
+
+			//nolint:gosec // 引数は記述子の番号だけ
+			err = exec.CommandContext(t.Context(), "test", "-e", "/dev/fd/"+strconv.Itoa(fd)).Run()
+
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 1, exitErr.ExitCode())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開いていない番号ならエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := dupCloseOnExec(-1)
+
+			require.ErrorIs(t, err, syscall.EBADF)
+		})
+	})
+}
+
 func Test_openLockFile(t *testing.T) {
 	t.Parallel()
 

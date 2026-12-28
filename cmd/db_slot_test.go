@@ -363,8 +363,8 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 	})
 }
 
-func Test_newDBSlotHoldSlotCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+func Test_newDBSlotHoldSlotCommand(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Run("makefile の開く場所のファイルにロックを付け、そのスロットの解放を断らせる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			_, calls := enterLeasedCheckout(t)
 			writeStubGit(t, filepath.Dir(calls))
@@ -374,9 +374,25 @@ func Test_newDBSlotHoldSlotCommand(t *testing.T) { //nolint:paralleltest // t.Se
 
 			require.ErrorContains(t, executeQuietly(t, newDBSlotReleaseCommand()), "a make target is using the databases")
 		})
+
+		t.Run("git の無いコンテナでは、HOME が分からず、記述子が閉じていても通す", func(t *testing.T) {
+			enterLeasedCheckout(t)
+			t.Setenv("HOME", "")
+
+			require.NoError(t, executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", "-1", "--db", "wt9_local", "--allow-no-git"))
+		})
 	})
 
-	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("HOME が分からなければ、ロックを省かずに断る", func(t *testing.T) {
+			_, calls := enterLeasedCheckout(t)
+			writeStubGit(t, filepath.Dir(calls))
+			fd := strconv.Itoa(int(openSlotUseLock(t, "wt1").Fd()))
+			t.Setenv("HOME", "")
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", fd), "failed to create the slot-use lock dir")
+		})
+
 		t.Run("所有しない DB は断り、ロックを残さず、そのスロットを解放できる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			registry, calls := enterLeasedCheckout(t)
 			writeStubGit(t, filepath.Dir(calls))
