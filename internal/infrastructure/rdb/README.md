@@ -144,13 +144,21 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
   `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
   variable or a composite literal. For a slice of rows, leave the columns out with `Omit`.
-- Give `Join` a condition.
+- Give `Join` a condition, and do not `Join` before a write.
+- Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
+  the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock
+  that names a table takes only a table of the same query, as an unquoted constant, not `clause.CurrentTable`. `Omit` and
+  the columns set by `UpdateSimple` take only columns of the operation's own table.
+- Do not use one table name twice in a query, or in a subquery and the queries around it. The name is the alias, or the
+  database table name without one. If the inner table has the column too, PostgreSQL reads it without an error. An alias
+  is up to 63 letters, digits and `_`. Do not alias tables in a file with a search.
+- Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
+  not check this.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
-- To read joined columns, `Select` them, naming a column with a constant `As` of letters, digits and
-  `_` where needed, and `Scan(&rows)` into a struct that
-  has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
+- To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
+  `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
