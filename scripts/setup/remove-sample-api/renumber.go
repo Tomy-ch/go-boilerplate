@@ -2,8 +2,6 @@ package main
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,16 +19,17 @@ const migrationsDir = "database/migrations"
 
 var (
 	errMigrationName   = xerrors.New("マイグレーションの名前から番号を読み取れません")
+	errMigrationTaken  = xerrors.New("番号を詰めた名前が、撤去するファイルと同じになります")
+	errMigrationType   = xerrors.New("マイグレーションが通常のファイルではありません")
 	errMigrationPair   = xerrors.New("同じ番号の up と down が 1 つずつ揃っていません")
 	migrationFile      = regexp.MustCompile(`^([0-9]+)(_.+\.(up|down)\.sql)$`)
 	migrationDirection = []string{"up", "down"}
 )
 
-// renumbering は、番号を詰めるマイグレーションの、元と先のパスと中身のハッシュ。
+// renumbering は、番号を詰めるマイグレーションの、元と先のパス。
 type renumbering struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	SHA256 string `json:"sha256"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type migration struct {
@@ -52,6 +51,8 @@ func planRenumbering(root string) ([]renumbering, error) {
 		return nil, err
 	}
 
+	removed := registeredPaths()
+
 	var plan []renumbering
 
 	for i, item := range kept {
@@ -60,13 +61,11 @@ func planRenumbering(root string) ([]renumbering, error) {
 			continue
 		}
 
-		content, err := fs.ReadFile(os.DirFS(root), item.rel)
-		if err != nil {
-			return nil, xerrors.Wrap(err, item.rel+" を読めません")
+		if slices.Contains(removed, to) {
+			return nil, xerrors.Wrap(errMigrationTaken, item.rel+" -> "+to)
 		}
 
-		sum := sha256.Sum256(content)
-		plan = append(plan, renumbering{From: item.rel, To: to, SHA256: hex.EncodeToString(sum[:])})
+		plan = append(plan, renumbering{From: item.rel, To: to})
 	}
 
 	return plan, nil
@@ -91,6 +90,11 @@ func keptMigrations(root string) ([]migration, error) {
 		rel := path.Join(migrationsDir, entry.Name())
 		if !strings.HasSuffix(rel, ".sql") || slices.Contains(removed, rel) {
 			continue
+		}
+
+		// リンクを残すと、撤去で消えるファイルを指したままになり得る。
+		if !entry.Type().IsRegular() {
+			return nil, xerrors.Wrap(errMigrationType, rel)
 		}
 
 		item, err := parseMigration(rel)
@@ -152,7 +156,7 @@ func renumber(root string, plan []renumbering) error {
 
 	for _, item := range plan {
 		if err := tree.Rename(filepath.FromSlash(item.From), filepath.FromSlash(item.To)); err != nil {
-			return xerrors.Wrap(err, item.From+" の番号を変えられません。Git で撤去の前へ戻してから、やり直してください")
+			return xerrors.Wrap(err, item.From+" の番号を変えられません")
 		}
 	}
 

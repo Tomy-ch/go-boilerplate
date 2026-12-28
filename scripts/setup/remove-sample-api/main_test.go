@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"io"
 	"os"
@@ -175,7 +176,14 @@ func Test_remove(t *testing.T) {
 			assert.Equal(t, migrationsDir+"/000020_b.down.sql", read(t, root, migrationsDir+"/000002_b.down.sql"))
 			assert.NoFileExists(t, filepath.Join(root, migrationsDir, "000020_b.up.sql"))
 			assert.NoFileExists(t, filepath.Join(root, sampleMigration+".up.sql"))
-			assert.Contains(t, read(t, root, snapshotFile), `"from": "`+migrationsDir+`/000020_b.up.sql"`)
+
+			var recorded snapshot
+
+			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
+			assert.ElementsMatch(t, []renumbering{
+				{From: migrationsDir + "/000020_b.up.sql", To: migrationsDir + "/000002_b.up.sql"},
+				{From: migrationsDir + "/000020_b.down.sql", To: migrationsDir + "/000002_b.down.sql"},
+			}, recorded.Renumbered)
 			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
 		})
 
@@ -315,6 +323,7 @@ func Test_remove(t *testing.T) {
 
 			require.ErrorIs(t, err, os.ErrPermission)
 			require.ErrorContains(t, err, "internal/domain/user を消せません")
+			require.ErrorContains(t, err, restoreHint)
 
 			assert.NoFileExists(t, filepath.Join(root, snapshotFile))
 			assert.JSONEq(t, `{"internal/app.go": 2}`, read(t, root, markerbaseline.File))

@@ -65,12 +65,12 @@ func remove(root string, dryRun bool, report *strings.Builder) error {
 
 	result, err = apply(root, false)
 	if err != nil {
-		return err
+		return xerrors.Wrap(err, restoreHint)
 	}
 
 	report.WriteString(describeRemoval(result, false))
 
-	return finish(root, hasBaseline, result, report)
+	return xerrors.Wrap(finish(root, hasBaseline, result, report), restoreHint)
 }
 
 func apply(root string, dryRun bool) (removal, error) {

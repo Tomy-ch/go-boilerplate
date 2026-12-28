@@ -11,11 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const (
-	sampleMigration = migrationsDir + "/000004_create_users"
-	// sha256Hello は、文字列 hello の SHA-256。
-	sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
-)
+const sampleMigration = migrationsDir + "/000004_create_users"
 
 // migrationTree は、names の up と down を 1 つずつ持つ木を返す。中身は元のパスと同じ文字列。
 func migrationTree(t *testing.T, names ...string) string {
@@ -69,22 +65,6 @@ func Test_planRenumbering(t *testing.T) {
 			}, moves)
 		})
 
-		t.Run("動かすファイルの中身のハッシュを載せる", func(t *testing.T) {
-			t.Parallel()
-
-			root := newTree(t, map[string]string{
-				migrationsDir + "/000002_a.up.sql":   "hello",
-				migrationsDir + "/000002_a.down.sql": "hello",
-			})
-
-			got, err := planRenumbering(root)
-
-			require.NoError(t, err)
-			require.Len(t, got, 2)
-			assert.Equal(t, sha256Hello, got[0].SHA256)
-			assert.Equal(t, sha256Hello, got[1].SHA256)
-		})
-
 		t.Run("既に続いた番号なら、何も動かさない", func(t *testing.T) {
 			t.Parallel()
 
@@ -114,17 +94,12 @@ func Test_planRenumbering(t *testing.T) {
 			require.ErrorIs(t, err, errMigrationName)
 		})
 
-		t.Run("動かすファイルを読めなければ失敗する", func(t *testing.T) {
+		t.Run("詰めた名前が撤去するファイルと同じなら失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			root := newTree(t, map[string]string{
-				migrationsDir + "/000002_a.up.sql/x":   "",
-				migrationsDir + "/000002_a.down.sql/x": "",
-			})
+			_, err := planRenumbering(migrationTree(t, "000001_a", "000002_b", "000003_c", "000020_create_users"))
 
-			_, err := planRenumbering(root)
-
-			require.ErrorContains(t, err, "を読めません")
+			require.ErrorIs(t, err, errMigrationTaken)
 		})
 	})
 }
@@ -165,6 +140,17 @@ func Test_keptMigrations(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("シンボリックリンクがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := migrationTree(t, "000001_a")
+			require.NoError(t, os.Symlink("000001_a.up.sql", filepath.Join(root, migrationsDir, "000002_b.up.sql")))
+
+			_, err := keptMigrations(root)
+
+			require.ErrorIs(t, err, errMigrationType)
+		})
 
 		t.Run("置き場がディレクトリでなければ失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -314,13 +300,16 @@ func Test_renumber(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 
-		t.Run("名前を変えられなければ、Git で戻してからやり直すように示す", func(t *testing.T) {
+		t.Run("途中で名前を変えられなければ、そのファイルを示して止まる", func(t *testing.T) {
 			t.Parallel()
 
-			err := renumber(t.TempDir(), []renumbering{{From: "a", To: "b"}})
+			root := newTree(t, map[string]string{"3": "3", "5": "5"})
+
+			err := renumber(root, []renumbering{{From: "3", To: "1"}, {From: "4", To: "2"}, {From: "5", To: "3"}})
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			require.ErrorContains(t, err, "Git で撤去の前へ戻してから")
+			require.ErrorContains(t, err, "4 の番号を変えられません")
+			assert.Equal(t, map[string]string{"1": "3", "5": "5"}, readTree(t, root))
 		})
 	})
 }

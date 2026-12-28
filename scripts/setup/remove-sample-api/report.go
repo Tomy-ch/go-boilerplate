@@ -9,7 +9,10 @@ import (
 	"go-boilerplate/scripts/setup/lib/markertree"
 )
 
-const buildHint = "make db-local-reinit db-test-reinit gen-api gen-query go-fix go-lint"
+const (
+	buildHint   = "make db-local-reinit db-test-reinit gen-api gen-query go-fix go-lint"
+	restoreHint = "撤去の途中で止まりました。Git で撤去の前へ戻してから、やり直してください"
+)
 
 type removal struct {
 	deleted    []string

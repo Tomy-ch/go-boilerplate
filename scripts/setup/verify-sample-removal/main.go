@@ -6,8 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -28,6 +26,7 @@ const (
 	snapshotFile      = "scripts/setup/.sample-removal-snapshot.json"
 	openapiEntrypoint = "openapi/openapi.yaml"
 	componentsDir     = "openapi/components"
+	migrationsDir     = "database/migrations"
 )
 
 var (
@@ -133,6 +132,11 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
+	migrations, err := listMigrations(root)
+	if err != nil {
+		return evidence{}, err
+	}
+
 	reachable, err := reachableFiles(openapiEntrypoint, func(rel string) ([]string, error) { return readRefs(root, rel) })
 	if err != nil {
 		return evidence{}, err
@@ -141,7 +145,8 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	return evidence{
 		registered: snapshot.RegisteredPaths,
 		renumbered: snapshot.Renumbered,
-		digest:     func(rel string) string { return digest(root, rel) },
+		unchanged:  func(item renumbering) bool { return isUnchanged(ctx, root, start, item) },
+		migrations: migrations,
 		exists: func(rel string) bool {
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 
@@ -168,16 +173,31 @@ func readSnapshot(root string) (record, error) {
 	return parseSnapshot(content)
 }
 
-// digest は、rel の中身の SHA-256 を返す。読めなければ、どの記録とも一致しない空文字を返す。
-func digest(root, rel string) string {
-	content, err := fs.ReadFile(os.DirFS(root), rel)
+// isUnchanged は、番号を詰めたファイルの中身が、撤去の前の commit に在る元のファイルと同じかを返す。
+func isUnchanged(ctx context.Context, root string, start command, item renumbering) bool {
+	original, err := start(ctx, root, "git", "rev-parse", "--verify", "HEAD:"+item.From)
 	if err != nil {
-		return ""
+		return false
 	}
 
-	sum := sha256.Sum256(content)
+	current, err := start(ctx, root, "git", "hash-object", "--", item.To)
 
-	return hex.EncodeToString(sum[:])
+	return err == nil && current == original
+}
+
+// listMigrations は、マイグレーションの置き場に在る名前を返す。置き場が無ければ空を返す。
+func listMigrations(root string) ([]string, error) {
+	entries, err := fs.ReadDir(os.DirFS(root), migrationsDir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+
+	return names, xerrors.Wrap(err, migrationsDir+" を読めません")
 }
 
 // readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。

@@ -13,9 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// sha256Hello は、文字列 hello の SHA-256。
-const sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
-
 var errGetwd = xerrors.New("作業ディレクトリが消えました")
 
 func writeFile(t *testing.T, root, rel, content string) {
@@ -64,13 +61,21 @@ func renumberedTree(t *testing.T) string {
 	t.Helper()
 
 	root := removedTree(t)
-	writeFile(t, root, "database/migrations/000002_a.up.sql", "hello")
-	git(t, root, "add", "database")
-	git(t, root, "commit", "-q", "-m", "migration", "--", "database")
-	require.NoError(t, os.Remove(filepath.Join(root, "database/migrations/000002_a.up.sql")))
-	writeFile(t, root, "database/migrations/000001_a.up.sql", "hello")
-	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"renumbered":[{`+
-		`"from":"database/migrations/000002_a.up.sql","to":"database/migrations/000001_a.up.sql","sha256":"`+sha256Hello+`"}]}`)
+	writeFile(t, root, migrationsDir+"/000002_a.up.sql", "up")
+	writeFile(t, root, migrationsDir+"/000002_a.down.sql", "down")
+	git(t, root, "add", migrationsDir)
+	git(t, root, "commit", "-q", "-m", "migration", "--", migrationsDir)
+
+	for _, direction := range []string{"up", "down"} {
+		require.NoError(t, os.Rename(
+			filepath.Join(root, migrationsDir, "000002_a."+direction+".sql"),
+			filepath.Join(root, migrationsDir, "000001_a."+direction+".sql"),
+		))
+	}
+
+	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"renumbered":[`+
+		`{"from":"database/migrations/000002_a.up.sql","to":"database/migrations/000001_a.up.sql"},`+
+		`{"from":"database/migrations/000002_a.down.sql","to":"database/migrations/000001_a.down.sql"}]}`)
 
 	return root
 }

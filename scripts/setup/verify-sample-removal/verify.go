@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -25,6 +27,8 @@ const (
 
 var (
 	errSnapshot = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
+
+	migrationFile = regexp.MustCompile(`^([0-9]+)_.+\.(up|down)\.sql$`)
 
 	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
 
@@ -51,15 +55,15 @@ type record struct {
 }
 
 type renumbering struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	SHA256 string `json:"sha256"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type evidence struct {
 	registered []string
 	renumbered []renumbering
-	digest     func(rel string) string
+	unchanged  func(item renumbering) bool
+	migrations []string
 	exists     func(rel string) bool
 	gitStatus  string
 	makeHelp   string
@@ -72,7 +76,8 @@ func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
 		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: parseDeletedPaths(found.gitStatus)}),
-		findLostMigrations(found.renumbered, found.digest),
+		findLostMigrations(found.renumbered, found.unchanged),
+		findNumberingGaps(found.migrations),
 		findLeftoverMakeTarget(found.makeHelp),
 		findDanglingReferences(found.dangling),
 		findOrphans(found.components, found.reachable),
@@ -141,13 +146,45 @@ func expectedDeletions(found evidence) []string {
 	return expected
 }
 
-func findLostMigrations(renumbered []renumbering, digest func(rel string) string) []string {
+func findLostMigrations(renumbered []renumbering, unchanged func(item renumbering) bool) []string {
 	var failures []string
 
 	for _, item := range renumbered {
-		if digest(item.To) != item.SHA256 {
+		if !unchanged(item) {
 			failures = append(failures, "番号を詰めたファイルが無いか、中身が違います: "+item.From+" -> "+item.To)
 		}
+	}
+
+	return failures
+}
+
+// findNumberingGaps は、マイグレーションの番号が up と down のどちらでも 1 から 1 つずつ続くかを見る。
+func findNumberingGaps(migrations []string) []string {
+	versions := map[string][]int{"up": nil, "down": nil}
+
+	for _, name := range migrations {
+		if matched := migrationFile.FindStringSubmatch(name); matched != nil {
+			version, _ := strconv.Atoi(matched[1])
+			versions[matched[2]] = append(versions[matched[2]], version)
+		}
+	}
+
+	var failures []string
+
+	for _, direction := range []string{"up", "down"} {
+		slices.Sort(versions[direction])
+
+		for i, version := range versions[direction] {
+			if version != i+1 {
+				failures = append(failures, fmt.Sprintf("%s のマイグレーションの番号が 1 から続いていません: %v", direction, versions[direction]))
+
+				break
+			}
+		}
+	}
+
+	if len(versions["up"]) != len(versions["down"]) {
+		failures = append(failures, fmt.Sprintf("マイグレーションの up と down の数が違います: %d と %d", len(versions["up"]), len(versions["down"])))
 	}
 
 	return failures

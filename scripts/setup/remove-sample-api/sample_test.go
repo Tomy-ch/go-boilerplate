@@ -165,14 +165,14 @@ func Test_writeSnapshot(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t, map[string]string{snapshotFile: "古い記録がここに長く残っている"})
-			moved := []renumbering{{From: "a", To: "b", SHA256: "c"}}
+			moved := []renumbering{{From: "a", To: "b"}}
 
 			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}))
 
 			var got snapshot
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &got))
 			assert.Equal(t, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}, got)
-			assert.Contains(t, read(t, root, snapshotFile), `"sha256": "c"`)
+			assert.Contains(t, read(t, root, snapshotFile), `"from": "a"`)
 		})
 
 		t.Run("前の記録がリンクなら、リンク先を残して置き換える", func(t *testing.T) {

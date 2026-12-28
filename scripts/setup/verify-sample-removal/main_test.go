@@ -142,6 +142,7 @@ func Test_run(t *testing.T) {
 				"番号を詰めたファイルが無いか、中身が違います: database/migrations/000002_a.up.sql -> database/migrations/000001_a.up.sql",
 			}, incomplete.failures)
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
+			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
 		})
 
 		t.Run("過不足があれば、記録と自分を残す", func(t *testing.T) {
@@ -396,29 +397,87 @@ func Test_readSnapshot(t *testing.T) {
 	})
 }
 
-func Test_digest(t *testing.T) {
+func Test_isUnchanged(t *testing.T) {
 	t.Parallel()
+
+	moved := renumbering{From: migrationsDir + "/000002_a.up.sql", To: migrationsDir + "/000001_a.up.sql"}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("中身の SHA-256 を返す", func(t *testing.T) {
+		t.Run("元の commit の中身と同じなら真", func(t *testing.T) {
 			t.Parallel()
 
-			root := t.TempDir()
-			writeFile(t, root, "a.sql", "hello")
-
-			assert.Equal(t, sha256Hello, digest(root, "a.sql"))
+			assert.True(t, isUnchanged(t.Context(), renumberedTree(t), output, moved))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読めなければ、空文字を返す", func(t *testing.T) {
+		t.Run("中身が違えば偽", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, digest(t.TempDir(), "a.sql"))
+			root := renumberedTree(t)
+			writeFile(t, root, moved.To, "changed")
+
+			assert.False(t, isUnchanged(t.Context(), root, output, moved))
+		})
+
+		t.Run("先のファイルが無ければ偽", func(t *testing.T) {
+			t.Parallel()
+
+			root := renumberedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, moved.To)))
+
+			assert.False(t, isUnchanged(t.Context(), root, output, moved))
+		})
+
+		t.Run("元のファイルが commit に無ければ偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isUnchanged(t.Context(), renumberedTree(t), output, renumbering{From: "missing", To: moved.To}))
+		})
+	})
+}
+
+func Test_listMigrations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場に在る名前を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listMigrations(renumberedTree(t))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"000001_a.down.sql", "000001_a.up.sql"}, got)
+		})
+
+		t.Run("置き場が無ければ、空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listMigrations(t.TempDir())
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場がディレクトリでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, migrationsDir, "")
+
+			_, err := listMigrations(root)
+
+			require.ErrorContains(t, err, migrationsDir+" を読めません")
 		})
 	})
 }
