@@ -134,6 +134,15 @@ func readKey(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope,
 	return k
 }
 
+func readKeyJSON(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope, key string) string {
+	t.Helper()
+
+	var row string
+	require.NoError(t, driver.New(ctx, db).QueryRow(ctx,
+		"SELECT to_jsonb(k)::text FROM idempotency_keys AS k WHERE scope = $1 AND idempotency_key = $2", scope, key).Scan(&row))
+	return row
+}
+
 // readSession は、接続の番号と、いまの lock_timeout を返します。
 func readSession(ctx context.Context, db driver.DatabaseDriver) (session, error) {
 	var v session
@@ -1016,16 +1025,16 @@ func Test_store_Complete(t *testing.T) {
 					_, err := s.Claim(ctx, p)
 					require.NoError(t, err)
 				}
-				scopeBefore := readKey(ctx, t, testDB, sameScope.Scope, sameScope.Key)
-				keyBefore := readKey(ctx, t, testDB, sameKey.Scope, sameKey.Key)
+				scopeBefore := readKeyJSON(ctx, t, testDB, sameScope.Scope, sameScope.Key)
+				keyBefore := readKeyJSON(ctx, t, testDB, sameKey.Scope, sameKey.Key)
 
 				err := s.Complete(ctx, idempotencybndry.CompleteParams{
 					Scope: "missing-scope", Key: "missing-key",
 					ResponseStatus: 201, ResponsePayload: []byte(`{}`),
 				})
 				require.ErrorIs(t, err, apperror.ErrInternal)
-				assert.Equal(t, scopeBefore, readKey(ctx, t, testDB, sameScope.Scope, sameScope.Key))
-				assert.Equal(t, keyBefore, readKey(ctx, t, testDB, sameKey.Scope, sameKey.Key))
+				assert.Equal(t, scopeBefore, readKeyJSON(ctx, t, testDB, sameScope.Scope, sameScope.Key))
+				assert.Equal(t, keyBefore, readKeyJSON(ctx, t, testDB, sameKey.Scope, sameKey.Key))
 			})
 		})
 

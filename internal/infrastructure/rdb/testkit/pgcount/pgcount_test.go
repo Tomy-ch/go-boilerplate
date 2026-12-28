@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/safecast"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,6 +80,43 @@ func isSleeping(ctx context.Context, db driver.DatabaseDriver, pid int) (bool, e
 	return sleeping, err
 }
 
+// startRelay は、ctx で c の中継を始め、クライアントの側の接続を返します。中継は、試験の終わりに止めます。
+func startRelay(ctx context.Context, t *testing.T, c *Counter) net.Conn {
+	t.Helper()
+	near, far := net.Pipe()
+	require.NoError(t, far.SetDeadline(time.Now().Add(waitLimit)))
+	c.wg.Go(func() { c.relay(ctx, near) })
+	t.Cleanup(func() {
+		_ = far.Close()
+		c.wg.Wait()
+	})
+	return far
+}
+
+// acceptOne は、listener に届いた接続を 1 つ受け取ります。
+func acceptOne(t *testing.T, listener net.Listener) net.Conn {
+	t.Helper()
+	tcp, ok := listener.(*net.TCPListener)
+	require.True(t, ok)
+	require.NoError(t, tcp.SetDeadline(time.Now().Add(waitLimit)))
+	conn, err := tcp.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(waitLimit)))
+	return conn
+}
+
+// requirePassed は、from に書いた message が、to にそのまま届くことを確かめます。
+func requirePassed(t *testing.T, from io.Writer, to io.Reader, message []byte) {
+	t.Helper()
+	_, err := from.Write(message)
+	require.NoError(t, err)
+	got := make([]byte, len(message))
+	_, err = io.ReadFull(to, got)
+	require.NoError(t, err)
+	require.Equal(t, message, got)
+}
+
 func requireClosed(t *testing.T, conn net.Conn) {
 	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(waitLimit))
@@ -133,11 +171,17 @@ func TestStart(t *testing.T) {
 		t.Run("実行中の文の取り消しを、PostgreSQL へ届ける", func(t *testing.T) {
 			t.Parallel()
 			direct := testkit.NewTestDB(t)
-			tx, err := openCounted(t, Start(t)).Begin(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), 2*waitLimit)
+			defer cancel()
+			tx, err := openCounted(t, Start(t)).Begin(ctx)
 			require.NoError(t, err)
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), waitLimit)
+				defer cancel()
+				_ = tx.Rollback(ctx)
+			}()
 			var pid int
-			require.NoError(t, tx.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
-			ctx, cancel := context.WithCancel(t.Context())
+			require.NoError(t, tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid))
 			ended := make(chan struct{})
 			var execErr error
 			go func() {
@@ -147,20 +191,17 @@ func TestStart(t *testing.T) {
 			defer func() {
 				cancel()
 				<-ended
-				_ = tx.Rollback(context.WithoutCancel(ctx))
 			}()
 			require.Eventually(t, func() bool {
-				sleeping, err := isSleeping(t.Context(), direct, pid)
+				sleeping, err := isSleeping(ctx, direct, pid)
 				return err == nil && sleeping
 			}, waitLimit, 10*time.Millisecond)
 
-			cancel()
+			require.NoError(t, tx.Conn().PgConn().CancelRequest(ctx))
 			<-ended
-			require.ErrorIs(t, execErr, context.Canceled)
-			require.Eventually(t, func() bool {
-				sleeping, err := isSleeping(t.Context(), direct, pid)
-				return err == nil && !sleeping
-			}, waitLimit, 10*time.Millisecond)
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, execErr, &pgErr)
+			assert.Equal(t, "57014", pgErr.Code)
 		})
 	})
 }
@@ -279,66 +320,79 @@ func TestCounter_track(t *testing.T) {
 func TestCounter_relay(t *testing.T) {
 	t.Parallel()
 
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("両側のメッセージをそのまま渡し、区切りの応答が届くと 1 往復に数える", func(t *testing.T) {
+			t.Parallel()
+			upstream := unstarted(t, "").listener
+			c := &Counter{upstream: upstream.Addr().String()}
+			client := startRelay(t.Context(), t, c)
+			startup, ready := startupMessage(t, protocolVersion3, ""), frontend(t, 'Z', "I")
+			_, err := client.Write(startup)
+			require.NoError(t, err)
+			server := acceptOne(t, upstream)
+			got := make([]byte, len(startup))
+			_, err = io.ReadFull(server, got)
+			require.NoError(t, err)
+			require.Equal(t, startup, got)
+
+			requirePassed(t, server, client, ready)
+			requirePassed(t, client, server, frontend(t, 'S', ""))
+			assert.Zero(t, c.Snapshot().RoundTrips)
+			requirePassed(t, server, client, ready)
+			assert.Equal(t, 1, c.Snapshot().RoundTrips)
+			requirePassed(t, client, server, frontend(t, 'Q', poolPing))
+			requirePassed(t, server, client, ready)
+			assert.Equal(t, 1, c.Snapshot().RoundTrips)
+		})
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("TLS の依頼には応えず、接続を閉じる", func(t *testing.T) {
 			t.Parallel()
-			c := unstarted(t, "127.0.0.1:0")
-			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(t.Context(), near) })
+			client := startRelay(t.Context(), t, unstarted(t, "127.0.0.1:0"))
 
-			_, err := far.Write(startupMessage(t, sslRequestCode, ""))
+			_, err := client.Write(startupMessage(t, sslRequestCode, ""))
 			require.NoError(t, err)
-			requireClosed(t, far)
-			c.wg.Wait()
+			requireClosed(t, client)
 		})
 
 		t.Run("PostgreSQL につながらなければ、接続を閉じる", func(t *testing.T) {
 			t.Parallel()
 			gone := unstarted(t, "")
 			require.NoError(t, gone.listener.Close())
-			c := &Counter{upstream: gone.listener.Addr().String()}
-			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(t.Context(), near) })
+			client := startRelay(t.Context(), t, &Counter{upstream: gone.listener.Addr().String()})
 
-			_, err := far.Write(startupMessage(t, protocolVersion3, ""))
+			_, err := client.Write(startupMessage(t, protocolVersion3, ""))
 			require.NoError(t, err)
-			requireClosed(t, far)
-			c.wg.Wait()
+			requireClosed(t, client)
 		})
 
 		t.Run("止めた後は、PostgreSQL へつながず、接続を閉じる", func(t *testing.T) {
 			t.Parallel()
-			c := &Counter{upstream: unstarted(t, "").listener.Addr().String()}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(ctx, near) })
+			client := startRelay(ctx, t, &Counter{upstream: unstarted(t, "").listener.Addr().String()})
 
-			_, err := far.Write(startupMessage(t, protocolVersion3, ""))
+			_, err := client.Write(startupMessage(t, protocolVersion3, ""))
 			require.NoError(t, err)
-			requireClosed(t, far)
-			c.wg.Wait()
+			requireClosed(t, client)
 		})
 
 		t.Run("引数の数を読めない Bind は送らず、接続を閉じる", func(t *testing.T) {
 			t.Parallel()
 			upstream := unstarted(t, "").listener
-			c := &Counter{upstream: upstream.Addr().String()}
-			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(t.Context(), near) })
+			client := startRelay(t.Context(), t, &Counter{upstream: upstream.Addr().String()})
 			startup := startupMessage(t, protocolVersion3, "")
 
-			_, err := far.Write(append(bytes.Clone(startup), frontend(t, 'B', "")...))
+			_, err := client.Write(slices.Concat(startup, frontend(t, 'B', "")))
 			require.NoError(t, err)
-			requireClosed(t, far)
-			c.wg.Wait()
-			server, err := upstream.Accept()
+			requireClosed(t, client)
+			got, err := io.ReadAll(acceptOne(t, upstream))
 			require.NoError(t, err)
-			got, err := io.ReadAll(server)
-			require.NoError(t, err)
-			require.NoError(t, server.Close())
 			assert.Equal(t, startup, got)
 		})
 	})
@@ -386,6 +440,15 @@ func Test_exchange_sent(t *testing.T) {
 
 			require.ErrorIs(t, (&exchange{counter: c}).sent(frontend(t, 'B', "")), io.EOF)
 			assert.Equal(t, Counts{}, c.Snapshot())
+		})
+
+		t.Run("Sync の前の単純な問い合わせは、断る", func(t *testing.T) {
+			t.Parallel()
+			e := &exchange{counter: &Counter{}}
+
+			require.NoError(t, e.sent(frontend(t, 'P', "\x00SELECT 1\x00\x00\x00")))
+			require.ErrorIs(t, e.sent(frontend(t, 'Q', "SELECT 1\x00")), errUnsyncedQuery)
+			assert.Empty(t, e.pending)
 		})
 	})
 }

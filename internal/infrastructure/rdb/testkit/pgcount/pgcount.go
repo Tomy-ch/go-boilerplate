@@ -38,6 +38,7 @@ const (
 
 var (
 	errUnsupportedStartup = xerrors.New("the counter relays neither TLS nor GSS connections")
+	errUnsyncedQuery      = xerrors.New("the counter cannot match a simple query sent before the pending sync")
 	errInvalidLength      = xerrors.New("the message length is out of range")
 )
 
@@ -69,6 +70,8 @@ type exchange struct {
 	counter *Counter
 	// pending は、応答の終わりを待つ区切りを送った順に持ちます。値は、往復に数えるかどうかです。
 	pending []bool
+	// unsynced は、拡張問い合わせのメッセージの後に、まだ Sync を送っていないことを表します。
+	unsynced bool
 }
 
 // Start は、試験用の設定の PostgreSQL へつなぐ Counter を始め、試験の終わりに止めます。
@@ -178,16 +181,24 @@ func (c *Counter) relay(ctx context.Context, client net.Conn) {
 }
 
 // sent は、クライアントが送ったメッセージの、引数の数と区切りを記録します。
+// Sync の前に送られた単純な問い合わせは、エラーのときに応答が返らず、区切りと対応しなくなるので、断ります。
 func (e *exchange) sent(message []byte) error {
 	e.counter.mu.Lock()
 	defer e.counter.mu.Unlock()
 	body := message[messageHeaderSize:]
 	switch message[0] {
 	case 'S':
+		e.unsynced = false
 		e.pending = append(e.pending, true)
+	case 'P', 'D', 'E', 'C':
+		e.unsynced = true
 	case 'Q':
+		if e.unsynced {
+			return errUnsyncedQuery
+		}
 		e.pending = append(e.pending, string(body) != poolPing)
 	case 'B':
+		e.unsynced = true
 		n, err := bindCount(body)
 		if err != nil {
 			return err

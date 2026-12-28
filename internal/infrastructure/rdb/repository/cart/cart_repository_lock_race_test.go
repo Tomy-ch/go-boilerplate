@@ -191,7 +191,7 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 	defer cancel()
 
 	ownerID := mustNewUUID(t)
-	existing := newOwnerCart(t, ownerID)
+	existing, another := newOwnerCart(t, ownerID), newOwnerCart(t, ownerID)
 	require.NoError(t, repo.Create(ctx, existing))
 
 	extended := baseTime.Add(72 * time.Hour)
@@ -216,22 +216,22 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 			return err
 		})
 	}()
+	defer func() {
+		cancel()
+		<-waiterEnd
+	}()
 
 	var got *domaincart.Cart
 	holderErr := txm.Do(ctx, func(txCtx context.Context) error {
 		var err error
-		if got, err = repo.CreateOwnerIfAbsent(txCtx, newOwnerCart(t, ownerID)); err != nil {
+		if got, err = repo.CreateOwnerIfAbsent(txCtx, another); err != nil {
 			return err
 		}
 		close(held)
 		return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, db), waiterPID, waiterEnd)
 	})
-	if holderErr != nil {
-		cancel()
-	}
-	<-waiterEnd
-
 	require.NoError(t, holderErr)
+	<-waiterEnd
 	require.NoError(t, waiterErr)
 	assert.Equal(t, existing.ID(), got.ID())
 	assert.Equal(t, int64(1), updated)

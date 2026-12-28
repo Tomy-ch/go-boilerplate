@@ -1484,12 +1484,12 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 }
 
 // newIsolatedStore は、専用スキーマの outbox だけを使う store と、その tx の管理を作ります。
-// ロックを待つ文は、すぐに期限切れで失敗します。
+// ロックを待つ文はすぐに期限切れで失敗し、失敗した文が 1 つでもあれば、試験も失敗します。
 func newIsolatedStore(t *testing.T) (*store, tx.Manager) {
 	t.Helper()
 
 	db := testkit.NewIsolatedSchema(t, "outbox").
-		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {},
+		Open(t, logging.NewTestLogger(t), func(r testkit.StatementRecord) { assert.Equal(t, "success", r.Status, r.Name) },
 			func(l *config.Loader) { l.Database.LockTimeout = 100 * time.Millisecond })
 	txm := driver.NewTransactionManager(
 		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
@@ -1507,10 +1507,11 @@ func insertStreams(ctx context.Context, t *testing.T, s *store) (outboxRow, outb
 }
 
 // claimInTx は、realtime の行を 1 つの tx で claim し、その message_id を返します。
-// 文が 1 つでも失敗した tx は続けられないので、ロックを待って期限切れになれば、必ず失敗します。
 func claimInTx(ctx context.Context, t *testing.T, s *store, txm tx.Manager) []uuid.UUID {
 	t.Helper()
 
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	var claimed []outboxbndry.PendingMessage
 	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
 		var err error

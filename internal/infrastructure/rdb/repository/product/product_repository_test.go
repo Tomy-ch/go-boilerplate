@@ -103,6 +103,13 @@ func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string
 	return row
 }
 
+func allProductsJSON(ctx context.Context, t *testing.T, db driver.DBTX) string {
+	t.Helper()
+	var rows string
+	require.NoError(t, db.QueryRow(ctx, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM products AS p").Scan(&rows))
+	return rows
+}
+
 // insertProductAt は、登録日時を明示して商品を挿入します。
 // 未公開込みの一覧は登録日時で並ぶため、DEFAULT now() 任せでは順序を検証できません。
 func insertProductAt(
@@ -1814,13 +1821,13 @@ func Test_repository_Update(t *testing.T) {
 			insertProduct(
 				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
 			)
-			before := productRowJSON(ctx, t, isolated.db, conflictID)
+			before := allProductsJSON(ctx, t, isolated.db)
 
 			version, err := isolated.Update(ctx, reconstructWithVersion(t, "update_missing_id", 1))
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
 			assert.Equal(t, 0, version)
-			assert.Equal(t, before, productRowJSON(ctx, t, isolated.db, conflictID))
+			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
@@ -2255,13 +2262,13 @@ func Test_repository_UpdateStock(t *testing.T) {
 			insertProduct(
 				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
 			)
-			before := productRowJSON(ctx, t, isolated.db, conflictID)
+			before := allProductsJSON(ctx, t, isolated.db)
 
 			version, err := isolated.UpdateStock(ctx, reconstructWithVersion(t, "update_stock_missing_id", 1))
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
 			assert.Equal(t, 0, version)
-			assert.Equal(t, before, productRowJSON(ctx, t, isolated.db, conflictID))
+			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
