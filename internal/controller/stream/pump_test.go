@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,10 @@ func TestRegistry_pump(t *testing.T) {
 					conn := testConn()
 					conn.events <- testEvent(1)
 					conn.closeWith(stopControl(), closeReasonRevoked)
-					reg.pump(t.Context(), conn, w)
+					// 戻らない退行では期限で抜けさせ、読み手を待たせ続けない。
+					ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+					reg.pump(ctx, conn, w)
+					cancel()
 				}
 
 				return nil
@@ -196,13 +200,17 @@ func TestRegistry_deliver(t *testing.T) {
 			e.Origin = map[string]string{"traceparent": "00-" + originTrace + "-00f067aa0ba902b7-01"}
 
 			var got bool
+			earliest := time.Since(e.OccurredAt).Milliseconds()
 			// ResponseRecorder は SetWriteDeadline を持たず書き込み前に失敗するため、実サーバーで走らせます。
 			_, err := captureSSE(t, func(w *sseWriter) error {
-				require.NoError(t, w.commit())
+				if err := w.commit(); err != nil {
+					return err
+				}
 				got = reg.deliver(context.Background(), conn, w, e)
 
 				return nil
 			})
+			latest := time.Since(e.OccurredAt).Milliseconds()
 			require.NoError(t, err)
 			assert.True(t, got)
 
@@ -210,7 +218,12 @@ func TestRegistry_deliver(t *testing.T) {
 			require.Len(t, spans, 1)
 			require.Len(t, spans[0].Links(), 1, "起点 command の trace へ link を張ること")
 			assert.Equal(t, originTrace, spans[0].Links()[0].SpanContext.TraceID().String())
-			assert.Len(t, metricPoints(t, rec, "realtime.delivery.latency_ms"), 1)
+			latency := metricPoints(t, rec, "realtime.delivery.latency_ms")
+			require.Len(t, latency, 1)
+			assert.Contains(t, latency[0], "count=1 ")
+			sum := rec.HistogramSum(t, "realtime.delivery.latency_ms")
+			assert.GreaterOrEqual(t, sum, float64(earliest))
+			assert.LessOrEqual(t, sum, float64(latest))
 		})
 
 		t.Run("起点 trace を持たない event は link 無しで配る", func(t *testing.T) {
@@ -224,7 +237,9 @@ func TestRegistry_deliver(t *testing.T) {
 			)
 
 			_, err := captureSSE(t, func(w *sseWriter) error {
-				require.NoError(t, w.commit())
+				if err := w.commit(); err != nil {
+					return err
+				}
 				assert.True(t, reg.deliver(context.Background(), testConn(), w, testEvent(1)))
 
 				return nil

@@ -104,6 +104,17 @@ func testRegistryWithHealth(
 	return reg, replayer, sleeper, health
 }
 
+// recordedRegistry は、計測を読み出せる registry を作ります。replay の枠は 1 本だけです。
+func recordedRegistry(t *testing.T) (*Registry, *testkit.MetricRecorder) {
+	t.Helper()
+
+	reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+	rec := testkit.NewMetricRecorder(t)
+	reg.metrics = recordedMetrics(t, rec)
+
+	return reg, rec
+}
+
 // doStreamRequest は、srv へ 1 本繋いでレスポンスを返します。
 func doStreamRequest(t *testing.T, srv *httptest.Server) *http.Response {
 	t.Helper()

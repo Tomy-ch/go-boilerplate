@@ -23,17 +23,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// recordedRegistry は、計測を読み出せる registry を作ります。replay の枠は 1 本だけです。
-func recordedRegistry(t *testing.T) (*Registry, *testkit.MetricRecorder) {
-	t.Helper()
-
-	reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
-	rec := testkit.NewMetricRecorder(t)
-	reg.metrics = recordedMetrics(t, rec)
-
-	return reg, rec
-}
-
 // callStream は、Stream を直接呼びます。確定前に断られる経路の検証に使います。
 func callStream(t *testing.T, reg *Registry) (*httptest.ResponseRecorder, error) {
 	t.Helper()
@@ -139,40 +128,57 @@ func TestRegistry_Stream(t *testing.T) {
 		t.Run("初回 replay を読んでいる間に要求が終われば、読み取りを取り消し、枠を返して索引から外す", func(t *testing.T) {
 			t.Parallel()
 
-			synctest.Test(t, func(t *testing.T) {
-				reg, replayer, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
-				rec := testkit.NewMetricRecorder(t)
-				reg.metrics = recordedMetrics(t, rec)
-				replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).
-					DoAndReturn(func(ctx context.Context, _ rt.StreamID, _ rt.Sequence) ([]rt.DeliveryEvent, bool, error) {
-						<-ctx.Done()
+			reg, replayer, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			rec := testkit.NewMetricRecorder(t)
+			reg.metrics = recordedMetrics(t, rec)
+			reading := make(chan struct{})
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, _ rt.StreamID, _ rt.Sequence) ([]rt.DeliveryEvent, bool, error) {
+					close(reading)
+					<-ctx.Done()
 
-						return nil, false, xerrors.Wrap(apperror.ErrCanceled, "read")
-					})
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				req := testRequest
-				req.Resumed = true
-				result := make(chan error, 1)
-				go func() { result <- reg.Stream(testEchoContext(ctx, httptest.NewRecorder()), req) }()
+					return nil, false, xerrors.Wrap(apperror.ErrCanceled, "read")
+				})
+			req := testRequest
+			req.Resumed = true
+			result := make(chan error, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
+				//nolint:contextcheck // echo.Context が内包する request の context をそのまま運ぶため
+				result <- reg.Stream(echo.New().NewContext(r, res), req)
+			}))
+			t.Cleanup(srv.Close)
+			res := doStreamRequest(t, srv)
+			t.Cleanup(func() { _ = res.Body.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+			defer cancel()
 
-				synctest.Wait()
-				assert.False(t, reg.sem.TryAcquire(1), "読んでいる間は枠を持つこと")
-				assert.Len(t, reg.snapshot(), 1)
+			select {
+			case <-reading:
+			case <-ctx.Done():
+				t.Fatal("初回 replay の読み取りが始まらなかった")
+			}
+			assert.False(t, reg.sem.TryAcquire(1), "読んでいる間は枠を持つこと")
+			assert.Len(t, reg.snapshot(), 1)
 
-				cancel()
-				synctest.Wait()
+			require.NoError(t, res.Body.Close())
 
-				require.NoError(t, <-result)
-				assertOneFreeSlot(t, reg)
-				assert.Empty(t, reg.conns)
-				assert.Empty(t, reg.byStream)
-				assert.Empty(t, reg.bySubject)
-				assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.accepted"))
-				assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.reconnects"))
-				assert.Equal(t, []string{`{trigger=STRING:"initial"} value=1`}, metricPoints(t, rec, "realtime.replay.executions"))
-				assert.Equal(t, []string{"{} value=0"}, metricPoints(t, rec, "realtime.replay.in_flight"))
-			})
+			select {
+			case err := <-result:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("要求が終わっても Stream が戻らなかった")
+			}
+			// 枠は fetcher が返すので、Stream が戻った後になることがある。
+			require.NoError(t, reg.sem.Acquire(ctx, 1), "枠が返ること")
+			reg.sem.Release(1)
+			assertOneFreeSlot(t, reg)
+			assert.Empty(t, reg.conns)
+			assert.Empty(t, reg.byStream)
+			assert.Empty(t, reg.bySubject)
+			assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.accepted"))
+			assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.reconnects"))
+			assert.Equal(t, []string{`{trigger=STRING:"initial"} value=1`}, metricPoints(t, rec, "realtime.replay.executions"))
+			assert.Equal(t, []string{"{} value=0"}, metricPoints(t, rec, "realtime.replay.in_flight"))
 		})
 	})
 

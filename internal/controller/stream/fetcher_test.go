@@ -612,6 +612,7 @@ func Test_fetcher_drainPages(t *testing.T) {
 			require.Equal(t, 1, logs.Len())
 			entry := logs.All()[0]
 			assert.Equal(t, "warn", entry.Level.String())
+			assert.NotContains(t, entry.Message, testRequest.Subject)
 			fields := entry.ContextMap()
 			assert.Equal(t, "stream-1", fields[logging.StreamIDKey])
 			assert.Equal(t, errRead.Error(), fields[logging.ErrorKey])
