@@ -1,0 +1,18 @@
+- name: purchase_summary.summarize_by_user_id
+  sql: summarizeByUserIDSQL
+  function: service.SummarizeByUserID
+  owner: purchase
+  purpose: 状態ごとに件数と金額を集計する。DAO は GROUP BY と SUM を許さない
+  test: Test_service_SummarizeByUserID
+- name: purchase_summary.sum_items_by_user_id
+  sql: sumItemsByUserIDSQL
+  function: service.SumItemsByUserID
+  owner: purchase
+  purpose: 単価と数量の積を合計する。DAO は SUM を許さない
+  test: Test_service_SumItemsByUserID
+- name: purchase_summary.summarize_items_by_product
+  sql: summarizeItemsByProductSQL
+  function: service.SummarizeItemsByProductByUserID
+  owner: purchase
+  purpose: 商品ごとに金額を集計する。DAO は GROUP BY と SUM を許さない
+  test: Test_service_SummarizeItemsByProductByUserID

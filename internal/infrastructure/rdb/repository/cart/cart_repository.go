@@ -7,14 +7,18 @@ import (
 
 	"go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
 type repository struct {
@@ -39,14 +43,14 @@ func (r *repository) FindBySessionToken(ctx context.Context, token cart.SessionT
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	value := token.Value()
-	row, err := db.GetCartBySessionToken(ctx, &value)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_by_session_token")).
+		Where(q.Cart.SessionToken.Eq(token.Value())).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, db, row.Carts)
+	return r.reconstruct(ctx, row)
 }
 
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。
@@ -55,13 +59,14 @@ func (r *repository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.GetCartByOwnerID(ctx, &userID)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_by_owner_id")).
+		Where(q.Cart.UserID.Eq(userID)).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, db, row.Carts)
+	return r.reconstruct(ctx, row)
 }
 
 // LockByID は、カート行を悲観ロック（FOR UPDATE）して明細込みで再構築して返します。
@@ -70,13 +75,15 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*cart.Cart, er
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.LockCartByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.lock_by_id")).
+		Where(q.Cart.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, db, row.Carts)
+	return r.reconstruct(ctx, row)
 }
 
 // LockByIDs は、カート行を ID 昇順にまとめて悲観ロック（FOR UPDATE）し、明細込みで再構築して返します。
@@ -85,16 +92,19 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	rows, err := db.LockCartsByIDs(ctx, ids)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.lock_by_ids")).
+		Where(q.Cart.ID.In(ids...)).
+		Order(q.Cart.ID).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
 	carts := make(cart.Carts, 0, len(rows))
 	for _, row := range rows {
-		entity, rerr := r.reconstruct(ctx, db, row.Carts)
+		entity, rerr := r.reconstruct(ctx, row)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -106,21 +116,27 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 // CreateOwnerIfAbsent は、所有者のカートが無ければ空のカートを 1 件登録し、確定した行を返します。
 // 一意インデックスが単一文の中で裁定するため、既にある場合も一意制約違反を上げず、既存の行が返ります。
 // 明細は書きません（作るのは空のカートだけです）。
+// 返るカートの行は tx の終わりまでロックされるため、呼び出し側は LockByID を重ねずに更新できます。
 func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*cart.Cart, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.CreateOwnerCartIfAbsent(ctx, &gen.CreateOwnerCartIfAbsentParams{
-		ID:        c.ID(),
-		UserID:    c.OwnerID(),
-		ExpiresAt: c.ExpiresAt(),
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
+	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Clauses(
+			clause.OnConflict{
+				OnConstraint: "carts_user_id_unique",
+				DoUpdates:    clause.Assignments(map[string]any{"user_id": clause.Column{Table: "excluded", Name: "user_id"}}),
+			},
+			clause.Returning{},
+		).
+		Create(row)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, db, row.Carts)
+	return r.reconstruct(ctx, row)
 }
 
 // Create は、カートを明細込みで新規登録します。
@@ -129,31 +145,36 @@ func (r *repository) Create(ctx context.Context, c *cart.Cart) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	if err := db.CreateCart(ctx, &gen.CreateCartParams{
-		ID:           c.ID(),
-		UserID:       c.OwnerID(),
-		SessionToken: sessionTokenValue(c),
-		ExpiresAt:    c.ExpiresAt(),
-	}); err != nil {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(&model.Cart{
+			ID:           c.ID(),
+			UserID:       c.OwnerID(),
+			SessionToken: sessionTokenValue(c),
+			ExpiresAt:    c.ExpiresAt(),
+		})
+	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 
 	for _, item := range c.Items() {
-		quantity, err := safecast.IntToInt32(item.Quantity())
-		if err != nil {
-			return xerrors.Wrap(err, "invalid cart item quantity")
+		quantity, cerr := safecast.IntToInt32(item.Quantity())
+		if cerr != nil {
+			return xerrors.Wrap(cerr, "invalid cart item quantity")
 		}
-		if err := db.CreateCartItem(ctx, &gen.CreateCartItemParams{
-			ID:            item.ID(),
-			CartID:        c.ID(),
-			ProductID:     item.ProductID(),
-			Quantity:      quantity,
-			LastSeenPrice: lastSeenPriceValue(item),
-			AddedAt:       item.AddedAt(),
-		}); err != nil {
-			return pgerror.NormalizeError(err)
+		ierr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.create_item")).
+			Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+			Create(&model.CartItem{
+				ID:            item.ID(),
+				CartID:        c.ID(),
+				ProductID:     item.ProductID(),
+				Quantity:      quantity,
+				LastSeenPrice: lastSeenPriceValue(item),
+				AddedAt:       item.AddedAt(),
+			})
+		if ierr != nil {
+			return pgerror.NormalizeError(ierr)
 		}
 	}
 	return nil
@@ -168,15 +189,11 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	affected, err := db.UpdateCart(ctx, &gen.UpdateCartParams{
-		UserID:       c.OwnerID(),
-		SessionToken: sessionTokenValue(c),
-		ExpiresAt:    c.ExpiresAt(),
-		ID:           c.ID(),
-	})
-	if err := pgerror.NormalizeExecResult(affected, err); err != nil {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result := driver.Gorm(driver.WithQueryName(ctx, "cart.update"), r.db).
+		Exec(updateCartSQL, c.OwnerID(), sessionTokenValue(c), c.ExpiresAt(), c.ID())
+	uerr := result.Error
+	if err := pgerror.NormalizeExecResult(result.RowsAffected, uerr); err != nil {
 		return err
 	}
 
@@ -187,23 +204,44 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 		if cerr != nil {
 			return xerrors.Wrap(cerr, "invalid cart item quantity")
 		}
-		if uerr := db.UpsertCartItem(ctx, &gen.UpsertCartItemParams{
-			ID:            item.ID(),
-			CartID:        c.ID(),
-			ProductID:     item.ProductID(),
-			Quantity:      quantity,
-			LastSeenPrice: lastSeenPriceValue(item),
-			AddedAt:       item.AddedAt(),
-		}); uerr != nil {
+		uerr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.upsert_item")).
+			Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+			Clauses(clause.OnConflict{
+				OnConstraint: "cart_items_cart_id_product_id_unique",
+				DoUpdates: clause.Assignments(map[string]any{
+					"quantity":        clause.Column{Table: "excluded", Name: "quantity"},
+					"last_seen_price": clause.Column{Table: "excluded", Name: "last_seen_price"},
+					"updated_at":      field.NewTime("", "").Now(),
+				}),
+			}).
+			Create(&model.CartItem{
+				ID:            item.ID(),
+				CartID:        c.ID(),
+				ProductID:     item.ProductID(),
+				Quantity:      quantity,
+				LastSeenPrice: lastSeenPriceValue(item),
+				AddedAt:       item.AddedAt(),
+			})
+		if uerr != nil {
 			return pgerror.NormalizeError(uerr)
 		}
 		productIDs = append(productIDs, item.ProductID())
 	}
 
-	if derr := db.DeleteCartItemsNotIn(ctx, &gen.DeleteCartItemsNotInParams{
-		CartID:     c.ID(),
-		ProductIds: productIDs,
-	}); derr != nil {
+	if len(productIDs) > 0 {
+		_, derr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.delete_items_except")).
+			Where(q.CartItem.CartID.Eq(c.ID()), q.CartItem.ProductID.NotIn(productIDs...)).
+			Delete()
+		if derr != nil {
+			return pgerror.NormalizeError(derr)
+		}
+		return nil
+	}
+
+	_, derr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.delete_items_except")).
+		Where(q.CartItem.CartID.Eq(c.ID())).
+		Delete()
+	if derr != nil {
 		return pgerror.NormalizeError(derr)
 	}
 	return nil
@@ -214,8 +252,11 @@ func (r *repository) Delete(ctx context.Context, id uuid.UUID) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err := db.DeleteCart(ctx, id); err != nil {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.delete")).
+		Where(q.Cart.ID.Eq(id)).
+		Delete()
+	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	return nil
@@ -226,23 +267,22 @@ func (r *repository) DeleteExpired(ctx context.Context, now time.Time, limit int
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	affected, err := db.DeleteExpiredCarts(ctx, &gen.DeleteExpiredCartsParams{
-		Now:      now,
-		RowLimit: limit,
-	})
-	if err != nil {
-		return 0, pgerror.NormalizeError(err)
+	result := driver.Gorm(driver.WithQueryName(ctx, "cart.delete_expired"), r.db).Exec(deleteExpiredCartsSQL, now, limit)
+	if result.Error != nil {
+		return 0, pgerror.NormalizeError(result.Error)
 	}
 
 	// 削除件数は limit（int32）を超えないため、int への変換で失われる桁はない。
-	return int(affected), nil
+	return int(result.RowsAffected), nil
 }
 
 // reconstruct は、カート行と明細行から集約を再構築します。
-func (r *repository) reconstruct(ctx context.Context, db *gen.Queries, row gen.Carts) (*cart.Cart, error) {
-	itemRows, err := db.ListCartItemsByCartID(ctx, row.ID)
+func (r *repository) reconstruct(ctx context.Context, row *model.Cart) (*cart.Cart, error) {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	itemRows, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.find_items")).
+		Where(q.CartItem.CartID.Eq(row.ID)).
+		Order(q.CartItem.AddedAt, q.CartItem.ID).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -272,20 +312,18 @@ func (r *repository) reconstruct(ctx context.Context, db *gen.Queries, row gen.C
 }
 
 // toCartItems は、明細行を値オブジェクトへ変換します。
-func toCartItems(rows []*gen.ListCartItemsByCartIDRow) ([]cart.CartItem, error) {
+func toCartItems(rows []*model.CartItem) ([]cart.CartItem, error) {
 	items := make([]cart.CartItem, 0, len(rows))
 	for _, row := range rows {
-		ci := row.CartItems
-
-		price, err := toPrice(ci.LastSeenPrice)
+		price, err := toPrice(row.LastSeenPrice)
 		if err != nil {
 			return nil, pgerror.NormalizeReconstructError(err)
 		}
 
-		items = append(items, cart.NewCartItem(ci.ID, cart.CartItemAttributes{
-			ProductID:     ci.ProductID,
-			Quantity:      int(ci.Quantity),
-			AddedAt:       ci.AddedAt,
+		items = append(items, cart.NewCartItem(row.ID, cart.CartItemAttributes{
+			ProductID:     row.ProductID,
+			Quantity:      int(row.Quantity),
+			AddedAt:       row.AddedAt,
 			LastSeenPrice: price,
 		}))
 	}

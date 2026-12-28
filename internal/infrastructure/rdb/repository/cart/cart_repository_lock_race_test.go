@@ -13,8 +13,10 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,8 +29,73 @@ import (
 // 遅れるぶん、ロックが効いていても閾値を下回るためです。
 const raceBlockedGracePeriod = 300 * time.Millisecond
 
-// errRollbackRaceTx は、後続役の tx を成否に関わらずロールバックさせるための番兵です。
+// lockNotAvailable は、NOWAIT で行のロックを取れなかったときの PostgreSQL のエラーコードです。
+const lockNotAvailable = "55P03"
+
+const (
+	tryUpdateLockSQL = "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT"
+	// tryKeyShareLockSQL は、FOR UPDATE とだけ競合します。弱いロックに変わったことを見分けるために使います。
+	tryKeyShareLockSQL = "SELECT id FROM carts WHERE id = $1 FOR KEY SHARE NOWAIT"
+)
+
+// errRollbackRaceTx は、ロックを取れた後続役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
+
+func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
+	t.Helper()
+	return driver.NewTransactionManager(
+		db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+}
+
+// createCommittedCart は、カートを確定させ、試験の終わりに消します。
+// 並列のサブテストで testkit.HoldSuiteSerialization を使うときは、親でなくサブテストの t を渡します。
+// 親が占有したまま子を待つと、同じ占有を待つほかの試験が実行枠を埋めたときに、子が始まらず固まるためです。
+func createCommittedCart(t *testing.T, repo *repository, c *domaincart.Cart) {
+	t.Helper()
+	deleteCartAtEnd(t, repo.db, c.ID())
+	require.NoError(t, newTxManager(t, repo.db).Do(context.Background(), func(ctx context.Context) error { return repo.Create(ctx, c) }))
+}
+
+// deleteCartAtEnd は、確定したカートが残っていれば、試験の終わりに消します。
+func deleteCartAtEnd(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM carts WHERE id = $1", id)
+		require.NoError(t, err)
+	})
+}
+
+// insertCommittedProduct は、商品を確定させ、試験の終わりに消します。明細を持つカートより先に呼びます。
+func insertCommittedProduct(t *testing.T, db driver.DatabaseDriver, seed string) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	drv := driver.New(ctx, db)
+	t.Cleanup(func() {
+		_, err := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", mustParse(t, seed))
+		require.NoError(t, err)
+	})
+	return insertProduct(ctx, t, drv, seed)
+}
+
+// tryLockCart は、ctx の tx の外の接続で、lockSQL の強さの行ロックを待たずに取ります。
+// driver.New を通すと ctx の tx の接続を使い、自分のロックとは競合しないため、db へ直接送ります。
+func tryLockCart(ctx context.Context, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) error {
+	var got uuid.UUID
+	return db.QueryRow(ctx, lockSQL, id).Scan(&got)
+}
+
+func assertCartLocked(ctx context.Context, t *testing.T, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) {
+	t.Helper()
+	err := tryLockCart(ctx, db, lockSQL, id)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, lockNotAvailable, pgErr.Code)
+}
 
 // Test_lockSerializesConcurrentCartUpdates は、LockByID が同一カートへの並行更新を直列化することを
 // 実 DB の 2 トランザクションで検証します。
@@ -44,25 +111,13 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
-
 	ctx := context.Background()
 	target := newGuestCart(t, "rce")
-	require.NoError(t, repo.Create(ctx, target))
-	t.Cleanup(func() {
-		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM carts WHERE id = $1", target.ID())
-		require.NoError(t, cleanupErr)
-	})
+	createCommittedCart(t, repo, target)
 
 	firstLocked := make(chan struct{})
 	secondDone := make(chan struct{})
+	secondErr := make(chan error, 1)
 	secondResult := make(chan *domaincart.Cart, 1)
 	secondAcquiredAt := make(chan time.Time, 1)
 	var firstReleasedAt time.Time
@@ -71,12 +126,12 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	go func() {
 		defer close(secondDone)
 		<-firstLocked
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		secondErr <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 			locked, lockErr := repo.LockByID(txCtx, target.ID())
-			secondAcquiredAt <- time.Now()
 			if lockErr != nil {
-				return xerrors.Join(errRollbackRaceTx, lockErr)
+				return lockErr
 			}
+			secondAcquiredAt <- time.Now()
 			secondResult <- locked
 			return errRollbackRaceTx
 		})
@@ -85,7 +140,7 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	extended := baseTime.Add(72 * time.Hour)
 
 	// 先行役: カート行を排他ロックしてから有効期限の延長を確定させる。
-	require.NoError(t, newTxManager().Do(ctx, func(txCtx context.Context) error {
+	require.NoError(t, newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 		locked, lockErr := repo.LockByID(txCtx, target.ID())
 		if lockErr != nil {
 			return lockErr
@@ -104,6 +159,7 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	}))
 
 	<-secondDone
+	require.ErrorIs(t, <-secondErr, errRollbackRaceTx)
 	// 先行役が確定した以上、待たされていた後続役が読み出すのは延長後のカートになる。
 	require.Equal(t, extended.UTC(), (<-secondResult).ExpiresAt().UTC())
 	// 延長後を観測できたのがロック待ちの結果であることを、取得時刻の前後で裏づける。
