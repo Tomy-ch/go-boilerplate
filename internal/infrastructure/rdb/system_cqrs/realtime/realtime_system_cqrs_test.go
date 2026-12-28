@@ -166,7 +166,8 @@ func assertAllocatedWithSQLC(t *testing.T) {
 			return outcome
 		})
 	}
-	count := func() (streams, keys int) {
+	count := func() (int, int) {
+		var streams, keys int
 		require.NoError(t, a.db.QueryRow(context.Background(), `SELECT
 			(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1),
 			(SELECT count(*) FROM idempotency_keys WHERE scope = $1)`, id).Scan(&streams, &keys))

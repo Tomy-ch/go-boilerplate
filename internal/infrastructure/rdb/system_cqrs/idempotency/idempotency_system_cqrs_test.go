@@ -77,7 +77,7 @@ func newObservedStore(t *testing.T, edits ...func(*config.Loader)) *observedStor
 func newClaimParams(scope string, fingerprint []byte) idempotencybndry.ClaimParams {
 	return idempotencybndry.ClaimParams{
 		Scope: scope, Key: "key-1", Method: "POST", Path: "/v1/users",
-		Fingerprint: fingerprint, ExpiresAt: time.Date(2999, 1, 2, 3, 4, 5, 678901000, time.UTC),
+		Fingerprint: fingerprint, ExpiresAt: time.Date(2999, time.January, 2, 3, 4, 5, 678901000, time.UTC),
 	}
 }
 
@@ -641,7 +641,8 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 			return outcome
 		})
 	}
-	count := func() (keys, streams int) {
+	count := func() (int, int) {
+		var keys, streams int
 		require.NoError(t, s.db.QueryRow(context.Background(), `SELECT
 			(SELECT count(*) FROM idempotency_keys WHERE scope = $1),
 			(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1)`, id).Scan(&keys, &streams))
@@ -1057,7 +1058,7 @@ func Test_store_DeleteExpired(t *testing.T) {
 
 			o := newObservedStore(t)
 			err := o.txm.Do(context.Background(), func(ctx context.Context) error {
-				deleted, err := o.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
+				deleted, err := o.DeleteExpired(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), 1)
 				require.NoError(t, err)
 				assert.Zero(t, deleted)
 				return errSubjectRollback
@@ -1071,7 +1072,7 @@ func Test_store_DeleteExpired(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				// 共有DB上のほかの行より古い時刻だけを対象にする。
-				cutoff := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
 				const oldest, older, same = "test-scope-gc-oldest", "test-scope-gc-older", "test-scope-gc-same"
 				insertExpiring(ctx, t, s, older, cutoff.Add(-time.Hour))
 				insertExpiring(ctx, t, s, oldest, cutoff.Add(-2*time.Hour))
@@ -1092,7 +1093,7 @@ func Test_store_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				deleted, err := s.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), -1)
+				deleted, err := s.DeleteExpired(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Zero(t, deleted)
 			})
