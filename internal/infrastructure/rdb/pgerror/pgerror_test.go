@@ -2,6 +2,8 @@ package pgerror
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type mockNetError struct{}
@@ -57,6 +60,12 @@ func TestIsUnavailable(t *testing.T) {
 		t.Run("ネットワークエラー(非タイムアウト/接続拒否)", func(t *testing.T) {
 			t.Parallel()
 			got := IsUnavailable(mockNonTimeoutNetError{})
+			assert.True(t, got)
+		})
+
+		t.Run("ラップされたdriver.ErrBadConn", func(t *testing.T) {
+			t.Parallel()
+			got := IsUnavailable(xerrors.Wrap(driver.ErrBadConn, "wrapped"))
 			assert.True(t, got)
 		})
 
@@ -142,6 +151,16 @@ func TestIsNoRows(t *testing.T) {
 		t.Run("ラップされたpgx.ErrNoRowsはtrue", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, IsNoRows(xerrors.Wrap(pgx.ErrNoRows, "wrapped")))
+		})
+
+		t.Run("sql.ErrNoRowsはtrue", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsNoRows(sql.ErrNoRows))
+		})
+
+		t.Run("gorm.ErrRecordNotFoundはtrue", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsNoRows(gorm.ErrRecordNotFound))
 		})
 
 		t.Run("nilはfalse", func(t *testing.T) {
@@ -284,6 +303,27 @@ func TestNormalizeError(t *testing.T) {
 			got := NormalizeError(pgx.ErrNoRows)
 			require.ErrorIs(t, got, apperror.ErrNotFound)
 			require.ErrorIs(t, got, pgx.ErrNoRows)
+		})
+
+		t.Run("sql.ErrNoRowsはErrNotFoundへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(sql.ErrNoRows)
+			require.ErrorIs(t, got, apperror.ErrNotFound)
+			require.ErrorIs(t, got, sql.ErrNoRows)
+		})
+
+		t.Run("gorm.ErrRecordNotFoundはErrNotFoundへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(gorm.ErrRecordNotFound)
+			require.ErrorIs(t, got, apperror.ErrNotFound)
+			require.ErrorIs(t, got, gorm.ErrRecordNotFound)
+		})
+
+		t.Run("driver.ErrBadConnはErrUnavailableへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(driver.ErrBadConn)
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.ErrorIs(t, got, driver.ErrBadConn)
 		})
 
 		t.Run("SQLSTATEマップに一致するPgErrorは対応するsentinelへ写像する", func(t *testing.T) {

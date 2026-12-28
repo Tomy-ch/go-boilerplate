@@ -27,7 +27,7 @@ Primary responsibilities:
 
 - Convert PostgreSQL SQLSTATE into `apperror`
 - Determine database connectivity errors
-- Convert `pgx.ErrNoRows` into `NotFound`
+- Convert the "no rows" errors of pgx, `database/sql` and GORM into `NotFound`
 - Standardize error contracts between Infrastructure and Usecase layers
 
 This enables **separating DB implementation-dependent error handling from application code**.
@@ -84,13 +84,14 @@ PostgreSQL errors that do not match these cases are converted into `Internal` er
 
 ## Special Handling
 
-### pgx.ErrNoRows
+### No rows
 
-`pgx.ErrNoRows` is not a PostgreSQL SQLSTATE, so it is handled specially.
+`pgx.ErrNoRows`, `sql.ErrNoRows` and `gorm.ErrRecordNotFound` are not PostgreSQL SQLSTATEs, so they are handled specially.
+`IsNoRows` matches the same three.
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["NotFound"]
+    NoRows["pgx.ErrNoRows / sql.ErrNoRows / gorm.ErrRecordNotFound"] --> NotFound["NotFound"]
 ```
 
 This allows the Repository layer to handle `NotFound` errors simply by:
@@ -98,6 +99,8 @@ This allows the Repository layer to handle `NotFound` errors simply by:
 ```go
 return NormalizeError(err)
 ```
+
+With GORM, only `Take`, `First` and `Last` return this error. `Find` and `Scan` succeed with no rows, so read one row with `Take`.
 
 ## Connection Failure Detection
 
@@ -110,6 +113,7 @@ func IsUnavailable(err error) bool
 The following errors are treated as connectivity failures.
 
 - context.DeadlineExceeded
+- driver.ErrBadConn (`database/sql/driver`: the connection can no longer be used)
 - net.Error (timeout, connection refused, DNS failure, etc.)
 - PostgreSQL SQLSTATE 08XXX (connection exception)
 
@@ -141,7 +145,7 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available (lock_timeou
 This allows `xerrors.Is` to match both:
 
 - application error classification (e.g. `apperror.ErrConflict`)
-- the original DB error (e.g. the underlying `pgconn.PgError` / `pgx.ErrNoRows`)
+- the original DB error (e.g. the underlying `pgconn.PgError` / `pgx.ErrNoRows` / `gorm.ErrRecordNotFound`)
 
 (`NormalizeExecResult`'s 0-rows case is the exception: it uses `xerrors.Wrap(apperror.ErrNotFound, ...)` since there is no underlying DB error to join.)
 

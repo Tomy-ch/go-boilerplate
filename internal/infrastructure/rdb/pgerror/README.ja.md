@@ -27,7 +27,7 @@ pgerror は **DB driver が返すエラーをアプリケーション共通エ�
 
 - PostgreSQL SQLSTATE を `apperror` へ変換
 - DB 接続不可エラーの判定
-- `pgx.ErrNoRows` を `NotFound` へ変換
+- pgx・`database/sql`・GORM の「行がない」エラーを `NotFound` へ変換
 - Infrastructure → Usecase 間のエラー仕様を統一
 
 これにより **DB 実装依存のエラー判定をアプリケーションコードから分離**できます。
@@ -84,13 +84,14 @@ func NormalizeReconstructError(err error) error
 
 ## 特別処理
 
-### pgx.ErrNoRows
+### 行がない
 
-`pgx.ErrNoRows` は PostgreSQL SQLSTATE ではないため特別扱いされます。
+`pgx.ErrNoRows`・`sql.ErrNoRows`・`gorm.ErrRecordNotFound` は PostgreSQL SQLSTATE ではないため特別扱いされます。
+`IsNoRows` も、同じ 3 つに一致します。
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["NotFound"]
+    NoRows["pgx.ErrNoRows / sql.ErrNoRows / gorm.ErrRecordNotFound"] --> NotFound["NotFound"]
 ```
 
 これにより Repository 層は
@@ -100,6 +101,9 @@ return NormalizeError(err)
 ```
 
 のみで `NotFound` エラーを扱えます。
+
+GORM でこのエラーを返すのは `Take`・`First`・`Last` だけです。`Find` と `Scan` は行が無くても成功するので、1 行を読むときは `Take` を
+使ってください。
 
 ## 接続不可エラー判定
 
@@ -112,6 +116,7 @@ func IsUnavailable(err error) bool
 以下のエラーが接続不可として扱われます。
 
 - context.DeadlineExceeded
+- driver.ErrBadConn（`database/sql/driver`: その接続はもう使えない）
 - net.Error（タイムアウト・接続拒否・DNS 失敗など）
 - PostgreSQL SQLSTATE 08XXX（接続例外）
 
@@ -145,7 +150,7 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available（lock_timeo
 これにより `xerrors.Is` は
 
 - アプリケーションエラー種別（例: `apperror.ErrConflict`）
-- 元の DB エラー（例: 下層の `pgconn.PgError` / `pgx.ErrNoRows`）
+- 元の DB エラー（例: 下層の `pgconn.PgError` / `pgx.ErrNoRows` / `gorm.ErrRecordNotFound`）
 
 の両方に一致します。
 
