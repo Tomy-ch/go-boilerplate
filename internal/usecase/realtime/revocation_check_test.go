@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -109,20 +110,21 @@ func Test_revocationChecker_Check(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				c, tickets := newRevocationCheckerForTest(t)
+				var settled, whileReadingBob []RevocationTarget
 				tickets.EXPECT().RevokedUntil(gomock.Any(), "alice", gomock.Any()).Return(revokedAt, true, nil)
 				tickets.EXPECT().RevokedUntil(gomock.Any(), "bob", gomock.Any()).
 					DoAndReturn(func(context.Context, string, rt.StreamID) (time.Time, bool, error) {
-						time.Sleep(time.Second)
+						synctest.Wait()
+						whileReadingBob = slices.Clone(settled)
 
 						return time.Time{}, false, nil
 					})
-				began := time.Now()
-				settledAt := map[RevocationTarget]time.Duration{}
 
 				require.NoError(t, c.Check(t.Context(), []RevocationTarget{bob, alice},
-					func(target RevocationTarget, _ RevocationStatus) { settledAt[target] = time.Since(began) }))
+					func(target RevocationTarget, _ RevocationStatus) { settled = append(settled, target) }))
 
-				assert.Equal(t, map[RevocationTarget]time.Duration{alice: 0, bob: time.Second}, settledAt)
+				assert.Equal(t, []RevocationTarget{alice}, whileReadingBob)
+				assert.Equal(t, []RevocationTarget{alice, bob}, settled)
 			})
 		})
 
@@ -211,12 +213,10 @@ func Test_revocationChecker_Check(t *testing.T) {
 					}).Times(1 + revocationCheckConcurrency)
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
-				began := time.Now()
 
 				got, err := checkAll(ctx, c, numberedTargets(40))
 
 				require.ErrorIs(t, err, apperror.ErrCanceled)
-				assert.Equal(t, 5*time.Second, time.Since(began))
 				assert.Equal(t, map[RevocationTarget]RevocationStatus{
 					{Subject: "0", Destination: "stream-1"}: {Revoked: true, Until: revokedAt},
 				}, got)

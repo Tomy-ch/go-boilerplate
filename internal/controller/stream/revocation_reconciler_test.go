@@ -49,10 +49,11 @@ func answer(statuses map[ucrealtime.RevocationTarget]ucrealtime.RevocationStatus
 	}
 }
 
-func openConn(t *testing.T, reg *Registry, subject string, destination rt.StreamID, issuedAt time.Time) *connection {
+// openConn は、subject の stream-1 への接続を登録します。
+func openConn(t *testing.T, reg *Registry, subject string, issuedAt time.Time) *connection {
 	t.Helper()
 
-	conn, err := reg.register(StreamRequest{Subject: subject, Destination: destination, IssuedAt: issuedAt})
+	conn, err := reg.register(StreamRequest{Subject: subject, Destination: "stream-1", IssuedAt: issuedAt})
 	require.NoError(t, err)
 
 	return conn
@@ -118,10 +119,10 @@ func TestRevocationReconciler_Begin(t *testing.T) {
 			t.Parallel()
 
 			r, reg, _ := newReconcilerForTest(t)
-			gone := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
+			gone := openConn(t, reg, "subject-1", grantIssuedAt)
 			r.Begin()
 			reg.unregister(context.Background(), gone)
-			kept := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
+			kept := openConn(t, reg, "subject-2", grantIssuedAt)
 
 			r.Begin()
 
@@ -146,8 +147,8 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
-			lost := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			kept := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
+			lost := openConn(t, reg, "subject-1", grantIssuedAt)
+			kept := openConn(t, reg, "subject-2", grantIssuedAt)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			checker.EXPECT().Check(ctx, gomock.InAnyOrder([]ucrealtime.RevocationTarget{target, other}), gomock.Any()).
@@ -169,8 +170,8 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
-			before := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			after := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt.Add(time.Nanosecond))
+			before := openConn(t, reg, "subject-1", grantIssuedAt)
+			after := openConn(t, reg, "subject-1", grantIssuedAt.Add(time.Nanosecond))
 			checker.EXPECT().Check(gomock.Any(), []ucrealtime.RevocationTarget{target}, gomock.Any()).
 				DoAndReturn(answer(map[ucrealtime.RevocationTarget]ucrealtime.RevocationStatus{target: revoked}, nil))
 			r.Begin()
@@ -194,12 +195,12 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
-			conn := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
+			conn := openConn(t, reg, "subject-1", grantIssuedAt)
 			checker.EXPECT().Check(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(
-				_ context.Context, _ []ucrealtime.RevocationTarget,
+				ctx context.Context, _ []ucrealtime.RevocationTarget,
 				settle func(ucrealtime.RevocationTarget, ucrealtime.RevocationStatus),
 			) error {
-				reg.unregister(context.Background(), conn)
+				reg.unregister(ctx, conn)
 				settle(target, revoked)
 
 				return nil
@@ -215,14 +216,14 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
-			before := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
+			before := openConn(t, reg, "subject-1", grantIssuedAt)
 
 			var added *connection
 			checker.EXPECT().Check(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(
 				_ context.Context, _ []ucrealtime.RevocationTarget,
 				settle func(ucrealtime.RevocationTarget, ucrealtime.RevocationStatus),
 			) error {
-				added = openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
+				added = openConn(t, reg, "subject-1", grantIssuedAt)
 				settle(target, revoked)
 
 				return nil
@@ -242,7 +243,7 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 				reg, _, _ := testRegistry(t, Settings{})
 				tickets := rttestkit.NewStreamTicketStore()
 				runEngineRecreatedAfter(t, reg, tickets, time.Minute)
-				conn := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
+				conn := openConn(t, reg, "subject-1", grantIssuedAt)
 
 				time.Sleep(70 * time.Second)
 				require.NoError(t, tickets.Invalidate(t.Context(), rt.TicketRevocation{
@@ -268,8 +269,8 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
-			lost := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			unread := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
+			lost := openConn(t, reg, "subject-1", grantIssuedAt)
+			unread := openConn(t, reg, "subject-2", grantIssuedAt)
 			gomock.InOrder(
 				checker.EXPECT().Check(gomock.Any(), gomock.Len(2), gomock.Any()).
 					DoAndReturn(answer(map[ucrealtime.RevocationTarget]ucrealtime.RevocationStatus{target: revoked}, apperror.ErrUnavailable)),
@@ -298,9 +299,9 @@ func TestRevocationReconciler_targets(t *testing.T) {
 			t.Parallel()
 
 			r, reg, _ := newReconcilerForTest(t)
-			openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			closing := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
+			openConn(t, reg, "subject-1", grantIssuedAt)
+			openConn(t, reg, "subject-1", grantIssuedAt)
+			closing := openConn(t, reg, "subject-2", grantIssuedAt)
 			r.Begin()
 			closing.close(closeReasonClientGone)
 
@@ -320,8 +321,8 @@ func TestRevocationReconciler_settle(t *testing.T) {
 			t.Parallel()
 
 			r, reg, _ := newReconcilerForTest(t)
-			lost := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
-			kept := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
+			lost := openConn(t, reg, "subject-1", grantIssuedAt)
+			kept := openConn(t, reg, "subject-2", grantIssuedAt)
 			r.Begin()
 
 			r.settle(ucrealtime.RevocationTarget{Subject: "subject-1", Destination: "stream-1"},

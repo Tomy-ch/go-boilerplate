@@ -553,11 +553,16 @@ func TestRegistry_snapshot(t *testing.T) {
 			kept, err := reg.register(testRequest)
 			require.NoError(t, err)
 
-			var churn sync.WaitGroup
+			var (
+				churn    sync.WaitGroup
+				churnErr error
+			)
 			churn.Go(func() {
 				for range 100 {
 					conn, err := reg.register(testRequest)
-					if !assert.NoError(t, err) {
+					if err != nil {
+						churnErr = err
+
 						return
 					}
 
@@ -570,6 +575,7 @@ func TestRegistry_snapshot(t *testing.T) {
 			}
 
 			churn.Wait()
+			require.NoError(t, churnErr)
 		})
 	})
 }
