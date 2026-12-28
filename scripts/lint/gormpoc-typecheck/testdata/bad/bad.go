@@ -43,6 +43,7 @@ var old = func(ctx context.Context, db *gorm.DB) {
 
 var flow = func(ctx context.Context, db *gorm.DB, row *model.Outbox) {
 	q := query.Use(db)
+	q.Product.ID = q.Product.CategoryID                               // want position position
 	w := q.Product.WithContext(ctx)                                   // want unfinished
 	_, _ = w.Find()                                                   // want position
 	db.Exec("SELECT 1")                                               // want gorm

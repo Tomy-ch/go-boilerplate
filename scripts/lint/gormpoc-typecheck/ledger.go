@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"go/ast"
-	"go/types"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +24,8 @@ const (
 )
 
 var (
+	testName = regexp.MustCompile(`^Test(\P{Ll}|$)`)
+
 	errLedgerDocument = xerrors.New("a fixed SQL ledger must be one non-empty list")
 	errLedgerBlank    = xerrors.New("a fixed SQL ledger entry has a blank item")
 	errLedgerStray    = xerrors.New("a fixed SQL ledger is outside the checked packages")
@@ -137,8 +139,8 @@ func (u *unit) tests() []string {
 			continue
 		}
 		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") &&
-				len(fn.Type.Params.List) == 1 && types.ExprString(fn.Type.Params.List[0].Type) == "*testing.T" {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && testName.MatchString(fn.Name.Name) &&
+				len(fn.Type.Params.List) == 1 && u.typeOf(fn.Type.Params.List[0].Type).String() == "*testing.T" {
 				out = append(out, fn.Name.Name)
 			}
 		}

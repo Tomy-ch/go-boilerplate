@@ -20,9 +20,6 @@ const (
 	testFile   = "_test.go"
 )
 
-// rewriters は、引数の型にあると、GORM か pgx が送る SQL を変えるメソッドです。
-var rewriters = []string{"Build", "GormValue", "ModifyStatement", "RewriteQuery"}
-
 // fixedUse は、製品のコードで見つけた 1 つの固定の SQL です。
 type fixedUse struct {
 	violation
@@ -33,7 +30,7 @@ type fixedUse struct {
 // fixedText は、固定の SQL として送れない理由を返します。送れるなら空です。args は、渡す引数の数です。
 func fixedText(sql string, args int) string {
 	if strings.TrimSpace(sql) == "" {
-		return "固定の SQL が空で、GORM が別の SQL を作る"
+		return "固定の SQL が、空か空白だけである"
 	}
 	for _, part := range []string{"?", "@", ";", "--", "/*", "$$", `\`} {
 		if strings.Contains(sql, part) {
@@ -91,16 +88,13 @@ func (u *unit) fixedArg(e ast.Expr) string {
 	inner := deref(t)
 	if n, ok := inner.(*types.Named); ok && n.Obj().Pkg() != nil {
 		path := n.Obj().Pkg().Path() + "/"
-		if strings.HasPrefix(path, gormPath+"/") || strings.HasPrefix(path, genPath+"/") || strings.HasPrefix(path, pgxPath) {
-			return "引数に、GORM か pgx の型を渡している"
+		if strings.HasPrefix(path, gormPath+"/") || strings.HasPrefix(path, genPath+"/") || strings.HasPrefix(path, pgxPath) ||
+			isNamed(inner, "database/sql", "NamedArg") {
+			return "引数に、GORM か pgx の型か、sql.Named を渡している"
 		}
 	}
-	methods := types.NewMethodSet(types.NewPointer(inner))
-	for _, name := range rewriters {
-		m := methods.Lookup(nil, name)
-		if m != nil && (strings.Contains(m.Type().String(), gormPath) || strings.Contains(m.Type().String(), pgxPath)) {
-			return "引数の型が、送る SQL を変えるメソッドを持つ: " + name
-		}
+	if m := types.NewMethodSet(types.NewPointer(inner)).Lookup(nil, "RewriteQuery"); m != nil && strings.Contains(m.Type().String(), pgxPath) {
+		return "引数の型が、送る SQL を変える RewriteQuery を持つ"
 	}
 	return ""
 }
@@ -134,7 +128,7 @@ func (c *checker) fixedSQL(call *ast.CallExpr) bool {
 	}
 	if statement != call {
 		if to, ok := ast.Unparen(call.Args[0]).(*ast.UnaryExpr); !ok || to.Op != token.AND || len(call.Args) != 1 ||
-			types.IsInterface(c.typeOf(to.X)) {
+			!c.info.Types[to.X].Addressable() || types.IsInterface(c.typeOf(to.X)) {
 			c.report(call.Args[0].Pos(), ruleFixed, "固定の SQL の結果を、&x の形の、interface でない 1 つの変数で受け取っていない")
 		}
 		c.walkAll(call.Args)
@@ -189,16 +183,16 @@ func (c *checker) fixedResult(s *ast.AssignStmt) bool {
 	if !isName || !isCall || !c.fixedSQL(call) {
 		return false
 	}
-	result, read := c.info.Defs[id], false
+	result, first := c.info.Defs[id], ""
 	c.results[result] = true
 	ast.Inspect(c.file, func(n ast.Node) bool {
-		if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == errorField && c.isVariable(s.X, result) {
-			read = true
+		if s, ok := n.(*ast.SelectorExpr); ok && first == "" && c.isVariable(s.X, result) {
+			first = s.Sel.Name
 		}
-		return !read
+		return first == ""
 	})
-	if !read {
-		c.report(s.Pos(), ruleFixed, "固定の SQL の結果の Error を読んでいない")
+	if first != errorField {
+		c.report(s.Pos(), ruleFixed, "固定の SQL の結果から、最初に Error を読んでいない")
 	}
 	return true
 }

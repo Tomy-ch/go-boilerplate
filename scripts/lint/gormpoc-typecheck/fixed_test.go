@@ -13,12 +13,13 @@ import (
 const fixedHead = `package snippet
 import (
 	"context"
+	"database/sql"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 )
 var _ *gorm.DB
-var _ pgx.Tx
+var _, _ any = pgx.Tx(nil), sql.LevelDefault
 const one, none, wrong, empty = "SELECT $1", "SELECT 1", "SELECT ?", " "
 func pair() (string, int) { return one, 1 }
 func use(...any) {}
@@ -131,15 +132,17 @@ func Test_unit_fixedArg(t *testing.T) {
 		t.Parallel()
 
 		t.Run("pgx の型は渡せない", finds("_ = g.Exec(one, pgx.NamedArgs{}).Error", "pgx の型"))
-		t.Run("渡る値が分からない型、GORM と pgx の型、SQL を変えるメソッドを持つ型は渡せない", func(t *testing.T) {
+		t.Run("SQL を変えるメソッドを持つ型は渡せない", finds("_ = g.Exec(one, struct{ pgx.NamedArgs }{}).Error", "RewriteQuery"))
+		t.Run("sql.Named は渡せない", finds(`_ = g.Exec(one, sql.Named("a", v)).Error`, "sql.Named"))
+		t.Run("渡る値が分からない型と GORM の型は渡せない", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(t, "n", "v", "db", "clause.Column{}", "&clause.Expr{}", "o.ID", "struct{ clause.Expr }{}")
+			c, es := newChecker(t, "n", "v", "db", "clause.Column{}", "&clause.Expr{}", "o.ID")
 			got := make([]string, 0, len(es))
 			for _, e := range es {
 				got = append(got, c.fixedArg(e))
 			}
-			face, gorm := "引数の型が interface で、渡る値が分からない", "引数に、GORM か pgx の型を渡している"
-			assert.Equal(t, []string{face, face, gorm, gorm, gorm, gorm, "引数の型が、送る SQL を変えるメソッドを持つ: Build"}, got)
+			face, gorm := "引数の型が interface で、渡る値が分からない", "引数に、GORM か pgx の型か、sql.Named を渡している"
+			assert.Equal(t, []string{face, face, gorm, gorm, gorm, gorm}, got)
 		})
 	})
 }
@@ -182,7 +185,7 @@ func Test_checker_fixedSQL(t *testing.T) {
 				got = append(got, [3]string{u.name, u.sql, u.function})
 			}
 			assert.Equal(t, [][3]string{{"n", "none", "repo.f"}, {"n", "one", "repo.f"}, {"n", "one", "repo.f"}}, got)
-			assert.Equal(t, violation{File: "snippet.go", Line: 17}, c.fixed[1].violation)
+			assert.Equal(t, violation{File: "snippet.go", Line: 18}, c.fixed[1].violation)
 		})
 	})
 
@@ -192,6 +195,7 @@ func Test_checker_fixedSQL(t *testing.T) {
 		t.Run("名前を付けていない", finds("_ = driver.Gorm(ctx, d).Exec(none).Error", ruleName+": "))
 		t.Run("受け取る変数がポインタの値", finds("p := &x\n_ = g.Raw(none).Scan(p).Error", dest))
 		t.Run("受け取る変数が interface", finds("_ = g.Raw(none).Take(&v).Error", "interface でない"))
+		t.Run("受け取る値が変数でない", finds("_ = g.Raw(none).Scan(&[]int{}).Error", dest))
 		t.Run("Take に条件を渡す", finds("_ = g.Raw(none).Take(&x, 1).Error", dest))
 		t.Run("Raw の前に別のメソッドがある", finds("_ = g.Debug().Raw(none).Scan(&x).Error", gorm))
 		t.Run("Raw が無い", finds("_ = g.Scan(&x).Error", gorm))
@@ -214,7 +218,7 @@ func Test_checker_fixedStatement(t *testing.T) {
 		t.Run("SQL が関数の中の定数", finds("const s = none\n_ = g.Exec(s).Error", constant))
 		t.Run("SQL と引数を関数から渡す", finds("_ = g.Exec(pair()).Error", constant))
 		t.Run("引数の一覧を展開する", finds("_ = g.Exec(one, xs...).Error", "一覧の展開"))
-		t.Run("SQL が空", finds("_ = g.Raw(empty).Scan(&x).Error", "空で"))
+		t.Run("SQL が空", finds("_ = g.Raw(empty).Scan(&x).Error", "空か空白"))
 		t.Run("引数の数が合わない", finds("_ = g.Exec(one).Error", "引数の数 0"))
 		t.Run("書けない文字がある", finds("_ = g.Exec(wrong).Error", "書けない文字"))
 		t.Run("引数の型が分からない", finds("_ = g.Exec(one, v).Error", "interface"))
@@ -225,7 +229,7 @@ func Test_checker_fixedStatement(t *testing.T) {
 func Test_checker_fixedResult(t *testing.T) {
 	t.Parallel()
 
-	const unread, other = "結果の Error を読んでいない", "RowsAffected のほか"
+	const unread, other = "最初に Error を読んでいない", "RowsAffected のほか"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -237,7 +241,8 @@ func Test_checker_fixedResult(t *testing.T) {
 		t.Parallel()
 
 		t.Run("変数の Error を読まない", finds("r := g.Exec(none)\nuse(r.RowsAffected)", unread))
-		t.Run("今ある変数に入れる", finds("var r *gorm.DB\nr = g.Exec(none)\n_ = r", unread))
+		t.Run("変数の RowsAffected を先に読む", finds("r := g.Exec(none)\nuse(r.RowsAffected, r.Error)", unread))
+		t.Run("今ある変数に入れる", finds("var r *gorm.DB\nr = g.Exec(none)\n_ = r", "結果の Error を読んでいない"))
 		t.Run("変数の Error に代入する", finds("r := g.Exec(none)\nr.Error = nil", "Error に代入"))
 		t.Run("その場の Error に代入する", finds("g.Exec(none).Error = nil", "Error に代入"))
 		t.Run("変数をほかへ渡す", finds("r := g.Exec(none)\nuse(r.Error, r)", other))

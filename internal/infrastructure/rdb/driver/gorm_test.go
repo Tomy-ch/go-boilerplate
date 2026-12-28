@@ -118,7 +118,7 @@ func TestGorm(t *testing.T) {
 			requireNoMatch(t, nil)
 		})
 
-		t.Run("同じ番号を何度使っても引数は 1 つで、nil は NULL になる", func(t *testing.T) {
+		t.Run("同じ番号を繰り返しても引数は番号ごとに 1 つで、型のある nil は NULL になる", func(t *testing.T) {
 			t.Parallel()
 
 			const sql = "SELECT $1::text IS NULL AND $2::text = 'a' AND $1::text IS NOT DISTINCT FROM NULL"

@@ -22,6 +22,8 @@ type suite struct{}
 
 func (suite) TestMethod() {}
 
+func Testhelper(*testing.T) {}
+
 func TestMain(m *testing.M) { m.Run() }
 
 // TestStore_Count は、台帳に書ける試験です。試験の中の固定の SQL は、台帳に書きません。
