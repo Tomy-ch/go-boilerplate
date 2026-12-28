@@ -56,7 +56,7 @@ func TestNewOutboxRelayCore_ReleasesOnConstructionFailure(t *testing.T) {
 	errBuild := xerrors.New("build failed")
 	app := fx.New(
 		NewOutboxRelayCore(loadConfig(t), outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)),
-		dbClosedOnce(t),
+		releasedOnce(t),
 		fx.Invoke(func() error { return errBuild }),
 		fx.NopLogger,
 	)
@@ -65,18 +65,20 @@ func TestNewOutboxRelayCore_ReleasesOnConstructionFailure(t *testing.T) {
 	require.NoError(t, app.Stop(t.Context()))
 }
 
+//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 func Test_outboxRelayCommonOptions_ReleasesOnConstructionFailure(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
-	errBuild := xerrors.New("build failed")
+	// RunOutboxReplay と同じく、最後の fx.Populate が解決に失敗する形にする。
+	var engine *outboxengine.Engine
 	app := fx.New(
 		fx.Options(outboxRelayCommonOptions(loadConfig(t))...),
-		dbClosedOnce(t),
-		fx.Invoke(func() error { return errBuild }),
+		releasedOnce(t),
+		fx.Populate(&engine),
 		fx.NopLogger,
 	)
 
-	require.ErrorIs(t, app.Err(), errBuild)
+	require.ErrorContains(t, app.Err(), "missing type")
 	require.NoError(t, app.Stop(t.Context()))
 }
 

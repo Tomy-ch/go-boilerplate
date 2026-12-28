@@ -505,7 +505,7 @@ RegisterStop --> HTTPServerStop
 RegisterStop --> CleanupTasks
 ```
 
-When construction fails, the app never starts and `fx` runs no stop hook. `lifecycle.Module()` then calls the
+When an `fx.Invoke` fails, the app never starts and `fx` runs no stop hook. `lifecycle.Module()` then calls the
 stop functions registered before the first start, so no entrypoint releases them itself — the limits are in
 [`lifecycle/README.md`](lifecycle/README.md) (*Cleanup When Construction Fails*).
 

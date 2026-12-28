@@ -67,7 +67,7 @@ func TestNewJobCore_ReleasesOnConstructionFailure(t *testing.T) {
 	errBuild := xerrors.New("build failed")
 	app := fx.New(
 		NewJobCore(loadConfig(t), stopgrace.New(time.Minute)),
-		dbClosedOnce(t),
+		releasedOnce(t),
 		fx.Invoke(func() error { return errBuild }),
 		fx.NopLogger,
 	)

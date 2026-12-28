@@ -95,10 +95,12 @@ The run context is derived from `context.Background()` with `WithCancel`, so the
 
 `fx.New` runs constructors and `fx.Invoke` functions before anything starts. When an invoke fails, the app never starts, so `fx` runs no `OnStop` hook and whatever was already acquired (the DB pool, the OpenTelemetry providers) would stay open.
 
-`Module()` closes that gap for every profile: it registers an `fx.ErrorHook` that calls the stop functions already registered, in reverse order, once, bounded by `APP_SHUTDOWN_TIMEOUT`. Entrypoints do nothing for it, and stopping the app afterwards does not call them again. An error from a stop function is not returned; the caller receives the construction error.
+`Module()` closes that gap for every profile: it registers an `fx.ErrorHook` that calls the stop functions already registered, in reverse order, once. Entrypoints do nothing for it, and stopping the app afterwards does not call them again. An error from a stop function is logged; the caller receives the construction error.
 
-- Only stop functions registered **before the first `RegisterStart`** are called. A later one may assume that its start has run: the `SupervisedRunner` stop would wait for a `Body` that never started. Register the release of a resource acquired in a constructor before any start.
-- It covers a failing `fx.Invoke`, including a constructor that the invoke needs. It cannot release what a constructor acquired before its stop function was registered, for example a TracerProvider built before the MeterProvider failed. A failure while `fx` applies `fx.Provide` or `fx.Decorate` runs no error hook, so nothing is released then.
+- Only stop functions registered **before the first `RegisterStart`** are called. A later one may assume that its start has run: the `SupervisedRunner` stop would wait for a `Body` that never started. Invokes run in the order the modules are listed, so a module listed after the one that registers the first start is not covered.
+- It covers a failing `fx.Invoke`, including a constructor that the invoke needs. It cannot release what a constructor acquired before its stop function was registered, for example a TracerProvider built before the MeterProvider failed. A failure before the invokes (applying `fx.Provide` or `fx.Decorate`, or building the `fx.WithLogger` logger) runs no error hook, so nothing is released then.
+- The stop functions share one context that ends after `APP_SHUTDOWN_TIMEOUT`. Reporting a construction error can therefore take that long when the telemetry endpoint does not answer, and a stop signal does not shorten it. A stop function that ignores its context is not cut short.
+- The option returned by `Module()` remembers the stop functions, so build it anew for each `fx.App`.
 
 ## Usage Examples
 

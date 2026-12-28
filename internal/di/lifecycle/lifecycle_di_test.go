@@ -9,16 +9,20 @@ import (
 	"go.uber.org/fx"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
 )
 
 func TestModule(t *testing.T) {
 	t.Parallel()
 
-	appConfig := func(t *testing.T) fx.Option {
+	deps := func(t *testing.T) fx.Option {
 		t.Helper()
 
-		return fx.Supply(config.NewApplicationConfig(config.MockConfigForTest(t)))
+		return fx.Options(
+			fx.Supply(config.NewApplicationConfig(config.MockConfigForTest(t))),
+			fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
+		)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -31,7 +35,7 @@ func TestModule(t *testing.T) {
 
 			app := fx.New(
 				Module(),
-				appConfig(t),
+				deps(t),
 				fx.Invoke(func(r Registrar) {
 					r.RegisterStop(func(context.Context) error { stopped++; return nil })
 					r.RegisterStart(func(context.Context) error { started++; return nil })
@@ -59,7 +63,7 @@ func TestModule(t *testing.T) {
 
 			app := fx.New(
 				Module(),
-				appConfig(t),
+				deps(t),
 				fx.Invoke(
 					func(r Registrar) { r.RegisterStop(func(context.Context) error { stopped++; return nil }) },
 					func() error { return errBuild },

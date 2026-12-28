@@ -4,15 +4,17 @@ import (
 	"go.uber.org/fx"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/logging"
 )
 
 // Module は、LifecycleRegistrarを提供するfx.Moduleを返します。
+// 登録された停止関数を覚えるので、返す Option は 1 つの app にだけ使います。
 func Module() fx.Option {
 	cleanup := &constructionCleanup{}
 
 	return fx.Module("lifecycle.registrar",
-		fx.Provide(func(lc fx.Lifecycle, app config.ApplicationConfig) Registrar {
-			cleanup.timeout = app.ShutdownTimeout()
+		fx.Provide(func(lc fx.Lifecycle, app config.ApplicationConfig, log logging.Logger) Registrar {
+			cleanup.timeout, cleanup.log = app.ShutdownTimeout(), log
 
 			return cleanupRegistrar{Registrar: NewLifecycleRegistrar(lc), cleanup: cleanup}
 		}),

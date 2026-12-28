@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -58,11 +59,12 @@ func Test_constructionCleanup_HandleError(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("片付けの 1 つが失敗しても、残りを呼ぶ", func(t *testing.T) {
+		t.Run("片付けの 1 つが失敗したら、ログに残して残りを呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
+			log, logs := logging.NewObservedTestLogger(t)
 			var called bool
-			c := &constructionCleanup{timeout: time.Hour, stops: []func(context.Context) error{
+			c := &constructionCleanup{log: log, timeout: time.Hour, stops: []func(context.Context) error{
 				func(context.Context) error { called = true; return nil },
 				func(context.Context) error { return errBuild },
 			}}
@@ -70,6 +72,7 @@ func Test_constructionCleanup_HandleError(t *testing.T) {
 			c.HandleError(errBuild)
 
 			assert.True(t, called)
+			assert.Equal(t, 1, logs.FilterMessage("failed to release a resource after construction failed").Len())
 		})
 	})
 }

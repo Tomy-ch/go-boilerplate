@@ -4,19 +4,22 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"go-boilerplate/internal/logging"
 )
 
 // constructionCleanup は、構築に失敗した app が登録済みの停止関数を呼ぶための fx.ErrorHandler です。
 type constructionCleanup struct {
+	log logging.Logger
 	// timeout は、片付け全体の期限です。
 	timeout time.Duration
 	stops   []func(ctx context.Context) error
 	// sealed は、開始関数が登録され、以降の停止関数を片付けに加えないことを示します。
-	// 開始の後を前提にする停止は、開始していないと終わらないことがあります（[SupervisedRunner]）。
+	// 開始の後を前提にする停止は、開始していないと期限まで戻らないことがあります（[SupervisedRunner]）。
 	sealed bool
 }
 
-// HandleError は、登録の逆順に停止関数を 1 回だけ呼びます。呼び出し元には構築のエラーが返るので、停止関数のエラーは返しません。
+// HandleError は、登録の逆順に停止関数を 1 回だけ呼びます。停止関数のエラーは、呼び出し元へ返せないのでログに残します。
 func (c *constructionCleanup) HandleError(error) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
@@ -24,7 +27,10 @@ func (c *constructionCleanup) HandleError(error) {
 	stops := c.stops
 	c.stops = nil
 	for _, stop := range slices.Backward(stops) {
-		_ = stop(ctx)
+		if err := stop(ctx); err != nil {
+			c.log.Named("lifecycle.constructionCleanup").
+				Error(ctx, "failed to release a resource after construction failed", logging.Error(logging.ErrorKey, err))
+		}
 	}
 }
 

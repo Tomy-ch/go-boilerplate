@@ -78,6 +78,7 @@ func startObservability(t *testing.T, sw signalSwitches, endpoint string, popula
 	app := fx.New(
 		lifecycle.Module(),
 		ObservabilityModule(),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Supply(obsCfg, epCfg, config.NewApplicationConfig(cfg)),
 		fx.Provide(system.NewBuildInfo),
 		fx.Populate(populate...),
@@ -314,6 +315,7 @@ func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint strin
 	return fx.New(
 		lifecycle.Module(),
 		ObservabilityModule(),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Supply(config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg)),
 		fx.Provide(system.NewBuildInfo),
 		fx.NopLogger,

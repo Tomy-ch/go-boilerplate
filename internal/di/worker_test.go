@@ -90,7 +90,7 @@ func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
 
 	app := fx.New(
 		NewWorkerCore(loadConfig(t), stopgrace.New(time.Minute)),
-		dbClosedOnce(t),
+		releasedOnce(t),
 		fx.NopLogger,
 	)
 
