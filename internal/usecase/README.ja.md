@@ -893,6 +893,10 @@ func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKey
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
 
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
+
     var (
         us  user.Users
         err error
