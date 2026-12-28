@@ -226,6 +226,12 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 	}
 	defer func() { _ = httpResp.Body.Close() }()
 
+	if httpResp.StatusCode < statusSuccessMin {
+		return nil, attemptFailed, xerrors.Wrap(
+			apperror.ErrUnavailable, fmt.Sprintf("downstream %s returned an unexpected response", req.downstream),
+		)
+	}
+
 	body, err := readBody(httpResp.Body, profile.MaxResponseBytes)
 	if err != nil {
 		// 上限超過は決定的失敗なのでそのまま返す（非 retry 化は RetryableOutcome が担う）。
