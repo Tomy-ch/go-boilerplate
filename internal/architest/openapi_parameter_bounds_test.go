@@ -96,6 +96,7 @@ components:
   /v1/messages/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: id, in: query, schema: { type: string } }
     get:
       operationId: GetMessage
       parameters:
@@ -108,10 +109,12 @@ components:
         '204': { description: ok }
 `))
 
-			assert.Equal(t, 2, count)
-			assert.Equal(t,
-				[]string{specSourceFile + ": DELETE /v1/messages/{id} (DeleteMessage): path の id: " + missingStringBound},
-				violations)
+			assert.Equal(t, 4, count)
+			assert.Equal(t, []string{
+				specSourceFile + ": DELETE /v1/messages/{id} (DeleteMessage): path の id: " + missingStringBound,
+				specSourceFile + ": DELETE /v1/messages/{id} (DeleteMessage): query の id: " + missingStringBound,
+				specSourceFile + ": GET /v1/messages/{id} (GetMessage): query の id: " + missingStringBound,
+			}, violations)
 		})
 
 		t.Run("schema でなく content で書いたパラメータを、使えない形と報告する", func(t *testing.T) {
@@ -234,7 +237,7 @@ func Test_missingBound(t *testing.T) {
 			assert.Equal(t, unsupportedForm, missingBound(&oneOf))
 			assert.Equal(t, unsupportedForm, missingBound(&anyOf))
 			assert.Equal(t, unsupportedForm, missingBound(&allOf))
-			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeNumber)))
+			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeNumber).WithMax(10)))
 			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeObject)))
 		})
 	})
@@ -271,7 +274,7 @@ func inspectParameterBounds(spec *openapi3.T) (int, []string) {
 	return count, violations
 }
 
-// effectiveParameters は、op が受け取るパラメータを返します。op が同じ名前で書き直した path の宣言は使われないため除きます。
+// effectiveParameters は、op が受け取るパラメータを返します。op が同じ name と in で書き直した path の宣言は使われないため除きます。
 func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) openapi3.Parameters {
 	inherited := slices.DeleteFunc(slices.Clone(item.Parameters), func(p *openapi3.ParameterRef) bool {
 		return op.Parameters.GetByInAndName(p.Value.In, p.Value.Name) != nil
