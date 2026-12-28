@@ -23,18 +23,18 @@ type DirtyError struct {
 	Status string
 }
 
-// Error は、理由と、変更のあるファイルを返す。
-func (e *DirtyError) Error() string {
-	return "作業ツリーに未コミットの変更があります。撤去は単位ごとにコミットを積むため、\n" +
-		"未コミットの変更があると撤去のコミットに混ざり、`git revert` で撤去だけを戻せなくなります。\n" +
-		"コミットするか退避してから再実行してください。\n\n" + e.Status
-}
-
 // State は、ある時点の HEAD と、作業ツリーがその commit と違うところ。
 type State struct {
 	Commit  string
 	Missing []string // commit に在って、作業ツリーに無いパス
 	Added   []string // commit に無く、ステージ済みで、作業ツリーに在るパス
+}
+
+// Error は、理由と、変更のあるファイルを返す。
+func (e *DirtyError) Error() string {
+	return "作業ツリーに未コミットの変更があります。撤去は単位ごとにコミットを積むため、\n" +
+		"未コミットの変更があると撤去のコミットに混ざり、`git revert` で撤去だけを戻せなくなります。\n" +
+		"コミットするか退避してから再実行してください。\n\n" + e.Status
 }
 
 // ReadState は、dir のリポジトリの、いまの State を返す。commit が 1 つも無ければ失敗する。
@@ -44,12 +44,12 @@ func ReadState(ctx context.Context, dir string) (State, error) {
 		return State{}, err
 	}
 
-	deleted, err := git(ctx, dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", "HEAD", "--")
+	deleted, err := changedPaths(ctx, dir, "--diff-filter=D")
 	if err != nil {
 		return State{}, err
 	}
 
-	added, err := git(ctx, dir, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", "--")
+	added, err := changedPaths(ctx, dir, "--cached", "--diff-filter=A")
 	if err != nil {
 		return State{}, err
 	}
@@ -63,8 +63,8 @@ func ReadState(ctx context.Context, dir string) (State, error) {
 	return State{
 		Commit: strings.TrimSpace(head),
 		// index から外しただけで、作業ツリーに在るファイルも出る。
-		Missing: slices.DeleteFunc(splitPaths(deleted), present),
-		Added:   slices.DeleteFunc(splitPaths(added), func(rel string) bool { return !present(rel) }),
+		Missing: slices.DeleteFunc(deleted, present),
+		Added:   slices.DeleteFunc(added, func(rel string) bool { return !present(rel) }),
 	}, nil
 }
 
@@ -135,8 +135,16 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-func splitPaths(output string) []string {
-	return strings.FieldsFunc(output, func(r rune) bool { return r == 0 })
+// changedPaths は、HEAD と違うパスのうち、options で絞ったものを返す。
+func changedPaths(ctx context.Context, dir string, options ...string) ([]string, error) {
+	args := slices.Concat([]string{"diff", "--name-only", "-z", "--no-renames"}, options, []string{"HEAD", "--"})
+
+	output, err := git(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.FieldsFunc(output, func(r rune) bool { return r == 0 }), nil
 }
 
 func withoutRedirects(environ []string) []string {

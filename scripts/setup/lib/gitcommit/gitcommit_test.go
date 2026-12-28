@@ -403,17 +403,45 @@ func Test_git(t *testing.T) {
 	})
 }
 
-func Test_splitPaths(t *testing.T) {
+func Test_changedPaths(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("NUL で区切り、空の項目は捨てる", func(t *testing.T) {
+		t.Run("絞り込みに合うパスだけを、空白や ASCII でない文字も変えずに返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"a b", "c\nd"}, splitPaths("a b\x00c\nd\x00"))
-			assert.Empty(t, splitPaths(""))
+			dir := newRepository(t)
+			write(t, dir, "索引 追加.txt", "")
+			run(t, dir, "add", "-A")
+			require.NoError(t, os.Remove(filepath.Join(dir, "target.txt")))
+
+			got, err := changedPaths(t.Context(), dir, "--cached", "--diff-filter=A")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"索引 追加.txt"}, got)
+		})
+
+		t.Run("違いが無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := changedPaths(t.Context(), newRepository(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリの外では失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := changedPaths(t.Context(), t.TempDir())
+
+			require.Error(t, err)
 		})
 	})
 }
