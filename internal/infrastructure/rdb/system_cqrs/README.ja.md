@@ -98,6 +98,9 @@ func NewSequenceAllocator(provider driver.DatabaseDriver, tf observability.Trace
 |`Allocate(ctx, streamID)`|業務 tx 内でストリームの次の位置を採番する。採番行のロックは commit まで保持されるため、同一ストリームの採番は直列化される|
 |`Current(ctx, streamID)`|ストリームの現在位置を読み出す（未採番なら `ok=false`）|
 
+`Allocate` は、行が返らなかったことを見分けられず、位置 1 を返します。いまの文は必ず 1 行を返します。
+`realtime_stream_sequences` に、書き込みを止める trigger や行単位の権限を足すときは、0 行の扱いを見直してください。
+
 ## 構成
 
 運用上の関心事ごとに 1 つのディレクトリを置き、`database/dml/system_cqrs/` の同じ関心事と同じ名前を付ける。

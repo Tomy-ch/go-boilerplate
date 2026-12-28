@@ -5,15 +5,88 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	statusPending   = "pending"
+	statusPublished = "published"
+	statusDead      = "dead"
+)
+
+const (
+	claimPendingSQL = `SELECT
+    o.id,
+    o.message_id,
+    o.aggregate_type,
+    o.aggregate_id,
+    o.event_type,
+    o.payload,
+    o.headers,
+    o.attempts,
+    o.created_at
+FROM outbox AS o
+WHERE o.status = 'pending'
+    AND o.delivery_channel = $1
+    AND o.next_attempt_at <= NOW()
+    AND NOT EXISTS (
+        SELECT earlier.id
+        FROM outbox AS earlier
+        WHERE earlier.ordering_key = o.ordering_key
+            AND earlier.ordering_sequence < o.ordering_sequence
+            AND earlier.status <> 'published'
+    )
+ORDER BY o.id
+LIMIT $2
+FOR UPDATE OF o SKIP LOCKED`
+
+	replayDeadSQL = `UPDATE outbox
+SET
+    status = 'pending',
+    attempts = 0,
+    last_error = NULL,
+    next_attempt_at = NOW()
+WHERE status = 'dead'
+    AND ($1::UUID IS NULL OR message_id = $1::UUID)`
+
+	deletePublishedSQL = `DELETE FROM outbox
+WHERE id IN (
+        SELECT o.id
+        FROM outbox AS o
+        WHERE o.status = 'published'
+            AND o.published_at < $1
+        ORDER BY o.published_at
+        LIMIT $2
+    )`
+
+	oldestPendingSQL = `SELECT created_at
+FROM outbox
+WHERE status = 'pending'
+    AND delivery_channel = $1
+ORDER BY id
+LIMIT 1`
+
+	countBlockedStreamsSQL = `SELECT COUNT(*)
+FROM (
+    SELECT DISTINCT ON (ordering_key) status
+    FROM outbox
+    WHERE delivery_channel = $1
+        AND ordering_key IS NOT NULL
+        AND status <> 'published'
+    ORDER BY ordering_key, ordering_sequence
+) AS heads
+WHERE heads.status = 'dead'`
 )
 
 type store struct {
@@ -50,19 +123,27 @@ func (s *store) Insert(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID
 		orderingSequence = &p.OrderingSequence
 	}
 
-	db := gen.New(driver.New(ctx, s.db))
-	row, err := db.InsertOutbox(ctx, &gen.InsertOutboxParams{
+	q := query.Use(driver.Gorm(ctx, s.db))
+	row := &model.Outbox{
 		AggregateType:    p.AggregateType,
 		AggregateID:      p.AggregateID,
 		EventType:        p.EventType,
-		Payload:          p.Payload,
-		Headers:          headers,
+		Payload:          string(p.Payload),
+		Headers:          string(headers),
 		DeliveryChannel:  p.Channel.String(),
 		OrderingKey:      orderingKey,
 		OrderingSequence: orderingSequence,
-	})
+	}
+	err := q.Outbox.WithContext(driver.WithQueryName(ctx, "InsertOutbox")).
+		Clauses(clause.Returning{Columns: []clause.Column{{Name: "message_id"}}}).
+		Omit(q.Outbox.MessageID, q.Outbox.Status, q.Outbox.Attempts, q.Outbox.CreatedAt, q.Outbox.NextAttemptAt).
+		Create(row)
 	if err != nil {
 		return uuid.UUID{}, pgerror.NormalizeError(err)
+	}
+	if row.MessageID.IsNil() {
+		// Create は、RETURNING が 0 行でもエラーにならない。
+		return uuid.UUID{}, xerrors.Wrap(apperror.ErrInternal, "insert: message_id was not returned")
 	}
 	return row.MessageID, nil
 }
@@ -77,11 +158,10 @@ func (s *store) ClaimPending(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	rows, err := db.ClaimPendingOutbox(ctx, &gen.ClaimPendingOutboxParams{
-		DeliveryChannel: channel.String(),
-		Limit:           limit,
-	})
+	var rows []*model.Outbox
+	err := driver.Gorm(driver.WithQueryName(ctx, "ClaimPendingOutbox"), s.db).
+		Raw(claimPendingSQL, channel.String(), limit).
+		Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -92,8 +172,8 @@ func (s *store) ClaimPending(
 			ID:        row.ID,
 			MessageID: row.MessageID,
 			EventType: row.EventType,
-			Payload:   row.Payload,
-			Headers:   row.Headers,
+			Payload:   []byte(row.Payload),
+			Headers:   []byte(row.Headers),
 			Attempts:  row.Attempts,
 			CreatedAt: row.CreatedAt,
 		})
@@ -107,8 +187,14 @@ func (s *store) MarkPublished(ctx context.Context, id int64) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	if _, err := db.MarkOutboxPublished(ctx, id); err != nil {
+	q := query.Use(driver.Gorm(ctx, s.db))
+	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "MarkOutboxPublished")).
+		Where(q.Outbox.ID.Eq(id), q.Outbox.Status.Eq(statusPending)).
+		UpdateSimple(
+			q.Outbox.Status.Value(statusPublished),
+			q.Outbox.PublishedAt.SetCol(field.NewTime("", "").Now()),
+		)
+	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	return nil
@@ -120,12 +206,15 @@ func (s *store) MarkFailed(ctx context.Context, id int64, lastErr string, nextAt
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	if _, err := db.MarkOutboxFailed(ctx, &gen.MarkOutboxFailedParams{
-		ID:            id,
-		LastError:     &lastErr,
-		NextAttemptAt: nextAttemptAt,
-	}); err != nil {
+	q := query.Use(driver.Gorm(ctx, s.db))
+	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "MarkOutboxFailed")).
+		Where(q.Outbox.ID.Eq(id), q.Outbox.Status.Eq(statusPending)).
+		UpdateSimple(
+			q.Outbox.Attempts.Add(1),
+			q.Outbox.LastError.Value(lastErr),
+			q.Outbox.NextAttemptAt.Value(nextAttemptAt),
+		)
+	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	return nil
@@ -136,8 +225,11 @@ func (s *store) MarkDead(ctx context.Context, id int64) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	if _, err := db.MarkOutboxDead(ctx, id); err != nil {
+	q := query.Use(driver.Gorm(ctx, s.db))
+	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "MarkOutboxDead")).
+		Where(q.Outbox.ID.Eq(id), q.Outbox.Status.Eq(statusPending)).
+		UpdateSimple(q.Outbox.Status.Value(statusDead))
+	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	return nil
@@ -149,12 +241,11 @@ func (s *store) ReplayDead(ctx context.Context, messageID *uuid.UUID) (int64, er
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	affected, err := db.ReplayDeadOutbox(ctx, messageID)
-	if err != nil {
-		return 0, pgerror.NormalizeError(err)
+	res := driver.Gorm(driver.WithQueryName(ctx, "ReplayDeadOutbox"), s.db).Exec(replayDeadSQL, messageID)
+	if res.Error != nil {
+		return 0, pgerror.NormalizeError(res.Error)
 	}
-	return affected, nil
+	return res.RowsAffected, nil
 }
 
 // DeletePublished は、published_at が cutoff より古い published 行を published_at の古い順に limit 件まで
@@ -163,19 +254,15 @@ func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	affected, err := db.DeletePublishedOutbox(ctx, &gen.DeletePublishedOutboxParams{
-		PublishedAt: &cutoff,
-		Limit:       limit,
-	})
-	if err != nil {
-		return 0, pgerror.NormalizeError(err)
+	res := driver.Gorm(driver.WithQueryName(ctx, "DeletePublishedOutbox"), s.db).Exec(deletePublishedSQL, cutoff, limit)
+	if res.Error != nil {
+		return 0, pgerror.NormalizeError(res.Error)
 	}
-	return affected, nil
+	return res.RowsAffected, nil
 }
 
 // OldestPendingCreatedAt は、channel の pending 行を id 順に 1 件読んで created_at を返します。
-// pgx.ErrNoRows は ok=false に写します。バックオフ中の行も含みます。
+// 行が無ければ ok=false を返します。バックオフ中の行も含みます。
 func (s *store) OldestPendingCreatedAt(
 	ctx context.Context,
 	channel outboxbndry.Channel,
@@ -183,10 +270,12 @@ func (s *store) OldestPendingCreatedAt(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	createdAt, err := db.OldestPendingOutbox(ctx, channel.String())
+	var createdAt time.Time
+	err := driver.Gorm(driver.WithQueryName(ctx, "OldestPendingOutbox"), s.db).
+		Raw(oldestPendingSQL, channel.String()).
+		Take(&createdAt).Error
 	if err != nil {
-		if xerrors.Is(err, pgx.ErrNoRows) {
+		if pgerror.IsNoRows(err) {
 			return time.Time{}, false, nil
 		}
 		return time.Time{}, false, pgerror.NormalizeError(err)
@@ -200,8 +289,10 @@ func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Cha
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	count, err := db.CountBlockedStreamsOutbox(ctx, channel.String())
+	var count int64
+	err := driver.Gorm(driver.WithQueryName(ctx, "CountBlockedStreamsOutbox"), s.db).
+		Raw(countBlockedStreamsSQL, channel.String()).
+		Take(&count).Error
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
