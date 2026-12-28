@@ -25,6 +25,8 @@ const (
 	initialTagPushCall = "git push origin v0.0.0"
 	// branchPushCall は、用意したブランチをまとめて push する手順の記録表記。
 	branchPushCall = "git push origin develop staging production"
+	// originRefsCall は、origin のブランチと初期タグを読む output 呼び出しの記録表記。
+	originRefsCall = "git ls-remote origin refs/heads/* refs/tags/v0.0.0"
 )
 
 // errFakeCommand は、差し替えた実行器が返す失敗。
@@ -127,6 +129,56 @@ func initRepo(t *testing.T) string {
 	git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "initial")
 
 	return dir
+}
+
+// refsOf は、dir のブランチとタグを、指す先と一緒に返します。
+func refsOf(t *testing.T, dir string) string {
+	t.Helper()
+
+	//nolint:gosec // dir はテスト内で作った一時ディレクトリ
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "for-each-ref", "--format=%(refname) %(objectname)").Output()
+	require.NoError(t, err)
+
+	return string(out)
+}
+
+// initRepoWithOrigin は、古いタグ v1.0.0 を手元と origin に持つリポジトリを作り、手元と origin のパスを返します。
+// origin も一時ディレクトリに在るので、push は外へ出ません。
+func initRepoWithOrigin(t *testing.T) (string, string) {
+	t.Helper()
+
+	dir, origin := initRepo(t), t.TempDir()
+	git(t, origin, "init", "--quiet", "--bare")
+	git(t, dir, "remote", "add", "origin", origin)
+	git(t, dir, "tag", "v1.0.0")
+	git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/main", "v1.0.0")
+
+	return dir, origin
+}
+
+// pushUnrelated は、dir と履歴のつながらないコミットを、refspec の形で origin へ push します。
+func pushUnrelated(t *testing.T, origin string, refspecs ...string) {
+	t.Helper()
+
+	other := initRepo(t)
+	git(t, other, "commit", "--quiet", "--allow-empty", "-m", "unrelated")
+	git(t, other, append([]string{"push", "--quiet", origin}, refspecs...)...)
+}
+
+// assertBootstrapChangesNothing は、bootstrap が errOriginBlocksPush で止まり、手元と origin の参照が変わらないことを確かめ、
+// 失敗の文を返します。
+func assertBootstrapChangesNothing(t *testing.T, dir, origin string) string {
+	t.Helper()
+	t.Chdir(dir)
+
+	localBefore, originBefore := refsOf(t, dir), refsOf(t, origin)
+
+	err := runBootstrap(hostRunner())
+	require.ErrorIs(t, err, errOriginBlocksPush)
+	assert.Equal(t, localBefore, refsOf(t, dir))
+	assert.Equal(t, originBefore, refsOf(t, origin))
+
+	return err.Error()
 }
 
 func commitGate(t *testing.T, dir, content string) {
@@ -659,6 +711,173 @@ func Test_runPreflight(t *testing.T) {
 			require.ErrorIs(t, err, errBranchNotAtHead)
 			assert.Contains(t, err.Error(), "【develop, production】")
 		})
+
+		t.Run("手元のブランチが初期化を失敗させる状態なら、何も変えずに初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop/topic")
+
+			before := refsOf(t, dir)
+
+			require.ErrorIs(t, runPreflight(), errBranchNotCreatable)
+			assert.Equal(t, before, refsOf(t, dir))
+		})
+	})
+}
+
+func Test_inspectLocalBranches(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("環境ブランチが 1 本も無ければ、作らずに通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+
+			before := refsOf(t, dir)
+
+			require.NoError(t, inspectLocalBranches())
+			assert.Equal(t, before, refsOf(t, dir))
+		})
+
+		t.Run("別の worktree が production 以外の環境ブランチを開いていても通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "worktree", "add", "--quiet", "-b", "develop", filepath.Join(t.TempDir(), "other"))
+
+			require.NoError(t, inspectLocalBranches())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("ブランチを読めなければエラーを返す", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			require.ErrorContains(t, inspectLocalBranches(), "git for-each-ref")
+		})
+
+		t.Run("HEAD と違う環境ブランチが在れば止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop")
+			git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "initialized")
+
+			require.ErrorIs(t, inspectLocalBranches(), errBranchNotAtHead)
+		})
+
+		t.Run("別の worktree が production を開いていれば、その場所を出して止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "worktree", "add", "--quiet", "-b", defaultBranch, filepath.Join(t.TempDir(), "other-tree"))
+
+			err := inspectLocalBranches()
+			require.ErrorIs(t, err, errBranchHeldElsewhere)
+			assert.Contains(t, err.Error(), "other-tree")
+		})
+
+		t.Run("最後の環境ブランチだけが作れない場合も止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", defaultBranch+"/topic")
+
+			err := inspectLocalBranches()
+			require.ErrorIs(t, err, errBranchNotCreatable)
+			assert.Contains(t, err.Error(), "【production】")
+		})
+	})
+}
+
+func Test_otherWorktreeOf(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("いま居る worktree が開いているブランチなら空を返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "switch", "--quiet", "-c", defaultBranch)
+
+			got, err := otherWorktreeOf(defaultBranch)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("どの worktree も開いていなければ空を返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", defaultBranch)
+
+			got, err := otherWorktreeOf(defaultBranch)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("空白を含む場所も、途中で切らずに返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "worktree", "add", "--quiet", "-b", defaultBranch, filepath.Join(t.TempDir(), "other tree"))
+
+			got, err := otherWorktreeOf(defaultBranch)
+			require.NoError(t, err)
+			assert.Equal(t, "other tree", filepath.Base(got))
+		})
+
+		t.Run("名前の途中までが同じブランチは見ない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "worktree", "add", "--quiet", "-b", defaultBranch+"/topic", filepath.Join(t.TempDir(), "other"))
+
+			got, err := otherWorktreeOf(defaultBranch)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("ブランチを読めなければエラーを返す", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := otherWorktreeOf(defaultBranch)
+			require.ErrorContains(t, err, "git for-each-ref")
+		})
+
+		t.Run("作業ツリーの場所が分からなければエラーを返す", func(t *testing.T) {
+			dir := t.TempDir()
+			git(t, dir, "init", "--quiet", "--bare")
+			t.Chdir(dir)
+
+			_, err := otherWorktreeOf(defaultBranch)
+			require.ErrorContains(t, err, "--show-toplevel")
+		})
+	})
+}
+
+func Test_tryCreateBranch(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("作れるブランチなら、作らずに通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+
+			require.NoError(t, tryCreateBranch("develop"))
+			assert.False(t, branchExists("develop"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("名前がぶつかるブランチが在れば、両方の名前を出して失敗する", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop/topic")
+
+			err := tryCreateBranch("develop")
+			require.ErrorIs(t, err, errBranchNotCreatable)
+			assert.Contains(t, err.Error(), "【develop】")
+			assert.Contains(t, err.Error(), "refs/heads/develop/topic")
+		})
+
+		t.Run("参照のファイルが壊れていれば、その名前を出して失敗する", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "develop"), []byte("broken\n"), 0o600))
+
+			err := tryCreateBranch("develop")
+			require.ErrorIs(t, err, errBranchNotCreatable)
+			assert.Contains(t, err.Error(), "refs/heads/develop")
+		})
 	})
 }
 
@@ -768,6 +987,14 @@ func Test_runBootstrap(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("origin を調べて止まる場合は、読み取りのほかに何も実行しない", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{outputs: map[string]string{originRefsCall: "aaa\trefs/tags/v0.0.0\n", "git tag": "v1.0.0\n"}}
+
+			require.ErrorIs(t, runBootstrap(f.runner()), errOriginBlocksPush)
+			assert.Equal(t, []string{originRefsCall}, f.calls)
+		})
+
 		t.Run("タグの初期化に失敗したらブランチ作成へ進まない", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{failOn: "git tag"}
@@ -792,6 +1019,108 @@ func Test_runBootstrap(t *testing.T) {
 			}
 
 			require.ErrorIs(t, runBootstrap(f.runner()), errFakeCommand)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
+func Test_inspectOrigin(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("初期タグも環境ブランチも origin に無ければ通す", func(t *testing.T) {
+			dir, _ := initRepoWithOrigin(t)
+			t.Chdir(dir)
+
+			require.NoError(t, inspectOrigin(hostRunner()))
+		})
+
+		t.Run("origin の環境ブランチが HEAD と同じか古いだけなら通す", func(t *testing.T) {
+			dir, _ := initRepoWithOrigin(t)
+			t.Chdir(dir)
+			git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/develop")
+			git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "initialized")
+			git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/staging")
+
+			require.NoError(t, inspectOrigin(hostRunner()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("origin を読めなければ、何も変えずに止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "tag", "v1.0.0")
+			git(t, dir, "remote", "add", "origin", filepath.Join(t.TempDir(), "missing"))
+
+			before := refsOf(t, dir)
+
+			require.ErrorIs(t, runBootstrap(hostRunner()), errOriginUnreadable)
+			assert.Equal(t, before, refsOf(t, dir))
+		})
+
+		t.Run("履歴の違う環境ブランチが origin に在れば、何も変えずに止める", func(t *testing.T) {
+			dir, origin := initRepoWithOrigin(t)
+			pushUnrelated(t, origin, "HEAD:refs/heads/production")
+
+			assert.Contains(t, assertBootstrapChangesNothing(t, dir, origin), "【ブランチ production】")
+		})
+
+		t.Run("初期タグが origin にだけ在れば、何も変えずに止める", func(t *testing.T) {
+			dir, origin := initRepoWithOrigin(t)
+			git(t, dir, "push", "--quiet", "origin", "HEAD:refs/tags/"+initialTag)
+
+			assert.Contains(t, assertBootstrapChangesNothing(t, dir, origin), "【タグ v0.0.0】")
+		})
+
+		t.Run("環境ブランチと名前がぶつかるブランチが origin に在れば、何も変えずに止める", func(t *testing.T) {
+			dir, origin := initRepoWithOrigin(t)
+			git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/staging/topic")
+
+			assert.Contains(t, assertBootstrapChangesNothing(t, dir, origin), "【ブランチ staging/topic】")
+		})
+
+		t.Run("拒ませるものが複数あれば、名前を全部出す", func(t *testing.T) {
+			dir, origin := initRepoWithOrigin(t)
+			pushUnrelated(t, origin, "HEAD:refs/heads/develop", "HEAD:refs/heads/production", "HEAD:refs/tags/"+initialTag)
+
+			assert.Contains(t, assertBootstrapChangesNothing(t, dir, origin), "【ブランチ develop, ブランチ production, タグ v0.0.0】")
+		})
+	})
+}
+
+func Test_blocksPush(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("HEAD の祖先を指す環境ブランチは、拒ませない", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{}
+
+			assert.False(t, blocksPush(f.runner(), "develop", "aaa"))
+			assert.Equal(t, []string{"git merge-base --is-ancestor aaa HEAD"}, f.calls)
+		})
+
+		t.Run("HEAD の祖先と確かめられない環境ブランチは、拒ませる", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{failOn: "git merge-base --is-ancestor aaa HEAD"}
+
+			assert.True(t, blocksPush(f.runner(), "develop", "aaa"))
+		})
+
+		t.Run("環境ブランチの下の名前は、履歴を見ずに拒ませる", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{}
+
+			assert.True(t, blocksPush(f.runner(), "production/topic", "aaa"))
+			assert.Empty(t, f.calls)
+		})
+
+		t.Run("環境ブランチと名前の途中までが同じだけなら、拒ませない", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{failOn: "git merge-base --is-ancestor aaa HEAD"}
+
+			assert.False(t, blocksPush(f.runner(), "develop-old", "aaa"))
 		})
 	})
 }
