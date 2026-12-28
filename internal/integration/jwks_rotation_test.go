@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,9 +50,10 @@ type rotClock struct {
 
 // rotatingJWKS は現在の Phase の golden JWKS を返す httpclient.Client（fetch 回数を数える）。
 type rotatingJWKS struct {
-	mu    sync.Mutex
-	body  []byte
-	calls int
+	mu       sync.Mutex
+	body     []byte
+	calls    int
+	rejected atomic.Int32
 }
 
 // blockingJWKS は、release されるまで応答を返さない JWKS 供給元。取得回数も数える。
@@ -60,8 +62,9 @@ type blockingJWKS struct {
 	entered chan struct{}
 	release chan struct{}
 
-	mu    sync.Mutex
-	calls int
+	mu       sync.Mutex
+	calls    int
+	rejected atomic.Int32
 }
 
 func (c *rotClock) Now() time.Time {
@@ -85,7 +88,9 @@ func (s *rotatingJWKS) Do(context.Context, *httpclient.Request) (*httpclient.Res
 	return &httpclient.Response{StatusCode: 200, Body: s.body}, nil
 }
 
-func (s *rotatingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {}
+func (s *rotatingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {
+	s.rejected.Add(1)
+}
 
 func (s *rotatingJWKS) setPhase(body []byte) {
 	s.mu.Lock()
@@ -198,6 +203,7 @@ func TestJWKSRotationIntegration(t *testing.T) {
 			src.setPhase(phase3)
 			AssertErrorResponse(t, get(srv, mintRotToken(t, keyA, rotKIDPrimary, clk)), http.StatusUnauthorized)
 			require.Equal(t, 3, src.count(), "cacheTTL 経過後に再取得して退役を反映する")
+			assert.Zero(t, src.rejected.Load())
 			require.Equal(t, http.StatusOK, get(srv, mintRotToken(t, keyB, rotKIDRotation, clk)).StatusCode)
 		})
 
@@ -216,6 +222,7 @@ func TestJWKSRotationIntegration(t *testing.T) {
 			wg.Wait()
 
 			assert.Equal(t, 1, src.count(), "同時 JWKS 更新は singleflight で 1 回に抑制される")
+			assert.Zero(t, src.rejected.Load())
 		})
 	})
 
@@ -253,7 +260,9 @@ func (s *blockingJWKS) Do(ctx context.Context, _ *httpclient.Request) (*httpclie
 	}
 }
 
-func (s *blockingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {}
+func (s *blockingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {
+	s.rejected.Add(1)
+}
 
 func (s *blockingJWKS) count() int {
 	s.mu.Lock()
@@ -301,6 +310,7 @@ func TestJWKSRefreshDetachIntegration(t *testing.T) {
 			res := srv.DoJSON(http.MethodGet, "/protected", nil, bearerHeader(mintRotToken(t, keyA, rotKIDPrimary, clk)))
 			require.Equal(t, http.StatusOK, res.StatusCode, "切断された取得の結果が次のリクエストで使える")
 			assert.Equal(t, 1, src.count(), "cooldown が起動しており再取得しない")
+			assert.Zero(t, src.rejected.Load())
 		})
 	})
 }

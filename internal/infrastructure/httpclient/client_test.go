@@ -70,7 +70,9 @@ func Test_client_RecordInvalidResponse(t *testing.T) {
 			t.Parallel()
 
 			srv, hits := countingServer(t, http.StatusOK)
-			obs := otelmetrics.NewObservedHTTPClientMetrics(t)
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := otelmetrics.NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
 			p := httpclient.DefaultProfile()
 			p.Breaker.MinRequests = 1
 			c := httpclient.New(
@@ -78,7 +80,7 @@ func Test_client_RecordInvalidResponse(t *testing.T) {
 				clocktestkit.NewNoopSleeper(t),
 				system.NewClock(),
 				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"acct": p}),
-				obs.HTTPClientMetrics,
+				hm,
 			)
 
 			for range 2 {
@@ -88,9 +90,10 @@ func Test_client_RecordInvalidResponse(t *testing.T) {
 			}
 
 			assert.Equal(t, int32(2), hits.Load())
-			assert.Equal(t, []string{"2xx"}, obs.LabelValues(t, "httpclient.requests", "status_class"))
-			assert.Equal(t, []string{"invalid_response"}, obs.LabelValues(t, "httpclient.errors", "reason"))
-			assert.Equal(t, []string{"acct"}, obs.LabelValues(t, "httpclient.errors", "downstream"))
+			rendered := rec.Render(t)
+			assert.Regexp(t, `httpclient\.requests .*\n  \{downstream=STRING:"acct" status_class=STRING:"2xx"\} value=2\n`, rendered)
+			assert.Regexp(t, `httpclient\.errors .*\n  \{downstream=STRING:"acct" reason=STRING:"invalid_response"\} value=2\n`, rendered)
+			assert.NotContains(t, rendered, "httpclient.retries")
 		})
 	})
 }

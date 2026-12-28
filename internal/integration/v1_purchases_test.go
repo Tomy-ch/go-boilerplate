@@ -448,10 +448,12 @@ func TestV1Purchases_Integration(t *testing.T) {
 				_, _ = w.Write([]byte(`{"rate":0}`))
 			}))
 			t.Cleanup(fx.Close)
-			obs := metrics.NewObservedHTTPClientMetrics(t)
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := metrics.NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
 			client := httpclient.New(
 				otelhttpclient.NewNoopHTTPClientTransport(t), clocktest.NewNoopSleeper(t), system.NewClock(),
-				httpclient.NewRegistry(nil), obs.HTTPClientMetrics,
+				httpclient.NewRegistry(nil), hm,
 			)
 			tf := observability.NewNoopTracerFactory(t)
 			purchase := mock_purchaseuc.NewMockUsecase(gomock.NewController(t))
@@ -468,9 +470,10 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var body gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
 			assert.Nil(t, body.ReferenceAmount)
-			assert.Equal(t, []string{"2xx"}, obs.LabelValues(t, "httpclient.requests", "status_class"))
-			assert.Equal(t, []string{"exchangerate"}, obs.LabelValues(t, "httpclient.errors", "downstream"))
-			assert.Equal(t, []string{"invalid_response"}, obs.LabelValues(t, "httpclient.errors", "reason"))
+			rendered := rec.Render(t)
+			assert.Regexp(t, `httpclient\.requests .*\n  \{downstream=STRING:"exchangerate" status_class=STRING:"2xx"\} value=1\n`, rendered)
+			assert.Regexp(t, `httpclient\.errors .*\n  \{downstream=STRING:"exchangerate" reason=STRING:"invalid_response"\} value=1\n`, rendered)
+			assert.NotContains(t, rendered, "httpclient.retries")
 		})
 	})
 
