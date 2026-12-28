@@ -321,7 +321,12 @@ func (r *jwksResolver) fetch(ctx context.Context) (map[string]crypto.PublicKey, 
 	if err != nil {
 		return nil, err
 	}
-	return parseJWKSKeys(resp.Body, r.allowedAlgs)
+	keys, err := parseJWKSKeys(resp.Body, r.allowedAlgs)
+	if err != nil {
+		r.client.RecordInvalidResponse(ctx, jwksDownstream)
+		return nil, err
+	}
+	return keys, nil
 }
 
 // parseJWKSKeys は、JWKS(JSON) を kid→公開鍵のマップへパースします。

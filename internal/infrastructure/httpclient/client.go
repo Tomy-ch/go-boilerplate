@@ -130,6 +130,11 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	return resp, err
 }
 
+// RecordInvalidResponse は、[Client.RecordInvalidResponse] の実装です。
+func (c *client) RecordInvalidResponse(ctx context.Context, downstream Downstream) {
+	c.metrics.RecordError(ctx, string(downstream), "invalid_response")
+}
+
 // doWithRetry は、breaker / budget / backoff を伴う retry ループを回します。
 func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, deadline retryDeadline) (*Response, error) {
 	retrySafe := isRetrySafe(req)

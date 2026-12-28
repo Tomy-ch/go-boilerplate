@@ -85,6 +85,8 @@ func (s *rotatingJWKS) Do(context.Context, *httpclient.Request) (*httpclient.Res
 	return &httpclient.Response{StatusCode: 200, Body: s.body}, nil
 }
 
+func (s *rotatingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {}
+
 func (s *rotatingJWKS) setPhase(body []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -250,6 +252,8 @@ func (s *blockingJWKS) Do(ctx context.Context, _ *httpclient.Request) (*httpclie
 		return &httpclient.Response{StatusCode: 200, Body: s.body}, nil
 	}
 }
+
+func (s *blockingJWKS) RecordInvalidResponse(context.Context, httpclient.Downstream) {}
 
 func (s *blockingJWKS) count() int {
 	s.mu.Lock()

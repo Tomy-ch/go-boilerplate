@@ -122,6 +122,8 @@ func (c *countingJWKSClient) Do(_ context.Context, _ *httpclient.Request) (*http
 	return &httpclient.Response{StatusCode: 200, Body: b}, nil
 }
 
+func (c *countingJWKSClient) RecordInvalidResponse(context.Context, httpclient.Downstream) {}
+
 func (c *countingJWKSClient) count() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -145,6 +147,16 @@ func stubJWKSClient(t *testing.T, body []byte) httpclient.Client {
 	client := mock_httpclient.NewMockClient(ctrl)
 	client.EXPECT().Do(gomock.Any(), gomock.Any()).
 		Return(&httpclient.Response{StatusCode: 200, Body: body}, nil).AnyTimes()
+	return client
+}
+
+// rejectedBodyClient は、body を返し、その本文が使えなかったことを 1 回だけ知らされる httpclient.Client のモックです。
+func rejectedBodyClient(t *testing.T, body []byte) httpclient.Client {
+	t.Helper()
+	client := mock_httpclient.NewMockClient(gomock.NewController(t))
+	client.EXPECT().Do(gomock.Any(), gomock.Any()).
+		Return(&httpclient.Response{StatusCode: 200, Body: body}, nil).Times(1)
+	client.EXPECT().RecordInvalidResponse(gomock.Any(), jwksDownstream).Times(1)
 	return client
 }
 
@@ -442,7 +454,7 @@ func TestNewJWKS(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
 			// discovery 応答の issuer 不一致 → 解決失敗。
-			client := jwksClientReturning(t, discoveryDoc(t, "https://evil.example.test", testIssuer+"/keys.json"))
+			client := rejectedBodyClient(t, discoveryDoc(t, "https://evil.example.test", testIssuer+"/keys.json"))
 			a, err := NewJWKS(JWKSParams{
 				Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
 			}, client)
@@ -451,6 +463,18 @@ func TestNewJWKS(t *testing.T) {
 			token := signTokenWithTestKID(t, key, validClaims())
 			_, err = a.Authenticate(context.Background(), newCredential(t, token))
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("JWKSの本文が不正な場合は無効トークンにせず利用不能を返す", func(t *testing.T) {
+			t.Parallel()
+			a, err := NewJWKS(JWKSParams{
+				JWKSURL: jwksTestURL, Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
+			}, rejectedBodyClient(t, []byte("{")))
+			require.NoError(t, err)
+
+			_, err = a.Authenticate(t.Context(), newCredential(t, signTokenWithTestKID(t, newRSAKey(t), validClaims())))
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 		})
 
 		t.Run("kid は一致するが署名鍵が異なるトークンは拒否される", func(t *testing.T) {
@@ -1028,6 +1052,30 @@ func Test_jwksResolver_refresh(t *testing.T) {
 			assert.False(t, fetched2, "cooldown 中は throttle され fetch しない")
 		})
 
+		t.Run("本文が不正な取得も cooldown を起動し、明けるまで再取得も計上もしない", func(t *testing.T) {
+			t.Parallel()
+			client := mock_httpclient.NewMockClient(gomock.NewController(t))
+			client.EXPECT().Do(gomock.Any(), gomock.Any()).
+				Return(&httpclient.Response{StatusCode: 200, Body: []byte("{")}, nil).Times(2)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), jwksDownstream).Times(2)
+			clk := newFakeClock(fixedNow)
+			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, time.Minute, clk, nil)
+
+			fetched, err := r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.True(t, fetched)
+
+			clk.advance(time.Minute - time.Nanosecond)
+			fetched, err = r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.False(t, fetched)
+
+			clk.advance(time.Nanosecond)
+			fetched, err = r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.True(t, fetched)
+		})
+
 		t.Run("呼び出し元がキャンセルで離脱しても取得は完走し cooldown が起動する", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
@@ -1337,6 +1385,23 @@ func Test_jwksResolver_fetch(t *testing.T) {
 			keys, err := r.fetch(context.Background())
 			assert.Nil(t, keys)
 			require.ErrorIs(t, err, errBoom)
+		})
+
+		t.Run("本文を使えない場合は原因を返し、1 回だけ計上する", func(t *testing.T) {
+			t.Parallel()
+			pub := &newRSAKey(t).PublicKey
+			fetch := func(body []byte) error {
+				r := newJWKSResolver(
+					rejectedBodyClient(t, body), staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil,
+				)
+				keys, err := r.fetch(t.Context())
+				assert.Nil(t, keys)
+				return err
+			}
+
+			require.ErrorIs(t, fetch([]byte("{")), errJWKSMalformed)
+			require.ErrorIs(t, fetch([]byte(`{"keys":[]}`)), errJWKSNoKeys)
+			require.ErrorIs(t, fetch(jwksWith2Keys(t, testKID, pub, testKID, pub)), errJWKSDuplicateKID)
 		})
 	})
 }

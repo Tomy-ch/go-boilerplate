@@ -55,3 +55,15 @@ func (mr *MockClientMockRecorder) Do(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Do", reflect.TypeOf((*MockClient)(nil).Do), ctx, req)
 }
+
+// RecordInvalidResponse mocks base method.
+func (m *MockClient) RecordInvalidResponse(ctx context.Context, downstream httpclient.Downstream) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "RecordInvalidResponse", ctx, downstream)
+}
+
+// RecordInvalidResponse indicates an expected call of RecordInvalidResponse.
+func (mr *MockClientMockRecorder) RecordInvalidResponse(ctx, downstream any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordInvalidResponse", reflect.TypeOf((*MockClient)(nil).RecordInvalidResponse), ctx, downstream)
+}
