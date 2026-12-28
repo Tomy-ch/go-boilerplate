@@ -27,7 +27,7 @@
 | `Put(ctx, PutObject) (Path, error)` | `PutObject`。`Key` → `Key`（設定された `Bucket` 配下）、`Body` → body + `ContentLength`、`ContentType` → `ContentType`、`CacheControl` → `CacheControl`。`CacheControl` が空の場合は空ヘッダを送らずフィールドを未設定にするため、「キャッシュ指示が無い」と「空の指示がある」を区別できる |
 | 戻り値 `Path` | 書き込んだキーをそのまま返す。adapter は URL を返さない。配信オリジンはストアの属性ではないため、URL の組み立ては呼び出し側の責務 |
 | `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`。`Prefix` → `Prefix`、`Limit` → `MaxKeys`、`Cursor` → `ContinuationToken`。`Contents` の各要素は `Key` + `LastModified` から `Object{Key, ModifiedAt}` になる。`NextCursor` に `NextContinuationToken` を載せるのは **`IsTruncated` が true のときだけ**で、そうでなければ空にするため「続きがある」と「最終ページ」を区別できる。`Prefix` / `Cursor` が未指定の場合は空文字を送らずフィールドを立てない。`LastModified` の無い要素があるとき、`IsTruncated` が true なのに `NextContinuationToken` が無いか空のとき、`IsTruncated` が無いのにトークンが届いたときは、`ErrUnavailable` で失敗し、空の結果を返す。そうしなければ、分からない時刻は「とても古い」と、使えない位置は「最終ページ」と読めてしまう |
-| `Delete(ctx, keys) error` | `DeleteObjects`（`Quiet: true`）。各キーを `ObjectIdentifier` へ写し、`keys` が空ならリクエストを送らず終了する。S3 はキー単位の失敗を呼び出しエラーではなくレスポンス本文で返すため、`Errors` が空でなければ失敗として扱う。消えていないキーを消えたものとして扱うと、回収ジョブが削除に失敗したオブジェクトを報告しなくなるため |
+| `Delete(ctx, keys) error` | `DeleteObjects`（`Quiet: true`）。各キーを `ObjectIdentifier` へ写し、`keys` が空ならリクエストを送らず終了する。S3 はキー単位の失敗を呼び出しエラーではなくレスポンス本文で返すため、`Errors` が空でなければ失敗として扱う。消えていないキーを消えたものとして扱うと、回収ジョブが、削除に失敗したオブジェクトを削除済みとして数え、成功と報告するため |
 
 ## エラー正規化
 
@@ -55,7 +55,7 @@ SDK の失敗は各呼び出し箇所（`Put` / `List` / `Delete`）で `apperro
 
 - **単体テストは in-process の `gofakes3` に対して実行します**。コンテナ不要なので `make go-test` は何も起動していなくても通ります。fake はテストごとに起動し、adapter を動かすのに足るだけの S3 API を話します
 - **Garage コンテナは `make serve` 用**であってテスト用ではありません。実配信について確認すること（公開 read・キャッシュヘッダ）は、そのコンテナに対して手で検証します
-- `gofakes3` は受け取ったヘッダのすべてを保存するわけではありません（`Cache-Control` もその一つ）。そのため、adapter が**送出する**ヘッダに関する検証は、保存されたオブジェクトではなく送出リクエストを見ます
+- `gofakes3` が保存するのは、受け取ったヘッダのうち決まった一部だけです。そのため、adapter が**送出する**ヘッダに関する検証は、保存されたオブジェクトではなく送出リクエストを見ます
 
 ## S3 は実例の一つであって前提ではない
 

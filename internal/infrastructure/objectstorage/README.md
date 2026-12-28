@@ -30,7 +30,7 @@ stops here — the port above exposes only a key, bytes, and content metadata.
 | `Put(ctx, PutObject) (Path, error)` | `PutObject`. `Key` → `Key` (under the configured `Bucket`), `Body` → body + `ContentLength`, `ContentType` → `ContentType`, `CacheControl` → `CacheControl`. An empty `CacheControl` leaves the field unset rather than sending an empty header, so "no caching directive" stays distinguishable from "an empty one" |
 | return `Path` | The key that was written, echoed back. The adapter never returns a URL — composing one is the caller's job, because the delivery origin is not a property of the store |
 | `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`. `Prefix` → `Prefix`, `Limit` → `MaxKeys`, `Cursor` → `ContinuationToken`; each `Contents` entry becomes `Object{Key, ModifiedAt}` from `Key` + `LastModified`. `NextCursor` carries `NextContinuationToken` **only when `IsTruncated`** — otherwise it is empty, so "there is more" stays distinguishable from "this was the last page". An unset `Prefix` / `Cursor` leaves the field off the request rather than sending an empty string. The call fails with `ErrUnavailable` and an empty result when an entry has no `LastModified`, when `IsTruncated` is true and `NextContinuationToken` is missing or empty, or when a token arrives without `IsTruncated`. An unknown time would otherwise read as very old, and an unusable position as the last page |
-| `Delete(ctx, keys) error` | `DeleteObjects` with `Quiet: true`. Each key becomes an `ObjectIdentifier`; an empty `keys` short-circuits without a request. S3 reports per-key failures in the response body rather than as a call error, so a non-empty `Errors` is turned into a failure — silently treating an undeleted key as deleted would make a reclamation job stop reporting the object it failed to remove |
+| `Delete(ctx, keys) error` | `DeleteObjects` with `Quiet: true`. Each key becomes an `ObjectIdentifier`; an empty `keys` short-circuits without a request. S3 reports per-key failures in the response body rather than as a call error, so a non-empty `Errors` is turned into a failure — silently treating an undeleted key as deleted would make a reclamation job count the object it failed to remove as removed and report success |
 
 ## Error normalization
 
@@ -77,8 +77,8 @@ to be more than a declaration. A deployment that stores nothing can drop `object
   running. The fake is started per test and speaks enough of the S3 API to exercise the adapter
 - **The Garage container is for `make serve`**, not for tests. Anything asserted about real
   delivery (public read, cache headers) is verified by hand against that container
-- `gofakes3` does not persist every header it receives (`Cache-Control` among them), so assertions
-  about headers the adapter *sends* inspect the outgoing request rather than the stored object
+- `gofakes3` keeps only a fixed set of the headers it receives, so assertions about headers the
+  adapter *sends* inspect the outgoing request rather than the stored object
 
 ## S3 is one worked example, not the target
 

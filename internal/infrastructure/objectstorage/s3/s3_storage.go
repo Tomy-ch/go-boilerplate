@@ -176,7 +176,7 @@ func (s *storage) Delete(ctx context.Context, keys []string) error {
 		return xerrors.Wrap(apperror.ErrUnavailable, "objectstorage delete failed: "+awsclient.SafeError(err).Error())
 	}
 	// DeleteObjects は一部のキーだけが失敗しても呼び出し自体は成功を返す。
-	// 消えていないキーを消えたものとして扱うと GC が同じ孤児を報告しなくなるため、明示的に失敗させる。
+	// 消えていないキーを削除済みとして数え、成功と報告しないよう、明示的に失敗させる。
 	if len(out.Errors) > 0 {
 		return xerrors.Wrap(apperror.ErrUnavailable,
 			"objectstorage delete failed for "+strconv.Itoa(len(out.Errors))+" keys: code "+awsclient.SafeToken(aws.ToString(out.Errors[0].Code)))

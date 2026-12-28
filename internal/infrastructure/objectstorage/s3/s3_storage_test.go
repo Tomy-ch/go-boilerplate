@@ -30,8 +30,7 @@ const (
 )
 
 // requestHeaders は、fake S3 が受け取った最後のリクエストヘッダを保持します。
-// gofakes3 は Cache-Control をオブジェクトの metadata へ保存しない（保存対象は X-Amz-* /
-// Content-Type / Content-Disposition / Content-Encoding のみ）ため、送出ヘッダ側で検証します。
+// gofakes3 がオブジェクトの metadata へ保存するヘッダは一部だけなので、送出したヘッダは受信側で検証します。
 type requestHeaders struct {
 	mu sync.Mutex
 	h  http.Header
@@ -477,8 +476,6 @@ func Test_storage_Delete(t *testing.T) {
 		t.Run("存在しないキーの削除は成功として扱い再実行しても結果が変わらない", func(t *testing.T) {
 			t.Parallel()
 
-			// 冪等性はこのジョブの再実行安全性そのもの。存在しないキーで失敗すると、
-			// 一度回収された孤児が次回以降ジョブ全体を落とすようになる。
 			ts, _, _ := newFakeS3(t)
 			s := newStorage(t, ts.URL, testBucket)
 			putObjects(t, s, "products/a.png")
@@ -524,8 +521,6 @@ func Test_storage_Delete(t *testing.T) {
 		t.Run("一部のキーだけ削除に失敗した応答は ErrUnavailable として扱う", func(t *testing.T) {
 			t.Parallel()
 
-			// S3 はキー単位の失敗を呼び出しエラーではなく応答本文で返す。これを成功として扱うと、
-			// 消えていないオブジェクトを消えたものとして数え、回収ジョブが以後その孤児を報告しなくなる。
 			ts := newPartialDeleteFailureS3(t, "AccessDenied")
 			s := newStorage(t, ts.URL, testBucket)
 
