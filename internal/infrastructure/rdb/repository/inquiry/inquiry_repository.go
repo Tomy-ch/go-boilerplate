@@ -250,8 +250,7 @@ func checkLimit(ctx context.Context, limit int) error {
 }
 
 // afterCursor は、一覧の並びで cursor より後ろの行の条件を返します。
-// 更新日時の上限を単独の条件にするのは、索引で cursor より新しい行を読み飛ばせるようにするためです。
-// 「更新日時が前、または同じで ID が小さい」だけにまとめると、結果は同じでも読み飛ばせません。
+// 更新日時の上限を単独の条件にするのは、1 回の索引の走査の範囲にできるようにするためです。
 func afterCursor(q *query.Query, cursor *inquiry.Cursor) []gen.Condition {
 	var out []gen.Condition
 	if cursor != nil {

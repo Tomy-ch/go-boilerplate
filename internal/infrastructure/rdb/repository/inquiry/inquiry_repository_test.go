@@ -22,7 +22,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-// takeSeedUser は、seed 済みの利用者を ID 順で index 番目に選びます。
+// takeSeedUser は、問い合わせにもメッセージにも出てこない seed 済みの利用者を、ID 順で index 番目に選びます。
 //
 // seed の SQL から ID を書き写すと、その利用者が実際に投入されているかは環境によって変わり、
 // 外部キー違反で落ちます。並び順で取ることで、どの環境でも実在する利用者だけを使います。
@@ -31,7 +31,10 @@ func takeSeedUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDrive
 	t.Helper()
 	var id uuid.UUID
 	err := driver.New(ctx, testDB).
-		QueryRow(ctx, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET $1", index).
+		QueryRow(ctx, "SELECT u.id FROM users AS u "+
+			"WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) "+
+			"AND NOT EXISTS (SELECT 1 FROM inquiry_messages AS m WHERE m.author_subject_id = u.id) "+
+			"ORDER BY u.id LIMIT 1 OFFSET $1", index).
 		Scan(&id)
 	require.NoError(t, err, "seed 済みの利用者が %d 人未満です", index+1)
 	return id
@@ -230,14 +233,15 @@ func Test_repository_FindByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 3)
-				createInquiry(ctx, t, repo, testDB, 4)
+				first, second := createInquiry(ctx, t, repo, testDB, 3), createInquiry(ctx, t, repo, testDB, 4)
 				setReadOnly(ctx, t, testDB)
 
-				got, err := repo.FindByID(ctx, i.ID())
+				got, err := repo.FindByID(ctx, first.ID())
 				require.NoError(t, err)
-				assert.Equal(t, i.ID(), got.ID())
-				assert.Equal(t, i.UserID(), got.UserID())
+				assert.Equal(t, first, got)
+				got, err = repo.FindByID(ctx, second.ID())
+				require.NoError(t, err)
+				assert.Equal(t, second, got)
 			})
 		})
 	})
@@ -249,6 +253,8 @@ func Test_repository_FindByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				createInquiry(ctx, t, repo, testDB, 0)
+
 				_, err := repo.FindByID(ctx, mustNewUUID(t))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
@@ -299,6 +305,8 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				createInquiry(ctx, t, repo, testDB, 0)
+
 				_, err := repo.LockByID(ctx, mustNewUUID(t))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
@@ -330,12 +338,11 @@ func Test_repository_FindActiveByUserID(t *testing.T) {
 				first, second := createInquiry(ctx, t, repo, testDB, 4), createInquiry(ctx, t, repo, testDB, 5)
 				setReadOnly(ctx, t, testDB)
 
-				got, err := repo.FindActiveByUserID(ctx, first.UserID())
-				require.NoError(t, err)
-				assert.Equal(t, first, got)
-				got, err = repo.FindActiveByUserID(ctx, second.UserID())
-				require.NoError(t, err)
-				assert.Equal(t, second, got)
+				for _, want := range []*domaininquiry.Inquiry{first, second} {
+					got, err := repo.FindActiveByUserID(ctx, want.UserID())
+					require.NoError(t, err)
+					assert.Equal(t, want, got)
+				}
 			})
 		})
 	})

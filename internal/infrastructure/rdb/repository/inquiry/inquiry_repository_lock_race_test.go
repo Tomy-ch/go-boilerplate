@@ -281,8 +281,6 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
-			ahead := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
-
 			var created, joined *domaininquiry.Inquiry
 			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
 				func(txCtx context.Context) error {
@@ -291,7 +289,7 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					return cerr
 				},
 				func(txCtx context.Context) error {
-					return appendAt(txCtx, repo, created, 1, ahead)
+					return appendAt(txCtx, repo, created, 1, created.CreatedAt().Add(2*time.Second))
 				},
 				func(txCtx context.Context) error {
 					var cerr error
@@ -299,13 +297,14 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					if cerr != nil {
 						return cerr
 					}
-					return appendAt(txCtx, repo, joined, 2, ahead.Add(-time.Second))
+					return appendAt(txCtx, repo, joined, 2, joined.CreatedAt().Add(time.Second))
 				},
 			)
 			require.NoError(t, firstErr)
 			require.NoError(t, secondErr)
 
 			assert.Equal(t, first.ID(), joined.ID())
+			ahead := created.CreatedAt().Add(2 * time.Second)
 			stored, err := repo.FindByID(ctx, first.ID())
 			require.NoError(t, err)
 			assert.True(t, ahead.Equal(stored.UpdatedAt()), "更新日時が %s から %s へ変わった", ahead, stored.UpdatedAt())

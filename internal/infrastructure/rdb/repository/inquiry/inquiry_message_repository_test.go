@@ -220,27 +220,30 @@ func Test_repository_ListMessages(t *testing.T) {
 			})
 		})
 
-		t.Run("登録と作成日時の順が位置と逆でも、位置の昇順に、それぞれの本文を返す", func(t *testing.T) {
+		t.Run("登録と作成日時の順が位置と違っても、位置の昇順に、それぞれの本文を返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 0)
-				second := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 2, "2 通目")
 				first := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 1, "1 通目")
-				require.NoError(t, repo.CreateMessage(ctx, i.ID(), second))
-				require.NoError(t, repo.CreateMessage(ctx, i.ID(), first))
+				second := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 2, "2 通目")
+				third := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 3, "3 通目")
+				for _, m := range []*domaininquiry.Message{third, first, second} {
+					require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))
+				}
+				// 作成日時は 2 通目、1 通目、3 通目の順にし、昇順でも降順でも位置の順と違わせる。
 				_, err := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE inquiry_messages SET created_at = created_at + INTERVAL '1 hour' WHERE id = $1", first.ID())
+					"UPDATE inquiry_messages SET created_at = created_at + "+
+						"CASE stream_sequence WHEN 1 THEN INTERVAL '1 hour' WHEN 3 THEN INTERVAL '2 hours' ELSE INTERVAL '0' END "+
+						"WHERE inquiry_id = $1", i.ID())
 				require.NoError(t, err)
 				setReadOnly(ctx, t, testDB)
 
-				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 2, Limit: 10})
+				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 3, Limit: 10})
 				require.NoError(t, err)
-				require.Len(t, got, 2)
-				assert.Equal(t, first.ID(), got[0].ID())
-				assert.Equal(t, "1 通目", got[0].Body())
-				assert.Equal(t, second.ID(), got[1].ID())
-				assert.Equal(t, "2 通目", got[1].Body())
+				require.Len(t, got, 3)
+				assert.Equal(t, []uuid.UUID{first.ID(), second.ID(), third.ID()}, []uuid.UUID{got[0].ID(), got[1].ID(), got[2].ID()})
+				assert.Equal(t, []string{"1 通目", "2 通目", "3 通目"}, []string{got[0].Body(), got[1].Body(), got[2].Body()})
 			})
 		})
 

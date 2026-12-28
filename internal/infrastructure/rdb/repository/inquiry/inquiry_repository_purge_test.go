@@ -36,7 +36,6 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearInquiries(ctx, t, testDB)
 				i := createInquiry(ctx, t, repo, testDB, 0)
 				replier := takeSeedUser(ctx, t, testDB, 1)
 				unrelated := takeSeedUser(ctx, t, testDB, 2)
@@ -98,7 +97,6 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearInquiries(ctx, t, testDB)
 				i := createInquiry(ctx, t, repo, testDB, 0)
 				replier := takeSeedUser(ctx, t, testDB, 1)
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindOperator, replier, 1)))
