@@ -255,9 +255,9 @@ func Test_newSlotSchemaGenLocks(t *testing.T) {
 	})
 }
 
-func Test_newDBSlotRequireSchemaGenCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-		t.Run("環境変数の指すロックを持っていれば通す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+func Test_newDBSlotRequireSchemaGenCommand(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("環境変数の指すロックを持っていれば通す", func(t *testing.T) {
 			enterLeasedCheckout(t)
 			t.Setenv(dbslot.SchemaGenDBEnv, "gen_schema_wt1")
 			t.Setenv(dbslot.SchemaGenLockEnv, holdSchemaGenLock(t, "gen_schema_wt1"))
@@ -266,8 +266,8 @@ func Test_newDBSlotRequireSchemaGenCommand(t *testing.T) { //nolint:paralleltest
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-		t.Run("記述子の番号が無ければ断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("記述子の番号が無ければ断る", func(t *testing.T) {
 			enterLeasedCheckout(t)
 			t.Setenv(dbslot.SchemaGenDBEnv, "gen_schema_wt1")
 			t.Setenv(dbslot.SchemaGenLockEnv, "")
