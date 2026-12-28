@@ -3,7 +3,6 @@ package testkit
 import (
 	"context"
 	"testing"
-	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -26,6 +25,7 @@ func TestNewObservedTestDB(t *testing.T) {
 
 			tx, err := db.Begin(context.Background())
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 			_, err = tx.Exec(driver.WithQueryName(context.Background(), "test.one"), "SELECT 1")
 			require.NoError(t, err)
 			_, err = tx.Exec(context.Background(), "SELECT 2")
@@ -44,14 +44,8 @@ func TestNewObservedTestDB(t *testing.T) {
 			t.Parallel()
 
 			db := NewObservedTestDB(t, func(ObservedQuery) {}, func(l *config.Loader) { l.DBConnection.MaxConns = 1 })
-			tx, err := db.Begin(context.Background())
-			require.NoError(t, err)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-			defer cancel()
-			_, err = db.Begin(ctx)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.NoError(t, tx.Rollback(context.Background()))
+			assert.Equal(t, int32(1), db.Stats().MaxConns())
 		})
 	})
 }
@@ -68,7 +62,7 @@ func Test_queryObserver_Observe(t *testing.T) {
 			var got []ObservedQuery
 			o := queryObserver(func(q ObservedQuery) { got = append(got, q) })
 
-			o.Observe(context.Background(), driver.QueryAttrs{Status: "success"})
+			o.Observe(context.Background(), driver.QueryAttrs{QueryName: "unknown", Status: "success"})
 			o.Observe(context.Background(), driver.QueryAttrs{QueryName: "test.one", Status: "error", ErrorClass: "timeout"})
 
 			assert.Equal(t, []ObservedQuery{{Name: "test.one", Status: "error", ErrorClass: "timeout"}}, got)

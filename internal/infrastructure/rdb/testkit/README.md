@@ -108,11 +108,12 @@ func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(
 
 Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement that carries a
 `query_name`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
-metrics record. Use it to check which statements a method sends, and that one is not sent after another fails.
+metrics record. A statement whose metric name is `unknown`, `BEGIN` and `COMMIT` included, is left out. Use it to check which statements a method sends, and that one is not sent after another fails.
 
 `observe` runs before the method gets the statement's result, so a test can cancel the context between two statements.
 `edits` changes the configuration, for example to limit the pool to one connection. `WithinTx` uses the shared
-connections, so begin transactions with `driver.NewTransactionManager` on the returned driver.
+connections, so begin transactions with `driver.NewTransactionManager` on the returned driver. When statements run at the
+same time, `observe` is called from several goroutines: synchronize it, and do not rely on the order.
 
 ## Transaction Execution
 

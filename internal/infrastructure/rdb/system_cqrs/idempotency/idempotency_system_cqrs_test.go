@@ -45,6 +45,11 @@ type storedKey struct {
 	ExpiresAt            time.Time
 }
 
+type session struct {
+	PID         int
+	LockTimeout string
+}
+
 // observedStore は、送った文を記録する store と、その tx の管理です。
 type observedStore struct {
 	*store
@@ -76,18 +81,25 @@ func newClaimParams(scope string, fingerprint []byte) idempotencybndry.ClaimPara
 	}
 }
 
-func readKey(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope string) storedKey {
+func readKey(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope, key string) storedKey {
 	t.Helper()
 
 	var k storedKey
 	require.NoError(t, driver.New(ctx, db).QueryRow(ctx, `SELECT request_method, request_path, status, request_fingerprint,
 		response_status, response_payload IS NULL, octet_length(response_payload),
 		created_at = now(), completed_at = now(), expires_at
-		FROM idempotency_keys WHERE scope = $1 AND idempotency_key = 'key-1'`, scope).Scan(
+		FROM idempotency_keys WHERE scope = $1 AND idempotency_key = $2`, scope, key).Scan(
 		&k.Method, &k.Path, &k.Status, &k.Fingerprint, &k.ResponseStatus,
 		&k.PayloadIsNull, &k.PayloadLength, &k.CreatedNow, &k.CompletedNow, &k.ExpiresAt,
 	))
 	return k
+}
+
+// readSession は、接続の番号と、いまの lock_timeout を返します。
+func readSession(ctx context.Context, db driver.DatabaseDriver) (session, error) {
+	var v session
+	err := driver.New(ctx, db).QueryRow(ctx, "SELECT pg_backend_pid(), current_setting('lock_timeout')").Scan(&v.PID, &v.LockTimeout)
+	return v, err
 }
 
 func readLockTimeout(ctx context.Context, db driver.DatabaseDriver) (string, error) {
@@ -192,7 +204,7 @@ func Test_store_Claim(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, claimed)
 
-				got := readKey(ctx, t, testDB, p.Scope)
+				got := readKey(ctx, t, testDB, p.Scope, "key-1")
 				assert.True(t, got.ExpiresAt.Equal(p.ExpiresAt))
 				got.ExpiresAt = time.Time{}
 				assert.Equal(t, storedKey{
@@ -211,7 +223,7 @@ func Test_store_Claim(t *testing.T) {
 				claimed, err := o.Claim(ctx, first)
 				require.NoError(t, err)
 				require.True(t, claimed)
-				before := readKey(ctx, t, o.db, first.Scope)
+				before := readKey(ctx, t, o.db, first.Scope, "key-1")
 				_, err = driver.New(ctx, o.db).Exec(ctx, "RESET lock_timeout")
 				require.NoError(t, err)
 				timeout, err := readLockTimeout(ctx, o.db)
@@ -220,7 +232,7 @@ func Test_store_Claim(t *testing.T) {
 				claimed, err = o.Claim(ctx, newClaimParams(first.Scope, newFingerprint(0xB3)))
 				require.NoError(t, err)
 				assert.False(t, claimed)
-				assert.Equal(t, before, readKey(ctx, t, o.db, first.Scope))
+				assert.Equal(t, before, readKey(ctx, t, o.db, first.Scope, "key-1"))
 				restored, err := readLockTimeout(ctx, o.db)
 				require.NoError(t, err)
 				assert.Equal(t, timeout, restored)
@@ -234,6 +246,29 @@ func Test_store_Claim(t *testing.T) {
 				{Name: "ResetClaimLockTimeout", Status: "success"},
 			}
 			assert.Equal(t, append(claim, claim...), o.queries)
+		})
+
+		t.Run("先の claim が確定すると、待っていた claim は false を返し、保存済みの結果を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			first := newClaimParams("test-scope-claim-after-commit", newFingerprint(0xC1))
+			claimed, rec := claimWhileHeld(t, s, first, newFingerprint(0xC2), nil)
+			assert.False(t, claimed)
+			assert.Equal(t, &idempotencybndry.Record{
+				Status: idempotencybndry.StatusCompleted, ResponseStatus: new(int32(201)),
+				ResponsePayload: []byte("first"), Fingerprint: first.Fingerprint,
+			}, rec)
+		})
+
+		t.Run("先の claim が取り消されると、待っていた claim は true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			first := newClaimParams("test-scope-claim-after-rollback", newFingerprint(0xC3))
+			claimed, rec := claimWhileHeld(t, s, first, newFingerprint(0xC4), errHolderRollback)
+			assert.True(t, claimed)
+			assert.Equal(t, &idempotencybndry.Record{
+				Status: idempotencybndry.StatusClaimed, Fingerprint: newFingerprint(0xC4),
+			}, rec)
 		})
 
 		t.Run("sqlc の書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
@@ -473,11 +508,17 @@ func assertClaimLockContentionTimeout(t *testing.T, s *store, testDB driver.Data
 		return
 	}
 
-	// 接続を 1 本にして、時間切れの後に同じ接続を使う次の利用者へ、3 秒の上限が残らないことも見る。
-	contender := newObservedStore(t, func(l *config.Loader) { l.DBConnection.MaxConns = 1 })
-	before, err := readLockTimeout(context.Background(), contender.db)
+	// 接続の既定の上限を期限より長くし、Claim が自分の上限を設定しなければ期限切れになるようにする。
+	// 接続を 1 本にして、時間切れの後に同じ接続を使う次の利用者へ、その上限が残らないことも見る。
+	contender := newObservedStore(t, func(l *config.Loader) {
+		l.DBConnection.MaxConns = 1
+		l.Database.LockTimeout = time.Minute
+	})
+	before, err := readSession(context.Background(), contender.db)
 	require.NoError(t, err)
-	contenderErr := contender.txm.Do(context.Background(), func(ctx context.Context) error {
+	contenderCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	contenderErr := contender.txm.Do(contenderCtx, func(ctx context.Context) error {
 		_, err := contender.Claim(ctx, params)
 		return err
 	})
@@ -486,7 +527,7 @@ func assertClaimLockContentionTimeout(t *testing.T, s *store, testDB driver.Data
 		{Name: "SetClaimLockTimeout", Status: "success"},
 		{Name: "ClaimIdempotencyKey", Status: "error", ErrorClass: "timeout"},
 	}, contender.queries)
-	after, err := readLockTimeout(context.Background(), contender.db)
+	after, err := readSession(context.Background(), contender.db)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 
@@ -494,38 +535,98 @@ func assertClaimLockContentionTimeout(t *testing.T, s *store, testDB driver.Data
 	require.ErrorIs(t, <-holderDone, errHolderRollback)
 }
 
+// claimWhileHeld は、first を claim して完了した tx を、同じキーの claim が待ち始めるまで保ってから
+// outcome で終え、待っていた claim の返り値と、その tx から見える記録を返します。
+func claimWhileHeld(
+	t *testing.T, s *store, first idempotencybndry.ClaimParams, waiterFingerprint []byte, outcome error,
+) (bool, *idempotencybndry.Record) {
+	t.Helper()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	txm := driver.NewTransactionManager(s.db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	t.Cleanup(func() {
+		_, err := s.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", first.Scope)
+		require.NoError(t, err)
+	})
+	second := first
+	second.Fingerprint = waiterFingerprint
+	pid, ended := make(chan int, 1), make(chan struct{})
+	var (
+		claimed   bool
+		rec       *idempotencybndry.Record
+		waiterErr error
+	)
+	waiter := func() {
+		defer close(ended)
+		waiterErr = txm.Do(context.Background(), func(ctx context.Context) error {
+			if err := testkit.SendBackendPID(ctx, driver.New(ctx, s.db), pid); err != nil {
+				return err
+			}
+			var err error
+			if claimed, err = s.Claim(ctx, second); err != nil {
+				return err
+			}
+			rec, err = s.Get(ctx, second.Scope, second.Key)
+			return err
+		})
+	}
+
+	started := false
+	holderErr := txm.Do(context.Background(), func(ctx context.Context) error {
+		if _, err := s.Claim(ctx, first); err != nil {
+			return err
+		}
+		if err := s.Complete(ctx, idempotencybndry.CompleteParams{
+			Scope: first.Scope, Key: first.Key, ResponseStatus: 201, ResponsePayload: []byte("first"),
+		}); err != nil {
+			return err
+		}
+		started = true
+		go waiter()
+		if err := testkit.WaitUntilBlocked(ctx, driver.New(ctx, s.db), pid, ended); err != nil {
+			return err
+		}
+		return outcome
+	})
+	if started {
+		<-ended
+	}
+	require.ErrorIs(t, holderErr, outcome)
+	require.NoError(t, waiterErr)
+	return claimed, rec
+}
+
 // assertClaimedWithSQLC は、冪等性キーと、sqlc の文で書いた採番の行が、1 つの tx に入ることを確かめます。
-// 行の xmin が同じなら、間に savepoint も別の tx もありません。Complete は冪等性キーの行の xmin を
-// 置き換えるため、Claim の分は Complete の前に比べます。
+// savepoint の中で書いた行の xmin は、tx の番号と一致しません。Complete は冪等性キーの行の xmin を
+// 置き換えるため、Claim の分は Complete の前に数えます。
 func assertClaimedWithSQLC(t *testing.T, s *store) {
 	t.Helper()
 
 	const id = "test-scope-claim-with-sqlc"
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 	txm := driver.NewTransactionManager(s.db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
-	t.Cleanup(func() {
-		_, err := s.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", id)
-		require.NoError(t, err)
-		_, err = s.db.Exec(context.Background(), "DELETE FROM realtime_stream_sequences WHERE stream_id = $1", id)
-		require.NoError(t, err)
-	})
-	const countSameTx = `SELECT count(*) FROM idempotency_keys i JOIN realtime_stream_sequences r ON r.stream_id = i.scope
-		WHERE i.scope = $1 AND i.xmin = r.xmin`
-	var claimedInSameTx int
+	for _, stmt := range []string{
+		"DELETE FROM idempotency_keys WHERE scope = $1", "DELETE FROM realtime_stream_sequences WHERE stream_id = $1",
+	} {
+		t.Cleanup(func() {
+			_, err := s.db.Exec(context.Background(), stmt, id)
+			require.NoError(t, err)
+		})
+	}
+	const countOwnRows = `SELECT
+		(SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)
+		+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)`
+	var afterClaim, afterComplete int
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
-			if _, err := s.Claim(ctx, newClaimParams(id, newFingerprint(0xB6))); err != nil {
-				return err
-			}
-			if _, err := gen.New(driver.New(ctx, s.db)).AllocateStreamSequence(ctx, id); err != nil {
-				return err
-			}
-			if err := driver.New(ctx, s.db).QueryRow(ctx, countSameTx, id).Scan(&claimedInSameTx); err != nil {
-				return err
-			}
-			if err := s.Complete(ctx, idempotencybndry.CompleteParams{Scope: id, Key: "key-1", ResponseStatus: 201}); err != nil {
-				return err
-			}
+			db := driver.New(ctx, s.db)
+			_, err := s.Claim(ctx, newClaimParams(id, newFingerprint(0xB6)))
+			require.NoError(t, err)
+			_, err = gen.New(db).AllocateStreamSequence(ctx, id)
+			require.NoError(t, err)
+			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&afterClaim))
+			require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: id, Key: "key-1", ResponseStatus: 201}))
+			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&afterComplete))
 			return outcome
 		})
 	}
@@ -545,10 +646,8 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 	keys, streams = count()
 	assert.Equal(t, 1, keys)
 	assert.Equal(t, 1, streams)
-	assert.Equal(t, 1, claimedInSameTx)
-	var completedInSameTx int
-	require.NoError(t, s.db.QueryRow(context.Background(), countSameTx, id).Scan(&completedInSameTx))
-	assert.Equal(t, 1, completedInSameTx)
+	assert.Equal(t, 2, afterClaim)
+	assert.Equal(t, 2, afterComplete)
 }
 
 // waitForAdvisoryLockWait は、指定キーの advisory lock 待ち（granted=false）が pg_locks に
@@ -587,6 +686,39 @@ func Test_store_Get(t *testing.T) {
 				require.NoError(t, err)
 				assert.Nil(t, rec)
 			})
+		})
+
+		t.Run("同じ scope の別のキーとは区別する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				first := newClaimParams("test-scope-get-keys", newFingerprint(0xC5))
+				second := first
+				second.Key, second.Fingerprint = "key-2", newFingerprint(0xC6)
+				for _, p := range []idempotencybndry.ClaimParams{first, second} {
+					_, err := s.Claim(ctx, p)
+					require.NoError(t, err)
+				}
+
+				rec, err := s.Get(ctx, second.Scope, second.Key)
+				require.NoError(t, err)
+				require.NotNil(t, rec)
+				assert.Equal(t, second.Fingerprint, rec.Fingerprint)
+				rec, err = s.Get(ctx, second.Scope, "key-3")
+				require.NoError(t, err)
+				assert.Nil(t, rec)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送り、行が無くても成功として計測に残す", func(t *testing.T) {
+			t.Parallel()
+
+			o := newObservedStore(t)
+			require.NoError(t, o.txm.Do(context.Background(), func(ctx context.Context) error {
+				_, err := o.Get(ctx, "test-scope-observed", "key-1")
+				return err
+			}))
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "GetIdempotencyKey", Status: "success"}}, o.queries)
 		})
 
 		t.Run("claim済みのキーはclaimed状態で結果未保存の記録を返す", func(t *testing.T) {
@@ -695,7 +827,7 @@ func Test_store_Complete(t *testing.T) {
 			})
 		})
 
-		t.Run("別の scope の同じキーには触れない", func(t *testing.T) {
+		t.Run("別の scope の同じキーと、同じ scope の別のキーには触れない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -704,13 +836,19 @@ func Test_store_Complete(t *testing.T) {
 					_, err := s.Claim(ctx, newClaimParams(scope, newFingerprint(0xB7)))
 					require.NoError(t, err)
 				}
-				before := readKey(ctx, t, testDB, other)
+				sibling := newClaimParams(mine, newFingerprint(0xC7))
+				sibling.Key = "key-2"
+				_, err := s.Claim(ctx, sibling)
+				require.NoError(t, err)
+				before, siblingBefore := readKey(ctx, t, testDB, other, "key-1"), readKey(ctx, t, testDB, mine, "key-2")
 
 				require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{
 					Scope: mine, Key: "key-1", ResponseStatus: 201, ResponsePayload: []byte(`{}`),
 				}))
 
-				assert.Equal(t, before, readKey(ctx, t, testDB, other))
+				assert.Equal(t, "completed", readKey(ctx, t, testDB, mine, "key-1").Status)
+				assert.Equal(t, before, readKey(ctx, t, testDB, other, "key-1"))
+				assert.Equal(t, siblingBefore, readKey(ctx, t, testDB, mine, "key-2"))
 				rec, err := s.Get(ctx, other, "key-1")
 				require.NoError(t, err)
 				require.NotNil(t, rec)
@@ -740,23 +878,19 @@ func Test_store_Complete(t *testing.T) {
 			})
 		})
 
-		t.Run("参照も完了も、1 つの文を決まった名前で計測に残す", func(t *testing.T) {
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
 			t.Parallel()
 
 			o := newObservedStore(t)
 			err := o.txm.Do(context.Background(), func(ctx context.Context) error {
-				_, err := o.Get(ctx, "test-scope-observed", "key-1")
+				_, err := o.Claim(ctx, newClaimParams("test-scope-observed", newFingerprint(0xC8)))
 				require.NoError(t, err)
-				_, err = o.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
-				require.NoError(t, err)
-				return o.Complete(ctx, idempotencybndry.CompleteParams{Scope: "test-scope-observed", Key: "key-1"})
+				o.queries = nil
+				require.NoError(t, o.Complete(ctx, idempotencybndry.CompleteParams{Scope: "test-scope-observed", Key: "key-1"}))
+				return errSubjectRollback
 			})
-			require.ErrorIs(t, err, apperror.ErrInternal)
-			assert.Equal(t, []testkit.ObservedQuery{
-				{Name: "GetIdempotencyKey", Status: "success"},
-				{Name: "DeleteExpiredIdempotencyKeys", Status: "success"},
-				{Name: "CompleteIdempotencyKey", Status: "success"},
-			}, o.queries)
+			require.ErrorIs(t, err, errSubjectRollback)
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "CompleteIdempotencyKey", Status: "success"}}, o.queries)
 		})
 	})
 
@@ -774,7 +908,7 @@ func Test_store_Complete(t *testing.T) {
 					Scope: scope, Key: "key-1", ResponseStatus: 500, ResponsePayload: []byte(`{"v":2,"w":3}`),
 				})
 				require.ErrorIs(t, err, apperror.ErrInternal)
-				assert.Equal(t, before, readKey(ctx, t, testDB, scope))
+				assert.Equal(t, before, readKey(ctx, t, testDB, scope, "key-1"))
 			})
 		})
 
@@ -816,7 +950,7 @@ func completeWith(ctx context.Context, t *testing.T, s *store, scope string, pay
 	rec, err := s.Get(ctx, scope, "key-1")
 	require.NoError(t, err)
 	require.NotNil(t, rec)
-	return readKey(ctx, t, s.db, scope), rec.ResponsePayload
+	return readKey(ctx, t, s.db, scope, "key-1"), rec.ResponsePayload
 }
 
 func Test_store_DeleteExpired(t *testing.T) {
@@ -909,7 +1043,18 @@ func Test_store_DeleteExpired(t *testing.T) {
 			})
 		})
 
-		t.Run("期限の古い順に上限まで削除し、期限が cutoff と同じ行は残す", func(t *testing.T) {
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			o := newObservedStore(t)
+			require.NoError(t, o.txm.Do(context.Background(), func(ctx context.Context) error {
+				_, err := o.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
+				return err
+			}))
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "DeleteExpiredIdempotencyKeys", Status: "success"}}, o.queries)
+		})
+
+		t.Run("完了したかによらず、期限の古い順に上限まで削除し、期限が cutoff と同じ行は残す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -919,6 +1064,7 @@ func Test_store_DeleteExpired(t *testing.T) {
 				insertExpiring(ctx, t, s, older, cutoff.Add(-time.Hour))
 				insertExpiring(ctx, t, s, oldest, cutoff.Add(-2*time.Hour))
 				insertExpiring(ctx, t, s, same, cutoff)
+				require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: oldest, Key: "key-1", ResponseStatus: 201}))
 
 				assertDeletes(ctx, t, s, cutoff, 0, 0, oldest, older, same)
 				assertDeletes(ctx, t, s, cutoff, 1, 1, older, same)

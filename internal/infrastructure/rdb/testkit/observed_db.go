@@ -19,10 +19,14 @@ type ObservedQuery struct {
 	ErrorClass string
 }
 
+// unnamedQuery は、名前の無い文に計測が付ける名前です。
+const unnamedQuery = "unknown"
+
 type queryObserver func(ObservedQuery)
 
 // NewObservedTestDB は、query_name の付いた文が終わるたびに observe を呼ぶ、専用の接続の DB を作ります。
 // observe は文を実行した goroutine で、呼び出し元へ結果が返る前に呼ばれます。
+// 文を並行して実行するときは、observe の側で同期してください。
 // WithinTx は共有の接続を使うため、トランザクションは返した DB から driver.NewTransactionManager で始めてください。
 func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver {
 	t.Helper()
@@ -43,7 +47,7 @@ func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(
 }
 
 func (o queryObserver) Observe(_ context.Context, attrs driver.QueryAttrs) {
-	if attrs.QueryName == "" {
+	if attrs.QueryName == unnamedQuery {
 		return
 	}
 	o(ObservedQuery{Name: attrs.QueryName, Status: attrs.Status, ErrorClass: attrs.ErrorClass})

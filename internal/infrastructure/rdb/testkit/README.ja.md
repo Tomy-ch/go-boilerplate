@@ -107,12 +107,14 @@ func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(
 ```
 
 専用の接続を持つ `DatabaseDriver` を作り、`query_name` の付いた文が終わるたびに、終わった順に `observe` を呼びます。
-`ObservedQuery` は、クエリの計測が記録する名前・結果・エラーの分類を持ちます。メソッドがどの文を送るか、ある文が
+`ObservedQuery` は、クエリの計測が記録する名前・結果・エラーの分類を持ちます。計測での名前が
+`unknown` になる文（`BEGIN` や `COMMIT` を含む）は渡しません。メソッドがどの文を送るか、ある文が
 失敗したあとに次の文を送らないかを確かめるときに使います。
 
 `observe` は、メソッドが文の結果を受け取る前に動くので、2 つの文の間でコンテキストを取り消せます。`edits` は設定を
 変えます。たとえば、接続を 1 本に絞れます。`WithinTx` は共有の接続を使うので、トランザクションは、返された driver に
-`driver.NewTransactionManager` を使って始めてください。
+`driver.NewTransactionManager` を使って始めてください。文を並行して実行すると、`observe` は複数の goroutine から
+呼ばれます。受け取る側で同期し、順序には頼らないでください。
 
 ## トランザクション実行
 

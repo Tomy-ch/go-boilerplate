@@ -88,7 +88,7 @@ func (s *store) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool
 		return false, pgerror.NormalizeError(err)
 	}
 
-	// claim が失敗した tx は abort していて後続の文を受け付けないため、失敗時は戻さない（呼び出し側が rollback する）。
+	// claim が失敗したときは戻さず、呼び出し側の rollback に任せる（PostgreSQL が拒んだ tx は後続の文を受け付けない）。
 	err = driver.Gorm(driver.WithQueryName(ctx, "ResetClaimLockTimeout"), s.db).Exec(resetClaimLockTimeoutSQL).Error
 	if err != nil {
 		return false, pgerror.NormalizeError(err)

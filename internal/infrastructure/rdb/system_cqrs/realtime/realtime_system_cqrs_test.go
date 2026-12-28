@@ -103,6 +103,16 @@ func Test_allocator_Allocate(t *testing.T) {
 			})
 		})
 
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeAllocator(t, func(ctx context.Context, a *allocator) error {
+				_, err := a.Allocate(ctx, "stream-allocate-observed")
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "AllocateStreamSequence", Status: "success"}}, queries)
+		})
+
 		t.Run("sqlc の書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
 			t.Parallel()
 
@@ -123,7 +133,7 @@ func Test_allocator_Allocate(t *testing.T) {
 }
 
 // assertAllocatedWithSQLC は、採番と、sqlc の文で書いた冪等性キーの行が、1 つの tx に入ることを確かめます。
-// 行の xmin が同じなら、間に savepoint も別の tx もありません。
+// savepoint の中で書いた行の xmin は、tx の番号と一致しません。
 func assertAllocatedWithSQLC(t *testing.T) {
 	t.Helper()
 
@@ -133,39 +143,61 @@ func assertAllocatedWithSQLC(t *testing.T) {
 		_, err := a.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", id)
 		require.NoError(t, err)
 	})
+	var ownRows int
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
+			db := driver.New(ctx, a.db)
 			if _, err := a.Allocate(ctx, id); err != nil {
 				return err
 			}
-			if _, err := gen.New(driver.New(ctx, a.db)).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
+			if _, err := gen.New(db).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
 				Scope: id, IdempotencyKey: "key-1", RequestMethod: "POST", RequestPath: "/",
 				RequestFingerprint: []byte("fingerprint"), ExpiresAt: time.Now().Add(time.Hour),
 			}); err != nil {
 				return err
 			}
+			if err := db.QueryRow(ctx, `SELECT
+				(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)
+				+ (SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)`, id,
+			).Scan(&ownRows); err != nil {
+				return err
+			}
 			return outcome
 		})
 	}
-	count := func() (streams, keys, sameTx int) {
+	count := func() (streams, keys int) {
 		require.NoError(t, a.db.QueryRow(context.Background(), `SELECT
 			(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1),
-			(SELECT count(*) FROM idempotency_keys WHERE scope = $1),
-			(SELECT count(*) FROM realtime_stream_sequences r JOIN idempotency_keys i ON i.scope = r.stream_id
-				WHERE r.stream_id = $1 AND r.xmin = i.xmin)`, id).Scan(&streams, &keys, &sameTx))
-		return streams, keys, sameTx
+			(SELECT count(*) FROM idempotency_keys WHERE scope = $1)`, id).Scan(&streams, &keys))
+		return streams, keys
 	}
 
 	require.ErrorIs(t, write(errHolderRollback), errHolderRollback)
-	streams, keys, _ := count()
+	streams, keys := count()
 	assert.Zero(t, streams)
 	assert.Zero(t, keys)
 
 	require.NoError(t, write(nil))
-	streams, keys, sameTx := count()
+	streams, keys = count()
 	assert.Equal(t, 1, streams)
 	assert.Equal(t, 1, keys)
-	assert.Equal(t, 1, sameTx)
+	assert.Equal(t, 2, ownRows)
+}
+
+// observeAllocator は、取り消す tx の中で call を呼び、送った文を返します。
+func observeAllocator(t *testing.T, call func(context.Context, *allocator) error) []testkit.ObservedQuery {
+	t.Helper()
+
+	var queries []testkit.ObservedQuery
+	db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	err := txm.Do(context.Background(), func(ctx context.Context) error {
+		require.NoError(t, call(ctx, &allocator{tracer: observability.NewMockInfraLayerTracer(t), db: db}))
+		return errHolderRollback
+	})
+	require.ErrorIs(t, err, errHolderRollback)
+	return queries
 }
 
 func Test_allocator_Current(t *testing.T) {
@@ -204,29 +236,14 @@ func Test_allocator_Current(t *testing.T) {
 			})
 		})
 
-		t.Run("採番も参照も 1 つの文で、未採番でも成功として計測に残す", func(t *testing.T) {
+		t.Run("1 つの文を決まった名前で送り、未採番でも成功として計測に残す", func(t *testing.T) {
 			t.Parallel()
 
-			var queries []testkit.ObservedQuery
-			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
-			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
-			observed := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
-
-			err := observed.Do(context.Background(), func(ctx context.Context) error {
-				a := &allocator{tracer: observability.NewMockInfraLayerTracer(t), db: db}
-				if _, _, err := a.Current(ctx, "stream-observed"); err != nil {
-					return err
-				}
-				if _, err := a.Allocate(ctx, "stream-observed"); err != nil {
-					return err
-				}
-				return errHolderRollback
+			queries := observeAllocator(t, func(ctx context.Context, a *allocator) error {
+				_, _, err := a.Current(ctx, "stream-current-observed")
+				return err
 			})
-			require.ErrorIs(t, err, errHolderRollback)
-			assert.Equal(t, []testkit.ObservedQuery{
-				{Name: "CurrentStreamSequence", Status: "success"},
-				{Name: "AllocateStreamSequence", Status: "success"},
-			}, queries)
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "CurrentStreamSequence", Status: "success"}}, queries)
 		})
 	})
 
