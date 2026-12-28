@@ -2126,15 +2126,17 @@ func Test_repository_UpdateStock(t *testing.T) {
 					ptr.To(base),
 				)
 
-				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $2 WHERE id = $3",
-					testCreatedAt, testCreatedAt.Add(time.Hour), untouchedID)
-				require.NoError(t, err)
-
-				before := productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at")
-
 				entity, err := repo.LockByID(ctx, mustParse(t, untouchedID))
 				require.NoError(t, err)
 				require.NoError(t, entity.AdjustStock(1))
+
+				// 公開中かつ廃番の行はエンティティへ復元できないので、読んだ後に、NULL にできる列をすべて埋める。
+				_, err = drv.Exec(ctx,
+					"UPDATE products SET created_at = $1, updated_at = $2, discontinued_at = $2, stock_warning_threshold = 7 WHERE id = $3",
+					testCreatedAt, testCreatedAt.Add(time.Hour), untouchedID)
+				require.NoError(t, err)
+				before := productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at")
+
 				_, err = repo.UpdateStock(ctx, entity)
 				require.NoError(t, err)
 
