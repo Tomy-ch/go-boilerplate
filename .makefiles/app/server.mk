@@ -91,6 +91,8 @@ APP_LOG_TAIL ?= 50
 # compose の失敗メッセージは "container ... is unhealthy" までしか言わないので、次に読むログをここで
 # 出す。$$APP_PROJECT は直前の $(COMPOSE_APP) が同じシェルで eval した値。
 app-up: require-db-owner
+	@# Linux では、コンテナが先に作った tmp/ が root 所有になり、停止後もホストから書けないまま残る。
+	@mkdir -p tmp
 	@$(COMPOSE_APP) up -d --wait $(APP_SERVICES) || { \
 		echo "❌ API の起動に失敗しました。api_server のログ末尾 $(APP_LOG_TAIL) 行:"; \
 		$(COMPOSE_APP) logs --no-log-prefix --tail=$(APP_LOG_TAIL) api_server; \

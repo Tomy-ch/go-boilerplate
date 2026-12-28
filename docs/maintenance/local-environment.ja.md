@@ -194,8 +194,9 @@ docker compose -p gobp-shared exec garage /garage -c /etc/garage.toml meta snaps
 
 `api_server` の dev target は `CMD ["air", "-c", ".air.toml"]`。[`.air.toml`](../../.air.toml) が
 `internal` / `cmd` / `pkg` 配下の `.go` 変更を監視し、`go build`（`-gcflags='all=-N -l'` でデバッグ情報を保持）
-→ `tmp/main` を生成 → **delve**（`dlv --listen=:2345 --headless … exec --continue`）で `serve` を起動する。
+→ `tmp/air/main` を生成 → **delve**（`dlv --listen=:2345 --headless … exec --continue`）で `serve` を起動する。
 ソース保存で自動再ビルド・再起動され、公開された dlv ポート（`2345+N`）に IDE のリモートデバッガをアタッチできる。
+コンテナを止めると `tmp/air/` は消える。`tmp/` 配下のほかのものは残る。
 
 air は中のアプリが死んでもコンテナを生かしたままにするため、コンテナが存在することは API が
 上がっていることを何も意味しない。`api_server` の healthcheck はそのためにある。`make serve` は
