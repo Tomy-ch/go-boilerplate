@@ -26,8 +26,8 @@ type Client interface {
 	// 呼び出し側の分岐は raw status ではなく返り値の apperror sentinel で行います。
 	Do(ctx context.Context, req *Request) (*Response, error)
 
-	// RecordInvalidResponse は、2xx で受け取った本文を呼び出し側が使えなかったことを計上します。
-	// 1 回の Do につき多くて 1 回呼びます。
+	// RecordInvalidResponse は、Do がエラーなしで返した応答の本文を、呼び出し側が使えなかったことを計上します。
+	// downstream には、その Do に渡した Request と同じものを渡します。1 回の Do につき多くて 1 回呼びます。
 	RecordInvalidResponse(ctx context.Context, downstream Downstream)
 }
 
