@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,8 @@ import (
 const (
 	// initialTag は、初期化後に唯一残るタグ。
 	initialTag = "v0.0.0"
+	// gitHubHost は、初期化してよいリポジトリの在るホスト。
+	gitHubHost = "github.com"
 	// defaultBranch は、初期化後のデフォルトブランチ。
 	defaultBranch = "production"
 	// releaseNoteDir は、リリースノートの置き場所。
@@ -50,6 +53,8 @@ const (
 var (
 	// managedBranches は、初期化時に用意するブランチ。
 	managedBranches = []string{"develop", "staging", defaultBranch}
+	// gitHubGitHosts は、git の push 先にしてよいホスト。ssh.github.com は、443 番で ssh につなぐときの名前。
+	gitHubGitHosts = []string{gitHubHost, "ssh.github.com"}
 	// errInitialTagExists は、初期タグが既に在り初期化してはいけないことを表す。
 	errInitialTagExists = xerrors.New("があります。初期化を停止します")
 	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
@@ -74,6 +79,10 @@ var (
 	errOriginSplit = xerrors.New("❌ origin の読み取り先と push 先が、違うリポジトリです。" +
 		"git remote -v で確かめ、読み取り先は git remote set-url origin <URL>、" +
 		"push 先は git remote set-url --push origin <URL> でそろえてから、もう一度実行してください")
+	errHostUnreadable = xerrors.New("❌ origin の在るホストを確かめられません。何も変えずに止めました。" +
+		"gh repo view と git remote -v で原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
+	errHostNotGitHub = xerrors.New("❌ origin が github.com に在りません。何も変えずに止めました。" +
+		"初期化できるのは、github.com に在るリポジトリだけです")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -123,6 +132,10 @@ func execute(r runner, args []string) error {
 	case "preflight":
 		return runPreflight()
 	case "bootstrap":
+		if err := inspectHost(r); err != nil {
+			return err
+		}
+
 		if err := inspectOrigin(r); err != nil {
 			return err
 		}
@@ -218,7 +231,9 @@ func fullRefspec(ref string) string { return ref + ":" + ref }
 
 // defaultBranchStep は、GitHub 上のデフォルトブランチを移す手順を返します。
 func defaultBranchStep(repo string) step {
-	return step{name: "gh", args: []string{"api", "-X", "PATCH", "repos/" + repo, "-f", "default_branch=" + defaultBranch}}
+	return step{name: "gh", args: []string{
+		"api", "--hostname", gitHubHost, "-X", "PATCH", "repos/" + repo, "-f", "default_branch=" + defaultBranch,
+	}}
 }
 
 // isReleaseBranch は、初期化時に破棄してよいリリースブランチかを返します。
@@ -372,8 +387,8 @@ func inspectOriginURLs() error {
 
 	target := repositoryOf(strings.TrimSpace(fetchURL))
 
-	for _, url := range parseLines(pushURLs) {
-		if !strings.EqualFold(repositoryOf(url), target) {
+	for _, destination := range parseLines(pushURLs) {
+		if !strings.EqualFold(repositoryOf(destination), target) {
 			return errOriginSplit
 		}
 	}
@@ -385,9 +400,9 @@ func originURLs(options ...string) (string, error) {
 	return output("git", slices.Concat([]string{"remote", "get-url"}, options, []string{"origin"})...)
 }
 
-// repositoryOf は、url の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
-func repositoryOf(url string) string {
-	path := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
+// repositoryOf は、remote の URL の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
+func repositoryOf(address string) string {
+	path := strings.TrimSuffix(strings.TrimRight(address, "/"), ".git")
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == ':' })
 
 	return strings.Join(parts[max(0, len(parts)-ownerAndName):], "/")
@@ -545,6 +560,82 @@ func runBootstrap(r runner) error {
 	return moveDefaultBranch(r)
 }
 
+// inspectHost は、gh が見る origin か、git の push 先が github.com の外に在れば失敗する。
+func inspectHost(r runner) error {
+	viewed, err := r.output("gh", "repo", "view", "--json", "url", "-q", ".url")
+	if err != nil {
+		return errHostUnreadable
+	}
+
+	repository, err := url.Parse(strings.TrimSpace(viewed))
+	if err != nil {
+		return errHostUnreadable
+	}
+
+	if !strings.EqualFold(repository.Hostname(), gitHubHost) {
+		return errHostNotGitHub
+	}
+
+	pushURLs, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	for _, destination := range parseLines(pushURLs) {
+		host, err := hostOf(r, destination)
+		if err != nil {
+			return err
+		}
+
+		// 手元のパスには、ホストが無い。
+		if host != "" && !slices.Contains(gitHubGitHosts, strings.ToLower(host)) {
+			return errHostNotGitHub
+		}
+	}
+
+	return nil
+}
+
+// hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返す。
+// 失敗の文に destination を入れない。資格情報を含むことがある。
+func hostOf(r runner, destination string) (string, error) {
+	if strings.Contains(destination, "://") {
+		parsed, err := url.Parse(destination)
+		if err != nil {
+			return "", errHostUnreadable
+		}
+
+		if !strings.Contains(parsed.Scheme, "ssh") {
+			return parsed.Hostname(), nil
+		}
+
+		return sshHostOf(r, parsed.Hostname())
+	}
+
+	login, _, found := strings.Cut(destination, ":")
+	if !found || strings.Contains(login, "/") {
+		return "", nil
+	}
+
+	return sshHostOf(r, login[strings.LastIndex(login, "@")+1:])
+}
+
+// sshHostOf は、ssh の設定の別名 alias が指すホストを返す。別名でなければ alias をそのまま返す。
+func sshHostOf(r runner, alias string) (string, error) {
+	settings, err := r.output("ssh", "-G", "--", alias)
+	if err != nil {
+		return "", errHostUnreadable
+	}
+
+	for _, line := range parseLines(settings) {
+		if host, found := strings.CutPrefix(line, "hostname "); found {
+			return host, nil
+		}
+	}
+
+	return "", errHostUnreadable
+}
+
 // inspectOrigin は、履歴か名前のせいで push が拒まれると見込むブランチとタグが origin に在れば、名前を挙げて失敗する。
 func inspectOrigin(r runner) error {
 	// push の宛先は、読み取りの宛先と違うことも、複数あることもある。
@@ -555,8 +646,8 @@ func inspectOrigin(r runner) error {
 
 	blocking := make([]string, 0)
 
-	for _, url := range parseLines(urls) {
-		refs, err := r.output("git", "ls-remote", "--refs", url,
+	for _, destination := range parseLines(urls) {
+		refs, err := r.output("git", "ls-remote", "--refs", destination,
 			branchesPrefix+"*", tagsPrefix+initialTag, tagsPrefix+initialTag+"/*")
 		if err != nil {
 			// 元の失敗の文は URL を含み、URL は資格情報を含むことがある。
@@ -679,7 +770,7 @@ func moveDefaultBranch(r runner) error {
 		return err
 	}
 
-	if err := r.run(step{name: "git", args: []string{"fetch", "--prune"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", "--prune", "origin"}}); err != nil {
 		return err
 	}
 
