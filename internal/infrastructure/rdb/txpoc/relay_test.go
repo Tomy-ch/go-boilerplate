@@ -274,6 +274,19 @@ func TestRelay_track(t *testing.T) {
 			r.track(a)
 			assert.Contains(t, r.conns, a)
 		})
+
+		t.Run("止めた後に来た接続は、覚えずにその場で閉じる", func(t *testing.T) {
+			t.Parallel()
+			r := &Relay{conns: map[net.Conn]struct{}{}, closed: true}
+			a, b := net.Pipe()
+			defer func() { _ = b.Close() }()
+
+			r.track(a)
+
+			assert.NotContains(t, r.conns, a)
+			_, err := b.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF)
+		})
 	})
 }
 
