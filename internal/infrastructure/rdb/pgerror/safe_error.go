@@ -78,23 +78,22 @@ func (e *safeError) As(target any) bool {
 }
 
 // safeText は、規則に当たらないエラーと、型のある nil のように文を作れないエラーを、型の名前だけの文にします。
-func safeText(err error) (text string) {
-	unknown := fmt.Sprintf("database driver error (%T)", err)
-	defer func() {
-		if recover() != nil {
-			text = unknown
-		}
-	}()
+func safeText(err error) string {
 	rules := []func(error) (string, bool){
 		rebuiltText, connectText, serverText, scanText, sqlScanText, encodeText, fixedText,
 		httpclient.SafeTransportText, adapterText,
 	}
-	for _, rule := range rules {
-		if text, ok := rule(err); ok {
-			return text
+	text := fmt.Sprintf("database driver error (%T)", err)
+	func() {
+		defer func() { _ = recover() }()
+		for _, rule := range rules {
+			if known, ok := rule(err); ok {
+				text = known
+				return
+			}
 		}
-	}
-	return unknown
+	}()
+	return text
 }
 
 func rebuiltText(err error) (string, bool) {

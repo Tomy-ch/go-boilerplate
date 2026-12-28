@@ -1190,13 +1190,12 @@ func Test_panicField(t *testing.T) {
 			t.Parallel()
 
 			var p any
-			func() {
+			func(divisor int) {
 				defer func() { p = recover() }()
-				var values []int
-				_ = values[len(values)]
-			}()
+				_ = 1 / divisor
+			}(0)
 
-			assert.Equal(t, "runtime error: index out of range [0] with length 0", logged(t, p)["panic"])
+			assert.Equal(t, "runtime error: integer divide by zero", logged(t, p)["panic"])
 		})
 
 		t.Run("エラーでない値は変えない", func(t *testing.T) {
