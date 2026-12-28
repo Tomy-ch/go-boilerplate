@@ -39,6 +39,23 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("IDの一覧が空でもnilでも誰も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertPurchaseForUser(ctx, t, drv, mustParse(t, seedUserID), "dd000000-0000-4000-8000-000000000004")
+
+				forEmpty, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{})
+				require.NoError(t, err)
+				forNil, err := repo.FindUserIDsWithPurchases(ctx, nil)
+				require.NoError(t, err)
+
+				assert.Empty(t, forEmpty)
+				assert.Empty(t, forNil)
+			})
+		})
+
 		t.Run("購入を持つユーザーIDだけを返す", func(t *testing.T) {
 			t.Parallel()
 

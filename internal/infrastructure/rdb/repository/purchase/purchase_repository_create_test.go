@@ -3,12 +3,12 @@ package purchase
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -39,7 +39,6 @@ func insertProductRow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid
 	require.NoError(t, err)
 }
 
-// insertPurchaseRow は、purchases へ 1 行挿入します。列構成を持つのはこの 1 箇所だけです。
 func insertPurchaseRow(ctx context.Context, t *testing.T, db driver.DBTX, row purchaseRow) {
 	t.Helper()
 	_, err := db.Exec(ctx,
@@ -107,6 +106,53 @@ func Test_repository_Create(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("クーポンを使った購入の全部の列を書き、日時はDBの時刻にする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID, stock := insertPurchasableProduct(ctx, t, drv, "f4000000-0000-4000-8000-000000000011")
+				couponID := mustParse(t, "ec000000-0000-4000-8000-000000000001")
+				insertCoupon(ctx, t, drv, couponID)
+				entity := newPurchaseToCreate(t, "create-columns", productID, stock)
+				require.NoError(t, entity.ApplyCoupon(couponID, 1000))
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				now := readDBNow(ctx, t, drv)
+				assert.Equal(t, storedPurchase{
+					Code:           "create-columns",
+					UserID:         mustParse(t, seedUserID),
+					StatusID:       mustParse(t, seedUnprocessedSID),
+					SubtotalAmount: int64(entity.SubtotalAmount()),
+					TaxAmount:      int64(entity.TaxAmount()),
+					ShippingFee:    int64(entity.ShippingFee()),
+					TotalAmount:    int64(entity.TotalAmount()),
+					OrderedAt:      now,
+					CreatedAt:      now,
+					UpdatedAt:      now,
+					CouponID:       &couponID,
+					DiscountAmount: 1000,
+				}, readStoredPurchase(ctx, t, drv, entity.ID()))
+			})
+		})
+
+		t.Run("クーポンを使わない購入はcoupon_idをNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID, stock := insertPurchasableProduct(ctx, t, drv, "f4000000-0000-4000-8000-000000000012")
+				entity := newPurchaseToCreate(t, "create-no-coupon", productID, stock)
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				got := readStoredPurchase(ctx, t, drv, entity.ID())
+				assert.Nil(t, got.CouponID)
+				assert.Zero(t, got.DiscountAmount)
+			})
+		})
+
 		t.Run("購入本体と明細を登録し、再読込で集約として復元できる", func(t *testing.T) {
 			t.Parallel()
 
@@ -130,6 +176,50 @@ func Test_repository_Create(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("状態のcodeをマスタから引けない場合はErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID, stock := insertPurchasableProduct(ctx, t, drv, "f4000000-0000-4000-8000-000000000013")
+				unassignStatusCode(ctx, t, drv, domainpurchase.StatusUnprocessed.Code())
+
+				err := repo.Create(ctx, newPurchaseToCreate(t, "create-no-status", productID, stock))
+
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			})
+		})
+
+		t.Run("明細の途中で失敗すると購入も先の明細も残らない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			// 2 件目は、存在しない商品の外部キー違反で失敗する。
+			existing, missing := mustParse(t, shippableProductIDs[0]), mustParse(t, "f4000000-0000-4000-8000-0000000000ff")
+			purchaseID := mustParse(t, "ea000000-0000-4000-8000-000000000001")
+			price, err := money.NewPrice(decimaltestkit.MustParse(t, "8"))
+			require.NoError(t, err)
+			entity, err := domainpurchase.New(
+				purchaseID, "create-half", mustParse(t, seedUserID),
+				[]domainpurchase.DetailInput{
+					{ID: mustParse(t, "eb000000-0000-4000-8000-000000000001"), ProductID: existing, Quantity: 1},
+					{ID: mustParse(t, "eb000000-0000-4000-8000-000000000002"), ProductID: missing, Quantity: 1},
+				},
+				[]domainpurchase.LockedProduct{
+					domainpurchase.NewLockedProduct(existing, price, 9, false), domainpurchase.NewLockedProduct(missing, price, 9, false),
+				},
+			)
+			require.NoError(t, err)
+
+			err = newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error { return repo.Create(ctx, entity) })
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			drv := driver.New(t.Context(), testDB)
+			assert.Zero(t, countRows(t.Context(), t, drv, "SELECT COUNT(*) FROM purchases WHERE id = $1", purchaseID))
+			assert.Zero(t, countRows(t.Context(), t, drv, "SELECT COUNT(*) FROM purchase_details WHERE purchase_id = $1", purchaseID))
+		})
 
 		t.Run("同じ購入コードを二重に登録すると衝突として返す", func(t *testing.T) {
 			t.Parallel()
@@ -181,15 +271,27 @@ func Test_repository_insertDetails(t *testing.T) {
 				// 購入本体だけを先に入れ、明細の登録は insertDetails 単体で行う。
 				insertPurchaseOnly(ctx, t, drv, entity)
 
-				require.NoError(t, repo.insertDetails(ctx, gen.New(drv), entity))
+				require.NoError(t, repo.insertDetails(ctx, entity))
 
-				rows, err := gen.New(drv).ListPurchaseDetailsByPurchaseID(ctx, entity.ID())
-				require.NoError(t, err)
-				require.Len(t, rows, 1)
-				assert.Equal(t, entity.ID(), rows[0].PurchaseDetails.PurchaseID)
-				assert.Equal(t, productID, rows[0].PurchaseDetails.ProductID)
-				assert.Equal(t, int32(2), rows[0].PurchaseDetails.Quantity)
-				assert.Equal(t, entity.Details()[0].ID(), rows[0].PurchaseDetails.ID)
+				var (
+					detailID, purchaseID, gotProductID uuid.UUID
+					quantity                           int
+					unitPrice                          string
+					createdAt, updatedAt               time.Time
+				)
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT id, purchase_id, product_id, quantity, unit_price::text, created_at, updated_at "+
+						"FROM purchase_details WHERE purchase_id = $1",
+					entity.ID(),
+				).Scan(&detailID, &purchaseID, &gotProductID, &quantity, &unitPrice, &createdAt, &updatedAt))
+				assert.Equal(t, entity.Details()[0].ID(), detailID)
+				assert.Equal(t, entity.ID(), purchaseID)
+				assert.Equal(t, productID, gotProductID)
+				assert.Equal(t, 2, quantity)
+				assert.Equal(t, "800", unitPrice)
+				now := readDBNow(ctx, t, drv)
+				assert.True(t, now.Equal(createdAt))
+				assert.True(t, now.Equal(updatedAt))
 			})
 		})
 	})
@@ -206,7 +308,7 @@ func Test_repository_insertDetails(t *testing.T) {
 				orphan := newPurchaseToCreate(t, "insert-details-orphan", productID, stock)
 
 				// 購入本体を登録せずに明細だけ入れる。
-				err := repo.insertDetails(ctx, gen.New(drv), orphan)
+				err := repo.insertDetails(ctx, orphan)
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
@@ -221,7 +323,7 @@ func Test_repository_insertDetails(t *testing.T) {
 				entity := newPurchaseToCreate(t, "insert-details-dup", productID, stock)
 				require.NoError(t, repo.Create(ctx, entity))
 
-				err := repo.insertDetails(ctx, gen.New(drv), entity)
+				err := repo.insertDetails(ctx, entity)
 
 				require.ErrorIs(t, err, apperror.ErrConflict)
 			})
