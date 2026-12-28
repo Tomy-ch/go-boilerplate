@@ -229,6 +229,9 @@ func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if !isHostNameOrIP(dbCfg.Host) {
 		return ErrInvalidDBHost
 	}
+	if dbCfg.User == "" {
+		return ErrInvalidDBUser
+	}
 	if dbCfg.Name == "" || strings.ContainsAny(dbCfg.Name, "/@=") {
 		return ErrInvalidDBName
 	}

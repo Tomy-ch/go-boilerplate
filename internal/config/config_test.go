@@ -879,6 +879,15 @@ func Test_validateDatabaseConfig(t *testing.T) {
 			})
 		})
 
+		t.Run("データベースのパスワードが空でも通る", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			cfg.Database.Password = ""
+
+			err := validateDatabaseConfig(cfg.Database)
+			require.NoError(t, err)
+		})
+
 		t.Run("ロック待ちの上限", func(t *testing.T) {
 			t.Parallel()
 
@@ -975,6 +984,15 @@ func Test_validateDatabaseConfig(t *testing.T) {
 				assert.NotContains(t, err.Error(), "db.invalid")
 				assert.NotContains(t, err.Error(), "5432")
 			})
+		})
+
+		t.Run("データベースのユーザー名が空の場合", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			cfg.Database.User = ""
+
+			err := validateDatabaseConfig(cfg.Database)
+			require.ErrorIs(t, err, ErrInvalidDBUser)
 		})
 
 		t.Run("無効なデータベース名", func(t *testing.T) {

@@ -104,8 +104,8 @@ PostgreSQL への接続には、アプリケーションもマイグレーショ
 |---|---|---|---|---|
 |DB_HOST|DBホスト|string|database|ホスト名か IP アドレス。括弧とポートは付けない。docker service名（環境ごとに変更）。Per-environment value — `local` は compose のサービス名、`ci` / `dast` は `localhost`。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_PORT|DBポート|int|5432|Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
-|DB_USER|ユーザー|string|postgres|シークレット管理推奨。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
-|DB_PASSWORD|パスワード|string|postgres-password|シークレット管理必須。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
+|DB_USER|ユーザー|string|postgres|空にはできない。シークレット管理推奨。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
+|DB_PASSWORD|パスワード|string|postgres-password|空のときは、ドライバーが PGPASSWORD かパスワードファイルの値で補う。シークレット管理必須。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_NAME|DB名|string|local|DB 名だけを書く（接続文字列は不可）。空の値と、"/"・"@"・"=" を含む値では起動に失敗する。シークレット管理推奨。Per-environment value — `local` は開発用、`ci` / `dast` はテスト用のデータベースを指す。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_SSL_MODE|SSL設定|string|disable|本番はrequire推奨。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_PING_TIMEOUT|接続確認タイムアウト|duration|5s|Per-environment value — `local` は DB が同一の compose サービスにあり、ping が遅いことは起動不全を意味するため、早く落として顕在化させる `5s`。`ci` / `dast` は 1 つのインスタンスへ多数のテストプロセスが同時にプールを張るため、順番待ちしているだけの接続を「DB が落ちている」と読み違えないよう、その競合を吸収するマージンとして意図的に置いた `30s`（他のタイムアウトから導出した値ではない）。`dev` 以降はネットワーク越しのマネージド DB で一時的な遅延がありうるため `10s`|

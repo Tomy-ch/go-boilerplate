@@ -125,6 +125,11 @@ var (
 		errInvalidConfig,
 		"invalid database host, DB_HOST must be a host name or an IP address without brackets or a port",
 	)
+	// ErrInvalidDBUser は、データベースのユーザー名が空であることを示すエラーです。
+	ErrInvalidDBUser = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database user, DB_USER must not be empty",
+	)
 	// ErrInvalidDBName は、データベース名が空か、'/'・'@'・'=' のどれかを含むことを示すエラーです。
 	ErrInvalidDBName = xerrors.Wrap(
 		errInvalidConfig,

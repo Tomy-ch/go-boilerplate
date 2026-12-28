@@ -104,8 +104,8 @@ The application and migrations both connect to PostgreSQL with pgx. The connecti
 |---|---|---|---|---|
 |DB_HOST|DB host|string|database|A host name or an IP address, without brackets or a port. docker service name (change per environment). Per-environment value — the compose service name in `local`, `localhost` in `ci` / `dast`. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PORT|DB port|int|5432|Injected at deploy time for `dev` / `stg` / `prd`|
-|DB_USER|User|string|postgres|Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
-|DB_PASSWORD|Password|string|postgres-password|Secret management required. Injected at deploy time for `dev` / `stg` / `prd`|
+|DB_USER|User|string|postgres|Must not be empty. Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
+|DB_PASSWORD|Password|string|postgres-password|When empty, the driver falls back to PGPASSWORD or a password file. Secret management required. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_NAME|DB name|string|local|Database name only, not a connection string: startup fails when the value is empty or contains "/", "@" or "=". Secret management recommended. Per-environment value — `local` uses the development database, and `ci` / `dast` the test database. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_SSL_MODE|SSL setting|string|disable|require recommended in production. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PING_TIMEOUT|Connection check timeout|duration|5s|Per-environment value — `5s` in local, where the database sits on the same compose service so a slow ping means a broken startup and failing fast surfaces it; `30s` in `ci` / `dast`, where many test processes create a pool against one instance at the same moment, so a connect that is merely queued behind the others must not be read as a database that is down — the value is a deliberate margin over that contention, not a budget derived from any other timeout; `10s` from `dev` onward, where a managed database is reached over the network and a transient delay is expected|
