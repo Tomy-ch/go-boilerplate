@@ -1,8 +1,18 @@
 package main
 
+import "slices"
+
 const readmeEN = ".github/workflows/README.md"
 
+const makeReadmeEN = ".makefiles/README.md"
+
+const setupReadmeEN = "scripts/setup/README.md"
+
 const readmeJA = ".github/workflows/README.ja.md"
+
+const makeReadmeJA = ".makefiles/README.ja.md"
+
+const setupReadmeJA = "scripts/setup/README.ja.md"
 
 const (
 	scanIssueReport = ".github/workflows/scan-issue-report.yaml"
@@ -25,9 +35,10 @@ type edits struct {
 type scanner struct {
 	label         string
 	commitSubject string
-	// presenceMarker が無ければ、撤去済みとみなしてその製品には手を付けない。
-	presenceMarker string
-	paths          []string
+	// paths は、製品のファイル。どれも無ければ、撤去済みとみなしてその製品には手を付けない。
+	paths []string
+	// toolPaths は、製品と一緒に消す、この道具と検証。残っていても、撤去済みかの判断には使わない。
+	toolPaths []string
 	// pinKeys は、撤去した後にどこからも参照されなくなったときだけ取り除く pin のキー。
 	pinKeys []string
 	// workflowEdits は、文書のほかに、残るファイルの書き換え。製品のコミットに含めるので、revert で一緒に戻る。
@@ -35,15 +46,17 @@ type scanner struct {
 	docEdits      []edits
 }
 
+// allPaths は、製品と一緒に消すパスをすべて返す。
+func (s scanner) allPaths() []string { return slices.Concat(s.paths, s.toolPaths) }
+
 // scanners は、撤去の対象を撤去する順で返す。2 製品をまとめて説明する文を持つ CodeQL は最後に置く。
 //
 //nolint:misspell // 本文の綴りのまま宣言する
 func scanners() []scanner {
 	return []scanner{
 		{
-			label:          "SonarQube Cloud",
-			commitSubject:  "CI: SonarQube Cloud のワークフローを撤去する",
-			presenceMarker: ".github/workflows/sonarqube.yaml",
+			label:         "SonarQube Cloud",
+			commitSubject: "CI: SonarQube Cloud のワークフローを撤去する",
 			paths: []string{
 				".github/workflows/sonarqube.yaml",
 				"sonar-project.properties",
@@ -90,13 +103,13 @@ func scanners() []scanner {
 			},
 		},
 		{
-			label:          "CodeQL",
-			commitSubject:  "CI: CodeQL のワークフローを撤去する",
-			presenceMarker: ".github/workflows/code-ql.yaml",
-			// 道具自身とその検証のワークフローも、最後の製品と一緒に消す。
+			label:         "CodeQL",
+			commitSubject: "CI: CodeQL のワークフローを撤去する",
 			paths: []string{
 				".github/workflows/code-ql.yaml",
 				".github/codeql",
+			},
+			toolPaths: []string{
 				".github/workflows/licensed-scanners-removal-check.yaml",
 				"scripts/setup/remove-licensed-scanners",
 			},
@@ -110,6 +123,26 @@ func scanners() []scanner {
 					},
 				},
 				{file: ".gitignore", blocks: []string{"/remove-licensed-scanners\n"}},
+				{
+					file: setupMake,
+					blocks: []string{
+						".PHONY: setup-remove-licensed-scanners ## 資格情報/課金を要するスキャナ2件を撤去し製品ごとにコミット\n",
+						"\n" +
+							"# 資格情報 / ライセンス費用を要するスキャナ 2 件の撤去。\n" +
+							"# 製品ごとに git commit を積む。\n" +
+							"# プレビューは DRY_RUN=1 を付ける（書き込みもコミットも行わない）。\n" +
+							"setup-remove-licensed-scanners:\n" +
+							"\t@$(SETUP_REMOVE_LICENSED_SCANNERS) $(SETUP_DRY_RUN_FLAG)\n",
+					},
+				},
+				{
+					file: setupTools,
+					blocks: []string{
+						"\n" +
+							"# git commit を積むため、ツールランナーを経由せずホストで走らせる。\n" +
+							"SETUP_REMOVE_LICENSED_SCANNERS = go run ./scripts/setup/remove-licensed-scanners\n",
+					},
+				},
 			},
 			docEdits: []edits{
 				{
@@ -143,6 +176,21 @@ func scanners() []scanner {
 					},
 				},
 				{
+					file: makeReadmeEN,
+					blocks: []string{
+						"| `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing " +
+							"once per product. | `DRY_RUN=1` reports what it would remove without writing. |\n",
+					},
+				},
+				{
+					file: setupReadmeEN,
+					blocks: []string{
+						"|`remove-licensed-scanners/`|Remove the scanners that need a credential or a paid licence (SonarQube Cloud, " +
+							"CodeQL), with one commit per product. The CodeQL commit also removes this script, its `make` target, and its " +
+							"check workflow|\n",
+					},
+				},
+				{
 					file: readmeJA,
 					headings: []string{
 						"#### 資格情報を要するスキャナの撤去",
@@ -169,23 +217,17 @@ func scanners() []scanner {
 					},
 				},
 				{
-					file: setupMake,
+					file: makeReadmeJA,
 					blocks: []string{
-						".PHONY: setup-remove-licensed-scanners ## 資格情報/課金を要するスキャナ2件を撤去し製品ごとにコミット\n",
-						"\n" +
-							"# 資格情報 / ライセンス費用を要するスキャナ 2 件の撤去。\n" +
-							"# 製品ごとに git commit を積む。\n" +
-							"# プレビューは DRY_RUN=1 を付ける（書き込みもコミットも行わない）。\n" +
-							"setup-remove-licensed-scanners:\n" +
-							"\t@$(SETUP_REMOVE_LICENSED_SCANNERS) $(SETUP_DRY_RUN_FLAG)\n",
+						"| `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | " +
+							"`DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |\n",
 					},
 				},
 				{
-					file: setupTools,
+					file: setupReadmeJA,
 					blocks: []string{
-						"\n" +
-							"# git commit を積むため、ツールランナーを経由せずホストで走らせる。\n" +
-							"SETUP_REMOVE_LICENSED_SCANNERS = go run ./scripts/setup/remove-licensed-scanners\n",
+						"|`remove-licensed-scanners/`|資格情報か有償のライセンスが要るスキャナ（SonarQube Cloud、CodeQL）を撤去し、製品ごとにコミットする。" +
+							"CodeQL のコミットは、このスクリプト、`make` ターゲット、検証のワークフローも消す|\n",
 					},
 				},
 			},

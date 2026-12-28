@@ -26,7 +26,7 @@ import (
 
 const (
 	pinFile           = ".github/actions-pin.toml"
-	docsCommitSubject = "Docs: 撤去したスキャナの記述を workflows の README から落とす"
+	docsCommitSubject = "Docs: 撤去したスキャナの記述を README から落とす"
 )
 
 type remover struct {
@@ -73,6 +73,10 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 		return err
 	}
 
+	if err := r.checkDocs(targets); err != nil {
+		return err
+	}
+
 	var removed []scanner
 
 	for _, target := range targets {
@@ -92,9 +96,12 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 		}
 	}
 
-	if r.dryRun {
+	switch {
+	case len(removed) == 0:
+		r.out.Print("\n撤去する物はありませんでした。")
+	case r.dryRun:
 		r.out.Print("\nドライラン: 書き込みもコミットもしていません。")
-	} else {
+	default:
 		r.out.Print("\n撤去完了: 製品ごとにコミットを積みました。" +
 			"1 つだけ戻すには該当コミットを git revert してください（README の記述は戻りません）。")
 	}
@@ -108,34 +115,41 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	r.out.Printf("\n▶ %s", target.label)
 
-	present, err := r.exists(target.presenceMarker)
+	present, err := r.countPresent(target.paths)
 	if err != nil {
 		return false, err
 	}
 
-	if !present {
+	if present == 0 {
 		r.out.Print("  - 撤去済みのため変更はありません")
 
 		return false, nil
 	}
 
-	if err := r.checkEdits(target); err != nil {
+	transform := edits.apply
+	if present < len(target.paths) {
+		transform = edits.applyUnlessRemoved
+	}
+
+	if err := r.checkEdits(target, transform); err != nil {
 		return false, err
 	}
 
-	baseline, err := r.prunedBaseline(target.paths)
+	gone := target.allPaths()
+
+	baseline, err := r.prunedBaseline(gone)
 	if err != nil {
 		return false, err
 	}
 
-	touched, err := files.Remove(r.root, target.paths, r.dryRun)
+	touched, err := files.Remove(r.root, gone, r.dryRun)
 	if err != nil {
 		return false, err
 	}
 
-	r.gone = append(r.gone, target.paths...)
+	r.gone = append(r.gone, gone...)
 
-	changed, err := r.edit(target)
+	changed, err := r.edit(target, transform)
 	if err != nil {
 		return false, err
 	}
@@ -153,15 +167,49 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	return true, r.commit(ctx, touched, target.commitSubject)
 }
 
-// checkEdits は、何かを消す前に、target の workflowEdits がいまの本文に当たることを確かめる。
-func (r *remover) checkEdits(target scanner) error {
-	for _, declared := range target.workflowEdits {
-		if _, err := files.Update(r.root, declared.file, declared.apply, true); err != nil {
-			return err
+// countPresent は、paths のうち在るものの数を返す。
+func (r *remover) countPresent(paths []string) (int, error) {
+	count := 0
+
+	for _, rel := range paths {
+		present, err := r.exists(rel)
+		if err != nil {
+			return 0, err
+		}
+
+		if present {
+			count++
 		}
 	}
 
-	return nil
+	return count, nil
+}
+
+// checkEdits は、何かを消す前に、target の workflowEdits をいまの本文に transform で当てられることを確かめる。
+func (r *remover) checkEdits(target scanner, transform transformer) error {
+	_, err := r.applyEdits(target.workflowEdits, transform, true)
+
+	return err
+}
+
+// applyEdits は、declared をそれぞれのファイルに transform で当て、変わったファイルを返す。
+func (r *remover) applyEdits(declared []edits, transform transformer, dryRun bool) ([]string, error) {
+	var changed []string
+
+	for _, entry := range declared {
+		updated, err := files.Update(r.root, entry.file, func(content string) (string, error) {
+			return transform(entry, content)
+		}, dryRun)
+		if err != nil {
+			return nil, err
+		}
+
+		if updated {
+			changed = append(changed, entry.file)
+		}
+	}
+
+	return changed, nil
 }
 
 // prunedBaseline は、印の行数の基準値から、paths とその下に在るファイルの項目だけを除いて返す。
@@ -211,22 +259,18 @@ func (r *remover) writeBaseline(baseline markerbaseline.Baseline) error {
 }
 
 // edit は、残るファイルから target の宣言を取り除き、変わったファイルを返す。
-func (r *remover) edit(target scanner) ([]string, error) {
-	changed, err := workflowdecl.Drop(r.root, target.paths, r.dryRun)
+func (r *remover) edit(target scanner, transform transformer) ([]string, error) {
+	changed, err := workflowdecl.Drop(r.root, target.allPaths(), r.dryRun)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, declared := range target.workflowEdits {
-		updated, err := files.Update(r.root, declared.file, declared.apply, r.dryRun)
-		if err != nil {
-			return nil, err
-		}
-
-		if updated {
-			changed = append(changed, declared.file)
-		}
+	edited, err := r.applyEdits(target.workflowEdits, transform, r.dryRun)
+	if err != nil {
+		return nil, err
 	}
+
+	changed = append(changed, edited...)
 
 	surviving, err := r.survivingContents()
 	if err != nil {
@@ -297,32 +341,64 @@ func (r *remover) survivingContents() ([]string, error) {
 	return contents, nil
 }
 
+// checkDocs は、何かを消す前に、targets のうちこれから撤去する製品の記述を、文書から取り除けることを確かめる。
+func (r *remover) checkDocs(targets []scanner) error {
+	var remaining []scanner
+
+	for _, target := range targets {
+		present, err := r.countPresent(target.paths)
+		if err != nil {
+			return err
+		}
+
+		if present > 0 {
+			remaining = append(remaining, target)
+		}
+	}
+
+	_, err := r.updateDocs(remaining, true)
+
+	return err
+}
+
 // removeDocs は、removed の記述を文書から取り除き、全部を 1 度の commit に渡す。
 func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
 	r.out.Print("\n▶ ドキュメント")
 
-	var order []string
+	changed, err := r.updateDocs(removed, r.dryRun)
+	if err != nil {
+		return err
+	}
 
-	byFile := map[string][]edits{}
+	if len(changed) == 0 {
+		r.out.Print("  - 撤去済みのため変更はありません")
 
-	for _, target := range removed {
-		for _, declared := range target.docEdits {
-			if _, seen := byFile[declared.file]; !seen {
-				order = append(order, declared.file)
-			}
+		return nil
+	}
 
-			byFile[declared.file] = append(byFile[declared.file], declared)
+	return r.commit(ctx, changed, docsCommitSubject)
+}
+
+// updateDocs は、targets の記述を、製品の順に文書から取り除き、変わった文書を返す。
+func (r *remover) updateDocs(targets []scanner, dryRun bool) ([]string, error) {
+	order, docs, err := r.readDocs(targets)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, target := range targets {
+		docs, err = withoutDeclared(docs, target.docEdits)
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	var changed []string
 
 	for _, file := range order {
-		updated, err := files.Update(r.root, file, func(content string) (string, error) {
-			return applyAll(content, byFile[file])
-		}, r.dryRun)
+		updated, err := files.Update(r.root, file, func(string) (string, error) { return docs[file], nil }, dryRun)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		if updated {
@@ -330,7 +406,34 @@ func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
 		}
 	}
 
-	return r.commit(ctx, changed, docsCommitSubject)
+	return changed, nil
+}
+
+// readDocs は、targets が宣言した文書の、宣言した順の名前と本文を返す。無い文書は含めない。
+func (r *remover) readDocs(targets []scanner) ([]string, map[string]string, error) {
+	var order []string
+
+	docs := map[string]string{}
+
+	for _, target := range targets {
+		for _, declared := range target.docEdits {
+			if _, seen := docs[declared.file]; seen {
+				continue
+			}
+
+			_, err := files.Update(r.root, declared.file, func(content string) (string, error) {
+				order = append(order, declared.file)
+				docs[declared.file] = content
+
+				return content, nil
+			}, true)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	return order, docs, nil
 }
 
 // commit は、touched を出力してコミットする。dry-run では、コミットする代わりに題を出す。
