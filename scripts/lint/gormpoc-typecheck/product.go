@@ -79,7 +79,8 @@ func productPackages(pkgs map[string]listed, skip []string) ([]string, error) {
 		p := pkgs[name]
 		internal, external := testPaths(name)
 		deps := slices.Concat(p.Deps, pkgs[internal].Deps, pkgs[external].Deps)
-		return !p.Module.Main || p.ForTest != "" || strings.HasSuffix(name, ".test") ||
+		_, tested := pkgs[strings.TrimSuffix(name, ".test")]
+		return !p.Module.Main || p.ForTest != "" || strings.HasSuffix(name, ".test") && tested ||
 			!slices.Contains(deps, gormPath) || slices.ContainsFunc(skip, under(name))
 	}), nil
 }
@@ -110,11 +111,19 @@ func checkUnit(u *unit, rdb string, columns schema) (*checker, error) {
 		c.readParts(f)
 	}
 	for _, f := range u.files {
-		c.search, c.rows = c.searches(f), c.literalRows(f)
+		c.search, c.file = c.searches(f), f
+		if c.mixes(f) {
+			c.report(f.Name.Pos(), rulePosition, "1 つのファイルで、2 つの DAO を使っている")
+		}
 		c.models(f)
 		c.walk(f)
 	}
 	return c, nil
+}
+
+// mixes は、f が c.dao のすべてを使っているなら真を返します。
+func (c *checker) mixes(f *ast.File) bool {
+	return !slices.ContainsFunc(c.dao, func(dao string) bool { return !usesQuery(c.unit, f, dao) })
 }
 
 // searches は、f が部品の関数を宣言するか使うとき、または Count を使うときに真を返します。真のファイルでは、別名・Exists・Not を使えません。
@@ -133,17 +142,20 @@ func (c *checker) searches(f *ast.File) bool {
 	return found
 }
 
-// models は、手で書いた表のモデル（TableName を持つ型）と、DB 以外の GORM の型の使用を違反にします。
+// models は、手で書いた表のモデル（TableName を持つ型）と、DB 以外の GORM の型と関数の使用を違反にします。
 func (c *checker) models(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
-			if n.Recv != nil && n.Name.Name == "TableName" {
+			if n.Recv != nil && n.Name.Name == "TableName" && n.Type.Params.NumFields() == 0 {
 				c.report(n.Pos(), ruleModel, "表の名前を持つ型を、手で書いている")
 			}
 		case *ast.Ident:
-			if t, ok := c.info.Uses[n].(*types.TypeName); ok && t.Pkg() != nil && t.Pkg().Path() == gormPath && t.Name() != "DB" {
-				c.report(n.Pos(), ruleModel, "GORM の型を使っている: "+t.Name())
+			obj := c.info.Uses[n]
+			fn, isFunc := obj.(*types.Func)
+			_, isType := obj.(*types.TypeName)
+			if (isType && n.Name != "DB" || isFunc && fn.Signature().Recv() == nil) && obj.Pkg() != nil && obj.Pkg().Path() == gormPath {
+				c.report(n.Pos(), ruleModel, "GORM の型か関数を使っている: "+n.Name)
 			}
 		}
 		return true

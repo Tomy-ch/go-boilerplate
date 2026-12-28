@@ -142,14 +142,16 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 
 - Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
 - Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
-  `Omit`.
+  `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
+  variable. For a slice of rows, leave the columns out with `Omit`.
 - Give `Join` a condition.
-- Pass a list to `NotIn` only inside `if len(list) > 0`. With an empty or nil list, GORM Gen writes `IS NOT NULL`, which
+- Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. With an empty or nil list, GORM Gen writes `IS NOT NULL`, which
   matches every row that has a value.
 - To read joined columns, `Select` them, naming a column with a constant `As` where needed, and `Scan` into a struct that
-  has exactly those columns, with the same types. Embed the generated model to receive `ALL`.
-- Leave transactions to `driver`.
+  has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the generated model to receive `ALL`.
+- Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
+- Use one of the two DAOs, `system` or `app`, in a file.
 
 ## driver
 

@@ -62,12 +62,11 @@ func (c *checker) scan(dest ast.Expr) {
 	rest := slices.Clone(c.op.selected)
 	for i := range row.NumFields() {
 		field := row.Field(i)
-		name, _ := gormTag(row.Tag(i))
 		at := slices.IndexFunc(rest, func(s selected) bool {
 			if s.col == nil {
-				return field.Embedded() && types.Identical(field.Type().Underlying(), s.table.model)
+				return field.Embedded() && row.Tag(i) == "" && types.Identical(field.Type(), s.table.row)
 			}
-			return !field.Embedded() && field.Exported() && s.name == name && types.Identical(field.Type(), s.col.model)
+			return !field.Embedded() && field.Exported() && row.Tag(i) == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), s.col.model)
 		})
 		if at < 0 {
 			c.report(dest.Pos(), ruleScan, "Select に、名前と型の合う列が無い: "+field.Name())

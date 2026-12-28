@@ -15,7 +15,7 @@ const (
 	ruleName  = "query-name"
 )
 
-// guards は、f の if len(x) > 0 の中にある x の位置を返します。中で x を書き換えるものは含めません。
+// guards は、f の if len(x) > 0 の中にある変数 x の位置を返します。中か、いつ動くか分からない所で x を書き換えるものは含めません。
 func (c *checker) guards(f *ast.File) []token.Pos {
 	var out []token.Pos
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -24,7 +24,7 @@ func (c *checker) guards(f *ast.File) []token.Pos {
 			return true
 		}
 		for _, x := range c.filled(s.Cond) {
-			if c.changes(s.Body, x) {
+			if c.changes(s.Body, x) || c.shared(f, x) {
 				continue
 			}
 			ast.Inspect(s.Body, func(n ast.Node) bool {
@@ -49,11 +49,13 @@ func (c *checker) filled(cond ast.Expr) []types.Object {
 		return append(c.filled(b.X), c.filled(b.Y)...)
 	}
 	call, ok := ast.Unparen(b.X).(*ast.CallExpr)
-	zero := c.info.Types[b.Y].Value
-	if !ok || b.Op != token.GTR || zero == nil || constant.Sign(zero) != 0 {
+	if !ok || b.Op != token.GTR {
 		return nil
 	}
 	if length, ok := c.object(call.Fun).(*types.Builtin); !ok || length.Name() != "len" {
+		return nil
+	}
+	if zero := c.info.Types[b.Y].Value; zero == nil || constant.Sign(zero) != 0 {
 		return nil
 	}
 	if x := c.object(call.Args[0]); x != nil {
@@ -62,21 +64,38 @@ func (c *checker) filled(cond ast.Expr) []types.Object {
 	return nil
 }
 
-func (c *checker) changes(body ast.Node, x types.Object) bool {
+// shared は、x のアドレスを取るか、x を外から使う関数リテラルの中で x に代入しているなら真を返します。
+func (c *checker) shared(f *ast.File, x types.Object) bool {
 	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.UnaryExpr:
+			found = found || n.Op == token.AND && c.isVariable(n.X, x)
+		case *ast.FuncLit:
+			found = found || (x.Pos() < n.Pos() || n.End() < x.Pos()) && c.changes(n, x)
+		}
+		return !found
+	})
+	return found
+}
+
+// changes は、n の中で、x か x の指す先に代入しているなら真を返します。
+func (c *checker) changes(n ast.Node, x types.Object) bool {
+	found := false
+	ast.Inspect(n, func(n ast.Node) bool {
 		var written []ast.Expr
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			written = n.Lhs
 		case *ast.RangeStmt:
 			written = []ast.Expr{n.Key, n.Value}
-		case *ast.UnaryExpr:
-			if n.Op == token.AND {
-				written = []ast.Expr{n.X}
-			}
 		}
-		found = found || slices.ContainsFunc(written, func(e ast.Expr) bool { return e != nil && c.isVariable(e, x) })
+		for _, e := range written {
+			if star, ok := ast.Unparen(e).(*ast.StarExpr); ok {
+				e = star.X
+			}
+			found = found || c.isVariable(e, x)
+		}
 		return !found
 	})
 	return found
@@ -85,7 +104,8 @@ func (c *checker) changes(body ast.Node, x types.Object) bool {
 // filledList は、NotIn に展開した一覧が、空でないと確かめた変数かを調べます。
 // GORM Gen は、空の一覧の NotIn を IS NOT NULL にするため、値のある全行に当たります。
 func (c *checker) filledList(call *ast.CallExpr) {
-	if call.Ellipsis.IsValid() && !slices.Contains(c.guarded, ast.Unparen(call.Args[0]).Pos()) {
+	id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if call.Ellipsis.IsValid() && (!ok || !slices.Contains(c.guarded, id.Pos())) {
 		c.report(call.Args[0].Pos(), ruleNotIn, "NotIn に渡す一覧が空でないことを、if len(...) > 0 で確かめていない")
 	}
 }

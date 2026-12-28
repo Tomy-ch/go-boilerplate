@@ -27,6 +27,7 @@ type (
 	table struct {
 		name    string
 		db      string
+		row     *types.Named
 		model   *types.Struct
 		columns map[string]*column
 	}
@@ -88,9 +89,12 @@ func structOf(obj types.Object) *types.Struct {
 
 func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	t := &table{name: dao.Name(), columns: map[string]*column{}}
-	model, db := modelOf(query, dao)
+	row, db := modelOf(query, dao)
 	fields := structOf(dao)
-	if model == nil || model.NumFields() == 0 || fields == nil {
+	if row != nil {
+		t.row, t.model, t.db = row, structOf(row.Obj()), db
+	}
+	if t.model == nil || t.model.NumFields() == 0 || fields == nil {
 		return xerrors.Wrap(errNoModel, t.name)
 	}
 	vars := map[string]*types.Var{}
@@ -99,10 +103,9 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 			vars[f.Name()] = f
 		}
 	}
-	t.model, t.db = model, db
-	for i := range model.NumFields() {
-		f := model.Field(i)
-		name, db := gormTag(model.Tag(i))
+	for i := range t.model.NumFields() {
+		f := t.model.Field(i)
+		name, db := gormTag(t.model.Tag(i))
 		if name == "" || db == "" {
 			return xerrors.Wrap(errUntagged, t.name+"."+f.Name())
 		}
@@ -124,7 +127,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 }
 
 // modelOf は、生成された Create の引数から、dao のモデルと、DB の表の名前を求めます。
-func modelOf(query *types.Package, dao *types.Var) (*types.Struct, string) {
+func modelOf(query *types.Package, dao *types.Var) (*types.Named, string) {
 	named, ok := dao.Type().(*types.Named)
 	if !ok {
 		return nil, ""
@@ -147,7 +150,7 @@ func modelOf(query *types.Package, dao *types.Var) (*types.Struct, string) {
 	if !ok {
 		return nil, ""
 	}
-	return structOf(row.Obj()), constant.StringVal(name.Val())
+	return row, constant.StringVal(name.Val())
 }
 
 func gormTag(tag string) (string, string) {

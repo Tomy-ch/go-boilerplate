@@ -99,15 +99,15 @@ func Test_loadUnits(t *testing.T) {
 		t.Run("内部のテストのファイルが、同じ数の別のものに替わっている", missing(fixtureRoot+"outside", internal, 1))
 		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external, 0))
 
-		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
-			t.Parallel()
-			pkgs := maps.Clone(fixtureList(t))
-			broken := pkgs[fixtureRoot+"good"]
-			broken.GoFiles = []string{"none.go"}
-			pkgs[fixtureRoot+"good"] = broken
-			_, err := loadUnits(pkgs, fixtureRoot+"good")
-			require.ErrorContains(t, err, "failed to parse source")
-		})
+		refused := func(change listed, want string) func(*testing.T) {
+			return func(t *testing.T) {
+				t.Parallel()
+				_, err := loadUnits(map[string]listed{"a": change}, "a")
+				require.ErrorContains(t, err, want)
+			}
+		}
+		t.Run("読めないファイルがある", refused(listed{GoFiles: []string{"none.go"}}, "failed to parse source"))
+		t.Run("cgo を使う", refused(listed{CgoFiles: []string{"c.go"}}, errCgo.Error()))
 	})
 }
 

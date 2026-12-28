@@ -10,41 +10,33 @@ import (
 
 const ruleDefault = "default"
 
-// literalRows は、f の中で := で複合リテラルを入れ、代入し直していない変数と、そのリテラルを返します。渡した先での書き換えは追いません。
-func (c *checker) literalRows(f *ast.File) map[types.Object]*ast.CompositeLit {
-	rows := map[types.Object]*ast.CompositeLit{}
-	var changed []types.Object
-	ast.Inspect(f, func(n ast.Node) bool {
-		if r, ok := n.(*ast.RangeStmt); ok {
-			n = &ast.AssignStmt{Lhs: []ast.Expr{r.Key, r.Value}, Tok: r.Tok}
+// literalRow は、x の宣言で入れた複合リテラルを返します。代入し直すか、ほかの変数にも入れていれば nil です。関数に渡した先は追いません。
+func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
+	var lit *ast.CompositeLit
+	shared := c.changes(c.file, x)
+	ast.Inspect(c.file, func(n ast.Node) bool {
+		s, _ := n.(*ast.AssignStmt)
+		if v, ok := n.(*ast.ValueSpec); ok {
+			s = &ast.AssignStmt{Rhs: v.Values}
+			for _, name := range v.Names {
+				s.Lhs = append(s.Lhs, name)
+			}
 		}
-		s, ok := n.(*ast.AssignStmt)
-		if !ok {
+		if s == nil {
 			return true
 		}
-		for i, l := range s.Lhs {
-			if star, ok := ast.Unparen(l).(*ast.StarExpr); ok {
-				l = star.X
-			}
-			id, ok := ast.Unparen(l).(*ast.Ident)
-			if !ok {
-				continue
-			}
-			obj := c.info.Defs[id]
-			if s.Tok != token.DEFINE || obj == nil || len(s.Lhs) != len(s.Rhs) {
-				changed = append(changed, c.info.Uses[id])
-				continue
-			}
-			if lit, ok := pointee(s.Rhs[i]).(*ast.CompositeLit); ok {
-				rows[obj] = lit
+		for i, e := range s.Rhs {
+			shared = shared || c.isVariable(pointee(e), x)
+			if len(s.Lhs) == len(s.Rhs) && s.Lhs[i].Pos() == x.Pos() {
+				lit, _ = pointee(e).(*ast.CompositeLit)
 			}
 		}
 		return true
 	})
-	for _, obj := range changed {
-		delete(rows, obj)
+	if shared {
+		return nil
 	}
-	return rows
+	return lit
 }
 
 // pointee は、&x の x を返します。アドレスでなければ、e そのものです。
@@ -89,8 +81,8 @@ func (c *checker) created(call *ast.CallExpr, name *ast.Ident, t *table) {
 // row の元のリテラルを決められなければ、何も書かれていないとみなします。
 func (c *checker) unset(row ast.Expr, t *table) []string {
 	lit, _ := pointee(row).(*ast.CompositeLit)
-	if id, ok := pointee(row).(*ast.Ident); ok {
-		lit = c.rows[c.info.Uses[id]]
+	if id, ok := pointee(row).(*ast.Ident); ok && c.info.Uses[id].Pos().IsValid() {
+		lit = c.literalRow(c.info.Uses[id])
 	}
 	var written []string
 	if lit != nil && types.Identical(deref(c.typeOf(lit)).Underlying(), t.model) {

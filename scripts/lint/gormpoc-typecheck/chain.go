@@ -45,7 +45,7 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	}
 	if first {
 		c.joined(t)
-		if c.product && !c.nested {
+		if c.product && !c.op.nested {
 			c.queryName(call.Args)
 		}
 		c.walkAll(call.Args)
@@ -120,6 +120,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	switch name.Name {
 	case "Select":
+		c.op.selected = nil
 		for _, a := range call.Args {
 			c.selects(a)
 		}
@@ -244,10 +245,10 @@ func (c *checker) exists(e ast.Expr) bool {
 		c.refuse(call.Args[0], rulePosition)
 		return true
 	}
-	outer := c.nested
-	c.nested = true
+	outer := c.op
+	c.op = &operation{nested: true, inPart: outer.inPart}
 	c.chain(sub)
-	c.nested = outer
+	c.op = outer
 	return true
 }
 

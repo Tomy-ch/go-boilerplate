@@ -56,7 +56,7 @@ type (
 	}
 
 	// checker は、許した形を先に読み取り、残った DAO の値をすべて違反にします。
-	// product は、製品だけの規則も当てることを表します。nested は、副問い合わせの中を読んでいることを表します。
+	// product は、製品だけの規則も当てることを表します。
 	checker struct {
 		*unit
 		*catalog
@@ -65,11 +65,10 @@ type (
 		driver     string
 		search     bool
 		product    bool
-		nested     bool
 		queries    map[types.Object]bool
 		aliases    map[types.Object]alias
 		parts      map[types.Object]*part
-		rows       map[types.Object]*ast.CompositeLit
+		file       *ast.File
 		guarded    []token.Pos
 		op         *operation
 		operations int

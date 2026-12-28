@@ -1,8 +1,8 @@
 package main
 
 import (
-	"go/ast"
 	"go/types"
+	"io/fs"
 	"maps"
 	"strings"
 	"testing"
@@ -21,15 +21,17 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/uuid"
 	"gorm.io/gen"
 	"gorm.io/gorm"
 )
 var (
+	_ context.Context
 	_ = driver.WithQueryName
 	_ model.Outbox
-	_ gen.Condition
+	_ gen.ResultInfo
 	_ *gorm.DB
-	_ time.Time
+	_, _ any = time.Time{}, uuid.UUID{}
 )
 `
 
@@ -102,29 +104,29 @@ func Test_checkProduct(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		refuses := func(change func(map[string]listed, *options), want string) func(*testing.T) {
+		refuses := func(change func(map[string]listed, *options), want error) func(*testing.T) {
 			return func(t *testing.T) {
 				t.Parallel()
 				pkgs, o := maps.Clone(fixtureList(t)), productOptions(t)
 				change(pkgs, &o)
 				got, err := checkProduct(pkgs, o)
-				require.ErrorContains(t, err, want)
+				require.ErrorIs(t, err, want)
 				assert.False(t, got.Passed)
 			}
 		}
 		t.Run("操作が 1 つも無い", refuses(func(_ map[string]listed, o *options) {
 			o.skip = append(o.skip, fixtureRoot+"product")
-		}, errIdle.Error()))
+		}, errIdle))
 		t.Run("一覧に DAO が無い", refuses(func(pkgs map[string]listed, _ *options) {
 			delete(pkgs, rdbPath+systemQuery)
-		}, errNoDAO.Error()))
-		t.Run("schema が無い", refuses(func(_ map[string]listed, o *options) { o.schema = "none" }, "failed to read schema"))
+		}, errNoDAO))
+		t.Run("schema が無い", refuses(func(_ map[string]listed, o *options) { o.schema = "none" }, fs.ErrNotExist))
 		t.Run("除くパッケージが一覧に無い", refuses(func(_ map[string]listed, o *options) {
 			o.skip = append(o.skip, "none")
-		}, errNoSkip.Error()))
+		}, errNoSkip))
 		t.Run("読めないパッケージがある", refuses(func(pkgs map[string]listed, _ *options) {
 			delete(pkgs, "context")
-		}, errNoExport.Error()))
+		}, errNoExport))
 	})
 }
 
@@ -144,11 +146,12 @@ func Test_productPackages(t *testing.T) {
 {"ImportPath":"m/c","Module":{"Main":true}}
 {"ImportPath":"m/d/e","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
 {"ImportPath":"m/dd","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
+{"ImportPath":"m/real.test","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
 {"ImportPath":"other","Module":{},"Deps":["gorm.io/gorm"]}`))
 			require.NoError(t, err)
 			got, err := productPackages(pkgs, []string{"m/d"})
 			require.NoError(t, err)
-			assert.Equal(t, []string{"m/a", "m/b", "m/dd"}, got)
+			assert.Equal(t, []string{"m/a", "m/b", "m/dd", "m/real.test"}, got)
 		})
 	})
 }
@@ -174,8 +177,14 @@ func Test_checker_searches(t *testing.T) {
 		t.Parallel()
 
 		t.Run("Count を使うファイルでは、別名を使えない", produces(
-			"o := q.Outbox.As(\"o\")\n_ = o\n"+strings.Replace(outbox("Count()"), "_ =", "_, _ =", 1), "position position position",
+			"o := q.Outbox.As(\"o\")\n_ = o\n"+strings.Replace(outbox("Count()"), "_ =", "_, _ =", 1), "position method position",
 		))
+		t.Run("部品の関数を使うファイルでは、別名を使えない", func(t *testing.T) {
+			t.Parallel()
+			_, got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
+				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n}")
+			assert.Equal(t, "position position method position", got)
+		})
 	})
 }
 
@@ -185,10 +194,21 @@ func Test_checker_models(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表の名前を持つ型と、GORM の型", func(t *testing.T) {
+		t.Run("表の名前を持つ型と、GORM の型と関数", func(t *testing.T) {
 			t.Parallel()
-			_, got := productRules(t, "type m struct { gorm.Model }\nfunc (m) TableName() string { return \"\" }\nfunc TableName() {}")
-			assert.Equal(t, "model model", got)
+			_, got := productRules(t, "type m struct { gorm.Model }\nfunc (m) TableName() string { return \"\" }\n"+
+				"func TableName() {}\nfunc (m) Other() {}\nvar _ = gorm.G[m](nil)\nvar _ query.Query")
+			assert.Equal(t, "model model model position", got)
+		})
+	})
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表の名前を返す形でないメソッド", func(t *testing.T) {
+			t.Parallel()
+			_, got := productRules(t, "type m struct{}\nfunc (m) TableName(int) string { return \"\" }\nvar _ query.Query")
+			assert.Equal(t, "position", got)
 		})
 	})
 }
@@ -206,18 +226,19 @@ func Test_checker_paths(t *testing.T) {
 	})
 }
 
-func Test_checker_isQueryType(t *testing.T) {
+func Test_checker_mixes(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("どちらの DAO の入口でも真を返す", func(t *testing.T) {
+		t.Run("2 つの DAO を使うファイルでだけ真を返す", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(t, "q", "old", "o")
-			assert.Equal(t, []bool{true, false, false}, verdicts(es, func(e ast.Expr) bool { return c.isQueryType(c.typeOf(e)) }))
-			c.dao = append(c.dao, "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query")
-			assert.True(t, c.isQueryType(c.typeOf(es[1])))
+			c, _ := newChecker(t)
+			c.dao = []string{queryPath, rdbPath + "/gormpoc/gen/query"}
+			assert.True(t, c.mixes(c.files[0]))
+			c.dao[1] = rdbPath + appQuery
+			assert.False(t, c.mixes(c.files[0]))
 		})
 	})
 }
@@ -242,28 +263,29 @@ func Test_checker_productStep(t *testing.T) {
 func Test_schema_apply(t *testing.T) {
 	t.Parallel()
 
-	applies := func(s schema, want error) func(*testing.T) {
+	applies := func(s schema, hasDefault bool, want error) func(*testing.T) {
 		return func(t *testing.T) {
 			t.Parallel()
-			col := &column{}
+			col := &column{hasDefault: want == nil && !hasDefault}
 			err := s.apply(&catalog{tables: map[types.Object]*table{nil: {db: "t", columns: map[string]*column{"a": col}}}})
 			require.ErrorIs(t, err, want)
-			assert.Equal(t, want == nil, col.hasDefault)
+			assert.Equal(t, hasDefault, col.hasDefault)
 		}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("既定値の有無を列に書き、DAO に無い表は無視する", applies(schema{"t": {"a": true}, "u": {}}, nil))
+		t.Run("既定値の有無を列に書き、DAO に無い表は無視する", applies(schema{"t": {"a": true}, "u": {}}, true, nil))
+		t.Run("既定値が無いことも書く", applies(schema{"t": {"a": false}}, false, nil))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表が無い", applies(schema{}, errNoSchema))
-		t.Run("列が足りない", applies(schema{"t": {}}, errUnmatched))
-		t.Run("列の名前が違う", applies(schema{"t": {"b": true}}, errUnmatched))
+		t.Run("表が無い", applies(schema{}, false, errNoSchema))
+		t.Run("列が足りない", applies(schema{"t": {}}, false, errUnmatched))
+		t.Run("列の名前が違う", applies(schema{"t": {"b": true}}, false, errUnmatched))
 	})
 }
 
@@ -278,8 +300,8 @@ func Test_readSchema(t *testing.T) {
 			got, err := readSchema(schemaPath)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]bool{"stream_id": false, "last_sequence": false}, got["realtime_stream_sequences"])
-			assert.True(t, got["outbox"]["message_id"])
-			assert.False(t, got["outbox"]["id"])
+			hasDefault, ok := got["outbox"]["id"]
+			assert.Equal(t, []bool{true, true, false}, []bool{got["outbox"]["message_id"], ok, hasDefault})
 		})
 	})
 }
@@ -303,13 +325,35 @@ func Test_parseSchema(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読めない行があれば、その行を付けて失敗する", func(t *testing.T) {
+		unread := func(text, want string) func(*testing.T) {
+			return func(t *testing.T) {
+				t.Parallel()
+				_, err := parseSchema(text)
+				require.ErrorIs(t, err, errSchemaLine)
+				require.ErrorContains(t, err, want)
+			}
+		}
+		t.Run("同じ名前の表", unread("CREATE TABLE a.t (\n    a integer\n);\nCREATE TABLE b.t (", "b.t"))
+		t.Run("閉じていない表", unread("CREATE TABLE t (\n    a integer", "EOF"))
+		t.Run("読めない列", unread("CREATE TABLE t (\n    \"A b\" text", `"A b" text`))
+		t.Run("読んでいない列の既定値", unread("ALTER TABLE t ALTER COLUMN z SET DEFAULT 1;", "COLUMN z"))
+		t.Run("読めない既定値", unread("ALTER TABLE t ALTER COLUMN \"a\" SET DEFAULT 1;", `COLUMN "a"`))
+	})
+}
+
+func Test_readColumn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制約は足さず、列だけを足す", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseSchema("CREATE TABLE t (\n    \"A b\" text")
-			require.ErrorIs(t, err, errSchemaLine)
-			require.ErrorContains(t, err, `"A b" text`)
-			_, err = parseSchema("ALTER TABLE t ALTER COLUMN z SET DEFAULT 1;")
-			require.ErrorIs(t, err, errSchemaLine)
+			got := map[string]bool{}
+			assert.True(t, readColumn(got, "CONSTRAINT k CHECK (true)"))
+			assert.False(t, readColumn(got, "-- a"))
+			assert.True(t, readColumn(got, "a integer DEFAULT 1"))
+			assert.Equal(t, map[string]bool{"a": true}, got)
 		})
 	})
 }

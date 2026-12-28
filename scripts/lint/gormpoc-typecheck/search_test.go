@@ -167,6 +167,12 @@ func Test_checker_readPart(t *testing.T) {
 		t.Parallel()
 
 		t.Run("変数の宣言で始まらない", parted("return nil", "part"))
+		t.Run("中身が無い", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newPart(t, "func f(q *query.Query) []gen.Condition")
+			c.readParts(c.files[0])
+			assert.Equal(t, []string{rulePart}, c.rules())
+		})
 		t.Run("組み立てた変数を返さない", parted("var out []gen.Condition\n_ = out\nreturn nil", rulePart+" "+rulePart))
 		t.Run("名前の付いた戻り値を、書かずに返す", func(t *testing.T) {
 			t.Parallel()

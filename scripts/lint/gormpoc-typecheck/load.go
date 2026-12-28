@@ -24,6 +24,7 @@ const (
 
 var (
 	errNotListed = xerrors.New("target is not in the package list")
+	errCgo       = xerrors.New("a checked package uses cgo")
 	errNoExport  = xerrors.New("no export data")
 	errImported  = xerrors.New("the DAO is imported outside the target package")
 )
@@ -34,6 +35,7 @@ type listed struct {
 	Dir          string            `json:"dir"`
 	Export       string            `json:"export"`
 	GoFiles      []string          `json:"goFiles"`
+	CgoFiles     []string          `json:"cgoFiles"`
 	TestGoFiles  []string          `json:"testGoFiles"`
 	XTestGoFiles []string          `json:"xTestGoFiles"`
 	Imports      []string          `json:"imports"`
@@ -76,6 +78,9 @@ func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
 	plain, ok := pkgs[target]
 	if !ok {
 		return nil, xerrors.Wrap(errNotListed, target)
+	}
+	if len(plain.CgoFiles) > 0 {
+		return nil, xerrors.Wrap(errCgo, target)
 	}
 	internal, external := testPaths(target)
 	sources := []listed{plain}

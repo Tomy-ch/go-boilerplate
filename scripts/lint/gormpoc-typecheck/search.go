@@ -48,6 +48,7 @@ type (
 		omitted  []*column
 		hasPart  bool
 		inPart   bool
+		nested   bool
 	}
 )
 
@@ -84,7 +85,7 @@ func (c *checker) readParts(f *ast.File) {
 func (c *checker) partKind(fn *ast.FuncDecl) (bool, bool) {
 	sig, ok := c.info.Defs[fn.Name].Type().(*types.Signature)
 	if !ok || sig.Recv() != nil || sig.Params().Len() == 0 || sig.Results().Len() != 1 ||
-		!c.isQueryType(sig.Params().At(0).Type()) {
+		!slices.ContainsFunc(c.dao, func(dao string) bool { return isNamed(deref(sig.Params().At(0).Type()), dao, "Query") }) {
 		return false, false
 	}
 	s, ok := types.Unalias(sig.Results().At(0).Type()).(*types.Slice)
@@ -93,10 +94,6 @@ func (c *checker) partKind(fn *ast.FuncDecl) (bool, bool) {
 	}
 	order := isNamed(s.Elem(), fieldPath, "Expr")
 	return order, order || isNamed(s.Elem(), genPath, "Condition")
-}
-
-func (c *checker) isQueryType(t types.Type) bool {
-	return slices.ContainsFunc(c.dao, func(dao string) bool { return isNamed(deref(t), dao, "Query") })
 }
 
 func isNamed(t types.Type, path, name string) bool {

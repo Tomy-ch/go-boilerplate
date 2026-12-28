@@ -33,41 +33,51 @@ func readSchema(path string) (schema, error) {
 	return parseSchema(string(b))
 }
 
-// parseSchema は、pg_dump が書いた定義を読みます。読めない行か、読んでいない列に既定値を付ける行があれば失敗します。
+// parseSchema は、pg_dump が書いた定義を読みます。読めない行、同じ名前の表、閉じていない表があれば失敗します。
 func parseSchema(text string) (schema, error) {
 	out := schema{}
 	var columns map[string]bool
 	for line := range strings.SplitSeq(text, "\n") {
-		if m := schemaDefault.FindStringSubmatch(line); m != nil {
-			if _, ok := out[m[1]][m[2]]; !ok {
-				return nil, xerrors.Wrap(errSchemaLine, line)
+		ok := true
+		if columns != nil {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, ")") {
+				columns = nil
+				continue
 			}
-			out[m[1]][m[2]] = true
-			continue
-		}
-		if columns == nil {
-			if m := schemaTable.FindStringSubmatch(line); m != nil {
-				columns = map[string]bool{}
-				out[m[1]] = columns
+			ok = readColumn(columns, line)
+		} else if m := schemaTable.FindStringSubmatch(line); m != nil {
+			ok = out[m[1]] == nil
+			columns = map[string]bool{}
+			out[m[1]] = columns
+		} else if strings.Contains(line, " SET DEFAULT ") {
+			m := append(schemaDefault.FindStringSubmatch(line), "", "", "")
+			if _, ok = out[m[1]][m[2]]; ok {
+				out[m[1]][m[2]] = true
 			}
-			continue
 		}
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, ")") {
-			columns = nil
-			continue
-		}
-		if strings.HasPrefix(line, "CONSTRAINT ") {
-			continue
-		}
-		m := schemaColumn.FindStringSubmatch(line)
-		if m == nil {
+		if !ok {
 			return nil, xerrors.Wrap(errSchemaLine, line)
 		}
-		definition, _, _ := strings.Cut(line, generatedWord)
-		columns[m[1]] = strings.Contains(definition, defaultWord)
+	}
+	if columns != nil {
+		return nil, xerrors.Wrap(errSchemaLine, "EOF")
 	}
 	return out, nil
+}
+
+// readColumn は、表の中の 1 行を columns に足します。読めなければ偽を返します。
+func readColumn(columns map[string]bool, line string) bool {
+	if strings.HasPrefix(line, "CONSTRAINT ") {
+		return true
+	}
+	m := schemaColumn.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	definition, _, _ := strings.Cut(line, generatedWord)
+	columns[m[1]] = strings.Contains(definition, defaultWord)
+	return true
 }
 
 // apply は、cat の列に、既定値の有無を書き込みます。表が無いか列の集合が違えば、schema か生成物が古いとして失敗します。

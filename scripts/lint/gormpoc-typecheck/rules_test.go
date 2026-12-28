@@ -8,15 +8,16 @@ import (
 )
 
 // row は、既定値のある列をすべて書いた行です。
-const row = `model.Outbox{MessageID: [16]byte{}, Headers: "", Status: "", Attempts: 0, CreatedAt: t, NextAttemptAt: t}`
+const row = `model.Outbox{MessageID: uuid.UUID{}, Headers: "", Status: "", Attempts: 0, CreatedAt: t, NextAttemptAt: t}`
 
-func Test_checker_literalRows(t *testing.T) {
+func Test_checker_literalRow(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("書いた値がそのまま残る変数", creates("x := &"+row+"\n"+outbox("Create(x)"), ""))
+		t.Run("var で宣言した変数", creates("var x = "+row+"\n"+outbox("Create(&x)"), ""))
 		t.Run("アドレスを渡す変数", creates("x := "+row+"\n"+outbox("Create(&x)"), ""))
 	})
 
@@ -25,6 +26,7 @@ func Test_checker_literalRows(t *testing.T) {
 
 		t.Run("後から別の行に替えた変数", creates("x := &"+row+"\nx = &model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("繰り返しで別の行に替えた変数", creates("x := &"+row+"\nfor _, x = range []*model.Outbox{nil} {}\n"+outbox("Create(x)"), ruleDefault))
+		t.Run("ほかの変数にも入れた変数", creates("x := &"+row+"\ny := x\n*y = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("後から中身を替えた変数", creates("x := &"+row+"\n*x = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 	})
 }
@@ -56,6 +58,10 @@ func Test_checker_created(t *testing.T) {
 
 		t.Run("Select と一緒に使う", creates(outbox("Select(q.Outbox.ID).Create(&"+row+")"), ruleDefault))
 		t.Run("Omit を分ける", creates(outbox("Omit(q.Outbox.ID).Omit(q.Outbox.LastError).Create(&"+row+")"), ruleDefault))
+		t.Run(
+			"副問い合わせの Omit",
+			creates(outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Omit(q.Outbox.MessageID))).Create(&model.Outbox{})"), ruleDefault),
+		)
 		t.Run("別の表の列を外す", creates(outbox("Omit(q.RealtimeStreamSequence.StreamID).Create(&"+row+")"), ruleTable))
 	})
 }
@@ -100,6 +106,7 @@ func Test_checker_scan(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("Select を重ねたら、後のものだけを見る", scans("N int64 `gorm:\"column:id\"`", "q.Outbox.Status).Select(q.Outbox.ID", ""))
 		t.Run("名前を付けない列", scans("N int64 `gorm:\"column:id\"`", "q.Outbox.ID", ""))
 		t.Run("表の全部の列", scans("model.Outbox", "q.Outbox.ALL", ""))
 	})
@@ -109,6 +116,8 @@ func Test_checker_scan(t *testing.T) {
 
 		t.Run("型が違う", scans("N string `gorm:\"column:id\"`", "q.Outbox.ID", ruleScan))
 		t.Run("名前が違う", scans("N int64 `gorm:\"column:n\"`", "q.Outbox.ID", ruleScan))
+		t.Run("読み込まない指定のある項目", scans("N int64 `gorm:\"column:id;-\"`", "q.Outbox.ID", ruleScan))
+		t.Run("モデルと同じ形の別の型", produces("type Copy model.Outbox\nvar r []struct{ Copy }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
 		t.Run("外から見えない項目", scans("n int64 `gorm:\"column:id\"`", "q.Outbox.ID", ruleScan))
 		t.Run("受け取る項目が足りない", scans("", "q.Outbox.ID", ruleScan))
 		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
@@ -139,7 +148,8 @@ func Test_rowOf(t *testing.T) {
 		t.Run("構造体か、その並びのアドレスから構造体を返す", func(t *testing.T) {
 			t.Parallel()
 			c, es := newChecker(t, "row", "&[]model.Outbox{}", "&[]*model.Outbox{}", "&name")
-			assert.Equal(t, []bool{true, true, true, false}, verdicts(es, func(e ast.Expr) bool { return rowOf(c.typeOf(e)) != nil }))
+			model := outboxOf(t, c).model
+			assert.Equal(t, []bool{true, true, true, false}, verdicts(es, func(e ast.Expr) bool { return rowOf(c.typeOf(e)) == model }))
 		})
 	})
 }
@@ -174,6 +184,7 @@ func Test_checker_filled(t *testing.T) {
 		t.Run("0 より大きいかを見ていない", excluding("len(ids) > -1", "", ruleNotIn))
 		t.Run("長さでないもの", excluding("cap(ids) > 0", "", ruleNotIn))
 		t.Run("引数の無い呼び出し", excluding("time.Now().Day() > 0", "", ruleNotIn))
+		t.Run("文字列と比べる", excluding(`string(name) > ""`, "", ruleNotIn))
 		t.Run("比べていない", excluding("true", "", ruleNotIn))
 	})
 }
@@ -186,7 +197,18 @@ func Test_checker_changes(t *testing.T) {
 
 		t.Run("代入", excluding("len(ids) > 0", "ids = nil", ruleNotIn))
 		t.Run("繰り返しの変数", excluding("len(ids) > 0", "for _, ids = range [][]int64{nil} {}", ruleNotIn))
-		t.Run("アドレス", excluding("len(ids) > 0", "_ = &ids", ruleNotIn))
+	})
+}
+
+func Test_checker_shared(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("アドレスを取った一覧", excluding("len(ids) > 0", "_ = &ids", ruleNotIn))
+		t.Run("関数リテラルの中で替える一覧", produces("reset := func() { ids = nil }\nif len(ids) > 0 {\nreset()\n_, "+
+			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}", ruleNotIn))
 	})
 }
 
@@ -196,6 +218,7 @@ func Test_checker_filledList(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("一覧の一部", produces("if len(ids) > 0 {\n_, "+outbox("Where(q.Outbox.ID.NotIn(ids[:0]...)).Find()")+"\n}", ruleNotIn))
 		t.Run("その場に並べた値", produces("_, "+outbox("Where(q.Outbox.ID.NotIn(1, 2)).Find()"), ""))
 	})
 }
@@ -212,6 +235,8 @@ func Test_checker_queryName(t *testing.T) {
 
 		t.Run("名前が無い", named("ctx", ruleName))
 		t.Run("空の名前", named(`driver.WithQueryName(ctx, "")`, ruleName))
+		t.Run("副問い合わせの中で動かす別の操作", produces("_, "+outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Limit(func() int {\n"+
+			"_, _ = q.Outbox.WithContext(ctx).Find()\nreturn 1\n}()))).Find()"), ruleName))
 		t.Run("実行時の値", named("driver.WithQueryName(ctx, name)", ruleName))
 		t.Run("別の関数", named("context.WithValue(ctx, name, \"f\")", ruleName))
 	})

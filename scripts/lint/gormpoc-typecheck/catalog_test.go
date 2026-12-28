@@ -178,7 +178,7 @@ func Test_modelOf(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
 			model, table := modelOf(pkg, productField(t, pkg))
-			assert.Same(t, structOf(pkg.Scope().Lookup("M")), model)
+			assert.Same(t, pkg.Scope().Lookup("M").Type(), model)
 			assert.Equal(t, "ms", table)
 		})
 	})
