@@ -1,0 +1,66 @@
+- name: user.list_all
+  sql: listUsersSQL
+  function: repository.FindByActive
+  owner: user
+  purpose: 全員の一覧を、件数を飛ばして取る。DAO の検査は OFFSET を許さない
+  test: Test_repository_FindByActive
+- name: user.list_active
+  sql: listActiveUsersSQL
+  function: repository.FindByActive
+  owner: user
+  purpose: 在籍中の一覧を、件数を飛ばして取る。DAO の検査は OFFSET を許さない
+  test: Test_repository_FindByActive
+- name: user.list_deleted
+  sql: listDeletedUsersSQL
+  function: repository.FindByActive
+  owner: user
+  purpose: 退会済みの一覧を、件数を飛ばして取る。DAO の検査は OFFSET を許さない
+  test: Test_repository_FindByActive
+- name: user.search_all
+  sql: searchUsersSQL
+  function: repository.SearchByKeyword
+  owner: user
+  purpose: 全員から、数の決まらない語のどれかに合う利用者を取る。DAO は ILIKE ANY と OFFSET を書けない
+  test: Test_repository_SearchByKeyword
+- name: user.search_active
+  sql: searchActiveUsersSQL
+  function: repository.SearchByKeyword
+  owner: user
+  purpose: 在籍中から、数の決まらない語のどれかに合う利用者を取る。DAO は ILIKE ANY と OFFSET を書けない
+  test: Test_repository_SearchByKeyword
+- name: user.search_deleted
+  sql: searchDeletedUsersSQL
+  function: repository.SearchByKeyword
+  owner: user
+  purpose: 退会済みから、数の決まらない語のどれかに合う利用者を取る。DAO は ILIKE ANY と OFFSET を書けない
+  test: Test_repository_SearchByKeyword
+- name: user.count_search_all
+  sql: countSearchUsersSQL
+  function: repository.CountByKeyword
+  owner: user
+  purpose: 全員から、数の決まらない語のどれかに合う利用者を数える。DAO は ILIKE ANY を書けない
+  test: Test_repository_CountByKeyword
+- name: user.count_search_active
+  sql: countSearchActiveUsersSQL
+  function: repository.CountByKeyword
+  owner: user
+  purpose: 在籍中から、数の決まらない語のどれかに合う利用者を数える。DAO は ILIKE ANY を書けない
+  test: Test_repository_CountByKeyword
+- name: user.count_search_deleted
+  sql: countSearchDeletedUsersSQL
+  function: repository.CountByKeyword
+  owner: user
+  purpose: 退会済みから、数の決まらない語のどれかに合う利用者を数える。DAO は ILIKE ANY を書けない
+  test: Test_repository_CountByKeyword
+- name: user.update
+  sql: updateUserSQL
+  function: repository.Update
+  owner: user
+  purpose: NULL にできる建物名と退会日時を、値の有無を問わず書く。DAO の代入は NULL を渡す形を許さない
+  test: Test_repository_Update
+- name: user.purge_carts
+  sql: deleteCartsByUserIDsSQL
+  function: repository.purgeDependents
+  owner: user
+  purpose: カートを ID の順にロックしてから消す（ADR-0036）。DAO の検査は、並べ替えとロックの付いた副問い合わせを許さない
+  test: Test_repository_purgeDependents

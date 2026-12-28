@@ -1,5 +1,5 @@
-// Package sqlc は、LIKE/ILIKE クエリのパターン生成とエスケープのユーティリティを提供します。
-package sqlc
+// Package like は、LIKE/ILIKE クエリのパターン生成とエスケープのユーティリティを提供します。
+package like
 
 import "strings"
 

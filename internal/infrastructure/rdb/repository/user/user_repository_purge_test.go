@@ -216,6 +216,19 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 			})
 		})
 
+		t.Run("limit=0なら候補があっても空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertFixtures(ctx, t)
+
+				got, err := repo.FindDeletedBefore(ctx, purgeCutoff, nil, 0)
+				require.NoError(t, err)
+
+				assert.Empty(t, got)
+			})
+		})
+
 		t.Run("候補が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -259,6 +272,14 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 			got, err := repo.FindDeletedBefore(ctx, purgeCutoff, nil, 100)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("limitが負数の場合、ErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := repo.FindDeletedBefore(context.Background(), purgeCutoff, nil, -1)
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
 }
@@ -329,6 +350,31 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCarts, secondCartID))
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCartItems, firstCartID))
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCartItems, secondCartID))
+			})
+		})
+
+		t.Run("在籍中のユーザーと重複したIDが混ざっても、退会済みのユーザーだけを1回ずつ数えて削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
+				targetCartID := insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000011")
+				aliveID := insertPurgeUser(ctx, t, drv, alive, nil)
+				aliveCartID := insertPurgeUserDependents(ctx, t, drv, aliveID, "eeeeeeee-2222-4000-8000-000000000012")
+
+				got, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID, aliveID, targetID})
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(1), got)
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countUsers, targetID))
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCarts, targetCartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countUsers, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countIdentities, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countRoles, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCoupons, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countClaims, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, aliveCartID))
 			})
 		})
 
@@ -469,6 +515,8 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_purge")
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countIdentities, targetID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countRoles, targetID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countClaims, targetID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCoupons, targetID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, cartID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, cartID))
@@ -487,6 +535,57 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			got, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 			assert.Zero(t, got)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+func Test_repository_purgeDependents(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	const (
+		targetUser    = "eeeeeeee-1111-4000-8000-000000000021"
+		countAllLinks = "SELECT (SELECT COUNT(*) FROM campaign_claims WHERE user_id = $1) + (SELECT COUNT(*) FROM coupons WHERE user_id = $1) " +
+			"+ (SELECT COUNT(*) FROM carts WHERE user_id = $1) + (SELECT COUNT(*) FROM user_identities WHERE user_id = $1) " +
+			"+ (SELECT COUNT(*) FROM user_roles WHERE user_id = $1)"
+	)
+	deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("従属する5つの表の行だけを消し、ユーザーの行は残す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				targetID := insertPurgeUser(ctx, t, drv, targetUser, &deletedAt)
+				insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000021")
+				require.Equal(t, int64(5), countPurgeRows(ctx, t, drv, countAllLinks, targetID))
+
+				require.NoError(t, repo.purgeDependents(ctx, []uuid.UUID{targetID}))
+
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countAllLinks, targetID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, "SELECT COUNT(*) FROM users WHERE id = $1", targetID))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			targetID, err := uuid.Parse(targetUser)
+			require.NoError(t, err)
+
+			require.ErrorIs(t, repo.purgeDependents(ctx, []uuid.UUID{targetID}), apperror.ErrCanceled)
 		})
 	})
 }

@@ -4,9 +4,10 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
 )
@@ -27,13 +28,18 @@ func NewRoleRepository(
 	}
 }
 
-// FindRolesByUserID は、指定ユーザーに割り当てられた全ロールを user_roles と roles の内部結合で取得します。
+// FindRolesByUserID は、指定ユーザーに割り当てられた全ロールを、マスタの表示順で取得します。
 func (r *roleRepository) FindRolesByUserID(ctx context.Context, userID uuid.UUID) (user.Roles, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.GetUserRolesByUserID(ctx, userID)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Role.WithContext(driver.WithQueryName(ctx, "user.find_roles")).
+		Select(q.Role.ID, q.Role.Name, q.Role.Code).
+		Join(q.UserRole, q.UserRole.RoleID.EqCol(q.Role.ID)).
+		Where(q.UserRole.UserID.Eq(userID)).
+		Order(q.Role.SortKey).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -50,8 +56,8 @@ func (r *roleRepository) FindRolesByUserID(ctx context.Context, userID uuid.UUID
 	return roles, nil
 }
 
-// rowToRole は、sqlc が返す user_roles/roles 結合行をロールエンティティへ変換します。
-func rowToRole(row *gen.GetUserRolesByUserIDRow) (*user.Role, error) {
+// rowToRole は、ロールの行をロールエンティティへ変換します。
+func rowToRole(row *model.Role) (*user.Role, error) {
 	entity, err := user.NewRole(row.ID, row.Name, int(row.Code))
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)

@@ -1,4 +1,4 @@
-package sqlc
+package like
 
 import (
 	"testing"

@@ -4,11 +4,13 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gorm/clause"
 )
 
 type lockRepository struct {
@@ -33,13 +35,16 @@ func (r *lockRepository) LockByID(ctx context.Context, id uuid.UUID) (*user.User
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.LockUserByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.lock_by_id")).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where(q.User.ID.Eq(id), q.User.DeletedAt.IsNull()).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToUser(row.Users)
+	return rowToUser(row)
 }
 
 // LockShareByID は、単一ユーザーを共有ロック（FOR SHARE）して取得します。退会済みで除外しないため、
@@ -48,11 +53,14 @@ func (r *lockRepository) LockShareByID(ctx context.Context, id uuid.UUID) (*user
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.LockUserShareByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.lock_share_by_id")).
+		Clauses(clause.Locking{Strength: "SHARE"}).
+		Where(q.User.ID.Eq(id)).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToUser(row.Users)
+	return rowToUser(row)
 }

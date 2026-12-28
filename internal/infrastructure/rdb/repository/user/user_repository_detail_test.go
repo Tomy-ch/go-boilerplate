@@ -96,6 +96,60 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("建物名を値ありからNULLへ更新できる", func(t *testing.T) {
+			txm.WithinTx(func(ctx context.Context) {
+				u, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				profile := user.Profile{
+					FirstName: u.FirstName(), LastName: u.LastName(), Email: u.Email(), Phone: u.Phone(),
+					PrefectureID: u.PrefectureID(), City: u.City(), Street: u.Street(),
+					Building: new("更新前の棟"), PostalCode: u.PostalCode(),
+				}
+				require.NoError(t, u.UpdateProfile(profile, time.Now()))
+				require.NoError(t, repo.Update(ctx, u))
+				before, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				require.Equal(t, new("更新前の棟"), before.Building())
+
+				profile.Building = nil
+				require.NoError(t, u.UpdateProfile(profile, time.Now()))
+				require.NoError(t, repo.Update(ctx, u))
+
+				got, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				assert.Nil(t, got.Building())
+			})
+		})
+
+		t.Run("各列に渡した値が入り、ほかのユーザーと作成日時は変わらない", func(t *testing.T) {
+			txm.WithinTx(func(ctx context.Context) {
+				u, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				other, err := repo.FindByID(ctx, lastID)
+				require.NoError(t, err)
+				updatedAt := time.Date(2098, time.January, 2, 3, 4, 5, 0, time.UTC)
+				want := user.Profile{
+					FirstName: "名", LastName: "姓", Email: "update-columns@example.com", Phone: "111",
+					PrefectureID: other.PrefectureID(), City: "市", Street: "番地", Building: new("棟"), PostalCode: "222-2222",
+				}
+				require.NoError(t, u.UpdateProfile(want, updatedAt))
+
+				require.NoError(t, repo.Update(ctx, u))
+
+				got, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				assert.Equal(t, want, user.Profile{
+					FirstName: got.FirstName(), LastName: got.LastName(), Email: got.Email(), Phone: got.Phone(),
+					PrefectureID: got.PrefectureID(), City: got.City(), Street: got.Street(), Building: got.Building(), PostalCode: got.PostalCode(),
+				})
+				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
+				assert.Equal(t, u.CreatedAt(), got.CreatedAt())
+				otherAfter, err := repo.FindByID(ctx, lastID)
+				require.NoError(t, err)
+				assert.Equal(t, other, otherAfter)
+			})
+		})
+
 		t.Run("論理削除すると以降FindByIDの対象外になる", func(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
@@ -134,6 +188,17 @@ func Test_repository_Update(t *testing.T) {
 
 				err = repo.Update(ctx, target)
 				require.ErrorIs(t, err, apperror.ErrConflict)
+			})
+		})
+
+		t.Run("退会済みのユーザーのUpdateはErrNotFoundを返す", func(t *testing.T) {
+			txm.WithinTx(func(ctx context.Context) {
+				u, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				require.NoError(t, u.MarkAsDeleted(time.Now()))
+				require.NoError(t, repo.Update(ctx, u))
+
+				require.ErrorIs(t, repo.Update(ctx, u), apperror.ErrNotFound)
 			})
 		})
 
