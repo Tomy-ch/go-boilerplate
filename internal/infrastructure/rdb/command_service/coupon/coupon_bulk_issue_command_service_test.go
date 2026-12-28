@@ -254,6 +254,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 		t.Run("受給者を取得した後にキャンセルされた場合、ErrCanceledを返し発行の件数を返さない", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var queries []testkit.ObservedQuery
