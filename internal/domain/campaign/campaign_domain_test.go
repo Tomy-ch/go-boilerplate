@@ -379,6 +379,39 @@ func TestCampaign_Claim(t *testing.T) {
 		}
 	}
 
+	outside := testEndsAt
+
+	exhausted := func(t *testing.T, suspendedAt *time.Time) *Campaign {
+		t.Helper()
+
+		attrs := validCampaignArgs(t)
+		c, err := Reconstruct(newTestUUID(t), attrs, attrs.TotalLimit, suspendedAt)
+		require.NoError(t, err)
+
+		return c
+	}
+
+	suspended := func(t *testing.T) *Campaign {
+		t.Helper()
+
+		c := newTestCampaign(t)
+		require.NoError(t, c.Suspend(within))
+
+		return c
+	}
+
+	assertRejected := func(t *testing.T, c *Campaign, params ClaimParams, want error) {
+		t.Helper()
+
+		issued := c.IssuedCount()
+
+		got, err := c.Claim(params)
+
+		require.ErrorIs(t, err, want)
+		assert.Nil(t, got)
+		assert.Equal(t, issued, c.IssuedCount())
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -561,6 +594,68 @@ func TestCampaign_Claim(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidCouponID)
 			assert.Nil(t, got)
 			assert.Zero(t, c.IssuedCount())
+		})
+
+		t.Run("既受け取り枚数が負かつ停止済みの場合は枚数の不正を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, suspended(t), claimAt(t, within, -1), ErrInvalidClaimedByUser)
+		})
+
+		t.Run("既受け取り枚数が負かつ配布期間外の場合は枚数の不正を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, newTestCampaign(t), claimAt(t, outside, -1), ErrInvalidClaimedByUser)
+		})
+
+		t.Run("既受け取り枚数が負かつ総枚数上限の場合は枚数の不正を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, exhausted(t, nil), claimAt(t, within, -1), ErrInvalidClaimedByUser)
+		})
+
+		t.Run("停止済みかつ配布期間外の場合は停止を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, suspended(t), claimAt(t, outside, 0), ErrSuspended)
+		})
+
+		t.Run("停止済みかつ総枚数上限の場合は停止を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, exhausted(t, &within), claimAt(t, within, 0), ErrSuspended)
+		})
+
+		t.Run("停止済みかつ1人あたり上限の場合は停止を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := suspended(t)
+
+			assertRejected(t, c, claimAt(t, within, c.PerUserLimit()), ErrSuspended)
+		})
+
+		t.Run("配布期間外かつ総枚数上限の場合は配布期間外を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertRejected(t, exhausted(t, nil), claimAt(t, outside, 0), ErrNotDistributing)
+		})
+
+		t.Run("配布期間外かつ1人あたり上限の場合は配布期間外を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+
+			assertRejected(t, c, claimAt(t, outside, c.PerUserLimit()), ErrNotDistributing)
+		})
+
+		t.Run("1人あたり上限かつ受け取り記録の識別子が未設定の場合は上限を先に返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+			params := claimAt(t, within, c.PerUserLimit())
+			params.CouponID = uuid.UUID{}
+
+			assertRejected(t, c, params, ErrPerUserLimitReached)
 		})
 	})
 }
@@ -796,6 +891,64 @@ func Test_newCampaign(t *testing.T) {
 
 			require.NotNil(t, c.SuspendedAt())
 			assert.Equal(t, testStartsAt, *c.SuspendedAt())
+		})
+	})
+}
+
+func TestCampaign_checkDistributing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("配布期間の開始ちょうどならエラーにせず発行済み枚数を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+
+			require.NoError(t, c.checkDistributing(testStartsAt))
+			assert.Zero(t, c.IssuedCount())
+		})
+
+		t.Run("配布期間の終了直前ならエラーにならない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, newTestCampaign(t).checkDistributing(testEndsAt.Add(-time.Nanosecond)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止済みの場合はErrSuspendedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+			require.NoError(t, c.Suspend(testStartsAt))
+
+			require.ErrorIs(t, c.checkDistributing(testStartsAt), ErrSuspended)
+		})
+
+		t.Run("配布期間の開始より前の場合はErrNotDistributingを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newTestCampaign(t).checkDistributing(testStartsAt.Add(-time.Nanosecond)), ErrNotDistributing)
+		})
+
+		t.Run("配布期間の終了ちょうどの場合はErrNotDistributingを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newTestCampaign(t).checkDistributing(testEndsAt), ErrNotDistributing)
+		})
+
+		t.Run("総枚数上限に達している場合はErrTotalLimitReachedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			attrs := validCampaignArgs(t)
+			c, err := Reconstruct(newTestUUID(t), attrs, attrs.TotalLimit, nil)
+			require.NoError(t, err)
+
+			require.ErrorIs(t, c.checkDistributing(testStartsAt), ErrTotalLimitReached)
 		})
 	})
 }

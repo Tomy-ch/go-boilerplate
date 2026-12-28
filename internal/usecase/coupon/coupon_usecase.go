@@ -68,7 +68,7 @@ type Usecase interface {
 	// 同じ結果で返します。
 	ListMyCoupons(ctx context.Context, authn *auth.Authn) ([]CouponView, error)
 	// ListApplicableToMyCart は、認証主体のカートに対して使えるクーポンと、それぞれの値引き額を返します。
-	// 使用済み・失効済みと、値引きが 0 になるクーポンは含みません。
+	// 使用済み・失効済み・利用開始前と、値引きが 0 になるクーポンは含みません。
 	// カートを持たない場合も空を返します。
 	ListApplicableToMyCart(ctx context.Context, authn *auth.Authn) ([]CartCouponView, error)
 	// IssueCoupon は、受給者を名指ししてクーポンを 1 枚発行し、発行したクーポンを返します。
@@ -148,11 +148,8 @@ func (u *usecase) ListMyCoupons(ctx context.Context, authn *auth.Authn) ([]Coupo
 	return views, nil
 }
 
-// ListApplicableToMyCart は、カートの明細を対象にクーポンごとの値引き額を求め、0 になるものを落とします。
+// ListApplicableToMyCart は、[Usecase] の契約を実装します。
 // 対象明細の絞り込みは docs/spec/usecase/coupon.md の Workflow を参照。
-//
-// 最低購入金額に満たないクーポンは [coupon.Coupon.DiscountFor] が 0 を返すため、
-// 対象明細が 1 件も無い場合と同じ経路で落ちます。
 func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn) ([]CartCouponView, error) {
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
@@ -182,7 +179,7 @@ func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn)
 
 	views := make([]CartCouponView, 0, len(coupons))
 	for _, c := range coupons {
-		if c.IsUsed() || c.IsExpired(now) || c.IsNotYetUsable(now) {
+		if !c.IsRedeemable(now) {
 			continue
 		}
 
