@@ -171,7 +171,7 @@ the connection open until its maximum lifetime.
 | Condition | Effect on new SSE connections | Effect on open connections | Effect on `/ready` |
 | --- | --- | --- | --- |
 | EventLog or fan-out unreachable at start | runtime does not start; startup fails fast | — | not ready |
-| EventLog or fan-out unreachable while running | `503` + `Retry-After` | kept open; periodic catch-up resumes delivery when the dependency returns (no mass `RETRY_LATER`, which would turn recovery into a reconnect storm) | REST stays healthy; realtime reported degraded; the instance is **not** removed from the load balancer for this alone |
+| EventLog or fan-out unreachable while running | `503` + `Retry-After` | kept open; periodic catch-up resumes delivery when the dependency returns (no mass `RETRY_LATER`, which would turn recovery into a reconnect storm) | REST stays healthy; realtime reported degraded; `/ready` still answers `200`, so this alone fails no startup or deployment check |
 | Instance connection cap reached | `503` + `Retry-After` | unaffected | unchanged |
 | Replay concurrency saturated | initial replay waits a bounded time, then `503` | catch-up waits its turn (cancellation respected) | unchanged |
 
