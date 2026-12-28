@@ -616,17 +616,19 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			key := newRSAKey(t)
 
 			synctest.Test(t, func(t *testing.T) {
-				client := newCountingJWKSClient(t, jwksPublicJSON(t, &key.PublicKey))
-				urlFn, blocked := newBlockedURL()
+				release := make(chan struct{})
+				client := newBlockedJWKSClient(t, &key.PublicKey, release)
+				r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
 				a, err := NewWithKeyResolver(Params{
 					Issuer:   testIssuer,
 					Audience: testAudience,
 					Clock:    testkit.NewMockClock(t, fixedNow),
-				}, newJWKSResolver(client, urlFn, time.Hour, nil, 0, newFakeClock(fixedNow), nil))
+				}, r)
 				require.NoError(t, err)
 				cred := newCredential(t, signTokenWithTestKID(t, key, validClaims()))
 
 				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
 				var authn *authbd.Authn
 				left := make(chan error, 1)
 				go func() {
@@ -635,18 +637,21 @@ func Test_authenticator_Authenticate(t *testing.T) {
 					left <- authErr
 				}()
 				synctest.Wait()
-				assert.Len(t, blocked.entered, 1)
+				assert.Equal(t, 1, client.count())
+				assert.Empty(t, left, "鍵の取得が終わるまで待つ")
+
 				cancel()
 				synctest.Wait()
 				assert.Len(t, left, 1, "取得の完了を待たずに戻る")
 
-				close(blocked.release)
+				close(release)
+				synctest.Wait()
+				require.Len(t, left, 1)
 				err = <-left
 				require.ErrorIs(t, err, apperror.ErrCanceled)
 				require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 				assert.Nil(t, authn)
-				synctest.Wait()
-				assert.Equal(t, 1, client.count(), "離脱した後も取得は続く")
+				assert.Equal(t, &key.PublicKey, r.lookup(testKID), "離脱した後も取得は続き、結果を使える")
 			})
 		})
 	})
@@ -1034,7 +1039,7 @@ func Test_authenticator_Drain(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("終わった ctx を鍵解決へ渡し、返ったエラーをそのまま返す", func(t *testing.T) {
+		t.Run("ctx がキャンセル済みでも鍵解決の Drain を呼び、キャンセルを返す", func(t *testing.T) {
 			t.Parallel()
 			resolver := &drainRecorder{}
 			a, err := NewWithKeyResolver(Params{
