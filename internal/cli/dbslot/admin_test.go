@@ -18,17 +18,18 @@ func testAdmin() *PgxAdmin {
 	return NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", "postgres")
 }
 
-// testDBName は、共有 DB の上で、別の checkout の試験と重ならないデータベース名を返します。
+// testDBName は、checkout ごとに違うデータベース名を返します。
+// 途中で止めた試験の残りを次の実行が消せるよう、同じ checkout ではいつも同じ名前にします。
 func testDBName(t *testing.T, purpose string) string {
 	t.Helper()
 
 	dir, err := os.Getwd()
 	require.NoError(t, err)
 
-	checkout := fnv.New32a()
+	checkout := fnv.New128a()
 	_, _ = checkout.Write([]byte(dir))
 
-	return fmt.Sprintf("dbslot_it_%s_%08x", purpose, checkout.Sum32())
+	return fmt.Sprintf("dbslot_it_%s_%x", purpose, checkout.Sum(nil))
 }
 
 func dropTestDB(t *testing.T, a *PgxAdmin, name string) {
