@@ -133,6 +133,40 @@ func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, p
 	require.NoError(t, err)
 }
 
+// insertRecipientsWithItem は、対象商品の明細を持つカートの所有者を count 人まとめて挿入し、その ID を返します。
+func insertRecipientsWithItem(
+	ctx context.Context, t *testing.T, db driver.DBTX, productID uuid.UUID, count int,
+) []uuid.UUID {
+	t.Helper()
+	ids := make([]uuid.UUID, count)
+	for i := range ids {
+		id, err := uuid.New()
+		require.NoError(t, err)
+		ids[i] = id
+	}
+	_, err := db.Exec(ctx,
+		"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
+			"SELECT id, 'Recipient', 'User', 'recipient-' || id || '@example.com', '0000000000', $2, 'City', 'Street', '000-0000' "+
+			"FROM unnest($1::uuid[]) AS id",
+		ids, seedPrefecture,
+	)
+	require.NoError(t, err)
+	_, err = db.Exec(ctx,
+		"INSERT INTO carts (id, user_id, expires_at) "+
+			"SELECT gen_random_uuid(), id, NOW() + INTERVAL '1 day' FROM unnest($1::uuid[]) AS id",
+		ids,
+	)
+	require.NoError(t, err)
+	_, err = db.Exec(ctx,
+		"INSERT INTO cart_items (id, cart_id, product_id, quantity) "+
+			"SELECT gen_random_uuid(), id, $2, 1 FROM carts WHERE user_id = ANY($1)",
+		ids, productID,
+	)
+	require.NoError(t, err)
+
+	return ids
+}
+
 // insertDiscontinuedProduct は、廃番対象となる商品を挿入します。
 func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
 	t.Helper()
@@ -203,8 +237,87 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		return count
 	}
 
+	couponJSON := func(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) string {
+		t.Helper()
+		var row string
+		require.NoError(t, db.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", id).Scan(&row))
+
+		return row
+	}
+
+	// requireOnePerRecipient は、count 人へ発行し、1 人 1 枚であること、前からあるクーポンが変わらないこと、
+	// 確定するまで外から見えないことを確かめます。
+	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
+		t.Helper()
+		drv := driver.New(ctx, testDB)
+		insertDiscontinuedProduct(ctx, t, drv, productID)
+		recipients := insertRecipientsWithItem(ctx, t, drv, productID, count)
+		params := newIssueParams(t, productID)
+		existing, err := uuid.New()
+		require.NoError(t, err)
+		_, err = drv.Exec(ctx,
+			"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, scope_target_id, expires_at, issued_at) "+
+				"VALUES ($1,$2,1,100,2,$3,$4,$5)",
+			existing, recipients[0], *params.Scope.TargetID(), params.ExpiresAt, params.IssuedAt,
+		)
+		require.NoError(t, err)
+		before := couponJSON(ctx, t, drv, existing)
+
+		got, err := svc.IssueDiscontinuationCoupons(ctx, params)
+
+		require.NoError(t, err)
+		assert.Equal(t, command.IssueDiscontinuationCouponsResult{
+			AffectedCartCount: int64(count), AffectedUserCount: int64(count), IssuedCouponCount: int64(count),
+		}, got)
+		rows, err := drv.Query(ctx,
+			"SELECT user_id FROM coupons WHERE user_id = ANY($1) AND id <> $2", recipients, existing)
+		require.NoError(t, err)
+		owners, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.ElementsMatch(t, recipients, owners)
+		assert.Equal(t, before, couponJSON(ctx, t, drv, existing))
+		var visible int
+		require.NoError(t, testDB.QueryRow(ctx,
+			"SELECT COUNT(*) FROM coupons WHERE user_id = ANY($1)", recipients).Scan(&visible))
+		assert.Zero(t, visible)
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("3人へ発行すると、1人1枚ずつ増え、前からあるクーポンは変わらず、確定するまで外から見えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_three_product"), 3)
+			})
+		})
+
+		t.Run("8,192人へ発行しても、1人1枚ずつ増え、前からあるクーポンは変わらず、確定するまで外から見えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_many_product"), 8192)
+			})
+		})
+
+		t.Run("対象が0人のときは、受給者の取得だけを送る", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
+
+			got, err := observed.IssueDiscontinuationCoupons(
+				t.Context(), newIssueParams(t, uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_product")),
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+			}, queries)
+		})
 
 		t.Run("確定済みユーザーへ1人1枚を発行し件数を返す", func(t *testing.T) {
 			t.Parallel()
