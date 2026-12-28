@@ -232,17 +232,17 @@ row.<Entity>.ID // can be passed directly to Domain constructor
 
 UUID generation, comparison, and auxiliary processing use the `pkg/uuid` wrapper.
 
-## sqlc helper
+## LIKE helper
 
 Auxiliary processing such as LIKE search uses:
 
-`internal/infrastructure/rdb/sqlc`
+`internal/infrastructure/rdb/like`
 
 Example
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 Deleted state control is not performed within SQL, but is handled by branching in Go and calling dedicated queries.
@@ -266,7 +266,7 @@ However, it must satisfy the following conditions.
 
 - It is a simple search on a single field
 - It does not include domain logic
-- It uses sqlc helper
+- It uses the LIKE helper
 - It remains within the responsibility of aggregate persistence
 
 The following cases are separated into QueryService.

@@ -6,19 +6,24 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/coupon/command"
-	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 )
 
-type commandService struct {
-	db     driver.DatabaseDriver
-	tracer observability.LayerTracer
-}
+type (
+	commandService struct {
+		db     driver.DatabaseDriver
+		tracer observability.LayerTracer
+	}
+
+	recipientRow struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+)
 
 // New は、販促クーポン一括発行のコマンドサービスの RDB 実装を生成して返します。
 func New(
@@ -35,8 +40,6 @@ func New(
 //
 // 分割の正当性・往復回数・行構築の契約は docs/spec/usecase/coupon.md の Command Service と
 // ADR-0114 (predicate-defined-set-writes-on-commandservice) を参照。
-//
-// 空配列を unnest しても 0 行ですが、無駄な往復を避けるため受給者が 0 人なら早期に返します。
 func (s *commandService) IssuePromotionalCoupons(
 	ctx context.Context,
 	params command.IssuePromotionalCouponsParams,
@@ -44,9 +47,12 @@ func (s *commandService) IssuePromotionalCoupons(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-
-	recipients, err := db.SelectBulkIssueRecipients(ctx)
+	q := query.Use(driver.Gorm(ctx, s.db))
+	var recipients []recipientRow
+	err := q.User.WithContext(driver.WithQueryName(ctx, "coupon.find_bulk_issue_recipients")).
+		Select(q.User.ID).
+		Where(q.User.DeletedAt.IsNull()).
+		Scan(&recipients)
 	if err != nil {
 		return command.IssuePromotionalCouponsResult{}, pgerror.NormalizeError(err)
 	}
@@ -55,7 +61,6 @@ func (s *commandService) IssuePromotionalCoupons(
 	}
 
 	coupons := make(coupon.Coupons, len(recipients))
-	ids := make([]uuid.UUID, len(recipients))
 	for i, recipient := range recipients {
 		id, ierr := uuid.New()
 		if ierr != nil {
@@ -63,7 +68,7 @@ func (s *commandService) IssuePromotionalCoupons(
 		}
 
 		issuedCoupon, cerr := coupon.New(id, coupon.Attributes{
-			UserID:    recipient,
+			UserID:    recipient.ID,
 			Discount:  params.Discount,
 			Scope:     params.Scope,
 			ExpiresAt: params.ExpiresAt,
@@ -72,36 +77,12 @@ func (s *commandService) IssuePromotionalCoupons(
 		if cerr != nil {
 			return command.IssuePromotionalCouponsResult{}, cerr
 		}
-
 		coupons[i] = issuedCoupon
-		ids[i] = issuedCoupon.ID()
 	}
 
-	// 共有列は検証済みの集約から取ります。素の params は使いません
-	// （理由は internal/infrastructure/rdb/README.md の command_service を参照）。
-	template := coupons[0]
-
-	discountKind, err := safecast.IntToInt16(template.Discount().Kind().Code())
+	issued, err := InsertCoupons(ctx, s.db, coupons)
 	if err != nil {
 		return command.IssuePromotionalCouponsResult{}, err
-	}
-	scopeKind, err := safecast.IntToInt16(template.Scope().Kind().Code())
-	if err != nil {
-		return command.IssuePromotionalCouponsResult{}, err
-	}
-
-	issued, err := db.InsertCoupons(ctx, &gen.InsertCouponsParams{
-		Ids:           ids,
-		UserIds:       recipients,
-		DiscountKind:  discountKind,
-		DiscountValue: template.Discount().Value(),
-		ScopeKind:     scopeKind,
-		ScopeTargetID: template.Scope().TargetID(),
-		ExpiresAt:     template.ExpiresAt(),
-		IssuedAt:      template.IssuedAt(),
-	})
-	if err != nil {
-		return command.IssuePromotionalCouponsResult{}, pgerror.NormalizeError(err)
 	}
 
 	return command.IssuePromotionalCouponsResult{

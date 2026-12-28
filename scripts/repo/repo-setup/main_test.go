@@ -129,6 +129,16 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
+func commitGate(t *testing.T, dir, content string) {
+	t.Helper()
+
+	name := filepath.Join(dir, filepath.FromSlash(gateFile))
+	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
+	git(t, dir, "add", gateFile)
+	git(t, dir, "commit", "--quiet", "-m", "gate")
+}
+
 func Test_step_String(t *testing.T) {
 	t.Parallel()
 
@@ -575,6 +585,14 @@ func Test_runPreflight(t *testing.T) {
 
 			require.NoError(t, runPreflight())
 		})
+
+		t.Run("ci-gate が検査を待つ形なら初期化を許可する", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			commitGate(t, dir, "run: go run ./scripts/workflow/pr-checks gate\n")
+
+			require.NoError(t, runPreflight())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -585,6 +603,29 @@ func Test_runPreflight(t *testing.T) {
 
 			err := runPreflight()
 			require.ErrorIs(t, err, errInitialTagExists)
+		})
+
+		t.Run("ci-gate が検査の結果を読まない設定のままなら初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			commitGate(t, dir, "env:\n  READ_RESULTS: \"false\"\n")
+
+			require.ErrorIs(t, runPreflight(), errGateReadsNothing)
+		})
+
+		t.Run("直した ci-gate を commit していなければ初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			commitGate(t, dir, "env:\n  READ_RESULTS: \"false\"\n")
+			require.NoError(t, os.WriteFile(gateFile, []byte("run: gate\n"), 0o600))
+
+			require.ErrorIs(t, runPreflight(), errGateReadsNothing)
+		})
+
+		t.Run("commit を読めなければ初期化を止める", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			require.ErrorContains(t, runPreflight(), "git ls-tree")
 		})
 	})
 }

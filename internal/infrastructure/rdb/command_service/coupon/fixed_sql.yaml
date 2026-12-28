@@ -1,0 +1,6 @@
+- name: coupon.insert_all
+  sql: insertCouponsSQL
+  function: InsertCoupons
+  owner: coupon
+  purpose: 人数に上限の無い受給者へのクーポンを、列ごとの配列で 1 度に送る。DAO は行ごとに引数を使い、65,535 個を超えると失敗する
+  test: TestInsertCoupons

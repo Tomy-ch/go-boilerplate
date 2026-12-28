@@ -40,6 +40,7 @@ The following exist as supporting components.
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
+|like|Escaping and patterns for LIKE / ILIKE searches|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
 |system_cqrs|System operational queries (health check, etc.)|
@@ -52,7 +53,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -94,13 +95,6 @@ See details below.
 
 `sqlc` is a tool that generates Go code from SQL.
 
-In this directory:
-
-- sqlc generated code
-- LIKE search helper
-
-are provided.
-
 Generated code is placed at:
 
 `internal/infrastructure/rdb/sqlc/gen`
@@ -108,6 +102,23 @@ Generated code is placed at:
 See details below.
 
 [sqlc directory README](sqlc/README.md)
+
+## like
+
+`like` builds the patterns for `LIKE` / `ILIKE` searches. Escape the keyword first, then build the pattern:
+
+```go
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
+```
+
+`EscapeForLike` escapes `%`, `_` and the escape character itself, so a keyword that contains them matches as plain text.
+
+|Function|Match|Result|
+|---|---|---|
+|`WrapPrefixLikePattern`|Prefix|`token%`|
+|`WrapSuffixLikePattern`|Suffix|`%token`|
+|`WrapContainsLikePattern`|Partial|`%token%`|
 
 ## dao
 
@@ -473,13 +484,13 @@ than covered with a contrived test.
 |`repository/product/product_repository.go`|`syncImages`|`safecast.IntToInt16(img.DisplaySort())` error|同上|
 |`repository/cart/cart_repository.go`|`Create`|`safecast.IntToInt32(item.Quantity())` error|`cart` validates each item's `quantity` into `[1, 99]`|
 |`repository/cart/cart_repository.go`|`Update`|`safecast.IntToInt32(item.Quantity())` error|同上|
+|`repository/campaign/campaign_repository.go`|`Create`|`safecast.IntToInt32` error for `c.PerUserLimit()` / `c.IssuedCount()`|`campaign` keeps both at or below `totalLimit`, whose own conversion fails first|
 |`repository/coupon/coupon_repository.go`|`Create`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 |`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`uuid.New()` error|`crypto/rand` failure only|
 |`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 |`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|FK 23503 normalization|recipients come from an inner join on `users`, so the reference cannot be missing within the same transaction|
 |`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`uuid.New()` error|`crypto/rand` failure only|
-|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
-|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|FK 23503 normalization|recipients are selected from `users` in the same transaction, so the reference cannot be missing|
+|`command_service/coupon/insert_coupons.go`|`InsertCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 <!-- sample-api:replace-with -->
 <!-- = |File|Function|Uncovered branch|Why unreachable| -->
 <!-- = |---|---|---|---| -->

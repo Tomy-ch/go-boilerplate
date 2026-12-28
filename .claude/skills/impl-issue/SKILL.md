@@ -648,7 +648,9 @@ status, or unverified check back to the shared procedure.
 Before asking to merge, return to `submit-pr` to recheck the Development links for the issues the PR
 fulfils and resolve any pending verification within the authorized scope. Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
-what runtime verification found, and merge with `gh pr merge <n> --merge` once that is approved.
+what runtime verification found, and once that is approved, run `make ci-verdict PR=<n>` from a checkout of the pull
+request's base, because the command runs the code of the checkout. Merge with
+`gh pr merge <n> --merge --match-head-commit <head>` only when it passes and prints the head you reported.
 
 ## Step 9 — Close out
 

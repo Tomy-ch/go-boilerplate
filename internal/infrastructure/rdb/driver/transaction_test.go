@@ -336,6 +336,17 @@ func TestNewTransactionManager(t *testing.T) {
 			assert.Equal(t, defaultCommitTimeout, txm.commitTimeout)
 			assert.Equal(t, defaultCleanupTimeout, txm.cleanupTimeout)
 		})
+
+		t.Run("リトライ上限が負の場合も既定値へフォールバックする", func(t *testing.T) {
+			t.Parallel()
+
+			negative := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.TxMaxRetries = -1
+			}))
+			txm, ok := NewTransactionManager(db, negative, testLogger, system.NewSleeper()).(*txManager)
+			require.True(t, ok)
+			assert.Equal(t, defaultTxMaxAttempts, txm.maxAttempts)
+		})
 	})
 }
 
@@ -662,16 +673,35 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("COMMIT が失敗した場合はロールバックせず、SQLSTATE を残して結果不明を返す", func(t *testing.T) {
+		t.Run("COMMIT が競合で失敗した場合はロールバックせず、確定していないエラーとして SQLSTATE を残して返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+
+			var xid string
+			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
+				xid = currentXID(ctx, t, r.db)
+				return FailCommitWith(ctx, New(ctx, r.db), "40P01")
+			})
+
+			requirePgCode(t, err, "40P01")
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			assert.Equal(t, 1, r.relay.Counts().Commit)
+			assert.Equal(t, 0, r.relay.Counts().Rollback)
+			requireXactStatus(t, "aborted", xid)
+			r.requireConnReturned(t)
+		})
+
+		t.Run("COMMIT が競合以外で失敗した場合はロールバックせず、SQLSTATE を残して結果不明を返す", func(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
 
 			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
-				return FailCommitWith(ctx, New(ctx, r.db), "40P01")
+				return FailCommitWith(ctx, New(ctx, r.db), "23505")
 			})
 
-			requirePgCode(t, err, "40P01")
+			requirePgCode(t, err, "23505")
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			assert.Equal(t, 0, r.relay.Counts().Rollback)
 			r.requireConnReturned(t)
@@ -702,6 +732,38 @@ func Test_txManager_doOnce(t *testing.T) {
 			requireHeld(t, held)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
 			requireXactStatus(t, "committed", xid)
+			r.requireConnReturned(t)
+		})
+
+		t.Run("COMMIT の競合で再試行した後、COMMIT の応答が届かなければ、そこで止めて結果不明を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+
+			var xids []string
+			var held <-chan struct{}
+			err := r.bounded(t, func() error {
+				return r.m.Do(context.Background(), func(ctx context.Context) error {
+					var xid string
+					if err := New(ctx, r.db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid); err != nil {
+						return err
+					}
+					xids = append(xids, xid)
+					if len(xids) == 1 {
+						return FailCommitWith(ctx, New(ctx, r.db), "40001")
+					}
+					held, _ = r.hold(t, txpoc.CommandCommit)
+					return nil
+				})
+			})
+
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			require.Len(t, xids, 2)
+			requireHeld(t, held)
+			assert.Equal(t, 2, r.relay.Counts().Commit)
+			requireXactStatus(t, "aborted", xids[0])
+			requireXactStatus(t, "committed", xids[1])
 			r.requireConnReturned(t)
 		})
 
@@ -996,11 +1058,25 @@ func Test_txManager_commit(t *testing.T) {
 			})
 		})
 
-		t.Run("DB が返したエラーは、原因を残して結果不明にする", func(t *testing.T) {
+		t.Run("DB が返した serialization_failure は、結果不明にしない", func(t *testing.T) {
 			t.Parallel()
 			err := commit(&pgconn.PgError{Code: "40001"})
-			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			requirePgCode(t, err, "40001")
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+		})
+
+		t.Run("DB が返した deadlock_detected は、結果不明にしない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(&pgconn.PgError{Code: "40P01"})
+			requirePgCode(t, err, "40P01")
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+		})
+
+		t.Run("DB が返したほかのエラーは、原因を残して結果不明にする", func(t *testing.T) {
+			t.Parallel()
+			err := commit(&pgconn.PgError{Code: "40003"})
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			requirePgCode(t, err, "40003")
 		})
 	})
 }
