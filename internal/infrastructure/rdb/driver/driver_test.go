@@ -141,7 +141,7 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("DSNが不正な場合、パースに失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "://invalid-host" })
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Port = 99999 })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)

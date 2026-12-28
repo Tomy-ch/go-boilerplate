@@ -973,6 +973,7 @@ func Test_validateDatabaseConfig(t *testing.T) {
 				err := validateDatabaseConfig(cfg.Database)
 				require.ErrorIs(t, err, ErrInvalidDBHost)
 				assert.NotContains(t, err.Error(), "db.invalid")
+				assert.NotContains(t, err.Error(), "5432")
 			})
 		})
 

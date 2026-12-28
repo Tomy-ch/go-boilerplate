@@ -1,10 +1,7 @@
 package driver
 
 import (
-	"fmt"
-	"net"
 	"net/url"
-	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -14,105 +11,59 @@ import (
 	"go-boilerplate/internal/config"
 )
 
+func dummyConfig(t *testing.T) config.Config {
+	t.Helper()
+
+	return config.MockConfigForTest(t, func(in *config.Loader) {
+		in.OS.Timezone = "Asia/Tokyo"
+		in.Database.Host = "db.invalid"
+		in.Database.Port = 5433
+		in.Database.User = "dummy-user"
+		in.Database.Password = "dummy-password"
+		in.Database.Name = "dummy-db"
+		in.Database.SSLMode = "disable"
+	})
+}
+
 func TestDSN(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-
-	expected := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
-		Path:     dbCfg.DBName(),
-		RawQuery: "sslmode=" + dbCfg.SSLMode(),
-	}
-
-	actual := DSN(dbCfg)
-	assert.Equal(t, expected, actual)
+	actual := DSN(config.NewDatabaseConfig(dummyConfig(t)))
+	assert.Equal(t, "postgres://dummy-user:dummy-password@db.invalid:5433/dummy-db?sslmode=disable", actual.String())
 }
 
 func TestDSNWithTimeZone(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-	osCfg := config.NewOperatingSystemConfig(cfg)
+	cfg := dummyConfig(t)
 
-	rawQuery := fmt.Sprintf("sslmode=%s&timezone=%s", dbCfg.SSLMode(), url.QueryEscape(osCfg.TimeZone()))
-
-	expected := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
-		Path:     dbCfg.DBName(),
-		RawQuery: rawQuery,
-	}
-
-	actual := DSNWithTimeZone(dbCfg, osCfg)
-	assert.Equal(t, expected, actual)
+	actual := DSNWithTimeZone(config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg))
+	assert.Equal(t,
+		"postgres://dummy-user:dummy-password@db.invalid:5433/dummy-db?sslmode=disable&timezone=Asia%2FTokyo", actual.String())
 }
 
 func TestDSNString(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-
-	urlCfg := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
-		Path:     dbCfg.DBName(),
-		RawQuery: "sslmode=" + dbCfg.SSLMode(),
-	}
-	expected := urlCfg.String()
-
-	actual := DSNString(dbCfg)
-	assert.Equal(t, expected, actual)
+	actual := DSNString(config.NewDatabaseConfig(dummyConfig(t)))
+	assert.Equal(t, "postgres://dummy-user:dummy-password@db.invalid:5433/dummy-db?sslmode=disable", actual)
 }
 
 func TestDSNStringWithoutPassword(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-
-	urlCfg := &url.URL{
-		Scheme:   "postgres",
-		User:     url.User(dbCfg.User()),
-		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
-		Path:     dbCfg.DBName(),
-		RawQuery: "sslmode=" + dbCfg.SSLMode(),
-	}
-	expected := urlCfg.String()
-
-	actual := DSNStringWithoutPassword(dbCfg)
-	assert.Equal(t, expected, actual)
-	// パスワードが含まれないこと。
-	assert.NotContains(t, actual, dbCfg.Password())
+	actual := DSNStringWithoutPassword(config.NewDatabaseConfig(dummyConfig(t)))
+	assert.Equal(t, "postgres://dummy-user@db.invalid:5433/dummy-db?sslmode=disable", actual)
 }
 
 func TestDSNWithTimeZoneString(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
-	dbCfg := config.NewDatabaseConfig(cfg)
-	osCfg := config.NewOperatingSystemConfig(cfg)
+	cfg := dummyConfig(t)
 
-	rawQuery := fmt.Sprintf("sslmode=%s&timezone=%s", dbCfg.SSLMode(), url.QueryEscape(osCfg.TimeZone()))
-
-	urlCfg := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
-		Path:     dbCfg.DBName(),
-		RawQuery: rawQuery,
-	}
-	expected := urlCfg.String()
-
-	actual := DSNWithTimeZoneString(dbCfg, osCfg)
-	assert.Equal(t, expected, actual)
+	actual := DSNWithTimeZoneString(config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg))
+	assert.Equal(t,
+		"postgres://dummy-user:dummy-password@db.invalid:5433/dummy-db?sslmode=disable&timezone=Asia%2FTokyo", actual)
 }
 
 func Test_buildDSN(t *testing.T) {
@@ -138,7 +89,7 @@ func Test_buildDSN(t *testing.T) {
 		t.Run("extraのクエリパラメータがsslmodeに加えて付与される", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := dummyConfig(t)
 			dbCfg := config.NewDatabaseConfig(cfg)
 
 			actual := buildDSN(dbCfg, url.Values{"timezone": {"Asia/Tokyo"}})
@@ -146,7 +97,7 @@ func Test_buildDSN(t *testing.T) {
 
 			assert.Equal(t, "postgres", actual.Scheme)
 			assert.Equal(t, dbCfg.DBName(), actual.Path)
-			assert.Equal(t, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())), actual.Host)
+			assert.Equal(t, "db.invalid:5433", actual.Host)
 			q := actual.Query()
 			assert.Equal(t, dbCfg.SSLMode(), q.Get("sslmode"))
 			assert.Equal(t, "Asia/Tokyo", q.Get("timezone"))

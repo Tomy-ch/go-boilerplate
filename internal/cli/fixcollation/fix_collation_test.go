@@ -102,6 +102,15 @@ func Test_withDatabase(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "postgres://user@db.example.com:6543/wt3_test?sslmode=require", actual)
 		})
+
+		t.Run("ゾーン付きの IPv6 のホストと、ユーザー名の予約文字は保持する", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := withDatabase("postgres://dummy%3Auser@[fe80::1%25eth0]:5432/local?sslmode=disable", "template1")
+
+			require.NoError(t, err)
+			assert.Equal(t, "postgres://dummy%3Auser@[fe80::1%25eth0]:5432/template1?sslmode=disable", actual)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
