@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +75,44 @@ func newObservedStore(t *testing.T, edits ...func(*config.Loader)) *observedStor
 	return o
 }
 
+// newIsolatedStore は、tables だけがある専用スキーマにつながる store と、その tx の管理を作ります。
+func newIsolatedStore(t *testing.T, tables ...string) (*store, tx.Manager) {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t, tables...).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	txm := driver.NewTransactionManager(
+		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+	)
+	return &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}, txm
+}
+
+// claimInTx は、1 つの tx で claim し、Claim の結果をそのまま返します。
+func claimInTx(ctx context.Context, t *testing.T, s *store, txm tx.Manager, p idempotencybndry.ClaimParams) (bool, error) {
+	t.Helper()
+
+	var claimed bool
+	var claimErr error
+	err := txm.Do(ctx, func(ctx context.Context) error {
+		claimed, claimErr = s.Claim(ctx, p)
+		return claimErr
+	})
+	if claimErr == nil {
+		require.NoError(t, err)
+	} else {
+		require.Error(t, err)
+	}
+	return claimed, claimErr
+}
+
+func requireUndefinedTable(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorIs(t, err, apperror.ErrInternal)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42P01", pgErr.Code)
+}
+
 func newClaimParams(scope string, fingerprint []byte) idempotencybndry.ClaimParams {
 	return idempotencybndry.ClaimParams{
 		Scope: scope, Key: "key-1", Method: "POST", Path: "/v1/users",
@@ -93,6 +132,15 @@ func readKey(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope,
 		&k.PayloadIsNull, &k.PayloadLength, &k.CreatedNow, &k.CompletedNow, &k.ExpiresAt,
 	))
 	return k
+}
+
+func readKeyJSON(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope, key string) string {
+	t.Helper()
+
+	var row string
+	require.NoError(t, driver.New(ctx, db).QueryRow(ctx,
+		"SELECT to_jsonb(k)::text FROM idempotency_keys AS k WHERE scope = $1 AND idempotency_key = $2", scope, key).Scan(&row))
+	return row
 }
 
 // readSession は、接続の番号と、いまの lock_timeout を返します。
@@ -367,6 +415,38 @@ func Test_store_Claim(t *testing.T) {
 			require.Error(t, err)
 			require.ErrorIs(t, claimErr, apperror.ErrCanceled)
 			assert.False(t, claimed)
+		})
+
+		t.Run("主キーの違反は、既存キーにせず、競合として返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			isolated, txm := newIsolatedStore(t, "idempotency_keys")
+			_, err := isolated.db.Exec(ctx, "ALTER TABLE idempotency_keys ALTER COLUMN id SET DEFAULT '00000000-0000-4000-8000-000000000001'")
+			require.NoError(t, err)
+			claimed, err := claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-first-id", newFingerprint(0xD1)))
+			require.NoError(t, err)
+			require.True(t, claimed)
+
+			claimed, err = claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-same-id", newFingerprint(0xD2)))
+			assert.False(t, claimed)
+			var pgErr *pgconn.PgError
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "23505", pgErr.Code)
+			assert.Equal(t, "idempotency_keys_id_primary", pgErr.ConstraintName)
+			var scopes []string
+			require.NoError(t, isolated.db.QueryRow(ctx, "SELECT array_agg(scope) FROM idempotency_keys").Scan(&scopes))
+			assert.Equal(t, []string{"test-scope-claim-first-id"}, scopes)
+		})
+
+		t.Run("DB のエラーは、既存キーにせず、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			isolated, txm := newIsolatedStore(t)
+			claimed, err := claimInTx(t.Context(), t, isolated, txm, newClaimParams("test-scope-claim-undefined-table", newFingerprint(0xD3)))
+			assert.False(t, claimed)
+			requireUndefinedTable(t, err)
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
@@ -692,6 +772,9 @@ func Test_store_Get(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				_, err := s.Claim(ctx, newClaimParams("test-scope-get-other", newFingerprint(0xD4)))
+				require.NoError(t, err)
+
 				rec, err := s.Get(ctx, "test-scope-get-missing", "key-1")
 				require.NoError(t, err)
 				assert.Nil(t, rec)
@@ -785,6 +868,15 @@ func Test_store_Get(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("DB のエラーは、存在しない扱いにせず、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			isolated, _ := newIsolatedStore(t)
+			rec, err := isolated.Get(t.Context(), "test-scope-get-undefined-table", "key-1")
+			assert.Nil(t, rec)
+			requireUndefinedTable(t, err)
+		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
@@ -922,16 +1014,37 @@ func Test_store_Complete(t *testing.T) {
 			})
 		})
 
-		t.Run("存在しないキーへのcompleteはエラーになる", func(t *testing.T) {
+		t.Run("存在しないキーへのcompleteはエラーになり、scope かキーだけが同じ行を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				sameScope := newClaimParams("missing-scope", newFingerprint(0xD5))
+				sameKey := newClaimParams("test-scope-complete-missing-other", newFingerprint(0xD6))
+				sameKey.Key = "missing-key"
+				for _, p := range []idempotencybndry.ClaimParams{sameScope, sameKey} {
+					_, err := s.Claim(ctx, p)
+					require.NoError(t, err)
+				}
+				scopeBefore := readKeyJSON(ctx, t, testDB, sameScope.Scope, sameScope.Key)
+				keyBefore := readKeyJSON(ctx, t, testDB, sameKey.Scope, sameKey.Key)
+
 				err := s.Complete(ctx, idempotencybndry.CompleteParams{
 					Scope: "missing-scope", Key: "missing-key",
 					ResponseStatus: 201, ResponsePayload: []byte(`{}`),
 				})
 				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Equal(t, scopeBefore, readKeyJSON(ctx, t, testDB, sameScope.Scope, sameScope.Key))
+				assert.Equal(t, keyBefore, readKeyJSON(ctx, t, testDB, sameKey.Scope, sameKey.Key))
 			})
+		})
+
+		t.Run("DB のエラーは、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			isolated, _ := newIsolatedStore(t)
+			requireUndefinedTable(t, isolated.Complete(t.Context(), idempotencybndry.CompleteParams{
+				Scope: "test-scope-complete-undefined-table", Key: "key-1", ResponseStatus: 201, ResponsePayload: []byte("{}"),
+			}))
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
