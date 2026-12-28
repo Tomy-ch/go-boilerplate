@@ -144,7 +144,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |
 | `secret-scan.yaml` | 30 | ステップごとの上限の合計に余裕を足した値。gitleaks は 15 分のままにしている。手動で起こした全履歴の走査は 38 秒で終わったが、履歴は増える一方のため。その前のステップにも専用の上限があるので、Trivy が止まっても gitleaks の時間は残る。ステップの時間切れなら、もう一方の走査の結果と判定は残る。ジョブ全体が時間切れになった場合は残らない |
 | `trivy-fs.yaml` | 30 | ステップごとの上限の合計より大きい値。片方のスキャンが時間切れになっても、もう片方の時間が残る |
-| `workflow-ssot-check.yaml` | 20 | step の上限の合計が 14 分なので、片方の検査が時間切れになっても、もう片方の時間が残る。残りは、上限を持たないランナーのハードニングと後片付けの分 |
+| `workflow-ssot-check.yaml` | 25 | step の上限の合計が 18 分なので、1 つの検査が時間切れになっても、ほかの検査の時間が残る。残りは、上限を持たないランナーのハードニングと後片付けの分 |
 | `md-lint.yaml` `md-lint` | 25 | step の上限の合計が 22 分なので、commitlint が時間切れになっても、文書の検査の時間が残る。残りは同上 |
 | `trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
 | `bearer.yaml` `bearer` | 20 | 完了実行が無く実測できないうえ、報告の前に自前ツリー全体のデータフローモデルを構築する |
@@ -184,7 +184,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。メッセージは `commit-msg` フックを飛ばせるので、PR が base ブランチへ加えるコミットの範囲にも、同じ job で commitlint をかける。検査ごとの結果は job の要約に並べる。|
 |Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の 1 つの手順として走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
-|Workflow SSOT Check|`workflow-ssot-check.yaml`|1 つの job で 2 つの検査を行い、判定は検査ごとに出す。外部の action が lockfile の SHA に固定されているか、各 job の bullfrog の step が SSOT と一致するか（[ランナーのハードニング](#ランナーのハードニング)を参照）。job の要約に両方の結果を並べ、終わらなかった検査は `no result` と出す|
+|Workflow SSOT Check|`workflow-ssot-check.yaml`|1 つの job で 3 つの検査を行い、判定は検査ごとに出す。外部の action が lockfile の SHA に固定されているか、各 job の bullfrog の step が SSOT と一致するか（[ランナーのハードニング](#ランナーのハードニング)を参照）、`make pin-images-check` が通るか（対象は [`.makefiles/README.md`](../../.makefiles/README.ja.md) を参照）。最後の検査は Pin Images Check と同じもので、Pin Images Check は、ほかの workflow か composite action だけの変更では起動しないため、ここでも走らせる。job の要約にすべての結果を並べ、終わらなかった検査は `no result` と出す|
 |Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること、識別情報の撤去の後もサンプル撤去が動くこと<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
