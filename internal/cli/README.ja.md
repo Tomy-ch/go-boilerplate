@@ -73,8 +73,9 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
   —— [`dbslot/`](dbslot/README.ja.md) を参照。
 - **薄い `cmd/` 殻はカバレッジゲートから除外**（`gen|cmd|mock|apperror|scripts`）。その実行時の正しさは
   CI boot チェックで担保: `entrypoint-boot-check`（serve → `/ready`、job dispatch、worker dispatch、
-  relay の起動と drain）、`migration-check`（up/down 往復）、`gen-*-artifacts-check`
-  （codegen の dogfooding）——いずれも実 Postgres。
+  relay の起動と drain）と `gen-db-artifacts-check`（codegen の dogfooding。全マイグレーションを適用し、
+  PR が足した分（少なくとも最新の 1 つ）を戻して適用し直す）は、実 Postgres に対して走る。ほかの `gen-*-artifacts-check`
+  （codegen の dogfooding）と `migration-check`（番号の重複と欠番）は DB を使わない。
   DB アクセス挙動は実 Postgres に当てた repository テスト（`internal/infrastructure/rdb/testkit`）で担保。
 
 ### コマンドを追加するとき
