@@ -54,6 +54,15 @@ func TestFind(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("IDが0の行も、そのIDで入る", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 0, Name: "a"}, Row{ID: 1, Name: "a"})
+				assert.Equal(t, []int64{0, 1}, Find(ctx, t, testDB, Name.Eq("a")))
+			})
+		})
+
 		t.Run("条件に合う行のIDだけを、小さい順に返す", func(t *testing.T) {
 			t.Parallel()
 

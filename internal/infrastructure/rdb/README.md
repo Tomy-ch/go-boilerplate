@@ -178,8 +178,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
-- To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Do not
-  use it in a subquery.
+- To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
+  only `Join` and `Where` with it, and not in a subquery.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

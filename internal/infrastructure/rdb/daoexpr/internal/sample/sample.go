@@ -33,7 +33,7 @@ var (
 
 // Row は、見本の表の 1 行です。
 type Row struct {
-	ID   int64      `gorm:"column:id;primaryKey"`
+	ID   int64      `gorm:"column:id;primaryKey;autoIncrement:false"`
 	Name string     `gorm:"column:name"`
 	Ref  *uuid.UUID `gorm:"column:ref"`
 }

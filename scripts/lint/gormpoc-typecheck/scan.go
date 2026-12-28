@@ -18,7 +18,7 @@ const (
 	maxName = 63
 )
 
-// selected は、Select に書いた 1 つの項目です。表の全部の列なら、col は nil です。
+// selected は、Select か Distinct に書いた 1 つの項目です。表の全部の列なら、col は nil です。
 type selected struct {
 	at    ast.Expr
 	table *table
@@ -60,7 +60,7 @@ func isPlainName(name string) bool {
 		strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == ""
 }
 
-// scan は、受け取る型の項目が、Select の項目と過不足なく一致し、型も同じかを調べます。
+// scan は、受け取る型の項目が、選んだ列と過不足なく一致し、型も同じかを調べます。
 func (c *checker) scan(dest ast.Expr) {
 	row := rowOf(c.typeOf(dest))
 	if row == nil || pointee(dest) == ast.Unparen(dest) {
@@ -84,7 +84,7 @@ func (c *checker) scan(dest ast.Expr) {
 			return !field.Embedded() && field.Exported() && row.Tag(i) == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), s.col.model)
 		})
 		if at < 0 {
-			c.report(dest.Pos(), ruleScan, "Select に、名前と型の合う列が無い: "+field.Name())
+			c.report(dest.Pos(), ruleScan, "選んだ列に、名前と型の合うものが無い: "+field.Name())
 			return
 		}
 		rest = slices.Delete(rest, at, at+1)

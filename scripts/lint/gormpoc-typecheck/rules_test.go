@@ -167,6 +167,8 @@ func Test_checker_distinct(t *testing.T) {
 		t.Run("前の Select", produces(row+outbox("Select(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
 		t.Run("後の Select", produces(row+outbox("Distinct(q.Outbox.Status).Select(q.Outbox.ID).Scan(&r)"), ruleDistinct))
 		t.Run("2 回目の Distinct", produces(row+outbox("Distinct(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
+		t.Run("選んでいない列の並べ替え", produces(row+outbox("Distinct(q.Outbox.ID).Order(q.Outbox.Status).Scan(&r)"), ruleDistinct))
+		t.Run("行のロック", produces(row+outbox(`Distinct(q.Outbox.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Scan(&r)`), ruleDistinct))
 		t.Run("受け取る項目と違う列", produces(row+outbox("Distinct(q.Outbox.Status).Scan(&r)"), ruleScan))
 		t.Run("別の名前を付けた列", produces(row+outbox(`Distinct(q.Outbox.ID.As("id")).Scan(&r)`), "position,scan"))
 		t.Run("結合していない表の列", produces("var r []struct{\nN string `gorm:\"column:stream_id\"`\n}\n"+

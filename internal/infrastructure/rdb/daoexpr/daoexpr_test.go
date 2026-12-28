@@ -79,13 +79,12 @@ func TestILikeAny(t *testing.T) {
 			assert.Empty(t, matched(t, nil))
 		})
 
-		t.Run("パターンが1個でも100個でも、1つの引数で送る", func(t *testing.T) {
+		t.Run("引数の上限の65535個を超えるパターンも、1つの引数で送れる", func(t *testing.T) {
 			t.Parallel()
 
-			for _, count := range []int{1, 100} {
-				patterns := slices.Repeat([]string{"zzz"}, count)
-				assert.Equal(t, []any{array[string](patterns)}, sample.Bind(t.Context(), t, testDB, ILikeAny(sample.Name, patterns)))
-			}
+			patterns := slices.Repeat([]string{"beta"}, 65536)
+			assert.Equal(t, []any{array[string](patterns)}, sample.Bind(t.Context(), t, testDB, ILikeAny(sample.Name, patterns)))
+			assert.Equal(t, []string{"beta"}, matched(t, patterns))
 		})
 	})
 }

@@ -292,8 +292,9 @@ func (c *checker) finish(name *ast.Ident) {
 		!slices.Contains(c.op.steps, "Order") || !slices.Contains(c.op.steps, "Limit")) {
 		c.report(name.Pos(), ruleOffset, "Offset を、Order と Limit のある Find か Scan のほかで使っている")
 	}
-	if slices.Contains(c.op.steps, distinctMethod) && name.Name != scanMethod {
-		c.report(name.Pos(), ruleDistinct, "Distinct を、Scan のほかで終えている")
+	if slices.Contains(c.op.steps, distinctMethod) && (name.Name != scanMethod ||
+		slices.ContainsFunc(c.op.steps, func(s string) bool { return s != distinctMethod && !slices.Contains(countable, s) })) {
+		c.report(name.Pos(), ruleDistinct, "Distinct を、Join と Where のほかと一緒に使っているか、Scan のほかで終えている")
 	}
 	reads := slices.Contains(readers, name.Name)
 	if c.product && !reads && slices.Contains(c.op.steps, "Join") {

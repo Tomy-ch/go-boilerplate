@@ -78,7 +78,7 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sig := def.Signature()
 	call := c.exprBody(fn)
-	if call == nil || sig.Recv() != nil || sig.Variadic() || sig.Results().Len() != 1 {
+	if call == nil || sig.Recv() != nil || !sameElement(sig) || sig.Variadic() || sig.Results().Len() != 1 {
 		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でない")
 		return true
 	}
@@ -131,6 +131,17 @@ func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
 		return !types.IsInterface(v.Type()) || isTypedColumn(v.Type())
 	}
 	return c.fixedArg(inner) == "" && !c.buildsSQL(e) && !spreads(c.typeOf(e))
+}
+
+// sameElement は、sig に型引数が無いか、1 つだけで、列のほかの引数がどれもその型の並びかを返します。
+func sameElement(sig *types.Signature) bool {
+	if sig.TypeParams().Len() == 0 {
+		return true
+	}
+	list := types.NewSlice(sig.TypeParams().At(0))
+	return sig.TypeParams().Len() == 1 && !slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(v *types.Var) bool {
+		return !isTypedColumn(v.Type()) && !types.Identical(v.Type(), list)
+	})
 }
 
 // isTypedColumn は、t が、Eq で値の型を型引数に決めた列を受ける interface かを返します。

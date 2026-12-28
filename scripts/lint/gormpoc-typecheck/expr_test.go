@@ -225,6 +225,9 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("メソッド", declared(`func (l list) F(c field.String) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`, "expr"))
 		t.Run("値の型の決まらない列", declared(typed(`field.Expr; Lower() T`), "expr"))
 		t.Run("値の型を型引数で決めない列", declared(typed(`field.Expr; Eq(string) field.Expr`), "expr"))
+		t.Run("列と違う型引数の値", declared(strings.Replace(typed(`field.Expr; Eq(U) field.Expr`), "[T any]", "[T, U any]", 1), "expr"))
+		t.Run("型引数の型でない値", declared(strings.NewReplacer("v []T", "v []string", "items[T](v)", "list(v)").
+			Replace(typed(`field.Expr; Eq(T) field.Expr`)), "expr"))
 		t.Run("型引数の型の値", declared(
 			`func F[T any](c field.String, v T) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, "expr",
 		))
@@ -234,6 +237,38 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("式のほかも返す関数", declared(`func F(c field.String) (field.Expr, error) { return c, nil }`, "expr"))
 		t.Run("関数の外の式", declared(`var x = field.NewUnsafeFieldRaw("1")`, "position"))
+	})
+}
+
+func Test_sameElement(t *testing.T) {
+	t.Parallel()
+
+	accepts := func(t *testing.T, params string) bool {
+		t.Helper()
+		_, sig := exprFunc(t, daoexprChecker(t, "rdb"+exprDir, "func F"+params+" int { _ = field.NewString; return 0 }"))
+		return sameElement(sig)
+	}
+	const column = "c interface{ field.Expr; Eq(T) field.Expr }"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型引数が無いか、値がその型の並びなら真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, accepts(t, "(c field.String, v string)"))
+			assert.True(t, accepts(t, "[T any]("+column+", v []T)"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型引数が 2 つか、値がほかの型なら偽を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, accepts(t, "[T, U any]("+column+", v []T)"))
+			assert.False(t, accepts(t, "[T any]("+column+", v []string)"))
+			assert.False(t, accepts(t, "[T any]("+column+", v T)"))
+		})
 	})
 }
 
