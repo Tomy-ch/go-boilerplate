@@ -500,16 +500,11 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 	txm := driver.NewTransactionManager(lender, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	read := func(ctx context.Context) (session, error) {
-		var v session
-		err := driver.Gorm(ctx, db).Raw("SELECT pg_backend_pid(), current_setting('lock_timeout')").Row().Scan(&v.PID, &v.LockTimeout)
-		return v, err
-	}
 
 	var before, after session
 	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
 		var err error
-		if before, err = read(ctx); err != nil {
+		if before, err = readSession(ctx, db); err != nil {
 			return err
 		}
 		claimed, err := s.Claim(ctx, newClaimParams("test-scope-claim-carried-over", newFingerprint(0xD1)))
@@ -518,7 +513,7 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 	}))
 	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
 		var err error
-		after, err = read(ctx)
+		after, err = readSession(ctx, db)
 		return err
 	}))
 
