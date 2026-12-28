@@ -757,7 +757,6 @@ func Test_runPreflight(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_inspectWorktree(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("commit していない変更が在るだけなら通す", func(t *testing.T) {
@@ -847,7 +846,6 @@ func Test_gitDirOf(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_inspectLocalBranches(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("環境ブランチが 1 本も無ければ、作らずに通す", func(t *testing.T) {
@@ -918,7 +916,6 @@ func Test_inspectLocalBranches(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_otherWorktreeOf(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("いま居る worktree が開いているブランチなら空を返す", func(t *testing.T) {
