@@ -127,9 +127,9 @@ func normalizeTxResult(err error) error {
 
 // doOnce は、1 回分のトランザクション（begin → fn → commit / rollback）を実行します。
 //
-// エラーは正規化せず生のまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
+// エラーは、SQLSTATE を残したまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
 // 参照できる必要があるためで、apperror への写像は呼出元 Do がリトライ後に 1 度だけ行います
-// （chain に PgError が残る理由は ADR-0035）。
+// （chain に PgError が残る理由は ADR-0035）。COMMIT のエラーだけは、commit が結果不明か期限切れに分けます。
 //
 // ctx の確認は、fn と bridge.End の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
 func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) error) error {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/exaring/otelpgx"
+	"github.com/labstack/echo/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +21,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/error/response"
+	"go-boilerplate/internal/controller/httpstack/timeout"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/metrics"
@@ -187,7 +190,9 @@ func TestDatabaseModule_Stop(t *testing.T) {
 		t.Helper()
 
 		require.Eventually(t, func() bool {
-			conn, err := db.Conn(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			conn, err := db.Conn(ctx)
 			if err == nil {
 				_ = conn.Close()
 			}
@@ -263,37 +268,75 @@ func TestDatabaseModule_Stop(t *testing.T) {
 func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 	t.Parallel()
 
+	// commit は、COMMIT に d を差し込んだ tx を、timeout ミドルウェアを付けた handler の中で 1 回動かし、
+	// HTTP のステータスと fn の回数を返します。
+	commit := func(t *testing.T, d *txpoc.Directive) (int, int) {
+		t.Helper()
+
+		direct := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" }))
+		relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = relay.Close() })
+		host, port, err := net.SplitHostPort(relay.Addr())
+		require.NoError(t, err)
+		relayPort, err := strconv.Atoi(port)
+		require.NoError(t, err)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host, in.Database.Port = host, relayPort })
+		dbCfg := config.NewDatabaseConfig(cfg)
+		db, err := driver.NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = relay.Close()
+			_ = db.Close()
+		})
+		txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+		relay.Expect(txpoc.CommandCommit, d)
+		if d.Release != nil {
+			// 中継の Close は保留が解けるまで待つので、中継より後に登録して先に解く。
+			t.Cleanup(func() { close(d.Release) })
+		}
+
+		attempts := 0
+		handler := timeout.Middleware(time.Minute)(func(c *echo.Context) error {
+			return txm.Do(c.Request().Context(), func(context.Context) error {
+				attempts++
+				return nil
+			})
+		})
+		err = handler(echo.New().NewContext(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil), httptest.NewRecorder()))
+
+		require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+		return response.NewHTTPErrorFromAppError(err).HTTPStatus, attempts
+	}
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("COMMIT の途中で接続が切れたら、再試行せず HTTP 500 になる", func(t *testing.T) {
 			t.Parallel()
 
-			direct := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" }))
-			relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = relay.Close() })
-			host, port, err := net.SplitHostPort(relay.Addr())
-			require.NoError(t, err)
-			relayPort, err := strconv.Atoi(port)
-			require.NoError(t, err)
-			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host, in.Database.Port = host, relayPort })
-			dbCfg := config.NewDatabaseConfig(cfg)
-			db, err := driver.NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = db.Close() })
-			txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
-			relay.Expect(txpoc.CommandCommit, &txpoc.Directive{Action: txpoc.ActionDrop})
+			status, attempts := commit(t, &txpoc.Directive{Action: txpoc.ActionDrop})
 
-			attempts := 0
-			err = txm.Do(context.Background(), func(context.Context) error {
-				attempts++
-				return nil
+			assert.Equal(t, http.StatusInternalServerError, status)
+			assert.Equal(t, 1, attempts)
+		})
+
+		t.Run("COMMIT の応答が期限までに届かなければ、再試行せず HTTP 500 になる", func(t *testing.T) {
+			t.Parallel()
+
+			held := make(chan struct{})
+
+			status, attempts := commit(t, &txpoc.Directive{
+				Action: txpoc.ActionHoldResponse, Held: held, Release: make(chan struct{}),
 			})
 
-			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
-			assert.Equal(t, http.StatusInternalServerError, response.NewHTTPErrorFromAppError(err).HTTPStatus)
+			assert.Equal(t, http.StatusInternalServerError, status)
 			assert.Equal(t, 1, attempts)
+			select {
+			case <-held:
+			default:
+				t.Error("応答を止める所まで進まなかった")
+			}
 		})
 	})
 }

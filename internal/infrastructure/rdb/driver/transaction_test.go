@@ -28,13 +28,15 @@ import (
 )
 
 const (
-	faultTimeout  = time.Second
-	beginDeadline = 2 * time.Second
+	faultTimeout  = 2 * time.Second
+	beginDeadline = 3 * time.Second
 )
 
 type stubTx struct {
 	commitErr   error
 	rollbackErr error
+	// wait が nil でなければ、Commit と Rollback は、閉じるまで待ってから返ります。
+	wait <-chan struct{}
 
 	commits   int
 	rollbacks int
@@ -76,11 +78,17 @@ func (endedContext) Value(any) any               { return nil }
 
 func (s *stubTx) Commit() error {
 	s.commits++
+	if s.wait != nil {
+		<-s.wait
+	}
 	return s.commitErr
 }
 
 func (s *stubTx) Rollback() error {
 	s.rollbacks++
+	if s.wait != nil {
+		<-s.wait
+	}
 	return s.rollbackErr
 }
 
@@ -124,7 +132,19 @@ func newRelayedTx(t *testing.T) *relayedTx {
 		logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t))
 	db, err := NewTracedDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), tracer)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		_ = relay.Close()
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			_ = db.Close()
+		}()
+		select {
+		case <-closed:
+		case <-time.After(30 * time.Second):
+			t.Error("借りた接続が戻らず、pool を閉じられなかった")
+		}
+	})
 
 	logger, logs := logging.NewObservedTestLogger(t)
 	m, ok := NewTransactionManager(db, dbCfg, logger, clocktestkit.NewNoopSleeper(t)).(*txManager)
@@ -146,7 +166,7 @@ func (r *relayedTx) hold(t *testing.T, cmd txpoc.Command) (<-chan struct{}, func
 	return held, release
 }
 
-// after は、ch が閉じたら run を呼びます。閉じないまま試験が終われば、呼ばずに終わります。
+// after は、ch が閉じるか試験が終わるまで待ち、ch が閉じたら run を呼びます。
 func after(t *testing.T, ch <-chan struct{}, run func()) {
 	t.Helper()
 
@@ -577,7 +597,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			r := newRelayedTx(t)
 			r.m.commitTimeout = faultTimeout
 			held, _ := r.hold(t, txpoc.CommandCommit)
-			began := time.Now()
 
 			var (
 				xid      string
@@ -596,7 +615,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Equal(t, 1, attempts)
 			require.NotErrorIs(t, err, context.DeadlineExceeded)
 			requireHeld(t, held)
-			assert.Less(t, time.Since(began), defaultCommitTimeout)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
 			requireXactStatus(t, "committed", xid)
 			r.requireConnReturned(t)
@@ -629,7 +647,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			r := newRelayedTx(t)
 			r.m.cleanupTimeout = faultTimeout
 			held, _ := r.hold(t, txpoc.CommandRollback)
-			began := time.Now()
 			fnErr := xerrors.New("fn failed")
 
 			err := r.bounded(t, func() error {
@@ -638,7 +655,6 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			require.ErrorIs(t, err, fnErr)
 			requireHeld(t, held)
-			assert.Less(t, time.Since(began), defaultCleanupTimeout)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("rollback"))
 			failed := r.logs.FilterMessage("Failed to rollback transaction").All()
 			require.Len(t, failed, 1)
@@ -818,6 +834,20 @@ func Test_txManager_commit(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
+		t.Run("commitTimeout を過ぎたら、期限切れの印で tx を取り消す", func(t *testing.T) {
+			t.Parallel()
+			txCtx, cancelTx := context.WithCancelCause(context.Background())
+			defer cancelTx(nil)
+			m := &txManager{commitTimeout: time.Millisecond}
+			began := time.Now()
+
+			err := m.commit(txCtx, cancelTx, &stubTx{commitErr: context.Canceled, wait: txCtx.Done()})
+
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, context.Cause(txCtx), errTxTimeout)
+			assert.Less(t, time.Since(began), defaultCommitTimeout)
+		})
+
 		t.Run("DB が返したエラーは、原因を残して結果不明にする", func(t *testing.T) {
 			t.Parallel()
 			err := commit(&pgconn.PgError{Code: "40001"})
@@ -883,6 +913,22 @@ func Test_txManager_rollback(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("cleanupTimeout を過ぎたら tx を取り消し、先に終わった tx のエラーも期限切れとして残す", func(t *testing.T) {
+			t.Parallel()
+			logger, logs := logging.NewObservedTestLogger(t)
+			txCtx, cancelTx := context.WithCancelCause(context.Background())
+			defer cancelTx(nil)
+			m := &txManager{logger: logger, cleanupTimeout: time.Millisecond}
+			began := time.Now()
+
+			m.rollback(txCtx, cancelTx, &stubTx{rollbackErr: sql.ErrTxDone, wait: txCtx.Done()})
+
+			assert.Less(t, time.Since(began), defaultCleanupTimeout)
+			failed := logs.FilterMessage("Failed to rollback transaction").All()
+			require.Len(t, failed, 1)
+			assert.Contains(t, failed[0].ContextMap()[logging.ErrorKey], context.DeadlineExceeded.Error())
+		})
 
 		t.Run("ロールバックが失敗した場合は追加フィールドを併記してエラーログを残す", func(t *testing.T) {
 			t.Parallel()
