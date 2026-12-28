@@ -253,9 +253,14 @@ func holdSchemaGenLock(t *testing.T, name string) string {
 func openSlotUseLock(t *testing.T, name string) *os.File {
 	t.Helper()
 
-	dir := filepath.Join(os.Getenv("HOME"), ".cache", "gobp-slot-use")
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	dir := filepath.Join(home, ".cache", "gobp-slot-use")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	f, err := os.Create(filepath.Join(dir, name+".lock")) //nolint:gosec // テストの一時フォルダの中だけ
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	f, err := root.Create(name + ".lock")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 

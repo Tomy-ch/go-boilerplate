@@ -757,7 +757,7 @@ func Test_dupCloseOnExec(t *testing.T) {
 		t.Run("同じファイルを指し、起動するコマンドには引き継がれない", func(t *testing.T) {
 			t.Parallel()
 
-			f, err := os.Create(filepath.Join(t.TempDir(), "lock")) //nolint:gosec // テストの一時フォルダの中だけ
+			f, err := os.Create(filepath.Join(t.TempDir(), "lock"))
 			require.NoError(t, err)
 			defer func() { _ = f.Close() }()
 

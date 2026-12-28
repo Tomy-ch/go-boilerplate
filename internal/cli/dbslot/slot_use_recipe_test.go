@@ -48,8 +48,12 @@ func slotUseHelper(mode string, args []string) int {
 		return 0
 	}
 
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return 1
+	}
 	state := probeHeld
-	f, ok, err := NewSlotUseLocks(filepath.Join(os.Getenv("HOME"), ".cache", "gobp-slot-use")).TryExclusive(number)
+	f, ok, err := NewSlotUseLocks(filepath.Join(home, ".cache", "gobp-slot-use")).TryExclusive(number)
 	if err != nil {
 		state = err.Error()
 	}
