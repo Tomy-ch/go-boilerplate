@@ -301,8 +301,8 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 | --- | --- |
 | Auth enforcement (middleware, priority 7) | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator boundary interface | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
-| JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` |
-| JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` |
+| JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` (construction), `verify.go` (verification) |
+| JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` (resolution, cache), `jwks_refresh.go` (refresh), `jwks_fetch.go` (fetch, parsing) |
 | Dev-only stub (`Bearer debug:<subject>`, `ci` / `test` env) | `internal/infrastructure/auth/local/auth_local.go` |
 | Identity resolution (`sub` → internal `userID`) | the project's `IdentityResolver` under `internal/infrastructure/auth/`; the substrate default is the passthrough in `internal/infrastructure/auth/identity/` |
 | DI wiring (env-driven authenticator selection, JWKS downstream profile) | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
