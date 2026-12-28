@@ -199,7 +199,7 @@ func (e daoEnv) cancelWhileSleeping(t *testing.T, run func(ctx context.Context, 
 		}
 		if err := e.db.QueryRow(ctx, sleepingSQL).Scan(&sleeping); err != nil {
 			cancel()
-			<-done
+			_ = <-done
 			require.NoError(t, err)
 		}
 	}
