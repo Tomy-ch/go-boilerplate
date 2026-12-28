@@ -1057,7 +1057,6 @@ func Test_operatesOn(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_tryCreateBranch(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("作れるブランチなら、作らずに通す", func(t *testing.T) {
@@ -1248,7 +1247,6 @@ func Test_runBootstrap(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_inspectOrigin(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("初期タグも環境ブランチも origin に無ければ通す", func(t *testing.T) {
