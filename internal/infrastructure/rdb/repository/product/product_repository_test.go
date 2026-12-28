@@ -96,8 +96,18 @@ func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string
 func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string, except ...string) string {
 	t.Helper()
 	var row string
-	require.NoError(t, db.QueryRow(ctx, "SELECT (to_jsonb(p) - $2::text[])::text FROM products AS p WHERE id = $1", id, except).Scan(&row))
+	require.NoError(
+		t,
+		db.QueryRow(ctx, "SELECT (to_jsonb(p) - COALESCE($2::text[], '{}'))::text FROM products AS p WHERE id = $1", id, except).Scan(&row),
+	)
 	return row
+}
+
+func allProductsJSON(ctx context.Context, t *testing.T, db driver.DBTX) string {
+	t.Helper()
+	var rows string
+	require.NoError(t, db.QueryRow(ctx, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM products AS p").Scan(&rows))
+	return rows
 }
 
 func assertPublication(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, wantPublishedAt, wantDiscontinuedAt *time.Time) {
@@ -164,6 +174,23 @@ func insertProductAt(
 		id, name, nil, probeProductPrice, 10, nil, statusInStock, categoryElectronics, publishedAt, createdAt,
 	)
 	require.NoError(t, err)
+}
+
+// newIsolatedRepository は、tables だけがある専用スキーマにつながる repository を作ります。
+func newIsolatedRepository(t *testing.T, tables ...string) *repository {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t, tables...).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	return &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+}
+
+func requireUndefinedTable(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorIs(t, err, apperror.ErrInternal)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42P01", pgErr.Code)
 }
 
 func mustParse(t *testing.T, s string) uuid.UUID {
@@ -1159,6 +1186,15 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("DB のエラーは、NotFound ではなく、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := newIsolatedRepository(t).FindPublishedByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
+			assert.Nil(t, got)
+			requireUndefinedTable(t, err)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
 		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
 			t.Parallel()
 
@@ -1644,6 +1680,15 @@ func Test_repository_FindByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("DB のエラーは、NotFound ではなく、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := newIsolatedRepository(t).FindByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
+			assert.Nil(t, got)
+			requireUndefinedTable(t, err)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
 		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
 			t.Parallel()
 
@@ -2044,6 +2089,32 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("ID の行が無ければ ErrVersionConflict を返し、ほかの行を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			isolated := newIsolatedRepository(t, "products", "product_images")
+			insertProduct(
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+			)
+			before := allProductsJSON(ctx, t, isolated.db)
+
+			version, err := isolated.Update(ctx, reconstructWithVersion(t, "update_missing_id", 1))
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+			assert.Equal(t, 0, version)
+			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
+		})
+
+		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			version, err := newIsolatedRepository(t).Update(t.Context(), reconstructWithVersion(t, "update_undefined_table", 1))
+			assert.Equal(t, 0, version)
+			requireUndefinedTable(t, err)
+			require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
+		})
+
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化され衝突とは区別される", func(t *testing.T) {
 			t.Parallel()
 
@@ -2096,7 +2167,7 @@ func reconstructWithVersion(t *testing.T, salt string, version int) *domainprodu
 	require.NoError(t, err)
 
 	entity, err := domainproduct.Reconstruct(uuidtestkit.NewTestFromSalt(t, salt), domainproduct.Attributes{
-		Name:     "バージョン過大商品",
+		Name:     "再構築した商品",
 		Price:    price,
 		Quantity: 1,
 		Status:   statusRef,
@@ -2457,6 +2528,32 @@ func Test_repository_UpdateStock(t *testing.T) {
 				assert.Equal(t, 110, got.Quantity())
 				assert.Equal(t, 2, got.Version())
 			})
+		})
+
+		t.Run("ID の行が無ければ ErrVersionConflict を返し、ほかの行を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			isolated := newIsolatedRepository(t, "products", "product_images")
+			insertProduct(
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+			)
+			before := allProductsJSON(ctx, t, isolated.db)
+
+			version, err := isolated.UpdateStock(ctx, reconstructWithVersion(t, "update_stock_missing_id", 1))
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+			assert.Equal(t, 0, version)
+			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
+		})
+
+		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			version, err := newIsolatedRepository(t).UpdateStock(t.Context(), reconstructWithVersion(t, "update_stock_undefined_table", 1))
+			assert.Equal(t, 0, version)
+			requireUndefinedTable(t, err)
+			require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化され衝突とは区別される", func(t *testing.T) {

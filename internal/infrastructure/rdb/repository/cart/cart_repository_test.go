@@ -894,6 +894,12 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			})
 		})
 
+		t.Run("返した既存のカートは、確定するまで、別の tx が更新できない", func(t *testing.T) {
+			t.Parallel()
+
+			requireExistingCartHeldUntilCommit(t)
+		})
+
 		t.Run("既にあるカートの明細を落とさずに返す", func(t *testing.T) {
 			t.Parallel()
 
