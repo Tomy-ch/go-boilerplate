@@ -24,8 +24,8 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// namedFunc は、クロージャに付く .funcN を除いた関数名を取り出します。
-var namedFunc = regexp.MustCompile(`(\w+)(?:\.func\d+)*$`)
+// namedFunc は、クロージャに付く .funcN か .N を除いた関数名を取り出します。.N は、クロージャの中へインライン化されたときに付きます。
+var namedFunc = regexp.MustCompile(`(\w+)(?:\.(?:func)?\d+)*$`)
 
 func TestRegisterHTTPServerHooks(t *testing.T) {
 	t.Parallel()
