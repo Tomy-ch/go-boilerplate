@@ -77,7 +77,6 @@ func jwksPublicJSON(t *testing.T, pub *rsa.PublicKey) []byte {
 	return raw
 }
 
-// signTokenWithTestKID は testKID を kid ヘッダに付けて RS256 で署名したトークン文字列を返します。
 // jwksWithKey は、指定 kid の RSA 公開鍵 1 本の JWKS(JSON) を組み立てます。
 func jwksWithKey(t *testing.T, kid string, pub *rsa.PublicKey) []byte {
 	t.Helper()
@@ -151,6 +150,7 @@ func (c *countingJWKSClient) rejections() []httpclient.Downstream {
 	return slices.Clone(c.rejected)
 }
 
+// signTokenWithTestKID は testKID を kid ヘッダに付けて RS256 で署名したトークン文字列を返します。
 func signTokenWithTestKID(t *testing.T, key *rsa.PrivateKey, claims jwtlib.MapClaims) string {
 	t.Helper()
 	token := jwtlib.NewWithClaims(jwtlib.SigningMethodRS256, claims)

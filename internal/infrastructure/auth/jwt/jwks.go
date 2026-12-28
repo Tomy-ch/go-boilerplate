@@ -261,7 +261,7 @@ func (r *jwksResolver) refresh(ctx context.Context) (bool, error) {
 }
 
 // fetchAndRecord は、JWKS を取得して結果を共有キャッシュへ記録します。
-// 記録は fetchMu を解放する前に完了するため、待機していた次の呼び出し元は必ず更新後の lastAttempt を観測します。
+// 記録は fetchSem を解放する前に完了するため、待機していた次の呼び出し元は必ず更新後の lastAttempt を観測します。
 func (r *jwksResolver) fetchAndRecord(ctx context.Context) error {
 	keys, err := r.fetch(ctx)
 
