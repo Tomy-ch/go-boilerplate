@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -112,9 +113,11 @@ func Test_newDBSlotCommand(t *testing.T) {
 			requireAccepted(t, "require-schema-gen")
 			requireAccepted(t, "move-registry")
 			requireAccepted(t, "require-owner")
+			requireAccepted(t, "hold-slot", "--fd", "9")
+			requireAccepted(t, "hold-slot", "--fd", "9", "--db", "wt3_local")
+			requireAccepted(t, "hold-slot", "--fd", "9", "--db", "wt3_local", "--role", "local")
+			requireAccepted(t, "hold-slot", "--fd", "9", "--db", "wt3_local", "--allow-no-git")
 			requireAccepted(t, "require-owner", "--db", "wt3_local")
-			requireAccepted(t, "require-owner", "--db", "wt3_local", "--role", "local")
-			requireAccepted(t, "require-owner", "--db", "wt3_local", "--allow-no-git")
 		})
 	})
 }
@@ -145,6 +148,18 @@ func Test_newDBSlotReleaseCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			holdSchemaGenLock(t, "gen_schema_wt1")
 
 			require.ErrorContains(t, executeQuietly(t, newDBSlotReleaseCommand()), "a schema generation is running")
+
+			assert.True(t, registry.Exists(1))
+			assert.FileExists(t, ".gobp-db-slot")
+			assert.NoFileExists(t, calls)
+		})
+
+		t.Run("ターゲットが使っていれば、何も止めずに断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			registry, calls := enterLeasedCheckout(t)
+			lock := openSlotUseLock(t, "wt1")
+			require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_SH))
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotReleaseCommand()), "a make target is using the databases")
 
 			assert.True(t, registry.Exists(1))
 			assert.FileExists(t, ".gobp-db-slot")
@@ -234,6 +249,36 @@ func holdSchemaGenLock(t *testing.T, name string) string {
 	return strconv.Itoa(int(lock.Fd()))
 }
 
+// openSlotUseLock は、.makefiles/database/pool.mk の hold_slot が開く場所の、name のロックのファイルを開きます。
+func openSlotUseLock(t *testing.T, name string) *os.File {
+	t.Helper()
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	dir := filepath.Join(home, ".cache", "gobp-slot-use")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	f, err := root.Create(name + ".lock")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	return f
+}
+
+func Test_newSlotUseLocks(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("HOME が分からなければエラーを返す", func(t *testing.T) {
+			t.Setenv("HOME", "")
+
+			_, err := newSlotUseLocks()
+
+			require.Error(t, err)
+		})
+	})
+}
+
 func Test_newSlotSchemaGenLocks(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 		t.Run("台帳の置き場所を分けても、HOME の下の同じ場所を使う", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
@@ -307,6 +352,66 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a schema generation is running")
 
 			assert.NoFileExists(t, calls)
+		})
+
+		t.Run("スロットを持たない checkout のターゲットが動いていれば、取る前に断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			_, calls := enterLeasedCheckout(t)
+			require.NoError(t, os.Remove(".gobp-db-slot"))
+			writeStubGit(t, filepath.Dir(calls))
+			lock := openSlotUseLock(t, "default")
+			require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_SH))
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a make target is using the databases")
+
+			assert.NoFileExists(t, calls)
+		})
+	})
+}
+
+func Test_newDBSlotHoldSlotCommand(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("makefile の開く場所のファイルにロックを付け、そのスロットの解放を断らせる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			_, calls := enterLeasedCheckout(t)
+			writeStubGit(t, filepath.Dir(calls))
+			fd := strconv.Itoa(int(openSlotUseLock(t, "wt1").Fd()))
+
+			require.NoError(t, executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", fd, "--db", "wt1_local", "--role", "local"))
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotReleaseCommand()), "a make target is using the databases")
+		})
+
+		t.Run("git の無いコンテナでは、HOME が分からず、記述子が閉じていても通す", func(t *testing.T) {
+			enterLeasedCheckout(t)
+			t.Setenv("HOME", "")
+
+			require.NoError(t, executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", "-1", "--db", "wt9_local", "--allow-no-git"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("HOME が分からなければ、ロックを省かずに断る", func(t *testing.T) {
+			_, calls := enterLeasedCheckout(t)
+			writeStubGit(t, filepath.Dir(calls))
+			fd := strconv.Itoa(int(openSlotUseLock(t, "wt1").Fd()))
+			t.Setenv("HOME", "")
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", fd), "failed to create the slot-use lock dir")
+		})
+
+		t.Run("所有しない DB は断り、ロックを残さず、そのスロットを解放できる", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			registry, calls := enterLeasedCheckout(t)
+			writeStubGit(t, filepath.Dir(calls))
+			fd := strconv.Itoa(int(openSlotUseLock(t, "wt1").Fd()))
+
+			err := executeQuietly(t, newDBSlotHoldSlotCommand(), "--fd", fd, "--db", "local")
+			require.ErrorContains(t, err, "does not own the database")
+
+			require.NoError(t, executeQuietly(t, newDBSlotReleaseCommand()))
+			assert.False(t, registry.Exists(1))
+		})
+
+		t.Run("記述子の番号が無ければ断る", func(t *testing.T) { //nolint:paralleltest // 並びの試験が t.Setenv を使う
+			require.ErrorContains(t, executeQuietly(t, newDBSlotHoldSlotCommand()), "required flag")
 		})
 	})
 }

@@ -78,7 +78,15 @@ func newRecordingPool(t *testing.T, poolDir, recorded string,
 	logbuf := &bytes.Buffer{}
 	cfg := Config{Root: reg.owner, SharedProject: "gobp-shared", APIBasePort: 8080}
 
-	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), admin, comp, cfg, io.Discard, logbuf), admin, comp, logbuf
+	return NewPool(
+		reg,
+		PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
+		admin,
+		comp,
+		cfg,
+		io.Discard,
+		logbuf,
+	), admin, comp, logbuf
 }
 
 func lastLine(log *bytes.Buffer) string {

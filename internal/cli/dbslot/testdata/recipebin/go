@@ -1,10 +1,13 @@
 #!/bin/sh
 # 呼び出しを $STATE/calls へ記録する偽の go。知らない呼び出しは失敗させる。
 log() { { printf '%s' "$1"; shift; printf '[%s]' "$@"; printf '\036'; } >> "$STATE/calls"; }
+# USE_LOCKER があれば、呼ばれた時点で USE_SLOT の使用中のロックが在るかも、$STATE/uses へ記録する。
+[ -z "$USE_LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=probe-slot "$USE_LOCKER" "$USE_SLOT" "go $*" >> "$STATE/uses"
 case "$1" in
 test) log "go LOCAL=$DB_NAME_LOCAL TEST=$DB_NAME_TEST" "$@"; exit 0 ;;
 list) echo pkg/a; exit 0 ;;
 clean | tool | fmt) exit 0 ;;
+env) (: >&9) 2>/dev/null && log "go with descriptor 9" "$@"; exit 0 ;;
 esac
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
 if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
@@ -47,6 +50,12 @@ infra-flag)
 release) [ ! -e "$STATE/release-fails" ] || exit 1; mv "$STATE/env.released" "$STATE/env"; rm -f .gobp-db-slot; exit 0 ;;
 acquire) mv "$STATE/env.acquired" "$STATE/env"; mv "$STATE/slot.acquired" .gobp-db-slot; exit 0 ;;
 require-owner) ;;
+hold-slot)
+	[ "$5 $6" = "--fd 9" ] || exit 97
+	(: >&9) 2>/dev/null || { echo "descriptor 9 is closed" >&2; exit 1; }
+	[ -z "$USE_LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=share-slot "$USE_LOCKER" 9 || exit 1
+	shift 2
+	;;
 *) exit 97 ;;
 esac
 . "$STATE/env"

@@ -50,7 +50,8 @@ The targets that take `DB` also pass that name to the check, inside the recipe, 
 one of the databases this checkout owns. A prerequisite runs once per `make` invocation and `make`
 fixes `DB_LOCAL` / `DB_TEST` when it starts, so in `make slot-free db-local-reinit` neither would
 notice that the slot has changed. Run `slot-*` and the database targets as separate `make`
-invocations. This covers the ordinary development targets, `db-migrate-ci-down` and
+invocations. The same check takes the in-use lock described below, so the slot cannot change hands
+before the recipe ends. This covers the ordinary development targets, `db-migrate-ci-down` and
 `db-migrate-ci-down-%`. `db-migrate-ci-up`, `db-seed-ci`, `sql-fix-collation-ci` and a direct
 `go run ./cmd/` take whatever name they are given, because CI brings its own database.
 
@@ -141,10 +142,21 @@ That is the point — before this guard it quietly ran against the shared `test`
   processes that hold it. While a generation runs, its slot cannot be released, and no other worktree
   can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
   `gen-db-schema-pages-ci` directly, so it never takes this path.
+- **in-use lock**: every target that checks the ownership of a database inside its recipe, and
+  `make realtime-reset`, holds a shared lock on the slot from that check until the work ends. `db-init`
+  and `db-reinit` hold it across all of their steps, and `slot-acquire` holds it across every step after
+  the lease. While it is held, `slot-free`, `slot-release` and `slot-acquire` in this checkout stop without
+  changing the slot or its databases, and no other worktree
+  can lease the slot. The targets do not block each other. A main checkout that holds no slot takes the
+  lock for its default databases, so it cannot switch to a slot in the middle of a target. The lock is an
+  flock on a per-user file whose location does not depend on `GOBP_DB_POOL_DIR`. It is found through `HOME`,
+  so checkouts that share a registry must run with the same `HOME`, and the file must not be deleted while
+  a target is running. It ends with the processes
+  on the host, so a tool-runner container that outlives them is not covered.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
-  It exits non-zero, and can be retried, in four cases. When a schema generation is using the slot, it
-  changes nothing. When it cannot tell who holds the slot (the lock, the lease, or the slot file cannot
+  It exits non-zero, and can be retried, in four cases. When a schema generation or a database
+  target is using the slot, it changes nothing. When it cannot tell who holds the slot (the lock, the lease, or the slot file cannot
   be read, or the lease is gone while the app still runs), it leaves the containers, the lease, and the slot file as they are. When the containers do not stop, it
   keeps the lease and the slot file, so a retry starts again from the stop. When the lease
   cannot be released or the slot file cannot be deleted, it reports which one. A directory left over from
@@ -160,7 +172,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   2. `pg_stat_activity` shows no connection to that slot's databases
 
   Connection pools drain when idle, so check 2 alone would miss a worktree that is serving.
-  Conversely check 1 alone cannot catch a host-run `go test`, so both are used.
+  Conversely check 1 alone cannot catch a host-run `go test`, so both are used. Neither catches a
+  database target that has not connected yet; the in-use lock does.
 
 ## Usage
 
