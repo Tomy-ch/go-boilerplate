@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/like"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
@@ -145,11 +146,7 @@ func activeConditions(q *query.Query, active *bool) []gen.Condition {
 func keywordConditions(q *query.Query, keywords []string) []gen.Condition {
 	var out []gen.Condition
 	if len(keywords) > 0 {
-		anyKeyword := make([]field.Expr, len(keywords))
-		for i, pattern := range buildLikeTokens(keywords) {
-			anyKeyword[i] = field.NewUnsafeFieldRaw("? ILIKE ?", q.User.SearchText.RawExpr(), pattern)
-		}
-		out = append(out, field.And(field.Or(anyKeyword...)))
+		out = append(out, daoexpr.ILikeAny(q.User.SearchText, buildLikeTokens(keywords)))
 	}
 	return out
 }
