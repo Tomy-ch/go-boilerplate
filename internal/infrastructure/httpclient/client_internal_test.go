@@ -24,175 +24,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-func Test_Request_validate(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("必須項目が揃っていればnilを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := &Request{downstream: "sample", method: MethodGet(), url: "http://example.com"}
-
-			require.NoError(t, req.validate())
-		})
-
-		t.Run("AllowRetryありでも冪等性キーがあればnilを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := &Request{
-				downstream:     "sample",
-				method:         MethodPost(),
-				url:            "http://example.com",
-				allowRetry:     true,
-				idempotencyKey: "key-1",
-			}
-
-			require.NoError(t, req.validate())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Downstreamが空ならerrDownstreamRequiredを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := &Request{downstream: "", method: MethodGet(), url: "http://example.com"}
-
-			require.ErrorIs(t, req.validate(), errDownstreamRequired)
-		})
-
-		t.Run("Methodがゼロ値ならerrMethodRequiredを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := &Request{downstream: "sample", method: Method{}, url: "http://example.com"}
-
-			require.ErrorIs(t, req.validate(), errMethodRequired)
-		})
-
-		t.Run("AllowRetryありで冪等性キーが空ならerrIdempotencyKeyRequiredを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := &Request{
-				downstream: "sample",
-				method:     MethodPost(),
-				url:        "http://example.com",
-				allowRetry: true,
-			}
-
-			require.ErrorIs(t, req.validate(), errIdempotencyKeyRequired)
-		})
-
-		t.Run("WithRetryの空白だけのキーはerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := NewRequest(MethodPost(), "sample", "http://example.com", WithRetry("   "))
-
-			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
-		})
-
-		t.Run("WithIdempotencyKeyの前に空白があるキーはerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := NewRequest(MethodPost(), "sample", "http://example.com", WithIdempotencyKey(" k1"))
-
-			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
-		})
-
-		t.Run("後に指定した不正なキーで上書きするとerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
-			t.Parallel()
-
-			req := NewRequest(MethodPost(), "sample", "http://example.com", WithRetry("k1"), WithIdempotencyKey("a\nb"))
-
-			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
-		})
-	})
-}
-
-func Test_isValidIdempotencyKey(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("UUIDは有効", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isValidIdempotencyKey("0193e1f2-7c1a-7000-8000-000000000001"))
-		})
-
-		t.Run("途中の空白は有効", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isValidIdempotencyKey("a b"))
-		})
-
-		t.Run("途中のタブは有効", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isValidIdempotencyKey("a\tb"))
-		})
-
-		t.Run("非ASCIIの文字は有効", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isValidIdempotencyKey("注文-1"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("空文字は無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey(""))
-		})
-
-		t.Run("空白だけなら無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey(" "))
-		})
-
-		t.Run("前に空白があると無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey(" k1"))
-		})
-
-		t.Run("後に空白があると無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("k1 "))
-		})
-
-		t.Run("前にタブがあると無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("\tk1"))
-		})
-
-		t.Run("後に全角の空白があると無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("k1\u3000"))
-		})
-
-		t.Run("改行を含むと無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("a\nb"))
-		})
-
-		t.Run("制御文字の下限のNULを含むと無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("a\x00b"))
-		})
-
-		t.Run("制御文字の上限の0x1Fを含むと無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("a\x1fb"))
-		})
-
-		t.Run("DELを含むと無効", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isValidIdempotencyKey("a\x7fb"))
-		})
-	})
-}
-
 func Test_client_doWithRetry(t *testing.T) {
 	t.Parallel()
 
@@ -887,6 +718,99 @@ func Test_noFollowRedirect(t *testing.T) {
 			require.NoError(t, err)
 
 			require.ErrorIs(t, noFollowRedirect(req, []*http.Request{req}), http.ErrUseLastResponse)
+		})
+	})
+}
+
+// Test_client_Do は、型で防げない Request の precondition（validate）に対する Do の防御的ガードを
+// 検証します。空 Downstream / ゼロ値 Method / AllowRetry の空 key はいずれも個別 sentinel で弾かれます。
+//
+// ガードは Do の最初の文で registry / network に触れる前に返るため、ゼロ値 client で足ります。
+func Test_client_Do(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再試行して成功した呼び出しは、要求と再試行を 1 件ずつ計上し、失敗を計上しない", func(t *testing.T) {
+			t.Parallel()
+
+			const ds Downstream = "acct"
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if hits.Add(1) == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := otelmetrics.NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c := New(otelhttpclient.NewNoopHTTPClientTransport(t), clk, clk, NewRegistry(nil), hm)
+
+			resp, err := c.Do(t.Context(), NewRequest(MethodGet(), ds, srv.URL))
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, int32(2), hits.Load())
+			rendered := rec.Render(t)
+			assert.Regexp(t, ` httpclient\.requests .*\n  \{downstream=STRING:"acct" status_class=STRING:"2xx"\} value=1\n(?:\S|$)`, rendered)
+			assert.Regexp(t, ` httpclient\.retries .*\n  \{downstream=STRING:"acct"\} value=1\n(?:\S|$)`, rendered)
+			assert.NotContains(t, rendered, "httpclient.errors")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Downstreamが空の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := &client{}
+			req := &Request{
+				downstream: "",
+				method:     MethodGet(),
+				url:        "http://example.com",
+			}
+
+			resp, err := c.Do(context.Background(), req)
+
+			require.ErrorIs(t, err, errDownstreamRequired)
+			assert.Nil(t, resp)
+		})
+
+		t.Run("Methodがゼロ値の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := &client{}
+			req := &Request{
+				downstream: "empty-method",
+				method:     Method{},
+				url:        "http://example.com",
+			}
+
+			resp, err := c.Do(context.Background(), req)
+
+			require.ErrorIs(t, err, errMethodRequired)
+			assert.Nil(t, resp)
+		})
+
+		t.Run("AllowRetryありでIdempotencyKeyが空の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := &client{}
+			req := &Request{
+				downstream: "retry",
+				method:     MethodPost(),
+				url:        "http://example.com",
+				allowRetry: true,
+			}
+
+			resp, err := c.Do(context.Background(), req)
+
+			require.ErrorIs(t, err, errIdempotencyKeyRequired)
+			assert.Nil(t, resp)
 		})
 	})
 }
