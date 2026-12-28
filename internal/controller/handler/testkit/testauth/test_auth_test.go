@@ -99,6 +99,17 @@ func TestMakeResolvedAuthn(t *testing.T) {
 			assert.Equal(t, userID, gotID)
 		})
 
+		t.Run("subjectがゼロ値のUUIDでも、内部UserIDは渡した値になる", func(t *testing.T) {
+			t.Parallel()
+
+			subject := uuid.UUID{}.String()
+			userID := uuidtestkit.NewTestFromSalt(t, "resolved_authn_user")
+
+			authn, gotID := requireAuthn(MakeResolvedAuthn(context.Background(), t, subject, userID), t)
+			assert.Equal(t, subject, authn.Subject())
+			assert.Equal(t, userID, gotID)
+		})
+
 		t.Run("親のコンテキストの値を引き継ぐ", func(t *testing.T) {
 			t.Parallel()
 

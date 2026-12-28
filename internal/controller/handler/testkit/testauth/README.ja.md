@@ -8,8 +8,10 @@
 
 |関数|内部 UserID|
 |---|---|
-|`MakeAvailableAuthn`|subject から決まる。subject が UUID なら解決済み、そうでなければ未解決|
+|`MakeAvailableAuthn`|subject から決まる。subject がゼロ値でない UUID なら解決済み、UUID でなければ未解決|
 |`MakeResolvedAuthn`|subject によらず、常に渡した `userID` になる|
+
+どちらも、subject が空白だけのときはテストが失敗します。
 
 ### MakeAvailableAuthn
 
@@ -27,4 +29,4 @@ subject は内部 UserID を兼ねます。UUID として解釈できる場合�
   ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID)
 ```
 
-usecase に渡る内部 UserID を確かめるときや、UUID でない subject と解決済みのユーザーを同時に使いたいときに使います。空白だけの subject とゼロ値の `userID` は、テストが失敗します。
+usecase に渡る内部 UserID を確かめるときや、UUID でない subject と解決済みのユーザーを同時に使いたいときに使います。ゼロ値の `userID` は、テストが失敗します。

@@ -8,8 +8,10 @@ Choose the function by how the test needs the internal UserID to be set.
 
 |Function|Internal UserID|
 |---|---|
-|`MakeAvailableAuthn`|Derived from the subject: resolved when the subject is a UUID, unresolved otherwise|
+|`MakeAvailableAuthn`|Derived from the subject: resolved when the subject is a non-zero UUID, unresolved when it is not a UUID|
 |`MakeResolvedAuthn`|Always the `userID` you pass, whatever the subject is|
+
+Both fail the test when the subject is blank.
 
 ### MakeAvailableAuthn
 
@@ -27,4 +29,4 @@ The subject doubles as the internal UserID: when it parses as a UUID the returne
   ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID)
 ```
 
-Use it when the test checks the internal UserID handed to the usecase, or needs a subject that is not a UUID together with a resolved user. A blank subject or a zero-value `userID` fails the test.
+Use it when the test checks the internal UserID handed to the usecase, or needs a subject that is not a UUID together with a resolved user. A zero-value `userID` fails the test.
