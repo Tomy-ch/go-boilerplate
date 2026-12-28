@@ -4,14 +4,10 @@ package architest
 
 import (
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,26 +35,14 @@ func TestIdempotencyCompleteness(t *testing.T) {
 	wrapped := map[string]struct{}{} // idempotency.Run を呼ぶハンドラメソッド名
 	totalParamsSeen := 0             // 走査中に見た `<Op>Params struct` の総数（検出健全性の指標）
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-
-		src, readErr := pkgfs.OS{}.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		lines := strings.Split(string(src), "\n")
+	err := walkFiles(root, isScannableGoFile, func(path string, content []byte) {
+		lines := strings.Split(string(content), "\n")
 
 		if strings.HasSuffix(path, ".gen.go") {
 			totalParamsSeen += collectMarkedParams(lines, path, marked)
 		} else {
 			collectRunWrapped(lines, wrapped)
 		}
-		return nil
 	})
 	require.NoError(t, err)
 

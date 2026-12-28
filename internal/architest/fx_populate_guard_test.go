@@ -2,13 +2,9 @@ package architest
 
 import (
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,26 +36,15 @@ func TestFxPopulateHasConstructionErrorGuard(t *testing.T) {
 	sites, analyzed := 0, 0
 
 	for _, root := range moduleSubdirs(t, "internal", "cmd") {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			src, rerr := pkgfs.OS{}.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
-			lines := strings.Split(string(src), "\n")
+		err := walkFiles(root, isScannableGoFile, func(path string, content []byte) {
+			lines := strings.Split(string(content), "\n")
 			if isGeneratedGo(path, lines) {
-				return nil
+				return
 			}
 			found, done, unguarded := collectUnguardedFxPopulate(lines, path)
 			sites += found
 			analyzed += done
 			violations = append(violations, unguarded...)
-			return nil
 		})
 		require.NoError(t, err)
 	}

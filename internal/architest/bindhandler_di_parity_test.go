@@ -1,15 +1,12 @@
 package architest
 
 import (
-	"io/fs"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -628,16 +625,8 @@ func scanHandlerTree(t *testing.T) handlerTreeIndex {
 	index := newHandlerTreeIndex()
 
 	for _, treeRoot := range []string{handlerRoot(t), filepath.Join(root, streamTreeDir)} {
-		err := filepath.WalkDir(treeRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() {
-				return walkErr
-			}
-			src, readErr := pkgfs.OS{}.ReadFile(p)
-			if readErr != nil {
-				return readErr
-			}
-			index.addFile(repoRelative(root, p), string(src))
-			return nil
+		err := walkFiles(treeRoot, isScannableGoFile, func(p string, content []byte) {
+			index.addFile(repoRelative(root, p), string(content))
 		})
 		require.NoError(t, err)
 	}

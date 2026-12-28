@@ -1,14 +1,11 @@
 package architest
 
 import (
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
@@ -451,16 +448,8 @@ func scanRepositoryRoutes(t *testing.T) routeIndex {
 	index := routeIndex{registered: map[routeRegistration]string{}}
 
 	for _, dir := range moduleSubdirs(t, "internal", "pkg", "cmd") {
-		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() || !isScannableGoFile(path) {
-				return walkErr
-			}
-			src, readErr := pkgfs.OS{}.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			index.addFile(repoRelative(root, path), string(src))
-			return nil
+		err := walkFiles(dir, isScannableGoFile, func(path string, content []byte) {
+			index.addFile(repoRelative(root, path), string(content))
 		})
 		require.NoError(t, err)
 	}

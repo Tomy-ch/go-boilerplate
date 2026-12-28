@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -15,6 +16,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// dependencyTreeDir は、npm / pnpm が依存を展開するディレクトリの名前です。依存には Go 実装を
+// 同梱するパッケージがあり（ESLint が引く flatted の golang/）、第三者のコードをこのリポジトリの
+// production code として数えてしまいます。go の走査系は node_modules を特別扱いしないため、
+// .golangci.yaml と GO_TEST_EXCLUDE が持つのと同じ除外を、ファイルを直に歩く側にも置きます。
+const dependencyTreeDir = "node_modules"
 
 var genHeaderRe = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
@@ -50,17 +57,6 @@ func isGeneratedGo(path string, lines []string) bool {
 	return false
 }
 
-// skipDependencyTree は node_modules 配下を走査から外す。npm / pnpm が展開する依存には Go 実装を
-// 同梱するパッケージがあり（ESLint が引く flatted の golang/）、第三者のコードをこのリポジトリの
-// production code として数えてしまう。go の走査系は node_modules を特別扱いしないため、
-// .golangci.yaml と GO_TEST_EXCLUDE が持つのと同じ除外を、ファイルを直に歩く側にも置く。
-func skipDependencyTree(d fs.DirEntry) error {
-	if d.IsDir() && d.Name() == "node_modules" {
-		return fs.SkipDir
-	}
-	return nil
-}
-
 // moduleSubdirs は、モジュールルート配下の指定サブディレクトリの絶対パス群を返す。
 func moduleSubdirs(t *testing.T, subs ...string) []string {
 	t.Helper()
@@ -72,6 +68,33 @@ func moduleSubdirs(t *testing.T, subs ...string) []string {
 	return out
 }
 
+// walkFiles は、dir 配下で want が真を返すファイルを読み、fn へ渡す。
+// 名前が skipDirs のどれかに一致するディレクトリは、配下ごと飛ばす。
+func walkFiles(dir string, want func(path string) bool, fn func(path string, content []byte), skipDirs ...string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if d.IsDir() {
+			if slices.Contains(skipDirs, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !want(path) {
+			return nil
+		}
+
+		content, err := pkgfs.OS{}.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		fn(path, content)
+
+		return nil
+	})
+}
+
 // walkProductionGoFiles は、dir 配下の production code（テスト・生成物・mock を除く .go）を fn へ渡す。
 // dir が無ければ何もしない（まだ実装されていない package を許すため）。
 func walkProductionGoFiles(dir string, fn func(path string, content []byte)) error {
@@ -80,41 +103,28 @@ func walkProductionGoFiles(dir string, fn func(path string, content []byte)) err
 		return err
 	}
 
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
-		}
-
-		if d.IsDir() {
-			if d.Name() == "mock" || d.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-
-			return nil
-		}
-
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".gen.go") {
-			return nil
-		}
-
-		content, err := pkgfs.OS{}.ReadFile(path)
-		if err != nil {
-			return err
-		}
-
-		fn(path, content)
-
-		return nil
-	})
+	return walkFiles(dir, isPlainGoFile, fn, "mock", dependencyTreeDir)
 }
 
-// isScannableGoFile は、ルート登録の走査対象となる Go ソース（非テスト）かを判定します。
+// isGoFile は、テストも含む Go ファイルかどうかを返します。
+func isGoFile(path string) bool { return strings.HasSuffix(path, ".go") }
+
+// isYAMLFile は、拡張子が .yaml のファイルかどうかを返します。
+func isYAMLFile(path string) bool { return strings.HasSuffix(path, ".yaml") }
+
+// testFilesExcept は、self という名前のファイルを除いた Go のテストファイルかを判定する関数を返します。
+func testFilesExcept(self string) func(path string) bool {
+	return func(path string) bool {
+		return strings.HasSuffix(path, "_test.go") && filepath.Base(path) != self
+	}
+}
+
+// isScannableGoFile は、テストを除いた Go ソースかを判定します。生成物は含みます。
 func isScannableGoFile(path string) bool {
 	return strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
 }
 
-// repoRelative は、報告用にモジュールルートからの相対パスをスラッシュ区切りで返します。
+// repoRelative は、報告用に root からの相対パスをスラッシュ区切りで返します。
 func repoRelative(root, path string) string {
 	return filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
 }
@@ -157,16 +167,6 @@ func plainGoFiles(dir string) ([]string, error) {
 	sort.Strings(paths)
 
 	return paths, nil
-}
-
-// relPath は、root からの相対パスをスラッシュ区切りで返します。
-func relPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return path
-	}
-
-	return filepath.ToSlash(rel)
 }
 
 func Test_isGeneratedGo(t *testing.T) {
@@ -230,6 +230,79 @@ func Test_isGeneratedGo(t *testing.T) {
 			)
 
 			assert.False(t, isGeneratedGo(filepath.Join("internal", "p", "a.go"), lines))
+		})
+	})
+}
+
+func Test_walkFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件に合うファイルだけを中身とともに渡す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o600))
+			require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "b.txt"), []byte("text"), 0o600))
+
+			seen := map[string]string{}
+			require.NoError(t, walkFiles(dir, isGoFile, func(path string, content []byte) {
+				seen[filepath.Base(path)] = string(content)
+			}))
+			assert.Equal(t, map[string]string{"a.go": "package a"}, seen)
+		})
+
+		t.Run("名前を渡したディレクトリだけを配下ごと飛ばす", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			for _, sub := range []string{"impl", "mock", dependencyTreeDir} {
+				require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(dir, sub, "nested"), 0o750))
+				require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, sub, "nested", "x.go"), []byte("x"), 0o600))
+			}
+
+			var seen []string
+			require.NoError(t, walkFiles(dir, isGoFile, func(path string, _ []byte) {
+				seen = append(seen, repoRelative(dir, path))
+			}, dependencyTreeDir))
+			assert.Equal(t, []string{"impl/nested/x.go", "mock/nested/x.go"}, seen)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起点のディレクトリが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			err := walkFiles(filepath.Join(t.TempDir(), "missing"), isGoFile, func(string, []byte) { t.Fatal("must not be called") })
+
+			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+	})
+}
+
+func Test_testFilesExcept(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定した名前のファイルだけをテストファイルから外す", func(t *testing.T) {
+			t.Parallel()
+
+			want := testFilesExcept("self_test.go")
+
+			assert.True(t, want("internal/p/other_test.go"))
+			assert.False(t, want("internal/p/self_test.go"))
+		})
+
+		t.Run("テストでない Go ファイルは対象にしない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, testFilesExcept("self_test.go")("internal/p/a.go"))
 		})
 	})
 }

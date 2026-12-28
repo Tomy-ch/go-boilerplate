@@ -1,14 +1,11 @@
 package architest
 
 import (
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,23 +73,9 @@ func scanPackages(t *testing.T) (map[string][]prodSubject, map[string]map[string
 	testsByDir := map[string]map[string]struct{}{}
 
 	for _, root := range moduleSubdirs(t, "internal", "pkg", "scripts") {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if serr := skipDependencyTree(d); serr != nil {
-				return serr
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") {
-				return nil
-			}
-			src, rerr := pkgfs.OS{}.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
-			indexGoFile(path, strings.Split(string(src), "\n"), prodByDir, testsByDir)
-			return nil
-		})
+		err := walkFiles(root, isGoFile, func(path string, content []byte) {
+			indexGoFile(path, strings.Split(string(content), "\n"), prodByDir, testsByDir)
+		}, dependencyTreeDir)
 		require.NoError(t, err)
 	}
 	return prodByDir, testsByDir

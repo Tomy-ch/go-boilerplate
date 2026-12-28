@@ -377,7 +377,7 @@ func collectEventPackages(root string) ([]string, error) {
 
 // verifyEventPackage は、1 つの event パッケージについて宣言と実物を突き合わせます。
 func verifyEventPackage(root, dir string) ([]string, error) {
-	rel := relPath(root, dir)
+	rel := repoRelative(root, dir)
 
 	payloads, err := collectDirPayloadNames(dir)
 	if err != nil {
@@ -431,7 +431,7 @@ func diffPayloadNames(rel string, payloads []string, doc payloadParityDoc) []str
 
 // verifyPayloadEntry は、宣言 1 件を実物へ突き合わせます。
 func verifyPayloadEntry(root, dir, name string, entry payloadParityEntry) ([]string, error) {
-	rel := relPath(root, dir) + "/" + parityFileName
+	rel := repoRelative(root, dir) + "/" + parityFileName
 
 	fields, ok, err := lookupAggregateFields(root, entry.Of)
 	if err != nil {
