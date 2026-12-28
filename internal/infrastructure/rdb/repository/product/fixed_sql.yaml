@@ -10,9 +10,3 @@
   owner: product
   purpose: 件数に上限の無い ID の一覧を、配列 1 つで送る。DAO は ID ごとに引数を使い、65,535 個を超えると失敗する
   test: Test_repository_LockByIDs
-- name: product.update
-  sql: updateProductSQL
-  function: repository.Update
-  owner: product
-  purpose: NULL にできる 4 列を、値の有無を問わず書く。DAO の代入は NULL を渡す形を許さない
-  test: Test_repository_Update

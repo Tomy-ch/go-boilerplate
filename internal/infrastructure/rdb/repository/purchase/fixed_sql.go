@@ -33,48 +33,4 @@ INSERT INTO purchases (
 SELECT DISTINCT user_id
 FROM purchases
 WHERE user_id = ANY($1::UUID[])`
-
-	updatePurchaseCancelledSQL = `
-UPDATE purchases
-SET
-    status_id = (
-        SELECT ps.id FROM purchase_statuses AS ps
-        WHERE ps.code = $1
-    ),
-    canceled_at = $2,
-    updated_at = NOW()
-WHERE purchases.id = $3`
-
-	updatePurchaseDeliveredSQL = `
-UPDATE purchases
-SET
-    status_id = (
-        SELECT ps.id FROM purchase_statuses AS ps
-        WHERE ps.code = $1
-    ),
-    delivered_at = $2,
-    updated_at = NOW()
-WHERE purchases.id = $3`
-
-	updatePurchasePaidSQL = `
-UPDATE purchases
-SET
-    status_id = (
-        SELECT ps.id FROM purchase_statuses AS ps
-        WHERE ps.code = $1
-    ),
-    paid_at = $2,
-    updated_at = NOW()
-WHERE purchases.id = $3`
-
-	updatePurchaseShippedSQL = `
-UPDATE purchases
-SET
-    status_id = (
-        SELECT ps.id FROM purchase_statuses AS ps
-        WHERE ps.code = $1
-    ),
-    shipped_at = $2,
-    updated_at = NOW()
-WHERE purchases.id = $3`
 )

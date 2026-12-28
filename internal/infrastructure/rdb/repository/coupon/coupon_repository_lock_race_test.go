@@ -35,6 +35,16 @@ var (
 	errCouponRestored = xerrors.New("coupon restored")
 )
 
+func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
+	t.Helper()
+	return driver.NewTransactionManager(
+		db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+}
+
 // Test_lockByIDSerializesRestoreAgainstRedeem は、返却（キャンセル）と引き換え（購入確定）が同じクーポン行へ
 // 同時に到達したとき、LockByID が両者を直列化し、待たされた側が返却後の状態を観測することを検証します。
 //
@@ -48,15 +58,6 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	testkit.HoldSuiteSerialization(t, testDB)
 
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
-
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
 
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -83,7 +84,7 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	go func() {
 		defer close(redeemDone)
 		<-restoreLocked
-		redeemResult <- newTxManager().Do(ctx, func(txCtx context.Context) error {
+		redeemResult <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 			redeeming, lockErr := repo.LockByID(txCtx, targetID)
 			redeemAcquiredAt <- time.Now()
 			if lockErr != nil {
@@ -98,7 +99,7 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	}()
 
 	// 返却役: クーポン行を排他ロックしてから未使用への差し戻しを確定させる。
-	require.NoError(t, newTxManager().Do(ctx, func(txCtx context.Context) error {
+	require.NoError(t, newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 		restoring, lockErr := repo.LockByID(txCtx, targetID)
 		if lockErr != nil {
 			return lockErr

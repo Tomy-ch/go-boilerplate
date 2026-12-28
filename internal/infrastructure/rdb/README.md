@@ -153,9 +153,11 @@ Two properties of the generated models matter to a write:
 or the DAO, which golangci-lint checks. On top of the forms the tool allows, code that uses the DAO follows these rules:
 
 - Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
-- Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
-  `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
-  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`.
+- Before `Create`, treat each column that has a database default in one of two ways: set it in the literal of the row, or leave
+  it out with the one `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
+  variable or a composite literal. For a slice of rows, to set such a column, write
+  `rows := make([]*model.X, n)`, set every element at one place before the `Create` with such a literal
+  (`rows[i] = &model.X{...}`), and use `rows` nowhere else; otherwise leave them all out with `Omit`. The tool does not check that every element is set.
 - Give `Join` a condition, and do not `Join` before a write.
 - Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
   the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock
@@ -164,6 +166,10 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Do not use one table name twice in a query, or in a subquery and the queries around it. The name is the alias, or the
   database table name without one. If the inner table has the column too, PostgreSQL reads it without an error. An alias
   is up to 63 letters, digits and `_`. Do not alias tables in a file with a search.
+- Set a column to `NULL` only if it allows one: with `Null()`, or with `daoexpr.ValueOrNull` when the value may be nil. Write each
+  assignment in the `UpdateSimple` call itself. To set a column from another table, pass a subquery to
+  `Columns(column).Set(...)`. It selects one column of the same database type and has a `Where` whose conditions are written
+  there. If it finds no row, it gives `NULL`, which fails for a `NOT NULL` column. If it finds more than one, the update fails.
 - Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
   not check this.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
@@ -190,8 +196,9 @@ Use it before you write fixed SQL.
 |Function|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
+|`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
-Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
+Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
 The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
