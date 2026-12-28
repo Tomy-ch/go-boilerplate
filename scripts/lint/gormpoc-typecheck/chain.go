@@ -45,9 +45,7 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	}
 	if first {
 		c.joined(t)
-		if c.product && !c.op.nested {
-			c.queryName(call.Args)
-		}
+		c.queryName(call.Args)
 		c.walkAll(call.Args)
 		return t, false
 	}
@@ -84,10 +82,8 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 			return ok
 		}
 	}
-	if c.product {
-		if handled := c.productStep(call, name, t); handled {
-			return true
-		}
+	if c.product && c.productStep(call, name, t) {
+		return true
 	}
 	switch name.Name {
 	case "Select", "Omit":

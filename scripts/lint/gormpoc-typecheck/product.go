@@ -112,18 +112,13 @@ func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, err
 	}
 	for _, f := range u.files {
 		c.search, c.file = c.searches(f), f
-		if c.mixes(f) {
+		if !slices.ContainsFunc(dao, func(path string) bool { return !usesQuery(u, f, path) }) {
 			c.report(f.Name.Pos(), rulePosition, "1 つのファイルで、2 つの DAO を使っている")
 		}
 		c.models(f)
 		c.walk(f)
 	}
 	return c, nil
-}
-
-// mixes は、f が c.dao のすべてを使っているなら真を返します。
-func (c *checker) mixes(f *ast.File) bool {
-	return !slices.ContainsFunc(c.dao, func(dao string) bool { return !usesQuery(c.unit, f, dao) })
 }
 
 // searches は、f が部品の関数を宣言するか使うとき、または Count を使うときに真を返します。真のファイルでは、別名・Exists・Not を使えません。

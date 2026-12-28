@@ -3,7 +3,6 @@ package main
 import (
 	"go/constant"
 	"go/types"
-	"reflect"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -99,10 +98,11 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	}
 	vars := map[string]*types.Var{}
 	for f := range fields.Fields() {
-		if f.Exported() && f.Name() != allColumns {
+		if f.Exported() {
 			vars[f.Name()] = f
 		}
 	}
+	delete(vars, allColumns)
 	for i := range t.model.NumFields() {
 		f := t.model.Field(i)
 		name, db := gormTag(t.model.Tag(i))
@@ -155,7 +155,9 @@ func modelOf(query *types.Package, dao *types.Var) (*types.Named, string) {
 
 func gormTag(tag string) (string, string) {
 	name, db := "", ""
-	for setting := range strings.SplitSeq(reflect.StructTag(tag).Get("gorm"), ";") {
+	_, value, _ := strings.Cut(" "+tag, ` gorm:"`)
+	value, _, _ = strings.Cut(value, `"`)
+	for setting := range strings.SplitSeq(value, ";") {
 		k, v, _ := strings.Cut(setting, ":")
 		switch k {
 		case "column":

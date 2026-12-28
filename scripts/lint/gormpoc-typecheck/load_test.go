@@ -72,6 +72,14 @@ func Test_decodeList(t *testing.T) {
 	})
 }
 
+func unloadable(change listed, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		_, err := loadUnits(map[string]listed{"a": change}, "a")
+		require.ErrorContains(t, err, want)
+	}
+}
+
 func Test_loadUnits(t *testing.T) {
 	t.Parallel()
 
@@ -105,15 +113,8 @@ func Test_loadUnits(t *testing.T) {
 		t.Run("内部のテストのファイルが、同じ数の別のものに替わっている", missing(fixtureRoot+"outside", internal, 1))
 		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external, 0))
 
-		refused := func(change listed, want string) func(*testing.T) {
-			return func(t *testing.T) {
-				t.Parallel()
-				_, err := loadUnits(map[string]listed{"a": change}, "a")
-				require.ErrorContains(t, err, want)
-			}
-		}
-		t.Run("読めないファイルがある", refused(listed{GoFiles: []string{"none.go"}}, "failed to parse source"))
-		t.Run("cgo を使う", refused(listed{CgoFiles: []string{"c.go"}}, errCgo.Error()))
+		t.Run("読めないファイルがある", unloadable(listed{GoFiles: []string{"none.go"}}, "failed to parse source"))
+		t.Run("cgo を使う", unloadable(listed{CgoFiles: []string{"c.go"}}, errCgo.Error()))
 	})
 }
 

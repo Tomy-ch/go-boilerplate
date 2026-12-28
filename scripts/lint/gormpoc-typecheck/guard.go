@@ -116,7 +116,7 @@ func (c *checker) filledList(call *ast.CallExpr) {
 	}
 }
 
-// queryName は、操作の ctx に、計装で使う固定の名前を付けているかを調べます。
+// queryName は、製品の操作の ctx に、計装で使う固定の名前を付けているかを調べます。
 func (c *checker) queryName(args []ast.Expr) {
 	call, ok := ast.Unparen(args[0]).(*ast.CallExpr)
 	if ok && len(call.Args) == nameArgs && isIn(c.function(call), c.driver) && c.function(call).Name() == "WithQueryName" {
@@ -124,5 +124,7 @@ func (c *checker) queryName(args []ast.Expr) {
 			return
 		}
 	}
-	c.report(args[0].Pos(), ruleName, "WithContext に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
+	if c.product && !c.op.nested {
+		c.report(args[0].Pos(), ruleName, "WithContext に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
+	}
 }

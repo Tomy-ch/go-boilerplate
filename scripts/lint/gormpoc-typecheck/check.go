@@ -34,6 +34,9 @@ const (
 )
 
 var (
+	// valuePaths は、DAO のほかに、値を決まった位置でだけ使ってよいパッケージです。
+	valuePaths = []string{genPath, fieldPath, clausePath}
+
 	errFileCount   = xerrors.New("a checked file must appear exactly once")
 	errNoOperation = xerrors.New("a checked file has no DAO operation")
 	errOutside     = xerrors.New("a file outside the check uses the DAO")
@@ -246,7 +249,7 @@ func (c *checker) walk(n ast.Node) {
 
 // plain は、DAO の操作でない式を調べ、中へ進んでよいかを返します。
 func (c *checker) plain(e ast.Expr) bool {
-	if c.touches(e, c.paths()...) {
+	if c.touches(e, append(c.dao, valuePaths...)...) {
 		c.report(e.Pos(), rulePosition, "DAO の値を、許した位置の外で使っている: "+types.ExprString(e))
 		return false
 	}
@@ -264,11 +267,6 @@ func (c *checker) plain(e ast.Expr) bool {
 	}
 	c.walk(s.X)
 	return false
-}
-
-// paths は、値を決まった位置でだけ使ってよいパッケージです。
-func (c *checker) paths() []string {
-	return append([]string{genPath, fieldPath, clausePath}, c.dao...)
 }
 
 func isGormDB(n *types.Named) bool {

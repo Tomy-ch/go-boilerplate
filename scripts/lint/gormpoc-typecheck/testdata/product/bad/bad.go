@@ -20,8 +20,6 @@ type joinedRow struct {
 	Last string `gorm:"column:last"`
 }
 
-func (handmade) TableName() string { return "outbox" } // want model
-
 var each = func(ctx context.Context, db *gorm.DB, rows []*model.Outbox, ids []int64) {
 	q := query.Use(db)
 	o, s := q.Outbox.As("o"), q.RealtimeStreamSequence.As("s")

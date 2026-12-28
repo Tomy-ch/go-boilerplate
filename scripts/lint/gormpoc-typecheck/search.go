@@ -136,7 +136,7 @@ func (c *checker) partParams(fn *ast.FuncDecl) {
 			obj := c.info.Defs[name]
 			if first {
 				c.queries[obj] = true
-			} else if c.belongs(obj.Type(), c.paths()) {
+			} else if c.belongs(obj.Type(), append(c.dao, valuePaths...)) {
 				c.report(name.Pos(), rulePart, "部品の関数が DAO の値を受け取っている: "+name.Name)
 			}
 			first = false
