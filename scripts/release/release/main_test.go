@@ -120,7 +120,7 @@ func isolateGit(t *testing.T) {
 	names, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	require.NoError(t, err)
 
-	for _, name := range strings.Fields(string(names)) {
+	for _, name := range strings.FieldsSeq(string(names)) {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
@@ -1052,7 +1052,7 @@ func Test_runTag(t *testing.T) {
 
 			require.NoError(t, runTag(published, []string{"-bump", "patch"}))
 
-			seen, err := os.ReadFile(filepath.Join(dir, ".git", "seen"))
+			seen, err := os.ReadFile(".git/seen")
 			require.NoError(t, err)
 			assert.Equal(t, "new\n", string(seen))
 		})
