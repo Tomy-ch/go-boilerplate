@@ -45,6 +45,20 @@ type unresponsiveRollbackTx struct {
 	pgx.Tx
 }
 
+// interruptedTx は、文を実行すると、戻らずに interrupt で抜けるトランザクションです。
+type interruptedTx struct {
+	pgx.Tx
+
+	interrupt func()
+}
+
+// serializationWait は、直列化を待った側の結果です。
+type serializationWait struct {
+	err              error
+	elapsed          time.Duration
+	statementTimeout int64
+}
+
 func (unresponsiveRollbackTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, nil
 }
@@ -54,23 +68,9 @@ func (unresponsiveRollbackTx) Rollback(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// interruptedTx は、文を実行すると、戻らずに interrupt で抜けるトランザクションです。
-type interruptedTx struct {
-	pgx.Tx
-
-	interrupt func()
-}
-
 func (i interruptedTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	i.interrupt()
 	return pgconn.CommandTag{}, nil
-}
-
-// serializationWait は、直列化を待った側の結果です。
-type serializationWait struct {
-	err              error
-	elapsed          time.Duration
-	statementTimeout int64
 }
 
 func TestNewTestDB(t *testing.T) {
