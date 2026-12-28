@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func newTestResource(t *testing.T) *resource.Resource {
@@ -115,6 +116,42 @@ func TestNewTracerProvider(t *testing.T) {
 			assert.Contains(t, fields, "baggage")
 
 			require.NoError(t, tp.Shutdown(context.Background()))
+		})
+
+		t.Run("親の無いspanは、環境変数が採取しない指定でも採取する", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_off")
+			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prevTP)
+				otel.SetTextMapPropagator(prevProp)
+			})
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "none" })
+
+			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+			require.NoError(t, err)
+			_, span := tp.Tracer("test").Start(t.Context(), "root")
+			defer span.End()
+
+			assert.True(t, span.SpanContext().IsSampled())
+		})
+
+		t.Run("採取しない外の親を持つspanは、環境変数が採取する指定でも採取しない", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prevTP)
+				otel.SetTextMapPropagator(prevProp)
+			})
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "none" })
+			parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}, Remote: true})
+
+			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
+			require.NoError(t, err)
+			_, span := tp.Tracer("test").Start(trace.ContextWithRemoteSpanContext(t.Context(), parent), "child")
+			defer span.End()
+
+			assert.Equal(t, parent.TraceID(), span.SpanContext().TraceID())
+			assert.False(t, span.SpanContext().IsSampled())
 		})
 
 		t.Run("trace有効(grpc)でも構築できる", func(t *testing.T) {
