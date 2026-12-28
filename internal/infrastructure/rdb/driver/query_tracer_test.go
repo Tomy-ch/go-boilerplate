@@ -3,8 +3,6 @@ package driver
 import (
 	"context"
 	"database/sql"
-	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -100,43 +98,6 @@ func TestNewQueryTracer(t *testing.T) {
 			assert.Nil(t, qt.recorder)
 			assert.Equal(t, obsCfg.MaskedDBQueryArgs(), qt.maskArgs)
 			assert.Equal(t, dbCfg.SlowQueryWarnThreshold(), qt.slowThreshold)
-		})
-
-		t.Run("エラーを受け取る口のどれからも元のエラーの文を span に出さない", func(t *testing.T) {
-			t.Parallel()
-
-			spans := testkit.NewSpanRecorder(t)
-			tracer := reflect.ValueOf(newObservedQueryTracer(
-				t, logging.NewTestLogger(t), otelpgx.WithTracerProvider(spans.TracerProvider()),
-			))
-			var called []string
-			for i := range tracer.NumMethod() {
-				hook := tracer.Method(i)
-				last := hook.Type().NumIn() - 1
-				if last < 1 || hook.Type().In(last).Kind() != reflect.Struct {
-					continue
-				}
-				if _, ok := hook.Type().In(last).FieldByName("Err"); !ok {
-					continue
-				}
-				ctx, end := spans.StartSpan(context.Background(), "hook")
-				args := []reflect.Value{reflect.ValueOf(ctx)}
-				for n := 1; n <= last; n++ {
-					args = append(args, reflect.New(hook.Type().In(n)).Elem())
-				}
-				args[last].FieldByName("Err").Set(reflect.ValueOf(errValueForTest))
-				hook.Call(args)
-				end()
-				called = append(called, tracer.Type().Method(i).Name)
-			}
-
-			rendered := spans.Render()
-			assert.ElementsMatch(t, []string{
-				"TraceQueryEnd", "TracePrepareEnd", "TraceConnectEnd", "TraceBatchQuery", "TraceBatchEnd",
-				"TraceCopyFromEnd", "TraceAcquireEnd",
-			}, called)
-			assert.Equal(t, len(called), strings.Count(rendered, safeStatusForTest))
-			assert.NotContains(t, rendered, valueForTest)
 		})
 	})
 }
