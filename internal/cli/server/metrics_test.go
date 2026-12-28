@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,6 +59,7 @@ func handleOnDefaultMux(t *testing.T) string {
 	require.NoError(t, err)
 	path := "/__metrics_default_mux__/" + id.String()
 	http.HandleFunc(path, func(http.ResponseWriter, *http.Request) {})
+	requireStatus(t, http.StatusOK, http.DefaultServeMux, path)
 
 	return path
 }
@@ -95,9 +97,9 @@ func Test_metricsServer(t *testing.T) {
 		t.Run("既定の mux に足した口は見えない", func(t *testing.T) {
 			t.Parallel()
 
-			handler := metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler
+			path := handleOnDefaultMux(t)
 
-			requireStatus(t, http.StatusNotFound, handler, handleOnDefaultMux(t))
+			requireStatus(t, http.StatusNotFound, metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler, path)
 		})
 	})
 }
@@ -142,7 +144,7 @@ func Test_pprofMux(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("GET でない要求は断る", func(t *testing.T) {
+		t.Run("POST は断る", func(t *testing.T) {
 			t.Parallel()
 
 			rec := httptest.NewRecorder()
@@ -218,18 +220,19 @@ func TestNewMetricsServer(t *testing.T) {
 			addr := net.JoinHostPort(host, strconv.Itoa(port))
 			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
 
+			onDefaultMux := handleOnDefaultMux(t)
 			start, end := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
 			t.Cleanup(func() { end(context.Background()) })
 			start()
 			requireListening(t, addr)
 
 			assert.Equal(t, http.StatusOK, getStatus(t, addr, "/debug/pprof/"))
-			assert.Equal(t, http.StatusNotFound, getStatus(t, addr, handleOnDefaultMux(t)))
+			assert.Equal(t, http.StatusNotFound, getStatus(t, addr, onDefaultMux))
 
 			end(t.Context())
 
 			_, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
-			require.Error(t, err)
+			require.ErrorIs(t, err, syscall.ECONNREFUSED)
 		})
 
 		t.Run("起動していないサーバーへの停止でもpanicしない", func(t *testing.T) {
