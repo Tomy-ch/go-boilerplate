@@ -29,7 +29,7 @@ const (
 		"refs/heads/production:refs/heads/production"
 	pushURLCall    = "git remote get-url --push --all origin"
 	pushURL        = "example-origin"
-	vcsCall        = "git config --default  --get remote.origin.vcs"
+	vcsCall        = "git config --default (none) --get remote.origin.vcs"
 	hostCall       = "gh repo view --json url -q .url"
 	gitHubURL      = "https://github.com/example-org/example-api\n"
 	originRefsCall = "git ls-remote --refs example-origin refs/heads/* refs/tags/v0.0.0 refs/tags/v0.0.0/*"
@@ -79,6 +79,10 @@ func (f *fakeRunner) output(name string, args ...string) (string, error) {
 
 	if call == pushURLCall {
 		return pushURL + "\n", nil
+	}
+
+	if _, answered := f.outputs[call]; call == vcsCall && !answered {
+		return "(none)\n", nil
 	}
 
 	return f.outputs[call], nil
@@ -1692,6 +1696,11 @@ func Test_inspectPushHosts(t *testing.T) {
 
 			require.ErrorIs(t, inspectPushHosts(f.runner()), errHostUnreadable)
 			assert.Equal(t, []string{vcsCall}, f.calls)
+
+			f = &fakeRunner{outputs: map[string]string{vcsCall: "\n"}}
+
+			require.ErrorIs(t, inspectPushHosts(f.runner()), errHostUnreadable)
+			assert.Equal(t, []string{vcsCall}, f.calls)
 		})
 
 		t.Run("接続を任せる設定の有無を読めなければ止める", func(t *testing.T) {
@@ -1775,6 +1784,10 @@ func Test_hostOf(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "github.example.com", host)
 
+			host, err = hostOf(r, "git+ssh://git@work/example-org/example-api.git")
+			require.NoError(t, err)
+			assert.Equal(t, "github.com", host)
+
 			host, err = hostOf(r, "ssh://work/example-org/example-api.git")
 			require.NoError(t, err)
 			assert.Equal(t, "github.com", host)
@@ -1831,7 +1844,9 @@ func Test_hostOf(t *testing.T) {
 			t.Parallel()
 
 			_, err := hostOf(r, "work://github.com/example-org/example-api.git")
+			require.ErrorIs(t, err, errHostUnreadable)
 
+			_, err = hostOf(r, "SSH://git@work/example-org/example-api.git")
 			require.ErrorIs(t, err, errHostUnreadable)
 		})
 

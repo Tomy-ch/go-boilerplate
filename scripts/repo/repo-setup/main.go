@@ -589,13 +589,15 @@ func inspectViewedHost(r runner) error {
 
 // inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
 func inspectPushHosts(r runner) error {
-	// remote.origin.vcs が在ると、git は URL に関わらず、その名前の別のコマンドに接続を任せる。
-	helper, err := r.output("git", "config", "--default", "", "--get", "remote.origin.vcs")
+	const noHelper = "(none)"
+
+	// remote.origin.vcs が在ると、値が空でも、git は URL に関わらず別のコマンドに接続を任せる。
+	helper, err := r.output("git", "config", "--default", noHelper, "--get", "remote.origin.vcs")
 	if err != nil {
 		return errOriginUnreadable
 	}
 
-	if strings.TrimSpace(helper) != "" {
+	if strings.TrimSuffix(helper, "\n") != noHelper {
 		return errHostUnreadable
 	}
 
@@ -653,7 +655,8 @@ func hostOf(r runner, destination string) (string, error) {
 		return "", errHostUnreadable
 	}
 
-	switch parsed.Scheme {
+	// git は方式の大文字と小文字を区別し、小文字でない方式を別のコマンドに任せる。
+	switch head {
 	case "file":
 		return "", nil
 	case "https", "http":
@@ -662,7 +665,7 @@ func hostOf(r runner, destination string) (string, error) {
 		}
 
 		return parsed.Hostname(), nil
-	case "ssh":
+	case "ssh", "git+ssh", "ssh+git":
 		login := parsed.Hostname()
 		if user := parsed.User.Username(); user != "" {
 			login = user + "@" + login
