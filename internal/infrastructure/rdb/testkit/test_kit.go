@@ -5,7 +5,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -21,9 +20,6 @@ import (
 // go test はパッケージ毎に別プロセスで走り、プロセス内 txLock だけでは別プロセスの CASCADE TRUNCATE
 // 同士が deadlock しうるため補う。
 const txAdvisoryLockKey = 8_246_913
-
-// suiteSerializationTimeout は、直列化の順番を待つ長さの上限です。
-const suiteSerializationTimeout = 2 * time.Minute
 
 var errRollbackForTest = xerrors.New("rollback for test")
 
@@ -110,9 +106,6 @@ func (t *testTxRunner) WithinTxE(fn func(ctx context.Context) error) {
 		if lockErr := lockSuiteSerialization(txCtx, driver.New(txCtx, t.db)); lockErr != nil {
 			return lockErr
 		}
-		if _, setErr := driver.New(txCtx, t.db).Exec(txCtx, "SET LOCAL statement_timeout TO DEFAULT"); setErr != nil {
-			return setErr
-		}
 		if fnErr := fn(txCtx); fnErr != nil {
 			return fnErr
 		}
@@ -170,16 +163,10 @@ func holdSuiteSerialization(ctx context.Context, db driver.DatabaseDriver) (func
 }
 
 // lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
-// そのトランザクションの lock_timeout と statement_timeout は無効にしたまま返します。戻すのは呼び出し側です。
 func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
-	// 順番待ちは接続の lock_timeout と statement_timeout の対象で、混むと打ち切られる。
-	// 待つ長さは ctx の期限だけで決める。
-	ctx, cancel := context.WithTimeout(ctx, suiteSerializationTimeout)
-	defer cancel()
+	// advisory lock 待ちは lock_timeout(10s) の対象で、高負荷で超過すると 55P03（非リトライ）で
+	// 落ちる。取得の間だけ無効化する（直列化ゆえテーブルロック競合は起きず待ち詰まりの懸念はない）。
 	if _, err := q.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
-		return err
-	}
-	if _, err := q.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey); err != nil {

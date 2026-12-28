@@ -160,6 +160,11 @@ func beginSchemaChange(ctx context.Context, db driver.DatabaseDriver) (pgx.Tx, e
 	if err != nil {
 		return nil, err
 	}
+	// 待つ長さは ctx の期限だけで決める。接続の statement_timeout は、それより短い。
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return nil, err
+	}
 	if err := lockSuiteSerialization(ctx, tx); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return nil, err
