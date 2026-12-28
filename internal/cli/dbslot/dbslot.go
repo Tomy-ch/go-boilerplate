@@ -90,8 +90,8 @@ type slotLease struct {
 
 // slotHold は、スロットを取るか手放す間、そのスロットを使う生成とターゲットを始めさせないロックです。
 type slotHold struct {
-	gen *os.File
-	use *os.File
+	gen *heldLock
+	use *heldLock
 }
 
 // NewPool は Pool を生成します。

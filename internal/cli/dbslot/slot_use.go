@@ -48,7 +48,7 @@ func NewSlotUse(resolver *Resolver, locks *SlotUseLocks) *SlotUse {
 
 // TryExclusive は、slot を取るか手放すためのロックを取ります。ほかが持っていれば ok=false を返します。
 // 戻り値を閉じるとロックを放します。
-func (l *SlotUseLocks) TryExclusive(slot int) (*os.File, bool, error) {
+func (l *SlotUseLocks) TryExclusive(slot int) (*heldLock, bool, error) {
 	f, err := l.open(slot)
 	if err != nil {
 		return nil, false, err
