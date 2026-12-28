@@ -11,7 +11,9 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
@@ -64,6 +66,29 @@ func Test_repository_CreateMessage(t *testing.T) {
 				assert.Equal(t, domaininquiry.AuthorKindUser, got[0].Author().Kind())
 				assert.Equal(t, i.UserID(), got[0].Author().SubjectID())
 				assert.Equal(t, int64(1), got[0].Sequence())
+			})
+		})
+
+		t.Run("メッセージのすべての列を登録し、作成日時はDBの既定値が入る", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				operator := takeSeedUser(ctx, t, testDB, 1)
+				m := newMessage(t, domaininquiry.AuthorKindOperator, operator, 7)
+
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))
+
+				var row model.InquiryMessage
+				var createdNow bool
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT id, inquiry_id, author_kind, author_subject_id, body, stream_sequence, created_at = NOW() "+
+						"FROM inquiry_messages WHERE id = $1", m.ID(),
+				).Scan(&row.ID, &row.InquiryID, &row.AuthorKind, &row.AuthorSubjectID, &row.Body, &row.StreamSequence, &createdNow))
+				assert.Equal(t, model.InquiryMessage{
+					ID: m.ID(), InquiryID: i.ID(), AuthorKind: "operator", AuthorSubjectID: operator, Body: "本文", StreamSequence: 7,
+				}, row)
+				assert.True(t, createdNow)
 			})
 		})
 
@@ -146,6 +171,32 @@ func Test_repository_ListMessages(t *testing.T) {
 			})
 		})
 
+		t.Run("ほかの問い合わせのメッセージを混ぜず、上限件数で切る", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				target, other := createInquiry(ctx, t, repo, testDB, 0), createInquiry(ctx, t, repo, testDB, 1)
+				want := make([]uuid.UUID, 0, 3)
+				for seq := int64(1); seq <= 3; seq++ {
+					m := newMessage(t, domaininquiry.AuthorKindUser, target.UserID(), seq)
+					require.NoError(t, repo.CreateMessage(ctx, other.ID(), newMessage(t, domaininquiry.AuthorKindUser, other.UserID(), seq)))
+					require.NoError(t, repo.CreateMessage(ctx, target.ID(), m))
+					want = append(want, m.ID())
+				}
+
+				first, err := repo.ListMessages(ctx, target.ID(), domaininquiry.HistoryParams{UpToSequence: 3, Limit: 2})
+				require.NoError(t, err)
+				rest, err := repo.ListMessages(ctx, target.ID(), domaininquiry.HistoryParams{
+					AfterSequence: ptr.To(int64(2)), UpToSequence: 3, Limit: 2,
+				})
+				require.NoError(t, err)
+
+				require.Len(t, first, 2)
+				require.Len(t, rest, 1)
+				assert.Equal(t, want, []uuid.UUID{first[0].ID(), first[1].ID(), rest[0].ID()})
+			})
+		})
+
 		t.Run("メッセージが無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -170,10 +221,19 @@ func Test_repository_ListMessages(t *testing.T) {
 				require.Error(t, err)
 			})
 		})
+
+		t.Run("負の上限件数はErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.ListMessages(ctx, mustNewUUID(t), domaininquiry.HistoryParams{UpToSequence: 1, Limit: -1})
+				require.ErrorIs(t, err, apperror.ErrInternal)
+			})
+		})
 	})
 }
 
-func Test_reconstructMessage(t *testing.T) {
+func Test_rowToMessage(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -184,7 +244,7 @@ func Test_reconstructMessage(t *testing.T) {
 			id, subjectID := mustNewUUID(t), mustNewUUID(t)
 			createdAt := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
 
-			got, err := reconstructMessage(gen.InquiryMessages{
+			got, err := rowToMessage(&model.InquiryMessage{
 				ID:              id,
 				InquiryID:       mustNewUUID(t),
 				AuthorKind:      "operator",
@@ -211,7 +271,7 @@ func Test_reconstructMessage(t *testing.T) {
 		t.Run("既知でない種別の行はErrInternalへ正規化し元の分類は露出しない", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := reconstructMessage(gen.InquiryMessages{
+			_, err := rowToMessage(&model.InquiryMessage{
 				ID: mustNewUUID(t), InquiryID: mustNewUUID(t),
 				AuthorKind: "admin", AuthorSubjectID: mustNewUUID(t),
 				Body: "本文", StreamSequence: 1,
@@ -223,7 +283,7 @@ func Test_reconstructMessage(t *testing.T) {
 		t.Run("送り手の主体IDが空の行はErrInternalへ正規化する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := reconstructMessage(gen.InquiryMessages{
+			_, err := rowToMessage(&model.InquiryMessage{
 				ID: mustNewUUID(t), InquiryID: mustNewUUID(t),
 				AuthorKind: "user", AuthorSubjectID: uuid.UUID{},
 				Body: "本文", StreamSequence: 1,
@@ -234,7 +294,7 @@ func Test_reconstructMessage(t *testing.T) {
 		t.Run("本文が空の行はErrInternalへ正規化し識別子も落ちる", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := reconstructMessage(gen.InquiryMessages{
+			_, err := rowToMessage(&model.InquiryMessage{
 				ID: mustNewUUID(t), InquiryID: mustNewUUID(t),
 				AuthorKind: "user", AuthorSubjectID: mustNewUUID(t),
 				Body: "", StreamSequence: 1,
@@ -242,6 +302,52 @@ func Test_reconstructMessage(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			_, ok := apperror.MetaFrom(err)
 			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_afterSequence(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+	matched := func(ctx context.Context, t *testing.T, sequence *int64) []int64 {
+		t.Helper()
+		i := createInquiry(ctx, t, repo, testDB, 0)
+		for seq := int64(1); seq <= 3; seq++ {
+			require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), seq)))
+		}
+		q := query.Use(driver.Gorm(ctx, testDB))
+		rows, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_after_sequence")).
+			Where(q.InquiryMessage.InquiryID.Eq(i.ID())).
+			Where(afterSequence(q, sequence)...).
+			Find()
+		require.NoError(t, err)
+		got := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			got = append(got, row.StreamSequence)
+		}
+		return got
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("位置が無ければ絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assert.ElementsMatch(t, []int64{1, 2, 3}, matched(ctx, t, nil))
+			})
+		})
+
+		t.Run("渡した位置を含めず、それより後ろだけを残す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assert.ElementsMatch(t, []int64{3}, matched(ctx, t, ptr.To(int64(2))))
+			})
 		})
 	})
 }

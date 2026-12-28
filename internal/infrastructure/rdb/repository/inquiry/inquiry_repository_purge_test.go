@@ -104,6 +104,7 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{takeSeedUser(ctx, t, testDB, 2)})
 				require.NoError(t, err)
 
+				assert.NotNil(t, got)
 				assert.Empty(t, got)
 			})
 		})

@@ -108,6 +108,7 @@ func appendAt(ctx context.Context, repo *repository, i *domaininquiry.Inquiry, s
 // runWhileHolderHolds は、先行役が hold で取ったロックを waiter が待つのを確かめてから、先行役に write を
 // 実行させて確定し、それぞれの tx の結果を返します。
 // 書き込みも行ロックを取るため、待ちを確かめるのは write の前です。
+// どちらの tx も 1 回で終わることを確かめます。デッドロックは tx が再試行するので、結果だけでは分かりません。
 func runWhileHolderHolds(
 	ctx context.Context,
 	t *testing.T,
@@ -123,6 +124,8 @@ func runWhileHolderHolds(
 		waiterPID = make(chan int, 1)
 		waiterEnd = make(chan struct{})
 		waiterErr error
+
+		holderAttempts, waiterAttempts int
 	)
 	signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 
@@ -130,6 +133,7 @@ func runWhileHolderHolds(
 		defer close(waiterEnd)
 		<-lockHeld
 		waiterErr = waiterTx.Do(ctx, func(txCtx context.Context) error {
+			waiterAttempts++
 			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); err != nil {
 				return err
 			}
@@ -138,6 +142,7 @@ func runWhileHolderHolds(
 	}()
 
 	holderErr := holderTx.Do(ctx, func(txCtx context.Context) error {
+		holderAttempts++
 		if err := hold(txCtx); err != nil {
 			return err
 		}
@@ -149,6 +154,8 @@ func runWhileHolderHolds(
 	})
 	signalLockHeld()
 	<-waiterEnd
+	assert.Equal(t, 1, holderAttempts)
+	assert.Equal(t, 1, waiterAttempts)
 
 	return holderErr, waiterErr
 }
@@ -202,6 +209,34 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			require.NoError(t, firstErr)
 			require.NoError(t, secondErr)
 			assert.Equal(t, target.ID(), joined.ID())
+		})
+
+		t.Run("LockByIDを待ったCreateIfAbsentは、先に確定した問い合わせと更新日時を返す", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
+			candidate := newRaceCandidate(ctx, t, testDB, target.UserID())
+			ahead := target.UpdatedAt().Add(2 * time.Second)
+
+			var held, joined *domaininquiry.Inquiry
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					var err error
+					held, err = repo.LockByID(txCtx, target.ID())
+					return err
+				},
+				func(txCtx context.Context) error { return appendAt(txCtx, repo, held, 1, ahead) },
+				func(txCtx context.Context) error {
+					var err error
+					joined, err = repo.CreateIfAbsent(txCtx, candidate)
+					return err
+				},
+			)
+
+			require.NoError(t, firstErr)
+			require.NoError(t, secondErr)
+			assert.Equal(t, target.ID(), joined.ID())
+			assert.True(t, ahead.Equal(joined.UpdatedAt()))
 		})
 
 		t.Run("待っている間に確定した更新日時より遅れた時計で追加しても、更新日時は後退しない", func(t *testing.T) {

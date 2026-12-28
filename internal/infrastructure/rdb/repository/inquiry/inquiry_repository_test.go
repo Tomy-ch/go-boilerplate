@@ -3,6 +3,8 @@ package inquiry
 import (
 	"context"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +13,9 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -64,6 +67,21 @@ func updateUpdatedAt(
 	updated, err := domaininquiry.Reconstruct(i.ID(), domaininquiry.Attributes{UserID: i.UserID(), UpdatedAt: now})
 	require.NoError(t, err)
 	require.NoError(t, repo.Update(ctx, updated))
+}
+
+// createTiedInquiries は、更新日時がほかのどれよりも新しい 5 件を登録し、その ID を一覧の並びで返します。
+// 中の 3 件は更新日時が同じです。
+func createTiedInquiries(ctx context.Context, t *testing.T, repo *repository, testDB driver.DatabaseDriver) []uuid.UUID {
+	t.Helper()
+	tiedAt := time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)
+	ids := make([]uuid.UUID, 0, 5)
+	for index, at := range []time.Time{tiedAt.Add(time.Microsecond), tiedAt, tiedAt, tiedAt, tiedAt.Add(-time.Microsecond)} {
+		i := createInquiry(ctx, t, repo, testDB, index)
+		updateUpdatedAt(ctx, t, repo, i, at)
+		ids = append(ids, i.ID())
+	}
+	slices.SortFunc(ids[1:4], func(a, b uuid.UUID) int { return strings.Compare(b.String(), a.String()) })
+	return ids
 }
 
 func TestNew(t *testing.T) {
@@ -141,10 +159,31 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				)
 				require.NoError(t, err)
 
+				updateUpdatedAt(ctx, t, repo, first, first.CreatedAt().Add(time.Hour))
+				want, ferr := repo.FindByID(ctx, first.ID())
+				require.NoError(t, ferr)
+
 				got, cerr := repo.CreateIfAbsent(ctx, candidate)
 
 				require.NoError(t, cerr)
 				assert.Equal(t, first.ID(), got.ID())
+				assert.Equal(t, want, got)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("存在しない利用者はErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				candidate, err := domaininquiry.New(mustNewUUID(t), domaininquiry.Attributes{UserID: mustNewUUID(t)})
+				require.NoError(t, err)
+
+				_, cerr := repo.CreateIfAbsent(ctx, candidate)
+				require.ErrorIs(t, cerr, apperror.ErrInvalidArgument)
 			})
 		})
 	})
@@ -184,6 +223,16 @@ func Test_repository_FindByID(t *testing.T) {
 				_, err := repo.FindByID(ctx, mustNewUUID(t))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			_, err := repo.FindByID(ctx, mustNewUUID(t))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -228,6 +277,16 @@ func Test_repository_LockByID(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
 		})
+
+		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			_, err := repo.LockByID(ctx, mustNewUUID(t))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
 	})
 }
 
@@ -265,6 +324,16 @@ func Test_repository_FindActiveByUserID(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
 		})
+
+		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			_, err := repo.FindActiveByUserID(ctx, mustNewUUID(t))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
 	})
 }
 
@@ -292,6 +361,20 @@ func Test_repository_Update(t *testing.T) {
 				got, err := repo.FindByID(ctx, i.ID())
 				require.NoError(t, err)
 				assert.True(t, now.Equal(got.UpdatedAt()), "期待 %s / 実際 %s", now, got.UpdatedAt())
+			})
+		})
+
+		t.Run("ほかの問い合わせの更新日時は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				target, other := createInquiry(ctx, t, repo, testDB, 0), createInquiry(ctx, t, repo, testDB, 1)
+
+				updateUpdatedAt(ctx, t, repo, target, target.UpdatedAt().Add(time.Hour))
+
+				got, err := repo.FindByID(ctx, other.ID())
+				require.NoError(t, err)
+				assert.True(t, other.UpdatedAt().Equal(got.UpdatedAt()))
 			})
 		})
 
@@ -359,6 +442,38 @@ func Test_repository_ListForOperator(t *testing.T) {
 			})
 		})
 
+		t.Run("更新日時が同じ問い合わせも、IDの降順で漏れも重なりもなくページをたどれる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := createTiedInquiries(ctx, t, repo, testDB)
+
+				got := make([]uuid.UUID, 0, len(want))
+				var cursor *domaininquiry.Cursor
+				for len(got) < len(want) {
+					page, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Cursor: cursor, Limit: 1})
+					require.NoError(t, err)
+					require.Len(t, page, 1)
+					got = append(got, page[0].ID())
+					cursor = &domaininquiry.Cursor{UpdatedAt: page[0].UpdatedAt(), ID: page[0].ID()}
+				}
+
+				assert.Equal(t, want, got)
+			})
+		})
+
+		t.Run("上限件数が0なら何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				createInquiry(ctx, t, repo, testDB, 0)
+
+				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{})
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+		})
+
 		t.Run("上限件数を超えて返さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -381,10 +496,22 @@ func Test_repository_ListForOperator(t *testing.T) {
 				require.Error(t, err)
 			})
 		})
+
+		t.Run("負の上限件数はErrInternalを返し、同じトランザクションを続けられる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: -1})
+				require.ErrorIs(t, err, apperror.ErrInternal)
+
+				_, err = repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
+				require.NoError(t, err)
+			})
+		})
 	})
 }
 
-func Test_reconstruct(t *testing.T) {
+func Test_rowToInquiry(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -396,7 +523,7 @@ func Test_reconstruct(t *testing.T) {
 			createdAt := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
 			updatedAt := createdAt.Add(time.Hour)
 
-			got, err := reconstruct(gen.Inquiries{
+			got, err := rowToInquiry(&model.Inquiry{
 				ID: id, UserID: userID, CreatedAt: createdAt, UpdatedAt: updatedAt,
 			})
 
@@ -417,7 +544,7 @@ func Test_reconstruct(t *testing.T) {
 			t.Parallel()
 			createdAt := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
 
-			_, err := reconstruct(gen.Inquiries{
+			_, err := rowToInquiry(&model.Inquiry{
 				ID:        mustNewUUID(t),
 				UserID:    mustNewUUID(t),
 				CreatedAt: createdAt,
@@ -431,7 +558,7 @@ func Test_reconstruct(t *testing.T) {
 		t.Run("利用者が未設定の行はErrInternalへ正規化し元の分類は露出しない", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := reconstruct(gen.Inquiries{ID: mustNewUUID(t)})
+			_, err := rowToInquiry(&model.Inquiry{ID: mustNewUUID(t)})
 
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			require.NotErrorIs(t, err, domaininquiry.ErrInvalidUserID)
@@ -439,76 +566,90 @@ func Test_reconstruct(t *testing.T) {
 	})
 }
 
-func Test_flatten(t *testing.T) {
+func Test_checkLimit(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("埋め込み行から表の行だけを取り出す", func(t *testing.T) {
+		t.Run("0は通す", func(t *testing.T) {
 			t.Parallel()
-			first, second := mustNewUUID(t), mustNewUUID(t)
-			rows := []*gen.ListInquiriesForOperatorFirstRow{
-				{Inquiries: gen.Inquiries{ID: first}},
-				{Inquiries: gen.Inquiries{ID: second}},
-			}
 
-			got := flatten(rows, func(row *gen.ListInquiriesForOperatorFirstRow) gen.Inquiries {
-				return row.Inquiries
-			})
+			require.NoError(t, checkLimit(t.Context(), 0))
+		})
+	})
 
-			require.Len(t, got, 2)
-			assert.Equal(t, first, got[0].ID)
-			assert.Equal(t, second, got[1].ID)
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("int32へ収まらない値はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.Error(t, checkLimit(t.Context(), math.MaxInt32+1))
 		})
 
-		t.Run("空の入力では空のスライスを返す", func(t *testing.T) {
+		t.Run("負数はErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got := flatten(nil, func(row *gen.ListInquiriesForOperatorFirstRow) gen.Inquiries {
-				return row.Inquiries
-			})
+			require.ErrorIs(t, checkLimit(t.Context(), -1), apperror.ErrInternal)
+		})
 
-			assert.NotNil(t, got)
-			assert.Empty(t, got)
+		t.Run("負数でもctxが取り消し済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
 		})
 	})
 }
 
-func Test_repository_listRows(t *testing.T) {
+func Test_afterCursor(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 	txm := testkit.NewTestTransactionRunner(t)
+	matched := func(ctx context.Context, t *testing.T, ids []uuid.UUID, cursor *domaininquiry.Cursor) []uuid.UUID {
+		t.Helper()
+		q := query.Use(driver.Gorm(ctx, testDB))
+		rows, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_after_cursor")).
+			Where(q.Inquiry.ID.In(ids...)).
+			Where(afterCursor(q, cursor)...).
+			Find()
+		require.NoError(t, err)
+		got := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			got = append(got, row.ID)
+		}
+		return got
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("cursorが無ければ先頭ページのクエリを選ぶ", func(t *testing.T) {
+		t.Run("cursorが無ければ絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				db := gen.New(driver.New(ctx, testDB))
+				ids := createTiedInquiries(ctx, t, repo, testDB)
 
-				got, err := repo.listRows(ctx, db, nil, 1)
-
-				require.NoError(t, err)
-				assert.LessOrEqual(t, len(got), 1)
+				assert.ElementsMatch(t, ids, matched(ctx, t, ids, nil))
 			})
 		})
 
-		t.Run("cursorがあれば続きのページのクエリを選ぶ", func(t *testing.T) {
+		t.Run("更新日時が同じ行はIDが小さいものだけを残し、より新しい行とcursorの行は残さない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				db := gen.New(driver.New(ctx, testDB))
-				cursor := &domaininquiry.Cursor{UpdatedAt: time.Now().UTC(), ID: mustNewUUID(t)}
-
-				got, err := repo.listRows(ctx, db, cursor, 1)
-
+				ids := createTiedInquiries(ctx, t, repo, testDB)
+				at, err := repo.FindByID(ctx, ids[2])
 				require.NoError(t, err)
-				assert.LessOrEqual(t, len(got), 1)
+
+				got := matched(ctx, t, ids, &domaininquiry.Cursor{UpdatedAt: at.UpdatedAt(), ID: at.ID()})
+
+				assert.ElementsMatch(t, ids[3:], got)
 			})
 		})
 	})

@@ -1,0 +1,6 @@
+- name: inquiry.find_user_ids_with_inquiries
+  sql: findUserIDsWithInquiriesSQL
+  function: repository.FindUserIDsWithInquiries
+  owner: inquiry
+  purpose: 問い合わせを始めた人とメッセージを送った人を、重複なく 1 文で返す。DAO は UNION と DISTINCT を書けない
+  test: Test_repository_FindUserIDsWithInquiries
