@@ -3,8 +3,9 @@ package architest
 import (
 	"path"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,13 +15,9 @@ import (
 
 const (
 	brokerAdapterDir = "internal/infrastructure/queue/sqs"
-	// realtimeInfraDir は、worker と outbox の seam の外で SNS / SQS を使う fan-out の置き場所です（ADR-0073）。
+	// realtimeInfraDir は、instance 間の通知の fan-out に SNS / SQS を使う実装の置き場所です（ADR-0073）。
 	realtimeInfraDir = "internal/infrastructure/realtime"
-)
-
-var (
-	brokerAdapterImportRe = regexp.MustCompile(`"go-boilerplate/` + brokerAdapterDir + `(?:/[^"]*)?"`)
-	brokerSDKImportRe     = regexp.MustCompile(`"github\.com/aws/aws-sdk-go-v2/service/(?:sqs|sns)(?:/[^"]*)?"`)
+	awsServicePath   = "github.com/aws/aws-sdk-go-v2/service"
 )
 
 // TestBrokerSDKIsConfined は、broker の adapter を import するのが結線だけで、broker の SDK を import するのが
@@ -33,14 +30,18 @@ func TestBrokerSDKIsConfined(t *testing.T) {
 	var violations []string
 	sdkFiles := 0
 	for _, dir := range moduleSubdirs(t, "cmd", "internal", "pkg") {
+		files := 0
 		require.NoError(t, walkProductionGoFiles(dir, func(file string, content []byte) {
+			files++
 			rel, err := filepath.Rel(root, file)
 			require.NoError(t, err)
-			if brokerSDKImportRe.Match(content) {
+			imports := importPaths(content)
+			if slices.ContainsFunc(imports, isBrokerSDK) {
 				sdkFiles++
 			}
-			violations = append(violations, brokerImportViolations(filepath.ToSlash(rel), content)...)
+			violations = append(violations, brokerImportViolations(filepath.ToSlash(rel), imports)...)
 		}))
+		require.NotZero(t, files, "%s の Go ファイルが 0 件（走査を疑う）", dir)
 	}
 	// adapter と fan-out はサンプルの撤去の後も残るため、0 件は走査の故障を意味する。
 	require.NotZero(t, sdkFiles, "broker の SDK を import するファイルが 0 件（走査を疑う）")
@@ -49,33 +50,64 @@ func TestBrokerSDKIsConfined(t *testing.T) {
 	assert.Empty(t, violations)
 }
 
-// brokerImportViolations は、rel（repo root 相対）のファイルが持つ、置いてはいけない broker の import を返す。
-func brokerImportViolations(rel string, content []byte) []string {
+// brokerImportViolations は、rel（repo root 相対）のファイルの imports のうち、置いてはいけない broker の import を返す。
+func brokerImportViolations(rel string, imports []string) []string {
+	dir := path.Dir(rel)
 	var out []string
-	if brokerAdapterImportRe.Match(content) && !selectsBroker(rel) {
-		out = append(out, rel+": broker の adapter を import している。seam の interface を使い、adapter は DI か publisher で選ぶこと。")
-	}
-	if brokerSDKImportRe.Match(content) && !strings.HasPrefix(rel, brokerAdapterDir+"/") && !strings.HasPrefix(rel, realtimeInfraDir+"/") {
-		out = append(out, rel+": broker の SDK を import している。SDK は adapter の package の中だけで使うこと。")
+	for _, imported := range imports {
+		if isWithin(imported, "go-boilerplate/"+brokerAdapterDir) && !selectsBroker(dir) {
+			out = append(out, rel+": broker の adapter を import している。seam の interface を使い、adapter は DI か publisher で選ぶこと: "+imported)
+		}
+		if isBrokerSDK(imported) && !usesBrokerSDK(dir) {
+			out = append(out, rel+": broker の SDK を import している。SDK は adapter の package の中だけで使うこと: "+imported)
+		}
 	}
 	return out
 }
 
-// selectsBroker は、rel が broker の adapter を選ぶ結線か、adapter 自身かを返す。
-func selectsBroker(rel string) bool {
-	switch path.Dir(rel) {
-	case "internal/di/module", "internal/infrastructure/publisher":
-		return true
-	default:
-		return strings.HasPrefix(rel, brokerAdapterDir+"/")
+// selectsBroker は、dir が broker の adapter を選ぶ結線か、adapter 自身かを返す。
+func selectsBroker(dir string) bool {
+	return dir == "internal/di/module" || dir == "internal/infrastructure/publisher" || isWithin(dir, brokerAdapterDir)
+}
+
+func usesBrokerSDK(dir string) bool {
+	return isWithin(dir, brokerAdapterDir) || isWithin(dir, realtimeInfraDir+"/aws") || isWithin(dir, realtimeInfraDir+"/testkit")
+}
+
+func isBrokerSDK(imported string) bool {
+	return isWithin(imported, awsServicePath+"/sqs") || isWithin(imported, awsServicePath+"/sns")
+}
+
+// isWithin は、p が base 自身か、その下かを返す。
+func isWithin(p, base string) bool {
+	return p == base || strings.HasPrefix(p, base+"/")
+}
+
+// importPaths は、import 宣言が挙げる package の path を返す。
+func importPaths(content []byte) []string {
+	var paths []string
+	tokens := scanGoTokens(content)
+	for i, tok := range tokens {
+		if !isTopLevel(tok, "import") {
+			continue
+		}
+		for _, spec := range importSpecs(tokens[i+1:]) {
+			if !isStringLiteral(spec) {
+				continue
+			}
+			if imported, err := strconv.Unquote(spec.text); err == nil {
+				paths = append(paths, imported)
+			}
+		}
 	}
+	return paths
 }
 
 func Test_brokerImportViolations(t *testing.T) {
 	t.Parallel()
 
-	adapter := goSource(`import "go-boilerplate/` + brokerAdapterDir + `"`)
-	sdk := goSource(`import "github.com/aws/aws-sdk-go-v2/service/sqs"`)
+	adapter := []string{"go-boilerplate/" + brokerAdapterDir}
+	sdk := []string{awsServicePath + "/sqs"}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -92,49 +124,99 @@ func Test_brokerImportViolations(t *testing.T) {
 
 			assert.Empty(t, brokerImportViolations(brokerAdapterDir+"/x.go", sdk))
 			assert.Empty(t, brokerImportViolations(realtimeInfraDir+"/aws/x.go", sdk))
+			assert.Empty(t, brokerImportViolations(realtimeInfraDir+"/testkit/x.go", sdk))
 		})
 
 		t.Run("broker でない AWS の SDK は対象にしない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, brokerImportViolations("internal/usecase/x.go",
-				goSource(`import "github.com/aws/aws-sdk-go-v2/service/s3"`)))
+			assert.Empty(t, brokerImportViolations("internal/usecase/x.go", []string{awsServicePath + "/s3"}))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("結線でない場所が adapter を import すると返す", func(t *testing.T) {
+		t.Run("結線でない場所が adapter を import すると、ファイルと import を挙げる", func(t *testing.T) {
 			t.Parallel()
 
-			for _, rel := range []string{
-				"internal/usecase/outbox/x.go", "internal/controller/worker/x.go", "internal/infrastructure/realtime/aws/x.go",
-				"internal/di/x.go", "internal/infrastructure/publisher/sub/x.go", "cmd/x.go",
-			} {
-				assert.Len(t, brokerImportViolations(rel, adapter), 1, rel)
-			}
+			assert.Equal(t, []string{
+				"internal/usecase/outbox/x.go: broker の adapter を import している。seam の interface を使い、" +
+					"adapter は DI か publisher で選ぶこと: go-boilerplate/internal/infrastructure/queue/sqs",
+			}, brokerImportViolations("internal/usecase/outbox/x.go", adapter))
+			assert.Len(t, brokerImportViolations("internal/controller/worker/x.go", adapter), 1)
+			assert.Len(t, brokerImportViolations(realtimeInfraDir+"/aws/x.go", adapter), 1)
+			assert.Len(t, brokerImportViolations("cmd/x.go", adapter), 1)
 		})
 
-		t.Run("adapter の外が SDK を import すると、結線でも、別名や下の package でも返す", func(t *testing.T) {
+		t.Run("結線の親や下の package が adapter を import すると返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, brokerImportViolations("internal/di/x.go", adapter), 1)
+			assert.Len(t, brokerImportViolations("internal/infrastructure/publisher/sub/x.go", adapter), 1)
+		})
+
+		t.Run("結線でない場所が adapter の下の package を import すると返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, brokerImportViolations("internal/usecase/x.go",
+				[]string{"go-boilerplate/" + brokerAdapterDir + "/sub"}), 1)
+		})
+
+		t.Run("adapter と fan-out の外が SDK を import すると、ファイルと import を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"pkg/x/x.go: broker の SDK を import している。SDK は adapter の package の中だけで使うこと: " +
+					"github.com/aws/aws-sdk-go-v2/service/sns",
+			}, brokerImportViolations("pkg/x/x.go", []string{awsServicePath + "/sns"}))
+			assert.Len(t, brokerImportViolations("internal/controller/worker/x.go", []string{awsServicePath + "/sqs/types"}), 1)
+			assert.Len(t, brokerImportViolations(realtimeInfraDir+"/local/x.go", sdk), 1)
+		})
+
+		t.Run("結線でも SDK を import すると返す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Len(t, brokerImportViolations("internal/di/module/x.go", sdk), 1)
-			assert.Len(t, brokerImportViolations("internal/controller/worker/x.go",
-				goSource(`import q "github.com/aws/aws-sdk-go-v2/service/sqs/types"`)), 1)
-			assert.Len(t, brokerImportViolations("pkg/x/x.go",
-				goSource(`import "github.com/aws/aws-sdk-go-v2/service/sns"`)), 1)
+			assert.Len(t, brokerImportViolations("internal/infrastructure/publisher/x.go", sdk), 1)
+		})
+
+		t.Run("名前の前半だけが同じ package が import すると返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, brokerImportViolations(brokerAdapterDir+"extra/x.go", adapter), 1)
 			assert.Len(t, brokerImportViolations(brokerAdapterDir+"extra/x.go", sdk), 1)
+			assert.Len(t, brokerImportViolations(realtimeInfraDir+"/awsextra/x.go", sdk), 1)
 		})
 	})
 }
 
-func Test_selectsBroker(t *testing.T) {
+func Test_importPaths(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, selectsBroker("internal/di/module/x.go"))
-	assert.True(t, selectsBroker("internal/infrastructure/publisher/x.go"))
-	assert.True(t, selectsBroker(brokerAdapterDir+"/x.go"))
-	assert.False(t, selectsBroker("internal/di/x.go"))
-	assert.False(t, selectsBroker(brokerAdapterDir+"extra/x.go"))
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別名、空白、生の文字列の import を、括弧の有無によらず返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a/one", "b/two", "c/three", "d/four"}, importPaths(goSource(
+				`import "a/one"`,
+				"import (",
+				`	q "b/two"`,
+				`	_ "c/three"`,
+				"	`d/four`",
+				")",
+			)))
+		})
+
+		t.Run("コメントと、import でない文字列は返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, importPaths(goSource(
+				`// import "a/one"`,
+				`var x = "b/two"`,
+			)))
+		})
+	})
 }
