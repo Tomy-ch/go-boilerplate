@@ -644,6 +644,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.ErrorIs(t, err, errImageListingUndated)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, imageGCPageResult{}, got)
 		})
 
@@ -663,6 +664,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			got, err := uc.sweepPage(context.Background(), cutoff, "c2", map[string]struct{}{"c1": {}, "c2": {}}, 5, false)
 
 			require.ErrorIs(t, err, errImageListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, imageGCPageResult{}, got)
 		})
 
