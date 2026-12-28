@@ -24,6 +24,8 @@ const (
 
 var (
 	errNotListed = xerrors.New("target is not in the package list")
+	errTwice     = xerrors.New("a package appears twice in the list")
+	errCgo       = xerrors.New("a checked package uses cgo")
 	errNoExport  = xerrors.New("no export data")
 	errImported  = xerrors.New("the DAO is imported outside the target package")
 )
@@ -34,12 +36,18 @@ type listed struct {
 	Dir          string            `json:"dir"`
 	Export       string            `json:"export"`
 	GoFiles      []string          `json:"goFiles"`
+	CgoFiles     []string          `json:"cgoFiles"`
 	TestGoFiles  []string          `json:"testGoFiles"`
 	XTestGoFiles []string          `json:"xTestGoFiles"`
 	Imports      []string          `json:"imports"`
 	TestImports  []string          `json:"testImports"`
 	XTestImports []string          `json:"xTestImports"`
 	ImportMap    map[string]string `json:"importMap"`
+	Deps         []string          `json:"deps"`
+	ForTest      string            `json:"forTest"`
+	Module       struct {
+		Main bool `json:"main"`
+	} `json:"module"`
 }
 
 // unit は、型検査を終えた 1 つのパッケージです。
@@ -62,6 +70,9 @@ func decodeList(r io.Reader) (map[string]listed, error) {
 		if err != nil {
 			return nil, xerrors.Wrap(err, "failed to parse package list")
 		}
+		if _, ok := pkgs[l.ImportPath]; ok {
+			return nil, xerrors.Wrap(errTwice, l.ImportPath)
+		}
 		pkgs[l.ImportPath] = l
 	}
 }
@@ -71,6 +82,9 @@ func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
 	plain, ok := pkgs[target]
 	if !ok {
 		return nil, xerrors.Wrap(errNotListed, target)
+	}
+	if len(plain.CgoFiles) > 0 {
+		return nil, xerrors.Wrap(errCgo, target)
 	}
 	internal, external := testPaths(target)
 	sources := []listed{plain}

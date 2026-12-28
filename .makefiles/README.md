@@ -429,6 +429,7 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | `make fmt` | Formats Go code. | Executes `go fmt ./...`. |
 | `make go-lint` | Executes static analysis via GolangCI-Lint. | None |
 | `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0088). |
+| `make go-dao-typecheck-ci` | Checks, down to the types, that every package depending on GORM uses the generated DAO only in the allowed forms. Packages that generate or connect the DAO, and the PoC, are excluded by name. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-lint.yaml` and `sample-removal-check.yaml`. Needs no DB. Allows zero DAO operations until a data access has been migrated. |
 | `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0088). |
 | `make go-fix` | Executes auto-fix via GolangCI-Lint. | None |
 | `make tidy-lib` | Cleans Go module dependencies and updates `vendor`. | Executes `go mod tidy` and `go mod vendor`. |

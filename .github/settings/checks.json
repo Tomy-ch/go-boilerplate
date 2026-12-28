@@ -370,6 +370,8 @@
         ".golangci-min.yaml",
         "makefile",
         ".makefiles/go/golangci-lint.mk",
+        ".makefiles/go/dao-typecheck.mk",
+        "database/gen/schema.gen.sql",
         ".makefiles/load.mk",
         "mise.toml",
         "mise.tool.toml"

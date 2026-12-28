@@ -137,6 +137,25 @@ Two properties of the generated models matter to a write:
   out, and the database assigns the value.
 - `created_at` and `updated_at` are not filled in by GORM.
 
+`make go-dao-typecheck-ci` checks how the DAO is used. Only packages under `internal/infrastructure/rdb/` may import GORM
+or the DAO, which golangci-lint checks. On top of the forms the tool allows, code that uses the DAO follows these rules:
+
+- Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
+- Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
+  `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
+  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`.
+- Give `Join` a condition.
+- Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
+  function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
+  an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
+- To read joined columns, `Select` them, naming a column with a constant `As` of letters, digits and
+  `_` where needed, and `Scan(&rows)` into a struct that
+  has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
+  generated model under its exported name to receive `ALL`.
+- Leave transactions to `driver`, and call no function of the `gorm` package.
+- Use only generated types as table models.
+- Use one of the two DAOs, `system` or `app`, in a file.
+
 ## driver
 
 `driver` is the **lowest layer that provides DB connection and transaction management**.

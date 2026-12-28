@@ -185,7 +185,7 @@ All three rules live in one check rather than three, because they are not three 
 
 |Workflow|File|Description|
 |---|---|---|
-|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code|
+|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code, and check that the generated DAO is used only in the allowed forms|
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting. The `scripts/` tool tests run in Scripts Check|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
 |SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|

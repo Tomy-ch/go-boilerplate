@@ -23,8 +23,8 @@ const (
 var (
 	texts      = []string{"text", "character varying"}
 	countable  = []string{"Join", "Where"}
-	partEnders = []string{"Find", countMethod}
-	readers    = []string{"Find", "Take", countMethod}
+	partEnders = []string{"Find", scanMethod, countMethod}
+	readers    = []string{"Find", "Take", scanMethod, countMethod}
 )
 
 type (
@@ -41,11 +41,14 @@ type (
 	}
 
 	operation struct {
-		tables  []*table
-		used    []usage
-		steps   []string
-		hasPart bool
-		inPart  bool
+		tables   []*table
+		used     []usage
+		steps    []string
+		selected []selected
+		omitted  []*column
+		hasPart  bool
+		inPart   bool
+		nested   bool
 	}
 )
 
@@ -82,7 +85,7 @@ func (c *checker) readParts(f *ast.File) {
 func (c *checker) partKind(fn *ast.FuncDecl) (bool, bool) {
 	sig, ok := c.info.Defs[fn.Name].Type().(*types.Signature)
 	if !ok || sig.Recv() != nil || sig.Params().Len() == 0 || sig.Results().Len() != 1 ||
-		!isNamed(deref(sig.Params().At(0).Type()), c.query, "Query") {
+		!slices.ContainsFunc(c.dao, func(dao string) bool { return isNamed(deref(sig.Params().At(0).Type()), dao, "Query") }) {
 		return false, false
 	}
 	s, ok := types.Unalias(sig.Results().At(0).Type()).(*types.Slice)
@@ -100,6 +103,10 @@ func isNamed(t types.Type, path, name string) bool {
 
 func (c *checker) readPart(p *part) {
 	c.op = &operation{inPart: true}
+	if p.decl.Body == nil {
+		c.report(p.decl.Pos(), rulePart, "部品の関数に中身が無い")
+		return
+	}
 	c.partParams(p.decl)
 	body := p.decl.Body.List
 	out := c.partVariable(body[0])
@@ -129,7 +136,7 @@ func (c *checker) partParams(fn *ast.FuncDecl) {
 			obj := c.info.Defs[name]
 			if first {
 				c.queries[obj] = true
-			} else if c.belongs(obj.Type(), []string{genPath, fieldPath, clausePath, c.query}) {
+			} else if c.belongs(obj.Type(), append(c.dao, valuePaths...)) {
 				c.report(name.Pos(), rulePart, "部品の関数が DAO の値を受け取っている: "+name.Name)
 			}
 			first = false
