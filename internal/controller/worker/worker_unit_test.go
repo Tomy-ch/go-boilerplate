@@ -1363,6 +1363,7 @@ func Test_run_poll(t *testing.T) {
 				r.cancel = cancel
 
 				r.poll(ctx, ctx)
+				synctest.Wait()
 
 				require.ErrorIs(t, r.fatalErr(), apperror.ErrFatal)
 				assert.Equal(t, 50*ms, time.Since(start))
