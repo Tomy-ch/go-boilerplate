@@ -55,8 +55,22 @@ func newLogExporter(
 	}
 
 	if obsCfg.OTLPProtocol() == protocolGRPC {
-		return otlploggrpc.New(ctx, otlploggrpc.WithEndpointURL(endpoint))
+		return otlploggrpc.New(
+			ctx,
+			otlploggrpc.WithEndpointURL(endpoint),
+			otlploggrpc.WithTLSCredentials(grpcCredentials(endpoint)),
+			otlploggrpc.WithHeaders(nil),
+			otlploggrpc.WithCompressor(grpcCompressorNone),
+			otlploggrpc.WithTimeout(exportTimeout),
+		)
 	}
 
-	return otlploghttp.New(ctx, otlploghttp.WithEndpointURL(endpoint))
+	return otlploghttp.New(
+		ctx,
+		otlploghttp.WithEndpointURL(endpoint),
+		otlploghttp.WithTLSClientConfig(nil),
+		otlploghttp.WithHeaders(nil),
+		otlploghttp.WithCompression(otlploghttp.NoCompression),
+		otlploghttp.WithTimeout(exportTimeout),
+	)
 }

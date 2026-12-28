@@ -117,10 +117,25 @@ func newSpanExporter(
 	}
 
 	if obsCfg.OTLPProtocol() == protocolGRPC {
-		return otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(endpoint))
+		return otlptracegrpc.New(
+			ctx,
+			otlptracegrpc.WithEndpointURL(endpoint),
+			otlptracegrpc.WithTLSCredentials(grpcCredentials(endpoint)),
+			otlptracegrpc.WithHeaders(nil),
+			otlptracegrpc.WithCompressor(grpcCompressorNone),
+			otlptracegrpc.WithTimeout(exportTimeout),
+		)
 	}
 
-	return otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
+	return otlptracehttp.New(
+		ctx,
+		otlptracehttp.WithEndpointURL(endpoint),
+		otlptracehttp.WithTLSClientConfig(nil),
+		otlptracehttp.WithHeaders(nil),
+		otlptracehttp.WithCompression(otlptracehttp.NoCompression),
+		otlptracehttp.WithTimeout(exportTimeout),
+		otlptracehttp.WithEncoding(otlptracehttp.EncodingProtobuf),
+	)
 }
 
 func newMetricReader(
@@ -142,10 +157,28 @@ func newMetricExporter(
 	}
 
 	if obsCfg.OTLPProtocol() == protocolGRPC {
-		return otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpointURL(endpoint))
+		return otlpmetricgrpc.New(
+			ctx,
+			otlpmetricgrpc.WithEndpointURL(endpoint),
+			otlpmetricgrpc.WithTLSCredentials(grpcCredentials(endpoint)),
+			otlpmetricgrpc.WithHeaders(nil),
+			otlpmetricgrpc.WithCompressor(grpcCompressorNone),
+			otlpmetricgrpc.WithTimeout(exportTimeout),
+			otlpmetricgrpc.WithTemporalitySelector(sdkmetric.DefaultTemporalitySelector),
+			otlpmetricgrpc.WithAggregationSelector(sdkmetric.DefaultAggregationSelector),
+		)
 	}
 
-	return otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(endpoint))
+	return otlpmetrichttp.New(
+		ctx,
+		otlpmetrichttp.WithEndpointURL(endpoint),
+		otlpmetrichttp.WithTLSClientConfig(nil),
+		otlpmetrichttp.WithHeaders(nil),
+		otlpmetrichttp.WithCompression(otlpmetrichttp.NoCompression),
+		otlpmetrichttp.WithTimeout(exportTimeout),
+		otlpmetrichttp.WithTemporalitySelector(sdkmetric.DefaultTemporalitySelector),
+		otlpmetrichttp.WithAggregationSelector(sdkmetric.DefaultAggregationSelector),
+	)
 }
 
 // ProvideTracerProvider は具象 TracerProvider を otel の trace.TracerProvider IF として返す。
