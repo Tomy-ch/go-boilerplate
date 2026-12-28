@@ -123,10 +123,11 @@ func TestInsertPurchase(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				couponID := seededCouponID(ctx, t, testDB)
 				wantID := newID(t)
+				wantCode := "code of " + wantID.String()
 
 				got := InsertPurchase(ctx, t, testDB, Purchase{
 					ID:             wantID,
-					Code:           "fixture-code",
+					Code:           wantCode,
 					UserID:         parse(t, otherUserID),
 					StatusID:       parse(t, canceledStatus),
 					SubtotalAmount: 10001,
@@ -148,7 +149,7 @@ func TestInsertPurchase(t *testing.T) {
 				assert.Equal(t, wantID, got)
 				assert.Equal(t, &model.Purchase{
 					ID:             wantID,
-					Code:           "fixture-code",
+					Code:           wantCode,
 					UserID:         parse(t, otherUserID),
 					StatusID:       parse(t, canceledStatus),
 					SubtotalAmount: 10001,
@@ -207,13 +208,15 @@ func TestInsertPurchaseDetail(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := seededProductID(ctx, t, testDB)
-				wantID, wantPurchaseID := newID(t), newID(t)
+				wantID := newID(t)
 				unitPrice, err := decimal.Parse("12.345")
 				require.NoError(t, err)
+				wantPurchaseID := InsertPurchase(ctx, t, testDB, Purchase{})
+				requirePurchaseUncommitted(t, testDB, wantPurchaseID)
 
 				got := InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
 					ID:         wantID,
-					PurchaseID: InsertPurchase(ctx, t, testDB, Purchase{ID: wantPurchaseID}),
+					PurchaseID: wantPurchaseID,
 					ProductID:  productID,
 					Quantity:   7,
 					UnitPrice:  unitPrice,
@@ -233,8 +236,13 @@ func TestInsertPurchaseDetail(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				newPurchaseID := InsertPurchase(ctx, t, testDB, Purchase{})
+				requirePurchaseUncommitted(t, testDB, newPurchaseID)
+
 				got := InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
-					PurchaseID: InsertPurchase(ctx, t, testDB, Purchase{}),
+					PurchaseID: newPurchaseID,
 					ProductID:  seededProductID(ctx, t, testDB),
 				})
 
@@ -243,8 +251,8 @@ func TestInsertPurchaseDetail(t *testing.T) {
 				row := takeDetail(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
 				assert.Equal(t, "0", row.UnitPrice.String())
-				assert.False(t, row.CreatedAt.IsZero())
-				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
+				assert.True(t, now.Equal(row.CreatedAt))
+				assert.True(t, now.Equal(row.UpdatedAt))
 			})
 		})
 	})

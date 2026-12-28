@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/uuid"
 
@@ -109,7 +110,7 @@ func TestInsertCart(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				userID := mustParse(t, seedUserID)
+				userID := userfixture.InsertUser(ctx, t, testDB, userfixture.User{})
 				wantID := newID(t)
 
 				got := InsertCart(ctx, t, testDB, Cart{
@@ -131,12 +132,14 @@ func TestInsertCart(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				got := InsertCart(ctx, t, testDB, Cart{SessionToken: new("fixture-token")})
+				token := "token of " + newID(t).String()
+
+				got := InsertCart(ctx, t, testDB, Cart{SessionToken: &token})
 
 				requireCartUncommitted(t, testDB, got)
 				row := takeCart(ctx, t, testDB, got)
 				assert.Nil(t, row.UserID)
-				assert.Equal(t, new("fixture-token"), row.SessionToken)
+				assert.Equal(t, &token, row.SessionToken)
 			})
 		})
 
@@ -155,8 +158,8 @@ func TestInsertCart(t *testing.T) {
 				assert.Nil(t, row.UserID)
 				assert.Equal(t, new("session-"+got.String()), row.SessionToken)
 				assert.True(t, now.Add(24*time.Hour).Equal(row.ExpiresAt))
-				assert.False(t, row.CreatedAt.IsZero())
-				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
+				assert.True(t, now.Equal(row.CreatedAt))
+				assert.True(t, now.Equal(row.UpdatedAt))
 			})
 		})
 	})
@@ -176,14 +179,19 @@ func TestInsertCartItem(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := seededProductID(ctx, t, testDB)
-				wantID, wantCartID := newID(t), newID(t)
+				wantID := newID(t)
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				addedAt := now.Add(-time.Hour)
+				wantCartID := InsertCart(ctx, t, testDB, Cart{})
+				requireCartUncommitted(t, testDB, wantCartID)
 
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					ID:        wantID,
-					CartID:    InsertCart(ctx, t, testDB, Cart{ID: wantCartID}),
+					CartID:    wantCartID,
 					ProductID: productID,
 					Quantity:  7,
-					AddedAt:   time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
+					AddedAt:   addedAt,
 				})
 
 				requireItemUncommitted(t, testDB, got)
@@ -192,9 +200,9 @@ func TestInsertCartItem(t *testing.T) {
 				assert.Equal(t, wantCartID, row.CartID)
 				assert.Equal(t, productID, row.ProductID)
 				assert.Equal(t, int32(7), row.Quantity)
-				assert.Equal(t, time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC), row.AddedAt.UTC())
-				assert.True(t, row.CreatedAt.After(row.AddedAt))
-				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
+				assert.True(t, addedAt.Equal(row.AddedAt))
+				assert.True(t, now.Equal(row.CreatedAt))
+				assert.True(t, now.Equal(row.UpdatedAt))
 			})
 		})
 
@@ -204,9 +212,11 @@ func TestInsertCartItem(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
+				newCartID := InsertCart(ctx, t, testDB, Cart{})
+				requireCartUncommitted(t, testDB, newCartID)
 
 				got := InsertCartItem(ctx, t, testDB, CartItem{
-					CartID:    InsertCart(ctx, t, testDB, Cart{}),
+					CartID:    newCartID,
 					ProductID: seededProductID(ctx, t, testDB),
 				})
 

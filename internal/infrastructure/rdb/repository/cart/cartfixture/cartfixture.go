@@ -37,7 +37,7 @@ type (
 )
 
 // InsertCart は、明細の無いカートを 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
-// UserID と SessionToken の両方を省くと、ID から作ったトークンを持つゲストのカートになります。
+// UserID と SessionToken は、どちらか一方だけを渡せます。両方を省くと、ID から作ったトークンを持つゲストのカートになります。
 // 省いた ExpiresAt は、トランザクションの時刻の 24 時間後になります。
 func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) uuid.UUID {
 	t.Helper()
