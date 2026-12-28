@@ -56,7 +56,6 @@ type realtimeConsumerIn struct {
 	Wakeups     ctrlrealtime.Waker
 	Revocations ctrlrealtime.Revoker
 	Reconciler  ctrlrealtime.RevocationReconciler
-	Clock       clock.Clock
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
@@ -212,7 +211,6 @@ func provideRealtimeConsumer(in realtimeConsumerIn) *ctrlrealtime.Engine {
 		Wakeups:     in.Wakeups,
 		Revocations: in.Revocations,
 		Reconciler:  in.Reconciler,
-		Clock:       in.Clock,
 		Sleeper:     in.Sleeper,
 		Logging:     in.Logging,
 		Tracer:      in.Tracer,

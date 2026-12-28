@@ -5,73 +5,86 @@ import (
 	"time"
 
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/usecase/boundary/clock"
 )
 
 const (
 	// revocationSettleDelay は、受信先を作ってから、作った直後の通知の欠落を拾う照合までの時間です。
 	// 受信先の属性が効くまでの最大 60 秒より長く取ります（docs/design/realtime-delivery.md §2.5）。
 	revocationSettleDelay = 90 * time.Second
-	// revocationCheckTimeout は、1 回の照合が受信を止める時間の上限です。
-	revocationCheckTimeout = 5 * time.Second
+	// revocationCheckTimeout は、1 回の照合の上限です。1 件の読み取りの上限（dynamodbclient.CallTimeout）より長く取り、
+	// 遅い読み取りも 1 回の中で終われるようにします。
+	revocationCheckTimeout = 30 * time.Second
 )
 
-// revocationRecheck は、失効の照合をいつ走らせるかを決めます。Run の loop だけが使います。
+// revocationRecheck は、失効の照合をいつ走らせるかを決めます。照合は run の goroutine だけが行います。
 type revocationRecheck struct {
 	reconciler RevocationReconciler
-	clock      clock.Clock
 	log        logging.Logger
 	retryDelay time.Duration
-	// settleAt は、対象を取り直して照合する予定の時刻です。ゼロ値なら予定はありません。
-	settleAt time.Time
-	// retryAt は、残った対象の照合をやり直す時刻です。ゼロ値なら残りはありません。
-	retryAt time.Time
+	// recreated は、受信先を作り直した合図です。照合の途中に何度作り直しても、次の 1 回にまとまります。
+	recreated chan struct{}
 }
 
 func newRevocationRecheck(
-	reconciler RevocationReconciler, clk clock.Clock, log logging.Logger, retryDelay time.Duration,
+	reconciler RevocationReconciler, log logging.Logger, retryDelay time.Duration,
 ) *revocationRecheck {
-	return &revocationRecheck{reconciler: reconciler, clock: clk, log: log, retryDelay: retryDelay}
-}
-
-// scheduleSettled は、いま作られた受信先が落ち着いた後の照合を予定します。
-func (r *revocationRecheck) scheduleSettled() {
-	r.settleAt = r.clock.Now().Add(revocationSettleDelay)
-}
-
-func (r *revocationRecheck) start(ctx context.Context) {
-	r.reconciler.Begin()
-	r.reconcile(ctx)
-}
-
-func (r *revocationRecheck) runDue(ctx context.Context) {
-	now := r.clock.Now()
-
-	switch {
-	case isDue(r.settleAt, now):
-		r.settleAt = time.Time{}
-		r.start(ctx)
-	case isDue(r.retryAt, now):
-		r.reconcile(ctx)
+	return &revocationRecheck{
+		reconciler: reconciler, log: log, retryDelay: retryDelay, recreated: make(chan struct{}, 1),
 	}
 }
 
-func (r *revocationRecheck) reconcile(ctx context.Context) {
-	r.retryAt = time.Time{}
+// receivingEndRecreated は、受信先を作り直したことを run へ伝えます。待ちません。
+func (r *revocationRecheck) receivingEndRecreated() {
+	select {
+	case r.recreated <- struct{}{}:
+	default:
+	}
+}
 
+// run は、受信先を作り直した直後と、作って revocationSettleDelay が過ぎた後に、開いている接続を照合します。
+// 照合が終わらなければ、残りを retryDelay の後にやり直します。ctx 完了で返ります。
+func (r *revocationRecheck) run(ctx context.Context) {
+	settled := time.NewTimer(revocationSettleDelay)
+	defer settled.Stop()
+
+	retry := time.NewTimer(r.retryDelay)
+	defer retry.Stop()
+	retry.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.recreated:
+			settled.Reset(revocationSettleDelay)
+			r.reconciler.Begin()
+		case <-settled.C:
+			r.reconciler.Begin()
+		case <-retry.C:
+		}
+
+		if r.reconcile(ctx) {
+			retry.Stop()
+		} else {
+			retry.Reset(r.retryDelay)
+		}
+	}
+}
+
+// reconcile は、残っている対象を照合し、すべて終わったかを返します。
+func (r *revocationRecheck) reconcile(ctx context.Context) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, revocationCheckTimeout)
 	defer cancel()
 
 	err := r.reconciler.Reconcile(checkCtx)
-	if err == nil || ctx.Err() != nil {
-		return
+	if err == nil {
+		return true
 	}
 
-	r.log.Error(ctx, "failed to check open connections against revocation records",
-		logging.Error(logging.ErrorKey, err))
-	r.retryAt = r.clock.Now().Add(r.retryDelay)
-}
+	if ctx.Err() == nil {
+		r.log.Error(ctx, "failed to check open connections against revocation records",
+			logging.Error(logging.ErrorKey, err))
+	}
 
-func isDue(at, now time.Time) bool {
-	return !at.IsZero() && !now.Before(at)
+	return false
 }

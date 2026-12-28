@@ -69,10 +69,6 @@ func (c *revocationChecker) Check(
 
 	for _, target := range targets {
 		group.Go(func() error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-
 			until, revoked, err := c.tickets.RevokedUntil(ctx, target.Subject, target.Destination)
 			if err != nil {
 				return err

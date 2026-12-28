@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"go-boilerplate/internal/logging"
@@ -38,7 +39,6 @@ type Engine struct {
 	wakeups     Waker
 	revocations Revoker
 	reconciler  RevocationReconciler
-	clock       clock.Clock
 	sleeper     clock.Sleeper
 	logging     logging.Logger
 	tracer      observability.LayerTracer
@@ -54,7 +54,6 @@ type EngineDeps struct {
 	Wakeups     Waker
 	Revocations Revoker
 	Reconciler  RevocationReconciler
-	Clock       clock.Clock
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
@@ -78,7 +77,6 @@ func NewEngine(deps EngineDeps, set Settings) *Engine {
 		wakeups:     deps.Wakeups,
 		revocations: deps.Revocations,
 		reconciler:  deps.Reconciler,
-		clock:       deps.Clock,
 		sleeper:     deps.Sleeper,
 		logging:     deps.Logging,
 		tracer:      deps.Tracer.Controller(),
@@ -94,15 +92,21 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer endSpan()
 
 	log := e.logging.Named(engineLoggerName)
-	recheck := newRevocationRecheck(e.reconciler, e.clock, log, e.set.ErrorBackoff)
-	recheck.scheduleSettled()
+	recheck := newRevocationRecheck(e.reconciler, log, e.set.ErrorBackoff)
+
+	// 照合は受信と並行に走らせる。直列にすると、読み取りが遅い間、届いている失効通知の処理まで遅れる。
+	recheckCtx, stopRecheck := context.WithCancel(ctx)
+
+	var rechecking sync.WaitGroup
+	defer rechecking.Wait()
+	defer stopRecheck()
+
+	rechecking.Go(func() { recheck.run(recheckCtx) })
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-
-		recheck.runDue(ctx)
 
 		batch, err := e.sub.Receive(ctx, e.set.BatchSize)
 		e.fanout.ObserveFanout(err)
@@ -114,8 +118,7 @@ func (e *Engine) Run(ctx context.Context) error {
 
 			log.Error(ctx, "failed to receive realtime notifications", logging.Error(logging.ErrorKey, err))
 			if e.repairIfGone(ctx, log, err) {
-				recheck.scheduleSettled()
-				recheck.start(ctx)
+				recheck.receivingEndRecreated()
 			}
 
 			if e.sleeper.Sleep(ctx, e.set.ErrorBackoff) != nil {

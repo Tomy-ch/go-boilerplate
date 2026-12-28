@@ -443,7 +443,7 @@ func Test_store_RevokedUntil(t *testing.T) {
 			got, ok, err := reader.RevokedUntil(t.Context(), "alice", "stream-a")
 
 			require.NoError(t, err)
-			require.True(t, ok)
+			assert.True(t, ok)
 			assert.Equal(t, until, got)
 			assert.Equal(t, []bool{true}, consistent)
 		})

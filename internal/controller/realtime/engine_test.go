@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -16,14 +17,10 @@ import (
 	"go-boilerplate/internal/observability"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
-	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
 )
-
-// engineStart は、engine の時計の開始時刻です。
-var engineStart = time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
 
 // sinkRecord は、mock の受け口が受けた呼び出しの記録です。
 type sinkRecord struct {
@@ -41,7 +38,7 @@ type engineMocks struct {
 	waker         *mock_ctrlrealtime.MockWaker
 	revoker       *mock_ctrlrealtime.MockRevoker
 	reconciler    *mock_ctrlrealtime.MockRevocationReconciler
-	clock         *clocktestkit.StepClock
+	checks        *checkRecord
 	sinks         *sinkRecord
 	// logCount は、msg のログの件数を返します（msg が空なら全件）。
 	logCount func(msg string) int
@@ -59,9 +56,9 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		waker:         mock_ctrlrealtime.NewMockWaker(ctrl),
 		revoker:       mock_ctrlrealtime.NewMockRevoker(ctrl),
 		reconciler:    mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
-		clock:         clocktestkit.NewStepClock(engineStart, time.Second),
 		sinks:         &sinkRecord{wakeups: map[rt.StreamID][]rt.Sequence{}},
 	}
+	m.checks = newCheckRecord(m.reconciler)
 	// 既定では作り直しを呼ばせない。AnyTimes で吸収すると、Run から repairIfGone の呼び出しを
 	// 削除する変更が全テスト緑のまま通ってしまう。呼ばれる想定のテストが個別に EXPECT を置く。
 	m.waker.EXPECT().Wake(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -97,7 +94,6 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		Wakeups:     m.waker,
 		Revocations: m.revoker,
 		Reconciler:  m.reconciler,
-		Clock:       m.clock,
 		Sleeper:     m.sleeper,
 		Logging:     log,
 		Tracer:      observability.NewNoopTracerFactory(t),
@@ -105,24 +101,30 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 	}, set), m
 }
 
-// advance は、engine の時計を n 秒進めます。
-func (m engineMocks) advance(t *testing.T, n int) {
-	t.Helper()
-
-	for range n {
-		require.NoError(t, m.clock.Sleep(context.Background(), 0))
+// poll は、通知が無いまま 20 秒待つ受信です。
+func poll(ctx context.Context, _ int) ([]rt.Notification, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(20 * time.Second):
+		return nil, nil
 	}
 }
 
-// receiveAfter は、時計を n 秒進めてから空の受信を返す Receive を返します。
-func (m engineMocks) receiveAfter(t *testing.T, n int) func(context.Context, int) ([]rt.Notification, error) {
-	t.Helper()
-
+// goneAfter は、d だけ待ってから受信先の消失を返す受信です。
+func goneAfter(d time.Duration) func(context.Context, int) ([]rt.Notification, error) {
 	return func(context.Context, int) ([]rt.Notification, error) {
-		m.advance(t, n)
+		time.Sleep(d)
 
-		return nil, nil
+		return nil, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)
 	}
+}
+
+// backoff は、d だけ待つ sleeper の振る舞いです。
+func backoff(_ context.Context, d time.Duration) error {
+	time.Sleep(d)
+
+	return nil
 }
 
 func wakeup(streamID rt.StreamID, seq rt.Sequence) rt.Notification {
@@ -158,7 +160,6 @@ func TestNewEngine(t *testing.T) {
 				Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
 				Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
 				Reconciler:  mock_ctrlrealtime.NewMockRevocationReconciler(ctrl),
-				Clock:       mock_clock.NewMockClock(ctrl),
 				Sleeper:     mock_clock.NewMockSleeper(ctrl),
 				Logging:     logging.NewTestLogger(t),
 				Tracer:      observability.NewNoopTracerFactory(t),
@@ -173,7 +174,6 @@ func TestNewEngine(t *testing.T) {
 			assert.Equal(t, deps.Wakeups, e.wakeups)
 			assert.Equal(t, deps.Revocations, e.revocations)
 			assert.Equal(t, deps.Reconciler, e.reconciler)
-			assert.Equal(t, deps.Clock, e.clock)
 			assert.Equal(t, deps.Sleeper, e.sleeper)
 			assert.Equal(t, deps.Logging, e.logging)
 			assert.NotZero(t, e.tracer)
@@ -261,26 +261,19 @@ func TestEngine_Run(t *testing.T) {
 			assert.Empty(t, m.sinks.wakeups)
 		})
 
-		t.Run("起動から 90 秒が過ぎたら、次の受信の前に 1 度だけ照合する", func(t *testing.T) {
+		t.Run("起動の 90 秒後に、開いている接続を照合する", func(t *testing.T) {
 			t.Parallel()
 
-			e, m := newEngine(t, Settings{})
-			ctx, cancel := context.WithCancel(t.Context())
-			gomock.InOrder(
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 89)),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 1)),
-				m.reconciler.EXPECT().Begin(),
-				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 200)),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
-						cancel()
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(poll).AnyTimes()
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
 
-						return nil, nil
-					}),
-			)
+				require.NoError(t, e.Run(ctx))
 
-			require.NoError(t, e.Run(ctx))
+				assert.Equal(t, []string{"begin@1m30s", "reconcile@1m30s"}, m.checks.list())
+			})
 		})
 	})
 
@@ -311,64 +304,135 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("作り直した直後と、その 90 秒後に照合する", func(t *testing.T) {
 			t.Parallel()
 
-			e, m := newEngine(t, Settings{})
-			ctx, cancel := context.WithCancel(t.Context())
-			gomock.InOrder(
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
-						m.advance(t, 60)
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				gomock.InOrder(
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(time.Minute)),
+					m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+					m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).DoAndReturn(backoff),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(poll).AnyTimes(),
+				)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
 
-						return nil, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)
-					}),
-				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
-				m.reconciler.EXPECT().Begin(),
-				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-				m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).Return(nil),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 89)),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(m.receiveAfter(t, 1)),
-				m.reconciler.EXPECT().Begin(),
-				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(context.Context, int) ([]rt.Notification, error) {
+				require.NoError(t, e.Run(ctx))
+
+				assert.Equal(t, []string{
+					"begin@1m0s", "reconcile@1m0s", "begin@2m30s", "reconcile@2m30s",
+				}, m.checks.list())
+			})
+		})
+
+		t.Run("照合が終わらない間も、届いた失効通知を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				m.checks.during = func(ctx context.Context) { <-ctx.Done() }
+				ctx, cancel := context.WithCancel(t.Context())
+				began := time.Now()
+				gomock.InOrder(
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(0)),
+					m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+					m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).DoAndReturn(backoff),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
+						Return([]rt.Notification{revocation("subject-2", "s1")}, nil),
+					m.sub.EXPECT().Delete(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, rt.Notification) error {
 						cancel()
 
-						return nil, nil
+						return nil
 					}),
-			)
+				)
 
-			require.NoError(t, e.Run(ctx))
+				require.NoError(t, e.Run(ctx))
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s"}, m.checks.list())
+				assert.Equal(t, []rt.Revocation{{Subject: "subject-2", Destination: "s1"}}, m.sinks.revocations)
+				assert.Equal(t, DefaultErrorBackoff, time.Since(began), "照合の期限を待たずに渡し、停止も待たせないこと")
+			})
+		})
+
+		t.Run("受信に失敗し続ける間も、照合を ErrorBackoff おきにやり直す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{ErrorBackoff: 7 * time.Second})
+				m.checks.results = []error{apperror.ErrUnavailable, apperror.ErrUnavailable}
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrUnavailable).AnyTimes()
+				m.sleeper.EXPECT().Sleep(gomock.Any(), 7*time.Second).DoAndReturn(backoff).AnyTimes()
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+
+				require.NoError(t, e.Run(ctx))
+
+				assert.Equal(t, []string{
+					"begin@1m30s", "reconcile@1m30s", "reconcile@1m37s", "reconcile@1m44s",
+				}, m.checks.list())
+			})
+		})
+
+		t.Run("照合が残っている間にまた作り直したら、対象を取り直す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				m.checks.results = []error{apperror.ErrUnavailable, apperror.ErrUnavailable}
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil).Times(2)
+				m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).DoAndReturn(backoff).Times(2)
+				gomock.InOrder(
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(0)),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(2*time.Second)),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(poll).AnyTimes(),
+				)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+
+				require.NoError(t, e.Run(ctx))
+
+				assert.Equal(t, []string{
+					"begin@0s", "reconcile@0s", "reconcile@5s", "begin@7s", "reconcile@7s", "begin@1m37s", "reconcile@1m37s",
+				}, m.checks.list())
+			})
 		})
 
 		t.Run("削除で受信先の消失が分かっても、次の受信から作り直して照合する", func(t *testing.T) {
 			t.Parallel()
 
-			e, m := newEngine(t, Settings{})
-			gone := xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)
-			gomock.InOrder(
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return([]rt.Notification{wakeup("s1", 1)}, nil),
-				m.sub.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(gone),
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, gone),
-				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
-				m.reconciler.EXPECT().Begin(),
-				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-				m.sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled),
-			)
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				gomock.InOrder(
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return([]rt.Notification{wakeup("s1", 1)}, nil),
+					m.sub.EXPECT().Delete(gomock.Any(), gomock.Any()).
+						Return(xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(0)),
+					m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
+					m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).DoAndReturn(backoff),
+					m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(poll).AnyTimes(),
+				)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
 
-			require.NoError(t, e.Run(t.Context()))
+				require.NoError(t, e.Run(ctx))
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s"}, m.checks.list())
+			})
 		})
 
-		t.Run("作り直しに失敗した周では照合しない", func(t *testing.T) {
+		t.Run("作り直しに失敗しても、それを契機には照合しない", func(t *testing.T) {
 			t.Parallel()
 
-			e, m := newEngine(t, Settings{})
-			gomock.InOrder(
-				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).
-					Return(nil, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)),
-				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(apperror.ErrUnavailable),
-				m.sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled),
-			)
+			synctest.Test(t, func(t *testing.T) {
+				e, m := newEngine(t, Settings{})
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).DoAndReturn(goneAfter(0)).AnyTimes()
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(apperror.ErrUnavailable).AnyTimes()
+				m.sleeper.EXPECT().Sleep(gomock.Any(), DefaultErrorBackoff).DoAndReturn(backoff).AnyTimes()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
 
-			require.NoError(t, e.Run(t.Context()))
+				require.NoError(t, e.Run(ctx))
+
+				assert.Empty(t, m.checks.list())
+			})
 		})
 
 		t.Run("受信先の消失なら backoff の前に作り直しを試みる", func(t *testing.T) {
@@ -380,8 +444,6 @@ func TestEngine_Run(t *testing.T) {
 			gomock.InOrder(
 				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, gone),
 				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).Return(nil),
-				m.reconciler.EXPECT().Begin(),
-				m.reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
 				m.sleeper.EXPECT().Sleep(gomock.Any(), 7*time.Second).Return(nil),
 				m.sub.EXPECT().
 					Receive(gomock.Any(), gomock.Any()).

@@ -544,6 +544,32 @@ func TestRegistry_snapshot(t *testing.T) {
 
 			assert.Equal(t, map[uint64]*connection{conn.id: conn}, got)
 		})
+
+		t.Run("接続の登録と解除が並行していても、写しを取れる", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			kept, err := reg.register(testRequest)
+			require.NoError(t, err)
+
+			var churn sync.WaitGroup
+			churn.Go(func() {
+				for range 100 {
+					conn, err := reg.register(testRequest)
+					if !assert.NoError(t, err) {
+						return
+					}
+
+					reg.unregister(context.Background(), conn)
+				}
+			})
+
+			for range 100 {
+				assert.Contains(t, reg.snapshot(), kept.id)
+			}
+
+			churn.Wait()
+		})
 	})
 }
 

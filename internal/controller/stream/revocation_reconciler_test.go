@@ -84,11 +84,13 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			r, reg, checker := newReconcilerForTest(t)
 			lost := openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
 			kept := openConn(t, reg, "subject-2", "stream-1", grantIssuedAt)
-			checker.EXPECT().Check(gomock.Any(), gomock.InAnyOrder([]ucrealtime.RevocationTarget{target, other})).
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			checker.EXPECT().Check(ctx, gomock.InAnyOrder([]ucrealtime.RevocationTarget{target, other})).
 				Return(map[ucrealtime.RevocationTarget]ucrealtime.RevocationStatus{target: revoked, other: {}}, nil)
 			r.Begin()
 
-			require.NoError(t, r.Reconcile(t.Context()))
+			require.NoError(t, r.Reconcile(ctx))
 
 			require.True(t, lost.closed())
 			assert.Equal(t, closeReasonRevoked, lost.reason)

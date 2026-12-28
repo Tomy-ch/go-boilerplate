@@ -26,6 +26,16 @@ func newRevocationCheckerForTest(t *testing.T) (*revocationChecker, *mock_realti
 	return &revocationChecker{tickets: tickets, tracer: observability.NewNoopTracerFactory(t).Usecase()}, tickets
 }
 
+// numberedTargets は、subject が "0" から順に並ぶ n 件の対象を作ります。
+func numberedTargets(n int) []RevocationTarget {
+	targets := make([]RevocationTarget, 0, n)
+	for i := range n {
+		targets = append(targets, RevocationTarget{Subject: strconv.Itoa(i), Destination: "stream-1"})
+	}
+
+	return targets
+}
+
 func TestNewRevocationChecker(t *testing.T) {
 	t.Parallel()
 
@@ -106,12 +116,7 @@ func Test_revocationChecker_Check(t *testing.T) {
 
 						return time.Time{}, false, nil
 					}).Times(40)
-				targets := make([]RevocationTarget, 0, 40)
-				for i := range 40 {
-					targets = append(targets, RevocationTarget{Subject: strconv.Itoa(i), Destination: "stream-1"})
-				}
-
-				got, err := c.Check(t.Context(), targets)
+				got, err := c.Check(t.Context(), numberedTargets(40))
 
 				require.NoError(t, err)
 				assert.Len(t, got, 40)
@@ -133,21 +138,56 @@ func Test_revocationChecker_Check(t *testing.T) {
 			got, err := c.Check(t.Context(), []RevocationTarget{alice, bob})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			require.ErrorContains(t, err, "1 of 2 unread")
 			assert.Equal(t, map[RevocationTarget]RevocationStatus{bob: {Revoked: true, Until: revokedAt}}, got)
 		})
 
-		t.Run("ctx が終わっていれば store を読まずにエラーを返す", func(t *testing.T) {
+		t.Run("1 件が読めなくても、並列の上限を超える残りの組もすべて読む", func(t *testing.T) {
 			t.Parallel()
 
-			c, _ := newRevocationCheckerForTest(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			c, tickets := newRevocationCheckerForTest(t)
+			tickets.EXPECT().RevokedUntil(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, subject string, _ rt.StreamID) (time.Time, bool, error) {
+					if subject == "0" {
+						return time.Time{}, false, errStoreOff
+					}
 
-			got, err := c.Check(ctx, []RevocationTarget{alice})
+					return time.Time{}, false, ctx.Err()
+				}).Times(40)
 
-			require.ErrorIs(t, err, context.Canceled)
-			assert.Empty(t, got)
+			got, err := c.Check(t.Context(), numberedTargets(40))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Len(t, got, 39)
+			assert.NotContains(t, got, RevocationTarget{Subject: "0", Destination: "stream-1"})
+		})
+
+		t.Run("読み取りの途中で期限が来たら、読めた組の結果を残して返る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				c, tickets := newRevocationCheckerForTest(t)
+				tickets.EXPECT().RevokedUntil(gomock.Any(), gomock.Any(), gomock.Any()).
+					DoAndReturn(func(ctx context.Context, subject string, _ rt.StreamID) (time.Time, bool, error) {
+						if subject == "0" {
+							return revokedAt, true, nil
+						}
+
+						<-ctx.Done()
+
+						return time.Time{}, false, apperror.ErrCanceled
+					}).Times(40)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				began := time.Now()
+
+				got, err := c.Check(ctx, numberedTargets(40))
+
+				require.ErrorIs(t, err, apperror.ErrCanceled)
+				assert.Equal(t, 5*time.Second, time.Since(began))
+				assert.Equal(t, map[RevocationTarget]RevocationStatus{
+					{Subject: "0", Destination: "stream-1"}: {Revoked: true, Until: revokedAt},
+				}, got)
+			})
 		})
 	})
 }

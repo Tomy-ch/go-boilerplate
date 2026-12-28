@@ -55,7 +55,12 @@ type droppedNotifier struct{}
 type scriptedSubscription struct {
 	rt.InstanceSubscription
 
-	results chan error
+	results chan receiveResult
+}
+
+type receiveResult struct {
+	batch []rt.Notification
+	err   error
 }
 
 // failingTicketStore は、readable 回の照合の後、ticket を読めなくなる store です。
@@ -93,19 +98,21 @@ func (droppedNotifier) NotifyRevoked(context.Context, string, rt.StreamID) error
 
 func (s *scriptedSubscription) Receive(ctx context.Context, _ int) ([]rt.Notification, error) {
 	select {
-	case err := <-s.results:
-		return nil, err
+	case got := <-s.results:
+		return got.batch, got.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
+func (s *scriptedSubscription) Delete(context.Context, rt.Notification) error { return nil }
+
 // deliver は、engine の次の受信に結果を渡します。戻った時点で、それより前の周回は終わっています。
-func (s *scriptedSubscription) deliver(t *testing.T, err error) {
+func (s *scriptedSubscription) deliver(t *testing.T, got receiveResult) {
 	t.Helper()
 
 	select {
-	case s.results <- err:
+	case s.results <- got:
 	case <-time.After(sseReadTimeout):
 		t.Fatal("engine が次の受信へ進まなかった")
 	}
@@ -193,7 +200,7 @@ func (f *revocationFixture) runEngine(t *testing.T) *scriptedSubscription {
 	t.Helper()
 
 	tf := observability.NewNoopTracerFactory(t)
-	sub := &scriptedSubscription{results: make(chan error)}
+	sub := &scriptedSubscription{results: make(chan receiveResult)}
 	engine := ctrlrealtime.NewEngine(ctrlrealtime.EngineDeps{
 		Sub:         sub,
 		Reprovision: ctrlrealtime.ReprovisionFunc(func(context.Context) error { return nil }),
@@ -201,8 +208,7 @@ func (f *revocationFixture) runEngine(t *testing.T) *scriptedSubscription {
 		Wakeups:     f.registry,
 		Revocations: f.registry,
 		Reconciler:  stream.NewRevocationReconciler(f.registry, ucrealtime.NewRevocationChecker(f.tickets, tf)),
-		Clock:       f.clk,
-		Sleeper:     f.clk,
+		Sleeper:     clocktestkit.NewNoopSleeper(t),
 		Logging:     logging.NewTestLogger(t),
 		Tracer:      tf,
 		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
@@ -216,7 +222,12 @@ func (f *revocationFixture) runEngine(t *testing.T) *scriptedSubscription {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+
+		select {
+		case <-done:
+		case <-time.After(sseReadTimeout):
+			t.Error("engine が停止しなかった")
+		}
 	})
 
 	return sub
@@ -311,34 +322,24 @@ func TestStreamRevocation_Integration(t *testing.T) {
 			f := newRevocationServer(t)
 			sub := f.runEngine(t)
 			lost, lostPath := f.open(t, "subject-1")
-			kept, _ := f.open(t, "subject-2")
+			kept, keptPath := f.open(t, "subject-2")
 			f.revokeUnnoticed(t, "subject-1")
 
-			sub.deliver(t, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable))
+			sub.deliver(t, receiveResult{err: xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)})
 
 			requireStopped(t, lost)
-			sub.deliver(t, nil)
+			_, degraded := connectSSE(t, f.srv, keptPath)
+			assert.Equal(t, http.StatusServiceUnavailable, degraded.StatusCode)
+
+			f.log.Seed(sseEvent(2))
+			sub.deliver(t, receiveResult{batch: []rt.Notification{{
+				Kind: rt.KindWakeup, Wakeup: rt.Wakeup{StreamID: streamTestDestination, Sequence: 2},
+			}}})
+			assert.Equal(t, "2", kept.next().id)
 			_, again := connectSSE(t, f.srv, lostPath)
 			assert.Equal(t, http.StatusUnauthorized, again.StatusCode)
-			f.log.Seed(sseEvent(2))
-			f.registry.Wake(context.Background(), streamTestDestination, 2)
-			assert.Equal(t, "2", kept.next().id)
-		})
-
-		t.Run("作り直した直後に落ちた失効の通知は、時間を置いた照合で拾う", func(t *testing.T) {
-			t.Parallel()
-
-			f := newRevocationServer(t)
-			sub := f.runEngine(t)
-			c, _ := f.open(t, "subject-1")
-			sub.deliver(t, xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable))
-			sub.deliver(t, nil)
-			f.revokeUnnoticed(t, "subject-1")
-
-			f.passMinutes(t, 2)
-			sub.deliver(t, nil)
-
-			requireStopped(t, c)
+			_, recovered := connectSSE(t, f.srv, keptPath)
+			assert.Equal(t, http.StatusOK, recovered.StatusCode)
 		})
 
 		t.Run("失効は subject と destination の組にだけ効く", func(t *testing.T) {

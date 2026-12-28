@@ -26,7 +26,7 @@ type Revoker interface {
 }
 
 // RevocationReconciler は、開いている接続を失効の記録と照合し、通知を受け取れなかった失効を拾う受け口です。
-// 2 つのメソッドは engine の loop からだけ呼ばれ、並行には呼ばれません。
+// 2 つのメソッドは同じ goroutine から順に呼ばれますが、Waker / Revoker の呼び出しとは並行します。
 type RevocationReconciler interface {
 	// Begin は、いま開いている接続を照合の対象にします。前回の照合の残りは捨てます。
 	Begin()

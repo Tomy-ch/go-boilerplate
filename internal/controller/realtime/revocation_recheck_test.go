@@ -2,166 +2,242 @@ package realtime
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
 	mock_ctrlrealtime "go-boilerplate/internal/controller/realtime/mock"
 	"go-boilerplate/internal/logging"
-	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 )
 
 // testRetryDelay は、照合に失敗してからやり直すまでの時間です。
 const testRetryDelay = 5 * time.Second
 
-// newRecheckForTest は、recheck と、その依存と、記録したログの件数を返す関数を作ります。
-func newRecheckForTest(
-	t *testing.T,
-) (*revocationRecheck, *mock_ctrlrealtime.MockRevocationReconciler, *clocktestkit.StepClock, func() int) {
+// checkRecord は、照合の呼び出しを、作ってからの経過時間つきで記録します。
+type checkRecord struct {
+	mu    sync.Mutex
+	began time.Time
+	calls []string
+	// results は、照合が順に返す結果です。尽きたら成功を返します。
+	results []error
+	// during は、照合の途中で行うことです。
+	during func(ctx context.Context)
+}
+
+// newCheckRecord は、reconciler の呼び出しをすべて受ける記録を作ります。
+func newCheckRecord(reconciler *mock_ctrlrealtime.MockRevocationReconciler) *checkRecord {
+	c := &checkRecord{began: time.Now()}
+	reconciler.EXPECT().Begin().Do(func() { c.record("begin") }).AnyTimes()
+	reconciler.EXPECT().Reconcile(gomock.Any()).DoAndReturn(func(ctx context.Context) error {
+		c.record("reconcile")
+
+		if c.during != nil {
+			c.during(ctx)
+		}
+
+		return c.nextResult()
+	}).AnyTimes()
+
+	return c
+}
+
+func (c *checkRecord) record(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.calls = append(c.calls, name+"@"+time.Since(c.began).String())
+}
+
+func (c *checkRecord) nextResult() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if len(c.results) == 0 {
+		return nil
+	}
+
+	err := c.results[0]
+	c.results = c.results[1:]
+
+	return err
+}
+
+func (c *checkRecord) list() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([]string(nil), c.calls...)
+}
+
+func newRecheckForTest(t *testing.T) (*revocationRecheck, *mock_ctrlrealtime.MockRevocationReconciler, func() int) {
 	t.Helper()
 
 	reconciler := mock_ctrlrealtime.NewMockRevocationReconciler(gomock.NewController(t))
-	clk := clocktestkit.NewStepClock(engineStart, time.Second)
 	log, logs := logging.NewObservedTestLogger(t)
 
-	return newRevocationRecheck(reconciler, clk, log, testRetryDelay), reconciler, clk, logs.Len
-}
-
-func pass(t *testing.T, clk *clocktestkit.StepClock, seconds int) {
-	t.Helper()
-
-	for range seconds {
-		require.NoError(t, clk.Sleep(context.Background(), 0))
-	}
+	return newRevocationRecheck(reconciler, log, testRetryDelay), reconciler, logs.Len
 }
 
 func Test_newRevocationRecheck(t *testing.T) {
 	t.Parallel()
 
-	r, reconciler, clk, _ := newRecheckForTest(t)
+	r, reconciler, _ := newRecheckForTest(t)
 
 	assert.Same(t, reconciler, r.reconciler)
-	assert.Same(t, clk, r.clock)
 	assert.NotNil(t, r.log)
 	assert.Equal(t, testRetryDelay, r.retryDelay)
-	assert.Zero(t, r.settleAt)
-	assert.Zero(t, r.retryAt)
+	assert.Equal(t, 1, cap(r.recreated))
 }
 
-func Test_revocationRecheck_scheduleSettled(t *testing.T) {
+func Test_revocationRecheck_receivingEndRecreated(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("予定を、いまから 90 秒後に置き直す", func(t *testing.T) {
+		t.Run("受け取られる前に重ねて呼んでも待たず、合図は 1 つにまとまる", func(t *testing.T) {
 			t.Parallel()
 
-			r, _, clk, _ := newRecheckForTest(t)
-			r.scheduleSettled()
-			pass(t, clk, 30)
+			r, _, _ := newRecheckForTest(t)
 
-			r.scheduleSettled()
+			r.receivingEndRecreated()
+			r.receivingEndRecreated()
 
-			assert.Equal(t, engineStart.Add(120*time.Second), r.settleAt)
+			assert.Len(t, r.recreated, 1)
 		})
 	})
 }
 
-func Test_revocationRecheck_start(t *testing.T) {
+func Test_revocationRecheck_run(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象を取り直してから照合する", func(t *testing.T) {
+		t.Run("始めてから 90 秒後に 1 度だけ照合する", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, _, _ := newRecheckForTest(t)
-			gomock.InOrder(
-				reconciler.EXPECT().Begin(),
-				reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-			)
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				go r.run(t.Context())
 
-			r.start(t.Context())
+				time.Sleep(time.Hour)
 
-			assert.Zero(t, r.retryAt)
-		})
-	})
-}
-
-func Test_revocationRecheck_runDue(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("予定の時刻より前は照合しない", func(t *testing.T) {
-			t.Parallel()
-
-			r, _, clk, _ := newRecheckForTest(t)
-			r.scheduleSettled()
-			pass(t, clk, 89)
-
-			r.runDue(t.Context())
+				assert.Equal(t, []string{"begin@1m30s", "reconcile@1m30s"}, checks.list())
+			})
 		})
 
-		t.Run("予定の時刻に 1 度だけ照合する", func(t *testing.T) {
+		t.Run("作り直した直後に照合し、90 秒後の照合は作り直しから数え直す", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, clk, _ := newRecheckForTest(t)
-			r.scheduleSettled()
-			pass(t, clk, 90)
-			reconciler.EXPECT().Begin()
-			reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil)
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				go r.run(t.Context())
 
-			r.runDue(t.Context())
-			r.runDue(t.Context())
-		})
-	})
+				time.Sleep(time.Minute)
+				r.receivingEndRecreated()
+				time.Sleep(time.Hour)
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("失敗した照合は、待ち時間の後に残りだけをやり直し、終われば止まる", func(t *testing.T) {
-			t.Parallel()
-
-			r, reconciler, clk, _ := newRecheckForTest(t)
-			gomock.InOrder(
-				reconciler.EXPECT().Begin(),
-				reconciler.EXPECT().Reconcile(gomock.Any()).Return(apperror.ErrUnavailable),
-				reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-			)
-			r.start(t.Context())
-
-			pass(t, clk, 4)
-			r.runDue(t.Context())
-			pass(t, clk, 1)
-			r.runDue(t.Context())
-			pass(t, clk, 60)
-			r.runDue(t.Context())
+				assert.Equal(t, []string{
+					"begin@1m0s", "reconcile@1m0s", "begin@2m30s", "reconcile@2m30s",
+				}, checks.list())
+			})
 		})
 
-		t.Run("やり直しが残っていても、予定の時刻には対象を取り直す", func(t *testing.T) {
+		t.Run("失敗した照合は 5 秒おきに残りだけをやり直し、終われば止まる", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, clk, _ := newRecheckForTest(t)
-			r.scheduleSettled()
-			gomock.InOrder(
-				reconciler.EXPECT().Begin(),
-				reconciler.EXPECT().Reconcile(gomock.Any()).Return(apperror.ErrUnavailable),
-				reconciler.EXPECT().Begin(),
-				reconciler.EXPECT().Reconcile(gomock.Any()).Return(nil),
-			)
-			r.start(t.Context())
-			pass(t, clk, 90)
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				checks.results = []error{apperror.ErrUnavailable, apperror.ErrUnavailable}
+				r.receivingEndRecreated()
+				go r.run(t.Context())
 
-			r.runDue(t.Context())
-			r.runDue(t.Context())
+				time.Sleep(time.Minute)
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s", "reconcile@5s", "reconcile@10s"}, checks.list())
+			})
+		})
+
+		t.Run("やり直すまでの時間は、照合が終わってから数える", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				checks.results = []error{apperror.ErrUnavailable}
+				checks.during = func(context.Context) { time.Sleep(20 * time.Second) }
+				r.receivingEndRecreated()
+				go r.run(t.Context())
+
+				time.Sleep(time.Minute)
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s", "reconcile@25s"}, checks.list())
+			})
+		})
+
+		t.Run("やり直しを待つ間にまた作り直したら、対象を取り直す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				checks.results = []error{apperror.ErrUnavailable}
+				r.receivingEndRecreated()
+				go r.run(t.Context())
+
+				time.Sleep(3 * time.Second)
+				r.receivingEndRecreated()
+				time.Sleep(time.Minute)
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s", "begin@3s", "reconcile@3s"}, checks.list())
+			})
+		})
+
+		t.Run("照合の途中で作り直したら、終わった後に対象を取り直す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				checks.during = func(context.Context) { time.Sleep(4 * time.Second) }
+				r.receivingEndRecreated()
+				go r.run(t.Context())
+
+				time.Sleep(time.Second)
+				r.receivingEndRecreated()
+				time.Sleep(time.Minute)
+
+				assert.Equal(t, []string{"begin@0s", "reconcile@0s", "begin@4s", "reconcile@4s"}, checks.list())
+			})
+		})
+
+		t.Run("照合の途中でも、停止すれば返る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, logCount := newRecheckForTest(t)
+				checks := newCheckRecord(reconciler)
+				checks.results = []error{apperror.ErrCanceled}
+				checks.during = func(ctx context.Context) { <-ctx.Done() }
+				r.receivingEndRecreated()
+				ctx, cancel := context.WithCancel(t.Context())
+				began := time.Now()
+				time.AfterFunc(time.Second, cancel)
+
+				r.run(ctx)
+
+				assert.Equal(t, time.Second, time.Since(began))
+				assert.Zero(t, logCount())
+			})
 		})
 	})
 }
@@ -172,41 +248,41 @@ func Test_revocationRecheck_reconcile(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("照合に 5 秒の期限を付ける", func(t *testing.T) {
+		t.Run("30 秒の期限を付けて照合し、終わったことを返す", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, _, _ := newRecheckForTest(t)
-			reconciler.EXPECT().Reconcile(gomock.Any()).DoAndReturn(func(ctx context.Context) error {
-				deadline, ok := ctx.Deadline()
-				assert.True(t, ok)
-				assert.InDelta(t, 5*time.Second, time.Until(deadline), float64(time.Second))
+			synctest.Test(t, func(t *testing.T) {
+				r, reconciler, _ := newRecheckForTest(t)
+				reconciler.EXPECT().Reconcile(gomock.Any()).DoAndReturn(func(ctx context.Context) error {
+					deadline, ok := ctx.Deadline()
+					assert.True(t, ok)
+					assert.Equal(t, 30*time.Second, time.Until(deadline))
 
-				return nil
+					return nil
+				})
+
+				assert.True(t, r.reconcile(t.Context()))
 			})
-
-			r.reconcile(t.Context())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("失敗を記録し、やり直しを予定する", func(t *testing.T) {
+		t.Run("失敗を記録し、残りがあることを返す", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, _, logCount := newRecheckForTest(t)
+			r, reconciler, logCount := newRecheckForTest(t)
 			reconciler.EXPECT().Reconcile(gomock.Any()).Return(apperror.ErrUnavailable)
 
-			r.reconcile(t.Context())
-
+			assert.False(t, r.reconcile(t.Context()))
 			assert.Equal(t, 1, logCount())
-			assert.Equal(t, engineStart.Add(testRetryDelay), r.retryAt)
 		})
 
-		t.Run("停止中の失敗は記録せず、やり直しも予定しない", func(t *testing.T) {
+		t.Run("停止中の失敗は記録しない", func(t *testing.T) {
 			t.Parallel()
 
-			r, reconciler, _, logCount := newRecheckForTest(t)
+			r, reconciler, logCount := newRecheckForTest(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			reconciler.EXPECT().Reconcile(gomock.Any()).DoAndReturn(func(context.Context) error {
 				cancel()
@@ -214,18 +290,8 @@ func Test_revocationRecheck_reconcile(t *testing.T) {
 				return apperror.ErrCanceled
 			})
 
-			r.reconcile(ctx)
-
+			assert.False(t, r.reconcile(ctx))
 			assert.Zero(t, logCount())
-			assert.Zero(t, r.retryAt)
 		})
 	})
-}
-
-func Test_isDue(t *testing.T) {
-	t.Parallel()
-
-	assert.False(t, isDue(time.Time{}, engineStart), "予定が無い")
-	assert.False(t, isDue(engineStart.Add(time.Nanosecond), engineStart))
-	assert.True(t, isDue(engineStart, engineStart))
 }

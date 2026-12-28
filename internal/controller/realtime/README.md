@@ -12,7 +12,7 @@
   registry in `controller/stream` implements. This package declares the sinks it needs and nothing
   else about connections; the registry is reached only through them, wired in the realtime DI module.
 - Depends only on usecase-layer ports: `realtime.InstanceSubscription`, `ucrealtime.LeaseKeeper`,
-  `clock.Clock`, `clock.Sleeper`, `logging.Logger`, and `observability.LayerTracer` (via `TracerFactory.Controller()`).
+  `clock.Sleeper`, `logging.Logger`, and `observability.LayerTracer` (via `TracerFactory.Controller()`).
   It never imports `internal/infrastructure/*` (depguard `maintain_a_sound_controller`) and never names
   `InstanceLeaseStore` (the architecture test's allowlist).
 
@@ -29,7 +29,8 @@
 - `RevocationReconciler.Begin()` / `Reconcile(ctx) error` — the receiver that finds revocations whose
   notification never arrived, by checking open connections against the revocation records. `Begin` takes
   the connections open now; `Reconcile` checks those still unchecked and keeps what it could not read.
-  Unlike the other receivers, `Reconcile` waits for reads on the loop, so each call is bounded to 5 s.
+  It waits for reads, so it runs beside the loop, not on it: a slow read must not delay the revocations
+  that do arrive. `Run` returns only after it has stopped.
 - `FanoutObserver.ObserveFanout(err)` — the receiver told the outcome of every receive, successful or not.
   Whether notifications are arriving is knowable only to whoever tries to receive them, so the loop reports
   it outward instead of letting the readiness endpoint poll the queue and compete with this loop for messages.
@@ -52,8 +53,8 @@
 | `ctx` done | return `nil` | checked at loop top, after an error, and by the sleeper |
 
 - **Missed revocations** are checked right after a successful re-provision, and once more 90 s after the
-  receiving end was created — at startup too. A check that fails is retried after `ErrorBackoff`, before
-  the next receive ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
+  receiving end was created — at startup too. A check that fails is retried `ErrorBackoff` after it
+  ended ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
 - **Coalescing** is per batch: wakeups for the same stream collapse to the highest sequence, because
   each one only says "re-read after your cursor". Coalescing *across* batches is the registry's, not the
   engine's.
@@ -68,7 +69,7 @@
 ## Test strategy
 
 As for the other loop-driven controllers ([`../README.md`](../README.md)): the instance subscription and the lease
-keeper are generated mocks, the sleeper is mocked so no test sleeps, and the loop is exercised as a
+keeper are generated mocks, the sleeper is mocked and the revocation checks run on `testing/synctest` time so no test really sleeps, and the loop is exercised as a
 loop — one iteration's effect (batch → sinks → deletes, with the coalescing asserted
 through the generated `Waker` / `Revoker` mocks recording what they received), stop semantics (cancel at loop top, inside a receive, inside the backoff), the
 per-iteration error path (backoff and continue, delete failure logged), and the settings defaults.

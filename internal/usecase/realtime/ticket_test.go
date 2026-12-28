@@ -162,14 +162,16 @@ func Test_ticketService_Verify(t *testing.T) {
 			t.Parallel()
 
 			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(savedTicket(), true, nil)
+			saved := savedTicket()
+			saved.IssuedAt = now.Add(-time.Minute)
+			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(saved, true, nil)
 
 			got, err := s.Verify(t.Context(), ticketValue, "stream-a")
 			require.NoError(t, err)
 			assert.Equal(
 				t,
 				rt.StreamGrant{
-					Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7, IssuedAt: savedTicket().IssuedAt,
+					Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7, IssuedAt: now.Add(-time.Minute),
 				},
 				got,
 			)
