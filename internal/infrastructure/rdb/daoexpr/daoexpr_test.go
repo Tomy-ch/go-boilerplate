@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -307,7 +308,9 @@ func TestSumBigint(t *testing.T) {
 			t.Parallel()
 
 			_, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)}, sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](1)})
-			require.Error(t, err)
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "22003", pgErr.Code)
 		})
 	})
 }

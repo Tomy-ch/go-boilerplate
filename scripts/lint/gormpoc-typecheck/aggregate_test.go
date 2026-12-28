@@ -133,24 +133,33 @@ func Test_isSum(t *testing.T) {
 	})
 }
 
-func Test_sumDecl(t *testing.T) {
+// multiplied は、列 amount と quantity の積を合計する部品です。
+func multiplied(amount, quantity, args string) string {
+	return "func F(c " + amount + ", n " + quantity + ") field.Field {\n" +
+		`return field.NewUnsafeFieldRaw("COALESCE(SUM(? * ?), 0)::NUMERIC", ` + args + ") }"
+}
+
+func Test_checker_sumDecl(t *testing.T) {
 	t.Parallel()
+
+	const amount, both = "field.ValuerNumber[decimal.Decimal]", "c.RawExpr(), n.RawExpr()"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("掛けた列の合計", declared(`func F(c field.ValuerNumber[named], n field.Int32) field.Field {
-return field.NewUnsafeFieldRaw("COALESCE(SUM(? * ?), 0)::NUMERIC", c.RawExpr(), n.RawExpr()) }`, ""))
+		t.Run("掛けた列の合計", declared(multiplied(amount, "field.Int32", both), ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("列の型と違う結果の型", declared(`func F(c field.Int64) field.Field {
-return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::NUMERIC", c.RawExpr()) }`, "expr"))
-		t.Run("結果の型の決まらない列", declared(`func F(c field.Int32) field.Field {
-return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::NUMERIC", c.RawExpr()) }`, "expr"))
-		t.Run("引数の無い部品", declared(`func F() field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(1), 0)::BIGINT") }`, "expr"))
+		t.Run("合計できない型の列", declared(multiplied("field.ValuerNumber[uuid.UUID]", "field.Int32", both), "expr"))
+		t.Run("掛けられない型の列", declared(multiplied(amount, "field.String", both), "expr"))
+		t.Run("同じ列を 2 回使う", declared(multiplied(amount, "field.Int32", "c.RawExpr(), c.RawExpr()"), "expr"))
+		t.Run("使わない列がある", declared(`func F(c, n field.Int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::BIGINT", c.RawExpr()) }`, "expr"))
+		t.Run("引数の足りない合計", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::BIGINT") }`, "expr,expr"))
+		t.Run("列でない引数", declared(`func F(v int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::BIGINT", v) }`, "expr"))
+		t.Run("列の型と違う結果の型", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::NUMERIC", c.RawExpr()) }`, "expr"))
 	})
 }
 
@@ -165,6 +174,8 @@ func Test_checker_finishAggregate(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("Group の結果を、1 行だけ受け取る", produces("var rows struct{ Status string `gorm:\"column:status\"` }\n"+
+			outbox(`Select(q.Outbox.Status).Group(q.Outbox.Status).Scan(&rows)`), "scan"))
 		t.Run("Group だけの操作の、行のロック", produces(counted("var rows []struct{ Status string `gorm:\"column:status\"` }\n",
 			`Select(q.Outbox.Status).Group(q.Outbox.Status).Clauses(clause.Locking{Strength: "UPDATE"})`), "aggregate"))
 		t.Run("行のロック", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Clauses(clause.Locking{Strength: "UPDATE"})`), "aggregate"))

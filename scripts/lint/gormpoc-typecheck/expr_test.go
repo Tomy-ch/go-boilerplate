@@ -53,7 +53,9 @@ func typed(methods string) string {
 func daoexprChecker(t *testing.T, path, decl string) *checker {
 	t.Helper()
 	head := exprHead
-	for name, imported := range map[string]string{"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field"} {
+	for name, imported := range map[string]string{
+		"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field", "decimal.": "go-boilerplate/pkg/decimal", "uuid.": "go-boilerplate/pkg/uuid",
+	} {
 		if strings.Contains(decl, name) {
 			head = strings.Replace(head, "import (", "import (\n"+strconv.Quote(imported), 1)
 		}

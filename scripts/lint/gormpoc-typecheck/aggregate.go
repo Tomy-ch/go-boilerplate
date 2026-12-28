@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/types"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -15,11 +14,14 @@ const (
 	ruleLeftJoin   = "left-join"
 )
 
-// sumSQL は、合計の部品の SQL に一致します。1 つめの組は、結果の型です。
-var sumSQL = regexp.MustCompile(`^COALESCE\(SUM\(\?(?: \* \?)?\), 0\)::(BIGINT|NUMERIC)$`)
+// sums は、合計の部品として許す SQL と、渡す列の型です。どちらも、NULL になる合計を 0 にします。
+var sums = map[string][]string{
+	"COALESCE(SUM(?), 0)::BIGINT":      {fieldPath + ".Number[int64]"},
+	"COALESCE(SUM(? * ?), 0)::NUMERIC": {fieldPath + ".ValuerNumber[go-boilerplate/pkg/decimal.Decimal]", fieldPath + ".Number[int32]"},
+}
 
-// aggregate は、e が 列.Count()・列.Distinct().Count()・列.Sum() か、合計の部品なら、その列と、結果を受け取る型を返します。違えば、型は nil です。
-// 合計は、結果の型が bigint に決まる smallint と integer の、NULL の無い列だけを許します。
+// aggregate は、e が 列.Count()・列.Distinct().Count()・列.Sum() か、合計の部品なら、その（1 つめの）列と、結果を受け取る型を返します。違えば、型は nil です。
+// 列.Sum() は、結果の型が bigint に決まる smallint と integer の、NULL の無い列だけを許します。
 func (c *checker) aggregate(e ast.Expr) (*column, types.Type) {
 	if args := c.sumPart(e); len(args) > 0 {
 		return c.aggregatePart(e, args)
@@ -46,7 +48,6 @@ func (c *checker) aggregate(e ast.Expr) (*column, types.Type) {
 	return col, types.Typ[types.Int64]
 }
 
-// sumPart は、e が daoexpr の合計の部品の呼び出しなら、その引数を返します。
 func (c *checker) sumPart(e ast.Expr) []ast.Expr {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
@@ -59,7 +60,6 @@ func (c *checker) sumPart(e ast.Expr) []ast.Expr {
 	return call.Args
 }
 
-// aggregatePart は、合計の部品 e に渡した列を調べます。結果の型は、sumDecl で、1 つめの列の型に決めてあります。
 func (c *checker) aggregatePart(e ast.Expr, args []ast.Expr) (*column, types.Type) {
 	if c.op.outer != nil || c.op.inPart {
 		c.refuse(e, ruleAggregate)
@@ -75,24 +75,24 @@ func (c *checker) aggregatePart(e ast.Expr, args []ast.Expr) (*column, types.Typ
 	return cols[0], deref(cols[0].model)
 }
 
-// isSum は、t が、合計の部品が返す field.Field かを返します。
 func isSum(t types.Type) bool {
 	return isNamed(t, fieldPath, "genericsField")
 }
 
-// sumDecl は、sig が合計の部品の形で、sql が、1 つめの列の型に合わせて NULL を 0 にする合計かを返します。
-func sumDecl(sig *types.Signature, sql string) bool {
-	if sig.Params().Len() == 0 {
+// sumDecl は、sig と、NewUnsafeFieldRaw に渡す sql・args が、sums のどれかと同じで、引数の列を順に 1 回ずつ使うかを返します。
+func (c *checker) sumDecl(sig *types.Signature, sql string, args []ast.Expr) bool {
+	want, ok := sums[sql]
+	if !ok || sig.Params().Len() != len(want) || len(args) != len(want) {
 		return false
 	}
-	column, want := sig.Params().At(0).Type(), "NUMERIC"
-	if types.TypeString(types.Unalias(column), nil) == fieldPath+".Number[int64]" {
-		want = "BIGINT"
-	} else if !isNamed(column, fieldPath, "ValuerNumber") {
-		return false
+	for i, a := range args {
+		_, s := c.columnCall(a)
+		param := sig.Params().At(i)
+		if s == nil || c.object(s.X) != param || types.TypeString(types.Unalias(param.Type()), nil) != want[i] {
+			return false
+		}
 	}
-	m := sumSQL.FindStringSubmatch(sql)
-	return m != nil && m[1] == want
+	return true
 }
 
 func isNullable(col *column) bool {

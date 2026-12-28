@@ -75,6 +75,9 @@ func (c *checker) scan(dest ast.Expr) {
 	if !slices.Contains(c.op.steps, "Select") && !slices.Contains(c.op.steps, distinctMethod) {
 		c.report(dest.Pos(), ruleScan, "Scan の前に Select も Distinct も無い")
 	}
+	if _, many := deref(c.typeOf(dest)).Underlying().(*types.Slice); !many && len(c.op.groups) > 0 {
+		c.report(dest.Pos(), ruleScan, "Group の結果を、並びでない変数に受けて、2 行目から先を捨てている")
+	}
 	c.walk(dest)
 	if name := repeated(c.op.selected); name != "" {
 		c.report(dest.Pos(), ruleScan, "同じ名前の列を 2 つ選んでいる: "+name)
