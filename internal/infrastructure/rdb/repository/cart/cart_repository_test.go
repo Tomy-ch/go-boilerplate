@@ -1693,6 +1693,84 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	})
 }
 
+func Test_repository_insertItems(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("提示価格のある明細と無い明細を、カートへ紐づけて登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				pricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000001")
+				unpricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000002")
+				price, err := money.NewPrice(decimal.FromInt(1500))
+				require.NoError(t, err)
+				guest := newGuestCart(t, "ii1")
+				priced := domaincart.NewCartItem(mustNewUUID(t), domaincart.CartItemAttributes{
+					ProductID: pricedID, Quantity: 2, AddedAt: baseTime, LastSeenPrice: &price,
+				})
+				unpriced := domaincart.NewCartItem(mustNewUUID(t), domaincart.CartItemAttributes{
+					ProductID: unpricedID, Quantity: 3, AddedAt: baseTime.Add(time.Minute),
+				})
+				target, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{
+					SessionToken: guest.SessionToken(), ExpiresAt: guest.ExpiresAt(), Items: []domaincart.CartItem{priced, unpriced},
+				})
+				require.NoError(t, err)
+				// カート本体だけを先に入れ、明細の登録は insertItems 単体で行う。
+				require.NoError(t, repo.Create(ctx, guest))
+
+				require.NoError(t, repo.insertItems(ctx, target))
+
+				now := readDBNow(ctx, t, drv)
+				gotPriced := readCartItem(ctx, t, drv, target.ID(), pricedID)
+				assert.Equal(t, priced.ID(), gotPriced.id)
+				assert.Equal(t, 2, gotPriced.quantity)
+				require.NotNil(t, gotPriced.lastSeenPrice)
+				assert.Equal(t, "1500", *gotPriced.lastSeenPrice)
+				assert.True(t, baseTime.Equal(gotPriced.addedAt))
+				assert.True(t, now.Equal(gotPriced.createdAt))
+				assert.True(t, now.Equal(gotPriced.updatedAt))
+				gotUnpriced := readCartItem(ctx, t, drv, target.ID(), unpricedID)
+				assert.Equal(t, unpriced.ID(), gotUnpriced.id)
+				assert.Equal(t, 3, gotUnpriced.quantity)
+				assert.Nil(t, gotUnpriced.lastSeenPrice)
+				assert.True(t, baseTime.Add(time.Minute).Equal(gotUnpriced.addedAt))
+			})
+		})
+
+		t.Run("明細が無ければ何もしない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, repo.insertItems(canceledContext(t), newGuestCart(t, "ii2")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("カート行が存在しない明細は外部キー違反として返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000003")
+				orphan := newGuestCart(t, "ii3")
+				item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
+				require.NoError(t, orphan.SetItem(item, baseTime))
+
+				require.ErrorIs(t, repo.insertItems(ctx, orphan), apperror.ErrInvalidArgument)
+			})
+		})
+	})
+}
+
 func Test_repository_reconstruct(t *testing.T) {
 	t.Parallel()
 
