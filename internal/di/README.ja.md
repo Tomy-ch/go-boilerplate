@@ -506,6 +506,10 @@ RegisterStop --> HTTPServerStop
 RegisterStop --> CleanupTasks
 ```
 
+構築に失敗すると、app は一度も起動せず、`fx` は停止フックを呼びません。このとき `lifecycle.Module()` が、最初の開始より
+前に登録された停止関数を呼ぶため、エントリポイントの側で解放する必要はありません。拾えない場合は
+[`lifecycle/README.md`](lifecycle/README.md)（*Cleanup When Construction Fails*）にあります。
+
 ## Server Extension Architecture
 
 ```mermaid

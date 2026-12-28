@@ -82,6 +82,24 @@ func TestNewApplicationCore(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("構築に失敗すると DB を 1 回だけ閉じ、その後の停止では閉じ直さない", func(t *testing.T) {
+			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
+			errBuild := xerrors.New("build failed")
+			app := NewApplicationCore(
+				loadConfig(t),
+				stopgrace.New(time.Minute),
+				dbClosedOnce(t),
+				realtimeSubstrate(t, gomock.NewController(t)),
+				fx.Invoke(func() error { return errBuild }),
+				fx.NopLogger,
+			)
+
+			start, stop := NewApplicationServer(app)
+			require.ErrorIs(t, start(t.Context()), errBuild)
+			require.NoError(t, stop(t.Context()))
+		})
+
 		t.Run("HTTP のポートを使えず起動に失敗すると、渡した猶予が始まる", func(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
@@ -126,6 +144,18 @@ func startWithMockedDB(t *testing.T, grace *stopgrace.Grace) error {
 	defer cancel()
 
 	return start(ctx)
+}
+
+// dbClosedOnce は、DB をモックに差し替え、ちょうど 1 回閉じられることを期待します。
+func dbClosedOnce(t *testing.T) fx.Option {
+	t.Helper()
+
+	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	mockDB.EXPECT().Close().Return(nil).Times(1)
+	mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
+	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
+
+	return fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver))))
 }
 
 // occupiedPort は、テストが終わるまで使用中のポートを返します。

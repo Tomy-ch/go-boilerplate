@@ -70,6 +70,7 @@ flowchart TB
 |---|---|
 |`lifecycle.go`|`Registrar` インターフェースと `NewLifecycleRegistrar` の実装|
 |`supervisor.go`|`SupervisedRunner` — detached background runner の共通プリミティブ|
+|`construction_cleanup.go`|構築に失敗したときに、登録済みの停止関数を呼ぶ|
 |`lifecycle_di.go`|`Module()` による DI 登録|
 |`mock/`|テスト用モック（mockgen 自動生成）|
 
@@ -91,6 +92,15 @@ lifecycle.SupervisedRunner{
 実行 context は `context.Background()` を `WithCancel` で派生させるため、`OnStart` 完了後に fx が起動 context をキャンセルしても goroutine は巻き込まれず、`OnStop` でのみキャンセルされます。この「Background 由来 + 停止時キャンセル」の型を 3 hook で揃えることで、停止シグナルが実行中の処理へ確実に伝播します。
 
 `Bind()` は同じ start / stop の組を登録せずに返します。複数の runner を 1 つの hook の中で順序付けて起動・停止する呼び出し側（`internal/di/server/hook` の serve lifecycle）向けで、`Register` は `Bind` に登録を足したものです。1 度の `Bind` は 1 つの実行 context を共有するため、`start` は 1 回だけ呼びます。
+
+## 構築に失敗したときの片付け
+
+`fx.New` は、何かを起動する前に、コンストラクタと `fx.Invoke` の関数を実行します。invoke が失敗すると app は一度も起動しないため、`fx` は `OnStop` フックを 1 つも呼ばず、確保済みのもの（DB の接続プール、OpenTelemetry の provider）が開いたまま残ります。
+
+`Module()` は、すべてのプロファイルでこの穴を塞ぎます。`fx.ErrorHook` を登録し、登録済みの停止関数を、登録の逆順に 1 回だけ、`APP_SHUTDOWN_TIMEOUT` の範囲で呼びます。エントリポイントの側で行うことは無く、その後に app を止めても呼び直しません。停止関数のエラーは返さず、呼び出し元には構築のエラーが返ります。
+
+- 呼ぶのは、**最初の `RegisterStart` より前**に登録された停止関数だけです。それより後のものは、対応する開始が済んでいることを前提にしていることがあります。`SupervisedRunner` の停止なら、起動していない `Body` を待ちます。コンストラクタで確保したものの解放は、どの開始よりも前に登録します。
+- 対象は `fx.Invoke` の失敗で、その invoke が必要とするコンストラクタの失敗を含みます。停止関数が登録される前にコンストラクタが確保したものは解放できません（例: TracerProvider を作った後に MeterProvider が失敗した場合）。`fx` が `fx.Provide` や `fx.Decorate` を適用する段階の失敗では error hook が呼ばれないため、何も解放しません。
 
 ## 利用箇所の例
 

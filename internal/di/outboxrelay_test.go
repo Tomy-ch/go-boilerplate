@@ -49,6 +49,37 @@ func TestNewOutboxRelayCore(t *testing.T) {
 	require.NoError(t, fx.ValidateApp(core, fx.WithLogger(NewFxEventLogger)))
 }
 
+func TestNewOutboxRelayCore_ReleasesOnConstructionFailure(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
+
+	errBuild := xerrors.New("build failed")
+	app := fx.New(
+		NewOutboxRelayCore(loadConfig(t), outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)),
+		dbClosedOnce(t),
+		fx.Invoke(func() error { return errBuild }),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), errBuild)
+	require.NoError(t, app.Stop(t.Context()))
+}
+
+func Test_outboxRelayCommonOptions_ReleasesOnConstructionFailure(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
+	errBuild := xerrors.New("build failed")
+	app := fx.New(
+		fx.Options(outboxRelayCommonOptions(loadConfig(t))...),
+		dbClosedOnce(t),
+		fx.Invoke(func() error { return errBuild }),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), errBuild)
+	require.NoError(t, app.Stop(t.Context()))
+}
+
 func TestNewOutboxRelayApp(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 

@@ -7,26 +7,72 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+
+	"go-boilerplate/internal/config"
+	"go-boilerplate/pkg/xerrors"
 )
 
 func TestModule(t *testing.T) {
 	t.Parallel()
 
-	// Module() が提供する Registrar に登録した start/stop が、app の起動/停止で実際に発火することを検証する。
-	var started, stopped bool
+	appConfig := func(t *testing.T) fx.Option {
+		t.Helper()
 
-	app := fx.New(
-		Module(),
-		fx.Invoke(func(r Registrar) {
-			r.RegisterStart(func(context.Context) error { started = true; return nil })
-			r.RegisterStop(func(context.Context) error { stopped = true; return nil })
-		}),
-		fx.NopLogger,
-	)
+		return fx.Supply(config.NewApplicationConfig(config.MockConfigForTest(t)))
+	}
 
-	require.NoError(t, app.Start(context.Background()))
-	assert.True(t, started, "Module が提供する Registrar の start フックが発火すること")
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
 
-	require.NoError(t, app.Stop(context.Background()))
-	assert.True(t, stopped, "Module が提供する Registrar の stop フックが発火すること")
+		t.Run("登録した start と stop が、app の起動と停止で 1 回ずつ呼ばれる", func(t *testing.T) {
+			t.Parallel()
+
+			var started, stopped int
+
+			app := fx.New(
+				Module(),
+				appConfig(t),
+				fx.Invoke(func(r Registrar) {
+					r.RegisterStop(func(context.Context) error { stopped++; return nil })
+					r.RegisterStart(func(context.Context) error { started++; return nil })
+				}),
+				fx.NopLogger,
+			)
+
+			require.NoError(t, app.Start(t.Context()))
+			assert.Equal(t, 1, started)
+			assert.Zero(t, stopped)
+
+			require.NoError(t, app.Stop(t.Context()))
+			assert.Equal(t, 1, stopped)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("構築に失敗すると登録済みの stop を 1 回だけ呼び、その後に app を止めても呼び直さない", func(t *testing.T) {
+			t.Parallel()
+
+			errBuild := xerrors.New("build failed")
+			var stopped int
+
+			app := fx.New(
+				Module(),
+				appConfig(t),
+				fx.Invoke(
+					func(r Registrar) { r.RegisterStop(func(context.Context) error { stopped++; return nil }) },
+					func() error { return errBuild },
+				),
+				fx.NopLogger,
+			)
+
+			require.ErrorIs(t, app.Err(), errBuild)
+			assert.Equal(t, 1, stopped)
+
+			require.ErrorIs(t, app.Start(t.Context()), errBuild)
+			require.NoError(t, app.Stop(t.Context()))
+			assert.Equal(t, 1, stopped)
+		})
+	})
 }
