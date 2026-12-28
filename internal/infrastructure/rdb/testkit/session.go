@@ -2,36 +2,66 @@ package testkit
 
 import (
 	"context"
+	"database/sql"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"gorm.io/gorm"
 )
 
-const savepointName = "testkit_savepoint"
+var (
+	errOutsideTransaction = xerrors.New("ctx にトランザクションがありません")
 
-// SetLocal は、ctx のトランザクションの間だけ、PostgreSQL の設定 setting を value に変えます。
-// トランザクションの外で呼ぶと、次の文には効きません。
-func SetLocal(ctx context.Context, db driver.DatabaseDriver, setting, value string) error {
-	return driver.Gorm(ctx, db).Exec("SELECT set_config($1, $2, true)", setting, value).Error
+	savepoints atomic.Int64
+)
+
+// LocalSetting は、PostgreSQL の設定の名前と値です。
+type LocalSetting struct {
+	Name  string
+	Value string
+}
+
+// SetLocal は、ctx のトランザクションの間だけ、PostgreSQL の設定を変えます。
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error {
+	tx, err := transaction(ctx, db)
+	if err != nil {
+		return err
+	}
+
+	return tx.Exec("SELECT set_config($1, $2, true)", s.Name, s.Value).Error
 }
 
 // TruncateCascade は、table と、外部キーで table を参照する表を空にします。
 // ほかのトランザクションとデッドロックし得るので、WithinTxE の中で呼び、エラーを返して再試行させてください。
 func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error {
-	return driver.Gorm(ctx, db).Exec("TRUNCATE " + pgx.Identifier{table}.Sanitize() + " CASCADE").Error
+	tx, err := transaction(ctx, db)
+	if err != nil {
+		return err
+	}
+
+	return tx.Exec("TRUNCATE " + pgx.Identifier{table}.Sanitize() + " CASCADE").Error
 }
 
 // Savepoint は、ctx のトランザクションに戻る地点を作り、そこまで戻す関数を返します。
 // 文の失敗で中断したトランザクションも、戻すと続けて使えます。
 func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error) {
-	if err := driver.Gorm(ctx, db).Exec("SAVEPOINT " + savepointName).Error; err != nil {
+	tx, err := transaction(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	name := "testkit_" + strconv.FormatInt(savepoints.Add(1), 10)
+	if err := tx.Exec("SAVEPOINT " + name).Error; err != nil {
 		return nil, err
 	}
 
 	return func() error {
-		return driver.Gorm(ctx, db).Exec("ROLLBACK TO SAVEPOINT " + savepointName).Error
+		return driver.Gorm(ctx, db).Exec("ROLLBACK TO SAVEPOINT " + name).Error
 	}, nil
 }
 
@@ -48,9 +78,20 @@ func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, 
 func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error) {
 	var names []string
 	err := driver.Gorm(ctx, db).Raw(
-		"SELECT column_name::text FROM information_schema.columns "+
-			"WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position", table,
+		"SELECT attname::text FROM pg_attribute "+
+			"WHERE attrelid = quote_ident($1)::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum", table,
 	).Scan(&names).Error
 
 	return names, err
+}
+
+// transaction は、ctx のトランザクションで文を送る GORM の DB を返します。
+// トランザクションが無いとエラーを返し、テストの変更が確定して残ることを防ぎます。
+func transaction(ctx context.Context, db driver.DatabaseDriver) (*gorm.DB, error) {
+	g := driver.Gorm(ctx, db)
+	if _, ok := g.Statement.ConnPool.(*sql.Tx); !ok {
+		return nil, errOutsideTransaction
+	}
+
+	return g, nil
 }

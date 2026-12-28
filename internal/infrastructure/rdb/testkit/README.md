@@ -108,7 +108,7 @@ full deadline.
 ### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames
 
 ```go
-func SetLocal(ctx context.Context, db driver.DatabaseDriver, setting, value string) error
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
 func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error
 func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
 func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
@@ -116,7 +116,8 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 ```
 
 Operations that a test needs and the generated DAO cannot express. Each one runs in the transaction of `ctx`, and none of them
-accepts SQL: read and write rows through the DAO.
+accepts SQL: read and write rows through the DAO. Without a transaction in `ctx`, `SetLocal`, `TruncateCascade` and `Savepoint`
+return an error, so a wrong `ctx` cannot empty a shared table for good.
 
 - `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
 - `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.

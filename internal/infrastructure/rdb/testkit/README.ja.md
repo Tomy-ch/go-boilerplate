@@ -108,7 +108,7 @@ func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <
 ### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames
 
 ```go
-func SetLocal(ctx context.Context, db driver.DatabaseDriver, setting, value string) error
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
 func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error
 func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
 func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
@@ -116,7 +116,8 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 ```
 
 テストに必要で、生成した DAO では書けない操作です。どれも `ctx` のトランザクションの中で動き、SQL は受け取りません。
-行の読み書きには DAO を使ってください。
+行の読み書きには DAO を使ってください。`ctx` にトランザクションが無いと、`SetLocal`・`TruncateCascade`・`Savepoint` は
+エラーを返します。`ctx` を間違えても、共有の表が空のまま確定することはありません。
 
 - `SetLocal` は、`lock_timeout` や `TimeZone` などの PostgreSQL の設定を、トランザクションが終わるまで変えます。
 - `TruncateCascade` は、表と、それを参照する表を空にします。`WithinTxE` の中で呼び、エラーを返してください。

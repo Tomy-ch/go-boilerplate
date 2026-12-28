@@ -61,7 +61,7 @@ func InsertUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u U
 	return u.ID
 }
 
-// complete は、ゼロ値の項目を埋めます。作成日時はトランザクションの時刻、更新日時は作成日時です。
+// complete は、ゼロ値の項目を埋めます。作成日時と更新日時は、それぞれトランザクションの時刻です。
 func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u User) User {
 	t.Helper()
 
@@ -82,13 +82,13 @@ func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u Use
 	u.City = cmp.Or(u.City, "City")
 	u.Street = cmp.Or(u.Street, "Street")
 	u.PostalCode = cmp.Or(u.PostalCode, "000-0000")
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
 	if u.CreatedAt.IsZero() {
-		now, err := testkit.TransactionTime(ctx, db)
-		require.NoError(t, err)
 		u.CreatedAt = now
 	}
 	if u.UpdatedAt.IsZero() {
-		u.UpdatedAt = u.CreatedAt
+		u.UpdatedAt = now
 	}
 
 	return u

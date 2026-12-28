@@ -65,7 +65,7 @@ func InsertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	return p.ID
 }
 
-// complete は、ゼロ値の項目を埋めます。作成日時はトランザクションの時刻、更新日時は作成日時です。
+// complete は、ゼロ値の項目を埋めます。作成日時と更新日時は、それぞれトランザクションの時刻です。
 func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Product) Product {
 	t.Helper()
 
@@ -85,13 +85,13 @@ func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Pro
 		p.CategoryID = id
 	}
 	p.Name = cmp.Or(p.Name, "fixture-"+p.ID.String())
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
 	if p.CreatedAt.IsZero() {
-		now, err := testkit.TransactionTime(ctx, db)
-		require.NoError(t, err)
 		p.CreatedAt = now
 	}
 	if p.UpdatedAt.IsZero() {
-		p.UpdatedAt = p.CreatedAt
+		p.UpdatedAt = now
 	}
 
 	return p
