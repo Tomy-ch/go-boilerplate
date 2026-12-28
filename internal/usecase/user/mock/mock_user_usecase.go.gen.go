@@ -103,21 +103,6 @@ func (mr *MockUsecaseMockRecorder) GetUser(ctx, authn, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUser", reflect.TypeOf((*MockUsecase)(nil).GetUser), ctx, authn, id)
 }
 
-// ListUsers mocks base method.
-func (m *MockUsecase) ListUsers(ctx context.Context, authn *auth.Authn, active *bool, page *paging.Page) ([]user.UserView, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListUsers", ctx, authn, active, page)
-	ret0, _ := ret[0].([]user.UserView)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListUsers indicates an expected call of ListUsers.
-func (mr *MockUsecaseMockRecorder) ListUsers(ctx, authn, active, page any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListUsers", reflect.TypeOf((*MockUsecase)(nil).ListUsers), ctx, authn, active, page)
-}
-
 // ListUsersFeed mocks base method.
 func (m *MockUsecase) ListUsersFeed(ctx context.Context, authn *auth.Authn, cursor *paging.Cursor) (*user.UserFeedView, error) {
 	m.ctrl.T.Helper()
