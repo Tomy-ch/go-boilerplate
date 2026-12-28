@@ -2,11 +2,13 @@ package provider
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,8 @@ const (
 	conflictingHeader  = "x-from-env"
 	conflictingTimeout = "1"
 	responseDelay      = 50 * time.Millisecond
+	// gRPC は証明書を断った後も再試行を待つので、期限で打ち切る。
+	untrustedExportLimit = 2 * time.Second
 )
 
 type exportRequest struct {
@@ -34,11 +38,11 @@ type exportRequest struct {
 	header       string
 }
 
-// newExportServer は、HTTP と平文の gRPC の送信を受け、環境変数の期限より遅く成功を返す受信口です。
+// newExportServer は、環境変数の期限より遅く成功を返す受信口です。
 func newExportServer(t *testing.T) (*httptest.Server, <-chan exportRequest) {
 	t.Helper()
 
-	received := make(chan exportRequest, 1)
+	received := make(chan exportRequest, 10)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		received <- exportRequest{
@@ -59,13 +63,33 @@ func newExportServer(t *testing.T) (*httptest.Server, <-chan exportRequest) {
 	}))
 	server.Config.Protocols = new(http.Protocols)
 	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetHTTP2(true)
 	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.EnableHTTP2 = true
 	t.Cleanup(server.Close)
 
 	return server, received
 }
 
-// writeServerCA は、TLS で起動した server の証明書を、CA のファイルとして書き出します。
+// newTLSExportServer は、TLS の ClientHello を受けた回数も数える受信口です。
+func newTLSExportServer(t *testing.T) (*httptest.Server, <-chan exportRequest, *atomic.Int64) {
+	t.Helper()
+
+	server, received := newExportServer(t)
+	handshakes := new(atomic.Int64)
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			handshakes.Add(1)
+
+			return server.TLS, nil
+		},
+	}
+	server.StartTLS()
+
+	return server, received, handshakes
+}
+
 func writeServerCA(t *testing.T, server *httptest.Server) string {
 	t.Helper()
 
@@ -85,11 +109,12 @@ func newServerCAFile(t *testing.T) string {
 	return writeServerCA(t, server)
 }
 
-// setConflictingOTLPEnv は、証明書のほかの送信の設定を、共通の変数と signal の変数の両方で既定と違う値にします。
 func setConflictingOTLPEnv(t *testing.T, signal string) {
 	t.Helper()
 
 	for _, prefix := range []string{"OTEL_EXPORTER_OTLP_", "OTEL_EXPORTER_OTLP_" + signal + "_"} {
+		t.Setenv(prefix+"ENDPOINT", "https://127.0.0.1:1")
+		t.Setenv(prefix+"INSECURE", "false")
 		t.Setenv(prefix+"HEADERS", conflictingHeader+"=set")
 		t.Setenv(prefix+"COMPRESSION", "gzip")
 		t.Setenv(prefix+"TIMEOUT", conflictingTimeout)
@@ -104,7 +129,7 @@ func newExportCfg(t *testing.T, protocol, endpoint string) (config.Observability
 		newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = endpoint })
 }
 
-func exportSpan(t *testing.T, protocol, endpoint string) error {
+func exportSpan(ctx context.Context, t *testing.T, protocol, endpoint string) error {
 	t.Helper()
 
 	obsCfg, epCfg := newExportCfg(t, protocol, endpoint)
@@ -117,7 +142,7 @@ func exportSpan(t *testing.T, protocol, endpoint string) error {
 	ended, ok := span.(sdktrace.ReadOnlySpan)
 	require.True(t, ok)
 
-	return exp.ExportSpans(t.Context(), []sdktrace.ReadOnlySpan{ended})
+	return exp.ExportSpans(ctx, []sdktrace.ReadOnlySpan{ended})
 }
 
 func newTestMetricExporter(t *testing.T, protocol, endpoint string) sdkmetric.Exporter {
@@ -131,14 +156,14 @@ func newTestMetricExporter(t *testing.T, protocol, endpoint string) sdkmetric.Ex
 	return exp
 }
 
-func exportMetrics(t *testing.T, protocol, endpoint string) error {
+func exportMetrics(ctx context.Context, t *testing.T, protocol, endpoint string) error {
 	t.Helper()
 
 	return newTestMetricExporter(t, protocol, endpoint).
-		Export(t.Context(), &metricdata.ResourceMetrics{Resource: newTestResource(t)})
+		Export(ctx, &metricdata.ResourceMetrics{Resource: newTestResource(t)})
 }
 
-func exportLog(t *testing.T, protocol, endpoint string) error {
+func exportLog(ctx context.Context, t *testing.T, protocol, endpoint string) error {
 	t.Helper()
 
 	obsCfg, epCfg := newExportCfg(t, protocol, endpoint)
@@ -146,7 +171,7 @@ func exportLog(t *testing.T, protocol, endpoint string) error {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
-	return exp.Export(t.Context(), make([]sdklog.Record, 1))
+	return exp.Export(ctx, make([]sdklog.Record, 1))
 }
 
 func Test_grpcCredentials(t *testing.T) {
@@ -180,7 +205,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportSpan(t, protocolHTTP, server.URL))
+			require.NoError(t, exportSpan(t.Context(), t, protocolHTTP, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, httpRequest, <-received)
 		})
 
@@ -190,7 +216,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportSpan(t, protocolGRPC, server.URL))
+			require.NoError(t, exportSpan(t.Context(), t, protocolGRPC, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, grpcRequest, <-received)
 		})
 
@@ -200,7 +227,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportMetrics(t, protocolHTTP, server.URL))
+			require.NoError(t, exportMetrics(t.Context(), t, protocolHTTP, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, httpRequest, <-received)
 		})
 
@@ -210,7 +238,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportMetrics(t, protocolGRPC, server.URL))
+			require.NoError(t, exportMetrics(t.Context(), t, protocolGRPC, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, grpcRequest, <-received)
 		})
 
@@ -220,7 +249,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportLog(t, protocolHTTP, server.URL))
+			require.NoError(t, exportLog(t.Context(), t, protocolHTTP, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, httpRequest, <-received)
 		})
 
@@ -230,7 +260,8 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			server, received := newExportServer(t)
 			server.Start()
 
-			require.NoError(t, exportLog(t, protocolGRPC, server.URL))
+			require.NoError(t, exportLog(t.Context(), t, protocolGRPC, server.URL))
+			require.Len(t, received, 1)
 			assert.Equal(t, grpcRequest, <-received)
 		})
 
@@ -257,29 +288,68 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("tracesのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			server, received := newExportServer(t)
-			server.StartTLS()
+			server, received, handshakes := newTLSExportServer(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
 
-			require.ErrorContains(t, exportSpan(t, protocolHTTP, server.URL), "failed to verify certificate")
+			require.Error(t, exportSpan(ctx, t, protocolHTTP, server.URL))
+			assert.Positive(t, handshakes.Load())
+			assert.Empty(t, received)
+		})
+
+		t.Run("tracesのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			server, received, handshakes := newTLSExportServer(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
+
+			require.Error(t, exportSpan(ctx, t, protocolGRPC, server.URL))
+			assert.Positive(t, handshakes.Load())
 			assert.Empty(t, received)
 		})
 
 		t.Run("metricsのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			server, received := newExportServer(t)
-			server.StartTLS()
+			server, received, handshakes := newTLSExportServer(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
 
-			require.ErrorContains(t, exportMetrics(t, protocolHTTP, server.URL), "failed to verify certificate")
+			require.Error(t, exportMetrics(ctx, t, protocolHTTP, server.URL))
+			assert.Positive(t, handshakes.Load())
+			assert.Empty(t, received)
+		})
+
+		t.Run("metricsのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			server, received, handshakes := newTLSExportServer(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
+
+			require.Error(t, exportMetrics(ctx, t, protocolGRPC, server.URL))
+			assert.Positive(t, handshakes.Load())
 			assert.Empty(t, received)
 		})
 
 		t.Run("logsのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			server, received := newExportServer(t)
-			server.StartTLS()
+			server, received, handshakes := newTLSExportServer(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
 
-			require.ErrorContains(t, exportLog(t, protocolHTTP, server.URL), "failed to verify certificate")
+			require.Error(t, exportLog(ctx, t, protocolHTTP, server.URL))
+			assert.Positive(t, handshakes.Load())
+			assert.Empty(t, received)
+		})
+
+		t.Run("logsのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			server, received, handshakes := newTLSExportServer(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeServerCA(t, server))
+			ctx, cancel := context.WithTimeout(t.Context(), untrustedExportLimit)
+			defer cancel()
+
+			require.Error(t, exportLog(ctx, t, protocolGRPC, server.URL))
+			assert.Positive(t, handshakes.Load())
 			assert.Empty(t, received)
 		})
 	})
