@@ -264,51 +264,44 @@ func docReplacements() []replacement {
 		forFile(".claude/skills/repo-ops/SKILL.md", anyLanguage,
 			excludeGlob,
 			swap(
-				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
-					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
-					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
-				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
-					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
+				"Much of the Markdown in this tree is a Japanese mirror you must not read, and the documentation\n"+
+					"generated under `docs/` lags the code, so a naive repo-wide search buries the one file that actually\n"+
+					"decides the answer.",
+				"The documentation generated under `docs/` lags the code, so a naive repo-wide search can bury the one\n"+
+					"file that actually decides the answer.",
 			),
 			swap(
-				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
+				"are not ignored, so they turn up once generated locally and need these explicit globs.\n"+
+					"Hitting a `*.ja.md` is still useful as a\n"+
 					"**locator** (it proves the topic is documented); read the English original beside it, per\n"+
 					"`AGENTS.md`'s rule never to read `*.ja.md`.",
-				"are *tracked*, so they need these explicit globs.",
+				"are not ignored, so they turn up once generated locally and need these explicit globs.",
 			),
 		),
 		forFile(".codex/skills/repo-ops/SKILL.md", anyLanguage,
 			excludeGlob,
 			swap(
-				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
-					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
-					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
-				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
-					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
+				"Much of the Markdown in this tree is a Japanese mirror you must not read, and the documentation\n"+
+					"generated under `docs/` lags the code, so a naive repo-wide search buries the one file that actually\n"+
+					"decides the answer.",
+				"The documentation generated under `docs/` lags the code, so a naive repo-wide search can bury the one\n"+
+					"file that actually decides the answer.",
 			),
 			swap(
-				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
+				"are not ignored, so they turn up once generated locally and need these explicit globs.\n"+
+					"Hitting a `*.ja.md` is still useful as a\n"+
 					"**locator** (it proves the topic is documented); read the English original beside it, per\n"+
 					"`AGENTS.md`'s rule never to read `*.ja.md`.",
-				"are *tracked*, so they need these explicit globs.",
+				"are not ignored, so they turn up once generated locally and need these explicit globs.",
 			),
 		),
 		forFile(".claude/skills/repo-truth/SKILL.md", anyLanguage,
 			swap(
-				"518 canonical Markdown files (after excluding 495 `*.ja.md` mirrors and 144\n"+
-					"generated copies)",
-				"518 canonical Markdown files (after excluding 144 generated copies)",
-			),
-			swap(
-				"1,000 tracked `*.md`, over 40% are `*.ja.md` translations that `AGENTS.md` forbids reading, and\n"+
-					"`docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` / `docs/coverage/**` are\n"+
-					"generated copies that lag their sources.",
-				"the tracked `*.md`, `docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` /\n"+
-					"`docs/coverage/**` are generated copies that lag their sources.",
+				"actively misleading: much of the\n"+
+					"Markdown is `*.ja.md` translations that `AGENTS.md` forbids reading, and\n"+
+					"`docs/portal/**`",
+				"actively misleading:\n"+
+					"`docs/portal/**`",
 			),
 			swap(
 				"Two things `repo-ops` section 0 establishes that this skill must not soften:\n"+
@@ -339,8 +332,8 @@ func docReplacements() []replacement {
 		),
 		forFile(".codex/skills/repo-truth/SKILL.md", anyLanguage,
 			swap(
-				"It also carries 495 `*.ja.md` mirrors and 144 generated copies that must not be treated",
-				"It also carries 144 generated copies that must not be treated",
+				"It also carries `*.ja.md` mirrors and generated copies that must not be treated",
+				"It also carries generated copies that must not be treated",
 			),
 			swap(
 				"Use keyword search only after the concern-owning indexes, as a final net. Never read a `*.ja.md`.",
