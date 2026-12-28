@@ -88,9 +88,13 @@ methods:
   description: 一覧と一致件数が共有する検索条件。cursor・並び順・可視範囲は持たない（可視範囲は取得メソッドの選択で表す）。
   fields:
     - name: CategoryID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。CategoryCodes と同時には指定できない
     - name: StatusID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。StatusCodes と同時には指定できない
+    - name: CategoryCodes
+      type: "[]int16"       # いずれかに一致する商品が対象。空は絞り込まない。存在しないコードは一致 0 件
+    - name: StatusCodes
+      type: "[]int16"       # 同上
     - name: Keyword
       type: "*string"
     - name: MinPrice
@@ -101,6 +105,8 @@ methods:
       type: "*int32"
     - name: MaxQuantity
       type: "*int32"
+    - name: Discontinued
+      type: "*bool"         # 廃番かどうか。nil は絞り込まない
 - name: ProductCountView
   description: 公開商品検索の一致件数。
   fields:
@@ -123,10 +129,16 @@ methods:
       type: "*int"
     - name: StatusID
       type: uuid.UUID
+    - name: StatusName
+      type: string
     - name: CategoryID
       type: uuid.UUID
+    - name: CategoryName
+      type: string
     - name: PublishedAt
       type: "*time.Time"     # 未公開は nil
+    - name: DiscontinuedAt
+      type: "*time.Time"     # 廃番でなければ nil
     - name: Images
       type: "[]ProductImageItemView"  # 表示順の昇順。画像未設定は空
     - name: Version
@@ -235,6 +247,7 @@ methods:
 tx_required: false
 steps:
   - Cursor が nil の場合は apperror.ErrInvalidArgument を返す
+  - CategoryID と CategoryCodes、または StatusID と StatusCodes が同時に指定された場合は apperror.ErrInvalidArgument を返す
   - MinPrice / MaxPrice を money.Price へ変換する。非数値・負値・40 文字超過は apperror.ErrInvalidArgument を返す
   - MinQuantity / MaxQuantity が負値の場合は apperror.ErrInvalidArgument を返す
   - 価格または在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
@@ -243,7 +256,7 @@ steps:
   - findPublishedPage は decodeProductCursor で境界（publishedAt, id）へ復号し、ListParams を組み立てて product_repository.FindPublishedList を呼び、取得した各 Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - findAllPage は decodeAllProductCursor で境界（createdAt, id）へ復号し、AllListParams を組み立てて product_repository.FindAllList を呼ぶ（未公開を含むため IsPublished の検算は行わない）
   - 取得件数が Cursor.Limit() を超える場合は次ページありと判定し、末尾を切り詰める
-  - 各 Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - 各 Product を ProductView へ写像する
   - 次ページありの場合、切り詰め後の末尾行から取得した枝に対応するカーソル（encodeProductCursor / encodeAllProductCursor）で NextCursor を生成する
 calls:
   - authz.Authorize
@@ -251,6 +264,7 @@ calls:
   - product_repository.FindAllList
 errors:
   - Cursor が nil の場合は apperror.ErrInvalidArgument
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -274,6 +288,7 @@ calls:
   - product_repository.CountPublished
   - product_repository.CountAll
 errors:
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -288,7 +303,7 @@ steps:
   - authorizeUnpublishedRead で可視範囲の指定を検査する（商品を引く前に判定するため、拒否から存在有無は分からない）
   - IncludeUnpublished が false の場合は product_repository.FindPublishedByID で公開中の単一商品を取得し（未存在・非公開はいずれも NotFound）、取得した Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - IncludeUnpublished が true の場合は product_repository.FindByID で公開状態を問わず取得する（未存在は NotFound）
-  - Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - Product を ProductView へ写像する
 calls:
   - authz.Authorize
   - product_repository.FindPublishedByID

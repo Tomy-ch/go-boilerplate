@@ -257,8 +257,10 @@ output:
       type: string / uuid.UUID
     - name: StatusID / StatusCode / StatusName   # 購入ステータスマスタで解決済み
       type: uuid.UUID / int / string
-    - name: SubtotalAmount / TaxAmount / ShippingFee / TotalAmount
+    - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int64                   # USD セント整数
+    - name: AppliedCoupon
+      type: "*AppliedCouponView"    # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailItemView"   # { ProductID, ProductName(products JOIN の現在名), Quantity, UnitPrice(価格スケール decimal) }
     - name: OrderedAt
@@ -368,7 +370,7 @@ input:
   struct: CancelPurchaseParams
   fields:
     - name: PurchaseCode         # キャンセル対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -432,7 +434,7 @@ input:
   struct: PayPurchaseParams
   fields:
     - name: PurchaseCode         # 支払い対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -497,7 +499,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 発送対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: ShipPurchaseView
@@ -562,7 +564,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 配達完了対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: DeliverPurchaseView
@@ -628,7 +630,7 @@ output:
   fields:
     - name: Groups
       type: "[]DispatchGroupView"   # { UserID uuid.UUID; Purchases []ShippablePurchaseView }
-      # ShippablePurchaseView = { ID uuid.UUID; Code string; TotalAmount int(USD セント); OrderedAt time.Time }
+      # ShippablePurchaseView = { Code string; TotalAmount int(USD セント); OrderedAt time.Time }
 
 dependencies:
   - authz.Authorizer               # ActionPurchaseListShippable / 所有者なしリソース（admin のみ）
