@@ -272,6 +272,8 @@ func Test_repository_Create(t *testing.T) {
 		t.Run("明細が無ければカートだけを登録し、上限の件数の明細は1つの文で登録する", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
+
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := New(observed, observability.NewNoopTracerFactory(t))
