@@ -106,7 +106,7 @@ stateDiagram-v2
       A message that is neither acked nor nacked stops extending when its processing ends.
       The Ack / Nack call itself is not covered. Each Extend asks for twice the interval from that moment,
       which can be shorter than what was left; the adapter may round it.
-      SQS caps the total at 12 hours from receipt; requests that would exceed it can fail before then.
+      A broker may cap the total time from receipt; requests that would exceed the cap can fail before then.
     end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable;
@@ -143,11 +143,11 @@ flowchart TD
     end
     subgraph seamL["internal/usecase/boundary/worker  = seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]
-        FAKE["fake/: test 2nd impl"]
+        FAKE["testkit/: test 2nd impl (fake)"]
         MOCK["mock/: generated mocks"]
     end
-    subgraph infraL["internal/infrastructure/queue/sqs  = broker adapter (reference, not wired)"]
-        SQS["sqs.go: Consumer / failure.go: DeadLetter / config.go"]
+    subgraph infraL["internal/infrastructure/queue/*  = broker adapter"]
+        ADP["Consumer / FailureHandler / adapter Config"]
     end
     subgraph crossL["cross-cutting"]
         APPERR["apperror: ErrRetryable/Permanent/Fatal"]
@@ -171,14 +171,14 @@ flowchart TD
     ENG --> APPERR
     CIR --> BO
     ENG -.classify.-> APPERR
-    SQS -- implements --> PORT
+    ADP -- implements --> PORT
     FAKE -- implements --> PORT
     DIR --> CFG
     OBS --> OTEL
     ENG --> LOG
 
     classDef done fill:#e6ffed,stroke:#2da44e;
-    class CMD,CLI,HL,DIW,DIR,DIH,DIM,DIC,ENG,CIR,OBS,PORT,FAKE,MOCK,SQS,APPERR,BO,CFG,LOG,OTEL done;
+    class CMD,CLI,HL,DIW,DIR,DIH,DIM,DIC,ENG,CIR,OBS,PORT,FAKE,MOCK,ADP,APPERR,BO,CFG,LOG,OTEL done;
 ```
 
 > Green = implemented here. Dependencies always point inward (`controller→usecase/boundary`, `infrastructure→usecase/boundary`). The `controller` (engine) does not import `infrastructure` (depguard `maintain_a_sound_controller`).
@@ -220,16 +220,16 @@ While stopping, a message whose Handle has not started takes Nack (= visibility 
 
 ## 4. What an integrator implements (the parts this project does not provide)
 
-This project provides the **engine, seam, fake, SQS reference adapter, and wiring templates**. To run an actual worker in production, the consumer supplies the following (no worker is registered by default).
+This project provides the **engine, seam, fake, a reference broker adapter, and wiring templates**. To run an actual worker in production, the consumer supplies the following (no worker is registered by default).
 
 ```mermaid
 flowchart LR
     H["① business Handler<br/>Handle(ctx,m) idempotent"]:::need
-    C["② Consumer adapter<br/>SQS bundled (wire it) / other brokers: new"]:::need
+    C["② Consumer adapter<br/>wire a bundled one / other brokers: new"]:::need
     FW["③ Worker impl<br/>bundle Name/Consumer/Handler/FailureHandler + constructor"]:::need
     R["④ register in WorkerModule<br/>provideWorkers(<pkg>.New)"]:::need
-    W["⑤ DI-provide the broker client/config<br/>(SQS client, adapter Config)"]:::need
-    ENVV["⑥ env / IaC<br/>WORKER_*(optional) + broker auth + redrive(maxReceiveCount→DLQ)"]:::need
+    W["⑤ DI-provide the broker client/config<br/>(client, adapter Config)"]:::need
+    ENVV["⑥ env / IaC<br/>WORKER_*(optional) + broker auth + redrive(max receive count→DLQ)"]:::need
     H --> FW
     C --> FW
     FW --> R --> W --> ENVV
@@ -239,10 +239,10 @@ flowchart LR
 | # | Required implementation | Location (recommended) | Reference |
 | --- | --- | --- | --- |
 | ① | business `Handler` (idempotent, calls usecases) | `internal/controller/worker/<name>/` | `worker.Handler` IF |
-| ② | `Consumer` (+ `FailureHandler`) adapter | wire `infrastructure/queue/sqs` for SQS / new package otherwise | `sqs.NewConsumer` / `NewDeadLetter` |
+| ② | `Consumer` (+ `FailureHandler`) adapter | wire a bundled package under `internal/infrastructure/queue/` / new package there otherwise | `worker.Consumer` / `worker.FailureHandler` IF |
 | ③ | `Worker` (returns Name/Consumer/Handler/FailureHandler) + `New(...)` | `internal/controller/worker/<name>/` | `worker.Worker` IF |
 | ④ | add the constructor to `provideWorkers(...)` in `WorkerModule()` | `internal/di/module/worker.go` | same shape as `provideJobs` |
-| ⑤ | `fx.Provide` the broker client and adapter `Config` | `internal/di/...` | `sqs.Config` |
+| ⑤ | `fx.Provide` the broker client and adapter `Config` | `internal/di/...` | the adapter package's README |
 | ⑥ | env (`WORKER_*` have defaults, override optional) / broker auth / DLQ & redrive (IaC) | `env/` & IaC | `CONSUMER_QUEUE_*` / `WorkerConfig` defaults |
 
 > `CONSUMER_QUEUE_*` names *a* consumer queue, not *the* consumer queue — it is sized for the one worker shipped here. A second worker consuming a different queue gets its own prefix carrying the worker's name (`<WORKER_NAME>_QUEUE_*`); do not overload the existing one. `WORKER_*` stays shared, because engine-core settings are broker-agnostic and per-process.
@@ -275,8 +275,8 @@ flowchart LR
 | **cooldown** | How long it stays Open. Grows per trip via the exponential backoff in `pkg/backoff`. |
 | **Ack / Nack / Extend** | Confirm-and-delete / return for redelivery / extend lease (visibility). Methods of the Consumer port. |
 | **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to an app or broker dead-letter path / stop the engine. |
-| **FailureHandler / DeadLetter / DLQ** | The dead-letter seam for permanent failures / its SQS implementation / the dead-letter queue. |
-| **redrive** | The SQS IaC setting that auto-sends to the DLQ past `maxReceiveCount`. The app's general path is the FailureHandler. |
+| **FailureHandler / DLQ** | The dead-letter seam for permanent failures, implemented by the adapter / the dead-letter queue. |
+| **redrive** | The broker-side setting (IaC) that auto-sends to the DLQ past the maximum receive count. The app's general path is the FailureHandler. |
 | **drain (`DrainTimeout`)** | On stop, intake ends first. For each message not started yet, a Nack with zero delay is attempted once the poll loop and any earlier message with the same key have ended; running handlers continue up to the deadline and settle normally. At the deadline their context is cancelled and no new settle call is started, so unsettled messages may be redelivered. A call started before the deadline may or may not have reached the broker. A broker that keeps serving the cancelled long-poll for a moment can hand a returned message to it; that message waits for its visibility timeout. |
 | **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. The address is bound before the engine starts: if it cannot be bound, the worker fails at startup and does not start receiving. |
 | **Settings** | The engine-core behavior settings (an engine-local struct). Mapped from `config.WorkerConfig` via DI. |
