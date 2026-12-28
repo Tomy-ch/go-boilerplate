@@ -216,6 +216,7 @@ func Test_revocationChecker_Check(t *testing.T) {
 
 				got, err := checkAll(ctx, c, numberedTargets(40))
 
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "渡した期限より前に打ち切らないこと")
 				require.ErrorIs(t, err, apperror.ErrCanceled)
 				assert.Equal(t, map[RevocationTarget]RevocationStatus{
 					{Subject: "0", Destination: "stream-1"}: {Revoked: true, Until: revokedAt},
