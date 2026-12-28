@@ -62,7 +62,7 @@ func Test_checker_created(t *testing.T) {
 
 		t.Run("Select と一緒に使う", produces(outbox("Select(q.Outbox.ID).Create(&"+row+")"), ruleDefault))
 		t.Run("Omit を分ける", produces(outbox("Omit(q.Outbox.ID).Omit(q.Outbox.LastError).Create(&"+row+")"), ruleDefault))
-		t.Run("副問い合わせの Omit", produces(outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Omit(q.Outbox.MessageID))).Create(&"+
+		t.Run("副問い合わせの Omit", produces("i := q.Outbox.As(\"i\")\n"+outbox("Where(gen.Exists(i.WithContext(ctx).Omit(i.MessageID))).Create(&"+
 			strings.Replace(row, "MessageID: uuid.UUID{}, ", "", 1)+")"), ruleDefault))
 		t.Run("列でないものを外す", produces(outbox("Omit(nil).Create(&"+row+")"), rulePosition))
 		t.Run("別の表の列を外す", produces(outbox("Omit(q.RealtimeStreamSequence.StreamID).Create(&"+row+")"), ruleTable))
@@ -96,6 +96,42 @@ func Test_checker_selects(t *testing.T) {
 		t.Parallel()
 
 		t.Run("固定でない名前と、列でないもの", produces("var r []struct{}\n"+outbox("Select(q.Outbox.ID.As(name), nil).Scan(&r)"), "scan,position"))
+	})
+}
+
+func Test_isPlainName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("英数字と _ だけの 63 文字まで", func(t *testing.T) {
+			t.Parallel()
+			got := make([]bool, 0, 6)
+			for _, name := range []string{"aZ_09", strings.Repeat("a", 63), strings.Repeat("a", 64), "", `"x"`, "a.b"} {
+				got = append(got, isPlainName(name))
+			}
+			assert.Equal(t, []bool{true, true, false, false, false, false}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run(
+			"SQL での形が変わる表の別名",
+			produces("o := q.Outbox.As(\"a.b\")\n_, _ = o.WithContext(driver.WithQueryName(ctx, \"f\")).Find()", "position,method,position"),
+		)
+	})
+}
+
+func Test_checker_omits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読む操作で別の表の列を外す", produces("_, "+outbox("Omit(q.RealtimeStreamSequence.StreamID).Find()"), ruleTable))
 	})
 }
 
@@ -258,7 +294,7 @@ func Test_checker_queryName(t *testing.T) {
 
 		t.Run("名前が無い", produces(`_, _ = q.Outbox.WithContext(ctx).Find()`, ruleName))
 		t.Run("空の名前", produces(`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "")).Find()`, ruleName))
-		t.Run("副問い合わせの中で動かす別の操作", produces("_, "+outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Limit(func() int {\n"+
+		t.Run("副問い合わせの中で動かす別の操作", produces("i := q.Outbox.As(\"i\")\n_, "+outbox("Where(gen.Exists(i.WithContext(ctx).Limit(func() int {\n"+
 			"_, _ = q.Outbox.WithContext(ctx).Find()\nreturn 1\n}()))).Find()"), ruleName))
 		t.Run("実行時の値", produces(`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, name)).Find()`, ruleName))
 		t.Run("別の関数", produces(`_, _ = q.Outbox.WithContext(context.WithValue(ctx, name, "f")).Find()`, ruleName))

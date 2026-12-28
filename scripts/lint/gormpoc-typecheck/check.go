@@ -327,7 +327,7 @@ func (c *checker) source(e ast.Expr) (alias, bool) {
 	case "As":
 		_, again := ast.Unparen(s.X).(*ast.Ident)
 		a.table = c.tableRef(s.X)
-		if a.name, _ = c.text(call.Args[0]); c.search || again || a.table == nil || a.name == "" {
+		if a.name, _ = c.text(call.Args[0]); c.search || again || a.table == nil || a.name == "" || c.product && !isPlainName(a.name) {
 			return alias{}, false
 		}
 	default:
@@ -355,8 +355,8 @@ func (c *checker) columnRef(e ast.Expr) *column {
 		return nil
 	}
 	col := c.columns[c.info.Uses[s.Sel]]
-	if c.search && col != nil {
-		c.op.use(e.Pos(), col.table)
+	if (c.search || c.product) && col != nil {
+		c.op.use(c.usageOf(s.X, col.table))
 	}
 	return col
 }

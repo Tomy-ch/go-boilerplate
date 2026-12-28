@@ -29,8 +29,9 @@ var each = func(ctx context.Context, db *gorm.DB, rows []*model.Outbox, ids []in
 		Create(&model.Outbox{Status: "pending"}) // want default
 	_ = o.WithContext(driver.WithQueryName(ctx, "bad")).Omit(o.Status).
 		Create(rows...) // want default
-	_ = s.WithContext(driver.WithQueryName(ctx, "bad")).Omit(o.Status).
-		Create(&model.RealtimeStreamSequence{StreamID: "a"}) // want table
+	_ = s.WithContext(driver.WithQueryName(ctx, "bad")).
+		Omit(o.Status). // want table
+		Create(&model.RealtimeStreamSequence{StreamID: "a"})
 	_, _ = o.WithContext(driver.WithQueryName(ctx, "bad")).
 		Where(o.ID.NotIn(ids...)).Find() // want not-in
 	_ = o.WithContext(driver.WithQueryName(ctx, "bad")).

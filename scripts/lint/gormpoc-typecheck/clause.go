@@ -56,6 +56,9 @@ func (c *checker) clause(e ast.Expr, t *table) {
 }
 
 func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
+	// GORM は、後の Locking で前のものを置き換え、名前が空なら OF を書かない。
+	c.op.used = slices.DeleteFunc(c.op.used, func(u usage) bool { return u.table == nil })
+	var lock usage
 	for key, v := range fields {
 		if key == "Table" {
 			f, ok := c.literal(v, "Table")
@@ -65,10 +68,17 @@ func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
 			}
 			v = f["Name"]
 		}
-		if _, ok := c.text(v); !ok {
+		name, ok := c.text(v)
+		if !ok || c.product && key == "Table" && name != "" && !isPlainName(name) {
 			c.refuse(e, ruleClause)
 			return
 		}
+		if key == "Table" {
+			lock = usage{at: v.Pos(), name: name}
+		}
+	}
+	if c.product && lock.name != "" {
+		c.op.use(lock)
 	}
 }
 
@@ -205,6 +215,7 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	}
 	switch {
 	case source.table != t:
+		c.op.forget(v)
 		c.report(v.Pos(), ruleTable, t.name+" の更新に "+source.table.name+" の列を使っている")
 	case source.db != col.db:
 		c.report(v.Pos(), ruleColType, col.db+" の列に "+source.db)

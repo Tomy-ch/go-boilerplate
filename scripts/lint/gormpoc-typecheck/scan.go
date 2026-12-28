@@ -11,6 +11,8 @@ import (
 const (
 	scanMethod = "Scan"
 	ruleScan   = "scan"
+	// maxName は、PostgreSQL が切り詰めずに使う名前の長さです。
+	maxName = 63
 )
 
 // selected は、Select に書いた 1 つの項目です。表の全部の列なら、col は nil です。
@@ -26,7 +28,7 @@ type selected struct {
 func (c *checker) selects(e ast.Expr) {
 	if s, ok := ast.Unparen(e).(*ast.SelectorExpr); ok && s.Sel.Name == allColumns {
 		if t := c.tableRef(s.X); t != nil {
-			c.op.use(e.Pos(), t)
+			c.op.use(c.usageOf(s.X, t))
 			c.op.selected = append(c.op.selected, selected{at: e, table: t, named: true})
 			return
 		}
@@ -40,13 +42,19 @@ func (c *checker) selects(e ast.Expr) {
 	}
 	col := c.wantColumn(s.X)
 	name, _ := c.text(call.Args[0])
-	if name == "" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英字・数字・_ の固定の文字列でない")
+	if !isPlainName(name) {
+		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英字・数字・_ の 63 文字までの固定の文字列でない")
 		return
 	}
 	if col != nil {
 		c.op.selected = append(c.op.selected, selected{at: e, table: col.table, col: col, name: name, named: true})
 	}
+}
+
+// isPlainName は、name が、引用や切り詰めで SQL での形が変わらない名前かを返します。
+func isPlainName(name string) bool {
+	return name != "" && len(name) <= maxName &&
+		strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == ""
 }
 
 // scan は、受け取る型の項目が、Select の項目と過不足なく一致し、型も同じかを調べます。

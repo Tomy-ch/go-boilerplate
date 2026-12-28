@@ -124,7 +124,7 @@ func (c *checker) queryName(args []ast.Expr) {
 			return
 		}
 	}
-	if c.product && !c.op.nested {
+	if c.product && c.op.outer == nil {
 		c.report(args[0].Pos(), ruleName, "WithContext に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
 	}
 }
