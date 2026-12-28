@@ -2,9 +2,6 @@ package cart
 
 import (
 	"context"
-
-	"go-boilerplate/internal/apperror"
-	"go-boilerplate/pkg/xerrors"
 )
 
 // ClearCart は、再評価を行いません。応答は本文を持たず価格を 1 つも提示していないため、
@@ -19,23 +16,9 @@ func (u *usecase) ClearCart(ctx context.Context, subject Subject) error {
 
 	now := u.clock.Now()
 	return u.txm.Do(ctx, func(ctx context.Context) error {
-		c, found, err := u.resolveCart(ctx, subject, now)
-		if err != nil {
+		locked, found, err := u.lockCart(ctx, subject, now)
+		if err != nil || !found {
 			return err
-		}
-		if !found {
-			return nil
-		}
-
-		locked, lerr := u.cartRepo.LockByID(ctx, c.ID())
-		if lerr != nil {
-			// 解決とロックの間にカートが消えていても、カートを持たない主体と同じく成功で返します。
-			// 集約の不在は 1 つの事実であり、どちらの読み取りで見つけたかで応答を変えません
-			// （この op は 404 を宣言していません）。
-			if xerrors.Is(lerr, apperror.ErrNotFound) {
-				return nil
-			}
-			return lerr
 		}
 
 		locked.Clear()

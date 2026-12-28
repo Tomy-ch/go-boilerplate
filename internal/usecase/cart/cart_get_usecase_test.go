@@ -317,6 +317,25 @@ func Test_usecase_GetCart(t *testing.T) {
 			require.ErrorIs(t, err, expectedErr)
 		})
 
+		t.Run("ロックに失敗した場合は商品を取得せず保存もしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			expectedErr := xerrors.New("lock timeout")
+			c := newGuestCart(t, now.Add(time.Hour), newTestCartItem(t, "cart_get_lockerr", productID, 1, nil))
+
+			cartRepo := mock_cart.NewMockRepository(ctrl)
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(c, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(nil, expectedErr)
+
+			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
+				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
+
+			_, err := uc.GetCart(t.Context(), Subject{UserID: &userID})
+
+			require.ErrorIs(t, err, expectedErr)
+		})
+
 		t.Run("商品の取得に失敗した場合はカートを更新しない", func(t *testing.T) {
 			t.Parallel()
 
