@@ -139,7 +139,6 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	assert.True(t, (<-secondAcquiredAt).After(firstReleasedAt))
 }
 
-// Test_cartRowStaysLockedInTx は、行のロックを約束するメソッドが、返った後も tx の終わりまで行を押さえることを検証します。
 func Test_cartRowStaysLockedInTx(t *testing.T) {
 	t.Parallel()
 
@@ -203,7 +202,6 @@ func Test_cartRowStaysLockedInTx(t *testing.T) {
 	})
 }
 
-// Test_failedCartWriteLeavesNothing は、明細の途中で失敗した書き込みが、tx の取り消しで全て戻ることを検証します。
 func Test_failedCartWriteLeavesNothing(t *testing.T) {
 	t.Parallel()
 

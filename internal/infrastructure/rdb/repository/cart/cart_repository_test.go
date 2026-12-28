@@ -1106,7 +1106,6 @@ func Test_repository_DeleteExpired(t *testing.T) {
 		t.Run("有効期限ちょうどのカートは削除しない", func(t *testing.T) {
 			t.Parallel()
 
-			// 境界の向きは Cart.IsExpired と一致していなければならない（同時刻は未失効）。
 			txm.WithinTx(func(ctx context.Context) {
 				id := insertCartExpiringAt(ctx, t, "eq1", baseTime)
 
@@ -1245,8 +1244,6 @@ func Test_repository_reconstruct(t *testing.T) {
 		t.Run("親行と明細を別クエリで読みGo側で結合する", func(t *testing.T) {
 			t.Parallel()
 
-			// 親と子を 1 本の JOIN にせず 2 クエリで読むため、明細を持つカートと持たないカートで
-			// 親の属性が同じように復元されることを固定する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				productID := insertProduct(ctx, t, drv, "c8000000-0000-4000-8000-000000000001")

@@ -114,8 +114,6 @@ func toFeedReadModels(rows []feedRow) []query.PurchaseFeedReadModel {
 	return items
 }
 
-// toFeedReadModel は、合計金額と明細の行数を決済スケール / BIGINT から int へ狭め、
-// ステータスと明細の要約には結合先の値を詰めます。
 func toFeedReadModel(row feedRow) query.PurchaseFeedReadModel {
 	return query.PurchaseFeedReadModel{
 		Code:          row.Code,

@@ -131,7 +131,6 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				productB := insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000002", "商品B", 120000)
 				const purchaseCode = "qs-code-ok"
 				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
-				// 明細 2 件を 1 回のリスト取得で束ねられること（固定 2 クエリ・N+1 でない）を確認する。
 				insertDetail(ctx, t, drv, purchaseID, productA, 2, 800)
 				insertDetail(ctx, t, drv, purchaseID, productB, 1, 1500)
 
@@ -148,7 +147,6 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				assert.Equal(t, int64(176500), got.TotalAmount)
 				assert.Nil(t, got.PaidAt)
 				assert.Nil(t, got.CanceledAt)
-				// クーポン未適用の行では LEFT JOIN が全列 NULL を返す。
 				assert.Zero(t, got.DiscountAmount)
 				assert.Nil(t, got.AppliedCoupon)
 
@@ -303,7 +301,6 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				userB := mustParse(t, seedUserB)
 				productA := insertProduct(ctx, t, drv, "e3000000-0000-4000-8000-000000000001", "商品O", 80000)
-				// 購入は userB が所有する。userA で問い合わせると所有権述語で 0 行になる。
 				const purchaseCode = "qs-code-other"
 				purchaseID := insertPurchase(ctx, t, drv, userB, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
 				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)

@@ -116,14 +116,13 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 // CreateOwnerIfAbsent は、所有者のカートが無ければ空のカートを 1 件登録し、確定した行を返します。
 // 一意インデックスが単一文の中で裁定するため、既にある場合も一意制約違反を上げず、既存の行が返ります。
 // 明細は書きません（作るのは空のカートだけです）。
+// 返るカートの行は tx の終わりまでロックされるため、呼び出し側は LockByID を重ねずに更新できます。
 func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*cart.Cart, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
-	// 衝突した行を DO UPDATE で書き戻し、既存の行を RETURNING で受けつつロックを取る。
-	// DO NOTHING に変えると、行もロックも得られない。
 	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
 		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
 		Clauses(
@@ -205,7 +204,6 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 		if cerr != nil {
 			return xerrors.Wrap(cerr, "invalid cart item quantity")
 		}
-		// added_at は書き換えない。置換のたびに進むと、集約が切り捨てる順を決められなくなる。
 		uerr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.upsert_item")).
 			Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
 			Clauses(clause.OnConflict{

@@ -10,7 +10,7 @@ SET
     updated_at = NOW()
 WHERE carts.id = $4`
 
-	// deleteExpiredCartsSQL の期限の条件は、cart.Cart の IsExpired と同じ意味に保ちます。期限ちょうどは期限切れに含めません。
+	// deleteExpiredCartsSQL の期限の条件は、cart.Cart の IsExpired と同じ意味に保ちます。
 	deleteExpiredCartsSQL = `
 DELETE FROM carts
 WHERE carts.id IN (

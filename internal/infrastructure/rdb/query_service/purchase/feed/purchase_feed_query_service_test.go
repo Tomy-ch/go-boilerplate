@@ -167,7 +167,6 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 300, base.Add(-time.Hour))
 				insertPurchase(ctx, t, drv, old, owner, statusCompletedID, 400, base.Add(-2*time.Hour))
 
-				// 先頭ページ（after=nil, limit=2）: 最新の tie ペア。id DESC で tieHigh が先。
 				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 2})
 				require.NoError(t, err)
 				require.Len(t, first, 2)
@@ -198,7 +197,6 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, drv, tieLow, owner, statusCompletedID, 200, base)
 
-				// 境界を tieHigh（同一 ordered_at の大きい id）にすると tieLow のみが残る = id タイブレークの検証。
 				orderedAt := base
 				id := mustParse(tieHigh)
 				page, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
@@ -219,7 +217,6 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				insertFeedUser(ctx, t, drv, owner)
 				insertFeedUser(ctx, t, drv, other)
-				// 別ユーザーの購入のみ存在する状況。
 				insertPurchase(ctx, t, drv, tieHigh, other, statusCompletedID, 100, base)
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
@@ -310,7 +307,6 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, drv, old, owner, statusCompletedID, 400, base.Add(-24*time.Hour))
 
-				// 下限側と対称であることを固定する。片側の述語だけが壊れてもここが赤くなる。
 				// 上限ちょうどの行を置くことで < が <= に化けた場合もここが赤くなる。
 				before := base.Add(-time.Hour)
 				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 200, before)
@@ -382,14 +378,12 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				insertFeedUser(ctx, t, drv, owner)
-				// 異なるステータスの購入を 2 件（新: 完了 / 旧: 未処理）挿入し、それぞれ名称解決されることを検証する。
 				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 176500, base)
 				insertPurchase(ctx, t, drv, mid, owner, statusUnprocessedID, 500, base.Add(-time.Hour))
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
 				require.NoError(t, err)
 				require.Len(t, got, 2)
-				// ordered_at 降順: 完了(base) → 未処理(base-1h)。ステータス ID / 名称ともに JOIN で解決される。
 				assert.Equal(t, mustParse(statusCompletedID), got[0].StatusID)
 				assert.Equal(t, statusCompletedName, got[0].StatusName)
 				assert.Equal(t, domainpurchase.StatusCompleted.Code(), got[0].StatusCode)
@@ -453,7 +447,6 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 300, base.Add(-time.Hour))
 
-				// 新しい方にだけ明細を足し、要約が購入をまたいで混ざらないことを確かめる。
 				extraProduct := "ffffffff-3333-4000-8000-000000000004"
 				insertFeedProduct(ctx, t, drv, extraProduct, "スマホスタンド")
 				detailSeq++
@@ -768,7 +761,6 @@ func Test_service_FindFeedAll(t *testing.T) {
 			t.Parallel()
 
 			// 境界は (ordered_at, id) の対で意味を持つため、片方だけでは keyset を進められない。
-			// 半端な指定で境界の片側だけを効かせるのではなく、先頭ページへ落ちることを固定する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				insertFeedUser(ctx, t, drv, userA)
