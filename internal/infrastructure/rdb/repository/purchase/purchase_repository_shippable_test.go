@@ -362,15 +362,15 @@ func Test_repository_FindShippable(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象の購入の明細の単価が負の場合、ErrInternalを返す", func(t *testing.T) {
+		t.Run("対象の購入の明細に単価が負のものが混ざっている場合、読み飛ばさずErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				clearSeededPurchases(ctx, t, drv)
-				broken, _ := newStoredDetails(t, "0")
+				broken, sound := newStoredDetails(t, "0")
 				broken.UnitPrice = "-1"
-				insertStoredPurchase(ctx, t, drv, mustParse(older), newStoredPurchase(t, "shippable-negative"), broken)
+				insertStoredPurchase(ctx, t, drv, mustParse(older), newStoredPurchase(t, "shippable-negative"), broken, sound)
 
 				got, err := repo.FindShippable(ctx, 10)
 
@@ -387,7 +387,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			detail, _ := newStoredDetails(t, "4")
 			insertCommittedPurchase(t, testDB, mustParse("ea000000-0000-4000-8000-000000000009"), newStoredPurchase(t, "details-locked-4"), detail)
 
-			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+			err := callWhileLocked(t, testDB, lockDetailsSQL, func(ctx context.Context) error {
 				_, err := repo.FindShippable(ctx, 10)
 				return err
 			})
@@ -403,6 +403,18 @@ func Test_repository_FindShippable(t *testing.T) {
 			cancel()
 
 			got, err := repo.FindShippable(ctx, 10)
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("limitが負数でも、ctxが取り消し済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.FindShippable(ctx, -1)
+
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})

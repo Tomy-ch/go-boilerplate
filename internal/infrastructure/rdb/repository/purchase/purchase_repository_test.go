@@ -15,6 +15,7 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -169,7 +170,7 @@ func Test_repository_FindByID(t *testing.T) {
 			detail, _ := newStoredDetails(t, "a")
 			insertCommittedPurchase(t, testDB, id, newStoredPurchase(t, "details-locked-1"), detail)
 
-			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+			err := callWhileLocked(t, testDB, lockDetailsSQL, func(ctx context.Context) error {
 				_, err := repo.FindByID(ctx, id)
 				return err
 			})
@@ -390,7 +391,7 @@ func Test_repository_FindDetailByID(t *testing.T) {
 			detail, _ := newStoredDetails(t, "b")
 			insertCommittedPurchase(t, testDB, id, newStoredPurchase(t, "details-locked-2"), detail)
 
-			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+			err := callWhileLocked(t, testDB, lockDetailsSQL, func(ctx context.Context) error {
 				_, err := repo.FindDetailByID(ctx, id)
 				return err
 			})
@@ -492,42 +493,59 @@ func Test_repository_LockByCode(t *testing.T) {
 			detail, _ := newStoredDetails(t, "e")
 			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000003"), row, detail)
 
-			ctx, shippedAt := t.Context(), row.OrderedAt.Add(2*time.Hour)
-			firstLocked, secondDone := make(chan struct{}), make(chan struct{})
-			secondErr, secondResult := make(chan error, 1), make(chan purchaseSnapshot, 1)
+			firstTx, secondTx := newTxManager(t, testDB), newTxManager(t, testDB)
+			ctx, cancel := context.WithCancel(t.Context())
+			firstLocked, secondPID := make(chan struct{}), make(chan int, 1)
+			secondErr, secondDone := make(chan error, 1), make(chan struct{})
+			var got purchaseSnapshot
 			go func() {
 				defer close(secondDone)
+				defer close(secondErr)
 				select {
 				case <-firstLocked:
 				case <-ctx.Done():
 					return
 				}
-				secondErr <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
+				secondErr <- secondTx.Do(ctx, func(txCtx context.Context) error {
+					pid, err := readBackendPID(txCtx, driver.New(txCtx, testDB))
+					if err != nil {
+						return err
+					}
+					secondPID <- pid
 					locked, err := repo.LockByCode(txCtx, row.Code)
 					if err != nil {
 						return err
 					}
-					secondResult <- snapshotPurchase(locked)
+					got = snapshotPurchase(locked)
 					return errRollbackTx
 				})
 			}()
+			// 途中で失敗しても、後続の tx が終わってから購入を消す。
+			t.Cleanup(func() {
+				cancel()
+				<-secondDone
+			})
 
-			require.NoError(t, newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
+			shippedAt := row.OrderedAt.Add(2 * time.Hour)
+			require.NoError(t, firstTx.Do(ctx, func(txCtx context.Context) error {
 				locked, err := repo.LockByCode(txCtx, row.Code)
 				if err != nil {
 					return err
 				}
 				close(firstLocked)
-				waitUntilBlocking(txCtx, t, driver.New(txCtx, testDB))
+				select {
+				case pid := <-secondPID:
+					waitUntilBlocking(txCtx, t, driver.New(txCtx, testDB), pid)
+				case err = <-secondErr:
+					return xerrors.Wrap(err, "second tx finished before locking")
+				}
 				if _, err = locked.Ship(shippedAt); err != nil {
 					return err
 				}
 				return repo.UpdateShipped(txCtx, locked)
 			}))
 
-			<-secondDone
 			require.ErrorIs(t, <-secondErr, errRollbackTx)
-			got := <-secondResult
 			assert.Equal(t, domainpurchase.StatusShipped.Code(), got.StatusCode)
 			assert.Equal(t, mustParse(t, statusShippedID), got.StatusID)
 			assert.Equal(t, &shippedAt, got.ShippedAt)
@@ -592,8 +610,24 @@ func Test_repository_LockByCode(t *testing.T) {
 			detail, _ := newStoredDetails(t, "c")
 			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000006"), newStoredPurchase(t, "details-locked-3"), detail)
 
-			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+			err := callWhileLocked(t, testDB, lockDetailsSQL, func(ctx context.Context) error {
 				_, err := repo.LockByCode(ctx, "details-locked-3")
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
+
+		t.Run("購入の行のロック待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-00000000000a"), newStoredPurchase(t, "row-locked"))
+
+			err := callWhileLocked(t, testDB, "SELECT id FROM purchases WHERE code = 'row-locked' FOR UPDATE", func(ctx context.Context) error {
+				_, err := repo.LockByCode(ctx, "row-locked")
 				return err
 			})
 

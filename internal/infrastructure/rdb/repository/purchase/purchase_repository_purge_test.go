@@ -70,8 +70,8 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 				forNil, err := repo.FindUserIDsWithPurchases(ctx, nil)
 				require.NoError(t, err)
 
-				assert.Nil(t, forEmpty)
-				assert.Nil(t, forNil)
+				assert.Empty(t, forEmpty)
+				assert.Empty(t, forNil)
 			})
 		})
 

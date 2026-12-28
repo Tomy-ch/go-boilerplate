@@ -102,7 +102,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	return rowToPurchase(rows[0], details)
 }
 
-// LockByCode は、購入コードで引いた購入行のみ悲観ロックし、ロックを取れた時点の内容で明細込みに再構築して返します。
+// LockByCode は、購入コードで引いた購入行のみ悲観ロックし、その後に読み直した内容を明細込みで再構築して返します。
 // 存在しない場合は NotFound を返します。
 func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Purchase, error) {
 	ctx, endSpan := r.tracer.Start(ctx)

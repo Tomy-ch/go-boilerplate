@@ -30,6 +30,7 @@ const (
 	bystanderID      = "ee000000-0000-4000-8000-0000000000dd"
 
 	tryPurchaseLockSQL = "SELECT id FROM purchases WHERE id = $1 FOR UPDATE NOWAIT"
+	lockDetailsSQL     = "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"
 	tryDetailLockSQL   = "SELECT id FROM purchase_details WHERE id = $1 FOR UPDATE NOWAIT"
 )
 
@@ -68,11 +69,12 @@ type (
 // errRollbackTx は、成功した tx をロールバックさせるための番兵です。
 var errRollbackTx = xerrors.New("rollback tx")
 
+// newTxManager は、再試行しない tx.Manager を返します。同じ処理が 2 度動くと、試験の中の待ち合わせが崩れるためです。
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 	t.Helper()
 	return driver.NewTransactionManager(
 		db,
-		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 })),
 		logging.NewTestLogger(t),
 		system.NewSleeper(),
 	)
@@ -218,7 +220,10 @@ func newTransitioned(
 		StatusID:   mustParse(t, seedUnprocessedSID),
 		StatusCode: status.Code(),
 		Details: []domainpurchase.PurchaseDetail{newDomainDetail(t, storedDetail{
-			ID: mustParse(t, "ed000000-0000-4000-8000-0000000000ff"), ProductID: mustParse(t, shippableProductIDs[0]), Quantity: quantity, UnitPrice: "1",
+			ID:        mustParse(t, "ed000000-0000-4000-8000-0000000000ff"),
+			ProductID: mustParse(t, shippableProductIDs[0]),
+			Quantity:  quantity,
+			UnitPrice: "1",
 		})},
 		OrderedAt: at,
 		PaidAt:    ptr.To(at.Add(time.Hour)),
@@ -286,22 +291,24 @@ func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUI
 	})
 }
 
-// callWithDetailsLocked は、明細の表を別の tx がロックしている間に、fn を短いロック待ちの tx で動かし、その結果を返します。
-func callWithDetailsLocked(t *testing.T, db driver.DatabaseDriver, fn func(ctx context.Context) error) error {
+// callWhileLocked は、lockSQL のロックを別の tx が持っている間に、fn を短いロック待ちの tx で動かし、fn のエラーを返します。
+// tx の結果でなく fn のエラーを返すのは、Repository が分類を付けなくても、tx の側が同じ分類を付けるためです。
+func callWhileLocked(t *testing.T, db driver.DatabaseDriver, lockSQL string, fn func(ctx context.Context) error) error {
 	t.Helper()
 	txm, parent := newTxManager(t, db), t.Context()
 	var got error
 	require.NoError(t, txm.Do(parent, func(holder context.Context) error {
-		if _, err := driver.New(holder, db).Exec(holder, "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"); err != nil {
+		if _, err := driver.New(holder, db).Exec(holder, lockSQL); err != nil {
 			return err
 		}
 		// holder を渡すと、ロックしている tx の中で動いて待たないため、親の ctx から始める。
-		got = txm.Do(parent, func(ctx context.Context) error {
+		require.ErrorIs(t, txm.Do(parent, func(ctx context.Context) error {
 			if _, err := driver.New(ctx, db).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
 				return err
 			}
-			return fn(ctx)
-		})
+			got = fn(ctx)
+			return errRollbackTx
+		}), errRollbackTx)
 		return nil
 	}))
 	return got
@@ -315,20 +322,24 @@ func insertBystander(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.
 	return p
 }
 
-// waitUntilBlocking は、ctx の tx が持つロックを、ほかの接続が待ち始めるまで待ちます。
+func readBackendPID(ctx context.Context, db driver.DBTX) (int, error) {
+	var pid int
+	err := db.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid)
+	return pid, err
+}
+
+// waitUntilBlocking は、ctx の tx が持つロックを、pid の接続が待ち始めるまで待ちます。
 // 一定の時間だけ待つ形では、相手の開始が遅れたときに、競合が起きないまま試験が通ります。
-func waitUntilBlocking(ctx context.Context, t *testing.T, db driver.DBTX) {
+func waitUntilBlocking(ctx context.Context, t *testing.T, db driver.DBTX, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var blocking bool
-		require.NoError(t, db.QueryRow(ctx,
-			"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
-		).Scan(&blocking))
+		require.NoError(t, db.QueryRow(ctx, "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid).Scan(&blocking))
 		if blocking {
 			return
 		}
-		require.True(t, time.Now().Before(deadline), "ロックを待つ接続が現れない")
+		require.True(t, time.Now().Before(deadline), "後続の接続がロックを待たない")
 		time.Sleep(10 * time.Millisecond)
 	}
 }
