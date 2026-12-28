@@ -41,18 +41,17 @@ func (r *repository) FindByActive(ctx context.Context, active *bool, limit, offs
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	var (
-		rows []*model.User
-		err  error
-	)
-	switch {
-	case active == nil:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.list_all"), r.db).Raw(listUsersSQL, limit, offset).Scan(&rows).Error
-	case *active:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.list_active"), r.db).Raw(listActiveUsersSQL, limit, offset).Scan(&rows).Error
-	default:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.list_deleted"), r.db).Raw(listDeletedUsersSQL, limit, offset).Scan(&rows).Error
+	if err := checkPage(ctx, limit, offset); err != nil {
+		return nil, err
 	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_by_active")).
+		Where(activeConditions(q, active)...).
+		Order(q.User.CreatedAt.Desc(), q.User.ID.Desc()).
+		Limit(int(limit)).
+		Offset(int(offset)).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -89,23 +88,18 @@ func (r *repository) SearchByKeyword(ctx context.Context, keywords []string, act
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	patterns := buildLikeTokens(keywords)
-
-	var (
-		rows []*model.User
-		err  error
-	)
-	switch {
-	case active == nil:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.search_all"), r.db).
-			Raw(searchUsersSQL, patterns, limit, offset).Scan(&rows).Error
-	case *active:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.search_active"), r.db).
-			Raw(searchActiveUsersSQL, patterns, limit, offset).Scan(&rows).Error
-	default:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.search_deleted"), r.db).
-			Raw(searchDeletedUsersSQL, patterns, limit, offset).Scan(&rows).Error
+	if err := checkPage(ctx, limit, offset); err != nil {
+		return nil, err
 	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.search_by_keyword")).
+		Where(activeConditions(q, active)...).
+		Where(keywordConditions(q, keywords)...).
+		Order(q.User.CreatedAt.Desc(), q.User.ID.Desc()).
+		Limit(int(limit)).
+		Offset(int(offset)).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -123,6 +117,19 @@ func checkLimit(ctx context.Context, limit int32) error {
 	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }
 
+func checkPage(ctx context.Context, limit, offset int32) error {
+	if err := checkLimit(ctx, limit); err != nil {
+		return err
+	}
+	if offset >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "offset must not be negative")
+}
+
 func activeConditions(q *query.Query, active *bool) []gen.Condition {
 	var out []gen.Condition
 	if active != nil {
@@ -131,6 +138,18 @@ func activeConditions(q *query.Query, active *bool) []gen.Condition {
 		} else {
 			out = append(out, q.User.DeletedAt.IsNotNull())
 		}
+	}
+	return out
+}
+
+func keywordConditions(q *query.Query, keywords []string) []gen.Condition {
+	var out []gen.Condition
+	if len(keywords) > 0 {
+		anyKeyword := make([]field.Expr, len(keywords))
+		for i, pattern := range buildLikeTokens(keywords) {
+			anyKeyword[i] = field.NewUnsafeFieldRaw("? ILIKE ?", q.User.SearchText.RawExpr(), pattern)
+		}
+		out = append(out, field.And(field.Or(anyKeyword...)))
 	}
 	return out
 }
@@ -155,9 +174,6 @@ func idAfter(q *query.Query, id *uuid.UUID) []gen.Condition {
 }
 
 func buildLikeTokens(keywords []string) []string {
-	if len(keywords) == 0 {
-		return []string{"%"}
-	}
 	tokens := make([]string, len(keywords))
 	for i, kw := range keywords {
 		escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
@@ -305,20 +321,11 @@ func (r *repository) CountByKeyword(ctx context.Context, keywords []string, acti
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	patterns := buildLikeTokens(keywords)
-
-	var (
-		count int64
-		err   error
-	)
-	switch {
-	case active == nil:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.count_search_all"), r.db).Raw(countSearchUsersSQL, patterns).Take(&count).Error
-	case *active:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.count_search_active"), r.db).Raw(countSearchActiveUsersSQL, patterns).Take(&count).Error
-	default:
-		err = driver.Gorm(driver.WithQueryName(ctx, "user.count_search_deleted"), r.db).Raw(countSearchDeletedUsersSQL, patterns).Take(&count).Error
-	}
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.User.WithContext(driver.WithQueryName(ctx, "user.count_by_keyword")).
+		Where(activeConditions(q, active)...).
+		Where(keywordConditions(q, keywords)...).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}

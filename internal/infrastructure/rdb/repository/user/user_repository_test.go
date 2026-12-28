@@ -267,7 +267,6 @@ func Test_repository_FindByActive(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 負数 LIMIT は PostgreSQL の 2201W（map 未定義）となり ErrInternal へ写像される。
 				actual, err := repo.FindByActive(ctx, nil, -1, 0)
 				require.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -278,7 +277,6 @@ func Test_repository_FindByActive(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 負数 OFFSET は PostgreSQL の 2201X（map 未定義）となり ErrInternal へ写像される。
 				actual, err := repo.FindByActive(ctx, nil, 10, -1)
 				require.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -767,6 +765,46 @@ func Test_checkLimit(t *testing.T) {
 	})
 }
 
+func Test_checkPage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("limitとoffsetが0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkPage(context.Background(), 0, 0))
+			require.NoError(t, checkPage(context.Background(), 1, 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("limitだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), -1, 0), apperror.ErrInternal)
+		})
+
+		t.Run("offsetだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), 0, -1), apperror.ErrInternal)
+		})
+
+		t.Run("offsetが負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkPage(ctx, 0, -1), apperror.ErrCanceled)
+		})
+	})
+}
+
 // insertConditionProbes は、在籍中・退会済み・在籍中の 3 人を ID の小さい順に、同じ登録日時で入れ、その ID を返します。
 func insertConditionProbes(ctx context.Context, t *testing.T, drv driver.DBTX) []uuid.UUID {
 	t.Helper()
@@ -830,6 +868,51 @@ func Test_activeConditions(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, new(false)))
+		})
+	})
+}
+
+func Test_keywordConditions(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	matched := func(t *testing.T, keywords ...string) []string {
+		t.Helper()
+		var ids []string
+		txm.WithinTx(func(ctx context.Context) {
+			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			q := query.Use(driver.Gorm(ctx, testDB))
+			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
+				Where(q.User.ID.In(probes...)).
+				Where(keywordConditions(q, keywords)...).
+				Order(q.User.ID).
+				Find()
+			require.NoError(t, err)
+			ids = idStringsOf(rows)
+		})
+		return ids
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("語が無ければ絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle, conditionProbeLarge}, matched(t))
+		})
+
+		t.Run("語が1つなら、前の条件も満たす行だけに絞る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, conditionProbeMiddle))
+		})
+
+		t.Run("語が複数なら、前の条件を満たし、いずれかの語に一致する行に絞る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeLarge}, matched(t, conditionProbeSmall, "zzz-no-match", conditionProbeLarge))
 		})
 	})
 }

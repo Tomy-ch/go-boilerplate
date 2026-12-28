@@ -41,13 +41,6 @@ func Test_buildLikeTokens(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キーワードが空の場合、全件マッチのトークンを返す", func(t *testing.T) {
-			t.Parallel()
-
-			actual := buildLikeTokens(nil)
-			assert.Equal(t, []string{"%"}, actual)
-		})
-
 		t.Run("キーワードを部分一致のLIKEパターンへ変換する", func(t *testing.T) {
 			t.Parallel()
 
@@ -232,6 +225,14 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			ctx := context.Background()
 
 			actual, err := repo.SearchByKeyword(ctx, []string{}, nil, -1, 0)
+			require.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("offsetが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := repo.SearchByKeyword(context.Background(), []string{}, nil, 10, -1)
 			require.Nil(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
