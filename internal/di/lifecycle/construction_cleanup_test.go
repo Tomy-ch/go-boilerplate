@@ -6,20 +6,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
 )
-
-type stubRegistrar struct {
-	starts int
-	stops  int
-}
-
-func (s *stubRegistrar) RegisterStart(func(ctx context.Context) error) { s.starts++ }
-
-func (s *stubRegistrar) RegisterStop(func(ctx context.Context) error) { s.stops++ }
 
 func Test_constructionCleanup_HandleError(t *testing.T) {
 	t.Parallel()
@@ -80,12 +72,13 @@ func Test_constructionCleanup_HandleError(t *testing.T) {
 func Test_cleanupRegistrar_RegisterStart(t *testing.T) {
 	t.Parallel()
 
-	inner := &stubRegistrar{}
+	inner := mock_lifecycle.NewMockRegistrar(gomock.NewController(t))
+	inner.EXPECT().RegisterStart(gomock.Any()).Times(1)
 	r := cleanupRegistrar{Registrar: inner, cleanup: &constructionCleanup{}}
 
 	r.RegisterStart(func(context.Context) error { return nil })
 
-	assert.Equal(t, 1, inner.starts)
+	assert.True(t, r.cleanup.sealed)
 }
 
 func Test_cleanupRegistrar_RegisterStop(t *testing.T) {
@@ -101,7 +94,9 @@ func Test_cleanupRegistrar_RegisterStop(t *testing.T) {
 			stop := func(name string) func(context.Context) error {
 				return func(context.Context) error { order = append(order, name); return nil }
 			}
-			inner := &stubRegistrar{}
+			inner := mock_lifecycle.NewMockRegistrar(gomock.NewController(t))
+			inner.EXPECT().RegisterStart(gomock.Any()).Times(1)
+			inner.EXPECT().RegisterStop(gomock.Any()).Times(2)
 			r := cleanupRegistrar{Registrar: inner, cleanup: &constructionCleanup{timeout: time.Hour}}
 
 			r.RegisterStop(stop("before"))
@@ -110,7 +105,6 @@ func Test_cleanupRegistrar_RegisterStop(t *testing.T) {
 			r.cleanup.HandleError(nil)
 
 			assert.Equal(t, []string{"before"}, order)
-			require.Equal(t, 2, inner.stops)
 		})
 	})
 }

@@ -78,7 +78,7 @@ func Test_outboxRelayCommonOptions_ReleasesOnConstructionFailure(t *testing.T) {
 		fx.NopLogger,
 	)
 
-	require.ErrorContains(t, app.Err(), "missing type")
+	require.ErrorContains(t, app.Err(), "missing type: *outbox.Engine")
 	require.NoError(t, app.Stop(t.Context()))
 }
 
