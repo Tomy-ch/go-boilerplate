@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/pkg/uuid"
@@ -84,7 +85,7 @@ func (r *repository) purgeCarts(ctx context.Context, ids []uuid.UUID) (int64, er
 		Where(q.Cart.Columns(q.Cart.ID).In(c.WithContext(ctx).
 			Select(c.ID).
 			Join(q.User, c.UserID.EqCol(q.User.ID)).
-			Where(q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()).
+			Where(daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()).
 			Order(c.ID).
 			Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "c"}}))).
 		Delete()
