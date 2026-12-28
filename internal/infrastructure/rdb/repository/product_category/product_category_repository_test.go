@@ -192,6 +192,8 @@ func Test_repository_FindByID(t *testing.T) {
 				require.NotNil(t, actual)
 				assert.Equal(t, electronicsID, actual.ID())
 				assert.Equal(t, "電子機器", actual.Name())
+				assert.Equal(t, 1, actual.Code())
+				assert.Equal(t, 1, actual.SortKey())
 			})
 		})
 	})
@@ -209,6 +211,19 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledを返し、NotFoundにしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			actual, err := repo.FindByID(ctx, uuidtestkit.NewTestFromSalt(t, "category_canceled"))
+
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
 		})
 	})
 }

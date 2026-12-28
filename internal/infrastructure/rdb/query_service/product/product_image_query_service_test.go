@@ -92,14 +92,14 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			})
 		})
 
-		t.Run("どの商品も参照していなければ空を返す", func(t *testing.T) {
+		t.Run("どの商品も参照していなければnilを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan})
 
 				require.NoError(t, err)
-				assert.Empty(t, got)
+				assert.Nil(t, got)
 			})
 		})
 
@@ -115,6 +115,23 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, []string{referenced}, got)
+			})
+		})
+
+		t.Run("複数のパスのそれぞれが複数の商品から参照されていても、パスごとに1つだけ返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000006", "画像1-A", &referenced, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000007", "画像2-A", &orphan, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000008", "画像1-B", &referenced, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000009", "画像2-B", &orphan, nil)
+
+				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan, referenced})
+
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{referenced, orphan}, got)
 			})
 		})
 

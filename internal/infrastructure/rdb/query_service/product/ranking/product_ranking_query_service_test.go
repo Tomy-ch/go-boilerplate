@@ -395,6 +395,30 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			})
 		})
 
+		t.Run("商品の公開日時を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				productID := mustParse(t, "ad100000-0000-4000-8000-000000000001")
+				purchaseID := mustParse(t, "ad100000-0000-4000-8000-0000000000f1")
+				publishedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+				insertProduct(ctx, t, drv, productID, "10", "公開日時の商品")
+				_, err := drv.Exec(ctx, "UPDATE products SET published_at = $1 WHERE id = $2", publishedAt, productID)
+				require.NoError(t, err)
+				insertPurchase(ctx, t, drv, purchaseID, now, nil)
+				insertDetail(ctx, t, drv, mustParse(t, "ad100000-0000-4000-8000-0000000000d1"), purchaseID, productID, 1)
+
+				got, err := svc.ListQuantityRanking(ctx, query.RankingQueryParams{Limit: 10})
+				require.NoError(t, err)
+
+				require.Len(t, got, 1)
+				require.NotNil(t, got[0].PublishedAt)
+				assert.True(t, publishedAt.Equal(*got[0].PublishedAt))
+			})
+		})
+
 		t.Run("集計対象の購入が無い場合は空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -403,6 +427,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 
 				got, err := svc.ListQuantityRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
+				assert.NotNil(t, got)
 				assert.Empty(t, got)
 			})
 		})
@@ -662,6 +687,30 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				require.Len(t, got, 2)
 				assert.Equal(t, top, got[0].ProductID)
 				assert.Equal(t, mid, got[1].ProductID)
+			})
+		})
+
+		t.Run("商品の公開日時を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				productID := mustParse(t, "ae100000-0000-4000-8000-000000000001")
+				purchaseID := mustParse(t, "ae100000-0000-4000-8000-0000000000f1")
+				publishedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+				insertProduct(ctx, t, drv, productID, "10", "公開日時の商品")
+				_, err := drv.Exec(ctx, "UPDATE products SET published_at = $1 WHERE id = $2", publishedAt, productID)
+				require.NoError(t, err)
+				insertPurchase(ctx, t, drv, purchaseID, now, nil)
+				insertDetail(ctx, t, drv, mustParse(t, "ae100000-0000-4000-8000-0000000000d1"), purchaseID, productID, 1)
+
+				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
+				require.NoError(t, err)
+
+				require.Len(t, got, 1)
+				require.NotNil(t, got[0].PublishedAt)
+				assert.True(t, publishedAt.Equal(*got[0].PublishedAt))
 			})
 		})
 
