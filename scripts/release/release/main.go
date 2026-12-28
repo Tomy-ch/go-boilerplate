@@ -34,6 +34,10 @@ const (
 	// ネットワーク越しのため、対話が無い前提で余裕を持たせる。
 	commandTimeout = 120 * time.Second
 	tagsPrefix     = "refs/tags/"
+	tagLabel       = "❌ タグ【 "
+	// productionTip は、最後に取得した origin の production の先端。
+	productionTip = "origin/production"
+	lsRemote      = "ls-remote"
 )
 
 var (
@@ -55,8 +59,10 @@ var (
 	// errDirtyWorktree は、作業ツリーに未コミットの変更が残っていることを表す。
 	errDirtyWorktree = xerrors.New("❌ 作業ツリーに未コミットの変更があります。変更をコミットまたは退避してから再実行してください")
 	// errTagElsewhere は、手元の次の版のタグが、HEAD と違うコミットを指していることを表す。
-	errTagElsewhere = xerrors.New("は手元にだけ在り、production の先端と違うコミットを指しています。何も公開せずに止めました。" +
-		"中身を確かめ、要らなければ git tag -d <版> で消してから、もう一度実行してください")
+	errTagElsewhere = xerrors.New("は手元にだけ在り、production の先端と違うコミットを指しています。何も公開せずに止めました")
+	// errTagTaken は、origin に、次の版と同じ名前で中身の違うタグが在ることを表す。
+	errTagTaken = xerrors.New("は、中身の違う同じ名前のタグが origin に在るため、公開できません。" +
+		"走らせ直すと次の版へ進むので、先に origin のタグを確かめてください")
 	// errUnpublishedCommits は、手元の production に、origin に無いコミットが在ることを表す。
 	errUnpublishedCommits = xerrors.New("❌ 手元の production に、origin に無いコミットが在ります。何も変えずに止めました。" +
 		"git log origin/production..production で中身を確かめ、要るなら別のブランチに残し、" +
@@ -211,8 +217,8 @@ func (s step) String() string { return s.name + " " + strings.Join(s.args, " ") 
 // post-checkout のフックは切り替えた時点の go.mod に合わせて vendor を作るので、切り替えと同時に先端を合わせます。
 func syncProductionSteps() []step {
 	return []step{
-		{name: "git", args: []string{"switch", "-C", "production", "origin/production"}},
-		{name: "git", args: []string{"reset", "--hard", "origin/production"}},
+		{name: "git", args: []string{"switch", "-C", "production", productionTip}},
+		{name: "git", args: []string{"reset", "--hard", productionTip}},
 	}
 }
 
@@ -221,8 +227,19 @@ func tagStep(next, notePath string) step {
 	return step{name: "git", args: []string{"tag", "-a", next, "-F", notePath}}
 }
 
+// fetchProductionStep は、origin の production の先端を origin/production に取得する手順を返します。
+func fetchProductionStep() step {
+	// 宛先を省くと、remote.origin.fetch の設定しだいで origin/production が古いまま残る。
+	return step{name: "git", args: []string{
+		"fetch", "--no-tags", "origin", "+refs/heads/production:refs/remotes/origin/production",
+	}}
+}
+
 func tagPushStep(next string) step {
-	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", tagsPrefix + next}}
+	// 宛先を省くと、remote.origin.push の設定で別の名前へ公開されることがある。
+	ref := tagsPrefix + next
+
+	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", ref + ":" + ref}}
 }
 
 // releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。
@@ -247,7 +264,7 @@ func notePath(v string) string { return releaseNoteDir + "/" + v + ".md" }
 
 // resolveNext は、origin のタグだけを起点に、現在と次のバージョンをこの順で返します。
 func resolveNext(r runner, bumpKind string) (version, version, error) {
-	refs, err := r.output("git", "ls-remote", "--tags", "--refs", "origin")
+	refs, err := r.output("git", lsRemote, "--tags", "--refs", "origin")
 	if err != nil {
 		return version{}, version{}, err
 	}
@@ -284,11 +301,11 @@ func ensureCleanWorktree(r runner) error {
 // syncProduction は、production へ切り替えて origin の最新へ合わせます。手元にだけ在るコミットを捨てることになるなら、
 // 切り替える前に失敗します。
 func syncProduction(r runner) error {
-	if err := r.run(step{name: "git", args: []string{"fetch", "origin", "production"}}); err != nil {
+	if err := r.run(fetchProductionStep()); err != nil {
 		return err
 	}
 
-	ahead, err := r.output("git", "branch", "--list", "--no-merged", "origin/production", "--format=%(refname)", "production")
+	ahead, err := r.output("git", "for-each-ref", "--no-merged="+productionTip, "refs/heads/production")
 	if err != nil {
 		return err
 	}
@@ -319,7 +336,9 @@ func ensureTag(r runner, next, notePath string) error {
 	}
 
 	if commits[len(commits)-1] != strings.TrimSpace(head) {
-		return xerrors.Wrap(errTagElsewhere, "❌ タグ【 "+next+" 】")
+		log.Printf("🔎 手元のタグの中身を確かめ、要らなければ次のコマンドで消してから、もう一度実行してください\ngit tag -d %s", next)
+
+		return xerrors.Wrap(errTagElsewhere, tagLabel+next+" 】")
 	}
 
 	return nil
@@ -332,35 +351,42 @@ func publishTag(r runner, next string) error {
 		return nil
 	}
 
-	published, err := isPublished(r, next)
-	if err != nil {
-		return xerrors.Wrap(pushErr, "❌ タグ【 "+next+" 】が公開されたかを確かめられません。走らせ直す前に、"+
-			"git ls-remote --tags origin "+tagsPrefix+next+" で確かめてください。"+
-			"出力が在れば公開済みなので、走らせ直さずに GitHub Release を作ってください")
-	}
+	local, remote, err := tagObjects(r, next)
 
-	if !published {
+	switch {
+	case err != nil:
+		return xerrors.Wrap(pushErr, tagLabel+next+" 】が公開されたかを確かめられません。走らせ直す前に、"+
+			"git ls-remote --tags --refs origin "+tagsPrefix+next+" と git rev-parse "+tagsPrefix+next+" の ID を比べてください。"+
+			"同じなら公開済みなので、走らせ直さずに GitHub Release を作ってください。何も出なければ、走らせ直してください")
+	case remote == "":
 		return pushErr
+	case remote != local:
+		return xerrors.Wrap(errTagTaken, tagLabel+next+" 】")
+	default:
+		return nil
 	}
-
-	return nil
 }
 
-// isPublished は、手元の next と同じタグが origin に在るかを返します。
-func isPublished(r runner, next string) (bool, error) {
+// tagObjects は、next のタグのオブジェクト ID を、手元、origin の順に返します。origin に無ければ、後のほうは空です。
+func tagObjects(r runner, next string) (string, string, error) {
 	local, err := r.output("git", "rev-parse", tagsPrefix+next)
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
 
-	remote, err := r.output("git", "ls-remote", "--tags", "--refs", "origin", tagsPrefix+next)
+	refs, err := r.output("git", lsRemote, "--tags", "--refs", "origin", tagsPrefix+next)
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
 
-	object, _, _ := strings.Cut(remote, "\t")
+	// ls-remote の引数は ref の末尾にも一致するので、名前の全体で選ぶ。
+	for line := range strings.Lines(refs) {
+		if object, name, _ := strings.Cut(strings.TrimSpace(line), "\t"); name == tagsPrefix+next {
+			return strings.TrimSpace(local), object, nil
+		}
+	}
 
-	return object != "" && object == strings.TrimSpace(local), nil
+	return strings.TrimSpace(local), "", nil
 }
 
 // parseFlags は、サブコマンドのフラグを解釈します。ヘルプ要求は失敗ではないため、通常のエラーと
@@ -490,7 +516,7 @@ func remoteBranchExists(branch string) bool {
 	defer cancel()
 
 	//nolint:gosec // branch はタグ由来のバージョン文字列
-	return exec.CommandContext(ctx, "git", "ls-remote", "--exit-code", "--heads", "origin", branch).Run() == nil
+	return exec.CommandContext(ctx, "git", lsRemote, "--exit-code", "--heads", "origin", branch).Run() == nil
 }
 
 func run(s step) error {
