@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -22,7 +23,7 @@ type shuffledMigrator struct{ gorm.Migrator }
 type fixedMigrator struct {
 	gorm.Migrator
 
-	columns []string
+	columns []migrator.ColumnType
 }
 
 func (d shuffledDialector) Migrator(db *gorm.DB) gorm.Migrator {
@@ -37,10 +38,18 @@ func (m shuffledMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
 
 func (m fixedMigrator) ColumnTypes(any) ([]gorm.ColumnType, error) {
 	columns := make([]gorm.ColumnType, len(m.columns))
-	for i, name := range m.columns {
-		columns[i] = migrator.ColumnType{NameValue: sql.NullString{String: name, Valid: true}}
+	for i, column := range m.columns {
+		columns[i] = column
 	}
 	return columns, nil
+}
+
+func namedColumns(names ...string) []migrator.ColumnType {
+	columns := make([]migrator.ColumnType, len(names))
+	for i, name := range names {
+		columns[i].NameValue = sql.NullString{String: name, Valid: true}
+	}
+	return columns
 }
 
 func columnNames(t *testing.T, m gorm.Migrator, table string) []string {
@@ -101,18 +110,24 @@ func Test_stableMigrator_ColumnTypes(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, stableColumnsDDL+"; ALTER TABLE a DROP COLUMN c; ALTER TABLE a ADD COLUMN c int")
 
-			got := columnNames(t, stableMigrator{Migrator: fixedMigrator{columns: []string{"c", "d", "a", "b"}}, db: db}, "a")
+			got := columnNames(t, stableMigrator{Migrator: fixedMigrator{columns: namedColumns("c", "d", "a", "b")}, db: db}, "a")
 
 			assert.Equal(t, []string{"b", "a", "d", "c"}, got)
 		})
 
-		t.Run("同じ列が離れて重なっていても、1 つだけ返す", func(t *testing.T) {
+		t.Run("同じ列が離れて重なっていれば、先に返った方だけを返す", func(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, stableColumnsDDL)
 
-			got := columnNames(t, stableMigrator{Migrator: fixedMigrator{columns: []string{"a", "b", "a", "b"}}, db: db}, "a")
+			columns := namedColumns("a", "b", "a", "b")
+			for i := range 2 {
+				columns[i].PrimaryKeyValue = sql.NullBool{Bool: true, Valid: true}
+			}
 
-			assert.Equal(t, []string{"b", "a"}, got)
+			got, err := stableMigrator{Migrator: fixedMigrator{columns: columns}, db: db}.ColumnTypes("a")
+
+			require.NoError(t, err)
+			assert.Equal(t, []gorm.ColumnType{columns[1], columns[0]}, got)
 		})
 	})
 
@@ -122,7 +137,9 @@ func Test_stableMigrator_ColumnTypes(t *testing.T) {
 		t.Run("表が無ければ、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			_, err := WithStableColumns(newSchema(t, "")).Migrator().ColumnTypes("a")
-			require.ErrorContains(t, err, "SQLSTATE 42P01")
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "42P01", pgErr.Code)
 		})
 
 		t.Run("列の順を読めなければ、エラーを返す", func(t *testing.T) {
@@ -138,12 +155,12 @@ func Test_stableMigrator_ColumnTypes(t *testing.T) {
 
 		t.Run("既定のスキーマの表に無い列が返れば、エラーを返す", func(t *testing.T) {
 			t.Parallel()
-			m := stableMigrator{Migrator: fixedMigrator{columns: []string{"b"}}, db: newSchema(t, stableColumnsDDL)}
+			m := stableMigrator{Migrator: fixedMigrator{columns: namedColumns("b", "unknown")}, db: newSchema(t, stableColumnsDDL)}
 
-			_, err := m.ColumnTypes("other.a")
+			_, err := m.ColumnTypes("a")
 
 			require.ErrorIs(t, err, errUnknownColumn)
-			assert.Contains(t, err.Error(), "other.a.b")
+			assert.Contains(t, err.Error(), "a.unknown")
 		})
 	})
 }

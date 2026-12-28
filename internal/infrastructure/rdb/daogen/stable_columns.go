@@ -23,6 +23,7 @@ type stableMigrator struct {
 }
 
 // WithStableColumns は、db と同じ接続を使い、表の列を定義した順に 1 つずつ返す、生成用の DB を返します。db は変えません。
+// PostgreSQL の、既定のスキーマの表だけを、スキーマを付けない名前で読めます。
 func WithStableColumns(db *gorm.DB) *gorm.DB {
 	stable := db.Session(&gorm.Session{NewDB: true})
 	stable.Dialector = stableDialector{Dialector: db.Dialector}
@@ -33,7 +34,7 @@ func (d stableDialector) Migrator(db *gorm.DB) gorm.Migrator {
 	return stableMigrator{Migrator: d.Dialector.Migrator(db), db: db}
 }
 
-// ColumnTypes は、既定のスキーマの表の列を返します。table は、スキーマの付かない表の名前です。
+// ColumnTypes は、table の列を、定義した順に 1 つずつ返します。
 func (m stableMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
 	// PostgreSQL の Migrator は、列の順を指定しない。型は名前だけで pg_type と突き合わせるので、
 	// 同名の型を持つスキーマがほかにあると、その数だけ同じ列を返す。
@@ -41,14 +42,17 @@ func (m stableMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	if err := m.db.Raw(`SELECT column_name FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`, table).Scan(&names).Error; err != nil {
+	var rows []struct {
+		ColumnName      string
+		OrdinalPosition int
+	}
+	if err := m.db.Raw(`SELECT column_name, ordinal_position FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = ?`, table).Scan(&rows).Error; err != nil {
 		return nil, xerrors.Wrap(err, "failed to read column order")
 	}
-	positions := make(map[string]int, len(names))
-	for i, name := range names {
-		positions[name] = i
+	positions := make(map[string]int, len(rows))
+	for _, row := range rows {
+		positions[row.ColumnName] = row.OrdinalPosition
 	}
 	for _, column := range columns {
 		if _, ok := positions[column.Name()]; !ok {
