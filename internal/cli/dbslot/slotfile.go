@@ -11,15 +11,11 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const (
-	// slotFileName は、取得したスロットを checkout のルートに記録するファイルの名前です。
-	slotFileName = ".gobp-db-slot"
-)
+// slotFileName は、取得したスロットを checkout のルートに記録するファイルの名前です。
+const slotFileName = ".gobp-db-slot"
 
-var (
-	// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
-	errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
-)
+// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
+var errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
 
 func (p *Pool) slotFilePath() string { return filepath.Join(p.cfg.Root, slotFileName) }
 

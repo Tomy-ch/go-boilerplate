@@ -62,13 +62,6 @@ func newResolverWithLease(t *testing.T, root string, stub probeStub, lease *Leas
 	return NewResolver(cfg, stub.probe(), lease, &out), &out
 }
 
-// writeSlot は、root に .gobp-db-slot を書き出します。
-func writeSlot(t *testing.T, root, content string) {
-	t.Helper()
-
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".gobp-db-slot"), []byte(content), filePerm))
-}
-
 // assertOwnsNothing は、所有者の居ない worktree に、共有の名前が 1 つも渡らないことを確かめます。
 func assertOwnsNothing(t *testing.T, got Values) {
 	t.Helper()

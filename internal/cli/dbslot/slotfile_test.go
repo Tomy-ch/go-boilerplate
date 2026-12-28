@@ -12,6 +12,13 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// writeSlot は、root に .gobp-db-slot を書き出します。
+func writeSlot(t *testing.T, root, content string) {
+	t.Helper()
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".gobp-db-slot"), []byte(content), filePerm))
+}
+
 func Test_readSlotFile(t *testing.T) {
 	t.Parallel()
 
