@@ -49,7 +49,6 @@ func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator
 	return nil
 }
 
-// executeMigrateUp は、steps が 0 なら全件、正なら段数指定で Up します。
 func executeMigrateUp(m Migrator, steps int) error {
 	var err error
 	if steps == 0 {

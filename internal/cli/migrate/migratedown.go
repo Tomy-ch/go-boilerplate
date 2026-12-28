@@ -59,7 +59,6 @@ func MigrateDownRun(steps int, database string, logger logging.Logger, newMigrat
 	return nil
 }
 
-// executeMigrateDownSteps は、現在位置から steps 段だけ Down します。
 func executeMigrateDownSteps(m Migrator, steps int) error {
 	// golang-migrate の Steps は負数を渡すとその段数だけ Down するため、検証済みの正値を反転します。
 	if err := m.Steps(-steps); err != nil && !xerrors.Is(err, migrate.ErrNoChange) {
