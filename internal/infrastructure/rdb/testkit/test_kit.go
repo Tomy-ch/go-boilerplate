@@ -238,7 +238,7 @@ func (s *suiteSerializer) startDeadline(parent context.Context) (context.Context
 	return ctx, &acquireDeadline{timer: timer, timeout: s.acquireTimeout, cancel: cancel}
 }
 
-// acquireError は、err が取得の時間切れによるものなら記録してその理由を返し、違えば err を返します。
+// acquireError は、期限が来ていればその理由を記録して err に添え、来ていなければ err をそのまま返します。
 // txLock を持って呼びます。
 func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
 	cause := context.Cause(ctx)
@@ -247,7 +247,7 @@ func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
 	}
 	s.timedOut = cause
 
-	return cause
+	return xerrors.Join(cause, err)
 }
 
 func (d *acquireDeadline) stop() {
@@ -262,10 +262,16 @@ func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
 	if _, err := q.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
 		return err
 	}
+	// statement_timeout(30s) も待ちに掛かり、直列化の待ちだと分からないエラーで先に落ちる。待つ長さは ctx の期限で決める。
+	if _, err := q.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+		return err
+	}
 	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey); err != nil {
 		return err
 	}
-	return nil
+	// テストの本体の文には、接続の既定の上限を効かせる。
+	_, err := q.Exec(ctx, "SET LOCAL statement_timeout TO DEFAULT")
+	return err
 }
 
 // getTestDB は、テスト用の共有データベースドライバーを返します（初回呼び出し時のみ生成）。

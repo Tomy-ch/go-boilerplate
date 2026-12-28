@@ -225,8 +225,15 @@ func Test_suiteSerializer_hold(t *testing.T) {
 			t.Parallel()
 			HoldSuiteSerialization(t, db)
 
+			// 開始済みの tx を渡し、期限が開始でなく advisory lock の待ちで来るようにする。
+			waiter, err := db.Begin(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = waiter.Rollback(context.Background()) })
+			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+			mockDB.EXPECT().Begin(gomock.Any()).Return(waiter, nil)
+
 			s := newSuiteSerializer(waiterAcquireTimeout, suiteReleaseTimeout)
-			release, err := s.hold(context.Background(), db)
+			release, err := s.hold(context.Background(), mockDB)
 			require.ErrorIs(t, err, errSuiteAcquireTimeout)
 			assert.Nil(t, release)
 
@@ -255,15 +262,17 @@ func Test_suiteSerializer_hold(t *testing.T) {
 			})
 		})
 
-		t.Run("解放のロールバックにDBが応答しない場合、解放の期限で打ち切りtxLockを手放す", func(t *testing.T) {
+		t.Run("解放のロールバックにDBが応答しない場合、呼び出し元の取り消しの後でも解放の期限まで待ち、txLockを手放す", func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
 				mockDB.EXPECT().Begin(gomock.Any()).Return(unresponsiveRollbackTx{}, nil)
 				s := newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
 
-				release, err := s.hold(context.Background(), mockDB)
+				ctx, cancel := context.WithCancel(context.Background())
+				release, err := s.hold(ctx, mockDB)
 				require.NoError(t, err)
+				cancel()
 
 				startedAt := time.Now()
 				release()
@@ -368,12 +377,15 @@ func Test_suiteSerializer_acquireError(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("時間切れによるエラーは、理由に置き換えて記録する", func(t *testing.T) {
+		t.Run("期限が来た後のエラーは、理由を記録し、元のエラーも残して返す", func(t *testing.T) {
 			t.Parallel()
 
 			s := newSuiteSerializer(time.Minute, time.Second)
-			require.ErrorIs(t, s.acquireError(timedOutCtx, errExecFailed), errSuiteAcquireTimeout)
+			err := s.acquireError(timedOutCtx, errExecFailed)
+			require.ErrorIs(t, err, errSuiteAcquireTimeout)
+			require.ErrorIs(t, err, errExecFailed)
 			require.ErrorIs(t, s.timedOut, errSuiteAcquireTimeout)
+			require.NotErrorIs(t, s.timedOut, errExecFailed)
 		})
 
 		t.Run("時間切れでないエラーは、そのまま返し記録しない", func(t *testing.T) {
@@ -456,9 +468,14 @@ func Test_testTxRunner_withinTx(t *testing.T) {
 					<-ctx.Done()
 					return ctx.Err()
 				})
-				fail := func(context.Context) error { return errExecFailed }
+				fail := func(context.Context) error {
+					time.Sleep(suiteAcquireTimeout)
+					return errExecFailed
+				}
 
+				startedAt := time.Now()
 				require.ErrorIs(t, runner.withinTx(fail), errSuiteAcquireTimeout)
+				assert.Equal(t, 2*suiteAcquireTimeout, time.Since(startedAt), "再試行の期限が、fn の終わりから数え直されていない")
 				// Do の EXPECT は 1 回分なので、2 回目がトランザクションを始めれば失敗する。
 				require.ErrorIs(t, runner.withinTx(fail), errSuiteAcquireTimeout)
 			})
@@ -580,7 +597,7 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			})
 		})
 
-		t.Run("他トランザクションが保持中でも呼び出し側のlock_timeoutで打ち切られない", func(t *testing.T) {
+		t.Run("他トランザクションが保持中でも接続のlock_timeoutとstatement_timeoutで打ち切られず、取得後はstatement_timeoutが戻る", func(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
@@ -599,8 +616,9 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			require.NoError(t, err)
 
 			type waitResult struct {
-				err     error
-				elapsed time.Duration
+				err              error
+				elapsed          time.Duration
+				statementTimeout int64
 			}
 			waiterPID := make(chan int32, 1)
 			waiterDone := make(chan waitResult, 1)
@@ -621,10 +639,19 @@ func Test_lockSuiteSerialization(t *testing.T) {
 					waiterDone <- waitResult{err: execErr}
 					return
 				}
+				if _, execErr := waiter.Exec(ctx, "SET LOCAL statement_timeout = '50ms'"); execErr != nil {
+					waiterDone <- waitResult{err: execErr}
+					return
+				}
 
 				waiterPID <- pid
 				startedAt := time.Now()
-				waiterDone <- waitResult{err: lockSuiteSerialization(ctx, waiter), elapsed: time.Since(startedAt)}
+				got := waitResult{err: lockSuiteSerialization(ctx, waiter), elapsed: time.Since(startedAt)}
+				if got.err == nil {
+					got.err = waiter.QueryRow(ctx, "SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'").
+						Scan(&got.statementTimeout)
+				}
+				waiterDone <- got
 			}()
 
 			var pid int32
@@ -641,8 +668,10 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			require.NoError(t, holder.Rollback(ctx))
 
 			got := <-waiterDone
-			require.NoError(t, got.err, "無効化されていなければ lock_timeout(50ms) で 55P03 になる")
+			require.NoError(t, got.err, "無効化されていなければ lock_timeout(50ms) で 55P03、statement_timeout(50ms) で 57014 になる")
 			assert.Greater(t, got.elapsed, waiterLockTimeout, "解放を待たずに取得しており、待ち合わせを検証できていない")
+			assert.Equal(t, config.NewDatabaseConfig(config.MockConfigForTest(t)).StatementTimeout().Milliseconds(),
+				got.statementTimeout, "取得した後の文に、接続の既定の上限が効いていない")
 		})
 	})
 
@@ -659,11 +688,35 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			require.ErrorIs(t, lockSuiteSerialization(context.Background(), q), errExecFailed)
 		})
 
+		t.Run("statement_timeoutの無効化に失敗した場合、advisory lockを取りに行かない", func(t *testing.T) {
+			t.Parallel()
+
+			q := mock_driver.NewMockDBTX(gomock.NewController(t))
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL lock_timeout = 0").Return(pgconn.CommandTag{}, nil)
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL statement_timeout = 0").Return(pgconn.CommandTag{}, errExecFailed)
+
+			require.ErrorIs(t, lockSuiteSerialization(context.Background(), q), errExecFailed)
+		})
+
+		t.Run("statement_timeoutを戻せない場合、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			q := mock_driver.NewMockDBTX(gomock.NewController(t))
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL lock_timeout = 0").Return(pgconn.CommandTag{}, nil)
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL statement_timeout = 0").Return(pgconn.CommandTag{}, nil)
+			q.EXPECT().Exec(gomock.Any(), "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey).
+				Return(pgconn.CommandTag{}, nil)
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL statement_timeout TO DEFAULT").Return(pgconn.CommandTag{}, errExecFailed)
+
+			require.ErrorIs(t, lockSuiteSerialization(context.Background(), q), errExecFailed)
+		})
+
 		t.Run("advisory lockの取得に失敗した場合、そのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			q := mock_driver.NewMockDBTX(gomock.NewController(t))
 			q.EXPECT().Exec(gomock.Any(), "SET LOCAL lock_timeout = 0").Return(pgconn.CommandTag{}, nil)
+			q.EXPECT().Exec(gomock.Any(), "SET LOCAL statement_timeout = 0").Return(pgconn.CommandTag{}, nil)
 			q.EXPECT().Exec(gomock.Any(), "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey).
 				Return(pgconn.CommandTag{}, errExecFailed)
 
