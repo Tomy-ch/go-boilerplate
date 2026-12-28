@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -83,18 +84,23 @@ func TestModule(t *testing.T) {
 		t.Run("停止の猶予が 10 秒より長いと、片付けの期限は 10 秒になる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.InDelta(t, 10*time.Second, cleanupTimeLeft(t, 65*time.Second), float64(time.Second))
+			synctest.Test(t, func(t *testing.T) {
+				assert.Equal(t, 10*time.Second, cleanupTimeLeft(t, 65*time.Second))
+			})
 		})
 
 		t.Run("停止の猶予が 10 秒より短いと、片付けの期限は停止の猶予になる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.InDelta(t, 5*time.Second, cleanupTimeLeft(t, 5*time.Second), float64(time.Second))
+			synctest.Test(t, func(t *testing.T) {
+				assert.Equal(t, 5*time.Second, cleanupTimeLeft(t, 5*time.Second))
+			})
 		})
 	})
 }
 
 // cleanupTimeLeft は、停止の猶予が shutdown のときに、構築の失敗で呼ばれた停止関数へ残っている時間を返します。
+// synctest の中で呼びます。
 func cleanupTimeLeft(t *testing.T, shutdown time.Duration) time.Duration {
 	t.Helper()
 

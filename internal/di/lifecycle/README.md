@@ -99,7 +99,7 @@ The run context is derived from `context.Background()` with `WithCancel`, so the
 
 - Only stop functions registered **before the first `RegisterStart`** are called. A later one may assume that its start has run: the `SupervisedRunner` stop would wait for a `Body` that never started. Invokes run in the order the modules are listed, so a module listed after the one that registers the first start is not covered.
 - It covers a failing `fx.Invoke`, including a constructor that the invoke needs. It cannot release what a constructor acquired before its stop function was registered, for example a TracerProvider built before the MeterProvider failed. A failure before the invokes (applying `fx.Provide` or `fx.Decorate`, or building the `fx.WithLogger` logger) runs no error hook, so nothing is released then.
-- The stop functions share one context that ends after 10 seconds, or after `APP_SHUTDOWN_TIMEOUT` when that is shorter. Reporting a construction error can therefore take that long when the telemetry endpoint does not answer, and a stop signal does not shorten it. Telemetry that is still unsent by then, the last logs included, is lost. A stop function that ignores its context is not cut short.
+- The stop functions share one context that ends after 10 seconds, or after `APP_SHUTDOWN_TIMEOUT` when that is shorter. Reporting a construction error can therefore take that long when the telemetry endpoint does not answer, and a stop signal does not shorten it. Telemetry that is still unsent by then, the last logs included, can be lost. A stop function that ignores its context is not cut short.
 - The option returned by `Module()` remembers the stop functions, so build it anew for each `fx.App`.
 
 ## Usage Examples
