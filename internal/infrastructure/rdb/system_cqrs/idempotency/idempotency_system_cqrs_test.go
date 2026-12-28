@@ -525,6 +525,7 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 	assert.Subset(t, sent, []string{"SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout"})
 	assert.NotEqual(t, claimLockTimeout, before.LockTimeout)
 	assert.Equal(t, before, after)
+	assert.Zero(t, db.Stats().AcquiredConns())
 }
 
 // assertClaimLockTimeoutRestored は、claim 時の SET LOCAL lock_timeout(3s) が業務フェーズへ

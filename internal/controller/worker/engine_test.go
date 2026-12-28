@@ -548,7 +548,7 @@ func engineRunOutcomeUnknownNacked(t *testing.T) {
 			return xerrors.New("engine did not stop")
 		}
 	})
-	defer func() { assert.NoError(t, stop()) }()
+	t.Cleanup(func() { require.NoError(t, stop()) })
 	select {
 	case <-redelivered:
 	case <-time.After(eventually):

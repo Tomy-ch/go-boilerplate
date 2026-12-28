@@ -193,8 +193,9 @@ func (s *txScenario) finalize(t *testing.T) {
 	if !t.Failed() {
 		ctx, cancel := context.WithTimeout(context.Background(), scenarioWatchdog)
 		defer cancel()
-		assert.NoError(t, poll(ctx, func(context.Context) (bool, error) { return s.db.Stats().AcquiredConns() == 0, nil }),
-			"借りた接続が戻らなかった")
+		if err := poll(ctx, func(context.Context) (bool, error) { return s.db.Stats().AcquiredConns() == 0, nil }); err != nil {
+			t.Errorf("借りた接続が戻らなかった: %v", err)
+		}
 	}
 	s.releaseAll()
 	_ = s.relay.Close()
@@ -504,8 +505,11 @@ func canceledWhileWaitingForConnection(t *testing.T) {
 		}
 	}, sleeper)
 	go func() {
-		<-waiting
-		cancel()
+		select {
+		case <-waiting:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	called := false
@@ -875,6 +879,16 @@ func runningStatementCanceled(t *testing.T) {
 		})
 	})
 	b := receive(ctx, t, started)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		// 取り消しが届かなかったときに、眠ったままの文を共有の DB に残さない。
+		ctx, cancel := context.WithTimeout(context.Background(), scenarioTimeout)
+		defer cancel()
+		_, _ = s.observe(ctx,
+			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep'", b.PID)
+	})
 	const sleeping = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')"
 	s.requireEventually(t, sleeping, b.PID)
 
@@ -938,7 +952,7 @@ func rollbackNeverArrives(t *testing.T) {
 				return err
 			}
 			// 自分の tx の番号をキーにして、ほかの試験のロックと重ならないようにする。
-			if err := s.exec(ctx, "SELECT pg_advisory_xact_lock(pg_current_xact_id()::text::bigint)"); err != nil {
+			if err := s.exec(ctx, "SELECT pg_advisory_xact_lock(1839, (pg_current_xact_id()::text::bigint % 2147483647)::int)"); err != nil {
 				return err
 			}
 			started <- b

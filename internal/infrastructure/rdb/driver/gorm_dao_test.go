@@ -164,7 +164,9 @@ func newLender(t *testing.T, db driver.DatabaseDriver) driver.DatabaseDriver {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, conn := range conns {
-			assert.ErrorIs(t, conn.Close(), sql.ErrConnDone, "借りた接続が戻らなかった")
+			if err := conn.Close(); !xerrors.Is(err, sql.ErrConnDone) {
+				t.Errorf("借りた接続が戻らなかった: %v", err)
+			}
 		}
 	})
 	return lender

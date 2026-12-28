@@ -31,7 +31,10 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const beginDeadline = 5 * time.Second
+const (
+	beginDeadline = 5 * time.Second
+	expiringSoon  = 100 * time.Millisecond
+)
 
 type stubTx struct {
 	commitErr   error
@@ -77,21 +80,20 @@ type borrowCounter struct {
 	refused  atomic.Int32
 }
 
-// lentConns は、Conn で貸した接続を覚えます。
+// lentConns は、Conn を呼ばれた回数と、貸した接続を覚えます。
 type lentConns struct {
 	DatabaseDriver
 
+	calls int
 	conns []*sql.Conn
 }
 
 // unsentError は、送る前に失敗したと分かるエラーです。
 type unsentError struct{ cause error }
 
-// expiringContext は、deadline を期限として答え、閉じた done を見て期限切れになる ctx です。
-type expiringContext struct {
-	deadline time.Time
-	done     chan struct{}
-}
+// expiringContext は、いつ聞かれても expiringSoon の後を期限として答え、done が閉じると期限切れになる ctx です。
+// 期限を固定すると、遅い環境では、確かめたい所へ進む前に過ぎます。
+type expiringContext struct{ done chan struct{} }
 
 // endedContext は、終わったのに AfterFunc へまだ伝わっていない時点の要求の ctx です。
 type endedContext struct{}
@@ -101,9 +103,9 @@ func (endedContext) Done() <-chan struct{}       { return nil }
 func (endedContext) Err() error                  { return context.DeadlineExceeded }
 func (endedContext) Value(any) any               { return nil }
 
-func (c expiringContext) Deadline() (time.Time, bool) { return c.deadline, true }
-func (c expiringContext) Done() <-chan struct{}       { return c.done }
-func (expiringContext) Value(any) any                 { return nil }
+func (expiringContext) Deadline() (time.Time, bool) { return time.Now().Add(expiringSoon), true }
+func (c expiringContext) Done() <-chan struct{}     { return c.done }
+func (expiringContext) Value(any) any               { return nil }
 
 func (c expiringContext) Err() error {
 	select {
@@ -140,6 +142,7 @@ func (c *borrowCounter) prepare(context.Context, *pgx.Conn) (bool, error) {
 }
 
 func (l *lentConns) Conn(ctx context.Context) (*sql.Conn, error) {
+	l.calls++
 	conn, err := l.DatabaseDriver.Conn(ctx)
 	if conn != nil {
 		l.conns = append(l.conns, conn)
@@ -539,7 +542,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.NoError(t, err)
 			requireXactStatus(t, "committed", xid)
 			assert.Equal(t, 1, attempts)
-			assert.Len(t, lender.conns, 1)
+			assert.Equal(t, 1, lender.calls)
 			assert.Zero(t, db.Stats().AcquiredConns())
 			assert.Equal(t, int32(1), counter.refused.Load())
 			assert.Equal(t, int32(2), counter.borrowed.Load())
@@ -575,13 +578,13 @@ func Test_txManager_doOnce(t *testing.T) {
 			r := newRelayedTx(t)
 			r.m.commitTimeout = time.Minute
 			held, release := r.hold(t, txpoc.CommandCommit)
-			ctx := expiringContext{deadline: time.Now().Add(500 * time.Millisecond), done: make(chan struct{})}
+			ctx := expiringContext{done: make(chan struct{})}
 
 			var xid string
 			after(t, held, func() {
 				close(ctx.done)
 				// 期限に合わせて COMMIT を止める実装なら、応答より先に止まるだけの間を置く。
-				time.AfterFunc(max(time.Until(ctx.deadline), 0)+200*time.Millisecond, release)
+				time.AfterFunc(4*expiringSoon, release)
 			})
 			err := r.bounded(t, func() error {
 				return r.m.doOnce(ctx, func(ctx context.Context) error {
