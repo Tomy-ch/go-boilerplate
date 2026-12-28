@@ -30,7 +30,7 @@ func normalizeHTTPError(
 func resolveHTTPError(err error) *response.HTTPErrorResponse {
 	var he *response.HTTPErrorResponse
 	if xerrors.As(err, &he) {
-		// ステータスがエラー域外(400〜599 外)の不正な HTTPErrorResponse は、Internal を真とみなして 500 系へ矯正する。
+		// ステータスがエラー域外(400〜599 外)の HTTPErrorResponse は、Internal から組み立て直す。
 		if !isErrorStatus(he.HTTPStatus) {
 			res := response.NewHTTPErrorFromAppError(he.Internal)
 			if he.Details != nil {

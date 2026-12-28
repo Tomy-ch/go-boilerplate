@@ -25,7 +25,7 @@ type Policies struct {
 }
 
 // NewPolicies は、エラーハンドラが request ごとに参照するポリシーをまとめます。
-// 3 つを一度に要求するのは、秘匿（redact）だけを埋め忘れた Policies を組み立てられないようにするためです。
+// 3 つを一度に要求するのは、呼び出し側が秘匿（redact）だけを渡し忘れないようにするためです。
 func NewPolicies(detail DetailPolicy, allow AllowPolicy, redact redaction.Redactor) Policies {
 	return Policies{detail: detail, allow: allow, redact: redact}
 }

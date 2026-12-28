@@ -70,15 +70,15 @@ flowchart TB
 ```
 
 - `requestId` は常に付与（`requestid.GetRequestIDFromResponse` で取得）
-- `Details` と `Internal` エラーは利用可能な場合に含まれる
+- `details` は、エラーが値を持ち、かつ operation が opt-in している場合だけ含まれる（次の節を参照）
 - エラーが `apperror.Meta` を運んでいる場合、`NewHTTPErrorFromAppError` 内で `code` / `message` / `details` がステータス既定値を上書きする（HTTP ステータスは変わらない）— [`controller/error/response/README.ja.md`](../../error/response/README.ja.md) の「`apperror.Meta` による上書き」節を参照
 - `Internal` エラーとスタックトレースはログに出力されるが、**クライアントには返されない**
 
 ### details の opt-in ゲート（fail-closed）
 
 `details` は**エンドポイントごとの opt-in**。`DetailPolicy`（起動時に OpenAPI spec から構築、
-`detail_exposure.go`）が「どの operation が `ErrorResponseWithDetails` スキーマを宣言しているか」を
-前計算する。エラー経路で、レスポンスが `details` を持つ場合、`handleHTTPError` はリクエストの
+`detail_exposure.go`）が「どの operation が、4xx / 5xx の番号で書いたレスポンスの JSON スキーマに `details`
+プロパティを持つか（例: `ErrorResponseWithDetails`）」を前計算する。エラー経路で、レスポンスが `details` を持つ場合、`handleHTTPError` はリクエストの
 operation を解決し、opt-in していない限り**クライアント wire からのみ** `details` を落とす
 （`writeErrorResponse` が body をコピー。`resp` 本体とログには完全な `details` が残る）。ルート
 不一致・未 opt-in はいずれも **fail-closed**（details なし）。policy 用 router は servers を除去した
@@ -160,8 +160,8 @@ OpenAPI spec 側ではこのヘッダーを宣言しない。宣言すると oap
 |`detail_exposure.go`|`DetailPolicy` — OpenAPI spec から解決するエンドポイントごとの `details` opt-in、および両ポリシーが共有する Host 非依存 router のコンストラクタ|
 |`allow_methods.go`|`AllowPolicy` — OpenAPI spec から解決するパスごとの `Allow` ヘッダー値|
 
-spec 由来のポリシーは `Policies` 一つにまとめてハンドラへ渡すため、ポリシーを追加しても `New` の
-シグネチャは再び広がらない。
+spec 由来のポリシーと redactor は、`NewPolicies` で組み立てた `Policies` 一つにまとめてハンドラへ渡すため、
+もう一つ追加しても `New` のシグネチャは再び広がらない。
 
 ## テスト戦略
 
@@ -185,7 +185,7 @@ opt-in を解決 *できない* 経路はすべて「details なし」に着地�
 
 - **正規化の優先順位** — `normalizeHTTPError` の各分岐はエラーの形で選ばれるため、それぞれにケースを置く。すでに `HTTPErrorResponse` で包まれたもの、ステータスを持つエラー（`echo.HTTPError`・型が非公開な Echo の定義済みエラー・OpenAPI バリデーション失敗）、それ以外。バリデーション失敗は `echo.HTTPError` を手で組まず、実 spec に対して実 `oapi.Middleware` を走らせて返ってきたエラーをそのまま入力にする — このケースの主旨は上流ミドルウェアが包み方を変えてもステータスを取り出せることであり、手組みのエラーはそれを観測せず現在の包み方を書き写すだけになる。400〜599 の外にあるステータスを `Internal` から導出し直す矯正は独立したケースにする — 呼び出し側が決めたステータスを上書きする唯一の経路であるため。その `Details` の扱いは両方向が要る。呼び出し側が明示した `Details` は優先され、nil のときは導出し直した `Internal` 由来の `Details` が残る。ガードの脱落を検知できるのは後者だけで、脱落するとバリデーションエラーが指す対象フィールドが黙って消える。
 - **キャッシュ抑止** — エラー応答はステータスによらず `Cache-Control: no-store` を伴う。410 は発見的に cache 可能で、その URL は query に資格情報（stream ticket）を持ちうるため、共有キャッシュに残してはならない。cache が保存しうるステータスで表明する。
-- **Policies は 1 つの値** — `Policies` は `NewPolicies` でしか組み立てられないので、秘匿だけ埋め忘れた形は作れない。3 つ（detail / allow / redact）が handler に届くことを表明する。最後の 1 つは query に資格情報を持つ request を通し、エラーログから秘匿済みの URI を読み戻して確かめる。
+- **Policies は 1 つの値** — `NewPolicies` は 3 つを一度に要求するので、呼び出し側が redactor を渡し忘れることはない。3 つ（detail / allow / redact）が handler に届くことを表明する。最後の 1 つは query に資格情報を持つ request を通し、エラーログから秘匿済みの URI を読み戻して確かめる。
 - **再入** — 書き込みもログ出力も行われるエラーで、同一コンテキストから 2 回呼んでも、レスポンスの書き出しとエラーログがちょうど 1 回ずつであること。ボディに加えてログの件数も検証する。2 回目の書き込みは commit 済みの判定だけでも止まるため、ガードの欠落が現れるのはログだけである。ガードの存在理由は、エラーレスポンスの *書き出し中* に発生したエラーで再帰させないことにある。
 - **リカバリとの協調** — `Recovered` sentinel が立っていれば 500 は返しつつエラーログは出さず、立っていなければ両方行う。500 の欠落もパニックログの二重出力も実害のある壊れ方で、片側だけのテストはもう片側を隠すため、両方向を検証する。
 - **commit 状態** — すでに commit 済みのレスポンスでは書き込み自体を行わないが、*ログは出す*。ボディを書けなくなったエラーではログ行だけが唯一の痕跡になるためで、ログを主語にした独立のケースが要る — ヘッダーとボディが書かれないことを主語にしたケースは、ログ出力が書き込み分岐の内側へ移っても緑のままになる。書き込み失敗はログに出したうえで二重に commit しない。失敗は `Write` が常にエラーを返す `ResponseWriter` で再現する。その失敗の内側にあるフォールバックの `WriteHeader(500)` にはさらに、レスポンスが unwrap できない状態であることが要る — 同じ writer を `c.SetResponse` でも差し込むと、失敗をまたいで `responseCommitted` が false のままになりフォールバックが動く。JSON の書き込みには 500 以外のステータス（バリデーションエラーでよい）を与える — writer は失敗前に JSON 経路が送ったステータスも記録するため、ステータスが異なることだけが末尾の 500 をフォールバックの結果だと示せる。この縮退状態は本番の serving path からは到達しない（テスト以外に `c.SetResponse` を呼ぶ箇所は無い）ため、フォールバックを支えているのはこのパッケージレベルのテストだけである — [`httpstack/README.md`](../README.md) の `server.ResponseOf` の縮退の観点と同じ立場を、ミドルウェアではなく終端ハンドラに当てはめたものになる。固定できるのはフォールバックが 500 を書くことまでで、その外側の `!responseCommitted` ガード自体は観測できない — `echo.Response.WriteHeader` が commit 済みの二度目の書き込みをすでに拒むためである。

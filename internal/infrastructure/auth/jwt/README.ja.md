@@ -29,7 +29,7 @@
 署名鍵は注入された `keyResolver` 経由で解決し、クレーム検証ロジックは全コンストラクタで共通です。
 
 - `New(Params)` — 固定 RSA 公開鍵。`Params` は検証パラメータ（公開鍵 PEM・issuer・audience・許可アルゴリズム・leeway・期待 typ・clock）を保持します。PEM が不正な場合に失敗します。
-- `NewJWKS(JWKSParams, httpclient.Client)` — JWKS エンドポイントからの動的鍵解決（`kid` 参照・TTL キャッシュ・遅延取得）。JWK Set のパースは [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose)、取得は resilient な `httpclient` substrate 経由（infrastructure 層は `net/http` 直 import 禁止）。HTTP タイムアウト / リトライ / circuit breaker / budget は `jwks` downstream プロファイル（`NewDownstreamProfile`）由来で、param には持ちません。`JWKSParams` は `Params` を埋め込み（PublicKeyPEM は不使用）、JWKS URL・キャッシュ TTL・discovery TTL・未知 `kid` cooldown を追加します。JWKS URL が空の場合は issuer から OIDC discovery で `jwks_uri` を導出し（issuer 厳密一致 + https + 同一オリジン、独自 TTL でキャッシュ）、非空の場合はそれを override として使用します（split-horizon）。取得は遅延（初回利用・cache miss 時）のため、バックグラウンド goroutine や lifecycle 束ねは不要です。
+- `NewJWKS(JWKSParams, httpclient.Client)` — JWKS エンドポイントからの動的鍵解決（`kid` 参照・TTL キャッシュ・遅延取得）。JWK Set のパースは [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose)、取得は resilient な `httpclient` substrate 経由（infrastructure 層は `net/http` 直 import 禁止）。HTTP タイムアウト / リトライ / circuit breaker / budget は `jwks` downstream プロファイル（`NewDownstreamProfile`）由来で、param には持ちません。`JWKSParams` は `Params` を埋め込み（PublicKeyPEM は不使用）、JWKS URL・キャッシュ TTL・discovery TTL・未知 `kid` cooldown を追加します。JWKS URL が空の場合は issuer から OIDC discovery で `jwks_uri` を導出し（issuer 厳密一致 + https + 同一オリジン、独自 TTL でキャッシュ）、非空の場合はそれを override として使用します（split-horizon）。取得は遅延（初回利用・cache miss 時）のため、開始や停止が要る定期更新はありません。実行中の取得は、それを誘発したリクエストより長く走ることがあるため、authenticator は `Drainer` も実装します。停止時に `Drain` を呼んで完了を待ってください。
 - `NewWithKeyResolver(Params, KeyResolver)` — 任意の `KeyResolver`（`ResolveKey(ctx, kid) (crypto.PublicKey, error)`、パッケージ内 interface）を直接受ける下層の口。鍵解決を JWT ライブラリから分離し `ctx` を取得まで伝搬します。`New` は固定鍵、`NewJWKS` は JWKS backed、テストはダブルを注入します。
 
 必須パラメータ（clock / issuer / audience）が欠けている場合は生成に失敗します。これらは認証エラーとは区別される設定エラーです。
@@ -58,7 +58,7 @@
 
 ## 補足
 
-- JWKS 鍵解決（`NewJWKS`）は固定鍵経路と同じ標準クレーム集合を検証し、異なるのは鍵ソースのみです。JWK パースは `go-jose/v4`、取得は `httpclient` substrate に委譲し、`kid` 参照・TTL キャッシュ・未知 `kid` の再取得（cooldown で throttle）はパッケージ内に保持、その上で RSA 署名方式ガード（鍵混同防御）を適用します。JWK Set は署名鍵に絞り込み（`use=sig`・RSA・`kid` 一意 — 重複 `kid` は文書ごと不採用）、複数 `kid` を公開する JWKS（鍵ローテーション）に対応します。
+- JWKS 鍵解決（`NewJWKS`）は固定鍵経路と同じ標準クレーム集合を検証し、異なるのは鍵ソースのみです。JWK パースは `go-jose/v4`、取得は `httpclient` substrate に委譲し、`kid` 参照・TTL キャッシュ・未知 `kid` の再取得（cooldown で throttle）はパッケージ内に保持、その上で RSA 署名方式ガード（鍵混同防御）を適用します。JWK Set は署名鍵に絞り込み（`use` が未指定か `sig`・`alg` が未指定か allowlist 内・RSA・`kid` 付き — そのうち 2 つが同じ `kid` を持つ場合は文書ごと不採用）、複数 `kid` を公開する JWKS（鍵ローテーション）に対応します。
 - 鍵ローテーションはリクエストごとの再取得なしで処理します。既知 `kid` は TTL キャッシュから返し、同時取得は 1 回に collapse します（取得の直列化 + cooldown 重複排除）。現世代で不在が確定した `kid` は **negative cache** に記録し、同一の不正 `kid` の連打が毎回再取得を誘発しないようにします。negative は公開鍵集合が変わる取得成功で破棄され、鮮度切れのキャッシュには適用しません — したがって回転で追加された `kid` は永続的に拒否されず、次の取得（cacheTTL 上限）で解決されます。回転で外れた `kid` は、世代が更新され鍵が消えた時点で拒否されます。
 - 再取得は、それを誘発したリクエストから切り離して走ります。鍵集合の更新は全リクエストが共有する作業であり、たまたま誘発したリクエストの寿命に支配させると、切断された試行が記録されないまま残る —— 意図的に切断する呼び出し元は、cooldown が許すより速く再取得を誘発できてしまいます。呼び出し元は自分の予算で離脱し（キャンセルは `499`、予算切れは `503`）、取得は substrate 自身のタイムアウトで完走して結果を記録するため、切断された試行は捨てられず次のリクエストのためにキャッシュを温めます。
 - 内部ユーザー ID の解決（`sub` → DB 経由のアプリケーションユーザー ID）は別関心事で、identity 解決 Phase が担います。本実装は検証済みだが未解決の `Authn` を返します。
