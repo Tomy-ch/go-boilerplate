@@ -1,6 +1,7 @@
 package ranking
 
-// canceled_at IS NULL は、Purchase.IsCanceled の否定の実行形です。
+// canceled_at IS NULL は、Purchase.IsCanceled の否定にあたります。
+// 状態と日時がそろうことは、購入の集約が保証します。
 const (
 	listQuantitySQL = `
 SELECT

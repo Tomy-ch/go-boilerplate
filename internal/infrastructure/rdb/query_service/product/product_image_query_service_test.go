@@ -7,12 +7,14 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // 既存 seed の FK 対象（products の status_id / category_id）。
@@ -166,13 +168,13 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			})
 		})
 
-		t.Run("パスが空なら、キャンセル済みコンテキストでも問い合わせずにnilを返す", func(t *testing.T) {
+		t.Run("パスが空なら、DBを使わずにnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+			svc := &service{tracer: lt, db: mockDB}
 
-			got, err := svc.FilterExistingImagePaths(ctx, nil)
+			got, err := svc.FilterExistingImagePaths(t.Context(), nil)
 
 			require.NoError(t, err)
 			assert.Nil(t, got)

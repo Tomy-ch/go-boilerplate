@@ -1,7 +1,8 @@
 package dashboard
 
 const (
-	// canceled_at IS NULL は、Purchase.IsCanceled の否定の実行形です。
+	// canceled_at IS NULL は、Purchase.IsCanceled の否定にあたります。
+	// 状態と日時がそろうことは、購入の集約が保証します。
 	summarizeSalesSQL = `
 SELECT
     COALESCE(SUM(total_amount), 0)::BIGINT AS sales_amount,
