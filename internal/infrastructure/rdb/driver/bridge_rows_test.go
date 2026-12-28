@@ -358,7 +358,7 @@ func Test_bufferedRows_Values(t *testing.T) {
 			t.Parallel()
 
 			direct, bridged := onBoth(t, func(q DBTX) rowsSeen {
-				return readAll(t, q, "SELECT 'english'::regconfig, pg_current_snapshot()")
+				return readAll(t, q, "SELECT 'english'::regconfig, '10:20:10,14,15'::pg_snapshot")
 			})
 			require.Len(t, direct.values, 1)
 			assert.Equal(t, direct, bridged)
