@@ -207,37 +207,36 @@ func Test_marksScript(t *testing.T) {
 			assert.Regexp(t, `^\d+\n$`, c.read(work, "closedAt"))
 		})
 
-		for name, args := range map[string][]string{
-			"フックの終了を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す": {"--hook", "session-end", "codex"},
-			"終了の打刻を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す":  {"closedAt"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
+		t.Run("フックの終了を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す", func(t *testing.T) {
+			t.Parallel()
+			assertClosesLater(t, "--hook", "session-end", "codex")
+		})
 
-				c := newClone(t)
-				c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
+		t.Run("終了の打刻を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す", func(t *testing.T) {
+			t.Parallel()
+			assertClosesLater(t, "closedAt")
+		})
 
-				work := names(t, filepath.Join(c.loop(), "marks"))[0]
-				blocked := filepath.Join(c.loop(), "marks", work, "closedAt")
-				require.NoError(t, os.Mkdir(blocked, 0o700))
-				c.marks(c.dir, codexSession(t, ""), args...)
+		t.Run("前の窓に終了を書けなくても次の窓を開き、書けるようになってから前の窓だけを閉じる", func(t *testing.T) {
+			t.Parallel()
 
-				left := names(t, c.staged())
-				require.Len(t, left, 1)
+			c := newClone(t)
+			c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
 
-				closedAt, isClosed := strings.CutSuffix(left[0][:strings.LastIndex(left[0], ".")], ".closedAt")
-				require.True(t, isClosed, left[0])
+			before := c.marks(c.dir, codexSession(t, ""), "--window")
+			unblock := c.blockClosing(before)
+			c.marks(c.dir, codexSession(t, "clear"), "--hook", "session-start", "codex")
 
-				c.marks(c.dir, session{}, "--collect")
-				assert.Equal(t, left, names(t, c.staged()))
+			after := c.marks(c.dir, codexSession(t, ""), "--window")
+			require.NotEqual(t, before, after)
 
-				require.NoError(t, os.Remove(blocked))
-				c.marks(c.dir, session{}, "--collect")
+			unblock()
+			c.marks(c.dir, session{}, "--collect")
 
-				assert.Equal(t, closedAt+"\n", c.read(work, "closedAt"))
-				assert.NoDirExists(t, c.staged())
-			})
-		}
+			assert.Regexp(t, `^\d+\n$`, c.read(before, "closedAt"))
+			assert.Empty(t, c.read(after, "closedAt"))
+			assert.NoDirExists(t, c.staged())
+		})
 
 		t.Run("残した開始と終了から窓を組み立てる", func(t *testing.T) {
 			t.Parallel()
@@ -487,6 +486,16 @@ func (c *clone) read(window, name string) string {
 	return string(content)
 }
 
+// blockClosing は、window に終了を書けなくします。返す関数は、書けるように戻します。
+func (c *clone) blockClosing(window string) func() {
+	c.t.Helper()
+
+	blocker := filepath.Join(c.loop(), "marks", window, "closedAt")
+	require.NoError(c.t, os.Mkdir(blocker, 0o700))
+
+	return func() { require.NoError(c.t, os.Remove(blocker)) }
+}
+
 // windows は、すべての窓の打刻です。
 func (c *clone) windows() []stamps {
 	c.t.Helper()
@@ -525,6 +534,35 @@ func (c *clone) hold(name string) func() {
 
 		_ = holder.Wait()
 	}
+}
+
+// assertClosesLater は、作業した窓に終了を書けない間の args の呼び出しが終了を 1 つ残し、
+// 書けるようになった後の回収が、その時刻と枝を 1 度だけ窓へ移すことを確かめます。
+func assertClosesLater(t *testing.T, args ...string) {
+	t.Helper()
+
+	c := newClone(t)
+	c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
+	c.marks(c.dir, codexSession(t, ""), "implStartedAt")
+
+	work := c.marks(c.dir, codexSession(t, ""), "--window")
+	unblock := c.blockClosing(work)
+	c.marks(c.dir, codexSession(t, ""), args...)
+
+	left := names(t, c.staged())
+	require.Len(t, left, 1)
+	require.Regexp(t, `^\d+\.closedAt\.\d+$`, left[0])
+
+	c.marks(c.dir, session{}, "--collect")
+	assert.Equal(t, left, names(t, c.staged()))
+
+	unblock()
+	c.marks(c.dir, session{}, "--collect")
+
+	closedAt, _, _ := strings.Cut(left[0], ".")
+	assert.Equal(t, closedAt+"\n", c.read(work, "closedAt"))
+	assert.Equal(t, base+base, c.read(work, "branchObservations"))
+	assert.NoDirExists(t, c.staged())
 }
 
 func newClone(t *testing.T) *clone {

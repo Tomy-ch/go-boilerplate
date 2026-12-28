@@ -147,7 +147,8 @@ record_codex_transcript() {
   case "${transcript}" in
     /*.jsonl)
       { printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$" &&
-        mv "${transcript_file}.tmp.$$" "${transcript_file}"; } 2>/dev/null || rm -f "${transcript_file}.tmp.$$"
+        mv "${transcript_file}.tmp.$$" "${transcript_file}"; } 2>/dev/null ||
+        rm -f "${transcript_file}.tmp.$$" 2>/dev/null || :
       ;;
     *)
       [ -f "${transcript_file}" ] || touch "${transcript_file}" 2>/dev/null || :
@@ -183,7 +184,7 @@ open_window() {
 
 open_window_locked() {
   opening_at=$1
-  close_window "${opening_at}"
+  close_or_stage "${opening_at}"
   create_window "${opening_at}"
   # ポインタは最後に、一時ファイル経由で差し替える。窓の中身が揃う前にポインタだけが
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
@@ -203,11 +204,18 @@ create_window() {
 
 # Stamping the outgoing window is what makes a window a closed interval. Without it the last
 # phase of every window would run to infinity, and no duration could be computed for it.
+close_or_stage() {
+  close_window "$1" || stage_mark closedAt "${id}" "$1"
+}
+
+# Closes window $2, or the current one, at $1. Fails only when the end could not be written.
 close_window() {
-  id=$(current_window_unsafe) || return 0
+  if [ -n "${2:-}" ]; then id=$2; else id=$(current_window_unsafe) || return 0; fi
   dir="${LOOP_DIR}/marks/${id}"
   [ -d "${dir}" ] || return 0
   [ -f "${dir}/closedAt" ] && return 0
+  # A failed close is tried again, so nothing else may be recorded before it succeeds.
+  printf '%s\n' "$1" 2>/dev/null >>"${dir}/closedAt" || return 1
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
@@ -222,7 +230,6 @@ close_window() {
       append_branch_observation "${dir}"
     fi
   fi
-  printf '%s\n' "$1" 2>/dev/null >>"${dir}/closedAt"
 }
 
 last_checkout() {
@@ -323,7 +330,7 @@ stamp_mark() {
     esac
   fi
   case "${name}" in
-    closedAt) close_window "${now}" || stage_mark closedAt ;;
+    closedAt) close_or_stage "${now}" ;;
     openedAt) printf '%s\n' "${now}" >>"${LOOP_DIR}/marks/${id}/openedAt" ;;
     *)
       read_branch "${REPO_ROOT}" "${name}"
@@ -343,12 +350,13 @@ write_work_mark() {
 }
 
 # One file per mark, renamed into place, so writing needs no lock and a reader never sees half.
+# $2 is the window the mark belongs to, where the caller knows it, and $3 its time.
 stage_mark() {
-  staging_mark=$1
+  staging_mark=$1 staging_window=${2:-} staging_at=${3:-$(date +%s)}
   read_branch "${REPO_ROOT}" "${staging_mark}"
   mkdir -p "${STAGED_DIR}" 2>/dev/null &&
-    { printf '%s\t%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
-    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).${staging_mark}.$$" ||
+    { printf '%s\t%s\n%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" "${staging_window}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
+    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/${staging_at}.${staging_mark}.$$" ||
     echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
 }
 
@@ -364,17 +372,18 @@ collect_staged() {
     staged_name=${staged%%.*}
     case "${staged_at}" in ''|*[!0-9]*) continue ;; *) ;; esac
     is_known "${staged_name}" || continue
-    staged_branch=- staged_commit=- staged_from="" transcript=""
+    staged_branch=- staged_commit=- staged_from="" staged_window="" transcript=""
     {
       IFS='	' read -r staged_branch staged_commit || :
       IFS= read -r transcript || :
       IFS= read -r staged_from || :
+      IFS= read -r staged_window || :
     } <"${entry}"
     # `tmp` can be a link that another repository shares, and its marks must not enter this clone.
     [ "${staged_from}" = "${REPO_ROOT}" ] || continue
     unfiled=0
     file_staged_mark
-    [ "${unfiled}" -eq 1 ] || rm -f "${entry}"
+    [ "${unfiled}" -eq 1 ] || rm -f "${entry}" 2>/dev/null || :
   done
   transcript=${hook_transcript} staged_branch=""
   rmdir "${STAGED_DIR}" 2>/dev/null || :
@@ -392,7 +401,12 @@ file_staged_mark() {
       fi
       ;;
     closedAt)
-      if [ -n "${id}" ] && [ "${id}" = "${current}" ]; then close_window "${staged_at}" || unfiled=1; fi
+      # A later window can have opened in the same second, so the time alone may find the wrong one.
+      case "${staged_window}" in
+        '' | */*) [ "${id}" = "${current}" ] || id="" ;;
+        *) id=${staged_window} ;;
+      esac
+      [ -z "${id}" ] || close_window "${staged_at}" "${id}" || unfiled=1
       ;;
     *)
       [ -n "${id}" ] || open_staged_window
@@ -564,7 +578,7 @@ case "${1:-}" in
       if [ "${can_write}" -eq 0 ]; then
         stage_mark closedAt
       elif [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
-        close_window "$(date +%s)" || stage_mark closedAt
+        close_or_stage "$(date +%s)"
       fi
       exit 0
     fi
