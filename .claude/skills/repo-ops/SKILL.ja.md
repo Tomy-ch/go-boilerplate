@@ -138,12 +138,12 @@ git add database/gen internal/infrastructure/rdb/sqlc/gen
 
 原則: **スキーマ / DML に影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（sqlc バージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
 
-## 3. `make gen-query` — インフラ起動が前提、かつ `gen_schema` は共有
+## 3. `make gen-query` — インフラ起動と、この checkout が所有する DB が前提
 
-`dump-schema` はもう自分の `local` データベースをダンプしない。専用の **`gen_schema`** データベース（`.makefiles/database/gen.mk` の `SCHEMA_GEN_DB`）を用意してテーブルを削除し、*このブランチの* migration で migrate-up してからダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
+`dump-schema` はもう自分の `local` データベースをダンプしない。専用の使い捨てデータベース（`gen_schema`。スロットを持つ間は `gen_schema_wt<N>`）を削除し、*このブランチの* migration から作り直してダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
 
 - 実体は `docker compose exec database` 経由で共有 Postgres を叩くので、インフラ起動は依然必須（§1）。落ちていれば接続エラーで死ぬ。
-- **`gen_schema` は唯一の共有インスタンス上の単一データベース名**。複数 checkout が同時に `make gen-query` を走らせると同じデータベースを作り直し、互いの出力を壊す。スキーマ生成は 1 checkout ずつ行うこと。（この制約は現在 `gen.mk` のコメントにしか無く、`docs/` には載っていない。）
+- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が同時に生成してもよい（`docs/maintenance/db-worktree-pool.md`）。
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 

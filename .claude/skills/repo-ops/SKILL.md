@@ -187,19 +187,18 @@ Rule of thumb: **a schema- or DML-affecting change and its regenerated artifacts
 change.** If CI reports drift while the PR touches no SQL source, it is generator-side drift (sqlc
 version, stale artifacts on the base) — regenerate locally, or refresh the base and merge.
 
-## 3. `make gen-query` — needs infra up, and `gen_schema` is shared
+## 3. `make gen-query` — needs infra up, and a database this checkout owns
 
-`dump-schema` no longer dumps your `local` database. It bootstraps a dedicated **`gen_schema`**
-database (`SCHEMA_GEN_DB` in `.makefiles/database/gen.mk`), drops its tables, migrates it up from
+`dump-schema` no longer dumps your `local` database. It drops a dedicated throwaway
+database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held), creates it again from
 *this branch's* migrations, and dumps that. So stale tables in your working database can no longer
 leak into generated code — but two consequences remain:
 
 - It still talks to the shared Postgres via `docker compose exec database`, so the infra must be up
   (§1); otherwise it dies with a connection error.
-- **`gen_schema` is a single database name inside the one shared instance.** Two checkouts running
-  `make gen-query` at the same time rebuild the same database and corrupt each other's output. Run
-  schema generation in one checkout at a time. (This constraint currently lives only in the
-  `gen.mk` comment — it is not in `docs/`.)
+- **A worktree holding no slot owns no database, so the target fails there.** Run
+  `make slot-acquire` first. Each owner has its own throwaway database, so two checkouts can
+  generate at the same time (`docs/maintenance/db-worktree-pool.md`).
 
 ## 4. `git` refuses a generated directory — it became root-owned
 
