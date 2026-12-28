@@ -351,7 +351,7 @@ func TestTxPoCPoolEdges(t *testing.T) {
 		t.Run("P-05 閉じた専有接続での文は送られずに ErrBadConn になる", func(t *testing.T) {
 			t.Parallel()
 			env := newPocEnv(t, envOptions{})
-			var sent int
+			var sent []txpoc.RelayEvent
 
 			err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
 				var pid int32
@@ -364,17 +364,21 @@ func TestTxPoCPoolEdges(t *testing.T) {
 				require.Eventually(t, func() bool {
 					return !env.backendAlive(context.WithoutCancel(ctx), t, pid)
 				}, 5*time.Second, 20*time.Millisecond)
+				// 中継の記録は別の goroutine なので、1 つ目の文の記録が済んでから基準を取る。
+				recorded := make(chan struct{})
+				env.relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionForward, Reached: recorded})
 				_, _ = txOf(t, ctx).ExecContext(ctx, "SELECT 1")
+				waitClosed(t, recorded, "1 つ目の文の記録")
 				before := len(env.relay.Events())
 				_, err := txOf(t, ctx).ExecContext(ctx, "SELECT 2")
-				sent = len(env.relay.Events()) - before
+				sent = env.relay.Events()[before:]
 				return err
 			})
 
 			require.Error(t, err)
-			assert.Equal(t, 0, sent)
+			assert.Empty(t, sent)
 			assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
-			recordEvidence(t, "P-05", map[string]any{"targetStatementRelayCount": sent, "attempt": env.mgr.Counters().Attempts})
+			recordEvidence(t, "P-05", map[string]any{"targetStatementRelayCount": len(sent), "attempt": env.mgr.Counters().Attempts})
 		})
 
 		t.Run("I-03 存在しない専用スキーマの測定用の構築は接続を拒む", func(t *testing.T) {
