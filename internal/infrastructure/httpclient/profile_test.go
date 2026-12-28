@@ -166,3 +166,28 @@ func TestDefaultProfile(t *testing.T) {
 		})
 	})
 }
+
+func TestNewRegistry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録済みキーは対応Profileを返す", func(t *testing.T) {
+			t.Parallel()
+
+			want := httpclient.DefaultProfile()
+			want.MaxAttempts = 99
+			registry := httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"a": want})
+
+			assert.Equal(t, 99, registry.Profile("a").MaxAttempts)
+		})
+
+		t.Run("未登録キーはDefaultProfileにfallbackする", func(t *testing.T) {
+			t.Parallel()
+
+			registry := httpclient.NewRegistry(nil)
+			assert.Equal(t, httpclient.DefaultProfile(), registry.Profile("unknown"))
+		})
+	})
+}

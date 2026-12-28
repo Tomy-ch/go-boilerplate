@@ -211,7 +211,7 @@ guard.
 - Consumer that sets `AllowPrivateNetwork = false` for an external downstream:
   `internal/infrastructure/publisher/http_publisher.go` (`NewDownstreamProfile`).
 - Resilience substrate that propagates the `AllowPrivateNetwork` context flag per attempt:
-  `internal/infrastructure/httpclient/client.go` (`attempt`).
+  `internal/infrastructure/httpclient/attempt.go` (`attempt`).
 - Retry verdict for a refused destination: `RetryableOutcome` in
   `internal/infrastructure/httpclient/retry.go`; for an outbox row delivered over HTTP,
   `internal/infrastructure/publisher/classify.go`.
