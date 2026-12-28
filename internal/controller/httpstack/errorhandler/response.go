@@ -23,7 +23,7 @@ func writeErrorResponse(c *echo.Context, resp *response.HTTPErrorResponse, expos
 }
 
 // responseCommitted は、レスポンスがクライアントへ送出済みかを返します。
-// レスポンスを取り出せない場合は未送出として扱い、エラーレスポンスの書き込みを試みます。
+// レスポンスを取り出せない場合は false を返します。
 func responseCommitted(c *echo.Context) bool {
 	res := server.ResponseOf(c)
 	return res != nil && res.Committed
