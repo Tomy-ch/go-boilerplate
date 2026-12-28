@@ -118,10 +118,6 @@ func Test_checker_exprCall(t *testing.T) {
 		t.Run("副問い合わせの中で、外側の表の列", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(daoexpr.ILikeAny(q.Outbox.Status, []string{name})))).Find()",
 		), ""))
-		t.Run("SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.Status, "in_doubt")`), ""))
-		t.Run("相関した副問い合わせの中の、SQL に直接書く定数", produces(`o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
-_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(o.Status, "pending")).
-	Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(earlier.OrderingKey.EqCol(o.OrderingKey), daoexpr.NotEqConst(earlier.Status, "published")))).Find()`, ""))
 		t.Run("別名とほかの条件と一緒に使う", produces(`o := q.Outbox.As("o")
 _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Not(daoexpr.ILikeAny(o.Status, []string{name})).Find()`, ""))
 	})
@@ -130,30 +126,10 @@ _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Not(daoexpr.ILikeAny(o.Stat
 		t.Parallel()
 
 		t.Run("文で使っていない表の列", produces(where(`daoexpr.ILikeAny(q.RealtimeStreamSequence.StreamID, []string{name})`), "unjoined"))
-		t.Run("文字列でない DB の型の列", produces(where(`daoexpr.ILikeAny(q.Outbox.Headers, []string{name})`), "col-type"))
 		t.Run("値の型を列で決める部品の、加工した列", produces(where(`daoexpr.EqAny(q.Outbox.Status.Lower(), []string{name})`), "position"))
 		t.Run("加工した列", produces(where(`daoexpr.ILikeAny(q.Outbox.Status.Lower(), []string{name})`), "position"))
 		t.Run("自作の列", produces(where(`daoexpr.ILikeAny(field.NewString("outbox", "status"), []string{name})`), "position"))
 		t.Run("変数に入れた列", produces("col := q.Outbox.Status\n_, "+outbox("Where(daoexpr.ILikeAny(col, []string{name})).Find()"), "position,position"))
-		t.Run("型の無い nil", produces(where(`daoexpr.ILikeAny(q.Outbox.Status, nil)`), "nil"))
-		t.Run("定数でない、SQL に直接書く値", func(t *testing.T) {
-			t.Parallel()
-			c := daoexprChecker(t, "rdb"+exprDir, `func F(c field.String, v inlined) field.Expr { return field.NewUnsafeFieldRaw("? = '"+string(v)+"'", c.RawExpr()) }
-func g(v string) { F(field.String{}, inlined(v)) }`)
-			for e := range c.info.Types {
-				if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 2 && c.exprCall(call) {
-					assert.Contains(t, c.rules(), ruleExpr)
-					return
-				}
-			}
-			assert.Fail(t, "F is not called")
-		})
-		t.Run("英小文字のほかがある、SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.Status, "a' OR 'a")`), "expr"))
-		t.Run("空の、SQL に直接書く定数", produces(where(`daoexpr.NotEqConst(q.Outbox.Status, "")`), "expr"))
-		t.Run("ほかの列と、SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.EventType, "pending")`), "expr"))
-		t.Run("ほかの表の status と、SQL に直接書く定数", produces(
-			`_, _ = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(q.IdempotencyKey.Status, "pending")).Find()`, "expr",
-		))
 		t.Run("値に隠した列", produces(where(`daoexpr.ILikeAny(q.Outbox.Status, []string{q.Outbox.Status.ColumnName().String()})`), "position"))
 		t.Run("条件でない位置", produces("_, "+outbox("Select(daoexpr.ILikeAny(q.Outbox.Status, []string{name})).Find()"), "position"))
 		t.Run("操作の外", produces("_ = daoexpr.ILikeAny(q.Outbox.Status, []string{name})", "position"))
@@ -197,9 +173,6 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("戻り値に名前のある Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), named(p))`), ""))
 		t.Run("英小文字の定数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? IN ('pending','in_doubt')", c.RawExpr())`), ""))
-		t.Run("引用符の間に直接書く値", declared(inlining(`"? = '"+string(v)+"'"`), ""))
-		t.Run("括弧で囲んだ、直接書く値", declared(inlining(`(("? = '" + (string((v)))) + "'")`), ""))
-		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
 		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
 		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
@@ -214,21 +187,7 @@ func Test_checker_exprDecl(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引数でない変数の、直接書く値", declared(inlining(`"? = '"+string(shared)+"'"`), "expr"))
-		t.Run("構造体の項目の、直接書く値", declared(inlining(`"? = '"+string(holder.value)+"'"`), "expr"))
-		t.Run("引用符の外に直接書く値", declared(inlining(`"? = "+string(v)+" "`), "expr"))
-		t.Run("前にほかの文字のある、直接書く値", declared(inlining(`"? = 'a"+string(v)+"'"`), "expr"))
-		t.Run("後ろにほかの文字のある、直接書く値", declared(inlining(`"? = '"+string(v)+"a'"`), "expr"))
-		t.Run("引用符の閉じない、直接書く値", declared(inlining(`"? = '"+string(v)+" "`), "expr"))
-		t.Run("前に引用符の無い、直接書く値", declared(inlining(`"? = "+string(v)+"'"`), "expr"))
-		t.Run("後ろに引用符の残る、直接書く値", declared(inlining(`"? = '"+string(v)+"''"`), "expr"))
-		t.Run("後ろに何もつながない、直接書く値", declared(inlining(`"? = '"+string(v)`), "expr"))
-		t.Run("加工した、直接書く値", declared(inlining(`"? = '"+string(v[1:])+"'"`), "expr"))
-		t.Run("公開した型の、直接書く値", declared(strings.Replace(inlining(`"? = '"+string(v)+"'"`), "v inlined", "v string", 1), "expr"))
 		t.Run("引数の SQL", declared(returning(`field.NewUnsafeFieldRaw(v, c.RawExpr())`), "expr"))
-		t.Run("変数の SQL", declared(returning(`field.NewUnsafeFieldRaw(changing, c.RawExpr(), v)`), "expr"))
-		t.Run("つないだ SQL", declared(returning(`field.NewUnsafeFieldRaw("? = "+v, c.RawExpr())`), "expr"))
-		t.Run("空の SQL", declared(returning(`field.NewUnsafeFieldRaw(" ")`), "expr"))
 		t.Run("引数の足りない SQL", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr())`), "expr"))
 		t.Run("番号のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = $1", c.RawExpr())`), "expr"))
 		t.Run("注釈のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = 1 -- x", c.RawExpr())`), "expr"))
@@ -561,5 +520,111 @@ func Test_spreads(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []bool{true, true, true}, spread(t, `p, other(p), pointed(p)`))
 		})
+	})
+}
+
+func Test_checker_exprValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.Status, "in_doubt")`), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型の無い nil", produces(where(`daoexpr.ILikeAny(q.Outbox.Status, nil)`), "nil"))
+		t.Run("定数でない、SQL に直接書く値", func(t *testing.T) {
+			t.Parallel()
+			c := daoexprChecker(t, "rdb"+exprDir, `func F(c field.String, v inlined) field.Expr { return field.NewUnsafeFieldRaw("? = '"+string(v)+"'", c.RawExpr()) }
+func g(v string) { F(field.String{}, inlined(v)) }`)
+			for e := range c.info.Types {
+				if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 2 && c.exprCall(call) {
+					assert.Contains(t, c.rules(), ruleExpr)
+					return
+				}
+			}
+			assert.Fail(t, "F is not called")
+		})
+		t.Run("英小文字のほかがある、SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.Status, "a' OR 'a")`), "expr"))
+		t.Run("空の、SQL に直接書く定数", produces(where(`daoexpr.NotEqConst(q.Outbox.Status, "")`), "expr"))
+	})
+}
+
+func Test_checker_exprColumn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("相関した副問い合わせの中の、SQL に直接書く定数", produces(`o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
+_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(o.Status, "pending")).
+	Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(earlier.OrderingKey.EqCol(o.OrderingKey), daoexpr.NotEqConst(earlier.Status, "published")))).Find()`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文字列でない DB の型の列", produces(where(`daoexpr.ILikeAny(q.Outbox.Headers, []string{name})`), "col-type"))
+		t.Run("ほかの列と、SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.EventType, "pending")`), "expr"))
+		t.Run("ほかの表の status と、SQL に直接書く定数", produces(
+			`_, _ = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(q.IdempotencyKey.Status, "pending")).Find()`, "expr",
+		))
+	})
+}
+
+func Test_checker_isInlined(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開した型の、直接書く値", declared(strings.Replace(inlining(`"? = '"+string(v)+"'"`), "v inlined", "v string", 1), "expr"))
+	})
+}
+
+func Test_checker_exprSQL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符の間に直接書く値", declared(inlining(`"? = '"+string(v)+"'"`), ""))
+		t.Run("括弧で囲んだ、直接書く値", declared(inlining(`(("? = '" + (string((v)))) + "'")`), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符の外に直接書く値", declared(inlining(`"? = "+string(v)+" "`), "expr"))
+		t.Run("前にほかの文字のある、直接書く値", declared(inlining(`"? = 'a"+string(v)+"'"`), "expr"))
+		t.Run("後ろにほかの文字のある、直接書く値", declared(inlining(`"? = '"+string(v)+"a'"`), "expr"))
+		t.Run("引用符の閉じない、直接書く値", declared(inlining(`"? = '"+string(v)+" "`), "expr"))
+		t.Run("前に引用符の無い、直接書く値", declared(inlining(`"? = "+string(v)+"'"`), "expr"))
+		t.Run("後ろに引用符の残る、直接書く値", declared(inlining(`"? = '"+string(v)+"''"`), "expr"))
+		t.Run("後ろに何もつながない、直接書く値", declared(inlining(`"? = '"+string(v)`), "expr"))
+		t.Run("変数の SQL", declared(returning(`field.NewUnsafeFieldRaw(changing, c.RawExpr(), v)`), "expr"))
+		t.Run("つないだ SQL", declared(returning(`field.NewUnsafeFieldRaw("? = "+v, c.RawExpr())`), "expr"))
+		t.Run("空の SQL", declared(returning(`field.NewUnsafeFieldRaw(" ")`), "expr"))
+	})
+}
+
+func Test_checker_isParam(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数でない変数の、直接書く値", declared(inlining(`"? = '"+string(shared)+"'"`), "expr"))
+		t.Run("構造体の項目の、直接書く値", declared(inlining(`"? = '"+string(holder.value)+"'"`), "expr"))
+		t.Run("加工した、直接書く値", declared(inlining(`"? = '"+string(v[1:])+"'"`), "expr"))
 	})
 }
