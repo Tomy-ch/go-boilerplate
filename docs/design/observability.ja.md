@@ -207,7 +207,7 @@ flowchart LR
 | ② | 新規 metric | `WorkerMetrics` 等の meter 所有 struct を、記録するプロセスの DI module で `fx.Provide` し、所有サブシステムから記録 | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | 新規 pull metric | `prometheus.Collector` + `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | 環境で送出を有効化 | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP`（+ `OBS_OTLP_PROTOCOL`） | `env/.env.*` / `env/README.md` |
-| ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止 |
+| ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止、計装または正規化を通る DB エラーの文を組み直す `pgerror.SafeError` |
 
 > 送出の有効化は **config/IaC** の操作でありコード変更ではない。同一バイナリが、`OBS_*_EXPORTER` が空の環境では no-op、`otlp` の環境では OTLP を push する。
 
