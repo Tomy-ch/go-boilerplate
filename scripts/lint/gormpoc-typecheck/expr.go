@@ -3,6 +3,7 @@ package main
 import (
 	"go/ast"
 	"go/types"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -11,6 +12,9 @@ const (
 	exprDir  = "/daoexpr"
 	ruleExpr = "expr"
 )
+
+// qualified は、SQL の中の、表の名前を付けた列に一致します。
+var qualified = regexp.MustCompile(`[\pL_]\w*\s*\.`)
 
 // exprCall は、e が daoexpr の条件の関数の呼び出しなら真を返し、渡した列と値を調べます。
 func (c *checker) exprCall(e ast.Expr) bool {
@@ -74,8 +78,9 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sql, _ := c.text(call.Args[0])
 	args := call.Args[1:]
-	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\.\"") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
-		strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
+	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"") || qualified.MatchString(sql) || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
+		strings.Count(sql, "?") != len(args) ||
+		call.Ellipsis.IsValid() {
 		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
 	}
 	for _, a := range args {
@@ -119,22 +124,21 @@ func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
 	if column {
 		return !types.IsInterface(v.Type())
 	}
-	return c.fixedArg(inner) == "" && !c.hasMethod(e, "Build", "GormValue", "MergeClause") && (!spreads(c.typeOf(e)) || c.hasMethod(e, "Value"))
+	return c.fixedArg(inner) == "" && !c.buildsSQL(e) && !spreads(c.typeOf(e))
 }
 
-// hasMethod は、e の型に、names のどれかの名前のメソッドがあるかを返します。
-func (c *checker) hasMethod(e ast.Expr, names ...string) bool {
+// buildsSQL は、e の型かそのポインタに、SQL の生成に使われる名前のメソッドがあるかを返します。
+func (c *checker) buildsSQL(e ast.Expr) bool {
 	methods := types.NewMethodSet(types.NewPointer(deref(c.typeOf(e))))
-	return slices.ContainsFunc(names, func(name string) bool { return methods.Lookup(c.pkg, name) != nil })
+	return slices.ContainsFunc([]string{"Build", "GormValue", "MergeClause"}, func(name string) bool { return methods.Lookup(c.pkg, name) != nil })
 }
 
-// spreads は、GORM が t の値を要素ごとの引数に開くかを返します。[]byte は開きません。
+// spreads は、GORM が t の値を要素ごとの引数に開き得るかを返します。driver.Valuer の値は開きません。
 func spreads(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Slice:
-		return !types.Identical(u.Elem(), types.Typ[types.Byte])
-	case *types.Array:
-		return !types.Identical(u.Elem(), types.Typ[types.Byte])
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		m := types.NewMethodSet(t).Lookup(nil, "Value")
+		return m == nil || m.Type().String() != "func() (database/sql/driver.Value, error)"
 	}
 	return false
 }

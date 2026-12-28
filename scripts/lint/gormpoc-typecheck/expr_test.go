@@ -119,7 +119,7 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
 		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
-		t.Run("開かれない並び", declared(`func F(c field.Bytes, v []byte) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
+		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
 		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
 			t.Parallel()
 			c, err := checkUnit(snippetAt(t, "rdb"+exprDir+" [rdb"+exprDir+".test]", exprHead+
@@ -145,6 +145,10 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("加工した列", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.Lower().RawExpr(), v)`), "expr"))
 		t.Run("自作の列", declared(returning(`field.NewUnsafeFieldRaw("? = ?", field.NewString("t", "c").RawExpr(), v)`), "expr"))
 		t.Run("開かれる並び", declared(returning(`field.NewUnsafeFieldRaw("? = ANY(?)", c.RawExpr(), p)`), "expr"))
+		t.Run(
+			"開かれるバイト列",
+			declared(`func F(c field.Bytes, v []byte) field.Expr { return field.NewUnsafeFieldRaw("? IN (?)", c.RawExpr(), v) }`, "expr"),
+		)
 		t.Run("表の名前のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = o.status", c.RawExpr())`), "expr"))
 		t.Run("どの型も受ける列", declared(`func F(c field.Expr) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`, "expr"))
 		t.Run("interface の値", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), a)`), "expr"))
