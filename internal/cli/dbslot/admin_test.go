@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
-	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,40 +24,61 @@ func testAdmin() *PgxAdmin {
 }
 
 // testRegistryAdmin は、台帳の記録を、この試験だけの空のデータベースに置く PgxAdmin を返します。
+// 接続には、そのデータベースだけに書ける使い捨てのロールを使います。
+// 記録の操作が誤って本物のデータベースへつないでも、権限が無いので書き込めません。
 func testRegistryAdmin(t *testing.T, purpose string) *PgxAdmin {
 	t.Helper()
 
-	ctx := context.Background()
 	name := testDBName(t, "registry_"+purpose)
 	setup := testAdmin()
-	dropTestDB(t, setup, name)
-	t.Cleanup(func() { dropTestDB(t, setup, name) })
-	require.NoError(t, setup.EnsureDatabase(ctx, name))
+	drop := func() {
+		dropTestDB(t, setup, name)
+		_ = execMaintenance(setup, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+	}
+	drop()
+	t.Cleanup(drop)
+	require.NoError(t, execMaintenance(setup,
+		"CREATE ROLE "+pgx.Identifier{name}.Sanitize()+" LOGIN PASSWORD 'dbslot-it'"))
+	require.NoError(t, setup.EnsureDatabase(context.Background(), name))
+	require.NoError(t, execMaintenance(setup,
+		"ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER TO "+pgx.Identifier{name}.Sanitize()))
 
-	a := testAdmin()
+	a := NewPgxAdmin("localhost", 5432, name, "dbslot-it", "dbslot_it_no_maintenance_db")
 	a.registryDB = name
-	// 記録の操作が誤って maintenance DB へつないでも、本物には届かず、接続の失敗になる。
-	a.maintenanceDB = "dbslot_it_no_maintenance_db"
-	requireNotRealRegistry(t, a)
+	requireNotRealRegistry(t, setup, a)
 
 	return a
 }
 
-// requireNotRealRegistry は、a が台帳の記録のために実際につなぐ先が、本物でないことを求めます。
-func requireNotRealRegistry(t *testing.T, a *PgxAdmin) {
+// requireNotRealRegistry は、a の記録の置き場所が本物でなく、a のロールが本物に表を作れないことを求めます。
+func requireNotRealRegistry(t *testing.T, setup, a *PgxAdmin) {
 	t.Helper()
 
-	require.NotEqual(t, NewPgxAdmin("", 0, "", "", "").registryDB, a.registryDB)
+	realDB := NewPgxAdmin("", 0, "", "", "").registryDB
+	require.NotEqual(t, "postgres", a.registryDB)
+	require.NotEqual(t, realDB, a.registryDB)
 
 	ctx := context.Background()
-	conn, err := a.connectRegistry(ctx)
+	conn, err := setup.connect(ctx, realDB)
 	require.NoError(t, err)
 	defer func() { _ = conn.Close(ctx) }()
 
-	var connected string
-	require.NoError(t, conn.QueryRow(ctx, "SELECT current_database()").Scan(&connected))
-	require.NotEqual(t, "postgres", connected)
-	require.True(t, strings.HasPrefix(connected, "dbslot_it_"), connected)
+	var writable bool
+	require.NoError(t, conn.QueryRow(ctx, "SELECT has_schema_privilege($1, 'public', 'CREATE')", a.user).Scan(&writable))
+	require.False(t, writable, "使い捨てのロールが、本物の記録の置き場所に書き込める")
+}
+
+// execMaintenance は、a の maintenance DB で sql を実行します。
+func execMaintenance(a *PgxAdmin, sql string) error {
+	ctx := context.Background()
+	conn, err := a.connect(ctx, a.maintenanceDB)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	_, err = conn.Exec(ctx, sql)
+
+	return err
 }
 
 // testDBName は、checkout ごとに違うデータベース名を返します。
@@ -374,22 +394,36 @@ func TestPgxAdmin_RecordRegistry(t *testing.T) {
 			assert.Equal(t, []string{"/pool/a", "/pool/a", "/pool/a"}, []string{first, second, read})
 		})
 
-		t.Run("表の無い状態から同時に記録しても、どれも失敗せず、同じ 1 つを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("ほかの記録が終わるまで、表も作らずに待つ", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 			a := testRegistryAdmin(t, "race")
-			const writers = 8
-			got := make([]string, writers)
-			errs := make([]error, writers)
+			holder, err := a.connectRegistry(ctx)
+			require.NoError(t, err)
+			defer func() { _ = holder.Close(ctx) }()
+			_, err = holder.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(registryLockKey))
+			require.NoError(t, err)
 
-			var wg sync.WaitGroup
-			for i := range writers {
-				wg.Go(func() { got[i], errs[i] = a.RecordRegistry(ctx, fmt.Sprintf("/pool/%d", i)) })
-			}
-			wg.Wait()
+			recorded := make(chan error, 1)
+			go func() {
+				_, err := a.RecordRegistry(ctx, "/pool/a")
+				recorded <- err
+			}()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				err := holder.QueryRow(ctx, `SELECT EXISTS (
+					SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = $1
+					AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				)`, int64(registryLockKey)).Scan(&waiting)
 
-			for i := range writers {
-				require.NoError(t, errs[i])
-				assert.Equal(t, got[0], got[i])
-			}
+				return err == nil && waiting
+			}, 10*time.Second, 20*time.Millisecond)
+
+			got, err := a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+
+			_, err = holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", int64(registryLockKey))
+			require.NoError(t, err)
+			require.NoError(t, <-recorded)
 		})
 	})
 

@@ -115,19 +115,6 @@ func TestPool_requireRegistry(t *testing.T) {
 			assert.Equal(t, dir, admin.recorded)
 		})
 
-		t.Run("記録された側が、リンクを含む別の書き方でも、同じフォルダなら通す", func(t *testing.T) {
-			t.Parallel()
-
-			parent := realTempDir(t)
-			dir := filepath.Join(parent, "pool")
-			require.NoError(t, os.Mkdir(dir, dirPerm))
-			link := filepath.Join(realTempDir(t), "alias")
-			require.NoError(t, os.Symlink(parent, link))
-			pool, _, _, _ := newRecordingPool(t, dir, filepath.Join(link, "pool"))
-
-			require.NoError(t, pool.requireRegistry(context.Background()))
-		})
-
 		t.Run("同時に最初の記録をしても、通るのは片方の台帳だけである", func(t *testing.T) {
 			t.Parallel()
 
@@ -164,6 +151,17 @@ func TestPool_requireRegistry(t *testing.T) {
 			require.ErrorContains(t, err, recorded)
 			require.ErrorContains(t, err, "GOBP_DB_POOL_DIR")
 			assert.Equal(t, recorded, admin.recorded)
+		})
+
+		t.Run("記録された場所が、この checkout の台帳へのリンクに替わっていれば、記録した台帳ではないので断る", func(t *testing.T) {
+			t.Parallel()
+
+			own := realTempDir(t)
+			recorded := filepath.Join(realTempDir(t), "pool")
+			require.NoError(t, os.Symlink(own, recorded))
+			pool, _, _, _ := newRecordingPool(t, own, recorded)
+
+			require.ErrorIs(t, pool.requireRegistry(context.Background()), errOtherRegistry)
 		})
 
 		t.Run("記録された台帳のフォルダが消えていても、自動では移さない", func(t *testing.T) {
@@ -486,6 +484,17 @@ func TestPool_replaceRegistry(t *testing.T) {
 				"[db-slot] moved the registry to "+pool.reg.dir+" WITHOUT checking the leases of "+from, lastLine(logbuf))
 		})
 
+		t.Run("コマンドの始めには在った元の台帳が、途中で消えていても、最後の行でそのことを示す", func(t *testing.T) {
+			t.Parallel()
+
+			from := filepath.Join(realTempDir(t), "gone")
+			pool, _, _, logbuf := newRecordingPool(t, realTempDir(t), from)
+
+			require.NoError(t, pool.replaceRegistry(context.Background(), from, false))
+
+			assert.Contains(t, lastLine(logbuf), "WITHOUT checking the leases of "+from)
+		})
+
 		t.Run("元の台帳のフォルダが無くても、作ってロックを持ったまま記録を替える", func(t *testing.T) {
 			t.Parallel()
 
@@ -656,8 +665,7 @@ func Test_describeLeases(t *testing.T) {
 
 			assert.Equal(t, "slot 1 held by /w/a (/pool/slot-1.lock); slot 2 held by unknown (/pool/slot-2.lock); "+
 				"run `make slot-free` with GOBP_DB_POOL_DIR=/pool in each of those checkouts "+
-				"(where .gobp-db-slot is missing, run `make slot-acquire` first; it rebuilds that slot's databases), "+
-				"or delete the lease directory when its checkout no longer exists", got)
+				"or delete the lease directory when its checkout no longer exists or has no .gobp-db-slot", got)
 		})
 	})
 }

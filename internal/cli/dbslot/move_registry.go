@@ -50,7 +50,7 @@ func (p *Pool) MoveRegistry(ctx context.Context) error {
 			return err
 		}
 	}
-	if sameDir(recorded, p.reg.dir) {
+	if recorded == p.reg.dir {
 		p.logf("this PostgreSQL instance is recorded under %s; nothing to move", recorded)
 
 		return nil
@@ -86,7 +86,9 @@ func (p *Pool) requireRegistry(ctx context.Context) error {
 			return err
 		}
 	}
-	if !sameDir(recorded, p.reg.dir) {
+	// 記録もリンクを解いたパスなので、文字列で比べる。記録の側のリンクをたどると、
+	// 記録された場所がほかの台帳へのリンクに替わったとき、別の台帳を通してしまう。
+	if recorded != p.reg.dir {
 		return xerrors.Wrap(errOtherRegistry, fmt.Sprintf(
 			"recorded %q, this checkout uses %q; set GOBP_DB_POOL_DIR to the recorded one, "+
 				"or free every slot and run `go run ./cmd/ db-slot move-registry`",
@@ -122,6 +124,11 @@ func (p *Pool) recordFirst(ctx context.Context) (string, error) {
 func (p *Pool) replaceRegistry(ctx context.Context, from string, missing bool) error {
 	// 記録済みの台帳で取得している途中の checkout と重ならないよう、フォルダが無くても作ってロックを取る。
 	old := p.reg.at(from)
+	gone, err := isMissing(from)
+	if err != nil {
+		return err
+	}
+	missing = missing || gone
 	if err := old.EnsureDir(); err != nil {
 		return err
 	}
@@ -184,8 +191,7 @@ func describeLeases(reg *Registry, leases []Meta) string {
 		_, _ = fmt.Fprintf(&msg, "slot %d held by %s (%s); ", m.Slot, owner, reg.lockDir(m.Slot))
 	}
 	_, _ = fmt.Fprintf(&msg, "run `make slot-free` with GOBP_DB_POOL_DIR=%s in each of those checkouts "+
-		"(where .gobp-db-slot is missing, run `make slot-acquire` first; it rebuilds that slot's databases), "+
-		"or delete the lease directory when its checkout no longer exists", reg.dir)
+		"or delete the lease directory when its checkout no longer exists or has no .gobp-db-slot", reg.dir)
 
 	return msg.String()
 }

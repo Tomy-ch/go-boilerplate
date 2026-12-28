@@ -337,6 +337,23 @@ func TestPool_Acquire(t *testing.T) {
 			assert.False(t, pool.reg.Exists(1))
 		})
 
+		t.Run("最初の記録も、台帳のロックを持ったまま行い、失敗すればリースしない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+			admin.EXPECT().RecordedRegistry(gomock.Any()).Return("", nil)
+			admin.EXPECT().RecordRegistry(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string) (string, error) {
+				requireScanLocked(t, pool.reg)
+
+				return "", errBoom
+			})
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errBoom)
+
+			assert.False(t, pool.reg.Exists(1))
+		})
+
 		t.Run("別の台帳が記録されていれば、空きが在っても、リースもせず DB にも触れずに断る", func(t *testing.T) {
 			t.Parallel()
 
