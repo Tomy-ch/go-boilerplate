@@ -995,6 +995,29 @@ func Test_fetcher_drainPages(t *testing.T) {
 			}
 		})
 
+		t.Run("EventLog が読めなければ、stream とエラーを Warn に出し、subject は出さない", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 0)
+			log, logs := logging.NewObservedTestLogger(t)
+			f.log = log
+			errRead := xerrors.Wrap(apperror.ErrUnavailable, "store off")
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, false, errRead)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			assert.Equal(t, "warn", entry.Level.String())
+			fields := entry.ContextMap()
+			assert.Equal(t, "stream-1", fields[logging.StreamIDKey])
+			assert.Equal(t, errRead.Error(), fields[logging.ErrorKey])
+			for key, value := range fields {
+				assert.NotContains(t, value, testRequest.Subject, key)
+			}
+		})
+
 		t.Run("cursor の続きが無ければ RESYNC を積んで閉じる", func(t *testing.T) {
 			t.Parallel()
 

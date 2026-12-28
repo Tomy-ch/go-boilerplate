@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,6 +209,45 @@ func TestRegistry_Stream(t *testing.T) {
 			r := serveStream(t, reg)
 
 			assert.Equal(t, "id: 1\n", readLine(t, r))
+		})
+
+		t.Run("初回 replay を読んでいる間に要求が終われば、読み取りを取り消し、枠を返して索引から外す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				reg, replayer, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+				rec := testkit.NewMetricRecorder(t)
+				reg.metrics = recordedMetrics(t, rec)
+				replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).
+					DoAndReturn(func(ctx context.Context, _ rt.StreamID, _ rt.Sequence) ([]rt.DeliveryEvent, bool, error) {
+						<-ctx.Done()
+
+						return nil, false, xerrors.Wrap(apperror.ErrCanceled, "read")
+					})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				req := testRequest
+				req.Resumed = true
+				result := make(chan error, 1)
+				go func() { result <- reg.Stream(testEchoContext(ctx, httptest.NewRecorder()), req) }()
+
+				synctest.Wait()
+				assert.False(t, reg.sem.TryAcquire(1), "読んでいる間は枠を持つこと")
+				assert.Len(t, reg.snapshot(), 1)
+
+				cancel()
+				synctest.Wait()
+
+				require.NoError(t, <-result)
+				assertOneFreeSlot(t, reg)
+				assert.Empty(t, reg.conns)
+				assert.Empty(t, reg.byStream)
+				assert.Empty(t, reg.bySubject)
+				assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.accepted"))
+				assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.reconnects"))
+				assert.Equal(t, []string{`{trigger=STRING:"initial"} value=1`}, metricPoints(t, rec, "realtime.replay.executions"))
+				assert.Equal(t, []string{"{} value=0"}, metricPoints(t, rec, "realtime.replay.in_flight"))
+			})
 		})
 	})
 
@@ -613,6 +653,28 @@ func TestRegistry_Drain(t *testing.T) {
 			assert.Equal(t, "RECONNECT", string(got.Action))
 		})
 
+		t.Run("通知を積んで閉じても、接続が索引から外れるまでは戻らない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				reg, _, _ := testRegistry(t, Settings{})
+				conn, err := reg.register(testRequest)
+				require.NoError(t, err)
+				result := make(chan error, 1)
+				go func() { result <- reg.Drain(context.Background()) }()
+
+				synctest.Wait()
+				assert.Equal(t, closeReasonDraining, requireClosed(t, conn))
+				assert.Empty(t, result, "接続の終わりを待つこと")
+
+				reg.unregister(context.Background(), conn)
+				synctest.Wait()
+
+				require.Len(t, result, 1)
+				require.NoError(t, <-result)
+			})
+		})
+
 		t.Run("猶予を超えたら残りを諦めて返る", func(t *testing.T) {
 			t.Parallel()
 
@@ -674,6 +736,29 @@ func TestRegistry_pump(t *testing.T) {
 
 			assert.Equal(t, "event: control\n", readLine(t, r))
 			<-finished
+		})
+
+		t.Run("指示が積まれていれば、buffer に event があっても指示だけを送って終わる", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			// 優先が無ければ select が無作為に選ぶので、1 本では event が先に出ないことがある。
+			const conns = 64
+
+			body, err := captureSSE(t, func(w *sseWriter) error {
+				for range conns {
+					conn := testConn()
+					conn.events <- testEvent(1)
+					conn.closeWith(stopControl(), closeReasonRevoked)
+					reg.pump(t.Context(), conn, w)
+				}
+
+				return nil
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, conns, strings.Count(body, "event: control\n"))
+			assert.NotContains(t, body, "id: ")
 		})
 
 		t.Run("heartbeat の周期で id を持たない comment を書く", func(t *testing.T) {
@@ -830,6 +915,27 @@ func TestRegistry_unregister(t *testing.T) {
 			assert.Empty(t, reg.conns)
 			assert.Empty(t, reg.byStream, "空になった区画ごと消えること")
 			assert.Empty(t, reg.bySubject)
+		})
+
+		t.Run("stream と閉じた理由だけを Info に出す", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			log, logs := logging.NewObservedTestLogger(t)
+			reg.logging = log
+			conn, err := reg.register(testRequest)
+			require.NoError(t, err)
+			conn.close(closeReasonRevoked)
+
+			reg.unregister(context.Background(), conn)
+
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			assert.Equal(t, "info", entry.Level.String())
+			assert.Equal(t, map[string]any{
+				logging.StreamIDKey:    "stream-1",
+				logging.CloseReasonKey: "revoked",
+			}, entry.ContextMap())
 		})
 
 		t.Run("既に閉じている接続の理由は上書きしない", func(t *testing.T) {
@@ -1256,14 +1362,15 @@ func TestRegistry_deliver(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("書き出せたら継続し、起点 trace への link を持つ span を残す", func(t *testing.T) {
+		t.Run("書き出せたら継続し、起点 trace への link を持つ span と、発生からの時間を残す", func(t *testing.T) {
 			t.Parallel()
 
 			tf, recorded := observability.NewRecordingTracerFactory(t)
+			rec := testkit.NewMetricRecorder(t)
 			reg := NewRegistry(
 				mock_ucrealtime.NewMockReplayer(gomock.NewController(t)), newFakeSleeper(),
 				logging.NewTestLogger(t), tf,
-				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
+				recordedMetrics(t, rec), &fakeFanoutHealth{}, Settings{},
 			)
 			conn := testConn()
 			e := testEvent(1)
@@ -1284,6 +1391,7 @@ func TestRegistry_deliver(t *testing.T) {
 			require.Len(t, spans, 1)
 			require.Len(t, spans[0].Links(), 1, "起点 command の trace へ link を張ること")
 			assert.Equal(t, originTrace, spans[0].Links()[0].SpanContext.TraceID().String())
+			assert.Len(t, metricPoints(t, rec, "realtime.delivery.latency_ms"), 1)
 		})
 
 		t.Run("起点 trace を持たない event は link 無しで配る", func(t *testing.T) {
@@ -1316,7 +1424,7 @@ func TestRegistry_deliver(t *testing.T) {
 		t.Run("書き出せなければ接続を閉じて継続しない", func(t *testing.T) {
 			t.Parallel()
 
-			reg, _, _ := testRegistry(t, Settings{})
+			reg, rec := recordedRegistry(t)
 			conn := testConn()
 
 			// ResponseRecorder は SetWriteDeadline を持たないので、書き込みが必ず失敗します。
@@ -1324,6 +1432,7 @@ func TestRegistry_deliver(t *testing.T) {
 				context.Background(), conn, newSSEWriter(httptest.NewRecorder(), writeDeadline), testEvent(1),
 			))
 			assert.NotEmpty(t, conn.reason)
+			assert.Empty(t, metricPoints(t, rec, "realtime.delivery.latency_ms"), "届かなかった event の時間は残さないこと")
 		})
 	})
 }
