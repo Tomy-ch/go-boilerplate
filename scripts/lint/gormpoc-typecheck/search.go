@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -17,6 +18,7 @@ const (
 	ruleCombine  = "combine"
 	ruleCount    = "count"
 	ruleUnjoined = "unjoined"
+	ruleAlias    = "alias"
 	ruleILike    = "ilike"
 )
 
@@ -35,34 +37,57 @@ type (
 		used  []usage
 	}
 
+	// usage は、SQL での表の名前と、それを書いた場所です。行のロックに書いた名前だけのものは、table が nil です。
 	usage struct {
 		at    token.Pos
 		table *table
+		name  string
 	}
 
+	// operation は、1 つの問い合わせを読む間の状態です。副問い合わせなら、outer がその外側です。
 	operation struct {
-		tables   []*table
+		outer    *operation
+		tables   []usage
+		inner    []usage
 		used     []usage
 		steps    []string
 		selected []selected
 		omitted  []*column
 		hasPart  bool
 		inPart   bool
-		nested   bool
 	}
 )
 
-func (o *operation) use(at token.Pos, t *table) {
-	if u := (usage{at: at, table: t}); !slices.Contains(o.used, u) {
+func (o *operation) use(u usage) {
+	if !slices.Contains(o.used, u) {
 		o.used = append(o.used, u)
 	}
 }
 
-// joined は、検索のとき、操作の中で列を使ってよい表に、t を足します。
-func (c *checker) joined(t *table) {
-	if c.search {
-		c.op.tables = append(c.op.tables, t)
+// forget は、e の中の列を、結合した表との照合から外します。SQL に表の名前が出ない列と、別の違反にする列に使います。
+func (o *operation) forget(e ast.Expr) {
+	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return e.Pos() <= u.at && u.at < e.End() })
+}
+
+func (o *operation) has(u usage) bool {
+	return slices.ContainsFunc(o.tables, func(t usage) bool { return t.name == u.name && (u.table == nil || t.table == u.table) })
+}
+
+// usageOf は、t を指す e の、SQL での表の名前と場所を返します。別名が無ければ、DB の表の名前です。
+func (c *checker) usageOf(e ast.Expr, t *table) usage {
+	return usage{at: e.Pos(), table: t, name: cmp.Or(c.aliases[c.object(e)].name, t.db)}
+}
+
+// joined は、操作の中で列を使ってよい表に、e の指す t を足します。
+func (c *checker) joined(e ast.Expr, t *table) {
+	if t == nil || !c.search && !c.product {
+		return
 	}
+	u := c.usageOf(e, t)
+	if c.product && c.op.has(usage{name: u.name}) {
+		c.report(u.at, ruleAlias, "1 つの操作の中で、同じ名前の表を 2 回使っている: "+u.name)
+	}
+	c.op.tables = append(c.op.tables, u)
 }
 
 // readParts は、f の部品の関数を、使う側より先に調べます。
@@ -244,7 +269,8 @@ func (c *checker) expand(arg ast.Expr) {
 	c.walkAll(call.Args[1:])
 	c.op.hasPart = true
 	for _, u := range p.used {
-		c.op.use(call.Pos(), u.table)
+		u.at = call.Pos()
+		c.op.use(u)
 	}
 }
 
@@ -261,17 +287,38 @@ func (c *checker) finish(name *ast.Ident) {
 	if name.Name == countMethod && slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(countable, s) }) {
 		c.report(name.Pos(), ruleCount, "Count の前に、件数を変え得るメソッドがある")
 	}
-	if !slices.Contains(readers, name.Name) {
-		return
+	reads := slices.Contains(readers, name.Name)
+	if c.product && !reads && slices.Contains(c.op.steps, "Join") {
+		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join がある")
 	}
-	c.checkJoined(0)
+	if c.product || reads {
+		c.closeOperation()
+	}
 }
 
-// checkJoined は、操作の from 番目から後に使った列が、それまでに結合した表のものかを調べます。
+// closeOperation は、最後まで読んだ操作の表の名前を調べます。副問い合わせなら、その中の表の名前を外側へ渡します。
+func (c *checker) closeOperation() {
+	c.checkJoined(0)
+	for _, u := range c.op.inner {
+		if c.op.has(usage{name: u.name}) {
+			c.report(u.at, ruleAlias, "副問い合わせの表の名前が、外側の表と同じ: "+u.name)
+		}
+	}
+	if outer := c.op.outer; outer != nil {
+		outer.inner = slices.Concat(outer.inner, c.op.inner, c.op.tables)
+	}
+}
+
+// checkJoined は、操作の from 番目から後に使った表が、それまでに結合した表かを調べます。
+// 副問い合わせで見つからない列は、外側の表のものかもしれないので、外側へ渡します。
 func (c *checker) checkJoined(from int) {
 	for _, u := range c.op.used[from:] {
-		if !slices.Contains(c.op.tables, u.table) {
-			c.report(u.at, ruleUnjoined, "結合していない表の列を使っている: "+u.table.name)
+		switch {
+		case c.op.has(u):
+		case c.op.outer != nil && u.table != nil:
+			c.op.outer.use(u)
+		default:
+			c.report(u.at, ruleUnjoined, "結合していない表を使っている: "+u.name)
 		}
 	}
 	c.op.used = c.op.used[:from]

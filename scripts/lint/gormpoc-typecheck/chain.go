@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"go/ast"
 	"go/constant"
 	"go/types"
@@ -44,7 +43,7 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 		c.refuse(s.X, rulePosition)
 	}
 	if first {
-		c.joined(t)
+		c.joined(s.X, t)
 		c.queryName(call.Args)
 		c.walkAll(call.Args)
 		return t, false
@@ -57,7 +56,7 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 		c.report(s.Sel.Pos(), ruleMethod, "許していないメソッド: "+s.Sel.Name)
 		return t, true
 	}
-	if c.search && finished {
+	if finished {
 		c.finish(s.Sel)
 	}
 	c.op.steps = append(c.op.steps, s.Sel.Name)
@@ -117,17 +116,16 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 	switch name.Name {
 	case "Select":
 		c.notEmpty(call, name)
+		for _, s := range c.op.selected {
+			c.op.forget(s.at)
+		}
 		c.op.selected = nil
 		for _, a := range call.Args {
 			c.selects(a)
 		}
 		return true
 	case "Omit":
-		for _, a := range call.Args {
-			if col := c.wantColumn(a); col != nil {
-				c.op.omitted = append(c.op.omitted, col)
-			}
-		}
+		c.omits(call.Args, t)
 		return true
 	case scanMethod:
 		c.scan(call.Args[0])
@@ -142,6 +140,21 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 		}
 	}
 	return false
+}
+
+// omits は、Omit で外す列を覚えます。t の列だけを許します。
+func (c *checker) omits(args []ast.Expr, t *table) {
+	for _, a := range args {
+		col := c.wantColumn(a)
+		if col == nil {
+			continue
+		}
+		c.op.forget(a)
+		c.op.omitted = append(c.op.omitted, col)
+		if t != nil && col.table != t {
+			c.report(a.Pos(), ruleTable, t.name+" の操作で "+col.table.name+" の列を外している")
+		}
+	}
 }
 
 func (c *checker) notEmpty(call *ast.CallExpr, name *ast.Ident) {
@@ -177,7 +190,7 @@ func (c *checker) join(args []ast.Expr) {
 	if len(args) == 1 {
 		c.report(args[0].Pos(), ruleEmpty, "Join に条件が無い")
 	}
-	c.joined(t)
+	c.joined(args[0], t)
 	from := len(c.op.used)
 	for _, on := range args[1:] {
 		c.condition(on)
@@ -243,8 +256,9 @@ func (c *checker) exists(e ast.Expr) bool {
 		return true
 	}
 	outer := c.op
-	c.op = &operation{nested: true, inPart: outer.inPart}
+	c.op = &operation{outer: outer, inPart: outer.inPart}
 	c.chain(sub)
+	c.closeOperation()
 	c.op = outer
 	return true
 }
@@ -275,7 +289,7 @@ func (c *checker) sameColumn(a, b ast.Expr) bool {
 	}
 	x, _ := ast.Unparen(a).(*ast.SelectorExpr)
 	y, _ := ast.Unparen(b).(*ast.SelectorExpr)
-	return cmp.Or(c.aliases[c.object(x.X)].name, col.table.db) == cmp.Or(c.aliases[c.object(y.X)].name, col.table.db)
+	return c.usageOf(x.X, col.table).name == c.usageOf(y.X, col.table).name
 }
 
 // expression は、e の PostgreSQL の型を返します。元になる列があれば、その列も返します。
@@ -334,6 +348,10 @@ func (c *checker) assignment(e ast.Expr, t *table) {
 	col := c.wantColumn(s.X)
 	if col == nil {
 		return
+	}
+	// Add は、右辺に元の列を表の名前つきで書く。
+	if col.table != t || s.Sel.Name != "Add" {
+		c.op.forget(s.X)
 	}
 	if t != nil && col.table != t {
 		c.report(s.Pos(), ruleTable, t.name+" の操作で "+col.table.name+" の列を更新している")

@@ -53,7 +53,7 @@ func pointee(e ast.Expr) ast.Expr {
 	return e
 }
 
-// created は、t の Create が、DB に既定値のある列を書くか 1 つの Omit で外しているかを調べます。Select と、別の表の列の Omit も違反にします。
+// created は、t の Create が、DB に既定値のある列を書くか 1 つの Omit で外しているかを調べます。Select も違反にします。
 func (c *checker) created(call *ast.CallExpr, name *ast.Ident, t *table) {
 	omits := 0
 	for _, s := range c.op.steps {
@@ -69,11 +69,6 @@ func (c *checker) created(call *ast.CallExpr, name *ast.Ident, t *table) {
 	}
 	if t == nil {
 		return
-	}
-	for _, col := range c.op.omitted {
-		if col.table != t {
-			c.report(name.Pos(), ruleTable, t.name+" の Create で、"+col.table.name+" の列を外している")
-		}
 	}
 	for _, row := range call.Args {
 		if missing := c.unset(row, t); len(missing) > 0 {

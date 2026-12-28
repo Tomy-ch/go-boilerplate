@@ -68,11 +68,81 @@ func Test_operation_use(t *testing.T) {
 		t.Run("同じ場所の同じ表は、1 回だけ覚える", func(t *testing.T) {
 			t.Parallel()
 			o, a, b := &operation{}, &table{}, &table{}
-			o.use(1, a)
-			o.use(1, a)
-			o.use(1, b)
-			o.use(2, a)
-			assert.Len(t, o.used, 3)
+			o.use(usage{at: 1, table: a})
+			o.use(usage{at: 1, table: a})
+			o.use(usage{at: 1, table: b})
+			o.use(usage{at: 2, table: a})
+			o.use(usage{at: 2, table: a, name: "x"})
+			assert.Equal(t, []usage{{at: 1, table: a}, {at: 1, table: b}, {at: 2, table: a}, {at: 2, table: a, name: "x"}}, o.used)
+		})
+	})
+}
+
+func Test_operation_forget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ場所のものだけを外し、別の場所の同じ表は残す", func(t *testing.T) {
+			t.Parallel()
+			a := &table{}
+			o := &operation{used: []usage{{at: 1, table: a}, {at: 2, table: a}, {at: 4, table: a}}}
+			o.forget(&ast.Ident{NamePos: 2, Name: "ab"})
+			assert.Equal(t, []usage{{at: 1, table: a}, {at: 4, table: a}}, o.used)
+		})
+		t.Run("SQL に表の名前が出ない所では、別名の違いを問わない", produces(`o := q.Outbox.As("o")
+_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Omit((o.ID)).UpdateSimple((o.Status).Value(name), o.LastError.SetCol(q.Outbox.LastError), q.Outbox.Attempts.Add(1))`, ""))
+		t.Run("後の Select で置き換えた列は照合しない",
+			produces(scans("N int64 `gorm:\"column:id\"`", "(q.RealtimeStreamSequence.StreamID)).Select(q.Outbox.ID"), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の表の列への代入", produces("_, "+outbox("UpdateSimple(q.RealtimeStreamSequence.StreamID.Value(name))"), ruleTable))
+		t.Run("足し算の右辺に残る、結合していない別名", produces(`o := q.Outbox.As("o")
+_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).UpdateSimple(o.Attempts.Add(1))`, ruleUnjoined))
+		t.Run("検索のあるファイルで、別の表の列で削除する", produces("_, "+outbox("Count()\n_, ")+
+			outbox("Where(q.RealtimeStreamSequence.StreamID.IsNull()).Delete()"), ruleUnjoined))
+		t.Run("代入の右辺の別の表", produces("_, "+outbox("UpdateSimple(q.Outbox.OrderingKey.SetCol(q.RealtimeStreamSequence.StreamID))"), ruleUnjoined))
+		t.Run("条件と代入の両方で別の表の列を使う", produces("_, "+outbox("Where(q.RealtimeStreamSequence.StreamID.IsNull())."+
+			"UpdateSimple(q.RealtimeStreamSequence.StreamID.Value(name))"), "table,unjoined"))
+	})
+}
+
+func Test_operation_has(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前と表の両方で比べ、表が無ければ名前だけで比べる", func(t *testing.T) {
+			t.Parallel()
+			a, b := &table{}, &table{}
+			o := &operation{tables: []usage{{at: 1, table: a, name: "x"}}}
+			got := make([]bool, 0, 5)
+			for _, u := range []usage{{table: a, name: "x"}, {name: "x"}, {table: b, name: "x"}, {table: a, name: "y"}, {name: "y"}} {
+				got = append(got, o.has(u))
+			}
+			assert.Equal(t, []bool{true, true, false, false, false}, got)
+		})
+	})
+}
+
+func Test_checker_usageOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別名があれば別名を、無ければ DB の表の名前を返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newSearcher(t, "p", "q.Product")
+			c.aliases[c.object(es[0])] = alias{name: "x"}
+			to := &table{db: "products"}
+			assert.Equal(t, usage{at: es[0].Pos(), table: to, name: "x"}, c.usageOf(es[0], to))
+			assert.Equal(t, usage{at: es[1].Pos(), table: to, name: "products"}, c.usageOf(es[1], to))
 		})
 	})
 }
@@ -83,15 +153,31 @@ func Test_checker_joined(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("検索のときだけ、使ってよい表を足す", func(t *testing.T) {
+		t.Run("検索か製品のときだけ、決まった表を足す", func(t *testing.T) {
 			t.Parallel()
-			c, _ := newSearcher(t)
-			c.joined(&table{})
-			assert.Len(t, c.op.tables, 1)
+			c, es := newSearcher(t, "q.Product")
+			c.joined(es[0], nil)
+			assert.Empty(t, c.op.tables)
+			c.joined(es[0], &table{db: "a"})
 			c.search = false
-			c.joined(&table{})
+			c.joined(es[0], &table{db: "b"})
 			assert.Len(t, c.op.tables, 1)
+			c.product = true
+			c.joined(es[0], &table{db: "b"})
+			assert.Len(t, c.op.tables, 2)
+			assert.Empty(t, c.rules())
 		})
+		t.Run("別の名前なら、同じ表を 2 回結合できる", produces(`a, b := q.Outbox.As("a"), q.Outbox.As("b")
+_, _ = a.WithContext(driver.WithQueryName(ctx, "f")).Join(b, b.ID.EqCol(a.OrderingSequence)).Find()`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ変数を 2 回結合する", produces(`s := q.RealtimeStreamSequence.As("s")
+_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequence.IsNull()).Join(s, s.LastSequence.IsNull()).Find()`, ruleAlias))
+		t.Run("別の表に同じ名前を付けて結合する", produces(`o, s := q.Outbox.As("x"), q.RealtimeStreamSequence.As("x")
+_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequence.IsNull()).Find()`, ruleAlias))
 	})
 }
 
@@ -364,6 +450,16 @@ func expands(arg, want string) func(*testing.T) {
 	}
 }
 
+// joinedParts は、別の表の列を使う部品の関数を、join の後で渡したときの違反を確かめる試験を返します。
+func joinedParts(join, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, want, productRules(t, "func parts(q *query.Query) []gen.Condition {\nvar out []gen.Condition\n"+
+			"out = append(out, q.RealtimeStreamSequence.StreamID.IsNull())\nreturn out\n}\n"+
+			"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+outbox(join+"Where(parts(q)...).Find()")+"\n}\n"))
+	}
+}
+
 func Test_checker_expand(t *testing.T) {
 	t.Parallel()
 
@@ -371,11 +467,13 @@ func Test_checker_expand(t *testing.T) {
 		t.Parallel()
 
 		t.Run("部品の関数の戻り値を渡す", expands("parts(q, 1)", ""))
+		t.Run("部品の関数が使う表を結合してある", joinedParts("Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.LastSequence.IsNull()).", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("部品の関数が使う表を結合していない", joinedParts("", ruleUnjoined))
 		t.Run("その場に書いた並び", expands("[]gen.Condition{nil}", "position"))
 		t.Run("関数の値の戻り値", expands("other(q, 1)", "position"))
 		t.Run("入口を作り直して渡す", expands("parts(query.Use(nil), 1)", "position"))
@@ -401,12 +499,16 @@ func Test_checker_finish(t *testing.T) {
 	t.Parallel()
 
 	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.walk(e) }
+	joining := func(write string) string {
+		return `s := q.RealtimeStreamSequence.As("s")
+_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequence.IsNull()).` + write
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
-		t.Run("更新では、表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
+		t.Run("製品でなければ、更新では表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -416,6 +518,17 @@ func Test_checker_finish(t *testing.T) {
 		t.Run("後で結合する表の列を、先の結合の条件に使う",
 			searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Join(t, p.ID.IsNull()).Find()", "unjoined"))
 		t.Run("結合しない表の列を、結合の条件に使う", searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Take()", "unjoined"))
+		t.Run(
+			"製品では、別の表の列で削除できない",
+			produces(
+				"_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\")).Where(q.RealtimeStreamSequence.StreamID.IsNull()).Delete()",
+				ruleUnjoined,
+			),
+		)
+		t.Run("製品では、結合してから Delete できない", produces(joining("Delete()"), ruleMethod))
+		t.Run("製品では、結合してから UpdateSimple できない", produces(joining("UpdateSimple(q.Outbox.Status.Value(name))"), ruleMethod))
+		t.Run("製品では、結合してから Create できない", produces(`_ = q.RealtimeStreamSequence.
+WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull()).Create(&model.RealtimeStreamSequence{StreamID: "a", LastSequence: 1})`, ruleMethod))
 		t.Run("Count の前の Select", searched(check, "p.WithContext(ctx).Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
@@ -424,6 +537,66 @@ func Test_checker_finish(t *testing.T) {
 			c.finish(ast.NewIdent("Take"))
 			assert.Equal(t, []string{rulePart}, c.rules())
 		})
+	})
+}
+
+func Test_checker_closeOperation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		start = `_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).`
+		names = `o, s := q.Outbox.As("o"), q.RealtimeStreamSequence.As("s")
+` + start
+		deep = `o, s, u := q.Outbox.As("o"), q.RealtimeStreamSequence.As("s"), q.Outbox.As("u")
+` + start
+	)
+	lock := func(name string) string {
+		return `Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "` + name + `"}}).`
+	}
+	locks := func(name string) string {
+		return names + lock(name) + `Join(s, s.LastSequence.IsNull()).Find()`
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("副問い合わせで外側の列を使う", produces(names+"Where(gen.Exists(s.WithContext(ctx).Where(s.StreamID.EqCol(o.OrderingKey)))).Take()", ""))
+		t.Run("2 段の副問い合わせで一番外側の列を使う", produces(deep+`Where(gen.Exists(s.WithContext(ctx).Where(
+gen.Exists(u.WithContext(ctx).Where(u.ID.EqCol(o.OrderingSequence)))))).Take()`, ""))
+		t.Run("副問い合わせで、外側で後から結合する表の列を使う", produces(deep+`Where(gen.Exists(u.WithContext(ctx).
+Where(u.OrderingKey.EqCol(s.StreamID)))).Join(s, s.LastSequence.IsNull()).Find()`, ""))
+		t.Run("隣り合う副問い合わせで同じ名前を使う", produces(names+`Where(gen.Exists(s.WithContext(ctx).Where(s.LastSequence.IsNull())),
+gen.Exists(s.WithContext(ctx).Where(s.StreamID.IsNull()))).Find()`, ""))
+		t.Run("結合した表をロックする", produces(locks("s"), ""))
+		t.Run("名前が空なら、ロックする表を絞らない", produces(locks(""), ""))
+		t.Run("後のロックで置き換えた名前は照合しない", produces(strings.Replace(locks("s"), start, start+lock("u"), 1), ""))
+		t.Run("副問い合わせの結合の条件で外側の列を使う", produces(deep+`Where(gen.Exists(s.WithContext(ctx).
+Join(u, u.OrderingKey.EqCol(s.StreamID), u.ID.EqCol(o.OrderingSequence)))).Take()`, ""))
+		t.Run("副問い合わせの中の結合は、外側の書き込みを妨げない", produces(`s, u := q.RealtimeStreamSequence.As("s"), q.Outbox.As("u")
+_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(s.WithContext(ctx).
+Join(u, u.OrderingKey.EqCol(s.StreamID)))).UpdateSimple(q.Outbox.Status.Value(name))`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("外側と別の変数に同じ名前", produces(`o, s := q.Outbox.As("x"), q.RealtimeStreamSequence.As("x")
+_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(s.WithContext(ctx).Where(s.StreamID.EqCol(o.OrderingKey)))).Take()`, ruleAlias))
+		t.Run(
+			"外側と同じ変数を使い回す",
+			produces("o := q.Outbox.As(\"o\")\n"+start+"Where(gen.Exists(o.WithContext(ctx).Where(o.ID.IsNull()))).Take()", ruleAlias),
+		)
+		t.Run("2 段外側と同じ名前", produces(names+`Where(gen.Exists(s.WithContext(ctx).Where(
+gen.Exists(o.WithContext(ctx).Where(o.ID.IsNull()))))).Take()`, ruleAlias))
+		t.Run("外側で後から結合する表と同じ名前", produces(names+`Where(gen.Exists(s.WithContext(ctx).Where(s.LastSequence.IsNull()))).
+Join(s, s.LastSequence.IsNull()).Find()`, ruleAlias))
+		t.Run("副問い合わせだけが使う、どこにも無い表", produces(deep+"Where(gen.Exists(s.WithContext(ctx).Where(u.ID.IsNull()))).Take()", ruleUnjoined))
+		t.Run("結合していない表をロックする", produces(locks("u"), ruleUnjoined))
+		t.Run("引用符を付けた名前をロックする", produces(locks(`\"s\"`), ruleClause))
+		t.Run("今の表を表す定数でロックする", produces(strings.Replace(locks("u"), `"u"}}`, "clause.CurrentTable}}", 1), ruleClause))
+		t.Run("固定でない強さは、表の名前より先に違反になる", produces(strings.Replace(locks("u"), `"UPDATE"`, "name", 1), ruleClause))
+		t.Run("副問い合わせの中から外側の表をロックする", produces(names+`Where(gen.Exists(s.WithContext(ctx).
+Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}}).Where(s.LastSequence.IsNull()))).Take()`, ruleUnjoined))
 	})
 }
 
@@ -436,11 +609,17 @@ func Test_checker_checkJoined(t *testing.T) {
 		t.Run("from から後だけを調べ、調べた分を忘れる", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newSearcher(t)
-			c.op.used = []usage{{at: 1}, {at: 2, table: &table{}}}
+			c.op.used = []usage{{at: 1}, {at: 2, name: "x"}}
 			c.checkJoined(1)
 			assert.Equal(t, []string{ruleUnjoined}, c.rules())
 			assert.Equal(t, []usage{{at: 1}}, c.op.used)
 		})
+		t.Run("結合していない別名の ALL", produces(`x := q.Outbox.As("x")
+var r []struct{ model.Outbox }
+_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(x.ALL).Scan(&r)`, ruleUnjoined))
+		t.Run("内側で後から結合する表を、先の結合の条件に使う", produces(`o, s, u := q.Outbox.As("o"), q.RealtimeStreamSequence.As("s"), q.Outbox.As("u")
+_, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(s.WithContext(ctx).
+Join(q.Outbox, u.ID.IsNull()).Join(u, u.ID.IsNull()))).Find()`, ruleUnjoined))
 	})
 }
 
