@@ -7,6 +7,11 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// RecordInvalidResponse は、呼び出し側が使えなかった応答を、理由 invalid_response の失敗として計上します。
+func (c *client) RecordInvalidResponse(ctx context.Context, downstream Downstream) {
+	c.metrics.RecordError(ctx, string(downstream), "invalid_response")
+}
+
 // recordOutcome は、呼び出し結果を metrics に計上します。
 func (c *client) recordOutcome(ctx context.Context, ds string, resp *Response, err error) {
 	var class string
@@ -28,9 +33,4 @@ func (c *client) recordOutcome(ctx context.Context, ds string, resp *Response, e
 	default:
 		c.metrics.RecordError(ctx, ds, "transport")
 	}
-}
-
-// RecordInvalidResponse は、呼び出し側が使えなかった応答を、理由 invalid_response の失敗として計上します。
-func (c *client) RecordInvalidResponse(ctx context.Context, downstream Downstream) {
-	c.metrics.RecordError(ctx, string(downstream), "invalid_response")
 }
