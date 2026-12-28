@@ -19,7 +19,7 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
-	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
+	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	rttestkit "go-boilerplate/internal/usecase/boundary/realtime/testkit"
@@ -42,10 +42,10 @@ import (
 )
 
 const (
-	detailPath       = "/v1/users/123e4567-e89b-12d3-a456-426614174000"
-	withdrawnSubject = "subject-withdrawn"
-	otherSubject     = "subject-other"
-	inquiryFeed      = rt.StreamID("inquiry-feed")
+	detailPath  = "/v1/users/123e4567-e89b-12d3-a456-426614174000"
+	inquiryFeed = rt.StreamID("inquiry-feed")
+	// sharedSubject は、違う issuer が別々の利用者に付けた、同じ sub です。
+	sharedSubject = "shared-sub"
 )
 
 // withdrawalTicketStore は、無効化の失敗と保存の待ち合わせを起こせる store です。無効化した stream も記録します。
@@ -453,16 +453,17 @@ func newWithdrawalFixture(t *testing.T, invalidateFailures, notifyFailures int) 
 		},
 	).AnyTimes()
 	sequences := mock_realtime.NewMockSequenceAllocator(ctrl)
-	sequences.EXPECT().Current(gomock.Any(), conversation).Return(rt.Sequence(0), false, nil).AnyTimes()
-	subjects := mock_auth.NewMockSubjectFinder(ctrl)
-	subjects.EXPECT().FindSubjectsByUserID(gomock.Any(), target).Return([]string{withdrawnSubject}, nil).AnyTimes()
+	sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(0), false, nil).AnyTimes()
+	authorizer := mock_authz.NewMockAuthorizer(ctrl)
+	authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	notifier := &flakyNotifier{RevocationNotifier: fanoutToRegistry{registry: f.registry}, failures: notifyFailures}
 
 	w.inquiries = inquiry.New(inquiry.Deps{
-		Clock: f.clk, Repo: inquiries, UserRepo: accounts, Sequences: sequences, Tickets: f.issuer, Tracer: tf,
+		Clock: f.clk, Repo: inquiries, UserRepo: accounts, Sequences: sequences, Tickets: f.issuer,
+		Authorizer: authorizer, Tracer: tf,
 	})
 	w.usecase = withdrawal.New(w.users, w.archive,
-		inquiry.NewRevocation(inquiries, subjects, ucrealtime.NewAccessRevoker(tickets, notifier, f.clk, tf), tf),
+		inquiry.NewRevocation(inquiries, ucrealtime.NewAccessRevoker(tickets, notifier, f.clk, tf), tf),
 		logging.NewTestLogger(t), tf)
 
 	return w
@@ -504,11 +505,33 @@ func (f *withdrawalFixture) deliverWithdrawn(t *testing.T) error {
 	})
 }
 
-// open は、subject の ticket で destination へ繋ぎ、最初の event まで読みます。使った接続先も返します。
-func (f *withdrawalFixture) open(t *testing.T, subject string, destination rt.StreamID) (*sseClient, string) {
+// issueTo は、userID の利用者として発券のユースケースを呼び、destination の ticket の生値を返します。
+// 利用者ごとに issuer を分け、sub はどの利用者も sharedSubject にします。
+func (f *withdrawalFixture) issueTo(t *testing.T, userID uuid.UUID, destination rt.StreamID) string {
 	t.Helper()
 
-	path := f.path(destination, f.issueFor(t, subject, destination))
+	if destination == f.conversation {
+		view, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{UserID: userID})
+		require.NoError(t, err)
+
+		return view.Ticket
+	}
+
+	authn, err := authbd.New(sharedSubject, "https://"+userID.String()+".example.com", nil, nil)
+	require.NoError(t, err)
+	authn, err = authn.WithUserID(userID)
+	require.NoError(t, err)
+	view, err := f.inquiries.IssueFeedTicket(context.Background(), authn)
+	require.NoError(t, err)
+
+	return view.Ticket
+}
+
+// open は、userID の ticket で destination へ繋ぎ、最初の event まで読みます。使った接続先も返します。
+func (f *withdrawalFixture) open(t *testing.T, userID uuid.UUID, destination rt.StreamID) (*sseClient, string) {
+	t.Helper()
+
+	path := f.path(destination, f.issueTo(t, userID, destination))
 	c, res := connectSSE(t, f.srv, path)
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	require.Equal(t, "1", c.next().id)
@@ -559,18 +582,22 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 
 			f := newWithdrawalFixture(t, 0, 0)
 			f.expectWithdrawal()
-			thread, threadPath := f.open(t, withdrawnSubject, f.conversation)
-			feed, feedPath := f.open(t, withdrawnSubject, inquiryFeed)
-			other, _ := f.open(t, otherSubject, inquiryFeed)
+			thread, threadPath := f.open(t, f.target, f.conversation)
+			feed, feedPath := f.open(t, f.target, inquiryFeed)
+			otherID := uuidtestkit.NewTestFromSalt(t, "other")
+			other, otherPath := f.open(t, otherID, inquiryFeed)
 
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, operator(f)))
 
 			f.assertStopped(t, thread, threadPath)
 			f.assertStopped(t, feed, feedPath)
 			f.assertAlive(t, other, inquiryFeed)
+			_, res := connectSSE(t, f.srv, otherPath)
+			assert.Equal(t, http.StatusOK, res.StatusCode)
+			f.open(t, otherID, inquiryFeed)
 		}
 
-		t.Run("本人の退会で、本人の会話とfeedの接続だけが閉じ、同じticketは401になる", func(t *testing.T) {
+		t.Run("本人の退会で、本人の会話とfeedの接続だけが閉じ、同じticketは401になり、同じsubの別人は購読を続けられる", func(t *testing.T) {
 			t.Parallel()
 			withdrawn(t, func(f *withdrawalFixture) uuid.UUID { return f.target })
 		})
@@ -603,9 +630,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			)
 			go func() {
 				defer close(done)
-				view, issueErr = f.inquiries.IssueStreamTicket(ctx, inquiry.IssueStreamTicketParams{
-					UserID: f.target, Subject: withdrawnSubject,
-				})
+				view, issueErr = f.inquiries.IssueStreamTicket(ctx, inquiry.IssueStreamTicketParams{UserID: f.target})
 			}()
 
 			select {
@@ -637,9 +662,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
 
 			f.hasThread.Store(true)
-			_, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
-				UserID: f.target, Subject: withdrawnSubject,
-			})
+			_, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{UserID: f.target})
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 			assert.Zero(t, f.tickets.Len())
@@ -651,7 +674,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			f := newWithdrawalFixture(t, 2, 0)
 			f.expectWithdrawal()
 			f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("path", nil)
-			c, path := f.open(t, withdrawnSubject, f.conversation)
+			c, path := f.open(t, f.target, f.conversation)
 
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
 			f.assertAlive(t, c, f.conversation)
@@ -666,7 +689,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			f := newWithdrawalFixture(t, 0, 2)
 			f.expectWithdrawal()
 			f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("path", nil)
-			c, path := f.open(t, withdrawnSubject, f.conversation)
+			c, path := f.open(t, f.target, f.conversation)
 
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
 			f.assertRefused(t, path)
@@ -684,7 +707,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 				f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("", apperror.ErrUnavailable),
 				f.archive.EXPECT().ArchiveWithdrawal(gomock.Any(), gomock.Any()).Return("path", nil),
 			)
-			c, path := f.open(t, withdrawnSubject, f.conversation)
+			c, path := f.open(t, f.target, f.conversation)
 
 			require.ErrorIs(t, f.deliverWithdrawn(t), apperror.ErrUnavailable)
 			f.assertStopped(t, c, path)
@@ -703,7 +726,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 
 			f := newWithdrawalFixture(t, 0, 0)
 			f.users.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), f.target).Return(apperror.ErrConflict)
-			c, path := f.open(t, withdrawnSubject, f.conversation)
+			c, path := f.open(t, f.target, f.conversation)
 
 			require.Equal(t, http.StatusConflict, f.withdraw(t, f.target))
 

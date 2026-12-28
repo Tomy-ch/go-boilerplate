@@ -85,7 +85,6 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			assert.Equal(t, "stream-id", response.StreamId)
 			assert.Equal(t, expiresAt, response.ExpiresAt)
 			assert.Equal(t, userID, captured.UserID)
-			assert.Equal(t, "user-john-doe", captured.Subject)
 		})
 	})
 
