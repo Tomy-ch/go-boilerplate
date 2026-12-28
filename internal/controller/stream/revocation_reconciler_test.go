@@ -211,7 +211,7 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 			assert.Equal(t, closeReasonCanceled, conn.reason)
 		})
 
-		t.Run("照合の間に登録された同じ組の接続は、古い結果では閉じない", func(t *testing.T) {
+		t.Run("照合を始めた後に登録された接続は、同じ組でも対象にしない", func(t *testing.T) {
 			t.Parallel()
 
 			r, reg, checker := newReconcilerForTest(t)
@@ -222,7 +222,7 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 				_ context.Context, _ []ucrealtime.RevocationTarget,
 				settle func(ucrealtime.RevocationTarget, ucrealtime.RevocationStatus),
 			) error {
-				added = openConn(t, reg, "subject-1", "stream-1", grantIssuedAt.Add(time.Nanosecond))
+				added = openConn(t, reg, "subject-1", "stream-1", grantIssuedAt)
 				settle(target, revoked)
 
 				return nil
@@ -254,6 +254,9 @@ func TestRevocationReconciler_Reconcile(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				require.True(t, conn.closed())
 				assert.Equal(t, closeReasonRevoked, conn.reason)
+				got, ok := conn.takeControl()
+				require.True(t, ok)
+				assert.Equal(t, "STOP", string(got.Action))
 			})
 		})
 	})

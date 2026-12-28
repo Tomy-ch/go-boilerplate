@@ -11,7 +11,7 @@ const (
 	// revocationSettleDelay は、受信先を作ってから、作った直後の通知の欠落を拾う照合までの時間です。
 	// 受信先の属性が効くまでの最大 60 秒より長く取ります（docs/design/realtime-delivery.md §2.5）。
 	revocationSettleDelay = 90 * time.Second
-	// revocationCheckTimeout は、1 回の照合の上限です。1 件の読み取りの上限（dynamodbclient.CallTimeout）より長く取り、
+	// revocationCheckTimeout は、1 回の照合に渡す期限です。1 件の読み取りの上限（dynamodbclient.CallTimeout）より長く取り、
 	// 遅い読み取りも 1 回の中で終われるようにします。
 	revocationCheckTimeout = 30 * time.Second
 )
@@ -42,7 +42,7 @@ func (r *revocationRecheck) receivingEndRecreated() {
 }
 
 // run は、受信先を作り直した直後と、作って revocationSettleDelay が過ぎた後に、開いている接続を照合します。
-// 照合が終わらなければ、残りを retryDelay の後にやり直します。作り直しの合図は、同時に来たほかの予定より優先します。
+// 照合が終わらなければ、残りを retryDelay の後にやり直します。作り直しの合図は、同時に来た 90 秒の予定より優先します。
 // ctx 完了で返ります。
 func (r *revocationRecheck) run(ctx context.Context) {
 	settled := time.NewTimer(revocationSettleDelay)
@@ -53,22 +53,30 @@ func (r *revocationRecheck) run(ctx context.Context) {
 	retry.Stop()
 
 	for {
+		begin := false
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.recreated:
 			settled.Reset(revocationSettleDelay)
-			r.reconciler.Begin()
+
+			begin = true
 		case <-settled.C:
 			if len(r.recreated) > 0 {
 				continue
 			}
 
-			r.reconciler.Begin()
+			begin = true
 		case <-retry.C:
-			if len(r.recreated) > 0 {
-				continue
-			}
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		if begin {
+			r.reconciler.Begin()
 		}
 
 		if r.reconcile(ctx) {

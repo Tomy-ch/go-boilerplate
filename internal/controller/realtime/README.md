@@ -53,7 +53,8 @@
 | `ctx` done | return `nil` | checked at loop top, after an error, and by the sleeper |
 
 - **Missed revocations** are checked right after a successful re-provision, and once more 90 s after the
-  receiving end was created — at startup too. A check that fails is retried `ErrorBackoff` after it
+  receiving end was created — at startup too. A re-provision during a check is taken up when that check
+  ends, and the 90 s count from there. A check that fails is retried `ErrorBackoff` after it
   ended ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
 - **Coalescing** is per batch: wakeups for the same stream collapse to the highest sequence, because
   each one only says "re-read after your cursor". Coalescing *across* batches is the registry's, not the

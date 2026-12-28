@@ -223,24 +223,27 @@ func Test_revocationRecheck_run(t *testing.T) {
 		t.Run("照合の途中で 90 秒の予定と作り直しが重なったら、作り直しの照合だけを行う", func(t *testing.T) {
 			t.Parallel()
 
-			synctest.Test(t, func(t *testing.T) {
-				r, reconciler, _ := newRecheckForTest(t)
-				checks := newCheckRecord(reconciler)
-				checks.during = func(context.Context) {
-					checks.during = nil
-					time.Sleep(100 * time.Second)
-				}
-				r.receivingEndRecreated()
-				go r.run(t.Context())
+			// 重なった 2 つのどちらが先に選ばれるかは select の無作為な選択で決まるので、両方を通るまで繰り返す。
+			for range 20 {
+				synctest.Test(t, func(t *testing.T) {
+					r, reconciler, _ := newRecheckForTest(t)
+					checks := newCheckRecord(reconciler)
+					checks.during = func(context.Context) {
+						checks.during = nil
+						time.Sleep(100 * time.Second)
+					}
+					r.receivingEndRecreated()
+					go r.run(t.Context())
 
-				time.Sleep(95 * time.Second)
-				r.receivingEndRecreated()
-				time.Sleep(time.Hour)
+					time.Sleep(95 * time.Second)
+					r.receivingEndRecreated()
+					time.Sleep(time.Hour)
 
-				assert.Equal(t, []string{
-					"begin@0s", "reconcile@0s", "begin@1m40s", "reconcile@1m40s", "begin@3m10s", "reconcile@3m10s",
-				}, checks.list())
-			})
+					assert.Equal(t, []string{
+						"begin@0s", "reconcile@0s", "begin@1m40s", "reconcile@1m40s", "begin@3m10s", "reconcile@3m10s",
+					}, checks.list())
+				})
+			}
 		})
 
 		t.Run("照合の途中でも、停止すれば返る", func(t *testing.T) {
