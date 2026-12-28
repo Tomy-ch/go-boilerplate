@@ -64,6 +64,38 @@ func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return row.ID
 }
 
+func newID(t *testing.T) uuid.UUID {
+	t.Helper()
+
+	id, err := uuid.New()
+	require.NoError(t, err)
+	return id
+}
+
+// requireCartUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+func requireCartUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(t.Context(), db))
+	res, err := q.Cart.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_cart")).
+		Where(q.Cart.ID.Eq(id)).
+		Delete()
+	require.NoError(t, err)
+	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+}
+
+// requireItemUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+func requireItemUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(t.Context(), db))
+	res, err := q.CartItem.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_item")).
+		Where(q.CartItem.ID.Eq(id)).
+		Delete()
+	require.NoError(t, err)
+	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+}
+
 func TestInsertCart(t *testing.T) {
 	t.Parallel()
 
@@ -78,14 +110,16 @@ func TestInsertCart(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				userID := mustParse(t, seedUserID)
+				wantID := newID(t)
 
 				got := InsertCart(ctx, t, testDB, Cart{
-					ID:        mustParse(t, cartID),
+					ID:        wantID,
 					UserID:    &userID,
 					ExpiresAt: time.Date(2099, time.May, 1, 0, 0, 0, 0, time.UTC),
 				})
 
-				assert.Equal(t, cartID, got.String())
+				requireCartUncommitted(t, testDB, got)
+				assert.Equal(t, wantID, got)
 				row := takeCart(ctx, t, testDB, got)
 				assert.Equal(t, &userID, row.UserID)
 				assert.Nil(t, row.SessionToken)
@@ -97,26 +131,30 @@ func TestInsertCart(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				row := takeCart(ctx, t, testDB, InsertCart(ctx, t, testDB, Cart{SessionToken: new("fixture-token")}))
+				got := InsertCart(ctx, t, testDB, Cart{SessionToken: new("fixture-token")})
 
+				requireCartUncommitted(t, testDB, got)
+				row := takeCart(ctx, t, testDB, got)
 				assert.Nil(t, row.UserID)
 				assert.Equal(t, new("fixture-token"), row.SessionToken)
 			})
 		})
 
-		t.Run("何も渡さなければ、ID から作ったトークンの、1 日後に切れるゲストのカートになる", func(t *testing.T) {
+		t.Run("何も渡さなければ、ID から作ったトークンの、24 時間後に切れるゲストのカートになる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				before := time.Now()
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
 
 				got := InsertCart(ctx, t, testDB, Cart{})
 
+				requireCartUncommitted(t, testDB, got)
 				assert.False(t, got.IsNil())
 				row := takeCart(ctx, t, testDB, got)
 				assert.Nil(t, row.UserID)
 				assert.Equal(t, new("session-"+got.String()), row.SessionToken)
-				assert.WithinRange(t, row.ExpiresAt, before.Add(24*time.Hour-time.Second), time.Now().Add(24*time.Hour+time.Second))
+				assert.True(t, now.Add(24*time.Hour).Equal(row.ExpiresAt))
 				assert.False(t, row.CreatedAt.IsZero())
 				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
 			})
@@ -138,18 +176,20 @@ func TestInsertCartItem(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := seededProductID(ctx, t, testDB)
+				wantID, wantCartID := newID(t), newID(t)
 
 				got := InsertCartItem(ctx, t, testDB, CartItem{
-					ID:        mustParse(t, itemID),
-					CartID:    InsertCart(ctx, t, testDB, Cart{ID: mustParse(t, cartID)}),
+					ID:        wantID,
+					CartID:    InsertCart(ctx, t, testDB, Cart{ID: wantCartID}),
 					ProductID: productID,
 					Quantity:  7,
 					AddedAt:   time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
 				})
 
-				assert.Equal(t, itemID, got.String())
+				requireItemUncommitted(t, testDB, got)
+				assert.Equal(t, wantID, got)
 				row := takeItem(ctx, t, testDB, got)
-				assert.Equal(t, cartID, row.CartID.String())
+				assert.Equal(t, wantCartID, row.CartID)
 				assert.Equal(t, productID, row.ProductID)
 				assert.Equal(t, int32(7), row.Quantity)
 				assert.Equal(t, time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC), row.AddedAt.UTC())
@@ -158,20 +198,23 @@ func TestInsertCartItem(t *testing.T) {
 			})
 		})
 
-		t.Run("ID・数量・追加日時を省くと、新しい ID で、数量は 1、追加日時は DB の既定値になる", func(t *testing.T) {
+		t.Run("ID・数量・追加日時を省くと、新しい ID で、数量は 1、追加日時はトランザクションの時刻になる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					CartID:    InsertCart(ctx, t, testDB, Cart{}),
 					ProductID: seededProductID(ctx, t, testDB),
 				})
 
+				requireItemUncommitted(t, testDB, got)
 				assert.False(t, got.IsNil())
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
-				assert.False(t, row.CreatedAt.IsZero())
-				assert.Equal(t, row.CreatedAt, row.AddedAt)
+				assert.True(t, now.Equal(row.AddedAt))
 			})
 		})
 	})
@@ -180,31 +223,24 @@ func TestInsertCartItem(t *testing.T) {
 func Test_completeCart(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("渡した項目は変えず、利用者のカートにトークンを足さない", func(t *testing.T) {
+		t.Run("利用者のカートには、トークンを足さず、省いた期限だけを埋める", func(t *testing.T) {
 			t.Parallel()
 
-			want := Cart{
-				ID:        mustParse(t, cartID),
-				UserID:    new(mustParse(t, seedUserID)),
-				ExpiresAt: time.Date(2099, time.May, 1, 0, 0, 0, 0, time.UTC),
-			}
+			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				c := Cart{ID: mustParse(t, cartID), UserID: new(mustParse(t, seedUserID))}
 
-			assert.Equal(t, want, completeCart(t, want))
-		})
+				got := completeCart(ctx, t, testDB, c)
 
-		t.Run("所有者もトークンも無ければ、ID から作ったトークンと、24 時間後の期限を入れる", func(t *testing.T) {
-			t.Parallel()
-
-			before := time.Now()
-
-			got := completeCart(t, Cart{ID: mustParse(t, cartID)})
-
-			assert.Nil(t, got.UserID)
-			assert.Equal(t, new("session-"+cartID), got.SessionToken)
-			assert.WithinRange(t, got.ExpiresAt, before.Add(24*time.Hour), time.Now().Add(24*time.Hour))
+				assert.Equal(t, Cart{ID: c.ID, UserID: c.UserID, ExpiresAt: now.Add(24 * time.Hour)}, got)
+			})
 		})
 	})
 }
@@ -212,28 +248,23 @@ func Test_completeCart(t *testing.T) {
 func Test_completeCartItem(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("渡した項目は変えない", func(t *testing.T) {
+		t.Run("省いた数量は 1、追加日時はトランザクションの時刻で埋める", func(t *testing.T) {
 			t.Parallel()
 
-			want := CartItem{
-				ID:       mustParse(t, itemID),
-				CartID:   mustParse(t, cartID),
-				Quantity: 7,
-				AddedAt:  time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
-			}
+			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
 
-			assert.Equal(t, want, completeCartItem(t, want))
-		})
+				got := completeCartItem(ctx, t, testDB, CartItem{ID: mustParse(t, itemID)})
 
-		t.Run("省いた数量は 1 にし、追加日時はゼロのままにする", func(t *testing.T) {
-			t.Parallel()
-
-			got := completeCartItem(t, CartItem{ID: mustParse(t, itemID)})
-
-			assert.Equal(t, CartItem{ID: mustParse(t, itemID), Quantity: 1}, got)
+				assert.Equal(t, CartItem{ID: mustParse(t, itemID), Quantity: 1, AddedAt: now}, got)
+			})
 		})
 	})
 }

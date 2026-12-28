@@ -1,4 +1,4 @@
-// Package purchasefixture は、購入の行を用意するテスト用の関数を提供します。
+// Package purchasefixture は、DB を使う試験が前提にする購入の行を作ります。
 package purchasefixture
 
 import (
@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
@@ -21,7 +22,7 @@ const (
 )
 
 type (
-	// Purchase は、用意する購入の項目です。省いた項目の値は InsertPurchase を参照してください。
+	// Purchase は、作る購入の列の値です。省いた項目の値は InsertPurchase を参照してください。
 	Purchase struct {
 		ID             uuid.UUID
 		Code           string
@@ -42,7 +43,7 @@ type (
 		UpdatedAt      time.Time
 	}
 
-	// PurchaseDetail は、用意する購入明細の項目です。省いた項目の値は InsertPurchaseDetail を参照してください。
+	// PurchaseDetail は、作る購入明細の列の値です。省いた項目の値は InsertPurchaseDetail を参照してください。
 	PurchaseDetail struct {
 		ID         uuid.UUID
 		PurchaseID uuid.UUID
@@ -52,18 +53,16 @@ type (
 	}
 )
 
-// InsertPurchase は、購入を 1 件挿入し、その ID を返します。
-// 省いた ID は新しい UUID、空の Code は ID から作った値、UserID と StatusID は seed の利用者と「未処理」になります。
-// 省いた OrderedAt・CreatedAt・UpdatedAt は DB の既定値になります。CreatedAt だけを渡すと、UpdatedAt も同じ値になります。
-// この 3 つは、渡すと挿入の後の別の文で書くので、渡すときは、ctx のトランザクションの中で呼んでください。
+// InsertPurchase は、購入を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
+// 空の Code は ID から作った値、省いた利用者と状態は seed の利用者と「未処理」になります。
+// 省いた OrderedAt・CreatedAt・UpdatedAt は、それぞれトランザクションの時刻になります。
 func InsertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Purchase) uuid.UUID {
 	t.Helper()
 
-	p = completePurchase(t, p)
+	p = completePurchase(ctx, t, db, p)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.insert_purchase")).
-		Omit(q.Purchase.OrderedAt, q.Purchase.CreatedAt, q.Purchase.UpdatedAt).
 		Create(&model.Purchase{
 			ID:             p.ID,
 			Code:           p.Code,
@@ -75,36 +74,20 @@ func InsertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 			TotalAmount:    p.TotalAmount,
 			DiscountAmount: p.DiscountAmount,
 			CouponID:       p.CouponID,
+			OrderedAt:      p.OrderedAt,
 			PaidAt:         p.PaidAt,
 			CanceledAt:     p.CanceledAt,
 			ShippedAt:      p.ShippedAt,
 			DeliveredAt:    p.DeliveredAt,
+			CreatedAt:      p.CreatedAt,
+			UpdatedAt:      p.UpdatedAt,
 		}))
-
-	if !p.OrderedAt.IsZero() {
-		_, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.set_ordered_at")).
-			Where(q.Purchase.ID.Eq(p.ID)).
-			UpdateSimple(q.Purchase.OrderedAt.Value(p.OrderedAt))
-		require.NoError(t, err)
-	}
-	if !p.CreatedAt.IsZero() {
-		_, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.set_created_at")).
-			Where(q.Purchase.ID.Eq(p.ID)).
-			UpdateSimple(q.Purchase.CreatedAt.Value(p.CreatedAt))
-		require.NoError(t, err)
-	}
-	if !p.UpdatedAt.IsZero() {
-		_, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.set_updated_at")).
-			Where(q.Purchase.ID.Eq(p.ID)).
-			UpdateSimple(q.Purchase.UpdatedAt.Value(p.UpdatedAt))
-		require.NoError(t, err)
-	}
 
 	return p.ID
 }
 
-// InsertPurchaseDetail は、購入明細を 1 件挿入し、その ID を返します。PurchaseID と ProductID は省けません。
-// 省いた ID は新しい UUID、0 の Quantity は 1、省いた UnitPrice は 0 になります。
+// InsertPurchaseDetail は、購入明細を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
+// PurchaseID と ProductID は省けません。0 の Quantity は 1 になり、UnitPrice は 0 もそのまま入れます。
 func InsertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseDriver, d PurchaseDetail) uuid.UUID {
 	t.Helper()
 
@@ -124,7 +107,7 @@ func InsertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseD
 	return d.ID
 }
 
-func completePurchase(t *testing.T, p Purchase) Purchase {
+func completePurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Purchase) Purchase {
 	t.Helper()
 
 	p.ID = orNew(t, p.ID)
@@ -137,8 +120,16 @@ func completePurchase(t *testing.T, p Purchase) Purchase {
 	if p.StatusID.IsNil() {
 		p.StatusID = parse(t, seedUnprocessedStatusID)
 	}
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
+	if p.OrderedAt.IsZero() {
+		p.OrderedAt = now
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
 	if p.UpdatedAt.IsZero() {
-		p.UpdatedAt = p.CreatedAt
+		p.UpdatedAt = now
 	}
 
 	return p

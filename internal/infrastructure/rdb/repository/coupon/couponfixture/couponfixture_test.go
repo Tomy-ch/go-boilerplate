@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	couponID    = "ee300000-0000-4000-8000-000000000001"
 	targetID    = "ee300000-0000-4000-8000-000000000002"
 	otherUserID = "a95a2dd3-2b37-4def-8041-23d2138faccc"
 )
@@ -41,6 +40,26 @@ func takeCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id 
 	return row
 }
 
+func newID(t *testing.T) uuid.UUID {
+	t.Helper()
+
+	id, err := uuid.New()
+	require.NoError(t, err)
+	return id
+}
+
+// requireUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+func requireUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(t.Context(), db))
+	res, err := q.Coupon.WithContext(driver.WithQueryName(t.Context(), "couponfixture.test_delete_committed_coupon")).
+		Where(q.Coupon.ID.Eq(id)).
+		Delete()
+	require.NoError(t, err)
+	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+}
+
 func TestInsertCoupon(t *testing.T) {
 	t.Parallel()
 
@@ -54,11 +73,12 @@ func TestInsertCoupon(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				wantID := newID(t)
 				rate, err := decimal.Parse("0.15")
 				require.NoError(t, err)
 
 				got := InsertCoupon(ctx, t, testDB, Coupon{
-					ID:            mustParse(t, couponID),
+					ID:            wantID,
 					UserID:        mustParse(t, otherUserID),
 					DiscountKind:  2,
 					DiscountValue: rate,
@@ -69,7 +89,8 @@ func TestInsertCoupon(t *testing.T) {
 					UsedAt:        new(time.Date(2026, time.May, 3, 0, 0, 0, 0, time.UTC)),
 				})
 
-				assert.Equal(t, couponID, got.String())
+				requireUncommitted(t, testDB, got)
+				assert.Equal(t, wantID, got)
 				row := takeCoupon(ctx, t, testDB, got)
 				assert.Equal(t, otherUserID, row.UserID.String())
 				assert.Equal(t, int16(2), row.DiscountKind)
@@ -83,14 +104,16 @@ func TestInsertCoupon(t *testing.T) {
 			})
 		})
 
-		t.Run("何も渡さなければ、seed の利用者の、全体に使える定額 1 の、30 日後に切れる未使用のクーポンになる", func(t *testing.T) {
+		t.Run("何も渡さなければ、seed の利用者の、全体に使える定額 1 の、720 時間後に切れる未使用のクーポンになる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				before := time.Now()
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
 
 				got := InsertCoupon(ctx, t, testDB, Coupon{})
 
+				requireUncommitted(t, testDB, got)
 				assert.False(t, got.IsNil())
 				row := takeCoupon(ctx, t, testDB, got)
 				assert.Equal(t, "550e8400-e29b-41d4-a716-446655440000", row.UserID.String())
@@ -98,8 +121,8 @@ func TestInsertCoupon(t *testing.T) {
 				assert.Equal(t, "1", row.DiscountValue.String())
 				assert.Equal(t, int16(1), row.ScopeKind)
 				assert.Nil(t, row.ScopeTargetID)
-				assert.WithinRange(t, row.IssuedAt, before.Add(-time.Second), time.Now().Add(time.Second))
-				assert.Equal(t, 30*24*time.Hour, row.ExpiresAt.Sub(row.IssuedAt))
+				assert.True(t, now.Equal(row.IssuedAt))
+				assert.True(t, now.Add(720*time.Hour).Equal(row.ExpiresAt))
 				assert.Nil(t, row.UsedAt)
 				assert.False(t, row.CreatedAt.IsZero())
 				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
@@ -111,52 +134,21 @@ func TestInsertCoupon(t *testing.T) {
 func Test_complete(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("渡した項目は変えない", func(t *testing.T) {
+		t.Run("発行日時を渡して期限を省くと、期限はその 720 時間後になる", func(t *testing.T) {
 			t.Parallel()
 
-			want := Coupon{
-				ID:            mustParse(t, couponID),
-				UserID:        mustParse(t, otherUserID),
-				DiscountKind:  2,
-				DiscountValue: decimal.FromInt(5),
-				ScopeKind:     3,
-				ScopeTargetID: new(mustParse(t, targetID)),
-				IssuedAt:      time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
-				ExpiresAt:     time.Date(2026, time.May, 2, 0, 0, 0, 0, time.UTC),
-				UsedAt:        new(time.Date(2026, time.May, 3, 0, 0, 0, 0, time.UTC)),
-			}
+			txm.WithinTx(func(ctx context.Context) {
+				got := complete(ctx, t, testDB, Coupon{IssuedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)})
 
-			assert.Equal(t, want, complete(t, want))
-		})
-
-		t.Run("発行日時を渡して期限を省くと、期限はその 720 時間後になり、ほかの項目も埋まる", func(t *testing.T) {
-			t.Parallel()
-
-			got := complete(t, Coupon{ID: mustParse(t, couponID), IssuedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)})
-
-			assert.Equal(t, Coupon{
-				ID:            mustParse(t, couponID),
-				UserID:        mustParse(t, "550e8400-e29b-41d4-a716-446655440000"),
-				DiscountKind:  1,
-				DiscountValue: decimal.FromInt(1),
-				ScopeKind:     1,
-				IssuedAt:      time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
-				ExpiresAt:     time.Date(2026, time.May, 31, 0, 0, 0, 0, time.UTC),
-			}, got)
-		})
-
-		t.Run("発行日時を省くと、呼び出した時刻になる", func(t *testing.T) {
-			t.Parallel()
-
-			before := time.Now()
-
-			got := complete(t, Coupon{})
-
-			assert.False(t, got.ID.IsNil())
-			assert.WithinRange(t, got.IssuedAt, before, time.Now())
+				assert.Equal(t, time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC), got.IssuedAt)
+				assert.Equal(t, time.Date(2026, time.May, 31, 0, 0, 0, 0, time.UTC), got.ExpiresAt)
+			})
 		})
 	})
 }

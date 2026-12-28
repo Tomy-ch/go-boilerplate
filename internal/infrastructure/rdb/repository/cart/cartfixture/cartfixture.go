@@ -1,4 +1,4 @@
-// Package cartfixture は、カートの行を用意するテスト用の関数を提供します。
+// Package cartfixture は、DB を使う試験が前提にするカートの行を作ります。
 package cartfixture
 
 import (
@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 const defaultLifetime = 24 * time.Hour
 
 type (
-	// Cart は、用意するカートの項目です。省いた項目の値は InsertCart を参照してください。
+	// Cart は、作るカートの列の値です。省いた項目の値は InsertCart を参照してください。
 	Cart struct {
 		ID           uuid.UUID
 		UserID       *uuid.UUID
@@ -25,7 +26,7 @@ type (
 		ExpiresAt    time.Time
 	}
 
-	// CartItem は、用意するカート明細の項目です。省いた項目の値は InsertCartItem を参照してください。
+	// CartItem は、作るカート明細の列の値です。省いた項目の値は InsertCartItem を参照してください。
 	CartItem struct {
 		ID        uuid.UUID
 		CartID    uuid.UUID
@@ -35,13 +36,13 @@ type (
 	}
 )
 
-// InsertCart は、明細の無いカートを 1 件挿入し、その ID を返します。
-// 省いた ID は新しい UUID、ExpiresAt は呼び出した時刻の 24 時間後になります。
+// InsertCart は、明細の無いカートを 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
 // UserID と SessionToken の両方を省くと、ID から作ったトークンを持つゲストのカートになります。
+// 省いた ExpiresAt は、トランザクションの時刻の 24 時間後になります。
 func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) uuid.UUID {
 	t.Helper()
 
-	c = completeCart(t, c)
+	c = completeCart(ctx, t, db, c)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart")).
@@ -56,35 +57,28 @@ func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c C
 	return c.ID
 }
 
-// InsertCartItem は、カート明細を 1 件挿入し、その ID を返します。CartID と ProductID は省けません。
-// 省いた ID は新しい UUID、0 の Quantity は 1、省いた AddedAt は DB の既定値になります。
-// 渡した AddedAt は挿入の後の別の文で書くので、渡すときは、ctx のトランザクションの中で呼んでください。
+// InsertCartItem は、カート明細を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
+// CartID と ProductID は省けません。0 の Quantity は 1、省いた AddedAt はトランザクションの時刻になります。
 func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, i CartItem) uuid.UUID {
 	t.Helper()
 
-	i = completeCartItem(t, i)
+	i = completeCartItem(ctx, t, db, i)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart_item")).
-		Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+		Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
 		Create(&model.CartItem{
 			ID:        i.ID,
 			CartID:    i.CartID,
 			ProductID: i.ProductID,
 			Quantity:  i.Quantity,
+			AddedAt:   i.AddedAt,
 		}))
-
-	if !i.AddedAt.IsZero() {
-		_, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.set_added_at")).
-			Where(q.CartItem.ID.Eq(i.ID)).
-			UpdateSimple(q.CartItem.AddedAt.Value(i.AddedAt))
-		require.NoError(t, err)
-	}
 
 	return i.ID
 }
 
-func completeCart(t *testing.T, c Cart) Cart {
+func completeCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) Cart {
 	t.Helper()
 
 	c.ID = orNew(t, c.ID)
@@ -92,18 +86,25 @@ func completeCart(t *testing.T, c Cart) Cart {
 		c.SessionToken = new("session-" + c.ID.String())
 	}
 	if c.ExpiresAt.IsZero() {
-		c.ExpiresAt = time.Now().Add(defaultLifetime)
+		now, err := testkit.TransactionTime(ctx, db)
+		require.NoError(t, err)
+		c.ExpiresAt = now.Add(defaultLifetime)
 	}
 
 	return c
 }
 
-func completeCartItem(t *testing.T, i CartItem) CartItem {
+func completeCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, i CartItem) CartItem {
 	t.Helper()
 
 	i.ID = orNew(t, i.ID)
 	if i.Quantity == 0 {
 		i.Quantity = 1
+	}
+	if i.AddedAt.IsZero() {
+		now, err := testkit.TransactionTime(ctx, db)
+		require.NoError(t, err)
+		i.AddedAt = now
 	}
 
 	return i

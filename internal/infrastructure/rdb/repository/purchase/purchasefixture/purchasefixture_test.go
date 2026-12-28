@@ -76,12 +76,36 @@ func seededCouponID(ctx context.Context, t *testing.T, db driver.DatabaseDriver)
 	return row.ID
 }
 
-// databaseDefaultTime は、部品からは渡せない明細の created_at に入る、ctx のトランザクションでの DB の既定の時刻を返します。
-func databaseDefaultTime(ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID uuid.UUID) time.Time {
+func newID(t *testing.T) uuid.UUID {
 	t.Helper()
 
-	id := InsertPurchaseDetail(ctx, t, db, PurchaseDetail{PurchaseID: purchaseID, ProductID: seededProductID(ctx, t, db)})
-	return takeDetail(ctx, t, db, id).CreatedAt.UTC()
+	id, err := uuid.New()
+	require.NoError(t, err)
+	return id
+}
+
+// requirePurchaseUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+func requirePurchaseUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(t.Context(), db))
+	res, err := q.Purchase.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_purchase")).
+		Where(q.Purchase.ID.Eq(id)).
+		Delete()
+	require.NoError(t, err)
+	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+}
+
+// requireDetailUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+func requireDetailUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(t.Context(), db))
+	res, err := q.PurchaseDetail.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_detail")).
+		Where(q.PurchaseDetail.ID.Eq(id)).
+		Delete()
+	require.NoError(t, err)
+	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
 }
 
 func TestInsertPurchase(t *testing.T) {
@@ -98,9 +122,10 @@ func TestInsertPurchase(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				couponID := seededCouponID(ctx, t, testDB)
+				wantID := newID(t)
 
 				got := InsertPurchase(ctx, t, testDB, Purchase{
-					ID:             parse(t, purchaseID),
+					ID:             wantID,
 					Code:           "fixture-code",
 					UserID:         parse(t, otherUserID),
 					StatusID:       parse(t, canceledStatus),
@@ -119,9 +144,10 @@ func TestInsertPurchase(t *testing.T) {
 					UpdatedAt:      time.Date(2026, time.May, 7, 0, 0, 0, 0, time.UTC),
 				})
 
-				assert.Equal(t, purchaseID, got.String())
+				requirePurchaseUncommitted(t, testDB, got)
+				assert.Equal(t, wantID, got)
 				assert.Equal(t, &model.Purchase{
-					ID:             parse(t, purchaseID),
+					ID:             wantID,
 					Code:           "fixture-code",
 					UserID:         parse(t, otherUserID),
 					StatusID:       parse(t, canceledStatus),
@@ -142,38 +168,26 @@ func TestInsertPurchase(t *testing.T) {
 			})
 		})
 
-		t.Run("何も渡さなければ、seed の利用者の未処理の購入になり、日時は DB の既定値になる", func(t *testing.T) {
+		t.Run("何も渡さなければ、seed の利用者の未処理の購入になり、日時はトランザクションの時刻になる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				got := InsertPurchase(ctx, t, testDB, Purchase{})
 
+				requirePurchaseUncommitted(t, testDB, got)
 				assert.False(t, got.IsNil())
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
 				row := takePurchase(ctx, t, testDB, got)
-				defaultTime := databaseDefaultTime(ctx, t, testDB, got)
 				assert.Equal(t, &model.Purchase{
 					ID:        got,
 					Code:      generatedPrefix + got.String(),
 					UserID:    parse(t, "550e8400-e29b-41d4-a716-446655440000"),
 					StatusID:  parse(t, "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"),
-					OrderedAt: defaultTime,
-					CreatedAt: defaultTime,
-					UpdatedAt: defaultTime,
+					OrderedAt: now.UTC(),
+					CreatedAt: now.UTC(),
+					UpdatedAt: now.UTC(),
 				}, row)
-			})
-		})
-
-		t.Run("CreatedAt だけを渡すと、UpdatedAt も同じ値になり、OrderedAt は DB の既定値のままになる", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
-
-				row := takePurchase(ctx, t, testDB, InsertPurchase(ctx, t, testDB, Purchase{CreatedAt: createdAt}))
-
-				assert.Equal(t, createdAt, row.CreatedAt)
-				assert.Equal(t, createdAt, row.UpdatedAt)
-				assert.Equal(t, databaseDefaultTime(ctx, t, testDB, row.ID), row.OrderedAt)
 			})
 		})
 	})
@@ -193,20 +207,22 @@ func TestInsertPurchaseDetail(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := seededProductID(ctx, t, testDB)
+				wantID, wantPurchaseID := newID(t), newID(t)
 				unitPrice, err := decimal.Parse("12.345")
 				require.NoError(t, err)
 
 				got := InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
-					ID:         parse(t, detailID),
-					PurchaseID: InsertPurchase(ctx, t, testDB, Purchase{ID: parse(t, purchaseID)}),
+					ID:         wantID,
+					PurchaseID: InsertPurchase(ctx, t, testDB, Purchase{ID: wantPurchaseID}),
 					ProductID:  productID,
 					Quantity:   7,
 					UnitPrice:  unitPrice,
 				})
 
-				assert.Equal(t, detailID, got.String())
+				requireDetailUncommitted(t, testDB, got)
+				assert.Equal(t, wantID, got)
 				row := takeDetail(ctx, t, testDB, got)
-				assert.Equal(t, purchaseID, row.PurchaseID.String())
+				assert.Equal(t, wantPurchaseID, row.PurchaseID)
 				assert.Equal(t, productID, row.ProductID)
 				assert.Equal(t, int32(7), row.Quantity)
 				assert.Equal(t, "12.345", row.UnitPrice.String())
@@ -222,6 +238,7 @@ func TestInsertPurchaseDetail(t *testing.T) {
 					ProductID:  seededProductID(ctx, t, testDB),
 				})
 
+				requireDetailUncommitted(t, testDB, got)
 				assert.False(t, got.IsNil())
 				row := takeDetail(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
@@ -236,48 +253,26 @@ func TestInsertPurchaseDetail(t *testing.T) {
 func Test_completePurchase(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("渡した項目は変えない", func(t *testing.T) {
+		t.Run("作成日時だけを渡すと、注文日時と更新日時だけをトランザクションの時刻で埋める", func(t *testing.T) {
 			t.Parallel()
 
-			want := Purchase{
-				ID:        parse(t, purchaseID),
-				Code:      "fixture-code",
-				UserID:    parse(t, otherUserID),
-				StatusID:  parse(t, canceledStatus),
-				OrderedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
-				CreatedAt: time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC),
-				UpdatedAt: time.Date(2026, time.May, 7, 0, 0, 0, 0, time.UTC),
-			}
+			txm.WithinTx(func(ctx context.Context) {
+				createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
 
-			assert.Equal(t, want, completePurchase(t, want))
-		})
+				got := completePurchase(ctx, t, testDB, Purchase{CreatedAt: createdAt})
 
-		t.Run("省いた識別子とコードを埋め、金額と日時はゼロのままにする", func(t *testing.T) {
-			t.Parallel()
-
-			got := completePurchase(t, Purchase{ID: parse(t, purchaseID)})
-
-			assert.Equal(t, Purchase{
-				ID:       parse(t, purchaseID),
-				Code:     generatedPrefix + purchaseID,
-				UserID:   parse(t, "550e8400-e29b-41d4-a716-446655440000"),
-				StatusID: parse(t, "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"),
-			}, got)
-		})
-
-		t.Run("CreatedAt だけがあれば、UpdatedAt に同じ値を入れる", func(t *testing.T) {
-			t.Parallel()
-
-			createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
-
-			got := completePurchase(t, Purchase{CreatedAt: createdAt})
-
-			assert.Equal(t, createdAt, got.CreatedAt)
-			assert.Equal(t, createdAt, got.UpdatedAt)
-			assert.True(t, got.OrderedAt.IsZero())
+				assert.Equal(t, createdAt, got.CreatedAt)
+				assert.Equal(t, now, got.OrderedAt)
+				assert.Equal(t, now, got.UpdatedAt)
+			})
 		})
 	})
 }
