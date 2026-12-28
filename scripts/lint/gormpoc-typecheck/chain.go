@@ -250,7 +250,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && (c.exists(e) || c.product && c.inSubquery(e)) {
 		return
 	}
 	call, s := c.columnCall(e)

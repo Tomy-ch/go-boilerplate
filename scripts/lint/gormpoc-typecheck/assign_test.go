@@ -127,3 +127,35 @@ func Test_checker_setSubquery(t *testing.T) {
 		t.Run("DAO の操作でない副問い合わせ", produces(set("q.Outbox.Status", "nil"), "position"))
 	})
 }
+
+func Test_checker_inSubquery(t *testing.T) {
+	t.Parallel()
+
+	const from = "o.WithContext(ctx).Select(o.ID)"
+	const old = from + ".Where(o.CreatedAt.Lt(t))"
+	in := func(columns, query string) string {
+		return "o := q.Outbox.As(\"o\")\n_, " + outbox("Where("+columns+".In("+query+")).Delete()")
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ表の別名から、件数を限って選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Order(o.CreatedAt).Limit(3)"), ""))
+		t.Run("選んだ行をロックする副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
+			old+`.Order(o.ID).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}})`), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 列", produces(in("q.Outbox.Columns(q.Outbox.ID, q.Outbox.Status)", old), "position"))
+		t.Run("別の表の Columns", produces(in("q.RealtimeStreamSequence.Columns(q.Outbox.ID)", old), "table"))
+		t.Run("Where の無い副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", from), "empty"))
+		t.Run("型の違う列", produces(in("q.Outbox.Columns(q.Outbox.Status)", old), "col-type"))
+		t.Run("NULL になり得る列を選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.Status)",
+			"o.WithContext(ctx).Select(o.LastError).Where(o.ID.Eq(1))"), "nil"))
+		t.Run("外側と同じ名前の表", produces("_, "+outbox("Where(q.Outbox.Columns(q.Outbox.ID).In("+
+			"q.Outbox.WithContext(ctx).Select(q.Outbox.ID).Where(q.Outbox.ID.Eq(1)))).Delete()"), "alias"))
+		t.Run("DAO の操作でない副問い合わせ", produces("_, "+outbox("Where(q.Outbox.Columns(q.Outbox.ID).In(nil)).Delete()"), "position"))
+	})
+}
