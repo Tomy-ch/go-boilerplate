@@ -24,7 +24,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// namedFunc は、完全名の末尾の関数名だけを取り出します。クロージャの完全名の前半は、インライン化で変わるためです。
+// namedFunc は、クロージャに付く .funcN を除いた関数名を取り出します。
 var namedFunc = regexp.MustCompile(`(\w+)(?:\.func\d+)*$`)
 
 func TestRegisterHTTPServerHooks(t *testing.T) {
@@ -398,7 +398,6 @@ func freePort(t *testing.T) int {
 	return tcpAddr.Port
 }
 
-// newCallerLogger は、Logger と、出たログを caller のファイルと関数つきで、出た順に返す関数を返します。
 func newCallerLogger(t *testing.T) (logging.Logger, func() []string) {
 	t.Helper()
 	logger, logs := logging.NewObservedTestLoggerWithCaller(t)

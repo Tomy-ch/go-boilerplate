@@ -239,7 +239,6 @@ func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
 	return ln
 }
 
-// newCallerHooksIn は、参加者がゼロの依存と、出たログを [newCallerLogger] の形で返す関数を返します。
 func newCallerHooksIn(t *testing.T) (HTTPServerHooksIn, func() []string) {
 	t.Helper()
 
