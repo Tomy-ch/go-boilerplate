@@ -607,6 +607,11 @@ func inspectPushHosts(r runner) error {
 // hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返す。
 // 失敗の文に destination を入れない。資格情報を含むことがある。
 func hostOf(r runner, destination string) (string, error) {
+	// <名前>::<宛先> の形では、git は名前の付いた別のコマンドに接続を任せるので、接続先は分からない。
+	if helper, _, found := strings.Cut(destination, "::"); found && !strings.Contains(helper, "/") {
+		return "", errHostUnreadable
+	}
+
 	if !strings.Contains(destination, "://") {
 		login, _, found := strings.Cut(destination, ":")
 		if !found || strings.Contains(login, "/") {
@@ -642,7 +647,7 @@ func hostOf(r runner, destination string) (string, error) {
 }
 
 // sshHostOf は、login（ホストか、ユーザー名@ホスト）へつなぐときに、ssh の設定が決めるホストを返す。
-// 設定を読むだけで、接続はしない。
+// 接続はしない。
 func sshHostOf(r runner, login, port string) (string, error) {
 	args := []string{"-G"}
 	if port != "" {

@@ -1756,11 +1756,13 @@ func Test_hostOf(t *testing.T) {
 			assert.NotContains(t, err.Error(), "dummy-")
 		})
 
-		t.Run("接続先の分からない形なら失敗する", func(t *testing.T) {
+		t.Run("接続を別のコマンドに任せる形なら、名前が ssh の別名と同じでも失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := hostOf(r, "https::https://github.example.com/example-org/example-api.git")
+			require.ErrorIs(t, err, errHostUnreadable)
 
+			_, err = hostOf(r, "work::github.example.com/example-org/example-api.git")
 			require.ErrorIs(t, err, errHostUnreadable)
 		})
 	})
@@ -1779,10 +1781,20 @@ func Test_sshHostOf(t *testing.T) {
 				"ssh -G -p 443 -- git@work": "canonicalizehostname false\nhostname github.com\n",
 			}}
 
-			host, err := sshHostOf(f.runner(), "git@work", "443")
+			var got []string
+
+			r := f.runner()
+			r.output = func(name string, args ...string) (string, error) {
+				got = args
+
+				return f.output(name, args...)
+			}
+
+			host, err := sshHostOf(r, "git@work", "443")
 
 			require.NoError(t, err)
 			assert.Equal(t, "github.com", host)
+			assert.Equal(t, []string{"-G", "-p", "443", "--", "git@work"}, got)
 		})
 	})
 
