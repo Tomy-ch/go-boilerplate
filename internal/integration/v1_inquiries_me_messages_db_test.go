@@ -67,6 +67,10 @@ const failOnceOnCompleteSQL = failOnceSQL + `
 CREATE TRIGGER fail_once AFTER UPDATE ON idempotency_keys
 FOR EACH ROW WHEN (NEW.status = 'completed') EXECUTE FUNCTION fail_once();`
 
+const failOnceOnCommitSQL = failOnceSQL + `
+CREATE CONSTRAINT TRIGGER fail_once AFTER UPDATE ON idempotency_keys DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW WHEN (NEW.status = 'completed') EXECUTE FUNCTION fail_once();`
+
 const dbTestTimeout = 30 * time.Second
 
 type postingEnv struct {
@@ -577,6 +581,30 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			}, env.takeStatements(t))
 			env.assertWrittenBy(t, env.requireAttempts(t, "aborted", "committed"))
 			env.assertPosted(t, raw, 1, 1)
+			env.assertNoSecrets(t)
+		})
+
+		t.Run("COMMITで直列化の失敗が起きると、最初からやり直し、確定した試行の結果を返す", func(t *testing.T) {
+			t.Parallel()
+			env := newPostingEnv(t)
+			env.exec(t, failOnceOnCommitSQL)
+
+			status, first := env.post(t)
+
+			require.Equal(t, http.StatusCreated, status, first)
+			assert.Equal(t, [][]string{
+				untilFirstEmit("InsertOutbox", "CompleteIdempotencyKey", "commit!"),
+				untilFirstEmit("InsertOutbox", "CompleteIdempotencyKey", "commit"),
+			}, env.takeStatements(t))
+			env.assertPosted(t, first, 1, 1)
+			env.assertWrittenBy(t, env.requireAttempts(t, "aborted", "committed"))
+			before := env.snapshot(t)
+
+			status, second := env.post(t)
+
+			require.Equal(t, http.StatusCreated, status, second)
+			assert.JSONEq(t, first, second)
+			assert.Equal(t, before, env.snapshot(t))
 			env.assertNoSecrets(t)
 		})
 	})
