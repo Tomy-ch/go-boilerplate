@@ -416,7 +416,7 @@ func Test_client_doWithRetry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 
 			// 20s/step × 3 backoff で fakeNow がちょうど deadline(60s) に達し、hits=4（= retry 3 回）。
-			// 4 回目の attempt は canRetryWithin=false で打ち切られ、budget を消費しない。
+			// 5 回目の attempt は canRetryWithin=false で始まらず、budget を消費しない。
 			require.Equal(t, int32(4), hits.Load())
 
 			initial := min(retryBudgetMaxTokens, retryBudgetInitialTokens+profile.RetryBudgetRatio)
@@ -639,10 +639,6 @@ func Test_noFollowRedirect(t *testing.T) {
 	})
 }
 
-// Test_client_Do は、型で防げない Request の precondition（validate）に対する Do の防御的ガードを
-// 検証します。空 Downstream / ゼロ値 Method / AllowRetry の空 key はいずれも個別 sentinel で弾かれます。
-//
-// ガードは Do の最初の文で registry / network に触れる前に返るため、ゼロ値 client で足ります。
 func Test_client_Do(t *testing.T) {
 	t.Parallel()
 
@@ -678,6 +674,7 @@ func Test_client_Do(t *testing.T) {
 		})
 	})
 
+	// validate のエラーは registry の参照や送信より先に返るため、ゼロ値の client で足りる。
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
