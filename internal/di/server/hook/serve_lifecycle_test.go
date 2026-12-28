@@ -808,6 +808,37 @@ func Test_serveLifecycle_stop(t *testing.T) {
 			assert.Equal(t, 1, f.logCount("serve provisioner failed to tear down"))
 		})
 
+		t.Run("猶予が尽きて常駐処理が残っていても、その context を取り消してから、終わった context で片付ける", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			running := make(chan context.Context, 1)
+			release := make(chan struct{})
+			defer close(release)
+
+			start, stop := lifecycle.SupervisedRunner{Body: func(ctx context.Context) {
+				running <- ctx
+				<-release
+			}}.Bind()
+			require.NoError(t, start(t.Context()))
+			runCtx := <-running
+			require.NoError(t, runCtx.Err())
+
+			var runErr, teardownErr error
+			f.lc.runners = []boundRunner{{name: "consumer", start: start, stop: stop}}
+			f.lc.provisioners = []Provisioner{{Name: "inbox", Teardown: func(ctx context.Context) error {
+				runErr, teardownErr = runCtx.Err(), ctx.Err()
+
+				return nil
+			}}}
+
+			expired, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.NoError(t, f.lc.stop(expired))
+			require.ErrorIs(t, runErr, context.Canceled)
+			require.ErrorIs(t, teardownErr, context.Canceled)
+		})
+
 		t.Run("参加者の停止の途中に届いたリクエストが終わる前に猶予が尽きると、HTTP の受け付けを閉じ、待たずにその理由を返す", func(t *testing.T) {
 			t.Parallel()
 

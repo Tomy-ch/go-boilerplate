@@ -1,7 +1,11 @@
 package aws
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -384,6 +388,37 @@ func Test_subscription_Provision(t *testing.T) {
 			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
 
 			require.ErrorIs(t, s.Provision(t.Context(), "inst-2"), apperror.ErrConflict)
+		})
+
+		t.Run("片付けた後に取り消し済みの context で作り直しても、AWS への接続を始めずに ErrCanceled を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var dials atomic.Int32
+			transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+				dials.Add(1)
+				cancel()
+
+				return nil, errSubstrate
+			}}
+			clients, err := NewClients(t.Context(), ClientConfig{
+				Endpoint: "http://aws.test", Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s",
+				HTTPClient: &http.Client{Transport: transport},
+			})
+			require.NoError(t, err)
+
+			s := NewInstanceSubscription(
+				clients.SNS, clients.SQS, SubscriptionTarget{TopicARN: testTopicARN, QueuePrefix: "realtime-test"},
+				NewQueueAttributes(QueueAttributesInput{TopicARN: testTopicARN}), observability.NewNoopTracerFactory(t),
+			)
+			require.Error(t, s.Provision(ctx, "inst-1"))
+			require.Equal(t, int32(1), dials.Load(), "取り消す前は接続を始める")
+			require.ErrorIs(t, s.Teardown(t.Context()), errLeftoverUnconfirmed)
+
+			require.ErrorIs(t, s.Provision(ctx, "inst-1"), apperror.ErrCanceled)
+			assert.Equal(t, int32(1), dials.Load())
 		})
 
 		t.Run("queue 作成の失敗は ErrUnavailable で、片付ける resource は無い", func(t *testing.T) {
