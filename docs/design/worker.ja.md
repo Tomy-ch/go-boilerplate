@@ -106,7 +106,7 @@ stateDiagram-v2
       Ack も Nack もしないメッセージは、処理が終わると延長を止める。
       Ack / Nack の通信中は延長しない。Extend は毎回、その時点から周期の 2 倍を求めるので、
       残りより短くなることがある。adapter が丸めることもある。
-      SQS の上限は受信から 12 時間で、超える分の要求は上限の前でも失敗し得る。
+      broker によっては受信からの合計時間に上限があり、超える分の要求は上限の前でも失敗し得る。
     end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable、
@@ -146,8 +146,8 @@ flowchart TD
         FAKE["fake/: テスト用 2nd impl"]
         MOCK["mock/: 生成モック"]
     end
-    subgraph infraL["internal/infrastructure/queue/sqs  ＝ broker adapter（参考・非配線）"]
-        SQS["sqs.go: Consumer / failure.go: DeadLetter / config.go"]
+    subgraph infraL["internal/infrastructure/queue/*  ＝ broker adapter"]
+        ADP["Consumer / FailureHandler / adapter Config"]
     end
     subgraph crossL["横断"]
         APPERR["apperror: ErrRetryable/Permanent/Fatal"]
@@ -171,7 +171,7 @@ flowchart TD
     ENG --> APPERR
     CIR --> BO
     ENG -.classify.-> APPERR
-    SQS -- implements --> PORT
+    ADP -- implements --> PORT
     FAKE -- implements --> PORT
     DIR --> CFG
     OBS --> OTEL
@@ -179,7 +179,7 @@ flowchart TD
 
     classDef done fill:#e6ffed,stroke:#2da44e;
     classDef need fill:#fff8c5,stroke:#bf8700;
-    class CMD,CLI,HL,DIW,DIR,DIH,DIM,DIC,ENG,CIR,OBS,PORT,FAKE,MOCK,SQS,APPERR,BO,CFG,LOG,OTEL done;
+    class CMD,CLI,HL,DIW,DIR,DIH,DIM,DIC,ENG,CIR,OBS,PORT,FAKE,MOCK,ADP,APPERR,BO,CFG,LOG,OTEL done;
 ```
 
 > 緑＝本プロジェクトの実装済み。依存方向は常に内向き（`controller→usecase/boundary`、`infrastructure→usecase/boundary`）。`controller`(engine) は `infrastructure` を import しない（depguard `maintain_a_sound_controller`）。
@@ -221,15 +221,15 @@ sequenceDiagram
 
 ## 4. integrator が実装する箇所（本プロジェクトが用意しない部分）
 
-本プロジェクトは **engine・seam・fake・SQS 参考 adapter・配線雛形** を提供する。実際に 1 つの worker を本番で動かすには、利用側が次を用意する（既定では登録 worker 0 件）。
+本プロジェクトは **engine・seam・fake・参考用の broker adapter・配線雛形** を提供する。実際に 1 つの worker を本番で動かすには、利用側が次を用意する（既定では登録 worker 0 件）。
 
 ```mermaid
 flowchart LR
     H["① 業務 Handler 実装<br/>Handle(ctx,m) 冪等"]:::need
-    C["② Consumer adapter<br/>SQS は同梱(要配線) / 他 broker は新規"]:::need
+    C["② Consumer adapter<br/>同梱のものを配線 / 他 broker は新規"]:::need
     FW["③ Worker 実装<br/>Name/Consumer/Handler/FailureHandler を束ねる + コンストラクタ"]:::need
     R["④ WorkerModule に登録<br/>provideWorkers(<pkg>.New)"]:::need
-    W["⑤ broker クライアント/設定の DI provide<br/>(SQS client, adapter Config)"]:::need
+    W["⑤ broker クライアント/設定の DI provide<br/>(client, adapter Config)"]:::need
     ENVV["⑥ env / IaC<br/>WORKER_*(任意) + broker 認証 + redrive(maxReceiveCount→DLQ)"]:::need
     H --> FW
     C --> FW
@@ -240,10 +240,10 @@ flowchart LR
 | # | 必要な実装 | 置き場（推奨） | 参考 |
 | --- | --- | --- | --- |
 | ① | 業務 `Handler`（冪等、usecase を呼ぶ） | `internal/controller/worker/<name>/` | `worker.Handler` IF |
-| ② | `Consumer`(+`FailureHandler`) adapter | SQS は `infrastructure/queue/sqs` を配線 / 他は新規 package | `sqs.NewConsumer` / `NewDeadLetter` |
+| ② | `Consumer`(+`FailureHandler`) adapter | `internal/infrastructure/queue/` に同梱の package を配線 / 無ければそこに新規 package | `worker.Consumer` / `worker.FailureHandler` IF |
 | ③ | `Worker`（Name/Consumer/Handler/FailureHandler を返す）+ `New(...)` | `internal/controller/worker/<name>/` | `worker.Worker` IF |
 | ④ | `WorkerModule()` の `provideWorkers(...)` に コンストラクタ追加 | `internal/di/module/worker.go` | `provideJobs` と同形 |
-| ⑤ | broker クライアント・adapter `Config` の `fx.Provide` | `internal/di/...` | `sqs.Config` |
+| ⑤ | broker クライアント・adapter `Config` の `fx.Provide` | `internal/di/...` | adapter の package の README |
 | ⑥ | env（`WORKER_*` は既定あり・上書き任意）／broker 認証／DLQ・redrive(IaC) | `env/` ・IaC | `CONSUMER_QUEUE_*` / `WorkerConfig` 既定 |
 
 > `CONSUMER_QUEUE_*` が指すのは *the* consumer キューではなく *a* consumer キューであり、同梱する 1 つの worker に合わせた大きさになっている。別のキューを消費する 2 つ目の worker には、worker 名を含む独自の接頭辞（`<WORKER_NAME>_QUEUE_*`）を与えること。既存のものを兼用しない。`WORKER_*` は engine-core 設定でありプロセス単位・broker 非依存なので共有のままでよい。
@@ -276,8 +276,8 @@ flowchart LR
 | **cooldown** | Open でいる時間。`pkg/backoff` の指数バックオフで trip ごとに伸長。 |
 | **Ack / Nack / Extend** | 確定削除 / 再配送へ戻す / lease（可視性）延長。Consumer port のメソッド。 |
 | **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
-| **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / その SQS 実装 / dead-letter queue。 |
-| **redrive** | SQS が `maxReceiveCount` 超で自動的に DLQ へ送る IaC 設定。app の一般経路は FailureHandler。 |
+| **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / adapter の中のその実装 / dead-letter queue。 |
+| **redrive** | 受信回数の上限を超えると自動的に DLQ へ送る、broker 側の設定（IaC）。app の一般経路は FailureHandler。 |
 | **drain（`DrainTimeout`）** | 停止時は、まず受信を終える。未着手のメッセージは、poll loop と同じ key の先行が終わり次第、遅延なしの Nack を試みる。処理中の Handle は期限まで続け、通常どおり確定する。期限で Handle の context をキャンセルし、新しい確定の呼び出しは始めないため、確定していないものは再配送され得る。期限の前に始めた呼び出しは、broker に届いたかどうかが分からないことがある。キャンセルした long-poll を少しの間続ける broker では、差し戻したメッセージがそこへ渡ることがあり、そのメッセージは可視性が切れるのを待つ。 |
 | **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。アドレスは engine の開始より先に確保し、確保できなければ worker は起動に失敗して、受信を始めない。 |
 | **Settings** | engine-core の挙動設定（engine-local struct）。`config.WorkerConfig` から DI でマッピング。 |

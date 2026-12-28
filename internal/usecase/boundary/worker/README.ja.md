@@ -79,6 +79,6 @@ depth を報告できる adapter（例: SQS）はこの capability を実装し�
 
 ## 実装
 
-- `internal/infrastructure/queue/sqs/` に `Consumer` と `FailureHandler` の具体実装（SQS adapter）、および `NewQueueStatsProvider` による任意 `QueueStatsProvider` が配置されています。
+- `internal/infrastructure/queue/` の下の broker adapter の package に、`Consumer` と `FailureHandler` の具体実装、および任意の `QueueStatsProvider` が配置されています。
 - `internal/controller/worker/` に `State` の具体実装と、これらの seam を駆動する engine が配置されています。`Worker` インスタンスは `internal/di/module/worker.go` で組み立てられます。
 - `internal/observability/metrics/queue/` は `QueueStatsProvider` を scrape する Prometheus collector です。収集対象は `worker.queue_stats_targets` DI group 経由で配線します。
