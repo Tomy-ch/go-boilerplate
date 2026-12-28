@@ -270,7 +270,7 @@ func Test_checker_enclosing(t *testing.T) {
 			t.Parallel()
 			u := snippetUnit(t, "package snippet\ntype r struct{}\nfunc (*r) A() {}\nfunc (r) B() {}\nfunc C() {}\n")
 			c := &checker{unit: u, file: u.files[0]}
-			var got []string
+			got := make([]string, 0, len(c.file.Decls))
 			for _, d := range c.file.Decls {
 				got = append(got, c.enclosing(d.Pos()))
 			}

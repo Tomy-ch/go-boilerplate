@@ -27,7 +27,7 @@ func ledgerDir(t *testing.T, text string) string {
 }
 
 func ledgerUse(name, sql, function string) fixedUse {
-	return fixedUse{violation: violation{File: "a/a.go", Line: 7}, name: name, sql: sql, function: function}
+	return fixedUse{File: "a/a.go", Line: 7, name: name, sql: sql, function: function}
 }
 
 func Test_readLedger(t *testing.T) {
