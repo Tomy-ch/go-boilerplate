@@ -78,7 +78,7 @@ All errors are returned as JSON using `response.HTTPErrorResponse`:
 
 `details` are **opt-in per endpoint**. A `DetailPolicy` (built once at startup from the OpenAPI
 spec, `detail_exposure.go`) precomputes which operations have a `details` property in the JSON
-schema of a 4xx / 5xx response (`ErrorResponseWithDetails`). On the error path, if the response carries `details`, `handleHTTPError` resolves the
+schema of a response with an explicit 4xx / 5xx status code (e.g. `ErrorResponseWithDetails`). On the error path, if the response carries `details`, `handleHTTPError` resolves the
 request's operation and — unless it opted in — strips `details` from the **client wire** only
 (`writeErrorResponse` copies the body; the `resp` object and the logs keep the full `details`).
 An unmatched route or a non-opted-in operation both fail **closed** (no `details`). The policy

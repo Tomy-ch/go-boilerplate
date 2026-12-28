@@ -96,7 +96,7 @@ func newJWKSResolver(
 
 // ResolveKey は、kid に対応する署名検証用公開鍵を返します（KeyResolver 実装）。
 // 鮮度内のキャッシュで解決できない場合は JWKS を再取得します。
-// ただし、不在が確定済みの kid は再取得せずに拒否し、cooldown 中は再取得しません。
+// ただし、鮮度内に不在が確定した kid は再取得せずに拒否し、cooldown 中は再取得しません。
 func (r *jwksResolver) ResolveKey(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	if key := r.lookup(kid); key != nil {
 		return key, nil

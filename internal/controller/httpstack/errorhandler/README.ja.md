@@ -77,8 +77,8 @@ flowchart TB
 ### details の opt-in ゲート（fail-closed）
 
 `details` は**エンドポイントごとの opt-in**。`DetailPolicy`（起動時に OpenAPI spec から構築、
-`detail_exposure.go`）が「どの operation が 4xx / 5xx レスポンスの JSON スキーマに `details`
-プロパティ（`ErrorResponseWithDetails`）を持つか」を前計算する。エラー経路で、レスポンスが `details` を持つ場合、`handleHTTPError` はリクエストの
+`detail_exposure.go`）が「どの operation が、4xx / 5xx の番号で書いたレスポンスの JSON スキーマに `details`
+プロパティを持つか（例: `ErrorResponseWithDetails`）」を前計算する。エラー経路で、レスポンスが `details` を持つ場合、`handleHTTPError` はリクエストの
 operation を解決し、opt-in していない限り**クライアント wire からのみ** `details` を落とす
 （`writeErrorResponse` が body をコピー。`resp` 本体とログには完全な `details` が残る）。ルート
 不一致・未 opt-in はいずれも **fail-closed**（details なし）。policy 用 router は servers を除去した
