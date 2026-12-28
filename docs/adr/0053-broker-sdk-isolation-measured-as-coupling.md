@@ -60,9 +60,9 @@ seam (`worker.Consumer` / `worker.FailureHandler`) and the outbox publish seam
 > seam.
 
 E3 is mechanically verifiable, because it is a statement about which files name what rather than
-about what the linker produced. `findDanglingReferences` in
-`scripts/setup/verify-sample-removal/verify.go` performs the `*.go` half of the check; core documents
-describe structure (`internal/controller/worker/<name>/`) and never a concrete adapter.
+about what the linker produced. `TestBrokerSDKIsConfined` in `internal/architest` checks the imports
+of production Go code; core documents describe structure (`internal/controller/worker/<name>/`) and
+never a concrete adapter.
 
 What carries the vendor is the **wiring**, not the adapter. The adapter package, the local broker
 service that stands in for the real one, and the configuration they read name only their own vendor
