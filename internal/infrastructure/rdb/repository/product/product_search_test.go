@@ -163,7 +163,6 @@ func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) 
 	})
 }
 
-// clearPublishedAt は、商品をすべて、公開日の無いものにします。
 func clearPublishedAt(probes []searchProbe) {
 	for i := range probes {
 		probes[i].publishedAt = nil

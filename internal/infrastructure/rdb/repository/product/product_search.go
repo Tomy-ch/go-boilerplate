@@ -83,9 +83,9 @@ func statusCodeConditions(q *query.Query, codes []int16) []gen.Condition {
 	return out
 }
 
-// afterPublished は、公開日時の並びで、続きのページに入る商品の条件を返します。公開日の無い商品は入りません。
-// 日時の範囲を単独の条件にするのは、索引で前のページまでの商品を読み飛ばせるようにするためです。
-// 「日時が先、または同じで ID が先」だけにまとめると、結果は同じでも読み飛ばせません。
+// afterPublished は、境目の日時と ID が両方あるとき、公開日時の並びで続きのページに入る商品の条件を返します。
+// この条件は、公開日の無い商品を除きます。
+// 日時の範囲を単独の条件にするのは、1 回の索引の走査の範囲にできるようにするためです。
 func afterPublished(q *query.Query, p searchPage) []gen.Condition {
 	var out []gen.Condition
 	if p.afterAt != nil && p.afterID != nil {
@@ -104,7 +104,8 @@ func afterPublished(q *query.Query, p searchPage) []gen.Condition {
 	return out
 }
 
-// afterCreated は、登録日時の並びで、続きのページに入る商品の条件を返します。条件の形の理由は afterPublished と同じです。
+// afterCreated は、境目の日時と ID が両方あるとき、登録日時の並びで続きのページに入る商品の条件を返します。
+// 条件の形の理由は afterPublished と同じです。
 func afterCreated(q *query.Query, p searchPage) []gen.Condition {
 	var out []gen.Condition
 	if p.afterAt != nil && p.afterID != nil {
