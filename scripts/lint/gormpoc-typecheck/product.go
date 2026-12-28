@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -39,29 +40,49 @@ func checkProduct(pkgs map[string]listed, o options) (result, error) {
 	if err != nil {
 		return res, err
 	}
+	books := &ledgers{names: map[string]string{}}
 	for _, target := range targets {
-		units, err := loadUnits(pkgs, target)
-		if err != nil {
+		if err := checkTarget(pkgs, target, o.rdb, columns, books, &res); err != nil {
 			return res, xerrors.Wrap(err, target)
 		}
-		for _, u := range units {
-			c, err := checkUnit(u, o.rdb, []string{o.rdb + systemQuery, o.rdb + appQuery}, columns)
-			if err != nil {
-				return res, xerrors.Wrap(err, target)
-			}
-			for _, v := range c.violations {
-				v.File = path.Join(target, v.File)
-				res.Violations = append(res.Violations, v)
-			}
-			res.Files += len(u.files)
-			res.Operations += c.operations
-		}
+	}
+	if err := books.stray(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(pkgs[o.rdb+systemQuery].Dir))))); err != nil {
+		return res, err
 	}
 	if res.Operations == 0 && !o.allowEmpty {
 		return res, errIdle
 	}
 	res.Passed = len(res.Violations) == 0
 	return res, nil
+}
+
+// checkTarget は、target のコードと台帳を調べ、結果を res に足します。
+func checkTarget(pkgs map[string]listed, target, rdb string, columns schema, books *ledgers, res *result) error {
+	units, err := loadUnits(pkgs, target)
+	if err != nil {
+		return err
+	}
+	var uses []fixedUse
+	var tests []string
+	for _, u := range units {
+		c, err := checkUnit(u, rdb, []string{rdb + systemQuery, rdb + appQuery}, columns)
+		if err != nil {
+			return err
+		}
+		for _, v := range c.violations {
+			v.File = path.Join(target, v.File)
+			res.Violations = append(res.Violations, v)
+		}
+		res.Files += len(u.files)
+		res.Operations += c.operations
+		for i := range c.fixed {
+			c.fixed[i].File = path.Join(target, c.fixed[i].File)
+		}
+		uses, tests = append(uses, c.fixed...), append(tests, u.tests()...)
+	}
+	unlisted, err := books.match(target, pkgs[target].Dir, uses, tests)
+	res.Violations = append(res.Violations, unlisted...)
+	return err
 }
 
 // productPackages は、skip とその下を除いた、調べるパッケージを返します。
@@ -91,6 +112,7 @@ func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, err
 		unit: u, catalog: &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}},
 		dao: dao, driver: rdb + driverDir, product: true, search: true,
 		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
+		results: map[types.Object]bool{},
 	}
 	for _, p := range u.pkg.Imports() {
 		if !slices.Contains(c.dao, p.Path()) {

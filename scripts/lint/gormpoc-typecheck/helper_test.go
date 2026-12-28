@@ -67,8 +67,12 @@ var (
 	errGoList = xerrors.New("go list failed")
 
 	fixtures = sync.OnceValues(func() (map[string]listed, error) {
-		return goList("-export", "-deps", "-test", fixturePattern("good"), fixturePattern("bad"),
+		pkgs, err := goList("-export", "-deps", "-test", fixturePattern("good"), fixturePattern("bad"),
 			fixturePattern("outside"), fixturePattern("idle"), fixturePattern("product/good"), fixturePattern("product/bad"))
+		dao := pkgs[rdbPath+systemQuery]
+		dao.Dir = "testdata/idle" + systemQuery // 製品の台帳でなく、見本の台帳だけを探させる
+		pkgs[rdbPath+systemQuery] = dao
+		return pkgs, err
 	})
 	snippets = sync.OnceValues(newSnippetImporter)
 )

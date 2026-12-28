@@ -134,6 +134,21 @@ func Test_checkProduct(t *testing.T) {
 	})
 }
 
+func Test_checkTarget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		dir := ledgerDir(t, "[]")
+		t.Run("隣の台帳が読めなければ誤りにする", refuses(func(pkgs map[string]listed, _ *options) {
+			good := pkgs[fixtureRoot+"product/good"]
+			good.Dir = dir
+			pkgs[fixtureRoot+"product/good"] = good
+		}, errLedgerDocument))
+	})
+}
+
 func Test_productPackages(t *testing.T) {
 	t.Parallel()
 

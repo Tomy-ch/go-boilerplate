@@ -167,8 +167,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
 - 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
-  `WithContext(driver.WithQueryName(ctx, "..."))` です。製品の DAO は `*gorm.DB` の `Raw` と `Exec` を呼びません（DAO の検査が拒みます）。
-  接続層のコードで使うときは、`Gorm` に渡す context に名前を付けます。
+  `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
+  付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。
 
 ## Bridge（移行の間だけ）
 
