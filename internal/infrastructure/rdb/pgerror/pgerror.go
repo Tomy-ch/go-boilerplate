@@ -30,6 +30,7 @@ var sqlstateToAppError = map[string]error{
 }
 
 // NormalizeError は、PostgreSQLのエラーをアプリケーション固有のエラーに変換します。
+// 元のエラーは、SafeError で文を替えてチェーンに残します。
 // 既に正規化済みの apperror はそのまま返します。
 func NormalizeError(err error) error {
 	if err == nil {
@@ -40,26 +41,28 @@ func NormalizeError(err error) error {
 		return err
 	}
 
+	safe := SafeError(err)
+
 	if xerrors.Is(err, pgx.ErrNoRows) {
-		return xerrors.Join(apperror.ErrNotFound, err)
+		return xerrors.Join(apperror.ErrNotFound, safe)
 	}
 
 	var pgErr *pgconn.PgError
 	if xerrors.As(err, &pgErr) {
 		if appErr, ok := sqlstateToAppError[pgErr.Code]; ok {
-			return xerrors.Join(appErr, err)
+			return xerrors.Join(appErr, safe)
 		}
 	}
 
 	if xerrors.Is(err, context.Canceled) {
-		return xerrors.Join(apperror.ErrCanceled, err)
+		return xerrors.Join(apperror.ErrCanceled, safe)
 	}
 
 	if IsUnavailable(err) {
-		return xerrors.Join(apperror.ErrUnavailable, err)
+		return xerrors.Join(apperror.ErrUnavailable, safe)
 	}
 
-	return xerrors.Join(apperror.ErrInternal, err)
+	return xerrors.Join(apperror.ErrInternal, safe)
 }
 
 // NormalizeReconstructError は、DB 行からのエンティティ再構築（ドメインコンストラクタ）が

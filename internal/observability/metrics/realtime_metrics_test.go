@@ -76,6 +76,7 @@ func TestNewRealtimeMetrics(t *testing.T) {
 			rm.EventLogLag(ctx, 4.5)
 			rm.WakeupPublishFailed(ctx)
 			rm.RecoveryExecuted(ctx, "error")
+			rm.RevocationChecked(ctx, "error")
 			rm.LeaseHeartbeatFailed(ctx)
 			rm.CleanupExecuted(ctx, "ok")
 			rm.CleanupInstances(ctx, "reclaimed", 2)
@@ -443,6 +444,29 @@ func TestRealtimeMetrics_RecoveryExecuted(t *testing.T) {
 			assert.Equal(t, `realtime.recovery.executions
   {result=STRING:"error"} value=1
   {result=STRING:"ok"} value=2
+`, metrics.RenderPoints(t, rec))
+		})
+	})
+}
+
+func TestRealtimeMetrics_RevocationChecked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失効の照合を結果別に計上する", func(t *testing.T) {
+			t.Parallel()
+
+			rm, rec := newRecordedRealtimeMetrics(t)
+
+			rm.RevocationChecked(context.Background(), "ok")
+			rm.RevocationChecked(context.Background(), "error")
+			rm.RevocationChecked(context.Background(), "error")
+
+			assert.Equal(t, `realtime.revocation_check.executions
+  {result=STRING:"error"} value=2
+  {result=STRING:"ok"} value=1
 `, metrics.RenderPoints(t, rec))
 		})
 	})

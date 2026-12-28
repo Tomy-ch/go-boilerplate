@@ -38,5 +38,7 @@
   {} value=1
 <module>/realtime realtime.replay.in_flight Sum[int64] monotonic=false CumulativeTemporality unit="" desc="同時に走っている読み進めの本数"
   {} value=1
+<module>/realtime realtime.revocation_check.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="開いている接続を失効の記録と照合した回数"
+  {result=STRING:"error"} value=1
 <module>/realtime realtime.wakeup.publish_failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="wakeup の publish に失敗した回数"
   {} value=1
