@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -1300,20 +1301,28 @@ func Test_jwksResolver_Drain(t *testing.T) {
 		t.Run("切り離して走っている取得の完了を待つ", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			ctrl := gomock.NewController(t)
-			client := mock_httpclient.NewMockClient(ctrl)
-			blocked := newBlockedFetch(t, client, &key.PublicKey)
-			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
 
-			ctx, cancel := context.WithCancel(context.Background())
-			left := goRefresh(r, ctx)
-			<-blocked.entered
-			cancel()
-			<-left
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				client := mock_httpclient.NewMockClient(ctrl)
+				blocked := newBlockedFetch(t, client, &key.PublicKey)
+				r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
 
-			close(blocked.release)
-			require.NoError(t, r.Drain(context.Background()))
-			assert.Equal(t, fixedNow, r.lastAttempt, "待ち終えた時点で取得結果が記録されている")
+				ctx, cancel := context.WithCancel(context.Background())
+				left := goRefresh(r, ctx)
+				<-blocked.entered
+				cancel()
+				<-left
+
+				drained := make(chan error, 1)
+				go func() { drained <- r.Drain(context.Background()) }()
+				synctest.Wait()
+				assert.Empty(t, drained, "取得が終わるまで戻らない")
+
+				close(blocked.release)
+				require.NoError(t, <-drained)
+				assert.Equal(t, fixedNow, r.lastAttempt, "待ち終えた時点で取得結果が記録されている")
+			})
 		})
 
 		t.Run("待つ対象が無ければ即座に返る", func(t *testing.T) {
