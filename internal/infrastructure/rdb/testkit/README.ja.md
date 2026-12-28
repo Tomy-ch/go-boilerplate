@@ -100,6 +100,22 @@ func WaitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int,
 `waiterEnd` は、失敗したときも含めて、待つ側が終わるときに閉じてください。閉じないと、ロックを持つ側が
 期限いっぱいまで待ちます。
 
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+専用の接続を持つ `DatabaseDriver` を作り、`BEGIN`・`COMMIT`・`ROLLBACK` を除く文が終わるたびに、終わった順に `observe` を呼びます。
+`ObservedQuery` は、クエリの計測が記録する名前・結果・エラーの分類を持ちます。`query_name` の
+無い文の名前は `unknown` で、試験が自分で送った文も含みます。メソッドがどの文を送るか、ある文が
+失敗したあとに次の文を送らないかを確かめるときに使います。
+
+`observe` は、メソッドが文の結果を受け取る前に動くので、2 つの文の間でコンテキストを取り消せます。`edits` は設定を
+変えます。たとえば、接続を 1 本に絞れます。`WithinTx` は共有の接続を使うので、トランザクションは、返された driver に
+`driver.NewTransactionManager` を使って始めてください。文を並行して実行すると、`observe` は複数の goroutine から
+呼ばれます。受け取る側で同期し、順序には頼らないでください。
+
 ## トランザクション実行
 
 ### TransactionRunner
