@@ -60,7 +60,7 @@ db-slot move-registry  # この checkout のレジストリを、PostgreSQL が�
 |`GOBP_API_POOL_BASE` / `GOBP_MOCK_AUTH_POOL_BASE`|`8080` / `2010`|API / mock 認証サーバーのホストポートのベース（スロット N = ベース + N）|
 |`GOBP_DLV_POOL_BASE` / `GOBP_PPROF_POOL_BASE`|`2345` / `6060`|dlv デバッグ / pprof のホストポートのベース（スロット N = ベース + N）|
 |`GOBP_DB_POOL_PGHOST` / `GOBP_DB_POOL_PGPORT`|`localhost` / `5432`|pool が管理する Postgres の接続先。ホストはホスト名か IP アドレスで、括弧とポートは付けない|
-|`GOBP_DB_POOL_PGUSER` / `GOBP_DB_POOL_PGPASSWORD`|`postgres` / `postgres-password`|`CREATE DATABASE` に使う資格情報|
+|`GOBP_DB_POOL_PGUSER` / `GOBP_DB_POOL_PGPASSWORD`|`postgres` / `postgres-password`|`CREATE DATABASE` と、台帳の記録（`postgres` データベースの `public` スキーマに在るテーブル）に使う資格情報。ロールには、このテーブルの作成・読み取り・更新の権限が要る|
 |`GOBP_DB_POOL_PGMAINTDB`|`postgres`|作成 / 破棄の際に接続する保守用データベース|
 
 ## 注意
