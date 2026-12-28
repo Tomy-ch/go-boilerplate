@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/lowstock/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -18,7 +19,6 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -33,19 +33,6 @@ func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 	return &server{uc: mockUC}, mockUC
-}
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {
@@ -142,7 +129,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{Items: []productuc.ProductView{lower, low}}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_user")),
 				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(20)}},
 			)
 			require.NoError(t, err)
@@ -165,7 +152,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{Items: []productuc.ProductView{dto}}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_price_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_price_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			require.NoError(t, err)
@@ -198,7 +185,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 			)
 
 			_, err := s.GetProductsLowStock(
-				authnContext(t, userID),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
 				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(7)}},
 			)
 			require.NoError(t, err)
@@ -221,7 +208,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 			)
 
 			_, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_nolimit_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_nolimit_user")),
 				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{}},
 			)
 			require.NoError(t, err)
@@ -236,7 +223,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_empty_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_empty_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			require.NoError(t, err)
@@ -269,7 +256,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{}, apperror.ErrPermissionDenied)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_forbidden_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_forbidden_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			assert.Nil(t, resp)

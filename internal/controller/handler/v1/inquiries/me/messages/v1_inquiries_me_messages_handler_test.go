@@ -12,30 +12,15 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/me/messages/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("user-john-doe", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // newTestMessageView は、応答へ写す元となるメッセージを作ります。
 func newTestMessageView(t *testing.T) inquiryuc.MessageView {
@@ -80,7 +65,7 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 			}, nil)
 
 			s := &server{uc: uc}
-			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "user"))
+			ctx := testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", uuidtestkit.NewTestFromSalt(t, "user"))
 
 			actual, err := s.GetInquiriesMeMessages(ctx, gen.GetInquiriesMeMessagesRequestObject{})
 
@@ -108,9 +93,12 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 			s := &server{uc: uc}
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
 
-			_, err := s.GetInquiriesMeMessages(authnContext(t, userID), gen.GetInquiriesMeMessagesRequestObject{
-				Params: gen.GetInquiriesMeMessagesParams{AfterSequence: &after, First: &first},
-			})
+			_, err := s.GetInquiriesMeMessages(
+				testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", userID),
+				gen.GetInquiriesMeMessagesRequestObject{
+					Params: gen.GetInquiriesMeMessagesParams{AfterSequence: &after, First: &first},
+				},
+			)
 
 			require.NoError(t, err)
 			assert.Equal(t, userID, captured.UserID)
@@ -158,9 +146,12 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
-			actual, err := s.PostInquiriesMeMessages(authnContext(t, userID), gen.PostInquiriesMeMessagesRequestObject{
-				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
-			})
+			actual, err := s.PostInquiriesMeMessages(
+				testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", userID),
+				gen.PostInquiriesMeMessagesRequestObject{
+					Body: &gen.InquiryMessagePostRequest{Body: "本文"},
+				},
+			)
 
 			require.NoError(t, err)
 			_, ok := actual.(gen.PostInquiriesMeMessages201JSONResponse)
@@ -195,7 +186,7 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesMeMessages(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", uuidtestkit.NewTestFromSalt(t, "user")),
 				gen.PostInquiriesMeMessagesRequestObject{Body: &gen.InquiryMessagePostRequest{Body: "本文"}},
 			)
 

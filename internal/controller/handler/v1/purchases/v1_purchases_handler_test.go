@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -23,7 +24,6 @@ import (
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -48,19 +48,6 @@ func newTestPurchaseView(t *testing.T) purchaseuc.PurchaseView {
 		},
 		OrderedAt: time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
 	}
-}
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
 }
 
 func TestBindHandler(t *testing.T) {
@@ -109,7 +96,7 @@ func Test_server_PostPurchases(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			resp, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Params: gen.PostPurchasesParams{},
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
@@ -153,7 +140,7 @@ func Test_server_PostPurchases(t *testing.T) {
 				})
 
 			jpy := gen.PostPurchasesParamsDisplayCurrency("JPY")
-			resp, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			resp, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Params: gen.PostPurchasesParams{DisplayCurrency: &jpy},
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
@@ -198,7 +185,7 @@ func Test_server_PostPurchases(t *testing.T) {
 			}
 
 			ctx := idempotency.WithRequest(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_user_idem")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_user_idem")),
 				idempotency.Request{Scope: "scope", Key: "key"},
 			)
 			resp, err := s.PostPurchases(ctx, gen.PostPurchasesRequestObject{
@@ -260,7 +247,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_err")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_err")
-			_, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
 				},
@@ -282,7 +269,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_overflow")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_overflow")
-			_, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
 				},

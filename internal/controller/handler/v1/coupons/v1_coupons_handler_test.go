@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/coupons/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -27,20 +28,6 @@ var (
 	testIssuedAt  = time.Date(2026, time.September, 7, 0, 0, 0, 0, time.UTC)
 	testExpiresAt = time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "issue_admin"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
 
 func newServer(t *testing.T) (*server, *mock_couponuc.MockUsecase) {
 	t.Helper()
@@ -107,7 +94,10 @@ func Test_server_PostCoupons(t *testing.T) {
 					return newCouponView(t), nil
 				})
 
-			got, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
+			got, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: newRequestBody(t)},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCoupons201JSONResponse)
@@ -142,7 +132,10 @@ func Test_server_PostCoupons(t *testing.T) {
 					return newCouponView(t), nil
 				})
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: body})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: body},
+			)
 
 			require.NoError(t, err)
 		})
@@ -171,7 +164,10 @@ func Test_server_PostCoupons(t *testing.T) {
 			body.Discount.Value = "not-a-number"
 			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: body})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: body},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -184,7 +180,10 @@ func Test_server_PostCoupons(t *testing.T) {
 				IssueCoupon(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(couponuc.CouponView{}, apperror.ErrNotFound)
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: newRequestBody(t)},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})

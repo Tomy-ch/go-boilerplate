@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/detail/suspend/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	mock_campaignuc "go-boilerplate/internal/usecase/campaign/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -31,20 +30,6 @@ var (
 	testCouponExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 	testSuspendedAt     = time.Date(2026, time.October, 10, 0, 0, 0, 0, time.UTC)
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "campaign_admin"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
 
 func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	t.Helper()
@@ -95,9 +80,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(newSuspendedView(t, id), nil)
 
-			got, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			got, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCampaignsSuspend200JSONResponse)
@@ -120,9 +108,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(campaignuc.CampaignView{}, apperror.ErrConflict)
 
-			_, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			_, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -136,9 +127,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(campaignuc.CampaignView{}, apperror.ErrNotFound)
 
-			_, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			_, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})

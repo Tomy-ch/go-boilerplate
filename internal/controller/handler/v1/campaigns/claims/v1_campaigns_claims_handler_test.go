@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	mock_campaignuc "go-boilerplate/internal/usecase/campaign/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -28,20 +27,6 @@ var (
 	testIssuedAt  = time.Date(2026, time.October, 10, 0, 0, 0, 0, time.UTC)
 	testExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "claimer"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
 
 func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	t.Helper()
@@ -85,9 +70,12 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 				ClaimCoupon(gomock.Any(), gomock.Any(), "welcome-2026").
 				Return(want, nil)
 
-			got, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "welcome-2026"},
-			})
+			got, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "welcome-2026"},
+				},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCampaignsClaims201JSONResponse)
@@ -105,9 +93,12 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 				ClaimCoupon(gomock.Any(), gomock.Any(), "  WELCOME-2026  ").
 				Return(newClaimedView(t), nil)
 
-			_, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "  WELCOME-2026  "},
-			})
+			_, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "  WELCOME-2026  "},
+				},
+			)
 
 			require.NoError(t, err)
 		})
@@ -124,9 +115,12 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 				ClaimCoupon(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(campaignuc.ClaimedCouponView{}, apperror.ErrValidation)
 
-			_, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "NOSUCHCODE-0001"},
-			})
+			_, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "NOSUCHCODE-0001"},
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})

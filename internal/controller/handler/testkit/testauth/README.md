@@ -4,7 +4,14 @@ Provides utilities for setting authentication context inside test code that is n
 
 ## Usage
 
-Use the `MakeAvailableAuthn` function to attach authentication context to a test context.
+Choose the function by how the test needs the internal UserID to be set.
+
+|Function|Internal UserID|
+|---|---|
+|`MakeAvailableAuthn`|Derived from the subject: resolved when the subject is a UUID, unresolved otherwise|
+|`MakeResolvedAuthn`|Always the `userID` you pass, whatever the subject is|
+
+### MakeAvailableAuthn
 
 ```go
   ctx := context.Background()
@@ -12,6 +19,12 @@ Use the `MakeAvailableAuthn` function to attach authentication context to a test
   ctrl := gomock.NewController(t)
 ```
 
-This function attaches an authentication context carrying the given user ID, making it available to controllers under test.
-
 The subject doubles as the internal UserID: when it parses as a UUID the returned `Authn` has its UserID resolved, and otherwise it stays unresolved — which is how a test reaches the "authenticated but no internal user" path. A zero-value UUID subject fails the test, because `auth.Authn` refuses to resolve one (`ErrUserIDZero`).
+
+### MakeResolvedAuthn
+
+```go
+  ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID)
+```
+
+Use it when the test checks the internal UserID handed to the usecase, or needs a subject that is not a UUID together with a resolved user. A blank subject or a zero-value `userID` fails the test.

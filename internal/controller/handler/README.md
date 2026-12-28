@@ -599,7 +599,10 @@ The span itself is verified where the middleware is (`httpstack/observability`).
 
 |Function|Description|
 |---|---|
-|`MakeAvailableAuthn`|Set authentication information (subject) in test context|
+|`MakeAvailableAuthn`|Set authentication information in test context; the internal UserID follows from the subject|
+|`MakeResolvedAuthn`|Set authentication information with an explicitly given internal UserID|
+
+How to choose between them: [testauth](testkit/testauth/README.md).
 
 ### testecho
 

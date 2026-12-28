@@ -4,7 +4,14 @@
 
 ## 使い方
 
-`MakeAvailableAuthn` 関数を使用して、テストコンテキストに認証情報を設定します。
+テストで内部 UserID をどう決めたいかで、関数を選びます。
+
+|関数|内部 UserID|
+|---|---|
+|`MakeAvailableAuthn`|subject から決まる。subject が UUID なら解決済み、そうでなければ未解決|
+|`MakeResolvedAuthn`|subject によらず、常に渡した `userID` になる|
+
+### MakeAvailableAuthn
 
 ```go
   ctx := context.Background()
@@ -12,6 +19,12 @@
   ctrl := gomock.NewController(t)
 ```
 
-この関数は、指定されたユーザーIDを持つ認証情報をコンテキストに追加し、テスト対象のコントローラーで利用できるようにします。
-
 subject は内部 UserID を兼ねます。UUID として解釈できる場合は返される `Authn` の UserID が解決済みになり、そうでない場合は未解決のままです（「認証済みだが内部ユーザー未解決」の経路はこれで作ります）。ゼロ値 UUID の subject は `auth.Authn` が解決を拒否する（`ErrUserIDZero`）ため、テストが失敗します。
+
+### MakeResolvedAuthn
+
+```go
+  ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID)
+```
+
+usecase に渡る内部 UserID を確かめるときや、UUID でない subject と解決済みのユーザーを同時に使いたいときに使います。空白だけの subject とゼロ値の `userID` は、テストが失敗します。

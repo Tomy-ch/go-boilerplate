@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/ship/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -16,7 +17,6 @@ import (
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -24,19 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // shipViewFixture は、発送後の購入ビューを生成するテストヘルパーです。
 func shipViewFixture(t *testing.T) purchaseuc.ShipPurchaseView {
@@ -101,9 +88,12 @@ func Test_server_PatchPurchasesShip(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchPurchasesShip(authnContext(t, userID), gen.PatchPurchasesShipRequestObject{
-				PurchaseCode: purchaseCode,
-			})
+			resp, err := s.PatchPurchasesShip(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesShipRequestObject{
+					PurchaseCode: purchaseCode,
+				},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.PatchPurchasesShip200JSONResponse)
@@ -171,9 +161,12 @@ func Test_server_PatchPurchasesShip(t *testing.T) {
 				Return(purchaseuc.ShipPurchaseView{}, apperror.ErrPermissionDenied)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hs_user_forbidden")
-			_, err := s.PatchPurchasesShip(authnContext(t, userID), gen.PatchPurchasesShipRequestObject{
-				PurchaseCode: "hs-purchase-forbidden",
-			})
+			_, err := s.PatchPurchasesShip(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesShipRequestObject{
+					PurchaseCode: "hs-purchase-forbidden",
+				},
+			)
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
 
@@ -188,9 +181,12 @@ func Test_server_PatchPurchasesShip(t *testing.T) {
 				Return(purchaseuc.ShipPurchaseView{}, apperror.ErrConflict)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hs_user_err")
-			_, err := s.PatchPurchasesShip(authnContext(t, userID), gen.PatchPurchasesShipRequestObject{
-				PurchaseCode: "hs-purchase-err",
-			})
+			_, err := s.PatchPurchasesShip(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesShipRequestObject{
+					PurchaseCode: "hs-purchase-err",
+				},
+			)
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
 
@@ -206,9 +202,12 @@ func Test_server_PatchPurchasesShip(t *testing.T) {
 			uc.EXPECT().ShipPurchase(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hs_user_overflow")
-			_, err := s.PatchPurchasesShip(authnContext(t, userID), gen.PatchPurchasesShipRequestObject{
-				PurchaseCode: "hs-purchase-overflow",
-			})
+			_, err := s.PatchPurchasesShip(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesShipRequestObject{
+					PurchaseCode: "hs-purchase-overflow",
+				},
+			)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
 	})

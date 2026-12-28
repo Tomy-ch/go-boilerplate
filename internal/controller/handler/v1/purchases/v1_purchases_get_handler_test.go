@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -60,7 +61,10 @@ func Test_server_GetPurchases(t *testing.T) {
 					return &purchaseuc.PurchaseListView{Items: []purchaseuc.PurchaseSummaryView{view}, NextCursor: &nextCursor}, nil
 				})
 
-			resp, err := s.GetPurchases(authnContext(t, userID), gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}})
+			resp, err := s.GetPurchases(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetPurchases200JSONResponse)
@@ -94,7 +98,10 @@ func Test_server_GetPurchases(t *testing.T) {
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(&purchaseuc.PurchaseListView{Items: []purchaseuc.PurchaseSummaryView{}, NextCursor: nil}, nil)
 
-			resp, err := s.GetPurchases(authnContext(t, userID), gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}})
+			resp, err := s.GetPurchases(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetPurchases200JSONResponse)
@@ -123,7 +130,7 @@ func Test_server_GetPurchases(t *testing.T) {
 				})
 
 			_, err := s.GetPurchases(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_window")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_window")),
 				gen.GetPurchasesRequestObject{
 					Params: gen.GetPurchasesParams{OrderedAfter: &after, OrderedBefore: &before},
 				},
@@ -153,7 +160,7 @@ func Test_server_GetPurchases(t *testing.T) {
 			statusCodes := []int32{7, 8}
 			includeOtherUsers := true
 			_, err := s.GetPurchases(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_admin")),
 				gen.GetPurchasesRequestObject{
 					Params: gen.GetPurchasesParams{StatusCodes: &statusCodes, IncludeOtherUsers: &includeOtherUsers},
 				},
@@ -181,7 +188,7 @@ func Test_server_GetPurchases(t *testing.T) {
 				})
 
 			_, err := s.GetPurchases(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_default")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_default")),
 				gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}},
 			)
 			require.NoError(t, err)
@@ -234,7 +241,7 @@ func Test_server_GetPurchases(t *testing.T) {
 			before := time.Date(2026, time.January, 21, 0, 0, 0, 0, time.UTC)
 
 			_, err := s.GetPurchases(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_badwindow")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_badwindow")),
 				gen.GetPurchasesRequestObject{
 					Params: gen.GetPurchasesParams{OrderedAfter: &after, OrderedBefore: &before},
 				},
@@ -270,7 +277,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			statusCodes := []int32{40000}
 			resp, err := s.GetPurchases(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_overflow")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_overflow")),
 				gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{StatusCodes: &statusCodes}},
 			)
 			assert.Nil(t, resp)
@@ -287,9 +294,12 @@ func Test_server_GetPurchases(t *testing.T) {
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			bad := "!!!"
-			resp, err := s.GetPurchases(authnContext(t, uuidtestkit.NewTestFromSalt(t, "get_user")), gen.GetPurchasesRequestObject{
-				Params: gen.GetPurchasesParams{After: &bad},
-			})
+			resp, err := s.GetPurchases(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_user")),
+				gen.GetPurchasesRequestObject{
+					Params: gen.GetPurchasesParams{After: &bad},
+				},
+			)
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -304,7 +314,10 @@ func Test_server_GetPurchases(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "get_user")
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, apperror.ErrInternal)
 
-			resp, err := s.GetPurchases(authnContext(t, userID), gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}})
+			resp, err := s.GetPurchases(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}},
+			)
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
