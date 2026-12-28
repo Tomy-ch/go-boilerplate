@@ -50,6 +50,7 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	// 取得まで進んでも、共有の PostgreSQL に使い捨ての台帳を記録させない。
 	t.Setenv("GOBP_DB_POOL_PGHOST", "127.0.0.1")
 	t.Setenv("GOBP_DB_POOL_PGPORT", "1")
+	t.Setenv("GOBP_DB_POOL_PGUSER", "dbslot_it_no_such_role")
 	t.Chdir(t.TempDir())
 	root, err := os.Getwd()
 	require.NoError(t, err)

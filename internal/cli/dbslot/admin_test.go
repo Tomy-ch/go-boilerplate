@@ -50,7 +50,7 @@ func testRegistryAdmin(t *testing.T, purpose string) *PgxAdmin {
 	return a
 }
 
-// requireNotRealRegistry は、a の記録の置き場所が本物でなく、a のロールが本物に表を作れないことを求めます。
+// requireNotRealRegistry は、a の記録の置き場所が本物でなく、a のロールが本物に書き込めないことを求めます。
 func requireNotRealRegistry(t *testing.T, setup, a *PgxAdmin) {
 	t.Helper()
 
@@ -64,7 +64,9 @@ func requireNotRealRegistry(t *testing.T, setup, a *PgxAdmin) {
 	defer func() { _ = conn.Close(ctx) }()
 
 	var writable bool
-	require.NoError(t, conn.QueryRow(ctx, "SELECT has_schema_privilege($1, 'public', 'CREATE')", a.user).Scan(&writable))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT has_schema_privilege($1, 'public', 'CREATE')
+		OR coalesce(has_table_privilege($1, to_regclass('public.gobp_db_slot_registry'), 'INSERT, UPDATE'), false)`,
+		a.user).Scan(&writable))
 	require.False(t, writable, "使い捨てのロールが、本物の記録の置き場所に書き込める")
 }
 
@@ -407,19 +409,17 @@ func TestPgxAdmin_RecordRegistry(t *testing.T) {
 				_, err := a.RecordRegistry(ctx, "/pool/a")
 				recorded <- err
 			}()
-			require.Eventually(t, func() bool {
-				var waiting bool
-				err := holder.QueryRow(ctx, `SELECT EXISTS (
-					SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = $1
-					AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-				)`, int64(registryLockKey)).Scan(&waiting)
 
-				return err == nil && waiting
-			}, 10*time.Second, 20*time.Millisecond)
-
-			got, err := a.RecordedRegistry(ctx)
-			require.NoError(t, err)
-			assert.Empty(t, got)
+			waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			for waiting := false; !waiting; time.Sleep(20 * time.Millisecond) {
+				// 何かを書いたトランザクションには backend_xid が付く。
+				require.NoError(t, holder.QueryRow(waitCtx, `SELECT EXISTS (
+					SELECT FROM pg_locks JOIN pg_stat_activity USING (pid)
+					WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = $1
+					AND datname = current_database() AND backend_xid IS NULL
+				)`, int64(registryLockKey)).Scan(&waiting))
+			}
 
 			_, err = holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", int64(registryLockKey))
 			require.NoError(t, err)

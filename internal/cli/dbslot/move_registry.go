@@ -130,7 +130,8 @@ func (p *Pool) replaceRegistry(ctx context.Context, from string, missing bool) e
 	}
 	missing = missing || gone
 	if err := old.EnsureDir(); err != nil {
-		return err
+		return xerrors.Wrap(err, fmt.Sprintf("the recorded registry %q cannot be opened: put its original directory back "+
+			"there and free every slot; if that directory is lost, delete what replaced it and run this again", from))
 	}
 	p.logf("moving the registry from %s to %s (waits while another checkout uses the pool)", from, p.reg.dir)
 	unlock, err := old.Lock()
@@ -191,7 +192,7 @@ func describeLeases(reg *Registry, leases []Meta) string {
 		_, _ = fmt.Fprintf(&msg, "slot %d held by %s (%s); ", m.Slot, owner, reg.lockDir(m.Slot))
 	}
 	_, _ = fmt.Fprintf(&msg, "run `make slot-free` with GOBP_DB_POOL_DIR=%s in each of those checkouts "+
-		"or delete the lease directory when its checkout no longer exists or has no .gobp-db-slot", reg.dir)
+		"or delete the lease directory when its checkout no longer exists, or when it has no .gobp-db-slot and no slot-acquire is running in it", reg.dir)
 
 	return msg.String()
 }

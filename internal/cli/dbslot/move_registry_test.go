@@ -566,15 +566,17 @@ func TestPool_replaceRegistry(t *testing.T) {
 			assert.Equal(t, from, admin.recorded)
 		})
 
-		t.Run("元の台帳がリンクに替わっていれば断る", func(t *testing.T) {
+		t.Run("元の台帳がリンクに替わっていれば、直し方を示して断る", func(t *testing.T) {
 			t.Parallel()
 
 			from := filepath.Join(realTempDir(t), "link")
 			require.NoError(t, os.Symlink(realTempDir(t), from))
 			pool, admin, _, _ := newRecordingPool(t, realTempDir(t), from)
 
-			require.ErrorIs(t, pool.replaceRegistry(context.Background(), from, false), errPoolDirSymlink)
+			err := pool.replaceRegistry(context.Background(), from, false)
 
+			require.ErrorIs(t, err, errPoolDirSymlink)
+			require.ErrorContains(t, err, "put its original directory back there")
 			assert.Equal(t, from, admin.recorded)
 		})
 
@@ -665,7 +667,7 @@ func Test_describeLeases(t *testing.T) {
 
 			assert.Equal(t, "slot 1 held by /w/a (/pool/slot-1.lock); slot 2 held by unknown (/pool/slot-2.lock); "+
 				"run `make slot-free` with GOBP_DB_POOL_DIR=/pool in each of those checkouts "+
-				"or delete the lease directory when its checkout no longer exists or has no .gobp-db-slot", got)
+				"or delete the lease directory when its checkout no longer exists, or when it has no .gobp-db-slot and no slot-acquire is running in it", got)
 		})
 	})
 }
