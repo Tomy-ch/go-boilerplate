@@ -205,11 +205,13 @@ create_window() {
 # Stamping the outgoing window is what makes a window a closed interval. Without it the last
 # phase of every window would run to infinity, and no duration could be computed for it.
 close_or_stage() {
-  close_window "$1" || stage_mark closedAt "${id}" "$1"
+  ended_at=$1
+  close_window "${ended_at}" || stage_mark closedAt "${id}" "${ended_at}"
 }
 
 # Closes window $2, or the current one, at $1. Fails only when the end could not be written.
 close_window() {
+  closing_at=$1
   if [ -n "${2:-}" ]; then id=$2; else id=$(current_window_unsafe) || return 0; fi
   dir="${LOOP_DIR}/marks/${id}"
   if [ ! -d "${dir}" ]; then
@@ -221,7 +223,7 @@ close_window() {
   # A failed close is tried again, so the branch is recorded only once the end can be written. The
   # end goes in last, because a reader takes a closed window as complete.
   # `mv` would move it into a directory of that name and succeed.
-  if [ -d "${dir}/closedAt" ] || ! printf '%s\n' "$1" 2>/dev/null >"${dir}/.closedAt"; then return 1; fi
+  if [ -d "${dir}/closedAt" ] || ! printf '%s\n' "${closing_at}" 2>/dev/null >"${dir}/.closedAt"; then return 1; fi
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
