@@ -437,7 +437,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedBobRateAll))
+				requireRowLocked(ctx, t, testDB, mustParse(t, seedBobRateAll))
 			})
 		})
 
@@ -798,11 +798,11 @@ func couponUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid
 
 // requireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
 // FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+func requireRowLocked(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
 	var locked uuid.UUID
-	err := testDB.QueryRow(t.Context(), "SELECT id FROM coupons WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
+	err := testDB.QueryRow(ctx, "SELECT id FROM coupons WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
 
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)

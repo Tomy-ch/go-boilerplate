@@ -296,7 +296,7 @@ func Test_repository_LockByCode(t *testing.T) {
 				_, err = repo.LockByCode(ctx, code)
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(ctx, t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -350,7 +350,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedCampaignID))
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(ctx, t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -513,10 +513,10 @@ func Test_repository_RecordClaim(t *testing.T) {
 
 				require.ErrorIs(t, repo.RecordClaim(ctx, record), domaincampaign.ErrIssuedConcurrently)
 
+				const query = "SELECT (SELECT COUNT(*) FROM campaign_claims WHERE campaign_id = c.id), c.issued_count " +
+					"FROM campaigns AS c WHERE c.id = $1"
 				var claims, issuedCount int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT (SELECT COUNT(*) FROM campaign_claims WHERE campaign_id = c.id), c.issued_count FROM campaigns AS c WHERE c.id = $1", c.ID(),
-				).Scan(&claims, &issuedCount))
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, query, c.ID()).Scan(&claims, &issuedCount))
 				assert.Zero(t, claims)
 				assert.Equal(t, c.TotalLimit(), issuedCount)
 			})
@@ -887,8 +887,9 @@ func Test_repository_FindList(t *testing.T) {
 				rows, err := drv.Query(ctx, findCampaignsSQL, 1, 0)
 				require.NoError(t, err)
 				rows.Close()
-				var got []string
-				for _, column := range rows.FieldDescriptions() {
+				columns := rows.FieldDescriptions()
+				got := make([]string, 0, len(columns))
+				for _, column := range columns {
 					got = append(got, column.Name)
 				}
 
@@ -1215,11 +1216,11 @@ func campaignUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uu
 
 // requireRowLocked は、campaigns の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
 // FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+func requireRowLocked(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
 	var locked uuid.UUID
-	err := testDB.QueryRow(t.Context(), "SELECT id FROM campaigns WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
+	err := testDB.QueryRow(ctx, "SELECT id FROM campaigns WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
 
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
