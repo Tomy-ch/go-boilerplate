@@ -817,11 +817,11 @@
         },
         {
           "id": "explicit-update",
-          "setup": "生成列を DAO で更新する",
+          "setup": "生成列を固定の SQL で更新する",
           "contract": {"sqlState": "428C9", "rowsUnchanged": true},
           "requiredEvents": ["sent", "result"],
           "absentEvents": ["txCommit"],
-          "forms": {"predicted": "gen", "allowed": {"gen": "typecheck"}, "forbidden": ["raw", "dynamic"]}
+          "forms": {"predicted": "raw", "allowed": {"raw": "raw-fixed"}, "forbidden": []}
         }
       ]
     },

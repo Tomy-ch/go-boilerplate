@@ -252,6 +252,28 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("存在しない都道府県のUpdateはErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				u, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				require.NoError(t, u.UpdateProfile(user.Profile{
+					FirstName:    u.FirstName(),
+					LastName:     u.LastName(),
+					Email:        u.Email(),
+					Phone:        u.Phone(),
+					PrefectureID: uuidtestkit.NewTestFromSalt(t, "missing-prefecture"),
+					City:         u.City(),
+					Street:       u.Street(),
+					Building:     u.Building(),
+					PostalCode:   u.PostalCode(),
+				}, time.Now()))
+
+				require.ErrorIs(t, repo.Update(ctx, u), apperror.ErrInvalidArgument)
+			})
+		})
+
 		t.Run("退会済みのユーザーのUpdateはErrNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
