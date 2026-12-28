@@ -500,10 +500,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
-					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
-					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
-					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
+				// 登録日時だけを ID と違う順にして、登録日時でページを送る誤りを見つけられるようにします。
+				low.createdAt, high.createdAt = searchBase.Add(time.Hour), searchBase.Add(2*time.Hour)
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.ListParams{
 					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
@@ -528,10 +529,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
-					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
-					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
-					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
+				// 登録日時だけを ID と違う順にして、登録日時でページを送る誤りを見つけられるようにします。
+				low.createdAt, high.createdAt = searchBase.Add(time.Hour), searchBase.Add(2*time.Hour)
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.ListParams{
 					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
@@ -2540,10 +2542,11 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
-					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
-					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
-					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
+				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
+				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.AllListParams{
 					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
@@ -2568,10 +2571,11 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
-					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
-					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
-					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
+				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
+				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
 
 				params := domainproduct.AllListParams{
 					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
@@ -2658,7 +2662,9 @@ func Test_repository_FindAllList(t *testing.T) {
 				hit.publishedAt, otherCategory.publishedAt, otherStatus.publishedAt = nil, nil, nil
 				hit.discontinuedAt, otherCategory.discontinuedAt, otherStatus.discontinuedAt = &searchBase, &searchBase, &searchBase
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live)
+				draft := newSearchProbe(probeIDs[4], probeKeyword+"-5")
+				draft.publishedAt = nil
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
 					Keyword:       ptr.To(probeKeyword),
@@ -2766,7 +2772,9 @@ func Test_repository_CountAll(t *testing.T) {
 				hit.publishedAt, otherCategory.publishedAt, otherStatus.publishedAt = nil, nil, nil
 				hit.discontinuedAt, otherCategory.discontinuedAt, otherStatus.discontinuedAt = &searchBase, &searchBase, &searchBase
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live)
+				draft := newSearchProbe(probeIDs[4], probeKeyword+"-5")
+				draft.publishedAt = nil
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
 					Keyword:       ptr.To(probeKeyword),

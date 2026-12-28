@@ -116,12 +116,13 @@ func matchedNames(t *testing.T, f domainproduct.SearchFilter, probes ...searchPr
 
 // boundaryProbes は、同じ日時の 3 件と、その 1 マイクロ秒前と後の商品です。
 // 前の商品に大きい ID を、後の商品に小さい ID を付け、日時より先に ID で比べる誤りを見つけられるようにします。
+// 同じ日時の商品の名前は、ID と違う順に並ぶものにします。
 func boundaryProbes() []searchProbe {
 	probes := []searchProbe{
 		newSearchProbe(probeIDs[4], "前"),
-		newSearchProbe(probeIDs[1], "同時刻1"),
-		newSearchProbe(probeIDs[2], "同時刻2"),
-		newSearchProbe(probeIDs[3], "同時刻3"),
+		newSearchProbe(probeIDs[1], "同時刻の小"),
+		newSearchProbe(probeIDs[2], "同時刻の中"),
+		newSearchProbe(probeIDs[3], "同時刻の大"),
 		newSearchProbe(probeIDs[0], "後"),
 	}
 	before, after := searchBase.Add(-time.Microsecond), searchBase.Add(time.Microsecond)
@@ -140,6 +141,7 @@ func Test_searchedProduct_toRow(t *testing.T) {
 			t.Parallel()
 
 			want := productsRow(t, mustParse(t, probeIDs[0]))
+			want.PublishedAt = &searchBase
 			actual := searchedProduct{
 				Product: model.Product(want), StatusName: "状態の名前", CategoryName: "カテゴリの名前",
 			}.toRow()
@@ -276,11 +278,11 @@ func Test_productConditions(t *testing.T) {
 		t.Run("キーワードは、大文字と小文字を分けず、名前と説明のどちらかに一致する", func(t *testing.T) {
 			t.Parallel()
 
-			byName, byDescription := newSearchProbe(probeIDs[0], "Blue Pen"), newSearchProbe(probeIDs[1], "説明だけ")
+			byName, byDescription := newSearchProbe(probeIDs[0], "Dark Blue Pen"), newSearchProbe(probeIDs[1], "説明だけ")
 			byDescription.description = ptr.To("a BLUE one")
 			f := domainproduct.SearchFilter{Keyword: ptr.To("blue")}
 			actual := matchedNames(t, f, byName, byDescription, newSearchProbe(probeIDs[2], "Red Pen"))
-			assert.ElementsMatch(t, []string{"Blue Pen", "説明だけ"}, actual)
+			assert.ElementsMatch(t, []string{"Dark Blue Pen", "説明だけ"}, actual)
 		})
 
 		t.Run("キーワードが空なら、説明がNULLの商品も返す", func(t *testing.T) {
@@ -333,12 +335,19 @@ func Test_productConditions(t *testing.T) {
 func Test_categoryCodeConditions(t *testing.T) {
 	t.Parallel()
 
+	const unsortedCode, unsortedSortKey int16 = 32001, 32002
+
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	matched := func(t *testing.T, codes []int16) []int16 {
 		t.Helper()
 		var actual []int16
 		txm.WithinTx(func(ctx context.Context) {
+			_, err := driver.New(ctx, testDB).Exec(ctx,
+				"INSERT INTO product_categories (id, code, name, sort_key) VALUES ($1,$2,$3,$4)",
+				probeIDs[0], unsortedCode, "コードと表示順が違う", unsortedSortKey)
+			require.NoError(t, err)
+
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
 				Where(categoryCodeConditions(q, codes)...).
@@ -360,6 +369,13 @@ func Test_categoryCodeConditions(t *testing.T) {
 
 			codes := []int16{categoryCodeElectronics, categoryCodeBooks}
 			assert.ElementsMatch(t, codes, matched(t, codes))
+		})
+
+		t.Run("表示順ではなく、コードで絞り込む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []int16{unsortedCode}, matched(t, []int16{unsortedCode}))
+			assert.Empty(t, matched(t, []int16{unsortedSortKey}))
 		})
 
 		t.Run("知らないコードが混ざっていても、知っているコードには一致する", func(t *testing.T) {
@@ -461,14 +477,14 @@ func Test_afterPublished(t *testing.T) {
 			t.Parallel()
 
 			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻3", "後"}, matched(t, p))
+			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
 		})
 
 		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
 			t.Parallel()
 
 			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻1", "前"}, matched(t, p))
+			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
 		})
 
 		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
@@ -519,14 +535,14 @@ func Test_afterCreated(t *testing.T) {
 			t.Parallel()
 
 			p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻3", "後"}, matched(t, p))
+			assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
 		})
 
 		t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
 			t.Parallel()
 
 			p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
-			assert.ElementsMatch(t, []string{"同時刻1", "前"}, matched(t, p))
+			assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
 		})
 
 		t.Run("日時だけでは絞り込まない", func(t *testing.T) {
@@ -574,13 +590,13 @@ func Test_publishedOrder(t *testing.T) {
 		t.Run("昇順では、公開日時が同じ商品をIDの昇順で並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"前", "同時刻1", "同時刻2", "同時刻3", "後"}, ordered(t, true))
+			assert.Equal(t, []string{"前", "同時刻の小", "同時刻の中", "同時刻の大", "後"}, ordered(t, true))
 		})
 
 		t.Run("降順では、公開日時が同じ商品をIDの降順で並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"後", "同時刻3", "同時刻2", "同時刻1", "前"}, ordered(t, false))
+			assert.Equal(t, []string{"後", "同時刻の大", "同時刻の中", "同時刻の小", "前"}, ordered(t, false))
 		})
 	})
 }
@@ -615,13 +631,13 @@ func Test_createdOrder(t *testing.T) {
 		t.Run("昇順では、登録日時が同じ商品をIDの昇順で並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"前", "同時刻1", "同時刻2", "同時刻3", "後"}, ordered(t, true))
+			assert.Equal(t, []string{"前", "同時刻の小", "同時刻の中", "同時刻の大", "後"}, ordered(t, true))
 		})
 
 		t.Run("降順では、登録日時が同じ商品をIDの降順で並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"後", "同時刻3", "同時刻2", "同時刻1", "前"}, ordered(t, false))
+			assert.Equal(t, []string{"後", "同時刻の大", "同時刻の中", "同時刻の小", "前"}, ordered(t, false))
 		})
 	})
 }
