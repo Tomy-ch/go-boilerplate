@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -179,6 +180,42 @@ func Test_repository_Create(t *testing.T) {
 				assert.WithinDuration(t, issuedAt, *got.UsableFrom(), 0)
 			})
 		})
+
+		t.Run("値引き上限・最低購入額・使用開始を持つクーポンを、使用日時は空のまま登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				value, err := decimal.Parse("0.15")
+				require.NoError(t, err)
+				discount, err := domaincoupon.NewDiscount(domaincoupon.DiscountKindRate, value)
+				require.NoError(t, err)
+				discount, err = discount.WithMaxAmount(2000)
+				require.NoError(t, err)
+				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
+				usableFrom, minPurchase := issuedAt.Add(time.Hour), int64(5000)
+				want, err := domaincoupon.New(newID(t), domaincoupon.Attributes{
+					UserID:            mustParse(t, seedAliceUserID),
+					Discount:          discount,
+					Scope:             domaincoupon.NewAllScope(),
+					MinPurchaseAmount: &minPurchase,
+					UsableFrom:        &usableFrom,
+					ExpiresAt:         issuedAt.Add(24 * time.Hour),
+					IssuedAt:          issuedAt,
+				})
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				got := findIssued(ctx, t, want.ID())
+				require.NotNil(t, got.Discount().MaxAmount())
+				assert.Equal(t, int64(2000), *got.Discount().MaxAmount())
+				require.NotNil(t, got.MinPurchaseAmount())
+				assert.Equal(t, minPurchase, *got.MinPurchaseAmount())
+				require.NotNil(t, got.UsableFrom())
+				assert.WithinDuration(t, usableFrom, *got.UsableFrom(), 0)
+				assert.Nil(t, got.UsedAt())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -244,6 +281,46 @@ func Test_repository_FindByUserID(t *testing.T) {
 				for _, c := range got {
 					assert.Equal(t, mustParse(t, seedBobUserID), c.UserID())
 				}
+			})
+		})
+
+		t.Run("発行日時の降順、同じ日時はIDの降順で並べる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				userID := mustParse(t, seedBobUserID)
+				_, err := drv.Exec(ctx, "DELETE FROM coupons WHERE user_id = $1", userID)
+				require.NoError(t, err)
+				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
+				// 発行日時の順と ID の順が逆になるように並べる。
+				for _, row := range []struct {
+					id       string
+					issuedAt time.Time
+				}{
+					{"0193a1c0-0009-7000-8000-000000000003", issuedAt.Add(-2 * time.Hour)},
+					{"0193a1c0-0009-7000-8000-000000000001", issuedAt},
+					{"0193a1c0-0009-7000-8000-000000000002", issuedAt},
+				} {
+					_, err = drv.Exec(ctx,
+						"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) "+
+							"VALUES ($1, $2, 1, '5.00', 1, $3, $4)",
+						row.id, userID, issuedAt.Add(24*time.Hour), row.issuedAt)
+					require.NoError(t, err)
+				}
+
+				got, err := repo.FindByUserID(ctx, userID)
+
+				require.NoError(t, err)
+				ids := make([]string, len(got))
+				for i, c := range got {
+					ids[i] = c.ID().String()
+				}
+				assert.Equal(t, []string{
+					"0193a1c0-0009-7000-8000-000000000002",
+					"0193a1c0-0009-7000-8000-000000000001",
+					"0193a1c0-0009-7000-8000-000000000003",
+				}, ids)
 			})
 		})
 
@@ -347,6 +424,17 @@ func Test_repository_LockByID(t *testing.T) {
 			})
 		})
 
+		t.Run("取得した行をトランザクションの終わりまでロックする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
+
+				require.NoError(t, err)
+				requireRowLocked(t, testDB, mustParse(t, seedBobRateAll))
+			})
+		})
+
 		t.Run("使用済みのクーポンも取得できる", func(t *testing.T) {
 			t.Parallel()
 
@@ -428,6 +516,24 @@ func Test_repository_UpdateUsed(t *testing.T) {
 				assert.True(t, usedAt.Equal(*got.UsedAt()))
 			})
 		})
+
+		t.Run("対象のクーポンの使用日時と更新日時だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id, other := mustParse(t, seedBobFlatAll), mustParse(t, seedBobRateAll)
+				ageCoupon(ctx, t, drv, id)
+				before := couponRowJSON(ctx, t, drv, id, "used_at", "updated_at")
+				otherBefore := couponRowJSON(ctx, t, drv, other)
+
+				require.NoError(t, repo.UpdateUsed(ctx, id, usedAt))
+
+				assert.True(t, couponUpdatedNow(ctx, t, drv, id))
+				assert.JSONEq(t, before, couponRowJSON(ctx, t, drv, id, "used_at", "updated_at"))
+				assert.JSONEq(t, otherBefore, couponRowJSON(ctx, t, drv, other))
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -492,6 +598,26 @@ func Test_repository_UpdateUnused(t *testing.T) {
 				got, err := repo.LockByID(ctx, mustParse(t, seedBobFlatAll))
 				require.NoError(t, err)
 				assert.Nil(t, got.UsedAt())
+			})
+		})
+
+		t.Run("対象のクーポンの使用日時と更新日時だけを変え、ほかの使用済みのクーポンは戻さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id, other := mustParse(t, seedBobFlatAll), mustParse(t, seedBobRateAll)
+				require.NoError(t, repo.UpdateUsed(ctx, id, usedAt))
+				require.NoError(t, repo.UpdateUsed(ctx, other, usedAt))
+				ageCoupon(ctx, t, drv, id)
+				before := couponRowJSON(ctx, t, drv, id, "used_at", "updated_at")
+				otherBefore := couponRowJSON(ctx, t, drv, other)
+
+				require.NoError(t, repo.UpdateUnused(ctx, id))
+
+				assert.True(t, couponUpdatedNow(ctx, t, drv, id))
+				assert.JSONEq(t, before, couponRowJSON(ctx, t, drv, id, "used_at", "updated_at"))
+				assert.JSONEq(t, otherBefore, couponRowJSON(ctx, t, drv, other))
 			})
 		})
 	})
@@ -574,4 +700,46 @@ func Test_rowToCoupon(t *testing.T) {
 			})
 		})
 	})
+}
+
+// couponRowJSON は、coupons の行を、除く列を外した JSON で返します。
+func couponRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+	t.Helper()
+
+	var row string
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT (to_jsonb(r) - $2::text[])::text FROM coupons AS r WHERE id = $1", id, except).Scan(&row))
+
+	return row
+}
+
+// ageCoupon は、行の更新日時を過去に戻します。
+// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
+func ageCoupon(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+
+	_, err := db.Exec(ctx, "UPDATE coupons SET updated_at = NOW() - INTERVAL '1 day' WHERE id = $1", id)
+	require.NoError(t, err)
+}
+
+// couponUpdatedNow は、行の更新日時がトランザクションの開始日時と一致するかを返します。
+func couponUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) bool {
+	t.Helper()
+
+	var updated bool
+	require.NoError(t, db.QueryRow(ctx, "SELECT updated_at = NOW() FROM coupons WHERE id = $1", id).Scan(&updated))
+
+	return updated
+}
+
+// requireRowLocked は、別の接続からは coupons の行をロックできないことを確かめます。
+func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	var locked uuid.UUID
+	err := testDB.QueryRow(t.Context(), "SELECT id FROM coupons WHERE id = $1 FOR UPDATE NOWAIT", id).Scan(&locked)
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "55P03", pgErr.Code)
 }
