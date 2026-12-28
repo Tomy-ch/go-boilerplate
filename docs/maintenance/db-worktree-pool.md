@@ -212,7 +212,7 @@ that failed. Run by mistake in the main checkout, it exits with an error without
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | Where the lease registry lives (a symlink is rejected) |
+| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | Where the lease registry lives (a symlink is rejected). One PostgreSQL instance accepts one registry: slot-acquire stops when the instance is recorded under another one. To move the registry, free every slot, then run go run ./cmd/ db-slot move-registry with the new value set. |
 | `GOBP_DB_SHARED_PROJECT` | `gobp-shared` | Fixed compose project name of the shared infra |
 | `GOBP_API_POOL_BASE` | `8080` | Base for `API_HOST_PORT` (slot N = base + N) |
 | `GOBP_MOCK_AUTH_POOL_BASE` | `2010` | Base for `MOCK_AUTH_HOST_PORT` |

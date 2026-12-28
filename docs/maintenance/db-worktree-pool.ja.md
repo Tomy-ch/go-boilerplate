@@ -192,7 +192,7 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 
 | 変数 | 既定 | 意味 |
 | --- | --- | --- |
-| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否） |
+| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否）。1 つの PostgreSQL が受け付けるレジストリは 1 つで、別のレジストリで記録されていれば slot-acquire は止まる。置き場所を変えるときは、すべてのスロットを解放してから、新しい値を設定して go run ./cmd/ db-slot move-registry を実行する。 |
 | `GOBP_DB_SHARED_PROJECT` | `gobp-shared` | 共有インフラの固定 compose プロジェクト名 |
 | `GOBP_API_POOL_BASE` | `8080` | `API_HOST_PORT` のベース（スロット N = ベース+N） |
 | `GOBP_MOCK_AUTH_POOL_BASE` | `2010` | `MOCK_AUTH_HOST_PORT` のベース |
