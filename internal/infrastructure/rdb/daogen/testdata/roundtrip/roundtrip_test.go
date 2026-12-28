@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/logging"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gen/field"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 const caseDeadline = 30 * time.Second
@@ -96,6 +99,24 @@ func (s samples) text(t *testing.T, id uuid.UUID, expr string) any {
 	var got *string
 	require.NoError(t, s.db.QueryRow(caseContext(t), "SELECT ("+expr+")::text FROM type_samples WHERE id = $1", id.String()).Scan(&got))
 	return show(got, func(v string) any { return v })
+}
+
+func (s samples) manager(t *testing.T) tx.Manager {
+	t.Helper()
+	return driver.NewTransactionManager(
+		s.db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+}
+
+func (s samples) otherRow(t *testing.T) func(*testing.T) {
+	t.Helper()
+	other := newSample(t)
+	other.Source = new("other")
+	require.NoError(t, s.create(caseContext(t), other))
+	before := s.text(t, other.ID, "type_samples")
+	return func(t *testing.T) {
+		t.Helper()
+		assert.Equal(t, before, s.text(t, other.ID, "type_samples"))
+	}
 }
 
 func (s samples) statement(t *testing.T, prefix string) (string, int64) {
@@ -178,6 +199,11 @@ func TestTypes(t *testing.T) {
 		require.NoError(t, err)
 		at := time.Date(2026, time.January, 2, 12, 4, 5, 123456000, time.FixedZone("UTC+9", 9*60*60))
 		const doc = `{"a": {"b": [1, null, "x"]}, "n": null}`
+		decode := func(text string) any {
+			var v any
+			assert.NoError(t, json.Unmarshal([]byte(text), &v))
+			return v
+		}
 		hexOf := func(s *model.TypeSample) any {
 			return show(s.Raw, func(b []byte) any { return hex.EncodeToString(b) })
 		}
@@ -217,10 +243,10 @@ func TestTypes(t *testing.T) {
 			wantRead: "inactive", expr: "kind", wantText: "inactive",
 		}))
 
-		t.Run("JSONB は、入れ子と配列と null を含む文書がそのまま読める", roundTrips(schema, typeCase{
+		t.Run("JSONB は、入れ子と配列と null を含む文書が、同じ意味で読める", roundTrips(schema, typeCase{
 			set:      func(s *model.TypeSample) { s.Doc = new(doc) },
-			read:     func(s *model.TypeSample) any { return show(s.Doc, func(v string) any { return v }) },
-			wantRead: doc, expr: "doc", wantText: doc,
+			read:     func(s *model.TypeSample) any { return show(s.Doc, decode) },
+			wantRead: decode(doc), expr: "doc = '" + doc + "'::jsonb", wantText: "true",
 		}))
 
 		t.Run("BYTEA は、00 と ff を含む値がそのまま読める", roundTrips(schema, typeCase{
@@ -256,7 +282,12 @@ func keepsArray[T any](schema testkit.IsolatedSchema, c arrayCase[T]) func(*test
 		require.NoError(t, s.create(caseContext(t), row))
 
 		assert.Equal(t, c.value, *c.field(s.take(t, row.ID)))
-		assert.Equal(t, c.wantJSON, s.text(t, row.ID, "to_jsonb("+c.column+")"))
+		stored := s.text(t, row.ID, "to_jsonb("+c.column+")")
+		if want, ok := c.wantJSON.(string); ok {
+			assert.JSONEq(t, want, stored.(string))
+		} else {
+			assert.Nil(t, stored)
+		}
 		sent := s.insert(t)
 		assert.Regexp(t, `^\$\d+$`, sent.values[c.column])
 		assert.Equal(t, int64(len(sent.values)), sent.args)
@@ -292,12 +323,12 @@ func TestArrays(t *testing.T) {
 		}
 
 		t.Run("UUID の配列は、順序と重複を保つ",
-			uuids(`["`+text2+`", "`+text1+`", "`+text2+`"]`, &[]*uuid.UUID{&id2, &id1, &id2}))
+			uuids(`["`+text2+`", "`+text2+`", "`+text1+`"]`, &[]*uuid.UUID{&id2, &id2, &id1}))
 		t.Run("UUID の配列は、要素の NULL を保つ", uuids(`["`+text1+`", null, "`+text2+`"]`, &[]*uuid.UUID{&id1, nil, &id2}))
 		t.Run("UUID の空の配列は、NULL にならない", uuids("[]", &[]*uuid.UUID{}))
 		t.Run("UUID の配列全体の NULL は、空の配列にならない", uuids(nil, nil))
 
-		t.Run("TEXT の配列は、順序と重複を保つ", texts(`["b", "a", "b"]`, &[]*string{new("b"), new("a"), new("b")}))
+		t.Run("TEXT の配列は、順序と重複を保つ", texts(`["b", "b", "a"]`, &[]*string{new("b"), new("b"), new("a")}))
 		t.Run("TEXT の配列は、要素の NULL を保つ", texts(`["a", null, "b"]`, &[]*string{new("a"), nil, new("b")}))
 		t.Run("TEXT の空の配列は、NULL にならない", texts("[]", &[]*string{}))
 		t.Run("TEXT の配列全体の NULL は、空の配列にならない", texts(nil, nil))
@@ -305,8 +336,8 @@ func TestArrays(t *testing.T) {
 			`["", "a,b", "{x}", "\"q\"", "\\", "NULL", " 空白 "]`,
 			&[]*string{new(""), new("a,b"), new("{x}"), new(`"q"`), new(`\`), new("NULL"), new(" 空白 ")}))
 
-		t.Run("SMALLINT の配列は、両端の値と、順序と重複を保つ", smalls("[32767, -32768, 32767]",
-			&[]*int16{new(int16(32767)), new(int16(-32768)), new(int16(32767))}))
+		t.Run("SMALLINT の配列は、両端の値と、順序と重複を保つ", smalls("[32767, 32767, -32768]",
+			&[]*int16{new(int16(32767)), new(int16(32767)), new(int16(-32768))}))
 		t.Run("SMALLINT の配列は、要素の NULL を保つ", smalls("[-32768, null, 32767]",
 			&[]*int16{new(int16(-32768)), nil, new(int16(32767))}))
 		t.Run("SMALLINT の空の配列は、NULL にならない", smalls("[]", &[]*int16{}))
@@ -370,16 +401,21 @@ func TestDefaults(t *testing.T) {
 			keepsValue(schema, "default_text", nil, func(s *model.TypeSample) { s.DefaultText = nil }))
 		t.Run("文字列の列を省くと、DB の既定値が入る",
 			fillsDefault(schema, "default_text", "default", func(q *query.Query) field.Expr { return q.TypeSample.DefaultText }))
+
+		t.Run("空の配列は、既定値に置き換わらない",
+			keepsValue(schema, "default_texts", "{}", func(s *model.TypeSample) { s.DefaultTexts = &[]*string{} }))
+		t.Run("配列の NULL は、既定値に置き換わらない",
+			keepsValue(schema, "default_texts", nil, func(s *model.TypeSample) { s.DefaultTexts = nil }))
+		t.Run("配列の列を省くと、DB の既定値が入る",
+			fillsDefault(schema, "default_texts", "{fallback}", func(q *query.Query) field.Expr { return q.TypeSample.DefaultTexts }))
 	})
 }
 
-// inTx は、fn と同じ tx の中で expr を読みます。now() は tx の間変わらないので、同じ tx でしか比べられません。
+// inTx は、fn の書き込みと expr の読み取りを同じ tx で行い、どちらの now() も同じ時刻にします。
 func (s samples) inTx(t *testing.T, id uuid.UUID, expr string, fn func(context.Context) error) bool {
 	t.Helper()
 	var got bool
-	m := driver.NewTransactionManager(
-		s.db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
-	require.NoError(t, m.Do(caseContext(t), func(ctx context.Context) error {
+	require.NoError(t, s.manager(t).Do(caseContext(t), func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err
 		}
@@ -423,12 +459,17 @@ func TestDBTime(t *testing.T) {
 			s := openSamples(t, schema)
 			row := newSample(t)
 			require.NoError(t, s.create(caseContext(t), row))
-			assert.True(t, s.inTx(t, row.ID, "updated_at = now() AND created_at < now()", func(ctx context.Context) error {
+			createdAt := s.text(t, row.ID, "created_at")
+			unchanged := s.otherRow(t)
+			assert.True(t, s.inTx(t, row.ID, "updated_at = now()", func(ctx context.Context) error {
 				q := s.query(ctx).TypeSample
-				_, err := q.WithContext(ctx).Where(q.ID.Eq(row.ID)).
+				info, err := q.WithContext(ctx).Where(q.ID.Eq(row.ID)).
 					UpdateSimple(q.UpdatedAt.SetCol(field.NewTime("", "").Now()))
+				assert.Equal(t, int64(1), info.RowsAffected)
 				return err
 			}))
+			assert.Equal(t, createdAt, s.text(t, row.ID, "created_at"))
+			unchanged(t)
 			sql, _ := s.statement(t, `UPDATE "type_samples"`)
 			assert.Contains(t, sql, `"updated_at"=NOW()`)
 		})
@@ -449,6 +490,29 @@ func TestDBTime(t *testing.T) {
 			sql, _ := s.statement(t, `UPDATE "type_samples"`)
 			assert.NotContains(t, sql, "updated_at")
 		})
+
+		t.Run("NULL を許す時刻の列は、NULL を渡すと NULL のまま、省くと同じ tx の now() が入る", func(t *testing.T) {
+			t.Parallel()
+			s := openSamples(t, schema)
+			null, omitted := newSample(t).ID, newSample(t).ID
+			m := s.manager(t)
+			var got string
+			require.NoError(t, m.Do(caseContext(t), func(ctx context.Context) error {
+				q := s.query(ctx).NullableTimeSample
+				if err := q.WithContext(ctx).Create(&model.NullableTimeSample{ID: null}); err != nil {
+					return err
+				}
+				if err := q.WithContext(ctx).Omit(q.CreatedAt, q.UpdatedAt).
+					Create(&model.NullableTimeSample{ID: omitted}); err != nil {
+					return err
+				}
+				return driver.New(ctx, s.db).QueryRow(ctx, `SELECT
+bool_and(created_at IS NULL AND updated_at IS NULL) FILTER (WHERE id = $1) || ' ' ||
+bool_and(created_at = now() AND updated_at = now()) FILTER (WHERE id = $2)
+FROM nullable_time_samples`, null.String(), omitted.String()).Scan(&got)
+			}))
+			assert.Equal(t, "true true", got)
+		})
 	})
 }
 
@@ -464,11 +528,14 @@ func TestGeneratedColumn(t *testing.T) {
 			t.Parallel()
 			s := openSamples(t, schema)
 			row := newSample(t)
-			row.Source, row.SourceUpper = new("abc"), new("ignored")
+			row.Source, row.SourceUpper, row.SourceLength = new("abc"), new("ignored"), new(int32(99))
 			require.NoError(t, s.create(caseContext(t), row))
 
-			assert.NotContains(t, s.insert(t).values, "source_upper")
+			values := s.insert(t).values
+			assert.NotContains(t, values, "source_upper")
+			assert.NotContains(t, values, "source_length")
 			assert.Equal(t, "ABC", s.text(t, row.ID, "source_upper"))
+			assert.Equal(t, "3", s.text(t, row.ID, "source_length"))
 			assert.Equal(t, new("ABC"), s.take(t, row.ID).SourceUpper)
 		})
 
@@ -478,16 +545,21 @@ func TestGeneratedColumn(t *testing.T) {
 			row := newSample(t)
 			row.Source = new("abc")
 			require.NoError(t, s.create(caseContext(t), row))
+			unchanged := s.otherRow(t)
 			ctx := caseContext(t)
 			q := s.query(ctx).TypeSample
-			_, err := q.WithContext(ctx).Where(q.ID.Eq(row.ID)).
-				Updates(&model.TypeSample{Source: new("xyz"), SourceUpper: new("ignored")})
+			info, err := q.WithContext(ctx).Where(q.ID.Eq(row.ID)).
+				Updates(&model.TypeSample{Source: new("vwxyz"), SourceUpper: new("ignored"), SourceLength: new(int32(99))})
 			require.NoError(t, err)
+			assert.Equal(t, int64(1), info.RowsAffected)
+			unchanged(t)
 
 			sql, _ := s.statement(t, `UPDATE "type_samples"`)
 			assert.Contains(t, sql, `"source"`)
 			assert.NotContains(t, sql, "source_upper")
-			assert.Equal(t, "XYZ", s.text(t, row.ID, "source_upper"))
+			assert.NotContains(t, sql, "source_length")
+			assert.Equal(t, "VWXYZ", s.text(t, row.ID, "source_upper"))
+			assert.Equal(t, "5", s.text(t, row.ID, "source_length"))
 		})
 	})
 
@@ -541,7 +613,7 @@ WHERE attrelid = 'type_samples'::regclass AND attnum > 0 AND NOT attisdropped OR
 			for _, f := range stmt.Schema.Fields {
 				got = append(got, columnType{Name: f.DBName, Type: f.TagSettings["TYPE"]})
 			}
-			assert.Equal(t, want, got)
+			assert.ElementsMatch(t, want, got)
 		})
 	})
 
@@ -552,7 +624,7 @@ WHERE attrelid = 'type_samples'::regclass AND attnum > 0 AND NOT attisdropped OR
 			t.Parallel()
 			s := openSamples(t, testkit.NewIsolatedSchema(t))
 			stmt := &gorm.Statement{DB: driver.Gorm(caseContext(t), s.db)}
-			require.ErrorContains(t, stmt.Parse(&untaggedArray{}), "unsupported data type")
+			require.ErrorIs(t, stmt.Parse(&untaggedArray{}), schema.ErrUnsupportedDataType)
 		})
 	})
 }
