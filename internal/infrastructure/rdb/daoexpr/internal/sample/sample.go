@@ -17,6 +17,7 @@ import (
 const (
 	tableName = "samples"
 
+	// 表を作る文は DAO で書けないので、SQL で書きます。
 	createSQL = `CREATE TEMPORARY TABLE samples (
     id BIGINT PRIMARY KEY,
     name TEXT NOT NULL,

@@ -479,6 +479,7 @@ func runWhileHolding(ctx context.Context, t *testing.T, testDB driver.DatabaseDr
 			return err
 		}
 		contenderErr = contenderTx.Do(ctx, func(txCtx context.Context) error {
+			// 接続の設定を変える文は DAO で書けないので、SQL で書きます。
 			if _, err := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 				return err
 			}
