@@ -21,6 +21,9 @@ const (
 	// helperProbeSlot は、別に開いたファイルで、スロットが使用中かを 1 行で書き出します。
 	helperProbeSlot = "probe-slot"
 
+	// goWarmup は、hold_slot が記述子を開く前の go の呼び出しです。
+	goWarmup = "go env GOROOT"
+
 	probeHeld = "held"
 	probeIdle = "idle"
 )
@@ -94,7 +97,7 @@ func (r recipeResult) slotLocks() *SlotUseLocks {
 	return NewSlotUseLocks(filepath.Join(r.dir, ".cache", "gobp-slot-use"))
 }
 
-// requireHeldThroughout は、レシピが成功し、最初の hold-slot より前には require-owner と acquire だけが、後にはすべてが使用中のロックの下で動き、
+// requireHeldThroughout は、レシピが成功し、最初の hold-slot より前には goWarmup・require-owner・acquire だけが、後にはすべてが使用中のロックの下で動き、
 // 書き込みが 1 つ以上あり、終わった後に slot のロックが残らないことを確かめます。
 func requireHeldThroughout(t *testing.T, got recipeResult, slot int) {
 	t.Helper()
@@ -116,7 +119,7 @@ func requireHeldThroughout(t *testing.T, got recipeResult, slot int) {
 	require.GreaterOrEqual(t, first, 0, "hold-slot を呼んでいない")
 	require.Less(t, first, len(got.uses)-1, "hold-slot の後に何も動いていない")
 	for _, use := range got.uses[:first] {
-		require.True(t, strings.Contains(use.call, "db-slot require-owner") || strings.Contains(use.call, "db-slot acquire"),
+		require.True(t, use.call == goWarmup || strings.Contains(use.call, "db-slot require-owner") || strings.Contains(use.call, "db-slot acquire"),
 			"ロックの前に動いた: "+use.call)
 	}
 	requireSlotIdle(t, got.slotLocks(), slot)
@@ -194,6 +197,25 @@ func TestSlotUseRecipes(t *testing.T) {
 
 			requireHeldThroughout(t, got, 5)
 			assert.Contains(t, got.uses[len(got.uses)-1].call, "db-slot heartbeat")
+		})
+
+		t.Run("記述子を開く前に go を呼び、終わりを待たない子にロックを継がせない", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withSlotUse(t, slotWorld(GitLinkedWorktree), 3), "db-init")
+
+			require.NoError(t, got.err, got.output)
+			assert.Equal(t, slotUseRecord{state: probeIdle, call: goWarmup}, got.uses[0])
+		})
+
+		t.Run("取得の make -t と -q は、リースの期限を延ばさない", func(t *testing.T) {
+			t.Parallel()
+
+			touched := runRecipe(t, slotWorld(GitLinkedWorktree), "-t", "slot-acquire")
+			assert.Empty(t, touched.writes(), touched.output)
+
+			asked := runRecipe(t, slotWorld(GitLinkedWorktree), "-q", "slot-acquire")
+			assert.Empty(t, asked.writes(), asked.output)
 		})
 
 		t.Run("取得の make -n は、リースの期限を延ばさない", func(t *testing.T) {
@@ -312,7 +334,10 @@ func TestSlotUseRecipes(t *testing.T) {
 		t.Run("HOME が空なら、ルートの直下に作らず、書き込む前に止まる", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runRecipe(t, withEnviron(slotWorld(GitLinkedWorktree), "HOME="), "db-seed"), "descriptor 9 is closed")
+			got := runRecipe(t, withEnviron(slotWorld(GitLinkedWorktree), "HOME="), "db-seed")
+
+			requireStopped(t, got, "descriptor 9 is closed")
+			assert.NotContains(t, strings.Join(got.calls, "\n"), "mkdir ")
 		})
 
 		t.Run("スロットの番号を読み取れなければ、その文字列を使わず、既定のロックだけを開く", func(t *testing.T) {

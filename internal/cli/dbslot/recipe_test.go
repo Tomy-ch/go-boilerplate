@@ -159,10 +159,10 @@ func stubBin(t *testing.T, root string) string {
 	t.Helper()
 
 	bin := t.TempDir()
-	for _, stub := range []string{"go", "docker", "git", "gh"} {
+	for _, stub := range []string{"go", "docker", "git", "gh", "mkdir"} {
 		require.NoError(t, os.Symlink(filepath.Join(root, "internal", "cli", "dbslot", "testdata", "recipebin", stub), filepath.Join(bin, stub)))
 	}
-	for _, tool := range []string{"sh", "cat", "echo", "grep", "mkdir", "mv", "rm", "sed", "tr", "env", "mktemp", "ln"} {
+	for _, tool := range []string{"sh", "cat", "echo", "grep", "mv", "rm", "sed", "tr", "env", "mktemp", "ln"} {
 		path, err := exec.LookPath(tool)
 		require.NoError(t, err)
 		require.NoError(t, os.Symlink(path, filepath.Join(bin, tool)))

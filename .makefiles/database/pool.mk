@@ -33,8 +33,11 @@ override sh_quote = '$(subst ','\'',$(1))'
 # 行の残りを実行させずに止める。$(1) は hold-slot へ足すフラグ。
 # ロックはシェルの開いた記述子に付くので、行が終われば、失敗でも外れる。番号が 9 なのは、sh の exec が 1 桁しか
 # 受け付けず、3 と 4 は make -j が使うため。1 つの行で 2 度呼ばない（開き直す間だけロックが外れる）。
+# go は 1 日に 1 度、最初の呼び出しで、終わりを待たない集計の子を起動する。子が記述子を継ぐと行の後もロックが残るため、
+# 開く前に 1 度呼んで、先に起動させておく。
 # 開けなければ記述子を閉じ、hold-slot に断らせる（git の無いコンテナでは --allow-no-git がロックを省く）。
-override hold_slot = slot_use=$$(sed -n 's/^SLOT=//p' .gobp-db-slot 2>/dev/null); \
+override hold_slot = go env GOROOT >/dev/null; \
+	slot_use=$$(sed -n 's/^SLOT=//p' .gobp-db-slot 2>/dev/null); \
 	case "$$slot_use" in ''|*[!0-9]*) slot_use=default ;; *) slot_use=wt$$slot_use ;; esac; \
 	slot_use="$$HOME/.cache/gobp-slot-use/$$slot_use.lock"; \
 	if [ -n "$$HOME" ] && mkdir -p "$${slot_use%/*}" 2>/dev/null && (: >>"$$slot_use") 2>/dev/null; then exec 9>>"$$slot_use"; else exec 9>&-; fi; \
@@ -58,11 +61,12 @@ override require_role_db = $(call refuse_other_db,$(1)); $(call require_owned_db
 # レシピの展開時の $(error) は -i でも無視されない。
 # MAKEFLAGS は見ない。変数の指定が混ざり、make -e では環境の値のままで実際のフラグと食い違う。
 # -I はインクルード先、-O は出力のまとめ方なので外す。
-override ignores_errors = $(findstring i,$(filter-out --% -I% -O%,$(filter -%,$(MFLAGS))))
+override short_flags = $(filter-out --% -I% -O%,$(filter -%,$(MFLAGS)))
+override ignores_errors = $(findstring i,$(short_flags))
 override refuse_ignored_errors = $(if $(ignores_errors),$(error make -i では実行しません。-i を外してください))
 
-# $(MAKE) を含む行は make -n でも実行されるため、同じ行に置く書き込みは、これを見て外す。
-override only_prints = $(findstring n,$(filter-out --% -I% -O%,$(filter -%,$(MFLAGS))))
+# $(MAKE) を含む行は、make の -n・-t・-q でも実行されるため、同じ行に置く書き込みは、これを見て外す。
+override skips_recipes = $(strip $(foreach flag,n t q,$(findstring $(flag),$(short_flags))))
 
 # 所有データベースの無い checkout を止める。判定は internal/cli/dbslot の RequireOwner に任せる。
 require-db-owner:
@@ -78,7 +82,7 @@ slot-acquire:
 	@$(call hold_slot); \
 		set -a; . ./.gobp-db-slot || exit 1; set +a; \
 		$(MAKE) db-reinit DB=$$DB_NAME_LOCAL && $(MAKE) db-reinit DB=$$DB_NAME_TEST \
-		&& $(MAKE) realtime-reset $(if $(only_prints),,&& go run ./cmd/ db-slot heartbeat)
+		&& $(MAKE) realtime-reset $(if $(skips_recipes),,&& go run ./cmd/ db-slot heartbeat)
 	@echo "✅ DB スロットを取得しました。make go-test は自 worktree DB(wt<N>_test)、make dev-up（人間は make serve も可）は共有 DB の wt<N>_local を使います。"
 
 slot-free:

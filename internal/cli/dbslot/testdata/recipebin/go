@@ -6,7 +6,7 @@ log() { { printf '%s' "$1"; shift; printf '[%s]' "$@"; printf '\036'; } >> "$STA
 case "$1" in
 test) log "go LOCAL=$DB_NAME_LOCAL TEST=$DB_NAME_TEST" "$@"; exit 0 ;;
 list) echo pkg/a; exit 0 ;;
-clean | tool | fmt) exit 0 ;;
+clean | tool | fmt | env) exit 0 ;;
 esac
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
 if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
