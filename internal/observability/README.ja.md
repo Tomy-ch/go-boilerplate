@@ -58,13 +58,13 @@ URL は資格情報を含み得るため、エラーには変数名と認める�
 `internal/system` に由来し（`NewResource`）、OTLP 固有のキーは typed config に漏れません。
 
 SDK は、一部の `OTEL_*` 変数を自分で読みます。Provider は、テレメトリの送信先・認証・符号化・採る割合を決めるものに
-すべて明示した値を渡すので、`OTEL_EXPORTER_OTLP_*` と `OTEL_TRACES_SAMPLER` を設定しても何も変わりません。SDK を
-調整するだけの変数は有効なままです。たとえば、まとめて送る設定（`OTEL_BSP_*`・`OTEL_BLRP_*`・`OTEL_METRIC_EXPORT_*`）、
+すべて明示した値を渡すので、`OTEL_EXPORTER_OTLP_*` と `OTEL_TRACES_SAMPLER` を設定しても、送る内容と送り方は
+変わりません。ただし、SDK は起動時にこれらを読むことがあり、不正な値を標準エラーに報告します。SDK を調整するだけの変数は有効なままです。たとえば、まとめて送る設定（`OTEL_BSP_*`・`OTEL_BLRP_*`・`OTEL_METRIC_EXPORT_*`）、
 属性・イベント・リンクの上限、`OTEL_RESOURCE_ATTRIBUTES` です。最後のものは、`NewResource` が付ける属性と重なると
 負けます。クライアント証明書、独自の CA、圧縮が要るプロジェクトは、型付きの `OBS_*` の設定を足します。
 
-Collector が HTTP の送信を断ると、SDK は送信先のホストとパスを含む平文の 1 行を標準エラーに書きます。資格情報と
-クエリは、起動時の検査がその URL に入れさせません。
+送信に失敗すると、SDK はそのエラーを平文で標準エラーに書きます。HTTP では、送信先のホストとパス、Collector の応答の
+本文が入ることがあります。資格情報とクエリは、起動時の検査がその URL に入れさせません。
 
 ## アーキテクチャ
 
