@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
 
 	"github.com/stretchr/testify/assert"
@@ -912,94 +913,72 @@ func Test_rewritePins(t *testing.T) {
 	})
 }
 
-func Test_isIgnorableLockErr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil は無視可能", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isIgnorableLockErr(nil))
-		})
-
-		t.Run("ファイル不在は無視可能", func(t *testing.T) {
-			t.Parallel()
-			_, err := readLock(filepath.Join(t.TempDir(), "absent.toml"))
-			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.True(t, isIgnorableLockErr(err))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("不在以外のエラーは無視不可", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isIgnorableLockErr(errLockInvalidLine))
-		})
-	})
-}
-
 func Test_readLock(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("コメントと空行を読み飛ばして image:tag→digest として読み込む", func(t *testing.T) {
+		t.Run("image:tag→digest を読み込む", func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
-			path := filepath.Join(dir, "images-pin.toml")
-			body := "# comment\n" +
-				"\n" +
-				"\"alpine:3.24\" = \"" + digestAlpine + "\"\n" +
-				"\"golang:1.26-alpine\" = \"" + digestGolang + "\"\n"
-			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
-			lock, err := readLock(path)
+			lock, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \""+digestAlpine+"\"\n"))
+
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{
-				"alpine:3.24":        digestAlpine,
-				"golang:1.26-alpine": digestGolang,
-			}, lock)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestAlpine}, lock)
+		})
+
+		t.Run("短い digest も、値の後ろの余計な文字も受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			lock, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \"sha256:a\" 余分\n"))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": "sha256:a"}, lock)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("解釈できない行は読み飛ばさずエラーにする", func(t *testing.T) {
+		t.Run("コミットの SHA は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "images-pin.toml")
-			body := "\"alpine:3.24\" = \"" + digestAlpine + "\"\n" + "invalid line\n"
-			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
-			_, err := readLock(path)
+			_, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \""+strings.Repeat("a", 40)+"\"\n"))
 
-			require.ErrorIs(t, err, errLockInvalidLine)
-			assert.ErrorContains(t, err, "2 行目")
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-images-resolve を実行するか")
 		})
 
-		t.Run("キーの重複は後勝ちにせずエラーにする", func(t *testing.T) {
+		t.Run("16 進の部分が無い digest は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "images-pin.toml")
-			body := "\"alpine:3.24\" = \"" + digestAlpine + "\"\n" +
-				"\"alpine:3.24\" = \"" + digestStale + "\"\n"
-			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
-			_, err := readLock(path)
+			_, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \"sha256:\"\n"))
 
-			require.ErrorIs(t, err, errLockDuplicateKey)
-			assert.ErrorContains(t, err, "alpine:3.24")
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-images-resolve を実行するか")
 		})
 
-		t.Run("ファイルが存在しなければエラーを返す", func(t *testing.T) {
+		t.Run("キーが重複していれば、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := readLock(filepath.Join(t.TempDir(), "absent.toml"))
-			require.Error(t, err)
+
+			line := "\"alpine:3.24\" = \"" + digestAlpine + "\"\n"
+
+			_, err := readLock(writeLockFile(t, line+line))
+
+			require.ErrorIs(t, err, pinlock.ErrDuplicateKey)
+			require.ErrorContains(t, err, "make pin-images-resolve を実行するか")
 		})
 	})
+}
+
+func writeLockFile(t *testing.T, body string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "images-pin.toml")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+
+	return path
 }
 
 func Test_writeLock(t *testing.T) {
@@ -1349,7 +1328,7 @@ func Test_resolve(t *testing.T) { //nolint:paralleltest // useDockerStub が t.S
 
 			err := resolve(root, testTargets(t, root), 14)
 
-			require.ErrorIs(t, err, errLockInvalidLine)
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
 			assert.Equal(t, body, readAll(t, filepath.Join(root, lockFile)),
 				"読めない lockfile を空と見なすと退行先ごと書き潰される")
 		})

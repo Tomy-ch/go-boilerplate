@@ -544,6 +544,13 @@
         "docker-compose*.yaml",
         "docker/images-pin.toml",
         "scripts/toolchain/pin-images/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/pinlock/**",
+        "scripts/lib/pinselection/**",
+        "scripts/lib/yamlblock/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
         ".makefiles/docker/pin.mk",
         ".github/workflows/pin-images-check.yaml"
       ]
@@ -827,6 +834,8 @@
         "scripts/workflow/egress/**",
         "scripts/toolchain/pin-actions/**",
         "scripts/lib/ghfiles/**",
+        "scripts/lib/pinlock/**",
+        "scripts/lib/pinselection/**",
         "scripts/lib/workflow/**",
         "scripts/lib/yamlblock/**",
         "go.mod",
