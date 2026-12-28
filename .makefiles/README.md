@@ -198,7 +198,7 @@ make db-migrate-up-10 DB=local
 | --- | --- | --- |
 | `make gen-db-schema` | Generates SchemaCrawler HTML from this branch's migrations into `docs/db-schema/`, which is committed. | Runs `schema-gen-db`, then `gen-db-schema-pages-ci` against that database. The shared PostgreSQL must be up (`make infra-up`). `DB=` is ignored, and a worktree without a slot is refused. |
 | `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | CI target for GitHub Pages and the drift check. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
-| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema` and `gen-db-schema`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
+| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema` and `gen-db-schema`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Waits while another generation uses the database. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
 | `make sql-fix-collation` | Fixes database collation. | None |

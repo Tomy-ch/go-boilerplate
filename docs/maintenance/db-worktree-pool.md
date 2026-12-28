@@ -134,8 +134,12 @@ That is the point — before this guard it quietly ran against the shared `test`
   the seed on every `gen-query` and pull the tables out from under a running `make serve`. Because
   the throwaway database is per-owner like every other one, and its name comes from the held lease
   rather than from a `make` variable, two checkouts running `make gen-query`
-  at the same time no longer rebuild the same database underneath each other. This is a local-only
-  guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
+  at the same time no longer rebuild the same database underneath each other. One generation runs at
+  a time per throwaway database. A second one in the same checkout waits until the first has written
+  its files, and resolves the database name only once for all of its steps. The lock is an flock on a
+  per-user file whose location does not depend on `GOBP_DB_POOL_DIR`, so it does not outlive the
+  processes that hold it. While a generation runs, its slot cannot be released, and no other worktree
+  can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
   `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
