@@ -448,6 +448,29 @@ func Test_validateBypasses(t *testing.T) {
 			assert.Contains(t, invalid, "github.com/x/y@v1.2.3")
 		})
 
+		t.Run("複数の違反はキーの辞書順に並べる", func(t *testing.T) {
+			t.Parallel()
+			violations, _ := validateBypasses(map[string]bypass{
+				"github.com/x/d@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/b@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/e@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/a@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/c@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+			}, current, today)
+
+			want := []string{
+				"github.com/x/a@v1.0.0",
+				"github.com/x/b@v1.0.0",
+				"github.com/x/c@v1.0.0",
+				"github.com/x/d@v1.0.0",
+				"github.com/x/e@v1.0.0",
+			}
+			require.Len(t, violations, len(want))
+			for i, key := range want {
+				assert.Contains(t, violations[i], " "+key+" ")
+			}
+		})
+
 		t.Run("go.mod に無いエントリは違反にする", func(t *testing.T) {
 			t.Parallel()
 			violations, _ := validateBypasses(map[string]bypass{

@@ -1,6 +1,7 @@
 package cooldown
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,7 +59,7 @@ func TestAppendOutput(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("件数を key=value で追記する", func(t *testing.T) {
+		t.Run("無ければ自分だけが読み書きできるファイルを作り、件数を key=value で書く", func(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join(t.TempDir(), "out")
 			require.NoError(t, AppendOutput(path, 2, 111, 1))
@@ -66,6 +67,10 @@ func TestAppendOutput(t *testing.T) {
 			body, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
 			require.NoError(t, err)
 			assert.Equal(t, "findings=2\naudited=111\nblocking=1\n", string(body))
+
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Zero(t, info.Mode().Perm()&0o077)
 		})
 
 		// 上書きすると同じジョブの先行ステップが書いた出力を消してしまう。
@@ -87,8 +92,8 @@ func TestAppendOutput(t *testing.T) {
 		t.Run("開けないパスはどの出力に失敗したかを含むエラーにする", func(t *testing.T) {
 			t.Parallel()
 			err := AppendOutput(filepath.Join(t.TempDir(), "absent-dir", "out"), 1, 1, 1)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "open GITHUB_OUTPUT")
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.ErrorContains(t, err, "open GITHUB_OUTPUT")
 		})
 	})
 }

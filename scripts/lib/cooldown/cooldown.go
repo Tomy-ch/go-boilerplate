@@ -29,7 +29,7 @@ func EscapeModulePath(path string) string {
 	return b.String()
 }
 
-// WriteFenced は見出しと、フェンスで包んだ本体を b に書きます。フェンスの長さは本体から決めるので、
+// WriteFenced は見出しと、フェンスで包んだ本体を b に書きます。
 // 本体に何が入っていても、フェンスを閉じて外の Markdown へ抜けることはありません。
 func WriteFenced(b *strings.Builder, heading string, lines []string) {
 	body := strings.Join(lines, "\n")

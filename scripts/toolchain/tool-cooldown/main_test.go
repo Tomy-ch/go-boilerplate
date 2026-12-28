@@ -936,6 +936,29 @@ func Test_validateBypasses(t *testing.T) {
 			assert.Contains(t, invalid, "aqua:owner/repo@1.2.3")
 		})
 
+		t.Run("複数の違反はキーの辞書順に並べる", func(t *testing.T) {
+			t.Parallel()
+			violations, _ := validateBypasses(map[string]bypass{
+				"aqua:owner/d@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/b@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/e@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/a@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/c@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+			}, declared, today)
+
+			want := []string{
+				"aqua:owner/a@1.0.0",
+				"aqua:owner/b@1.0.0",
+				"aqua:owner/c@1.0.0",
+				"aqua:owner/d@1.0.0",
+				"aqua:owner/e@1.0.0",
+			}
+			require.Len(t, violations, len(want))
+			for i, key := range want {
+				assert.Contains(t, violations[i].msg, " "+key+" ")
+			}
+		})
+
 		t.Run("宣言に無いエントリは違反にする", func(t *testing.T) {
 			t.Parallel()
 			violations, _ := validateBypasses(map[string]bypass{
