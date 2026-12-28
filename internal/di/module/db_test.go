@@ -1,9 +1,14 @@
 package module
 
 import (
+	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/exaring/otelpgx"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
@@ -108,6 +113,114 @@ func TestDatabaseModule(t *testing.T) {
 
 			opts := append(dbDeps(t), fx.Populate(&db))
 			require.Error(t, fx.ValidateApp(opts...))
+		})
+	})
+}
+
+func TestDatabaseModule_Stop(t *testing.T) {
+	t.Parallel()
+
+	start := func(t *testing.T) (*fx.App, driver.DatabaseDriver, tx.Manager) {
+		t.Helper()
+
+		var (
+			db  driver.DatabaseDriver
+			txm tx.Manager
+		)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
+		app := fx.New(
+			lifecycle.Module(),
+			clockModule(),
+			DatabaseModule(),
+			fx.Provide(func() *config.Config { return cfg }),
+			fx.Provide(config.NewDatabaseConfig),
+			fx.Provide(config.NewObservabilityConfig),
+			fx.Provide(config.NewOperatingSystemConfig),
+			fx.Provide(config.NewDBConnectionConfig),
+			fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
+			fx.Provide(func() logging.LogFieldBuilder { return logging.NewTestLogFieldBuilder(t) }),
+			fx.Provide(func() *otelpgx.Tracer { return otelpgx.NewTracer() }),
+			fx.Provide(observability.NewNoopTracerFactory),
+			fx.Decorate(func() prometheus.Registerer { return prometheus.NewRegistry() }),
+			fx.Populate(&db, &txm),
+			fx.NopLogger,
+		)
+		require.NoError(t, app.Start(context.Background()))
+		return app, db, txm
+	}
+
+	// hold は、release を呼ぶまで終わらない tx を始め、その結果を返すチャネルを返します。
+	hold := func(t *testing.T, db driver.DatabaseDriver, txm tx.Manager) (func(), <-chan error) {
+		t.Helper()
+
+		holding, gate := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
+		t.Cleanup(release)
+		done := make(chan error, 1)
+		go func() {
+			done <- txm.Do(context.Background(), func(ctx context.Context) error {
+				close(holding)
+				<-gate
+				_, err := driver.New(ctx, db).Exec(ctx, "SELECT 1")
+				return err
+			})
+		}()
+		<-holding
+		return release, done
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実行中の tx が終わるのを待って閉じ、その後の Do は fn を呼ばずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			app, db, txm := start(t)
+			release, done := hold(t, db, txm)
+
+			stopped := make(chan error, 1)
+			go func() { stopped <- app.Stop(context.Background()) }()
+			require.Eventually(t, func() bool {
+				conn, err := db.Conn(context.Background())
+				if err == nil {
+					_ = conn.Close()
+				}
+				return err != nil
+			}, 10*time.Second, 10*time.Millisecond)
+			select {
+			case err := <-stopped:
+				t.Fatalf("実行中の tx を待たずに停止した: %v", err)
+			default:
+			}
+			release()
+
+			require.NoError(t, <-done)
+			require.NoError(t, <-stopped)
+			called := false
+			require.Error(t, txm.Do(context.Background(), func(context.Context) error {
+				called = true
+				return nil
+			}))
+			assert.False(t, called)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止の期限が先に切れたらエラーを返し、tx が終わった後に接続を閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			app, db, txm := start(t)
+			release, done := hold(t, db, txm)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+
+			require.ErrorIs(t, app.Stop(ctx), context.DeadlineExceeded)
+			release()
+
+			require.NoError(t, <-done)
+			require.Eventually(t, func() bool { return db.Stats().TotalConns() == 0 }, 10*time.Second, 10*time.Millisecond)
 		})
 	})
 }
