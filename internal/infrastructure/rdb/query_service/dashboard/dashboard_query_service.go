@@ -6,6 +6,7 @@ import (
 	"time"
 
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -51,9 +52,12 @@ func (s *service) SummarizeSales(ctx context.Context, window timewindow.Window) 
 	defer endSpan()
 
 	var row salesRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "dashboard.summarize_sales"), s.db).
-		Raw(summarizeSalesSQL, window.After(), window.Before()).
-		Take(&row).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "dashboard.summarize_sales")).
+		Select(daoexpr.SumBigint(q.Purchase.TotalAmount).As("sales_amount"), q.Purchase.ID.Count().As("sales_count")).
+		Where(q.Purchase.CanceledAt.IsNull()).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Scan(&row)
 	if err != nil {
 		return query.SalesResult{}, pgerror.NormalizeError(err)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -107,10 +108,24 @@ func (s *service) ListAmountRanking(
 		return nil, xerrors.Wrap(err, "invalid ranking limit")
 	}
 
+	if err = checkLimit(ctx, limitCount); err != nil {
+		return nil, err
+	}
+
 	var rows []amountRow
-	err = driver.Gorm(driver.WithQueryName(ctx, "product_ranking.list_amount"), s.db).
-		Raw(listAmountSQL, params.Window.After(), params.Window.Before(), limitCount).
-		Scan(&rows).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err = q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "product_ranking.list_amount")).
+		Select(
+			q.Product.ID.As("product_id"), q.Product.Name, q.Product.Price, q.Product.PublishedAt,
+			daoexpr.SumProduct(q.PurchaseDetail.UnitPrice, q.PurchaseDetail.Quantity).As("sales_amount"),
+		).
+		Join(q.Purchase, q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID), q.Purchase.CanceledAt.IsNull()).
+		Join(q.Product, q.PurchaseDetail.ProductID.EqCol(q.Product.ID), q.Product.PublishedAt.IsNotNull()).
+		Where(orderedWithin(q, params.Window.After(), params.Window.Before())...).
+		Group(q.Product.ID).
+		Order(daoexpr.SumProduct(q.PurchaseDetail.UnitPrice, q.PurchaseDetail.Quantity).Desc(), q.Product.ID).
+		Limit(int(limitCount)).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}

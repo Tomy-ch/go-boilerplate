@@ -761,6 +761,20 @@ func Test_service_ListAmountRanking(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("limitが負なら、クエリを発行せずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observed := &service{
+				db: testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) }), tracer: lt,
+			}
+
+			got, err := observed.ListAmountRanking(context.Background(), query.RankingQueryParams{Limit: -1})
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, got)
+			assert.Empty(t, queries)
+		})
+
 		t.Run("limitがint32に収まらない場合、クエリを発行せずオーバーフローエラーを返す", func(t *testing.T) {
 			t.Parallel()
 

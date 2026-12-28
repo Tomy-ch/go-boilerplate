@@ -1,6 +1,0 @@
-- name: dashboard.summarize_sales
-  sql: summarizeSalesSQL
-  function: service.SummarizeSales
-  owner: dashboard
-  purpose: 売上の合計と件数を 1 文で求める。DAO は SUM を書けない
-  test: Test_service_SummarizeSales
