@@ -24,6 +24,7 @@ const (
 
 var (
 	errNotListed = xerrors.New("target is not in the package list")
+	errTwice     = xerrors.New("a package appears twice in the list")
 	errCgo       = xerrors.New("a checked package uses cgo")
 	errNoExport  = xerrors.New("no export data")
 	errImported  = xerrors.New("the DAO is imported outside the target package")
@@ -68,6 +69,9 @@ func decodeList(r io.Reader) (map[string]listed, error) {
 		}
 		if err != nil {
 			return nil, xerrors.Wrap(err, "failed to parse package list")
+		}
+		if _, ok := pkgs[l.ImportPath]; ok {
+			return nil, xerrors.Wrap(errTwice, l.ImportPath)
 		}
 		pkgs[l.ImportPath] = l
 	}

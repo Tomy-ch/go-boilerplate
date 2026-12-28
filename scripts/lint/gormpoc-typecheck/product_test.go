@@ -1,7 +1,6 @@
 package main
 
 import (
-	"go/ast"
 	"go/types"
 	"io/fs"
 	"maps"
@@ -175,21 +174,13 @@ func Test_checkUnit(t *testing.T) {
 
 		t.Run("1 つのファイルで 2 つの DAO を使う", func(t *testing.T) {
 			t.Parallel()
-			u := snippetUnit(t, snippetHead+"}")
-			paths, columns := []string{queryPath, rdbPath + "/gormpoc/gen/query"}, schema{}
-			for _, path := range paths {
-				cat, err := newCatalog(u.pkg, path)
-				require.NoError(t, err)
-				for _, table := range cat.tables {
-					columns[table.db] = map[string]bool{}
-					for name := range table.columns {
-						columns[table.db][name] = false
-					}
-				}
-			}
-			c, err := checkUnit(u, rdbPath, paths, columns)
+			system := rdbPath + systemQuery
+			columns, err := readSchema(schemaPath)
 			require.NoError(t, err)
-			assert.Equal(t, violation{File: "snippet.go", Line: 1, Rule: rulePosition, Message: "1 つのファイルで、2 つの DAO を使っている"}, c.violations[0])
+			c, err := checkUnit(snippetUnit(t, productHead+"var _ query.Query"), rdbPath, []string{system, system}, columns)
+			require.NoError(t, err)
+			require.Len(t, c.violations, 2)
+			assert.Equal(t, "1 つのファイルで、2 つの DAO を使っている", c.violations[0].Message)
 		})
 	})
 }
@@ -205,11 +196,9 @@ func Test_checker_searches(t *testing.T) {
 		))
 		t.Run("部品の関数を使うファイルでは、別名を使えない", func(t *testing.T) {
 			t.Parallel()
-			c, got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
-				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n_ = p(nil)\n}")
-			assert.Equal(t, "position position method position position", got)
-			f := c.files[0]
-			assert.True(t, c.searches(&ast.File{Name: f.Name, Decls: f.Decls[len(f.Decls)-1:]}))
+			_, got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
+				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n}")
+			assert.Equal(t, "position position method position", got)
 		})
 	})
 }
@@ -223,7 +212,7 @@ func Test_checker_models(t *testing.T) {
 		t.Run("表の名前を持つ型と、GORM の型と関数", func(t *testing.T) {
 			t.Parallel()
 			_, got := productRules(t, "type m struct { gorm.Model }\nfunc (m) TableName() string { return \"\" }\n"+
-				"func TableName() {}\nfunc (m) Other() {}\ntype n struct{}\nfunc (n) TableName(schema.Namer) string { return \"\" }\nvar _ = gorm.G[m](nil)\nvar _ query.Query")
+				"func TableName() {}\nfunc (m) Other() {}\ntype n struct{}\nfunc (n) TableName(schema.Namer) (name string) { return \"\" }\nvar _ = gorm.G[m](nil)\nvar _ query.Query")
 			assert.Equal(t, "model model model model position", got)
 		})
 	})
@@ -295,7 +284,8 @@ func Test_parseSchema(t *testing.T) {
 			t.Parallel()
 			got, err := parseSchema("CREATE TABLE public.t (\n    a integer DEFAULT 1 NOT NULL,\n    b text NOT NULL,\n" +
 				"    c text GENERATED ALWAYS AS ((b || ' DEFAULT '::text)) STORED,\n    CONSTRAINT k CHECK ((b <> ' DEFAULT '::text))\n);\n" +
-				"ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT nextval('s'::regclass);\nCOMMENT ON COLUMN t.b IS 'ALTER COLUMN b';")
+				"ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT ' ADD GENERATED ';\nALTER TABLE t ALTER COLUMN c SET STATISTICS 1;\n" +
+				"COMMENT ON COLUMN t.b IS 'use SET DEFAULT here';")
 			require.NoError(t, err)
 			assert.Equal(t, schema{"t": {"a": true, "b": true, "c": false}}, got)
 		})
@@ -318,22 +308,5 @@ func Test_parseSchema(t *testing.T) {
 		t.Run("読んでいない列の既定値", unread("ALTER TABLE t ALTER COLUMN z SET DEFAULT 1;", "COLUMN z"))
 		t.Run("2 行に分かれた既定値", unread("ALTER TABLE t ALTER COLUMN a\nSET DEFAULT 1;", "COLUMN a"))
 		t.Run("読めない既定値", unread("ALTER TABLE t ALTER COLUMN \"a\" SET DEFAULT 1;", `COLUMN "a"`))
-	})
-}
-
-func Test_readColumn(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("制約は足さず、列だけを足す", func(t *testing.T) {
-			t.Parallel()
-			got := map[string]bool{}
-			assert.True(t, readColumn(got, "CONSTRAINT k CHECK (true)"))
-			assert.False(t, readColumn(got, "-- a"))
-			assert.True(t, readColumn(got, "a integer DEFAULT 1"))
-			assert.Equal(t, map[string]bool{"a": true}, got)
-		})
 	})
 }

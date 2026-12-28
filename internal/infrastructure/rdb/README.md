@@ -146,10 +146,12 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   variable or a slice. For a slice of rows, leave the columns out with `Omit`.
 - Give `Join` a condition.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
-  function literal needs its own `if` inside it. With an empty or nil list, GORM Gen writes `IS NOT NULL`, which
-  matches every row that has a value.
-- To read joined columns, `Select` them, naming a column with a constant `As` where needed, and `Scan(&rows)` into a struct that
-  has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the generated model to receive `ALL`.
+  function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
+  an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
+- To read joined columns, `Select` them, naming a column with a constant `As` of letters, digits and
+  `_` where needed, and `Scan(&rows)` into a struct that
+  has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
+  generated model under its exported name to receive `ALL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

@@ -27,7 +27,7 @@ func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
 		case *ast.CompositeLit:
 			values = n.Elts
 		case *ast.KeyValueExpr:
-			values = []ast.Expr{n.Value}
+			values = []ast.Expr{n.Key, n.Value}
 		}
 		for i, e := range values {
 			shared = shared || c.isVariable(pointee(e), x)

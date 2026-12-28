@@ -164,6 +164,6 @@ func (c *checker) models(f *ast.File) {
 
 // namesTable は、sig が、GORM が表の名前を読むメソッドの形なら真を返します。
 func namesTable(sig *types.Signature) bool {
-	return sig.Recv() != nil && types.TypeString(sig.Results(), nil) == "(string)" &&
+	return sig.Recv() != nil && sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), types.Typ[types.String]) &&
 		(sig.Params().Len() == 0 || sig.Params().Len() == 1 && isNamed(sig.Params().At(0).Type(), gormPath+"/schema", "Namer"))
 }

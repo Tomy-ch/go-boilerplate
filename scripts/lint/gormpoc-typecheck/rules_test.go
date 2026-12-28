@@ -29,6 +29,7 @@ func Test_checker_literalRow(t *testing.T) {
 		t.Run("繰り返しで別の行に替えた変数", creates("x := &"+row+"\nfor _, x = range []*model.Outbox{nil} {}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("ほかの変数にも入れた変数", creates("x := &"+row+"\ny := x\n*y = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("並びにも入れた変数", creates("x := &"+row+"\nbox := []*model.Outbox{x}\n*box[0] = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
+		t.Run("鍵にも入れた変数", creates("x := &"+row+"\nm := map[*model.Outbox]bool{x: true}\n_ = m\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("後から中身を替えた変数", creates("x := &"+row+"\n*x = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 	})
 }
@@ -111,6 +112,7 @@ func Test_checker_scan(t *testing.T) {
 		t.Parallel()
 
 		t.Run("Select を重ねたら、後のものだけを見る", scans("N int64 `gorm:\"column:id\"`", "q.Outbox.Status).Select(q.Outbox.ID", ""))
+		t.Run("英大文字の名前", scans("N int64 `gorm:\"column:ID\"`", `q.Outbox.ID.As("ID")`, ""))
 		t.Run("名前を付けない列", scans("N int64 `gorm:\"column:id\"`", "q.Outbox.ID", ""))
 		t.Run("表の全部の列", scans("model.Outbox", "q.Outbox.ALL", ""))
 	})
@@ -125,7 +127,8 @@ func Test_checker_scan(t *testing.T) {
 		t.Run("タグを区切る文字のある名前", scans("N int64 `gorm:\"column:id;-\"`", `q.Outbox.ID.As("id;-")`, "scan scan"))
 		t.Run("外から見えない埋め込み", produces("type outbox = model.Outbox\nvar r []struct{ outbox }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
 		t.Run("何も選ばない", scans("", "", ruleEmpty))
-		t.Run("アドレスでない受け取る先", produces("var r []struct{}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
+		t.Run("アドレスでない受け取る先", produces("var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
+		t.Run("Select が無い", produces("var r []struct{}\n"+outbox("Scan(&r)"), ruleScan))
 		t.Run("外から見えない項目", scans("n int64 `gorm:\"column:id\"`", "q.Outbox.ID", ruleScan))
 		t.Run("受け取る項目が足りない", scans("", "q.Outbox.ID", ruleScan))
 		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
@@ -215,6 +218,8 @@ func Test_checker_shared(t *testing.T) {
 		t.Parallel()
 
 		t.Run("アドレスを取った一覧", excluding("len(ids) > 0", "_ = &ids", ruleNotIn))
+		t.Run("関数リテラルが外から使い、外で替える一覧", produces("go func() {\nif len(ids) > 0 {\n_, "+
+			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}\n}()\nids = nil", ruleNotIn))
 		t.Run("関数リテラルの中で替える一覧", produces("reset := func() { ids = nil }\nif len(ids) > 0 {\nreset()\n_, "+
 			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}", ruleNotIn))
 	})

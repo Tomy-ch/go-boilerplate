@@ -19,7 +19,7 @@ var (
 
 	schemaTable   = regexp.MustCompile(`^CREATE TABLE (?:\w+\.)?(\w+) \($`)
 	schemaColumn  = regexp.MustCompile(`^(\w+) [a-z]`)
-	schemaAlter   = regexp.MustCompile(`^(?:ALTER TABLE .*)?\s*ALTER COLUMN `)
+	schemaAlter   = regexp.MustCompile(`^(?:ALTER TABLE .*)?\s*ALTER COLUMN (?:"[^"]+"|\w+)(?: SET)?(?: DEFAULT .*)?$`)
 	schemaDefault = regexp.MustCompile(`^ALTER TABLE (?:ONLY )?(?:\w+\.)?(\w+) ALTER COLUMN (\w+) SET DEFAULT `)
 )
 
@@ -51,7 +51,7 @@ func parseSchema(text string) (schema, error) {
 			ok = out[m[1]] == nil
 			columns = map[string]bool{}
 			out[m[1]] = columns
-		} else if schemaAlter.MatchString(line) && !strings.Contains(line, " ADD GENERATED ") {
+		} else if schemaAlter.MatchString(line) {
 			m := append(schemaDefault.FindStringSubmatch(line), "", "", "")
 			if _, ok = out[m[1]][m[2]]; ok {
 				out[m[1]][m[2]] = true

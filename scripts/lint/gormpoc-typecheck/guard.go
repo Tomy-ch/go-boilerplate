@@ -66,7 +66,7 @@ func (c *checker) filled(cond ast.Expr) []types.Object {
 	return nil
 }
 
-// shared は、x がパッケージの変数か、x のアドレスを取るか、x を外から使う関数リテラルの中で x に代入しているなら真を返します。
+// shared は、x がパッケージの変数か、x のアドレスを取るか、x を外から使う関数リテラルがあって x に代入し直しているなら真を返します。
 func (c *checker) shared(f *ast.File, x types.Object) bool {
 	found := x.Parent() == c.pkg.Scope()
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -74,8 +74,18 @@ func (c *checker) shared(f *ast.File, x types.Object) bool {
 		case *ast.UnaryExpr:
 			found = found || n.Op == token.AND && c.isVariable(n.X, x)
 		case *ast.FuncLit:
-			found = found || (x.Pos() < n.Pos() || n.End() < x.Pos()) && c.changes(n, x)
+			found = found || (x.Pos() < n.Pos() || n.End() < x.Pos()) && c.mentions(n, x) && c.changes(f, x)
 		}
+		return !found
+	})
+	return found
+}
+
+func (c *checker) mentions(n ast.Node, x types.Object) bool {
+	found := false
+	ast.Inspect(n, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		found = found || ok && c.isVariable(e, x)
 		return !found
 	})
 	return found

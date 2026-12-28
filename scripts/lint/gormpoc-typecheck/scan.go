@@ -40,8 +40,8 @@ func (c *checker) selects(e ast.Expr) {
 	}
 	col := c.wantColumn(s.X)
 	name, _ := c.text(call.Args[0])
-	if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英小文字・数字・_ の固定の文字列でない")
+	if name == "" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英字・数字・_ の固定の文字列でない")
 		return
 	}
 	if col != nil {
@@ -55,6 +55,9 @@ func (c *checker) scan(dest ast.Expr) {
 	if row == nil || pointee(dest) == ast.Unparen(dest) {
 		c.report(dest.Pos(), ruleScan, "受け取る先が、構造体かその並びのアドレスでない")
 		return
+	}
+	if !slices.Contains(c.op.steps, "Select") {
+		c.report(dest.Pos(), ruleScan, "Scan の前に Select が無い")
 	}
 	c.walk(dest)
 	if name := repeated(c.op.selected); name != "" {

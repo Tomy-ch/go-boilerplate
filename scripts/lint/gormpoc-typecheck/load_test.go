@@ -63,6 +63,12 @@ func Test_decodeList(t *testing.T) {
 			_, err := decodeList(strings.NewReader(`{"ImportPath":`))
 			require.ErrorContains(t, err, "failed to parse package list")
 		})
+
+		t.Run("同じパッケージが 2 回あれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := decodeList(strings.NewReader(`{"ImportPath":"a"}{"ImportPath":"a"}`))
+			require.ErrorIs(t, err, errTwice)
+		})
 	})
 }
 
