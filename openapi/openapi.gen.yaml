@@ -191,17 +191,25 @@ paths:
       tags:
         - ready
       summary: サーバー全体のレディネスチェック
-      description: サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+      description: |
+        サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+        データベースの応答を確認できないときは、200 ではなくエラーを返します。
+
+        ロードバランサーの振り分けと再起動の判断には、DB を見ない /health か /healthz を使います。/ready は、起動やデプロイの確認と監視に使います。DB は全台で共有するため、振り分けに使うと DB の切り替え中に全台が外れることがあります。
       security: []
       responses:
         '200':
-          description: サーバーはリクエストを受け付ける準備ができています。
+          description: データベースが応答しています。任意の依存が落ちていても 200 を返し、`status` が `degraded` になります。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadyResponse'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /version:
     get:
       operationId: GetVersion
@@ -4855,8 +4863,7 @@ components:
           enum:
             - ok
             - degraded
-            - unhealthy
-          description: サーバーのレディネス状態
+          description: サーバーのレディネス状態です。ok はデータベースも任意の依存も応答している状態、 degraded はデータベースは応答しているが、任意の依存が 1 つ以上落ちている状態です。
           example: ok
         applicationTime:
           type: string
@@ -4866,7 +4873,7 @@ components:
         dbRespondedAt:
           type: string
           format: date-time
-          description: データベースが最後に正常に応答した日時
+          description: 今回の確認にデータベースが応答した日時
           example: '2024-06-01T12:00:00Z'
         dbLatencyMs:
           type: integer
@@ -6671,6 +6678,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError500:
+      description: サーバーエラーが発生しました。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable503:
+      description: サービスが一時的に利用できません。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     BadRequest400:
       description: リクエストが不正です。
       content:
@@ -6685,18 +6704,6 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     Gone410:
       description: 要求した位置の情報は既に利用できません。正本を取得し直してから接続し直してください。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    InternalServerError500:
-      description: サーバーエラーが発生しました。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    ServiceUnavailable503:
-      description: サービスが一時的に利用できません。
       content:
         application/json:
           schema:

@@ -27,9 +27,8 @@ func (e ReadyDependencyStatus) Valid() bool {
 
 // Defines values for ReadyResponseStatus.
 const (
-	ReadyResponseStatusDegraded  ReadyResponseStatus = "degraded"
-	ReadyResponseStatusOk        ReadyResponseStatus = "ok"
-	ReadyResponseStatusUnhealthy ReadyResponseStatus = "unhealthy"
+	ReadyResponseStatusDegraded ReadyResponseStatus = "degraded"
+	ReadyResponseStatusOk       ReadyResponseStatus = "ok"
 )
 
 // Valid indicates whether the value is a known member of the ReadyResponseStatus enum.
@@ -38,8 +37,6 @@ func (e ReadyResponseStatus) Valid() bool {
 	case ReadyResponseStatusDegraded:
 		return true
 	case ReadyResponseStatusOk:
-		return true
-	case ReadyResponseStatusUnhealthy:
 		return true
 	default:
 		return false
@@ -94,7 +91,7 @@ type ReadyResponse struct {
 	// Example: 8
 	DbLatencyMs int64 `json:"dbLatencyMs"`
 
-	// DbRespondedAt データベースが最後に正常に応答した日時
+	// DbRespondedAt 今回の確認にデータベースが応答した日時
 	//
 	// Example: 2024-06-01T12:00:00Z
 	DbRespondedAt time.Time `json:"dbRespondedAt"`
@@ -102,16 +99,22 @@ type ReadyResponse struct {
 	// Dependencies 通常の HTTP 応答は続けられるが、落ちていれば縮退する依存の状態です。 該当する依存が結線されていなければ現れません。
 	Dependencies *[]ReadyDependency `json:"dependencies,omitempty"`
 
-	// Status サーバーのレディネス状態
+	// Status サーバーのレディネス状態です。ok はデータベースも任意の依存も応答している状態、 degraded はデータベースは応答しているが、任意の依存が 1 つ以上落ちている状態です。
 	//
 	// Example: ok
 	Status ReadyResponseStatus `json:"status"`
 }
 
-// ReadyResponseStatus サーバーのレディネス状態
+// ReadyResponseStatus サーバーのレディネス状態です。ok はデータベースも任意の依存も応答している状態、 degraded はデータベースは応答しているが、任意の依存が 1 つ以上落ちている状態です。
 //
 // Example: ok
 type ReadyResponseStatus string
 
+// InternalServerError500 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type InternalServerError500 = ErrorResponse
+
 // MethodNotAllowed405 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type MethodNotAllowed405 = ErrorResponse
+
+// ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type ServiceUnavailable503 = ErrorResponse
