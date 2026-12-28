@@ -1,13 +1,14 @@
 package dynamodb
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	smithymiddleware "github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +17,7 @@ import (
 	"go-boilerplate/internal/infrastructure/dynamodbclient/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/realtime"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // この table は expires_at（= OccurredAt + 保持期間）に TTL を張っている（TableSpec）。
@@ -55,6 +57,25 @@ func seed(t *testing.T, s *store, stream realtime.StreamID, n int) {
 	}
 }
 
+// failingUpdate は、UpdateItem だけを送信せずに失敗させる store を返します。
+func failingUpdate(s *store) *store {
+	c := dynamodb.New(s.c.Options(), func(o *dynamodb.Options) {
+		o.APIOptions = append(o.APIOptions, func(stack *smithymiddleware.Stack) error {
+			return stack.Initialize.Add(smithymiddleware.InitializeMiddlewareFunc("failUpdate", func(
+				ctx context.Context, in smithymiddleware.InitializeInput, next smithymiddleware.InitializeHandler,
+			) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
+				if _, ok := in.Parameters.(*dynamodb.UpdateItemInput); ok {
+					return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, xerrors.New("update refused")
+				}
+
+				return next.HandleInitialize(ctx, in)
+			}), smithymiddleware.Before)
+		})
+	})
+
+	return &store{c: c, table: s.table, tracer: s.tracer}
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -91,25 +112,6 @@ func Test_store_Append(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, res.Events, 1)
 		})
-
-		t.Run("event だけが保存され位置が進んでいない状態からの再 append で、位置が進む", func(t *testing.T) {
-			t.Parallel()
-
-			s := newStore(t)
-			e := event("s", 1, "evt-1")
-			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: toItem(e)})
-			require.NoError(t, err)
-
-			before, err := s.AppendedThrough(t.Context(), "s")
-			require.NoError(t, err)
-			require.Equal(t, realtime.Sequence(0), before)
-
-			require.NoError(t, s.Append(t.Context(), e))
-
-			after, err := s.AppendedThrough(t.Context(), "s")
-			require.NoError(t, err)
-			assert.Equal(t, realtime.Sequence(1), after)
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -123,6 +125,28 @@ func Test_store_Append(t *testing.T) {
 
 			err := s.Append(t.Context(), event("s", 1, "evt-other"))
 			require.ErrorIs(t, err, realtime.ErrSequenceConflict)
+		})
+
+		t.Run("位置の更新だけが失敗すると、event は残したまま ErrUnavailable を返し、再 append で位置が進む", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			e := event("s", 1, "evt-1")
+			require.ErrorIs(t, failingUpdate(s).Append(t.Context(), e), apperror.ErrUnavailable)
+
+			_, ok, err := s.Find(t.Context(), "s", 1)
+			require.NoError(t, err)
+			require.True(t, ok)
+
+			before, err := s.AppendedThrough(t.Context(), "s")
+			require.NoError(t, err)
+			require.Equal(t, realtime.Sequence(0), before)
+
+			require.NoError(t, s.Append(t.Context(), e))
+
+			after, err := s.AppendedThrough(t.Context(), "s")
+			require.NoError(t, err)
+			assert.Equal(t, realtime.Sequence(1), after)
 		})
 
 		t.Run("不正な封筒は書かずに拒否する", func(t *testing.T) {

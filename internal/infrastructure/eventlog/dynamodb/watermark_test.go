@@ -3,9 +3,15 @@ package dynamodb
 import (
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/dynamodbclient/testkit"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/realtime"
 )
 
@@ -67,6 +73,10 @@ func Test_store_AppendedThrough(t *testing.T) {
 			require.NoError(t, s.Append(t.Context(), event("s", 1, "evt-1")))
 			require.NoError(t, s.deleteEventForTest(t.Context(), "s", 1))
 
+			_, ok, err := s.Find(t.Context(), "s", 1)
+			require.NoError(t, err)
+			require.False(t, ok)
+
 			got, err := s.AppendedThrough(t.Context(), "s")
 			require.NoError(t, err)
 			assert.Equal(t, realtime.Sequence(1), got)
@@ -81,6 +91,30 @@ func Test_store_AppendedThrough(t *testing.T) {
 			got, err := s.AppendedThrough(t.Context(), "b")
 			require.NoError(t, err)
 			assert.Equal(t, realtime.Sequence(0), got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("table が無ければ ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
+			_, err := s.AppendedThrough(t.Context(), "s")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("位置が数値でなければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			item := key("s", watermarkSequence)
+			item[attrAppendedThrough] = &types.AttributeValueMemberS{Value: "x"}
+			putRaw(t, s, item)
+
+			_, err := s.AppendedThrough(t.Context(), "s")
+			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
 }
@@ -156,6 +190,31 @@ func Test_store_advanceWatermark(t *testing.T) {
 			got, err := s.AppendedThrough(t.Context(), "s")
 			require.NoError(t, err)
 			assert.Equal(t, realtime.Sequence(3), got)
+		})
+
+		t.Run("保持期間の掃除で消えないよう、位置の item は expires_at を持たない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.advanceWatermark(t.Context(), "s", 1))
+
+			out, err := s.c.GetItem(t.Context(), &dynamodb.GetItemInput{
+				TableName: aws.String(s.table), Key: key("s", watermarkSequence), ConsistentRead: aws.Bool(true),
+			})
+			require.NoError(t, err)
+			require.Contains(t, out.Item, attrAppendedThrough)
+			assert.NotContains(t, out.Item, attrExpiresAt)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("table が無ければ ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
+			require.ErrorIs(t, s.advanceWatermark(t.Context(), "s", 1), apperror.ErrUnavailable)
 		})
 	})
 }

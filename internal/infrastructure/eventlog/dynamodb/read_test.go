@@ -1,7 +1,9 @@
 package dynamodb
 
 import (
+	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,22 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/realtime"
 )
+
+// putRaw は、Append を通さずに item をそのまま保存します。
+func putRaw(t *testing.T, s *store, item map[string]types.AttributeValue) {
+	t.Helper()
+
+	_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: item})
+	require.NoError(t, err)
+}
+
+// malformedItem は、stream "s" の位置 1 に置く、schema_version が数値でない item です。
+func malformedItem() map[string]types.AttributeValue {
+	item := toItem(event("s", 1, "evt-1"))
+	item[attrSchemaVersion] = &types.AttributeValueMemberS{Value: "x"}
+
+	return item
+}
 
 func Test_store_ReadAfter(t *testing.T) {
 	t.Parallel()
@@ -52,6 +70,31 @@ func Test_store_ReadAfter(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, rest.Events, 3)
 			assert.Equal(t, realtime.Sequence(3), rest.Events[0].Sequence)
+			assert.False(t, rest.HasMore)
+		})
+
+		t.Run("件数が Limit に届く前に容量の上限で打ち切られても HasMore が true になり、続きが読める", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			payload := json.RawMessage(`"` + strings.Repeat("a", 60*1024) + `"`)
+			for i := 1; i <= 20; i++ {
+				e := event("s", realtime.Sequence(i), "evt-"+strconv.Itoa(i))
+				e.Payload = payload
+				require.NoError(t, s.Append(t.Context(), e))
+			}
+
+			first, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s", Limit: 100})
+			require.NoError(t, err)
+			require.NotEmpty(t, first.Events)
+			require.Less(t, len(first.Events), 20)
+			assert.True(t, first.HasMore)
+
+			last := first.Events[len(first.Events)-1].Sequence
+			rest, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s", After: last, Limit: 100})
+			require.NoError(t, err)
+			require.Len(t, rest.Events, 20-len(first.Events))
+			assert.Equal(t, last+1, rest.Events[0].Sequence)
 			assert.False(t, rest.HasMore)
 		})
 
@@ -94,13 +137,10 @@ func Test_store_ReadAfter(t *testing.T) {
 			item[attrExpiresAt] = &types.AttributeValueMemberN{
 				Value: strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10),
 			}
-			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{
-				TableName: aws.String(s.table), Item: item,
-			})
-			require.NoError(t, err)
+			putRaw(t, s, item)
 
-			res, rerr := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
-			require.NoError(t, rerr)
+			res, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
+			require.NoError(t, err)
 			require.Len(t, res.Events, 1)
 			assert.True(t, res.Events[0].OccurredAt.Equal(old.OccurredAt))
 		})
@@ -115,6 +155,16 @@ func Test_store_ReadAfter(t *testing.T) {
 			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
 			_, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("item の形が崩れていれば ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			putRaw(t, s, malformedItem())
+
+			_, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
+			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
 }
@@ -158,6 +208,16 @@ func Test_store_Latest(t *testing.T) {
 			_, _, err := s.Latest(t.Context(), "s")
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
+
+		t.Run("item の形が崩れていれば ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			putRaw(t, s, malformedItem())
+
+			_, _, err := s.Latest(t.Context(), "s")
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
 	})
 }
 
@@ -199,6 +259,16 @@ func Test_store_Find(t *testing.T) {
 			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
 			_, _, err := s.Find(t.Context(), "s", 1)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("item の形が崩れていれば ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			putRaw(t, s, malformedItem())
+
+			_, _, err := s.Find(t.Context(), "s", 1)
+			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
 }

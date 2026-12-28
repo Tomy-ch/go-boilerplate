@@ -27,7 +27,7 @@ func Test_toItem(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("全属性を写し、expires_at は OccurredAt + 保持期間の epoch 秒になる", func(t *testing.T) {
+		t.Run("封筒の属性を写し、expires_at は OccurredAt + 保持期間の epoch 秒になる", func(t *testing.T) {
 			t.Parallel()
 
 			e := event("s", 7, "evt-7")
@@ -42,6 +42,22 @@ func Test_toItem(t *testing.T) {
 			assert.Equal(t, &types.AttributeValueMemberB{Value: []byte(`{"seq":7}`)}, item[attrPayload])
 			wantExpires := strconv.FormatInt(e.OccurredAt.Add(realtime.EventLogRetention).Unix(), 10)
 			assert.Equal(t, &types.AttributeValueMemberN{Value: wantExpires}, item[attrExpiresAt])
+		})
+
+		t.Run("Origin は文字列の Map 属性になる", func(t *testing.T) {
+			t.Parallel()
+
+			e := event("s", 1, "evt-1")
+			e.Origin = map[string]string{"traceparent": "00-t-s-01"}
+			assert.Equal(t, &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{
+				"traceparent": &types.AttributeValueMemberS{Value: "00-t-s-01"},
+			}}, toItem(e)[attrOrigin])
+		})
+
+		t.Run("Origin が空なら属性を持たない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotContains(t, toItem(event("s", 1, "evt-1")), attrOrigin)
 		})
 
 		t.Run("payload が空なら属性を持たない", func(t *testing.T) {
@@ -65,6 +81,7 @@ func Test_fromItem(t *testing.T) {
 			t.Parallel()
 
 			e := event("s", 7, "evt-7")
+			e.Origin = map[string]string{"traceparent": "00-t-s-01"}
 			got, err := fromItem(toItem(e))
 			require.NoError(t, err)
 			assert.Equal(t, e, got)
@@ -89,6 +106,22 @@ func Test_fromItem(t *testing.T) {
 
 			item := toItem(event("s", 1, "evt-1"))
 			item[attrSequence] = &types.AttributeValueMemberS{Value: "x"}
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("schema_version が数値でなければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := fromItem(malformedItem())
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("schema_version が負なら ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			item[attrSchemaVersion] = &types.AttributeValueMemberN{Value: "-1"}
 			_, err := fromItem(item)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -136,8 +169,6 @@ func Test_originAttr(t *testing.T) {
 		t.Run("文字列でない要素は落とす", func(t *testing.T) {
 			t.Parallel()
 
-			// item の形が契約と違っても復元を失敗させません。link が 1 本欠けるだけで、
-			// 配送そのものは続けるべきだからです。
 			got := originAttr(map[string]types.AttributeValue{
 				attrOrigin: &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{
 					"traceparent": &types.AttributeValueMemberS{Value: "00-t-s-01"},
