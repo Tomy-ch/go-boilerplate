@@ -163,7 +163,7 @@ func SafeError(err error) error
 |Argument encoding|the index of the argument|
 |Column scan|the index of the column|
 |Connection|the connection target and the cause as they are, including what the server answered while connecting|
-|No rows, cancellation, deadline, closed connection, wrong number of arguments|the fixed text of that error|
+|No rows, cancellation, deadline, closed connection, finished transaction, wrong number of arguments, GORM update or delete without a condition, GORM field that does not exist|the fixed text of that error. When a lost connection comes with a cancellation or a deadline, the text is that of the latter|
 |Other network failure|the kind of failure|
 |Anything else|`database driver error` and the type name|
 
@@ -174,7 +174,8 @@ Rules that keep values out of the text:
 - Do not run SQL that takes arguments in a connection callback (`AfterConnect` / `ValidateConnect` of `pgconn`). Its failure is reported as a connection failure, whose cause is shown as it is.
 - Do not add `Unwrap`, `Cause` or a formatter to the error `SafeError` returns.
 
-The driver's query tracer passes errors through `SafeError` as well, so spans and query logs follow the same rules.
+The driver's query tracer passes errors through `SafeError` as well, so spans and query logs follow the same rules. So do the errors that
+the transaction manager logs, and the cause it attaches to an unknown `COMMIT` result.
 
 ## Necessity
 

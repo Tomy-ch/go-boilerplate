@@ -112,7 +112,7 @@ func openPool(
 }
 
 // applyDBTimeouts は、statement_timeout / lock_timeout を接続 RuntimeParams（ミリ秒）として設定します。
-// 0 以下は設定せず Postgres 既定（無制限）のままにします。全コネクションに適用されます。
+// 0 は送らず、データベースやロールの既定に任せます。全コネクションに適用されます。
 func applyDBTimeouts(poolCfg *pgxpool.Config, statementTimeout, lockTimeout time.Duration) {
 	if statementTimeout > 0 {
 		poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(statementTimeout.Milliseconds(), 10)

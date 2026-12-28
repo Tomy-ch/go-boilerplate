@@ -133,7 +133,8 @@ func TestDatabaseModule(t *testing.T) {
 func TestDatabaseModule_Stop(t *testing.T) {
 	t.Parallel()
 
-	start := func(t *testing.T) (*fx.App, driver.DatabaseDriver, tx.Manager) {
+	// build は、DB に接続した app を組み立てます。extra は、db と txm を受け取った後に動きます。
+	build := func(t *testing.T, extra ...fx.Option) (*fx.App, driver.DatabaseDriver, tx.Manager) {
 		t.Helper()
 
 		var (
@@ -156,8 +157,16 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			fx.Provide(observability.NewNoopTracerFactory),
 			fx.Decorate(func() prometheus.Registerer { return prometheus.NewRegistry() }),
 			fx.Populate(&db, &txm),
+			fx.Options(extra...),
 			fx.NopLogger,
 		)
+		return app, db, txm
+	}
+
+	start := func(t *testing.T) (*fx.App, driver.DatabaseDriver, tx.Manager) {
+		t.Helper()
+
+		app, db, txm := build(t)
 		require.NoError(t, app.Start(context.Background()))
 		return app, db, txm
 	}
@@ -248,6 +257,20 @@ func TestDatabaseModule_Stop(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("接続した後の組み立てが失敗したら、*sql.DB と pool の両方を閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			errBuild := xerrors.New("build failed")
+
+			app, db, _ := build(t, fx.Invoke(func() error { return errBuild }))
+
+			require.ErrorIs(t, app.Err(), errBuild)
+			require.NotNil(t, db)
+			_, err := db.Conn(context.Background())
+			require.EqualError(t, err, "sql: database is closed")
+			require.EqualError(t, db.Ping(context.Background()), "closed pool")
+		})
 
 		t.Run("停止の期限が先に切れたらエラーを返し、tx が終わった後に接続を閉じる", func(t *testing.T) {
 			t.Parallel()
