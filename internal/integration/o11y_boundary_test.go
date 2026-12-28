@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +27,13 @@ import (
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
+	"go-boilerplate/internal/controller/httpstack/redmetrics"
 	mock_redmetrics "go-boilerplate/internal/controller/httpstack/redmetrics/mock"
 	"go-boilerplate/internal/di/server/extension"
 	"go-boilerplate/internal/di/server/extension/inbound"
 	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/di/server/extension/outbound"
+	"go-boilerplate/internal/di/server/extension/security"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
@@ -561,6 +565,202 @@ func TestResponseCompletionRecords(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			assertRecorded()
+		})
+	})
+}
+
+// guardedSignIns は、本番の Priority 順に並べた sign-ins と、検証の内側へ届いたかどうかを返します。
+func guardedSignIns(
+	t *testing.T, red redmetrics.Recorder, uc signinusecase.Usecase, authCalls int,
+) (*echo.Echo, *atomic.Bool) {
+	t.Helper()
+
+	spec, err := validator.GetValidator()
+	require.NoError(t, err)
+	ctrl := gomock.NewController(t)
+	authenticate, err := auth.NewAuthenticator(
+		authmock.NewMockAuthenticator(ctrl), authmock.NewMockIdentityResolver(ctrl),
+		[]auth.SchemeAuthenticator{mockBFF(t, authCalls)},
+	)
+	require.NoError(t, err)
+	cfg := config.MockConfigForTest(t)
+	logger, lf, redactor := logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)
+	passed := new(atomic.Bool)
+
+	e := echo.New()
+	require.NoError(t, extension.ApplyPreMiddlewares(e, logger, []extension.PreMiddleware{
+		inbound.BodyLimitPreMiddleware(config.NewServerConfig(cfg)).Middleware,
+	}))
+	UseAppErrorHandler(t, e,
+		instrumentation.LoggingMiddleware(logger, lf, redactor).Middleware,
+		outbound.ForceJSONMiddleware().Middleware,
+		inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware,
+		instrumentation.HTTPRedMetricsMiddleware(red).Middleware,
+		security.CORSMiddleware(config.NewSecurityConfig(cfg)).Middleware,
+		outbound.RecoveryMiddleware(logger, lf, config.NewApplicationConfig(cfg), redactor).Middleware,
+		extension.UseMiddleware{
+			Name: "passed", Priority: math.MaxInt,
+			Middleware: func(next echo.HandlerFunc) echo.HandlerFunc {
+				return func(c *echo.Context) error {
+					passed.Store(true)
+
+					return next(c)
+				}
+			},
+		},
+	)
+	signin.BindHandler(e, observability.NewNoopTracerFactory(t), uc)
+
+	return e, passed
+}
+
+func TestRejectedRequestMetrics(t *testing.T) {
+	t.Parallel()
+
+	credential := http.Header{serviceHeader: {serviceFixture}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検証と認証を通った応答も1件だけ計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodPost, signInsPath, http.StatusOK, "2xx", gomock.Any()).Times(1)
+			uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+			uc.EXPECT().Start(gomock.Any(), gomock.Any()).Return(signinusecase.Result{
+				Token: &signinboundary.Token{Value: "synthetic-api-token", Issuer: "example", Subject: "subject"},
+			}, nil).Times(1)
+			e, passed := guardedSignIns(t, red, uc, 1)
+
+			res := StartServer(t, e).
+				Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, credential)
+
+			assert.Equal(t, http.StatusOK, res.StatusCode)
+			assert.True(t, passed.Load())
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("CORSの事前確認は計上されない", func(t *testing.T) {
+			t.Parallel()
+
+			e, passed := guardedSignIns(t, mock_redmetrics.NewMockRecorder(gomock.NewController(t)), nil, 0)
+
+			res := StartServer(t, e).Do(http.MethodOptions, signInsPath, http.NoBody, "", http.Header{
+				echo.HeaderOrigin:                     {"https://example.com"},
+				echo.HeaderAccessControlRequestMethod: {http.MethodPost},
+			})
+
+			assert.Equal(t, http.StatusNoContent, res.StatusCode)
+			assert.Equal(t, "https://example.com", res.Header.Get(echo.HeaderAccessControlAllowOrigin))
+			assert.False(t, passed.Load())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("specに無いパスの404はrouteがunknownで計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodGet, "unknown", http.StatusNotFound, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, nil, 0)
+
+			res := StartServer(t, e).Do(http.MethodGet, "/v1/no-such-path", http.NoBody, "", nil)
+
+			AssertErrorResponse(t, res, http.StatusNotFound)
+			assert.False(t, passed.Load())
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("specに無いメソッドの405はAllowを保って計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodGet, signInsPath, http.StatusMethodNotAllowed, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, nil, 0)
+
+			res := StartServer(t, e).Do(http.MethodGet, signInsPath, http.NoBody, "", nil)
+
+			AssertErrorResponse(t, res, http.StatusMethodNotAllowed)
+			assert.False(t, passed.Load())
+			assert.Equal(t, []string{"OPTIONS, POST"}, res.Header.Values(echo.HeaderAllow))
+		})
+
+		t.Run("標準でないメソッドの405はotherで計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe("other", signInsPath, http.StatusMethodNotAllowed, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, nil, 0)
+
+			res := StartServer(t, e).Do("EXAMPLE", signInsPath, http.NoBody, "", nil)
+
+			AssertErrorResponse(t, res, http.StatusMethodNotAllowed)
+			assert.False(t, passed.Load())
+		})
+
+		t.Run("スキーマ違反の400が計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodPost, signInsPath, http.StatusBadRequest, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, nil, 1)
+
+			res := StartServer(t, e).
+				Do(http.MethodPost, signInsPath, strings.NewReader(`{}`), echo.MIMEApplicationJSON, credential)
+
+			AssertErrorResponse(t, res, http.StatusBadRequest)
+			assert.False(t, passed.Load())
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("認証に失敗した401はハンドラへ届かず計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodPost, signInsPath, http.StatusUnauthorized, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, mock_signin.NewMockUsecase(gomock.NewController(t)), 1)
+
+			res := StartServer(t, e).
+				Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, nil)
+
+			AssertErrorResponse(t, res, http.StatusUnauthorized)
+			assert.False(t, passed.Load())
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("試行制限の429はRetry-Afterを保って1件だけ計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().Observe(http.MethodPost, signInsPath, http.StatusTooManyRequests, "4xx", gomock.Any()).Times(1)
+			uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+			uc.EXPECT().Start(gomock.Any(), gomock.Any()).
+				Return(signinusecase.Result{}, &signinboundary.RateLimitError{Delay: 90 * time.Second}).Times(1)
+			e, _ := guardedSignIns(t, red, uc, 1)
+
+			res := StartServer(t, e).
+				Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, credential)
+
+			AssertErrorResponse(t, res, http.StatusTooManyRequests)
+			assert.Equal(t, "90", res.Header.Get(echo.HeaderRetryAfter))
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("申告された長さが上限を超える本文の413は計上されない", func(t *testing.T) {
+			t.Parallel()
+
+			e, passed := guardedSignIns(t, mock_redmetrics.NewMockRecorder(gomock.NewController(t)), nil, 0)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, signInsPath, http.NoBody)
+			req.ContentLength = math.MaxInt64
+			res := httptest.NewRecorder()
+
+			e.ServeHTTP(res, req)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, res.Code)
+			assert.False(t, passed.Load())
 		})
 	})
 }

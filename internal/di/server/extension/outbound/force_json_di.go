@@ -7,7 +7,7 @@ import (
 	"go.uber.org/fx"
 )
 
-const forceJSONPriority = 7
+const forceJSONPriority = 8
 
 // ForceJSONModule は、レスポンスの Content-Type を application/json に強制するミドルウェアを提供するfxモジュールを返します。
 func ForceJSONModule() fx.Option {

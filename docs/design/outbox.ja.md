@@ -200,7 +200,7 @@ sequenceDiagram
             U->>S: MarkPublished(id)
         else 非 2xx / transport 失敗
             R-->>P: error (apperror)
-            U->>S: MarkFailed(id, err, nextAttemptAt)
+            U->>S: MarkFailed(id, err, nextAttemptAt)  // 恒久的な失敗ではバックオフしない
             opt 失敗が恒久的
                 U->>S: MarkDead(id)
             end

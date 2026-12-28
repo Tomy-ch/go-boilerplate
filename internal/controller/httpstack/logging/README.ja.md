@@ -10,5 +10,5 @@ ops エンドポイント（`/health`, `/metrics` 等）はスキップします
 
 ## 補足
 
-- `request handled` は 1 リクエストにつき多くて 1 行です。`redmetrics` と同じ時点（`server.RecordOnCompletion`）で出すため、両者の件数は一致します。複数回に分けて書いた応答は 1 行です。本文の無い応答も、ハンドラが戻る前にヘッダーを送っていれば 1 行です。[`redmetrics`](../redmetrics/README.ja.md) の既知の限界に当たる場合、SSE として確定した接続、ライタから Echo の応答を取り出せない場合には出ません。
+- `request handled` は 1 リクエストにつき多くて 1 行です。`redmetrics` と同じ時点（`server.RecordOnCompletion`）で出すため、両方のミドルウェアまで届いたリクエストでは、両者の件数は一致します。OpenAPI の検証や認証で断られたリクエストは `redmetrics` にだけ届きます。計測はされますが、ここでは何もログに出ません。複数回に分けて書いた応答は 1 行です。本文の無い応答も、ハンドラが戻る前にヘッダーを送っていれば 1 行です。[`redmetrics`](../redmetrics/README.ja.md) の既知の限界に当たる場合、SSE として確定した接続、ライタから Echo の応答を取り出せない場合には出ません。
 - 応答を送った後に返したエラーは、記録する status を変えません。エラー自体は、設定で対象にした status のときに `errorhandler` がログに出します。

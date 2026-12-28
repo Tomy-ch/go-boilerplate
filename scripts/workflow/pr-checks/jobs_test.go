@@ -10,6 +10,8 @@ import (
 const (
 	sometimes = "    if: github.actor == 'x'\n"
 	scheduled = "    if: github.event_name == 'schedule'\n"
+	callsB    = "  scan:\n    uses: ./.github/workflows/b.yaml\n"
+	withMise  = "  deep:\n    steps:\n      - uses: ./.github/actions/setup-mise\n"
 )
 
 func withJobs(name, jobs string) workflow {
@@ -51,6 +53,105 @@ func Test_declarations_inspectJobs(t *testing.T) {
 			problems := mustParse(t, alwaysA).inspectJobs([]workflow{withJobs("a.yaml", "  scan:\n"+sometimes)})
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errJobSkipped)
+		})
+
+		t.Run("宣言した workflow の、mise の設定に当たらない paths を返す", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, `{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml"]}`)
+			problems := decls.inspectJobs([]workflow{withJobs("a.yaml", callsB), withJobs("b.yaml", withMise)})
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errMiseUnwatched)
+		})
+	})
+}
+
+func Test_workflowSet_inspectMise(t *testing.T) {
+	t.Parallel()
+
+	const self = ".github/workflows/a.yaml"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("mise の設定のどちらかに当たる paths を通す", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", withMise)
+			assert.Empty(t, setOf(w).inspectMise(w, newCheck(t, self, "mise.toml")))
+			assert.Empty(t, setOf(w).inspectMise(w, newCheck(t, self, ".github/actions/setup-mise/**")))
+		})
+
+		t.Run("paths の無い検査と、setup-mise を使わない検査には、mise の設定を求めない", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", withMise)
+			assert.Empty(t, setOf(w).inspectMise(w, &prCheck{always: "x"}))
+			w = withJobs("a.yaml", callsB)
+			assert.Empty(t, setOf(w, withJobs("b.yaml", "  deep:\n    runs-on: x\n")).inspectMise(w, newCheck(t, self)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("setup-mise を使うのに mise の設定に当たらない paths を報告する", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", withMise)
+			problems := setOf(w).inspectMise(w, newCheck(t, self))
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errMiseUnwatched)
+			assert.Contains(t, problems[0].Error(), "a.yaml")
+			assert.NotContains(t, problems[0].Error(), "呼び出し")
+		})
+
+		t.Run("呼び出す workflow が setup-mise を使うときは、呼び出す側を、使っている workflow の名前を添えて報告する", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", callsB)
+			problems := setOf(w, withJobs("b.yaml", withMise)).inspectMise(w, newCheck(t, self))
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errMiseUnwatched)
+			assert.Contains(t, problems[0].Error(), "a.yaml（呼び出しの先の b.yaml が使っています）")
+		})
+	})
+}
+
+func Test_workflowSet_miseUser(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何段先の呼び出しでも、呼び出しの前に別の job があっても、setup-mise を使う workflow の名前を返す", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  first:\n    runs-on: x\n"+callsB)
+			b := withJobs("b.yaml", "  next:\n    uses: ./.github/workflows/c.yaml\n")
+			user, found := setOf(w, b, withJobs("c.yaml", withMise)).miseUser(w, nil)
+			assert.True(t, found)
+			assert.Equal(t, "c.yaml", user)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("job を読めない workflow でも、setup-mise を使っていれば見つける", func(t *testing.T) {
+			t.Parallel()
+			w := newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise")
+			user, found := setOf(w).miseUser(w, nil)
+			assert.True(t, found)
+			assert.Equal(t, "a.yaml", user)
+		})
+
+		t.Run("job を読めないか、無いか循環している呼び出しは、使っていないものとして終わる", func(t *testing.T) {
+			t.Parallel()
+			unread := newWorkflow("a.yaml", "on:\n  pull_request:\n")
+			_, found := setOf(unread).miseUser(unread, nil)
+			assert.False(t, found)
+
+			w := withJobs("a.yaml", callsB)
+			_, found = setOf(w).miseUser(w, nil)
+			assert.False(t, found)
+
+			_, found = setOf(w, withJobs("b.yaml", "  back:\n    uses: ./.github/workflows/a.yaml\n")).miseUser(w, nil)
+			assert.False(t, found)
 		})
 	})
 }
