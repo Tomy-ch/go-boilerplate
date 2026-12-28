@@ -1,0 +1,30 @@
+- name: ClaimPendingOutbox
+  sql: claimPendingSQL
+  function: store.ClaimPending
+  owner: outbox
+  purpose: 部分索引を使うために、状態を定数で書く
+  test: Test_store_ClaimPending
+- name: ReplayDeadOutbox
+  sql: replayDeadSQL
+  function: store.ReplayDead
+  owner: outbox
+  purpose: last_error に NULL を代入する
+  test: Test_store_ReplayDead
+- name: DeletePublishedOutbox
+  sql: deletePublishedSQL
+  function: store.DeletePublished
+  owner: outbox
+  purpose: 件数を限った副問い合わせを、削除の条件に使う
+  test: Test_store_DeletePublished
+- name: OldestPendingOutbox
+  sql: oldestPendingSQL
+  function: store.OldestPendingCreatedAt
+  owner: outbox
+  purpose: 部分索引を使うために、状態を定数で書く
+  test: Test_store_OldestPendingCreatedAt
+- name: CountBlockedStreamsOutbox
+  sql: countBlockedStreamsSQL
+  function: store.CountBlockedStreams
+  owner: outbox
+  purpose: DISTINCT ON の副問い合わせを FROM に使う
+  test: Test_store_CountBlockedStreams

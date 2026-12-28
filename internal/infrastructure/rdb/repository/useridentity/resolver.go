@@ -6,9 +6,9 @@ import (
 	"context"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/pkg/xerrors"
@@ -37,11 +37,12 @@ func (r *resolver) Resolve(ctx context.Context, authn *authbd.Authn) (*authbd.Au
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.ResolveUserByIdentity(ctx, &gen.ResolveUserByIdentityParams{
-		IssuerParam:  authn.Issuer(),
-		SubjectParam: authn.Subject(),
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user_identity.resolve")).
+		Select(q.User.ID, q.User.DeletedAt).
+		Join(q.UserIdentity, q.UserIdentity.UserID.EqCol(q.User.ID)).
+		Where(q.UserIdentity.Issuer.Eq(authn.Issuer()), q.UserIdentity.Subject.Eq(authn.Subject())).
+		Take()
 	if err != nil {
 		// 該当なしは 404 ではなく未認証として扱う（issuer/subject の不一致を漏らさない）。
 		nerr := pgerror.NormalizeError(err)

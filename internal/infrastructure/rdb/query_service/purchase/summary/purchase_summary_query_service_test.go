@@ -180,7 +180,6 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 
 				got, err := svc.SummarizeByUserID(ctx, userA, timewindow.Window{})
 				require.NoError(t, err)
-				// キャンセルは 1 要素としても現れないため、内訳の総和は総件数と常に一致する。
 				require.Len(t, got, 1)
 				assert.Equal(t, "未処理", got[0].StatusName)
 				assert.Equal(t, domainpurchase.StatusUnprocessed.Code(), got[0].StatusCode)
@@ -262,7 +261,6 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 				insertPurchaseAt(ctx, t, drv, userA, statusID, "sm-before", 300, testBaseDay.AddDate(0, 0, -1), nil)
 				insertPurchaseAt(ctx, t, drv, userA, statusID, "sm-onbound", 400, testBaseDay, nil)
 
-				// 下限側と対称であることを固定する。片側の述語だけが壊れてもここが赤くなる。
 				window := testWindow(t, timewindow.Bounds{Before: &testBaseDay})
 				got, err := svc.SummarizeByUserID(ctx, userA, window)
 				require.NoError(t, err)
@@ -316,7 +314,6 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 				clearSeededPurchases(ctx, t, drv)
 				userA := mustParse(t, seedUserA)
 				purchaseID := insertPurchaseAt(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), "si-1", 0, testBaseDay, nil)
-				// 決済スケール（セント）へ丸めると失われる小数を含む単価を混ぜる。
 				insertPurchaseDetail(ctx, t, drv, purchaseID, mustParse(t, seedLaptopPID), 1, "800.005")
 				insertPurchaseDetail(ctx, t, drv, purchaseID, mustParse(t, seedBookPID), 3, "10.00")
 
@@ -531,7 +528,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 				clearSeededPurchases(ctx, t, drv)
 				userA := mustParse(t, seedUserA)
 				purchaseID := insertPurchaseAt(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), "sp-unpub", 0, testBaseDay, nil)
-				// Lenovo Tab P12 は published_at が NULL。売上ランキングと違い購入実績は現在の公開状態に依存しない。
+				// Lenovo Tab P12 は published_at が NULL。
 				insertPurchaseDetail(ctx, t, drv, purchaseID, mustParse(t, seedTabletPID), 1, "400.00")
 
 				got, err := svc.SummarizeItemsByProductByUserID(ctx, userA, timewindow.Window{})

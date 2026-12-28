@@ -147,4 +147,3 @@ The sample wires both ends so the path can actually be run:
 | boundary (`Store`) | `internal/usecase/boundary/outbox/` |
 | usecase | `internal/usecase/outbox/` (this package) |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/outbox/` |
-| sqlc DML | `database/dml/system_cqrs/outbox/` |

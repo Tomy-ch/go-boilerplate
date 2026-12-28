@@ -462,6 +462,7 @@ type service struct {
 
 - Repository の constructor は必ず `New` で定義すること
 - 戻り値は interface（Domain定義）にすること
+- 例外: `useridentity` は、Usecase の Boundary（`internal/usecase/boundary/auth`）にある認証の interface を実装する。その SQL が DML の分類では `repository` にあり、DAO を使えるのが `rdb/` の下だけのため <!-- sample-api:line -->
 - Repository 内で依存を new しないこと
 - DI登録は `internal/di/module/persistence.go`（`persistenceModule`）に追加すること
 

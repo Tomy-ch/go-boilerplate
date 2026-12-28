@@ -1,0 +1,24 @@
+- name: purchase_feed.find_first_by_user_id
+  sql: findFirstByUserIDSQL
+  function: service.FindFeedByUserID
+  owner: purchase
+  purpose: ページを閉じてから、明細の先頭と件数を LATERAL で引く。DAO は CTE と LATERAL を書けない
+  test: Test_service_FindFeedByUserID
+- name: purchase_feed.find_after_by_user_id
+  sql: findAfterByUserIDSQL
+  function: service.FindFeedByUserID
+  owner: purchase
+  purpose: ページを閉じてから、明細の先頭と件数を LATERAL で引く。DAO は CTE と LATERAL を書けない
+  test: Test_service_FindFeedByUserID
+- name: purchase_feed.find_first_all
+  sql: findFirstAllSQL
+  function: service.FindFeedAll
+  owner: purchase
+  purpose: ページを閉じてから、明細の先頭と件数を LATERAL で引く。DAO は CTE と LATERAL を書けない
+  test: Test_service_FindFeedAll
+- name: purchase_feed.find_after_all
+  sql: findAfterAllSQL
+  function: service.FindFeedAll
+  owner: purchase
+  purpose: ページを閉じてから、明細の先頭と件数を LATERAL で引く。DAO は CTE と LATERAL を書けない
+  test: Test_service_FindFeedAll
