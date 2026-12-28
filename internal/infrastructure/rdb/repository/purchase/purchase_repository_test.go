@@ -645,14 +645,27 @@ func Test_repository_UpdatePaid(t *testing.T) {
 		t.Run("状態のIDの取得も含めて1つの文で更新する", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
+
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := &repository{tracer: lt, db: observed}
-			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusPaid, time.Now(), 1)
 
-			require.NoError(t, observedRepo.UpdatePaid(t.Context(), target))
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				id := mustParse(t, "ee000000-0000-4000-8000-000000000020")
+				newFullStoredPurchase(ctx, t, drv, id)
+				target := newTransitioned(t, id, domainpurchase.StatusPaid, time.Now(), 1)
+				queries = nil
 
-			assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_paid", Status: "success"}}, queries)
+				require.NoError(t, observedRepo.UpdatePaid(ctx, target))
+
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_paid", Status: "success"}}, queries)
+				assert.Equal(t, mustParse(t, seedPaidSID), readStoredPurchase(ctx, t, drv, id).StatusID)
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 
 		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
@@ -762,14 +775,27 @@ func Test_repository_UpdateShipped(t *testing.T) {
 		t.Run("状態のIDの取得も含めて1つの文で更新する", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
+
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := &repository{tracer: lt, db: observed}
-			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusShipped, time.Now(), 1)
 
-			require.NoError(t, observedRepo.UpdateShipped(t.Context(), target))
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				id := mustParse(t, "ee000000-0000-4000-8000-000000000020")
+				newFullStoredPurchase(ctx, t, drv, id)
+				target := newTransitioned(t, id, domainpurchase.StatusShipped, time.Now(), 1)
+				queries = nil
 
-			assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_shipped", Status: "success"}}, queries)
+				require.NoError(t, observedRepo.UpdateShipped(ctx, target))
+
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_shipped", Status: "success"}}, queries)
+				assert.Equal(t, mustParse(t, statusShippedID), readStoredPurchase(ctx, t, drv, id).StatusID)
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 
 		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
@@ -945,14 +971,27 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 		t.Run("状態のIDの取得も含めて1つの文で更新する", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
+
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := &repository{tracer: lt, db: observed}
-			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusDelivered, time.Now(), 1)
 
-			require.NoError(t, observedRepo.UpdateDelivered(t.Context(), target))
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				id := mustParse(t, "ee000000-0000-4000-8000-000000000020")
+				newFullStoredPurchase(ctx, t, drv, id)
+				target := newTransitioned(t, id, domainpurchase.StatusDelivered, time.Now(), 1)
+				queries = nil
 
-			assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_delivered", Status: "success"}}, queries)
+				require.NoError(t, observedRepo.UpdateDelivered(ctx, target))
+
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_delivered", Status: "success"}}, queries)
+				assert.Equal(t, mustParse(t, seedDeliveredID), readStoredPurchase(ctx, t, drv, id).StatusID)
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 
 		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
@@ -1098,14 +1137,27 @@ func Test_repository_UpdateCancelled(t *testing.T) {
 		t.Run("状態のIDの取得も含めて1つの文で更新する", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testDB)
+
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
-			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusCanceled, time.Now(), 1)
 
-			require.NoError(t, observedRepo.UpdateCancelled(t.Context(), target))
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				id := mustParse(t, "ee000000-0000-4000-8000-000000000020")
+				newFullStoredPurchase(ctx, t, drv, id)
+				target := newTransitioned(t, id, domainpurchase.StatusCanceled, time.Now(), 1)
+				queries = nil
 
-			assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_canceled", Status: "success"}}, queries)
+				require.NoError(t, observedRepo.UpdateCancelled(ctx, target))
+
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.update_canceled", Status: "success"}}, queries)
+				assert.Equal(t, mustParse(t, seedCanceledID), readStoredPurchase(ctx, t, drv, id).StatusID)
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 
 		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {

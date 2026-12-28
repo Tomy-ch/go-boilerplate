@@ -1414,7 +1414,12 @@ func Test_repository_Update(t *testing.T) {
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &missing, ExpiresAt: guest.ExpiresAt()})
 				require.NoError(t, err)
 
-				require.ErrorIs(t, repo.Update(ctx, owned), apperror.ErrInvalidArgument)
+				err = repo.Update(ctx, owned)
+
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "carts_user_id_foreign", pgErr.ConstraintName)
 			})
 		})
 

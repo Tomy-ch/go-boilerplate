@@ -233,7 +233,7 @@ func Test_repository_Create(t *testing.T) {
 				drv := driver.New(ctx, observed)
 				entity := newPurchaseWithManyDetails(ctx, t, drv, 1001)
 				purchaseID = entity.ID()
-				// 2 つ目の INSERT だけを、外部キー違反で失敗させる。
+				// 明細の 2 つ目の INSERT だけを、外部キー違反で失敗させる。
 				_, derr := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", entity.Details()[1000].ProductID())
 				require.NoError(t, derr)
 				queries = nil
