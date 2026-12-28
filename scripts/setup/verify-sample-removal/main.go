@@ -29,6 +29,7 @@ const (
 	openapiEntrypoint = "openapi/openapi.yaml"
 	componentsDir     = "openapi/components"
 	migrationsDir     = "database/migrations"
+	unreadable        = " を読めません"
 )
 
 var (
@@ -170,7 +171,7 @@ func readSnapshot(root string) (record, error) {
 	}
 
 	if err != nil {
-		return record{}, xerrors.Wrap(err, snapshotFile+" を読めません")
+		return record{}, xerrors.Wrap(err, snapshotFile+unreadable)
 	}
 
 	return parseSnapshot(content)
@@ -200,7 +201,7 @@ func listMigrations(root string) ([]string, error) {
 		names = append(names, entry.Name())
 	}
 
-	return names, xerrors.Wrap(err, migrationsDir+" を読めません")
+	return names, xerrors.Wrap(err, migrationsDir+unreadable)
 }
 
 // readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。
@@ -266,7 +267,7 @@ func readRefs(root, rel string) ([]string, error) {
 	}
 
 	if err != nil {
-		return nil, xerrors.Wrap(err, rel+" を読めません")
+		return nil, xerrors.Wrap(err, rel+unreadable)
 	}
 
 	return extractFileRefs(string(content)), nil
