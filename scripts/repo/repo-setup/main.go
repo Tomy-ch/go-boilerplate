@@ -16,12 +16,14 @@ package main
 import (
 	"context"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -29,6 +31,8 @@ import (
 const (
 	// initialTag は、初期化後に唯一残るタグ。
 	initialTag = "v0.0.0"
+	// gitHubHost は、初期化してよいリポジトリの在るホスト。
+	gitHubHost = "github.com"
 	// defaultBranch は、初期化後のデフォルトブランチ。
 	defaultBranch = "production"
 	// releaseNoteDir は、リリースノートの置き場所。
@@ -40,6 +44,8 @@ const (
 	branchesPrefix = "refs/heads/"
 	tagsPrefix     = "refs/tags/"
 	branchLabel    = "❌ ブランチ 【"
+	getURL         = "get-url"
+	pushOption     = "--push"
 	ownerAndName   = 2
 	// stepsPerTag は、タグ 1 件あたりの削除手順数（ローカル + リモート）。
 	stepsPerTag = 2
@@ -50,6 +56,8 @@ const (
 var (
 	// managedBranches は、初期化時に用意するブランチ。
 	managedBranches = []string{"develop", "staging", defaultBranch}
+	// gitHubGitHosts は、git の push 先にしてよいホスト。ssh.github.com は、443 番で ssh につなぐときの名前。
+	gitHubGitHosts = []string{gitHubHost, "ssh.github.com"}
 	// errInitialTagExists は、初期タグが既に在り初期化してはいけないことを表す。
 	errInitialTagExists = xerrors.New("があります。初期化を停止します")
 	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
@@ -65,6 +73,8 @@ var (
 		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
 	errTargetOverridden = xerrors.New("❌ 環境変数 GH_REPO が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"GH_REPO を外してから、もう一度実行してください")
+	errConfigOverridden = xerrors.New("❌ 環境変数 GIT_CONFIG が在ると、git の実際の設定を確かめられません。何も変えずに止めました。" +
+		"GIT_CONFIG を外してから、もう一度実行してください")
 	errOtherRemotes = xerrors.New("が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"git remote remove <名前> で消してから、もう一度実行してください。" +
 		"消した remote は、終わった後で足し直せます。消す前に git remote -v で URL を控えてください")
@@ -74,6 +84,15 @@ var (
 	errOriginSplit = xerrors.New("❌ origin の読み取り先と push 先が、違うリポジトリです。" +
 		"git remote -v で確かめ、読み取り先は git remote set-url origin <URL>、" +
 		"push 先は git remote set-url --push origin <URL> でそろえてから、もう一度実行してください")
+	errHostUnreadable = xerrors.New("❌ origin の在るホストを確かめられません。何も変えずに止めました。" +
+		"gh repo view と git remote -v と git config --show-origin --get-regexp '^(remote\\.origin|url)\\.' で" +
+		"原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
+	errHostNotGitHub = xerrors.New("❌ origin が github.com に在りません。何も変えずに止めました。" +
+		"初期化できるのは、github.com に在るリポジトリだけです")
+	errRewrittenTwice = xerrors.New("❌ origin の push 先に、git の URL の書き換えが二重に掛かります。何も変えずに止めました。" +
+		"git config --show-origin --get-regexp '^url\\.' で確かめ、書き換えの設定を外すか、" +
+		"書き換えた後の最終の URL を git remote set-url origin <URL> で書いてから、もう一度実行してください。" +
+		"push 先を別に設定しているなら、git remote set-url --push origin <URL> で書いてください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -123,12 +142,24 @@ func execute(r runner, args []string) error {
 	case "preflight":
 		return runPreflight()
 	case "bootstrap":
+		if err := inspectViewedHost(r); err != nil {
+			return err
+		}
+
+		if err := inspectPushHosts(r); err != nil {
+			return err
+		}
+
 		if err := inspectOrigin(r); err != nil {
 			return err
 		}
 
 		// 認証と origin の応答を待つ間に手元が変わることがあるので、消す直前に調べる。
 		if err := runPreflight(); err != nil {
+			return err
+		}
+
+		if err := inspectPushHosts(r); err != nil {
 			return err
 		}
 
@@ -218,7 +249,9 @@ func fullRefspec(ref string) string { return ref + ":" + ref }
 
 // defaultBranchStep は、GitHub 上のデフォルトブランチを移す手順を返します。
 func defaultBranchStep(repo string) step {
-	return step{name: "gh", args: []string{"api", "-X", "PATCH", "repos/" + repo, "-f", "default_branch=" + defaultBranch}}
+	return step{name: "gh", args: []string{
+		"api", "--hostname", gitHubHost, "-X", "PATCH", "repos/" + repo, "-f", "default_branch=" + defaultBranch,
+	}}
 }
 
 // isReleaseBranch は、初期化時に破棄してよいリリースブランチかを返します。
@@ -365,15 +398,15 @@ func inspectOriginURLs() error {
 		return err
 	}
 
-	pushURLs, err := originURLs("--push", "--all")
+	pushURLs, err := originURLs(pushOption, "--all")
 	if err != nil {
 		return err
 	}
 
 	target := repositoryOf(strings.TrimSpace(fetchURL))
 
-	for _, url := range parseLines(pushURLs) {
-		if !strings.EqualFold(repositoryOf(url), target) {
+	for _, destination := range parseLines(pushURLs) {
+		if !strings.EqualFold(repositoryOf(destination), target) {
 			return errOriginSplit
 		}
 	}
@@ -382,12 +415,12 @@ func inspectOriginURLs() error {
 }
 
 func originURLs(options ...string) (string, error) {
-	return output("git", slices.Concat([]string{"remote", "get-url"}, options, []string{"origin"})...)
+	return output("git", slices.Concat([]string{"remote", getURL}, options, []string{"origin"})...)
 }
 
-// repositoryOf は、url の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
-func repositoryOf(url string) string {
-	path := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
+// repositoryOf は、remote の URL の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
+func repositoryOf(address string) string {
+	path := strings.TrimSuffix(strings.TrimRight(address, "/"), ".git")
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == ':' })
 
 	return strings.Join(parts[max(0, len(parts)-ownerAndName):], "/")
@@ -545,18 +578,192 @@ func runBootstrap(r runner) error {
 	return moveDefaultBranch(r)
 }
 
+// inspectViewedHost は、gh が見る origin が github.com に無ければ失敗する。
+func inspectViewedHost(r runner) error {
+	viewed, err := r.output("gh", "repo", "view", "--json", "url", "-q", ".url")
+	if err != nil {
+		return errHostUnreadable
+	}
+
+	repository, err := url.Parse(strings.TrimSpace(viewed))
+	if err != nil {
+		return errHostUnreadable
+	}
+
+	if !strings.EqualFold(repository.Hostname(), gitHubHost) {
+		return errHostNotGitHub
+	}
+
+	return nil
+}
+
+// inspectOriginConfig は、接続先を URL から確かめられなくする設定が在れば失敗する。
+func inspectOriginConfig(r runner) error {
+	// GIT_CONFIG が在ると、git config だけがそのファイルを読み、git push は実際の設定を使う。
+	if os.Getenv("GIT_CONFIG") != "" {
+		return errConfigOverridden
+	}
+
+	settings, err := r.output("git", "config", "--null", "--list")
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	for setting := range strings.SplitSeq(settings, "\x00") {
+		key, value, _ := strings.Cut(setting, "\n")
+
+		// remote.origin.vcs が在ると、値が何でも、git は URL に関わらず別のコマンドに接続を任せる。
+		if key == "remote.origin.vcs" {
+			return errHostUnreadable
+		}
+
+		// git は URL を 1 行に 1 つずつ出すので、改行を含む URL は 2 つの宛先に見える。
+		if decidesDestination(key) && strings.ContainsFunc(key+value, unicode.IsControl) {
+			return errHostUnreadable
+		}
+	}
+
+	return nil
+}
+
+// decidesDestination は、git の設定 key が origin の接続先を決めるかを返す。
+func decidesDestination(key string) bool {
+	switch key {
+	case "remote.origin.url", "remote.origin.pushurl":
+		return true
+	default:
+		return strings.HasPrefix(key, "url.") &&
+			(strings.HasSuffix(key, ".insteadof") || strings.HasSuffix(key, ".pushinsteadof"))
+	}
+}
+
+// inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
+func inspectPushHosts(r runner) error {
+	if err := inspectOriginConfig(r); err != nil {
+		return err
+	}
+
+	destinations, err := r.output("git", "remote", getURL, pushOption, "--all", "origin")
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	for destination := range strings.SplitSeq(strings.TrimSuffix(destinations, "\n"), "\n") {
+		if err := inspectPushHost(r, destination); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func inspectPushHost(r runner, destination string) error {
+	if destination == "" || strings.TrimSpace(destination) != destination {
+		return errHostUnreadable
+	}
+
+	// destination は書き換え済みで、origin を調べる git ls-remote に渡すと、もう一度書き換えの対象になる。
+	// --get-url は、書き換えた結果を出すだけで接続しない。
+	queried, err := r.output("git", "ls-remote", "--get-url", "--", destination)
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	if strings.TrimSuffix(queried, "\n") != destination {
+		return errRewrittenTwice
+	}
+
+	host, err := hostOf(r, destination)
+	if err != nil {
+		return err
+	}
+
+	if host != "" && !slices.Contains(gitHubGitHosts, strings.ToLower(host)) {
+		return errHostNotGitHub
+	}
+
+	return nil
+}
+
+// hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返し、接続先の決まり方を
+// 知らない形なら失敗する。失敗の文に destination を入れない。資格情報を含むことがある。
+func hostOf(r runner, destination string) (string, error) {
+	// git は、最初のコロンより前にスラッシュが在れば、手元のパスとして読む。
+	head, rest, found := strings.Cut(destination, ":")
+	if !found || strings.Contains(head, "/") {
+		return "", nil
+	}
+
+	// <名前>::<宛先> の形では、git は名前の付いた別のコマンドに接続を任せる。
+	if strings.HasPrefix(rest, ":") {
+		return "", errHostUnreadable
+	}
+
+	if !strings.HasPrefix(rest, "//") {
+		return sshHostOf(r, head, "")
+	}
+
+	parsed, err := url.Parse(destination)
+	if err != nil {
+		return "", errHostUnreadable
+	}
+
+	// git は方式の大文字と小文字を区別し、小文字でない方式を別のコマンドに任せる。
+	switch head {
+	case "file":
+		return "", nil
+	case "https", "http":
+		if parsed.Hostname() == "" {
+			return "", errHostUnreadable
+		}
+
+		return parsed.Hostname(), nil
+	case "ssh", "git+ssh", "ssh+git":
+		login := parsed.Hostname()
+		if user := parsed.User.Username(); user != "" {
+			login = user + "@" + login
+		}
+
+		return sshHostOf(r, login, parsed.Port())
+	default:
+		return "", errHostUnreadable
+	}
+}
+
+// sshHostOf は、login（ホストか、ユーザー名@ホスト）へつなぐときに、ssh の設定が決めるホストを返す。
+// 接続はしない。
+func sshHostOf(r runner, login, port string) (string, error) {
+	args := []string{"-G"}
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+
+	settings, err := r.output("ssh", append(args, "--", login)...)
+	if err != nil {
+		return "", errHostUnreadable
+	}
+
+	for _, line := range parseLines(settings) {
+		if host, found := strings.CutPrefix(line, "hostname "); found {
+			return host, nil
+		}
+	}
+
+	return "", errHostUnreadable
+}
+
 // inspectOrigin は、履歴か名前のせいで push が拒まれると見込むブランチとタグが origin に在れば、名前を挙げて失敗する。
 func inspectOrigin(r runner) error {
 	// push の宛先は、読み取りの宛先と違うことも、複数あることもある。
-	urls, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
+	urls, err := r.output("git", "remote", getURL, pushOption, "--all", "origin")
 	if err != nil {
 		return errOriginUnreadable
 	}
 
 	blocking := make([]string, 0)
 
-	for _, url := range parseLines(urls) {
-		refs, err := r.output("git", "ls-remote", "--refs", url,
+	for _, destination := range parseLines(urls) {
+		refs, err := r.output("git", "ls-remote", "--refs", destination,
 			branchesPrefix+"*", tagsPrefix+initialTag, tagsPrefix+initialTag+"/*")
 		if err != nil {
 			// 元の失敗の文は URL を含み、URL は資格情報を含むことがある。
@@ -679,7 +886,7 @@ func moveDefaultBranch(r runner) error {
 		return err
 	}
 
-	if err := r.run(step{name: "git", args: []string{"fetch", "--prune"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", "--prune", "origin"}}); err != nil {
 		return err
 	}
 
