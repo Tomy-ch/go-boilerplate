@@ -158,6 +158,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
   `pgerror.NormalizeError` に渡してください。GORM のセッションが出す SQL のログは、引数を含むので捨てています。これらの文は、pool の
   クエリトレーサーがログに残します。
+- 文を送る直前に `ctx` が終わると、pgx の `database/sql` 用ドライバーは `driver.ErrBadConn` を返します。これに `ctx` のエラーを重ねるので、
+  取り消された要求は「使えない」ではなく「取り消し」に分類されます。同時に接続が切れていた場合も同じです。
 - これらは既定の設定で、呼び出し側は GORM の API で外せます。次のものは呼ばないでください。`Begin`・`Transaction`・`Commit`・
   `Rollback` は、トランザクションの開始と終了を `tx.Manager` が受け持つためです。`SavePoint`・`RollbackTo` は、savepoint を使わないためです。
   `Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
