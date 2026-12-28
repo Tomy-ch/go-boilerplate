@@ -155,16 +155,17 @@ func (c *Coverage) walk(dir string, read func(file string)) {
 	}
 }
 
-// hasFile は、名前順の entries に、ディレクトリでない name があるかを返します。
+// hasFile は、名前順の entries に、通常のファイルの name があるかを返します。
 func hasFile(entries []os.DirEntry, name string) bool {
 	i, found := slices.BinarySearchFunc(entries, name, func(entry os.DirEntry, name string) int {
 		return strings.Compare(entry.Name(), name)
 	})
 
-	return found && !entries[i].IsDir()
+	return found && entries[i].Type().IsRegular()
 }
 
-// readLog は、通常のファイルの中身を返します。名前が .zst で終われば展開します。リンクはたどらず、FIFO でも待ちません。
+// readLog は、通常のファイルの中身を返します。名前が .zst で終われば展開します。末尾のリンクはたどらず、FIFO でも
+// 待ちません。
 func readLog(file string) (string, error) {
 	f, err := os.OpenFile(filepath.Clean(file), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

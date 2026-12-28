@@ -2,6 +2,7 @@ package zstdlog
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -34,6 +35,13 @@ func TestExpand(t *testing.T) {
 
 			_, err := Expand(strings.NewReader("記録"))
 			require.ErrorIs(t, err, zstd.ErrMagicMismatch)
+		})
+
+		t.Run("1バイトも無い入力は、空の中身とせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Expand(strings.NewReader(""))
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		})
 	})
 }
@@ -69,11 +77,11 @@ func Test_expand(t *testing.T) {
 		t.Run("末尾が欠けていれば、途中までの中身を返さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			whole := compressed(t, strings.Repeat("記録", 100))
+			whole := compressed(t, "記録")
 
-			got, err := expand(strings.NewReader(whole[:len(whole)-4]), expandedLimit)
+			got, err := expand(strings.NewReader(whole+whole[:len(whole)-4]), expandedLimit)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			assert.Empty(t, got)
 		})
 	})

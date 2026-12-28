@@ -2,8 +2,9 @@
 package zstdlog
 
 import (
-	"bytes"
+	"bufio"
 	"io"
+	"strings"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -23,14 +24,21 @@ func Expand(r io.Reader) (string, error) {
 }
 
 func expand(r io.Reader, limit int64) (string, error) {
-	decoder, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
+	compressed := bufio.NewReader(r)
+
+	// 展開器は、1 バイトも無い入力を、空の中身として成功させる。
+	if _, err := compressed.Peek(1); xerrors.Is(err, io.EOF) {
+		return "", io.ErrUnexpectedEOF
+	}
+
+	decoder, err := zstd.NewReader(compressed, zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return "", err
 	}
 
 	defer decoder.Close()
 
-	var content bytes.Buffer
+	var content strings.Builder
 
 	size, err := io.Copy(&content, io.LimitReader(decoder, limit+1))
 	if err != nil {

@@ -332,6 +332,7 @@ func Test_hasFile(t *testing.T) {
 	dir := t.TempDir()
 	writeLog(t, dir, "a.jsonl")
 	writeLog(t, dir, "b.jsonl/inner.jsonl")
+	require.NoError(t, os.Symlink("a.jsonl", filepath.Join(dir, "d.jsonl")))
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -349,6 +350,12 @@ func Test_hasFile(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, hasFile(entries, "b.jsonl"))
+		})
+
+		t.Run("その名前がリンクなら偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasFile(entries, "d.jsonl"))
 		})
 
 		t.Run("その名前が無ければ偽を返す", func(t *testing.T) {
