@@ -53,9 +53,11 @@ func TestConvertError(t *testing.T) {
 		t.Run("deadline超過を含む結果不明もHTTP 500のまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			err := ConvertError(contextAfter(t, t.Context(), "/"), xerrors.Join(apperror.ErrOutcomeUnknown, context.DeadlineExceeded))
+			unknown := xerrors.Join(apperror.ErrOutcomeUnknown, context.DeadlineExceeded)
 
-			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			err := ConvertError(contextAfter(t, t.Context(), "/"), unknown)
+
+			assert.Same(t, unknown, err)
 			assert.Equal(t, http.StatusInternalServerError, response.NewHTTPErrorFromAppError(err).HTTPStatus)
 		})
 

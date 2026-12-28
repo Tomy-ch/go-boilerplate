@@ -338,6 +338,24 @@ func TestNormalizeError(t *testing.T) {
 			require.ErrorIs(t, got, driver.ErrBadConn)
 		})
 
+		t.Run("取り消しと重なったdriver.ErrBadConnはErrCanceledへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(xerrors.Join(context.Canceled, driver.ErrBadConn))
+			require.ErrorIs(t, got, apperror.ErrCanceled)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+			require.ErrorIs(t, got, context.Canceled)
+			require.ErrorIs(t, got, driver.ErrBadConn)
+		})
+
+		t.Run("期限切れと重なったdriver.ErrBadConnはErrUnavailableへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn))
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.NotErrorIs(t, got, apperror.ErrCanceled)
+			require.ErrorIs(t, got, context.DeadlineExceeded)
+			require.ErrorIs(t, got, driver.ErrBadConn)
+		})
+
 		t.Run("SQLSTATEマップに一致するPgErrorは対応するsentinelへ写像する", func(t *testing.T) {
 			t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"net"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -582,6 +583,29 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Empty(t, r.logged())
 		})
 
+		t.Run("fn の間に要求が取り消され、ロールバックも失敗したら、両方の理由をログに残す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			err := r.m.doOnce(ctx, func(context.Context) error {
+				cancel()
+				return nil
+			})
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, 0, r.relay.Counts().Commit)
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			assert.Equal(t, context.Canceled.Error(), failed[0][logging.OriginalErrorKey])
+			assert.NotEmpty(t, failed[0][logging.ErrorKey])
+			assert.NotEqual(t, context.Canceled.Error(), failed[0][logging.ErrorKey])
+			r.requireConnReturned(t)
+		})
+
 		t.Run("橋渡しが tx を取り消した後に fn が nil を返しても、COMMIT を送らずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -918,8 +942,8 @@ func newDetailedPgError() *pgconn.PgError {
 func requireFixedText(t *testing.T, fields map[string]any, key string) {
 	t.Helper()
 
+	require.Zero(t, strings.Count(fmt.Sprintf("%+v", fields), "valuemark"), "説明の文がログに出た")
 	require.Equal(t, "ERROR (SQLSTATE 23505)", fields[key])
-	require.NotContains(t, fmt.Sprintf("%+v", fields), "valuemark")
 }
 
 func Test_txManager_commit(t *testing.T) {
@@ -995,15 +1019,17 @@ func Test_txManager_commit(t *testing.T) {
 
 		t.Run("DB が返した serialization_failure は、結果不明にしない", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40001"})
-			requirePgCode(t, err, "40001")
+			conflict := &pgconn.PgError{Code: "40001"}
+			err := commit(conflict)
+			assert.Same(t, conflict, err)
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
 		t.Run("DB が返した deadlock_detected は、結果不明にしない", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40P01"})
-			requirePgCode(t, err, "40P01")
+			conflict := &pgconn.PgError{Code: "40P01"}
+			err := commit(conflict)
+			assert.Same(t, conflict, err)
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
@@ -1014,8 +1040,8 @@ func Test_txManager_commit(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			requirePgCode(t, err, "40003")
+			require.Zero(t, strings.Count(err.Error(), "valuemark"), "説明の文がエラーに出た")
 			assert.Contains(t, err.Error(), "FATAL (SQLSTATE 40003)")
-			assert.NotContains(t, err.Error(), "valuemark")
 		})
 	})
 }

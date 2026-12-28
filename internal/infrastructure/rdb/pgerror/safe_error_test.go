@@ -128,35 +128,43 @@ func TestSafeError(t *testing.T) {
 			requireNoValue(t, pgx.ScanArgError{FieldName: valueText, Err: xerrors.New(valueText)})
 		})
 
-		t.Run("database/sqlの列の読み取りの失敗は包んでも並べても値を出さない", func(t *testing.T) {
+		t.Run("database/sqlの列の読み取りの失敗は、列の番号だけの文になる", func(t *testing.T) {
 			t.Parallel()
-			requireNoValue(t, newSQLScanError())
+
+			err := newSQLScanError()
+
+			requireNoValue(t, err)
+			assert.Equal(t, "sql: Scan error on column index 3", SafeError(err).Error())
 		})
 
-		t.Run("database/sqlとGORMの失敗は包んでも並べても値を出さない", func(t *testing.T) {
+		t.Run("database/sqlの失敗は、固定の文だけになる", func(t *testing.T) {
 			t.Parallel()
 			requireNoValue(t, driver.ErrBadConn)
+			assert.Equal(t, driver.ErrBadConn.Error(), SafeError(xerrors.Wrap(driver.ErrBadConn, valueText)).Error())
+		})
+
+		t.Run("GORMの失敗は、固定の文だけになる", func(t *testing.T) {
+			t.Parallel()
 			requireNoValue(t, gorm.ErrMissingWhereClause)
+			assert.Equal(t, gorm.ErrMissingWhereClause.Error(), SafeError(xerrors.Wrap(gorm.ErrMissingWhereClause, valueText)).Error())
 		})
 
-		t.Run("取り消しと重なった接続の失敗は、取り消しの文と判定になる", func(t *testing.T) {
+		t.Run("型のあるnilは、panicせず型の名前だけの文になる", func(t *testing.T) {
 			t.Parallel()
 
-			got := SafeError(xerrors.Join(context.Canceled, driver.ErrBadConn))
+			var err *pgconn.PgError
 
-			assert.Equal(t, "context canceled", got.Error())
-			require.ErrorIs(t, got, context.Canceled)
-			require.ErrorIs(t, got, driver.ErrBadConn)
+			assert.Equal(t, "database driver error (*pgconn.PgError)", SafeError(err).Error())
 		})
 
-		t.Run("期限切れと重なった接続の失敗は、期限切れの文と判定になる", func(t *testing.T) {
+		t.Run("取り消しと重なった接続の失敗は、取り消しの文になる", func(t *testing.T) {
 			t.Parallel()
+			assert.Equal(t, "context canceled", SafeError(xerrors.Join(context.Canceled, driver.ErrBadConn)).Error())
+		})
 
-			got := SafeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn))
-
-			assert.Equal(t, "context deadline exceeded", got.Error())
-			require.ErrorIs(t, got, context.DeadlineExceeded)
-			require.ErrorIs(t, got, driver.ErrBadConn)
+		t.Run("期限切れと重なった接続の失敗は、期限切れの文になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "context deadline exceeded", SafeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn)).Error())
 		})
 
 		t.Run("閉じたプールの失敗は包んでも並べても値を出さない", func(t *testing.T) {
@@ -436,6 +444,15 @@ func Test_sqlScanText(t *testing.T) {
 			_, ok := sqlScanText(xerrors.New(valueText + ` sql: Scan error on column index 3, name "code"`))
 
 			assert.False(t, ok)
+		})
+
+		t.Run("4桁の番号に当たる", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := sqlScanText(xerrors.New(`sql: Scan error on column index 1234, name "code"`))
+
+			assert.True(t, ok)
+			assert.Equal(t, "sql: Scan error on column index 1234", got)
 		})
 
 		t.Run("5桁以上の数字には当たらない", func(t *testing.T) {

@@ -136,8 +136,11 @@ func auditSecrets(t *testing.T) {
 	bare.shutdown(t)
 	shown := bare.output(t)
 	require.Positive(t, values.countIn(shown))
-	t.Logf("包まない tracer で出た件数: 引数 %d、直接書いた値 %d、エラー文 %d、整数 %d", strings.Count(shown, values.bind),
-		strings.Count(shown, values.raw), strings.Count(shown, values.failure), strings.Count(shown, strconv.Itoa(auditCanaryNumber)))
+	require.Positive(t, strings.Count(shown, values.raw), "直接書いた値を、対照が見つけられない")
+	recordEvidence(t, "A19", map[string]any{
+		"shownBind": strings.Count(shown, values.bind), "shownRaw": strings.Count(shown, values.raw),
+		"shownFailure": strings.Count(shown, values.failure), "shownNumber": strings.Count(shown, strconv.Itoa(auditCanaryNumber)),
+	})
 
 	refused := newAuditEnv(t, "A19", envOptions{quiet: true})
 	refusedCtx, refusedSection := refused.section(context.Background(), t, mainSection)
