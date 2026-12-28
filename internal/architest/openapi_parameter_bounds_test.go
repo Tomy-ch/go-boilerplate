@@ -83,13 +83,38 @@ components:
 			assert.Equal(t, 5, count)
 			assert.Equal(t, []string{
 				site + "cookie の session: " + missingStringBound,
-				site + "header の X-Trace: " + missingStringBound,
+				site + "header の X-Trace（#/components/parameters/Trace）: " + missingStringBound,
 				site + "path の id: " + missingStringBound,
 				site + "query の q: " + missingStringBound,
 			}, violations)
 		})
 
-		t.Run("schema でなく content で書いたパラメータを、判定できないと報告する", func(t *testing.T) {
+		t.Run("path の宣言は、書き直していない操作の分だけを報告する", func(t *testing.T) {
+			t.Parallel()
+
+			count, violations := inspectParameterBounds(loadSpec(t, `
+  /v1/messages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: GetMessage
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 5 } }
+      responses:
+        '200': { description: ok }
+    delete:
+      operationId: DeleteMessage
+      responses:
+        '204': { description: ok }
+`))
+
+			assert.Equal(t, 2, count)
+			assert.Equal(t,
+				[]string{specSourceFile + ": DELETE /v1/messages/{id} (DeleteMessage): path の id: " + missingStringBound},
+				violations)
+		})
+
+		t.Run("schema でなく content で書いたパラメータを、使えない形と報告する", func(t *testing.T) {
 			t.Parallel()
 
 			_, violations := inspectParameterBounds(loadSpec(t, `
@@ -103,7 +128,7 @@ components:
 `))
 
 			assert.Equal(t,
-				[]string{specSourceFile + ": GET /v1/messages (GetMessages): query の filter: " + undecidableBound},
+				[]string{specSourceFile + ": GET /v1/messages (GetMessages): query の filter: " + unsupportedForm},
 				violations)
 		})
 	})
@@ -173,33 +198,44 @@ func Test_missingBound(t *testing.T) {
 				missingBound(schemaOf(openapi3.TypeArray).WithItems(schemaOf(openapi3.TypeBoolean))))
 		})
 
-		t.Run("配列の要素と、配列の配列の要素に上限が無ければ報告する", func(t *testing.T) {
+		t.Run("配列の要素に上限が無ければ報告する", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, missingStringBound, missingBound(array(text)))
-			assert.Equal(t, missingIntegerBound, missingBound(array(array(integer))))
+			assert.Equal(t, missingIntegerBound, missingBound(array(integer)))
 		})
 
-		t.Run("要素の宣言の無い配列は、判定できないと報告する", func(t *testing.T) {
+		t.Run("配列の配列は、要素が自分自身を指していても、使えない形と報告する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, undecidableBound, missingBound(schemaOf(openapi3.TypeArray).WithMaxItems(2)))
+			cyclic := schemaOf(openapi3.TypeArray).WithMaxItems(2)
+			cyclic.Items = openapi3.NewSchemaRef("", cyclic)
+
+			assert.Equal(t, unsupportedForm, missingBound(cyclic))
+			assert.Equal(t, unsupportedForm, missingBound(array(array(schemaOf(openapi3.TypeBoolean)))))
 		})
 
-		t.Run("type の無い schema と、合成した schema と、大きさを決められない型は、判定できないと報告する", func(t *testing.T) {
+		t.Run("要素の宣言の無い配列は、使えない形と報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeArray).WithMaxItems(2)))
+		})
+
+		t.Run("type の無い schema と、合成した schema と、数値や object の型は、使えない形と報告する", func(t *testing.T) {
 			t.Parallel()
 
 			bounded := schemaOf(openapi3.TypeString).WithMaxLength(5)
-			composed := schemaOf(openapi3.TypeString).WithMaxLength(5)
-			composed.OneOf = openapi3.SchemaRefs{openapi3.NewSchemaRef("", bounded)}
+			composed := openapi3.SchemaRefs{openapi3.NewSchemaRef("", bounded)}
+			oneOf, anyOf, allOf := *bounded, *bounded, *bounded
+			oneOf.OneOf, anyOf.AnyOf, allOf.AllOf = composed, composed, composed
 
-			assert.Equal(t, undecidableBound, missingBound(nil))
-			assert.Equal(t, undecidableBound, missingBound(&openapi3.Schema{}))
-			assert.Equal(t, undecidableBound, missingBound(composed))
-			assert.Equal(t, undecidableBound, missingBound(openapi3.NewAnyOfSchema(bounded)))
-			assert.Equal(t, undecidableBound, missingBound(openapi3.NewAllOfSchema(bounded)))
-			assert.Equal(t, undecidableBound, missingBound(schemaOf(openapi3.TypeNumber)))
-			assert.Equal(t, undecidableBound, missingBound(schemaOf(openapi3.TypeObject)))
+			assert.Equal(t, unsupportedForm, missingBound(nil))
+			assert.Equal(t, unsupportedForm, missingBound(&openapi3.Schema{}))
+			assert.Equal(t, unsupportedForm, missingBound(&oneOf))
+			assert.Equal(t, unsupportedForm, missingBound(&anyOf))
+			assert.Equal(t, unsupportedForm, missingBound(&allOf))
+			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeNumber)))
+			assert.Equal(t, unsupportedForm, missingBound(schemaOf(openapi3.TypeObject)))
 		})
 	})
 }
@@ -208,7 +244,7 @@ const (
 	missingStringBound  = "文字列に maxLength か enum が無い"
 	missingIntegerBound = "整数に maximum か、int32・int64 の format が無い"
 	missingArrayBound   = "配列に maxItems が無い"
-	undecidableBound    = "上限を判定できない形（type を 1 つ書き、合成や content を使わない形にする）"
+	unsupportedForm     = "使えない形（type は string・integer・boolean と、その配列だけ。合成と content は使わない）"
 )
 
 func schemaOf(typ string) *openapi3.Schema {
@@ -220,14 +256,14 @@ func inspectParameterBounds(spec *openapi3.T) (int, []string) {
 	var violations []string
 	for path, item := range spec.Paths.Map() {
 		for method, op := range item.Operations() {
-			for _, p := range slices.Concat(item.Parameters, op.Parameters) {
+			for _, p := range effectiveParameters(item, op) {
 				count++
 				reason := missingBound(schemaValue(p.Value.Schema))
 				if reason == "" {
 					continue
 				}
 				violations = append(violations, declarationSite(item)+": "+method+" "+path+" ("+op.OperationID+"): "+
-					p.Value.In+" の "+p.Value.Name+": "+reason)
+					p.Value.In+" の "+p.Value.Name+refNote(p.Ref)+": "+reason)
 			}
 		}
 	}
@@ -235,10 +271,26 @@ func inspectParameterBounds(spec *openapi3.T) (int, []string) {
 	return count, violations
 }
 
-// missingBound は、schema に足りない上限を返します。上限があれば空文字列を返します。
+// effectiveParameters は、op が受け取るパラメータを返します。op が同じ名前で書き直した path の宣言は使われないため除きます。
+func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) openapi3.Parameters {
+	inherited := slices.DeleteFunc(slices.Clone(item.Parameters), func(p *openapi3.ParameterRef) bool {
+		return op.Parameters.GetByInAndName(p.Value.In, p.Value.Name) != nil
+	})
+	return slices.Concat(inherited, op.Parameters)
+}
+
+func refNote(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	return "（" + ref + "）"
+}
+
+// missingBound は、schema を断る理由を返します。上限を持つ形なら空文字列を返します。
+// 配列の配列は、OpenAPI がパラメータでの送り方を決めていないため断ります。
 func missingBound(schema *openapi3.Schema) string {
 	if schema == nil || len(schema.OneOf)+len(schema.AnyOf)+len(schema.AllOf) > 0 {
-		return undecidableBound
+		return unsupportedForm
 	}
 	switch {
 	case schema.Type.Is(openapi3.TypeBoolean):
@@ -257,9 +309,13 @@ func missingBound(schema *openapi3.Schema) string {
 		if schema.MaxItems == nil {
 			return missingArrayBound
 		}
-		return missingBound(schemaValue(schema.Items))
+		items := schemaValue(schema.Items)
+		if items != nil && items.Type.Is(openapi3.TypeArray) {
+			return unsupportedForm
+		}
+		return missingBound(items)
 	}
-	return undecidableBound
+	return unsupportedForm
 }
 
 func schemaValue(ref *openapi3.SchemaRef) *openapi3.Schema {
