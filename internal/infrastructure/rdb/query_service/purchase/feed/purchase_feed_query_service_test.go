@@ -599,6 +599,52 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				assert.Len(t, onlyID, 2)
 			})
 		})
+
+		t.Run("続きのページでも期間は下限を含み上限を含まない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+
+				cursorAt := base.Add(time.Hour)
+				cursorID := mustParse(tieHigh)
+				after, before := base.Add(-time.Hour), base
+				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
+					Limit:          10,
+					AfterOrderedAt: &cursorAt,
+					AfterID:        &cursorID,
+					Window:         mustWindow(t, timewindow.Bounds{After: &after, Before: &before}),
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(mid), got[0].ID)
+			})
+		})
+
+		t.Run("先頭の商品名は明細を足した順でなく明細IDの順で決まる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+
+				// 既定の明細より小さい ID の明細を、後から足す。
+				firstProduct := "ffffffff-3333-4000-8000-000000000009"
+				insertFeedProduct(ctx, t, drv, firstProduct, "ノートPCスタンド")
+				insertPurchaseDetail(ctx, t, drv, tieHigh, firstProduct, 0)
+
+				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, "ノートPCスタンド", got[0].FirstItemName)
+				assert.Equal(t, 2, got[0].ItemCount)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -900,6 +946,123 @@ func Test_service_FindFeedAll(t *testing.T) {
 				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 0, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t)})
 				require.NoError(t, err)
 				assert.Empty(t, next)
+			})
+		})
+
+		t.Run("先頭の商品名は明細を足した順でなく明細IDの順で決まる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+
+				// 既定の明細より小さい ID の明細を、後から足す。
+				firstProduct := "ffffffff-3333-4000-8000-000000000009"
+				insertFeedProduct(ctx, t, drv, firstProduct, "ノートPCスタンド")
+				insertPurchaseDetail(ctx, t, drv, newer, firstProduct, 0)
+
+				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: isolate(t)})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, "ノートPCスタンド", got[0].FirstItemName)
+				assert.Equal(t, 2, got[0].ItemCount)
+			})
+		})
+
+		t.Run("同一ordered_atの購入はidの降順で並び続きのページでも抜けない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertFeedUser(ctx, t, drv, userB)
+				insertPurchase(ctx, t, drv, older, userB, statusCompletedID, 200, base)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+
+				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: isolate(t)})
+				require.NoError(t, err)
+				require.Len(t, first, 2)
+				assert.Equal(t, mustParse(newer), first[0].ID)
+				assert.Equal(t, mustParse(older), first[1].ID)
+
+				orderedAt := base
+				id := mustParse(newer)
+				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t),
+				})
+				require.NoError(t, err)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(older), next[0].ID)
+			})
+		})
+
+		t.Run("続きのページの同一ordered_atの購入もidの降順で並ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertFeedUser(ctx, t, drv, userB)
+				insertPurchase(ctx, t, drv, older, userB, statusCompletedID, 200, base)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+
+				cursorAt := base.Add(time.Hour)
+				cursorID := mustParse(oldest)
+				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, AfterOrderedAt: &cursorAt, AfterID: &cursorID, Window: isolate(t),
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, mustParse(newer), got[0].ID)
+				assert.Equal(t, mustParse(older), got[1].ID)
+			})
+		})
+
+		t.Run("期間は先頭でも続きでも下限を含み上限を含まない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertFeedUser(ctx, t, drv, userB)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userB, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+
+				after, before := base.Add(-time.Hour), base
+				window := mustWindow(t, timewindow.Bounds{After: &after, Before: &before})
+				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: window})
+				require.NoError(t, err)
+				require.Len(t, first, 1)
+				assert.Equal(t, mustParse(older), first[0].ID)
+
+				cursorAt := base.Add(time.Hour)
+				cursorID := mustParse(newer)
+				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, AfterOrderedAt: &cursorAt, AfterID: &cursorID, Window: window,
+				})
+				require.NoError(t, err)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(older), next[0].ID)
+			})
+		})
+
+		t.Run("keyset境界がIDだけ指定された場合は先頭ページとして扱う", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+
+				id := mustParse(newer)
+				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, AfterID: &id, Window: isolate(t)})
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, mustParse(newer), got[0].ID)
+				assert.Equal(t, mustParse(older), got[1].ID)
 			})
 		})
 	})

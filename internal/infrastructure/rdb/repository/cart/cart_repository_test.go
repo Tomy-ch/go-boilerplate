@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaincart "go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -89,6 +90,14 @@ func insertProduct(ctx context.Context, t *testing.T, db driver.DBTX, seed strin
 	)
 	require.NoError(t, err)
 	return productID
+}
+
+// canceledContext は、キャンセル済みのコンテキストを返します。
+func canceledContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	return ctx
 }
 
 func readCart(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) cartColumns {
@@ -304,6 +313,26 @@ func Test_repository_Create(t *testing.T) {
 				require.Error(t, repo.Create(ctx, c))
 			})
 		})
+
+		t.Run("明細の途中で失敗するとカートも先の明細も残らない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			productID := insertCommittedProduct(t, testDB, "cb000000-0000-4000-8000-000000000001")
+			target := newGuestCart(t, "fla")
+			deleteCartAtEnd(t, testDB, target.ID())
+			require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+			// 2 件目は、存在しない商品の外部キー違反で失敗する。
+			missing := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}
+			require.NoError(t, target.SetItem(missing, baseTime.Add(time.Minute)))
+
+			err := newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error { return repo.Create(ctx, target) })
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			_, err = repo.LockByID(t.Context(), target.ID())
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+		})
 	})
 }
 
@@ -355,6 +384,48 @@ func Test_repository_FindBySessionToken(t *testing.T) {
 				assert.True(t, got.IsExpired(baseTime.Add(time.Hour)))
 			})
 		})
+
+		t.Run("ほかのカートがあっても指定したトークンのカートだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "fsa")))
+				target := newGuestCart(t, "fsb")
+				require.NoError(t, repo.Create(ctx, target))
+
+				got, err := repo.FindBySessionToken(ctx, *target.SessionToken())
+
+				require.NoError(t, err)
+				assert.Equal(t, target.ID(), got.ID())
+			})
+		})
+
+		t.Run("追加日時が同じ明細はIDの昇順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				high := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000011")
+				low := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000012")
+				target := newGuestCart(t, "tie")
+				highID := mustParse(t, "c9000000-0000-4000-8000-0000000000fe")
+				require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: highID, ProductID: high, Quantity: 1}, baseTime))
+				require.NoError(t, repo.Create(ctx, target))
+				_, err := drv.Exec(
+					ctx,
+					"INSERT INTO cart_items (id, cart_id, product_id, quantity, added_at) VALUES ($1,$2,$3,$4,$5)",
+					mustParse(t, "c9000000-0000-4000-8000-000000000002"), target.ID(), low, 1, baseTime,
+				)
+				require.NoError(t, err)
+
+				got, err := repo.FindBySessionToken(ctx, *target.SessionToken())
+
+				require.NoError(t, err)
+				require.Len(t, got.Items(), 2)
+				assert.Equal(t, low, got.Items()[0].ProductID())
+				assert.Equal(t, high, got.Items()[1].ProductID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -367,6 +438,24 @@ func Test_repository_FindBySessionToken(t *testing.T) {
 				_, err := repo.FindBySessionToken(ctx, newTestToken(t, "nfd"))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("ほかのカートがあっても存在しないトークンはNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "fsc")))
+
+				_, err := repo.FindBySessionToken(ctx, newTestToken(t, "fsd"))
+				require.ErrorIs(t, err, apperror.ErrNotFound)
+			})
+		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.FindBySessionToken(canceledContext(t), newTestToken(t, "fse"))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -400,6 +489,22 @@ func Test_repository_FindByOwnerID(t *testing.T) {
 				assert.Equal(t, 2, got.Items()[0].Quantity())
 			})
 		})
+
+		t.Run("ほかのカートがあっても指定した所有者のカートだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "foa")))
+				ownerID := mustParse(t, seedUserID)
+				target := newOwnerCart(t, ownerID)
+				require.NoError(t, repo.Create(ctx, target))
+
+				got, err := repo.FindByOwnerID(ctx, ownerID)
+
+				require.NoError(t, err)
+				assert.Equal(t, target.ID(), got.ID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -412,6 +517,24 @@ func Test_repository_FindByOwnerID(t *testing.T) {
 				_, err := repo.FindByOwnerID(ctx, mustNewUUID(t))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("ほかの所有者のカートがあっても存在しない所有者はNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newOwnerCart(t, mustParse(t, seedUserID))))
+
+				_, err := repo.FindByOwnerID(ctx, mustNewUUID(t))
+				require.ErrorIs(t, err, apperror.ErrNotFound)
+			})
+		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.FindByOwnerID(canceledContext(t), mustNewUUID(t))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -441,6 +564,40 @@ func Test_repository_LockByID(t *testing.T) {
 				assert.Equal(t, c.ID(), got.ID())
 				require.Len(t, got.Items(), 1)
 			})
+		})
+
+		t.Run("ほかのカートがあっても指定したIDのカートだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "lia")))
+				target := newGuestCart(t, "lib")
+				require.NoError(t, repo.Create(ctx, target))
+
+				got, err := repo.LockByID(ctx, target.ID())
+
+				require.NoError(t, err)
+				assert.Equal(t, target.ID(), got.ID())
+			})
+		})
+
+		t.Run("txが終わるまで対象の行だけを押さえる", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			target, other := newGuestCart(t, "lka"), newGuestCart(t, "lkb")
+			createCommittedCart(t, repo, target)
+			createCommittedCart(t, repo, other)
+
+			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+				_, err := repo.LockByID(ctx, target.ID())
+				require.NoError(t, err)
+				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, target.ID())
+				require.NoError(t, tryLockCart(ctx, testDB, tryUpdateLockSQL, other.ID()))
+				return nil
+			}))
+			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, target.ID()))
 		})
 	})
 
@@ -511,6 +668,13 @@ func Test_repository_LockByID(t *testing.T) {
 				_, lerr := repo.LockByID(ctx, c.ID())
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
 			})
+		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.LockByID(canceledContext(t), mustNewUUID(t))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -594,6 +758,57 @@ func Test_repository_LockByIDs(t *testing.T) {
 				assert.Empty(t, got)
 			})
 		})
+
+		t.Run("渡していないIDのカートは返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				target := newGuestCart(t, "lsa")
+				require.NoError(t, repo.Create(ctx, target))
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "lsb")))
+
+				got, err := repo.LockByIDs(ctx, []uuid.UUID{target.ID()})
+
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, target.ID(), got[0].ID())
+			})
+		})
+
+		t.Run("カートがあっても空のIDでは空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "lsc")))
+
+				got, err := repo.LockByIDs(ctx, []uuid.UUID{})
+
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+		})
+
+		t.Run("txが終わるまで渡した全ての行だけを押さえる", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			first, second, other := newGuestCart(t, "lkc"), newGuestCart(t, "lkd"), newGuestCart(t, "lke")
+			createCommittedCart(t, repo, first)
+			createCommittedCart(t, repo, second)
+			createCommittedCart(t, repo, other)
+
+			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+				_, err := repo.LockByIDs(ctx, []uuid.UUID{first.ID(), second.ID()})
+				require.NoError(t, err)
+				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, first.ID())
+				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, second.ID())
+				require.NoError(t, tryLockCart(ctx, testDB, tryUpdateLockSQL, other.ID()))
+				return nil
+			}))
+			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, first.ID()))
+			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, second.ID()))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -619,6 +834,13 @@ func Test_repository_LockByIDs(t *testing.T) {
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
 				assert.Nil(t, got)
 			})
+		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.LockByIDs(canceledContext(t), []uuid.UUID{mustNewUUID(t)})
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -712,6 +934,44 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 				assert.True(t, createdAt.Equal(got.CreatedAt()))
 				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
 			})
+		})
+
+		t.Run("新しい行の期限は渡した値で監査日時はDBが決める", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				target := newOwnerCart(t, mustParse(t, seedUserID))
+
+				_, err := repo.CreateOwnerIfAbsent(ctx, target)
+				require.NoError(t, err)
+
+				var now time.Time
+				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				got := readCart(ctx, t, drv, target.ID())
+				assert.True(t, target.ExpiresAt().Equal(got.expiresAt))
+				assert.True(t, now.Equal(got.createdAt))
+				assert.True(t, now.Equal(got.updatedAt))
+			})
+		})
+
+		t.Run("既にある行をtxが終わるまで押さえる", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			ownerID := mustParse(t, seedUserID)
+			existing := newOwnerCart(t, ownerID)
+			createCommittedCart(t, repo, existing)
+
+			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+				got, err := repo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
+				require.NoError(t, err)
+				assert.Equal(t, existing.ID(), got.ID())
+				assertCartLocked(ctx, t, testDB, tryUpdateLockSQL, existing.ID())
+				return nil
+			}))
+			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, existing.ID()))
 		})
 	})
 
@@ -991,6 +1251,35 @@ func Test_repository_Update(t *testing.T) {
 				assert.Equal(t, 2, readCartItem(ctx, t, drv, other.ID(), removed).quantity)
 			})
 		})
+
+		t.Run("新しく足した明細は全ての列を書き監査日時はDBが決める", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000021")
+				target := newGuestCart(t, "upn")
+				require.NoError(t, repo.Create(ctx, target))
+				itemID := mustNewUUID(t)
+				require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: itemID, ProductID: productID, Quantity: 6}, baseTime))
+				price, err := money.NewPrice(decimal.FromInt(700))
+				require.NoError(t, err)
+				target.MarkSeen(map[uuid.UUID]money.Price{productID: price})
+
+				require.NoError(t, repo.Update(ctx, target))
+
+				var now time.Time
+				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				got := readCartItem(ctx, t, drv, target.ID(), productID)
+				assert.Equal(t, itemID, got.id)
+				assert.Equal(t, 6, got.quantity)
+				require.NotNil(t, got.lastSeenPrice)
+				assert.Equal(t, "700", *got.lastSeenPrice)
+				assert.True(t, baseTime.Equal(got.addedAt))
+				assert.True(t, now.Equal(got.createdAt))
+				assert.True(t, now.Equal(got.updatedAt))
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1029,6 +1318,32 @@ func Test_repository_Update(t *testing.T) {
 				// 主キーが元の行と衝突する。引き継ぎで先に元を消すのはこのため。
 				require.ErrorIs(t, repo.Update(ctx, target), apperror.ErrConflict)
 			})
+		})
+
+		t.Run("明細の途中で失敗すると期限も明細も元のまま残る", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			productID := insertCommittedProduct(t, testDB, "cb000000-0000-4000-8000-000000000002")
+			target := newGuestCart(t, "flb")
+			require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+			createCommittedCart(t, repo, target)
+			before := target.ExpiresAt()
+
+			target.Touch(baseTime.Add(72*time.Hour), 0)
+			require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 7}, baseTime))
+			// 2 件目は、存在しない商品の外部キー違反で失敗する。
+			missing := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}
+			require.NoError(t, target.SetItem(missing, baseTime.Add(time.Minute)))
+			err := newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error { return repo.Update(ctx, target) })
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			got, err := repo.LockByID(t.Context(), target.ID())
+			require.NoError(t, err)
+			assert.True(t, before.Equal(got.ExpiresAt()))
+			require.Len(t, got.Items(), 1)
+			assert.Equal(t, 1, got.Items()[0].Quantity())
 		})
 	})
 }
@@ -1071,6 +1386,16 @@ func Test_repository_Delete(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				require.NoError(t, repo.Delete(ctx, mustNewUUID(t)))
 			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, repo.Delete(canceledContext(t), mustNewUUID(t)), apperror.ErrCanceled)
 		})
 	})
 }
@@ -1213,6 +1538,24 @@ func Test_repository_DeleteExpired(t *testing.T) {
 				assert.True(t, exists(ctx, t, id))
 			})
 		})
+
+		t.Run("期限が同じカートはIDの小さい順に削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				high := newGuestCartWithID(t, mustParse(t, "c9000000-0000-4000-8000-0000000000fd"), "dth")
+				require.NoError(t, repo.Create(ctx, high))
+				low := newGuestCartWithID(t, mustParse(t, "c9000000-0000-4000-8000-000000000003"), "dtl")
+				require.NoError(t, repo.Create(ctx, low))
+
+				deleted, err := repo.DeleteExpired(ctx, baseTime.Add(48*time.Hour), 1)
+
+				require.NoError(t, err)
+				assert.Equal(t, 1, deleted)
+				assert.False(t, exists(ctx, t, low.ID()))
+				assert.True(t, exists(ctx, t, high.ID()))
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1299,6 +1642,19 @@ func Test_toCartItems(t *testing.T) {
 			items, err := toCartItems(nil)
 			require.NoError(t, err)
 			assert.Empty(t, items)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("提示価格が負の行はErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			price := decimal.FromInt(-1)
+			items, err := toCartItems([]*model.CartItem{{ID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1, LastSeenPrice: &price}})
+			assert.Nil(t, items)
+			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
 }

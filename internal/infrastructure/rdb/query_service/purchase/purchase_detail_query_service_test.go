@@ -289,6 +289,32 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				assert.Empty(t, got.Items)
 			})
 		})
+
+		t.Run("明細は足した順でなくIDの昇順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				userA := mustParse(t, seedUserA)
+				productA := insertProduct(ctx, t, drv, "ea000000-0000-4000-8000-000000000001", "商品後", 80000)
+				productB := insertProduct(ctx, t, drv, "ea000000-0000-4000-8000-000000000002", "商品先", 120000)
+				const purchaseCode = "qs-code-order"
+				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
+				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)
+				_, err := drv.Exec(
+					ctx,
+					"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,$4,$5)",
+					mustParse(t, "00000000-0000-4000-8000-0000000000ea"), purchaseID, productB, 1, 1200,
+				)
+				require.NoError(t, err)
+
+				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
+				require.NoError(t, err)
+				require.Len(t, got.Items, 2)
+				assert.Equal(t, productB, got.Items[0].ProductID)
+				assert.Equal(t, productA, got.Items[1].ProductID)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

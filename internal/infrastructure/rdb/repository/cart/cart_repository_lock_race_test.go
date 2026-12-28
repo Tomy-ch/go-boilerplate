@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	domaincart "go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -33,6 +32,12 @@ const raceBlockedGracePeriod = 300 * time.Millisecond
 // lockNotAvailable は、NOWAIT で行のロックを取れなかったときの PostgreSQL のエラーコードです。
 const lockNotAvailable = "55P03"
 
+const (
+	tryUpdateLockSQL = "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT"
+	// tryKeyShareLockSQL は、FOR UPDATE とだけ競合します。弱いロックに変わったことを見分けるために使います。
+	tryKeyShareLockSQL = "SELECT id FROM carts WHERE id = $1 FOR KEY SHARE NOWAIT"
+)
+
 // errRollbackRaceTx は、後続役の tx を成否に関わらずロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
@@ -47,26 +52,46 @@ func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 }
 
 // createCommittedCart は、カートを確定させ、試験の終わりに消します。
+// 並列のサブテストで testkit.HoldSuiteSerialization を使うときは、親でなくサブテストの t を渡します。
+// 親が占有したまま子を待つと、同じ占有を待つほかの試験が実行枠を埋めたときに、子が始まらず固まるためです。
 func createCommittedCart(t *testing.T, repo *repository, c *domaincart.Cart) {
 	t.Helper()
-	ctx := context.Background()
-	require.NoError(t, repo.Create(ctx, c))
+	deleteCartAtEnd(t, repo.db, c.ID())
+	require.NoError(t, newTxManager(t, repo.db).Do(context.Background(), func(ctx context.Context) error { return repo.Create(ctx, c) }))
+}
+
+// deleteCartAtEnd は、確定したカートが残っていれば、試験の終わりに消します。
+func deleteCartAtEnd(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
 	t.Cleanup(func() {
-		_, err := driver.New(ctx, repo.db).Exec(ctx, "DELETE FROM carts WHERE id = $1", c.ID())
+		ctx := context.Background()
+		_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM carts WHERE id = $1", id)
 		require.NoError(t, err)
 	})
 }
 
-// tryLockCart は、ctx の tx の外の接続で、id のカートの行ロックを待たずに取ります。
-// driver.New を通すと ctx の tx の接続を使い、自分のロックとは競合しないため、db へ直接送ります。
-func tryLockCart(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) error {
-	var got uuid.UUID
-	return db.QueryRow(ctx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", id).Scan(&got)
+// insertCommittedProduct は、商品を確定させ、試験の終わりに消します。明細を持つカートより先に呼びます。
+func insertCommittedProduct(t *testing.T, db driver.DatabaseDriver, seed string) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	drv := driver.New(ctx, db)
+	t.Cleanup(func() {
+		_, err := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", mustParse(t, seed))
+		require.NoError(t, err)
+	})
+	return insertProduct(ctx, t, drv, seed)
 }
 
-func assertCartLocked(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+// tryLockCart は、ctx の tx の外の接続で、lockSQL の強さの行ロックを待たずに取ります。
+// driver.New を通すと ctx の tx の接続を使い、自分のロックとは競合しないため、db へ直接送ります。
+func tryLockCart(ctx context.Context, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) error {
+	var got uuid.UUID
+	return db.QueryRow(ctx, lockSQL, id).Scan(&got)
+}
+
+func assertCartLocked(ctx context.Context, t *testing.T, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) {
 	t.Helper()
-	err := tryLockCart(ctx, db, id)
+	err := tryLockCart(ctx, db, lockSQL, id)
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
 	assert.Equal(t, lockNotAvailable, pgErr.Code)
@@ -137,129 +162,4 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	require.Equal(t, extended.UTC(), (<-secondResult).ExpiresAt().UTC())
 	// 延長後を観測できたのがロック待ちの結果であることを、取得時刻の前後で裏づける。
 	assert.True(t, (<-secondAcquiredAt).After(firstReleasedAt))
-}
-
-func Test_cartRowStaysLockedInTx(t *testing.T) {
-	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	testkit.HoldSuiteSerialization(t, testDB)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("LockByIDは対象の行だけを押さえる", func(t *testing.T) {
-			t.Parallel()
-
-			target, other := newGuestCart(t, "lka"), newGuestCart(t, "lkb")
-			createCommittedCart(t, repo, target)
-			createCommittedCart(t, repo, other)
-
-			err := newTxManager(t, testDB).Do(context.Background(), func(ctx context.Context) error {
-				_, err := repo.LockByID(ctx, target.ID())
-				require.NoError(t, err)
-				assertCartLocked(ctx, t, testDB, target.ID())
-				require.NoError(t, tryLockCart(ctx, testDB, other.ID()))
-				return nil
-			})
-			require.NoError(t, err)
-		})
-
-		t.Run("LockByIDsは渡した全ての行を押さえる", func(t *testing.T) {
-			t.Parallel()
-
-			first, second := newGuestCart(t, "lkc"), newGuestCart(t, "lkd")
-			createCommittedCart(t, repo, first)
-			createCommittedCart(t, repo, second)
-
-			err := newTxManager(t, testDB).Do(context.Background(), func(ctx context.Context) error {
-				_, err := repo.LockByIDs(ctx, []uuid.UUID{first.ID(), second.ID()})
-				require.NoError(t, err)
-				assertCartLocked(ctx, t, testDB, first.ID())
-				assertCartLocked(ctx, t, testDB, second.ID())
-				return nil
-			})
-			require.NoError(t, err)
-		})
-
-		t.Run("CreateOwnerIfAbsentは既にある行を押さえる", func(t *testing.T) {
-			t.Parallel()
-
-			ownerID := mustParse(t, seedUserID)
-			existing := newOwnerCart(t, ownerID)
-			createCommittedCart(t, repo, existing)
-
-			err := newTxManager(t, testDB).Do(context.Background(), func(ctx context.Context) error {
-				got, err := repo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
-				require.NoError(t, err)
-				assert.Equal(t, existing.ID(), got.ID())
-				assertCartLocked(ctx, t, testDB, existing.ID())
-				return nil
-			})
-			require.NoError(t, err)
-		})
-	})
-}
-
-func Test_failedCartWriteLeavesNothing(t *testing.T) {
-	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	testkit.HoldSuiteSerialization(t, testDB)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-
-	// 1 件目の明細は書け、2 件目は存在しない商品の外部キー違反で失敗する。
-	productID := insertProduct(context.Background(), t, driver.New(context.Background(), testDB), "cb000000-0000-4000-8000-000000000001")
-	t.Cleanup(func() {
-		_, err := driver.New(context.Background(), testDB).Exec(context.Background(), "DELETE FROM products WHERE id = $1", productID)
-		require.NoError(t, err)
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Createが失敗するとカートも先の明細も残らない", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			c := newGuestCart(t, "fla")
-			require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
-			require.NoError(
-				t,
-				c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}, baseTime.Add(time.Minute)),
-			)
-
-			err := newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error { return repo.Create(txCtx, c) })
-
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			_, err = repo.LockByID(ctx, c.ID())
-			require.ErrorIs(t, err, apperror.ErrNotFound)
-		})
-
-		t.Run("Updateが失敗すると期限も明細も元のまま残る", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			c := newGuestCart(t, "flb")
-			require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
-			createCommittedCart(t, repo, c)
-			before := c.ExpiresAt()
-
-			c.Touch(baseTime.Add(72*time.Hour), 0)
-			require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 7}, baseTime))
-			require.NoError(
-				t,
-				c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}, baseTime.Add(time.Minute)),
-			)
-			err := newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error { return repo.Update(txCtx, c) })
-
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			got, err := repo.LockByID(ctx, c.ID())
-			require.NoError(t, err)
-			assert.True(t, before.Equal(got.ExpiresAt()))
-			require.Len(t, got.Items(), 1)
-			assert.Equal(t, 1, got.Items()[0].Quantity())
-		})
-	})
 }
