@@ -19,7 +19,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,14 +29,6 @@ const (
 	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
-
-// interleavingDB は、2 本目の問い合わせの直前に interleave を 1 回だけ実行する DB です。
-type interleavingDB struct {
-	driver.DatabaseDriver
-
-	queries    int
-	interleave func()
-}
 
 // committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
 type committedRow struct {
@@ -83,31 +74,6 @@ func insertCartWithItem(
 	require.NoError(t, err)
 
 	insertCartItem(ctx, t, db, cartID, productID)
-}
-
-func (d *interleavingDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.Exec(ctx, sql, args...)
-}
-
-func (d *interleavingDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.Query(ctx, sql, args...)
-}
-
-func (d *interleavingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.QueryRow(ctx, sql, args...)
-}
-
-func (d *interleavingDB) beforeQuery() {
-	d.queries++
-	if d.queries == 2 {
-		d.interleave()
-	}
 }
 
 // setCartExpiry は、カートの有効期限を書き換えます。
@@ -484,16 +450,20 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			commitRecipientCart(ctx, t, testDB, productID, userID, cartID)
 			params := newIssueParams(t, productID)
 			addItem := sync.OnceFunc(func() { insertCartItem(ctx, t, testDB, cartID, productID) })
-			racing := &commandService{
-				db:     &interleavingDB{DatabaseDriver: testDB, interleave: addItem},
-				tracer: observability.NewMockInfraLayerTracer(t),
-			}
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
+				queries = append(queries, q)
+				addItem()
+			})
+			racing := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
 			got, err := racing.IssueDiscontinuationCoupons(ctx, params)
 			require.NoError(t, err)
 			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+			}, queries)
 
-			addItem()
 			reread, err := svc.IssueDiscontinuationCoupons(ctx, params)
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), reread.AffectedCartCount)
@@ -532,13 +502,26 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(setupCtx)
 			defer cancel()
-			interrupted := &interleavingDB{DatabaseDriver: testDB, interleave: cancel}
-			canceling := &commandService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
+				queries = append(queries, q)
+				cancel()
+			})
+			canceling := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
+			params := newIssueParams(t, productID)
 
-			_, err := canceling.IssueDiscontinuationCoupons(ctx, newIssueParams(t, productID))
+			got, err := canceling.IssueDiscontinuationCoupons(ctx, params)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
-			assert.Equal(t, 2, interrupted.queries)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			require.NotEmpty(t, queries)
+			assert.Equal(t, testkit.ObservedQuery{
+				Name: "coupon.list_discontinue_affected_carts", Status: "success",
+			}, queries[0])
+			var issued int
+			require.NoError(t, testDB.QueryRow(setupCtx,
+				"SELECT COUNT(*) FROM coupons WHERE user_id = $1", userID).Scan(&issued))
+			assert.Zero(t, issued)
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {
