@@ -96,6 +96,7 @@ func Test_checker_setSubquery(t *testing.T) {
 				"out = append(out, q.RealtimeStreamSequence.StreamID)\nreturn out\n}\n"+
 				"func f(ctx context.Context, db *gorm.DB, name string) {\nq := query.Use(db)\n"+ordered+"\n}\n"))
 		})
+		t.Run("更新する表の列を選ぶ副問い合わせ", produces(set("q.Outbox.LastError", selecting("q.Outbox.Status")), ""))
 		t.Run("更新する表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
 			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))"), ""))
 	})
@@ -141,6 +142,9 @@ func Test_checker_inSubquery(t *testing.T) {
 		t.Parallel()
 
 		t.Run("同じ表の別名から、件数を限って選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Order(o.CreatedAt).Limit(3)"), ""))
+		t.Run("Count を使うファイルの、別の表の副問い合わせ", produces("_, "+outbox("Count()\n_, ")+outbox("Where(q.Outbox.Columns(q.Outbox.AggregateID).In("+
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Delete()"), ""))
+		t.Run("条件で外側の列を使う副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", from+".Where(o.EventType.EqCol(q.Outbox.EventType))"), ""))
 		t.Run("選んだ行をロックする副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
 			old+`.Order(o.ID).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}})`), ""))
 	})
@@ -151,6 +155,24 @@ func Test_checker_inSubquery(t *testing.T) {
 		t.Run("2 列", produces(in("q.Outbox.Columns(q.Outbox.ID, q.Outbox.Status)", old), "position"))
 		t.Run("別の表の Columns", produces(in("q.RealtimeStreamSequence.Columns(q.Outbox.ID)", old), "table"))
 		t.Run("Where の無い副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", from), "empty"))
+		t.Run("外側の列を選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", "o.WithContext(ctx).Select(q.Outbox.ID).Where(o.ID.Eq(1))"), "table"))
+		t.Run("外側の列を別の名前で選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
+			`o.WithContext(ctx).Select(q.Outbox.ID.As("id")).Where(o.ID.Eq(1))`), "table"))
+		t.Run("外側の列で並べる副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Order(q.Outbox.CreatedAt.Desc()).Limit(3)"), "table"))
+		t.Run("部品の関数で並べる副問い合わせ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "limit", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+outbox("Where(q.Outbox.Columns(q.Outbox.AggregateID).In("+
+				"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.IsNotNull())."+
+				"Order(q.RealtimeStreamSequence.StreamID).Order(p(q)...))).Delete()")+"\n}\n"))
+		})
+		t.Run("部品の関数の中の In", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, productRules(t, "func p(q *query.Query, ctx context.Context) []gen.Condition {\nvar out []gen.Condition\n"+
+				"out = append(out, q.Outbox.Columns(q.Outbox.AggregateID).In("+
+				"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.IsNotNull())))\nreturn out\n}\n"), rulePosition)
+		})
+		t.Run("Order の無い Limit", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Limit(3)"), "limit"))
 		t.Run("型の違う列", produces(in("q.Outbox.Columns(q.Outbox.Status)", old), "col-type"))
 		t.Run("NULL になり得る列を選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.Status)",
 			"o.WithContext(ctx).Select(o.LastError).Where(o.ID.Eq(1))"), "nil"))

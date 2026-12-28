@@ -1192,8 +1192,6 @@ func Test_store_DeleteExpired(t *testing.T) {
 				insertExpiring(ctx, t, s, same, cutoff)
 				require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: oldest, Key: "key-1", ResponseStatus: 201}))
 
-				_, err := s.DeleteExpired(ctx, cutoff, -1)
-				require.ErrorIs(t, err, apperror.ErrInternal)
 				assertDeletes(ctx, t, s, cutoff, 0, 0, oldest, older, same)
 				assertDeletes(ctx, t, s, cutoff, 1, 1, older, same)
 				assertDeletes(ctx, t, s, cutoff, 100, 1, same)
@@ -1204,22 +1202,17 @@ func Test_store_DeleteExpired(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("負の上限はエラーになる", func(t *testing.T) {
+		t.Run("負の上限は、期限切れの行を残してエラーになる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
-				// 対象の行が無いと、実行計画によっては上限が評価されない。
-				claimed, err := s.Claim(ctx, idempotencybndry.ClaimParams{
-					Scope: "test-scope-gc-negative", Key: "key-1", Method: "POST", Path: "/v1/users",
-					Fingerprint: newFingerprint(0x01), ExpiresAt: cutoff.Add(-time.Hour),
-				})
-				require.NoError(t, err)
-				require.True(t, claimed)
+				insertExpiring(ctx, t, s, "test-scope-gc-negative", cutoff.Add(-time.Hour))
 
 				deleted, err := s.DeleteExpired(ctx, cutoff, -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Zero(t, deleted)
+				assertDeletes(ctx, t, s, cutoff, 0, 0, "test-scope-gc-negative")
 			})
 		})
 

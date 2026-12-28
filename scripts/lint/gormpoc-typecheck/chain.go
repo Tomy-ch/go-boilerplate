@@ -214,6 +214,7 @@ func (c *checker) wantColumn(e ast.Expr) *column {
 }
 
 func (c *checker) order(e ast.Expr) {
+	c.op.ordered = append(c.op.ordered, e)
 	if call, s := c.columnCall(e); call != nil && (s.Sel.Name == "Desc" || s.Sel.Name == "Asc") {
 		e = s.X
 	}
@@ -250,7 +251,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && (c.exists(e) || c.product && c.inSubquery(e)) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) || c.product && !c.op.inPart && c.inSubquery(e) {
 		return
 	}
 	call, s := c.columnCall(e)
