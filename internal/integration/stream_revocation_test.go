@@ -180,15 +180,8 @@ func (f *revocationFixture) passMinutes(t *testing.T, n int) {
 func (f *revocationFixture) issue(t *testing.T, subject string) string {
 	t.Helper()
 
-	return f.issueFor(t, subject, streamTestDestination)
-}
-
-// issueFor は、subject へ destination の ticket を発行し、生値を返します。
-func (f *revocationFixture) issueFor(t *testing.T, subject string, destination rt.StreamID) string {
-	t.Helper()
-
 	view, err := f.issuer.Issue(context.Background(), ucrealtime.IssueTicketInput{
-		Subject: subject, Destination: destination, InitialCursor: 0,
+		Subject: subject, Destination: streamTestDestination, InitialCursor: 0,
 	})
 	require.NoError(t, err)
 

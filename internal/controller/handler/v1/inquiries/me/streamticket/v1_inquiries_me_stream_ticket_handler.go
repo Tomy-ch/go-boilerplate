@@ -40,10 +40,7 @@ func (s *server) PostInquiriesMeStreamTicket(
 		return nil, err
 	}
 
-	view, err := s.uc.IssueStreamTicket(ctx, inquiryuc.IssueStreamTicketParams{
-		UserID:  userID,
-		Subject: authn.Subject(),
-	})
+	view, err := s.uc.IssueStreamTicket(ctx, inquiryuc.IssueStreamTicketParams{UserID: userID})
 	if err != nil {
 		return nil, err
 	}
