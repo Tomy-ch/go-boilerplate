@@ -6,9 +6,13 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/product/command"
 	"go-boilerplate/pkg/decimal"
@@ -30,6 +34,8 @@ const (
 )
 
 const insertCartItemSQL = "INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)"
+
+var errRollback = xerrors.New("roll back the verification rows")
 
 // committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
 type committedRow struct {
@@ -319,6 +325,57 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 					"SELECT discount_max_amount FROM coupons WHERE user_id = $1", recipients[0]).Scan(&maxAmount))
 				assert.Equal(t, capped.MaxAmount(), maxAmount)
 			})
+		})
+
+		t.Run("受給者が1人・3人・8,192人のどれでも、文・引数・往復の数は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			counter := pgcount.Start(t)
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) },
+				counter.Route, func(l *config.Loader) { l.DBConnection.MinConns, l.DBConnection.MaxConns = 1, 1 })
+			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
+			manager := driver.NewTransactionManager(observedDB,
+				config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper())
+			issue := func(ctx context.Context, salt string, count int) (pgcount.Counts, []testkit.ObservedQuery) {
+				drv := driver.New(ctx, observedDB)
+				productID := uuidtestkit.NewTestFromSalt(t, salt)
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertRecipientsWithItem(ctx, t, drv, productID, count)
+				params := newIssueParams(t, productID)
+				queries = nil
+				counter.Reset()
+
+				got, err := observed.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				require.Equal(t, int64(count), got.IssuedCouponCount)
+				return counter.Snapshot(), queries
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			err := manager.Do(ctx, func(ctx context.Context) error {
+				// 1 回目は文の準備の往復が加わるので、比べない。
+				issue(ctx, "cs_count_warm", 1)
+				oneCounts, oneQueries := issue(ctx, "cs_count_one", 1)
+				threeCounts, threeQueries := issue(ctx, "cs_count_three", 3)
+				manyCounts, manyQueries := issue(ctx, "cs_count_many", 8192)
+
+				assert.Equal(t, 2, oneCounts.RoundTrips)
+				assert.Len(t, oneCounts.Binds, 2)
+				assert.Equal(t, oneCounts, threeCounts)
+				assert.Equal(t, oneCounts, manyCounts)
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+					{Name: "coupon.insert_all", Status: "success"},
+				}, oneQueries)
+				assert.Equal(t, oneQueries, threeQueries)
+				assert.Equal(t, oneQueries, manyQueries)
+				return errRollback
+			})
+			require.ErrorIs(t, err, errRollback)
 		})
 
 		t.Run("対象が0人のときは、受給者の取得だけを送る", func(t *testing.T) {
