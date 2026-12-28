@@ -99,7 +99,7 @@ func Test_workflowSet_inspectMise(t *testing.T) {
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errMiseUnwatched)
 			assert.Contains(t, problems[0].Error(), "a.yaml")
-			assert.NotContains(t, problems[0].Error(), "呼び出す")
+			assert.NotContains(t, problems[0].Error(), "呼び出し")
 		})
 
 		t.Run("呼び出す workflow が setup-mise を使うときは、呼び出す側を、使っている workflow の名前を添えて報告する", func(t *testing.T) {
@@ -108,7 +108,7 @@ func Test_workflowSet_inspectMise(t *testing.T) {
 			problems := setOf(w, withJobs("b.yaml", withMise)).inspectMise(w, newCheck(t, self))
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errMiseUnwatched)
-			assert.Contains(t, problems[0].Error(), "a.yaml（呼び出す b.yaml が使っています）")
+			assert.Contains(t, problems[0].Error(), "a.yaml（呼び出しの先の b.yaml が使っています）")
 		})
 	})
 }
@@ -119,9 +119,9 @@ func Test_workflowSet_miseUser(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("何段先の呼び出しでも、setup-mise を使う workflow の名前を返す", func(t *testing.T) {
+		t.Run("何段先の呼び出しでも、呼び出しの前に別の job があっても、setup-mise を使う workflow の名前を返す", func(t *testing.T) {
 			t.Parallel()
-			w := withJobs("a.yaml", callsB)
+			w := withJobs("a.yaml", "  first:\n    runs-on: x\n"+callsB)
 			b := withJobs("b.yaml", "  next:\n    uses: ./.github/workflows/c.yaml\n")
 			user, found := setOf(w, b, withJobs("c.yaml", withMise)).miseUser(w, nil)
 			assert.True(t, found)

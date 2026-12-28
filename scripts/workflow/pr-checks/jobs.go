@@ -95,7 +95,7 @@ func (s workflowSet) inspectMise(w workflow, check *prCheck) []error {
 	case user == w.name:
 		return []error{&detailError{errMiseUnwatched, w.name}}
 	}
-	return []error{&detailError{errMiseUnwatched, w.name + "（呼び出す " + user + " が使っています）"}}
+	return []error{&detailError{errMiseUnwatched, w.name + "（呼び出しの先の " + user + " が使っています）"}}
 }
 
 func (s workflowSet) miseUser(w workflow, callers []string) (string, bool) {
