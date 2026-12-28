@@ -464,7 +464,9 @@ jobs:
           work="$(mktemp -d)" || { echo "no temporary directory"; exit 0; }
 
           fragments() {
-            grep -oE "$2" "$1" > "${work}/found"
+            local file="$1" pattern="$2"
+
+            grep -oE "${pattern}" "${file}" > "${work}/found"
             case $? in
               0) sort "${work}/found" | uniq -c | sed -n '1,30p' ;;
               1) echo "none found" ;;
@@ -502,7 +504,7 @@ jobs:
             echo "not readable"
           fi
 
-          echo "== error names that appear in the ZAP log"
+          echo "== Java throwables named in the ZAP log"
           if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
             fragments "${work}/zap.log" \
               '\bjava\.lang\.(OutOfMemory|StackOverflow|NoClassDefFound|UnsatisfiedLink|Internal|Linkage)Error\b|\bjava\.net\.(UnknownHost|Connect|Bind|Socket|SocketTimeout)Exception\b|\borg\.hsqldb\.HsqlException\b'
