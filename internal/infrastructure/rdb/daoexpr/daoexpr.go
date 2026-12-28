@@ -23,3 +23,15 @@ func (a array[T]) Value() (driver.Value, error) {
 func ILikeAny(column field.String, patterns []string) field.Expr {
 	return field.NewUnsafeFieldRaw(ilikeAnySQL, column.RawExpr(), array[string](patterns))
 }
+
+// ValueOrNull は、value が nil なら column を NULL に、そうでなければ value の指す値にする代入を返します。
+func ValueOrNull[T any](column interface {
+	Value(value T) field.AssignExpr
+	Null() field.AssignExpr
+}, value *T,
+) field.AssignExpr {
+	if value == nil {
+		return column.Null()
+	}
+	return column.Value(*value)
+}

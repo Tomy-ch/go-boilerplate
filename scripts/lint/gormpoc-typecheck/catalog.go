@@ -32,7 +32,7 @@ type (
 	}
 
 	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
-	// hasDefault は、DB に既定値があることを表します。製品を調べるときだけ入ります。
+	// hasDefault は、DB に既定値があることを表します。製品を調べるときだけ入ります。readOnly は、DB が値を決め、書けないことを表します。
 	column struct {
 		table      *table
 		name       string
@@ -40,6 +40,7 @@ type (
 		db         string
 		model      types.Type
 		hasDefault bool
+		readOnly   bool
 	}
 
 	// catalog は、生成された query のパッケージから読んだ、すべての表と列です。
@@ -117,6 +118,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 			return xerrors.Wrap(errUnmatched, t.name+"."+f.Name())
 		}
 		col := &column{table: t, name: name, field: f.Name(), db: db, model: types.Unalias(f.Type())}
+		col.readOnly = strings.Contains(t.model.Tag(i), `;->"`)
 		t.columns[name], c.columns[v] = col, col
 	}
 	if len(vars) != len(t.columns) {

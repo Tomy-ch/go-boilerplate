@@ -122,6 +122,8 @@ func Test_checker_step(t *testing.T) {
 		t.Run("選ぶ列に式", ruled(check, `o.WithContext(ctx).Select(o.ID.Desc())`, "position"))
 		t.Run("除く列に ALL", ruled(check, `o.WithContext(ctx).Omit(o.ALL)`, "position"))
 		t.Run("空の並び", ruled(check, `o.WithContext(ctx).Order()`, ruleEmpty))
+		t.Run("空の条件", ruled(check, `o.WithContext(ctx).Where()`, ruleEmpty))
+		t.Run("空の否定の条件", ruled(check, `o.WithContext(ctx).Not()`, ruleEmpty))
 		t.Run("飛ばす行の数に隠した列", ruled(check, `o.WithContext(ctx).Offset(func() int { _ = o.ID; return 1 }())`, "position"))
 		t.Run("並びに ALL", ruled(check, `o.WithContext(ctx).Order(o.ALL)`, "position"))
 		t.Run("許していない条件", ruled(check, `o.WithContext(ctx).Where(o.Status.Like("x"))`, "method"))
@@ -301,6 +303,37 @@ func Test_checker_exists(t *testing.T) {
 	})
 }
 
+func Test_checker_subquery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読んだ副問い合わせの中身を返し、外側の状態に戻す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.WithContext(ctx).Where(o.ID.IsNull())")
+			outer := c.op
+			sub := c.subquery(es[0])
+			require.NotNil(t, sub)
+			assert.Equal(t, []string{"Where"}, sub.steps)
+			assert.Same(t, outer, sub.outer)
+			assert.Same(t, outer, c.op)
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DAO の操作でなければ、違反にして nil を返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "nil")
+			assert.Nil(t, c.subquery(es[0]))
+			assert.Equal(t, []string{rulePosition}, c.rules())
+		})
+	})
+}
+
 func Test_checker_compare(t *testing.T) {
 	t.Parallel()
 
@@ -433,6 +466,7 @@ func Test_checker_assignment(t *testing.T) {
 		t.Run("値", ruled(check, `o.Status.Value("x")`, ""))
 		t.Run("足し算", ruled(check, `o.Attempts.Add(1)`, ""))
 		t.Run("列", ruled(check, `o.CreatedAt.SetCol(o.NextAttemptAt)`, ""))
+		t.Run("NULL を入れられる列の NULL", ruled(check, `o.LastError.Null()`, ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -442,7 +476,7 @@ func Test_checker_assignment(t *testing.T) {
 		t.Run("列を持たない式", ruled(check, `field.NewString("", "x").Value("x")`, "position"))
 		t.Run("別の表の列", ruled(check, `p.Name.Value("x")`, "table"))
 		t.Run("型の違う列", ruled(check, `o.CreatedAt.SetCol(o.Status)`, "col-type"))
-		t.Run("NULL", ruled(check, `o.Status.Null()`, "method"))
+		t.Run("NULL を入れられない列の NULL", ruled(check, `o.Status.Null()`, "nil"))
 		t.Run("ゼロ値", ruled(check, `o.Status.Zero()`, "method"))
 	})
 }

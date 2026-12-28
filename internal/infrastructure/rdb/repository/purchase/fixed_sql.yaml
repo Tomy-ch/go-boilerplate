@@ -10,27 +10,3 @@
   owner: purchase
   purpose: 件数に上限の無い利用者の ID を、配列 1 つで送り、重複を除いて返す。DAO は DISTINCT を書けず、ID ごとに引数を使う
   test: Test_repository_FindUserIDsWithPurchases
-- name: purchase.update_canceled
-  sql: updatePurchaseCancelledSQL
-  function: repository.UpdateCancelled
-  owner: purchase
-  purpose: 状態の ID を、業務のコードから同じ文の中で引いて書く。DAO の代入は副問い合わせを書けない
-  test: Test_repository_UpdateCancelled
-- name: purchase.update_delivered
-  sql: updatePurchaseDeliveredSQL
-  function: repository.UpdateDelivered
-  owner: purchase
-  purpose: 状態の ID を、業務のコードから同じ文の中で引いて書く。DAO の代入は副問い合わせを書けない
-  test: Test_repository_UpdateDelivered
-- name: purchase.update_paid
-  sql: updatePurchasePaidSQL
-  function: repository.UpdatePaid
-  owner: purchase
-  purpose: 状態の ID を、業務のコードから同じ文の中で引いて書く。DAO の代入は副問い合わせを書けない
-  test: Test_repository_UpdatePaid
-- name: purchase.update_shipped
-  sql: updatePurchaseShippedSQL
-  function: repository.UpdateShipped
-  owner: purchase
-  purpose: 状態の ID を、業務のコードから同じ文の中で引いて書く。DAO の代入は副問い合わせを書けない
-  test: Test_repository_UpdateShipped
