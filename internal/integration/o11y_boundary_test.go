@@ -535,3 +535,128 @@ func TestResponseCompletionRecords(t *testing.T) {
 		})
 	})
 }
+
+// rejectionSignIns は、本番と同じ順のミドルウェアで sign-ins を起動し、RED の計上が期待した 1 件だけであることも検証します。
+func rejectionSignIns(
+	t *testing.T, uc signinusecase.Usecase, authCalls int, method, route string, status int, statusClass string,
+) *Server {
+	t.Helper()
+
+	red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+	red.EXPECT().Observe(method, route, status, statusClass, gomock.Any()).Times(1)
+	spec, err := validator.GetValidator()
+	require.NoError(t, err)
+	ctrl := gomock.NewController(t)
+	authenticate, err := auth.NewAuthenticator(
+		authmock.NewMockAuthenticator(ctrl), authmock.NewMockIdentityResolver(ctrl),
+		[]auth.SchemeAuthenticator{mockBFF(t, authCalls)},
+	)
+	require.NoError(t, err)
+	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
+	logger, lf, redactor := logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)
+
+	e := echo.New()
+	UseAppErrorHandler(t, e,
+		instrumentation.LoggingMiddleware(logger, lf, redactor).Middleware,
+		outbound.ForceJSONMiddleware().Middleware,
+		inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware,
+		instrumentation.HTTPRedMetricsMiddleware(red).Middleware,
+		outbound.RecoveryMiddleware(logger, lf, appCfg, redactor).Middleware,
+	)
+	signin.BindHandler(e, observability.NewNoopTracerFactory(t), uc)
+
+	return StartServer(t, e)
+}
+
+func TestRejectedRequestMetrics(t *testing.T) {
+	t.Parallel()
+
+	credential := http.Header{serviceHeader: {serviceFixture}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検証と認証を通った応答も1件だけ計上される", func(t *testing.T) {
+			t.Parallel()
+
+			uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+			uc.EXPECT().Start(gomock.Any(), gomock.Any()).Return(signinusecase.Result{
+				Token: &signinboundary.Token{Value: "synthetic-api-token", Issuer: "example", Subject: "subject"},
+			}, nil).Times(1)
+			srv := rejectionSignIns(t, uc, 1, http.MethodPost, signInsPath, http.StatusOK, "2xx")
+
+			res := srv.Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, credential)
+
+			assert.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("specに無いパスの404はrouteがunknownで計上される", func(t *testing.T) {
+			t.Parallel()
+
+			srv := rejectionSignIns(t, nil, 0, http.MethodGet, "unknown", http.StatusNotFound, "4xx")
+
+			AssertErrorResponse(t, srv.Do(http.MethodGet, "/v1/no-such-path", http.NoBody, "", nil), http.StatusNotFound)
+		})
+
+		t.Run("specに無いメソッドの405はAllowを保って計上される", func(t *testing.T) {
+			t.Parallel()
+
+			srv := rejectionSignIns(t, nil, 0, http.MethodGet, signInsPath, http.StatusMethodNotAllowed, "4xx")
+
+			res := srv.Do(http.MethodGet, signInsPath, http.NoBody, "", nil)
+
+			AssertErrorResponse(t, res, http.StatusMethodNotAllowed)
+			assert.Contains(t, res.Header.Get(echo.HeaderAllow), http.MethodPost)
+		})
+
+		t.Run("標準でないメソッドの405はotherで計上される", func(t *testing.T) {
+			t.Parallel()
+
+			srv := rejectionSignIns(t, nil, 0, "other", signInsPath, http.StatusMethodNotAllowed, "4xx")
+
+			AssertErrorResponse(t, srv.Do("EXAMPLE", signInsPath, http.NoBody, "", nil), http.StatusMethodNotAllowed)
+		})
+
+		t.Run("スキーマ違反の400が計上される", func(t *testing.T) {
+			t.Parallel()
+
+			srv := rejectionSignIns(t, nil, 1, http.MethodPost, signInsPath, http.StatusBadRequest, "4xx")
+
+			res := srv.Do(http.MethodPost, signInsPath, strings.NewReader(`{}`), echo.MIMEApplicationJSON, credential)
+
+			AssertErrorResponse(t, res, http.StatusBadRequest)
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("認証に失敗した401はハンドラへ届かず計上される", func(t *testing.T) {
+			t.Parallel()
+
+			uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+			srv := rejectionSignIns(t, uc, 1, http.MethodPost, signInsPath, http.StatusUnauthorized, "4xx")
+
+			res := srv.Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, nil)
+
+			AssertErrorResponse(t, res, http.StatusUnauthorized)
+			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
+		})
+
+		t.Run("試行制限の429はRetry-Afterを保って1件だけ計上される", func(t *testing.T) {
+			t.Parallel()
+
+			uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+			uc.EXPECT().Start(gomock.Any(), gomock.Any()).
+				Return(signinusecase.Result{}, &signinboundary.RateLimitError{Delay: 90 * time.Second}).Times(1)
+			srv := rejectionSignIns(t, uc, 1, http.MethodPost, signInsPath, http.StatusTooManyRequests, "4xx")
+
+			res := srv.Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, credential)
+
+			AssertErrorResponse(t, res, http.StatusTooManyRequests)
+			assert.Equal(t, "90", res.Header.Get(echo.HeaderRetryAfter))
+		})
+	})
+}
