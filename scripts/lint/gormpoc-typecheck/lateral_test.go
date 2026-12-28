@@ -37,6 +37,10 @@ func Test_checker_lateral(t *testing.T) {
 		t.Run("受けた列を、そのまま Group に入れる", produces(lateralJoined(oneOutbox, "Select(first.EventType).Group(first.EventType).Scan(&rows)"), ""))
 		t.Run("中で使わない表の LeftJoin", produces("s := q.RealtimeStreamSequence.As(\"s\")\n"+lateralJoined(
 			oneOutbox, "LeftJoin(s, s.StreamID.EqCol(q.RealtimeStreamSequence.StreamID))."+read), ""))
+		t.Run("前に結合した表と、1 つめの行を、2 つめの中で使う", produces("s, u, next := q.RealtimeStreamSequence.As(\"s\"), q.Outbox.As(\"u\"), q.Outbox.As(\"next\")\n"+
+			strings.Replace(lateralJoined(oneOutbox, "Clauses(daoexpr.JoinLateral(u.WithContext(ctx).Select(u.ALL)."+
+				"Where(u.AggregateID.EqCol(s.StreamID), u.EventType.EqCol(first.EventType)), next)).Select(next.EventType).Scan(&rows)"),
+				".Clauses(", ".Join(s, s.StreamID.EqCol(q.RealtimeStreamSequence.StreamID)).Clauses(", 1), ""))
 		t.Run("受けた列で、後の表を結合する", produces(lateralJoined(oneOutbox, "Join(q.Outbox, q.Outbox.ID.EqCol(first.ID))."+read), ""))
 	})
 
