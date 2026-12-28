@@ -15,14 +15,16 @@ import (
 
 type parentKey struct{}
 
-func requireAuthn(ctx context.Context, t *testing.T) (auth.Authn, uuid.UUID) {
+func assertAuthn(ctx context.Context, t *testing.T, subject string, userID uuid.UUID) auth.Authn {
 	t.Helper()
 
 	authn, ok := ctxhelper.GetAuthn(ctx)
 	require.True(t, ok)
-	id, err := authn.UserID()
+	gotID, err := authn.UserID()
 	require.NoError(t, err)
-	return authn, id
+	assert.Equal(t, subject, authn.Subject())
+	assert.Equal(t, userID, gotID)
+	return authn
 }
 
 func TestMakeAvailableAuthn(t *testing.T) {
@@ -80,9 +82,7 @@ func TestMakeResolvedAuthn(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "resolved_authn")
 
-			authn, gotID := requireAuthn(MakeResolvedAuthn(context.Background(), t, "user-john-doe", userID), t)
-			assert.Equal(t, "user-john-doe", authn.Subject())
-			assert.Equal(t, userID, gotID)
+			authn := assertAuthn(MakeResolvedAuthn(context.Background(), t, "user-john-doe", userID), t, "user-john-doe", userID)
 			assert.Equal(t, auth.IssuerMock, authn.Issuer())
 			assert.Equal(t, []string{}, authn.Scopes())
 			assert.Equal(t, map[string]any{}, authn.Claims())
@@ -94,9 +94,7 @@ func TestMakeResolvedAuthn(t *testing.T) {
 			subject := uuidtestkit.NewTestFromSalt(t, "resolved_authn_subject").String()
 			userID := uuidtestkit.NewTestFromSalt(t, "resolved_authn_user")
 
-			authn, gotID := requireAuthn(MakeResolvedAuthn(context.Background(), t, subject, userID), t)
-			assert.Equal(t, subject, authn.Subject())
-			assert.Equal(t, userID, gotID)
+			assertAuthn(MakeResolvedAuthn(context.Background(), t, subject, userID), t, subject, userID)
 		})
 
 		t.Run("subjectがゼロ値のUUIDでも、内部UserIDは渡した値になる", func(t *testing.T) {
@@ -105,9 +103,7 @@ func TestMakeResolvedAuthn(t *testing.T) {
 			subject := uuid.UUID{}.String()
 			userID := uuidtestkit.NewTestFromSalt(t, "resolved_authn_user")
 
-			authn, gotID := requireAuthn(MakeResolvedAuthn(context.Background(), t, subject, userID), t)
-			assert.Equal(t, subject, authn.Subject())
-			assert.Equal(t, userID, gotID)
+			assertAuthn(MakeResolvedAuthn(context.Background(), t, subject, userID), t, subject, userID)
 		})
 
 		t.Run("親のコンテキストの値を引き継ぐ", func(t *testing.T) {
@@ -130,15 +126,9 @@ func TestMakeResolvedAuthn(t *testing.T) {
 			first := MakeResolvedAuthn(parent, t, "first", firstID)
 			second := MakeResolvedAuthn(parent, t, "second", secondID)
 
-			for _, want := range []struct {
-				ctx     context.Context
-				subject string
-				userID  uuid.UUID
-			}{{parent, "parent", parentID}, {first, "first", firstID}, {second, "second", secondID}} {
-				authn, gotID := requireAuthn(want.ctx, t)
-				assert.Equal(t, want.subject, authn.Subject())
-				assert.Equal(t, want.userID, gotID)
-			}
+			assertAuthn(parent, t, "parent", parentID)
+			assertAuthn(first, t, "first", firstID)
+			assertAuthn(second, t, "second", secondID)
 		})
 	})
 }
