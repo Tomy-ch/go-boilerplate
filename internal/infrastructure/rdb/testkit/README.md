@@ -100,6 +100,20 @@ It returns an error when the waiter finishes without blocking, or does not start
 Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
 full deadline.
 
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement that carries a
+`query_name`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
+metrics record. Use it to check which statements a method sends, and that one is not sent after another fails.
+
+`observe` runs before the method gets the statement's result, so a test can cancel the context between two statements.
+`edits` changes the configuration, for example to limit the pool to one connection. `WithinTx` uses the shared
+connections, so begin transactions with `driver.NewTransactionManager` on the returned driver.
+
 ## Transaction Execution
 
 ### TransactionRunner
