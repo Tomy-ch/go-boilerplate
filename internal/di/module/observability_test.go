@@ -321,7 +321,6 @@ func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint strin
 }
 
 // TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
-// 採取の環境変数は「採らない」にしますが、本番の Provider は従わないので、期待する span の状態は変わりません。
 func TestObservabilityModule_SignalSwitches(t *testing.T) {
 	const (
 		samplerEnv = "OTEL_TRACES_SAMPLER"
