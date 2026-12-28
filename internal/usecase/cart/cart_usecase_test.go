@@ -814,8 +814,8 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[1].Issues)
 			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[2].Issues)
 			assert.Equal(t, int64(3000), actual.SubtotalAmount)
-			assert.Equal(t, newPrice(t, "9.00"), *c.Items()[1].LastSeenPrice())
-			assert.Equal(t, seen, *c.Items()[2].LastSeenPrice())
+			assert.Equal(t, ptr.To(newPrice(t, "9.00")), c.Items()[1].LastSeenPrice())
+			assert.Equal(t, &seen, c.Items()[2].LastSeenPrice())
 		})
 	})
 
