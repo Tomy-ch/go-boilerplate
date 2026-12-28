@@ -170,7 +170,6 @@ jobs:
           body-file: /tmp/pin-actions.log
           details-summary: 'pin-actions log'
 
-      # `pin-images-check.yaml` does not start when only a workflow or a composite action changes.
       - name: Check workflow images are pinned
         id: pin-images
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
