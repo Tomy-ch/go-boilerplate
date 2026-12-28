@@ -416,9 +416,9 @@ func Test_jwksResolver_Drain(t *testing.T) {
 
 			drainCtx, drainCancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 			defer drainCancel()
-			require.ErrorIs(t, r.Drain(drainCtx), apperror.ErrUnavailable)
-
+			err := r.Drain(drainCtx)
 			close(blocked.release)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NoError(t, r.Drain(context.Background()))
 		})
 	})
