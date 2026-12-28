@@ -92,8 +92,8 @@ that stops answering is reported instead of ending in the `go test` timeout.
 ### SendBackendPID / WaitUntilBlocked
 
 ```go
-func SendBackendPID(ctx context.Context, db driver.DBTX, pid chan<- int) error
-func WaitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int, waiterEnd <-chan struct{}) error
+func SendBackendPID(ctx context.Context, db driver.DatabaseDriver, pid chan<- int) error
+func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <-chan int, waiterEnd <-chan struct{}) error
 ```
 
 Confirm that one transaction really waits on another's lock, in a test that keeps two alive under
@@ -104,6 +104,28 @@ block; the holding side calls `WaitUntilBlocked` and commits only after it retur
 It returns an error when the waiter finishes without blocking, or does not start waiting in time.
 Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
 full deadline.
+
+### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames
+
+```go
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, setting, value string) error
+func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error
+func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
+func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
+func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error)
+```
+
+Operations that a test needs and the generated DAO cannot express. Each one runs in the transaction of `ctx`, and none of them
+accepts SQL: read and write rows through the DAO.
+
+- `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
+- `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
+- `Savepoint` returns a function that goes back to the point where it was called, so a test can read rows after a statement failed.
+- `TransactionTime` returns the time that a `now()` default writes in the same transaction.
+- `ColumnNames` returns the columns of a table in the order of their definition.
+
+Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
+constant with a comment that says why the DAO cannot express it.
 
 ### NewObservedTestDB
 
@@ -205,7 +227,7 @@ a transaction running outside the suite serialization:
 
 ```go
 txm.WithinTxE(func(ctx context.Context) error {
-    if _, err := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE some_table CASCADE"); err != nil {
+    if err := testkit.TruncateCascade(ctx, testDB, "some_table"); err != nil {
         return err // 40P01 here is retried, not a red test
     }
 
