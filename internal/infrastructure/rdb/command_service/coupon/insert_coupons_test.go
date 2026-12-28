@@ -169,7 +169,11 @@ func TestInsertCoupons(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// 11 列 × 6,000 行は、1 文で送れる引数の上限（65,535 個）を超える。
 				const count = 6000
-				attrs := flatAttributes(t, parseID(t, seedAliceUserID))
+				drv := driver.New(ctx, testDB)
+				userID, err := uuid.New()
+				require.NoError(t, err)
+				insertUser(ctx, t, drv, userID, false)
+				attrs := flatAttributes(t, userID)
 				coupons := make(domaincoupon.Coupons, count)
 				ids := make([]uuid.UUID, count)
 				for i := range coupons {
@@ -181,10 +185,12 @@ func TestInsertCoupons(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, int64(count), got)
-				// cmin は行を入れた文の番号なので、2 つ以上の文に分けると値も分かれる。
-				var statements int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)", ids).Scan(&statements))
+				// cmin は、同じトランザクションの中で行を入れた文の番号なので、2 つ以上の文に分けると値も分かれる。
+				// 利用者はまだ確定していないため、別のトランザクションからは登録できない。
+				var rows, statements int
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT COUNT(*), COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)", ids).Scan(&rows, &statements))
+				assert.Equal(t, count, rows)
 				assert.Equal(t, 1, statements)
 			})
 		})

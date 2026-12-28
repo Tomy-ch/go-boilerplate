@@ -12,7 +12,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/coupon/command"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -173,26 +172,21 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				_, err := svc.IssuePromotionalCoupons(ctx, params)
 				require.NoError(t, err)
 
-				var (
-					idA, idB                  uuid.UUID
-					discountKindA, scopeKindA int16
-					expiresAtA, issuedAtA     time.Time
-				)
-				row := drv.QueryRow(ctx,
-					"SELECT id, discount_kind, scope_kind, expires_at, issued_at FROM coupons WHERE user_id = $1", userA)
-				require.NoError(t, row.Scan(&idA, &discountKindA, &scopeKindA, &expiresAtA, &issuedAtA))
-				row = drv.QueryRow(ctx, "SELECT id FROM coupons WHERE user_id = $1", userB)
-				require.NoError(t, row.Scan(&idB))
-
-				assert.NotEqual(t, idA, idB)
-				wantDiscountKind, err := safecast.IntToInt16(params.Discount.Kind().Code())
-				require.NoError(t, err)
-				wantScopeKind, err := safecast.IntToInt16(params.Scope.Kind().Code())
-				require.NoError(t, err)
-				assert.Equal(t, wantDiscountKind, discountKindA)
-				assert.Equal(t, wantScopeKind, scopeKindA)
-				assert.Equal(t, params.ExpiresAt.UTC(), expiresAtA.UTC())
-				assert.Equal(t, params.IssuedAt.UTC(), issuedAtA.UTC())
+				ids := make(map[uuid.UUID]struct{})
+				for _, userID := range []uuid.UUID{userA, userB} {
+					var id uuid.UUID
+					require.NoError(t, drv.QueryRow(ctx, "SELECT id FROM coupons WHERE user_id = $1", userID).Scan(&id))
+					ids[id] = struct{}{}
+					assert.Equal(t, couponRow{
+						UserID:        userID,
+						DiscountKind:  params.Discount.Kind().Code(),
+						DiscountValue: params.Discount.Value().String(),
+						ScopeKind:     params.Scope.Kind().Code(),
+						ExpiresAt:     params.ExpiresAt.UTC(),
+						IssuedAt:      params.IssuedAt.UTC(),
+					}, readCouponRow(ctx, t, drv, id))
+				}
+				assert.Len(t, ids, 2)
 			})
 		})
 
@@ -255,6 +249,26 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			_, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("受給者を取得した後にキャンセルされた場合、ErrCanceledを返し発行の件数を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
+				queries = append(queries, q)
+				cancel()
+			})
+			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
+
+			got, err := observed.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Zero(t, got)
+			require.NotEmpty(t, queries)
+			assert.Equal(t, testkit.ObservedQuery{Name: "coupon.find_bulk_issue_recipients", Status: "success"}, queries[0])
 		})
 
 		t.Run("値引きが未設定の場合、ドメインの検証に落ちて発行しない", func(t *testing.T) {
