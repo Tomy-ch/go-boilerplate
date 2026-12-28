@@ -185,7 +185,7 @@ func Test_writeSnapshot(t *testing.T) {
 			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"a"}}))
 
 			assert.Equal(t, "残す", read(t, outside, "keep.json"))
-			assert.JSONEq(t, `{"registeredPaths":["a"]}`, read(t, root, snapshotFile))
+			assert.JSONEq(t, `{"registeredPaths":["a"],"baseCommit":""}`, read(t, root, snapshotFile))
 		})
 	})
 

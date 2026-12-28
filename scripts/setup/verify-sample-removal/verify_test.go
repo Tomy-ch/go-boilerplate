@@ -21,7 +21,7 @@ func Test_findFailures(t *testing.T) {
 
 			assert.Empty(t, findFailures(evidence{
 				registered: []string{"internal/domain/user"}, exists: func(string) bool { return false },
-				gitStatus: " D internal/domain/user/user.go\x00", makeHelp: "make serve\n",
+				deleted: []string{"internal/domain/user/user.go"}, makeHelp: "make serve\n",
 			}))
 		})
 	})
@@ -35,6 +35,7 @@ func Test_findFailures(t *testing.T) {
 			assert.Equal(t, []string{
 				"未削除の登録パス: internal/domain/user",
 				"登録外の削除を検出: internal/domain/order/order.go",
+				ownDeletionNote,
 				"番号を詰めたファイルが無いか、中身が違います: m/2 -> m/1",
 				"マイグレーションの up と down の数が違います: 1 と 0",
 				"make ターゲット setup-remove-sample-api が残っています",
@@ -42,7 +43,7 @@ func Test_findFailures(t *testing.T) {
 				"撤去後に孤立した定義: openapi/components/schemas/A.yaml（撤去対象への登録漏れ）",
 			}, findFailures(evidence{
 				registered: []string{"internal/domain/user"}, exists: func(string) bool { return true },
-				gitStatus: " D internal/domain/order/order.go\x00", makeHelp: "make setup-remove-sample-api\n",
+				deleted: []string{"internal/domain/order/order.go"}, makeHelp: "make setup-remove-sample-api\n",
 				renumbered: []renumbering{{From: "m/2", To: "m/1", SHA256: "x"}}, digest: func(string) string { return "" },
 				migrations: []string{"1_a.up.sql"},
 				dangling:   "a.go:1:usercount\n", components: []string{"openapi/components/schemas/A.yaml"},
@@ -60,10 +61,16 @@ func Test_parseSnapshot(t *testing.T) {
 		t.Run("消したはずのパスを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := parseSnapshot([]byte(`{"registeredPaths":["a","b"]}`))
+			got, err := parseSnapshot(
+				[]byte(`{"registeredPaths":["a","b"],"baseCommit":"0123456789012345678901234567890123456789","missingBefore":["c"]}`),
+			)
 
 			require.NoError(t, err)
-			assert.Equal(t, record{RegisteredPaths: []string{"a", "b"}}, got)
+			assert.Equal(
+				t,
+				record{RegisteredPaths: []string{"a", "b"}, BaseCommit: "0123456789012345678901234567890123456789", MissingBefore: []string{"c"}},
+				got,
+			)
 		})
 	})
 
@@ -104,6 +111,16 @@ func Test_parseSnapshot(t *testing.T) {
 			}
 		})
 
+		t.Run("撤去の前の commit が無いか、SHA の形でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			for _, base := range []string{"", "HEAD", "0123456", "--all"} {
+				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"baseCommit":"` + base + `"}`))
+
+				require.ErrorIs(t, err, errBaseCommit, base)
+			}
+		})
+
 		t.Run("一覧が配列でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -128,11 +145,11 @@ func Test_expectedDeletions(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("登録したパスに、番号を詰めたファイルの元の名前だけを足す", func(t *testing.T) {
+		t.Run("登録したパスに、撤去の前から無かったパスと、番号を詰めたファイルの元の名前だけを足す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"a", "m/2"}, expectedDeletions(evidence{
-				registered: []string{"a"}, renumbered: []renumbering{{From: "m/2", To: "m/1"}},
+			assert.Equal(t, []string{"a", "b", "m/2"}, expectedDeletions(evidence{
+				registered: []string{"a"}, missing: []string{"b"}, renumbered: []renumbering{{From: "m/2", To: "m/1"}},
 			}))
 		})
 	})
@@ -212,36 +229,6 @@ func Test_findNumberingGaps(t *testing.T) {
 	})
 }
 
-func Test_parseDeletedPaths(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ステージした削除と、していない削除を取り出す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, []string{"a.go", "b/c.go"}, parseDeletedPaths(" D a.go\x00D  b/c.go\x00 M m.go\x00?? u.go\x00"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("削除でない行は拾わない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, parseDeletedPaths("A  D.go\x00 M D.go\x00?? D.go\x00\x00"))
-		})
-
-		t.Run("改名と複製は、後ろに続く元のパスごと飛ばす", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, []string{"z.go"}, parseDeletedPaths("R  new.go\x00Dockerfile\x00C  copy.go\x00 D x.go\x00 D z.go\x00"))
-		})
-	})
-}
-
 func Test_findUnremoved(t *testing.T) {
 	t.Parallel()
 
@@ -287,7 +274,7 @@ func Test_findUnregisteredDeletions(t *testing.T) {
 
 			assert.Equal(
 				t,
-				[]string{"登録外の削除を検出: a/order.go"},
+				[]string{"登録外の削除を検出: a/order.go", ownDeletionNote},
 				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/order.go"}}),
 			)
 		})
@@ -297,7 +284,7 @@ func Test_findUnregisteredDeletions(t *testing.T) {
 
 			assert.Equal(
 				t,
-				[]string{"登録外の削除を検出: a/userrole/r.go"},
+				[]string{"登録外の削除を検出: a/userrole/r.go", ownDeletionNote},
 				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/userrole/r.go"}}),
 			)
 		})

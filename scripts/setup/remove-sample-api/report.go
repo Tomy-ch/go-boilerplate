@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go-boilerplate/scripts/setup/lib/gitcommit"
 	"go-boilerplate/scripts/setup/lib/markertree"
 )
 
@@ -20,6 +21,7 @@ type removal struct {
 	stripped   []markertree.File
 	undeclared []string
 	renumbered []renumbering
+	before     gitcommit.State // 撤去を始める前の状態
 }
 
 func describeStart(root string, dryRun bool) string {

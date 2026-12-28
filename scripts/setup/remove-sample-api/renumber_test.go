@@ -42,6 +42,7 @@ func numberedTree(t *testing.T) string {
 
 	root := migrationTree(t, "000001_a", "000004_create_users", "000020_b")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, setupDir, "replace-module"), 0o750))
+	commitTree(t, root)
 
 	return root
 }

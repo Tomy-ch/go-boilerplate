@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -27,6 +28,36 @@ func (e *DirtyError) Error() string {
 	return "作業ツリーに未コミットの変更があります。撤去は単位ごとにコミットを積むため、\n" +
 		"未コミットの変更があると撤去のコミットに混ざり、`git revert` で撤去だけを戻せなくなります。\n" +
 		"コミットするか退避してから再実行してください。\n\n" + e.Status
+}
+
+// State は、ある時点の HEAD と、その commit に在って作業ツリーに無いパス。
+type State struct {
+	Commit  string
+	Missing []string
+}
+
+// ReadState は、dir のリポジトリの、いまの State を返す。commit が 1 つも無ければ失敗する。
+func ReadState(ctx context.Context, dir string) (State, error) {
+	head, err := git(ctx, dir, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return State{}, err
+	}
+
+	deleted, err := git(ctx, dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", "HEAD", "--")
+	if err != nil {
+		return State{}, err
+	}
+
+	state := State{Commit: strings.TrimSpace(head)}
+
+	for rel := range strings.FieldsFuncSeq(deleted, func(r rune) bool { return r == 0 }) {
+		// index から外しただけのファイルも出るので、実際に無いものだけを残す。
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			state.Missing = append(state.Missing, rel)
+		}
+	}
+
+	return state, nil
 }
 
 // TrackedFiles は、dir のリポジトリで git が追跡しているファイルを相対パスで返す。

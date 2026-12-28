@@ -101,6 +101,10 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 		return err
 	}
 
+	if len(found.missing) > 0 {
+		_, _ = fmt.Fprintf(stdout, "撤去を始める前から無かった %d 件のパスは、登録外の削除に数えません。\n", len(found.missing))
+	}
+
 	if failures := findFailures(found); len(failures) > 0 {
 		return &incompleteError{failures: failures}
 	}
@@ -120,8 +124,9 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
-	// -z を付けないと、空白や ASCII でない文字を含むパスが書き換えて出され、記録と一致しない。
-	status, err := start(ctx, root, "git", "status", "--porcelain", "-z")
+	exists := func(rel string) bool { return pathExists(root, rel) }
+
+	deleted, err := readDeletions(ctx, root, start, snapshot.BaseCommit)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -151,17 +156,35 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		renumbered: snapshot.Renumbered,
 		digest:     func(rel string) string { return digest(root, rel) },
 		migrations: migrations,
-		exists: func(rel string) bool {
-			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-
-			return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
-		},
-		gitStatus:  status,
+		exists:     exists,
+		// index から外しただけで、作業ツリーに在るファイルも出る。
+		deleted:    slices.DeleteFunc(deleted, exists),
+		missing:    snapshot.MissingBefore,
 		makeHelp:   readMakeHelp(ctx, root, start),
 		dangling:   dangling,
 		components: components,
 		reachable:  reachable,
 	}, nil
+}
+
+func pathExists(root, rel string) bool {
+	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+
+	return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
+}
+
+// readDeletions は、base からいまの作業ツリーまでに消えたパスを返す。間に commit を挟んでいても同じ結果になる。
+func readDeletions(ctx context.Context, root string, start command, base string) ([]string, error) {
+	if _, err := start(ctx, root, "git", "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
+		return nil, xerrors.Wrap(err, "撤去の前の commit "+base+" を、いまの履歴に確かめられません（履歴を書き換えたか、浅い clone の可能性があります）")
+	}
+
+	deleted, err := start(ctx, root, "git", "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "--")
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.FieldsFunc(deleted, func(r rune) bool { return r == 0 }), nil
 }
 
 func readSnapshot(root string) (record, error) {

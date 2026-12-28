@@ -44,6 +44,8 @@ type sampleDomain struct {
 type snapshot struct {
 	RegisteredPaths []string      `json:"registeredPaths"`
 	Renumbered      []renumbering `json:"renumbered,omitempty"`
+	BaseCommit      string        `json:"baseCommit"`
+	MissingBefore   []string      `json:"missingBefore,omitempty"` // 撤去を始める前から無かったパス
 }
 
 func registeredPaths() []string {
@@ -67,7 +69,7 @@ func isScanTarget(rel string) bool {
 	})
 }
 
-// writeSnapshot は、消したパスと、番号を詰めたマイグレーションを書き残す。撤去の宣言はこの道具と一緒に消えるので、後の検証はこれだけを読む。
+// writeSnapshot は、消したパスと、番号を詰めたマイグレーションと、撤去の前の Git の状態を書き残す。撤去の宣言はこの道具と一緒に消えるので、後の検証はこれだけを読む。
 func writeSnapshot(root string, record snapshot) error {
 	var content bytes.Buffer
 

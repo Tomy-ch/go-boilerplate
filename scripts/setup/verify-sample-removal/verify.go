@@ -19,16 +19,17 @@ const (
 	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
 	danglingExclude = `_test\.go|\.gen\.go`
 
-	// git status --porcelain の、パスの前にある状態の欄の長さ。
-	statusWidth = 3
+	ownDeletionNote = "（登録外の削除には、撤去の後に自分で消したファイルも含まれ得ます）"
 
 	blank = `\s\v\p{Zs}\x{2028}\x{2029}\x{FEFF}`
 )
 
 var (
+	errBaseCommit = xerrors.New("撤去の記録に、撤去の前の commit がありません")
 	errRenumbered = xerrors.New("撤去の記録の renumbered に、欠けた項目があります")
 	errSnapshot   = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
 
+	commitHash    = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 	migrationFile = regexp.MustCompile(`^([0-9]+)_.+\.(up|down)\.sql$`)
 
 	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
@@ -53,6 +54,8 @@ type deletions struct {
 type record struct {
 	RegisteredPaths []string      `json:"registeredPaths"`
 	Renumbered      []renumbering `json:"renumbered"`
+	BaseCommit      string        `json:"baseCommit"`
+	MissingBefore   []string      `json:"missingBefore"`
 }
 
 type renumbering struct {
@@ -67,7 +70,8 @@ type evidence struct {
 	digest     func(rel string) string
 	migrations []string
 	exists     func(rel string) bool
-	gitStatus  string
+	deleted    []string
+	missing    []string // 撤去を始める前から無かったパス
 	makeHelp   string
 	dangling   string
 	components []string
@@ -77,7 +81,7 @@ type evidence struct {
 func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
-		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: parseDeletedPaths(found.gitStatus)}),
+		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: found.deleted}),
 		findLostMigrations(found.renumbered, found.digest),
 		findNumberingGaps(found.migrations),
 		findLeftoverMakeTarget(found.makeHelp),
@@ -101,29 +105,11 @@ func parseSnapshot(content []byte) (record, error) {
 		return record{}, errRenumbered
 	}
 
-	return snapshot, nil
-}
-
-func parseDeletedPaths(status string) []string {
-	var deleted []string
-
-	entries := strings.Split(status, "\x00")
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		if len(entry) <= statusWidth {
-			continue
-		}
-
-		switch state := entry[:2]; {
-		case strings.ContainsAny(state, "RC"):
-			// 改名と複製は、元のパスだけの項目が後ろに続く。
-			i++
-		case strings.Contains(state, "D"):
-			deleted = append(deleted, entry[statusWidth:])
-		}
+	if !commitHash.MatchString(snapshot.BaseCommit) {
+		return record{}, errBaseCommit
 	}
 
-	return deleted
+	return snapshot, nil
 }
 
 func findUnremoved(registered []string, exists func(rel string) bool) []string {
@@ -149,12 +135,16 @@ func findUnregisteredDeletions(found deletions) []string {
 		}
 	}
 
+	if len(failures) > 0 {
+		failures = append(failures, ownDeletionNote)
+	}
+
 	return failures
 }
 
-// expectedDeletions は、git から消えて見えてよいパスを返す。番号を詰めたファイルは、元の名前が消えて見える。
+// expectedDeletions は、消えていてよいパスを返す。番号を詰めたファイルは、元の名前が消えて見える。
 func expectedDeletions(found evidence) []string {
-	expected := slices.Clone(found.registered)
+	expected := slices.Concat(found.registered, found.missing)
 	for _, item := range found.renumbered {
 		expected = append(expected, item.From)
 	}
