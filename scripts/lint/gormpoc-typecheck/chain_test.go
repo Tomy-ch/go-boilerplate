@@ -301,6 +301,37 @@ func Test_checker_exists(t *testing.T) {
 	})
 }
 
+func Test_checker_subquery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読んだ副問い合わせの中身を返し、外側の状態に戻す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.WithContext(ctx).Where(o.ID.IsNull())")
+			outer := c.op
+			sub := c.subquery(es[0])
+			require.NotNil(t, sub)
+			assert.Equal(t, []string{"Where"}, sub.steps)
+			assert.Same(t, outer, sub.outer)
+			assert.Same(t, outer, c.op)
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DAO の操作でなければ、違反にして nil を返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "nil")
+			assert.Nil(t, c.subquery(es[0]))
+			assert.Equal(t, []string{rulePosition}, c.rules())
+		})
+	})
+}
+
 func Test_checker_compare(t *testing.T) {
 	t.Parallel()
 
