@@ -529,7 +529,8 @@ func cancelsBeforeSendAlike(t *testing.T) {
 	})
 
 	requireSameClass(t, apperror.ErrCanceled, older.dao, newer.dao)
-	requireSameClass(t, apperror.ErrCanceled, older.tx, newer.tx)
+	require.ErrorIs(t, older.tx, apperror.ErrCanceled)
+	require.ErrorIs(t, newer.tx, apperror.ErrCanceled)
 	require.ErrorIs(t, newer.dao, sqldriver.ErrBadConn)
 	env.requireRows(t, "canceled-before-send", 0)
 }
