@@ -35,10 +35,10 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	cfg.WithDataTypeMap(pgDataTypes())
 
 	g := gen.NewGenerator(cfg)
-	g.UseDB(WithColumnOrder(db))
+	g.UseDB(WithStableColumns(db))
 	models := make([]any, 0, len(tables))
 	for _, table := range tables {
-		opts := []gen.ModelOpt{uniqueColumns(), gen.FieldModify(pgField)}
+		opts := []gen.ModelOpt{gen.FieldModify(pgField)}
 		for _, column := range generated[table] {
 			opts = append(opts, gen.FieldGORMTag(column, readOnly))
 		}
@@ -77,19 +77,6 @@ func pgDataTypes() map[string]func(gorm.ColumnType) string {
 		mapped[db] = func(gorm.ColumnType) string { return goType }
 	}
 	return mapped
-}
-
-// uniqueColumns は、同じ名前の列の 2 つ目以降を捨てます。GORM は列の型を名前だけで pg_type と突き合わせるので、
-// 同名の型を持つスキーマがほかにあると、その数だけ同じ列を返します。
-func uniqueColumns() gen.ModelOpt {
-	seen := map[string]bool{}
-	return gen.FieldFilter(func(f gen.Field) gen.Field {
-		if seen[f.ColumnName] {
-			return nil
-		}
-		seen[f.ColumnName] = true
-		return f
-	})
 }
 
 func pgField(f gen.Field) gen.Field {

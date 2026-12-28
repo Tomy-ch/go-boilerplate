@@ -88,7 +88,7 @@ func generate(db *gorm.DB, outDir string) {
 		FieldNullable: true,
 		UseAny:        true,
 	})
-	g.UseDB(daogen.WithColumnOrder(db))
+	g.UseDB(daogen.WithStableColumns(db))
 	g.ApplyBasic(g.GenerateModel("idempotency_keys"), g.GenerateModel("outbox"))
 	g.Execute()
 }
