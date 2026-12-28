@@ -191,30 +191,42 @@ func (s *suiteSerializer) hold(ctx context.Context, db driver.DatabaseDriver) (f
 		return nil, err
 	}
 
+	held := false
+	defer func() {
+		if !held {
+			s.txLock.Unlock()
+		}
+	}()
+
 	acquireCtx, deadline := s.startDeadline(ctx)
 	defer deadline.stop()
 
 	holder, err := db.Begin(acquireCtx)
 	if err != nil {
-		err = s.acquireError(acquireCtx, err)
-		s.txLock.Unlock()
-		return nil, err
+		return nil, s.acquireError(acquireCtx, err)
 	}
 
-	release := func() {
+	rollback := func() {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.releaseTimeout)
 		defer cancel()
 		_ = holder.Rollback(releaseCtx)
-		s.txLock.Unlock()
 	}
+	defer func() {
+		if !held {
+			rollback()
+		}
+	}()
 
 	if err := lockSuiteSerialization(acquireCtx, holder); err != nil {
-		err = s.acquireError(acquireCtx, err)
-		release()
-		return nil, err
+		return nil, s.acquireError(acquireCtx, err)
 	}
 
-	return release, nil
+	held = true
+
+	return func() {
+		defer s.txLock.Unlock()
+		rollback()
+	}, nil
 }
 
 // lock は、プロセス内の直列化を取ります。先の取得が時間切れになっていれば、取らずにそのエラーを返します。
@@ -246,6 +258,9 @@ func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
 		return err
 	}
 	s.timedOut = cause
+	if xerrors.Is(err, errSuiteAcquireTimeout) {
+		return err
+	}
 
 	return xerrors.Join(cause, err)
 }
@@ -258,7 +273,7 @@ func (d *acquireDeadline) stop() {
 // lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
 func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
 	// advisory lock 待ちは lock_timeout(10s) の対象で、高負荷で超過すると 55P03（非リトライ）で
-	// 落ちる。取得の間だけ無効化する（直列化ゆえテーブルロック競合は起きず待ち詰まりの懸念はない）。
+	// 落ちる。このトランザクションの間は無効化する（直列化ゆえテーブルロック競合は起きず待ち詰まりの懸念はない）。
 	if _, err := q.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
 		return err
 	}
