@@ -165,3 +165,53 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	// 延長後を観測できたのがロック待ちの結果であることを、取得時刻の前後で裏づける。
 	assert.True(t, (<-secondAcquiredAt).After(firstReleasedAt))
 }
+
+// Test_createOwnerIfAbsentBlocksOtherUpdates は、CreateOwnerIfAbsent が返した既存のカートの行を、
+// 作成した tx が確定するまで、別の tx が更新できないことを、実 DB の 2 トランザクションで検証します。
+func Test_createOwnerIfAbsentBlocksOtherUpdates(t *testing.T) {
+	t.Parallel()
+
+	db := testkit.NewIsolatedSchema(t, "carts", "cart_items").
+		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+	txm := newTxManager(t, db)
+	ctx := context.Background()
+
+	ownerID := mustNewUUID(t)
+	existing := newOwnerCart(t, ownerID)
+	require.NoError(t, repo.Create(ctx, existing))
+
+	extended := baseTime.Add(72 * time.Hour)
+	waiterPID, waiterEnd := make(chan int, 1), make(chan struct{})
+	var waiterErr error
+	var updated int64
+
+	require.NoError(t, txm.Do(ctx, func(txCtx context.Context) error {
+		got, err := repo.CreateOwnerIfAbsent(txCtx, newOwnerCart(t, ownerID))
+		if err != nil {
+			return err
+		}
+		assert.Equal(t, existing.ID(), got.ID())
+
+		go func() {
+			defer close(waiterEnd)
+			waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
+				drv := driver.New(txCtx, db)
+				if err := testkit.SendBackendPID(txCtx, drv, waiterPID); err != nil {
+					return err
+				}
+				tag, err := drv.Exec(txCtx, "UPDATE carts SET expires_at = $2 WHERE user_id = $1", ownerID, extended)
+				updated = tag.RowsAffected()
+				return err
+			})
+		}()
+		return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, db), waiterPID, waiterEnd)
+	}))
+
+	<-waiterEnd
+	require.NoError(t, waiterErr)
+	assert.Equal(t, int64(1), updated)
+	stored, err := repo.FindByOwnerID(ctx, ownerID)
+	require.NoError(t, err)
+	assert.True(t, extended.Equal(stored.ExpiresAt()))
+}

@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
+	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
@@ -1478,6 +1479,101 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 
 			_, err := s.CountBlockedStreams(canceledContext(t), outboxbndry.ChannelRealtime)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+// newIsolatedStore は、専用スキーマの outbox だけを使う store と、その tx の管理を作ります。
+func newIsolatedStore(t *testing.T) (*store, tx.Manager) {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t, "outbox").
+		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	txm := driver.NewTransactionManager(
+		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+	)
+	return &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}, txm
+}
+
+// insertStreams は、順序の先頭、同じ順序キーの後続、別の順序キーの行を、この順に作ります。
+func insertStreams(t *testing.T, s *store) (outboxRow, outboxRow, outboxRow) {
+	t.Helper()
+
+	ctx := context.Background()
+	return insertRow(ctx, t, s, orderedEmitParams("stream-a", 1)),
+		insertRow(ctx, t, s, orderedEmitParams("stream-a", 2)),
+		insertRow(ctx, t, s, orderedEmitParams("stream-b", 1))
+}
+
+// claimWithoutWaiting は、tx の外から realtime の行を claim し、その message_id を返します。ロックを待つと期限切れで失敗します。
+func claimWithoutWaiting(t *testing.T, s *store) []uuid.UUID {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+	require.NoError(t, err)
+
+	ids := make([]uuid.UUID, len(claimed))
+	for i, m := range claimed {
+		ids[i] = m.MessageID
+	}
+	return ids
+}
+
+func Test_store_ClaimPending_otherStreams(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先頭を別の tx がロックしている間は、待たずに、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, txm := newIsolatedStore(t)
+			head, _, other := insertStreams(t, s)
+
+			err := txm.Do(context.Background(), func(ctx context.Context) error {
+				held, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 1)
+				require.NoError(t, err)
+				require.Equal(t, []outboxbndry.PendingMessage{head.pendingMessage()}, held)
+
+				assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t, s))
+				return errRollbackForTest
+			})
+			require.ErrorIs(t, err, errRollbackForTest)
+		})
+
+		t.Run("先頭が dead なら、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, _ := newIsolatedStore(t)
+			head, _, other := insertStreams(t, s)
+			require.NoError(t, s.MarkDead(context.Background(), head.ID))
+
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t, s))
+		})
+
+		t.Run("先頭が次の試行を待っていれば、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, _ := newIsolatedStore(t)
+			head, _, other := insertStreams(t, s)
+			require.NoError(t, s.MarkFailed(context.Background(), head.ID, "boom", time.Now().Add(time.Hour)))
+
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t, s))
+		})
+
+		t.Run("順序キーの無い行は、前の行が次の試行を待っていても取る", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			s, _ := newIsolatedStore(t)
+			unordered := orderedEmitParams("", 0)
+			waiting, next := insertRow(ctx, t, s, unordered), insertRow(ctx, t, s, unordered)
+			require.NoError(t, s.MarkFailed(ctx, waiting.ID, "boom", time.Now().Add(time.Hour)))
+
+			assert.Equal(t, []uuid.UUID{next.MessageID}, claimWithoutWaiting(t, s))
 		})
 	})
 }
