@@ -330,6 +330,7 @@ workflow:
   errors:
     - ErrUnauthenticated → 401（Authn 不在）
     - ErrInvalidArgument → 400（不正な GroupBy。区間の相関検証は controller の timewindow.New が済ませている）
+    - ErrInternal → 500（支払金額の合計が int64 に収まらない。1 ステータスの合計は DB が、総額は usecase が検出する）
 ```
 
 **キャンセル済みの購入はすべての集計値から除外する。** ステータス別内訳も同じ母集団に揃えるため、内訳に

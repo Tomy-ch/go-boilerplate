@@ -18,10 +18,12 @@ const (
 )
 
 // errInvalidDatabaseName は、許可されていない DB 名が指定された場合のエラーです。
-var errInvalidDatabaseName = xerrors.New("invalid database name")
+var errInvalidDatabaseName = xerrors.New(
+	"invalid database name, --database must be local, test, template1, wt<N>_local or wt<N>_test",
+)
 
 // errInvalidDSN は、接続 URL を解釈できなかった場合のエラーです。
-var errInvalidDSN = xerrors.New("invalid dsn")
+var errInvalidDSN = xerrors.New("invalid dsn, check DB_HOST")
 
 // poolDatabasePattern は、worktree スロットが借りる開発用データベース名です。
 // DB 名は SQL へ文字列として埋め込むため、識別子として安全な形のみを通します。
@@ -57,7 +59,7 @@ func validateDatabaseName(name string) error {
 	if poolDatabasePattern.MatchString(name) {
 		return nil
 	}
-	return xerrors.Wrap(errInvalidDatabaseName, name)
+	return errInvalidDatabaseName
 }
 
 // withDatabase は、接続 URL の接続先データベースを name へ差し替えます。
@@ -66,7 +68,7 @@ func validateDatabaseName(name string) error {
 func withDatabase(dsn, name string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return "", xerrors.Wrap(errInvalidDSN, dsn)
+		return "", errInvalidDSN
 	}
 	u.Path = "/" + name
 	return u.String(), nil
