@@ -471,8 +471,12 @@ func TestV1Purchases_Integration(t *testing.T) {
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
 			assert.Nil(t, body.ReferenceAmount)
 			rendered := rec.Render(t)
-			assert.Regexp(t, `httpclient\.requests .*\n  \{downstream=STRING:"exchangerate" status_class=STRING:"2xx"\} value=1\n`, rendered)
-			assert.Regexp(t, `httpclient\.errors .*\n  \{downstream=STRING:"exchangerate" reason=STRING:"invalid_response"\} value=1\n`, rendered)
+			assert.Regexp(t, ` httpclient\.requests .*\n  \{downstream=STRING:"exchangerate" status_class=STRING:"2xx"\} value=1\n(?:\S|$)`, rendered)
+			assert.Regexp(
+				t,
+				` httpclient\.errors .*\n  \{downstream=STRING:"exchangerate" reason=STRING:"invalid_response"\} value=1\n(?:\S|$)`,
+				rendered,
+			)
 			assert.NotContains(t, rendered, "httpclient.retries")
 		})
 	})

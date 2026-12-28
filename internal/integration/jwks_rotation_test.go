@@ -203,8 +203,8 @@ func TestJWKSRotationIntegration(t *testing.T) {
 			src.setPhase(phase3)
 			AssertErrorResponse(t, get(srv, mintRotToken(t, keyA, rotKIDPrimary, clk)), http.StatusUnauthorized)
 			require.Equal(t, 3, src.count(), "cacheTTL 経過後に再取得して退役を反映する")
-			assert.Zero(t, src.rejected.Load())
 			require.Equal(t, http.StatusOK, get(srv, mintRotToken(t, keyB, rotKIDRotation, clk)).StatusCode)
+			assert.Zero(t, src.rejected.Load())
 		})
 
 		t.Run("同時の未知 kid 検証は JWKS 更新を 1 回に抑制する（受入条件 5）", func(t *testing.T) {
@@ -238,6 +238,7 @@ func TestJWKSRotationIntegration(t *testing.T) {
 			// 有効な鍵で署名しても、JWKS に無い kid では鍵解決に失敗し 401。
 			token := mintRotToken(t, keyA, "mock-key-retired", clk)
 			AssertErrorResponse(t, get(srv, token), http.StatusUnauthorized)
+			assert.Zero(t, src.rejected.Load())
 		})
 	})
 }

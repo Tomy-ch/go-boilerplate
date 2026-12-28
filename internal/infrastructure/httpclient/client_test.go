@@ -91,8 +91,8 @@ func Test_client_RecordInvalidResponse(t *testing.T) {
 
 			assert.Equal(t, int32(2), hits.Load())
 			rendered := rec.Render(t)
-			assert.Regexp(t, `httpclient\.requests .*\n  \{downstream=STRING:"acct" status_class=STRING:"2xx"\} value=2\n`, rendered)
-			assert.Regexp(t, `httpclient\.errors .*\n  \{downstream=STRING:"acct" reason=STRING:"invalid_response"\} value=2\n`, rendered)
+			assert.Regexp(t, ` httpclient\.requests .*\n  \{downstream=STRING:"acct" status_class=STRING:"2xx"\} value=2\n(?:\S|$)`, rendered)
+			assert.Regexp(t, ` httpclient\.errors .*\n  \{downstream=STRING:"acct" reason=STRING:"invalid_response"\} value=2\n(?:\S|$)`, rendered)
 			assert.NotContains(t, rendered, "httpclient.retries")
 		})
 	})
