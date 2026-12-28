@@ -57,6 +57,15 @@ URL は資格情報を含み得るため、エラーには変数名と認める�
 `service.revision` / `service.build_date`）は既存のアプリ設定とビルド時注入（ldflags）の
 `internal/system` に由来し（`NewResource`）、OTLP 固有のキーは typed config に漏れません。
 
+SDK は、一部の `OTEL_*` 変数を自分で読みます。Provider は、テレメトリの送信先・認証・符号化・採る割合を決めるものに
+すべて明示した値を渡すので、`OTEL_EXPORTER_OTLP_*` と `OTEL_TRACES_SAMPLER` を設定しても何も変わりません。SDK を
+調整するだけの変数は有効なままです。たとえば、まとめて送る設定（`OTEL_BSP_*`・`OTEL_BLRP_*`・`OTEL_METRIC_EXPORT_*`）、
+属性・イベント・リンクの上限、`OTEL_RESOURCE_ATTRIBUTES` です。最後のものは、`NewResource` が付ける属性と重なると
+負けます。クライアント証明書、独自の CA、圧縮が要るプロジェクトは、型付きの `OBS_*` の設定を足します。
+
+Collector が HTTP の送信を断ると、SDK は送信先のホストとパスを含む平文の 1 行を標準エラーに書きます。資格情報と
+クエリは、起動時の検査がその URL に入れさせません。
+
 ## アーキテクチャ
 
 observability パッケージは次の構成で設計されています。
