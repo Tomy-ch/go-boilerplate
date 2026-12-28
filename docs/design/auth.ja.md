@@ -42,8 +42,9 @@ security scheme `BearerAuthRegistration` を宣言する。ミドルウェアは
 - **handler は `RequireUserID` を使えない** — 内部ユーザーがまだ存在しない。`Authn` から `Issuer()` と
   `Subject()` を読んで usecase へ渡し、内部 ID は usecase が発行する。
 - **再登録を拒否するのは事前チェックではなくデータベースである。** usecase はユーザーと identity のリンクを
-  1 つのトランザクションで書くため、同じ subject の 2 回目の試行は `(issuer, subject)` の一意制約に違反し、
-  登録全体がロールバックされる。読んでから書くガードは冗長で、競合にも弱い。
+  1 つのトランザクションで書くため、同じ subject で usecase まで届いた 2 回目の登録は、一意制約（`email` か
+  `(issuer, subject)`）に違反し、登録全体がロールバックされる。同じ `Idempotency-Key` での再試行は、保存済みの結果を
+  返すだけで、そこまで届かない。読んでから書くガードは冗長で、競合にも弱い。
 
 `BearerAuthRegistration` を使うのは `POST /v1/users` だけである。読み取り専用の
 `GET /v1/users/me/registration-status` は `BearerAuthRegistrationStatus` を宣言する。同じ JWT を検証し、検証済みの
@@ -305,7 +306,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 
 ## 5. インテグレーターが実装すること
 
-1. **config で RS を IdP に向ける。** `AUTH_ISSUER`（token の `iss` と一致必須）・`AUTH_AUDIENCE`・`ENDPOINT_JWKS`（IdP の `jwks_uri`。省略可 — 空にすると OIDC discovery で issuer から `jwks_uri` を導出する。下の注記を参照）。ローカルでは `env/.env` が、split-horizon に従って `ENDPOINT_JWKS` にコンテナ内部ホストを明示する。任意: `AUTH_ALLOWED_ALGORITHMS`（既定 `RS256`）・`AUTH_CLOCK_SKEW`（`60s`）・`AUTH_JWKS_CACHE_TTL`（`1h`）。
+1. **config で RS を IdP に向ける。** `AUTH_ISSUER`（token の `iss` と一致必須）・`AUTH_AUDIENCE`・`ENDPOINT_JWKS`（IdP の `jwks_uri`。変数の定義は必須だが、値は空でよい — 空にすると OIDC discovery で issuer から `jwks_uri` を導出する。下の注記を参照）。ローカルでは `env/.env` が、split-horizon に従って `ENDPOINT_JWKS` にコンテナ内部ホストを明示する。任意: `AUTH_ALLOWED_ALGORITHMS`（既定 `RS256`）・`AUTH_CLOCK_SKEW`（`60s`）・`AUTH_JWKS_CACHE_TTL`（`1h`）。
 2. **mock を実 IdP に差し替える**のは上記 env 値の変更のみ — RS が依存するのは JWKS + claim の契約なので、Go 変更は不要。`iss` はホスト解決可能に、`ENDPOINT_JWKS` は API コンテナから到達可能に保つ。
 3. **IdP 方言を追加**する（標準コアから外れる場合）— Cognito `token_use` / `aud`→`client_id`、Azure `scp` / `roles`、EC 鍵、opaque token — は [jwt README](../../internal/infrastructure/auth/jwt/README.ja.md) の拡張ポイントで。
 4. **identity 解決**は `(issuer, subject)` を内部ユーザーに対応づける。自前のユーザーストア向けに `IdentityResolver` の実装を用意する。用意しない場合 DI は passthrough 既定を配線し、内部 UserID は未解決のまま通る — つまりここでは未知・無効化された subject を拒否しない。
