@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/campaign"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
@@ -13,6 +14,7 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/gen/field"
 	"gorm.io/gorm/clause"
@@ -81,16 +83,23 @@ func (r *repository) FindList(ctx context.Context, params campaign.ListParams) (
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	var rows []model.Campaign
-	err := driver.Gorm(driver.WithQueryName(ctx, "campaign.find_list"), r.db).
-		Raw(findCampaignsSQL, params.Limit, params.Offset).Scan(&rows).Error
+	if err := checkPage(ctx, params); err != nil {
+		return nil, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.find_list")).
+		Order(q.Campaign.StartsAt.Desc(), q.Campaign.ID.Desc()).
+		Limit(int(params.Limit)).
+		Offset(int(params.Offset)).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
 	cs := make(campaign.Campaigns, len(rows))
-	for i := range rows {
-		c, cerr := rowToCampaign(&rows[i])
+	for i, row := range rows {
+		c, cerr := rowToCampaign(row)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -98,6 +107,16 @@ func (r *repository) FindList(ctx context.Context, params campaign.ListParams) (
 	}
 
 	return cs, nil
+}
+
+func checkPage(ctx context.Context, params campaign.ListParams) error {
+	if params.Limit >= 0 && params.Offset >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit and offset must not be negative")
 }
 
 // CountAll は、キャンペーンの総件数を返します。

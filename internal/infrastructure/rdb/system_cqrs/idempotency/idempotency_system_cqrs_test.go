@@ -11,6 +11,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
@@ -22,7 +23,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1192,6 +1192,8 @@ func Test_store_DeleteExpired(t *testing.T) {
 				insertExpiring(ctx, t, s, same, cutoff)
 				require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: oldest, Key: "key-1", ResponseStatus: 201}))
 
+				_, err := s.DeleteExpired(ctx, cutoff, -1)
+				require.ErrorIs(t, err, apperror.ErrInternal)
 				assertDeletes(ctx, t, s, cutoff, 0, 0, oldest, older, same)
 				assertDeletes(ctx, t, s, cutoff, 1, 1, older, same)
 				assertDeletes(ctx, t, s, cutoff, 100, 1, same)
@@ -1253,10 +1255,49 @@ func assertDeletes(
 	require.NoError(t, err)
 	assert.Equal(t, want, deleted)
 
-	rows, err := driver.New(ctx, s.db).Query(ctx,
-		"SELECT scope FROM idempotency_keys WHERE expires_at <= $1 ORDER BY expires_at", cutoff)
+	q := query.Use(driver.Gorm(ctx, s.db))
+	rows, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.find_expired_keys")).
+		Where(q.IdempotencyKey.ExpiresAt.Lte(cutoff)).
+		Order(q.IdempotencyKey.ExpiresAt).
+		Find()
 	require.NoError(t, err)
-	scopes, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	scopes := make([]string, len(rows))
+	for i, row := range rows {
+		scopes[i] = row.Scope
+	}
 	assert.Equal(t, remaining, scopes)
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
+		})
+	})
 }

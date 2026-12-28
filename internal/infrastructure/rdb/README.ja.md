@@ -164,6 +164,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   使う。代入は、`UpdateSimple` の呼び出しの中に 1 つずつ書く。ほかの表の値を入れるときは、DB の型が同じ列を 1 つだけ選び、条件をその場に
   書いた `Where` のある副問い合わせを、`Columns(列).Set(...)` に渡す。行が無ければ `NULL` を入れることになり、
   `NOT NULL` の列では失敗する。2 行以上あっても失敗する。
+- 列を副問い合わせの結果と比べるときは、DB の型が同じ列を 1 つだけ選び、条件をその場に書いた `Where` のある副問い合わせを、
+  `Columns(列).In(...)` に渡す。選ぶ列は、`NULL` を入れられない列にする。副問い合わせには `Order`・`Limit`・行のロックも書けるので、
+  1 つの `Delete` で、順にロックしてから消すことも、件数を限って消すこともできる。外側と同じ表を使うなら、内側に別名を付ける。
 - `UpdateSimple` の表には別名を付けない。GORM Gen が `SET` にも別名を書き、PostgreSQL がエラーにする。検査では見つけない。
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
@@ -175,6 +178,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - 結合した列を読むときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
+- 重複を除いて読むときは、`Select` の代わりに 1 つの `Distinct` に列を書き、`Scan` で終える。ほかには `Join` と `Where` だけを使い、
+  副問い合わせでは使わない。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -187,13 +192,19 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |関数|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
+|`EqAny(column, values)`|`column = ANY(values)`。列の型は問わず、値はその型の一覧にする。一覧は 1 つの引数で送るので、長さに上限の無い一覧では `In` の代わりに使う（PostgreSQL の引数は 65,535 個まで）。空か nil なら、どの行にも当たらない|
+|`EqConst(column, value)`、`NotEqConst(column, value)`|`column = 'value'` と `column <> 'value'`。値を引数にせず SQL に直接書くので、同じ条件の部分索引を、引数の値によらない計画でも使える。値は英小文字と `_` だけの定数にする。検査が許す列は `outbox.status` だけ|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
 ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取らず、SQL の中に表や列の名前も書きません。
-列はどれも、`field.String` のような決まった型の引数で受け取ります。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
+列はどれも、`field.String` のような決まった型か、`field.Expr` を埋め込んで `Eq(T) field.Expr` だけを持つ interface の引数で受け取ります。
+`T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
+その文字列を使う側から受け取るときは、このパッケージの `inlined` 型の引数にし、`"? = '"+string(value)+"'"` と書きます。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find` の引数に関数をそのまま書いて、
+`daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL
 

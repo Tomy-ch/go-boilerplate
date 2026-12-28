@@ -7,7 +7,13 @@ import (
 	"gorm.io/gen/field"
 )
 
-const ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
+const (
+	ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
+	eqAnySQL    = "? = ANY(?)"
+)
+
+// inlined は、引数にせず、SQL に直接書く値です。パッケージの外からは、型の無い定数だけを渡せます。
+type inlined string
 
 // array は、並びを要素ごとに開かず、1 つの引数として渡します。
 type array[T any] []T
@@ -18,10 +24,32 @@ func (a array[T]) Value() (driver.Value, error) {
 }
 
 // ILikeAny は、column が patterns のどれかに、大文字と小文字を区別せずに一致する条件を返します。
-// patterns は LIKE のパターンで、文字どおりに探す語は like.EscapeForLike でエスケープしてから渡します。
+// patterns は LIKE のパターンで、文字どおりに探す語は、LIKE の記号をエスケープしてから渡します。
 // patterns が空か nil のときは、どの行にも一致しません。
 func ILikeAny(column field.String, patterns []string) field.Expr {
 	return field.NewUnsafeFieldRaw(ilikeAnySQL, column.RawExpr(), array[string](patterns))
+}
+
+// EqAny は、column が values のどれかに等しい条件を返します。values は、個数によらず 1 つの引数で送ります。
+// values が空か nil のときは、どの行にも一致しません。column が NULL の行にも一致しません。
+func EqAny[T any](column interface {
+	field.Expr
+	Eq(value T) field.Expr
+}, values []T,
+) field.Expr {
+	return field.NewUnsafeFieldRaw(eqAnySQL, column.RawExpr(), array[T](values))
+}
+
+// EqConst は、column が value に等しい条件を返します。value は引数にせず SQL に直接書くので、
+// PostgreSQL は、同じ値を条件に持つ部分索引を、引数の値によらない計画でも選べます。
+// value は、英小文字と _ だけの定数にします。column が NULL の行には一致しません。
+func EqConst(column field.String, value inlined) field.Expr {
+	return field.NewUnsafeFieldRaw("? = '"+string(value)+"'", column.RawExpr())
+}
+
+// NotEqConst は、column が value と異なる条件を返します。ほかは EqConst と同じです。
+func NotEqConst(column field.String, value inlined) field.Expr {
+	return field.NewUnsafeFieldRaw("? <> '"+string(value)+"'", column.RawExpr())
 }
 
 // ValueOrNull は、value が nil なら column を NULL に、そうでなければ value の指す値にする代入を返します。

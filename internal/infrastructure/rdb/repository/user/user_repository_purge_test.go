@@ -7,11 +7,14 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
+	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -831,6 +834,89 @@ func Test_repository_purgeDependents(t *testing.T) {
 				"purge_test_role_fk",
 				"eeeeeeee-2222-4000-8000-000000000034",
 			)
+		})
+	})
+}
+
+// createUserRow は、ユーザーの行を足し、ID を返します。deletedAt=nil で未削除になります。
+func createUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, salt string, deletedAt *time.Time) uuid.UUID {
+	t.Helper()
+	id := uuidtestkit.NewTestFromSalt(t, salt)
+	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
+	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		Create(&model.User{
+			ID: id, FirstName: "Purge", LastName: "User", Email: salt + "@example.com", Phone: "0000000000",
+			PrefectureID: prefectureID, City: "City", Street: "Street", PostalCode: "000-0000", DeletedAt: deletedAt,
+		}))
+	return id
+}
+
+// createCartRow は、ユーザーのカートの行を足し、ID を返します。
+func createCartRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) uuid.UUID {
+	t.Helper()
+	id, err := uuid.New()
+	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(&model.Cart{ID: id, UserID: &userID, ExpiresAt: time.Now().Add(time.Hour)}))
+	return id
+}
+
+func Test_repository_purgeCarts(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("論理削除済みの対象のカートだけを消し、消した件数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+				target := createUserRow(ctx, t, testDB, "purge-target", &deletedAt)
+				active := createUserRow(ctx, t, testDB, "purge-active", nil)
+				other := createUserRow(ctx, t, testDB, "purge-other", &deletedAt)
+				createCartRow(ctx, t, testDB, target)
+				activeCart := createCartRow(ctx, t, testDB, active)
+				otherCart := createCartRow(ctx, t, testDB, other)
+
+				got, err := repo.purgeCarts(ctx, []uuid.UUID{target, active})
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), got)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				left, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.find_carts")).
+					Where(q.Cart.UserID.In(target, active, other)).
+					Find()
+				require.NoError(t, err)
+				ids := make([]uuid.UUID, len(left))
+				for i, row := range left {
+					ids[i] = row.ID
+				}
+				assert.ElementsMatch(t, []uuid.UUID{activeCart, otherCart}, ids)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, err := repo.purgeCarts(ctx, []uuid.UUID{{}})
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }

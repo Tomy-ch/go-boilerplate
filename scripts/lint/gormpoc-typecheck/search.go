@@ -294,6 +294,7 @@ func (c *checker) finish(name *ast.Ident) {
 		!slices.Contains(c.op.steps, "Order") || !slices.Contains(c.op.steps, "Limit")) {
 		c.report(name.Pos(), ruleOffset, "Offset を、Order と Limit のある Find か Scan のほかで使っている")
 	}
+	c.finishDistinct(name)
 	reads := slices.Contains(readers, name.Name)
 	if c.product && !reads && slices.Contains(c.op.steps, "Join") {
 		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join がある")

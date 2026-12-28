@@ -136,6 +136,9 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 			c.selects(a)
 		}
 		return true
+	case distinctMethod:
+		c.distinct(call, name)
+		return true
 	case "Omit":
 		c.omits(call.Args, t)
 		return true
@@ -152,6 +155,29 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 		}
 	}
 	return false
+}
+
+func (c *checker) distinct(call *ast.CallExpr, name *ast.Ident) {
+	c.notEmpty(call, name)
+	if c.op.outer != nil || slices.Contains(c.op.steps, distinctMethod) {
+		c.report(name.Pos(), ruleDistinct, "Distinct を、副問い合わせに書いているか、2 回書いている")
+	}
+	for _, a := range call.Args {
+		if col := c.wantColumn(a); col != nil {
+			c.op.selected = append(c.op.selected, selected{at: a, table: col.table, col: col, name: col.name})
+		}
+	}
+}
+
+// finishDistinct は、Distinct のある操作が、Join と Where だけを一緒に使い、Scan で終わるかを調べます。
+func (c *checker) finishDistinct(name *ast.Ident) {
+	if !slices.Contains(c.op.steps, distinctMethod) {
+		return
+	}
+	allowed := append([]string{distinctMethod}, countable...)
+	if name.Name != scanMethod || slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(allowed, s) }) {
+		c.report(name.Pos(), ruleDistinct, "Distinct を、Join と Where のほかと一緒に使っているか、Scan のほかで終えている")
+	}
 }
 
 // omits は、Omit で外す列を覚えます。t の列だけを許します。
@@ -224,7 +250,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && (c.exists(e) || c.product && c.inSubquery(e)) {
 		return
 	}
 	call, s := c.columnCall(e)

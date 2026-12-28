@@ -2,6 +2,7 @@ package main
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/types"
 	"regexp"
 	"slices"
@@ -9,13 +10,17 @@ import (
 )
 
 const (
-	exprDir  = "/daoexpr"
-	ruleExpr = "expr"
+	exprDir = "/daoexpr"
+	// sampleDir は、部品の試験だけが使う、見本の表のパッケージの、daoexpr からの場所です。
+	sampleDir = "/internal/sample"
+	ruleExpr  = "expr"
 )
 
 var (
 	// word は、部品の SQL に書いてよい文字列の定数に一致します。接頭辞のあるものには一致しません。
 	word = regexp.MustCompile(`(^|[^\pL\pN_&'])'[a-z_]+'`)
+	// lowercase は、SQL に直接書く値に使ってよい文字だけの文字列に一致します。
+	lowercase = regexp.MustCompile(`^[a-z_]+$`)
 	// qualified は、SQL の中の、表の名前を付けた列に一致します。
 	qualified = regexp.MustCompile(`[\pL_]\w*\s*\.`)
 )
@@ -37,18 +42,49 @@ func (c *checker) exprCall(e ast.Expr) bool {
 	}
 	for i, a := range call.Args {
 		if !c.belongs(params.At(i).Type(), valuePaths) {
-			if c.info.Types[a].IsNil() {
-				c.report(a.Pos(), ruleNil, "型の無い nil を渡している")
-			}
-			c.walk(a)
+			c.exprValue(a)
 			continue
 		}
-		col := c.wantColumn(a)
-		if col != nil && isNamed(params.At(i).Type(), fieldPath, "Chars") && !slices.Contains(texts, col.db) {
-			c.report(a.Pos(), ruleColType, fn.Name()+": "+col.db+" の列")
-		}
+		c.exprColumn(a, fn.Signature(), params.At(i).Type())
 	}
 	return true
+}
+
+// exprValue は、部品に渡す値 e を調べます。SQL に直接書く値は、英小文字と _ だけの定数です。
+func (c *checker) exprValue(e ast.Expr) {
+	v := c.info.Types[e]
+	if v.IsNil() {
+		c.report(e.Pos(), ruleNil, "型の無い nil を渡している")
+	}
+	if c.isInlined(v.Type) && (v.Value == nil || !lowercase.MatchString(constant.StringVal(v.Value))) {
+		c.refuse(e, ruleExpr)
+	}
+	c.walk(e)
+}
+
+// exprColumn は、型 sig の部品の、型 t の引数に渡す列 e を調べます。SQL に直接書く値と比べてよい列は outbox.status だけです。
+func (c *checker) exprColumn(e ast.Expr, sig *types.Signature, t types.Type) {
+	col := c.wantColumn(e)
+	if col == nil {
+		return
+	}
+	if isNamed(t, fieldPath, "Chars") && !slices.Contains(texts, col.db) {
+		c.report(e.Pos(), ruleColType, col.db+" の列")
+	}
+	inlines := slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(v *types.Var) bool { return c.isInlined(v.Type()) })
+	if inlines && (col.table.db != "outbox" || col.name != "status") {
+		c.report(e.Pos(), ruleExpr, "SQL に直接書く値と比べてよい列でない: "+col.table.db+"."+col.name)
+	}
+}
+
+// isInlined は、t が、daoexpr の外から定数しか渡せない、公開しない文字列の型かを返します。
+func (c *checker) isInlined(t types.Type) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Exported() || !c.isExpr(n.Obj().Pkg()) {
+		return false
+	}
+	b, ok := n.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.String
 }
 
 // isExpr は、p が daoexpr かを返します。テストと一緒に型検査したパッケージの名前には、後ろに印が付きます。
@@ -79,11 +115,11 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sig := def.Signature()
 	call := c.exprBody(fn)
-	if call == nil || sig.Recv() != nil || sig.TypeParams() != nil || sig.Variadic() || sig.Results().Len() != 1 {
-		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でない")
+	if call == nil || sig.Recv() != nil || !sameElement(sig) || sig.Variadic() || sig.Results().Len() != 1 {
+		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でないか、値の型を列の型引数に合わせていない")
 		return true
 	}
-	sql, _ := c.text(call.Args[0])
+	sql := c.exprSQL(call.Args[0])
 	sql = word.ReplaceAllString(sql, "$1 _ ")
 	args := call.Args[1:]
 	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"'`") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
@@ -96,6 +132,30 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 		}
 	}
 	return true
+}
+
+// exprSQL は、e の SQL を返します。引用符の間に、直接書く値を 1 つはさんだ文字列では、その値を仮の語に替えます。
+// ほかの形なら空の文字列を返します。
+func (c *checker) exprSQL(e ast.Expr) string {
+	if sql, ok := c.text(e); ok {
+		return sql
+	}
+	outer, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok {
+		return ""
+	}
+	inner, ok := outer.X.(*ast.BinaryExpr)
+	if !ok {
+		return ""
+	}
+	before, _ := c.text(inner.X)
+	after, _ := c.text(outer.Y)
+	call, ok := inner.Y.(*ast.CallExpr)
+	if !ok || !c.info.Types[call.Fun].IsType() || c.object(call.Args[0]) == nil || !c.isInlined(c.typeOf(call.Args[0])) ||
+		!strings.HasSuffix(before, "'") || !strings.HasPrefix(after, "'") {
+		return ""
+	}
+	return before + "value" + after
 }
 
 func (c *checker) exprBody(fn *ast.FuncDecl) *ast.CallExpr {
@@ -129,9 +189,54 @@ func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
 		return false
 	}
 	if column {
-		return !types.IsInterface(v.Type())
+		return !types.IsInterface(v.Type()) || isTypedColumn(v.Type())
 	}
 	return c.fixedArg(inner) == "" && !c.buildsSQL(e) && !spreads(c.typeOf(e))
+}
+
+// sameElement は、sig に型引数が無いか、1 つだけで、列のほかの引数がどれもその型の並びかを返します。
+func sameElement(sig *types.Signature) bool {
+	if sig.TypeParams().Len() == 0 {
+		return true
+	}
+	list := types.NewSlice(sig.TypeParams().At(0))
+	return sig.TypeParams().Len() == 1 && !slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(v *types.Var) bool {
+		return !isTypedColumn(v.Type()) && !types.Identical(v.Type(), list)
+	})
+}
+
+func isTypedColumn(t types.Type) bool {
+	i, ok := types.Unalias(t).(*types.Interface)
+	if !ok || i.NumEmbeddeds() != 1 || !isNamed(i.EmbeddedType(0), fieldPath, "Expr") ||
+		i.NumExplicitMethods() != 1 || i.ExplicitMethod(0).Name() != "Eq" {
+		return false
+	}
+	eq := i.ExplicitMethod(0).Signature()
+	if eq.Params().Len() != 1 || !isNamed(resultOf(eq), fieldPath, "Expr") {
+		return false
+	}
+	_, ok = eq.Params().At(0).Type().(*types.TypeParam)
+	return ok
+}
+
+// sampled は、call が見本の表の関数の呼び出しなら真を返します。引数には、見本の表の列に使う部品をそのまま書けます。
+func (c *checker) sampled(call *ast.CallExpr) bool {
+	if c.expr == "" || !isIn(c.function(call), c.expr+sampleDir) {
+		return false
+	}
+	for _, a := range call.Args {
+		part, ok := ast.Unparen(a).(*ast.CallExpr)
+		if !ok || c.function(part) == nil || !c.isExpr(c.function(part).Pkg()) {
+			c.walk(a)
+			continue
+		}
+		for _, v := range part.Args {
+			if col, ok := c.object(v).(*types.Var); !ok || col.Pkg() == nil || col.Pkg().Path() != c.expr+sampleDir {
+				c.exprValue(v)
+			}
+		}
+	}
+	return true
 }
 
 // buildsSQL は、e の型かそのポインタに、SQL の生成に使われる名前のメソッドがあるかを返します。

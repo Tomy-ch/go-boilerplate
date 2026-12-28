@@ -4,13 +4,9 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
-	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr/internal/sample"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
-	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -40,30 +36,19 @@ func TestILikeAny(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	matched := func(t *testing.T, patterns []string) []string {
 		t.Helper()
-		var keys []string
+		names := []string{"Alpha", "beta", `50%_\off`, `50x_\off`, `50%x\off`, `50%_xoff`}
+		rows := make([]sample.Row, len(names))
+		for i, name := range names {
+			rows[i] = sample.Row{ID: int64(i), Name: name}
+		}
+		var got []string
 		txm.WithinTx(func(ctx context.Context) {
-			scope, err := uuid.New()
-			require.NoError(t, err)
-			q := query.Use(driver.Gorm(ctx, testDB))
-			for _, key := range []string{"Alpha", "beta", `50%_\off`, `50x_\off`, `50%x\off`, `50%_xoff`} {
-				id, err := uuid.New()
-				require.NoError(t, err)
-				require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).
-					Create(&model.IdempotencyKey{
-						ID: id, Scope: scope.String(), IdempotencyKey: key, RequestMethod: "POST", RequestPath: "/",
-						RequestFingerprint: []byte{1}, Status: "claimed", CreatedAt: time.Now(), ExpiresAt: time.Now(),
-					}))
-			}
-			rows, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_ilike_any")).
-				Where(q.IdempotencyKey.Scope.Eq(scope.String())).
-				Where(ILikeAny(q.IdempotencyKey.IdempotencyKey, patterns)).
-				Find()
-			require.NoError(t, err)
-			for _, row := range rows {
-				keys = append(keys, row.IdempotencyKey)
+			sample.Create(ctx, t, testDB, rows...)
+			for _, id := range sample.Find(ctx, t, testDB, ILikeAny(sample.Name, patterns)) {
+				got = append(got, names[id])
 			}
 		})
-		return keys
+		return got
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -78,7 +63,7 @@ func TestILikeAny(t *testing.T) {
 		t.Run("パターンが複数なら、どれかに一致する行を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.ElementsMatch(t, []string{"Alpha", "beta"}, matched(t, []string{"alpha", "zzz", "BETA"}))
+			assert.Equal(t, []string{"Alpha", "beta"}, matched(t, []string{"alpha", "zzz", "BETA"}))
 		})
 
 		t.Run("エスケープしたパーセントと下線とバックスラッシュは、文字どおりに一致する", func(t *testing.T) {
@@ -94,26 +79,129 @@ func TestILikeAny(t *testing.T) {
 			assert.Empty(t, matched(t, nil))
 		})
 
-		t.Run("パターンが1個・3個・100個のどれでも、1つの引数で送る", func(t *testing.T) {
+		t.Run("引数の上限の65535個を超えるパターンも、1つの引数で送れる", func(t *testing.T) {
 			t.Parallel()
 
-			counter := pgcount.Start(t)
-			countedDB := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, counter.Route)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-			defer cancel()
-			binds := func(count int) []int {
-				q := query.Use(driver.Gorm(ctx, countedDB))
-				counter.Reset()
-				_, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_binds")).
-					Where(ILikeAny(q.IdempotencyKey.IdempotencyKey, slices.Repeat([]string{"zzz"}, count))).
-					Find()
-				require.NoError(t, err)
-				return counter.Snapshot().Binds
-			}
+			patterns := slices.Repeat([]string{"beta"}, 65536)
+			assert.Equal(t, []any{array[string](patterns)}, sample.Bind(t.Context(), t, testDB, ILikeAny(sample.Name, patterns)))
+			assert.Equal(t, []string{"beta"}, matched(t, patterns))
+		})
+	})
+}
 
-			assert.Equal(t, []int{1}, binds(1))
-			assert.Equal(t, []int{1}, binds(3))
-			assert.Equal(t, []int{1}, binds(100))
+func TestEqAny(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	refs := make([]uuid.UUID, 3)
+	for i := range refs {
+		ref, err := uuid.New()
+		require.NoError(t, err)
+		refs[i] = ref
+	}
+	matched := func(t *testing.T, values []uuid.UUID) []int64 {
+		t.Helper()
+		var got []int64
+		txm.WithinTx(func(ctx context.Context) {
+			sample.Create(ctx, t, testDB,
+				sample.Row{ID: 1, Name: "a", Ref: &refs[0]}, sample.Row{ID: 2, Name: "b", Ref: &refs[1]}, sample.Row{ID: 3, Name: "c"})
+			got = sample.Find(ctx, t, testDB, EqAny(sample.Ref, values))
+		})
+		return got
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値のどれかと等しい行だけを返し、NULLの行は返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []int64{2}, matched(t, refs[1:]))
+			assert.Equal(t, []int64{1, 2}, matched(t, refs))
+		})
+
+		t.Run("同じ値が2つあっても、行を重ねて返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []int64{1}, matched(t, []uuid.UUID{refs[0], refs[0]}))
+		})
+
+		t.Run("値が空かnilなら、どの行も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, matched(t, []uuid.UUID{}))
+			assert.Empty(t, matched(t, nil))
+		})
+
+		t.Run("文字列の列でも使える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a"}, sample.Row{ID: 2, Name: "A"})
+				assert.Equal(t, []int64{1}, sample.Find(ctx, t, testDB, EqAny(sample.Name, []string{"a", "z"})))
+			})
+		})
+
+		t.Run("引数の上限の65535個を超える値も、1つの引数で送れる", func(t *testing.T) {
+			t.Parallel()
+
+			values := slices.Repeat(refs[:1], 65536)
+			assert.Equal(t, []any{array[uuid.UUID](values)}, sample.Bind(t.Context(), t, testDB, EqAny(sample.Ref, values)))
+			assert.Equal(t, []int64{1}, matched(t, values))
+		})
+	})
+}
+
+func TestEqConst(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値と等しい行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "in_doubt"}, sample.Row{ID: 2, Name: "dead"}, sample.Row{ID: 3, Name: "DEAD"})
+				assert.Equal(t, []int64{1}, sample.Find(ctx, t, testDB, EqConst(sample.Name, "in_doubt")))
+				assert.Equal(t, []int64{2}, sample.Find(ctx, t, testDB, EqConst(sample.Name, "dead")))
+			})
+		})
+
+		t.Run("値を引数で送らない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, sample.Bind(t.Context(), t, testDB, EqConst(sample.Name, "dead")))
+		})
+	})
+}
+
+func TestNotEqConst(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値と異なる行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "pending"}, sample.Row{ID: 2, Name: "dead"}, sample.Row{ID: 3, Name: "DEAD"})
+				assert.Equal(t, []int64{1, 3}, sample.Find(ctx, t, testDB, NotEqConst(sample.Name, "dead")))
+			})
+		})
+
+		t.Run("値を引数で送らない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, sample.Bind(t.Context(), t, testDB, NotEqConst(sample.Name, "dead")))
 		})
 	})
 }
@@ -123,30 +211,12 @@ func TestValueOrNull(t *testing.T) {
 
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
-	updated := func(t *testing.T, value *int32) *int32 {
+	before, err := uuid.New()
+	require.NoError(t, err)
+	update := func(ctx context.Context, t *testing.T, value *uuid.UUID) {
 		t.Helper()
-		var got *int32
-		txm.WithinTx(func(ctx context.Context) {
-			id, err := uuid.New()
-			require.NoError(t, err)
-			q := query.Use(driver.Gorm(ctx, testDB))
-			before := int32(200)
-			require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).
-				Create(&model.IdempotencyKey{
-					ID: id, Scope: id.String(), IdempotencyKey: "key", RequestMethod: "POST", RequestPath: "/",
-					RequestFingerprint: []byte{1}, Status: "claimed", ResponseStatus: &before, CreatedAt: time.Now(), ExpiresAt: time.Now(),
-				}))
-			_, err = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_value_or_null")).
-				Where(q.IdempotencyKey.ID.Eq(id)).
-				UpdateSimple(ValueOrNull(q.IdempotencyKey.ResponseStatus, value))
-			require.NoError(t, err)
-			row, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_take")).
-				Where(q.IdempotencyKey.ID.Eq(id)).
-				Take()
-			require.NoError(t, err)
-			got = row.ResponseStatus
-		})
-		return got
+		sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a", Ref: &before})
+		sample.Update(ctx, t, testDB, ValueOrNull(sample.Ref, value))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -155,21 +225,30 @@ func TestValueOrNull(t *testing.T) {
 		t.Run("nilでなければ、ゼロ値でも、指す値に更新する", func(t *testing.T) {
 			t.Parallel()
 
-			value := int32(0)
-			assert.Equal(t, &value, updated(t, &value))
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, &uuid.UUID{})
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a", Ref: &uuid.UUID{}}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 
 		t.Run("ゼロ値でない値も、指す値に更新する", func(t *testing.T) {
 			t.Parallel()
 
-			value := int32(201)
-			assert.Equal(t, &value, updated(t, &value))
+			value, err := uuid.New()
+			require.NoError(t, err)
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, &value)
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a", Ref: &value}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 
 		t.Run("nilなら、NULLに更新する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Nil(t, updated(t, nil))
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, nil)
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a"}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 	})
 }
