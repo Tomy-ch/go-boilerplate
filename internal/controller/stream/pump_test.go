@@ -197,6 +197,7 @@ func TestRegistry_deliver(t *testing.T) {
 			)
 			conn := testConn()
 			e := testEvent(1)
+			e.OccurredAt = time.Now().Add(-time.Second)
 			e.Origin = map[string]string{"traceparent": "00-" + originTrace + "-00f067aa0ba902b7-01"}
 
 			var got bool

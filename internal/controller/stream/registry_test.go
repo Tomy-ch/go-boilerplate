@@ -147,10 +147,15 @@ func TestRegistry_Stream(t *testing.T) {
 				result <- reg.Stream(echo.New().NewContext(r, res), req)
 			}))
 			t.Cleanup(srv.Close)
-			res := doStreamRequest(t, srv)
-			t.Cleanup(func() { _ = res.Body.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
 			defer cancel()
+			clientCtx, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			httpReq, err := http.NewRequestWithContext(clientCtx, http.MethodGet, srv.URL, nil)
+			require.NoError(t, err)
+			res, err := srv.Client().Do(httpReq)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = res.Body.Close() })
 
 			select {
 			case <-reading:
@@ -160,7 +165,7 @@ func TestRegistry_Stream(t *testing.T) {
 			assert.False(t, reg.sem.TryAcquire(1), "読んでいる間は枠を持つこと")
 			assert.Len(t, reg.snapshot(), 1)
 
-			require.NoError(t, res.Body.Close())
+			disconnect()
 
 			select {
 			case err := <-result:
