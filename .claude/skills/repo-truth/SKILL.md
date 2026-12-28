@@ -46,10 +46,10 @@ register is acted on; being approximately right is worse than saying you have no
 **The second is reading the wrong copy.** The search space here is actively misleading: much of the
 Markdown is `*.ja.md` translations that `AGENTS.md` forbids reading, and
 `docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` / `docs/coverage/**` are
-where generated copies that lag their sources land. They are not ignored, so `.gitignore`-aware search
-does not exclude them once they are generated, and they rank as well as the original. Locating the
-governing file is therefore a separate step from reading it — and it is the step that decides whether
-the answer is right.
+where generated copies that lag their sources land. Most of them are not ignored, so `.gitignore`-aware
+search does not exclude them once they are generated, and they rank as well as the original. Locating
+the governing file is therefore a separate step from reading it — and it is the step that decides
+whether the answer is right.
 
 That is why this skill's output separates Evidence from Interpretation. The point is not politeness
 about uncertainty; it is that a reader can only overturn a claim whose basis is visible.
