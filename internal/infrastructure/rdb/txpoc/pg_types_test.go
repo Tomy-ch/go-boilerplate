@@ -599,7 +599,7 @@ func TestPgPoCGenerated(t *testing.T) {
 			w := env.tap.Since(mark)
 			after, err := env.storedRow(ctx, sampleRef(row.ID))
 			require.NoError(t, err)
-			recordPg(t, "PG-T05/explicit-update", pgRecord(formGen, w, map[string]any{
+			recordPg(t, "PG-T05/explicit-update", pgRecord(formRaw, w, map[string]any{
 				"sqlState": tapSQLState(w), "rowsUnchanged": after == before,
 			}))
 			requireSQLState(t, writeErr, "428C9")
