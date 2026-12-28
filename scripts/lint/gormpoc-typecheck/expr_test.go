@@ -302,6 +302,7 @@ func Test_isTypedColumn(t *testing.T) {
 			assert.False(t, accepts(t, "interface{ field.Expr; Eq(T) int }"))
 			assert.False(t, accepts(t, "interface{ field.OrderExpr; Eq(T) field.Expr }"))
 			assert.False(t, accepts(t, "interface{ field.Expr; Eq(T) field.Expr; Neq(T) field.Expr }"))
+			assert.False(t, accepts(t, "interface{ field.Expr; interface{ Extra() }; Eq(T) field.Expr }"))
 		})
 	})
 }
@@ -310,7 +311,7 @@ func Test_checker_sampled(t *testing.T) {
 	t.Parallel()
 
 	found := func(condition string) string {
-		return "_, " + outbox("Find()") + "\n_ = sample.Find(ctx, nil, nil, " + condition + ")"
+		return "_, " + outbox("Find()") + "\nvar d driver.DatabaseDriver\n_ = sample.Find(ctx, nil, d, " + condition + ")"
 	}
 
 	t.Run("正常系", func(t *testing.T) {

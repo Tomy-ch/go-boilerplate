@@ -144,7 +144,6 @@ func sameElement(sig *types.Signature) bool {
 	})
 }
 
-// isTypedColumn は、t が、field.Expr を埋め込み、Eq(T) field.Expr だけを足した interface かを返します。T は型引数です。
 func isTypedColumn(t types.Type) bool {
 	i, ok := types.Unalias(t).(*types.Interface)
 	if !ok || i.NumEmbeddeds() != 1 || !isNamed(i.EmbeddedType(0), fieldPath, "Expr") ||

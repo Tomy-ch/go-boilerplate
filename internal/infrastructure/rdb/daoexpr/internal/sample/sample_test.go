@@ -7,6 +7,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRow_TableName(t *testing.T) {
@@ -103,7 +104,7 @@ func Test_where(t *testing.T) {
 			t.Parallel()
 
 			got := where(t.Context(), t, testDB, Name.Eq("a"))
-			assert.NoError(t, got.Error)
+			require.NoError(t, got.Error)
 			assert.Contains(t, got.Statement.Clauses, "WHERE")
 		})
 	})

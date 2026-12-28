@@ -13,6 +13,8 @@ const (
 	row = `model.Outbox{MessageID: uuid.UUID{}, Headers: "", Status: "", Attempts: 0, CreatedAt: t, NextAttemptAt: t}`
 	// findNotIn は、ids を除いて読む操作です。
 	findNotIn = `_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(q.Outbox.ID.NotIn(ids...)).Find()`
+
+	readID = "var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"
 )
 
 func Test_checker_literalRow(t *testing.T) {
@@ -148,9 +150,6 @@ func Test_checker_productStep(t *testing.T) {
 func scans(fields, columns string) string {
 	return "var r []*struct{\n" + fields + "\n}\n" + outbox("Select("+columns+").Scan(&r)")
 }
-
-// readID は、id だけを受け取る変数の宣言です。
-const readID = "var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"
 
 func Test_checker_distinct(t *testing.T) {
 	t.Parallel()
