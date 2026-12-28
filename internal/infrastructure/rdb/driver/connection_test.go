@@ -42,6 +42,18 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, tx, conn)
 		})
 
+		t.Run("橋渡しとトランザクションの両方があれば、橋渡しを使う", func(t *testing.T) {
+			t.Parallel()
+
+			tx, err := db.Begin(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tx.Rollback(context.Background())) })
+
+			b := NewBridge(nil, nil)
+			ctx := WithBridge(withTx(context.Background(), tx), b)
+			assert.Same(t, b, New(ctx, db))
+		})
+
 		t.Run("トランザクションが存在しない場合", func(t *testing.T) {
 			t.Parallel()
 

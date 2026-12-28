@@ -127,11 +127,42 @@ func New(ctx context.Context, db DatabaseDriver) DBTX
 
 ```mermaid
 flowchart TB
+    HasBridge["context に橋渡しがある（移行の間だけ。最優先）"] --> ReturnBridge["Bridge を返す"]
     HasTx["context に Tx がある"] --> ReturnTx["pgx.Tx を返す"]
     NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
 ```
 
 これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
+
+## Bridge（移行の間だけ）
+
+`Bridge` は、`*sql.Conn` で開いたトランザクションの中で、sqlc が生成した DAO を動かすための橋渡しです。GORM の DAO と同じ接続・同じ
+トランザクションになります。DAO を GORM へ移している間だけのもので、sqlc の DAO が無くなったら消します。新しいものをこの上に作らないで
+ください。本番の配線はまだ使っていません。
+
+```go
+b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
+err := func() error {
+    defer b.End() // waits for running calls, as COMMIT and ROLLBACK do
+    return fn(driver.WithBridge(ctx, b))
+}()
+// COMMIT / ROLLBACK
+```
+
+- トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool の
+  別の接続で実行し直すことはありません。
+- 橋渡しは 1 つのトランザクションに 1 つだけ作り、goroutine の間でも同じものを使います。呼び出しは 1 つずつ実行し、`End` は実行中の
+  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待つので、
+  トランザクションは長くなりません。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
+- `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
+- 結果が 0 行だった `*sql.Rows` は、開いていても「開いたままの行」に数えません。`Columns()` を読む前に別の文を実行すると、`Columns()` は後の
+  文の列を返します。pgx が列の説明の置き場を使い回すためで、橋渡しを使わない `*sql.Tx` だけでも起きます。先に行を閉じるか、列を
+  読んでください。
+- `Rows.Conn()` は nil を返します。
+- 行の変換は、文が終わった後に行います。そのため、変換のエラーは、SQL の trace にもクエリのメトリクスにも
+  残らず、pgx の文と列の説明のキャッシュも無効にしません。
+- **文を実行している間、橋渡しは自分のロックと接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから、同じトランザクションを使うか
+  `End` を呼ぶと、待ち続けて戻りません。
 
 ## トランザクション管理
 
