@@ -49,6 +49,39 @@ func TestNewOutboxRelayCore(t *testing.T) {
 	require.NoError(t, fx.ValidateApp(core, fx.WithLogger(NewFxEventLogger)))
 }
 
+func TestNewOutboxRelayCore_ReleasesOnConstructionFailure(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
+
+	errBuild := xerrors.New("build failed")
+	app := fx.New(
+		NewOutboxRelayCore(loadConfig(t), outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)),
+		releasedOnce(t),
+		fx.Invoke(func() error { return errBuild }),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), errBuild)
+	require.NoError(t, app.Stop(t.Context()))
+}
+
+//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
+func Test_outboxRelayCommonOptions_ReleasesOnConstructionFailure(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
+	// RunOutboxReplay と同じく、最後の fx.Populate が解決に失敗する形にする。
+	var engine *outboxengine.Engine
+	app := fx.New(
+		fx.Options(outboxRelayCommonOptions(loadConfig(t))...),
+		releasedOnce(t),
+		fx.Populate(&engine),
+		fx.NopLogger,
+	)
+
+	require.ErrorContains(t, app.Err(), "missing type: *outbox.Engine")
+	require.NoError(t, app.Stop(t.Context()))
+}
+
 func TestNewOutboxRelayApp(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
