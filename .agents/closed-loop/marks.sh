@@ -212,10 +212,15 @@ close_or_stage() {
 close_window() {
   if [ -n "${2:-}" ]; then id=$2; else id=$(current_window_unsafe) || return 0; fi
   dir="${LOOP_DIR}/marks/${id}"
-  [ -d "${dir}" ] || return 0
+  if [ ! -d "${dir}" ]; then
+    # Without access to the parent, a window that exists looks as if it were gone.
+    [ -x "${LOOP_DIR}/marks" ]
+    return
+  fi
   [ -f "${dir}/closedAt" ] && return 0
-  # A failed close is tried again, so nothing else may be recorded before it succeeds.
-  printf '%s\n' "$1" 2>/dev/null >>"${dir}/closedAt" || return 1
+  # A failed close is tried again, so the branch is recorded only once the end can be written. The
+  # end goes in last, because a reader takes a closed window as complete.
+  printf '%s\n' "$1" 2>/dev/null >"${dir}/.closedAt" || return 1
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
@@ -230,6 +235,7 @@ close_window() {
       append_branch_observation "${dir}"
     fi
   fi
+  mv "${dir}/.closedAt" "${dir}/closedAt" 2>/dev/null
 }
 
 last_checkout() {
@@ -378,7 +384,7 @@ collect_staged() {
       IFS= read -r transcript || :
       IFS= read -r staged_from || :
       IFS= read -r staged_window || :
-    } <"${entry}"
+    } 2>/dev/null <"${entry}" || continue
     # `tmp` can be a link that another repository shares, and its marks must not enter this clone.
     [ "${staged_from}" = "${REPO_ROOT}" ] || continue
     unfiled=0
@@ -403,7 +409,7 @@ file_staged_mark() {
     closedAt)
       # A later window can have opened in the same second, so the time alone may find the wrong one.
       case "${staged_window}" in
-        '' | */*) [ "${id}" = "${current}" ] || id="" ;;
+        '' | *[!a-zA-Z0-9-]*) [ "${id}" = "${current}" ] || id="" ;;
         *) id=${staged_window} ;;
       esac
       [ -z "${id}" ] || close_window "${staged_at}" "${id}" || unfiled=1

@@ -382,6 +382,24 @@ func Test_marksScript(t *testing.T) {
 			assert.Equal(t, []string{"110.unknown.1", "120.implStartedAt.1"}, names(t, c.staged()))
 		})
 
+		t.Run("読めない一時置きは残し、ほかの打刻を移す", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("特権実行では権限を落としても読めるため、読めない一時置きを作れない")
+			}
+
+			c := newClone(t)
+			c.stage(100, "openedAt", c.dir)
+			c.stage(120, "implStartedAt", c.dir)
+			c.stage(200, "closedAt", c.dir)
+			require.NoError(t, os.Chmod(filepath.Join(c.staged(), "120.implStartedAt.1"), 0))
+			c.marks(c.dir, session{}, "--collect")
+
+			assert.Equal(t, []stamps{{opened: "100", closed: "200"}}, c.windows())
+			assert.Equal(t, []string{"120.implStartedAt.1"}, names(t, c.staged()))
+		})
+
 		t.Run("ロックが保持されている間の打刻は諦めて0で終わり、保持側が強制終了すれば打刻できる", func(t *testing.T) {
 			t.Parallel()
 
@@ -490,7 +508,7 @@ func (c *clone) read(window, name string) string {
 func (c *clone) blockClosing(window string) func() {
 	c.t.Helper()
 
-	blocker := filepath.Join(c.loop(), "marks", window, "closedAt")
+	blocker := filepath.Join(c.loop(), "marks", window, ".closedAt")
 	require.NoError(c.t, os.Mkdir(blocker, 0o700))
 
 	return func() { require.NoError(c.t, os.Remove(blocker)) }
