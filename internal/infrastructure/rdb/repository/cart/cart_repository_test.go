@@ -100,6 +100,13 @@ func canceledContext(t *testing.T) context.Context {
 	return ctx
 }
 
+func readDBNow(ctx context.Context, t *testing.T, db driver.DBTX) time.Time {
+	t.Helper()
+	var now time.Time
+	require.NoError(t, db.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+	return now
+}
+
 func readCart(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) cartColumns {
 	t.Helper()
 	var got cartColumns
@@ -240,8 +247,7 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, c))
 
-				var now time.Time
-				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				now := readDBNow(ctx, t, drv)
 				gotCart := readCart(ctx, t, drv, c.ID())
 				assert.Nil(t, gotCart.userID)
 				require.NotNil(t, gotCart.sessionToken)
@@ -946,8 +952,7 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 				_, err := repo.CreateOwnerIfAbsent(ctx, target)
 				require.NoError(t, err)
 
-				var now time.Time
-				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				now := readDBNow(ctx, t, drv)
 				got := readCart(ctx, t, drv, target.ID())
 				assert.True(t, target.ExpiresAt().Equal(got.expiresAt))
 				assert.True(t, now.Equal(got.createdAt))
@@ -1183,7 +1188,7 @@ func Test_repository_Update(t *testing.T) {
 				assert.Nil(t, got.sessionToken)
 				assert.True(t, expiresAt.Equal(got.expiresAt))
 				assert.True(t, past.Equal(got.createdAt))
-				assert.True(t, got.updatedAt.After(past))
+				assert.True(t, readDBNow(ctx, t, drv).Equal(got.updatedAt))
 			})
 		})
 
@@ -1219,7 +1224,7 @@ func Test_repository_Update(t *testing.T) {
 				got := readCartItem(ctx, t, drv, c.ID(), productID)
 				assert.Equal(t, 9, got.quantity)
 				assert.Nil(t, got.lastSeenPrice)
-				assert.True(t, got.updatedAt.After(past))
+				assert.True(t, readDBNow(ctx, t, drv).Equal(got.updatedAt))
 				assert.Equal(t, itemID, got.id)
 				assert.True(t, baseTime.Equal(got.addedAt))
 				assert.True(t, past.Equal(got.createdAt))
@@ -1268,8 +1273,7 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, target))
 
-				var now time.Time
-				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				now := readDBNow(ctx, t, drv)
 				got := readCartItem(ctx, t, drv, target.ID(), productID)
 				assert.Equal(t, itemID, got.id)
 				assert.Equal(t, 6, got.quantity)

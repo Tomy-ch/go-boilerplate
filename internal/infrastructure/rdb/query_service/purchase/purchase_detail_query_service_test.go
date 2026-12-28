@@ -320,7 +320,7 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("他人の購入IDはNotFoundを返し存在を秘匿する", func(t *testing.T) {
+		t.Run("他人の購入コードはNotFoundを返し存在を秘匿する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -336,7 +336,7 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			})
 		})
 
-		t.Run("存在しない購入IDはNotFoundを返す", func(t *testing.T) {
+		t.Run("存在しない購入コードはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {

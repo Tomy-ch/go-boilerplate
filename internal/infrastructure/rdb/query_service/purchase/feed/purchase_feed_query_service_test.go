@@ -225,6 +225,27 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			})
 		})
 
+		t.Run("続きのページでも別ユーザーの購入は返らない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertFeedUser(ctx, t, drv, other)
+				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 100, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, drv, old, other, statusCompletedID, 200, base.Add(-time.Hour))
+
+				cursorAt := base
+				cursorID := mustParse(tieHigh)
+				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
+					Limit: 10, AfterOrderedAt: &cursorAt, AfterID: &cursorID,
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(mid), got[0].ID)
+			})
+		})
+
 		t.Run("先頭ページで期間外に注文された購入は返らない", func(t *testing.T) {
 			t.Parallel()
 

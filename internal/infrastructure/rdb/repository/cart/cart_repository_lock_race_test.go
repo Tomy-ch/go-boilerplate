@@ -38,7 +38,7 @@ const (
 	tryKeyShareLockSQL = "SELECT id FROM carts WHERE id = $1 FOR KEY SHARE NOWAIT"
 )
 
-// errRollbackRaceTx は、後続役の tx を成否に関わらずロールバックさせるための番兵です。
+// errRollbackRaceTx は、ロックを取れた後続役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
@@ -117,6 +117,7 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 
 	firstLocked := make(chan struct{})
 	secondDone := make(chan struct{})
+	secondErr := make(chan error, 1)
 	secondResult := make(chan *domaincart.Cart, 1)
 	secondAcquiredAt := make(chan time.Time, 1)
 	var firstReleasedAt time.Time
@@ -125,12 +126,12 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	go func() {
 		defer close(secondDone)
 		<-firstLocked
-		_ = newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
+		secondErr <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 			locked, lockErr := repo.LockByID(txCtx, target.ID())
-			secondAcquiredAt <- time.Now()
 			if lockErr != nil {
-				return xerrors.Join(errRollbackRaceTx, lockErr)
+				return lockErr
 			}
+			secondAcquiredAt <- time.Now()
 			secondResult <- locked
 			return errRollbackRaceTx
 		})
@@ -158,6 +159,7 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	}))
 
 	<-secondDone
+	require.ErrorIs(t, <-secondErr, errRollbackRaceTx)
 	// 先行役が確定した以上、待たされていた後続役が読み出すのは延長後のカートになる。
 	require.Equal(t, extended.UTC(), (<-secondResult).ExpiresAt().UTC())
 	// 延長後を観測できたのがロック待ちの結果であることを、取得時刻の前後で裏づける。
