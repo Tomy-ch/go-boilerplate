@@ -1,7 +1,7 @@
 package module
 
 import (
-	useridentity "go-boilerplate/internal/infrastructure/auth/useridentity"
+	useridentity "go-boilerplate/internal/infrastructure/rdb/repository/useridentity"
 
 	"go.uber.org/fx"
 )
