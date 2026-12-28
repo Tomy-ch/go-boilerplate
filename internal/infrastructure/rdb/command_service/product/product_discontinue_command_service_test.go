@@ -316,8 +316,10 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		assert.Equal(t, command.IssueDiscontinuationCouponsResult{
 			AffectedCartCount: int64(count), AffectedUserCount: int64(count), IssuedCouponCount: int64(count),
 		}, got)
+		after := findCouponsOf(ctx, t, testDB, recipients...)
+		require.Len(t, after, count+1)
 		var owners []uuid.UUID
-		for _, row := range findCouponsOf(ctx, t, testDB, recipients...) {
+		for _, row := range after {
 			if row.ID == existing {
 				assert.Equal(t, before[0], row)
 				continue

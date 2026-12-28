@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -71,13 +72,14 @@ func Test_checker_finishAggregate(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("行のロック", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Clauses(clause.Locking{Strength: "UPDATE"})`), "aggregate"))
 		t.Run("Group の無い操作の、集計でない列", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n"))`), "aggregate"))
 		t.Run("Find で終える", produces("_, "+outbox(`Select(q.Outbox.Status).Group(q.Outbox.Status).Find()`), "aggregate"))
 		t.Run("部品の関数の並び順", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "aggregate", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nreturn out\n}\n"+
+			assert.Equal(t, "aggregate", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.EventType)\nreturn out\n}\n"+
 				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+
-				counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Order(p(q)...)`)+"\n}\n"))
+				counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Status).Order(p(q)...)`)+"\n}\n"))
 		})
 	})
 }
@@ -161,6 +163,17 @@ func Test_checker_isGrouped(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("2 列の主キーの片方を 2 回", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.ID", "o.ID", "o.EventType", "o.CreatedAt")
+			_, second := c.columnOf(es[2])
+			require.NotNil(t, second)
+			second.isKey = true
+			c.op.groups = es[:2]
+			assert.False(t, c.isGrouped(es[3]))
+			c.op.groups = es[:3]
+			assert.True(t, c.isGrouped(es[3]))
+		})
 		t.Run("Group に無い列", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.EventType)`), "aggregate"))
 		t.Run("別の表の主キー", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).
 Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Group(q.RealtimeStreamSequence.StreamID)`), "aggregate"))
@@ -228,6 +241,7 @@ func Test_checker_finishLeftJoin(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("行のロック", produces(leftJoined("*string", selectStream+`.Clauses(clause.Locking{Strength: "UPDATE"})`), "left-join"))
 		t.Run("Where に右の表の列", produces(leftJoined("*string", selectStream+".Where(q.RealtimeStreamSequence.LastSequence.Gt(1))"), "left-join"))
 		t.Run("Not に右の表の列", produces(leftJoined("*string", selectStream+".Not(q.RealtimeStreamSequence.LastSequence.Gt(1))"), "left-join"))
 		t.Run("書き込みの前", produces("_, "+outbox("LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))."+

@@ -370,6 +370,11 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 				require.Len(t, got, 2)
 				assert.Equal(t, productTop, got[0].ProductID)
 				assert.Equal(t, productMid, got[1].ProductID)
+
+				none, err := svc.ListQuantityRanking(ctx, query.RankingQueryParams{Limit: 0})
+				require.NoError(t, err)
+				assert.NotNil(t, none)
+				assert.Empty(t, none)
 			})
 		})
 
@@ -477,9 +482,15 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 		t.Run("limitが負なら、クエリを発行せずErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := svc.ListQuantityRanking(context.Background(), query.RankingQueryParams{Limit: -1})
+			var queries []testkit.ObservedQuery
+			observed := &service{
+				db: testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) }), tracer: lt,
+			}
+
+			got, err := observed.ListQuantityRanking(context.Background(), query.RankingQueryParams{Limit: -1})
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			assert.Nil(t, got)
+			assert.Empty(t, queries)
 		})
 	})
 }

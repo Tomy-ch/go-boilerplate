@@ -70,8 +70,8 @@ func (c *checker) finishAggregate(name *ast.Ident) {
 	if len(c.op.aggregates) == 0 && len(c.op.groups) == 0 {
 		return
 	}
-	if name.Name != scanMethod || slices.Contains(c.op.steps, "Order") && len(c.op.ordered) == 0 {
-		c.report(name.Pos(), ruleAggregate, "集計を、Scan のほかで終えているか、部品の関数で並べている")
+	if name.Name != scanMethod || c.op.partOrder || slices.Contains(c.op.steps, "Clauses") {
+		c.report(name.Pos(), ruleAggregate, "集計を、Scan のほかで終えているか、部品の関数で並べているか、行のロックと一緒に使っている")
 	}
 	for _, e := range c.op.sums {
 		if len(c.op.groups) == 0 || c.fromLeft(e) {
@@ -95,7 +95,7 @@ func (c *checker) isGrouped(e ast.Expr) bool {
 	if from == nil {
 		return true
 	}
-	var keys int
+	keys := map[*column]struct{}{}
 	for _, g := range c.op.groups {
 		by, key := c.columnOf(g)
 		if by == nil || key == nil || by.name != from.name {
@@ -105,10 +105,10 @@ func (c *checker) isGrouped(e ast.Expr) bool {
 			return true
 		}
 		if key.isKey {
-			keys++
+			keys[key] = struct{}{}
 		}
 	}
-	return from.table.identifiedBy(keys)
+	return from.table.identifiedBy(len(keys))
 }
 
 // columnOf は、列のメソッドを除いた e の表と列を返します。ALL なら列は nil で、DAO の列でなければ表も nil です。
@@ -164,8 +164,8 @@ func (c *checker) finishLeftJoin(name *ast.Ident) {
 	if len(c.op.left) == 0 {
 		return
 	}
-	if name.Name != scanMethod {
-		c.report(name.Pos(), ruleLeftJoin, "LeftJoin のある操作を、Scan のほかで終えている")
+	if name.Name != scanMethod || slices.Contains(c.op.steps, "Clauses") {
+		c.report(name.Pos(), ruleLeftJoin, "LeftJoin のある操作を、Scan のほかで終えているか、行のロックと一緒に使っている")
 	}
 	for _, u := range c.op.used {
 		if slices.Contains(c.op.left, u.name) && slices.ContainsFunc(c.op.filters, func(e ast.Expr) bool { return within(u.at, e) }) {
