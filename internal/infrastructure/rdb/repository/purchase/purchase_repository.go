@@ -251,7 +251,7 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 func groupPurchaseDetails(rows []*model.PurchaseDetail) (map[uuid.UUID][]purchase.PurchaseDetail, error) {
 	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail)
 	for _, row := range rows {
-		detail, err := toPurchaseDetail(row)
+		detail, err := rowToPurchaseDetail(row)
 		if err != nil {
 			return nil, err
 		}
@@ -306,8 +306,8 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 	}, nil
 }
 
-// toPurchaseDetail は、明細行 1 件を購入明細の値オブジェクトへ変換します。単価は価格スケール（ドル decimal）です。
-func toPurchaseDetail(d *model.PurchaseDetail) (purchase.PurchaseDetail, error) {
+// rowToPurchaseDetail は、明細行 1 件を購入明細の値オブジェクトへ変換します。単価は価格スケール（ドル decimal）です。
+func rowToPurchaseDetail(d *model.PurchaseDetail) (purchase.PurchaseDetail, error) {
 	unitPrice, err := money.NewPrice(d.UnitPrice)
 	if err != nil {
 		return purchase.PurchaseDetail{}, pgerror.NormalizeReconstructError(err)
@@ -319,10 +319,10 @@ func toPurchaseDetail(d *model.PurchaseDetail) (purchase.PurchaseDetail, error) 
 	}), nil
 }
 
-func toPurchaseDetails(rows []*model.PurchaseDetail) ([]purchase.PurchaseDetail, error) {
+func rowsToPurchaseDetails(rows []*model.PurchaseDetail) ([]purchase.PurchaseDetail, error) {
 	details := make([]purchase.PurchaseDetail, len(rows))
 	for i, row := range rows {
-		detail, err := toPurchaseDetail(row)
+		detail, err := rowToPurchaseDetail(row)
 		if err != nil {
 			return nil, err
 		}
@@ -348,7 +348,7 @@ func (r *repository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID)
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return toStatuses(rows)
+	return rowsToStatuses(rows)
 }
 
 // FindUserIDsWithPurchases は、与えたユーザー ID のうち、購入を 1 件以上持つものを重複なく返します。
@@ -399,7 +399,7 @@ func (r *repository) findDetails(ctx context.Context, id uuid.UUID) ([]purchase.
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return toPurchaseDetails(rows)
+	return rowsToPurchaseDetails(rows)
 }
 
 func rowToPurchase(row joinedPurchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {
@@ -427,7 +427,7 @@ func rowToPurchase(row joinedPurchase, details []purchase.PurchaseDetail) (*purc
 	return entity, nil
 }
 
-func toStatuses(rows []*model.PurchaseStatus) ([]purchase.Status, error) {
+func rowsToStatuses(rows []*model.PurchaseStatus) ([]purchase.Status, error) {
 	statuses := make([]purchase.Status, len(rows))
 	for i, row := range rows {
 		status, err := purchase.NewStatus(int(row.Code))

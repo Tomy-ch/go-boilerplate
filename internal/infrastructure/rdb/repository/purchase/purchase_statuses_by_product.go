@@ -30,5 +30,5 @@ func (r *repository) FindStatusesByProductID(ctx context.Context, productID uuid
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return toStatuses(rows)
+	return rowsToStatuses(rows)
 }

@@ -15,6 +15,7 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +27,10 @@ const (
 	unassignedStatusCode = 98
 	// lockNotAvailable は、NOWAIT で行のロックを取れなかったときの PostgreSQL のエラーコードです。
 	lockNotAvailable = "55P03"
+	bystanderID      = "ee000000-0000-4000-8000-0000000000dd"
+
+	tryPurchaseLockSQL = "SELECT id FROM purchases WHERE id = $1 FOR UPDATE NOWAIT"
+	tryDetailLockSQL   = "SELECT id FROM purchase_details WHERE id = $1 FOR UPDATE NOWAIT"
 )
 
 type (
@@ -59,6 +64,9 @@ type (
 		PaidAt, CanceledAt, ShippedAt, DeliveredAt *time.Time
 	}
 )
+
+// errRollbackTx は、成功した tx をロールバックさせるための番兵です。
+var errRollbackTx = xerrors.New("rollback tx")
 
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 	t.Helper()
@@ -200,7 +208,9 @@ func snapshotPurchase(p *domainpurchase.Purchase) purchaseSnapshot {
 	}
 }
 
-func newTransitioned(t *testing.T, id uuid.UUID, status domainpurchase.Status, at time.Time) *domainpurchase.Purchase {
+func newTransitioned(
+	t *testing.T, id uuid.UUID, status domainpurchase.Status, at time.Time, quantity int,
+) *domainpurchase.Purchase {
 	t.Helper()
 	attrs := domainpurchase.Attributes{
 		Code:       "transitioned",
@@ -208,7 +218,7 @@ func newTransitioned(t *testing.T, id uuid.UUID, status domainpurchase.Status, a
 		StatusID:   mustParse(t, seedUnprocessedSID),
 		StatusCode: status.Code(),
 		Details: []domainpurchase.PurchaseDetail{newDomainDetail(t, storedDetail{
-			ID: mustParse(t, "ed000000-0000-4000-8000-0000000000ff"), ProductID: mustParse(t, shippableProductIDs[0]), Quantity: 1, UnitPrice: "1",
+			ID: mustParse(t, "ed000000-0000-4000-8000-0000000000ff"), ProductID: mustParse(t, shippableProductIDs[0]), Quantity: quantity, UnitPrice: "1",
 		})},
 		OrderedAt: at,
 		PaidAt:    ptr.To(at.Add(time.Hour)),
@@ -262,14 +272,47 @@ func newStoredDetails(t *testing.T, seq string) (storedDetail, storedDetail) {
 // 並列のサブテストでは、testkit.HoldSuiteSerialization をサブテストの t で先に取ってから呼びます。
 func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUID, p storedPurchase, details ...storedDetail) {
 	t.Helper()
-	ctx := context.Background()
+	require.NoError(t, newTxManager(t, db).Do(context.Background(), func(ctx context.Context) error {
+		insertStoredPurchase(ctx, t, driver.New(ctx, db), id, p, details...)
+		return nil
+	}))
+	// 確定した後に登録する。先に登録すると、ID が重なって挿入に失敗したときに、元からある行を消してしまう。
 	t.Cleanup(func() {
+		ctx := context.Background()
 		_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM purchase_details WHERE purchase_id = $1", id)
 		require.NoError(t, err)
 		_, err = driver.New(ctx, db).Exec(ctx, "DELETE FROM purchases WHERE id = $1", id)
 		require.NoError(t, err)
 	})
-	insertStoredPurchase(ctx, t, driver.New(ctx, db), id, p, details...)
+}
+
+// callWithDetailsLocked は、明細の表を別の tx がロックしている間に、fn を短いロック待ちの tx で動かし、その結果を返します。
+func callWithDetailsLocked(t *testing.T, db driver.DatabaseDriver, fn func(ctx context.Context) error) error {
+	t.Helper()
+	txm, parent := newTxManager(t, db), t.Context()
+	var got error
+	require.NoError(t, txm.Do(parent, func(holder context.Context) error {
+		if _, err := driver.New(holder, db).Exec(holder, "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		// holder を渡すと、ロックしている tx の中で動いて待たないため、親の ctx から始める。
+		got = txm.Do(parent, func(ctx context.Context) error {
+			if _, err := driver.New(ctx, db).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
+				return err
+			}
+			return fn(ctx)
+		})
+		return nil
+	}))
+	return got
+}
+
+// insertBystander は、更新の対象でない購入を挿入し、挿入した値を返します。
+func insertBystander(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) storedPurchase {
+	t.Helper()
+	p := newStoredPurchase(t, "bystander")
+	insertStoredPurchase(ctx, t, db, id, p)
+	return p
 }
 
 // tryLock は、ctx の tx の外の接続で、行ロックを待たずに取ります。

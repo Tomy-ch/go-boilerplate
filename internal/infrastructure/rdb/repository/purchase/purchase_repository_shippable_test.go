@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -120,6 +121,99 @@ func Test_repository_FindShippable(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("注文日時の順を購入IDの順より優先する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				insertShippableUser(ctx, t, drv, buyer)
+				insertShippablePurchase(ctx, t, drv, older, buyer, statusPaidID, base.Add(time.Hour), "eeeeeeee-3333-4000-8000-000000000041")
+				insertShippablePurchase(ctx, t, drv, newer, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000042")
+
+				got, err := repo.FindShippable(ctx, 10)
+
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, []uuid.UUID{mustParse(newer), mustParse(older)}, []uuid.UUID{got[0].ID(), got[1].ID()})
+			})
+		})
+
+		t.Run("支払い済みのcodeが別のマスタの行に付いていても、codeで絞り込む", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				unassignStatusCode(ctx, t, drv, purchase.StatusPaid.Code())
+				_, err := drv.Exec(ctx, "UPDATE purchase_statuses SET code = $1 WHERE id = $2", purchase.StatusPaid.Code(), seedUnprocessedSID)
+				require.NoError(t, err)
+				row := newStoredPurchase(t, "paid-elsewhere")
+				row.StatusID = mustParse(seedUnprocessedSID)
+				detail, _ := newStoredDetails(t, "9")
+				insertStoredPurchase(ctx, t, drv, mustParse(older), row, detail)
+				insertStoredPurchase(ctx, t, drv, mustParse(newer), newStoredPurchase(t, "paid-no-longer"))
+
+				got, err := repo.FindShippable(ctx, 10)
+
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(older), got[0].ID())
+			})
+		})
+
+		t.Run("上限で外れた購入の明細が壊れていても、影響を受けない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				detail, broken := newStoredDetails(t, "f")
+				broken.UnitPrice = "-1"
+				later := newStoredPurchase(t, "limit-broken")
+				later.OrderedAt = later.OrderedAt.Add(time.Minute)
+				insertStoredPurchase(ctx, t, drv, mustParse(older), newStoredPurchase(t, "limit-sound"), detail)
+				insertStoredPurchase(ctx, t, drv, mustParse(newer), later, broken)
+
+				got, err := repo.FindShippable(ctx, 1)
+
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(older), got[0].ID())
+			})
+		})
+
+		t.Run("購入が複数でも、明細は1回の問い合わせで読む", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
+
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				clearSeededPurchases(ctx, t, drv)
+				insertShippableUser(ctx, t, drv, buyer)
+				insertShippablePurchase(ctx, t, drv, older, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000051")
+				insertShippablePurchase(ctx, t, drv, newer, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000052")
+				queries = nil
+				got, err := observedRepo.FindShippable(ctx, 10)
+				if err != nil {
+					return err
+				}
+				assert.Len(t, got, 2)
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "purchase.find_shippable", Status: "success"},
+				{Name: "purchase.find_details_by_ids", Status: "success"},
+			}, queries)
+		})
 
 		t.Run("同じ購入をFindByIDとLockByCodeで読んでも全部の項目が同じになる", func(t *testing.T) {
 			t.Parallel()
@@ -234,10 +328,10 @@ func Test_repository_FindShippable(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				clearSeededPurchases(ctx, t, drv)
 				insertShippableUser(ctx, t, drv, buyer)
-				insertShippablePurchase(ctx, t, drv, older, buyer, statusPaidID, base,
-					"eeeeeeee-3333-4000-8000-000000000011")
 				insertShippablePurchase(ctx, t, drv, newer, buyer, statusPaidID, base,
 					"eeeeeeee-3333-4000-8000-000000000021")
+				insertShippablePurchase(ctx, t, drv, older, buyer, statusPaidID, base,
+					"eeeeeeee-3333-4000-8000-000000000011")
 
 				got, err := repo.FindShippable(ctx, 1)
 				require.NoError(t, err)
@@ -267,6 +361,40 @@ func Test_repository_FindShippable(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("対象の購入の明細の単価が負の場合、ErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				clearSeededPurchases(ctx, t, drv)
+				broken, _ := newStoredDetails(t, "0")
+				broken.UnitPrice = "-1"
+				insertStoredPurchase(ctx, t, drv, mustParse(older), newStoredPurchase(t, "shippable-negative"), broken)
+
+				got, err := repo.FindShippable(ctx, 10)
+
+				assert.Nil(t, got)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+			})
+		})
+
+		t.Run("明細の取得だけがロック待ちで失敗すると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			detail, _ := newStoredDetails(t, "4")
+			insertCommittedPurchase(t, testDB, mustParse("ea000000-0000-4000-8000-000000000009"), newStoredPurchase(t, "details-locked-4"), detail)
+
+			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+				_, err := repo.FindShippable(ctx, 10)
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
 			t.Parallel()

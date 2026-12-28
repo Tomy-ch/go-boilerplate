@@ -2,6 +2,7 @@ package purchase
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -106,7 +108,7 @@ func Test_repository_Create(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("クーポンを使った購入の全部の列を書き、日時はDBの時刻にする", func(t *testing.T) {
+		t.Run("クーポンを使った購入の全部の列を書き、日時はDBの時刻にし、在庫は変更しない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -134,6 +136,7 @@ func Test_repository_Create(t *testing.T) {
 					CouponID:       &couponID,
 					DiscountAmount: 1000,
 				}, readStoredPurchase(ctx, t, drv, entity.ID()))
+				assert.Equal(t, stock, countRows(ctx, t, drv, "SELECT quantity FROM products WHERE id = $1", productID))
 			})
 		})
 
@@ -213,9 +216,23 @@ func Test_repository_Create(t *testing.T) {
 			)
 			require.NoError(t, err)
 
-			err = newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error { return repo.Create(ctx, entity) })
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
+
+			err = newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				if cerr := observedRepo.Create(ctx, entity); cerr != nil {
+					return cerr
+				}
+				return errRollbackTx
+			})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "purchase.create", Status: "success"},
+				{Name: "purchase.create_detail", Status: "success"},
+				{Name: "purchase.create_detail", Status: "error", ErrorClass: "constraint"},
+			}, queries)
 			drv := driver.New(t.Context(), testDB)
 			assert.Zero(t, countRows(t.Context(), t, drv, "SELECT COUNT(*) FROM purchases WHERE id = $1", purchaseID))
 			assert.Zero(t, countRows(t.Context(), t, drv, "SELECT COUNT(*) FROM purchase_details WHERE purchase_id = $1", purchaseID))
@@ -261,6 +278,21 @@ func Test_repository_insertDetails(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("数量がint32の上限なら、その値で登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := mustParse(t, "ef000000-0000-4000-8000-000000000005")
+				entity := newTransitioned(t, id, domainpurchase.StatusPaid, time.Now(), math.MaxInt32)
+				insertPurchaseOnly(ctx, t, drv, entity)
+
+				require.NoError(t, repo.insertDetails(ctx, entity))
+
+				assert.Equal(t, math.MaxInt32, countRows(ctx, t, drv, "SELECT quantity FROM purchase_details WHERE purchase_id = $1", entity.ID()))
+			})
+		})
+
 		t.Run("集約が保持する明細を購入行へ紐づけて登録する", func(t *testing.T) {
 			t.Parallel()
 
@@ -298,6 +330,15 @@ func Test_repository_insertDetails(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("数量がint32に収まらない場合はErrOverflowを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := mustParse(t, "ef000000-0000-4000-8000-000000000006")
+			entity := newTransitioned(t, id, domainpurchase.StatusPaid, time.Now(), math.MaxInt32+1)
+
+			require.ErrorIs(t, repo.insertDetails(t.Context(), entity), safecast.ErrOverflow)
+		})
 
 		t.Run("購入行が存在しない明細は外部キー違反として返す", func(t *testing.T) {
 			t.Parallel()

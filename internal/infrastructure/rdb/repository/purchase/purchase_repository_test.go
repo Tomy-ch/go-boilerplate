@@ -9,6 +9,7 @@ import (
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -107,6 +108,23 @@ func Test_repository_FindByID(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("読み出した購入の行をロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			id := mustParse(t, "ea000000-0000-4000-8000-000000000007")
+			detail, _ := newStoredDetails(t, "d")
+			insertCommittedPurchase(t, testDB, id, newStoredPurchase(t, "find-unlocked"), detail)
+
+			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+				if _, err := repo.FindByID(ctx, id); err != nil {
+					return err
+				}
+				return tryLock(ctx, testDB, tryPurchaseLockSQL, id)
+			}))
+		})
+
 		t.Run("購入と明細を取得し集約へ再構築する", func(t *testing.T) {
 			t.Parallel()
 
@@ -129,6 +147,36 @@ func Test_repository_FindByID(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.FindByID(ctx, mustParse(t, "ef000000-0000-4000-8000-000000000007"))
+
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("明細の取得だけがロック待ちで失敗すると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			id := mustParse(t, "ea000000-0000-4000-8000-000000000004")
+			detail, _ := newStoredDetails(t, "a")
+			insertCommittedPurchase(t, testDB, id, newStoredPurchase(t, "details-locked-1"), detail)
+
+			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+				_, err := repo.FindByID(ctx, id)
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
 
 		t.Run("存在しないIDの場合はNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
@@ -321,6 +369,36 @@ func Test_repository_FindDetailByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.FindDetailByID(ctx, mustParse(t, "ef000000-0000-4000-8000-000000000007"))
+
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("明細の取得だけがロック待ちで失敗すると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			id := mustParse(t, "ea000000-0000-4000-8000-000000000005")
+			detail, _ := newStoredDetails(t, "b")
+			insertCommittedPurchase(t, testDB, id, newStoredPurchase(t, "details-locked-2"), detail)
+
+			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+				_, err := repo.FindDetailByID(ctx, id)
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
+
 		t.Run("存在しないIDの場合はNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -376,7 +454,7 @@ func Test_repository_LockByCode(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("購入の行だけを確定までロックし、状態のマスタの行はロックしない", func(t *testing.T) {
+		t.Run("購入の行だけを確定までロックし、明細と状態のマスタとほかの購入の行はロックしない", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
@@ -385,6 +463,8 @@ func Test_repository_LockByCode(t *testing.T) {
 			row := newStoredPurchase(t, "lock-held")
 			first, _ := newStoredDetails(t, "3")
 			insertCommittedPurchase(t, testDB, id, row, first)
+			otherID := mustParse(t, "ea000000-0000-4000-8000-000000000008")
+			insertCommittedPurchase(t, testDB, otherID, newStoredPurchase(t, "lock-other"))
 
 			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
 				if _, err := repo.LockByCode(ctx, row.Code); err != nil {
@@ -395,10 +475,12 @@ func Test_repository_LockByCode(t *testing.T) {
 				var pgErr *pgconn.PgError
 				require.ErrorAs(t, err, &pgErr)
 				assert.Equal(t, lockNotAvailable, pgErr.Code)
+				require.NoError(t, tryLock(ctx, testDB, tryDetailLockSQL, first.ID))
+				require.NoError(t, tryLock(ctx, testDB, tryPurchaseLockSQL, otherID))
 				return tryLock(ctx, testDB, "SELECT id FROM purchase_statuses WHERE id = $1 FOR UPDATE NOWAIT", row.StatusID)
 			}))
 
-			require.NoError(t, tryLock(t.Context(), testDB, "SELECT id FROM purchases WHERE id = $1 FOR UPDATE NOWAIT", id))
+			require.NoError(t, tryLock(t.Context(), testDB, tryPurchaseLockSQL, id))
 		})
 
 		t.Run("未処理購入を行ロックし再構築する（PaidAtはnil）", func(t *testing.T) {
@@ -439,6 +521,35 @@ func Test_repository_LockByCode(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.LockByCode(ctx, "canceled")
+
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("明細の取得だけがロック待ちで失敗すると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			detail, _ := newStoredDetails(t, "c")
+			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000006"), newStoredPurchase(t, "details-locked-3"), detail)
+
+			err := callWithDetailsLocked(t, testDB, func(ctx context.Context) error {
+				_, err := repo.LockByCode(ctx, "details-locked-3")
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
+
 		t.Run("DB行がドメイン不変条件に違反する場合はErrInternalへ正規化する", func(t *testing.T) {
 			t.Parallel()
 
@@ -477,31 +588,37 @@ func Test_repository_UpdatePaid(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("支払い済みへの更新は状態とPaidAtと更新日時だけを変え、ほかの列は変えない", func(t *testing.T) {
+		t.Run("支払い済みへの更新は状態とPaidAtと更新日時だけを変え、ほかの列とほかの購入は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				id := mustParse(t, "ee000000-0000-4000-8000-000000000000")
 				want := newFullStoredPurchase(ctx, t, drv, id)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
 				at := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
 
-				require.NoError(t, repo.UpdatePaid(ctx, newTransitioned(t, id, domainpurchase.StatusPaid, at)))
+				require.NoError(t, repo.UpdatePaid(ctx, newTransitioned(t, id, domainpurchase.StatusPaid, at, 1)))
 
 				want.StatusID = mustParse(t, seedPaidSID)
 				want.PaidAt = ptr.To(at.Add(1 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, drv)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, drv, id))
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
-		t.Run("対象の購入が無くてもエラーにしない", func(t *testing.T) {
+		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusPaid, time.Now())
+				drv := driver.New(ctx, testDB)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
+				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusPaid, time.Now(), 1)
 
 				require.NoError(t, repo.UpdatePaid(ctx, missing))
+
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
@@ -534,6 +651,17 @@ func Test_repository_UpdatePaid(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusPaid, time.Now(), 1)
+
+			require.ErrorIs(t, repo.UpdatePaid(ctx, target), apperror.ErrCanceled)
+		})
+
 		t.Run("状態のcodeをマスタから引けない場合はErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -543,7 +671,7 @@ func Test_repository_UpdatePaid(t *testing.T) {
 				newFullStoredPurchase(ctx, t, drv, id)
 				unassignStatusCode(ctx, t, drv, domainpurchase.StatusPaid.Code())
 
-				err := repo.UpdatePaid(ctx, newTransitioned(t, id, domainpurchase.StatusPaid, time.Now()))
+				err := repo.UpdatePaid(ctx, newTransitioned(t, id, domainpurchase.StatusPaid, time.Now(), 1))
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
@@ -564,31 +692,37 @@ func Test_repository_UpdateShipped(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("発送済みへの更新は状態とShippedAtと更新日時だけを変え、ほかの列は変えない", func(t *testing.T) {
+		t.Run("発送済みへの更新は状態とShippedAtと更新日時だけを変え、ほかの列とほかの購入は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				id := mustParse(t, "ee000000-0000-4000-8000-000000000001")
 				want := newFullStoredPurchase(ctx, t, drv, id)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
 				at := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
 
-				require.NoError(t, repo.UpdateShipped(ctx, newTransitioned(t, id, domainpurchase.StatusShipped, at)))
+				require.NoError(t, repo.UpdateShipped(ctx, newTransitioned(t, id, domainpurchase.StatusShipped, at, 1)))
 
 				want.StatusID = mustParse(t, statusShippedID)
 				want.ShippedAt = ptr.To(at.Add(3 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, drv)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, drv, id))
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
-		t.Run("対象の購入が無くてもエラーにしない", func(t *testing.T) {
+		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusShipped, time.Now())
+				drv := driver.New(ctx, testDB)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
+				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusShipped, time.Now(), 1)
 
 				require.NoError(t, repo.UpdateShipped(ctx, missing))
+
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
@@ -655,6 +789,17 @@ func Test_repository_UpdateShipped(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusShipped, time.Now(), 1)
+
+			require.ErrorIs(t, repo.UpdateShipped(ctx, target), apperror.ErrCanceled)
+		})
+
 		t.Run("状態のcodeをマスタから引けない場合はErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -664,7 +809,7 @@ func Test_repository_UpdateShipped(t *testing.T) {
 				newFullStoredPurchase(ctx, t, drv, id)
 				unassignStatusCode(ctx, t, drv, domainpurchase.StatusShipped.Code())
 
-				err := repo.UpdateShipped(ctx, newTransitioned(t, id, domainpurchase.StatusShipped, time.Now()))
+				err := repo.UpdateShipped(ctx, newTransitioned(t, id, domainpurchase.StatusShipped, time.Now(), 1))
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
@@ -729,31 +874,37 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("配達済みへの更新は状態とDeliveredAtと更新日時だけを変え、ほかの列は変えない", func(t *testing.T) {
+		t.Run("配達済みへの更新は状態とDeliveredAtと更新日時だけを変え、ほかの列とほかの購入は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				id := mustParse(t, "ee000000-0000-4000-8000-000000000002")
 				want := newFullStoredPurchase(ctx, t, drv, id)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
 				at := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
 
-				require.NoError(t, repo.UpdateDelivered(ctx, newTransitioned(t, id, domainpurchase.StatusDelivered, at)))
+				require.NoError(t, repo.UpdateDelivered(ctx, newTransitioned(t, id, domainpurchase.StatusDelivered, at, 1)))
 
 				want.StatusID = mustParse(t, seedDeliveredID)
 				want.DeliveredAt = ptr.To(at.Add(4 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, drv)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, drv, id))
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
-		t.Run("対象の購入が無くてもエラーにしない", func(t *testing.T) {
+		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusDelivered, time.Now())
+				drv := driver.New(ctx, testDB)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
+				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusDelivered, time.Now(), 1)
 
 				require.NoError(t, repo.UpdateDelivered(ctx, missing))
+
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
@@ -810,6 +961,17 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			target := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusDelivered, time.Now(), 1)
+
+			require.ErrorIs(t, repo.UpdateDelivered(ctx, target), apperror.ErrCanceled)
+		})
+
 		t.Run("状態のcodeをマスタから引けない場合はErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -819,7 +981,7 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 				newFullStoredPurchase(ctx, t, drv, id)
 				unassignStatusCode(ctx, t, drv, domainpurchase.StatusDelivered.Code())
 
-				err := repo.UpdateDelivered(ctx, newTransitioned(t, id, domainpurchase.StatusDelivered, time.Now()))
+				err := repo.UpdateDelivered(ctx, newTransitioned(t, id, domainpurchase.StatusDelivered, time.Now(), 1))
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
@@ -864,40 +1026,46 @@ func Test_repository_UpdateCancelled(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キャンセルへの更新は状態とCanceledAtと更新日時だけを変え、ほかの列は変えない", func(t *testing.T) {
+		t.Run("キャンセルへの更新は状態とCanceledAtと更新日時だけを変え、ほかの列とほかの購入は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				id := mustParse(t, "ee000000-0000-4000-8000-000000000003")
 				want := newFullStoredPurchase(ctx, t, drv, id)
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
 				at := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
 
-				require.NoError(t, repo.UpdateCancelled(ctx, newTransitioned(t, id, domainpurchase.StatusCanceled, at)))
+				require.NoError(t, repo.UpdateCancelled(ctx, newTransitioned(t, id, domainpurchase.StatusCanceled, at, 1)))
 
 				want.StatusID = mustParse(t, seedCanceledID)
 				want.CanceledAt = ptr.To(at.Add(2 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, drv)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, drv, id))
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
 			})
 		})
 
-		t.Run("対象の購入が無くてもエラーにしない", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusCanceled, time.Now())
-
-				require.NoError(t, repo.UpdateCancelled(ctx, missing))
-			})
-		})
-
-		t.Run("status_idをキャンセルへ更新しcanceled_atをセットする", func(t *testing.T) {
+		t.Run("対象の購入が無くてもエラーにせず、ほかの購入を変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
-				_, purchaseCode, _ := insertPurchaseWithDetail(ctx, t, drv, "f6000000-0000-4000-8000-000000000001")
+				bystander := insertBystander(ctx, t, drv, mustParse(t, bystanderID))
+				missing := newTransitioned(t, mustParse(t, "ee000000-0000-4000-8000-0000000000ee"), domainpurchase.StatusCanceled, time.Now(), 1)
+
+				require.NoError(t, repo.UpdateCancelled(ctx, missing))
+
+				assert.Equal(t, bystander, readStoredPurchase(ctx, t, drv, mustParse(t, bystanderID)))
+			})
+		})
+
+		t.Run("status_idをキャンセルへ更新しcanceled_atをセットし在庫は変更しない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				_, purchaseCode, productID := insertPurchaseWithDetail(ctx, t, drv, "f6000000-0000-4000-8000-000000000001")
 
 				locked, err := repo.LockByCode(ctx, purchaseCode)
 				require.NoError(t, err)
@@ -911,6 +1079,7 @@ func Test_repository_UpdateCancelled(t *testing.T) {
 				assert.Equal(t, domainpurchase.StatusCanceled.Code(), reread.StatusCode())
 				require.NotNil(t, reread.CanceledAt())
 				assert.Equal(t, now, reread.CanceledAt().UTC())
+				assert.Equal(t, 20, countRows(ctx, t, drv, "SELECT quantity FROM products WHERE id = $1", productID))
 			})
 		})
 	})
@@ -927,7 +1096,7 @@ func Test_repository_UpdateCancelled(t *testing.T) {
 				newFullStoredPurchase(ctx, t, drv, id)
 				unassignStatusCode(ctx, t, drv, domainpurchase.StatusCanceled.Code())
 
-				err := repo.UpdateCancelled(ctx, newTransitioned(t, id, domainpurchase.StatusCanceled, time.Now()))
+				err := repo.UpdateCancelled(ctx, newTransitioned(t, id, domainpurchase.StatusCanceled, time.Now(), 1))
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
@@ -1131,7 +1300,7 @@ func Test_repository_findDetails(t *testing.T) {
 	})
 }
 
-func Test_toPurchaseDetails(t *testing.T) {
+func Test_rowsToPurchaseDetails(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1151,7 +1320,7 @@ func Test_toPurchaseDetails(t *testing.T) {
 				},
 			}
 
-			details, err := toPurchaseDetails(rows)
+			details, err := rowsToPurchaseDetails(rows)
 			require.NoError(t, err)
 			require.Len(t, details, 1)
 			// 明細 ID と商品 ID は同じ uuid.UUID なので、取り違えを検出できるよう両方を固定する。
@@ -1177,7 +1346,7 @@ func Test_toPurchaseDetails(t *testing.T) {
 				},
 			}
 
-			_, err := toPurchaseDetails(rows)
+			_, err := rowsToPurchaseDetails(rows)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})

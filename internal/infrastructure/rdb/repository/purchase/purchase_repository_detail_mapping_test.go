@@ -29,7 +29,7 @@ func newDetailRow(t *testing.T, salt string, purchaseID uuid.UUID, unitPrice dec
 	}
 }
 
-func Test_toPurchaseDetail(t *testing.T) {
+func Test_rowToPurchaseDetail(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -41,7 +41,7 @@ func Test_toPurchaseDetail(t *testing.T) {
 			purchaseID := uuidtestkit.NewTestFromSalt(t, "map_purchase")
 			row := newDetailRow(t, "map_detail", purchaseID, decimaltestkit.MustParse(t, "19.99"))
 
-			actual, err := toPurchaseDetail(row)
+			actual, err := rowToPurchaseDetail(row)
 			require.NoError(t, err)
 
 			assert.Equal(t, row.ID, actual.ID())
@@ -60,7 +60,7 @@ func Test_toPurchaseDetail(t *testing.T) {
 			purchaseID := uuidtestkit.NewTestFromSalt(t, "map_invalid_purchase")
 			row := newDetailRow(t, "map_invalid", purchaseID, decimaltestkit.MustParse(t, "-1"))
 
-			_, err := toPurchaseDetail(row)
+			_, err := rowToPurchaseDetail(row)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})
@@ -232,7 +232,7 @@ func Test_rowToPurchase(t *testing.T) {
 	})
 }
 
-func Test_toStatuses(t *testing.T) {
+func Test_rowsToStatuses(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -241,7 +241,7 @@ func Test_toStatuses(t *testing.T) {
 		t.Run("取得順のままドメインの値へ写す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := toStatuses([]*model.PurchaseStatus{{Code: 8}, {Code: 1}})
+			got, err := rowsToStatuses([]*model.PurchaseStatus{{Code: 8}, {Code: 1}})
 
 			require.NoError(t, err)
 			assert.Equal(t, []purchase.Status{purchase.StatusShipped, purchase.StatusUnprocessed}, got)
@@ -250,7 +250,7 @@ func Test_toStatuses(t *testing.T) {
 		t.Run("行が無ければnilでない空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := toStatuses(nil)
+			got, err := rowsToStatuses(nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, []purchase.Status{}, got)
@@ -263,7 +263,7 @@ func Test_toStatuses(t *testing.T) {
 		t.Run("ドメインの知らないcodeはErrInvalidStatusIDを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := toStatuses([]*model.PurchaseStatus{{Code: 1}, {Code: unknownStatusCode}})
+			got, err := rowsToStatuses([]*model.PurchaseStatus{{Code: 1}, {Code: unknownStatusCode}})
 
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, purchase.ErrInvalidStatusID)
@@ -300,6 +300,15 @@ func Test_checkLimit(t *testing.T) {
 			cancel()
 
 			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
+		})
+
+		t.Run("負数でもctxが期限切れならErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			defer cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrUnavailable)
 		})
 	})
 }
