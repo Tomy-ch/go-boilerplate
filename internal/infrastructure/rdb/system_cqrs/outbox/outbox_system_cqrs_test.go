@@ -494,13 +494,6 @@ func Test_store_ClaimPending(t *testing.T) {
 			})
 			assert.Empty(t, queries)
 		})
-
-		t.Run("limit が負でも、キャンセル済みコンテキストなら ErrCanceled を返す", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := s.ClaimPending(canceledContext(t), outboxbndry.ChannelHTTP, -1)
-			require.ErrorIs(t, err, apperror.ErrCanceled)
-		})
 	})
 }
 
@@ -1250,13 +1243,6 @@ func Test_store_DeletePublished(t *testing.T) {
 			})
 			assert.Empty(t, queries)
 		})
-
-		t.Run("limit が負でも、キャンセル済みコンテキストなら ErrCanceled を返す", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := s.DeletePublished(canceledContext(t), time.Now(), -1)
-			require.ErrorIs(t, err, apperror.ErrCanceled)
-		})
 	})
 }
 
@@ -1815,6 +1801,37 @@ func Test_store_ClaimPending_otherStreams(t *testing.T) {
 			require.NoError(t, s.MarkFailed(ctx, waiting.ID, "boom", time.Now().Add(time.Hour)))
 
 			assert.Equal(t, []uuid.UUID{next.MessageID}, claimInTx(t.Context(), t, s, txm))
+		})
+	})
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(canceledContext(t), -1), apperror.ErrCanceled)
 		})
 	})
 }
