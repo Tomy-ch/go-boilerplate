@@ -40,6 +40,7 @@ The following exist as supporting components.
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
+|daoexpr|Conditions the DAO lacks, as functions with typed columns and values|
 |like|Escaping and patterns for LIKE / ILIKE searches|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
@@ -53,7 +54,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `daoexpr/` for conditions the DAO lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -176,6 +177,15 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
+
+### Conditions the DAO lacks
+
+`daoexpr` writes such a condition once, as a function that takes a typed column and typed values, never SQL text.
+Use it before you write fixed SQL.
+
+|Function|Condition|
+|---|---|
+|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`, with the patterns sent as one argument. No row matches an empty list|
 
 ### Fixed SQL
 

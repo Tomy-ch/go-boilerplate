@@ -40,6 +40,7 @@ flowchart TB
 |---|---|
 |sqlc|SQL から生成された型安全なクエリ実行コード|
 |dao|表から生成した GORM Gen の model と DAO|
+|daoexpr|DAO に無い条件。列と値の型を決めた関数で提供する|
 |like|LIKE / ILIKE 検索のエスケープとパターン|
 |pgerror|PostgreSQL エラー → アプリケーションエラー変換|
 |metrics|コネクションプール統計とクエリ duration / error の Prometheus メトリクス|
@@ -53,7 +54,7 @@ flowchart TB
 無い区分（またはその逆）は、誰も決めていない区分だからである。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`daoexpr/` は DAO に無い条件、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -169,6 +170,15 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
+
+### DAO に無い条件
+
+`daoexpr` は、DAO に無い条件を 1 か所にまとめて書きます。型の決まった列と値を受け取る関数で、SQL の文字列は受け取りません。
+固定の SQL を書く前に、こちらを使います。
+
+|関数|条件|
+|---|---|
+|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。patterns は 1 つの引数として送る。空の並びには、どの行も一致しない|
 
 ### 固定の SQL
 
