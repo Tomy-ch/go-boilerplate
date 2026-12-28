@@ -4,30 +4,42 @@ package product
 import (
 	"context"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
-type repository struct {
-	db     driver.DatabaseDriver
-	tracer observability.LayerTracer
-}
+type (
+	repository struct {
+		db     driver.DatabaseDriver
+		tracer observability.LayerTracer
+	}
 
-// productRow は、商品行と固定参照マスタ JOIN で解決したステータス名・カテゴリ名をまとめた変換元です。
-type productRow struct {
-	p            gen.Products
-	statusName   string
-	categoryName string
-}
+	// productRow は、商品行と固定参照マスタ JOIN で解決したステータス名・カテゴリ名をまとめた変換元です。
+	productRow struct {
+		model.Product
+
+		StatusName   string `gorm:"column:status_name"`
+		CategoryName string `gorm:"column:category_name"`
+	}
+
+	productCounts struct {
+		TotalCount     int64 `gorm:"column:total_count"`
+		PublishedCount int64 `gorm:"column:published_count"`
+	}
+)
 
 // New は、product.Repository の RDB 実装を生成して返します。
 func New(
@@ -50,7 +62,7 @@ func (r *repository) FindPublishedList(ctx context.Context, params product.ListP
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	page := searchPage{ascending: params.Ascending, afterAt: params.AfterPublishedAt, afterID: params.AfterID}
-	var rows []searchedProduct
+	var rows []productRow
 	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_list")).
 		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
 		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
@@ -67,7 +79,7 @@ func (r *repository) FindPublishedList(ctx context.Context, params product.ListP
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, toProductRows(rows, searchedProduct.toRow))
+	return r.buildProducts(ctx, rows)
 }
 
 func (r *repository) CountPublished(ctx context.Context, filter product.SearchFilter) (int64, error) {
@@ -110,7 +122,7 @@ func (r *repository) FindAllList(ctx context.Context, params product.AllListPara
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	page := searchPage{ascending: params.Ascending, afterAt: params.AfterCreatedAt, afterID: params.AfterID}
-	var rows []searchedProduct
+	var rows []productRow
 	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_list")).
 		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
 		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
@@ -126,7 +138,7 @@ func (r *repository) FindAllList(ctx context.Context, params product.AllListPara
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, toProductRows(rows, searchedProduct.toRow))
+	return r.buildProducts(ctx, rows)
 }
 
 func (r *repository) CountAll(ctx context.Context, filter product.SearchFilter) (int64, error) {
@@ -161,89 +173,116 @@ func (r *repository) FindAllLowStock(ctx context.Context, limit int32) (product.
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.ListLowStockProducts(ctx, limit)
+	if err := checkLimit(ctx, limit); err != nil {
+		return nil, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []productRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_low_stock")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.StockWarningThreshold.IsNotNull(), q.Product.Quantity.LteCol(q.Product.StockWarningThreshold)).
+		Order(q.Product.Quantity, q.Product.ID).
+		Limit(int(limit)).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListLowStockProductsRow) productRow {
-		return productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName}
-	}))
+	return r.buildProducts(ctx, rows)
 }
 
-// FindPublishedByID は、published_at 非 NULL を条件に取得し、0 行は NotFound へ正規化します。
 func (r *repository) FindPublishedByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.GetPublishedProductByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []productRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_by_id")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.ID.Eq(id), q.Product.PublishedAt.IsNotNull()).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProduct(ctx, productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName})
+	return r.buildSingle(ctx, rows)
 }
 
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.GetProductByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []productRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_id")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.ID.Eq(id)).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProduct(ctx, productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName})
+	return r.buildSingle(ctx, rows)
 }
 
 func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Products, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.ListProductsByIDs(ctx, ids)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []productRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_ids")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.ID.In(ids...)).
+		Order(q.Product.ID).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListProductsByIDsRow) productRow {
-		return productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName}
-	}))
+	return r.buildProducts(ctx, rows)
 }
 
-// LockByID は、更新のため ID から公開状態を問わない単一商品を悲観ロックして取得します。
-// 未存在は NotFound を返します。
 func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.GetProductByIDForUpdate(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []productRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_id")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "products"}}).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProduct(ctx, productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName})
+	return r.buildSingle(ctx, rows)
 }
 
-// LockByIDs は、更新のため ID の集合から公開状態を問わない商品群を ID 昇順に悲観ロックして取得します。
-// 不存在の ID は結果に現れないため、要素数は ids より少なくなり得ます。
 func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (product.Products, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.ListProductsByIDsForUpdate(ctx, ids)
+	var rows []productRow
+	err := driver.Gorm(driver.WithQueryName(ctx, "product.lock_by_ids"), r.db).Raw(lockProductsByIDsSQL, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListProductsByIDsForUpdateRow) productRow {
-		return productRow{p: row.Products, statusName: row.StatusName, categoryName: row.CategoryName}
-	}))
+	return r.buildProducts(ctx, rows)
 }
 
 func (r *repository) UpdateStock(ctx context.Context, p *product.Product) (int, error) {
@@ -259,22 +298,26 @@ func (r *repository) UpdateStock(ctx context.Context, p *product.Product) (int, 
 		return 0, xerrors.Wrap(err, "invalid product version")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	lockVersion, err := db.UpdateProductStock(ctx, &gen.UpdateProductStockParams{
-		Quantity:       quantity,
-		ID:             p.ID(),
-		CurrentVersion: currentVersion,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var updated model.Product
+	result, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.update_stock")).
+		Returning(&updated, "lock_version").
+		Where(q.Product.ID.Eq(p.ID()), q.Product.LockVersion.Eq(currentVersion)).
+		UpdateSimple(
+			q.Product.Quantity.Value(quantity),
+			q.Product.LockVersion.Add(1),
+			q.Product.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
 	if err != nil {
-		// ロックなしで呼ばれた場合の二重防御です。到達しないからと外してはなりません
-		// （詳細: docs/spec/domain/product.md の Product.UpdateStock）。
-		if pgerror.IsNoRows(err) {
-			return 0, xerrors.Wrap(product.ErrVersionConflict, "product was updated by another transaction")
-		}
 		return 0, pgerror.NormalizeError(err)
 	}
+	if result.RowsAffected == 0 {
+		// ロックなしで呼ばれた場合の二重防御です。到達しないからと外してはなりません
+		// （詳細: docs/spec/domain/product.md の Product.UpdateStock）。
+		return 0, xerrors.Wrap(product.ErrVersionConflict, "product was updated by another transaction")
+	}
 
-	return int(lockVersion), nil
+	return int(updated.LockVersion), nil
 }
 
 func (r *repository) Create(ctx context.Context, p *product.Product) error {
@@ -290,28 +333,29 @@ func (r *repository) Create(ctx context.Context, p *product.Product) error {
 		return xerrors.Wrap(err, "invalid product stockWarningThreshold")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	err = db.CreateProduct(ctx, &gen.CreateProductParams{
-		ID:                    p.ID(),
-		Name:                  p.Name(),
-		Description:           p.Description(),
-		Price:                 p.Price().Decimal(),
-		Quantity:              quantity,
-		StockWarningThreshold: stockWarningThreshold,
-		StatusID:              p.Status().ID(),
-		CategoryID:            p.Category().ID(),
-		PublishedAt:           p.PublishedAt(),
-		DiscontinuedAt:        p.DiscontinuedAt(),
-		CreatedAt:             p.CreatedAt(),
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err = q.Product.WithContext(driver.WithQueryName(ctx, "product.create")).
+		Omit(q.Product.LockVersion, q.Product.UpdatedAt).
+		Create(&model.Product{
+			ID:                    p.ID(),
+			Name:                  p.Name(),
+			Description:           p.Description(),
+			Price:                 p.Price().Decimal(),
+			Quantity:              quantity,
+			StockWarningThreshold: stockWarningThreshold,
+			StatusID:              p.Status().ID(),
+			CategoryID:            p.Category().ID(),
+			PublishedAt:           p.PublishedAt(),
+			DiscontinuedAt:        p.DiscontinuedAt(),
+			CreatedAt:             p.CreatedAt(),
+		})
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 
-	return r.insertImages(ctx, db, p)
+	return r.insertImages(ctx, p)
 }
 
-// Update は、バージョンを条件とする UPDATE と、画像の同期（syncImages）で構成します。
 func (r *repository) Update(ctx context.Context, p *product.Product) (int, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -329,20 +373,12 @@ func (r *repository) Update(ctx context.Context, p *product.Product) (int, error
 		return 0, xerrors.Wrap(err, "invalid product version")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	lockVersion, err := db.UpdateProduct(ctx, &gen.UpdateProductParams{
-		Name:                  p.Name(),
-		Description:           p.Description(),
-		Price:                 p.Price().Decimal(),
-		Quantity:              quantity,
-		StockWarningThreshold: stockWarningThreshold,
-		StatusID:              p.Status().ID(),
-		CategoryID:            p.Category().ID(),
-		PublishedAt:           p.PublishedAt(),
-		DiscontinuedAt:        p.DiscontinuedAt(),
-		ID:                    p.ID(),
-		CurrentVersion:        currentVersion,
-	})
+	var lockVersion int32
+	err = driver.Gorm(driver.WithQueryName(ctx, "product.update"), r.db).Raw(
+		updateProductSQL,
+		p.Name(), p.Description(), p.Price().Decimal(), quantity, stockWarningThreshold,
+		p.Status().ID(), p.Category().ID(), p.PublishedAt(), p.DiscontinuedAt(), p.ID(), currentVersion,
+	).Take(&lockVersion).Error
 	if err != nil {
 		// 対象行なしはリトライ対象と混同してはなりません
 		// （詳細: docs/spec/domain/product.md の Product.Update）。
@@ -352,7 +388,7 @@ func (r *repository) Update(ctx context.Context, p *product.Product) (int, error
 		return 0, pgerror.NormalizeError(err)
 	}
 
-	if err = r.syncImages(ctx, db, p); err != nil {
+	if err = r.syncImages(ctx, p); err != nil {
 		return 0, err
 	}
 
@@ -363,72 +399,84 @@ func (r *repository) Count(ctx context.Context) (product.Counts, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.CountProducts(ctx)
+	var counts productCounts
+	err := driver.Gorm(driver.WithQueryName(ctx, "product.count"), r.db).Raw(countProductsSQL).Take(&counts).Error
 	if err != nil {
 		return product.Counts{}, pgerror.NormalizeError(err)
 	}
 
-	return product.Counts{Total: row.TotalCount, Published: row.PublishedCount}, nil
+	return product.Counts{Total: counts.TotalCount, Published: counts.PublishedCount}, nil
 }
 
 // insertImages は、p が保持する画像を登録します。
-func (r *repository) insertImages(ctx context.Context, db *gen.Queries, p *product.Product) error {
-	for _, img := range p.Images() {
-		displaySort, err := safecast.IntToInt16(img.DisplaySort())
-		if err != nil {
-			return xerrors.Wrap(err, "invalid product image displaySort")
-		}
-
-		if err = db.CreateProductImage(ctx, &gen.CreateProductImageParams{
-			ID:          img.ID(),
-			ProductID:   p.ID(),
-			ImagePath:   img.ImagePath(),
-			DisplaySort: displaySort,
-		}); err != nil {
-			return pgerror.NormalizeError(err)
-		}
+func (r *repository) insertImages(ctx context.Context, p *product.Product) error {
+	rows, err := toImageRows(p)
+	if err != nil || len(rows) == 0 {
+		return err
 	}
 
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.create_images")).
+		Omit(q.ProductImage.DeletedAt, q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+		Create(rows...))
 }
 
 // syncImages は、商品が現在参照している画像を p が保持する集合へ一致させます。
 // 集合から外れた行を論理削除してから、まだ無い行を登録します。生存行の (product_id, display_sort) は部分
 // UNIQUE インデックスが一意に保つため、この順序でなければ表示順を使い回した登録が 23505 で失敗します。
-func (r *repository) syncImages(ctx context.Context, db *gen.Queries, p *product.Product) error {
+func (r *repository) syncImages(ctx context.Context, p *product.Product) error {
+	rows, err := toImageRows(p)
+	if err != nil {
+		return err
+	}
+	if err = r.removeImagesExcept(ctx, p.ID(), rows); err != nil || len(rows) == 0 {
+		return err
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.create_images_if_absent")).
+		Clauses(clause.OnConflict{OnConstraint: "product_images_id_primary", DoNothing: true}).
+		Omit(q.ProductImage.DeletedAt, q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+		Create(rows...))
+}
+
+func (r *repository) removeImagesExcept(ctx context.Context, id uuid.UUID, kept []*model.ProductImage) error {
+	keptIDs := make([]uuid.UUID, len(kept))
+	for i, img := range kept {
+		keptIDs[i] = img.ID
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	if len(keptIDs) > 0 {
+		_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.remove_images")).
+			Where(q.ProductImage.ProductID.Eq(id), q.ProductImage.DeletedAt.IsNull(), q.ProductImage.ID.NotIn(keptIDs...)).
+			UpdateSimple(
+				q.ProductImage.DeletedAt.SetCol(field.NewTime("", "").Now()),
+				q.ProductImage.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+			)
+		return pgerror.NormalizeError(err)
+	}
+
+	_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.remove_images")).
+		Where(q.ProductImage.ProductID.Eq(id), q.ProductImage.DeletedAt.IsNull()).
+		UpdateSimple(
+			q.ProductImage.DeletedAt.SetCol(field.NewTime("", "").Now()),
+			q.ProductImage.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+	return pgerror.NormalizeError(err)
+}
+
+func toImageRows(p *product.Product) ([]*model.ProductImage, error) {
 	images := p.Images()
-	ids := make([]uuid.UUID, len(images))
-	paths := make([]string, len(images))
-	displaySorts := make([]int16, len(images))
+	rows := make([]*model.ProductImage, len(images))
 	for i, img := range images {
 		displaySort, err := safecast.IntToInt16(img.DisplaySort())
 		if err != nil {
-			return xerrors.Wrap(err, "invalid product image displaySort")
+			return nil, xerrors.Wrap(err, "invalid product image displaySort")
 		}
-
-		ids[i] = img.ID()
-		paths[i] = img.ImagePath()
-		displaySorts[i] = displaySort
+		rows[i] = &model.ProductImage{ID: img.ID(), ProductID: p.ID(), ImagePath: img.ImagePath(), DisplaySort: displaySort}
 	}
-
-	if err := db.SoftDeleteProductImagesNotIn(ctx, &gen.SoftDeleteProductImagesNotInParams{
-		ProductID: p.ID(),
-		ImageIds:  ids,
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-
-	if err := db.CreateProductImagesIfAbsent(ctx, &gen.CreateProductImagesIfAbsentParams{
-		ProductID:    p.ID(),
-		Ids:          ids,
-		ImagePaths:   paths,
-		DisplaySorts: displaySorts,
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-
-	return nil
+	return rows, nil
 }
 
 // findImagesByProductIDs は、商品 ID ごとの画像を表示順の昇順で返します。
@@ -441,14 +489,16 @@ func (r *repository) findImagesByProductIDs(
 		return images, nil
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.ListProductImagesByProductIDs(ctx, ids)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.find_images")).
+		Where(q.ProductImage.ProductID.In(ids...), q.ProductImage.DeletedAt.IsNull()).
+		Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	for _, row := range rows {
-		img := row.ProductImages
+	for _, img := range rows {
 		images[img.ProductID] = append(images[img.ProductID], product.NewImage(img.ID, product.ImageAttributes{
 			ImagePath:   img.ImagePath,
 			DisplaySort: int(img.DisplaySort),
@@ -463,7 +513,7 @@ func (r *repository) findImagesByProductIDs(
 func (r *repository) buildProducts(ctx context.Context, rows []productRow) (product.Products, error) {
 	ids := make([]uuid.UUID, len(rows))
 	for i, row := range rows {
-		ids[i] = row.p.ID
+		ids[i] = row.ID
 	}
 	imagesByProductID, err := r.findImagesByProductIDs(ctx, ids)
 	if err != nil {
@@ -472,7 +522,7 @@ func (r *repository) buildProducts(ctx context.Context, rows []productRow) (prod
 
 	products := make(product.Products, len(rows))
 	for i, row := range rows {
-		p, perr := rowToProduct(row, imagesByProductID[row.p.ID])
+		p, perr := rowToProduct(row, imagesByProductID[row.ID])
 		if perr != nil {
 			return nil, perr
 		}
@@ -482,9 +532,11 @@ func (r *repository) buildProducts(ctx context.Context, rows []productRow) (prod
 	return products, nil
 }
 
-// buildProduct は、単一の商品行を画像込みのドメインエンティティへ変換します。
-func (r *repository) buildProduct(ctx context.Context, row productRow) (*product.Product, error) {
-	products, err := r.buildProducts(ctx, []productRow{row})
+func (r *repository) buildSingle(ctx context.Context, rows []productRow) (*product.Product, error) {
+	if len(rows) == 0 {
+		return nil, xerrors.Wrap(apperror.ErrNotFound, "product was not found")
+	}
+	products, err := r.buildProducts(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -494,42 +546,33 @@ func (r *repository) buildProduct(ctx context.Context, row productRow) (*product
 
 // rowToProduct は、商品行（マスタ JOIN 込み）と画像をドメインエンティティへ変換します。
 func rowToProduct(row productRow, images []product.Image) (*product.Product, error) {
-	price, err := money.NewPrice(row.p.Price)
+	price, err := money.NewPrice(row.Price)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
-	status, err := product.NewStatusRef(row.p.StatusID, row.statusName)
+	status, err := product.NewStatusRef(row.StatusID, row.StatusName)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
-	category, err := product.NewCategoryRef(row.p.CategoryID, row.categoryName)
+	category, err := product.NewCategoryRef(row.CategoryID, row.CategoryName)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
 
-	entity, err := product.Reconstruct(row.p.ID, product.Attributes{
-		Name:                  row.p.Name,
-		Description:           row.p.Description,
+	entity, err := product.Reconstruct(row.ID, product.Attributes{
+		Name:                  row.Name,
+		Description:           row.Description,
 		Price:                 price,
-		Quantity:              int(row.p.Quantity),
-		StockWarningThreshold: ptr.Map(row.p.StockWarningThreshold, func(v int32) int { return int(v) }),
+		Quantity:              int(row.Quantity),
+		StockWarningThreshold: ptr.Map(row.StockWarningThreshold, func(v int32) int { return int(v) }),
 		Status:                status,
 		Category:              category,
-		PublishedAt:           row.p.PublishedAt,
-		DiscontinuedAt:        row.p.DiscontinuedAt,
+		PublishedAt:           row.PublishedAt,
+		DiscontinuedAt:        row.DiscontinuedAt,
 		Images:                images,
-	}, int(row.p.LockVersion), row.p.CreatedAt)
+	}, int(row.LockVersion), row.CreatedAt)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
 	return entity, nil
-}
-
-// toProductRows は、クエリごとに異なる行型を共通の変換元へ揃えます。
-func toProductRows[T any](rows []T, extract func(T) productRow) []productRow {
-	converted := make([]productRow, len(rows))
-	for i, row := range rows {
-		converted[i] = extract(row)
-	}
-	return converted
 }

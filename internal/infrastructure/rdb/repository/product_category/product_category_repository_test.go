@@ -187,11 +187,17 @@ func Test_repository_FindByID(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
+				// seed では code と sort_key が同じ値なので、取り違えを見分けられるように変える。
+				_, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE product_categories SET sort_key = 98 WHERE id = $1", electronicsID)
+				require.NoError(t, err)
+
 				actual, err := repo.FindByID(ctx, electronicsID)
 				require.NoError(t, err)
 				require.NotNil(t, actual)
 				assert.Equal(t, electronicsID, actual.ID())
 				assert.Equal(t, "電子機器", actual.Name())
+				assert.Equal(t, 1, actual.Code())
+				assert.Equal(t, 98, actual.SortKey())
 			})
 		})
 	})
@@ -209,6 +215,19 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledを返し、NotFoundにしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			actual, err := repo.FindByID(ctx, uuidtestkit.NewTestFromSalt(t, "category_canceled"))
+
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
 		})
 	})
 }

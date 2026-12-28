@@ -5,9 +5,9 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/purchase/status"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
 )
@@ -33,8 +33,10 @@ func (r *repository) FindAll(ctx context.Context) (status.Statuses, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.GetPurchaseStatusDomainAll(ctx)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_status.find_all")).
+		Order(q.PurchaseStatus.SortKey).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}

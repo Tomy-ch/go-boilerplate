@@ -5,7 +5,11 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +56,21 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 				assert.Positive(t, res.Latency.Microseconds())
 				assert.NotZero(t, res.RespondedAt)
 			})
+		})
+
+		t.Run("1 つの文を、決まった名前で計測に残す", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+			observed := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+
+			require.NoError(t, observed.Do(context.Background(), func(ctx context.Context) error {
+				_, err := (&systemQuery{tracer: lt, db: db}).CheckDBHealth(ctx)
+				return err
+			}))
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "GetDBHealthCheck", Status: "success"}}, queries)
 		})
 	})
 
