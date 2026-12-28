@@ -245,7 +245,7 @@ func queuedCall(t *testing.T, f *bridgeFixture, queued func() error, whileQueued
 		<-first
 		<-second
 	}))
-	require.True(t, waited)
+	require.True(t, waited, "順番を待たなかった: %+v", got)
 	assert.Zero(t, f.sent.queued.Load())
 	return got
 }
@@ -257,6 +257,24 @@ func requireReleased(t *testing.T, f *bridgeFixture) {
 	require.True(t, f.finishes(func() { _ = f.conn.Close() }))
 	require.ErrorIs(t, f.conn.PingContext(context.Background()), sql.ErrConnDone)
 	require.Eventually(t, func() bool { return f.db.Stats().AcquiredConns() == 0 }, bridgeWait, 10*time.Millisecond)
+}
+
+func Test_closedConnError_Error(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, pgconn.ErrConnClosed.Error(), closedConnError{}.Error())
+}
+
+func Test_closedConnError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	require.ErrorIs(t, closedConnError{}, pgconn.ErrConnClosed)
+}
+
+func Test_closedConnError_SafeToRetry(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, pgconn.SafeToRetry(closedConnError{}))
 }
 
 func TestNewBridge(t *testing.T) {
