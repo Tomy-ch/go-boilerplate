@@ -30,7 +30,7 @@ const (
 )
 
 var (
-	errRollbackForTest = xerrors.New("rollback for test")
+	errRollbackForTest     = xerrors.New("rollback for test")
 	errSuiteAcquireTimeout = xerrors.New("テストの直列化の取得が時間切れになりました（トランザクションの開始か、advisory lock の待ち）")
 )
 
