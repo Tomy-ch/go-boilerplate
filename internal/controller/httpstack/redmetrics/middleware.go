@@ -27,7 +27,7 @@ func Middleware(rec Recorder) echo.MiddlewareFunc {
 			}
 
 			start := time.Now()
-			method := c.Request().Method
+			method := methodLabel(c.Request().Method)
 
 			defer server.RecordOnCompletion(res, func() {
 				if streampath.IsCommittedStream(res.Header()) {

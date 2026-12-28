@@ -220,7 +220,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 
 | 観点 | 配置 |
 | --- | --- |
-| auth 強制（ミドルウェア・priority 6） | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
+| auth 強制（ミドルウェア・priority 7） | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator 境界インタフェース | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
 | JWT 検証コア | `internal/infrastructure/auth/jwt/auth_jwt.go` |
 | JWKS 解決（`kid` lookup・TTL キャッシュ・refresh cooldown） | `internal/infrastructure/auth/jwt/jwks.go` |

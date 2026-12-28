@@ -299,7 +299,7 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 
 | Aspect | Location |
 | --- | --- |
-| Auth enforcement (middleware, priority 6) | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
+| Auth enforcement (middleware, priority 7) | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator boundary interface | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
 | JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` |
 | JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` |
