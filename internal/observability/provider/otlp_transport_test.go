@@ -70,54 +70,56 @@ func newExportServer(t *testing.T) (*httptest.Server, <-chan exportRequest) {
 	return server, received
 }
 
-type handshakeResult struct {
+// handshakeServer の clientHello と err は、done が閉じた後に読みます。
+type handshakeServer struct {
+	endpoint    string
+	caFile      string
+	done        chan struct{}
 	clientHello bool
 	err         error
 }
 
-type handshakeServer struct {
-	endpoint string
-	caFile   string
-	results  <-chan handshakeResult
-}
-
-// newHandshakeServer は、最初の TLS のハンドシェイクの結果を渡してから、onResult を呼ぶ受信口です。
-func newHandshakeServer(t *testing.T, onResult func()) handshakeServer {
+// newHandshakeServer は、最初の 1 接続の TLS のハンドシェイクの結果だけを残す受信口です。
+func newHandshakeServer(t *testing.T) *handshakeServer {
 	t.Helper()
 
 	issuer := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(issuer.Close)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
 
-	results := make(chan handshakeResult, 1)
+	server := &handshakeServer{
+		endpoint: "https://" + listener.Addr().String(), caFile: writeServerCA(t, issuer), done: make(chan struct{}),
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: issuer.TLS.Certificates,
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		server.clientHello = true
+
+		return cfg, nil
+	}
 	go func() {
+		defer close(server.done)
+
 		conn, acceptErr := listener.Accept()
 		if acceptErr != nil {
+			server.err = acceptErr
+
 			return
 		}
 		defer func() { _ = conn.Close() }()
 
-		var result handshakeResult
-		cfg := &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			Certificates: issuer.TLS.Certificates,
-			NextProtos:   []string{"h2", "http/1.1"},
-		}
-		cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-			result.clientHello = true
-
-			return cfg, nil
-		}
-		result.err = tls.Server(conn, cfg).HandshakeContext(t.Context())
-		results <- result
-		onResult()
+		server.err = tls.Server(conn, cfg).HandshakeContext(t.Context())
 	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-server.done
+	})
 
-	return handshakeServer{
-		endpoint: "https://" + listener.Addr().String(), caFile: writeServerCA(t, issuer), results: results,
-	}
+	return server
 }
 
 func writeServerCA(t *testing.T, server *httptest.Server) string {
@@ -205,24 +207,31 @@ func exportLog(ctx context.Context, t *testing.T, protocol, endpoint string) err
 }
 
 func assertRejectsEnvCA(
-	t *testing.T, signal, protocol string, export func(ctx context.Context, t *testing.T, protocol, endpoint string) error,
+	t *testing.T, envPrefix, protocol string, export func(ctx context.Context, t *testing.T, protocol, endpoint string) error,
 ) {
 	t.Helper()
 
+	server := newHandshakeServer(t)
+	t.Setenv(envPrefix+"CERTIFICATE", server.caFile)
+	t.Setenv(envPrefix+"INSECURE", "true")
+
 	ctx, cancel := context.WithTimeout(t.Context(), handshakeLimit)
 	defer cancel()
-	server := newHandshakeServer(t, cancel)
-	for _, prefix := range []string{"OTEL_EXPORTER_OTLP_", "OTEL_EXPORTER_OTLP_" + signal + "_"} {
-		t.Setenv(prefix+"CERTIFICATE", server.caFile)
-	}
-	t.Setenv("OTEL_EXPORTER_OTLP_"+signal+"_INSECURE", "true")
+	go func() {
+		select {
+		case <-server.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	require.Error(t, export(ctx, t, protocol, server.endpoint))
 	<-ctx.Done()
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
-	result := <-server.results
-	assert.True(t, result.clientHello)
-	require.Error(t, result.err)
+	assert.True(t, server.clientHello)
+	var rejected *net.OpError
+	require.ErrorAs(t, server.err, &rejected)
+	assert.Equal(t, "remote error", rejected.Op)
 }
 
 func Test_grpcCredentials(t *testing.T) {
@@ -338,34 +347,64 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("tracesのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "TRACES", protocolHTTP, exportSpan)
+		t.Run("tracesのHTTPは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolHTTP, exportSpan)
 		})
 
-		t.Run("tracesのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "TRACES", protocolGRPC, exportSpan)
+		t.Run("tracesのHTTPは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_TRACES_", protocolHTTP, exportSpan)
 		})
 
-		t.Run("metricsのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "METRICS", protocolHTTP, exportMetrics)
+		t.Run("tracesのgRPCは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolGRPC, exportSpan)
 		})
 
-		t.Run("metricsのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "METRICS", protocolGRPC, exportMetrics)
+		t.Run("tracesのgRPCは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_TRACES_", protocolGRPC, exportSpan)
 		})
 
-		t.Run("logsのHTTPは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "LOGS", protocolHTTP, exportLog)
+		t.Run("metricsのHTTPは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolHTTP, exportMetrics)
 		})
 
-		t.Run("logsのgRPCは、環境変数で渡したCAの送信先を信用しない", func(t *testing.T) {
-			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
-			assertRejectsEnvCA(t, "LOGS", protocolGRPC, exportLog)
+		t.Run("metricsのHTTPは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_METRICS_", protocolHTTP, exportMetrics)
+		})
+
+		t.Run("metricsのgRPCは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolGRPC, exportMetrics)
+		})
+
+		t.Run("metricsのgRPCは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_METRICS_", protocolGRPC, exportMetrics)
+		})
+
+		t.Run("logsのHTTPは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolHTTP, exportLog)
+		})
+
+		t.Run("logsのHTTPは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_LOGS_", protocolHTTP, exportLog)
+		})
+
+		t.Run("logsのgRPCは、共通の変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_", protocolGRPC, exportLog)
+		})
+
+		t.Run("logsのgRPCは、信号ごとの変数で渡したCAの送信先を信用しない", func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", "")
+			assertRejectsEnvCA(t, "OTEL_EXPORTER_OTLP_LOGS_", protocolGRPC, exportLog)
 		})
 	})
 }
