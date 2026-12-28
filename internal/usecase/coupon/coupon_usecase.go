@@ -148,12 +148,8 @@ func (u *usecase) ListMyCoupons(ctx context.Context, authn *auth.Authn) ([]Coupo
 	return views, nil
 }
 
-// ListApplicableToMyCart は、引き換えられないクーポンを除いてから、カートの明細を対象に
-// クーポンごとの値引き額を求め、0 になるものを落とします。
+// ListApplicableToMyCart は、[Usecase] の契約を実装します。
 // 対象明細の絞り込みは docs/spec/usecase/coupon.md の Workflow を参照。
-//
-// 最低購入金額に満たないクーポンは [coupon.Coupon.DiscountFor] が 0 を返すため、
-// 対象明細が 1 件も無い場合と同じ経路で落ちます。
 func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn) ([]CartCouponView, error) {
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
