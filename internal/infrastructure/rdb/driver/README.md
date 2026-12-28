@@ -165,7 +165,10 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit` and `Rollback`,
   because `tx.Manager` starts and ends transactions; `SavePoint` and `RollbackTo`, because no savepoints are used; `Connection` and `DB`, which reach another connection; or `Session`, which can
   override the settings.
-- Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
+- Read one row with `Take`. `Find` and `Scan` return no error when there is no row. The exception is a generated DAO whose
+  `Select` holds a renamed column (`As`) or all columns of a table (`ALL`), as when a joined column is read too: the DAO check
+  rejects `Take` and `Find` there, so receive the row in a slice with `Scan` and treat an empty slice as no row.
+  `Scan` does not add `LIMIT 1` as `Take` does: when the conditions can match more rows, add an order and `Limit(1)`.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
 - The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a
   generated DAO. For SQL written by hand, name it in the context given to `Gorm`. Product DAOs call `Raw` and `Exec` only

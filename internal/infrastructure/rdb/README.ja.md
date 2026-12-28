@@ -394,8 +394,6 @@ PostgreSQL 固有エラーは`pgerror`でアプリケーション共通エラー
 
 GORM へ移したデータアクセスは、DAO か、台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。それ以外の SQL は、すべて `sqlc` を通して実行します。
 
-`system_cqrs` を移すまでの例外: `sqlc` で表現できない PostgreSQL のセッション設定コマンド（例: 行ロッククエリ前に発行する `SET LOCAL lock_timeout`）は直接 `Exec` で実行してよい。これらは `system_cqrs` に限定し、エラーは引き続き `pgerror.NormalizeError` を経由させます。
-
 ### 6. 可観測性
 
 SQL 実行トレースは driver の接続層に結線した pgx クエリトレーサー（`otelpgx` の span）が提供し、
