@@ -340,7 +340,7 @@ func Test_remover_removeAll(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, "alpha.properties"))
 		})
 
-		t.Run("製品の撤去に失敗したら、文書に進まない", func(t *testing.T) {
+		t.Run("後の製品の行が当たらなければ、前の製品も消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
@@ -349,6 +349,34 @@ func Test_remover_removeAll(t *testing.T) {
 			declared[1].workflowEdits[0].blocks = []string{"無い行\n"}
 
 			require.ErrorIs(t, target.removeAll(t.Context(), declared), errMissingDeclaration)
+			assert.Empty(t, output.String())
+			assert.Len(t, subjects(t, root), 1)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
+		t.Run("検査の宣言を読めなければ、何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, ".github/settings/checks.json", "{")
+			git(t, root, "commit", "--quiet", "-am", "CI: 壊す")
+
+			target, _ := newRemover(root, false)
+
+			require.ErrorContains(t, target.removeAll(t.Context(), products()), ".github/settings/checks.json を書き換えられません")
+			assert.Len(t, subjects(t, root), 2)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
+		t.Run("製品の撤去に失敗したら、文書に進まない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, output := newRemover(root, false)
+			declared := products()
+			declared[1].toolPaths = []string{"../outside"}
+
+			require.ErrorIs(t, target.removeAll(t.Context(), declared), files.ErrOutsideRoot)
 			assert.NotContains(t, output.String(), "▶ ドキュメント")
 			assert.Len(t, subjects(t, root), 2)
 		})
@@ -615,7 +643,7 @@ func Test_remover_applyEdits(t *testing.T) {
 	})
 }
 
-func Test_remover_checkDocs(t *testing.T) {
+func Test_remover_checkTargets(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -627,7 +655,7 @@ func Test_remover_checkDocs(t *testing.T) {
 			root := newRepository(t)
 			target, _ := newRemover(root, false)
 
-			require.NoError(t, target.checkDocs(products()))
+			require.NoError(t, target.checkTargets(products()))
 			assert.Empty(t, git(t, root, "status", "--porcelain"))
 		})
 
@@ -639,7 +667,7 @@ func Test_remover_checkDocs(t *testing.T) {
 			declared[1].paths = []string{"absent.yaml"}
 			declared[1].docEdits[0].fragments = []string{"無い語句"}
 
-			require.NoError(t, target.checkDocs(declared))
+			require.NoError(t, target.checkTargets(declared))
 		})
 	})
 
@@ -653,7 +681,7 @@ func Test_remover_checkDocs(t *testing.T) {
 			declared := products()
 			declared[1].docEdits[0].fragments = []string{"無い語句"}
 
-			require.ErrorIs(t, target.checkDocs(declared), errMissingDeclaration)
+			require.ErrorIs(t, target.checkTargets(declared), errMissingDeclaration)
 		})
 
 		t.Run("製品のファイルの有無を確かめられなければ失敗する", func(t *testing.T) {
@@ -661,7 +689,7 @@ func Test_remover_checkDocs(t *testing.T) {
 
 			target, _ := newRemover(newRepository(t), false)
 
-			require.ErrorContains(t, target.checkDocs([]scanner{{paths: []string{guide + "/child"}}}), "の有無を確かめられません")
+			require.ErrorContains(t, target.checkTargets([]scanner{{paths: []string{guide + "/child"}}}), "の有無を確かめられません")
 		})
 	})
 }

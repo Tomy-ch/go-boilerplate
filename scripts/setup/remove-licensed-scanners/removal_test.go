@@ -96,10 +96,10 @@ func Test_edits_removals(t *testing.T) {
 			t.Parallel()
 
 			content := "行\n残る、語\n## B\nb\n"
+			removals := edits{headings: []string{"## B"}, blocks: []string{"行\n"}, fragments: []string{"、語"}}.removals()
+			results := make([]string, 0, len(removals))
 
-			var results []string
-
-			for _, remove := range (edits{headings: []string{"## B"}, blocks: []string{"行\n"}, fragments: []string{"、語"}}).removals() {
+			for _, remove := range removals {
 				next, err := remove(content)
 				require.NoError(t, err)
 

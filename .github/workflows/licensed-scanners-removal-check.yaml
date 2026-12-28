@@ -6,8 +6,8 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # 撤去は template の利用者側で一度きり走るもので、失敗しても壊れるのは利用者のリポジトリであり
 # こちらでは何も赤くならない。だからここで走らせる。検証するのは 5 点で、どれも撤去した側でしか
 # 現れないものである。dry run が何も書かないこと、実行が製品ごとのコミットを積むこと、CodeQL の
-# コミットだけを戻した後にもう一度撤去できること、撤去済みのリポジトリで再実行しても何も起きないこと、そして撤去後のリポジトリで pin / egress /
-# 起動条件 / markdown の検査が緑であり、scan-issue-report が消えた workflow を指していないこと。
+# コミットだけを戻した後にもう一度撤去できること、撤去済みのリポジトリで再実行しても何も起きないこと、
+# そして撤去後のリポジトリで pin / egress / 起動条件 / markdown の検査が緑であり、scan-issue-report が消えた workflow を指していないこと。
 #
 # 最後のひとつが本命である。`make pin-actions-check` と `make egress-check` は「どの workflow も
 # 参照しないエントリ」で落ちるので、撤去の取りこぼしは撤去した人の手元で初めて赤くなる。ここで
@@ -246,8 +246,7 @@ jobs:
           EOF
         shell: bash
 
-      # Restoring one product is what the tool tells its user to do, and the README rows stay gone when
-      # they do it. The removal has to accept that tree and end where the first removal ended.
+      # Reverting only the CodeQL commit leaves the README rows gone, because they went in a later commit.
       - name: CodeQL can be restored and removed again
         run: |
           set -euo pipefail
@@ -270,6 +269,11 @@ jobs:
           if [ "$(git rev-parse 'HEAD^{tree}')" != "${REMOVED}" ]; then
             echo "::error::the second removal left a different tree"
             git diff --stat "${REMOVED}" HEAD
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the second removal left uncommitted changes"
+            git status --porcelain
             exit 1
           fi
           echo "restore and remove again: same tree"

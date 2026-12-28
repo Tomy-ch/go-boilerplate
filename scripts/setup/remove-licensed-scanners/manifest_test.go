@@ -41,7 +41,6 @@ func readRepository(t *testing.T, rel string) string {
 	return string(content)
 }
 
-// workflowNames は、target が撤去するワークフローのファイル名を返す。
 func workflowNames(target scanner) []string {
 	var names []string
 
@@ -54,7 +53,6 @@ func workflowNames(target scanner) []string {
 	return names
 }
 
-// readDocuments は、declared が宣言した文書の、いまの本文を返す。
 func readDocuments(t *testing.T, declared []scanner) map[string]string {
 	t.Helper()
 
@@ -130,7 +128,7 @@ func assertWorkflowEdits(t *testing.T, declaredScanners []scanner) int {
 	return count
 }
 
-// assertPaths は、paths がすべて在り、その中のワークフローが、検査と通信先の宣言を持つことを確かめる。
+// assertPaths は、道具も含めて消すパスがすべて在り、その中のワークフローが、検査と通信先の宣言を持つことを確かめる。
 func assertPaths(t *testing.T, target scanner) {
 	t.Helper()
 
@@ -294,14 +292,46 @@ func Test_scanners(t *testing.T) {
 		t.Run("この道具を呼ぶ make の定義は、製品のコミットで消す", func(t *testing.T) {
 			t.Parallel()
 
-			declared := scanners()
+			declared := scanners()[1].workflowEdits
+			edited := make([]string, 0, len(declared))
 
-			var edited []string
-			for _, entry := range declared[1].workflowEdits {
+			for _, entry := range declared {
 				edited = append(edited, entry.file)
 			}
 
 			assert.Subset(t, edited, []string{".gitignore", setupMake, setupTools})
+		})
+	})
+}
+
+func Test_scanner_transformer(t *testing.T) {
+	t.Parallel()
+
+	target := scanner{paths: []string{"a", "b"}}
+	declared := edits{file: "a.md", blocks: []string{"行\n"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("製品のファイルが一部だけなら、行が消してあっても通す", func(t *testing.T) {
+			t.Parallel()
+
+			result, err := target.transformer(1)(declared, "残る\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, "残る\n", result)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("製品のファイルがそろっていれば、行が無いと失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := target.transformer(2)(declared, "残る\n")
+
+			require.ErrorIs(t, err, errMissingDeclaration)
 		})
 	})
 }

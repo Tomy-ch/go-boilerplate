@@ -49,6 +49,16 @@ type scanner struct {
 // allPaths は、製品と一緒に消すパスをすべて返す。
 func (s scanner) allPaths() []string { return slices.Concat(s.paths, s.toolPaths) }
 
+// transformer は、paths のうち present 個が在る木で、workflowEdits を当てる方法を返す。
+// 一部が無ければ手で消した木なので、残るファイルの行も手で消してあることを許す。
+func (s scanner) transformer(present int) transformer {
+	if present < len(s.paths) {
+		return edits.applyUnlessRemoved
+	}
+
+	return edits.apply
+}
+
 // scanners は、撤去の対象を撤去する順で返す。2 製品をまとめて説明する文を持つ CodeQL は最後に置く。
 //
 //nolint:misspell // 本文の綴りのまま宣言する

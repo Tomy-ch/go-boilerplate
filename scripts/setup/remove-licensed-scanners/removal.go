@@ -37,7 +37,6 @@ func (e *declarationError) Error() string { return e.message }
 // Unwrap は、食い違いの種類を返す。
 func (e *declarationError) Unwrap() error { return e.reason }
 
-// transformer は、宣言を本文に当てる方法。
 type transformer func(declared edits, content string) (string, error)
 
 // removals は、宣言を 1 つずつ取り除く処理を、当てる順で返す。
@@ -88,7 +87,6 @@ type attempt struct {
 	firstMissing error
 }
 
-// try は、宣言した文字列を content から取り除いてみる。
 func (e edits) try(content string) (attempt, error) {
 	removals := e.removals()
 	result := attempt{content: content, declared: len(removals)}

@@ -73,7 +73,7 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 		return err
 	}
 
-	if err := r.checkDocs(targets); err != nil {
+	if err := r.checkTargets(targets); err != nil {
 		return err
 	}
 
@@ -111,7 +111,7 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 	return nil
 }
 
-// remove は、target を撤去してコミットし、撤去の対象だったかを返す。撤去済みなら何もせず、false を返す。
+// remove は、target を撤去してコミットし、撤去の対象だったかを返す。撤去済みなら false を返す。
 func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	r.out.Printf("\n▶ %s", target.label)
 
@@ -126,10 +126,7 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, nil
 	}
 
-	transform := edits.apply
-	if present < len(target.paths) {
-		transform = edits.applyUnlessRemoved
-	}
+	transform := target.transformer(present)
 
 	if err := r.checkEdits(target, transform); err != nil {
 		return false, err
@@ -167,7 +164,6 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	return true, r.commit(ctx, touched, target.commitSubject)
 }
 
-// countPresent は、paths のうち在るものの数を返す。
 func (r *remover) countPresent(paths []string) (int, error) {
 	count := 0
 
@@ -185,8 +181,12 @@ func (r *remover) countPresent(paths []string) (int, error) {
 	return count, nil
 }
 
-// checkEdits は、何かを消す前に、target の workflowEdits をいまの本文に transform で当てられることを確かめる。
+// checkEdits は、target の宣言を、残るファイルのいまの本文から取り除けることを、書かずに確かめる。
 func (r *remover) checkEdits(target scanner, transform transformer) error {
+	if _, err := workflowdecl.Drop(r.root, target.allPaths(), true); err != nil {
+		return err
+	}
+
 	_, err := r.applyEdits(target.workflowEdits, transform, true)
 
 	return err
@@ -341,8 +341,9 @@ func (r *remover) survivingContents() ([]string, error) {
 	return contents, nil
 }
 
-// checkDocs は、何かを消す前に、targets のうちこれから撤去する製品の記述を、文書から取り除けることを確かめる。
-func (r *remover) checkDocs(targets []scanner) error {
+// checkTargets は、何かを消す前に、targets のうちこれから撤去する製品の宣言を、残るファイルと文書に当てられることを
+// 確かめる。前の製品をコミットした後で止まると、その製品の記述が文書に残り、撤去し直しても消えない。
+func (r *remover) checkTargets(targets []scanner) error {
 	var remaining []scanner
 
 	for _, target := range targets {
@@ -351,9 +352,15 @@ func (r *remover) checkDocs(targets []scanner) error {
 			return err
 		}
 
-		if present > 0 {
-			remaining = append(remaining, target)
+		if present == 0 {
+			continue
 		}
+
+		if err := r.checkEdits(target, target.transformer(present)); err != nil {
+			return err
+		}
+
+		remaining = append(remaining, target)
 	}
 
 	_, err := r.updateDocs(remaining, true)
@@ -361,7 +368,7 @@ func (r *remover) checkDocs(targets []scanner) error {
 	return err
 }
 
-// removeDocs は、removed の記述を文書から取り除き、全部を 1 度の commit に渡す。
+// removeDocs は、removed の記述を文書から取り除き、変わった文書が在れば 1 つのコミットにまとめる。
 func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
 	r.out.Print("\n▶ ドキュメント")
 
