@@ -341,5 +341,13 @@ func Test_toPayPurchaseView(t *testing.T) {
 			assert.Equal(t, d.Details[0].ProductID(), view.Details[0].ProductID)
 			assert.True(t, d.Details[0].UnitPrice().Decimal().Equal(view.Details[0].UnitPrice))
 		})
+
+		t.Run("明細が無い場合、nil ではなく空の配列を返す", func(t *testing.T) {
+			t.Parallel()
+
+			view := toPayPurchaseView(&domainpurchase.Detail{})
+
+			assert.Equal(t, []PurchaseDetailView{}, view.Details)
+		})
 	})
 }

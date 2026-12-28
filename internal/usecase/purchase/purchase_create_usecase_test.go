@@ -446,6 +446,14 @@ func Test_toPurchaseView(t *testing.T) {
 			assert.Equal(t, c.Discount().Kind().Name(), view.AppliedCoupon.DiscountKind)
 			assert.Equal(t, c.Scope().Kind().Name(), view.AppliedCoupon.ScopeKind)
 		})
+
+		t.Run("明細が無い場合、nil ではなく空の配列を返す", func(t *testing.T) {
+			t.Parallel()
+
+			view := toPurchaseView(&domainpurchase.Purchase{}, nil)
+
+			assert.Equal(t, []PurchaseDetailView{}, view.Details)
+		})
 	})
 }
 
