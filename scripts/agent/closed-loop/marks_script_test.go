@@ -187,6 +187,58 @@ func Test_marksScript(t *testing.T) {
 			assert.ElementsMatch(t, []string{"closedAt", "implStartedAt", "openedAt"}, left)
 		})
 
+		t.Run("会話の場所だけが書けなくても、窓を閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("特権実行では権限を落としても書けるため、会話の場所を書けない状態を作れない")
+			}
+
+			c := newClone(t)
+			c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
+
+			work := names(t, filepath.Join(c.loop(), "marks"))[0]
+			transcript := filepath.Join(c.loop(), "marks", work, "codexTranscript")
+			require.NoError(t, os.Remove(transcript))
+			require.NoError(t, os.Mkdir(transcript, 0o700))
+			require.NoError(t, os.Chmod(transcript, 0o400))
+			c.marks(c.dir, codexSession(t, ""), "--hook", "session-end", "codex")
+
+			assert.Regexp(t, `^\d+\n$`, c.read(work, "closedAt"))
+		})
+
+		for name, args := range map[string][]string{
+			"フックの終了を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す": {"--hook", "session-end", "codex"},
+			"終了の打刻を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す":  {"closedAt"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				c := newClone(t)
+				c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
+
+				work := names(t, filepath.Join(c.loop(), "marks"))[0]
+				blocked := filepath.Join(c.loop(), "marks", work, "closedAt")
+				require.NoError(t, os.Mkdir(blocked, 0o700))
+				c.marks(c.dir, codexSession(t, ""), args...)
+
+				left := names(t, c.staged())
+				require.Len(t, left, 1)
+
+				closedAt, isClosed := strings.CutSuffix(left[0][:strings.LastIndex(left[0], ".")], ".closedAt")
+				require.True(t, isClosed, left[0])
+
+				c.marks(c.dir, session{}, "--collect")
+				assert.Equal(t, left, names(t, c.staged()))
+
+				require.NoError(t, os.Remove(blocked))
+				c.marks(c.dir, session{}, "--collect")
+
+				assert.Equal(t, closedAt+"\n", c.read(work, "closedAt"))
+				assert.NoDirExists(t, c.staged())
+			})
+		}
+
 		t.Run("残した開始と終了から窓を組み立てる", func(t *testing.T) {
 			t.Parallel()
 

@@ -146,11 +146,11 @@ record_codex_transcript() {
   transcript_file="${LOOP_DIR}/marks/$1/codexTranscript"
   case "${transcript}" in
     /*.jsonl)
-      printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$"
-      mv "${transcript_file}.tmp.$$" "${transcript_file}"
+      { printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$" &&
+        mv "${transcript_file}.tmp.$$" "${transcript_file}"; } 2>/dev/null || rm -f "${transcript_file}.tmp.$$"
       ;;
     *)
-      [ -f "${transcript_file}" ] || touch "${transcript_file}"
+      [ -f "${transcript_file}" ] || touch "${transcript_file}" 2>/dev/null || :
       ;;
   esac
 }
@@ -222,7 +222,7 @@ close_window() {
       append_branch_observation "${dir}"
     fi
   fi
-  printf '%s\n' "$1" >>"${dir}/closedAt"
+  printf '%s\n' "$1" 2>/dev/null >>"${dir}/closedAt"
 }
 
 last_checkout() {
@@ -323,7 +323,7 @@ stamp_mark() {
     esac
   fi
   case "${name}" in
-    closedAt) close_window "${now}" ;;
+    closedAt) close_window "${now}" || stage_mark closedAt ;;
     openedAt) printf '%s\n' "${now}" >>"${LOOP_DIR}/marks/${id}/openedAt" ;;
     *)
       read_branch "${REPO_ROOT}" "${name}"
@@ -372,8 +372,9 @@ collect_staged() {
     } <"${entry}"
     # `tmp` can be a link that another repository shares, and its marks must not enter this clone.
     [ "${staged_from}" = "${REPO_ROOT}" ] || continue
+    unfiled=0
     file_staged_mark
-    rm -f "${entry}"
+    [ "${unfiled}" -eq 1 ] || rm -f "${entry}"
   done
   transcript=${hook_transcript} staged_branch=""
   rmdir "${STAGED_DIR}" 2>/dev/null || :
@@ -391,7 +392,7 @@ file_staged_mark() {
       fi
       ;;
     closedAt)
-      if [ -n "${id}" ] && [ "${id}" = "${current}" ]; then close_window "${staged_at}"; fi
+      if [ -n "${id}" ] && [ "${id}" = "${current}" ]; then close_window "${staged_at}" || unfiled=1; fi
       ;;
     *)
       [ -n "${id}" ] || open_staged_window
@@ -563,7 +564,7 @@ case "${1:-}" in
       if [ "${can_write}" -eq 0 ]; then
         stage_mark closedAt
       elif [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
-        close_window "$(date +%s)"
+        close_window "$(date +%s)" || stage_mark closedAt
       fi
       exit 0
     fi
