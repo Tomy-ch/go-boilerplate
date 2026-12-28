@@ -44,6 +44,8 @@ const (
 	branchesPrefix = "refs/heads/"
 	tagsPrefix     = "refs/tags/"
 	branchLabel    = "❌ ブランチ 【"
+	getURL         = "get-url"
+	pushOption     = "--push"
 	ownerAndName   = 2
 	// stepsPerTag は、タグ 1 件あたりの削除手順数（ローカル + リモート）。
 	stepsPerTag = 2
@@ -396,7 +398,7 @@ func inspectOriginURLs() error {
 		return err
 	}
 
-	pushURLs, err := originURLs("--push", "--all")
+	pushURLs, err := originURLs(pushOption, "--all")
 	if err != nil {
 		return err
 	}
@@ -413,7 +415,7 @@ func inspectOriginURLs() error {
 }
 
 func originURLs(options ...string) (string, error) {
-	return output("git", slices.Concat([]string{"remote", "get-url"}, options, []string{"origin"})...)
+	return output("git", slices.Concat([]string{"remote", getURL}, options, []string{"origin"})...)
 }
 
 // repositoryOf は、remote の URL の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
@@ -641,7 +643,7 @@ func inspectPushHosts(r runner) error {
 		return err
 	}
 
-	destinations, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
+	destinations, err := r.output("git", "remote", getURL, pushOption, "--all", "origin")
 	if err != nil {
 		return errOriginUnreadable
 	}
@@ -753,7 +755,7 @@ func sshHostOf(r runner, login, port string) (string, error) {
 // inspectOrigin は、履歴か名前のせいで push が拒まれると見込むブランチとタグが origin に在れば、名前を挙げて失敗する。
 func inspectOrigin(r runner) error {
 	// push の宛先は、読み取りの宛先と違うことも、複数あることもある。
-	urls, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
+	urls, err := r.output("git", "remote", getURL, pushOption, "--all", "origin")
 	if err != nil {
 		return errOriginUnreadable
 	}
