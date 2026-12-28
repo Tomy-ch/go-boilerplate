@@ -208,7 +208,7 @@ flowchart LR
 | ② | a new metric | a meter-owning struct like `WorkerMetrics`, `fx.Provide`d in the DI module of the process that records it, recorded from the owning subsystem | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | a new pull metric | `prometheus.Collector` + a `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | turn export on for the environment | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP` (+ `OBS_OTLP_PROTOCOL`) | `env/.env.*`, `env/README.md` |
-| ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression |
+| ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression, `pgerror.SafeError` for the text of DB errors that are instrumented or normalized |
 
 > Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op where `OBS_*_EXPORTER` is empty and pushes OTLP where it is `otlp`.
 

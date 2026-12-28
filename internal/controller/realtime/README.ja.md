@@ -52,6 +52,7 @@
 - **取りこぼした失効**は、作り直しに成功した直後と、受信先を作った 90 秒後に照合する。後者は起動の後にも
   走る。照合の途中で作り直したときは、その照合が終わってから取りかかり、90 秒もそこから数える。失敗した照合は、終わってから `ErrorBackoff` の後にやり直す
   （[`docs/design/realtime-delivery.ja.md`](../../../docs/design/realtime-delivery.ja.md) §2.5）。
+  照合は、サーバーの停止で打ち切ったものを除き、1 回ごとに `realtime.revocation_check.executions` に数える。
 - **coalescing は batch ごと**。同じ stream への wakeup は最大 sequence へ畳む。どれも「cursor の先から
   読み直せ」としか言っていないため。batch を*またぐ* coalescing は registry の責務であって engine の
   ものではない。
