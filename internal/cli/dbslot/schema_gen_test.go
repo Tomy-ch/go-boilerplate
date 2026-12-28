@@ -1,0 +1,679 @@
+package dbslot
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	// schemaGenHelperEnv があると、テストの実行ファイルは、テストの代わりに SchemaGen を 1 度だけ動かします。
+	// exec に置き換わる側と、ロックを引き継ぐ側は、テストと別のプロセスでなければ確かめられないためです。
+	schemaGenHelperEnv    = "DBSLOT_TEST_SCHEMA_GEN"
+	schemaGenHelperDirEnv = "DBSLOT_TEST_SCHEMA_GEN_DIR"
+
+	helperRun     = "run"
+	helperRequire = "require"
+
+	mainCheckoutDirs   = ".git\n.git\n"
+	linkedWorktreeDirs = "/repo/.git/worktrees/wt3\n/repo/.git\n"
+)
+
+func TestMain(m *testing.M) {
+	mode := os.Getenv(schemaGenHelperEnv)
+	if mode == "" {
+		os.Exit(m.Run())
+	}
+
+	dir := os.Getenv(schemaGenHelperDirEnv)
+	resolver := NewResolver(Config{Root: dir}, probeStub{dirs: mainCheckoutDirs}.probe(), nil, io.Discard)
+	gen := NewSchemaGen(resolver, NewSchemaGenLocks(dir), nil, os.Stderr)
+
+	var err error
+	if mode == helperRequire {
+		err = gen.RequireLock(os.Getenv(SchemaGenDBEnv), os.Getenv(SchemaGenLockEnv))
+	} else {
+		err = gen.Run(context.Background(), os.Args[1:])
+	}
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// lockedCommand は、別のプロセスで command に置き換わる、ロックを取るコマンドを返します。
+func lockedCommand(t *testing.T, dir string, command ...string) *exec.Cmd {
+	t.Helper()
+
+	self, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), self, command...) //nolint:gosec // 引数はテストの中の固定値だけ
+	cmd.Env = append(os.Environ(), schemaGenHelperEnv+"="+helperRun, schemaGenHelperDirEnv+"="+dir)
+
+	return cmd
+}
+
+// startLocked は、script を、ロックを持つ sh で始め、script が 1 行を出すまで待ちます。
+// 戻り値を閉じると、script の読む標準入力が終わります。
+func startLocked(t *testing.T, dir, script string) (*exec.Cmd, io.Closer) {
+	t.Helper()
+
+	cmd := lockedCommand(t, dir, "sh", "-c", script)
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
+
+	return cmd, stdin
+}
+
+func holdLock(t *testing.T, locks *SchemaGenLocks, name string) *os.File {
+	t.Helper()
+
+	f, ok, err := locks.TryLock(name)
+	require.NoError(t, err)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = f.Close() })
+
+	return f
+}
+
+func requireLocked(t *testing.T, locks *SchemaGenLocks, name string) {
+	t.Helper()
+
+	_, ok, err := locks.TryLock(name)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// unexpectedExec は、コマンドを始めてはならないケースの exec です。
+func unexpectedExec(t *testing.T) func(string, []string, []string) error {
+	t.Helper()
+
+	return func(_ string, argv, _ []string) error {
+		t.Errorf("始めてはならないコマンドを始めた: %v", argv)
+
+		return nil
+	}
+}
+
+func TestNewSchemaGenLocks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した場所をそのまま使う", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, &SchemaGenLocks{dir: "/locks"}, NewSchemaGenLocks("/locks"))
+		})
+	})
+}
+
+func TestNewSchemaGen(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した依存を保持し、渡した exec を使う", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, logw := newResolver(t, t.TempDir(), probeStub{})
+			locks := NewSchemaGenLocks(t.TempDir())
+
+			gen := NewSchemaGen(resolver, locks, func(string, []string, []string) error { return errBoom }, logw)
+
+			assert.Same(t, resolver, gen.resolver)
+			assert.Same(t, locks, gen.locks)
+			assert.Same(t, logw, gen.logw)
+			require.ErrorIs(t, gen.exec("", nil, nil), errBoom)
+		})
+	})
+}
+
+func TestSchemaGenLocks_Lock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("誰も持っていなければ、待つ知らせを出さずに取る", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+
+			f, err := locks.Lock("gen_schema", func() { t.Error("待っていないのに知らせた") })
+			require.NoError(t, err)
+			defer func() { _ = f.Close() }()
+
+			requireLocked(t, locks, "gen_schema")
+		})
+
+		t.Run("ほかが持っていれば、1 度だけ知らせ、放されてから取る", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			holder := holdLock(t, locks, "gen_schema")
+			waited := 0
+
+			f, err := locks.Lock("gen_schema", func() {
+				waited++
+				requireLocked(t, locks, "gen_schema")
+				assert.NoError(t, holder.Close())
+			})
+			require.NoError(t, err)
+			defer func() { _ = f.Close() }()
+
+			assert.Equal(t, 1, waited)
+			requireLocked(t, locks, "gen_schema")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成用でない名前は断る", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewSchemaGenLocks(t.TempDir()).Lock("local", func() {})
+
+			require.ErrorIs(t, err, errNotSchemaGenDB)
+		})
+	})
+}
+
+func TestSchemaGenLocks_TryLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかが持っていれば、待たずに取れなかったことを返す", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			holdLock(t, locks, "gen_schema")
+
+			f, ok, err := locks.TryLock("gen_schema")
+
+			require.NoError(t, err)
+			assert.False(t, ok)
+			assert.Nil(t, f)
+		})
+
+		t.Run("別のデータベースのロックとは重ならない", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			holdLock(t, locks, "gen_schema_wt1")
+
+			f, ok, err := locks.TryLock("gen_schema_wt2")
+
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NoError(t, f.Close())
+		})
+
+		t.Run("戻り値を閉じると、次が取れる", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			require.NoError(t, holdLock(t, locks, "gen_schema").Close())
+
+			holdLock(t, locks, "gen_schema")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックのファイルを開けなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "gen_schema.lock"), dirPerm))
+
+			_, ok, err := NewSchemaGenLocks(dir).TryLock("gen_schema")
+
+			require.ErrorContains(t, err, "failed to open the schema-generation lock")
+			assert.False(t, ok)
+		})
+	})
+}
+
+func TestSchemaGenLocks_Verify(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを持つ記述子を認め、確かめた後もロックを残す", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			f := holdLock(t, locks, "gen_schema")
+
+			require.NoError(t, locks.Verify("gen_schema", int(f.Fd())))
+
+			requireLocked(t, locks, "gen_schema")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別のデータベースのロックを持つ記述子は断る", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			f := holdLock(t, locks, "gen_schema_wt1")
+
+			require.ErrorIs(t, locks.Verify("gen_schema_wt2", int(f.Fd())), errSchemaGenLockMissing)
+		})
+
+		t.Run("同じファイルでも、ほかがロックを持っていれば断る", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			holdLock(t, locks, "gen_schema")
+			other, err := locks.open("gen_schema")
+			require.NoError(t, err)
+			defer func() { _ = other.Close() }()
+
+			require.ErrorIs(t, locks.Verify("gen_schema", int(other.Fd())), errSchemaGenLockMissing)
+		})
+
+		t.Run("開いていない記述子は断る", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, NewSchemaGenLocks(t.TempDir()).Verify("gen_schema", -1), errSchemaGenLockMissing)
+		})
+
+		t.Run("生成用でない名前は断る", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, NewSchemaGenLocks(t.TempDir()).Verify("", 0), errNotSchemaGenDB)
+		})
+	})
+}
+
+func TestSchemaGenLocks_open(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無い置き場所を、利用者だけが使える権限で作る", func(t *testing.T) {
+			t.Parallel()
+
+			dir := filepath.Join(t.TempDir(), "cache", "locks")
+
+			f, err := NewSchemaGenLocks(dir).open("gen_schema_wt12")
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			info, err := os.Stat(dir)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(dirPerm), info.Mode().Perm())
+			assert.FileExists(t, filepath.Join(dir, "gen_schema_wt12.lock"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場所の外を指す名前は断る", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+
+			_, err := NewSchemaGenLocks(filepath.Join(dir, "locks")).open("../gen_schema")
+
+			require.ErrorIs(t, err, errNotSchemaGenDB)
+			assert.NoFileExists(t, filepath.Join(dir, "gen_schema.lock"))
+		})
+
+		t.Run("置き場所を作れなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			file := filepath.Join(t.TempDir(), "file")
+			require.NoError(t, os.WriteFile(file, nil, filePerm))
+
+			_, err := NewSchemaGenLocks(filepath.Join(file, "locks")).open("gen_schema")
+
+			require.ErrorContains(t, err, "failed to create the schema-generation lock dir")
+		})
+	})
+}
+
+func TestSchemaGen_Run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("所有する生成用データベースのロックを持ったまま、その名前を渡してコマンドを始める", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			resolver, _ := newResolver(t, root, probeStub{dirs: linkedWorktreeDirs})
+			locks := NewSchemaGenLocks(t.TempDir())
+			started := false
+			gen := NewSchemaGen(resolver, locks, func(path string, argv, env []string) error {
+				started = true
+				assert.True(t, filepath.IsAbs(path), path)
+				assert.Equal(t, []string{"sh", "-c", "exit 0"}, argv)
+				assert.Contains(t, env, SchemaGenDBEnv+"=gen_schema_wt3")
+				assert.Contains(t, env, SchemaGenLockEnv+"="+strconv.Itoa(minInheritedFD))
+				requireLocked(t, locks, "gen_schema_wt3")
+
+				return nil
+			}, io.Discard)
+
+			require.NoError(t, gen.Run(t.Context(), []string{"sh", "-c", "exit 0"}))
+
+			assert.True(t, started)
+		})
+
+		t.Run("ほかの生成が動いていれば、終わるまで始めない", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: mainCheckoutDirs})
+			locks := NewSchemaGenLocks(t.TempDir())
+			holder := holdLock(t, locks, "gen_schema")
+			var order []string
+			logw := writerFunc(func(p []byte) (int, error) {
+				assert.Contains(t, string(p), "waiting for another schema generation to finish (gen_schema)")
+				order = append(order, "waiting")
+
+				return len(p), holder.Close()
+			})
+			gen := NewSchemaGen(resolver, locks, func(string, []string, []string) error {
+				order = append(order, "started")
+
+				return nil
+			}, logw)
+
+			require.NoError(t, gen.Run(t.Context(), []string{"sh"}))
+
+			assert.Equal(t, []string{"waiting", "started"}, order)
+		})
+
+		t.Run("コマンドが動く間だけロックを持ち、終了コードをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			locks := NewSchemaGenLocks(dir)
+			cmd, stdin := startLocked(t, dir, "echo ready; read -r line; exit 7")
+			requireLocked(t, locks, "gen_schema")
+
+			require.NoError(t, stdin.Close())
+			err := cmd.Wait()
+
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit)
+			assert.Equal(t, 7, exit.ExitCode())
+			holdLock(t, locks, "gen_schema")
+		})
+
+		t.Run("コマンドだけが強制終了しても、残った子が終わるまでロックを放さない", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			locks := NewSchemaGenLocks(dir)
+			cmd, stdin := startLocked(t, dir, "sh -c 'echo ready; read -r line'; exit 0")
+			require.NoError(t, cmd.Process.Signal(syscall.SIGKILL))
+			state, err := cmd.Process.Wait()
+			require.NoError(t, err)
+			require.False(t, state.Exited())
+			requireLocked(t, locks, "gen_schema")
+
+			require.NoError(t, stdin.Close())
+
+			f, err := locks.Lock("gen_schema", func() {})
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		})
+
+		t.Run("始めたコマンドの孫からも、本物のロックだと確かめられる", func(t *testing.T) {
+			t.Parallel()
+
+			self, err := os.Executable()
+			require.NoError(t, err)
+
+			cmd := lockedCommand(t, t.TempDir(), "sh", "-c", schemaGenHelperEnv+"="+helperRequire+` "$0"; exit $?`, self)
+			output, err := cmd.CombinedOutput()
+
+			require.NoError(t, err, string(output))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("見つからないコマンドのためにロックを取らない", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: mainCheckoutDirs})
+			dir := filepath.Join(t.TempDir(), "locks")
+			gen := NewSchemaGen(resolver, NewSchemaGenLocks(dir), unexpectedExec(t), io.Discard)
+
+			require.ErrorIs(t, gen.Run(t.Context(), []string{"no-such-command-for-dbslot"}), exec.ErrNotFound)
+
+			assert.NoDirExists(t, dir)
+		})
+
+		t.Run("所有するデータベースが無ければ始めない", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: linkedWorktreeDirs})
+			gen := NewSchemaGen(resolver, NewSchemaGenLocks(t.TempDir()), unexpectedExec(t), io.Discard)
+
+			require.ErrorIs(t, gen.Run(t.Context(), []string{"sh"}), errNoDatabaseOwner)
+		})
+
+		t.Run("ロックを待つ間にスロットを失えば始めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			owned := true
+			resolver, _ := newResolverWithLease(t, root, probeStub{dirs: linkedWorktreeDirs},
+				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return owned, nil }})
+			locks := NewSchemaGenLocks(t.TempDir())
+			holder := holdLock(t, locks, "gen_schema_wt3")
+			gen := NewSchemaGen(resolver, locks, unexpectedExec(t), writerFunc(func(p []byte) (int, error) {
+				owned = false
+
+				return len(p), holder.Close()
+			}))
+
+			require.ErrorIs(t, gen.Run(t.Context(), []string{"sh"}), errNoDatabaseOwner)
+		})
+
+		t.Run("ロックを待つ間に生成用データベースが替われば始めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			resolver, _ := newResolver(t, root, probeStub{dirs: mainCheckoutDirs})
+			locks := NewSchemaGenLocks(t.TempDir())
+			holder := holdLock(t, locks, "gen_schema_wt3")
+			gen := NewSchemaGen(resolver, locks, unexpectedExec(t), writerFunc(func(p []byte) (int, error) {
+				assert.NoError(t, os.Remove(filepath.Join(root, slotFileName)))
+
+				return len(p), holder.Close()
+			}))
+
+			err := gen.Run(t.Context(), []string{"sh"})
+
+			require.ErrorIs(t, err, errSchemaGenDBChanged)
+			require.ErrorContains(t, err, "gen_schema_wt3 -> gen_schema")
+		})
+
+		t.Run("コマンドを始められなければ、その理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: mainCheckoutDirs})
+			gen := NewSchemaGen(resolver, NewSchemaGenLocks(t.TempDir()),
+				func(string, []string, []string) error { return errBoom }, io.Discard)
+
+			require.ErrorIs(t, gen.Run(t.Context(), []string{"sh"}), errBoom)
+		})
+	})
+}
+
+func TestSchemaGen_RequireLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを持つ記述子の番号を認める", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{})
+			locks := NewSchemaGenLocks(t.TempDir())
+			f := holdLock(t, locks, "gen_schema")
+
+			require.NoError(t, NewSchemaGen(resolver, locks, nil, io.Discard).
+				RequireLock("gen_schema", strconv.Itoa(int(f.Fd()))))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("番号が渡されていなければ断り、公開のターゲットを案内する", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{})
+			gen := NewSchemaGen(resolver, NewSchemaGenLocks(t.TempDir()), nil, io.Discard)
+
+			err := gen.RequireLock("gen_schema", "")
+
+			require.ErrorIs(t, err, errSchemaGenLockMissing)
+			require.ErrorContains(t, err, "run the public make target instead")
+		})
+	})
+}
+
+func TestSchemaGen_ownedDB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スロットを持たない主 checkout は、既定の名前を使う", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: mainCheckoutDirs})
+
+			name, err := NewSchemaGen(resolver, nil, nil, io.Discard).ownedDB(t.Context())
+
+			require.NoError(t, err)
+			assert.Equal(t, "gen_schema", name)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("git の無い環境では、主 checkout の名前を使わず断る", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
+
+			_, err := NewSchemaGen(resolver, nil, nil, io.Discard).ownedDB(t.Context())
+
+			require.ErrorIs(t, err, errNoSchemaGenDB)
+		})
+
+		t.Run("リースを確かめられなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			resolver, _ := newResolverWithLease(t, root, probeStub{dirs: mainCheckoutDirs},
+				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
+
+			_, err := NewSchemaGen(resolver, nil, nil, io.Discard).ownedDB(t.Context())
+
+			require.ErrorIs(t, err, errBoom)
+		})
+	})
+}
+
+func Test_inheritableFD(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("make -j の使う小さい番号を避け、exec の後も開いたままの記述子を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := holdLock(t, NewSchemaGenLocks(t.TempDir()), "gen_schema")
+
+			fd, err := inheritableFD(int(f.Fd()))
+			require.NoError(t, err)
+			defer func() { _ = syscall.Close(fd) }()
+
+			assert.GreaterOrEqual(t, fd, minInheritedFD)
+			// 閉じる印は記述子ごとに付く。複製は、元の印を引き継がない。
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", `[ -e "/dev/fd/$0" ]`, strconv.Itoa(fd)) //nolint:gosec // 引数は数字だけ
+			require.NoError(t, cmd.Run())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開いていない記述子はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := inheritableFD(-1)
+
+			require.True(t, xerrors.Is(err, syscall.EBADF), err)
+		})
+	})
+}
+
+func Test_replaceEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("前からある同じ名前をすべて除き、似た名前と元の環境は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			environ := strings.Fields("DB=old DB_NAME=x DB=older PATH=/bin")
+
+			got := replaceEnv(environ, "DB", "new")
+
+			assert.Equal(t, []string{"DB_NAME=x", "PATH=/bin", "DB=new"}, got)
+			assert.Equal(t, strings.Fields("DB=old DB_NAME=x DB=older PATH=/bin"), environ)
+		})
+	})
+}

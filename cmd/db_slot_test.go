@@ -43,6 +43,7 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	docker := "#!/bin/sh\necho \"$COMPOSE_PROJECT_NAME $*\" >> '" + calls + "'\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o700)) //nolint:gosec // 起動するスタブなので実行権限が要る
 	t.Setenv("PATH", bin)
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GOBP_DB_POOL_DIR", poolDir)
 	t.Setenv("GOBP_DB_POOL_TTL", "3600")
 	t.Chdir(t.TempDir())
@@ -102,6 +103,8 @@ func Test_newDBSlotCommand(t *testing.T) {
 			requireAccepted(t, "status")
 			requireAccepted(t, "env")
 			requireAccepted(t, "infra-flag")
+			requireAccepted(t, "with-schema-gen", "--", "make", "gen-query-locked")
+			requireAccepted(t, "require-schema-gen")
 			requireAccepted(t, "require-owner")
 			requireAccepted(t, "require-owner", "--db", "wt3_local")
 			requireAccepted(t, "require-owner", "--db", "wt3_local", "--role", "local")

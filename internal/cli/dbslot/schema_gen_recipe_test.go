@@ -1,6 +1,7 @@
 package dbslot
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,7 +10,8 @@ import (
 
 const (
 	notGenerationDBMessage = "生成用のデータベースではないため、作り直しません"
-	noGenerationDBMessage  = "所有する生成用データベースがありません"
+	noGenerationDBMessage  = "no schema-generation database"
+	lockNotHeldMessage     = "lock not held"
 )
 
 func TestSchemaGenRecipes(t *testing.T) {
@@ -37,29 +39,66 @@ func TestSchemaGenRecipes(t *testing.T) {
 		t.Run("所有する生成用データベースをダンプする", func(t *testing.T) {
 			t.Parallel()
 
-			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-o", "schema-gen-db", "dump-schema")
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "dump-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 1)
-			assert.Contains(t, got.writes()[0], "[-e][DB_NAME=gen_schema_wt3][go_tool_runner][make][dump-schema-ci][work-dir=")
+			require.Len(t, got.writes(), 5)
+			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
+			assert.Contains(t, got.writes()[4], "[-e][DB_NAME=gen_schema_wt3][go_tool_runner][make][dump-schema-ci][work-dir=")
 		})
 
 		t.Run("所有する生成用データベースの図を描く", func(t *testing.T) {
 			t.Parallel()
 
-			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-o", "schema-gen-db", "gen-db-schema")
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 3)
-			assert.Contains(t, got.writes()[2], "docker DB=gen_schema_wt3[run]")
-			assert.Contains(t, got.writes()[2], "[--env][DB]")
-			assert.Contains(t, got.writes()[2], `--database="$DB"`)
+			require.Len(t, got.writes(), 7)
+			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
+			assert.Contains(t, got.writes()[6], "docker DB=gen_schema_wt3[run]")
+			assert.Contains(t, got.writes()[6], "[--env][DB]")
+			assert.Contains(t, got.writes()[6], `--database="$DB"`)
 		})
 
-		t.Run("make -n では、作り直しを実行しない", func(t *testing.T) {
+		t.Run("make -n では、ロックも取らず、何も実行しない", func(t *testing.T) {
 			t.Parallel()
 
-			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db")
+			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db", "dump-schema", "gen-db-schema", "gen-query")
 			require.NoError(t, got.err, got.output)
-			assert.Empty(t, got.writes())
+			assert.Empty(t, got.calls)
+		})
+
+		t.Run("gen-query は、1 つのロックの中で、作り直しを 1 回だけ行い、生成物の書き出しまで進む", func(t *testing.T) {
+			t.Parallel()
+
+			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query"),
+				"[dump-schema-ci]", "gobp-schema-docs", "[merge-dml-ci]", "[sqlc-generate-ci]")
+		})
+
+		t.Run("gen-query は、make -j でも、1 つのロックの中で終わる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "-j2", "gen-query"),
+				"[dump-schema-ci]", "gobp-schema-docs", "[merge-dml-ci]", "[sqlc-generate-ci]")
+		})
+
+		t.Run("gen-query-repo は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
+			t.Parallel()
+
+			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-repo"),
+				"[dump-schema-ci]", "[type=repository]", "[sqlc-generate-ci]")
+		})
+
+		t.Run("gen-query-qs は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
+			t.Parallel()
+
+			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-qs"),
+				"[dump-schema-ci]", "[type=query_service]", "[sqlc-generate-ci]")
+		})
+
+		t.Run("gen-query-sysq は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
+			t.Parallel()
+
+			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-sysq"),
+				"[dump-schema-ci]", "[type=system_cqrs]", "[sqlc-generate-ci]")
 		})
 	})
 
@@ -72,10 +111,36 @@ func TestSchemaGenRecipes(t *testing.T) {
 			requireStopped(t, runRecipe(t, denied(), "schema-gen-db"), "not owned: gen_schema")
 		})
 
-		t.Run("名前が空なら作り直さない", func(t *testing.T) {
+		t.Run("所有する生成用データベースが無ければ、何も始めない", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runSchemaGenRecipe(t, "", "schema-gen-db"), notGenerationDBMessage)
+			requireStopped(t, runSchemaGenRecipe(t, "", "gen-query"), noGenerationDBMessage)
+		})
+
+		t.Run("make -i では、ロックを取る前に断る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runSchemaGenRecipe(t, "gen_schema", "-i", "gen-query")
+			require.Error(t, got.err)
+			assert.Empty(t, got.calls)
+		})
+
+		t.Run("ロックを持たずに作り直しの本体を呼べば止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "schema-gen-db-locked"), lockNotHeldMessage)
+		})
+
+		t.Run("ロックを持たずにダンプの本体を呼べば止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "-o", "schema-gen-db-locked", "dump-schema-locked"), lockNotHeldMessage)
+		})
+
+		t.Run("ロックを持たずに図の本体を呼べば止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "-o", "schema-gen-db-locked", "gen-db-schema-locked"), lockNotHeldMessage)
 		})
 
 		t.Run("作業用データベースは作り直さない", func(t *testing.T) {
@@ -101,18 +166,6 @@ func TestSchemaGenRecipes(t *testing.T) {
 
 			requireStopped(t, runSchemaGenRecipe(t, "gen_schema_wt", "schema-gen-db"), notGenerationDBMessage)
 		})
-
-		t.Run("名前が空ならダンプしない", func(t *testing.T) {
-			t.Parallel()
-
-			requireStopped(t, runSchemaGenRecipe(t, "", "-o", "schema-gen-db", "dump-schema"), noGenerationDBMessage)
-		})
-
-		t.Run("名前が空なら図を描かない", func(t *testing.T) {
-			t.Parallel()
-
-			requireStopped(t, runSchemaGenRecipe(t, "", "-o", "schema-gen-db", "gen-db-schema"), noGenerationDBMessage)
-		})
 	})
 }
 
@@ -124,6 +177,21 @@ func runSchemaGenRecipe(t *testing.T, name string, args ...string) recipeResult 
 	world.env.SchemaGenDB = name
 
 	return runRecipe(t, world, args...)
+}
+
+// requireOneGeneration は、ロックを 1 度だけ取り、スロット 3 の作り直しを 1 回だけ行い、steps が順に動いたことを確かめます。
+func requireOneGeneration(t *testing.T, got recipeResult, steps ...string) {
+	t.Helper()
+
+	require.NoError(t, got.err, got.output)
+	all := strings.Join(got.calls, "\n")
+	assert.Equal(t, 1, strings.Count(all, "[with-schema-gen]"))
+	assert.Equal(t, 1, strings.Count(all, "DROP DATABASE"))
+	assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
+	for _, step := range steps {
+		assert.Contains(t, all, step)
+	}
+	assert.Greater(t, strings.Index(all, steps[len(steps)-1]), strings.Index(all, "[dump-schema-ci]"))
 }
 
 func recreateCalls(name string) []string {
