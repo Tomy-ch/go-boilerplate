@@ -68,7 +68,7 @@ flowchart TB
 
 ## なぜ Usecase を mock するのか
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は realtime の stream のテストです。このファイルの冒頭の説明を参照してください。
 
 理由は **レイヤ境界を守るため**です。
 
@@ -345,7 +345,7 @@ integration テストではいずれも使用しません。文書化された�
 
 ### 2 Usecase は mock する
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は realtime の stream のテストです。このファイルの冒頭の説明を参照してください。
 
 理由: `integration = HTTP boundary test` であるためです。
 

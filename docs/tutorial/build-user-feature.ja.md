@@ -64,8 +64,8 @@ spec (domain + usecase)
 
 - ツールチェーンが用意済み（`mise`）で Docker が使えること —— コードジェネレーターと DB はコンテナで
   動く。ルートの [`README.md`](../../README.ja.md) の Quick Start を参照。
-- DB コンテナ（`database`）が起動していること。`make gen-query` は **ライブ** スキーマをダンプし、
-  infra/結合テストは実 DB を必要とする。
+- DB コンテナ（`database`）が起動していること。`make gen-query` は、そこに使い捨ての DB を
+  このブランチの migration から作ってスキーマをダンプし、infra のテストは実 DB を必要とする。
 - 参照実装を `git restore` 一発で戻せるよう、**作業用ブランチ** で行うこと:
 
 ```bash
@@ -98,8 +98,8 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 > を共有しているため）。User のみの再構築ではこれで問題ない —— それらは未使用のマイグレーションである
 > —— が、リセットは「全サンプル」であって「user のみ」ではない点に注意。
 
-`gen-query` はライブスキーマをダンプするため、削除済みの `users` テーブルが生成モデルに残らないよう、
-開発用とテスト用の DB から落としてから再生成する:
+`gen-query` はこのブランチの migration だけを読むため、削除済みの `users` テーブルは生成モデルに残らない。
+開発用とテスト用の DB にはまだ残っているので、それらも作り直してから再生成する:
 
 ```bash
 make db-init-local db-init-test
