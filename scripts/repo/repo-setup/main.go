@@ -1,8 +1,7 @@
 // Package main は、boilerplate を自分のリポジトリとして初期化する際の
 // git / gh 操作を担うツール。
 //
-//	preflight           初期化してよい状態かを確かめる（v0.0.0 タグがあるか、ci-gate が結果を読まない設定か、
-//	                    手元の develop / staging / production が HEAD と違えば中止）
+//	preflight           初期化してよい状態かを確かめる（中止する条件は scripts/repo/README.md の repo-setup 行）
 //	bootstrap           タグを作り直し、develop / staging / production を用意してデフォルトブランチを移す
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する
 //
@@ -41,6 +40,7 @@ const (
 	branchesPrefix = "refs/heads/"
 	tagsPrefix     = "refs/tags/"
 	branchLabel    = "❌ ブランチ 【"
+	ownerAndName   = 2
 	// stepsPerTag は、タグ 1 件あたりの削除手順数（ローカル + リモート）。
 	stepsPerTag = 2
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。
@@ -65,8 +65,13 @@ var (
 		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
 	errTargetOverridden = xerrors.New("❌ 環境変数 GH_REPO が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"GH_REPO を外してから、もう一度実行してください")
-	errTargetNotOrigin = xerrors.New("❌ gh の相手が origin に決まっていません。" +
-		"gh repo set-default <所有者>/<名前> で origin のリポジトリを選んでから、もう一度実行してください")
+	errOtherRemotes = xerrors.New("が在ると、gh が origin と違うリポジトリを変えることがあります。" +
+		"git remote remove <名前> で消してから、もう一度実行してください。" +
+		"消した remote は、終わった後で足し直せます。消す前に git remote -v で URL を控えてください")
+	errTargetMarked = xerrors.New("❌ gh の既定が、origin と違うリポジトリになっています。" +
+		"git config --unset-all remote.origin.gh-resolved で外してから、もう一度実行してください")
+	errOriginSplit = xerrors.New("❌ origin の読み取り先と push 先が、違うリポジトリです。" +
+		"git remote -v で確かめ、git remote set-url でそろえてから、もう一度実行してください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -319,8 +324,8 @@ func inspectWorktree() error {
 	return nil
 }
 
-// inspectTarget は、gh が origin のリポジトリを相手にすると決まっていなければ失敗する。
-// gh は、対話できない呼び出しで既定が無いと、upstream という名前の remote を origin より先に選ぶ。
+// inspectTarget は、gh が、git の push 先と違うリポジトリを変える状態なら失敗する。
+// gh は、相手を指定しないと、remote の名前、ホスト、既定の印、読み取り先の URL から選ぶ。
 func inspectTarget() error {
 	if os.Getenv("GH_REPO") != "" {
 		return errTargetOverridden
@@ -332,25 +337,58 @@ func inspectTarget() error {
 	}
 
 	remotes := parseLines(listed)
+	if len(remotes) == 0 {
+		return nil
+	}
 
-	for _, remote := range remotes {
-		value, err := output("git", "config", "--default", "", "--get", "remote."+remote+".gh-resolved")
-		if err != nil {
-			return err
-		}
+	if others := slices.DeleteFunc(remotes, func(name string) bool { return name == "origin" }); len(others) > 0 {
+		return xerrors.Wrap(errOtherRemotes, "❌ remote 【"+strings.Join(others, ", ")+"】")
+	}
 
-		chosen := strings.TrimSpace(value)
+	mark, err := output("git", "config", "--default", "", "--get", "remote.origin.gh-resolved")
+	if err != nil {
+		return err
+	}
 
-		if remote != "origin" && chosen != "" {
-			return errTargetNotOrigin
-		}
+	if chosen := strings.TrimSpace(mark); chosen != "" && chosen != "base" {
+		return errTargetMarked
+	}
 
-		if remote == "origin" && chosen != "base" && (chosen != "" || len(remotes) > 1) {
-			return errTargetNotOrigin
+	return inspectOriginURLs()
+}
+
+func inspectOriginURLs() error {
+	fetchURL, err := originURLs()
+	if err != nil {
+		return err
+	}
+
+	pushURLs, err := originURLs("--push", "--all")
+	if err != nil {
+		return err
+	}
+
+	target := repositoryOf(strings.TrimSpace(fetchURL))
+
+	for _, url := range parseLines(pushURLs) {
+		if !strings.EqualFold(repositoryOf(url), target) {
+			return errOriginSplit
 		}
 	}
 
 	return nil
+}
+
+func originURLs(options ...string) (string, error) {
+	return output("git", slices.Concat([]string{"remote", "get-url"}, options, []string{"origin"})...)
+}
+
+// repositoryOf は、url の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
+func repositoryOf(url string) string {
+	path := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == ':' })
+
+	return strings.Join(parts[max(0, len(parts)-ownerAndName):], "/")
 }
 
 func gitDirOf(worktree string) (string, error) {

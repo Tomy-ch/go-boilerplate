@@ -126,6 +126,9 @@ func git(t *testing.T, dir string, args ...string) {
 // リモートは持たせないため、誤って push 系の操作が走っても外へは出ません。
 func initRepo(t *testing.T) string {
 	t.Helper()
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 	dir := t.TempDir()
 
@@ -138,7 +141,6 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
-// addRemotes は、names の remote を、実在しないリポジトリの URL で足します。
 func addRemotes(t *testing.T, dir string, names ...string) {
 	t.Helper()
 
@@ -764,12 +766,15 @@ func Test_runPreflight(t *testing.T) {
 			assert.Equal(t, before, refsOf(t, dir))
 		})
 
-		t.Run("gh の相手が origin に決まらなければ初期化を止める", func(t *testing.T) {
+		t.Run("gh が別のリポジトリを変える状態なら、何も変えずに初期化を止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
 			addRemotes(t, dir, "origin", "upstream")
 
-			require.ErrorIs(t, runPreflight(), errTargetNotOrigin)
+			before := refsOf(t, dir)
+
+			require.ErrorIs(t, runPreflight(), errOtherRemotes)
+			assert.Equal(t, before, refsOf(t, dir))
 		})
 	})
 }
@@ -844,36 +849,23 @@ func Test_inspectTarget(t *testing.T) {
 		t.Run("remote が origin だけで、gh の既定が決まっていなければ通す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
 			addRemotes(t, dir, "origin")
 
 			require.NoError(t, inspectTarget())
 		})
 
-		t.Run("remote が origin だけで、gh の既定が origin なら通す", func(t *testing.T) {
+		t.Run("gh の既定が origin なら通す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
 			addRemotes(t, dir, "origin")
 			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
 
 			require.NoError(t, inspectTarget())
 		})
 
-		t.Run("ほかの remote が在っても、gh の既定が origin なら通す", func(t *testing.T) {
+		t.Run("gh の既定が 2 回書かれ、後の値が origin なら通す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
-			addRemotes(t, dir, "origin", "upstream")
-			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
-
-			require.NoError(t, inspectTarget())
-		})
-
-		t.Run("gh の既定が 2 回書かれていれば、後の値で決める", func(t *testing.T) {
-			dir := initRepo(t)
-			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
 			addRemotes(t, dir, "origin")
 			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "example-org/other")
 			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
@@ -884,68 +876,221 @@ func Test_inspectTarget(t *testing.T) {
 		t.Run("remote が 1 つも無ければ通す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
 
 			require.NoError(t, inspectTarget())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("GH_REPO が在れば、gh の既定が origin でも止める", func(t *testing.T) {
+		t.Run("GH_REPO が在れば、origin と同じリポジトリでも止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "example-org/other")
 			addRemotes(t, dir, "origin")
-			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+			t.Setenv("GH_REPO", "origin/example-api")
 
 			require.ErrorIs(t, inspectTarget(), errTargetOverridden)
 		})
 
-		t.Run("ほかの remote が在り、gh の既定が決まっていなければ止める", func(t *testing.T) {
+		t.Run("origin のほかに remote が在れば、gh の既定が origin でも、その名前を出して止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
-			addRemotes(t, dir, "origin", "upstream")
-
-			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
-		})
-
-		t.Run("gh の既定がほかの remote なら止める", func(t *testing.T) {
-			dir := initRepo(t)
-			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
-			addRemotes(t, dir, "origin", "upstream")
-			git(t, dir, "config", "--add", "remote.upstream.gh-resolved", "base")
-
-			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
-		})
-
-		t.Run("gh の既定が origin とほかの remote の両方に在れば止める", func(t *testing.T) {
-			dir := initRepo(t)
-			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
 			addRemotes(t, dir, "origin", "upstream")
 			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
-			git(t, dir, "config", "--add", "remote.upstream.gh-resolved", "base")
 
-			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+			err := inspectTarget()
+			require.ErrorIs(t, err, errOtherRemotes)
+			assert.Contains(t, err.Error(), "【upstream】")
 		})
 
-		t.Run("origin の印が別のリポジトリの名前なら、remote が origin だけでも止める", func(t *testing.T) {
+		t.Run("origin のほかの remote が複数在れば、名前を全部出す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "backup", "origin", "upstream")
+
+			err := inspectTarget()
+			require.ErrorIs(t, err, errOtherRemotes)
+			assert.Contains(t, err.Error(), "【backup, upstream】")
+		})
+
+		t.Run("origin が無く、ほかの remote だけが在れば止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "backup")
+
+			err := inspectTarget()
+			require.ErrorIs(t, err, errOtherRemotes)
+			assert.Contains(t, err.Error(), "【backup】")
+		})
+
+		t.Run("gh の既定が別のリポジトリの名前なら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
 			addRemotes(t, dir, "origin")
 			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "example-org/other")
 
-			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+			require.ErrorIs(t, inspectTarget(), errTargetMarked)
 		})
 
-		t.Run("git リポジトリでなければ、remote を読めずに止まる", func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			t.Setenv("GH_REPO", "")
+		t.Run("gh の既定が 2 回書かれ、後の値が別のリポジトリの名前なら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "example-org/other")
 
-			require.ErrorContains(t, inspectTarget(), "git remote")
+			require.ErrorIs(t, inspectTarget(), errTargetMarked)
+		})
+
+		t.Run("origin の読み取り先と push 先が違うリポジトリなら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/fork/example-api.git")
+
+			require.ErrorIs(t, inspectTarget(), errOriginSplit)
+		})
+
+		t.Run("git リポジトリでなければ止まる", func(t *testing.T) {
+			t.Setenv("GH_REPO", "")
+			t.Chdir(t.TempDir())
+
+			require.Error(t, inspectTarget())
+		})
+	})
+}
+
+func Test_inspectOriginURLs(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("push 先を別に決めていなければ通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			require.NoError(t, inspectOriginURLs())
+		})
+
+		t.Run("読み取りと push で接続の方式だけが違えば通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "git@example.com:origin/example-api.git")
+
+			require.NoError(t, inspectOriginURLs())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("push 先が別の所有者のリポジトリなら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/fork/example-api.git")
+
+			require.ErrorIs(t, inspectOriginURLs(), errOriginSplit)
+		})
+
+		t.Run("push 先の 1 つだけが別のリポジトリでも止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/origin/example-api.git")
+			git(t, dir, "remote", "set-url", "--push", "--add", "origin", "https://example.com/origin/mirror.git")
+
+			require.ErrorIs(t, inspectOriginURLs(), errOriginSplit)
+		})
+
+		t.Run("origin が無ければ止まる", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+
+			require.Error(t, inspectOriginURLs())
+		})
+	})
+}
+
+func Test_originURLs(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("何も指定しなければ、読み取り先を返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/fork/example-api.git")
+
+			got, err := originURLs()
+			require.NoError(t, err)
+			assert.Equal(t, "https://example.com/origin/example-api.git\n", got)
+		})
+
+		t.Run("push 先を指定すれば、push 先を全部返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/a/one.git")
+			git(t, dir, "remote", "set-url", "--push", "--add", "origin", "https://example.com/b/two.git")
+
+			got, err := originURLs("--push", "--all")
+			require.NoError(t, err)
+			assert.Equal(t, "https://example.com/a/one.git\nhttps://example.com/b/two.git\n", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("origin が無ければ失敗する", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+
+			_, err := originURLs()
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_repositoryOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("https の URL から所有者と名前を取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-org/example-api", repositoryOf("https://example.com/example-org/example-api.git"))
+		})
+
+		t.Run("scp の形の URL から所有者と名前を取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-org/example-api", repositoryOf("git@example.com:example-org/example-api.git"))
+		})
+
+		t.Run("ポート付きの ssh の URL から所有者と名前を取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-org/example-api", repositoryOf("ssh://git@example.com:22/example-org/example-api.git"))
+		})
+
+		t.Run(".git と末尾の斜線の有無で変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-org/example-api", repositoryOf("https://example.com/example-org/example-api/"))
+		})
+
+		t.Run(".git の後に斜線が在っても取り除く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-org/example-api", repositoryOf("https://example.com/example-org/example-api.git/"))
+		})
+
+		t.Run("区切りが足りなければ、在る分だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "example-api", repositoryOf("example-api"))
+		})
+
+		t.Run("空なら空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "", repositoryOf(""))
 		})
 	})
 }
@@ -1845,7 +1990,7 @@ func writeReleaseNotes(t *testing.T) string {
 //nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_execute(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
-		t.Run("preflight は実行層を使わず初期タグの有無だけを見る", func(t *testing.T) {
+		t.Run("preflight は、差し替えた実行層を使わずに確かめる", func(t *testing.T) {
 			t.Chdir(initRepo(t))
 			f := bootstrappableRunner()
 
@@ -1904,6 +2049,18 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errBranchNotCreatable)
+			assert.Equal(t, []string{pushURLCall, originRefsCall}, f.calls)
+		})
+
+		t.Run("bootstrap は、preflight の後に remote が増えていれば、手順を 1 つも実行しない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			require.NoError(t, execute(bootstrappableRunner().runner(), []string{"preflight"}))
+			addRemotes(t, dir, "upstream")
+
+			f := bootstrappableRunner()
+			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errOtherRemotes)
 			assert.Equal(t, []string{pushURLCall, originRefsCall}, f.calls)
 		})
 
