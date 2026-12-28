@@ -201,7 +201,7 @@ sequenceDiagram
             U->>S: MarkPublished(id)
         else non-2xx / transport error
             R-->>P: error (classified apperror)
-            U->>S: MarkFailed(id, err, nextAttemptAt)
+            U->>S: MarkFailed(id, err, nextAttemptAt)  // permanent: no backoff, only records the reason
             opt failure is permanent
                 U->>S: MarkDead(id)
             end

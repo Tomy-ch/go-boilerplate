@@ -68,7 +68,7 @@ This policy provides the following benefits.
 
 ## Why Usecase is mocked
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The realtime stream tests are the exception — see the notes at the top of this file.
 
 The reason is **to preserve layer boundaries**.
 
@@ -353,7 +353,7 @@ two documented exceptions — see the notes at the top of this file.
 
 ### 2 Mock Usecase
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The realtime stream tests are the exception — see the notes at the top of this file.
 
 Reason: because `integration = HTTP boundary test`.
 
