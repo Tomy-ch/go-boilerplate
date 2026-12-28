@@ -129,6 +129,7 @@ func TestInsertCoupons(t *testing.T) {
 				conditional.ExpiresAt = conditional.IssuedAt.Add(48 * time.Hour)
 
 				later := flatAttributes(t, parseID(t, seedAliceUserID))
+				later.Discount = discount
 				later.IssuedAt = later.IssuedAt.Add(time.Minute)
 				later.ExpiresAt = later.IssuedAt.Add(72 * time.Hour)
 
@@ -144,6 +145,24 @@ func TestInsertCoupons(t *testing.T) {
 			})
 		})
 
+		t.Run("同じトランザクションで登録した、まだ確定していない利用者へも発行する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				userID, err := uuid.New()
+				require.NoError(t, err)
+				insertUser(ctx, t, drv, userID, false)
+				want := newCoupon(t, flatAttributes(t, userID))
+
+				got, err := InsertCoupons(ctx, testDB, domaincoupon.Coupons{want})
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), got)
+				assert.Equal(t, toCouponRow(want), readCouponRow(ctx, t, drv, want.ID()))
+			})
+		})
+
 		t.Run("行ごとに引数を使うと送れない枚数でも、1 度に書く", func(t *testing.T) {
 			t.Parallel()
 
@@ -152,14 +171,21 @@ func TestInsertCoupons(t *testing.T) {
 				const count = 6000
 				attrs := flatAttributes(t, parseID(t, seedAliceUserID))
 				coupons := make(domaincoupon.Coupons, count)
+				ids := make([]uuid.UUID, count)
 				for i := range coupons {
 					coupons[i] = newCoupon(t, attrs)
+					ids[i] = coupons[i].ID()
 				}
 
 				got, err := InsertCoupons(ctx, testDB, coupons)
 
 				require.NoError(t, err)
 				assert.Equal(t, int64(count), got)
+				// cmin は行を入れた文の番号なので、2 つ以上の文に分けると値も分かれる。
+				var statements int
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)", ids).Scan(&statements))
+				assert.Equal(t, 1, statements)
 			})
 		})
 

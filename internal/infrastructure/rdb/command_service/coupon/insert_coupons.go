@@ -12,7 +12,8 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-// InsertCoupons は、渡されたクーポンを ctx のトランザクションで 1 度にまとめて登録し、登録した枚数を返します。
+// InsertCoupons は、新しく発行する未使用のクーポンを 1 度にまとめて登録し、登録した枚数を返します。
+// ctx がトランザクションを持つ場合は、それに参加します。
 // 条件の違うクーポンを混ぜて渡せます。1 枚も無い場合は SQL を送りません。
 func InsertCoupons(ctx context.Context, db driver.DatabaseDriver, coupons coupon.Coupons) (int64, error) {
 	n := len(coupons)

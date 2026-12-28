@@ -176,11 +176,11 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				var (
 					idA, idB                  uuid.UUID
 					discountKindA, scopeKindA int16
-					expiresAtA                time.Time
+					expiresAtA, issuedAtA     time.Time
 				)
 				row := drv.QueryRow(ctx,
-					"SELECT id, discount_kind, scope_kind, expires_at FROM coupons WHERE user_id = $1", userA)
-				require.NoError(t, row.Scan(&idA, &discountKindA, &scopeKindA, &expiresAtA))
+					"SELECT id, discount_kind, scope_kind, expires_at, issued_at FROM coupons WHERE user_id = $1", userA)
+				require.NoError(t, row.Scan(&idA, &discountKindA, &scopeKindA, &expiresAtA, &issuedAtA))
 				row = drv.QueryRow(ctx, "SELECT id FROM coupons WHERE user_id = $1", userB)
 				require.NoError(t, row.Scan(&idB))
 
@@ -192,6 +192,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				assert.Equal(t, wantDiscountKind, discountKindA)
 				assert.Equal(t, wantScopeKind, scopeKindA)
 				assert.Equal(t, params.ExpiresAt.UTC(), expiresAtA.UTC())
+				assert.Equal(t, params.IssuedAt.UTC(), issuedAtA.UTC())
 			})
 		})
 
