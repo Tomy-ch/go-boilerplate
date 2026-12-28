@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -44,12 +45,12 @@ type fakeClock struct {
 	now time.Time
 }
 
-// countingJWKSClient は fetch 回数を数える httpclient.Client です。
-// bodies を呼び出しごとに順に返し（末尾以降は最後を繰り返す）、並行呼び出しでも安全です。
 type countingJWKSClient struct {
-	mu     sync.Mutex
-	calls  int
-	bodies [][]byte
+	*mock_httpclient.MockClient
+
+	mu       sync.Mutex
+	calls    int
+	rejected []httpclient.Downstream
 }
 
 // blockedFetch は、取得を任意の時点まで足止めするモックの制御口です。
@@ -114,18 +115,40 @@ func jwksClientReturning(t *testing.T, bodies ...[]byte) httpclient.Client {
 	return client
 }
 
-func (c *countingJWKSClient) Do(_ context.Context, _ *httpclient.Request) (*httpclient.Response, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	b := c.bodies[min(c.calls, len(c.bodies)-1)]
-	c.calls++
-	return &httpclient.Response{StatusCode: 200, Body: b}, nil
+// newCountingJWKSClient は、bodies を呼び出しごとに順に返します（末尾以降は最後を繰り返す）。
+// 取得は別の goroutine で走り、そこでモックが失敗すると試験が止まるため、回数は期待値にせず記録します。
+func newCountingJWKSClient(t *testing.T, bodies ...[]byte) *countingJWKSClient {
+	t.Helper()
+	c := &countingJWKSClient{MockClient: mock_httpclient.NewMockClient(gomock.NewController(t))}
+	c.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, *httpclient.Request) (*httpclient.Response, error) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			b := bodies[min(c.calls, len(bodies)-1)]
+			c.calls++
+			return &httpclient.Response{StatusCode: 200, Body: b}, nil
+		},
+	).AnyTimes()
+	c.EXPECT().RecordInvalidResponse(gomock.Any(), gomock.Any()).Do(
+		func(_ context.Context, downstream httpclient.Downstream) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.rejected = append(c.rejected, downstream)
+		},
+	).AnyTimes()
+	return c
 }
 
 func (c *countingJWKSClient) count() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.calls
+}
+
+func (c *countingJWKSClient) rejections() []httpclient.Downstream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.rejected)
 }
 
 func signTokenWithTestKID(t *testing.T, key *rsa.PrivateKey, claims jwtlib.MapClaims) string {
@@ -145,6 +168,15 @@ func stubJWKSClient(t *testing.T, body []byte) httpclient.Client {
 	client := mock_httpclient.NewMockClient(ctrl)
 	client.EXPECT().Do(gomock.Any(), gomock.Any()).
 		Return(&httpclient.Response{StatusCode: 200, Body: body}, nil).AnyTimes()
+	return client
+}
+
+func rejectedBodyClient(t *testing.T, body []byte) httpclient.Client {
+	t.Helper()
+	client := mock_httpclient.NewMockClient(gomock.NewController(t))
+	client.EXPECT().Do(gomock.Any(), gomock.Any()).
+		Return(&httpclient.Response{StatusCode: 200, Body: body}, nil).Times(1)
+	client.EXPECT().RecordInvalidResponse(gomock.Any(), jwksDownstream).Times(1)
 	return client
 }
 
@@ -442,7 +474,7 @@ func TestNewJWKS(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
 			// discovery 応答の issuer 不一致 → 解決失敗。
-			client := jwksClientReturning(t, discoveryDoc(t, "https://evil.example.test", testIssuer+"/keys.json"))
+			client := newCountingJWKSClient(t, discoveryDoc(t, "https://evil.example.test", testIssuer+"/keys.json"))
 			a, err := NewJWKS(JWKSParams{
 				Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
 			}, client)
@@ -451,6 +483,22 @@ func TestNewJWKS(t *testing.T) {
 			token := signTokenWithTestKID(t, key, validClaims())
 			_, err = a.Authenticate(context.Background(), newCredential(t, token))
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+			assert.Equal(t, 1, client.count())
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, client.rejections())
+		})
+
+		t.Run("JWKSの本文が不正な場合は無効トークンにせず利用不能を返す", func(t *testing.T) {
+			t.Parallel()
+			client := newCountingJWKSClient(t, []byte("{"))
+			a, err := NewJWKS(JWKSParams{
+				JWKSURL: testIssuer + "/keys.json", Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
+			}, client)
+			require.NoError(t, err)
+
+			_, err = a.Authenticate(t.Context(), newCredential(t, signTokenWithTestKID(t, newRSAKey(t), validClaims())))
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, client.rejections())
 		})
 
 		t.Run("kid は一致するが署名鍵が異なるトークンは拒否される", func(t *testing.T) {
@@ -641,7 +689,7 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 		t.Run("不在確定 kid は cooldown 経過後も再取得せず拒否する", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			cc := &countingJWKSClient{bodies: [][]byte{jwksWithKey(t, testKID, &key.PublicKey)}}
+			cc := newCountingJWKSClient(t, jwksWithKey(t, testKID, &key.PublicKey))
 			clk := newFakeClock(fixedNow)
 			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
 
@@ -658,16 +706,18 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 			require.ErrorIs(t, err, errJWKSKIDKnownAbsent)
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, 1, cc.count(), "不在確定 kid は cooldown 経過後も再取得しない")
+			assert.Empty(t, cc.rejections())
 		})
 
 		t.Run("世代交代（cacheTTL 経過）で negative がクリアされ回転追加の kid を解決する", func(t *testing.T) {
 			t.Parallel()
 			keyA := newRSAKey(t)
 			keyB := newRSAKey(t)
-			cc := &countingJWKSClient{bodies: [][]byte{
+			cc := newCountingJWKSClient(
+				t,
 				jwksWithKey(t, testKID, &keyA.PublicKey),
 				jwksWithKey(t, "kid-2", &keyB.PublicKey),
-			}}
+			)
 			clk := newFakeClock(fixedNow)
 			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
 
@@ -683,16 +733,18 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, &keyB.PublicKey, kB)
 			assert.Equal(t, 2, cc.count())
+			assert.Empty(t, cc.rejections())
 		})
 
 		t.Run("cooldown 中に問い合わせた kid は negative 記録されず、cooldown 明けの再取得で回転追加を解決する", func(t *testing.T) {
 			t.Parallel()
 			keyA := newRSAKey(t)
 			keyB := newRSAKey(t)
-			cc := &countingJWKSClient{bodies: [][]byte{
+			cc := newCountingJWKSClient(
+				t,
 				jwksWithKey(t, testKID, &keyA.PublicKey),
 				jwksWith2Keys(t, testKID, &keyA.PublicKey, "kid-2", &keyB.PublicKey),
-			}}
+			)
 			clk := newFakeClock(fixedNow)
 			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
 
@@ -714,12 +766,13 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 			require.NoError(t, err, "cooldown 中の問い合わせで negative に閉じ込められない")
 			assert.Equal(t, &keyB.PublicKey, kB)
 			assert.Equal(t, 2, cc.count())
+			assert.Empty(t, cc.rejections())
 		})
 
 		t.Run("鍵集合が変わらない再取得では negative を保持し bogus kid を再取得しない", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			cc := &countingJWKSClient{bodies: [][]byte{jwksWithKey(t, testKID, &key.PublicKey)}}
+			cc := newCountingJWKSClient(t, jwksWithKey(t, testKID, &key.PublicKey))
 			clk := newFakeClock(fixedNow)
 			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
 
@@ -741,12 +794,13 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 			require.ErrorIs(t, err, errJWKSKIDKnownAbsent)
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, 2, cc.count(), "集合不変なら bogus kid の negative を保持し再取得しない")
+			assert.Empty(t, cc.rejections())
 		})
 
 		t.Run("同時の未知 kid 解決は singleflight + cooldown で fetch を 1 回に抑える", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			cc := &countingJWKSClient{bodies: [][]byte{jwksWithKey(t, testKID, &key.PublicKey)}}
+			cc := newCountingJWKSClient(t, jwksWithKey(t, testKID, &key.PublicKey))
 			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
 
 			var wg sync.WaitGroup
@@ -758,6 +812,7 @@ func Test_jwksResolver_negativeCache(t *testing.T) {
 			wg.Wait()
 
 			assert.Equal(t, 1, cc.count(), "同時の未知 kid 更新は 1 回の fetch に抑制される")
+			assert.Empty(t, cc.rejections())
 		})
 	})
 }
@@ -1026,6 +1081,63 @@ func Test_jwksResolver_refresh(t *testing.T) {
 			fetched2, err2 := r.refresh(context.Background())
 			require.ErrorIs(t, err2, errBoom)
 			assert.False(t, fetched2, "cooldown 中は throttle され fetch しない")
+		})
+
+		t.Run("本文が不正な取得も cooldown を起動し、明けるまで再取得も計上もしない", func(t *testing.T) {
+			t.Parallel()
+			cc := newCountingJWKSClient(t, []byte("{"))
+			clk := newFakeClock(fixedNow)
+			r := newJWKSResolver(cc, staticURL(jwksTestURL), time.Hour, nil, time.Minute, clk, nil)
+
+			fetched, err := r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.True(t, fetched)
+			assert.Equal(t, 1, cc.count())
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, cc.rejections())
+
+			clk.advance(time.Minute - time.Nanosecond)
+			fetched, err = r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.False(t, fetched)
+			assert.Equal(t, 1, cc.count())
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, cc.rejections())
+
+			clk.advance(time.Nanosecond)
+			fetched, err = r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.True(t, fetched)
+			assert.Equal(t, 2, cc.count())
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream, jwksDownstream}, cc.rejections())
+		})
+
+		t.Run("呼び出し元が離脱した後に届いた本文が不正でも、1 回だけ計上し cooldown が起動する", func(t *testing.T) {
+			t.Parallel()
+			cc := newCountingJWKSClient(t, []byte("{"))
+			entered, release := make(chan struct{}, 2), make(chan struct{})
+			urlFn := func(ctx context.Context) (string, error) {
+				entered <- struct{}{}
+				select {
+				case <-ctx.Done():
+					return "", ctx.Err()
+				case <-release:
+					return jwksTestURL, nil
+				}
+			}
+			r := newJWKSResolver(cc, urlFn, time.Hour, nil, 0, newFakeClock(fixedNow), nil)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			left := goRefresh(r, ctx)
+			<-entered
+			cancel()
+			leftResult := <-left
+			close(release)
+			require.ErrorIs(t, leftResult.err, apperror.ErrCanceled)
+
+			fetched, err := r.refresh(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.False(t, fetched)
+			assert.Equal(t, 1, cc.count())
+			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, cc.rejections())
 		})
 
 		t.Run("呼び出し元がキャンセルで離脱しても取得は完走し cooldown が起動する", func(t *testing.T) {
@@ -1336,6 +1448,59 @@ func Test_jwksResolver_fetch(t *testing.T) {
 
 			keys, err := r.fetch(context.Background())
 			assert.Nil(t, keys)
+			require.ErrorIs(t, err, errBoom)
+		})
+
+		t.Run("JSON が不正な本文は 1 回だけ計上する", func(t *testing.T) {
+			t.Parallel()
+			r := newJWKSResolver(
+				rejectedBodyClient(t, []byte("{")), staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil,
+			)
+
+			keys, err := r.fetch(t.Context())
+			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.Nil(t, keys)
+		})
+
+		t.Run("使える鍵が無い本文は 1 回だけ計上する", func(t *testing.T) {
+			t.Parallel()
+			r := newJWKSResolver(
+				rejectedBodyClient(t, []byte(`{"keys":[]}`)), staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil,
+			)
+
+			keys, err := r.fetch(t.Context())
+			require.ErrorIs(t, err, errJWKSNoKeys)
+			assert.Nil(t, keys)
+		})
+
+		t.Run("kid が重複する本文は 1 回だけ計上する", func(t *testing.T) {
+			t.Parallel()
+			pub := &newRSAKey(t).PublicKey
+			r := newJWKSResolver(
+				rejectedBodyClient(
+					t,
+					jwksWith2Keys(t, testKID, pub, testKID, pub),
+				),
+				staticURL(jwksTestURL),
+				time.Hour,
+				nil,
+				0,
+				newFakeClock(fixedNow),
+				nil,
+			)
+
+			keys, err := r.fetch(t.Context())
+			require.ErrorIs(t, err, errJWKSDuplicateKID)
+			assert.Nil(t, keys)
+		})
+
+		t.Run("URL を解決できない場合は取得も計上もせず原因を返す", func(t *testing.T) {
+			t.Parallel()
+			client := mock_httpclient.NewMockClient(gomock.NewController(t))
+			urlFn := func(context.Context) (string, error) { return "", errBoom }
+			r := newJWKSResolver(client, urlFn, time.Hour, nil, 0, newFakeClock(fixedNow), nil)
+
+			_, err := r.fetch(t.Context())
 			require.ErrorIs(t, err, errBoom)
 		})
 	})

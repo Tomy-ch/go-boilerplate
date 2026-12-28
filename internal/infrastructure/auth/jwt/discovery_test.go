@@ -190,7 +190,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 		t.Run("issuer 不一致は拒否する", func(t *testing.T) {
 			t.Parallel()
 			d := newHTTPSDiscovery(
-				stubJWKSClient(t, discoveryDoc(t, "https://evil.example.test", discoveryJWKSURI)),
+				rejectedBodyClient(t, discoveryDoc(t, "https://evil.example.test", discoveryJWKSURI)),
 				newFakeClock(fixedNow),
 			)
 
@@ -203,7 +203,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 			const secrets = "?mark=querymark#fragmentmark"
 			fetch := func(issuer, jwksURI string) error {
-				d := newHTTPSDiscovery(stubJWKSClient(t, discoveryDoc(t, issuer, jwksURI)), newFakeClock(fixedNow))
+				d := newHTTPSDiscovery(rejectedBodyClient(t, discoveryDoc(t, issuer, jwksURI)), newFakeClock(fixedNow))
 				_, err := d.fetch(t.Context())
 				require.Error(t, err)
 				return err
@@ -220,7 +220,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 		t.Run("jwks_uri が無い場合は拒否する", func(t *testing.T) {
 			t.Parallel()
-			d := newHTTPSDiscovery(stubJWKSClient(t, discoveryDoc(t, discoveryIssuer, "")), newFakeClock(fixedNow))
+			d := newHTTPSDiscovery(rejectedBodyClient(t, discoveryDoc(t, discoveryIssuer, "")), newFakeClock(fixedNow))
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryNoJWKSURI)
@@ -229,7 +229,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 		t.Run("jwks_uri が issuer と別オリジンなら拒否する", func(t *testing.T) {
 			t.Parallel()
 			d := newHTTPSDiscovery(
-				stubJWKSClient(t, discoveryDoc(t, discoveryIssuer, "https://cdn.example.test/keys.json")),
+				rejectedBodyClient(t, discoveryDoc(t, discoveryIssuer, "https://cdn.example.test/keys.json")),
 				newFakeClock(fixedNow),
 			)
 
@@ -240,7 +240,7 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 		t.Run("discovery 応答の jwks_uri が http なら拒否する", func(t *testing.T) {
 			t.Parallel()
 			d := newHTTPSDiscovery(
-				stubJWKSClient(t, discoveryDoc(t, discoveryIssuer, "http://issuer.example.test/keys.json")),
+				rejectedBodyClient(t, discoveryDoc(t, discoveryIssuer, "http://issuer.example.test/keys.json")),
 				newFakeClock(fixedNow),
 			)
 
@@ -250,11 +250,59 @@ func Test_discoveryResolver_fetch(t *testing.T) {
 
 		t.Run("JSON が不正な場合は拒否する", func(t *testing.T) {
 			t.Parallel()
-			d := newHTTPSDiscovery(stubJWKSClient(t, []byte("{")), newFakeClock(fixedNow))
+			d := newHTTPSDiscovery(rejectedBodyClient(t, []byte("{")), newFakeClock(fixedNow))
 
 			_, err := d.fetch(context.Background())
 			require.ErrorIs(t, err, errDiscoveryMalformed)
 			assert.Equal(t, errDiscoveryMalformed.Error(), err.Error())
+		})
+
+		t.Run("httpclient がエラーを返す場合はそのまま返し、本文の失敗としては計上しない", func(t *testing.T) {
+			t.Parallel()
+			client := mock_httpclient.NewMockClient(gomock.NewController(t))
+			client.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil, errBoom).Times(1)
+
+			_, err := newHTTPSDiscovery(client, newFakeClock(fixedNow)).fetch(t.Context())
+			require.ErrorIs(t, err, errBoom)
+		})
+
+		t.Run("issuer が http なら取得も計上もせずに拒否する", func(t *testing.T) {
+			t.Parallel()
+			client := mock_httpclient.NewMockClient(gomock.NewController(t))
+			d := newDiscoveryResolver(client, "http://issuer.example.test", time.Hour, newFakeClock(fixedNow), false, nil)
+
+			_, err := d.fetch(t.Context())
+			require.ErrorIs(t, err, errDiscoveryInsecureURL)
+		})
+	})
+}
+
+func Test_discoveryResolver_jwksURIFrom(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検証を通った文書の jwks_uri を返す", func(t *testing.T) {
+			t.Parallel()
+			d := newHTTPSDiscovery(stubJWKSClient(t, nil), newFakeClock(fixedNow))
+
+			u, err := d.jwksURIFrom(discoveryDoc(t, discoveryIssuer, discoveryJWKSURI))
+			require.NoError(t, err)
+			assert.Equal(t, discoveryJWKSURI, u)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("issuer が違う文書の jwks_uri は返さない", func(t *testing.T) {
+			t.Parallel()
+			d := newHTTPSDiscovery(stubJWKSClient(t, nil), newFakeClock(fixedNow))
+
+			u, err := d.jwksURIFrom(discoveryDoc(t, "https://evil.example.test", discoveryJWKSURI))
+			require.ErrorIs(t, err, errDiscoveryIssuerMismatch)
+			assert.Empty(t, u)
 		})
 	})
 }
