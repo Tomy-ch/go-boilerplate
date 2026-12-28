@@ -205,6 +205,25 @@ func (u *usecase) resolveCart(ctx context.Context, subject Subject, now time.Tim
 	return c, true, nil
 }
 
+// lockCart は、主体のカートを解決し、ロックして取り直したものを返します。
+// 解決とロックの間にカートが消えていた場合も、カートを持たない場合と同じく found=false を返します。
+// 解決はロックを取らないため、書き戻してよいのはこの戻り値だけです（docs/spec/usecase/cart.md の GetCart）。
+func (u *usecase) lockCart(ctx context.Context, subject Subject, now time.Time) (*cart.Cart, bool, error) {
+	c, found, err := u.resolveCart(ctx, subject, now)
+	if err != nil || !found {
+		return nil, false, err
+	}
+
+	locked, err := u.cartRepo.LockByID(ctx, c.ID())
+	if err != nil {
+		if xerrors.Is(err, apperror.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return locked, true, nil
+}
+
 // findCart は、主体の種類に応じてカートを引きます。主体を持たない場合は found=false を返します。
 // 認証済みユーザーはゲストセッションより優先されます。
 func (u *usecase) findCart(ctx context.Context, subject Subject) (*cart.Cart, bool, error) {
@@ -263,8 +282,9 @@ func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (C
 		return CartView{}, err
 	}
 
-	views, seen := evaluateItems(items, products)
-	subtotal, serr := c.Subtotal(toSnapshots(products))
+	snapshots := toSnapshots(products)
+	views, seen := evaluateItems(items, products, snapshots)
+	subtotal, serr := c.Subtotal(snapshots)
 	if serr != nil {
 		return CartView{}, serr
 	}
@@ -279,14 +299,18 @@ func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (C
 // evaluateItems は、明細を商品の現在値と突き合わせ、明細ごとの View と、提示した価格の表を返します。
 // 価格の表には引けた商品のぶんだけが入ります（引けなかった明細の提示価格は据え置かれます）。
 func evaluateItems(
-	items []cart.CartItem, products map[uuid.UUID]*product.Product,
+	items []cart.CartItem, products map[uuid.UUID]*product.Product, snapshots map[uuid.UUID]cart.ProductSnapshot,
 ) ([]CartItemView, map[uuid.UUID]money.Price) {
 	views := make([]CartItemView, 0, len(items))
 	seen := make(map[uuid.UUID]money.Price, len(items))
 
 	for _, item := range items {
 		p := products[item.ProductID()]
-		views = append(views, evaluateItem(item, p))
+		var snapshot *cart.ProductSnapshot
+		if s, ok := snapshots[item.ProductID()]; ok {
+			snapshot = &s
+		}
+		views = append(views, evaluateItem(item, p, snapshot))
 		if p != nil {
 			seen[p.ID()] = p.Price()
 		}
@@ -312,10 +336,9 @@ func toSnapshots(products map[uuid.UUID]*product.Product) map[uuid.UUID]cart.Pro
 }
 
 // evaluateItem は、明細 1 件の再評価を cart.CartItem.Evaluate へ委ね、結果を出力 DTO の語彙へ写します。
-func evaluateItem(item cart.CartItem, p *product.Product) CartItemView {
+func evaluateItem(item cart.CartItem, p *product.Product, snapshot *cart.ProductSnapshot) CartItemView {
 	view := CartItemView{ProductID: item.ProductID(), Quantity: item.Quantity()}
 
-	var snapshot *cart.ProductSnapshot
 	if p != nil {
 		name, price := p.Name(), p.Price().Decimal()
 		view.ProductName, view.UnitPrice = &name, &price
@@ -323,13 +346,6 @@ func evaluateItem(item cart.CartItem, p *product.Product) CartItemView {
 			imagePath := image.ImagePath()
 			view.ImagePath = &imagePath
 		}
-		s := cart.NewProductSnapshot(cart.ProductSnapshotAttributes{
-			Quantity:     p.Quantity(),
-			Price:        p.Price(),
-			Published:    p.IsPublished(),
-			Discontinued: p.IsDiscontinued(),
-		})
-		snapshot = &s
 	}
 
 	evaluation := item.Evaluate(snapshot)
