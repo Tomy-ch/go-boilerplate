@@ -24,7 +24,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// namedFunc は、関数の完全名から、クロージャの番号を除いた最も内側の関数名を取り出します。
+// namedFunc は、完全名の末尾の関数名だけを取り出します。クロージャの完全名の前半は、インライン化で変わるためです。
 var namedFunc = regexp.MustCompile(`(\w+)(?:\.func\d+)*$`)
 
 func TestRegisterHTTPServerHooks(t *testing.T) {
@@ -234,14 +234,7 @@ func Test_serveHTTP(t *testing.T) {
 		t.Run("http.ErrServerClosed以外で終了するとErrorログを出す", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockLogger := mock_logging.NewMockLogger(ctrl)
-			namedMock := mock_logging.NewMockLogger(ctrl)
-
-			mockLogger.EXPECT().Named("server.Start").Return(namedMock).Times(1)
-			namedMock.EXPECT().
-				Error(gomock.Any(), "failed to start http server", gomock.Any()).
-				Times(1)
+			logger, emitted := newCallerLogger(t)
 
 			cfg := config.MockConfigForTest(t)
 			srvCfg := config.NewServerConfig(cfg)
@@ -253,7 +246,10 @@ func Test_serveHTTP(t *testing.T) {
 			// 閉じた Listener を渡し、正常停止以外の終了を再現する。
 			require.NoError(t, ln.Close())
 
-			serveHTTP(context.Background(), srv, ln, mockLogger)
+			serveHTTP(context.Background(), srv, ln, logger)
+			assert.Equal(t, []string{
+				"error server.Start: failed to start http server (http_server_hook.go serveHTTP)",
+			}, emitted())
 		})
 	})
 }
@@ -402,8 +398,7 @@ func freePort(t *testing.T) int {
 	return tcpAddr.Port
 }
 
-// newCallerLogger は、Logger と、出たログを「レベル 名前: メッセージ (ファイル 関数)」の形で出た順に返す関数を返します。
-// ファイルと関数は caller が指す位置です。
+// newCallerLogger は、Logger と、出たログを caller のファイルと関数つきで、出た順に返す関数を返します。
 func newCallerLogger(t *testing.T) (logging.Logger, func() []string) {
 	t.Helper()
 	logger, logs := logging.NewObservedTestLoggerWithCaller(t)

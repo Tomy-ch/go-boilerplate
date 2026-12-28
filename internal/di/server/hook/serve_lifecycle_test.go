@@ -239,13 +239,12 @@ func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
 	return ln
 }
 
-// newCallerHooksIn は、参加者がゼロで空きポートを使う依存と、出たログを [newCallerLogger] の形で返す関数を返します。
+// newCallerHooksIn は、参加者がゼロの依存と、出たログを [newCallerLogger] の形で返す関数を返します。
 func newCallerHooksIn(t *testing.T) (HTTPServerHooksIn, func() []string) {
 	t.Helper()
 
 	logger, emitted := newCallerLogger(t)
-	port := freePort(t)
-	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = 0 })
 	srvCfg := config.NewServerConfig(cfg)
 	_, srv := newTestHTTPServer(t, srvCfg)
 	t.Cleanup(func() { _ = srv.Close() })
