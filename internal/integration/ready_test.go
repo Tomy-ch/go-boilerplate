@@ -89,7 +89,7 @@ func TestReady_Integration(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("DBが時間内に応答しなければGET /readyは503を返す", func(t *testing.T) {
+		t.Run("Usecaseが期限切れのDBエラーを返せばGET /readyは503を返す", func(t *testing.T) {
 			t.Parallel()
 
 			e := echo.New()
@@ -106,7 +106,7 @@ func TestReady_Integration(t *testing.T) {
 			assert.Equal(t, "SERVICE_UNAVAILABLE", errResp.Code)
 		})
 
-		t.Run("DBの失敗に固有の分類が無ければGET /readyは500を返す", func(t *testing.T) {
+		t.Run("Usecaseが分類の無いDBエラーを返せばGET /readyは500を返す", func(t *testing.T) {
 			t.Parallel()
 
 			e := echo.New()

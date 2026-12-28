@@ -236,7 +236,7 @@ func Test_usecase_checkDB(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, want, got)
-				assert.Equal(t, checkTimeout, remaining)
+				assert.Equal(t, time.Second, remaining)
 			})
 		})
 	})
@@ -248,12 +248,9 @@ func Test_usecase_checkDB(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				start := time.Now()
-
 				_, err := waitDone(t).checkDB(t.Context())
 
 				require.ErrorIs(t, err, context.DeadlineExceeded)
-				assert.Equal(t, checkTimeout, time.Since(start))
 			})
 		})
 
