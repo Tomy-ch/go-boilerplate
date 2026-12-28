@@ -262,6 +262,10 @@ func (r *Relay) serve(client net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		p.serverToClient()
+		// 上流が閉じたことをクライアントへ伝える。伝えないと、上流が閉じるのを待つクライアントが待ち続ける。
+		if c, ok := client.(interface{ CloseWrite() error }); ok {
+			_ = c.CloseWrite()
+		}
 		close(done)
 	}()
 	p.clientToServer()

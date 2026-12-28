@@ -151,8 +151,9 @@ func newRelayedTx(t *testing.T) *relayedTx {
 	m, ok := NewTransactionManager(db, dbCfg, logger, clocktestkit.NewNoopSleeper(t)).(*txManager)
 	require.True(t, ok)
 	logged := func() []map[string]any {
-		var got []map[string]any
-		for _, e := range logs.All() {
+		entries := logs.All()
+		got := make([]map[string]any, 0, len(entries))
+		for _, e := range entries {
 			fields := e.ContextMap()
 			fields["msg"] = e.Message
 			got = append(got, fields)

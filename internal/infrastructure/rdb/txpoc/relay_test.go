@@ -363,6 +363,18 @@ func TestRelay_serve(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "ok", string(readN(t, c, 2)))
 		})
+
+		t.Run("上流が接続を閉じたら、クライアントにも伝える", func(t *testing.T) {
+			t.Parallel()
+			u := startFakeUpstream(t)
+			c := connectThroughRelay(t, startTestRelay(t, u))
+
+			require.NoError(t, (<-u.accepted).Close())
+
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err := c.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
