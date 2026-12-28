@@ -137,7 +137,7 @@ func TestMiddleware(t *testing.T) {
 			lf := logging.NewTestLogFieldBuilder(t)
 			obsLogger, _ := logging.NewObservedTestLogger(t)
 
-			panicked := xerrors.New("boom-panic")
+			panicked := &namedError{text: "boom-panic"}
 
 			e := echo.New()
 			var got error
@@ -149,7 +149,10 @@ func TestMiddleware(t *testing.T) {
 			e.ServeHTTP(httptest.NewRecorder(), req)
 
 			require.ErrorIs(t, got, panicked)
-			assert.Equal(t, "panic: *withstack.withStack", got.Error())
+			var named *namedError
+			require.ErrorAs(t, got, &named)
+			assert.Same(t, panicked, named)
+			assert.Equal(t, "panic: *recovery.namedError", got.Error())
 			assert.NotContains(t, fmt.Sprintf("%+v", got), "boom-panic")
 			var pse *middleware.PanicStackError
 			assert.False(t, xerrors.As(got, &pse), "スタックを抱えたままのエラーは伝播しない")

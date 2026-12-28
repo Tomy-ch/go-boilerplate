@@ -1908,7 +1908,7 @@ func Test_run_safeHandle(t *testing.T) {
 			logger, observed := logging.NewObservedTestLogger(t)
 			f := testkit.NewFake()
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
-				panic("secret boom")
+				return panicInHandler()
 			})}
 			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
@@ -1925,10 +1925,14 @@ func Test_run_safeHandle(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(logged), "secret boom")
 			assert.Equal(t, "panic: string", fields[logging.PanicKey])
-			assert.Contains(t, fmt.Sprint(fields[logging.InternalStackTraceKey]), "worker_unit_test.go")
+			stack, ok := fields[logging.InternalStackTraceKey].([]any)
+			require.True(t, ok)
+			assert.Contains(t, fmt.Sprint(stack...), "panicInHandler")
 		})
 	})
 }
+
+func panicInHandler() error { panic("secret boom") }
 
 func Test_run_startHeartbeat(t *testing.T) {
 	t.Parallel()

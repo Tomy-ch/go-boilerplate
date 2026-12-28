@@ -204,7 +204,7 @@ parentSpanID := observability.SpanIDFromContext(ctx)
 
 ### 7. PanicText
 
-recover で受け取った panic の値を、ログと span に出す文にして返します。値そのものの文はデータを含み得るため、型の名前だけを使います。Go の実行時エラーは、文も残します。
+recover で受け取った panic の値を、ログと span に出す文にして返します。値そのものの文はデータを含み得るため、型の名前だけを使います。Go の実行時エラーは、型の名前の代わりに文を使います。
 
 ## Span / ログ相関
 

@@ -5,15 +5,12 @@ import (
 	"runtime"
 )
 
-// PanicText は、recover で受け取った値 rec を、ログと span に出してよい文にします。
-// rec の文は値を含み得るため、型の名前だけを使います。Go の実行時エラーだけは、文も使います。
+// PanicText は、recover で受け取った値 rec を、ログと span に出す文にして返します。
+// 文に使うのは rec の型の名前だけです。rec 自身が [runtime.Error] のときだけ、型の名前の代わりに rec の文を使います。
 func PanicText(rec any) string {
-	switch v := rec.(type) {
-	case runtime.Error:
-		return "panic: " + v.Error()
-	case error:
-		return "panic: " + ErrorType(v)
-	default:
-		return fmt.Sprintf("panic: %T", v)
+	if err, ok := rec.(runtime.Error); ok {
+		return fmt.Sprintf("panic: %v", err)
 	}
+
+	return fmt.Sprintf("panic: %T", rec)
 }

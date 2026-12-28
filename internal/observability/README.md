@@ -213,7 +213,7 @@ Returns the value instrumentation records in the `error.type` attribute for an e
 
 ### 7. PanicText
 
-Returns the text of a recovered panic value for logs and spans. It carries the type name only, because the value's own text may hold data; a Go runtime error also keeps its message.
+Returns the text of a recovered panic value for logs and spans. It carries the type name only, because the value's own text may hold data; a Go runtime error carries its message instead.
 
 ## Span / Log Correlation
 

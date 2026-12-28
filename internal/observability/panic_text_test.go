@@ -1,11 +1,13 @@
 package observability
 
 import (
+	"runtime"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func recoverFrom(f func()) (rec any) {
@@ -25,6 +27,18 @@ func TestPanicText(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "panic: *withstack.withStack", PanicText(xerrors.New("dummy-value")))
+		})
+
+		t.Run("自分で種類を名乗るエラーも、型の名前だけにする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "panic: observability.typedError", PanicText(typedError{error: xerrors.New("dummy-value")}))
+		})
+
+		t.Run("nil のポインタの実行時エラーでも、panic せずに文を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "panic: <nil>", PanicText((*runtime.TypeAssertionError)(nil)))
 		})
 
 		t.Run("エラーでない値は、型の名前だけにする", func(t *testing.T) {
@@ -47,7 +61,7 @@ func TestPanicText(t *testing.T) {
 
 			var m map[string]int
 			cause, ok := recoverFrom(func() { m["a"] = 1 }).(error)
-			assert.True(t, ok)
+			require.True(t, ok)
 
 			assert.Equal(t, "panic: *withstack.withStack", PanicText(xerrors.Wrap(cause, "dummy-value")))
 		})
