@@ -111,6 +111,7 @@ func Test_checker_step(t *testing.T) {
 		t.Run("結び付け", ruled(check, `o.WithContext(ctx).Join(p, p.ID.EqCol(o.MessageID))`, ""))
 		t.Run("句", ruled(check, `o.WithContext(ctx).Clauses(clause.Returning{})`, ""))
 		t.Run("行の数", ruled(check, `o.WithContext(ctx).Limit(1)`, ""))
+		t.Run("飛ばす行の数", ruled(check, `o.WithContext(ctx).Offset(1)`, ""))
 		t.Run("返す列", ruled(check, `o.WithContext(ctx).Returning(row, "id")`, ""))
 		t.Run("追加", ruled(check, `o.WithContext(ctx).Create(row)`, ""))
 	})

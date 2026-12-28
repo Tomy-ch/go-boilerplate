@@ -40,6 +40,7 @@ flowchart TB
 |---|---|
 |sqlc|SQL から生成された型安全なクエリ実行コード|
 |dao|表から生成した GORM Gen の model と DAO|
+|daoexpr|DAO に無い PostgreSQL の式|
 |like|LIKE / ILIKE 検索のエスケープとパターン|
 |pgerror|PostgreSQL エラー → アプリケーションエラー変換|
 |metrics|コネクションプール統計とクエリ duration / error の Prometheus メトリクス|
@@ -53,7 +54,7 @@ flowchart TB
 無い区分（またはその逆）は、誰も決めていない区分だからである。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -162,13 +163,27 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
   値のある全行に当たる。
-- 負の値は、`Limit` に渡す前に弾く。GORM は負の値だと `LIMIT` を書かず、全部の行を返す。道具はこれを検査しない。
+- 負の値は、`Limit` と `Offset` に渡す前に弾く。GORM は負の値だとその句を書かないので、`Limit` では全部の行を返す。道具はこれを検査しない。
+- `Offset` は、`Order` と `Limit` があり、`Find` か `Scan` で終わる問い合わせで、1 回だけ使う。
+- DAO に無い条件は、条件を書く位置で [`daoexpr`](#daoexpr) の関数を呼び、生成された列をそのまま渡す。
 - 結合した列を読むときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
+
+### daoexpr
+
+`daoexpr/` は、GORM Gen に無い PostgreSQL の式を、列と値の型を決めた関数で提供します。
+
+|関数|SQL|
+|---|---|
+|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
+
+関数は、最初に使う問い合わせと一緒に足します。式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
+ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取りません。GORM は、ふつうのスライスを要素ごとの引数に
+開くので、一覧はこのパッケージの `array` 型に変えて渡します。
 
 ### 固定の SQL
 

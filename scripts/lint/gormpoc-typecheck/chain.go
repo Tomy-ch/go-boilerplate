@@ -103,6 +103,11 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	case "Create":
 		c.notEmpty(call, name)
 		c.walkAll(call.Args)
+	case "Offset":
+		if slices.Contains(c.op.steps, name.Name) {
+			c.report(name.Pos(), ruleOffset, "Offset を 2 回書いている")
+		}
+		c.walkAll(call.Args)
 	case "Find", "Take", "Delete", "Limit":
 		c.walkAll(call.Args)
 	default:
@@ -212,7 +217,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.search && c.searchCondition(e) || !c.search && c.exists(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) {
 		return
 	}
 	call, s := c.columnCall(e)

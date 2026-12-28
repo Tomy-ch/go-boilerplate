@@ -110,7 +110,7 @@ func productPackages(pkgs map[string]listed, skip []string) ([]string, error) {
 func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, error) {
 	c := &checker{
 		unit: u, catalog: &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}},
-		dao: dao, driver: rdb + driverDir, product: true, search: true,
+		dao: dao, driver: rdb + driverDir, expr: rdb + exprDir, product: true, search: true,
 		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
 		results: map[types.Object]bool{},
 	}

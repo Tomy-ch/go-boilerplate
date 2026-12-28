@@ -114,6 +114,12 @@ func fixtureList(t *testing.T) map[string]listed {
 
 func snippetUnit(t *testing.T, source string) *unit {
 	t.Helper()
+	return snippetAt(t, "snippet", source)
+}
+
+// snippetAt は、source を、path のパッケージのファイルとして型検査します。
+func snippetAt(t *testing.T, path, source string) *unit {
+	t.Helper()
 	s, err := snippets()
 	require.NoError(t, err)
 	s.mu.Lock()
@@ -125,7 +131,7 @@ func snippetUnit(t *testing.T, source string) *unit {
 		Defs: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}}
 	conf := types.Config{Importer: s.imp}
-	u.pkg, err = conf.Check("snippet", s.fset, u.files, u.info)
+	u.pkg, err = conf.Check(path, s.fset, u.files, u.info)
 	require.NoError(t, err)
 	return u
 }

@@ -1,0 +1,122 @@
+package main
+
+import (
+	"go/ast"
+	"go/types"
+	"slices"
+	"strings"
+)
+
+const (
+	exprDir  = "/daoexpr"
+	ruleExpr = "expr"
+)
+
+// exprCall は、e が daoexpr の条件の関数の呼び出しなら真を返し、渡した列と値を調べます。
+func (c *checker) exprCall(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn := c.function(call)
+	if fn == nil || !c.isExpr(fn.Pkg()) || !isNamed(resultOf(fn.Signature()), fieldPath, "Expr") {
+		return false
+	}
+	params := fn.Signature().Params()
+	for i, a := range call.Args {
+		if !c.belongs(params.At(i).Type(), valuePaths) {
+			if c.info.Types[a].IsNil() {
+				c.report(a.Pos(), ruleNil, "型の無い nil を渡している")
+			}
+			c.walk(a)
+			continue
+		}
+		col := c.wantColumn(a)
+		if col != nil && isNamed(params.At(i).Type(), fieldPath, "Chars") && !slices.Contains(texts, col.db) {
+			c.report(a.Pos(), ruleColType, fn.Name()+": "+col.db+" の列")
+		}
+	}
+	return true
+}
+
+// isExpr は、p が daoexpr かを返します。テストと一緒に型検査したパッケージの名前には、後ろに印が付きます。
+func (c *checker) isExpr(p *types.Package) bool {
+	if c.expr == "" || p == nil {
+		return false
+	}
+	name, _, _ := strings.Cut(p.Path(), " [")
+	return name == c.expr
+}
+
+func resultOf(sig *types.Signature) types.Type {
+	if sig.Results().Len() != 1 {
+		return types.Typ[types.Invalid]
+	}
+	return sig.Results().At(0).Type()
+}
+
+// exprDecl は、fn が daoexpr の、式を返す関数なら真を返し、中身を調べます。
+// 中身は、固定の SQL と、引数の列と値だけを渡す field.NewUnsafeFieldRaw を返す 1 文だけです。
+func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
+	def, ok := c.info.Defs[fn.Name].(*types.Func)
+	if !ok || !c.isExpr(c.pkg) || !c.belongs(def.Signature().Results(), valuePaths) {
+		return false
+	}
+	sig := def.Signature()
+	call := c.exprBody(fn)
+	if call == nil || sig.Recv() != nil || sig.TypeParams() != nil || sig.Variadic() || sig.Results().Len() != 1 {
+		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でない")
+		return true
+	}
+	sql, _ := c.text(call.Args[0])
+	args := call.Args[1:]
+	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
+		strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
+		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
+	}
+	for _, a := range args {
+		if !c.exprArg(a, sig.Params()) {
+			c.refuse(a, ruleExpr)
+		}
+	}
+	return true
+}
+
+func (c *checker) exprBody(fn *ast.FuncDecl) *ast.CallExpr {
+	if fn.Body == nil || len(fn.Body.List) != 1 {
+		return nil
+	}
+	r, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(r.Results) != 1 {
+		return nil
+	}
+	call, name := c.fieldFunction(r.Results[0])
+	if name != "NewUnsafeFieldRaw" {
+		return nil
+	}
+	return call
+}
+
+// exprArg は、e を field.NewUnsafeFieldRaw の SQL に渡す引数として許せるかを返します。
+func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
+	inner, column := ast.Unparen(e), false
+	if call, ok := inner.(*ast.CallExpr); ok && len(call.Args) == 1 && c.info.Types[call.Fun].IsType() {
+		if n, ok := c.typeOf(e).(*types.Named); !ok || n.Obj().Pkg() != c.pkg {
+			return false
+		}
+		inner = call.Args[0]
+	} else if call, s := c.columnCall(inner); call != nil && s.Sel.Name == "RawExpr" {
+		inner, column = s.X, true
+	}
+	v, ok := c.object(inner).(*types.Var)
+	if !ok || !slices.Contains(slices.Collect(params.Variables()), v) || column != c.belongs(v.Type(), valuePaths) {
+		return false
+	}
+	return column || c.fixedArg(inner) == "" && !c.buildsSQL(e)
+}
+
+// buildsSQL は、e の型に、SQL の生成に使われる名前のメソッドがあるかを返します。
+func (c *checker) buildsSQL(e ast.Expr) bool {
+	methods := types.NewMethodSet(types.NewPointer(deref(c.typeOf(e))))
+	return slices.ContainsFunc([]string{"Build", "GormValue", "MergeClause"}, func(name string) bool { return methods.Lookup(c.pkg, name) != nil })
+}
