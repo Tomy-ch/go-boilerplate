@@ -1534,6 +1534,20 @@ func TestPool_releaseRecorded(t *testing.T) {
 			assert.True(t, pool.leasedToSelf(2))
 		})
 
+		t.Run("ほかの worktree のリースでも、そのスロットで生成が動いていれば、slot ファイルを残して断る", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			holdLock(t, pool.gen, "gen_schema_wt1")
+
+			require.ErrorIs(t, pool.releaseRecorded(context.Background(), 1, false), errSchemaGenRunning)
+
+			assert.FileExists(t, pool.slotFilePath())
+		})
+
 		t.Run("保持者を読み取れなければ、停止も削除もせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 

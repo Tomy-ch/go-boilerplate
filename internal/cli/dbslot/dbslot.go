@@ -249,6 +249,12 @@ func (p *Pool) releaseRecorded(ctx context.Context, requested int, removeImages 
 	case HolderSelf:
 		return p.releaseOwned(ctx, slot, removeImages)
 	case HolderOther:
+		gen, err := p.holdSchemaGen(slot)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = gen.Close() }()
+
 		// app コンテナは現保持者のものなので、compose には触れない。
 		if err := p.removeSlotFile(); err != nil {
 			return err

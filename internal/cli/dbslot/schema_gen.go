@@ -165,10 +165,8 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 		return err
 	}
 
-	for _, held := range []string{name, os.Getenv(SchemaGenDBEnv)} {
-		if g.RequireLock(held, os.Getenv(SchemaGenLockEnv)) == nil {
-			return xerrors.Wrap(errSchemaGenNested, held)
-		}
+	if fd := os.Getenv(SchemaGenLockEnv); fd != "" {
+		return xerrors.Wrap(errSchemaGenNested, SchemaGenLockEnv+"="+fd)
 	}
 
 	lock, err := g.locks.Lock(name, func() {
