@@ -475,8 +475,7 @@ func TestPool_Status(t *testing.T) {
 			cfg := Config{Root: "/w/a", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
 			p := NewPool(
 				reg,
-				NewSchemaGenLocks(t.TempDir()),
-				NewSlotUseLocks(t.TempDir()),
+				PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
 				mock_dbslot.NewMockDBAdmin(ctrl),
 				mock_dbslot.NewMockCompose(ctrl),
 				cfg,
@@ -502,8 +501,7 @@ func TestPool_Status(t *testing.T) {
 			cfg := Config{Root: "/w/self", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
 			p := NewPool(
 				reg,
-				NewSchemaGenLocks(t.TempDir()),
-				NewSlotUseLocks(t.TempDir()),
+				PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
 				mock_dbslot.NewMockDBAdmin(ctrl),
 				mock_dbslot.NewMockCompose(ctrl),
 				cfg,
@@ -530,8 +528,7 @@ func TestPool_Status(t *testing.T) {
 			cfg := Config{Root: "/w/me", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
 			p := NewPool(
 				reg,
-				NewSchemaGenLocks(t.TempDir()),
-				NewSlotUseLocks(t.TempDir()),
+				PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
 				mock_dbslot.NewMockDBAdmin(ctrl),
 				mock_dbslot.NewMockCompose(ctrl),
 				cfg,
@@ -558,8 +555,7 @@ func newCapturingPool(t *testing.T, root string) (*Pool, *mock_dbslot.MockDBAdmi
 	var out bytes.Buffer
 	return NewPool(
 		reg,
-		NewSchemaGenLocks(t.TempDir()),
-		NewSlotUseLocks(t.TempDir()),
+		PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
 		admin,
 		mock_dbslot.NewMockCompose(ctrl),
 		cfg,

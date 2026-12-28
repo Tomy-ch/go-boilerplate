@@ -55,6 +55,12 @@ type Config struct {
 	Realtime RealtimeBase // Realtime Delivery の資源名の基底（LoadRealtimeBase が埋め込み env から読む）
 }
 
+// PoolLocks は、Pool がスロットを取るか手放す前に確かめるロックです。
+type PoolLocks struct {
+	SchemaGen *SchemaGenLocks
+	SlotUse   *SlotUseLocks
+}
+
 // Pool は、リース・DB 管理・compose 起動を統合するオーケストレータです。
 type Pool struct {
 	reg   *Registry
@@ -89,10 +95,10 @@ type slotHold struct {
 }
 
 // NewPool は Pool を生成します。
-func NewPool(
-	reg *Registry, gen *SchemaGenLocks, use *SlotUseLocks, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer,
-) *Pool {
-	return &Pool{reg: reg, gen: gen, use: use, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw, stopTimeout: stopTimeout}
+func NewPool(reg *Registry, locks PoolLocks, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer) *Pool {
+	return &Pool{
+		reg: reg, gen: locks.SchemaGen, use: locks.SlotUse, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw, stopTimeout: stopTimeout,
+	}
 }
 
 // Close は、両方のロックを放します。

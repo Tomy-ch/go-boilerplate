@@ -278,7 +278,9 @@ func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 		return nil, err
 	}
 
-	return dbslot.NewPool(newSlotRegistry(ctx, root), locks, use, newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+	return dbslot.NewPool(
+		newSlotRegistry(ctx, root), dbslot.PoolLocks{SchemaGen: locks, SlotUse: use}, newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr,
+	), nil
 }
 
 func newSlotSchemaGen(ctx context.Context) (*dbslot.SchemaGen, error) {

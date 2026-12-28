@@ -50,7 +50,15 @@ func newMockPool(t *testing.T, root, appEnv string) (*Pool, *mock_dbslot.MockDBA
 		APIBasePort: 8080, MockAuthBase: 4000, DlvBase: 2345, PprofBase: 6060,
 		APPEnv: appEnv,
 	}
-	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), NewSlotUseLocks(t.TempDir()), admin, comp, cfg, io.Discard, io.Discard), admin, comp
+	return NewPool(
+		reg,
+		PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
+		admin,
+		comp,
+		cfg,
+		io.Discard,
+		io.Discard,
+	), admin, comp
 }
 
 // newMockPoolWithLog は、レジストリの置き場所を指定でき、ログ出力を呼び出し側へ渡す Pool を返す
@@ -68,7 +76,15 @@ func newMockPoolWithLog(t *testing.T, root, poolDir string,
 	}
 	logbuf := &bytes.Buffer{}
 
-	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), NewSlotUseLocks(t.TempDir()), admin, comp, cfg, io.Discard, logbuf), comp, logbuf
+	return NewPool(
+		reg,
+		PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
+		admin,
+		comp,
+		cfg,
+		io.Discard,
+		logbuf,
+	), comp, logbuf
 }
 
 // expectSlotDBs は、指定スロットの DB 作成/設定呼び出しを期待に登録する。
@@ -2128,7 +2144,7 @@ func TestNewPool(t *testing.T) {
 			var out, logw bytes.Buffer
 
 			locks, use := NewSchemaGenLocks(t.TempDir()), NewSlotUseLocks(t.TempDir())
-			pool := NewPool(reg, locks, use, admin, comp, cfg, &out, &logw)
+			pool := NewPool(reg, PoolLocks{SchemaGen: locks, SlotUse: use}, admin, comp, cfg, &out, &logw)
 
 			assert.Equal(t, &Pool{
 				reg: reg, gen: locks, use: use, admin: admin, comp: comp, cfg: cfg, out: &out, logw: &logw, stopTimeout: 2 * time.Minute,
@@ -2152,8 +2168,7 @@ func TestPool_logf(t *testing.T) {
 			var out, logw bytes.Buffer
 			pool := NewPool(
 				reg,
-				NewSchemaGenLocks(t.TempDir()),
-				NewSlotUseLocks(t.TempDir()),
+				PoolLocks{SchemaGen: NewSchemaGenLocks(t.TempDir()), SlotUse: NewSlotUseLocks(t.TempDir())},
 				mock_dbslot.NewMockDBAdmin(ctrl),
 				mock_dbslot.NewMockCompose(ctrl),
 				Config{Root: "/w/self"},
