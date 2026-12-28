@@ -1243,6 +1243,26 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("所有者の無いカートで更新すると所有者をNULLにしトークンを書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				ownerID := mustParse(t, seedUserID)
+				guest := newGuestCart(t, "up12")
+				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: guest.ExpiresAt()})
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, owned))
+
+				require.NoError(t, repo.Update(ctx, guest))
+
+				got := readCart(ctx, t, drv, guest.ID())
+				assert.Nil(t, got.userID)
+				require.NotNil(t, got.sessionToken)
+				assert.Equal(t, guest.SessionToken().Value(), *got.sessionToken)
+			})
+		})
+
 		t.Run("明細の置換は数量と提示価格と更新日時だけを変える", func(t *testing.T) {
 			t.Parallel()
 

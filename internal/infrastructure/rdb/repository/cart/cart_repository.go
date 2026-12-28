@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -171,9 +172,14 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	result := driver.Gorm(driver.WithQueryName(ctx, "cart.update"), r.db).
-		Exec(updateCartSQL, c.OwnerID(), sessionTokenValue(c), c.ExpiresAt(), c.ID())
-	uerr := result.Error
+	result, uerr := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.update")).
+		Where(q.Cart.ID.Eq(c.ID())).
+		UpdateSimple(
+			daoexpr.ValueOrNull(q.Cart.UserID, c.OwnerID()),
+			daoexpr.ValueOrNull(q.Cart.SessionToken, sessionTokenValue(c)),
+			q.Cart.ExpiresAt.Value(c.ExpiresAt()),
+			q.Cart.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
 	if err := pgerror.NormalizeExecResult(result.RowsAffected, uerr); err != nil {
 		return err
 	}

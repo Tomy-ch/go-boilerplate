@@ -1,15 +1,6 @@
 package cart
 
 const (
-	updateCartSQL = `
-UPDATE carts
-SET
-    user_id = $1,
-    session_token = $2,
-    expires_at = $3,
-    updated_at = NOW()
-WHERE carts.id = $4`
-
 	// deleteExpiredCartsSQL の期限の条件は、cart.Cart の IsExpired と同じ意味に保ちます。
 	deleteExpiredCartsSQL = `
 DELETE FROM carts
