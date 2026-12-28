@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -121,7 +120,7 @@ func (l *SchemaGenLocks) Verify(name string, fd int) error {
 	if err != nil {
 		return xerrors.Wrap(errSchemaGenLockMissing, err.Error())
 	}
-	got := os.NewFile(uintptr(dup), name) //nolint:gosec // Dup が返す値は負にならない
+	got := os.NewFile(uintptr(dup), name)
 	defer func() { _ = got.Close() }()
 
 	want, err := l.open(name)
@@ -240,7 +239,13 @@ func (l *SchemaGenLocks) open(name string) (*os.File, error) {
 	if err := os.MkdirAll(l.dir, dirPerm); err != nil {
 		return nil, xerrors.Wrap(err, "failed to create the schema-generation lock dir")
 	}
-	f, err := os.OpenFile(filepath.Join(l.dir, name+".lock"), os.O_CREATE|os.O_RDWR, filePerm)
+	root, err := os.OpenRoot(l.dir)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to open the schema-generation lock dir")
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.OpenFile(name+".lock", os.O_CREATE|os.O_RDWR, filePerm)
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to open the schema-generation lock")
 	}

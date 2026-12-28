@@ -87,7 +87,7 @@ func TestSchemaGenRecipes(t *testing.T) {
 			self, err := os.Executable()
 			require.NoError(t, err)
 
-			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "LOCKER="+self, schemaGenHelperDirEnv+"="+t.TempDir()), "-j2", "gen-query")
+			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "LOCKER="+self), "-j2", "gen-query")
 
 			require.NoError(t, got.err, got.output)
 			assert.True(t, got.written("[sqlc-generate-ci]"))

@@ -229,7 +229,7 @@ func holdSchemaGenLock(t *testing.T, name string) string {
 	return strconv.Itoa(int(lock.Fd()))
 }
 
-func Test_newSlotSchemaGenLocks(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+func Test_newSlotSchemaGenLocks(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 		t.Run("台帳の置き場所を分けても、HOME の下の同じ場所を使う", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			enterLeasedCheckout(t)
@@ -244,8 +244,8 @@ func Test_newSlotSchemaGenLocks(t *testing.T) { //nolint:paralleltest // t.Seten
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-		t.Run("HOME が分からなければエラーを返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("HOME が分からなければエラーを返す", func(t *testing.T) {
 			t.Setenv("HOME", "")
 
 			_, err := newSlotSchemaGenLocks()
@@ -310,8 +310,6 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 func writeStubGit(t *testing.T, bin string) {
 	t.Helper()
 
-	require.NoError(
-		t,
-		os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '.git\\n.git\\n'\n"), 0o700),
-	) //nolint:gosec // 起動するスタブなので実行権限が要る
+	git := "#!/bin/sh\nprintf '.git\\n.git\\n'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0o700)) //nolint:gosec // 起動するスタブなので実行権限が要る
 }

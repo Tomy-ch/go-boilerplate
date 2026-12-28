@@ -22,8 +22,7 @@ import (
 const (
 	// schemaGenHelperEnv があると、テストの実行ファイルは、テストの代わりに SchemaGen を 1 度だけ動かします。
 	// exec に置き換わる側と、ロックを引き継ぐ側は、テストと別のプロセスでなければ確かめられないためです。
-	schemaGenHelperEnv    = "DBSLOT_TEST_SCHEMA_GEN"
-	schemaGenHelperDirEnv = "DBSLOT_TEST_SCHEMA_GEN_DIR"
+	schemaGenHelperEnv = "DBSLOT_TEST_SCHEMA_GEN"
 
 	helperRun     = "run"
 	helperRequire = "require"
@@ -38,11 +37,14 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 
-	dir := os.Getenv(schemaGenHelperDirEnv)
+	dir, err := os.Getwd()
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
 	resolver := NewResolver(Config{Root: dir}, probeStub{dirs: mainCheckoutDirs}.probe(), nil, io.Discard)
 	gen := NewSchemaGen(resolver, NewSchemaGenLocks(dir), nil, os.Stderr)
 
-	var err error
 	if mode == helperRequire {
 		err = gen.RequireLock(os.Getenv(SchemaGenDBEnv), os.Getenv(SchemaGenLockEnv))
 	} else {
@@ -64,7 +66,8 @@ func lockedCommand(t *testing.T, dir string, command ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, self, command...) //nolint:gosec // 引数はテストの中の固定値だけ
-	cmd.Env = append(os.Environ(), schemaGenHelperEnv+"="+helperRun, schemaGenHelperDirEnv+"="+dir)
+	cmd.Env = append(os.Environ(), schemaGenHelperEnv+"="+helperRun)
+	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
 
 	return cmd
@@ -599,7 +602,9 @@ func TestSchemaGen_Run(t *testing.T) {
 			locks := NewSchemaGenLocks(t.TempDir())
 			holder := holdLock(t, locks, "gen_schema_wt3")
 			gen := NewSchemaGen(resolver, locks, unexpectedExec(t), writerFunc(func(p []byte) (int, error) {
-				assert.NoError(t, os.Remove(filepath.Join(root, slotFileName)))
+				if err := os.Remove(filepath.Join(root, slotFileName)); err != nil {
+					return 0, err
+				}
 
 				return len(p), holder.Close()
 			}))
