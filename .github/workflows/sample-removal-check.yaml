@@ -292,9 +292,10 @@ jobs:
       - name: Verify tests
         run: make go-test
 
-      # `make go-test` leaves `scripts/` out, so the setup tools that stay are tested here.
-      - name: Verify the remaining setup tools
-        run: go test ./scripts/setup/...
+      # `make go-test` leaves `scripts/` out, so the tools that stay are tested here. The DAO check has its own samples,
+      # which show that it still finds violations when no product code uses the DAO.
+      - name: Verify the remaining setup tools and the DAO check
+        run: go test ./scripts/setup/... ./scripts/lint/gormpoc-typecheck/...
 
       - name: Verify sample removal (exact deletion + no dangling refs)
         run: go run ./scripts/setup/verify-sample-removal
