@@ -2,6 +2,7 @@ package cart
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,48 @@ func Test_repository_Create(t *testing.T) {
 				assert.True(t, now.Equal(gotItem.createdAt))
 				assert.True(t, now.Equal(gotItem.updatedAt))
 			})
+		})
+
+		t.Run("明細が無ければカートだけを登録し、上限の件数の明細は1つの文で登録する", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(observed, observability.NewNoopTracerFactory(t))
+
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				const maxItems = 50
+				full := newGuestCart(t, "cr5")
+				for i := range maxItems {
+					productID := insertProduct(ctx, t, drv, fmt.Sprintf("c1000000-0000-4000-8000-%012d", 500+i))
+					item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: i + 1}
+					require.NoError(t, full.SetItem(item, baseTime.Add(time.Duration(i)*time.Second)))
+				}
+				queries = nil
+
+				require.NoError(t, observedRepo.Create(ctx, newGuestCart(t, "cr4")))
+				require.NoError(t, observedRepo.Create(ctx, full))
+
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "cart.create", Status: "success"},
+					{Name: "cart.create", Status: "success"},
+					{Name: "cart.create_items", Status: "success"},
+				}, queries)
+				got, err := observedRepo.LockByID(ctx, full.ID())
+				require.NoError(t, err)
+				require.Len(t, got.Items(), maxItems)
+				for i, want := range full.Items() {
+					item := got.Items()[i]
+					assert.Equal(t, want.ID(), item.ID())
+					assert.Equal(t, want.ProductID(), item.ProductID())
+					assert.Equal(t, want.Quantity(), item.Quantity())
+					assert.True(t, want.AddedAt().Equal(item.AddedAt()))
+				}
+				return errRollbackRaceTx
+			})
+
+			require.ErrorIs(t, err, errRollbackRaceTx)
 		})
 	})
 

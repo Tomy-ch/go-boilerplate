@@ -158,26 +158,7 @@ func (r *repository) Create(ctx context.Context, c *cart.Cart) error {
 		return pgerror.NormalizeError(err)
 	}
 
-	for _, item := range c.Items() {
-		quantity, cerr := safecast.IntToInt32(item.Quantity())
-		if cerr != nil {
-			return xerrors.Wrap(cerr, "invalid cart item quantity")
-		}
-		ierr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.create_item")).
-			Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
-			Create(&model.CartItem{
-				ID:            item.ID(),
-				CartID:        c.ID(),
-				ProductID:     item.ProductID(),
-				Quantity:      quantity,
-				LastSeenPrice: lastSeenPriceValue(item),
-				AddedAt:       item.AddedAt(),
-			})
-		if ierr != nil {
-			return pgerror.NormalizeError(ierr)
-		}
-	}
-	return nil
+	return r.insertItems(ctx, c)
 }
 
 // Update は、カートを明細込みで現在の状態へ一致させます。存在しない場合は NotFound を返します。
@@ -352,6 +333,33 @@ func toPrice(value *decimal.Decimal) (*money.Price, error) {
 		return nil, err
 	}
 	return &price, nil
+}
+
+func (r *repository) insertItems(ctx context.Context, c *cart.Cart) error {
+	items := c.Items()
+	if len(items) == 0 {
+		return nil
+	}
+	rows := make([]*model.CartItem, len(items))
+	for i, item := range items {
+		quantity, err := safecast.IntToInt32(item.Quantity())
+		if err != nil {
+			return xerrors.Wrap(err, "invalid cart item quantity")
+		}
+		rows[i] = &model.CartItem{
+			ID:            item.ID(),
+			CartID:        c.ID(),
+			ProductID:     item.ProductID(),
+			Quantity:      quantity,
+			LastSeenPrice: lastSeenPriceValue(item),
+			AddedAt:       item.AddedAt(),
+		}
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.create_items")).
+		Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+		Create(rows...))
 }
 
 // sessionTokenValue は、集約のセッショントークンを列の値へ変換します。
