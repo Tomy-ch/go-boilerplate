@@ -440,6 +440,8 @@ func Test_afterPublished(t *testing.T) {
 			probes := boundaryProbes()
 			// 登録日時の前後を公開日時と逆にして、登録日時で比べる誤りを見つけられるようにします。
 			probes[0].createdAt, probes[4].createdAt = probes[4].createdAt, probes[0].createdAt
+			// 同じ日時の商品も、登録日時だけをずらします。
+			probes[1].createdAt, probes[3].createdAt = probes[0].createdAt, probes[4].createdAt
 			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_published")).
@@ -496,6 +498,8 @@ func Test_afterCreated(t *testing.T) {
 			probes := boundaryProbes()
 			// 公開日時の前後を登録日時と逆にして、公開日時で比べる誤りを見つけられるようにします。
 			probes[0].publishedAt, probes[4].publishedAt = probes[4].publishedAt, probes[0].publishedAt
+			// 同じ日時の商品も、公開日時だけをずらします。
+			probes[1].publishedAt, probes[3].publishedAt = probes[0].publishedAt, probes[4].publishedAt
 			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_created")).

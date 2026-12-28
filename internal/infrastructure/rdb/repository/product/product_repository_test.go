@@ -572,7 +572,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
-				second.description, second.threshold, second.discontinuedAt = ptr.To("説明"), ptr.To(int32(3)), ptr.To(searchBase)
+				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
 				insertSearchProbes(ctx, t, drv, first, second)
 				for i, id := range []string{first.id, second.id} {
 					_, err := drv.Exec(ctx,
@@ -598,11 +598,8 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				}
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
-				assert.Nil(t, actual[0].DiscontinuedAt())
 				assert.Equal(t, ptr.To("説明"), actual[1].Description())
 				assert.Equal(t, ptr.To(3), actual[1].StockWarningThreshold())
-				require.NotNil(t, actual[1].DiscontinuedAt())
-				assert.True(t, searchBase.Equal(*actual[1].DiscontinuedAt()))
 			})
 		})
 	})
@@ -2615,7 +2612,9 @@ func Test_repository_FindAllList(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
-				second.description, second.threshold, second.discontinuedAt = ptr.To("説明"), ptr.To(int32(3)), ptr.To(searchBase)
+				discontinuedAt := searchBase.Add(time.Hour)
+				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
+				second.publishedAt, second.discontinuedAt = nil, &discontinuedAt
 				insertSearchProbes(ctx, t, drv, first, second)
 				for i, id := range []string{first.id, second.id} {
 					_, err := drv.Exec(ctx,
@@ -2644,8 +2643,9 @@ func Test_repository_FindAllList(t *testing.T) {
 				assert.Nil(t, actual[0].DiscontinuedAt())
 				assert.Equal(t, ptr.To("説明"), actual[1].Description())
 				assert.Equal(t, ptr.To(3), actual[1].StockWarningThreshold())
+				assert.Nil(t, actual[1].PublishedAt())
 				require.NotNil(t, actual[1].DiscontinuedAt())
-				assert.True(t, searchBase.Equal(*actual[1].DiscontinuedAt()))
+				assert.True(t, discontinuedAt.Equal(*actual[1].DiscontinuedAt()))
 			})
 		})
 
@@ -2655,7 +2655,7 @@ func Test_repository_FindAllList(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				hit, otherCategory := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				otherStatus, live := newSearchProbe(probeIDs[2], probeKeyword+"-3"), newSearchProbe(probeIDs[3], probeKeyword+"-4")
-				hit.publishedAt = nil
+				hit.publishedAt, otherCategory.publishedAt, otherStatus.publishedAt = nil, nil, nil
 				hit.discontinuedAt, otherCategory.discontinuedAt, otherStatus.discontinuedAt = &searchBase, &searchBase, &searchBase
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live)
@@ -2763,7 +2763,7 @@ func Test_repository_CountAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				hit, otherCategory := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				otherStatus, live := newSearchProbe(probeIDs[2], probeKeyword+"-3"), newSearchProbe(probeIDs[3], probeKeyword+"-4")
-				hit.publishedAt = nil
+				hit.publishedAt, otherCategory.publishedAt, otherStatus.publishedAt = nil, nil, nil
 				hit.discontinuedAt, otherCategory.discontinuedAt, otherStatus.discontinuedAt = &searchBase, &searchBase, &searchBase
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
 				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live)
