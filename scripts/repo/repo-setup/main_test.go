@@ -29,6 +29,8 @@ const (
 		"refs/heads/production:refs/heads/production"
 	pushURLCall    = "git remote get-url --push --all origin"
 	pushURL        = "example-origin"
+	getURLCall     = "git ls-remote --get-url -- "
+	pushHostCall   = getURLCall + pushURL
 	vcsCall        = "git config --default (none) --get remote.origin.vcs"
 	hostCall       = "gh repo view --json url -q .url"
 	gitHubURL      = "https://github.com/example-org/example-api\n"
@@ -83,6 +85,10 @@ func (f *fakeRunner) output(name string, args ...string) (string, error) {
 
 	if _, answered := f.outputs[call]; call == vcsCall && !answered {
 		return "(none)\n", nil
+	}
+
+	if destination, asked := strings.CutPrefix(call, getURLCall); asked && f.outputs[call] == "" {
+		return destination + "\n", nil
 	}
 
 	return f.outputs[call], nil
@@ -1745,10 +1751,19 @@ func Test_inspectPushHost(t *testing.T) {
 			require.ErrorIs(t, err, errHostNotGitHub)
 		})
 
-		t.Run("空の push 先なら止める", func(t *testing.T) {
+		t.Run("空の push 先と、前後に空白の在る push 先なら止める", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, inspectPushHost((&fakeRunner{}).runner(), " "), errHostUnreadable)
+			require.ErrorIs(t, inspectPushHost((&fakeRunner{}).runner(), ""), errHostUnreadable)
+			require.ErrorIs(t, inspectPushHost((&fakeRunner{}).runner(), "/srv/git/example-api.git "), errHostUnreadable)
+		})
+
+		t.Run("書き換えの結果を読めなければ止める", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{failOn: pushHostCall}
+
+			require.ErrorIs(t, inspectPushHost(f.runner(), pushURL), errOriginUnreadable)
 		})
 	})
 }
@@ -2445,7 +2460,7 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errBranchNotCreatable)
-			assert.Equal(t, []string{hostCall, vcsCall, pushURLCall, pushURLCall, originRefsCall}, f.calls)
+			assert.Equal(t, []string{hostCall, vcsCall, pushURLCall, pushHostCall, pushURLCall, originRefsCall}, f.calls)
 		})
 
 		t.Run("bootstrap は、preflight の後に remote が増えていれば、手順を 1 つも実行しない", func(t *testing.T) {
@@ -2457,7 +2472,7 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errOtherRemotes)
-			assert.Equal(t, []string{hostCall, vcsCall, pushURLCall, pushURLCall, originRefsCall}, f.calls)
+			assert.Equal(t, []string{hostCall, vcsCall, pushURLCall, pushHostCall, pushURLCall, originRefsCall}, f.calls)
 		})
 
 		t.Run("bootstrap は、origin を調べて止まる場合、手順を 1 つも実行しない", func(t *testing.T) {
@@ -2490,6 +2505,22 @@ func Test_execute(t *testing.T) {
 			assert.Equal(t, originBefore, refsOf(t, origin))
 		})
 
+		t.Run("bootstrap は、push 先に URL の書き換えが二重に掛かるなら、origin に問い合わせる前に止める", func(t *testing.T) {
+			dir, origin := initRepoWithOrigin(t)
+			t.Chdir(dir)
+			git(t, dir, "remote", "set-url", "origin", "first:example-api.git")
+			git(t, dir, "config", "url.second:.insteadOf", "first:")
+			git(t, dir, "config", "url."+origin+"/.insteadOf", "second:")
+			git(t, dir, "tag", "v1.0.0")
+
+			before := refsOf(t, dir)
+
+			f := &fakeRunner{outputs: map[string]string{hostCall: gitHubURL}}
+			require.ErrorIs(t, execute(readOnlyRunner(f), []string{"bootstrap"}), errRewrittenTwice)
+			assert.Empty(t, f.calls)
+			assert.Equal(t, before, refsOf(t, dir))
+		})
+
 		t.Run("bootstrap は、push 先の接続を別のコマンドに任せる設定なら、origin に問い合わせる前に止める", func(t *testing.T) {
 			f := bootstrappableRunner()
 			f.outputs[vcsCall] = "work\n"
@@ -2515,7 +2546,10 @@ func Test_execute(t *testing.T) {
 			}
 
 			require.ErrorIs(t, execute(r, []string{"bootstrap"}), errHostNotGitHub)
-			assert.Equal(t, []string{hostCall, vcsCall, pushURLCall, pushURLCall, originRefsCall, vcsCall, pushURLCall}, f.calls)
+			assert.Equal(t, []string{
+				hostCall, vcsCall, pushURLCall, pushHostCall, pushURLCall, originRefsCall,
+				vcsCall, pushURLCall, getURLCall + "https://github.example.com/origin/example-api.git",
+			}, f.calls)
 		})
 
 		t.Run("bootstrap の失敗をそのまま返す", func(t *testing.T) {

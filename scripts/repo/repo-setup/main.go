@@ -83,6 +83,9 @@ var (
 		"gh repo view と git remote -v で原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
 	errHostNotGitHub = xerrors.New("❌ origin が github.com に在りません。何も変えずに止めました。" +
 		"初期化できるのは、github.com に在るリポジトリだけです")
+	errRewrittenTwice = xerrors.New("❌ origin の push 先に、git の URL の書き換えが二重に掛かります。何も変えずに止めました。" +
+		"git config --show-origin --get-regexp '^url\\.' で確かめ、書き換えの設定を外すか、" +
+		"書き換えた後の最終の URL を git remote set-url で origin に書いてから、もう一度実行してください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -616,8 +619,19 @@ func inspectPushHosts(r runner) error {
 }
 
 func inspectPushHost(r runner, destination string) error {
-	if strings.TrimSpace(destination) == "" {
+	if destination == "" || strings.TrimSpace(destination) != destination {
 		return errHostUnreadable
+	}
+
+	// destination は書き換え済みで、origin を調べる git ls-remote に渡すと、もう一度書き換えの対象になる。
+	// --get-url は、書き換えた結果を出すだけで接続しない。
+	queried, err := r.output("git", "ls-remote", "--get-url", "--", destination)
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	if strings.TrimSuffix(queried, "\n") != destination {
+		return errRewrittenTwice
 	}
 
 	host, err := hostOf(r, destination)
