@@ -293,7 +293,7 @@ func Test_connectText(t *testing.T) {
 			assert.Contains(t, got, "connection refused")
 		})
 
-		t.Run("サーバーが接続を断った失敗は、サーバーの説明を残す", func(t *testing.T) {
+		t.Run("原因がPostgreSQLのエラーでも、原因の文を残す", func(t *testing.T) {
 			t.Parallel()
 
 			got, ok := connectText(newConnectError(t, &pgconn.PgError{Severity: "FATAL", Code: "53300", Message: "too many clients"}))
@@ -468,7 +468,7 @@ func Test_fixedText(t *testing.T) {
 
 		t.Run("引数の数の誤りは、数を除いた固定の文になる", func(t *testing.T) {
 			t.Parallel()
-			requireFixed(t, "mismatched param and argument count", xerrors.New("expected 2 arguments, got 1"))
+			requireFixed(t, "mismatched param and argument count", xerrors.New("expected 2 arguments, got 123456"))
 			requireFixed(t, "mismatched param and argument count", xerrors.New("mismatched param and argument count"))
 		})
 

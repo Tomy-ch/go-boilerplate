@@ -277,6 +277,7 @@ func TestQueryTracerOutput(t *testing.T) {
 			var pgErr *pgconn.PgError
 			require.True(t, xerrors.As(violated, &pgErr))
 			require.Contains(t, pgErr.Detail, text)
+			queryLogs, queryExported := len(out.logs()), len(out.exported.Render())
 			for _, failure := range []error{invalid, outOfRange, unencodable, violated} {
 				out.logger.Error(ctx, "normalized", logging.Error(logging.ErrorKey, pgerror.NormalizeError(failure)))
 			}
@@ -292,7 +293,10 @@ func TestQueryTracerOutput(t *testing.T) {
 				assert.NotContains(t, output, text)
 				assert.NotContains(t, output, number)
 			}
-			for _, output := range []string{spans, logs, exported} {
+			normalizedLogs, normalizedExported := logs[queryLogs:], exported[queryExported:]
+			assert.Equal(t, 4, strings.Count(normalizedLogs, "\nerror="))
+			assert.Equal(t, 4, strings.Count(normalizedExported, "exception.message="))
+			for _, output := range []string{spans, logs[:queryLogs], exported[:queryExported], normalizedLogs, normalizedExported} {
 				assert.Contains(t, output, "ERROR (SQLSTATE 22P02)")
 				assert.Contains(t, output, "ERROR (SQLSTATE 22003)")
 				assert.Contains(t, output, "failed to encode args[0]")

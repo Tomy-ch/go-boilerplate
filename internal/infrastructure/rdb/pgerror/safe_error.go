@@ -31,7 +31,7 @@ var (
 	}
 	// encodeArgPattern は、pgx が変換の失敗の先頭に付ける番号です。途中や、引数の上限（65535 個）を超える桁には当てません。
 	encodeArgPattern     = regexp.MustCompile(`^failed to encode args\[\d{1,5}\]`)
-	argumentCountPattern = regexp.MustCompile(`^expected \d{1,5} arguments, got \d{1,5}$`)
+	argumentCountPattern = regexp.MustCompile(`^expected \d+ arguments, got \d+$`)
 )
 
 // safeError は、組み直した文だけを見せ、判定は元のエラーに委ねるエラーです。

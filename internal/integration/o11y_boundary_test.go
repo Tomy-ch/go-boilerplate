@@ -473,8 +473,9 @@ func TestErrorResponseStatus(t *testing.T) {
 
 			body, err := io.ReadAll(res.Body)
 			require.NoError(t, err)
-			res.Body = io.NopCloser(bytes.NewReader(body))
-			AssertErrorResponse(t, res, http.StatusInternalServerError)
+			reread := *res
+			reread.Body = io.NopCloser(bytes.NewReader(body))
+			AssertErrorResponse(t, &reread, http.StatusInternalServerError)
 			assert.NotContains(t, string(body), value)
 			assert.NotContains(t, spans, value)
 			assert.NotContains(t, logs, value)
