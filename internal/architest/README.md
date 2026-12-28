@@ -67,6 +67,11 @@ reads to know what that payload promised.
 - `TestStrictMiddlewareRegistration` requires at least one generated strict handler, because the health
   probes remain after sample removal. It does not require one that declares `Idempotency-Key`: every such
   operation is a sample.
+- `TestRawSQLIsConfinedInTests` reads the table names from `database/migrations`, and reports any string literal in a
+  test where one of them follows `FROM`, `JOIN`, `INTO`, `UPDATE` or `COPY`. That leaves out what a DAO cannot express —
+  DDL, `SET`, `TRUNCATE`, `LOCK TABLE`, `SELECT NOW()`, system tables, tables that a test creates — without listing it.
+  Tests whose subject is raw SQL itself are excluded by location, and an excluded location that no longer holds such SQL
+  fails the check. SQL whose table name is put together at run time is not seen.
 - Helpers that several checks share for walking the tree and selecting files live in `walk_test.go`. The
   starting directories, the selection and the handling of an empty result stay in each check, because they
   differ on purpose. A check that outgrows one file keeps its contract test in `<contract>_test.go` and moves
