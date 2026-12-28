@@ -301,7 +301,7 @@ func Test_client_Do_Send(t *testing.T) {
 			resp, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "tiny", srv.URL))
 
 			// 下流起因の応答異常なので HTTP 語彙は transport 失敗と同じ ErrUnavailable(503)。
-			// 非 retry 化は isRetryableOutcome が errResponseTooLarge を除外して担う。
+			// 非 retry 化は RetryableOutcome が errResponseTooLarge を除外して担う。
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Nil(t, resp)
 		})
@@ -675,9 +675,6 @@ func Test_client_Do_Retry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-
-		// 「AllowRetry あり・冪等性キーなし」のランタイムガードは request_guard_internal_test.go で担保しています。
-		// 公開 API から構築不能（非公開フィールドの直接設定が必要）なため、外部テストからは到達できません。
 
 		t.Run("sleeperには呼び出し元ctx由来のctxを渡しキャンセル時はErrCanceledを返して直前のResponseを破棄する", func(t *testing.T) {
 			t.Parallel()
