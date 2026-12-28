@@ -300,20 +300,13 @@ func Test_repository_FindByUserID(t *testing.T) {
 				require.NoError(t, err)
 				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
 				// 発行日時の順と ID の順が逆になるように並べる。
-				for _, row := range []struct {
-					id       string
-					issuedAt time.Time
-				}{
-					{"0193a1c0-0009-7000-8000-000000000003", issuedAt.Add(-2 * time.Hour)},
-					{"0193a1c0-0009-7000-8000-000000000001", issuedAt},
-					{"0193a1c0-0009-7000-8000-000000000002", issuedAt},
-				} {
-					_, err = drv.Exec(ctx,
-						"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) "+
-							"VALUES ($1, $2, 1, '5.00', 1, $3, $4)",
-						row.id, userID, issuedAt.Add(24*time.Hour), row.issuedAt)
-					require.NoError(t, err)
-				}
+				_, err = drv.Exec(ctx,
+					"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) VALUES "+
+						"('0193a1c0-0009-7000-8000-000000000003', $1, 1, '5.00', 1, $2, $3), "+
+						"('0193a1c0-0009-7000-8000-000000000001', $1, 1, '5.00', 1, $2, $4), "+
+						"('0193a1c0-0009-7000-8000-000000000002', $1, 1, '5.00', 1, $2, $4)",
+					userID, issuedAt.Add(24*time.Hour), issuedAt.Add(-2*time.Hour), issuedAt)
+				require.NoError(t, err)
 
 				got, err := repo.FindByUserID(ctx, userID)
 
