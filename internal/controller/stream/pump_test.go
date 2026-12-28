@@ -28,6 +28,21 @@ var _ net.Error = timeoutError{}
 // timeoutError は、Timeout() が true を返す net.Error です。
 type timeoutError struct{}
 
+// pumpStopped は、event と STOP の両方を積んだ接続を、conns 本ぶん順に pump へ渡します。
+func pumpStopped(t *testing.T, reg *Registry, w *sseWriter, conns int) {
+	t.Helper()
+
+	for range conns {
+		conn := testConn()
+		conn.events <- testEvent(1)
+		conn.closeWith(stopControl(), closeReasonRevoked)
+		// 戻らない退行では期限で抜けさせ、読み手を待たせ続けない。
+		ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+		reg.pump(ctx, conn, w)
+		cancel()
+	}
+}
+
 func TestRegistry_pump(t *testing.T) {
 	t.Parallel()
 
@@ -73,15 +88,7 @@ func TestRegistry_pump(t *testing.T) {
 			const conns = 64
 
 			body, err := captureSSE(t, func(w *sseWriter) error {
-				for range conns {
-					conn := testConn()
-					conn.events <- testEvent(1)
-					conn.closeWith(stopControl(), closeReasonRevoked)
-					// 戻らない退行では期限で抜けさせ、読み手を待たせ続けない。
-					ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
-					reg.pump(ctx, conn, w)
-					cancel()
-				}
+				pumpStopped(t, reg, w, conns)
 
 				return nil
 			})
