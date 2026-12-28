@@ -300,6 +300,54 @@ func Test_queryTracer_endFields_Mask(t *testing.T) {
 	})
 }
 
+func Test_timeoutCause(t *testing.T) {
+	t.Parallel()
+
+	canceledBy := func(cause error) context.Context {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(cause)
+		return ctx
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("成功はそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, timeoutCause(canceledBy(errTxTimeout), nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限切れを理由に取り消したときの取り消しは、期限切れになる", func(t *testing.T) {
+			t.Parallel()
+			err := timeoutCause(canceledBy(errTxTimeout), context.Canceled)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, errorClassTimeout, classifyErrorClass(err))
+		})
+
+		t.Run("理由の無い取り消しは、取り消しのまま返す", func(t *testing.T) {
+			t.Parallel()
+			err := timeoutCause(canceledBy(nil), context.Canceled)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("tx の外で付いた期限切れの理由では、取り消しのまま返す", func(t *testing.T) {
+			t.Parallel()
+			err := timeoutCause(canceledBy(context.DeadlineExceeded), context.Canceled)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("取り消し以外のエラーは、期限切れの後でもそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, errQueryForTest, timeoutCause(canceledBy(errTxTimeout), errQueryForTest))
+		})
+	})
+}
+
 func Test_queryTracer_recordQueryMetric(t *testing.T) {
 	t.Parallel()
 

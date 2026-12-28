@@ -33,6 +33,10 @@ const (
 	txBackoffMultiplier = 2
 )
 
+// errTxTimeout は、期限切れで tx を取り消した印です。context.WithCancelCause の ctx は、理由が期限切れでも
+// Canceled を返すので、この印が無いと、期限切れが取り消しとして記録されます。
+var errTxTimeout = xerrors.New("transaction control statement timed out")
+
 type txManager struct {
 	db          DatabaseDriver
 	logger      logging.Logger
@@ -132,14 +136,14 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 	}
 	defer func() { _ = conn.Close() }()
 
-	txCtx, cancelTx := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelTx()
+	txCtx, cancelTx := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelTx(nil)
 
 	sqlTx, err := beginTx(ctx, txCtx, cancelTx, conn)
 	if err != nil {
 		return err
 	}
-	bridge := NewBridge(conn, cancelTx)
+	bridge := NewBridge(conn, func() { cancelTx(nil) })
 
 	completed := false
 	defer func() {
@@ -171,37 +175,52 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 		t.rollback(txCtx, cancelTx, sqlTx)
 		return sql.ErrTxDone
 	}
-	return t.commit(cancelTx, sqlTx)
+	return t.commit(txCtx, cancelTx, sqlTx)
+}
+
+// txCancelCause は、要求の ctx のエラーを、tx を取り消す理由に直します。
+func txCancelCause(ctxErr error) error {
+	if xerrors.Is(ctxErr, context.DeadlineExceeded) {
+		return errTxTimeout
+	}
+	return ctxErr
 }
 
 // beginTx は、txCtx で tx を開きます。戻る前に ctx が終わったら、tx を取り消し、BEGIN のエラーではなく ctx のエラーを返します。
 // 戻った後は、ctx が終わっても tx を取り消しません。
-func beginTx(ctx, txCtx context.Context, cancelTx context.CancelFunc, conn *sql.Conn) (*sql.Tx, error) {
+func beginTx(ctx, txCtx context.Context, cancelTx context.CancelCauseFunc, conn *sql.Conn) (*sql.Tx, error) {
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		cancelTx()
+		cancelTx(txCancelCause(ctx.Err()))
 		close(canceled)
 	})
 
 	sqlTx, err := conn.BeginTx(txCtx, nil)
 	if !stop() {
 		<-canceled
+	}
+	// ctx が終わってから AfterFunc が動くまでには間があるので、stop の結果だけでは決めない。
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		cancelTx(txCancelCause(ctxErr))
 		if sqlTx != nil {
 			_ = sqlTx.Rollback()
 		}
-		return nil, ctx.Err()
+		return nil, ctxErr
 	}
 	return sqlTx, err
 }
 
 // commit は、確定したかを判定できなければ、原因に apperror.ErrOutcomeUnknown を重ねて返します。
-func (t *txManager) commit(cancelTx context.CancelFunc, tx txEnder) error {
-	timer := time.AfterFunc(t.commitTimeout, cancelTx)
+func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder) error {
+	timer := time.AfterFunc(t.commitTimeout, func() { cancelTx(errTxTimeout) })
 	defer timer.Stop()
 
 	err := tx.Commit()
-	if err == nil || xerrors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
+	if err == nil || xerrors.Is(err, pgx.ErrTxCommitRollback) {
 		return err
+	}
+	if pgconn.SafeToRetry(err) {
+		return timeoutCause(txCtx, err)
 	}
 	return xerrors.Join(apperror.ErrOutcomeUnknown, err)
 }
@@ -209,14 +228,14 @@ func (t *txManager) commit(cancelTx context.CancelFunc, tx txEnder) error {
 // rollback はロールバックし、失敗時に fields を併記してログを残します。
 // 呼ぶ前に txCtx が取り消されていれば、tx は database/sql が取り消すので、エラーを失敗として記録しません。
 func (t *txManager) rollback(
-	txCtx context.Context, cancelTx context.CancelFunc, tx txEnder, fields ...*logging.Field,
+	txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder, fields ...*logging.Field,
 ) {
 	alreadyCanceled := txCtx.Err() != nil
-	timer := time.AfterFunc(t.cleanupTimeout, cancelTx)
+	timer := time.AfterFunc(t.cleanupTimeout, func() { cancelTx(errTxTimeout) })
 	defer timer.Stop()
 
 	if err := tx.Rollback(); err != nil && !alreadyCanceled {
-		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, err)}, fields...)
+		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, timeoutCause(txCtx, err))}, fields...)
 		t.logger.Named("TransactionManager").Error(
 			txCtx, "Failed to rollback transaction", logFields...,
 		)

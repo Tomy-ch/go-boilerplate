@@ -132,8 +132,8 @@ Behavior:
 
 ```mermaid
 flowchart TB
-    HasTx["Tx exists in context"] --> ReturnBridge["Return Bridge (migration only)"]
-    NoTx["No Tx"] --> ReturnDB["Return pgxpool.Pool (DatabaseDriver)"]
+    HasTx["Bridge exists in context"] --> ReturnBridge["Return Bridge (migration only)"]
+    NoTx["No Bridge"] --> ReturnDB["Return pgxpool.Pool (DatabaseDriver)"]
 ```
 
 With this, the Repository layer can execute queries without being aware of the difference between `DB` and `Tx`.
@@ -157,7 +157,7 @@ err := func() error {
   same connection has open rows. It never falls back to the pool.
 - Create one bridge per transaction, and share it between goroutines. Calls on it run one at a time, and `End` waits for the
   running call; calls that are waiting for their turn are refused. `COMMIT` and `ROLLBACK` wait for the same statement
-  anyway, so this does not make the transaction longer. Without the wait, a write that finishes after `fn` has returned could
+  anyway. If a statement is still running when `fn` returns, the transaction stays open until it ends. Without the wait, a write that finishes after `fn` has returned could
   be committed.
 - `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.
 - An open `*sql.Rows` whose result was empty is not counted as open rows. If another statement runs before its `Columns()` is read,
@@ -235,7 +235,8 @@ sent are not unknown.
 
 #### About `cleanupTimeout` and `commitTimeout`
 
-- Maximum time to wait for the response to `ROLLBACK` / `COMMIT`, counted from when it is sent
+- Maximum time for `ROLLBACK` / `COMMIT`, counted from just before the call
+- When it is exceeded, the trace, the log and the query metrics record a timeout, not a cancellation
 - Currently fixed to `5 seconds` each
 - The wait for statements still running when `fn` returns is not included
 
@@ -289,7 +290,8 @@ Constructor that implements `tx.Manager` (`internal/usecase/boundary/tx`) for th
 `deadlock_detected` (40P01), using `sleeper` for exponential backoff + full jitter (`pkg/retry`). The
 retry bound and backoff come from config (`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` /
 `DB_TX_RETRY_MAX_BACKOFF`); non-positive values fall back to built-in defaults. See the `tx` boundary
-README for the `fn`-idempotency contract.
+README for the `fn`-idempotency contract. An error returned by `COMMIT` itself is not retried, even with these codes
+(see *Cancellation and COMMIT*).
 
 ## Query Tracer (query_tracer.go)
 

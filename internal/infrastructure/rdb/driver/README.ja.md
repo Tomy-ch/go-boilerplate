@@ -132,8 +132,8 @@ func New(ctx context.Context, db DatabaseDriver) DBTX
 
 ```mermaid
 flowchart TB
-    HasTx["context に Tx がある"] --> ReturnBridge["Bridge を返す（移行の間だけ）"]
-    NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
+    HasTx["context に Bridge がある"] --> ReturnBridge["Bridge を返す（移行の間だけ）"]
+    NoTx["Bridge がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
 ```
 
 これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
@@ -156,8 +156,8 @@ err := func() error {
 - トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool の
   別の接続で実行し直すことはありません。
 - 橋渡しは 1 つのトランザクションに 1 つだけ作り、goroutine の間でも同じものを使います。呼び出しは 1 つずつ実行し、`End` は実行中の
-  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待つので、
-  トランザクションは長くなりません。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
+  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待ちます。
+  `fn` が戻ったときに実行中の文があれば、その文が終わるまでトランザクションは開いたままです。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
 - `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
 - 結果が 0 行だった `*sql.Rows` は、開いていても「開いたままの行」に数えません。`Columns()` を読む前に別の文を実行すると、`Columns()` は後の
   文の列を返します。pgx が列の説明の置き場を使い回すためで、橋渡しを使わない `*sql.Tx` だけでも起きます。先に行を閉じるか、列を
@@ -234,7 +234,8 @@ rollback（`pgx.ErrTxCommitRollback`）と、送っていないことが確か�
 
 #### cleanupTimeout と commitTimeout について
 
-- `ROLLBACK` / `COMMIT` を送ってから応答を待つ最大時間
+- `ROLLBACK` / `COMMIT` にかける最大時間。呼び出しの直前から数える
+- 超えたときは、trace・ログ・クエリのメトリクスに、取り消しではなく期限切れとして残る
 - 現在はどちらも `5秒` に固定
 - `fn` が戻ったときに実行中だった文を待つ時間は含まない
 
@@ -288,6 +289,7 @@ Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装する�
 有限回まで再試行します（`sleeper` で指数 backoff + full jitter, `pkg/retry`）。再試行回数と backoff は
 config（`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` / `DB_TX_RETRY_MAX_BACKOFF`）から取得し、
 0 以下の場合は組み込み既定値にフォールバックします。`fn` の冪等性契約は `tx` 境界 README を参照してください。
+`COMMIT` 自体が返したエラーは、この 2 つのコードでも再試行しません（「キャンセルと COMMIT」を参照）。
 
 ## クエリトレーサー（query_tracer.go）
 
