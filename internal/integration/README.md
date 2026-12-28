@@ -4,14 +4,31 @@ This directory is a place to organize **integration tests**.
 
 It starts an Echo server and verifies through the **actual HTTP communication path**, which cannot be fully covered by unit tests.
 
-These tests target the **HTTP boundary**: no DB, no SQL, no Repository. There are two deliberate
+<!-- sample-api:replace-begin -->
+These tests target the **HTTP boundary**: no DB, no SQL, no Repository. There are three deliberate
 exceptions. The first is the authentication boundary — `jwt_auth_test.go` and `jwks_rotation_test.go`
 drive the real `internal/infrastructure/auth/jwt` implementation, because a hand-rolled mock of JWKS
 resolution would drift in silence. See [`docs/design/auth.md`](../../docs/design/auth.md).
+<!-- sample-api:replace-with -->
+<!-- = These tests target the **HTTP boundary**: no DB, no SQL, no Repository. There are two deliberate -->
+<!-- = exceptions. The first is the authentication boundary — `jwt_auth_test.go` and `jwks_rotation_test.go` -->
+<!-- = drive the real `internal/infrastructure/auth/jwt` implementation, because a hand-rolled mock of JWKS -->
+<!-- = resolution would drift in silence. See [`docs/design/auth.md`](../../docs/design/auth.md). -->
+<!-- sample-api:replace-end -->
 
 The realtime stream tests are the second exception: they run the real delivery and revocation usecases
 over substituted stores, because whether an open connection closes shows only when these run together.
 Such a test may start from a worker delivery, as long as it asserts on the HTTP connection.
+
+<!-- sample-api:begin -->
+The posting test `v1_inquiries_me_messages_db_test.go` is the third exception: it runs the whole path
+down to a real database, in a schema that it creates and drops itself. Whether a commit, a rollback, a
+replay and a retry agree with the HTTP response shows only when everything runs together. A test belongs
+here only when it asserts that agreement; how a Repository or its SQL behaves stays in the infrastructure
+tests.
+
+<!-- sample-api:end -->
+The rules below apply to every test outside these exceptions.
 
 ## Test Strategy
 
@@ -348,8 +365,7 @@ Integration tests follow the following principles.
 
 ### 1 Do not use DB / SQL / Repository
 
-Integration tests use none of them. The authentication boundary and the realtime stream tests are the
-two documented exceptions — see the notes at the top of this file.
+Integration tests use none of them. The documented exceptions are in the notes at the top of this file.
 
 ### 2 Mock Usecase
 

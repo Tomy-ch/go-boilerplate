@@ -171,6 +171,8 @@
   "internal/infrastructure/rdb/repository/README.ja.md": 3,
   "internal/infrastructure/rdb/repository/README.md": 3,
   "internal/infrastructure/rdb/txpoc/ledger_dml_test.go": 2,
+  "internal/integration/README.ja.md": 5,
+  "internal/integration/README.md": 5,
   "internal/logging/README.ja.md": 3,
   "internal/logging/README.md": 3,
   "internal/usecase/README.ja.md": 3,
