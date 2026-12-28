@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -277,7 +278,15 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (product.Pr
 	defer endSpan()
 
 	var rows []productRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "product.lock_by_ids"), r.db).Raw(lockProductsByIDsSQL, ids).Scan(&rows).Error
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_ids")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(daoexpr.EqAny(q.Product.ID, ids)).
+		Order(q.Product.ID).
+		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "products"}}).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}

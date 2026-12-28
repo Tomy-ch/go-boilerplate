@@ -4,12 +4,6 @@
   owner: product
   purpose: 総数と公開中の数を、同じ時点で数える。DAO は FILTER を書けず、2 文に分けると数が食い違う
   test: Test_repository_Count
-- name: product.lock_by_ids
-  sql: lockProductsByIDsSQL
-  function: repository.LockByIDs
-  owner: product
-  purpose: 件数に上限の無い ID の一覧を、配列 1 つで送る。DAO は ID ごとに引数を使い、65,535 個を超えると失敗する
-  test: Test_repository_LockByIDs
 - name: product.update
   sql: updateProductSQL
   function: repository.Update

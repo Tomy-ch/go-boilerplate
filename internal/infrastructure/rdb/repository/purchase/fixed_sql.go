@@ -29,11 +29,6 @@ INSERT INTO purchases (
     $10
 )`
 
-	findUserIDsWithPurchasesSQL = `
-SELECT DISTINCT user_id
-FROM purchases
-WHERE user_id = ANY($1::UUID[])`
-
 	updatePurchaseCancelledSQL = `
 UPDATE purchases
 SET

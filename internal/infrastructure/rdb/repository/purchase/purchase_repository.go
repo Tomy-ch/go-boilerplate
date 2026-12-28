@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -353,11 +354,21 @@ func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uui
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	var ids []uuid.UUID
-	err := driver.Gorm(driver.WithQueryName(ctx, "purchase.find_user_ids_with_purchases"), r.db).
-		Raw(findUserIDsWithPurchasesSQL, userIDs).Scan(&ids).Error
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []struct {
+		UserID uuid.UUID `gorm:"column:user_id"`
+	}
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_user_ids_with_purchases")).
+		Distinct(q.Purchase.UserID).
+		Where(daoexpr.EqAny(q.Purchase.UserID, userIDs)).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
+	}
+
+	ids := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.UserID
 	}
 	return ids, nil
 }
