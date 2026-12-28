@@ -23,7 +23,7 @@ var errInvalidDatabaseName = xerrors.New(
 )
 
 // errInvalidDSN は、接続 URL を解釈できなかった場合のエラーです。
-var errInvalidDSN = xerrors.New("invalid dsn")
+var errInvalidDSN = xerrors.New("invalid dsn, check DB_HOST")
 
 // poolDatabasePattern は、worktree スロットが借りる開発用データベース名です。
 // DB 名は SQL へ文字列として埋め込むため、識別子として安全な形のみを通します。

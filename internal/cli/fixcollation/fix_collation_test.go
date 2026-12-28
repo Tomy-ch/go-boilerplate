@@ -69,6 +69,7 @@ func Test_validateDatabaseName(t *testing.T) {
 			t.Parallel()
 			err := validateDatabaseName("rejected-input")
 			require.ErrorIs(t, err, errInvalidDatabaseName)
+			require.ErrorContains(t, err, "--database")
 			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
 		})
 		t.Run("SQLを差し込む形のDB名は不許可", func(t *testing.T) {
@@ -113,6 +114,7 @@ func Test_withDatabase(t *testing.T) {
 
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, errInvalidDSN)
+			require.ErrorContains(t, err, "DB_HOST")
 			assert.NotContains(t, fmt.Sprintf("%+v", err), "user@localhost")
 		})
 	})

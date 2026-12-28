@@ -367,6 +367,7 @@ func TestNew(t *testing.T) {
 			actual, err := New()
 			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
+			require.ErrorContains(t, err, "SECURITY_CIDR")
 		})
 
 		t.Run("OS_TZが空文字の場合、notEmptyでエラーになること", func(t *testing.T) {

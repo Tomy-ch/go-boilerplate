@@ -153,7 +153,7 @@ var (
 	// ErrFailedToParseCIDR は、CIDRのパースに失敗したことを示すエラーです。
 	ErrFailedToParseCIDR = xerrors.Wrap(
 		errInvalidConfig,
-		"failed to parse CIDR",
+		"failed to parse CIDR, SECURITY_CIDR must be in CIDR notation",
 	)
 	// ErrEmbeddedEnvMismatch は、production モードなのに非本番の env がバイナリへ埋め込まれている（materialize-env 忘れ）ことを示すエラーです。
 	ErrEmbeddedEnvMismatch = xerrors.Wrap(
