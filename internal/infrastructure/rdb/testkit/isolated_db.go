@@ -81,7 +81,8 @@ type foreignKey struct {
 // NewIsolatedSchema は、public の tables を空のまま複製した専用スキーマを作り、テストの終わりに消します。
 //
 // 制約は元の名前で複製します。外部キーは tables どうしのものだけで、一覧に無い表への参照は検査されません。
-// スイートの直列化を占有している間と、WithinTx の中では呼べません。同じロックを待ち、期限切れになります。
+// 作るときも消すときも、スイートの直列化のロックを取ります。WithinTx の中や、このテストか親のテストが
+// 直列化を占有している間は、そのロックを待って期限切れになります。
 func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema {
 	t.Helper()
 
@@ -152,17 +153,32 @@ func (r backendPIDTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, dat
 	r.inner.TraceQueryEnd(ctx, conn, data)
 }
 
-func createIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name string, tables []string) error {
+// beginSchemaChange は、スイートの直列化を占有したトランザクションを始めます。
+// 複製は元の表をロックするので、ほかのパッケージの CASCADE TRUNCATE と直列にします。
+func beginSchemaChange(ctx context.Context, db driver.DatabaseDriver) (pgx.Tx, error) {
 	tx, err := db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// 待つ長さは ctx の期限だけで決める。接続の statement_timeout は、それより短い。
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return nil, err
+	}
+	if err := lockSuiteSerialization(ctx, tx); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return nil, err
+	}
+	return tx, nil
+}
+
+func createIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name string, tables []string) error {
+	tx, err := beginSchemaChange(ctx, db)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	// 複製は元の表をロックするので、ほかのパッケージの CASCADE TRUNCATE と直列にする。
-	if err := lockSuiteSerialization(ctx, tx); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{name}.Sanitize()); err != nil {
 		return xerrors.Wrap(err, "failed to create schema")
 	}
@@ -179,15 +195,12 @@ func createIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name st
 
 // dropIsolatedSchema は、作成と同じロックを取り、まだ終わっていない作成の commit を待ってから消します。
 func dropIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name string) error {
-	tx, err := db.Begin(ctx)
+	tx, err := beginSchemaChange(ctx, db)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	if err := lockSuiteSerialization(ctx, tx); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{name}.Sanitize()+" CASCADE"); err != nil {
 		return xerrors.Wrap(err, "failed to drop schema")
 	}
@@ -210,14 +223,14 @@ func copyTable(ctx context.Context, tx pgx.Tx, schema, table string) error {
 	if err != nil {
 		return err
 	}
-	// 付け直された名前と元の名前が入れ替わっていることがあるので、いったん別の名前にする。
+	// 付け直された名前と元の名前が入れ替わっていることがあるので、いったん、ほかと重ならない名前にする。
 	for i, r := range renames {
-		if err := renameConstraint(ctx, tx, copied, r.Copied, "renaming_"+strconv.Itoa(i)); err != nil {
+		if err := renameConstraint(ctx, tx, copied, r.Copied, schema+"_"+strconv.Itoa(i)); err != nil {
 			return err
 		}
 	}
 	for i, r := range renames {
-		if err := renameConstraint(ctx, tx, copied, "renaming_"+strconv.Itoa(i), r.Original); err != nil {
+		if err := renameConstraint(ctx, tx, copied, schema+"_"+strconv.Itoa(i), r.Original); err != nil {
 			return err
 		}
 	}

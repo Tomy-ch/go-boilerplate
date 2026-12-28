@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -225,6 +226,41 @@ func Test_createIsolatedSchema(t *testing.T) {
 	})
 }
 
+func Test_beginSchemaChange(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("直列化を占有し、接続の期限を外す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+
+			tx, err := beginSchemaChange(ctx, NewTestDB(t))
+
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = tx.Rollback(ctx) })
+			assert.Equal(t, []string{"0"}, queryStrings(ctx, t, tx, "SHOW statement_timeout"))
+			assert.Equal(t, []string{"advisory"}, queryStrings(ctx, t, tx,
+				"SELECT locktype FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が切れていると、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, err := beginSchemaChange(ctx, NewTestDB(t))
+
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	})
+}
+
 func Test_dropIsolatedSchema(t *testing.T) {
 	t.Parallel()
 
@@ -235,6 +271,25 @@ func Test_dropIsolatedSchema(t *testing.T) {
 			t.Parallel()
 
 			require.NoError(t, dropIsolatedSchema(context.Background(), NewTestDB(t), "txpoc_drop_missing"))
+		})
+
+		t.Run("まだ commit していない作成を待ってから消す", func(t *testing.T) {
+			t.Parallel()
+			const name = "txpoc_drop_waits"
+			ctx := context.Background()
+			db := NewTestDB(t)
+			creating, err := beginSchemaChange(ctx, db)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = creating.Rollback(ctx) })
+			execForTest(ctx, t, creating, "CREATE SCHEMA "+name)
+
+			short, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			require.ErrorIs(t, dropIsolatedSchema(short, db, name), context.DeadlineExceeded)
+
+			require.NoError(t, creating.Commit(ctx))
+			require.NoError(t, dropIsolatedSchema(ctx, db, name))
+			assert.False(t, schemaExists(t, name))
 		})
 	})
 }

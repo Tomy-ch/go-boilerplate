@@ -297,17 +297,33 @@ func (e *postingEnv) snapshot(t *testing.T) string {
 	return s
 }
 
-func (e *postingEnv) assertWrittenBy(t *testing.T, txID string) {
+// firstPost は、1 通目の投稿の行です。次の投稿で変わってよいのは、問い合わせの更新日時だけです。
+func (e *postingEnv) firstPost(t *testing.T, key string) string {
 	t.Helper()
-	var writers []string
-	var want string
+	var s string
+	e.queryRow(t, []any{&s}, `
+		SELECT jsonb_build_array(
+			(SELECT jsonb_agg(to_jsonb(t) - 'updated_at') FROM inquiries t),
+			(SELECT jsonb_agg(to_jsonb(t) || jsonb_build_object('xmin', t.xmin::text))
+			 FROM inquiry_messages t WHERE t.stream_sequence = 1),
+			(SELECT jsonb_agg(to_jsonb(t) || jsonb_build_object('xmin', t.xmin::text) ORDER BY t.id)
+			 FROM outbox t WHERE t.id IN (SELECT id FROM outbox ORDER BY id LIMIT 2)),
+			(SELECT jsonb_agg(to_jsonb(t) || jsonb_build_object('xmin', t.xmin::text))
+			 FROM idempotency_keys t WHERE t.idempotency_key = $1)
+		)::text`, key)
+	return s
+}
+
+func (e *postingEnv) assertWrittenBy(t *testing.T, txIDs ...string) {
+	t.Helper()
+	var writers, want []string
 	e.queryRow(t, []any{&writers, &want}, `
-		SELECT array_agg(DISTINCT x::text), $1::text::xid8::xid::text FROM (
+		SELECT array_agg(DISTINCT x::text), ARRAY(SELECT id::xid8::xid::text FROM unnest($1::text[]) AS id) FROM (
 			SELECT xmin AS x FROM inquiries UNION ALL SELECT xmin FROM inquiry_messages
 			UNION ALL SELECT xmin FROM realtime_stream_sequences UNION ALL SELECT xmin FROM outbox
 			UNION ALL SELECT xmin FROM idempotency_keys
-		) AS writers`, txID)
-	assert.Equal(t, []string{want}, writers)
+		) AS writers`, txIDs)
+	assert.ElementsMatch(t, want, writers)
 }
 
 // requireAttempts は、試行ごとの tx の結果を確かめ、最後の試行の tx の ID を返します。
@@ -395,6 +411,7 @@ func (e *postingEnv) assertFails(t *testing.T) {
 	res := e.server.DoJSON(http.MethodPost, meInquiryMessagesPath, map[string]string{"body": e.body}, e.headers)
 	body, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
 	raw := string(body)
 	res.Body = io.NopCloser(strings.NewReader(raw))
 	AssertErrorResponse(t, res, http.StatusInternalServerError)
@@ -573,6 +590,8 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			status, first := env.post(t)
 			require.Equal(t, http.StatusCreated, status, first)
 			before := env.snapshot(t)
+			firstKey := env.key
+			firstPost := env.firstPost(t, firstKey)
 			env.trace.takeStatements()
 			env.useNewKey(t)
 			env.trace.failComplete.Store(true)
@@ -589,7 +608,9 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			assert.Equal(t, [][]string{
 				untilFirstEmitWith("LockInquiryByID", "InsertOutbox", "CompleteIdempotencyKey", "commit"),
 			}, env.takeStatements(t))
-			env.requireAttempts(t, "committed", "aborted", "committed")
+			last := env.requireAttempts(t, "committed", "aborted", "committed")
+			env.assertWrittenBy(t, env.trace.attemptIDs()[0], last)
+			assert.Equal(t, firstPost, env.firstPost(t, firstKey))
 			env.assertPosted(t, second, 2, 2)
 			env.assertNoSecrets(t)
 		})

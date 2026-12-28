@@ -129,9 +129,10 @@ commit が要る試験のためのものです。`NewIsolatedSchema` は、渡�
 
 - 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
   トリガーは複製しません。
-- 文をスキーマの中に留めるのは、検索経路だけです。`public` を名指しする SQL と、複製した既定値の
-  `nextval`（`serial`）は、共有の側に届きます。`IDENTITY` の列には、専用のシーケンスができます。
-- `HoldSuiteSerialization` より前に、`WithinTx` の外で呼んでください。同じロックを取るので、期限まで待つことになります。
+- 文をスキーマの中に留めるのは、検索経路だけです。`public` を名指しする SQL は、共有の表に届きます。
+  複製した `serial` の既定値は、元の表のシーケンスを進めます。`IDENTITY` の列には、専用のシーケンスができます。
+- スキーマを作るときも消すときも、`HoldSuiteSerialization` と同じロックを取ります。`HoldSuiteSerialization` より前に、
+  `WithinTx` の外で呼び、親のテストでもこのロックを占有しないでください。守らないと、期限までそのロックを待ちます。
 - `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含む文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
   外へ出ていないことを、PID で確かめられます。`observe` と `edits` の決まりは、`NewObservedTestDB` と同じです。
 - トランザクションは、返された driver に `driver.NewTransactionManager` を使って始めてください。取り消してよい試験では、
