@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -80,12 +81,14 @@ var (
 		"git remote -v で確かめ、読み取り先は git remote set-url origin <URL>、" +
 		"push 先は git remote set-url --push origin <URL> でそろえてから、もう一度実行してください")
 	errHostUnreadable = xerrors.New("❌ origin の在るホストを確かめられません。何も変えずに止めました。" +
-		"gh repo view と git remote -v で原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
+		"gh repo view と git remote -v と git config --show-origin --get-regexp '^(remote\\.origin|url)\\.' で" +
+		"原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
 	errHostNotGitHub = xerrors.New("❌ origin が github.com に在りません。何も変えずに止めました。" +
 		"初期化できるのは、github.com に在るリポジトリだけです")
 	errRewrittenTwice = xerrors.New("❌ origin の push 先に、git の URL の書き換えが二重に掛かります。何も変えずに止めました。" +
 		"git config --show-origin --get-regexp '^url\\.' で確かめ、書き換えの設定を外すか、" +
-		"書き換えた後の最終の URL を git remote set-url で origin に書いてから、もう一度実行してください")
+		"書き換えた後の最終の URL を git remote set-url origin <URL> で書いてから、もう一度実行してください。" +
+		"push 先を別に設定しているなら、git remote set-url --push origin <URL> で書いてください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -590,18 +593,45 @@ func inspectViewedHost(r runner) error {
 	return nil
 }
 
-// inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
-func inspectPushHosts(r runner) error {
-	const noHelper = "(none)"
-
-	// remote.origin.vcs が在ると、値が空でも、git は URL に関わらず別のコマンドに接続を任せる。
-	helper, err := r.output("git", "config", "--default", noHelper, "--get", "remote.origin.vcs")
+// inspectOriginConfig は、接続先を URL から確かめられなくする設定が在れば失敗する。
+func inspectOriginConfig(r runner) error {
+	settings, err := r.output("git", "config", "--null", "--list")
 	if err != nil {
 		return errOriginUnreadable
 	}
 
-	if strings.TrimSuffix(helper, "\n") != noHelper {
-		return errHostUnreadable
+	for setting := range strings.SplitSeq(settings, "\x00") {
+		key, value, _ := strings.Cut(setting, "\n")
+
+		// remote.origin.vcs が在ると、値が何でも、git は URL に関わらず別のコマンドに接続を任せる。
+		if key == "remote.origin.vcs" {
+			return errHostUnreadable
+		}
+
+		// git は URL を 1 行に 1 つずつ出すので、改行を含む URL は 2 つの宛先に見える。
+		if decidesDestination(key) && strings.ContainsFunc(key+value, unicode.IsControl) {
+			return errHostUnreadable
+		}
+	}
+
+	return nil
+}
+
+// decidesDestination は、git の設定 key が origin の接続先を決めるかを返す。
+func decidesDestination(key string) bool {
+	switch key {
+	case "remote.origin.url", "remote.origin.pushurl":
+		return true
+	default:
+		return strings.HasPrefix(key, "url.") &&
+			(strings.HasSuffix(key, ".insteadof") || strings.HasSuffix(key, ".pushinsteadof"))
+	}
+}
+
+// inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
+func inspectPushHosts(r runner) error {
+	if err := inspectOriginConfig(r); err != nil {
+		return err
 	}
 
 	destinations, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
