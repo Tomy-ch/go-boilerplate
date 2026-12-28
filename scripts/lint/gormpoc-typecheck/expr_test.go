@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/ast"
 	"strings"
 	"testing"
 
@@ -54,6 +55,12 @@ func Test_checker_exprCall(t *testing.T) {
 
 		t.Run("文字列の列と、並びの値", produces(where(`daoexpr.ILikeAny(q.Outbox.Status, []string{name})`), ""))
 		t.Run("Or の中", produces("_, "+outbox("Where(field.Or(daoexpr.ILikeAny(q.Outbox.Status, []string{name}), q.Outbox.ID.Eq(1))).Count()"), ""))
+		t.Run("結合する表の列", produces(
+			"_, "+outbox("Join(q.RealtimeStreamSequence, daoexpr.ILikeAny(q.RealtimeStreamSequence.StreamID, []string{name})).Find()"), "",
+		))
+		t.Run("副問い合わせの中で、外側の表の列", produces("_, "+outbox(
+			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(daoexpr.ILikeAny(q.Outbox.Status, []string{name})))).Find()",
+		), ""))
 		t.Run("別名とほかの条件と一緒に使う", produces(`o := q.Outbox.As("o")
 _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Not(daoexpr.ILikeAny(o.Status, []string{name})).Find()`, ""))
 	})
@@ -73,9 +80,30 @@ _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Not(daoexpr.ILikeAny(o.Stat
 		t.Run("変数に入れた関数", produces("any := daoexpr.ILikeAny\n_, "+outbox("Where(any(q.Outbox.Status, []string{name})).Find()"), "position"))
 		t.Run("名前が同じ、ほかのパッケージの関数", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, productRules(t, "func ILikeAny(c field.String, _ []string) field.Expr { return c.IsNull() }\n"+
-				"func f(ctx context.Context, q *query.Query) {\n_, "+outbox("Where(ILikeAny(q.Outbox.Status, []string{name})).Find()")+"\n}"), "position")
+			positions := func(call string) int {
+				return strings.Count(productRules(t, "func ILikeAny(c field.String, _ []string) field.Expr { return c.IsNull() }\n"+
+					"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+outbox(call)+"\n}"), rulePosition)
+			}
+			assert.Equal(t, positions("Find()")+1, positions(`Where(ILikeAny(q.Outbox.Status, []string{"a"})).Find()`))
 		})
+		t.Run("個数の決まらない引数の関数", func(t *testing.T) {
+			t.Parallel()
+			c, err := checkUnit(snippetAt(t, "rdb"+exprDir, exprHead+
+				`func F(v ...string) field.Expr { return field.NewUnsafeFieldRaw("TRUE") }
+func g() { F("a", "b") }`), "rdb", daoPaths, schema{})
+			require.NoError(t, err)
+			before := len(c.rules())
+			for e := range c.info.Types {
+				if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 2 {
+					assert.True(t, c.exprCall(call))
+				}
+			}
+			assert.Len(t, c.rules(), before+1)
+		})
+		t.Run("後で結合する表の列を、先の結合の条件に使う", produces("_, "+outbox(
+			"Join(q.RealtimeStreamSequence, daoexpr.ILikeAny(q.IdempotencyKey.Scope, []string{name}))."+
+				"Join(q.IdempotencyKey, q.IdempotencyKey.ID.IsNull()).Find()",
+		), "unjoined"))
 	})
 }
 
@@ -91,6 +119,14 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
 		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
+		t.Run("開かれない並び", declared(`func F(c field.Bytes, v []byte) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
+		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
+			t.Parallel()
+			c, err := checkUnit(snippetAt(t, "rdb"+exprDir+" [rdb"+exprDir+".test]", exprHead+
+				`func F(c field.String) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`), "rdb", daoPaths, schema{})
+			require.NoError(t, err)
+			assert.Empty(t, c.rules())
+		})
 		t.Run("式を返さない関数", declared(`func F(v []string) int { return len(v) }`, ""))
 	})
 
@@ -108,6 +144,9 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("RawExpr を通さない列", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c, v)`), "expr"))
 		t.Run("加工した列", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.Lower().RawExpr(), v)`), "expr"))
 		t.Run("自作の列", declared(returning(`field.NewUnsafeFieldRaw("? = ?", field.NewString("t", "c").RawExpr(), v)`), "expr"))
+		t.Run("開かれる並び", declared(returning(`field.NewUnsafeFieldRaw("? = ANY(?)", c.RawExpr(), p)`), "expr"))
+		t.Run("表の名前のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = o.status", c.RawExpr())`), "expr"))
+		t.Run("どの型も受ける列", declared(`func F(c field.Expr) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`, "expr"))
 		t.Run("interface の値", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), a)`), "expr"))
 		t.Run("GORM の型の値", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), e)`), "expr"))
 		t.Run("SQL を書き出す型の値", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), r)`), "expr"))
@@ -120,7 +159,7 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("型引数のある関数", declared(`func F[T any](c field.String, v T) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`, "expr"))
 		t.Run(
 			"個数の決まらない引数の関数",
-			declared(`func F(c ...field.String) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c[0].RawExpr()) }`, "expr,expr"),
+			declared(`func F(c ...field.String) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c[0].RawExpr()) }`, "expr"),
 		)
 		t.Run("式のほかも返す関数", declared(`func F(c field.String) (field.Expr, error) { return c, nil }`, "expr"))
 		t.Run("関数の外の式", declared(`var x = field.NewUnsafeFieldRaw("1")`, "position"))

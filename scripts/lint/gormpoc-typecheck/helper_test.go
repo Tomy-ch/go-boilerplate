@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -99,9 +100,13 @@ func newSnippetImporter() (*snippetImporter, error) {
 	if err != nil {
 		return nil, err
 	}
+	exprs, err := goList("-export", rdbPath+exprDir)
+	if err != nil {
+		return nil, err
+	}
 	fset := token.NewFileSet()
 	return &snippetImporter{fset: fset, imp: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		return os.Open(pkgs[path].Export)
+		return os.Open(cmp.Or(pkgs[path].Export, exprs[path].Export))
 	})}, nil
 }
 

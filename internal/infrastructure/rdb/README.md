@@ -171,7 +171,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
 - Reject a negative value before passing it to `Limit` or `Offset`. GORM leaves the clause out for one, so a negative limit
   returns every row. The tool does not check this.
-- Use `Offset` once, in a query that ends with `Find` or `Scan` and has both `Order` and `Limit`.
+- Use `Offset` once, in a query that ends with `Find` or `Scan` and has both `Order` and `Limit`, never in a subquery. An order
+  built by a function must have at least one column; the tool does not check this.
 - For a condition the DAO does not have, call a function of [`daoexpr`](#daoexpr) where the condition goes, and pass it the generated
   column itself.
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
@@ -191,7 +192,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 
 Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
-takes SQL text. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
+takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
+GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 
 ### Fixed SQL
 

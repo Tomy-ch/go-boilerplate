@@ -164,7 +164,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
   値のある全行に当たる。
 - 負の値は、`Limit` と `Offset` に渡す前に弾く。GORM は負の値だとその句を書かないので、`Limit` では全部の行を返す。道具はこれを検査しない。
-- `Offset` は、`Order` と `Limit` があり、`Find` か `Scan` で終わる問い合わせで、1 回だけ使う。
+- `Offset` は、`Order` と `Limit` があり、`Find` か `Scan` で終わる問い合わせで、1 回だけ使い、副問い合わせには書かない。
+  並びを関数で作るときは、列を 1 つ以上返す。道具はこれを検査しない。
 - DAO に無い条件は、条件を書く位置で [`daoexpr`](#daoexpr) の関数を呼び、生成された列をそのまま渡す。
 - 結合した列を読むときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
@@ -182,7 +183,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
 
 関数は、最初に使う問い合わせと一緒に足します。式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
-ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取りません。GORM は、ふつうのスライスを要素ごとの引数に
+ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取らず、SQL の中に表や列の名前も書きません。
+列はどれも、`field.String` のような決まった型の引数で受け取ります。GORM は、ふつうのスライスを要素ごとの引数に
 開くので、一覧はこのパッケージの `array` 型に変えて渡します。
 
 ### 固定の SQL

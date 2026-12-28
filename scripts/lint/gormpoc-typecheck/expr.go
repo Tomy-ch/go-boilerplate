@@ -23,6 +23,10 @@ func (c *checker) exprCall(e ast.Expr) bool {
 		return false
 	}
 	params := fn.Signature().Params()
+	if fn.Signature().Variadic() || params.Len() != len(call.Args) {
+		c.refuse(call, rulePosition)
+		return true
+	}
 	for i, a := range call.Args {
 		if !c.belongs(params.At(i).Type(), valuePaths) {
 			if c.info.Types[a].IsNil() {
@@ -70,7 +74,7 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sql, _ := c.text(call.Args[0])
 	args := call.Args[1:]
-	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
+	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\.\"") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
 		strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
 		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
 	}
@@ -112,11 +116,25 @@ func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
 	if !ok || !slices.Contains(slices.Collect(params.Variables()), v) || column != c.belongs(v.Type(), valuePaths) {
 		return false
 	}
-	return column || c.fixedArg(inner) == "" && !c.buildsSQL(e)
+	if column {
+		return !types.IsInterface(v.Type())
+	}
+	return c.fixedArg(inner) == "" && !c.hasMethod(e, "Build", "GormValue", "MergeClause") && (!spreads(c.typeOf(e)) || c.hasMethod(e, "Value"))
 }
 
-// buildsSQL は、e の型に、SQL の生成に使われる名前のメソッドがあるかを返します。
-func (c *checker) buildsSQL(e ast.Expr) bool {
+// hasMethod は、e の型に、names のどれかの名前のメソッドがあるかを返します。
+func (c *checker) hasMethod(e ast.Expr, names ...string) bool {
 	methods := types.NewMethodSet(types.NewPointer(deref(c.typeOf(e))))
-	return slices.ContainsFunc([]string{"Build", "GormValue", "MergeClause"}, func(name string) bool { return methods.Lookup(c.pkg, name) != nil })
+	return slices.ContainsFunc(names, func(name string) bool { return methods.Lookup(c.pkg, name) != nil })
+}
+
+// spreads は、GORM が t の値を要素ごとの引数に開くかを返します。[]byte は開きません。
+func spreads(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		return !types.Identical(u.Elem(), types.Typ[types.Byte])
+	case *types.Array:
+		return !types.Identical(u.Elem(), types.Typ[types.Byte])
+	}
+	return false
 }

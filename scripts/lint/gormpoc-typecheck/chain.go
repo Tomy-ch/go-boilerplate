@@ -88,6 +88,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	case "Select", "Omit":
 		each(func(e ast.Expr) { c.wantColumn(e) })
 	case "Order":
+		c.notEmpty(call, name)
 		each(c.order)
 	case "Where", "Not":
 		each(c.condition)
@@ -106,6 +107,9 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	case "Offset":
 		if slices.Contains(c.op.steps, name.Name) {
 			c.report(name.Pos(), ruleOffset, "Offset を 2 回書いている")
+		}
+		if c.op.outer != nil {
+			c.report(name.Pos(), ruleOffset, "Offset を副問い合わせに書いている")
 		}
 		c.walkAll(call.Args)
 	case "Find", "Take", "Delete", "Limit":
