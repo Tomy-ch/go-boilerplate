@@ -201,8 +201,8 @@ make db-migrate-up-10 DB=local
 | `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema` と `gen-db-schema` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成がこのデータベースを使っている間は待ちます。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
-| `make sql-fix-collation` | データベースのコラテーションを修正します。 | なし |
-| `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。 |
+| `make sql-fix-collation` | この checkout が所有するデータベース 1 つの索引を作り直し、コラテーションのバージョンを更新します。 | この checkout が所有する別のデータベースを `DB=<name>` で指定しなければ、local のデータベースを使います。スロットの無い worktree では断ります。`template1` には `fix-collation --database template1` を直接実行します。 |
+| `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。`DB=<name>` を、所有者を確かめずに使います。 |
 | `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |
 
 ### DML マージ関連

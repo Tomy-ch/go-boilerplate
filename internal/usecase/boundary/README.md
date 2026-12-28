@@ -51,7 +51,7 @@ Domain Repository abstracts "how to persist Aggregates", while Usecase Boundary 
 |`realtime`|`SequenceAllocator`, `EventLogStore`, `StreamTicketStore`, `InstanceLeaseStore`, `SecretGenerator`, `RevocationNotifier`|Realtime Delivery seam: the feature-neutral `DeliveryEvent` envelope plus the replay store, ticket store, instance lease, ticket-secret and revocation-notification boundaries (see the package README)|`internal/infrastructure/{eventlog,streamticket,instancelease}/dynamodb/`, `internal/infrastructure/realtimesecret/`, the SNS fan-out publisher (Phase 7)|
 |`token`|`Generator`|Generate unguessable opaque token strings|`internal/infrastructure/token/`<!-- sample-api:line -->|
 |`tx`|`Manager`|Transaction boundary management|`internal/infrastructure/rdb/driver/`|
-|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|Broker-agnostic worker seam (pull-ack)|`internal/infrastructure/queue/sqs/`|
+|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|Broker-agnostic worker seam (pull-ack)|`internal/infrastructure/queue/`|
 
 ## Package Details
 

@@ -51,8 +51,8 @@ one of the databases this checkout owns. A prerequisite runs once per `make` inv
 fixes `DB_LOCAL` / `DB_TEST` when it starts, so in `make slot-free db-local-reinit` neither would
 notice that the slot has changed. Run `slot-*` and the database targets as separate `make`
 invocations. This covers the ordinary development targets, `db-migrate-ci-down` and
-`db-migrate-ci-down-%`. `db-migrate-ci-up`, `db-seed-ci` and a direct `go run ./cmd/` take whatever
-name they are given, because CI brings its own database.
+`db-migrate-ci-down-%`. `db-migrate-ci-up`, `db-seed-ci`, `sql-fix-collation-ci` and a direct
+`go run ./cmd/` take whatever name they are given, because CI brings its own database.
 
 The consequence to know about: in a worktree, `make go-test` fails until you run `make slot-acquire`.
 That is the point — before this guard it quietly ran against the shared `test` database.

@@ -15,7 +15,7 @@ case "$2" in
 ./cmd/) ;;
 *) exit 97 ;;
 esac
-case "$3" in migrate-down | migrate-up | db-seed) exit 0 ;; db-slot) ;; *) exit 97 ;; esac
+case "$3" in migrate-down | migrate-up | db-seed | fix-collation) exit 0 ;; db-slot) ;; *) exit 97 ;; esac
 sub=$4
 case "$sub" in
 env)

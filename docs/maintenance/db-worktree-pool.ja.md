@@ -47,8 +47,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 `DB_LOCAL` / `DB_TEST` を起動時に決めるため、`make slot-free db-local-reinit` では、どちらもスロットが
 替わったことに気づけない。`slot-*` とデータベースのターゲットは、`make` を分けて実行する。
 対象は、通常の開発用のターゲットと `db-migrate-ci-down`・`db-migrate-ci-down-%` である。
-`db-migrate-ci-up`・`db-seed-ci` と、直接の `go run ./cmd/` は、渡された名前をそのまま使う。CI は
-自分のデータベースを用意するからである。
+`db-migrate-ci-up`・`db-seed-ci`・`sql-fix-collation-ci` と、直接の `go run ./cmd/` は、渡された名前を
+そのまま使う。CI は自分のデータベースを用意するからである。
 
 知っておくべき帰結: worktree では `make slot-acquire` するまで `make go-test` が落ちる。それが狙いで、
 このガードが無かった頃は共有 `test` データベースに対して黙って走っていた。
