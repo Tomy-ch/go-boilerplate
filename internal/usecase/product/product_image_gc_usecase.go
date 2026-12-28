@@ -4,6 +4,7 @@ package product
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +24,10 @@ const (
 	DefaultImageGCGrace = 24 * time.Hour
 )
 
-var errImageListingStalled = xerrors.Wrap(apperror.ErrUnavailable, "product image listing did not advance")
+var (
+	errImageListingStalled = xerrors.Wrap(apperror.ErrUnavailable, "product image listing did not advance")
+	errImageListingUndated = xerrors.Wrap(apperror.ErrUnavailable, "product image listing has an object without modification time")
+)
 
 // ImageGCResult は、未参照画像の回収結果です。
 type ImageGCResult struct {
@@ -117,8 +121,8 @@ func (u *imageGCUsecase) SweepOrphans(
 	}
 }
 
-// sweepPage は、1 ページ分の列挙・参照照合・削除を実行します。次の位置が used にあれば、照合も削除もせず
-// errImageListingStalled を返します。
+// sweepPage は、1 ページ分の列挙・参照照合・削除を実行します。更新時刻がゼロ値のオブジェクトがあれば
+// errImageListingUndated を、次の位置が used にあれば errImageListingStalled を、照合も削除もせずに返します。
 func (u *imageGCUsecase) sweepPage(
 	ctx context.Context, cutoff time.Time, cursor string, used map[string]struct{}, batchSize int32, dryRun bool,
 ) (imageGCPageResult, error) {
@@ -131,6 +135,9 @@ func (u *imageGCUsecase) sweepPage(
 		return imageGCPageResult{}, err
 	}
 
+	if slices.ContainsFunc(listed.Objects, func(o objectstorage.Object) bool { return o.ModifiedAt.IsZero() }) {
+		return imageGCPageResult{}, errImageListingUndated
+	}
 	if _, repeated := used[listed.NextCursor]; repeated {
 		return imageGCPageResult{}, errImageListingStalled
 	}
@@ -165,7 +172,7 @@ func (u *imageGCUsecase) sweepPage(
 	return page, nil
 }
 
-// agedImageKeys は、猶予期間を過ぎた商品画像オブジェクトのキーを返します。更新時刻がゼロ値のものは含めません。接頭辞を再検査する理由は
+// agedImageKeys は、猶予期間を過ぎた商品画像オブジェクトのキーを返します。接頭辞を再検査する理由は
 // docs/spec/usecase/product.md の SweepOrphans notes を参照。
 func agedImageKeys(objects []objectstorage.Object, cutoff time.Time) []string {
 	keys := make([]string, 0, len(objects))
@@ -173,7 +180,7 @@ func agedImageKeys(objects []objectstorage.Object, cutoff time.Time) []string {
 		if !strings.HasPrefix(o.Key, imageKeyPrefix) {
 			continue
 		}
-		if o.ModifiedAt.IsZero() || !o.ModifiedAt.Before(cutoff) {
+		if !o.ModifiedAt.Before(cutoff) {
 			continue
 		}
 		if issuedAt, ok := imageKeyTime(o.Key); ok && !issuedAt.Before(cutoff) {

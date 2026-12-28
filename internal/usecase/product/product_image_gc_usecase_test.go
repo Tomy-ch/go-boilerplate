@@ -628,6 +628,25 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("更新時刻の分からない画像が混じれば、同じページのほかの画像も照合も削除もせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{
+					Objects:    []objectstorage.Object{{Key: "products/a.png", ModifiedAt: aged}, {Key: "products/undated.png"}},
+					NextCursor: "c1",
+				}, nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Times(0)
+			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
+
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
+
+			require.ErrorIs(t, err, errImageListingUndated)
+			assert.Equal(t, imageGCPageResult{}, got)
+		})
+
 		t.Run("使用済みの位置が返ったら照合も削除もせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
@@ -727,15 +746,6 @@ func Test_agedImageKeys(t *testing.T) {
 				{Key: imageKeyAt(t, fresh, 5), ModifiedAt: time.Time{}},
 			}, cutoff)
 			assert.Equal(t, []string{both}, got)
-		})
-
-		t.Run("更新時刻の分からないキーは、採番時刻が古くても採番の形でなくても含まない", func(t *testing.T) {
-			t.Parallel()
-			got := agedImageKeys([]objectstorage.Object{
-				{Key: imageKeyAt(t, cutoff.Add(-time.Second), 1)},
-				{Key: "products/old.png"},
-			}, cutoff)
-			assert.Empty(t, got)
 		})
 
 		t.Run("対象が無ければ空を返す", func(t *testing.T) {
