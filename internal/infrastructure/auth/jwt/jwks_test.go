@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -186,6 +187,31 @@ func rejectedBodyClient(t *testing.T, body []byte) httpclient.Client {
 //nolint:unparam // テスト用ヘルパ。任意 URL を渡せるよう引数化している
 func staticURL(u string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return u, nil }
+}
+
+// urlFailingAfterFirst は、2 回目以降の取得が errBoom で失敗する URL 供給関数です。
+func urlFailingAfterFirst() func(context.Context) (string, error) {
+	var calls atomic.Int32
+	return func(context.Context) (string, error) {
+		if calls.Add(1) > 1 {
+			return "", errBoom
+		}
+		return jwksTestURL, nil
+	}
+}
+
+// newBlockedURL は、release を閉じるまで取得を足止めする URL 供給関数と、その制御口です。
+func newBlockedURL() (func(context.Context) (string, error), blockedFetch) {
+	b := blockedFetch{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	return func(ctx context.Context) (string, error) {
+		b.entered <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-b.release:
+			return jwksTestURL, nil
+		}
+	}, b
 }
 
 // newJWKSAuthenticator は、JWKS を返すモック httpclient で kid 解決する Authenticator を生成します。
@@ -533,37 +559,6 @@ func TestNewJWKS(t *testing.T) {
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 		})
-
-		t.Run("鍵の取得を待つ間に呼び出し元が離脱した場合は、無効トークンにせずキャンセルを返す", func(t *testing.T) {
-			t.Parallel()
-			key := newRSAKey(t)
-
-			synctest.Test(t, func(t *testing.T) {
-				client := mock_httpclient.NewMockClient(gomock.NewController(t))
-				blocked := newBlockedFetch(t, client, &key.PublicKey)
-				a, err := NewJWKS(JWKSParams{
-					JWKSURL: testIssuer + "/keys.json", Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
-				}, client)
-				require.NoError(t, err)
-				cred := newCredential(t, signTokenWithTestKID(t, key, validClaims()))
-
-				ctx, cancel := context.WithCancel(t.Context())
-				left := make(chan error, 1)
-				go func() {
-					_, authErr := a.Authenticate(ctx, cred)
-					left <- authErr
-				}()
-				<-blocked.entered
-				cancel()
-				synctest.Wait()
-				assert.Len(t, left, 1, "取得の完了を待たずに戻る")
-
-				close(blocked.release)
-				err = <-left
-				require.ErrorIs(t, err, apperror.ErrCanceled)
-				require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
-			})
-		})
 	})
 }
 
@@ -658,14 +653,9 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 		t.Run("鮮度内の再取得が失敗しても、取得済みの kid は解決できる", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			client := mock_httpclient.NewMockClient(gomock.NewController(t))
-			gomock.InOrder(
-				client.EXPECT().Do(gomock.Any(), gomock.Any()).
-					Return(&httpclient.Response{StatusCode: 200, Body: jwksPublicJSON(t, &key.PublicKey)}, nil),
-				client.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil, errBoom),
-			)
 			clk := newFakeClock(fixedNow)
-			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			client := stubJWKSClient(t, jwksPublicJSON(t, &key.PublicKey))
+			r := newJWKSResolver(client, urlFailingAfterFirst(), time.Hour, nil, 0, clk, nil)
 			_, err := r.ResolveKey(t.Context(), testKID)
 			require.NoError(t, err)
 
@@ -683,11 +673,12 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 			key := newRSAKey(t)
 
 			synctest.Test(t, func(t *testing.T) {
-				client := mock_httpclient.NewMockClient(gomock.NewController(t))
-				blocked := newBlockedFetch(t, client, &key.PublicKey)
-				r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
+				client := newCountingJWKSClient(t, jwksPublicJSON(t, &key.PublicKey))
+				urlFn, blocked := newBlockedURL()
+				r := newJWKSResolver(client, urlFn, time.Hour, nil, 0, newFakeClock(fixedNow), nil)
 				leading := goRefresh(r, t.Context())
-				<-blocked.entered
+				synctest.Wait()
+				assert.Len(t, blocked.entered, 1)
 
 				var got crypto.PublicKey
 				waited := make(chan error, 1)
@@ -703,6 +694,7 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 				require.NoError(t, (<-leading).err)
 				require.NoError(t, <-waited)
 				assert.Equal(t, &key.PublicKey, got)
+				assert.Equal(t, 1, client.count())
 			})
 		})
 	})
@@ -801,14 +793,9 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 		t.Run("TTL 経過後の再取得が失敗した場合、古い鍵を返さず原因を返す", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
-			client := mock_httpclient.NewMockClient(gomock.NewController(t))
-			gomock.InOrder(
-				client.EXPECT().Do(gomock.Any(), gomock.Any()).
-					Return(&httpclient.Response{StatusCode: 200, Body: jwksPublicJSON(t, &key.PublicKey)}, nil),
-				client.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil, errBoom),
-			)
 			clk := newFakeClock(fixedNow)
-			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			client := stubJWKSClient(t, jwksPublicJSON(t, &key.PublicKey))
+			r := newJWKSResolver(client, urlFailingAfterFirst(), time.Hour, nil, 0, clk, nil)
 			_, err := r.ResolveKey(t.Context(), testKID)
 			require.NoError(t, err)
 
@@ -816,6 +803,10 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 			got, err := r.ResolveKey(t.Context(), testKID)
 			require.ErrorIs(t, err, errBoom)
 			assert.Nil(t, got)
+
+			got, err = r.ResolveKey(t.Context(), testKID)
+			require.ErrorIs(t, err, errBoom)
+			assert.Nil(t, got, "失敗した再取得で鮮度は延びない")
 		})
 	})
 }

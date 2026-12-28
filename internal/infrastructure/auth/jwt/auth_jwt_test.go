@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	jwtlib "github.com/golang-jwt/jwt/v5"
@@ -310,7 +311,7 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			assert.Equal(t, testSubject, authn.Subject())
 		})
 
-		t.Run("Leeway を指定しない場合、exp が既定の 60 秒以内の超過なら受理される", func(t *testing.T) {
+		t.Run("Leeway を指定しない場合、exp を過ぎて既定の 60 秒未満なら受理される", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
 			a := newAuthenticator(t, &key.PublicKey, "")
@@ -582,17 +583,18 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 		})
 
-		t.Run("Leeway を指定しない場合、exp が既定の 60 秒を超えて過ぎたトークンは拒否される", func(t *testing.T) {
+		t.Run("Leeway を指定しない場合、exp を過ぎて既定の 60 秒に達したトークンは拒否される", func(t *testing.T) {
 			t.Parallel()
 			key := newRSAKey(t)
 			a := newAuthenticator(t, &key.PublicKey, "")
 			claims := validClaims()
-			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-61 * time.Second))
+			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-60 * time.Second))
 			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
 
 			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+			require.ErrorIs(t, err, jwtlib.ErrTokenExpired)
 		})
 
 		t.Run("指定した Leeway が既定より短い場合、その範囲を超えた超過は拒否される", func(t *testing.T) {
@@ -606,6 +608,46 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+			require.ErrorIs(t, err, jwtlib.ErrTokenExpired)
+		})
+
+		t.Run("鍵の取得を待つ間に呼び出し元が離脱した場合は、無効トークンにせずキャンセルを返す", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+
+			synctest.Test(t, func(t *testing.T) {
+				client := newCountingJWKSClient(t, jwksPublicJSON(t, &key.PublicKey))
+				urlFn, blocked := newBlockedURL()
+				a, err := NewWithKeyResolver(Params{
+					Issuer:   testIssuer,
+					Audience: testAudience,
+					Clock:    testkit.NewMockClock(t, fixedNow),
+				}, newJWKSResolver(client, urlFn, time.Hour, nil, 0, newFakeClock(fixedNow), nil))
+				require.NoError(t, err)
+				cred := newCredential(t, signTokenWithTestKID(t, key, validClaims()))
+
+				ctx, cancel := context.WithCancel(t.Context())
+				var authn *authbd.Authn
+				left := make(chan error, 1)
+				go func() {
+					got, authErr := a.Authenticate(ctx, cred)
+					authn = got
+					left <- authErr
+				}()
+				synctest.Wait()
+				assert.Len(t, blocked.entered, 1)
+				cancel()
+				synctest.Wait()
+				assert.Len(t, left, 1, "取得の完了を待たずに戻る")
+
+				close(blocked.release)
+				err = <-left
+				require.ErrorIs(t, err, apperror.ErrCanceled)
+				require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+				assert.Nil(t, authn)
+				synctest.Wait()
+				assert.Equal(t, 1, client.count(), "離脱した後も取得は続く")
+			})
 		})
 	})
 }
@@ -992,13 +1034,14 @@ func Test_authenticator_Drain(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("待つ間に ctx が終わった場合は、その理由を返す", func(t *testing.T) {
+		t.Run("終わった ctx を鍵解決へ渡し、返ったエラーをそのまま返す", func(t *testing.T) {
 			t.Parallel()
+			resolver := &drainRecorder{}
 			a, err := NewWithKeyResolver(Params{
 				Issuer:   testIssuer,
 				Audience: testAudience,
 				Clock:    testkit.NewMockClock(t, fixedNow),
-			}, &drainRecorder{})
+			}, resolver)
 			require.NoError(t, err)
 			d, ok := a.(Drainer)
 			require.True(t, ok)
@@ -1006,6 +1049,7 @@ func Test_authenticator_Drain(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			require.ErrorIs(t, d.Drain(ctx), context.Canceled)
+			assert.True(t, resolver.drained)
 		})
 	})
 }
@@ -1015,7 +1059,7 @@ func (r *drainRecorder) ResolveKey(context.Context, string) (crypto.PublicKey, e
 	return nil, errBoom
 }
 
-// Drain は、呼ばれたことを記録し、受け取った ctx の状態を返します。
+// Drain は、呼ばれたことを記録し、受け取った ctx の Err を返します。
 func (r *drainRecorder) Drain(ctx context.Context) error {
 	r.drained = true
 	return ctx.Err()
