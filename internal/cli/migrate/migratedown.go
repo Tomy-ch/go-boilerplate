@@ -13,6 +13,7 @@ import (
 
 // MigrateDownRun は、データベースマイグレーションを Down 方向に適用します。
 // steps=0 なら全マイグレーションをロールバックし、正数なら段数分だけ戻します。steps が負の場合はエラーを返します。
+// 戻すものが無い場合、steps=0 なら成功扱い（ErrNoChange）、正数ならエラー（os.ErrNotExist）です。
 // 全件ロールバックでは、dirty 状態を現在のバージョンで解消してから巻き戻します。バージョンの記録が無い dirty 状態は解消できず、エラーを返します。
 // 取得した Migrator は ErrLockTimeout の場合を除き閉じます。Close の失敗はログに記録し、マイグレーションの結果を返します。
 func MigrateDownRun(steps int, database string, logger logging.Logger, newMigrator MigratorFactory) error {
@@ -58,7 +59,7 @@ func MigrateDownRun(steps int, database string, logger logging.Logger, newMigrat
 	return nil
 }
 
-// executeMigrateDownSteps は、現在位置から steps 段だけ Down します。無変更（ErrNoChange）は成功扱いです。
+// executeMigrateDownSteps は、現在位置から steps 段だけ Down します。ErrNoChange は成功扱いです。
 func executeMigrateDownSteps(m Migrator, steps int) error {
 	// golang-migrate の Steps は負数を渡すとその段数だけ Down するため、検証済みの正値を反転します。
 	if err := m.Steps(-steps); err != nil && !xerrors.Is(err, migrate.ErrNoChange) {
