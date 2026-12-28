@@ -25,7 +25,9 @@ import (
 
 const (
 	purchaseNotFoundMessage = "purchase not found"
-	detailInsertBatchSize   = 1000
+
+	// 1 つの文の引数（明細の件数 × 書く列の数）は、PostgreSQL の上限の 65,535 個までです。
+	detailInsertBatchSize = 1000
 )
 
 type (
