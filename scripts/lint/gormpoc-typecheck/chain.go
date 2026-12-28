@@ -88,6 +88,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	case "Select", "Omit":
 		each(func(e ast.Expr) { c.wantColumn(e) })
 	case "Order":
+		c.notEmpty(call, name)
 		each(c.order)
 	case "Where", "Not":
 		each(c.condition)
@@ -102,6 +103,14 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		each(func(e ast.Expr) { c.assignment(e, t) })
 	case "Create":
 		c.notEmpty(call, name)
+		c.walkAll(call.Args)
+	case "Offset":
+		if slices.Contains(c.op.steps, name.Name) {
+			c.report(name.Pos(), ruleOffset, "Offset を 2 回書いている")
+		}
+		if c.op.outer != nil {
+			c.report(name.Pos(), ruleOffset, "Offset を副問い合わせに書いている")
+		}
 		c.walkAll(call.Args)
 	case "Find", "Take", "Delete", "Limit":
 		c.walkAll(call.Args)
@@ -212,7 +221,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.search && c.searchCondition(e) || !c.search && c.exists(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) {
 		return
 	}
 	call, s := c.columnCall(e)
@@ -250,17 +259,24 @@ func (c *checker) exists(e ast.Expr) bool {
 	if fn := c.function(call); !isIn(fn, genPath) || fn.Name() != "Exists" {
 		return false
 	}
-	sub, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr)
-	if !ok || !c.isChain(sub) {
-		c.refuse(call.Args[0], rulePosition)
-		return true
+	c.subquery(call.Args[0])
+	return true
+}
+
+// subquery は、e を副問い合わせとして調べ、読んだ中身を返します。DAO の操作でなければ、違反にして nil を返します。
+func (c *checker) subquery(e ast.Expr) *operation {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !c.isChain(call) {
+		c.refuse(e, rulePosition)
+		return nil
 	}
 	outer := c.op
-	c.op = &operation{outer: outer, inPart: outer.inPart}
-	c.chain(sub)
+	inner := &operation{outer: outer, inPart: outer.inPart}
+	c.op = inner
+	c.chain(call)
 	c.closeOperation()
 	c.op = outer
-	return true
+	return inner
 }
 
 func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
@@ -340,24 +356,22 @@ func (c *checker) isBlankTime(e ast.Expr) bool {
 
 // assignment は、t の列への代入を調べます。
 func (c *checker) assignment(e ast.Expr, t *table) {
+	if c.valueOrNull(e, t) || c.setSubquery(e, t) {
+		return
+	}
 	call, s := c.columnCall(e)
 	if call == nil {
 		c.refuse(e, rulePosition)
 		return
 	}
-	col := c.wantColumn(s.X)
+	// Add は、右辺に元の列を表の名前つきで書く。
+	col := c.assigned(s.X, t, s.Sel.Name == "Add")
 	if col == nil {
 		return
 	}
-	// Add は、右辺に元の列を表の名前つきで書く。
-	if col.table != t || s.Sel.Name != "Add" {
-		c.op.forget(s.X)
-	}
-	if t != nil && col.table != t {
-		c.report(s.Pos(), ruleTable, t.name+" の操作で "+col.table.name+" の列を更新している")
-		return
-	}
 	switch name := s.Sel.Name; {
+	case name == "Null":
+		c.wantNullable(s.X, col)
 	case name == "Value" || c.isAddition(s, col):
 		c.values(call, col)
 	case name == "SetCol":

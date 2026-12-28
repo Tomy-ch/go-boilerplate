@@ -41,13 +41,6 @@ func Test_buildLikeTokens(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キーワードが空の場合、全件マッチのトークンを返す", func(t *testing.T) {
-			t.Parallel()
-
-			actual := buildLikeTokens(nil)
-			assert.Equal(t, []string{"%"}, actual)
-		})
-
 		t.Run("キーワードを部分一致のLIKEパターンへ変換する", func(t *testing.T) {
 			t.Parallel()
 
@@ -73,10 +66,10 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 
 	// 期待値をシードの総件数で固定しているため、コミット済みの行を足し引きする他テスト
 	// （user_repository_lock_race_test.go は検証用ユーザーを実コミットする）と重なると件数がずれる。
-	// 読み取り専用だが直列化スイートを占有して重なりを防ぐ。
+	// 直列化スイートを占有して重なりを防ぐ。行を足す場合は withinHeldTx の中で行い、必ず戻す。
 	//
-	// このテスト関数だけ t.Parallel() を呼ばないのは、直列化ロックを保持したまま並列テストとして
-	// 待たされると、並列スロットを占有したまま自分のサブテストを開始できず停止するため。
+	// t.Parallel() を呼ばないのは、同じロックを待つ他の並列テストが並列スロットを使い切ると、
+	// ロックを保持したこのテストのサブテストが始まらず、互いに待ち続けるため。
 	// 逐次フェーズで走らせれば、他の並列テストが再開する前にロックを解放して終えられる。
 	testkit.HoldSuiteSerialization(t, testDB)
 
@@ -183,6 +176,18 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			assert.Equal(t, "Charlie", deleted[0].FirstName())
 		})
 
+		t.Run("すべての列に値のあるユーザーを、どの値も欠けずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			withinHeldTx(t, testDB, func(ctx context.Context) {
+				want := insertFilledUser(ctx, t, driver.New(ctx, testDB))
+				actual, err := repo.SearchByKeyword(ctx, []string{"FilledBuilding"}, nil, 10, 0)
+				require.NoError(t, err)
+				require.Len(t, actual, 1)
+				assertSameUser(t, want, actual[0])
+			})
+		})
+
 		t.Run("バックスラッシュとパーセントと下線を含む語は、文字どおりに一致する", func(t *testing.T) {
 			t.Parallel()
 
@@ -232,6 +237,14 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			ctx := context.Background()
 
 			actual, err := repo.SearchByKeyword(ctx, []string{}, nil, -1, 0)
+			require.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("offsetが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := repo.SearchByKeyword(context.Background(), []string{}, nil, 10, -1)
 			require.Nil(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})

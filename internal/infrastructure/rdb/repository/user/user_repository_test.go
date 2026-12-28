@@ -24,6 +24,7 @@ const (
 	conditionProbeSmall  = "eeeeeeee-8888-4000-8000-000000000001"
 	conditionProbeMiddle = "eeeeeeee-8888-4000-8000-000000000002"
 	conditionProbeLarge  = "eeeeeeee-8888-4000-8000-000000000003"
+	conditionOutsider    = "eeeeeeee-8888-4000-8000-000000000004"
 )
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
@@ -51,6 +52,51 @@ func TestNew(t *testing.T) {
 	}
 	actual := New(testDB, tf)
 	assert.Equal(t, expected, actual)
+}
+
+// insertFilledUser は、すべての列に別々の値を持つ退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
+func insertFilledUser(ctx context.Context, t *testing.T, db driver.DBTX) *user.User {
+	t.Helper()
+
+	id, err := uuid.Parse("eeeeeeee-8888-4000-8000-000000000031")
+	require.NoError(t, err)
+	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
+	require.NoError(t, err)
+	createdAt := time.Date(2999, time.January, 2, 3, 4, 5, 6000, time.UTC)
+	want, err := user.New(id, user.Attributes{
+		FirstName: "FilledFirst", LastName: "FilledLast", Email: "filled@example.com", Phone: "0312345678",
+		PrefectureID: prefectureID, City: "FilledCity", Street: "FilledStreet", Building: new("FilledBuilding"),
+		PostalCode: "123-4567", CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour), DeletedAt: new(createdAt.Add(2 * time.Hour)),
+	})
+	require.NoError(t, err)
+	_, err = db.Exec(ctx,
+		"INSERT INTO users "+
+			"(id, first_name, last_name, email, phone, prefecture_id, city, street, building, postal_code, created_at, updated_at, deleted_at) "+
+			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+		want.ID(), want.FirstName(), want.LastName(), want.Email(), want.Phone(), want.PrefectureID(), want.City(),
+		want.Street(), want.Building(), want.PostalCode(), want.CreatedAt(), want.UpdatedAt(), want.DeletedAt(),
+	)
+	require.NoError(t, err)
+	return want
+}
+
+func assertSameUser(t *testing.T, want, got *user.User) {
+	t.Helper()
+
+	assert.Equal(t, want.ID(), got.ID())
+	assert.Equal(t, want.FirstName(), got.FirstName())
+	assert.Equal(t, want.LastName(), got.LastName())
+	assert.Equal(t, want.Email(), got.Email())
+	assert.Equal(t, want.Phone(), got.Phone())
+	assert.Equal(t, want.PrefectureID(), got.PrefectureID())
+	assert.Equal(t, want.City(), got.City())
+	assert.Equal(t, want.Street(), got.Street())
+	assert.Equal(t, want.Building(), got.Building())
+	assert.Equal(t, want.PostalCode(), got.PostalCode())
+	assert.True(t, want.CreatedAt().Equal(got.CreatedAt()))
+	assert.True(t, want.UpdatedAt().Equal(got.UpdatedAt()))
+	require.NotNil(t, got.DeletedAt())
+	assert.True(t, want.DeletedAt().Equal(*got.DeletedAt()))
 }
 
 func Test_repository_FindByActive(t *testing.T) {
@@ -257,6 +303,18 @@ func Test_repository_FindByActive(t *testing.T) {
 				})
 			})
 
+			t.Run("すべての列に値のあるユーザーを、どの値も欠けずに返す", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertFilledUser(ctx, t, driver.New(ctx, db))
+					actual, err := repo.FindByActive(ctx, new(false), 1, 0)
+					require.NoError(t, err)
+					require.Len(t, actual, 1)
+					assertSameUser(t, want, actual[0])
+				})
+			})
+
 			t.Run("削除済みのユーザーだけを返す", func(t *testing.T) {
 				t.Parallel()
 
@@ -279,7 +337,6 @@ func Test_repository_FindByActive(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 負数 LIMIT は PostgreSQL の 2201W（map 未定義）となり ErrInternal へ写像される。
 				actual, err := repo.FindByActive(ctx, nil, -1, 0)
 				require.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -290,7 +347,6 @@ func Test_repository_FindByActive(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 負数 OFFSET は PostgreSQL の 2201X（map 未定義）となり ErrInternal へ写像される。
 				actual, err := repo.FindByActive(ctx, nil, 10, -1)
 				require.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -775,6 +831,46 @@ func Test_checkLimit(t *testing.T) {
 	})
 }
 
+func Test_checkPage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("limitとoffsetが0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkPage(context.Background(), 0, 0))
+			require.NoError(t, checkPage(context.Background(), 1, 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("limitだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), -1, 0), apperror.ErrInternal)
+		})
+
+		t.Run("offsetだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), 0, -1), apperror.ErrInternal)
+		})
+
+		t.Run("offsetが負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkPage(ctx, 0, -1), apperror.ErrCanceled)
+		})
+	})
+}
+
 // insertConditionProbes は、在籍中・退会済み・在籍中の 3 人を ID の小さい順に、同じ登録日時で入れ、その ID を返します。
 func insertConditionProbes(ctx context.Context, t *testing.T, drv driver.DBTX) []uuid.UUID {
 	t.Helper()
@@ -838,6 +934,57 @@ func Test_activeConditions(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, new(false)))
+		})
+	})
+}
+
+func Test_keywordConditions(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	matched := func(t *testing.T, keywords ...string) []string {
+		t.Helper()
+		var ids []string
+		txm.WithinTx(func(ctx context.Context) {
+			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			insertPurgeUser(ctx, t, driver.New(ctx, testDB), conditionOutsider, nil)
+			q := query.Use(driver.Gorm(ctx, testDB))
+			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
+				Where(q.User.ID.In(probes...)).
+				Where(keywordConditions(q, keywords)...).
+				Order(q.User.ID).
+				Find()
+			require.NoError(t, err)
+			ids = idStringsOf(rows)
+		})
+		return ids
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("語が無ければ、前の条件を満たす行をすべて返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle, conditionProbeLarge}, matched(t))
+		})
+
+		t.Run("語が1つなら、前の条件も満たす行だけに絞る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, conditionProbeMiddle))
+			assert.Empty(t, matched(t, conditionOutsider))
+		})
+
+		t.Run("語が複数なら、前の条件を満たし、いずれかの語に一致する行に絞る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(
+				t,
+				[]string{conditionProbeSmall, conditionProbeLarge},
+				matched(t, conditionProbeSmall, conditionOutsider, conditionProbeLarge),
+			)
 		})
 	})
 }
