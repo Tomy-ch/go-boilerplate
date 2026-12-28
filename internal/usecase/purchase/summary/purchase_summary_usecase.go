@@ -6,6 +6,7 @@ package summary
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
@@ -84,6 +85,7 @@ type Usecase interface {
 	// 集計は認証主体の userID に限定され、他ユーザーの購入は含みません。キャンセル済みの購入は除外します。
 	// params.GroupBy を指定した場合は、明細金額をその単位へ分解した内訳も返します。
 	// 対象の購入がない場合はゼロ値を返します。グループ化指定が不正な場合は InvalidArgument を返します。
+	// 支払金額の合計が int64 に収まらない場合は Internal を返します。
 	GetPurchaseSummary(ctx context.Context, authn *auth.Authn, params GetSummaryParams) (SummaryView, error)
 }
 
@@ -131,7 +133,10 @@ func (u *usecase) GetPurchaseSummary(
 		return SummaryView{}, err
 	}
 
-	view := toSummaryView(statuses)
+	view, err := toSummaryView(statuses)
+	if err != nil {
+		return SummaryView{}, err
+	}
 	view.ItemsTotal = itemsTotal
 	view.Groups = groups
 	return view, nil
@@ -176,9 +181,12 @@ func validateGroupBy(groupBy []GroupKind) error {
 
 // toSummaryView は、ステータス別の集計結果を総計へ畳み込みつつ出力 DTO へ写像します。
 // 総計をステータス別集計から導くことで、総件数・合計金額と内訳が同一スナップショットで整合します。
-func toSummaryView(results []query.PurchaseStatusSummaryReadModel) SummaryView {
+func toSummaryView(results []query.PurchaseStatusSummaryReadModel) (SummaryView, error) {
 	view := SummaryView{StatusBreakdown: make([]StatusCountView, len(results))}
 	for i, r := range results {
+		if r.TotalAmount > math.MaxInt64-view.TotalAmount {
+			return SummaryView{}, xerrors.Wrap(apperror.ErrInternal, "purchase summary total amount exceeds int64")
+		}
 		view.TotalCount += r.Count
 		view.TotalAmount += r.TotalAmount
 		view.StatusBreakdown[i] = StatusCountView{
@@ -189,7 +197,7 @@ func toSummaryView(results []query.PurchaseStatusSummaryReadModel) SummaryView {
 			TotalAmount: r.TotalAmount,
 		}
 	}
-	return view
+	return view, nil
 }
 
 // toGroups は、商品単位の集計行を groupBy の指定順に入れ子のマップへ畳み込み、その総和も返します。
