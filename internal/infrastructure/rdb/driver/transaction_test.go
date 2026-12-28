@@ -1164,11 +1164,11 @@ func Test_panicField(t *testing.T) {
 			var p any
 			func() {
 				defer func() { p = recover() }()
-				var m map[string]int
-				m["a"] = 1
+				var values []int
+				_ = values[len(values)]
 			}()
 
-			assert.Equal(t, "assignment to entry in nil map", logged(t, p)["panic"])
+			assert.Equal(t, "runtime error: index out of range [0] with length 0", logged(t, p)["panic"])
 		})
 
 		t.Run("エラーでない値は変えない", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"net"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -45,7 +46,7 @@ func newRefusedError() error {
 }
 
 func newSQLScanError() error {
-	return fmt.Errorf(`sql: Scan error on column index %d, name %q: %w`, 3, valueText, xerrors.New(valueText))
+	return xerrors.Wrap(xerrors.New(valueText), "sql: Scan error on column index 3, name "+strconv.Quote(valueText))
 }
 
 // requireNoValue は、known をどう包んでも並べても、替えた後の文にも詳細にも valueText が出ないことを確かめます。
