@@ -115,8 +115,8 @@ curl -X DELETE "http://localhost:${API_HOST_PORT:-8080}/v1/users/<userId>" \
 > キューは全 checkout で共有され、worktree 単位では分離できません
 > （[`docs/maintenance/db-worktree-pool.ja.md`](../../../../docs/maintenance/db-worktree-pool.ja.md) を参照）。
 > 2 つの worktree で同時にこの worker を動かすと、どちらがメッセージを取るかは決まりません。取った側は
-> 自分の DB でユーザーを引くため、退会した側の worktree では失効のやり直しが行われません。確かめている
-> worktree だけで worker を動かしてください。
+> 自分の Realtime の表と topic で失効させるため、退会した側の worktree では失効のやり直しが行われません。
+> 確かめている worktree だけで worker を動かしてください。
 
 ## 構成
 

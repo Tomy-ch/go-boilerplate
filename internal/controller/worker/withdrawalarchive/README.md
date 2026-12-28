@@ -116,8 +116,8 @@ same bytes. To see the DLQ path, send a body that is not valid JSON with an `eve
 > The queue is shared across every checkout and cannot be isolated per worktree
 > (see [`docs/maintenance/db-worktree-pool.md`](../../../../docs/maintenance/db-worktree-pool.md)).
 > Running this worker in two worktrees at once means either one may take the message. The one that takes
-> it looks up the user in its own database, so the withdrawing worktree gets no second revocation. Run the
-> worker only in the worktree you are checking.
+> it revokes in its own Realtime tables and topic, so the withdrawing worktree gets no second revocation.
+> Run the worker only in the worktree you are checking.
 
 ## Structure
 

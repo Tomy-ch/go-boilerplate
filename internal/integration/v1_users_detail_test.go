@@ -506,7 +506,6 @@ func (f *withdrawalFixture) deliverWithdrawn(t *testing.T) error {
 }
 
 // issueTo は、userID の利用者として発券のユースケースを呼び、destination の ticket の生値を返します。
-// 利用者ごとに issuer を分け、sub はどの利用者も sharedSubject にします。
 func (f *withdrawalFixture) issueTo(t *testing.T, userID uuid.UUID, destination rt.StreamID) string {
 	t.Helper()
 

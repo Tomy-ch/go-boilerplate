@@ -57,7 +57,6 @@ func (u *usecase) IssueFeedTicket(ctx context.Context, authn *authbd.Authn) (Tic
 }
 
 // issueTicket は、認可済みの利用者 × stream に対して ticket を発行します。userID がゼロ値なら発行しません。
-// ticket の subject は RevokeStreamAccess と揃えること。違う値では失効が ticket と接続に届きません。
 //
 // 開始位置には stream の現在位置を渡します。cursor を持たずに接続した client へ、履歴 API が担う
 // 過去分を購読側から再生し直さないためです（開始位置は認可の下限ではありません:
