@@ -383,14 +383,14 @@ func statementLabel(r rdbtestkit.StatementRecord) string {
 
 // untilFirstEmit は、最初の投稿が 1 件目の Outbox を書くまでの文に、rest を続けたものです。
 func untilFirstEmit(rest ...string) []string {
-	return untilFirstEmitWith("CreateInquiryIfAbsent", rest...)
+	return untilFirstEmitWith("inquiry.create_if_absent", rest...)
 }
 
 func untilFirstEmitWith(inquiryStatement string, rest ...string) []string {
 	return append([]string{
 		"begin", "SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout",
-		"GetInquiryByUserID", inquiryStatement, "AllocateStreamSequence", "CreateInquiryMessage",
-		"TouchInquiry", "AllocateStreamSequence", "ListInquiryMessages", "InsertOutbox",
+		"inquiry.find_active_by_user_id", inquiryStatement, "AllocateStreamSequence", "inquiry.create_message",
+		"inquiry.update", "AllocateStreamSequence", "inquiry.list_messages", "InsertOutbox",
 	}, rest...)
 }
 
@@ -599,14 +599,14 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			env.assertFails(t)
 
 			assert.Equal(t, before, env.snapshot(t))
-			assert.Equal(t, [][]string{untilFirstEmitWith("LockInquiryByID", "InsertOutbox", "rollback")}, env.takeStatements(t))
+			assert.Equal(t, [][]string{untilFirstEmitWith("inquiry.lock_by_id", "InsertOutbox", "rollback")}, env.takeStatements(t))
 
 			env.trace.failComplete.Store(false)
 			status, second := env.post(t)
 
 			require.Equal(t, http.StatusCreated, status, second)
 			assert.Equal(t, [][]string{
-				untilFirstEmitWith("LockInquiryByID", "InsertOutbox", "CompleteIdempotencyKey", "commit"),
+				untilFirstEmitWith("inquiry.lock_by_id", "InsertOutbox", "CompleteIdempotencyKey", "commit"),
 			}, env.takeStatements(t))
 			last := env.requireAttempts(t, "committed", "aborted", "committed")
 			env.assertWrittenBy(t, env.trace.attemptIDs()[0], last)
