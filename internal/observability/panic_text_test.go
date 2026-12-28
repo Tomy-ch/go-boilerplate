@@ -10,11 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func recoverFrom(f func()) (rec any) {
-	defer func() { rec = recover() }()
-	f()
+func recoverFrom(f func()) any {
+	var rec any
+	func() {
+		defer func() { rec = recover() }()
+		f()
+	}()
 
-	return nil
+	return rec
 }
 
 func TestPanicText(t *testing.T) {
