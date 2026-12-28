@@ -532,6 +532,7 @@ var (
 				"internal/controller/handler/v1/inquiries",
 				"internal/integration/v1_inquiries_test.go",
 				"internal/integration/v1_inquiries_me_messages_test.go",
+				"internal/integration/v1_inquiries_me_messages_db_test.go",
 				"internal/integration/v1_inquiries_me_stream_ticket_test.go",
 				"internal/integration/v1_inquiries_detail_messages_test.go",
 				"internal/integration/v1_inquiries_feed_stream_ticket_test.go",
