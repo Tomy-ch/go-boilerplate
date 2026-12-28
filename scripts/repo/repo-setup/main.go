@@ -54,15 +54,16 @@ var (
 	// errBranchNotAtHead は、手元の managedBranches に HEAD と違うコミットを指すものがあることを表す。
 	errBranchNotAtHead = xerrors.New("HEAD と違うコミットを指しています。" +
 		"中身を確かめ、要らなければ手元のブランチを削除してから、もう一度実行してください")
-	// errBranchHeldElsewhere は、defaultBranch を別の worktree が開いていることを表す。
-	errBranchHeldElsewhere = xerrors.New("を別の worktree が開いています。その worktree で別のブランチに切り替えてから、もう一度実行してください")
-	// errBranchNotCreatable は、managedBranches の 1 本を手元に作れないことを表す。
-	errBranchNotCreatable = xerrors.New("を作れません。名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
-	// errOriginUnreadable は、origin のブランチとタグを読めないことを表す。
-	errOriginUnreadable = xerrors.New("❌ origin を読めません。何も変えずに止めました")
-	// errOriginBlocksPush は、push を拒ませるブランチかタグが origin に在ることを表す。
-	errOriginBlocksPush = xerrors.New("が origin に在り、push が拒まれます。何も変えずに止めました。" +
-		"中身を確かめ、要らなければ origin から削除してから、もう一度実行してください")
+	errOperationInProgress = xerrors.New("❌ merge や rebase などが途中です。終えるか取り消してから、もう一度実行してください")
+	errNoCommitter         = xerrors.New("❌ タグを作る人の名前とメールアドレスが決まりません。git config で user.name と user.email を設定してください")
+	errBranchHeldElsewhere = xerrors.New("を別の worktree が使っています。" +
+		"その worktree で別のブランチに切り替えてから、もう一度実行してください")
+	errBranchNotCreatable = xerrors.New("を作れません。" +
+		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
+	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
+	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
+		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
+		"そうでなければ中身を確かめ、要らなければ origin から削除してから、もう一度実行してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: repo-setup <preflight|bootstrap|prune-release-notes>")
 	// errUnknownSubcommand は、未知のサブコマンドが指定されたことを表す。
@@ -108,6 +109,11 @@ func execute(r runner, args []string) error {
 	case "preflight":
 		return runPreflight()
 	case "bootstrap":
+		// preflight との間に認証の待ちが入るので、消す直前にも手元を調べる。
+		if err := runPreflight(); err != nil {
+			return err
+		}
+
 		return runBootstrap(r)
 	case "prune-release-notes":
 		return runPruneReleaseNotes()
@@ -152,7 +158,7 @@ func tagDeletionSteps(tags []string) []step {
 func initialTagSteps() []step {
 	return []step{
 		{name: "git", args: []string{"tag", "-a", initialTag, "-m", "Initial boilerplate tag"}},
-		{name: "git", args: []string{"push", "origin", initialTag}},
+		{name: "git", args: []string{"push", "origin", fullRefspec("refs/tags/" + initialTag)}},
 	}
 }
 
@@ -181,8 +187,17 @@ func branchCreationSteps(existing []string) ([]step, []string) {
 
 // branchPushStep は、用意したブランチをまとめて push する手順を返します。
 func branchPushStep() step {
-	return step{name: "git", args: append([]string{"push", "origin"}, managedBranches...)}
+	args := []string{"push", "origin"}
+	for _, branch := range managedBranches {
+		args = append(args, fullRefspec("refs/heads/"+branch))
+	}
+
+	return step{name: "git", args: args}
 }
+
+// fullRefspec は、ref を同じ名前へ送る refspec を返す。
+// 短い名前だと、同名のタグとブランチが在るときに送る元が決まらず、remote.origin.push で宛先も変わる。
+func fullRefspec(ref string) string { return ref + ":" + ref }
 
 // defaultBranchStep は、GitHub 上のデフォルトブランチを移す手順を返します。
 func defaultBranchStep(repo string) step {
@@ -249,6 +264,10 @@ func runPreflight() error {
 		}
 	}
 
+	if err := inspectWorktree(); err != nil {
+		return err
+	}
+
 	if err := inspectLocalBranches(); err != nil {
 		return err
 	}
@@ -258,7 +277,41 @@ func runPreflight() error {
 	return nil
 }
 
-// inspectLocalBranches は、手元のブランチが、作成か切り替えを途中で失敗させる状態なら失敗する。
+// inspectWorktree は、いまの worktree で switch かタグの作成が拒まれるなら失敗する。
+func inspectWorktree() error {
+	gitDir, err := gitDirOf(".")
+	if err != nil {
+		return err
+	}
+
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
+		if _, err := os.Stat(filepath.Join(gitDir, name)); err == nil {
+			return errOperationInProgress
+		}
+	}
+
+	unmerged, err := output("git", "ls-files", "--unmerged")
+	if err != nil {
+		return err
+	}
+
+	if unmerged != "" {
+		return errOperationInProgress
+	}
+
+	if _, err := output("git", "var", "GIT_COMMITTER_IDENT"); err != nil {
+		return errNoCommitter
+	}
+
+	return nil
+}
+
+func gitDirOf(worktree string) (string, error) {
+	dir, err := output("git", "-C", worktree, "rev-parse", "--absolute-git-dir")
+
+	return strings.TrimSpace(dir), err
+}
+
 func inspectLocalBranches() error {
 	stale, err := branchesNotAtHead()
 	if err != nil {
@@ -291,34 +344,60 @@ func inspectLocalBranches() error {
 	return nil
 }
 
-// otherWorktreeOf は、branch を開いている別の worktree の場所を返す。無ければ空を返す。
+// otherWorktreeOf は、branch を使っている別の worktree の場所を返す。
 func otherWorktreeOf(branch string) (string, error) {
-	refs, err := output("git", "for-each-ref", "--format=%(refname:lstrip=2) %(worktreepath)", "refs/heads")
+	own, err := gitDirOf(".")
 	if err != nil {
 		return "", err
 	}
 
-	current, err := output("git", "rev-parse", "--show-toplevel")
+	list, err := output("git", "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", err
 	}
 
-	for _, line := range parseLines(refs) {
-		name, holder, _ := strings.Cut(line, " ")
-		if name == branch && holder != strings.TrimSpace(current) {
-			return holder, nil
+	for entry := range strings.SplitSeq(list, "\n\n") {
+		attributes := parseLines(entry)
+		if len(attributes) == 0 || slices.Contains(attributes, "bare") {
+			continue
+		}
+
+		path := strings.TrimPrefix(attributes[0], "worktree ")
+
+		// 場所が消えた worktree も、git は使用中とみなす。
+		gitDir, err := gitDirOf(path)
+		if err == nil && gitDir == own {
+			continue
+		}
+
+		if slices.Contains(attributes, "branch refs/heads/"+branch) || (err == nil && operatesOn(gitDir, branch)) {
+			return path, nil
 		}
 	}
 
 	return "", nil
 }
 
+// operatesOn は、gitDir の worktree が branch を rebase か bisect の途中かを返す。
+// 途中の間は HEAD がブランチから離れ、worktree の一覧に名前が出ない。
+func operatesOn(gitDir, branch string) bool {
+	for _, name := range []string{"rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"} {
+		content, err := os.ReadFile(filepath.Join(gitDir, name)) //nolint:gosec // git が返したディレクトリの下の固定の名前
+		if err == nil && strings.TrimPrefix(strings.TrimSpace(string(content)), "refs/heads/") == branch {
+			return true
+		}
+	}
+
+	return false
+}
+
 // tryCreateBranch は、branch を作れるかを git に確かめさせる。確定せずに取り消すので、ブランチは増えない。
+// 取り消しても参照のフックは走るので、フックを切って呼ぶ。
 func tryCreateBranch(branch string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "update-ref", "--stdin")
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "update-ref", "--stdin")
 	cmd.Stdin = strings.NewReader("start\ncreate refs/heads/" + branch + " HEAD\nprepare\nabort\n")
 
 	var reason strings.Builder
@@ -371,25 +450,29 @@ func runBootstrap(r runner) error {
 	return moveDefaultBranch(r)
 }
 
-// inspectOrigin は、この後の push を拒ませるものが origin に在れば、その名前を全部出して失敗する。
+// inspectOrigin は、履歴か名前のせいで push が拒まれると見込むブランチとタグが origin に在れば、名前を挙げて失敗する。
 func inspectOrigin(r runner) error {
-	refs, err := r.output("git", "ls-remote", "origin", "refs/heads/*", "refs/tags/"+initialTag)
+	// push の宛先は、読み取りの宛先と違うことも、複数あることもある。
+	urls, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
 	if err != nil {
-		return xerrors.Join(errOriginUnreadable, err)
+		return errOriginUnreadable
 	}
 
 	blocking := make([]string, 0)
 
-	for _, line := range parseLines(refs) {
-		tip, ref, _ := strings.Cut(line, "\t")
-		if ref == "refs/tags/"+initialTag {
-			blocking = append(blocking, "タグ "+initialTag)
-
-			continue
+	for _, url := range parseLines(urls) {
+		refs, err := r.output("git", "ls-remote", "--refs", url,
+			"refs/heads/*", "refs/tags/"+initialTag, "refs/tags/"+initialTag+"/*")
+		if err != nil {
+			// 元の失敗の文は URL を含み、URL は資格情報を含むことがある。
+			return errOriginUnreadable
 		}
 
-		if branch, found := strings.CutPrefix(ref, "refs/heads/"); found && blocksPush(r, branch, tip) {
-			blocking = append(blocking, "ブランチ "+branch)
+		for _, line := range parseLines(refs) {
+			tip, ref, _ := strings.Cut(line, "\t")
+			if blocksPush(r, ref, tip) && !slices.Contains(blocking, ref) {
+				blocking = append(blocking, ref)
+			}
 		}
 	}
 
@@ -400,22 +483,32 @@ func inspectOrigin(r runner) error {
 	return nil
 }
 
-// blocksPush は、先端が tip の origin のブランチが、HEAD を managedBranches へ push するのを拒ませるかを返す。
-// tip が手元に無ければ、HEAD の祖先と確かめられないので、拒ませるとみなす。
-func blocksPush(r runner, branch, tip string) bool {
+// blocksPush は、先端が tip の origin の参照が、初期タグか managedBranches の push を拒ませると見込むかを返す。
+func blocksPush(r runner, ref, tip string) bool {
+	if ref == "refs/tags/"+initialTag {
+		return true
+	}
+
+	if strings.HasPrefix(ref, "refs/tags/"+initialTag+"/") {
+		// 手元にも在るタグは、初期タグを push する前に origin から消える。
+		_, err := r.output("git", "show-ref", "--verify", ref)
+
+		return err != nil
+	}
+
 	for _, managed := range managedBranches {
-		if strings.HasPrefix(branch, managed+"/") {
+		if strings.HasPrefix(ref, "refs/heads/"+managed+"/") {
 			return true
+		}
+
+		if ref == "refs/heads/"+managed {
+			_, err := r.output("git", "merge-base", "--is-ancestor", tip, "HEAD")
+
+			return err != nil
 		}
 	}
 
-	if !slices.Contains(managedBranches, branch) {
-		return false
-	}
-
-	_, err := r.output("git", "merge-base", "--is-ancestor", tip, "HEAD")
-
-	return err != nil
+	return false
 }
 
 func resetTags(r runner) error {
@@ -491,7 +584,7 @@ func moveDefaultBranch(r runner) error {
 		return err
 	}
 
-	if err := r.run(step{name: "git", args: []string{"fetch", "--prune"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", "--prune", "origin"}}); err != nil {
 		return err
 	}
 
