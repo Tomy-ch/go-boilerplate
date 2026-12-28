@@ -64,6 +64,18 @@ func TestWrite(t *testing.T) {
 			assert.Contains(t, query, "Key field.ValuerNumber[uuid.UUID]")
 			assert.Contains(t, query, "Amount field.ValuerNumber[decimal.Decimal]")
 		})
+
+		t.Run("列が逆の順で返っても、同じ生成物になる", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, columnOrderDDL)
+			want, got := newOutputModule(t), newOutputModule(t)
+			require.NoError(t, Write(db, want, []string{"a"}))
+			db.Dialector = reversedDialector{Dialector: db.Dialector}
+
+			require.NoError(t, Write(db, got, []string{"a"}))
+
+			assert.Equal(t, outputs(t, want), outputs(t, got))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

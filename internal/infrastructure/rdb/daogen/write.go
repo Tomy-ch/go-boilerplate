@@ -35,7 +35,7 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	cfg.WithDataTypeMap(pgDataTypes())
 
 	g := gen.NewGenerator(cfg)
-	g.UseDB(db)
+	g.UseDB(WithColumnOrder(db))
 	models := make([]any, 0, len(tables))
 	for _, table := range tables {
 		opts := []gen.ModelOpt{uniqueColumns(), gen.FieldModify(pgField)}
