@@ -98,7 +98,7 @@ func (c *checker) isGrouped(e ast.Expr) bool {
 	var keys int
 	for _, g := range c.op.groups {
 		by, key := c.columnOf(g)
-		if by == nil || by.name != from.name {
+		if by == nil || key == nil || by.name != from.name {
 			continue
 		}
 		if key == col {

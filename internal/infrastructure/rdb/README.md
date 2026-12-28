@@ -211,6 +211,7 @@ Use it before you write fixed SQL.
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
 |`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
+|`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns

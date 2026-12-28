@@ -717,3 +717,13 @@ func Test_checker_ilike(t *testing.T) {
 		t.Run("値に隠した列", searched(check, `field.NewUnsafeFieldRaw("? ILIKE ?", p.Name.RawExpr(), fmt.Sprint(p.ID))`, "position"))
 	})
 }
+
+func Test_within(t *testing.T) {
+	t.Parallel()
+
+	e := &ast.BadExpr{From: 3, To: 5}
+	assert.False(t, within(2, e))
+	assert.True(t, within(3, e))
+	assert.True(t, within(4, e))
+	assert.False(t, within(5, e))
+}
