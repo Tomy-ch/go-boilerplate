@@ -149,6 +149,13 @@ func Test_repository_CreateMessage(t *testing.T) {
 	})
 }
 
+func createUserMessages(ctx context.Context, t *testing.T, repo *repository, i *domaininquiry.Inquiry, count int64) {
+	t.Helper()
+	for seq := range count {
+		require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), seq+1)))
+	}
+}
+
 func Test_repository_ListMessages(t *testing.T) {
 	t.Parallel()
 
@@ -164,9 +171,7 @@ func Test_repository_ListMessages(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 3)
-				for seq := int64(1); seq <= 3; seq++ {
-					require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), seq)))
-				}
+				createUserMessages(ctx, t, repo, i, 3)
 
 				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 2, Limit: 10})
 				require.NoError(t, err)
@@ -181,9 +186,7 @@ func Test_repository_ListMessages(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 4)
-				for seq := int64(1); seq <= 3; seq++ {
-					require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), seq)))
-				}
+				createUserMessages(ctx, t, repo, i, 3)
 
 				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{
 					AfterSequence: ptr.To(int64(1)), UpToSequence: 3, Limit: 10,
@@ -405,9 +408,7 @@ func Test_afterSequence(t *testing.T) {
 	matched := func(ctx context.Context, t *testing.T, sequence *int64) []int64 {
 		t.Helper()
 		i := createInquiry(ctx, t, repo, testDB, 0)
-		for seq := int64(1); seq <= 3; seq++ {
-			require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), seq)))
-		}
+		createUserMessages(ctx, t, repo, i, 3)
 		q := query.Use(driver.Gorm(ctx, testDB))
 		rows, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_after_sequence")).
 			Where(q.InquiryMessage.InquiryID.Eq(i.ID())).
