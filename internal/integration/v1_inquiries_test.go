@@ -189,6 +189,9 @@ func Test_listForOperator(t *testing.T) {
 		t.Run("カーソルの行とその前の行を含まず、後ろの行を上限の件数まで返す", func(t *testing.T) {
 			t.Parallel()
 
+			sameTime := &domaininquiry.Cursor{UpdatedAt: high.UpdatedAt(), ID: high.ID()}
+			assert.Equal(t, inquiryIDs(low, older), inquiryIDs(listForOperator(rows, domaininquiry.ListParams{Cursor: sameTime, Limit: 2})...))
+
 			after := &domaininquiry.Cursor{UpdatedAt: low.UpdatedAt(), ID: low.ID()}
 
 			assert.Equal(t, inquiryIDs(older, oldest), inquiryIDs(listForOperator(rows, domaininquiry.ListParams{Cursor: after, Limit: 2})...))
