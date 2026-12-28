@@ -30,7 +30,7 @@ Driver は **RDB 接続の最下層アダプタ**です。
 ```mermaid
 flowchart TB
     A["pgxpool.Pool"]
-    B["pgx.Tx"]
+    B["トランザクション（Bridge 経由）"]
 ```
 
 のどちらでも同じクエリコードを実行できます。
@@ -79,6 +79,7 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
      DBTX
 
      Begin(ctx context.Context) (pgx.Tx, error)
+     Conn(ctx context.Context) (*sql.Conn, error)
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -92,6 +93,10 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 - トランザクション開始を抽象化する
 
 実装は `dbDriver` が提供します。
+
+`Conn` は、同じ pool の接続を 1 本、`*sql.Conn` として貸します。トランザクションマネージャは、この接続でトランザクションを
+開きます。裏にある `*sql.DB` は空きの接続を持ちません。そのため、接続の数を制限し数えるのは pool だけで、pool の制限時間と
+クエリトレーサーも効きます。`Close` は、先に新しい `Conn` を断り、貸した接続がすべて戻るのを待ちます。
 
 ## DBTX
 
@@ -110,7 +115,7 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 ```mermaid
 flowchart TB
     A["pgxpool.Pool"]
-    B["pgx.Tx"]
+    B["トランザクション（Bridge 経由）"]
 ```
 
 のどちらでも同じクエリコードを実行できます。
@@ -127,9 +132,8 @@ func New(ctx context.Context, db DatabaseDriver) DBTX
 
 ```mermaid
 flowchart TB
-    HasBridge["context に橋渡しがある（移行の間だけ。最優先）"] --> ReturnBridge["Bridge を返す"]
-    HasTx["context に Tx がある"] --> ReturnTx["pgx.Tx を返す"]
-    NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
+    HasTx["context に Bridge がある"] --> ReturnBridge["Bridge を返す（移行の間だけ）"]
+    NoTx["Bridge がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
 ```
 
 これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
@@ -138,7 +142,7 @@ flowchart TB
 
 `Bridge` は、`*sql.Conn` で開いたトランザクションの中で、sqlc が生成した DAO を動かすための橋渡しです。GORM の DAO と同じ接続・同じ
 トランザクションになります。DAO を GORM へ移している間だけのもので、sqlc の DAO が無くなったら消します。新しいものをこの上に作らないで
-ください。本番の配線はまだ使っていません。
+ください。トランザクションマネージャが、試行ごとに 1 つ作ります。
 
 ```go
 b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
@@ -152,8 +156,8 @@ err := func() error {
 - トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool の
   別の接続で実行し直すことはありません。
 - 橋渡しは 1 つのトランザクションに 1 つだけ作り、goroutine の間でも同じものを使います。呼び出しは 1 つずつ実行し、`End` は実行中の
-  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待つので、
-  トランザクションは長くなりません。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
+  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待ちます。
+  `fn` が戻ったときに実行中の文があれば、その文が終わるまでトランザクションは開いたままです。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
 - `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
 - 結果が 0 行だった `*sql.Rows` は、開いていても「開いたままの行」に数えません。`Columns()` を読む前に別の文を実行すると、`Columns()` は後の
   文の列を返します。pgx が列の説明の置き場を使い回すためで、橋渡しを使わない `*sql.Tx` だけでも起きます。先に行を閉じるか、列を
@@ -183,7 +187,9 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 5. 成功 → commit
 6. error → rollback
 
-- pgx.Tx を利用したトランザクション管理です。
+- トランザクションは `*sql.Tx` です。試行ごとに借りた 1 本の接続で開き、試行の終わりに接続を返します。
+- 1 つのトランザクションは、同時に 1 つの goroutine からだけ使ってください。次の文の前に行を閉じ、`fn` が戻る前にすべての文を
+  終えてください。
 
 これにより **ネストトランザクションを安全に扱うことができます。**
 
@@ -193,14 +199,8 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 
 rollback は、リクエストの `context` がキャンセルされていても必ず試行する必要があります。
 
-そのため、rollback は以下のパターンを採用しています。
-
-```go
-context.WithTimeout(
-    context.WithoutCancel(ctx),
-    cleanupTimeout,
-)
-```
+そのため、トランザクションは `context.WithoutCancel(ctx)` で開き、rollback が `cleanupTimeout` を超えたら、タイマーが
+トランザクションを取り消します。
 
 #### なぜ `context.WithoutCancel(ctx)` を使うのか
 
@@ -218,12 +218,26 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 > cleanup は「成功させること」ではなく「安全に試みること」が重要です。
 
-commit は cleanup ではありません。リクエストの `context` そのもので実行されるため、リクエストのキャンセルで中断され得ます。
+### キャンセルと COMMIT
 
-#### cleanupTimeout について
+トランザクションは、リクエストのキャンセルを引き継ぎません。リクエストに従うのは次の時点だけです。
 
-- rollback に許可する最大時間
-- 現在は `5秒` に固定
+|リクエストが終わった時点|結果|
+|---|---|
+|接続か `BEGIN` を待つ間|`fn` を実行せず、リクエストの側の理由を返す|
+|`fn` の実行中|その文は止まり、`COMMIT` を送らずに rollback する|
+|`fn` の後の確認より後|`COMMIT` は中断されず、実際の結果を返す|
+
+`Do` は、確定したかを判定できないとき `apperror.ErrOutcomeUnknown` を返します。`COMMIT` の応答が `commitTimeout` までに届かない、
+接続が切れた、`COMMIT` 自体がエラーを返した、のいずれかです。原因が `40001` でも再試行しません。PostgreSQL が知らせた
+rollback（`pgx.ErrTxCommitRollback`）と、送っていないことが確かな `COMMIT` は、結果不明ではありません。
+
+#### cleanupTimeout と commitTimeout について
+
+- `ROLLBACK` / `COMMIT` にかける最大時間。呼び出しの直前から数える
+- サーバーを待つ間に超えたときは、trace・ログ・クエリのメトリクスに、取り消しではなく期限切れとして残る
+- 現在はどちらも `5秒` に固定
+- `fn` が戻ったときに実行中だった文を待つ時間は含まない
 
 この値は **ビジネス設定ではなくインフラ保護のためのセーフティ値** です。
 
@@ -232,6 +246,7 @@ commit は cleanup ではありません。リクエストの `context` その�
   - connection pool 枯渇
 - 短すぎると:
   - cleanup 未完了
+  - 結果不明で終わる commit が増える
 
 そのため、環境変数ではなく driver 内の定数として管理しています。
 
@@ -274,6 +289,7 @@ Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装する�
 有限回まで再試行します（`sleeper` で指数 backoff + full jitter, `pkg/retry`）。再試行回数と backoff は
 config（`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` / `DB_TX_RETRY_MAX_BACKOFF`）から取得し、
 0 以下の場合は組み込み既定値にフォールバックします。`fn` の冪等性契約は `tx` 境界 README を参照してください。
+`COMMIT` 自体が返したエラーは、この 2 つのコードでも再試行しません（「キャンセルと COMMIT」を参照）。
 
 ## クエリトレーサー（query_tracer.go）
 

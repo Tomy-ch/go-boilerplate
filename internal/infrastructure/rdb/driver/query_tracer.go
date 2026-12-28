@@ -2,11 +2,13 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -77,6 +79,7 @@ func (t *queryTracer) TraceQueryStart(
 func (t *queryTracer) TraceQueryEnd(
 	ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData,
 ) {
+	data.Err = timeoutCause(ctx, data.Err)
 	t.Tracer.TraceQueryEnd(ctx, conn, data)
 
 	ld, ok := ctx.Value(queryLogKey{}).(queryLogData)
@@ -95,6 +98,16 @@ func (t *queryTracer) TraceQueryEnd(
 	default:
 		t.logger.Info(ctx, "DB query completed", t.endFields(ld, duration, nil)...)
 	}
+}
+
+// timeoutCause は、errTxTimeout を理由に取り消された ctx での取り消しのエラーを、期限切れのエラーに直します。
+// database/sql が先に tx を終えたときの sql.ErrTxDone も、同じ取り消しの結果です。
+func timeoutCause(ctx context.Context, err error) error {
+	canceled := xerrors.Is(err, context.Canceled) || xerrors.Is(err, sql.ErrTxDone)
+	if canceled && xerrors.Is(context.Cause(ctx), errTxTimeout) {
+		return xerrors.Wrap(context.DeadlineExceeded, "timeout")
+	}
+	return err
 }
 
 // recordQueryMetric は、recorder が設定されている場合にクエリメトリクスを記録します。

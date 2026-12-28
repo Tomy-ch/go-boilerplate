@@ -2,6 +2,8 @@ package driver_test
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"runtime"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
@@ -25,7 +28,7 @@ import (
 func Test_txManager_Do(t *testing.T) {
 	t.Parallel()
 
-	// Begin 経路で生 SQLSTATE を注入し、pgx.Tx を mock せずにリトライ挙動を検証する。
+	// 接続の取得で生 SQLSTATE を注入し、tx を mock せずにリトライ挙動を検証する。
 	retryablePgErr := &pgconn.PgError{Code: "40001"}    // serialization_failure
 	nonRetryablePgErr := &pgconn.PgError{Code: "23505"} // unique_violation
 
@@ -60,18 +63,25 @@ func Test_txManager_Do(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			tx, err := db.Begin(ctx)
+			conn, err := db.Conn(ctx)
 			require.NoError(t, err)
-			t.Cleanup(func() {
-				err = tx.Rollback(context.Background())
-				require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			tx, err := conn.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tx.Rollback()) })
+			var outer, inner, after string
+			require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&outer))
+
+			err = manager.Do(driver.WithTx(ctx, tx), func(ctx context.Context) error {
+				got, ok := driver.TxFromContext(ctx)
+				require.True(t, ok)
+				return got.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&inner)
 			})
 
-			ctx = driver.WithTx(ctx, tx)
-			err = manager.Do(ctx, func(_ context.Context) error {
-				return nil
-			})
 			require.NoError(t, err)
+			assert.Equal(t, outer, inner)
+			require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&after))
+			assert.Equal(t, outer, after)
 		})
 
 		t.Run("1回目のリトライ可能エラー後に2回目の試行でコミットが成功する", func(t *testing.T) {
@@ -111,6 +121,80 @@ func Test_txManager_Do(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("再試行の前の試行の tx には戻れず、その書き込みは残らない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			sleeper := mock_clock.NewMockSleeper(ctrl)
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+			schema, err := txpoc.NewSchemaName(rand.Reader)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), db, schema)) })
+			require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), db, schema, nil))
+			table := pgx.Identifier{schema, "writes"}.Sanitize()
+			_, err = db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
+			require.NoError(t, err)
+
+			var (
+				oldDB driver.DBTX
+				oldTx *sql.Tx
+				xids  []string
+			)
+			err = m.Do(context.Background(), func(ctx context.Context) error {
+				var xid string
+				require.NoError(t, driver.New(ctx, db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid))
+				xids = append(xids, xid)
+				_, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", len(xids))
+				require.NoError(t, err)
+				if len(xids) == 1 {
+					var ok bool
+					oldDB = driver.New(ctx, db)
+					oldTx, ok = driver.TxFromContext(ctx)
+					require.True(t, ok)
+					return retryablePgErr
+				}
+
+				_, err = oldDB.Exec(ctx, "SELECT 1")
+				require.ErrorIs(t, err, driver.ErrBridgeEnded)
+				_, err = oldTx.ExecContext(ctx, "SELECT 1")
+				require.ErrorIs(t, err, sql.ErrTxDone)
+				return nil
+			})
+
+			require.NoError(t, err)
+			require.Len(t, xids, 2)
+			var first, second string
+			require.NoError(t, db.QueryRow(context.Background(),
+				"SELECT pg_xact_status($1::text::xid8), pg_xact_status($2::text::xid8)", xids[0], xids[1]).Scan(&first, &second))
+			assert.Equal(t, "aborted", first)
+			assert.Equal(t, "committed", second)
+			rows, err := db.Query(context.Background(), "SELECT attempt FROM "+table)
+			require.NoError(t, err)
+			written, err := pgx.CollectRows(rows, pgx.RowTo[int])
+			require.NoError(t, err)
+			assert.Equal(t, []int{2}, written)
+		})
+
+		t.Run("COMMIT が serialization_failure を返しても、再試行せず結果不明を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			sleeper := mock_clock.NewMockSleeper(ctrl)
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
+			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+
+			attempts := 0
+			err := m.Do(context.Background(), func(ctx context.Context) error {
+				attempts++
+				return driver.FailCommitWith(ctx, driver.New(ctx, db), "40001")
+			})
+
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, 1, attempts)
+		})
+
 		t.Run("トランザクションがロールバックされる", func(t *testing.T) {
 			t.Parallel()
 
@@ -145,7 +229,7 @@ func Test_txManager_Do(t *testing.T) {
 			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 			// maxAttempts は config 値（DB_TX_MAX_RETRIES）から導出される。
 			maxAttempts := dbCfg.TxMaxRetries()
-			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, retryablePgErr).Times(maxAttempts)
+			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, retryablePgErr).Times(maxAttempts)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			// 試行間の sleep は maxAttempts-1 回。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(maxAttempts - 1)
@@ -161,7 +245,7 @@ func Test_txManager_Do(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, nonRetryablePgErr).Times(1)
+			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, nonRetryablePgErr).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			// リトライしないため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
@@ -179,7 +263,7 @@ func Test_txManager_Do(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
 			// 1回目のリトライ可能エラー後、待機（Sleep）が ctx 打ち切りで失敗するため再試行されない。
-			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, retryablePgErr).Times(1)
+			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, retryablePgErr).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled).Times(1)
 
@@ -192,13 +276,13 @@ func Test_txManager_Do(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
-		t.Run("Beginがcontext.DeadlineExceededを返すとErrUnavailableへ正規化される", func(t *testing.T) {
+		t.Run("接続の取得がcontext.DeadlineExceededを返すとErrUnavailableへ正規化される", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			// context.DeadlineExceeded はリトライ対象外のため Begin は1回のみ。
-			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, context.DeadlineExceeded).Times(1)
+			// context.DeadlineExceeded はリトライ対象外のため接続の取得は1回のみ。
+			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, context.DeadlineExceeded).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			// リトライ対象外のため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
@@ -210,12 +294,12 @@ func Test_txManager_Do(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
-		t.Run("Beginがcontext.Canceledを返すとErrCanceledへ正規化される", func(t *testing.T) {
+		t.Run("接続の取得がcontext.Canceledを返すとErrCanceledへ正規化される", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, context.Canceled).Times(1)
+			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, context.Canceled).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			// リトライ対象外のため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
@@ -250,7 +334,7 @@ func Test_txManager_Do(t *testing.T) {
 			err := m.Do(context.Background(), func(txCtx context.Context) error {
 				tx, ok := driver.TxFromContext(txCtx)
 				require.True(t, ok)
-				require.NoError(t, tx.Rollback(txCtx))
+				require.NoError(t, tx.Rollback())
 				return fnErr
 			})
 

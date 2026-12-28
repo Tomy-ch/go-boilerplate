@@ -17,14 +17,10 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// New は、ctx の Bridge、ctx の pgx.Tx、db の順に選んで返します。
+// New は、ctx に Bridge があればそれを、無ければ db を返します。
 func New(ctx context.Context, db DatabaseDriver) DBTX {
 	if b, ok := ctx.Value(bridgeKey{}).(*Bridge); ok {
 		return b
-	}
-	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
-	if ok {
-		return tx
 	}
 	return db
 }

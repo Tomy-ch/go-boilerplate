@@ -891,6 +891,18 @@
         "httpStatus": "記録する（観測）",
         "workerNackWithBackoff": "記録する（観測）"
       }
+    },
+    {
+      "id": "BR-01",
+      "group": "bridge",
+      "kind": "observation",
+      "injection": "UUID と bigint の 1 万行を、同じ pool の pgx.Tx と橋渡しで読み、メモリの割り当てを測る",
+      "reach": "両方の読み取りが 1 万行を返す",
+      "expect": {
+        "rows": 10000,
+        "directAllocBytes": "記録する",
+        "bridgeAllocBytes": "記録する"
+      }
     }
   ],
   "evidenceAllowlist": [

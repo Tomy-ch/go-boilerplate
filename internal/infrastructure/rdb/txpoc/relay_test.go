@@ -274,6 +274,19 @@ func TestRelay_track(t *testing.T) {
 			r.track(a)
 			assert.Contains(t, r.conns, a)
 		})
+
+		t.Run("止めた後に来た接続は、覚えずにその場で閉じる", func(t *testing.T) {
+			t.Parallel()
+			r := &Relay{conns: map[net.Conn]struct{}{}, closed: true}
+			a, b := net.Pipe()
+			defer func() { _ = b.Close() }()
+
+			r.track(a)
+
+			assert.NotContains(t, r.conns, a)
+			_, err := b.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF)
+		})
 	})
 }
 
@@ -349,6 +362,18 @@ func TestRelay_serve(t *testing.T) {
 			_, err = c.Write(startupMessage(196608, []byte("user\x00x\x00\x00")))
 			require.NoError(t, err)
 			assert.Equal(t, "ok", string(readN(t, c, 2)))
+		})
+
+		t.Run("上流が接続を閉じたら、クライアントにも伝える", func(t *testing.T) {
+			t.Parallel()
+			u := startFakeUpstream(t)
+			c := connectThroughRelay(t, startTestRelay(t, u))
+
+			require.NoError(t, (<-u.accepted).Close())
+
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err := c.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF)
 		})
 	})
 

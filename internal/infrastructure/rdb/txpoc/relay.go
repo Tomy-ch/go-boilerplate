@@ -92,6 +92,7 @@ type Relay struct {
 	forwardCancel  bool
 	nextConn       int
 	conns          map[net.Conn]struct{}
+	closed         bool
 
 	wg sync.WaitGroup
 }
@@ -180,6 +181,7 @@ func (r *Relay) Counts() RelayCounts {
 func (r *Relay) Close() error {
 	err := r.ln.Close()
 	r.mu.Lock()
+	r.closed = true
 	for c := range r.conns {
 		_ = c.Close()
 	}
@@ -188,10 +190,15 @@ func (r *Relay) Close() error {
 	return err
 }
 
+// track は、Close で閉じる接続に c を加えます。Close の後なら、その場で閉じます。
 func (r *Relay) track(c net.Conn) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		_ = c.Close()
+		return
+	}
 	r.conns[c] = struct{}{}
-	r.mu.Unlock()
 }
 
 func (r *Relay) acceptLoop() {
@@ -255,6 +262,10 @@ func (r *Relay) serve(client net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		p.serverToClient()
+		// 上流が閉じたことをクライアントへ伝える。伝えないと、上流が閉じるのを待つクライアントが待ち続ける。
+		if c, ok := client.(interface{ CloseWrite() error }); ok {
+			_ = c.CloseWrite()
+		}
 		close(done)
 	}()
 	p.clientToServer()

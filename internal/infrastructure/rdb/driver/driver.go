@@ -5,6 +5,7 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"strconv"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // DatabaseDriver は、PostgreSQL 接続プールに対するトランザクション開始・疎通確認・統計取得を含む
@@ -22,13 +24,16 @@ type DatabaseDriver interface {
 	DBTX
 
 	Begin(ctx context.Context) (pgx.Tx, error)
+	Conn(ctx context.Context) (*sql.Conn, error)
 	Ping(ctx context.Context) error
 	Close() error
 	Stats() *pgxpool.Stat
 }
 
-// dbDriver は pgxpool.Pool への薄いアダプタです。
-type dbDriver struct{ pool *pgxpool.Pool }
+type dbDriver struct {
+	pool  *pgxpool.Pool
+	sqlDB *sql.DB
+}
 
 // NewDB は Postgres のDB接続を初期化して返します（クエリトレーサーなし）。
 func NewDB(
@@ -93,7 +98,7 @@ func openPool(
 		return nil, xerrors.Wrap(err, "failed to ping DB")
 	}
 
-	return &dbDriver{pool: pool}, nil
+	return &dbDriver{pool: pool, sqlDB: stdlib.OpenDBFromPool(pool)}, nil
 }
 
 // applyDBTimeouts は、statement_timeout / lock_timeout を接続 RuntimeParams（ミリ秒）として設定します。
@@ -123,14 +128,19 @@ func (d *dbDriver) Begin(ctx context.Context) (pgx.Tx, error) {
 	return d.pool.Begin(ctx)
 }
 
+func (d *dbDriver) Conn(ctx context.Context) (*sql.Conn, error) {
+	return d.sqlDB.Conn(ctx)
+}
+
 func (d *dbDriver) Ping(ctx context.Context) error {
 	return d.pool.Ping(ctx)
 }
 
-// Close は pool を閉じます。
+// Close は、Conn の新しい貸し出しを止めてから、借りられている接続が戻るのを待って pool を閉じます。
 func (d *dbDriver) Close() error {
+	err := d.sqlDB.Close()
 	d.pool.Close()
-	return nil
+	return err
 }
 
 func (d *dbDriver) Stats() *pgxpool.Stat {

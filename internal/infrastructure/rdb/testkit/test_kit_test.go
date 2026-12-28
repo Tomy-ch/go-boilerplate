@@ -50,6 +50,15 @@ func TestNewTestTransactionRunner(t *testing.T) {
 	assert.True(t, ran)
 }
 
+func TestTransactionRunnerUsesBridge(t *testing.T) {
+	t.Parallel()
+
+	db := NewTestDB(t)
+	NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
+		assert.IsType(t, (*driver.Bridge)(nil), driver.New(ctx, db))
+	})
+}
+
 func Test_testTxRunner_WithinTx(t *testing.T) {
 	t.Parallel()
 	cfg := config.MockConfigForTest(t)

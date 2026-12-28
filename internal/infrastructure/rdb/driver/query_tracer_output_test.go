@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"regexp"
 	"strconv"
@@ -205,9 +206,11 @@ func TestQueryTracerOutput(t *testing.T) {
 			}))
 			require.ErrorIs(t, manager.Do(ctx, func(ctx context.Context) error {
 				func() {
-					rows, err := New(ctx, out.db).Query(ctx, "SELECT generate_series(1, 2)")
+					tx, ok := ctx.Value(txKey{}).(*sql.Tx)
+					require.True(t, ok)
+					rows, err := tx.QueryContext(ctx, "SELECT generate_series(1, 2)")
 					require.NoError(t, err)
-					defer rows.Close()
+					defer func() { require.NoError(t, rows.Close()) }()
 					require.True(t, rows.Next())
 					require.NoError(t, rows.Err())
 					assert.Equal(t, 2, unfinished())
@@ -228,6 +231,28 @@ func TestQueryTracerOutput(t *testing.T) {
 				"1.2 begin", "1.3 SELECT 1 WHERE false", "1.4 commit",
 				"1.6 begin", "1.7 SELECT generate_series(1, 2)", "1.8 rollback",
 			}, logged)
+		})
+
+		t.Run("橋渡しの問い合わせのspanは、行を読む前に終わる", func(t *testing.T) {
+			t.Parallel()
+
+			out := newQueryOutput(t, time.Hour)
+			ctx, end := out.spans.StartSpan(context.Background(), "request")
+			defer end()
+			manager := NewTransactionManager(out.db, out.dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+
+			require.NoError(t, manager.Do(ctx, func(ctx context.Context) error {
+				rows, err := New(ctx, out.db).Query(ctx, "SELECT generate_series(1, 2)")
+				require.NoError(t, err)
+				defer rows.Close()
+				require.True(t, rows.Next())
+				spans := out.spans.Render()
+				assert.Equal(t, 1, strings.Count(spans, " unfinished\n"))
+				assert.Contains(t, spans, "db.query.text=STRING:\"SELECT generate_series(1, 2)\"\n")
+				assert.Contains(t, spans, "pgx.rows_affected=INT64:\"2\"\n")
+
+				return rows.Err()
+			}))
 		})
 	})
 
