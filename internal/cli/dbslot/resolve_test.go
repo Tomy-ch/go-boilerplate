@@ -903,6 +903,19 @@ func TestResolver_heldSlot(t *testing.T) {
 			assert.False(t, held)
 		})
 
+		t.Run("番号だけで DB 名の無い宣言は、リースを保持していても保持なしとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=3\n")
+			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
+
+			_, held, err := r.heldSlot()
+			require.NoError(t, err)
+
+			assert.False(t, held)
+		})
+
 		t.Run("リースを持つのが宣言と別のスロットなら保持なしとする", func(t *testing.T) {
 			t.Parallel()
 
@@ -1149,17 +1162,18 @@ func TestRenderValues(t *testing.T) {
 				RealtimeTopic:       "arn:aws:sns:us-east-1:000000000000:realtime-fanout-local-wt3",
 			})
 
-			assert.Contains(t, got, "git context       : linked-worktree")
-			assert.Contains(t, got, "slot held         : yes")
-			assert.Contains(t, got, "DB_LOCAL          : wt3_local")
-			assert.Contains(t, got, "DB_TEST           : wt3_test")
-			assert.Contains(t, got, "SCHEMA_GEN_DB     : gen_schema_wt3")
-			assert.Contains(t, got, "APP_PROJECT       : gobp-wt-3")
-			assert.Contains(t, got, "AUTH_ISSUER       : http://localhost:2013/default")
-			assert.Contains(t, got, "INFRA_NO_RECREATE : --no-recreate")
-			assert.Contains(t, got, "REALTIME_TABLE    : local_wt3")
-			assert.Contains(t, got, "REALTIME_QUEUE    : realtime-local-wt3")
-			assert.Contains(t, got, "REALTIME_TOPIC    : arn:aws:sns:us-east-1:000000000000:realtime-fanout-local-wt3")
+			assert.Equal(t, "\n--- この checkout の解決済みの値 ---\n"+
+				"git context       : linked-worktree\n"+
+				"slot held         : yes\n"+
+				"DB_LOCAL          : wt3_local\n"+
+				"DB_TEST           : wt3_test\n"+
+				"SCHEMA_GEN_DB     : gen_schema_wt3\n"+
+				"APP_PROJECT       : gobp-wt-3\n"+
+				"AUTH_ISSUER       : http://localhost:2013/default\n"+
+				"INFRA_NO_RECREATE : --no-recreate\n"+
+				"REALTIME_TABLE    : local_wt3\n"+
+				"REALTIME_QUEUE    : realtime-local-wt3\n"+
+				"REALTIME_TOPIC    : arn:aws:sns:us-east-1:000000000000:realtime-fanout-local-wt3\n", got)
 		})
 
 		t.Run("渡さないフラグは空欄ではなく明示の文言で示す", func(t *testing.T) {
@@ -1167,15 +1181,18 @@ func TestRenderValues(t *testing.T) {
 
 			got := RenderValues(Values{Git: GitMainCheckout})
 
-			assert.Contains(t, got, "INFRA_NO_RECREATE : （起動のときに、ほかの checkout が使用中かを見て決めます）")
-			assert.Contains(t, got, "DB_LOCAL          : （なし）")
-			assert.Contains(t, got, "DB_TEST           : （なし）")
-			assert.Contains(t, got, "SCHEMA_GEN_DB     : （なし）")
-			assert.Contains(t, got, "APP_PROJECT       : （なし）")
-			assert.Contains(t, got, "REALTIME_TABLE    : （なし）")
-			assert.Contains(t, got, "REALTIME_QUEUE    : （なし）")
-			assert.Contains(t, got, "REALTIME_TOPIC    : （なし）")
-			assert.Contains(t, got, "slot held         : no")
+			assert.Equal(t, "\n--- この checkout の解決済みの値 ---\n"+
+				"git context       : main-checkout\n"+
+				"slot held         : no\n"+
+				"DB_LOCAL          : （なし）\n"+
+				"DB_TEST           : （なし）\n"+
+				"SCHEMA_GEN_DB     : （なし）\n"+
+				"APP_PROJECT       : （なし）\n"+
+				"AUTH_ISSUER       : \n"+
+				"INFRA_NO_RECREATE : （起動のときに、ほかの checkout が使用中かを見て決めます）\n"+
+				"REALTIME_TABLE    : （なし）\n"+
+				"REALTIME_QUEUE    : （なし）\n"+
+				"REALTIME_TOPIC    : （なし）\n", got)
 		})
 	})
 }
@@ -1476,6 +1493,18 @@ func Test_readSlotFile(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, map[string]string{"DB_NAME_LOCAL": "wt3_local"}, got)
+		})
+
+		t.Run("同じ名前が重なれば、後の行の値を使う", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=3\nDB_NAME_LOCAL=wt3_local\n SLOT = 4 \n")
+
+			got, err := readSlotFile(filepath.Join(root, ".gobp-db-slot"))
+			require.NoError(t, err)
+
+			assert.Equal(t, map[string]string{"SLOT": "4", "DB_NAME_LOCAL": "wt3_local"}, got)
 		})
 	})
 

@@ -242,6 +242,19 @@ func TestPool_recordedSlot(t *testing.T) {
 			assert.Equal(t, 3, slot)
 		})
 
+		t.Run("番号だけで DB 名の無いファイルでも、その番号を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=3\n")
+			p, _, _ := newMockPool(t, root, "")
+
+			slot, ok, err := p.recordedSlot()
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.Equal(t, 3, slot)
+		})
+
 		t.Run(".gobp-db-slot が無ければ false", func(t *testing.T) {
 			t.Parallel()
 
