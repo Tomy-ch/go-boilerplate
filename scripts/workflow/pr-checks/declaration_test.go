@@ -146,7 +146,7 @@ func Test_declaredCheck_read(t *testing.T) {
 		t.Run("キーごとの欄へ載せる", func(t *testing.T) {
 			t.Parallel()
 			got, err := declaredCheck{
-				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
+				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, PathsReason: &reason, Branches: []string{"b"}, Removable: &reason,
 				AbsentPaths: map[string]string{"a": reason}, SkippableJobs: map[string]string{"scan": reason},
 				SkipUnfilteredRun: &skipReason,
 			}.read()
@@ -190,6 +190,20 @@ func Test_declaredCheck_read(t *testing.T) {
 			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, SkipUnfilteredRun: &blank}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "skipUnfilteredRun")
+		})
+
+		t.Run("理由の無い pathsReason を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, PathsReason: &blank}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "pathsReason")
+		})
+
+		t.Run("paths の無い検査の pathsReason を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, PathsReason: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "pathsReason")
 		})
 
 		t.Run("空の paths と branches を弾く", func(t *testing.T) {
