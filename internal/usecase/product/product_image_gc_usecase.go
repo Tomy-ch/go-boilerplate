@@ -4,6 +4,7 @@ package product
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,11 @@ const (
 	DefaultImageGCGrace = 24 * time.Hour
 )
 
+var (
+	errImageListingStalled = xerrors.Wrap(apperror.ErrUnavailable, "product image listing did not advance")
+	errImageListingUndated = xerrors.Wrap(apperror.ErrUnavailable, "product image listing has an object without modification time")
+)
+
 // ImageGCResult は、未参照画像の回収結果です。
 type ImageGCResult struct {
 	// Deleted は、削除したオブジェクト件数です。dryRun の場合は削除対象となった件数です。
@@ -38,6 +44,8 @@ type ImageGCUsecase interface {
 	// dryRun が true の場合は削除を行わず、Deleted に削除対象の件数を返します。
 	// grace / batchSize が 0 以下の場合は、それぞれ既定値を用います。正の grace が DefaultImageGCGrace より短い場合は
 	// apperror.ErrInvalidArgument を返します。
+	// 一覧に更新時刻の分からない画像があるか、続きの有無か位置がはっきりしないか、位置が使用済みの場合は、
+	// そのページを 1 件も削除せず apperror.ErrUnavailable を返します。
 	// エラーを返す場合も、失敗したページより前に削除済みの累計を結果に含めます
 	// （理由は docs/spec/usecase/product.md の SweepOrphans errors）。
 	SweepOrphans(ctx context.Context, grace time.Duration, batchSize int32, dryRun bool) (ImageGCResult, error)
@@ -96,8 +104,9 @@ func (u *imageGCUsecase) SweepOrphans(
 		result ImageGCResult
 		cursor string
 	)
+	used := make(map[string]struct{})
 	for {
-		page, err := u.sweepPage(ctx, cutoff, cursor, batchSize, dryRun)
+		page, err := u.sweepPage(ctx, cutoff, cursor, used, batchSize, dryRun)
 		if err != nil {
 			return result, err
 		}
@@ -107,13 +116,15 @@ func (u *imageGCUsecase) SweepOrphans(
 		if page.nextCursor == "" {
 			return result, nil
 		}
+		used[page.nextCursor] = struct{}{}
 		cursor = page.nextCursor
 	}
 }
 
-// sweepPage は、1 ページ分の列挙・参照照合・削除を実行します。
+// sweepPage は、1 ページ分の列挙・参照照合・削除を実行します。更新時刻がゼロ値のオブジェクトがあれば
+// errImageListingUndated を、次の位置が used にあれば errImageListingStalled を、照合も削除もせずに返します。
 func (u *imageGCUsecase) sweepPage(
-	ctx context.Context, cutoff time.Time, cursor string, batchSize int32, dryRun bool,
+	ctx context.Context, cutoff time.Time, cursor string, used map[string]struct{}, batchSize int32, dryRun bool,
 ) (imageGCPageResult, error) {
 	listed, err := u.storage.List(ctx, objectstorage.ListQuery{
 		Prefix: imageKeyPrefix,
@@ -122,6 +133,13 @@ func (u *imageGCUsecase) sweepPage(
 	})
 	if err != nil {
 		return imageGCPageResult{}, err
+	}
+
+	if slices.ContainsFunc(listed.Objects, func(o objectstorage.Object) bool { return o.ModifiedAt.IsZero() }) {
+		return imageGCPageResult{}, errImageListingUndated
+	}
+	if _, repeated := used[listed.NextCursor]; repeated {
+		return imageGCPageResult{}, errImageListingStalled
 	}
 
 	page := imageGCPageResult{nextCursor: listed.NextCursor}

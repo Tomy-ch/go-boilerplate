@@ -99,6 +99,8 @@ func (s *storage) Put(ctx context.Context, obj boundary.PutObject) (boundary.Pat
 
 // List は、バケットから query.Prefix 配下のオブジェクトを 1 ページ分列挙します。
 // 続きがある場合は NextCursor に S3 の continuation token を載せて返します。
+// 更新日時の無いオブジェクトがあるか、続きの有無か続きの位置を応答から決められない場合は、結果を返さず失敗にします。
+// IsTruncated と NextContinuationToken がどちらも無い応答は、最終ページとみなします。
 // S3 の失敗は apperror.ErrUnavailable へ正規化します。
 func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.ListResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
@@ -124,15 +126,28 @@ func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.
 
 	objects := make([]boundary.Object, 0, len(out.Contents))
 	for _, c := range out.Contents {
+		modifiedAt := aws.ToTime(c.LastModified)
+		if modifiedAt.IsZero() {
+			return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: object without modification time")
+		}
 		objects = append(objects, boundary.Object{
 			Key:        aws.ToString(c.Key),
-			ModifiedAt: aws.ToTime(c.LastModified),
+			ModifiedAt: modifiedAt,
 		})
 	}
+
+	truncated, next := aws.ToBool(out.IsTruncated), aws.ToString(out.NextContinuationToken)
+	if truncated && next == "" {
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: truncated without continuation token")
+	}
+	if out.IsTruncated == nil && out.NextContinuationToken != nil {
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: continuation token without truncation flag")
+	}
+
 	result := boundary.ListResult{Objects: objects}
 	// IsTruncated が false のときの token は続きを表さないため、境界には最終ページを表す空文字だけを渡す。
-	if aws.ToBool(out.IsTruncated) {
-		result.NextCursor = aws.ToString(out.NextContinuationToken)
+	if truncated {
+		result.NextCursor = next
 	}
 	return result, nil
 }
