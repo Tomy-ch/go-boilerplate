@@ -753,20 +753,12 @@ func docReplacements() []replacement {
 				"\n"+
 				"const setupReadmeJA = \"scripts/setup/README.ja.md\"\n"+
 				"\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: makeReadmeJA,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: makeReadmeJA,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"| `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | \" +\n"+
-				"\t\t\t\t\t\t\t\"`DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"+
-				"\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: setupReadmeJA,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\t\"`DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"+
+				"\t\t\t\t{\n\t\t\t\t\tfile: setupReadmeJA,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|`remove-licensed-scanners/`|資格情報か有償のライセンスが要るスキャナ（SonarQube Cloud、CodeQL）を撤去し、製品ごとにコミットする。\" +\n"+
-				"\t\t\t\t\t\t\t\"CodeQL のコミットは、このスクリプト、`make` ターゲット、検証のワークフローも消す|\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
+				"\t\t\t\t\t\t\t\"CodeQL のコミットは、このスクリプト、`make` ターゲット、検証のワークフローも消す|\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeJA,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud による一次ソースの解析。結果は Web API から読み戻して SARIF "+
 				"へ変換する（**Sonar \" +\n"+
@@ -809,21 +801,13 @@ func docReplacements() []replacement {
 				"\n"+
 				"const setupReadmeEN = \"scripts/setup/README.md\"\n"+
 				"\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: makeReadmeEN,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: makeReadmeEN,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"| `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing \" +\n"+
-				"\t\t\t\t\t\t\t\"once per product. | `DRY_RUN=1` reports what it would remove without writing. |\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"+
-				"\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: setupReadmeEN,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\t\"once per product. | `DRY_RUN=1` reports what it would remove without writing. |\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"+
+				"\t\t\t\t{\n\t\t\t\t\tfile: setupReadmeEN,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|`remove-licensed-scanners/`|Remove the scanners that need a credential or a paid licence (SonarQube Cloud, \" +\n"+
 				"\t\t\t\t\t\t\t\"CodeQL), with one commit per product. The CodeQL commit also removes this script, its `make` target, and its \" +\n"+
-				"\t\t\t\t\t\t\t\"check workflow|\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
+				"\t\t\t\t\t\t\t\"check workflow|\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeEN,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud analysis of first-party source, read back "+
 				"over the Web \" +\n"+

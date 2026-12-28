@@ -31,13 +31,22 @@ type declarationError struct {
 	message string
 }
 
+type transformer func(declared edits, content string) (string, error)
+
+// attempt は、宣言した文字列のうち本文に在るものだけを content から取り除いた結果。
+type attempt struct {
+	content  string
+	declared int
+	missed   int
+	// firstMissing は、本文に無かった最初の宣言。すべて在れば nil。
+	firstMissing error
+}
+
 // Error は、直す場所が分かる文を返す。
 func (e *declarationError) Error() string { return e.message }
 
 // Unwrap は、食い違いの種類を返す。
 func (e *declarationError) Unwrap() error { return e.reason }
-
-type transformer func(declared edits, content string) (string, error)
 
 // removals は、宣言を 1 つずつ取り除く処理を、当てる順で返す。
 func (e edits) removals() []func(content string) (string, error) {
@@ -76,15 +85,6 @@ func (e edits) apply(content string) (string, error) {
 	}
 
 	return content, nil
-}
-
-// attempt は、宣言した文字列のうち本文に在るものだけを content から取り除いた結果。
-type attempt struct {
-	content  string
-	declared int
-	missed   int
-	// firstMissing は、本文に無かった最初の宣言。すべて在れば nil。
-	firstMissing error
 }
 
 func (e edits) try(content string) (attempt, error) {

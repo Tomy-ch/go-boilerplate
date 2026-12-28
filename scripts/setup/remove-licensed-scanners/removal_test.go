@@ -95,7 +95,7 @@ func Test_edits_removals(t *testing.T) {
 		t.Run("節、行、語句の順に、宣言 1 つにつき 1 つを返す", func(t *testing.T) {
 			t.Parallel()
 
-			content := "行\n残る、語\n## B\nb\n"
+			content := "行\n残る、語\n## B\nb\n## C\n"
 			removals := edits{headings: []string{"## B"}, blocks: []string{"行\n"}, fragments: []string{"、語"}}.removals()
 			results := make([]string, 0, len(removals))
 
@@ -107,7 +107,7 @@ func Test_edits_removals(t *testing.T) {
 				results = append(results, content)
 			}
 
-			assert.Equal(t, []string{"行\n残る、語\n", "残る、語\n", "残る\n"}, results)
+			assert.Equal(t, []string{"行\n残る、語\n## C\n", "残る、語\n## C\n", "残る\n## C\n"}, results)
 		})
 	})
 }

@@ -129,36 +129,81 @@ func assertWorkflowEdits(t *testing.T, declaredScanners []scanner) int {
 }
 
 // assertPaths は、道具も含めて消すパスがすべて在り、その中のワークフローが、検査と通信先の宣言を持つことを確かめる。
-func assertPaths(t *testing.T, target scanner) {
+func assertPaths(t *testing.T, declared []scanner) {
 	t.Helper()
 
 	root := repositoryRoot(t)
-	for _, removed := range target.allPaths() {
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(removed)))
-		require.NoError(t, err)
-	}
-
-	workflows := workflowNames(target)
-	require.NotEmpty(t, workflows, target.label)
-
 	egress := readRepository(t, ".github/egress.toml")
 	checks := readRepository(t, ".github/settings/checks.json")
 
-	for _, name := range workflows {
-		assert.Contains(t, egress, `[job."`+name+`:`)
-		assert.Contains(t, checks, `"workflow": "`+name+`"`)
+	for _, target := range declared {
+		for _, removed := range target.allPaths() {
+			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(removed)))
+			require.NoError(t, err)
+		}
+
+		workflows := workflowNames(target)
+		require.NotEmpty(t, workflows, target.label)
+
+		for _, name := range workflows {
+			assert.Contains(t, egress, `[job."`+name+`:`)
+			assert.Contains(t, checks, `"workflow": "`+name+`"`)
+		}
 	}
 }
 
-func assertPinKeys(t *testing.T, target scanner) {
+func assertPinKeys(t *testing.T, declared []scanner) {
 	t.Helper()
 
 	lockfile := readRepository(t, pinFile)
 
-	require.NotEmpty(t, target.pinKeys, target.label)
+	for _, target := range declared {
+		require.NotEmpty(t, target.pinKeys, target.label)
 
-	for _, key := range target.pinKeys {
-		assert.Contains(t, lockfile, `"`+key+`"`)
+		for _, key := range target.pinKeys {
+			assert.Contains(t, lockfile, `"`+key+`"`)
+		}
+	}
+}
+
+// assertAlreadyRemoved は、どの製品の宣言も、本文 docs を撤去済みとみなしてそのまま返すことを確かめる。
+func assertAlreadyRemoved(t *testing.T, docs map[string]string, declared []scanner) {
+	t.Helper()
+
+	for _, target := range declared {
+		result, err := withoutDeclared(docs, target.docEdits)
+
+		require.NoError(t, err, target.label)
+		assert.Equal(t, docs, result, target.label)
+	}
+}
+
+// assertNoBrokenLinks は、declared をすべて撤去した後の Markdown に、消えたパスへのリンクが無いことを確かめる。
+func assertNoBrokenLinks(t *testing.T, declared []scanner) {
+	t.Helper()
+
+	var gone []string
+	for _, target := range declared {
+		gone = append(gone, target.allPaths()...)
+	}
+
+	removed := applyDocEdits(t, readDocuments(t, declared), declared)
+	skipped := []string{".git", "node_modules", "vendor", "tmp"}
+
+	documents, err := files.List(repositoryRoot(t), func(rel string) bool {
+		return slices.Contains(skipped, path.Base(rel))
+	}, func(rel string) bool { return path.Ext(rel) == ".md" })
+
+	require.NoError(t, err)
+	require.NotEmpty(t, documents)
+
+	for _, document := range documents {
+		content, edited := removed[document]
+		if !edited {
+			content = readRepository(t, document)
+		}
+
+		assert.Empty(t, brokenLinks(document, content, gone))
 	}
 }
 
@@ -181,40 +226,13 @@ func Test_scanners(t *testing.T) {
 
 			removed := applyDocEdits(t, readDocuments(t, scanners()), scanners())
 
-			for _, target := range scanners() {
-				result, err := withoutDeclared(removed, target.docEdits)
-
-				require.NoError(t, err, target.label)
-				assert.Equal(t, removed, result, target.label)
-			}
+			assertAlreadyRemoved(t, removed, scanners())
 		})
 
 		t.Run("撤去した後の文書に、消したパスへのリンクが無い", func(t *testing.T) {
 			t.Parallel()
 
-			var gone []string
-			for _, target := range scanners() {
-				gone = append(gone, target.allPaths()...)
-			}
-
-			removed := applyDocEdits(t, readDocuments(t, scanners()), scanners())
-			skipped := []string{".git", "node_modules", "vendor", "tmp"}
-
-			documents, err := files.List(repositoryRoot(t), func(rel string) bool {
-				return slices.Contains(skipped, path.Base(rel))
-			}, func(rel string) bool { return path.Ext(rel) == ".md" })
-
-			require.NoError(t, err)
-			require.NotEmpty(t, documents)
-
-			for _, document := range documents {
-				content, edited := removed[document]
-				if !edited {
-					content = readRepository(t, document)
-				}
-
-				assert.Empty(t, brokenLinks(document, content, gone))
-			}
+			assertNoBrokenLinks(t, scanners())
 		})
 
 		t.Run("残るワークフローから取り除く行が、ちょうど 1 か所に在る", func(t *testing.T) {
@@ -226,17 +244,13 @@ func Test_scanners(t *testing.T) {
 		t.Run("宣言した pin のキーが lockfile に在る", func(t *testing.T) {
 			t.Parallel()
 
-			for _, target := range scanners() {
-				assertPinKeys(t, target)
-			}
+			assertPinKeys(t, scanners())
 		})
 
 		t.Run("撤去するパスが在り、ワークフローは検査と通信先の宣言を持つ", func(t *testing.T) {
 			t.Parallel()
 
-			for _, target := range scanners() {
-				assertPaths(t, target)
-			}
+			assertPaths(t, scanners())
 		})
 
 		t.Run("どの製品も、撤去済みかを見分けるパスを持つ", func(t *testing.T) {
