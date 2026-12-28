@@ -52,7 +52,8 @@ func (r recipeResult) writes() []string {
 			strings.Contains(call, "realtime-reset"), strings.Contains(call, "[worktree][remove]"),
 			strings.Contains(call, "[db-slot][acquire]"), strings.Contains(call, "[db-slot][stop]"),
 			strings.Contains(call, "[db-slot][release]"), strings.Contains(call, "[db-slot][heartbeat]"),
-			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"):
+			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"),
+			strings.Contains(call, "[fix-collation]"):
 			got = append(got, call)
 		}
 	}
@@ -293,6 +294,41 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test]")
 		})
 
+		t.Run("コラテーションの修正は、DB を渡さなければ主 checkout の local だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "sql-fix-collation")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=local]")
+		})
+
+		t.Run("コラテーションの修正は、DB を渡さなければスロットの local だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=wt3_local]")
+		})
+
+		t.Run("コラテーションの修正は、渡した自分の DB だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation", "DB=wt3_test")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=wt3_test]")
+		})
+
+		t.Run("CI のコラテーションの修正は、渡した名前を 1 つの引数のまま渡す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "sql-fix-collation-ci", "DB=a b")
+			require.NoError(t, got.err, got.output)
+			assert.Equal(t, []string{"go[run][./cmd/][fix-collation][--database][a b]"}, got.calls)
+		})
+
 		t.Run("無い DB は、渡した名前で作ってから拡張を入れる", func(t *testing.T) {
 			t.Parallel()
 
@@ -383,6 +419,24 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			requireStopped(t, runRecipe(t, denied(), "db-migrate-ci-down-2"), "not owned: local")
 		})
 
+		t.Run("スロットの無い worktree では、コラテーションの修正を始めない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, noSlotWorld(), "sql-fix-collation"), "require-db-owner]")
+		})
+
+		t.Run("所有しない DB のコラテーションを修正しない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation", "DB=local"), "not owned: local")
+		})
+
+		t.Run("空の DB は、省略とみなさずコラテーションの修正を止める", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, mainCheckoutWorld(), "sql-fix-collation", "DB="), "not owned: ")
+		})
+
 		t.Run("空の DB は、省略とみなさず止める", func(t *testing.T) {
 			t.Parallel()
 
@@ -467,6 +521,12 @@ func TestDatabaseRecipes_goalsInOneMake(t *testing.T) {
 			t.Parallel()
 
 			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-migrate-down"), foreignLocalMessage)
+		})
+
+		t.Run("解放の後のコラテーションの修正は、手放した DB に触れない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "sql-fix-collation"), foreignLocalMessage)
 		})
 
 		t.Run("所有を確かめた後に解放しても、続く作り直しは手放した DB に触れない", func(t *testing.T) {
@@ -1065,15 +1125,15 @@ func TestDatabaseRecipes_declarations(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("DB を名前で操作するターゲットのうち、確認を省くのは CI の up と seed だけ", func(t *testing.T) {
+		t.Run("DB を名前で操作するターゲットのうち、確認を省くのは CI の up と seed とコラテーションの修正だけ", func(t *testing.T) {
 			t.Parallel()
 
 			guarded, unguarded := databaseTargets(t)
-			assert.ElementsMatch(t, []string{"db-migrate-ci-up", "db-migrate-ci-up-%", "db-seed-ci"}, unguarded)
+			assert.ElementsMatch(t, []string{"db-migrate-ci-up", "db-migrate-ci-up-%", "db-seed-ci", "sql-fix-collation-ci"}, unguarded)
 			assert.ElementsMatch(t, []string{
 				"db-drop-tables", "db-reinit", "db-ensure", "db-seed",
 				"db-migrate-up", "db-migrate-up-%", "db-migrate-down", "db-migrate-down-%",
-				"db-migrate-ci-down", "db-migrate-ci-down-%",
+				"db-migrate-ci-down", "db-migrate-ci-down-%", "sql-fix-collation",
 			}, guarded)
 		})
 
@@ -1142,7 +1202,7 @@ func databaseTargets(t *testing.T) ([]string, []string) {
 	var guarded, unguarded []string
 
 	header := regexp.MustCompile(`^([A-Za-z][\w%-]*):`)
-	operation := regexp.MustCompile(`docker compose|tool_run|go run \./cmd/ (migrate|db-seed)|\$\(MAKE\) db-`)
+	operation := regexp.MustCompile(`docker compose|tool_run|go run \./cmd/ (migrate|db-seed|fix-collation)|\$\(MAKE\) db-`)
 	target := ""
 
 	for line := range strings.SplitSeq(strings.ReplaceAll(databaseMakefiles(t), "\\\n", " "), "\n") {
