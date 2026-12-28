@@ -99,11 +99,7 @@ func TestNewResource(t *testing.T) {
 func TestNewTracerProvider(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("trace有効(http)で伝播器を設定しグローバルなTracerProviderを構築する", func(t *testing.T) {
-			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			t.Cleanup(func() {
-				otel.SetTracerProvider(prevTP)
-				otel.SetTextMapPropagator(prevProp)
-			})
+			testkit.PreserveGlobalProviders(t)
 
 			tp, err := NewTracerProvider(newTestObsCfg(t), newTestEndpointCfg(t), newTestResource(t))
 
@@ -120,11 +116,7 @@ func TestNewTracerProvider(t *testing.T) {
 
 		t.Run("親の無いspanは、環境変数が採取しない指定でも採取する", func(t *testing.T) {
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_off")
-			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			t.Cleanup(func() {
-				otel.SetTracerProvider(prevTP)
-				otel.SetTextMapPropagator(prevProp)
-			})
+			testkit.PreserveGlobalProviders(t)
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "none" })
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
@@ -137,11 +129,7 @@ func TestNewTracerProvider(t *testing.T) {
 
 		t.Run("採取しない外の親を持つspanは、環境変数が採取する指定でも採取しない", func(t *testing.T) {
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			t.Cleanup(func() {
-				otel.SetTracerProvider(prevTP)
-				otel.SetTextMapPropagator(prevProp)
-			})
+			testkit.PreserveGlobalProviders(t)
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "none" })
 			parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}, Remote: true})
 
@@ -155,11 +143,7 @@ func TestNewTracerProvider(t *testing.T) {
 		})
 
 		t.Run("trace有効(grpc)でも構築できる", func(t *testing.T) {
-			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			t.Cleanup(func() {
-				otel.SetTracerProvider(prevTP)
-				otel.SetTextMapPropagator(prevProp)
-			})
+			testkit.PreserveGlobalProviders(t)
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
@@ -171,11 +155,7 @@ func TestNewTracerProvider(t *testing.T) {
 		})
 
 		t.Run("trace無効ならBatcherを付けずに構築する", func(t *testing.T) {
-			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			t.Cleanup(func() {
-				otel.SetTracerProvider(prevTP)
-				otel.SetTextMapPropagator(prevProp)
-			})
+			testkit.PreserveGlobalProviders(t)
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
 				in.Observability.TracesExporter = ""
