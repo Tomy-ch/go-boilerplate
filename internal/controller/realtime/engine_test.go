@@ -301,6 +301,29 @@ func TestEngine_Run(t *testing.T) {
 			assert.Equal(t, 1, m.logCount("failed to receive realtime notifications"))
 		})
 
+		t.Run("停止の取り消しは、進行中の作り直しへ届く", func(t *testing.T) {
+			t.Parallel()
+
+			e, m := newEngine(t, Settings{})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var got error
+			gomock.InOrder(
+				m.sub.EXPECT().Receive(gomock.Any(), gomock.Any()).Return(nil, rt.ErrReceivingEndGone),
+				m.reprovisioner.EXPECT().Reprovision(gomock.Any()).DoAndReturn(func(ctx context.Context) error {
+					cancel()
+					got = ctx.Err()
+
+					return got
+				}),
+				m.sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled),
+			)
+
+			require.NoError(t, e.Run(ctx))
+			require.ErrorIs(t, got, context.Canceled)
+		})
+
 		t.Run("作り直した直後と、その 90 秒後に照合する", func(t *testing.T) {
 			t.Parallel()
 
