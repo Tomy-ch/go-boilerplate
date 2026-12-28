@@ -9,6 +9,8 @@ import (
 	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/controller/server"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
@@ -26,7 +28,7 @@ const (
 //
 // [middleware.RecoverWithConfig] は復帰した panic を [middleware.PanicStackError] へ包んで
 // 戻り値のエラーとして返すため、その外側でスタック付きのログを出し、
-// エラーハンドラへは包む前のエラーを渡します。
+// エラーハンドラへは、文を [observability.PanicText] に替え、errors.Is と errors.As の判定を包む前のエラーに委ねるエラーを渡します。
 func Middleware(
 	z logging.Logger, lf logging.LogFieldBuilder, appCfg config.ApplicationConfig, red redaction.Redactor,
 ) echo.MiddlewareFunc {
@@ -42,8 +44,9 @@ func Middleware(
 			if !xerrors.As(err, &pse) {
 				return err
 			}
-			logPanic(c, pse.Err, pse.Stack)
-			return pse.Err
+			safeErr := httpclient.NewSafeError(observability.PanicText(pse.Err), pse.Err)
+			logPanic(c, safeErr, pse.Stack)
+			return safeErr
 		}
 	}
 }

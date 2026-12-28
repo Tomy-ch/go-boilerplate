@@ -105,7 +105,7 @@ const (
 	MessageIDKey = "message_id"
 	// ReceiveCountKey は、メッセージの再配送回数を表すログフィールドのキーです。
 	ReceiveCountKey = "receive_count"
-	// PanicKey は、recover した panic 値を表すログフィールドのキーです。
+	// PanicKey は、recover した panic を表す文のログフィールドのキーです。
 	PanicKey = "panic"
 
 	// realtime 系ログのキー

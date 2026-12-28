@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -1900,7 +1902,7 @@ func Test_run_safeHandle(t *testing.T) {
 			require.ErrorIs(t, r.safeHandle(context.Background(), bw.Message{ID: "a"}), boom)
 		})
 
-		t.Run("Handle が panic した場合は retryable へ変換し panic 値はログにのみ残す", func(t *testing.T) {
+		t.Run("Handle が panic した場合は retryable へ変換し、panic の値を伝播もログもせず、型とスタックを残す", func(t *testing.T) {
 			t.Parallel()
 
 			logger, observed := logging.NewObservedTestLogger(t)
@@ -1915,8 +1917,15 @@ func Test_run_safeHandle(t *testing.T) {
 			gotErr := r.safeHandle(context.Background(), bw.Message{ID: "a"})
 
 			require.ErrorIs(t, gotErr, apperror.ErrRetryable)
-			assert.NotContains(t, gotErr.Error(), "secret boom") // 秘密情報を伝播エラーに載せない
-			assert.Equal(t, 1, observed.FilterMessage("panic recovered in handler").Len())
+			assert.NotContains(t, gotErr.Error(), "secret boom")
+			entries := observed.FilterMessage("panic recovered in handler").All()
+			require.Len(t, entries, 1)
+			fields := entries[0].ContextMap()
+			logged, err := json.Marshal(fields)
+			require.NoError(t, err)
+			assert.NotContains(t, string(logged), "secret boom")
+			assert.Equal(t, "panic: string", fields[logging.PanicKey])
+			assert.Contains(t, fmt.Sprint(fields[logging.InternalStackTraceKey]), "worker_unit_test.go")
 		})
 	})
 }

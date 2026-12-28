@@ -2,12 +2,13 @@ package worker
 
 import (
 	"context"
-	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/pkg/retry"
 	"go-boilerplate/pkg/xerrors"
@@ -305,11 +306,14 @@ func msSince(start time.Time) float64 {
 func (r *run) safeHandle(ctx context.Context, m worker.Message) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			// panic 値はログにのみ残し、伝播するエラーには含めない（秘密情報の漏洩防止）。
 			r.e.log.Named("worker.recover").Error(
 				ctx,
 				"panic recovered in handler",
-				append(msgFields(r.name, m), logging.String(logging.PanicKey, fmt.Sprintf("%v", rec)))...,
+				append(
+					msgFields(r.name, m),
+					logging.String(logging.PanicKey, observability.PanicText(rec)),
+					logging.Strings(logging.InternalStackTraceKey, logging.SplitStackLines(string(debug.Stack()))),
+				)...,
 			)
 			err = xerrors.Wrap(apperror.ErrRetryable, "panic recovered in handler")
 		}

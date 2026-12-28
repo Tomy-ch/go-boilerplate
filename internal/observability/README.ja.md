@@ -202,6 +202,10 @@ parentSpanID := observability.SpanIDFromContext(ctx)
 
 エラーについて計装が `error.type` 属性に記録する値を返します。OTel を import できないパッケージのためのものです。
 
+### 7. PanicText
+
+recover で受け取った panic の値を、ログと span に出す文にして返します。値そのものの文はデータを含み得るため、型の名前だけを使います。Go の実行時エラーは、文も残します。
+
 ## Span / ログ相関
 
 `LayerTracer` は **span のみを生成**し、ログ行自体は出力しません。各 span は
