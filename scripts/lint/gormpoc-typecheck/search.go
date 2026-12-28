@@ -68,6 +68,7 @@ type (
 		partOrder  bool
 		locked     bool
 		lateral    []string
+		nested     bool       // 中の副問い合わせに、部品の関数か行のロックがある
 		open       []ast.Expr // 書き込みで断る副問い合わせ。入れ子の中のものも含む
 	}
 )
@@ -85,6 +86,14 @@ func (o *operation) use(u usage) {
 // forget は、e の中の列を、結合した表との照合から外します。SQL に表の名前が出ない列と、別の違反にする列に使います。
 func (o *operation) forget(e ast.Expr) {
 	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return within(u.at, e) })
+}
+
+// narrowedBy は、外側の列 outer のどれかを、行を絞る所（Select と Order のほか）で使っていれば真を返します。
+func (o *operation) narrowedBy(outer []usage) bool {
+	return slices.ContainsFunc(outer, func(u usage) bool {
+		return !slices.ContainsFunc(o.selected, func(s selected) bool { return within(u.at, s.at) }) &&
+			!slices.ContainsFunc(o.ordered, func(e ast.Expr) bool { return within(u.at, e) })
+	})
 }
 
 func (o *operation) has(u usage) bool {
@@ -318,7 +327,7 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishDistinct(name)
 	c.finishAggregate(name)
 	c.finishLeftJoin(name)
-	c.finishAlias(name)
+	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
 	if !reads {
 		for _, e := range c.op.open {
@@ -334,16 +343,16 @@ func (c *checker) finish(name *ast.Ident) {
 }
 
 // finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
-func (c *checker) finishAlias(name *ast.Ident) {
+func (c *checker) finishAlias(at token.Pos, name string) {
 	if !c.product || len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
 		return
 	}
-	if name.Name == "UpdateSimple" {
-		c.report(name.Pos(), ruleAlias, "別名を付けた表を UpdateSimple で更新すると、SET に別名が付いて失敗する")
+	if name == "UpdateSimple" {
+		c.report(at, ruleAlias, "UpdateSimple で更新する表に、別名を付けている")
 	}
 	chosen := func(s string) bool { return s == "Select" || s == distinctMethod }
-	if len(c.op.tables) > 1 && name.Name != countMethod && !slices.ContainsFunc(c.op.steps, chosen) {
-		c.report(name.Pos(), ruleAlias, "別名を付けた表に結合して Select を書かないと、別名でなく表の名前で列を読んで失敗する")
+	if len(c.op.tables) > 1 && name != countMethod && !slices.ContainsFunc(c.op.steps, chosen) {
+		c.report(at, ruleAlias, "別名を付けた表に結合して Select を書かないと、別名でなく表の名前で列を読んで失敗する")
 	}
 }
 
@@ -358,6 +367,7 @@ func (c *checker) closeOperation() {
 	if outer := c.op.outer; outer != nil {
 		outer.inner = slices.Concat(outer.inner, c.op.inner, c.op.tables)
 		outer.open = append(outer.open, c.op.open...)
+		outer.nested = outer.nested || c.op.nested || c.op.hasPart || c.op.locked
 	}
 }
 

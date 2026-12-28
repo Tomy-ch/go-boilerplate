@@ -521,6 +521,8 @@ func Test_checker_finishAlias(t *testing.T) {
 		t.Parallel()
 
 		t.Run("別名の表に結合し、Select を書かずに読む", produces(start+join+"Find()", "alias"))
+		t.Run("副問い合わせで別名の表に結合し、Select を書かない", produces("o := q.Outbox.As(\"o\")\n_, "+outbox("Where(gen.Exists(o.WithContext(ctx)."+
+			"Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(o.AggregateID)).Where(o.ID.EqCol(q.Outbox.ID)))).Find()"), "alias"))
 		t.Run("別名の表を UpdateSimple で更新する", produces(start+"Where(o.ID.Eq(1)).UpdateSimple(o.EventType.Value(name))", "alias"))
 	})
 }
@@ -614,10 +616,10 @@ gen.Exists(s.WithContext(ctx).Where(s.StreamID.IsNull()))).Find()`, ""))
 		t.Run("名前が空なら、ロックする表を絞らない", produces(locks(""), ""))
 		t.Run("後のロックで置き換えた名前は照合しない", produces(strings.Replace(locks("s"), start, start+lock("u"), 1), ""))
 		t.Run("副問い合わせの結合の条件で外側の列を使う", produces(deep+`Where(gen.Exists(s.WithContext(ctx).
-Join(u, u.OrderingKey.EqCol(s.StreamID), u.ID.EqCol(o.OrderingSequence)))).Take()`, ""))
+Join(u, u.OrderingKey.EqCol(s.StreamID), u.ID.EqCol(o.OrderingSequence)).Select(s.StreamID))).Take()`, ""))
 		t.Run("副問い合わせの中の結合は、外側の書き込みを妨げない", produces(`s, u := q.RealtimeStreamSequence.As("s"), q.Outbox.As("u")
 _, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(s.WithContext(ctx).
-Join(u, u.OrderingKey.EqCol(s.StreamID), u.ID.EqCol(q.Outbox.ID)))).UpdateSimple(q.Outbox.Status.Value(name))`, ""))
+Join(u, u.OrderingKey.EqCol(s.StreamID), u.ID.EqCol(q.Outbox.ID)).Select(s.StreamID))).UpdateSimple(q.Outbox.Status.Value(name))`, ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -662,7 +664,7 @@ var r []struct{ model.Outbox }
 _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(x.ALL).Scan(&r)`, ruleUnjoined))
 		t.Run("内側で後から結合する表を、先の結合の条件に使う", produces(`o, s, u := q.Outbox.As("o"), q.RealtimeStreamSequence.As("s"), q.Outbox.As("u")
 _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(s.WithContext(ctx).
-Join(q.Outbox, u.ID.IsNull()).Join(u, u.ID.IsNull()))).Find()`, ruleUnjoined))
+Join(q.Outbox, u.ID.IsNull()).Join(u, u.ID.IsNull()).Select(s.StreamID))).Find()`, ruleUnjoined))
 	})
 }
 

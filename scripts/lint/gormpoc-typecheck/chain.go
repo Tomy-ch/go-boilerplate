@@ -310,7 +310,7 @@ func (c *checker) exists(e ast.Expr) bool {
 	from := len(c.op.used)
 	sub := c.subquery(call.Args[0])
 	c.keepOpen(call.Args[0], sub)
-	if sub != nil && len(c.op.used) == from && c.product {
+	if sub != nil && c.product && !sub.narrowedBy(c.op.used[from:]) {
 		c.op.open = append(c.op.open, call.Args[0])
 	}
 	return true
@@ -327,6 +327,9 @@ func (c *checker) subquery(e ast.Expr) *operation {
 	inner := &operation{outer: outer, inPart: outer.inPart}
 	c.op = inner
 	c.chain(call)
+	if c.product {
+		c.finishAlias(e.Pos(), "")
+	}
 	c.closeOperation()
 	c.op = outer
 	return inner

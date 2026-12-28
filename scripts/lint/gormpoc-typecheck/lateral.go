@@ -91,7 +91,7 @@ func (c *checker) lateral(e ast.Expr) bool {
 	from := len(c.op.used)
 	sub := c.subquery(call.Args[0])
 	c.ownColumns(call.Args[0], sub)
-	if sub != nil && (sub.hasPart || sub.locked) {
+	if sub != nil && (sub.hasPart || sub.locked || sub.nested) {
 		c.report(e.Pos(), ruleClause, "JoinLateral の副問い合わせに、部品の関数か行のロックがある")
 	}
 	for _, u := range c.op.used[from:] {

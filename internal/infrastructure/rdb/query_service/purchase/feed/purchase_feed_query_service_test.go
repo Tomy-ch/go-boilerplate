@@ -1138,13 +1138,14 @@ func Test_service_find(t *testing.T) {
 			})
 		})
 
-		t.Run("続きのページでは、すべての条件に合う購入だけが上限の枠を使う", func(t *testing.T) {
+		t.Run("所有者・ステータス・商品・続きの位置のすべてに合う購入だけが、上限の枠を使う", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				const (
 					other       = "ffffffff-1111-4000-8000-000000000002"
 					wanted      = "ffffffff-3333-4000-8000-000000000009"
+					cursor      = "ffffffff-2222-4000-8000-000000000015"
 					otherOwner  = "ffffffff-2222-4000-8000-000000000014"
 					otherStatus = "ffffffff-2222-4000-8000-000000000013"
 					otherItem   = "ffffffff-2222-4000-8000-000000000012"
@@ -1153,18 +1154,19 @@ func Test_service_find(t *testing.T) {
 				insertFeedUser(ctx, t, testDB, owner)
 				insertFeedUser(ctx, t, testDB, other)
 				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
+				insertPurchase(ctx, t, testDB, cursor, owner, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, testDB, otherOwner, other, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, testDB, otherStatus, owner, statusUnprocessedID, 100, base)
 				insertPurchase(ctx, t, testDB, otherItem, owner, statusCompletedID, 100, base)
 				insertPurchase(ctx, t, testDB, matched, owner, statusCompletedID, 100, base)
-				for _, id := range []string{otherOwner, otherStatus, matched} {
+				for _, id := range []string{cursor, otherOwner, otherStatus, matched} {
 					detailSeq++
 					insertPurchaseDetail(ctx, t, testDB, id, wanted, detailSeq)
 				}
 
 				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{
 					Limit: 1, StatusCodes: []int16{statusCompletedCode}, ProductID: ptr.To(mustParseUUID(t, wanted)),
-					AfterOrderedAt: &base, AfterID: ptr.To(mustParseUUID(t, "ffffffff-2222-4000-8000-000000000015")),
+					AfterOrderedAt: &base, AfterID: ptr.To(mustParseUUID(t, cursor)),
 				})
 				require.NoError(t, err)
 				require.Len(t, got, 1)
@@ -1193,13 +1195,17 @@ func Test_service_find(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				const other = "ffffffff-1111-4000-8000-000000000002"
 				insertFeedUser(ctx, t, testDB, owner)
+				insertFeedUser(ctx, t, testDB, other)
+				insertPurchase(ctx, t, testDB, oldest, other, statusUnprocessedID, 200, base.Add(-time.Hour))
 				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
 
-				got, err := svc.find(ctx, nil, query.ListFeedParams{Limit: 1})
+				got, err := svc.find(ctx, nil, query.ListFeedParams{Limit: 2})
 				require.NoError(t, err)
-				require.Len(t, got, 1)
+				require.Len(t, got, 2)
 				assert.Equal(t, mustParseUUID(t, newest), got[0].ID)
+				assert.Equal(t, mustParseUUID(t, oldest), got[1].ID)
 			})
 		})
 

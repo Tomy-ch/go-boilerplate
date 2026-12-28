@@ -46,6 +46,8 @@ func Test_checker_lateral(t *testing.T) {
 		t.Run("Order の無い Limit", produces(lateralJoined("o.WithContext(ctx).Select(o.ALL).Limit(1)", read), "limit"))
 		t.Run("同じ表の、外側の別名の ALL を選ぶ", produces(outerRow("Select(outer.ALL).Order(o.ID)"), "table"))
 		t.Run("同じ表の、外側の別名の列で並べる", produces(outerRow("Select(o.ALL).Order(outer.ID)"), "table"))
+		t.Run("中の Exists で行をロックする", produces("u := q.Outbox.As(\"u\")\n"+lateralJoined(oneOutbox+
+			`.Where(gen.Exists(u.WithContext(ctx).Where(u.ID.EqCol(o.ID)).Clauses(clause.Locking{Strength: "UPDATE"})))`, read), "clause"))
 		t.Run("中で行をロックする", produces(lateralJoined(oneOutbox+`.Clauses(clause.Locking{Strength: "UPDATE"})`, read), "clause"))
 		t.Run("ALL でない列を選ぶ", produces(lateralJoined("o.WithContext(ctx).Select(o.EventType)", read), "scan"))
 		t.Run("ALL のほかの列も選ぶ", produces(lateralJoined("o.WithContext(ctx).Select(o.ALL, o.EventType)", read), "scan"))
@@ -74,6 +76,26 @@ func Test_checker_lateral(t *testing.T) {
 				`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Clauses(daoexpr.JoinLateral(`+
 				"q.Outbox.WithContext(ctx).Select(q.Outbox.ALL).Where(p(q, id)...), first)).Find()\n}\n"))
 		})
+	})
+}
+
+func Test_operation_narrowedBy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Select と条件の両方で外側の列を使う Exists で、書き込みの行を選ぶ", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
+			"Select(q.Outbox.ID).Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID)))).Delete()"), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Select だけで外側の列を使う Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
+			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Select(q.Outbox.ID))).Delete()"), "empty"))
+		t.Run("Order だけで外側の列を使う Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
+			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(q.Outbox.ID))).Delete()"), "empty"))
 	})
 }
 
