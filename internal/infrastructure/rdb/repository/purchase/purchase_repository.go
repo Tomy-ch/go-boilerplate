@@ -3,6 +3,7 @@ package purchase
 
 import (
 	"context"
+	"slices"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
@@ -20,7 +21,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const purchaseNotFoundMessage = "purchase not found"
+const (
+	purchaseNotFoundMessage = "purchase not found"
+	detailInsertBatchSize   = 1000
+)
 
 type (
 	repository struct {
@@ -363,22 +367,27 @@ func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uui
 }
 
 func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) error {
-	q := query.Use(driver.Gorm(ctx, r.db))
-	for _, d := range p.Details() {
+	details := p.Details()
+	rows := make([]*model.PurchaseDetail, len(details))
+	for i, d := range details {
 		quantity, err := safecast.IntToInt32(d.Quantity())
 		if err != nil {
 			return xerrors.Wrap(err, "invalid purchase detail quantity")
 		}
+		rows[i] = &model.PurchaseDetail{
+			ID:         d.ID(),
+			PurchaseID: p.ID(),
+			ProductID:  d.ProductID(),
+			Quantity:   quantity,
+			UnitPrice:  d.UnitPrice().Decimal(),
+		}
+	}
 
-		err = q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_detail")).
+	q := query.Use(driver.Gorm(ctx, r.db))
+	for batch := range slices.Chunk(rows, detailInsertBatchSize) {
+		err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_details")).
 			Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
-			Create(&model.PurchaseDetail{
-				ID:         d.ID(),
-				PurchaseID: p.ID(),
-				ProductID:  d.ProductID(),
-				Quantity:   quantity,
-				UnitPrice:  d.UnitPrice().Decimal(),
-			})
+			Create(batch...)
 		if err != nil {
 			return pgerror.NormalizeError(err)
 		}
