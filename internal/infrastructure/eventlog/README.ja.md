@@ -23,7 +23,7 @@ partition key / `ConsistentRead` / `LastEvaluatedKey`）はここで止まり、
 | seam | DynamoDB |
 | --- | --- |
 | item | partition key `stream_id`（S）、sort key `sequence`（N、10 進）。`event_id`、`event_type`、`occurred_at`（RFC 3339 nano、UTC）、`schema_version`（N）、`payload`（B、空なら属性無し）、`expires_at`（N、epoch 秒 = `occurred_at` + `realtime.EventLogRetention`）、`origin`（M、起点 command の trace carrier。空なら属性無し）。これとは別に、stream ごとに 1 つの item が sort key `0` で追記の watermark を持つ — `appended_through`（N）を持ち、**`expires_at` は持たない**ので、対象の event が消えても残る。sequence は 1 から始まるため event とは衝突しない |
-| `Append` | `attribute_not_exists(stream_id)` 付きの `PutItem`。`ConditionalCheckFailedException` なら既存 item を `ConsistentRead` で読み戻して `event_id` を比較: 同じなら成功（outbox relay の retry は特別扱い無しで冪等）、違えば `ErrSequenceConflict`。先に `event.Validate()` を通すので不正な封筒は保存されない |
+| `Append` | `attribute_not_exists(stream_id)` 付きの `PutItem`。`ConditionalCheckFailedException` なら既存 item を `ConsistentRead` で読み戻して `event_id` を比較: 同じなら、初回の書き込みと同じように watermark を進めてから成功（outbox relay の retry は特別扱い無しで冪等になり、遅れて残った watermark も埋まる）、違えば `ErrSequenceConflict`。先に `event.Validate()` を通すので不正な封筒は保存されない |
 | `ReadAfter` | `Query` `stream_id = :s AND sequence > :after`、`ConsistentRead`、昇順、`Limit`（既定 100、上限 1000）。`HasMore` は `LastEvaluatedKey != nil` — `len == Limit` ではない。DynamoDB は 1 MiB でも打ち切るため。続きは最後の event の sequence から読む。sequence は gap 無しなので不透明な cursor を seam に通さない |
 | `Latest` | 降順 `Limit: 1` の `Query`、`ConsistentRead`、`sequence > 0`。watermark の item を event として読み戻さないため |
 | `Find` | `ConsistentRead` の `GetItem` |
@@ -52,5 +52,6 @@ substrate が database ではなく DynamoDB なので、[`internal/infrastructu
 - 各テストは `TableSpec` から一意な名前の table を作り cleanup で落とすので、複数 checkout が 1 つの
   DynamoDB Local を共有しても互いのデータに触れない。
 - item の写像（`toItem` / `fromItem` / 属性の読み取り）は接続無しの単体テストで、形が崩れた item の経路も含む。
-- DynamoDB Local は期限切れ item を削除しないので、保持期間のテストは古い event が `OccurredAt` を保ったまま
-  返ることを検証する — 失効の判定は usecase の責務で、それがこのテストを両 substrate で意味あるものにする。
+- 保持期間のテストは、古い event を `expires_at` だけ未来にずらして保存する。DynamoDB Local の TTL の掃除が、
+  検証の前に期限切れの item を消すことがあるため。event が `OccurredAt` を保ったまま返ることを検証する —
+  失効の判定は usecase の責務。
