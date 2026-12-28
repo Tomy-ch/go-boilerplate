@@ -13,8 +13,12 @@ import (
 
 const sampleMigration = migrationsDir + "/000004_create_users"
 
-// sha256Hello は、文字列 hello の SHA-256。
-const sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+const (
+	// sha256Hello は、文字列 hello の SHA-256。
+	sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	// sha256HelloLine は、hello の後に改行を足した文字列の SHA-256。
+	sha256HelloLine = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+)
 
 // migrationTree は、names の up と down を 1 つずつ持つ木を返す。中身は元のパスと同じ文字列。
 func migrationTree(t *testing.T, names ...string) string {

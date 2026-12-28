@@ -74,12 +74,13 @@ func remove(root string, dryRun bool, report *strings.Builder) error {
 }
 
 func apply(root string, dryRun bool) (removal, error) {
-	renumbered, err := planRenumbering(root)
+	stripped, err := stripFiles(root, dryRun)
 	if err != nil {
 		return removal{}, err
 	}
 
-	stripped, err := stripFiles(root, dryRun)
+	// 印を落とすと中身が変わるので、ハッシュはその後に取る。
+	renumbered, err := planRenumbering(root)
 	if err != nil {
 		return removal{}, err
 	}

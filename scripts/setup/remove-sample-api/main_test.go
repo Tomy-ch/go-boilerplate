@@ -188,6 +188,22 @@ func Test_remove(t *testing.T) {
 			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
 		})
 
+		t.Run("詰めるファイルが印を持っていたら、印を落とした後のハッシュを記録に載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := numberedTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, migrationsDir, "000020_b.up.sql"), []byte("hello\n-- # "+marker+":line\n"), 0o600))
+
+			require.NoError(t, remove(root, false, &strings.Builder{}))
+
+			var recorded snapshot
+
+			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
+			require.Len(t, recorded.Renumbered, 2)
+			assert.Equal(t, "hello\n", read(t, root, migrationsDir+"/000002_b.up.sql"))
+			assert.Equal(t, sha256HelloLine, recorded.Renumbered[1].SHA256)
+		})
+
 		t.Run("dry-run では、詰める予定を出して何も変えない", func(t *testing.T) {
 			t.Parallel()
 
