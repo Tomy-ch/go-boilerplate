@@ -86,7 +86,8 @@ func fromItem(item map[string]types.AttributeValue) (realtime.DeliveryEvent, err
 	}, nil
 }
 
-// originAttr は、起点 trace の carrier を item から復元します。無ければ nil です。
+// originAttr は、起点 trace の carrier を item から復元します。無ければ nil です。文字列でない要素は
+// 落とします。link が欠けるだけなので、配送は止めません。
 func originAttr(item map[string]types.AttributeValue) map[string]string {
 	m, ok := item[attrOrigin].(*types.AttributeValueMemberM)
 	if !ok || len(m.Value) == 0 {

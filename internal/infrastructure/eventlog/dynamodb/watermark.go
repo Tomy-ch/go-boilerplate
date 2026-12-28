@@ -12,7 +12,7 @@ import (
 )
 
 // AppendedThrough は、watermark item を強い一貫性で 1 件引きます。item が無い（1 度も追記して
-// いない）ときは 0 を返します。この item は TTL を持たないので、event が消えても残ります。
+// いない）ときは 0 を返します。event が消えても残る理由は watermarkSequence にあります。
 func (s *store) AppendedThrough(ctx context.Context, streamID realtime.StreamID) (realtime.Sequence, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -39,8 +39,7 @@ func (s *store) AppendedThrough(ctx context.Context, streamID realtime.StreamID)
 }
 
 // advanceWatermark は、追記済みの位置を seq まで進めます。後戻りさせないため、既存が seq 以上なら
-// 書き換えません。event を書いた後に呼ぶので、ここで失敗しても watermark が event を追い越しません
-// （呼出側の retry と Append の冪等性で埋まります）。
+// 書き換えません。呼ぶ順の制約は Append にあります。
 func (s *store) advanceWatermark(ctx context.Context, streamID realtime.StreamID, seq realtime.Sequence) error {
 	_, err := s.c.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:           aws.String(s.table),

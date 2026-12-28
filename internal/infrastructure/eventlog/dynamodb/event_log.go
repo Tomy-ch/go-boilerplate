@@ -27,6 +27,8 @@ func New(c *dynamodb.Client, table string, tf observability.TracerFactory) realt
 
 // Append は、event を (StreamID, Sequence) の位置へ条件付きで書きます。位置が埋まっていたら
 // 既存 item の EventID を読み比べ、同じなら成功（冪等）、違えば ErrSequenceConflict を返します。
+// 追記済みの位置は、必ず event を書いた後に進めます。位置の更新に失敗するとエラーを返しますが、
+// 位置が event を追い越すことはなく、呼出側の retry で埋まります。
 func (s *store) Append(ctx context.Context, event realtime.DeliveryEvent) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
