@@ -2,14 +2,13 @@ package outbox
 
 import (
 	"context"
-	"fmt"
-	"sync"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/system_cqrs/realtime"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -18,12 +17,33 @@ import (
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // errRollbackForTest は、SKIP LOCKED 並行テストで保持側 tx を行を残さず終えるための sentinel です。
 var errRollbackForTest = xerrors.New("rollback tx for test")
+
+// outboxRow は、保存された 1 行の全部の列です。
+type outboxRow struct {
+	ID               int64
+	MessageID        uuid.UUID
+	AggregateType    string
+	AggregateID      string
+	EventType        string
+	Payload          string
+	Headers          string
+	Status           string
+	Attempts         int32
+	LastError        *string
+	CreatedAt        time.Time
+	PublishedAt      *time.Time
+	Channel          string
+	OrderingKey      *string
+	OrderingSequence *int64
+	NextAttemptAt    time.Time
+}
 
 func emitParams() outboxbndry.EmitParams {
 	return outboxbndry.EmitParams{
@@ -63,6 +83,127 @@ func canceledContext(t *testing.T) context.Context {
 	return ctx
 }
 
+func (r outboxRow) pendingMessage() outboxbndry.PendingMessage {
+	return outboxbndry.PendingMessage{
+		ID: r.ID, MessageID: r.MessageID, EventType: r.EventType,
+		Payload: []byte(r.Payload), Headers: []byte(r.Headers), Attempts: r.Attempts, CreatedAt: r.CreatedAt,
+	}
+}
+
+func readRow(ctx context.Context, t *testing.T, s *store, messageID uuid.UUID) outboxRow {
+	t.Helper()
+
+	var r outboxRow
+	require.NoError(t, driver.New(ctx, s.db).QueryRow(ctx, `SELECT id, message_id, aggregate_type, aggregate_id,
+		event_type, payload::text, headers::text, status, attempts, last_error, created_at, published_at,
+		delivery_channel, ordering_key, ordering_sequence, next_attempt_at FROM outbox WHERE message_id = $1`, messageID,
+	).Scan(&r.ID, &r.MessageID, &r.AggregateType, &r.AggregateID, &r.EventType, &r.Payload, &r.Headers, &r.Status,
+		&r.Attempts, &r.LastError, &r.CreatedAt, &r.PublishedAt, &r.Channel, &r.OrderingKey, &r.OrderingSequence,
+		&r.NextAttemptAt))
+	return r
+}
+
+func insertRow(ctx context.Context, t *testing.T, s *store, p outboxbndry.EmitParams) outboxRow {
+	t.Helper()
+
+	messageID, err := s.Insert(ctx, p)
+	require.NoError(t, err)
+	return readRow(ctx, t, s, messageID)
+}
+
+// insertPublished は、publishedAt に published になった行を作り、message_id を返します。
+func insertPublished(ctx context.Context, t *testing.T, s *store, publishedAt time.Time) uuid.UUID {
+	t.Helper()
+
+	messageID := insertRow(ctx, t, s, emitParams()).MessageID
+	execSQL(ctx, t, s, "UPDATE outbox SET status = 'published', published_at = $2 WHERE message_id = $1", messageID, publishedAt)
+	return messageID
+}
+
+// remaining は、messageIDs のうち残っている行の message_id を返します。
+func remaining(ctx context.Context, t *testing.T, s *store, messageIDs []uuid.UUID) []uuid.UUID {
+	t.Helper()
+
+	var left []uuid.UUID
+	for _, id := range messageIDs {
+		var exists bool
+		require.NoError(t, driver.New(ctx, s.db).QueryRow(ctx,
+			"SELECT EXISTS (SELECT 1 FROM outbox WHERE message_id = $1)", id).Scan(&exists))
+		if exists {
+			left = append(left, id)
+		}
+	}
+	return left
+}
+
+func execSQL(ctx context.Context, t *testing.T, s *store, sql string, args ...any) {
+	t.Helper()
+
+	_, err := driver.New(ctx, s.db).Exec(ctx, sql, args...)
+	require.NoError(t, err)
+}
+
+// assertUnchangedBy は、status の行に mark を当てても、エラーにならず、どの列も変わらないことを確かめます。
+func assertUnchangedBy(ctx context.Context, t *testing.T, s *store, status string, mark func(id int64) error) {
+	t.Helper()
+
+	row := insertRow(ctx, t, s, emitParams())
+	execSQL(ctx, t, s, "UPDATE outbox SET status = $2 WHERE id = $1", row.ID, status)
+	before := readRow(ctx, t, s, row.MessageID)
+
+	require.NoError(t, mark(row.ID))
+	assert.Equal(t, before, readRow(ctx, t, s, row.MessageID))
+}
+
+// insertFailed は、publish に 1 度失敗した pending の行を作ります。
+func insertFailed(ctx context.Context, t *testing.T, s *store) outboxRow {
+	t.Helper()
+
+	row := insertRow(ctx, t, s, emitParams())
+	require.NoError(t, s.MarkFailed(ctx, row.ID, "boom", time.Now().Add(-time.Hour)))
+	return readRow(ctx, t, s, row.MessageID)
+}
+
+// assertInvalidLimit は、PostgreSQL が LIMIT の値を拒んだエラー（2201W）であることを確かめます。
+func assertInvalidLimit(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorIs(t, err, apperror.ErrInternal)
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "2201W", pgErr.Code)
+}
+
+// txNow は、トランザクションの開始時刻（DB の NOW()）を返します。
+func txNow(ctx context.Context, t *testing.T, s *store) time.Time {
+	t.Helper()
+
+	var now time.Time
+	require.NoError(t, driver.New(ctx, s.db).QueryRow(ctx, "SELECT NOW()").Scan(&now))
+	return now
+}
+
+// observeStore は、専用の接続の、取り消す tx の中で call を呼び、クエリの計測の記録を返します。
+// 接続は 1 本だけなので、tx の外で文を送る退行は、共有の表に行を残さず、接続の待ちの期限切れになります。
+func observeStore(t *testing.T, call func(context.Context, *store) error) []testkit.ObservedQuery {
+	t.Helper()
+
+	var queries []testkit.ObservedQuery
+	db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) }, func(l *config.Loader) {
+		l.DBConnection.MaxConns, l.DBConnection.MinConns = 1, 1
+	})
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	err := txm.Do(base, func(ctx context.Context) error {
+		require.NoError(t, call(ctx, &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}))
+		return errRollbackForTest
+	})
+	require.ErrorIs(t, err, errRollbackForTest)
+	return queries
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -99,6 +240,47 @@ func Test_store_Insert(t *testing.T) {
 				assert.Equal(t, msgID, msgs[0].MessageID)
 			})
 		})
+
+		t.Run("渡した値をすべて書き、残りの列は DB の既定値になる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				p := orderedEmitParams("stream-insert-columns", 7)
+				p.Headers = []byte(`{"traceparent":"00-x"}`)
+				row := insertRow(ctx, t, s, p)
+
+				assert.Equal(t, outboxRow{
+					ID: row.ID, MessageID: row.MessageID,
+					AggregateType: "Resource", AggregateID: "p-1", EventType: "resource.created.v1",
+					Payload: `{"v": 1}`, Headers: `{"traceparent": "00-x"}`,
+					Status: "pending", CreatedAt: txNow(ctx, t, s), NextAttemptAt: txNow(ctx, t, s),
+					Channel: "realtime", OrderingKey: &p.OrderingKey, OrderingSequence: &p.OrderingSequence,
+				}, row)
+			})
+		})
+		t.Run("ヘッダと順序キーが空なら、空の JSON と NULL を書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				p := emitParams()
+				p.OrderingSequence = 9
+				row := insertRow(ctx, t, s, p)
+
+				assert.Equal(t, "{}", row.Headers)
+				assert.Nil(t, row.OrderingKey)
+				assert.Nil(t, row.OrderingSequence)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.Insert(ctx, emitParams())
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "InsertOutbox", Status: "success"}}, queries)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -109,6 +291,52 @@ func Test_store_Insert(t *testing.T) {
 
 			_, err := s.Insert(canceledContext(t), emitParams())
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("JSON でない payload は ErrInvalidArgument を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				p := emitParams()
+				p.Payload = []byte(`{`)
+				_, err := s.Insert(ctx, p)
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			})
+		})
+		t.Run("payload が nil なら ErrInvalidArgument を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				p := emitParams()
+				p.Payload = nil
+				_, err := s.Insert(ctx, p)
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			})
+		})
+		t.Run("同じ順序キーと位置の行があれば ErrConflict を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-insert-conflict", 1))
+				_, err := s.Insert(ctx, orderedEmitParams("stream-insert-conflict", 1))
+				require.ErrorIs(t, err, apperror.ErrConflict)
+			})
+		})
+		t.Run("行が書かれず message_id が返らなければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				// 同じ名前の一時テーブルが先に見つかるので、共有のテーブルには触れない。
+				execSQL(ctx, t, s, "CREATE TEMP TABLE outbox (LIKE public.outbox INCLUDING ALL) ON COMMIT DROP")
+				execSQL(ctx, t, s, `CREATE FUNCTION pg_temp.skip_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`)
+				execSQL(ctx, t, s, "CREATE TRIGGER skip_row BEFORE INSERT ON pg_temp.outbox FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_row()")
+
+				id, err := s.Insert(ctx, emitParams())
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.True(t, id.IsNil())
+				return nil
+			})
+			assert.Equal(t, testkit.ObservedQuery{Name: "InsertOutbox", Status: "success"}, queries[len(queries)-1])
 		})
 	})
 }
@@ -162,6 +390,44 @@ func Test_store_ClaimPending(t *testing.T) {
 				assert.Empty(t, msgs)
 			})
 		})
+
+		t.Run("id の昇順に、保存した値をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				p := emitParams()
+				p.Headers = []byte(`{"traceparent":"00-x"}`)
+				first := insertRow(ctx, t, s, p)
+				second := insertRow(ctx, t, s, emitParams())
+				execSQL(ctx, t, s, "UPDATE outbox SET created_at = '2001-01-01', attempts = 3 WHERE id = $1", second.ID)
+				second = readRow(ctx, t, s, second.MessageID)
+
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{first.pendingMessage(), second.pendingMessage()}, msgs)
+			})
+		})
+		t.Run("limit が 0 なら、nil でない空の並びを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, emitParams())
+
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 0)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{}, msgs)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 0)
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "ClaimPendingOutbox", Status: "success"}}, queries)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -173,6 +439,63 @@ func Test_store_ClaimPending(t *testing.T) {
 			_, err := s.ClaimPending(canceledContext(t), outboxbndry.ChannelHTTP, 10)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
+
+		t.Run("limit が負なら、全件を返さずエラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, -1)
+				assertInvalidLimit(t, err)
+				assert.Nil(t, msgs)
+			})
+		})
+	})
+}
+
+// Test_store_Insert_withSequence は、採番と outbox 行が 1 つの tx に入り、一緒に確定・取り消しされることを確かめます。
+// savepoint の中で書いた行の xmin は、tx の番号と一致しません。
+//
+//nolint:paralleltest // committed fixture が並列テストの全体空アサートと衝突するため非並列
+func Test_store_Insert_withSequence(t *testing.T) {
+	const streamID = "stream-insert-with-sequence"
+	testDB := testkit.NewTestDB(t)
+	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	allocator := realtime.NewSequenceAllocator(testDB, observability.NewNoopTracerFactory(t))
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	txm := driver.NewTransactionManager(testDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	t.Cleanup(func() {
+		execSQL(context.Background(), t, s, "DELETE FROM outbox WHERE ordering_key = $1", streamID)
+		execSQL(context.Background(), t, s, "DELETE FROM realtime_stream_sequences WHERE stream_id = $1", streamID)
+	})
+	count := func(ctx context.Context, condition string) int {
+		var n int
+		require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM outbox WHERE ordering_key = $1`+condition+`)
+			+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1`+condition+`)`, streamID).Scan(&n))
+		return n
+	}
+	write := func(outcome error) error {
+		return txm.Do(context.Background(), func(ctx context.Context) error {
+			sequence, err := allocator.Allocate(ctx, streamID)
+			if err != nil {
+				return err
+			}
+			if _, err := s.Insert(ctx, orderedEmitParams(streamID, int64(sequence))); err != nil {
+				return err
+			}
+			assert.Equal(t, 2, count(ctx, " AND xmin = pg_current_xact_id()::xid"))
+			return outcome
+		})
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("取り消すとどちらも残らず、確定するとどちらも残る", func(t *testing.T) {
+			require.ErrorIs(t, write(errRollbackForTest), errRollbackForTest)
+			assert.Zero(t, count(context.Background(), ""))
+
+			require.NoError(t, write(nil))
+			assert.Equal(t, 2, count(context.Background(), ""))
+		})
 	})
 }
 
@@ -182,7 +505,7 @@ func Test_store_ClaimPending(t *testing.T) {
 //
 // testkit の WithinTx は txLock で全 tx を直列化するため、この並行排他は構造的に再現できません。
 // そこで idempotency 側の並行テストと同様に driver.NewTransactionManager を直接使い 2 tx を並行走行させます。
-// SKIP LOCKED は両 tx から見える committed 行を必要とするため、本テストのみ非並列にし
+// SKIP LOCKED は両 tx から見える committed 行を必要とするため、本テストは非並列にし
 // （他テストの「pending が空」アサートと committed 行が衝突しないよう sequential フェーズで完結させる）、
 // 専用 aggregate_id の行を投入・後始末します。
 //
@@ -199,10 +522,7 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 
 	// 後始末: 本テストが commit した専用行を必ず削除する（sequential フェーズ内で完結させる）。
 	t.Cleanup(func() {
-		_ = txm.Do(context.Background(), func(ctx context.Context) error {
-			_, err := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM outbox WHERE aggregate_id = $1", aggregateID)
-			return err
-		})
+		execSQL(context.Background(), t, s, "DELETE FROM outbox WHERE aggregate_id = $1", aggregateID)
 	})
 
 	// 2 件の pending 行を commit し、両 tx から見えるようにする。
@@ -218,7 +538,7 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 	}))
 
 	// 全 skip: 保持側が 2 行すべてをロックする間、競合側は 0 行（すべて skip される）。
-	assertSkipLockedContention(t, txm.Do, s, 10, 2, 0)
+	assertSkipLockedContention(t, txm.Do, s, 10, 2, 10, 0)
 
 	// release 後は行が pending へ戻り、新規 tx から再 claim できる（ロック解放後は取得可能）。
 	// SELECT のみのため rollback で pending のまま残し、次の部分 skip フェーズで再利用する。
@@ -232,64 +552,69 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 	})
 	require.ErrorIs(t, reclaimErr, errRollbackForTest)
 
-	// 部分 skip: 保持側が 1 行だけロックし、競合側は残り 1 行を取得できる（ロック済のみ skip）。
-	assertSkipLockedContention(t, txm.Do, s, 1, 1, 1)
+	// 部分 skip: 保持側が 1 行だけロックし、競合側は上限が 1 でも残り 1 行を取得できる
+	// （ロック済の行は、競合側の上限に数えない）。
+	assertSkipLockedContention(t, txm.Do, s, 1, 1, 1, 1)
+
+	// 順序の先頭がロック中: 競合側は、skip した先頭の後続を追い越して取得しない。
+	require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
+		for sequence := range int64(2) {
+			ordered := orderedEmitParams(aggregateID, sequence)
+			ordered.AggregateID, ordered.Channel = aggregateID, outboxbndry.ChannelHTTP
+			if _, err := s.Insert(ctx, ordered); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	assertSkipLockedContention(t, txm.Do, s, 10, 3, 10, 0)
 }
 
-// assertSkipLockedContention は、保持側 tx が holderLimit 件をロックして保持する間に競合側 tx を走らせ、
-// 保持側が wantHolder 件・競合側が wantContender 件を claim することを検証します（SKIP LOCKED の排他/部分 skip）。
-// 保持側は行を残さないよう最後に rollback します。do は TransactionManager.Do を渡します。
+// assertSkipLockedContention は、保持側 tx が holderLimit 件をロックしている間に別の tx で contenderLimit 件まで claim し、
+// 保持側が wantHolder 件・競合側が保持側と重ならない wantContender 件を得ることを検証します（SKIP LOCKED の排他/部分 skip）。
+// 競合側は、保持側の claim の直後と、保持側が published へ更新した後の 2 度走らせます。
+// 保持側は最後に rollback するので、行は pending のまま残ります。do は TransactionManager.Do を渡します。
 func assertSkipLockedContention(
 	t *testing.T,
 	do func(context.Context, func(context.Context) error) error,
 	s *store,
 	holderLimit int32,
-	wantHolder, wantContender int,
+	wantHolder int,
+	contenderLimit int32,
+	wantContender int,
 ) {
 	t.Helper()
 
-	holderClaimed := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
-	var once sync.Once
-	rel := func() { once.Do(func() { close(release) }) }
-	t.Cleanup(rel) // 失敗時も保持側 goroutine をリークさせない
-
-	go func() {
-		holderDone <- do(context.Background(), func(ctx context.Context) error {
-			claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, holderLimit)
+	contend := func(held []outboxbndry.PendingMessage) error {
+		return do(base, func(ctx context.Context) error {
+			claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, contenderLimit)
 			if err != nil {
 				return err
 			}
-			if len(claimed) != wantHolder {
-				return xerrors.New(fmt.Sprintf("holder: expected to claim %d rows, got %d", wantHolder, len(claimed)))
+			assert.Len(t, claimed, wantContender, "SKIP LOCKED: ロック済行は skip し、未ロック行のみ取得する")
+			for _, m := range claimed {
+				assert.NotContains(t, held, m)
 			}
-			close(holderClaimed)
-			<-release
-			return errRollbackForTest
+			return nil
 		})
-	}()
-
-	select {
-	case <-holderClaimed:
-	case err := <-holderDone:
-		require.NoError(t, err, "保持側 tx が claim 前に失敗した")
-		return
 	}
 
-	contenderErr := do(context.Background(), func(ctx context.Context) error {
-		claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
-		if err != nil {
-			return err
-		}
-		assert.Len(t, claimed, wantContender, "SKIP LOCKED: ロック済行は skip し、未ロック行のみ取得する")
-		return nil
-	})
-	require.NoError(t, contenderErr)
+	err := do(base, func(ctx context.Context) error {
+		held, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, holderLimit)
+		require.NoError(t, err)
+		require.Len(t, held, wantHolder)
+		require.NoError(t, contend(held))
 
-	rel()
-	require.ErrorIs(t, <-holderDone, errRollbackForTest)
+		for _, m := range held {
+			require.NoError(t, s.MarkPublished(ctx, m.ID))
+		}
+		require.NoError(t, contend(held))
+		return errRollbackForTest
+	})
+	require.ErrorIs(t, err, errRollbackForTest)
 }
 
 func Test_store_MarkPublished(t *testing.T) {
@@ -316,6 +641,46 @@ func Test_store_MarkPublished(t *testing.T) {
 				require.NoError(t, err)
 				assert.Empty(t, after)
 			})
+		})
+
+		t.Run("対象の行の status と published_at だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertFailed(ctx, t, s)
+				other := insertRow(ctx, t, s, emitParams())
+
+				require.NoError(t, s.MarkPublished(ctx, want.ID))
+
+				now := txNow(ctx, t, s)
+				want.Status, want.PublishedAt = "published", &now
+				assert.Equal(t, want, readRow(ctx, t, s, want.MessageID))
+				assert.Equal(t, other, readRow(ctx, t, s, other.MessageID))
+			})
+		})
+		t.Run("published の行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertUnchangedBy(ctx, t, s, "published", func(id int64) error { return s.MarkPublished(ctx, id) })
+			})
+		})
+
+		t.Run("dead の行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertUnchangedBy(ctx, t, s, "dead", func(id int64) error { return s.MarkPublished(ctx, id) })
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				return s.MarkPublished(ctx, 1<<60)
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "MarkOutboxPublished", Status: "success"}}, queries)
 		})
 	})
 
@@ -382,6 +747,49 @@ func Test_store_MarkFailed(t *testing.T) {
 				require.NoError(t, s.MarkFailed(ctx, 1<<60, "boom", time.Now()))
 			})
 		})
+
+		t.Run("対象の行の attempts・last_error・next_attempt_at だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertRow(ctx, t, s, emitParams())
+				other := insertRow(ctx, t, s, emitParams())
+				lastErr, nextAttemptAt := "boom", time.Date(2030, time.January, 2, 3, 4, 5, 678000, time.UTC)
+
+				require.NoError(t, s.MarkFailed(ctx, want.ID, "first", nextAttemptAt))
+				require.NoError(t, s.MarkFailed(ctx, want.ID, lastErr, nextAttemptAt))
+
+				got := readRow(ctx, t, s, want.MessageID)
+				assert.True(t, nextAttemptAt.Equal(got.NextAttemptAt))
+				want.Attempts, want.LastError, want.NextAttemptAt = 2, &lastErr, got.NextAttemptAt
+				assert.Equal(t, want, got)
+				assert.Equal(t, other, readRow(ctx, t, s, other.MessageID))
+			})
+		})
+		t.Run("published の行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertUnchangedBy(ctx, t, s, "published", func(id int64) error { return s.MarkFailed(ctx, id, "boom", time.Now()) })
+			})
+		})
+
+		t.Run("dead の行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertUnchangedBy(ctx, t, s, "dead", func(id int64) error { return s.MarkFailed(ctx, id, "boom", time.Now()) })
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				return s.MarkFailed(ctx, 1<<60, "boom", time.Now())
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "MarkOutboxFailed", Status: "success"}}, queries)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -420,6 +828,37 @@ func Test_store_MarkDead(t *testing.T) {
 				require.NoError(t, err)
 				assert.Empty(t, none)
 			})
+		})
+
+		t.Run("対象の行の status だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertFailed(ctx, t, s)
+				other := insertRow(ctx, t, s, emitParams())
+
+				require.NoError(t, s.MarkDead(ctx, want.ID))
+
+				want.Status = "dead"
+				assert.Equal(t, want, readRow(ctx, t, s, want.MessageID))
+				assert.Equal(t, other, readRow(ctx, t, s, other.MessageID))
+			})
+		})
+		t.Run("published の行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertUnchangedBy(ctx, t, s, "published", func(id int64) error { return s.MarkDead(ctx, id) })
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				return s.MarkDead(ctx, 1<<60)
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "MarkOutboxDead", Status: "success"}}, queries)
 		})
 	})
 
@@ -517,6 +956,58 @@ func Test_store_ReplayDead(t *testing.T) {
 				assert.NotEqual(t, otherMsgID, back[0].MessageID)
 			})
 		})
+
+		t.Run("attempts と last_error を初めに戻し、message_id は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := insertRow(ctx, t, s, emitParams())
+				require.NoError(t, s.MarkFailed(ctx, want.ID, "boom", time.Now().Add(time.Hour)))
+				require.NoError(t, s.MarkDead(ctx, want.ID))
+
+				affected, err := s.ReplayDead(ctx, &want.MessageID)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), affected)
+				assert.Equal(t, want, readRow(ctx, t, s, want.MessageID))
+			})
+		})
+		t.Run("dead でない行を指定しても変えず、0 件を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				pending := insertRow(ctx, t, s, emitParams())
+				require.NoError(t, s.MarkFailed(ctx, pending.ID, "boom", time.Now()))
+				before := readRow(ctx, t, s, pending.MessageID)
+
+				affected, err := s.ReplayDead(ctx, &pending.MessageID)
+				require.NoError(t, err)
+				assert.Zero(t, affected)
+				assert.Equal(t, before, readRow(ctx, t, s, pending.MessageID))
+			})
+		})
+		t.Run("ゼロ値の message_id を、全件の指定として扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				row := insertRow(ctx, t, s, emitParams())
+				require.NoError(t, s.MarkDead(ctx, row.ID))
+
+				affected, err := s.ReplayDead(ctx, &uuid.UUID{})
+				require.NoError(t, err)
+				assert.Zero(t, affected)
+				assert.Equal(t, "dead", readRow(ctx, t, s, row.MessageID).Status)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.ReplayDead(ctx, &uuid.UUID{})
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "ReplayDeadOutbox", Status: "success"}}, queries)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -573,6 +1064,58 @@ func Test_store_DeletePublished(t *testing.T) {
 				assert.Equal(t, int64(0), deleted)
 			})
 		})
+
+		t.Run("published_at の古い順に limit 件まで消し、期限と同じ時刻の行は残す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				cutoff := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+				newer := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
+				older := insertPublished(ctx, t, s, cutoff.Add(-2*time.Hour))
+				atCutoff := insertPublished(ctx, t, s, cutoff)
+				ids := []uuid.UUID{newer, older, atCutoff}
+
+				deleted, err := s.DeletePublished(ctx, cutoff, 0)
+				require.NoError(t, err)
+				assert.Zero(t, deleted)
+
+				deleted, err = s.DeletePublished(ctx, cutoff, 1)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), deleted)
+				assert.ElementsMatch(t, []uuid.UUID{newer, atCutoff}, remaining(ctx, t, s, ids))
+
+				deleted, err = s.DeletePublished(ctx, cutoff, 10)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), deleted)
+				assert.Equal(t, []uuid.UUID{atCutoff}, remaining(ctx, t, s, ids))
+			})
+		})
+		t.Run("published でない行は、published_at が古くても消さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				cutoff := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+				pending := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
+				dead := insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
+				execSQL(ctx, t, s, "UPDATE outbox SET status = 'pending' WHERE message_id = $1", pending)
+				execSQL(ctx, t, s, "UPDATE outbox SET status = 'dead' WHERE message_id = $1", dead)
+
+				deleted, err := s.DeletePublished(ctx, cutoff, 10)
+				require.NoError(t, err)
+				assert.Zero(t, deleted)
+				assert.ElementsMatch(t, []uuid.UUID{pending, dead}, remaining(ctx, t, s, []uuid.UUID{pending, dead}))
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.DeletePublished(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), 1)
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "DeletePublishedOutbox", Status: "success"}}, queries)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -583,6 +1126,19 @@ func Test_store_DeletePublished(t *testing.T) {
 
 			_, err := s.DeletePublished(canceledContext(t), time.Now(), 1)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("limit が負なら、全件を消さずエラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
+				insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
+
+				deleted, err := s.DeletePublished(ctx, cutoff, -1)
+				assertInvalidLimit(t, err)
+				assert.Zero(t, deleted)
+			})
 		})
 	})
 }
@@ -612,6 +1168,35 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 				assert.True(t, ok)
 				assert.False(t, createdAt.IsZero())
 			})
+		})
+
+		t.Run("作成時刻の順と違っても、id が最小の pending の行の作成時刻を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-oldest-other-channel", 1))
+				published := insertRow(ctx, t, s, emitParams())
+				require.NoError(t, s.MarkPublished(ctx, published.ID))
+				first := insertRow(ctx, t, s, emitParams())
+				second := insertRow(ctx, t, s, emitParams())
+				execSQL(ctx, t, s, "UPDATE outbox SET created_at = '2002-01-01', next_attempt_at = '2100-01-01' WHERE id = $1", first.ID)
+				execSQL(ctx, t, s, "UPDATE outbox SET created_at = '2001-01-01' WHERE id = $1", second.ID)
+
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				assert.Equal(t, readRow(ctx, t, s, first.MessageID).CreatedAt, createdAt)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, _, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "OldestPendingOutbox", Status: "success"}}, queries)
 		})
 	})
 
@@ -746,6 +1331,23 @@ func Test_store_ClaimPending_channelIsolation(t *testing.T) {
 				assert.Equal(t, httpMsg, claimed[0].MessageID)
 			})
 		})
+
+		t.Run("両方のチャネルに pending の行があっても、指定したチャネルの行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				realtimeRow := insertRow(ctx, t, s, orderedEmitParams("stream-both-pending", 1))
+				httpRow := insertRow(ctx, t, s, emitParams())
+
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{httpRow.pendingMessage()}, msgs)
+
+				msgs, err = s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{realtimeRow.pendingMessage()}, msgs)
+			})
+		})
 	})
 }
 
@@ -796,6 +1398,74 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.Equal(t, int64(0), count)
+			})
+		})
+
+		t.Run("先頭が pending なら、後ろの行が dead でも数えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-count-tail-dead", 1))
+				tail := insertRow(ctx, t, s, orderedEmitParams("stream-count-tail-dead", 2))
+				require.NoError(t, s.MarkDead(ctx, tail.ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Zero(t, count)
+			})
+		})
+
+		t.Run("1 つの文を決まった名前で送る", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				return err
+			})
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "CountBlockedStreamsOutbox", Status: "success"}}, queries)
+		})
+
+		t.Run("published の行を飛ばして、次の dead を先頭とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				published := insertRow(ctx, t, s, orderedEmitParams("stream-count-published", 1))
+				dead := insertRow(ctx, t, s, orderedEmitParams("stream-count-published", 2))
+				require.NoError(t, s.MarkPublished(ctx, published.ID))
+				require.NoError(t, s.MarkDead(ctx, dead.ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), count)
+			})
+		})
+		t.Run("先頭は、id ではなく ordering_sequence の順で決める", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				dead := insertRow(ctx, t, s, orderedEmitParams("stream-count-order", 2))
+				insertRow(ctx, t, s, orderedEmitParams("stream-count-order", 1))
+				require.NoError(t, s.MarkDead(ctx, dead.ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Equal(t, int64(0), count)
+			})
+		})
+		t.Run("指定したチャネルの、止まったストリームをすべて数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				for _, key := range []string{"stream-count-first", "stream-count-second"} {
+					require.NoError(t, s.MarkDead(ctx, insertRow(ctx, t, s, orderedEmitParams(key, 1)).ID))
+				}
+				other := orderedEmitParams("stream-count-other-channel", 1)
+				other.Channel = outboxbndry.ChannelHTTP
+				require.NoError(t, s.MarkDead(ctx, insertRow(ctx, t, s, other).ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Equal(t, int64(2), count)
 			})
 		})
 	})

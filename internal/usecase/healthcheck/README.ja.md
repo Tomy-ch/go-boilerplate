@@ -37,8 +37,7 @@
 `CheckDBHealth(ctx) (DBHealth, error)` を持ち、`DBHealth` は `Ready`・
 `RespondedAt`・`Latency` を報告します。具体的な実装は
 `internal/infrastructure/rdb/system_cqrs/healthcheck/` にあり、軽量な
-`SELECT 1` による liveness probe を実行します
-（`database/dml/system_cqrs/health_check/`）。
+`SELECT 1` による liveness probe を実行します。
 
 ## レイアウト
 
@@ -48,4 +47,3 @@
 | DB probe 境界 | `internal/usecase/healthcheck/query/`（`DBSystemCqrs`） |
 | clock 境界 | `internal/usecase/boundary/clock/`（`Clock`） |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/healthcheck/` |
-| sqlc DML | `database/dml/system_cqrs/health_check/` |

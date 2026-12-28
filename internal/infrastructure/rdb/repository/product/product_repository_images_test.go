@@ -7,8 +7,8 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainproduct "go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
@@ -53,9 +53,9 @@ func newImage(t *testing.T, salt, path string, displaySort int) domainproduct.Im
 }
 
 // productsRow は、ドメインへの変換元となる商品行を構築します。
-func productsRow(t *testing.T, id uuid.UUID) gen.Products {
+func productsRow(t *testing.T, id uuid.UUID) model.Product {
 	t.Helper()
-	return gen.Products{
+	return model.Product{
 		ID:          id,
 		Name:        "画像付き商品",
 		Price:       decimal.FromInt(1999),
@@ -82,6 +82,34 @@ func countProductImages(ctx context.Context, t *testing.T, db driver.DBTX, id uu
 	require.NoError(t, err)
 
 	return live, deleted
+}
+
+// imageRowsJSON は、指定した商品の画像の行を、論理削除されたものも含めて、ID ごとに全部の列の JSON で返します。
+func imageRowsJSON(ctx context.Context, t *testing.T, db driver.DBTX, productIDs ...uuid.UUID) map[uuid.UUID]string {
+	t.Helper()
+
+	rows, err := db.Query(ctx, "SELECT id, to_jsonb(i)::text FROM product_images AS i WHERE product_id = ANY($1)", productIDs)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	out := map[uuid.UUID]string{}
+	for rows.Next() {
+		var id uuid.UUID
+		var row string
+		require.NoError(t, rows.Scan(&id, &row))
+		out[id] = row
+	}
+	require.NoError(t, rows.Err())
+
+	return out
+}
+
+func displaySorts(images []domainproduct.Image) []int {
+	out := make([]int, len(images))
+	for i, img := range images {
+		out[i] = img.DisplaySort()
+	}
+	return out
 }
 
 func Test_repository_findImagesByProductIDs(t *testing.T) {
@@ -136,6 +164,35 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 			})
 		})
 
+		t.Run("複数の商品の画像を、商品ごとに表示順の昇順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				idA := uuidtestkit.NewTestFromSalt(t, "find_images_order_a")
+				idB := uuidtestkit.NewTestFromSalt(t, "find_images_order_b")
+				drv := driver.New(ctx, testDB)
+				for _, id := range []uuid.UUID{idA, idB} {
+					require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, nil)))
+				}
+				for _, displaySort := range []int{3, 1, 2} {
+					for _, id := range []uuid.UUID{idA, idB} {
+						_, err := drv.Exec(ctx,
+							"INSERT INTO product_images (id, product_id, image_path, display_sort) "+
+								"VALUES (gen_random_uuid(), $1, 'products/a.png', $2)",
+							id, displaySort)
+						require.NoError(t, err)
+					}
+				}
+
+				got, err := repo.findImagesByProductIDs(ctx, []uuid.UUID{idB, idA})
+
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idA]))
+				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idB]))
+			})
+		})
+
 		t.Run("論理削除された画像は返さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -145,8 +202,7 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 					newImage(t, "find_images_deleted", "products/old.png", 1),
 				})
 				require.NoError(t, repo.Create(ctx, entity))
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, nil)))
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, nil)))
 
 				got, err := repo.findImagesByProductIDs(ctx, []uuid.UUID{id})
 
@@ -203,8 +259,7 @@ func Test_repository_syncImages(t *testing.T) {
 					newImage(t, "sync_before", "products/before.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "sync_after", "products/after.png", 1),
 				})))
 
@@ -213,7 +268,6 @@ func Test_repository_syncImages(t *testing.T) {
 				require.Len(t, got.Images(), 1)
 				assert.Equal(t, "products/after.png", got.Images()[0].ImagePath())
 
-				// 外れた行は消えず、論理削除として残る（差し替え履歴）。
 				live, deleted := countProductImages(ctx, t, driver.New(ctx, testDB), id)
 				assert.Equal(t, 1, live)
 				assert.Equal(t, 1, deleted)
@@ -229,8 +283,7 @@ func Test_repository_syncImages(t *testing.T) {
 					newImage(t, "sync_clear", "products/clear.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, nil)))
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, nil)))
 
 				got, err := repo.FindByID(ctx, id)
 				require.NoError(t, err)
@@ -251,8 +304,7 @@ func Test_repository_syncImages(t *testing.T) {
 				loaded, err := repo.FindByID(ctx, id)
 				require.NoError(t, err)
 
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, loaded))
+				require.NoError(t, repo.syncImages(ctx, loaded))
 
 				live, deleted := countProductImages(ctx, t, driver.New(ctx, testDB), id)
 				assert.Equal(t, 2, live)
@@ -275,8 +327,7 @@ func Test_repository_syncImages(t *testing.T) {
 					newImage(t, "sync_multi_before", "products/before.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "sync_multi_a", "products/a.png", 1),
 					newImage(t, "sync_multi_b", "products/b.png", 2),
 					newImage(t, "sync_multi_c", "products/c.png", 3),
@@ -294,22 +345,63 @@ func Test_repository_syncImages(t *testing.T) {
 			})
 		})
 
+		t.Run("外した画像の 2 つの日時だけを同じ時刻にし、残す画像・前に外した画像・別の商品の画像は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := uuidtestkit.NewTestFromSalt(t, "sync_images_untouched_product")
+				otherID := uuidtestkit.NewTestFromSalt(t, "sync_images_untouched_other")
+				kept := newImage(t, "sync_untouched_kept", "products/kept.png", 1)
+				removed := newImage(t, "sync_untouched_removed", "products/removed.png", 2)
+				past := newImage(t, "sync_untouched_past", "products/past.png", 3)
+				other := newImage(t, "sync_untouched_other_image", "products/other.png", 1)
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{kept, removed, past})))
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, otherID, []domainproduct.Image{other})))
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{kept, removed})))
+				// tx の中では NOW() が変わらないので、書き込みを見分けられるように日時を過去へ動かす。
+				_, err := drv.Exec(ctx,
+					"UPDATE product_images SET created_at = $1, updated_at = $1, "+
+						"deleted_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz END "+
+						"WHERE product_id = $2 OR product_id = $3",
+					testCreatedAt, id, otherID)
+				require.NoError(t, err)
+				before := imageRowsJSON(ctx, t, drv, id, otherID)
+
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					kept, newImage(t, "sync_untouched_new", "products/new.png", 2),
+				})))
+
+				after := imageRowsJSON(ctx, t, drv, id, otherID)
+				require.Len(t, after, 5)
+				assert.JSONEq(t, before[kept.ID()], after[kept.ID()])
+				assert.JSONEq(t, before[past.ID()], after[past.ID()])
+				assert.JSONEq(t, before[other.ID()], after[other.ID()])
+
+				var sameTime, restKept bool
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT deleted_at = NOW() AND updated_at = NOW(), "+
+						"created_at = $2 AND product_id = $3 AND image_path = 'products/removed.png' AND display_sort = 2 "+
+						"FROM product_images WHERE id = $1",
+					removed.ID(), testCreatedAt, id).Scan(&sameTime, &restKept))
+				assert.True(t, sameTime)
+				assert.True(t, restKept)
+			})
+		})
+
 		t.Run("同じ表示順へ差し替えても部分UNIQUEに衝突しない", func(t *testing.T) {
 			t.Parallel()
 
-			// 論理削除行を残したまま同じ (product_id, display_sort) を入れ直すのが差し替えの通常経路なので、
-			// ここが衝突すると 2 回目以降の差し替えが一切できなくなる。
 			txm.WithinTx(func(ctx context.Context) {
 				id := uuidtestkit.NewTestFromSalt(t, "sync_images_same_display_sort_product")
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "same_display_sort_1", "products/first.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "same_display_sort_2", "products/second.png", 1),
 				})))
-				require.NoError(t, repo.syncImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "same_display_sort_3", "products/third.png", 1),
 				})))
 
@@ -336,8 +428,7 @@ func Test_repository_syncImages(t *testing.T) {
 					newImage(t, "sync_steal_kept", "products/kept.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				err := repo.syncImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				err := repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "sync_steal_kept", "products/kept.png", 2),
 					newImage(t, "sync_steal_new", "products/new.png", 1),
 				}))
@@ -352,8 +443,7 @@ func Test_repository_syncImages(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 
-			db := gen.New(driver.New(ctx, repo.db))
-			err := repo.syncImages(ctx, db, newProductWithImages(t, uuidtestkit.NewTestFromSalt(t, "canceled"), nil))
+			err := repo.syncImages(ctx, newProductWithImages(t, uuidtestkit.NewTestFromSalt(t, "canceled"), nil))
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
@@ -381,9 +471,25 @@ func Test_repository_insertImages(t *testing.T) {
 					newImage(t, "duplicate_1", "products/first.png", 1),
 				})))
 
-				db := gen.New(driver.New(ctx, repo.db))
-				err := repo.insertImages(ctx, db, newProductWithImages(t, id, []domainproduct.Image{
+				err := repo.insertImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					newImage(t, "duplicate_2", "products/second.png", 1),
+				}))
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+			})
+		})
+
+		t.Run("画像のIDが登録済みの画像と重なる場合は衝突として返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "insert_images_same_id_product")
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					newImage(t, "insert_images_same_id", "products/first.png", 1),
+				})))
+
+				err := repo.insertImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					newImage(t, "insert_images_same_id", "products/second.png", 2),
 				}))
 
 				require.ErrorIs(t, err, apperror.ErrConflict)
@@ -422,9 +528,9 @@ func Test_repository_buildProducts(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				invalid := productRow{
-					p:            productsRow(t, uuidtestkit.NewTestFromSalt(t, "build_products_invalid")),
-					statusName:   "", // status 名が空だと rowToProduct が検証失敗する
-					categoryName: "電子機器",
+					Product:      productsRow(t, uuidtestkit.NewTestFromSalt(t, "build_products_invalid")),
+					StatusName:   "", // status 名が空だと rowToProduct が検証失敗する
+					CategoryName: "電子機器",
 				}
 
 				got, err := repo.buildProducts(ctx, []productRow{invalid})
@@ -436,7 +542,7 @@ func Test_repository_buildProducts(t *testing.T) {
 	})
 }
 
-func Test_repository_buildProduct(t *testing.T) {
+func Test_repository_buildSingle(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
@@ -446,27 +552,158 @@ func Test_repository_buildProduct(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("単一の行を画像込みのエンティティへ変換する", func(t *testing.T) {
+		t.Run("行を画像込みのエンティティへ変換する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				id := uuidtestkit.NewTestFromSalt(t, "build_product_single")
+				id := uuidtestkit.NewTestFromSalt(t, "build_single")
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
-					newImage(t, "build_product_image", "products/single.png", 1),
+					newImage(t, "build_single_image", "products/single.png", 1),
 				})))
 
-				row := productRow{
-					p:            productsRow(t, id),
-					statusName:   "在庫あり",
-					categoryName: "電子機器",
-				}
-
-				got, err := repo.buildProduct(ctx, row)
+				got, err := repo.buildSingle(ctx, []productRow{
+					{Product: productsRow(t, id), StatusName: "在庫あり", CategoryName: "電子機器"},
+				})
 
 				require.NoError(t, err)
+				assert.Equal(t, id, got.ID())
 				require.Len(t, got.Images(), 1)
 				assert.Equal(t, "products/single.png", got.Images()[0].ImagePath())
 			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行が無い場合はErrNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := repo.buildSingle(t.Context(), nil)
+
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrNotFound)
+		})
+
+		t.Run("変換に失敗した場合はErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				got, err := repo.buildSingle(ctx, []productRow{
+					{Product: productsRow(t, uuidtestkit.NewTestFromSalt(t, "build_single_invalid")), CategoryName: "電子機器"},
+				})
+
+				assert.Nil(t, got)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+			})
+		})
+	})
+}
+
+func Test_repository_removeImagesExcept(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残す画像と別の商品の画像には触れず、ほかの画像だけを論理削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "remove_images_target")
+				otherID := uuidtestkit.NewTestFromSalt(t, "remove_images_other")
+				kept := newImage(t, "remove_images_kept", "products/kept.png", 1)
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					kept, newImage(t, "remove_images_removed", "products/removed.png", 2),
+				})))
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, otherID, []domainproduct.Image{
+					newImage(t, "remove_images_other_image", "products/other.png", 1),
+				})))
+
+				require.NoError(t, repo.removeImagesExcept(ctx, id, []*model.ProductImage{{ID: kept.ID()}}))
+
+				got, err := repo.findImagesByProductIDs(ctx, []uuid.UUID{id, otherID})
+				require.NoError(t, err)
+				require.Len(t, got[id], 1)
+				assert.Equal(t, kept.ID(), got[id][0].ID())
+				assert.Len(t, got[otherID], 1)
+			})
+		})
+
+		t.Run("残す画像が無い場合、その商品の生存している画像だけをすべて論理削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "remove_all_images_target")
+				otherID := uuidtestkit.NewTestFromSalt(t, "remove_all_images_other")
+				live := newImage(t, "remove_all_images_1", "products/a.png", 1)
+				past := newImage(t, "remove_all_images_2", "products/b.png", 2)
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					live, past,
+				})))
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, otherID, []domainproduct.Image{
+					newImage(t, "remove_all_images_other_image", "products/other.png", 1),
+				})))
+
+				drv := driver.New(ctx, testDB)
+				_, err := drv.Exec(ctx, "UPDATE product_images SET deleted_at = $1, updated_at = $1 WHERE id = $2", testCreatedAt, past.ID())
+				require.NoError(t, err)
+				before := imageRowsJSON(ctx, t, drv, id, otherID)
+
+				require.NoError(t, repo.removeImagesExcept(ctx, id, nil))
+
+				liveCount, deletedCount := countProductImages(ctx, t, drv, id)
+				assert.Equal(t, 0, liveCount)
+				assert.Equal(t, 2, deletedCount)
+				liveCount, deletedCount = countProductImages(ctx, t, drv, otherID)
+				assert.Equal(t, 1, liveCount)
+				assert.Equal(t, 0, deletedCount)
+				assert.JSONEq(t, before[past.ID()], imageRowsJSON(ctx, t, drv, id)[past.ID()])
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残す画像がある場合も、キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			err := repo.removeImagesExcept(ctx, uuidtestkit.NewTestFromSalt(t, "canceled"),
+				[]*model.ProductImage{{ID: uuidtestkit.NewTestFromSalt(t, "canceled_image")}})
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+func Test_toImageRows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("画像ごとに、商品のIDを付けた行を同じ順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := uuidtestkit.NewTestFromSalt(t, "image_rows")
+			first := newImage(t, "image_rows_1", "products/a.png", 1)
+			second := newImage(t, "image_rows_2", "products/b.png", 2)
+
+			got, err := toImageRows(newProductWithImages(t, id, []domainproduct.Image{first, second}))
+
+			require.NoError(t, err)
+			assert.Equal(t, []*model.ProductImage{
+				{ID: first.ID(), ProductID: id, ImagePath: "products/a.png", DisplaySort: 1},
+				{ID: second.ID(), ProductID: id, ImagePath: "products/b.png", DisplaySort: 2},
+			}, got)
 		})
 	})
 }

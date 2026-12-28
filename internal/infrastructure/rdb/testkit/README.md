@@ -100,6 +100,44 @@ It returns an error when the waiter finishes without blocking, or does not start
 Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
 full deadline.
 
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement except
+`BEGIN`, `COMMIT` and `ROLLBACK`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
+metrics record. A statement without a `query_name` is named `unknown`, and that
+includes the ones the test itself sends. Use it to check which statements a method sends, and that one is not sent after another fails.
+
+`observe` runs before the method gets the statement's result, so a test can cancel the context between two statements.
+`edits` changes the configuration, for example to limit the pool to one connection. `WithinTx` uses the shared
+connections, so begin transactions with `driver.NewTransactionManager` on the returned driver. When statements run at the
+same time, `observe` is called from several goroutines: synchronize it, and do not rely on the order.
+
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+For a test that must commit. `NewIsolatedSchema` creates a schema with empty copies of the listed `public` tables and drops
+it when the test ends, so committed rows never reach the shared tables. `Open` returns a `DatabaseDriver` with its own
+connections that see only that schema; call it again for a separate connection that checks the committed rows.
+
+- Constraints keep their names. Foreign keys are copied only between the listed tables, so a reference to a table outside the
+  list is not checked. Triggers are not copied.
+- Only the search path keeps statements in the schema. SQL that names `public` still
+  reaches the shared tables. A copied `serial` default advances the sequence of the original table; an `IDENTITY` column gets its
+  own sequence.
+- It takes the lock of `HoldSuiteSerialization` both to create and to drop the schema. Call it before `HoldSuiteSerialization`
+  and outside `WithinTx`, and do not hold that lock in a parent test. Otherwise it waits for that lock until its deadline.
+- `observe` gets the statements, `BEGIN`, `COMMIT` and `ROLLBACK` included, with the PID of the connection that ran it. Use the
+  PID to check that a statement did not leave its transaction. The rules for `observe` and `edits` in `NewObservedTestDB` apply.
+- Begin transactions with `driver.NewTransactionManager` on the returned driver. Use `WithinTx` whenever a rollback is enough.
+
 ## Transaction Execution
 
 ### TransactionRunner

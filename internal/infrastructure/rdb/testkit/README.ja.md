@@ -100,6 +100,44 @@ func WaitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int,
 `waiterEnd` は、失敗したときも含めて、待つ側が終わるときに閉じてください。閉じないと、ロックを持つ側が
 期限いっぱいまで待ちます。
 
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+専用の接続を持つ `DatabaseDriver` を作り、`BEGIN`・`COMMIT`・`ROLLBACK` を除く文が終わるたびに、終わった順に `observe` を呼びます。
+`ObservedQuery` は、クエリの計測が記録する名前・結果・エラーの分類を持ちます。`query_name` の
+無い文の名前は `unknown` で、試験が自分で送った文も含みます。メソッドがどの文を送るか、ある文が
+失敗したあとに次の文を送らないかを確かめるときに使います。
+
+`observe` は、メソッドが文の結果を受け取る前に動くので、2 つの文の間でコンテキストを取り消せます。`edits` は設定を
+変えます。たとえば、接続を 1 本に絞れます。`WithinTx` は共有の接続を使うので、トランザクションは、返された driver に
+`driver.NewTransactionManager` を使って始めてください。文を並行して実行すると、`observe` は複数の goroutine から
+呼ばれます。受け取る側で同期し、順序には頼らないでください。
+
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+commit が要る試験のためのものです。`NewIsolatedSchema` は、渡した `public` の表の空の複製を持つスキーマを作り、試験が終わると
+消します。commit した行は、共有の表に届きません。`Open` は、そのスキーマだけが見える専用の接続を持つ `DatabaseDriver` を
+返します。もう一度呼ぶと、確定した行を確かめるための別の接続になります。
+
+- 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
+  トリガーは複製しません。
+- 文をスキーマの中に留めるのは、検索経路だけです。`public` を名指しする SQL は、共有の表に届きます。
+  複製した `serial` の既定値は、元の表のシーケンスを進めます。`IDENTITY` の列には、専用のシーケンスができます。
+- スキーマを作るときも消すときも、`HoldSuiteSerialization` と同じロックを取ります。`HoldSuiteSerialization` より前に、
+  `WithinTx` の外で呼び、親のテストでもこのロックを占有しないでください。守らないと、期限までそのロックを待ちます。
+- `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含む文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
+  外へ出ていないことを、PID で確かめられます。`observe` と `edits` の決まりは、`NewObservedTestDB` と同じです。
+- トランザクションは、返された driver に `driver.NewTransactionManager` を使って始めてください。取り消してよい試験では、
+  `WithinTx` を使ってください。
+
 ## トランザクション実行
 
 ### TransactionRunner
