@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -69,6 +70,15 @@ func dial(t *testing.T, c *Counter) net.Conn {
 	return conn
 }
 
+func ignore([]byte) error { return nil }
+
+func isSleeping(ctx context.Context, db driver.DatabaseDriver, pid int) (bool, error) {
+	var sleeping bool
+	err := db.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')", pid).Scan(&sleeping)
+	return sleeping, err
+}
+
 func requireClosed(t *testing.T, conn net.Conn) {
 	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(waitLimit))
@@ -122,19 +132,33 @@ func TestStart(t *testing.T) {
 
 		t.Run("実行中の文の取り消しを、PostgreSQL へ届ける", func(t *testing.T) {
 			t.Parallel()
-			db := openCounted(t, Start(t))
-			var pid int
-			require.NoError(t, db.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
-			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-			defer cancel()
-
-			_, err := db.Exec(ctx, "SELECT pg_sleep(60)")
-			require.ErrorIs(t, err, context.DeadlineExceeded)
 			direct := testkit.NewTestDB(t)
+			tx, err := openCounted(t, Start(t)).Begin(t.Context())
+			require.NoError(t, err)
+			var pid int
+			require.NoError(t, tx.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
+			ctx, cancel := context.WithCancel(t.Context())
+			ended := make(chan struct{})
+			var execErr error
+			go func() {
+				defer close(ended)
+				_, execErr = tx.Exec(ctx, "SELECT pg_sleep(60)")
+			}()
+			defer func() {
+				cancel()
+				<-ended
+				_ = tx.Rollback(context.WithoutCancel(ctx))
+			}()
 			require.Eventually(t, func() bool {
-				var sleeping bool
-				err := direct.QueryRow(t.Context(),
-					"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')", pid).Scan(&sleeping)
+				sleeping, err := isSleeping(t.Context(), direct, pid)
+				return err == nil && sleeping
+			}, waitLimit, 10*time.Millisecond)
+
+			cancel()
+			<-ended
+			require.ErrorIs(t, execErr, context.Canceled)
+			require.Eventually(t, func() bool {
+				sleeping, err := isSleeping(t.Context(), direct, pid)
 				return err == nil && !sleeping
 			}, waitLimit, 10*time.Millisecond)
 		})
@@ -188,9 +212,9 @@ func TestCounter_Snapshot(t *testing.T) {
 
 			got := c.Snapshot()
 			got.Binds[0] = 9
-			c.count(frontend(t, 'S', ""))
-			assert.Equal(t, 1, got.RoundTrips)
-			assert.Equal(t, Counts{RoundTrips: 2, Binds: []int{3}}, c.Snapshot())
+			require.NoError(t, (&exchange{counter: c}).sent(frontend(t, 'B', bindBody("", "", 0, 4))))
+			assert.Equal(t, []int{9}, got.Binds)
+			assert.Equal(t, Counts{RoundTrips: 1, Binds: []int{3, 4}}, c.Snapshot())
 		})
 	})
 }
@@ -204,7 +228,7 @@ func TestCounter_stop(t *testing.T) {
 		t.Run("開いたままの接続があっても、すべて閉じて終わる", func(t *testing.T) {
 			t.Parallel()
 			c := unstarted(t, "127.0.0.1:0")
-			c.wg.Go(c.accept)
+			c.wg.Go(func() { c.accept(t.Context()) })
 			client := dial(t, c)
 			require.Eventually(t, func() bool {
 				c.mu.Lock()
@@ -229,7 +253,7 @@ func TestCounter_accept(t *testing.T) {
 			c := unstarted(t, "127.0.0.1:0")
 			require.NoError(t, c.listener.Close())
 
-			c.accept()
+			c.accept(t.Context())
 			assert.Empty(t, c.conns)
 		})
 	})
@@ -262,7 +286,7 @@ func TestCounter_relay(t *testing.T) {
 			t.Parallel()
 			c := unstarted(t, "127.0.0.1:0")
 			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(near) })
+			c.wg.Go(func() { c.relay(t.Context(), near) })
 
 			_, err := far.Write(startupMessage(t, sslRequestCode, ""))
 			require.NoError(t, err)
@@ -276,73 +300,166 @@ func TestCounter_relay(t *testing.T) {
 			require.NoError(t, gone.listener.Close())
 			c := &Counter{upstream: gone.listener.Addr().String()}
 			near, far := net.Pipe()
-			c.wg.Go(func() { c.relay(near) })
+			c.wg.Go(func() { c.relay(t.Context(), near) })
 
 			_, err := far.Write(startupMessage(t, protocolVersion3, ""))
 			require.NoError(t, err)
 			requireClosed(t, far)
 			c.wg.Wait()
 		})
+
+		t.Run("止めた後は、PostgreSQL へつながず、接続を閉じる", func(t *testing.T) {
+			t.Parallel()
+			c := &Counter{upstream: unstarted(t, "").listener.Addr().String()}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			near, far := net.Pipe()
+			c.wg.Go(func() { c.relay(ctx, near) })
+
+			_, err := far.Write(startupMessage(t, protocolVersion3, ""))
+			require.NoError(t, err)
+			requireClosed(t, far)
+			c.wg.Wait()
+		})
+
+		t.Run("引数の数を読めない Bind は送らず、接続を閉じる", func(t *testing.T) {
+			t.Parallel()
+			upstream := unstarted(t, "").listener
+			c := &Counter{upstream: upstream.Addr().String()}
+			near, far := net.Pipe()
+			c.wg.Go(func() { c.relay(t.Context(), near) })
+			startup := startupMessage(t, protocolVersion3, "")
+
+			_, err := far.Write(append(bytes.Clone(startup), frontend(t, 'B', "")...))
+			require.NoError(t, err)
+			requireClosed(t, far)
+			c.wg.Wait()
+			server, err := upstream.Accept()
+			require.NoError(t, err)
+			got, err := io.ReadAll(server)
+			require.NoError(t, err)
+			require.NoError(t, server.Close())
+			assert.Equal(t, startup, got)
+		})
 	})
 }
 
-func TestCounter_forward(t *testing.T) {
+func Test_exchange_sent(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("数えながら、同じ並びで送る", func(t *testing.T) {
+		t.Run("Bind の引数の数を数え、往復は、応答が届くまで数えない", func(t *testing.T) {
 			t.Parallel()
-			sent := append(frontend(t, 'Q', "SELECT 1\x00"), frontend(t, 'S', "")...)
 			c := &Counter{}
-			var got bytes.Buffer
+			e := &exchange{counter: c}
 
-			c.forward(bytes.NewReader(sent), &got)
-			assert.Equal(t, sent, got.Bytes())
-			assert.Equal(t, 2, c.Snapshot().RoundTrips)
+			for _, m := range [][]byte{
+				frontend(t, 'P', "stmt\x00SELECT $1\x00\x00\x00"),
+				frontend(t, 'B', bindBody("", "stmt", 0, 1)),
+				frontend(t, 'E', "\x00\x00\x00\x00\x00"),
+				frontend(t, 'S', ""),
+				frontend(t, 'Q', "SELECT 1\x00"),
+			} {
+				require.NoError(t, e.sent(m))
+			}
+			assert.Equal(t, Counts{Binds: []int{1}}, c.Snapshot())
+			assert.Equal(t, []bool{true, true}, e.pending)
+		})
+
+		t.Run("接続の確認の文は、往復に数えない区切りにする", func(t *testing.T) {
+			t.Parallel()
+			e := &exchange{counter: &Counter{}}
+
+			require.NoError(t, e.sent(frontend(t, 'Q', "-- ping\x00")))
+			assert.Equal(t, []bool{false}, e.pending)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("送れなければ、続きを読まずに終わる", func(t *testing.T) {
+		t.Run("引数の数を読めない Bind は、数えずにエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			near, far := net.Pipe()
-			require.NoError(t, far.Close())
 			c := &Counter{}
 
-			c.forward(bytes.NewReader(append(frontend(t, 'S', ""), frontend(t, 'S', "")...)), near)
-			assert.Equal(t, 1, c.Snapshot().RoundTrips)
+			require.ErrorIs(t, (&exchange{counter: c}).sent(frontend(t, 'B', "")), io.EOF)
+			assert.Equal(t, Counts{}, c.Snapshot())
 		})
 	})
 }
 
-func TestCounter_count(t *testing.T) {
+func Test_exchange_received(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Sync と単純な問い合わせを往復に、Bind を引数の数に数える", func(t *testing.T) {
+		t.Run("応答の終わりが届くたびに、送った順の区切りを 1 つずつ数える", func(t *testing.T) {
 			t.Parallel()
 			c := &Counter{}
+			e := &exchange{counter: c, pending: []bool{false, true}}
 
-			c.count(frontend(t, 'P', "stmt\x00SELECT $1\x00\x00\x00"))
-			c.count(frontend(t, 'B', bindBody("", "stmt", 0, 1)))
-			c.count(frontend(t, 'E', "\x00\x00\x00\x00\x00"))
-			c.count(frontend(t, 'S', ""))
-			c.count(frontend(t, 'Q', "SELECT 1\x00"))
-			assert.Equal(t, Counts{RoundTrips: 2, Binds: []int{1}}, c.Snapshot())
+			require.NoError(t, e.received(frontend(t, 'C', "SELECT 1\x00")))
+			require.NoError(t, e.received(frontend(t, 'Z', "I")))
+			assert.Zero(t, c.Snapshot().RoundTrips)
+			require.NoError(t, e.received(frontend(t, 'Z', "I")))
+			assert.Equal(t, 1, c.Snapshot().RoundTrips)
+			assert.Empty(t, e.pending)
 		})
 
-		t.Run("接続の確認の文は数えない", func(t *testing.T) {
+		t.Run("接続の始まりの応答は数えない", func(t *testing.T) {
 			t.Parallel()
 			c := &Counter{}
 
-			c.count(frontend(t, 'Q', "-- ping\x00"))
+			require.NoError(t, (&exchange{counter: c}).received(frontend(t, 'Z', "I")))
 			assert.Equal(t, Counts{}, c.Snapshot())
+		})
+	})
+}
+
+func Test_forward(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 つずつ observe に渡しながら、同じ並びで送る", func(t *testing.T) {
+			t.Parallel()
+			first, second := frontend(t, 'Q', "SELECT 1\x00"), frontend(t, 'S', "")
+			var got bytes.Buffer
+			var observed [][]byte
+
+			forward(bytes.NewReader(slices.Concat(first, second)), &got, func(m []byte) error {
+				observed = append(observed, m)
+				return nil
+			})
+			assert.Equal(t, slices.Concat(first, second), got.Bytes())
+			assert.Equal(t, [][]byte{first, second}, observed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("observe が失敗したメッセージは送らずに終わる", func(t *testing.T) {
+			t.Parallel()
+			var got bytes.Buffer
+
+			forward(bytes.NewReader(frontend(t, 'S', "")), &got, func([]byte) error { return io.ErrUnexpectedEOF })
+			assert.Empty(t, got.Bytes())
+		})
+
+		t.Run("送れなければ、続きを読まずに終わる", func(t *testing.T) {
+			t.Parallel()
+			near, far := net.Pipe()
+			require.NoError(t, far.Close())
+			next := frontend(t, 'S', "")
+			from := bytes.NewReader(slices.Concat(frontend(t, 'S', ""), next))
+
+			forward(from, near, ignore)
+			assert.Equal(t, len(next), from.Len())
 		})
 	})
 }
@@ -355,12 +472,44 @@ func Test_bindCount(t *testing.T) {
 
 		t.Run("ポータルと文の名前、形式の並びを飛ばして、引数の数を読む", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, 5, bindCount([]byte(bindBody("portal", "stmt", 3, 5))))
+			got, err := bindCount([]byte(bindBody("portal", "stmt", 3, 5)))
+			require.NoError(t, err)
+			assert.Equal(t, 5, got)
 		})
 
 		t.Run("上限の 65,535 個を読む", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, 65535, bindCount([]byte(bindBody("", "", 0, 65535))))
+			got, err := bindCount([]byte(bindBody("", "", 0, 65535)))
+			require.NoError(t, err)
+			assert.Equal(t, 65535, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の終わりが無ければ、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := bindCount([]byte("portal\x00stmt"))
+			require.ErrorIs(t, err, io.EOF)
+		})
+
+		t.Run("形式の数が欠けていれば、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := bindCount([]byte("\x00\x00\x00"))
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		})
+
+		t.Run("形式の並びが数より短ければ、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := bindCount([]byte("\x00\x00\x00\x02\x00\x00"))
+			require.ErrorIs(t, err, io.EOF)
+		})
+
+		t.Run("引数の数が無ければ、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := bindCount([]byte("\x00\x00\x00\x00"))
+			require.ErrorIs(t, err, io.EOF)
 		})
 	})
 }
@@ -443,6 +592,12 @@ func Test_readRest(t *testing.T) {
 		t.Run("長さが読んだ部分より短ければ、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			_, err := readRest(bytes.NewReader(nil), make([]byte, messageHeaderSize), messageHeaderSize-1)
+			require.ErrorIs(t, err, errInvalidLength)
+		})
+
+		t.Run("長さが上限を超えれば、続きを読まずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := readRest(bytes.NewReader(nil), make([]byte, messageHeaderSize), maxMessageSize+1)
 			require.ErrorIs(t, err, errInvalidLength)
 		})
 

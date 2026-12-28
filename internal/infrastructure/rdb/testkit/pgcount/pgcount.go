@@ -2,6 +2,7 @@
 package pgcount
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
@@ -29,11 +31,14 @@ const (
 	cancelRequestCode = 80877102
 
 	poolPing = "-- ping\x00"
+
+	maxMessageSize = 64 << 20
+	dialTimeout    = 10 * time.Second
 )
 
 var (
 	errUnsupportedStartup = xerrors.New("the counter relays neither TLS nor GSS connections")
-	errInvalidLength      = xerrors.New("the message is shorter than its header")
+	errInvalidLength      = xerrors.New("the message length is out of range")
 )
 
 // Counter は、中継した接続の往復と引数を数えます。数は、すべての接続の合計です。
@@ -52,11 +57,18 @@ type Counter struct {
 
 // Counts は、数えた結果です。
 type Counts struct {
-	// RoundTrips は、応答の終わりを待つ区切りを送った数です。文の準備と、BEGIN・COMMIT・ROLLBACK も数えます。
+	// RoundTrips は、応答の終わりが届いた区切りの数です。文の準備と、BEGIN・COMMIT・ROLLBACK も数えます。
 	// pgxpool が、使っていなかった接続を貸し出す前に送る確認は数えません。
 	RoundTrips int
 	// Binds は、引数を結んだ文ごとの引数の数で、送った順に並びます。引数の無い文は 0 です。
 	Binds []int
+}
+
+// exchange は、1 本の接続のやり取りです。
+type exchange struct {
+	counter *Counter
+	// pending は、応答の終わりを待つ区切りを送った順に持ちます。値は、往復に数えるかどうかです。
+	pending []bool
 }
 
 // Start は、試験用の設定の PostgreSQL へつなぐ Counter を始め、試験の終わりに止めます。
@@ -79,8 +91,12 @@ func Start(t *testing.T) *Counter {
 		port:     port,
 		listener: listener,
 	}
-	c.wg.Go(c.accept)
-	t.Cleanup(c.stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.wg.Go(func() { c.accept(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		c.stop()
+	})
 	return c
 }
 
@@ -114,13 +130,13 @@ func (c *Counter) stop() {
 	c.wg.Wait()
 }
 
-func (c *Counter) accept() {
+func (c *Counter) accept(ctx context.Context) {
 	for {
 		client, err := c.listener.Accept()
 		if err != nil {
 			return
 		}
-		c.wg.Go(func() { c.relay(client) })
+		c.wg.Go(func() { c.relay(ctx, client) })
 	}
 }
 
@@ -135,7 +151,7 @@ func (c *Counter) track(conn net.Conn) {
 }
 
 // relay は、どちらかの側が閉じるまで中継します。片側が閉じたら、もう片側も閉じます。
-func (c *Counter) relay(client net.Conn) {
+func (c *Counter) relay(ctx context.Context, client net.Conn) {
 	defer func() { _ = client.Close() }()
 	c.track(client)
 
@@ -143,61 +159,94 @@ func (c *Counter) relay(client net.Conn) {
 	if err != nil {
 		return
 	}
-	server, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", c.upstream)
+	server, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", c.upstream)
 	if err != nil {
 		return
 	}
 	defer func() { _ = server.Close() }()
 	c.track(server)
 
+	e := &exchange{counter: c}
 	c.wg.Go(func() {
-		_, _ = io.Copy(client, server)
+		forward(server, client, e.received)
 		_ = client.Close()
 	})
 	if _, err := server.Write(startup); err != nil {
 		return
 	}
-	c.forward(client, server)
+	forward(client, server, e.sent)
 }
 
-// forward は、クライアントのメッセージを、数えてから server へ送ります。
-// 先に数えるので、結果を受け取った側は、その文を含む数を読めます。
-func (c *Counter) forward(client io.Reader, server io.Writer) {
-	for {
-		message, err := readMessage(client)
-		if err != nil {
-			return
-		}
-		c.count(message)
-		if _, err := server.Write(message); err != nil {
-			return
-		}
-	}
-}
-
-func (c *Counter) count(message []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// sent は、クライアントが送ったメッセージの、引数の数と区切りを記録します。
+func (e *exchange) sent(message []byte) error {
+	e.counter.mu.Lock()
+	defer e.counter.mu.Unlock()
 	body := message[messageHeaderSize:]
 	switch message[0] {
 	case 'S':
-		c.counts.RoundTrips++
+		e.pending = append(e.pending, true)
 	case 'Q':
-		if string(body) != poolPing {
-			c.counts.RoundTrips++
-		}
+		e.pending = append(e.pending, string(body) != poolPing)
 	case 'B':
-		c.counts.Binds = append(c.counts.Binds, bindCount(body))
+		n, err := bindCount(body)
+		if err != nil {
+			return err
+		}
+		e.counter.counts.Binds = append(e.counter.counts.Binds, n)
+	}
+	return nil
+}
+
+// received は、応答の終わり（ReadyForQuery）が届いた区切りを、往復に数えます。
+func (e *exchange) received(message []byte) error {
+	e.counter.mu.Lock()
+	defer e.counter.mu.Unlock()
+	if message[0] != 'Z' || len(e.pending) == 0 {
+		return nil
+	}
+	if e.pending[0] {
+		e.counter.counts.RoundTrips++
+	}
+	e.pending = e.pending[1:]
+	return nil
+}
+
+// forward は、from のメッセージを、observe に渡してから to へ送ります。
+// 送る前に渡すので、結果を受け取った側は、その文を含む数を読めます。
+func forward(from io.Reader, to io.Writer, observe func(message []byte) error) {
+	for {
+		message, err := readMessage(from)
+		if err != nil {
+			return
+		}
+		if err := observe(message); err != nil {
+			return
+		}
+		if _, err := to.Write(message); err != nil {
+			return
+		}
 	}
 }
 
 // bindCount は、Bind の本文（ポータル名、文の名前、形式の並び、引数の並び）から、引数の数を読みます。
-func bindCount(body []byte) int {
+func bindCount(body []byte) (int, error) {
+	r := bufio.NewReader(bytes.NewReader(body))
 	for range 2 {
-		body = body[bytes.IndexByte(body, 0)+1:]
+		if _, err := r.ReadBytes(0); err != nil {
+			return 0, err
+		}
 	}
-	formats := int(binary.BigEndian.Uint16(body))
-	return int(binary.BigEndian.Uint16(body[int16Size+formats*int16Size:]))
+	var formats, params uint16
+	if err := binary.Read(r, binary.BigEndian, &formats); err != nil {
+		return 0, err
+	}
+	if _, err := r.Discard(int(formats) * int16Size); err != nil {
+		return 0, err
+	}
+	if err := binary.Read(r, binary.BigEndian, &params); err != nil {
+		return 0, err
+	}
+	return int(params), nil
 }
 
 // readStartup は、接続の最初のメッセージを読みます。文の取り消しの依頼も、そのまま中継できるように返します。
@@ -223,7 +272,7 @@ func readMessage(r io.Reader) ([]byte, error) {
 
 // readRest は、head に続く部分を読み、全体で size バイトのメッセージを返します。
 func readRest(r io.Reader, head []byte, size int) ([]byte, error) {
-	if size < len(head) {
+	if size < len(head) || size > maxMessageSize {
 		return nil, errInvalidLength
 	}
 	message := make([]byte, size)
