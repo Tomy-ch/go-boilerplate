@@ -138,6 +138,15 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
+// addRemotes は、names の remote を、実在しないリポジトリの URL で足します。
+func addRemotes(t *testing.T, dir string, names ...string) {
+	t.Helper()
+
+	for _, name := range names {
+		git(t, dir, "remote", "add", name, "https://example.com/"+name+"/example-api.git")
+	}
+}
+
 func refsOf(t *testing.T, dir string) string {
 	t.Helper()
 
@@ -754,6 +763,14 @@ func Test_runPreflight(t *testing.T) {
 			require.ErrorIs(t, runPreflight(), errBranchNotCreatable)
 			assert.Equal(t, before, refsOf(t, dir))
 		})
+
+		t.Run("gh の相手が origin に決まらなければ初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin", "upstream")
+
+			require.ErrorIs(t, runPreflight(), errTargetNotOrigin)
+		})
 	})
 }
 
@@ -818,6 +835,117 @@ func Test_inspectWorktree(t *testing.T) {
 			git(t, dir, "config", "user.useConfigOnly", "true")
 
 			require.ErrorIs(t, inspectWorktree(), errNoCommitter)
+		})
+	})
+}
+
+func Test_inspectTarget(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("remote が origin だけで、gh の既定が決まっていなければ通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin")
+
+			require.NoError(t, inspectTarget())
+		})
+
+		t.Run("remote が origin だけで、gh の既定が origin なら通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+
+			require.NoError(t, inspectTarget())
+		})
+
+		t.Run("ほかの remote が在っても、gh の既定が origin なら通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin", "upstream")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+
+			require.NoError(t, inspectTarget())
+		})
+
+		t.Run("gh の既定が 2 回書かれていれば、後の値で決める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "example-org/other")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+
+			require.NoError(t, inspectTarget())
+		})
+
+		t.Run("remote が 1 つも無ければ通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+
+			require.NoError(t, inspectTarget())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("GH_REPO が在れば、gh の既定が origin でも止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "example-org/other")
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+
+			require.ErrorIs(t, inspectTarget(), errTargetOverridden)
+		})
+
+		t.Run("ほかの remote が在り、gh の既定が決まっていなければ止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin", "upstream")
+
+			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+		})
+
+		t.Run("gh の既定がほかの remote なら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin", "upstream")
+			git(t, dir, "config", "--add", "remote.upstream.gh-resolved", "base")
+
+			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+		})
+
+		t.Run("gh の既定が origin とほかの remote の両方に在れば止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin", "upstream")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base")
+			git(t, dir, "config", "--add", "remote.upstream.gh-resolved", "base")
+
+			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+		})
+
+		t.Run("origin の印が別のリポジトリの名前なら、remote が origin だけでも止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			t.Setenv("GH_REPO", "")
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "example-org/other")
+
+			require.ErrorIs(t, inspectTarget(), errTargetNotOrigin)
+		})
+
+		t.Run("git リポジトリでなければ、remote を読めずに止まる", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("GH_REPO", "")
+
+			require.ErrorContains(t, inspectTarget(), "git remote")
 		})
 	})
 }

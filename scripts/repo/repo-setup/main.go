@@ -63,6 +63,10 @@ var (
 		"その worktree で別のブランチに切り替えてから、もう一度実行してください")
 	errBranchNotCreatable = xerrors.New("を作れません。" +
 		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
+	errTargetOverridden = xerrors.New("❌ 環境変数 GH_REPO が在ると、gh が origin と違うリポジトリを変えることがあります。" +
+		"GH_REPO を外してから、もう一度実行してください")
+	errTargetNotOrigin = xerrors.New("❌ gh の相手が origin に決まっていません。" +
+		"gh repo set-default <所有者>/<名前> で origin のリポジトリを選んでから、もう一度実行してください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -278,6 +282,10 @@ func runPreflight() error {
 		return err
 	}
 
+	if err := inspectTarget(); err != nil {
+		return err
+	}
+
 	log.Printf("✅ 初期化を開始します")
 
 	return nil
@@ -306,6 +314,40 @@ func inspectWorktree() error {
 
 	if _, err := output("git", "var", "GIT_COMMITTER_IDENT"); err != nil {
 		return errNoCommitter
+	}
+
+	return nil
+}
+
+// inspectTarget は、gh が origin のリポジトリを相手にすると決まっていなければ失敗する。
+// gh は、対話できない呼び出しで既定が無いと、upstream という名前の remote を origin より先に選ぶ。
+func inspectTarget() error {
+	if os.Getenv("GH_REPO") != "" {
+		return errTargetOverridden
+	}
+
+	listed, err := output("git", "remote")
+	if err != nil {
+		return err
+	}
+
+	remotes := parseLines(listed)
+
+	for _, remote := range remotes {
+		value, err := output("git", "config", "--default", "", "--get", "remote."+remote+".gh-resolved")
+		if err != nil {
+			return err
+		}
+
+		chosen := strings.TrimSpace(value)
+
+		if remote != "origin" && chosen != "" {
+			return errTargetNotOrigin
+		}
+
+		if remote == "origin" && chosen != "base" && (chosen != "" || len(remotes) > 1) {
+			return errTargetNotOrigin
+		}
 	}
 
 	return nil
