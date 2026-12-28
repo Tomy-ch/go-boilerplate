@@ -26,6 +26,9 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// txContextKey は、newMarkingTx が付ける印のキーです。
+type txContextKey struct{}
+
 // newPassthroughTx は、本体をそのまま実行するトランザクションマネージャを返します。
 func newPassthroughTx(t *testing.T) tx.Manager {
 	t.Helper()
@@ -35,6 +38,24 @@ func newPassthroughTx(t *testing.T) tx.Manager {
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 	).AnyTimes()
 	return m
+}
+
+// newMarkingTx は、本体へ渡すコンテキストに印を付けるトランザクションマネージャを返します。
+// 本体は 1 回だけ実行します。
+func newMarkingTx(t *testing.T) tx.Manager {
+	t.Helper()
+	m := mock_tx.NewMockManager(gomock.NewController(t))
+	m.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(context.WithValue(ctx, txContextKey{}, true))
+		},
+	)
+	return m
+}
+
+// inMarkedTx は、newMarkingTx が渡したコンテキストだけに一致します。
+func inMarkedTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txContextKey{}) != nil })
 }
 
 func newGetUsecase(

@@ -207,9 +207,7 @@ func (u *usecase) resolveCart(ctx context.Context, subject Subject, now time.Tim
 
 // lockCart は、主体のカートを解決し、ロックして取り直したものを返します。
 // 解決とロックの間にカートが消えていた場合も、カートを持たない場合と同じく found=false を返します。
-//
-// 書き戻してよいのは、この戻り値だけです。解決はロックを取らないため、その結果を書き戻すと、
-// 間に他の操作が消した明細が復活します。
+// 解決はロックを取らないため、書き戻してよいのはこの戻り値だけです（docs/spec/usecase/cart.md の GetCart）。
 func (u *usecase) lockCart(ctx context.Context, subject Subject, now time.Time) (*cart.Cart, bool, error) {
 	c, found, err := u.resolveCart(ctx, subject, now)
 	if err != nil || !found {

@@ -352,10 +352,7 @@ func Test_evaluateItems(t *testing.T) {
 			require.Len(t, views, 2)
 			assert.Empty(t, views[0].Issues)
 			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, views[1].Issues)
-			// 引けなかった明細を表へ入れると、その明細の提示価格が MarkSeen で消される。
-			assert.Len(t, seen, 1)
-			assert.Contains(t, seen, foundID)
-			assert.NotContains(t, seen, missingID)
+			assert.Equal(t, map[uuid.UUID]money.Price{foundID: newPrice(t, "10.00")}, seen)
 		})
 
 		t.Run("明細が無い場合は空のViewと空の表を返す", func(t *testing.T) {
@@ -791,28 +788,34 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Nil(t, actual.SessionToken)
 		})
 
-		t.Run("商品を引けない明細は表示でも小計でも買えないものとして扱い、提示価格を保つ", func(t *testing.T) {
+		t.Run("問題のある明細は小計に入れず、商品を引けた明細だけ提示価格を更新する", func(t *testing.T) {
 			t.Parallel()
 
+			cheaperID := uuidtestkit.NewTestFromSalt(t, "build_view_cheaper_product")
 			missingID := uuidtestkit.NewTestFromSalt(t, "build_view_missing_product")
 			seen := newPrice(t, "10.00")
 			c := newGuestCart(t, now.Add(time.Hour),
-				newTestCartItem(t, "build_view_found", productID, 3, &seen),
+				newTestCartItem(t, "build_view_same", productID, 3, &seen),
+				newTestCartItem(t, "build_view_cheaper", cheaperID, 1, &seen),
 				newTestCartItem(t, "build_view_missing", missingID, 2, &seen))
 
 			productRepo := mock_product.NewMockRepository(gomock.NewController(t))
-			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID, missingID}).
-				Return(product.Products{newTestProduct(t, productID, "9.00", 5)}, nil)
+			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID, cheaperID, missingID}).
+				Return(product.Products{
+					newTestProduct(t, productID, "10.00", 5),
+					newTestProduct(t, cheaperID, "9.00", 5),
+				}, nil)
 
 			actual, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
 
 			require.NoError(t, err)
-			require.Len(t, actual.Items, 2)
-			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[0].Issues)
-			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[1].Issues)
-			assert.Equal(t, int64(2700), actual.SubtotalAmount)
-			assert.Equal(t, newPrice(t, "9.00"), *c.Items()[0].LastSeenPrice())
-			assert.Equal(t, seen, *c.Items()[1].LastSeenPrice())
+			require.Len(t, actual.Items, 3)
+			assert.Empty(t, actual.Items[0].Issues)
+			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[1].Issues)
+			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[2].Issues)
+			assert.Equal(t, int64(3000), actual.SubtotalAmount)
+			assert.Equal(t, newPrice(t, "9.00"), *c.Items()[1].LastSeenPrice())
+			assert.Equal(t, seen, *c.Items()[2].LastSeenPrice())
 		})
 	})
 
@@ -847,14 +850,13 @@ func Test_usecase_buildView(t *testing.T) {
 
 			productRepo := mock_product.NewMockRepository(gomock.NewController(t))
 			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID, otherID}).Return(product.Products{
-				newTestProduct(t, productID, "92233720368547758.06", 5),
+				newTestProduct(t, productID, "92233720368547758.07", 5),
 				newTestProduct(t, otherID, "92233720368547758.07", 5),
 			}, nil)
 
 			_, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
 
 			require.ErrorIs(t, err, cart.ErrSubtotalOutOfRange)
-			assert.Equal(t, seen, *c.Items()[0].LastSeenPrice())
 			assert.Nil(t, c.Items()[1].LastSeenPrice())
 			assert.Equal(t, now.Add(time.Hour), c.ExpiresAt())
 		})

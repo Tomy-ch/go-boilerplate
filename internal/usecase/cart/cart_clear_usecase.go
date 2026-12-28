@@ -4,12 +4,8 @@ import (
 	"context"
 )
 
-// ClearCart は、再評価を行いません。応答は本文を持たず価格を 1 つも提示していないため、
-// 提示価格を記録すると、次の取得で立つはずの priceIncreased を消してしまいます
+// ClearCart は、カートの行を残したまま明細をすべて取り除きます。明細の再評価は行いません
 // （docs/spec/usecase/cart.md の ClearCart）。
-//
-// カートの行は消しません。消すと直後の操作でセッショントークンが発行し直され、利用者の
-// 同一性が切れます。
 func (u *usecase) ClearCart(ctx context.Context, subject Subject) error {
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
