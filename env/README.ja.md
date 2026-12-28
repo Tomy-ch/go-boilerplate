@@ -93,7 +93,7 @@
 |OBS_METRICS_EXPORTER|metric の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でメトリクス無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
 |OBS_LOGS_EXPORTER|log の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でログ送出無効（zap は stdout のみ）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
 |OBS_OTLP_PROTOCOL|OTLP プロトコル（`http/protobuf` / `grpc`。空は `http/protobuf`。シグナルが有効なら、ほかの値は起動エラー）|string|http/protobuf|Code default `http/protobuf`|
-|OBS_MASKED_DB_QUERY_ARGS|DBパラメータマスク|bool|false|セキュリティ重要。Per-environment value — local / ci / dast だけ `false`。クエリやテスト失敗、スキャン結果の調査では生の SQL 引数が見えること自体が目的のため。`dev` 以降は `true` とし、実データがトレースバックエンドへ届かないようにする。上位環境をローカル側の値に揃えてはならない|
+|OBS_MASKED_DB_QUERY_ARGS|DBパラメータマスク|bool|false|セキュリティ上重要。環境ごとの値で、`false` は local / ci / dast だけ、`dev` から上は `true`。上の環境を local の値にそろえないこと。`true` のとき、クエリログには SQL の引数の数も出さない。引数の値そのものは、どの環境でもクエリログと問い合わせの span に書かない。DB のエラーの文も、計装または正規化を通るときに、引数を含まない形に組み直す（[`pgerror`](../internal/infrastructure/rdb/pgerror/README.ja.md)）|
 |OBS_TARGET_STATUS_CODES|トレース対象ステータス|csv|400,401,403,404,405,409,410,422,429,500,501,503|エラー監視用。Per-environment value — 本番に近い環境ほど単調に絞り込むため、ファイル間の不一致は伝播漏れではなく意図である。`local` / `ci` / `dast` は開発・テストでの可視性のため全件を監視し、`dev` / `stg` は `429` を落とし、`prd` はさらに `403` / `404` / `405` / `410` を落として、本番の監視をサーバー側の失敗と契約違反に寄せる（本番規模ではクライアント起因のノイズが支配的になるため）。下位の環境が上位の環境の無視するコードを監視することはない。ポリシーは `TestEnvTargetStatusCodesPolicy`（`internal/architest`）が機械検証しており、一部の env ファイルにだけコードを足せばビルドが落ちる。特定環境から意図的に外す場合は、同テストのポリシー宣言も更新する必要がある|
 
 ### Database
