@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 
 	"go-boilerplate/pkg/xerrors"
 
@@ -10,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+const contextErrorCallback = "driver:keep_context_error"
 
 // GormPool は、pool に結んだ共有の *gorm.DB を持ちます。tx に従わない *gorm.DB を DAO が使わないように、中身は [Gorm] だけが取り出せます。
 type GormPool struct {
@@ -38,5 +41,27 @@ func openGorm(conn gorm.ConnPool) (GormPool, error) {
 	if err != nil {
 		return GormPool{}, xerrors.Wrap(err, "failed to open gorm")
 	}
+	callbacks := db.Callback()
+	if err := xerrors.Join(
+		callbacks.Create().After("*").Register(contextErrorCallback, keepContextError),
+		callbacks.Query().After("*").Register(contextErrorCallback, keepContextError),
+		callbacks.Update().After("*").Register(contextErrorCallback, keepContextError),
+		callbacks.Delete().After("*").Register(contextErrorCallback, keepContextError),
+		callbacks.Row().After("*").Register(contextErrorCallback, keepContextError),
+		callbacks.Raw().After("*").Register(contextErrorCallback, keepContextError),
+	); err != nil {
+		return GormPool{}, xerrors.Wrap(err, "failed to register gorm callbacks")
+	}
 	return GormPool{db: db}, nil
+}
+
+// keepContextError は、ctx が終わっていれば、driver.ErrBadConn に ctx のエラーを重ねます。
+// pgx の stdlib は、ctx が終わって送れなかった文のエラーも driver.ErrBadConn に替えるので、そのままでは取り消しと見分けられません。
+func keepContextError(db *gorm.DB) {
+	if !xerrors.Is(db.Error, driver.ErrBadConn) {
+		return
+	}
+	if err := db.Statement.Context.Err(); err != nil && !xerrors.Is(db.Error, err) {
+		db.Error = xerrors.Join(err, db.Error)
+	}
 }

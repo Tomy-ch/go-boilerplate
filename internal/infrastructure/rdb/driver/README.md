@@ -159,6 +159,9 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - GORM opens no transaction for a write, creates no savepoint, prepares no statement itself, and does not translate errors: pass
   the error to `pgerror.NormalizeError`. The SQL log of its session is discarded, because it would hold the arguments; the query
   tracer of the pool logs these statements.
+- If `ctx` ends just before a statement is sent, the `database/sql` driver of pgx reports `driver.ErrBadConn`. The error of `ctx` is
+  added to it, so a canceled request is classified as canceled and not as unavailable. This also holds if the connection was lost at
+  the same time.
 - These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit` and `Rollback`,
   because `tx.Manager` starts and ends transactions; `SavePoint` and `RollbackTo`, because no savepoints are used; `Connection` and `DB`, which reach another connection; or `Session`, which can
   override the settings.
