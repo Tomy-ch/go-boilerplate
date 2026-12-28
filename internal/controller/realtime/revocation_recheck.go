@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/logging"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 )
 
 const (
@@ -20,16 +21,17 @@ const (
 type revocationRecheck struct {
 	reconciler RevocationReconciler
 	log        logging.Logger
+	metrics    *otelmetrics.RealtimeMetrics
 	retryDelay time.Duration
 	// recreated は、受信先を作り直した合図です。照合の途中に何度作り直しても、次の 1 回にまとまります。
 	recreated chan struct{}
 }
 
 func newRevocationRecheck(
-	reconciler RevocationReconciler, log logging.Logger, retryDelay time.Duration,
+	reconciler RevocationReconciler, log logging.Logger, metrics *otelmetrics.RealtimeMetrics, retryDelay time.Duration,
 ) *revocationRecheck {
 	return &revocationRecheck{
-		reconciler: reconciler, log: log, retryDelay: retryDelay, recreated: make(chan struct{}, 1),
+		reconciler: reconciler, log: log, metrics: metrics, retryDelay: retryDelay, recreated: make(chan struct{}, 1),
 	}
 }
 
@@ -94,10 +96,13 @@ func (r *revocationRecheck) reconcile(ctx context.Context) bool {
 
 	err := r.reconciler.Reconcile(checkCtx)
 	if err == nil {
+		r.metrics.RevocationChecked(ctx, otelmetrics.RealtimeResultOK)
+
 		return true
 	}
 
 	if ctx.Err() == nil {
+		r.metrics.RevocationChecked(ctx, otelmetrics.RealtimeResultError)
 		r.log.Error(ctx, "failed to check open connections against revocation records",
 			logging.Error(logging.ErrorKey, err))
 	}

@@ -92,7 +92,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer endSpan()
 
 	log := e.logging.Named(engineLoggerName)
-	recheck := newRevocationRecheck(e.reconciler, log, e.set.ErrorBackoff)
+	recheck := newRevocationRecheck(e.reconciler, log, e.metrics, e.set.ErrorBackoff)
 
 	// 照合は受信と並行に走らせる。直列にすると、読み取りが遅い間、届いている失効通知の処理まで遅れる。
 	recheckCtx, stopRecheck := context.WithCancel(ctx)
