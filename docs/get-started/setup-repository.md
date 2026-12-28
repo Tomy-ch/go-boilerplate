@@ -600,8 +600,7 @@ needs the real authenticator against a mocked provider.
 ## Phase 18: Decide whether to keep the credential-bearing scanners
 
 Two scanners here need something this repository cannot supply on its own. One wants a token for
-a vendor's service — [`sonarqube.yaml`](../../.github/workflows/sonarqube.yaml) —
-and [`code-ql.yaml`](../../.github/workflows/code-ql.yaml) needs GitHub Advanced Security, which is
+a vendor's service — `sonarqube.yaml` — and `code-ql.yaml` needs GitHub Advanced Security, which is
 free for a public repository and billed for a private one. Both are free here because this
 repository is public. Yours may be neither public nor willing to pay.
 
@@ -644,6 +643,10 @@ edit would make every revert but the last one conflict — so a restored scanner
 documented. And a lockfile entry shared between scanners is deleted by whichever commit removed its
 last user, so a revert can leave `make pin-actions-check` red on an unregistered reference;
 `make pin-actions-resolve` puts it back and the check names the entry.
+
+To remove a restored scanner again, `git revert` that revert. Do not count on the `make` target for
+this: the script and its target went with the CodeQL commit, so they are absent when only SonarQube
+Cloud was restored.
 
 Removing the workflows does not remove the secret. Delete `SONAR_TOKEN` from the repository
 settings yourself — a token nothing uses is still a token someone can steal.
