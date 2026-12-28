@@ -77,7 +77,7 @@ func (c *checker) exprColumn(e ast.Expr, sig *types.Signature, t types.Type) {
 	}
 }
 
-// isInlined は、t が、daoexpr の外から定数しか渡せない、公開しない文字列の型かを返します。
+// isInlined は、t が、SQL に直接書く値のための、daoexpr の公開しない文字列の型かを返します。
 func (c *checker) isInlined(t types.Type) bool {
 	n, ok := types.Unalias(t).(*types.Named)
 	if !ok || n.Obj().Exported() || !c.isExpr(n.Obj().Pkg()) {
@@ -104,7 +104,7 @@ func resultOf(sig *types.Signature) types.Type {
 }
 
 // exprDecl は、fn が daoexpr の、式を返す関数なら真を返し、中身を調べます。ValueOrNull の中身は調べません。
-// ほかの関数の中身は、固定の SQL と、引数の列と値だけを渡す field.NewUnsafeFieldRaw を返す 1 文だけです。
+// ほかの関数の中身は、固定の SQL（直接書く値を 1 つはさめる）と、引数の列と値だけを渡す field.NewUnsafeFieldRaw を返す 1 文だけです。
 func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	def, ok := c.info.Defs[fn.Name].(*types.Func)
 	if !ok || !c.isExpr(c.pkg) || !c.belongs(def.Signature().Results(), valuePaths) {
@@ -119,7 +119,7 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でないか、値の型を列の型引数に合わせていない")
 		return true
 	}
-	sql := c.exprSQL(call.Args[0])
+	sql := c.exprSQL(call.Args[0], sig.Params())
 	sql = word.ReplaceAllString(sql, "$1 _ ")
 	args := call.Args[1:]
 	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"'`") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
@@ -134,9 +134,8 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	return true
 }
 
-// exprSQL は、e の SQL を返します。引用符の間に、直接書く値を 1 つはさんだ文字列では、その値を仮の語に替えます。
-// ほかの形なら空の文字列を返します。
-func (c *checker) exprSQL(e ast.Expr) string {
+// exprSQL は、直接書く値を仮の語に替えた、検査のための SQL を返します。許した形でなければ、空の文字列を返します。
+func (c *checker) exprSQL(e ast.Expr, params *types.Tuple) string {
 	if sql, ok := c.text(e); ok {
 		return sql
 	}
@@ -144,18 +143,23 @@ func (c *checker) exprSQL(e ast.Expr) string {
 	if !ok {
 		return ""
 	}
-	inner, ok := outer.X.(*ast.BinaryExpr)
+	inner, ok := ast.Unparen(outer.X).(*ast.BinaryExpr)
 	if !ok {
 		return ""
 	}
 	before, _ := c.text(inner.X)
 	after, _ := c.text(outer.Y)
-	call, ok := inner.Y.(*ast.CallExpr)
-	if !ok || !c.info.Types[call.Fun].IsType() || c.object(call.Args[0]) == nil || !c.isInlined(c.typeOf(call.Args[0])) ||
+	call, ok := ast.Unparen(inner.Y).(*ast.CallExpr)
+	if !ok || !c.info.Types[call.Fun].IsType() || !c.isInlined(c.typeOf(call.Args[0])) || !c.isParam(call.Args[0], params) ||
 		!strings.HasSuffix(before, "'") || !strings.HasPrefix(after, "'") {
 		return ""
 	}
 	return before + "value" + after
+}
+
+func (c *checker) isParam(e ast.Expr, params *types.Tuple) bool {
+	v, ok := c.object(e).(*types.Var)
+	return ok && slices.Contains(slices.Collect(params.Variables()), v)
 }
 
 func (c *checker) exprBody(fn *ast.FuncDecl) *ast.CallExpr {

@@ -12,7 +12,7 @@ const (
 	eqAnySQL    = "? = ANY(?)"
 )
 
-// inlined は、引数にせず、SQL に直接書く値です。パッケージの外からは、型の無い定数だけを渡せます。
+// inlined は、引数にせず、SQL の文字列に直接書く値の型です。定数であることは、DAO の検査が確かめます。
 type inlined string
 
 // array は、並びを要素ごとに開かず、1 つの引数として渡します。
@@ -41,13 +41,12 @@ func EqAny[T any](column interface {
 }
 
 // EqConst は、column が value に等しい条件を返します。value は引数にせず SQL に直接書くので、
-// PostgreSQL は、同じ値を条件に持つ部分索引を、引数の値によらない計画でも選べます。
-// value は、英小文字と _ だけの定数にします。column が NULL の行には一致しません。
+// 英小文字と _ だけの、空でない定数にします。column が NULL の行には一致しません。
 func EqConst(column field.String, value inlined) field.Expr {
 	return field.NewUnsafeFieldRaw("? = '"+string(value)+"'", column.RawExpr())
 }
 
-// NotEqConst は、column が value と異なる条件を返します。ほかは EqConst と同じです。
+// NotEqConst は、column が value と異なる条件を返します。値の決まりと NULL の扱いは [EqConst] と同じです。
 func NotEqConst(column field.String, value inlined) field.Expr {
 	return field.NewUnsafeFieldRaw("? <> '"+string(value)+"'", column.RawExpr())
 }
