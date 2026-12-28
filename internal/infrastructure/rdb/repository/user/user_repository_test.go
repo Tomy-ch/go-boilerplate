@@ -24,6 +24,7 @@ const (
 	conditionProbeSmall  = "eeeeeeee-8888-4000-8000-000000000001"
 	conditionProbeMiddle = "eeeeeeee-8888-4000-8000-000000000002"
 	conditionProbeLarge  = "eeeeeeee-8888-4000-8000-000000000003"
+	conditionOutsider    = "eeeeeeee-8888-4000-8000-000000000004"
 )
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
@@ -939,9 +940,10 @@ func Test_keywordConditions(t *testing.T) {
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
 			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			insertPurgeUser(ctx, t, driver.New(ctx, testDB), conditionOutsider, nil)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
-				Where(q.User.ID.In(probes[:2]...)).
+				Where(q.User.ID.In(probes...)).
 				Where(keywordConditions(q, keywords)...).
 				Order(q.User.ID).
 				Find()
@@ -957,20 +959,20 @@ func Test_keywordConditions(t *testing.T) {
 		t.Run("語が無ければ、前の条件を満たす行をすべて返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle}, matched(t))
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle, conditionProbeLarge}, matched(t))
 		})
 
 		t.Run("語が1つなら、前の条件も満たす行だけに絞る", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, conditionProbeMiddle))
-			assert.Empty(t, matched(t, conditionProbeLarge))
+			assert.Empty(t, matched(t, conditionOutsider))
 		})
 
 		t.Run("語が複数なら、前の条件を満たし、いずれかの語に一致する行に絞る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionProbeSmall}, matched(t, conditionProbeSmall, "zzz-no-match", conditionProbeLarge))
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeLarge}, matched(t, conditionProbeSmall, conditionOutsider, conditionProbeLarge))
 		})
 	})
 }

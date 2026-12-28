@@ -68,8 +68,8 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 	// （user_repository_lock_race_test.go は検証用ユーザーを実コミットする）と重なると件数がずれる。
 	// 直列化スイートを占有して重なりを防ぐ。行を足す場合は withinHeldTx の中で行い、必ず戻す。
 	//
-	// このテスト関数だけ t.Parallel() を呼ばないのは、直列化ロックを保持したまま並列テストとして
-	// 待たされると、並列スロットを占有したまま自分のサブテストを開始できず停止するため。
+	// t.Parallel() を呼ばないのは、同じロックを待つ他の並列テストが並列スロットを使い切ると、
+	// ロックを保持したこのテストのサブテストが始まらず、互いに待ち続けるため。
 	// 逐次フェーズで走らせれば、他の並列テストが再開する前にロックを解放して終えられる。
 	testkit.HoldSuiteSerialization(t, testDB)
 
