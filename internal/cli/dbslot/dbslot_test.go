@@ -148,9 +148,10 @@ func assertStopBounded(ctx context.Context, t *testing.T) {
 // requireNotReclaimed は、番号が 1 つの台帳で、ほかの worktree が回収も DB の作成もできないことを確かめます。
 func requireNotReclaimed(t *testing.T, reg *Registry) {
 	t.Helper()
-	other, _, comp := newMockPool(t, "/w/other", "")
+	other, admin, comp := newMockPool(t, "/w/other", "")
 	comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 	other.reg = NewRegistry(reg.dir, "/w/other", "b", reg.ttl, 1, reg.now)
+	expectRecorded(t, admin, other.reg)
 	require.ErrorIs(t, other.Acquire(context.Background()), errNoFreeSlot)
 }
 
@@ -162,12 +163,21 @@ func readSlotContent(t *testing.T, root string) string {
 	return string(b)
 }
 
+// expectRecorded は、reg がすでに記録されている PostgreSQL の応答を admin に登録します。
+func expectRecorded(t *testing.T, admin *mock_dbslot.MockDBAdmin, reg *Registry) {
+	t.Helper()
+
+	dir, err := reg.Location()
+	require.NoError(t, err)
+	admin.EXPECT().RecordedRegistry(gomock.Any()).Return(dir, nil).AnyTimes()
+}
+
 // newAcquirePool は、この checkout の台帳がすでに記録されている newMockPool を返します。
 func newAcquirePool(t *testing.T, root, appEnv string) (*Pool, *mock_dbslot.MockDBAdmin, *mock_dbslot.MockCompose) {
 	t.Helper()
 
 	pool, admin, comp := newMockPool(t, root, appEnv)
-	admin.EXPECT().RecordedRegistry(gomock.Any()).Return(pool.reg.dir, nil).AnyTimes()
+	expectRecorded(t, admin, pool.reg)
 
 	return pool, admin, comp
 }

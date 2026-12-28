@@ -26,39 +26,38 @@ func testAdmin() *PgxAdmin {
 // testRegistryAdmin は、台帳の記録を、この試験だけの空のデータベースに置く PgxAdmin を返します。
 // 接続には、そのデータベースだけに書ける使い捨てのロールを使います。
 // 記録の操作が誤って本物のデータベースへつないでも、権限が無いので書き込めません。
-func testRegistryAdmin(t *testing.T, purpose string) *PgxAdmin {
+func testRegistryAdmin(ctx context.Context, t *testing.T, purpose string) *PgxAdmin {
 	t.Helper()
 
 	name := testDBName(t, "registry_"+purpose)
 	setup := testAdmin()
 	drop := func() {
-		dropTestDB(t, setup, name)
-		_ = execMaintenance(setup, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+		dropTestDB(ctx, t, setup, name)
+		_ = execMaintenance(ctx, setup, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	}
 	drop()
 	t.Cleanup(drop)
-	require.NoError(t, execMaintenance(setup,
+	require.NoError(t, execMaintenance(ctx, setup,
 		"CREATE ROLE "+pgx.Identifier{name}.Sanitize()+" LOGIN PASSWORD 'dbslot-it'"))
-	require.NoError(t, setup.EnsureDatabase(context.Background(), name))
-	require.NoError(t, execMaintenance(setup,
+	require.NoError(t, setup.EnsureDatabase(ctx, name))
+	require.NoError(t, execMaintenance(ctx, setup,
 		"ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER TO "+pgx.Identifier{name}.Sanitize()))
 
 	a := NewPgxAdmin("localhost", 5432, name, "dbslot-it", "dbslot_it_no_maintenance_db")
 	a.registryDB = name
-	requireNotRealRegistry(t, setup, a)
+	requireNotRealRegistry(ctx, t, setup, a)
 
 	return a
 }
 
 // requireNotRealRegistry は、a の記録の置き場所が本物でなく、a のロールが本物に書き込めないことを求めます。
-func requireNotRealRegistry(t *testing.T, setup, a *PgxAdmin) {
+func requireNotRealRegistry(ctx context.Context, t *testing.T, setup, a *PgxAdmin) {
 	t.Helper()
 
 	realDB := NewPgxAdmin("", 0, "", "", "").registryDB
 	require.NotEqual(t, "postgres", a.registryDB)
 	require.NotEqual(t, realDB, a.registryDB)
 
-	ctx := context.Background()
 	conn, err := setup.connect(ctx, realDB)
 	require.NoError(t, err)
 	defer func() { _ = conn.Close(ctx) }()
@@ -71,8 +70,7 @@ func requireNotRealRegistry(t *testing.T, setup, a *PgxAdmin) {
 }
 
 // execMaintenance は、a の maintenance DB で sql を実行します。
-func execMaintenance(a *PgxAdmin, sql string) error {
-	ctx := context.Background()
+func execMaintenance(ctx context.Context, a *PgxAdmin, sql string) error {
 	conn, err := a.connect(ctx, a.maintenanceDB)
 	if err != nil {
 		return err
@@ -97,9 +95,8 @@ func testDBName(t *testing.T, purpose string) string {
 	return fmt.Sprintf("dbslot_it_%s_%x", purpose, checkout.Sum(nil))
 }
 
-func dropTestDB(t *testing.T, a *PgxAdmin, name string) {
+func dropTestDB(ctx context.Context, t *testing.T, a *PgxAdmin, name string) {
 	t.Helper()
-	ctx := context.Background()
 	conn, err := a.connect(ctx, a.maintenanceDB)
 	if err != nil {
 		return
@@ -154,7 +151,7 @@ func TestPgxAdmin_connectRegistry(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("maintenance DB ではなく、台帳の記録を置くデータベースへつなぐ", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 			ctx := context.Background()
-			a := testRegistryAdmin(t, "connect")
+			a := testRegistryAdmin(ctx, t, "connect")
 
 			conn, err := a.connectRegistry(ctx)
 			require.NoError(t, err)
@@ -172,8 +169,8 @@ func TestPgxAdmin_EnsureDatabase(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
 	name := testDBName(t, "ensure")
-	dropTestDB(t, a, name)
-	t.Cleanup(func() { dropTestDB(t, a, name) })
+	dropTestDB(ctx, t, a, name)
+	t.Cleanup(func() { dropTestDB(ctx, t, a, name) })
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("未作成なら作成し、既存なら冪等に成功する", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
@@ -203,8 +200,8 @@ func TestPgxAdmin_SetupDatabase(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
 	name := testDBName(t, "setup")
-	dropTestDB(t, a, name)
-	t.Cleanup(func() { dropTestDB(t, a, name) })
+	dropTestDB(ctx, t, a, name)
+	t.Cleanup(func() { dropTestDB(ctx, t, a, name) })
 	require.NoError(t, a.EnsureDatabase(ctx, name))
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
@@ -235,8 +232,8 @@ func TestPgxAdmin_ActiveConnections(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
 	name := testDBName(t, "conns")
-	dropTestDB(t, a, name)
-	t.Cleanup(func() { dropTestDB(t, a, name) })
+	dropTestDB(ctx, t, a, name)
+	t.Cleanup(func() { dropTestDB(ctx, t, a, name) })
 	require.NoError(t, a.EnsureDatabase(ctx, name))
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
@@ -276,12 +273,12 @@ func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 	a := testAdmin()
 	ctx := context.Background()
 	name := testDBName(t, "connected")
-	dropTestDB(t, a, name)
-	t.Cleanup(func() { dropTestDB(t, a, name) })
+	dropTestDB(ctx, t, a, name)
+	t.Cleanup(func() { dropTestDB(ctx, t, a, name) })
 	// name を使い回すと、閉じた接続がサーバー側にしばらく残り得る。
 	own := testDBName(t, "connected_self")
-	dropTestDB(t, a, own)
-	t.Cleanup(func() { dropTestDB(t, a, own) })
+	dropTestDB(ctx, t, a, own)
+	t.Cleanup(func() { dropTestDB(ctx, t, a, own) })
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("クライアントが接続している間だけ、その名前を 1 つ返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
@@ -326,7 +323,7 @@ func TestPgxAdmin_RecordedRegistry(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("表が無ければ空を返し、表を作らない", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "read")
+			a := testRegistryAdmin(ctx, t, "read")
 
 			got, err := a.RecordedRegistry(ctx)
 			require.NoError(t, err)
@@ -342,7 +339,7 @@ func TestPgxAdmin_RecordedRegistry(t *testing.T) {
 		})
 
 		t.Run("行が無ければ空を返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "empty")
+			a := testRegistryAdmin(ctx, t, "empty")
 			_, err := a.RecordRegistry(ctx, "/pool/a")
 			require.NoError(t, err)
 			conn, err := a.connectRegistry(ctx)
@@ -360,7 +357,7 @@ func TestPgxAdmin_RecordedRegistry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("表が在るのに読めなければ、空ではなくエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "broken")
+			a := testRegistryAdmin(ctx, t, "broken")
 			conn, err := a.connectRegistry(ctx)
 			require.NoError(t, err)
 			defer func() { _ = conn.Close(ctx) }()
@@ -384,7 +381,7 @@ func TestPgxAdmin_RecordRegistry(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("最初の 1 回だけを記録し、後の記録には先のものを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "record")
+			a := testRegistryAdmin(ctx, t, "record")
 
 			first, err := a.RecordRegistry(ctx, "/pool/a")
 			require.NoError(t, err)
@@ -397,7 +394,7 @@ func TestPgxAdmin_RecordRegistry(t *testing.T) {
 		})
 
 		t.Run("ほかの記録が終わるまで、表も作らずに待つ", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "race")
+			a := testRegistryAdmin(ctx, t, "race")
 			holder, err := a.connectRegistry(ctx)
 			require.NoError(t, err)
 			defer func() { _ = holder.Close(ctx) }()
@@ -429,7 +426,7 @@ func TestPgxAdmin_RecordRegistry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("空の置き場所は、記録が無い状態と区別できないため拒否する", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "blank")
+			a := testRegistryAdmin(ctx, t, "blank")
 
 			_, err := a.RecordRegistry(ctx, "")
 			require.Error(t, err)
@@ -452,7 +449,7 @@ func TestPgxAdmin_ReplaceRegistry(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("記録が一致するときだけ替える", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			a := testRegistryAdmin(t, "replace")
+			a := testRegistryAdmin(ctx, t, "replace")
 			_, err := a.RecordRegistry(ctx, "/pool/a")
 			require.NoError(t, err)
 
@@ -474,7 +471,7 @@ func TestPgxAdmin_ReplaceRegistry(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("表が無ければエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			_, err := testRegistryAdmin(t, "notable").ReplaceRegistry(ctx, "/pool/a", "/pool/b")
+			_, err := testRegistryAdmin(ctx, t, "notable").ReplaceRegistry(ctx, "/pool/a", "/pool/b")
 			require.Error(t, err)
 		})
 
