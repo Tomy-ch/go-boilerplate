@@ -64,11 +64,10 @@ type (
 		hasPart    bool
 		loose      bool // Where に、空になり得る部品の関数を展開した
 		inPart     bool
-		partOrder  bool // Order に、部品の関数を展開した
+		partOrder  bool
 	}
 )
 
-// within は、at が e の中かを返します。
 func within(at token.Pos, e ast.Expr) bool {
 	return e.Pos() <= at && at < e.End()
 }

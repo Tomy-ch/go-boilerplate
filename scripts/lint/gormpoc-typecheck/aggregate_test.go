@@ -13,7 +13,6 @@ const (
 	statusRow = "var rows []struct{ Status string `gorm:\"column:status\"`; N int64 `gorm:\"column:n\"` }\n"
 )
 
-// selectStream は、採番の表の 1 列を選びます。
 const selectStream = "Select(q.RealtimeStreamSequence.StreamID)"
 
 // counted は、Outbox の操作 rest の結果を、受け取る変数の宣言 row の rows へ読む文です。
@@ -72,6 +71,8 @@ func Test_checker_finishAggregate(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("Group だけの操作の、行のロック", produces(counted("var rows []struct{ Status string `gorm:\"column:status\"` }\n",
+			`Select(q.Outbox.Status).Group(q.Outbox.Status).Clauses(clause.Locking{Strength: "UPDATE"})`), "aggregate"))
 		t.Run("行のロック", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Clauses(clause.Locking{Strength: "UPDATE"})`), "aggregate"))
 		t.Run("Group の無い操作の、集計でない列", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n"))`), "aggregate"))
 		t.Run("Find で終える", produces("_, "+outbox(`Select(q.Outbox.Status).Group(q.Outbox.Status).Find()`), "aggregate"))

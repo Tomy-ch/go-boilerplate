@@ -36,7 +36,6 @@ const (
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
 
-// insertBatchSize は、1 つの文で挿入する行の数です。
 const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
@@ -81,7 +80,7 @@ func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, car
 		Create(row))
 }
 
-// insertCartItem は、カートへ商品の明細を 1 件挿入します。問い合わせの途中でも呼べるよう、試験を止めずにエラーを返します。
+// insertCartItem は、カートへ商品の明細を 1 件挿入します。試験は止めず、エラーを返します。
 func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
 	q := daoquery.Use(driver.Gorm(ctx, db))
 	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
@@ -96,7 +95,6 @@ func parseID(t *testing.T, s string) uuid.UUID {
 	return id
 }
 
-// setCartExpiry は、カートの有効期限を書き換えます。
 func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
 	q := daoquery.Use(driver.Gorm(ctx, db))
@@ -197,7 +195,6 @@ func newID(t *testing.T) uuid.UUID {
 	return id
 }
 
-// findCouponsOf は、受給者 userIDs のクーポンを返します。
 func findCouponsOf(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userIDs ...uuid.UUID) []*model.Coupon {
 	t.Helper()
 	q := daoquery.Use(driver.Gorm(ctx, db))
@@ -208,7 +205,6 @@ func findCouponsOf(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	return rows
 }
 
-// findCouponsFor は、適用範囲が categoryID のクーポンを返します。
 func findCouponsFor(ctx context.Context, t *testing.T, db driver.DatabaseDriver, categoryID uuid.UUID) []*model.Coupon {
 	t.Helper()
 	q := daoquery.Use(driver.Gorm(ctx, db))

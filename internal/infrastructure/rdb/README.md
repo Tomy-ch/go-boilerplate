@@ -191,14 +191,16 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   generated model under its exported name to receive `ALL`.
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
-- To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or `column.Sum().As(name)`, and end
-  the query with `Scan` into an `int64`. Count the primary key to count rows. `Sum` takes a `smallint` or `integer` column that
-  does not allow `NULL`, and needs a `Group`, since the sum of no rows is `NULL`. Every other selected or ordered column is in
-  `Group`, or its table's primary key is. Do not use these in a subquery or in a condition. Do not lock rows in these queries. A `Join`
-  that repeats a row repeats it in the result; the tool does not check this.
-- With `LeftJoin`, receive the joined table's columns in pointer fields, end the query with `Scan`, and write that table's conditions in
-  the `LeftJoin` itself: in a `Where`, a `Not` or a later `Join` they would drop the rows that have no match. Do not use it in a
-  subquery or with a row lock.
+- To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
+  `column.Sum().As(name)`, and end the query with `Scan` into an `int64`. Count the primary key to count rows. `Sum`
+  takes a `smallint` or `integer` column that does not allow `NULL` and is not from a `LeftJoin`, and needs a `Group`,
+  since the sum of no rows is `NULL`. Do not use these in a subquery or in a condition. A `Join` that repeats a row
+  repeats it in the result; the tool does not check this.
+- In a query with one of these or with `Group`, every other selected or ordered column is in `Group`, or its table's
+  primary key is. Write the `Order` columns there, not in a part function, and do not lock rows.
+- With `LeftJoin`, receive the joined table's columns in pointer fields, end the query with `Scan`, and write that
+  table's conditions in the `LeftJoin` itself. The tool rejects its columns in a `Where`, a `Not` or a later `Join`,
+  because such a condition can drop the rows that have no match. Do not use it in a subquery or with a row lock.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

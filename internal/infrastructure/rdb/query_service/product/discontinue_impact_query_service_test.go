@@ -82,7 +82,7 @@ func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, car
 		Create(row))
 }
 
-// insertCartItem は、カートへ商品の明細を 1 件挿入します。問い合わせの途中でも呼べるよう、試験を止めずにエラーを返します。
+// insertCartItem は、カートへ商品の明細を 1 件挿入します。試験は止めず、エラーを返します。
 func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
 	q := daoquery.Use(driver.Gorm(ctx, db))
 	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
@@ -121,7 +121,6 @@ func newInterleavingDB(t *testing.T, tracer *interleavingTracer) driver.Database
 	return db
 }
 
-// setCartExpiry は、カートの有効期限を書き換えます。
 func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
 	q := daoquery.Use(driver.Gorm(ctx, db))

@@ -140,7 +140,7 @@ func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition 
 	return out
 }
 
-// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かないため、すべての商品を返します。
+// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かないため、件数の上限が外れます。
 func checkLimit(ctx context.Context, limit int32) error {
 	if limit >= 0 {
 		return nil

@@ -65,7 +65,6 @@ func (c *checker) leftJoin(call *ast.CallExpr, name *ast.Ident) {
 	}
 }
 
-// finishAggregate は、集計のある操作で、集計でない列がどれも Group で決まるかを調べます。
 func (c *checker) finishAggregate(name *ast.Ident) {
 	if len(c.op.aggregates) == 0 && len(c.op.groups) == 0 {
 		return
@@ -142,7 +141,6 @@ func isKeyTag(tag string) bool {
 	return strings.Contains(tag, ";primaryKey")
 }
 
-// fromLeft は、e が、LeftJoin した表の列かを返します。
 func (c *checker) fromLeft(e ast.Expr) bool {
 	from, _ := c.columnOf(e)
 	return from != nil && slices.Contains(c.op.left, from.name)
@@ -159,7 +157,6 @@ func (c *checker) received(s selected) types.Type {
 	return types.NewPointer(s.col.model)
 }
 
-// finishLeftJoin は、LeftJoin のある操作が Scan で終わり、右の表の列を Where と Not に使っていないかを調べます。
 func (c *checker) finishLeftJoin(name *ast.Ident) {
 	if len(c.op.left) == 0 {
 		return
