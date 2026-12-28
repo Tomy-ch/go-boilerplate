@@ -123,8 +123,9 @@ return an error, so a wrong `ctx` cannot empty a shared table for good.
 - `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
 - `Savepoint` returns a function that goes back to the point where it was called, so a test can read rows after a statement failed.
 - `TransactionTime` returns the time that a `now()` default writes in the same transaction.
-- `ColumnNames` returns the columns of a table in the order of their definition. It resolves the name as a statement does, so a
-  temporary table hides a table of the same name, and it returns an error when no table is found.
+- `ColumnNames` returns the columns of a table in the order of their definition. It takes a name without a
+  schema and resolves it through `search_path`, so a temporary table hides a table of the same name. It returns an error when
+  no table is found.
 
 Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
 constant with a comment that says why the DAO cannot express it.

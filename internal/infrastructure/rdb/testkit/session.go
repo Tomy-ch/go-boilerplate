@@ -74,7 +74,8 @@ func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, 
 	return now, err
 }
 
-// ColumnNames は、table の列の名前を、定義の順に返します。同じ名前の表が複数あれば、文が使う表の列です。
+// ColumnNames は、table の列の名前を、定義の順に返します。table にスキーマの名前は付けられません。
+// 同じ名前の表が複数あれば、search_path で先に見つかる表の列です。
 func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error) {
 	var names []string
 	err := driver.Gorm(ctx, db).Raw(

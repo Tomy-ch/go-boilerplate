@@ -15,12 +15,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const userID = "f1f1f1f1-0000-4000-8000-000000000001"
-
 func mustParse(t *testing.T, s string) uuid.UUID {
 	t.Helper()
 
 	id, err := uuid.Parse(s)
+	require.NoError(t, err)
+
+	return id
+}
+
+func newID(t *testing.T) uuid.UUID {
+	t.Helper()
+
+	id, err := uuid.New()
 	require.NoError(t, err)
 
 	return id
@@ -40,14 +47,14 @@ func TestInsertUser(t *testing.T) {
 		return row
 	}
 
-	deleteOnCleanup := func(t *testing.T, ids *[]uuid.UUID) {
+	// requireUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+	requireUncommitted := func(t *testing.T, id uuid.UUID) {
 		t.Helper()
-		t.Cleanup(func() {
-			ctx := context.Background()
-			q := query.Use(driver.Gorm(ctx, testDB))
-			_, err := q.User.WithContext(driver.WithQueryName(ctx, "userfixture_test.delete_left")).Where(q.User.ID.In(*ids...)).Delete()
-			assert.NoError(t, err)
-		})
+		q := query.Use(driver.Gorm(t.Context(), testDB))
+		res, err := q.User.WithContext(driver.WithQueryName(t.Context(), "userfixture_test.delete_committed")).
+			Where(q.User.ID.Eq(id)).Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -57,19 +64,20 @@ func TestInsertUser(t *testing.T) {
 			t.Parallel()
 
 			createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 6000, time.UTC)
-			deleteOnCleanup(t, &[]uuid.UUID{mustParse(t, userID)})
+			wantID := newID(t)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				id := InsertUser(ctx, t, testDB, User{
-					ID: mustParse(t, userID), FirstName: "First", LastName: "Last", Email: "mail@example.com", Phone: "0312345678",
+					ID: wantID, FirstName: "First", LastName: "Last", Email: "mail@example.com", Phone: "0312345678",
 					PrefectureID: mustParse(t, "e60e8b94-8505-4fef-ab41-8712860a08f7"), City: "Town", Street: "Road", Building: new("Tower"),
 					PostalCode: "123-4567", DeletedAt: new(createdAt.Add(2 * time.Hour)),
 					CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour),
 				})
 
+				requireUncommitted(t, id)
 				got := readUser(ctx, t, id)
 
-				assert.Equal(t, userID, id.String())
-				assert.Equal(t, userID, got.ID.String())
+				assert.Equal(t, wantID, id)
+				assert.Equal(t, wantID, got.ID)
 				assert.Equal(t, "First", got.FirstName)
 				assert.Equal(t, "Last", got.LastName)
 				assert.Equal(t, "mail@example.com", got.Email)
@@ -89,28 +97,22 @@ func TestInsertUser(t *testing.T) {
 		t.Run("項目を省くと、退会していない別々の利用者を、トランザクションの時刻で作る", func(t *testing.T) {
 			t.Parallel()
 
-			var ids []uuid.UUID
-			deleteOnCleanup(t, &ids)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 
-				ids = append(ids, InsertUser(ctx, t, testDB, User{}))
-				ids = append(ids, InsertUser(ctx, t, testDB, User{}))
+				first := InsertUser(ctx, t, testDB, User{})
+				requireUncommitted(t, first)
+				second := InsertUser(ctx, t, testDB, User{})
+				requireUncommitted(t, second)
 
-				require.NotEqual(t, ids[0], ids[1])
-				got := readUser(ctx, t, ids[0])
+				require.NotEqual(t, first, second)
+				got := readUser(ctx, t, first)
 				assert.Nil(t, got.DeletedAt)
 				assert.Equal(t, "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344", got.PrefectureID.String())
 				assert.True(t, now.Equal(got.CreatedAt))
 				assert.True(t, now.Equal(got.UpdatedAt))
 			})
-
-			q := query.Use(driver.Gorm(t.Context(), testDB))
-			left, err := q.User.WithContext(driver.WithQueryName(t.Context(), "userfixture_test.count_left")).
-				Where(q.User.ID.In(ids...)).Count()
-			require.NoError(t, err)
-			assert.Zero(t, left, "渡したトランザクションの外で行を確定させている")
 		})
 	})
 }

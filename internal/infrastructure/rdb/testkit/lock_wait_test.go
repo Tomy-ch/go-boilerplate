@@ -157,15 +157,20 @@ func TestSendBackendPID(t *testing.T) {
 			defer cancel()
 			const settle = 100 * time.Millisecond
 			pid, returned := make(chan int), make(chan struct{})
-			defer close(returned)
+			t.Cleanup(func() { close(returned) })
 			observed := NewObservedTestDB(t, func(ObservedQuery) {
 				time.AfterFunc(settle, cancel)
-				time.AfterFunc(lockWaitDeadline, func() {
+				go func() {
+					select {
+					case <-time.After(lockWaitDeadline):
+					case <-returned:
+						return
+					}
 					select {
 					case <-pid:
 					case <-returned:
 					}
-				})
+				}()
 			})
 
 			require.ErrorIs(t, SendBackendPID(ctx, observed, pid), context.Canceled)

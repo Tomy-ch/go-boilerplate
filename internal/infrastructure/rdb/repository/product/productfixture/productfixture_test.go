@@ -16,12 +16,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const productID = "f2f2f2f2-0000-4000-8000-000000000001"
-
 func mustParse(t *testing.T, s string) uuid.UUID {
 	t.Helper()
 
 	id, err := uuid.Parse(s)
+	require.NoError(t, err)
+
+	return id
+}
+
+func newID(t *testing.T) uuid.UUID {
+	t.Helper()
+
+	id, err := uuid.New()
 	require.NoError(t, err)
 
 	return id
@@ -41,14 +48,14 @@ func TestInsertProduct(t *testing.T) {
 		return row
 	}
 
-	deleteOnCleanup := func(t *testing.T, ids *[]uuid.UUID) {
+	// requireUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
+	requireUncommitted := func(t *testing.T, id uuid.UUID) {
 		t.Helper()
-		t.Cleanup(func() {
-			ctx := context.Background()
-			q := query.Use(driver.Gorm(ctx, testDB))
-			_, err := q.Product.WithContext(driver.WithQueryName(ctx, "productfixture_test.delete_left")).Where(q.Product.ID.In(*ids...)).Delete()
-			assert.NoError(t, err)
-		})
+		q := query.Use(driver.Gorm(t.Context(), testDB))
+		res, err := q.Product.WithContext(driver.WithQueryName(t.Context(), "productfixture_test.delete_committed")).
+			Where(q.Product.ID.Eq(id)).Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -60,20 +67,21 @@ func TestInsertProduct(t *testing.T) {
 			price, err := decimal.Parse("12.345")
 			require.NoError(t, err)
 			createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 6000, time.UTC)
-			deleteOnCleanup(t, &[]uuid.UUID{mustParse(t, productID)})
+			wantID := newID(t)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				id := InsertProduct(ctx, t, testDB, Product{
-					ID: mustParse(t, productID), Name: "Name", Description: new("Description"), Price: price,
+					ID: wantID, Name: "Name", Description: new("Description"), Price: price,
 					Quantity: 7, StockWarningThreshold: new(int32(3)),
 					StatusID: mustParse(t, "cf02b28b-b300-446a-a7df-d85c26fa991e"), CategoryID: mustParse(t, "b39be992-fe5a-4b4c-9f98-e695f0f5101e"),
 					PublishedAt: new(createdAt.Add(2 * time.Hour)), DiscontinuedAt: new(createdAt.Add(3 * time.Hour)),
 					CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour),
 				})
 
+				requireUncommitted(t, id)
 				got := readProduct(ctx, t, id)
 
-				assert.Equal(t, productID, id.String())
-				assert.Equal(t, productID, got.ID.String())
+				assert.Equal(t, wantID, id)
+				assert.Equal(t, wantID, got.ID)
 				assert.Equal(t, "Name", got.Name)
 				assert.Equal(t, new("Description"), got.Description)
 				assert.Equal(t, "12.345", got.Price.String())
@@ -94,17 +102,17 @@ func TestInsertProduct(t *testing.T) {
 		t.Run("項目を省くと、公開していない、価格と在庫が0の商品を、トランザクションの時刻で作る", func(t *testing.T) {
 			t.Parallel()
 
-			var ids []uuid.UUID
-			deleteOnCleanup(t, &ids)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 
-				ids = append(ids, InsertProduct(ctx, t, testDB, Product{}))
-				ids = append(ids, InsertProduct(ctx, t, testDB, Product{}))
+				first := InsertProduct(ctx, t, testDB, Product{})
+				requireUncommitted(t, first)
+				second := InsertProduct(ctx, t, testDB, Product{})
+				requireUncommitted(t, second)
 
-				require.NotEqual(t, ids[0], ids[1])
-				got := readProduct(ctx, t, ids[0])
+				require.NotEqual(t, first, second)
+				got := readProduct(ctx, t, first)
 				assert.True(t, got.Price.IsZero())
 				assert.Zero(t, got.Quantity)
 				assert.Equal(t, "093170fb-83a2-4864-a2b3-53236eaf3597", got.StatusID.String())
@@ -114,12 +122,6 @@ func TestInsertProduct(t *testing.T) {
 				assert.True(t, now.Equal(got.CreatedAt))
 				assert.True(t, now.Equal(got.UpdatedAt))
 			})
-
-			q := query.Use(driver.Gorm(t.Context(), testDB))
-			left, err := q.Product.WithContext(driver.WithQueryName(t.Context(), "productfixture_test.count_left")).
-				Where(q.Product.ID.In(ids...)).Count()
-			require.NoError(t, err)
-			assert.Zero(t, left, "渡したトランザクションの外で行を確定させている")
 		})
 	})
 }
