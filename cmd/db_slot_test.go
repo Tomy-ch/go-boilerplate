@@ -47,6 +47,10 @@ func enterLeasedCheckout(t *testing.T) (*dbslot.Registry, string) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GOBP_DB_POOL_DIR", poolDir)
 	t.Setenv("GOBP_DB_POOL_TTL", "3600")
+	// 取得まで進んでも、共有の PostgreSQL に使い捨ての台帳を記録させない。
+	t.Setenv("GOBP_DB_POOL_PGHOST", "127.0.0.1")
+	t.Setenv("GOBP_DB_POOL_PGPORT", "1")
+	t.Setenv("GOBP_DB_POOL_PGUSER", "dbslot_it_no_such_role")
 	t.Chdir(t.TempDir())
 	root, err := os.Getwd()
 	require.NoError(t, err)
@@ -106,6 +110,7 @@ func Test_newDBSlotCommand(t *testing.T) {
 			requireAccepted(t, "infra-flag")
 			requireAccepted(t, "with-schema-gen", "--", "make", "gen-query-locked")
 			requireAccepted(t, "require-schema-gen")
+			requireAccepted(t, "move-registry")
 			requireAccepted(t, "require-owner")
 			requireAccepted(t, "require-owner", "--db", "wt3_local")
 			requireAccepted(t, "require-owner", "--db", "wt3_local", "--role", "local")
@@ -302,6 +307,66 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a schema generation is running")
 
 			assert.NoFileExists(t, calls)
+		})
+	})
+}
+
+func Test_newDBSlotCommand_moveRegistry(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("move-registry は、台帳の記録を読みに行き、読めなければスロットに触れずに失敗する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			registry, calls := enterLeasedCheckout(t)
+
+			err := executeQuietly(t, newDBSlotCommand(), "move-registry")
+
+			require.ErrorContains(t, err, "failed to connect to postgres")
+			assert.Equal(t, "gobp-shared compose --profile database up -d --wait --no-recreate database\n", readCalls(t, calls))
+			assert.True(t, registry.Exists(1))
+		})
+	})
+}
+
+func Test_defaultPoolDirs(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("XDG_CACHE_HOME が無ければ、ホームの .cache だけを返す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "")
+
+			assert.Equal(t, []string{"/home-dir/.cache/gobp-db-pool"}, defaultPoolDirs())
+		})
+
+		t.Run("XDG_CACHE_HOME が在れば、それを先に、ホームの .cache も返す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "/xdg")
+
+			assert.Equal(t, []string{"/xdg/gobp-db-pool", "/home-dir/.cache/gobp-db-pool"}, defaultPoolDirs())
+		})
+	})
+}
+
+func Test_poolDir(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("GOBP_DB_POOL_DIR が在ればそれを、無ければ既定の先頭を返す", func(t *testing.T) {
+			t.Setenv("XDG_CACHE_HOME", "/xdg")
+			t.Setenv("GOBP_DB_POOL_DIR", "/custom")
+			assert.Equal(t, "/custom", poolDir())
+
+			t.Setenv("GOBP_DB_POOL_DIR", "")
+			assert.Equal(t, "/xdg/gobp-db-pool", poolDir())
+		})
+	})
+}
+
+func Test_slotConfig(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("台帳を分けていても、既定の台帳の場所を渡す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "")
+			t.Setenv("GOBP_DB_POOL_DIR", "/custom")
+
+			cfg, err := slotConfig("/w/self")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"/home-dir/.cache/gobp-db-pool"}, cfg.DefaultRegistries)
 		})
 	})
 }

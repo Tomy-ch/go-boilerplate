@@ -100,6 +100,20 @@ func (r *Registry) EnsureDir() error {
 	return nil
 }
 
+// Location は、台帳の置き場所を、リンクを解いた絶対パスで返します。EnsureDir 後に呼ぶこと。
+func (r *Registry) Location() (string, error) {
+	dir, err := filepath.Abs(r.dir)
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to locate the pool dir")
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to locate the pool dir")
+	}
+
+	return dir, nil
+}
+
 // MaxSlots は、スロット数を返します。
 func (r *Registry) MaxSlots() int { return r.maxSlots }
 
@@ -207,32 +221,11 @@ func (r *Registry) IsStale(slot int) bool {
 // 台帳に在るスロットをすべて見ます（スロット数の上限が違う checkout のリースも拾うため）。
 // 台帳が無ければ空です。読み取れない記録があれば、読めた分と一緒にエラーを返します。
 func (r *Registry) LiveOthers() ([]Meta, error) {
-	entries, err := os.ReadDir(r.dir)
-	if xerrors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to read pool dir")
-	}
+	slots, err := r.leasedSlots()
+	errs := []error{err}
 
-	var (
-		leases []Meta
-		errs   []error
-	)
-
-	for _, entry := range entries {
-		match := slotLockPattern.FindStringSubmatch(entry.Name())
-		if match == nil {
-			continue
-		}
-
-		slot, err := strconv.Atoi(match[1])
-		if err != nil {
-			errs = append(errs, xerrors.Wrap(err, "unexpected slot lock "+entry.Name()))
-
-			continue
-		}
-
+	var leases []Meta
+	for _, slot := range slots {
 		m, err := r.readLease(slot)
 		if err != nil {
 			errs = append(errs, err)
@@ -245,6 +238,26 @@ func (r *Registry) LiveOthers() ([]Meta, error) {
 	}
 
 	return leases, xerrors.Join(errs...)
+}
+
+// Leases は、台帳に在るリースを、期限切れのものも含めてすべて返します。
+// 記録を読み取れないリースは、持ち主を空にして返します。台帳が無ければ空です。
+func (r *Registry) Leases() ([]Meta, error) {
+	slots, err := r.leasedSlots()
+	if err != nil {
+		return nil, err
+	}
+
+	leases := make([]Meta, 0, len(slots))
+	for _, slot := range slots {
+		m, err := r.readLease(slot)
+		if err != nil {
+			m = Meta{Slot: slot}
+		}
+		leases = append(leases, m)
+	}
+
+	return leases, nil
 }
 
 // Release は、スロットのロックを解放します。保持者の確認は呼び出し側が Lock の中で済ませます。
@@ -269,6 +282,46 @@ func (r *Registry) AgeSeconds(slot int) int64 {
 		return -1
 	}
 	return int64(r.now().Sub(m.Heartbeat).Seconds())
+}
+
+// at は、台帳の置き場所だけを dir に替えた Registry を返します。
+func (r *Registry) at(dir string) *Registry {
+	moved := *r
+	moved.dir = dir
+
+	return &moved
+}
+
+// leasedSlots は、台帳に在るスロットの番号を返します。台帳が無ければ空です。
+// 番号を読み取れない名前があれば、読めた分と一緒にエラーを返します。
+func (r *Registry) leasedSlots() ([]int, error) {
+	entries, err := os.ReadDir(r.dir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to read pool dir")
+	}
+
+	var (
+		slots []int
+		errs  []error
+	)
+	for _, entry := range entries {
+		match := slotLockPattern.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+		slot, err := strconv.Atoi(match[1])
+		if err != nil {
+			errs = append(errs, xerrors.Wrap(err, "unexpected slot lock "+entry.Name()))
+
+			continue
+		}
+		slots = append(slots, slot)
+	}
+
+	return slots, xerrors.Join(errs...)
 }
 
 // readLease は、スロットの meta を読み取り、保持者と heartbeat のどちらかが分からなければエラーを返します。

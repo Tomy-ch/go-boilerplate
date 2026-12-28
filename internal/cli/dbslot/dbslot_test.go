@@ -148,9 +148,10 @@ func assertStopBounded(ctx context.Context, t *testing.T) {
 // requireNotReclaimed は、番号が 1 つの台帳で、ほかの worktree が回収も DB の作成もできないことを確かめます。
 func requireNotReclaimed(t *testing.T, reg *Registry) {
 	t.Helper()
-	other, _, comp := newMockPool(t, "/w/other", "")
+	other, admin, comp := newMockPool(t, "/w/other", "")
 	comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 	other.reg = NewRegistry(reg.dir, "/w/other", "b", reg.ttl, 1, reg.now)
+	expectRecorded(t, admin, other.reg)
 	require.ErrorIs(t, other.Acquire(context.Background()), errNoFreeSlot)
 }
 
@@ -160,6 +161,25 @@ func readSlotContent(t *testing.T, root string) string {
 	require.NoError(t, err)
 
 	return string(b)
+}
+
+// expectRecorded は、reg がすでに記録されている PostgreSQL の応答を admin に登録します。
+func expectRecorded(t *testing.T, admin *mock_dbslot.MockDBAdmin, reg *Registry) {
+	t.Helper()
+
+	dir, err := reg.Location()
+	require.NoError(t, err)
+	admin.EXPECT().RecordedRegistry(gomock.Any()).Return(dir, nil).AnyTimes()
+}
+
+// newAcquirePool は、この checkout の台帳がすでに記録されている newMockPool を返します。
+func newAcquirePool(t *testing.T, root, appEnv string) (*Pool, *mock_dbslot.MockDBAdmin, *mock_dbslot.MockCompose) {
+	t.Helper()
+
+	pool, admin, comp := newMockPool(t, root, appEnv)
+	expectRecorded(t, admin, pool.reg)
+
+	return pool, admin, comp
 }
 
 func TestPool_Acquire(t *testing.T) {
@@ -172,7 +192,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
 			expectIdle(admin, comp, "1")
 			expectSlotDBs(admin, "1")
@@ -194,7 +214,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("DB を用意する間は、そのスロットの生成を始めさせず、終われば放す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			pool, admin, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
 			expectIdle(admin, comp, "1")
 			admin.EXPECT().EnsureDatabase(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string) error {
@@ -213,7 +233,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil).Times(2)
 			expectIdle(admin, comp, "1") // 記録の残る自分のスロットは、使用中かを確かめずに再利用する
 			admin.EXPECT().EnsureDatabase(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -228,7 +248,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("DB を用意する間もロックを保持し、ほかの checkout に走査させない", func(t *testing.T) {
 			t.Parallel()
 
-			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			pool, admin, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
 			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").DoAndReturn(func(context.Context, string) error {
@@ -244,7 +264,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			writeSlot(t, root, "SLOT=abc\n")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
@@ -259,7 +279,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil).Times(2)
 			expectIdle(admin, comp, "2")
@@ -280,7 +300,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
@@ -311,11 +331,71 @@ func TestPool_Acquire(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("台帳の記録は、台帳のロックを持ったまま確かめ、読めなければリースしない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+			admin.EXPECT().RecordedRegistry(gomock.Any()).DoAndReturn(func(context.Context) (string, error) {
+				requireScanLocked(t, pool.reg)
+
+				return "", errBoom
+			})
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errBoom)
+
+			assert.False(t, pool.reg.Exists(1))
+		})
+
+		t.Run("最初の記録も、台帳のロックを持ったまま行い、失敗すればリースしない", func(t *testing.T) {
+			t.Parallel()
+
+			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+			admin.EXPECT().RecordedRegistry(gomock.Any()).Return("", nil)
+			admin.EXPECT().RecordRegistry(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string) (string, error) {
+				requireScanLocked(t, pool.reg)
+
+				return "", errBoom
+			})
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errBoom)
+
+			assert.False(t, pool.reg.Exists(1))
+		})
+
+		t.Run("別の台帳が記録されていれば、空きが在っても、リースもせず DB にも触れずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			// 空きの確認と DB の作成の期待を登録していないので、どちらかに進めば失敗する。
+			pool, _, comp, _ := newRecordingPool(t, realTempDir(t), realTempDir(t))
+			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errOtherRegistry)
+
+			assert.False(t, pool.reg.Exists(1))
+			assert.NoFileExists(t, pool.slotFilePath())
+			requireScanUnlocked(t, pool.reg)
+		})
+
+		t.Run("別の台帳が記録されていれば、保持中のスロットの DB も作り直さずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp, _ := newRecordingPool(t, realTempDir(t), realTempDir(t))
+			leaseAt(t, pool.reg.dir, pool.cfg.Root, 1, time.Unix(1_000_000, 0))
+			writeSlot(t, pool.cfg.Root, "SLOT=1\n")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errOtherRegistry)
+
+			assert.True(t, pool.leasedToSelf(1))
+		})
+
 		t.Run("deploy 系 env（prd）では実行を拒否する", func(t *testing.T) {
 			t.Parallel()
 
 			// deploy 系は EnsureDir/UpSharedDB より前に弾かれるため mock 呼び出しは発生しない。
-			pool, _, _ := newMockPool(t, t.TempDir(), config.EnvProduction)
+			pool, _, _ := newAcquirePool(t, t.TempDir(), config.EnvProduction)
 
 			require.ErrorIs(t, pool.Acquire(context.Background()), errDeployEnvRefused)
 		})
@@ -323,7 +403,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("共有 DB 起動に失敗するとエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			pool, _, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(errBoom)
 
 			require.Error(t, pool.Acquire(context.Background()))
@@ -332,7 +412,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("DB 作成に失敗するとエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			pool, admin, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
 			admin.EXPECT().EnsureDatabase(gomock.Any(), gomock.Any()).Return(errBoom)
@@ -343,7 +423,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("DB セットアップに失敗するとエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, admin, comp := newMockPool(t, t.TempDir(), "")
+			pool, admin, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
 			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").Return(nil)
@@ -355,7 +435,7 @@ func TestPool_Acquire(t *testing.T) {
 		t.Run("全スロット使用中ならエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, _, comp := newMockPool(t, t.TempDir(), "")
+			pool, _, comp := newAcquirePool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			fillSlots(t, pool.reg.dir, pool.reg.MaxSlots())
 
@@ -366,7 +446,7 @@ func TestPool_Acquire(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, comp := newMockPool(t, root, "")
+			pool, _, comp := newAcquirePool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			before, _ := pool.reg.ReadMeta(1)
@@ -1012,7 +1092,7 @@ func TestPool_Release(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, admin, comp := newMockPool(t, root, "")
+			pool, admin, comp := newAcquirePool(t, root, "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
 			expectIdle(admin, comp, "1")
 			expectSlotDBs(admin, "1")
@@ -1868,7 +1948,7 @@ func TestPool_slotFileHasNoTrailingSpace(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	pool, admin, comp := newMockPool(t, root, "")
+	pool, admin, comp := newAcquirePool(t, root, "")
 	comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
 	expectIdle(admin, comp, "1")
 	expectSlotDBs(admin, "1")

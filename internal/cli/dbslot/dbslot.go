@@ -49,6 +49,9 @@ type Config struct {
 	PprofBase     int    // PPROF_HOST_PORT のベース
 	APPEnv        string // 実行環境ラベル（deploy 系ガードに使用）
 
+	// DefaultRegistries は、GOBP_DB_POOL_DIR を設定しない checkout が使い得る台帳の置き場所です。
+	DefaultRegistries []string
+
 	Realtime RealtimeBase // Realtime Delivery の資源名の基底（LoadRealtimeBase が埋め込み env から読む）
 }
 
@@ -84,11 +87,12 @@ func NewPool(reg *Registry, gen *SchemaGenLocks, admin DBAdmin, comp Compose, cf
 }
 
 // Acquire は、スロットを取得または再利用し、共有 DB 上に自 worktree の DB を用意して .gobp-db-slot を書き出します。
+// PostgreSQL に別の台帳が記録されていれば、リースせずにエラーを返します。
 func (p *Pool) Acquire(ctx context.Context) error {
 	if err := p.ensureLocalEnv(); err != nil {
 		return err
 	}
-	if err := p.reg.EnsureDir(); err != nil {
+	if err := p.pinRegistry(); err != nil {
 		return err
 	}
 	if err := p.comp.UpSharedDB(ctx, p.cfg.SharedProject); err != nil {
@@ -102,6 +106,10 @@ func (p *Pool) Acquire(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+
+	if err := p.requireRegistry(ctx); err != nil {
+		return err
+	}
 
 	lease, err := p.leaseSlot(ctx)
 	if err != nil {
