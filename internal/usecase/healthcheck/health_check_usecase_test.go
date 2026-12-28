@@ -105,6 +105,35 @@ func Test_usecase_CheckHealth(t *testing.T) {
 			assert.Equal(t, []DependencyStatus{{Name: "realtime", Status: Ok}}, result.Dependencies)
 		})
 
+		t.Run("呼び出し元に期限が無くても、DB と probe には期限付きの ctx を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			var dbBounded, probeBounded bool
+			mockSysQuery := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
+			mockSysQuery.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
+				_, dbBounded = ctx.Deadline()
+
+				return query.DBHealth{Ready: true}, nil
+			}).Times(1)
+
+			u := &usecase{
+				tracer:       observability.NewMockUsecaseLayerTracer(t),
+				clock:        clocktest.NewMockClockOnce(t, time.Time{}),
+				dbSystemCqrs: mockSysQuery,
+				probes: []Probe{{Name: "realtime", Check: func(ctx context.Context) error {
+					_, probeBounded = ctx.Deadline()
+
+					return nil
+				}}},
+			}
+
+			_, err := u.CheckHealth(context.Background())
+
+			require.NoError(t, err)
+			assert.True(t, dbBounded)
+			assert.True(t, probeBounded)
+		})
+
 		t.Run("probe が落ちても DB が健全なら degraded を返しエラーにしない", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
