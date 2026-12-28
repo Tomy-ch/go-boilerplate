@@ -270,3 +270,19 @@ jobs:
             || { echo "::error::Expected the worker to delegate the first delivery and a redelivery to the broker"; exit 1; }
           awk '/permanent failure, routed to dead-letter/ { found = 1 } END { exit found }' "$worker_log" \
             || { echo "::error::Worker reported an app-side dead-letter success"; exit 1; }
+
+      # README.md § Notes says how to read the result and re-run. The log itself is not printed.
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          log="${RUNNER_TEMP}/goaws.log"
+          if ! docker logs "${GOAWS_CONTAINER}" > "${log}" 2>&1; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          elif grep -aq '^fatal error: concurrent map' "${log}"; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race. Re-run the failed jobs (.github/workflows/README.md, Notes)."
+          else
+            echo "goaws did not stop on a data race."
+          fi
