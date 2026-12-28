@@ -291,7 +291,7 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 		return received{single: true}, ""
 	case *types.Struct:
 		columns, problem := structColumns(t)
-		if len(columns) == 0 && types.NewMethodSet(types.NewPointer(to)).Lookup(nil, "Scan") != nil {
+		if problem == "" && len(columns) == 0 && types.NewMethodSet(types.NewPointer(to)).Lookup(nil, "Scan") != nil {
 			return received{single: true}, ""
 		}
 		return received{columns: columns}, problem
@@ -306,7 +306,10 @@ func structColumns(s *types.Struct) ([]string, string) {
 		if !field.Exported() {
 			continue
 		}
-		if inner, ok := field.Type().Underlying().(*types.Struct); ok && field.Embedded() && s.Tag(i) == "" {
+		if inner, ok := field.Type().Underlying().(*types.Struct); ok && field.Embedded() {
+			if s.Tag(i) != "" {
+				return nil, "受ける構造体の埋め込み " + field.Name() + " に、タグがある"
+			}
 			embedded, problem := structColumns(inner)
 			if problem != "" {
 				return nil, problem
@@ -923,7 +926,34 @@ func (s store) Find() error {
 				rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無いか、読み込みを止めるタグがある")
 		})
 
-		t.Run("受ける構造体の埋め込みに gorm のタグがあれば、理由を返す", func(t *testing.T) {
+		t.Run("Scan を持つ構造体でも、タグの無い公開のフィールドがあれば、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			statements, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+type row struct {
+	ID   int64 `+"`gorm:\"column:id\"`"+`
+	Note string
+}
+
+func (r *row) Scan(src any) error { return nil }
+
+const findSQL = "SELECT id FROM samples"
+
+func (s store) Find() error {
+	var r row
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&r).Error
+}
+`))
+
+			assert.Empty(t, statements)
+			assert.Contains(t, problems,
+				rdbRoot+"/sample: sample.find: 受ける構造体の Note に、gorm の column のタグが無いか、読み込みを止めるタグがある")
+		})
+
+		t.Run("受ける構造体の埋め込みにタグがあれば、理由を返す", func(t *testing.T) {
 			t.Parallel()
 
 			_, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
@@ -944,7 +974,7 @@ func (s store) Find() error {
 }
 `))
 
-			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の Base に、gorm の column のタグが無いか、読み込みを止めるタグがある")
+			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の埋め込み Base に、タグがある")
 		})
 
 		t.Run("import した rdb の外のパッケージを読めなければ、理由を返す", func(t *testing.T) {
