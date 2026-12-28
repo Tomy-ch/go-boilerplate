@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"testing"
 
 	"go-boilerplate/internal/config"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
@@ -151,6 +153,60 @@ func Test_openGorm(t *testing.T) {
 			assert.False(t, db.PrepareStmt)
 			assert.False(t, db.TranslateError)
 			assert.Same(t, logger.Discard, db.Logger)
+		})
+
+		t.Run("どの種類の文にも、ctx のエラーを残すコールバックを付ける", func(t *testing.T) {
+			t.Parallel()
+
+			pool, err := openGorm(&sql.DB{})
+
+			require.NoError(t, err)
+			callbacks := pool.db.Callback()
+			assert.NotNil(t, callbacks.Create().Get(contextErrorCallback))
+			assert.NotNil(t, callbacks.Query().Get(contextErrorCallback))
+			assert.NotNil(t, callbacks.Update().Get(contextErrorCallback))
+			assert.NotNil(t, callbacks.Delete().Get(contextErrorCallback))
+			assert.NotNil(t, callbacks.Row().Get(contextErrorCallback))
+			assert.NotNil(t, callbacks.Raw().Get(contextErrorCallback))
+		})
+	})
+}
+
+func Test_keepContextError(t *testing.T) {
+	t.Parallel()
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ctx が終わっていれば、ErrBadConn に ctx のエラーを重ねる", func(t *testing.T) {
+			t.Parallel()
+
+			db := &gorm.DB{Error: driver.ErrBadConn, Statement: &gorm.Statement{Context: canceled}}
+			keepContextError(db)
+
+			require.ErrorIs(t, db.Error, context.Canceled)
+			require.ErrorIs(t, db.Error, driver.ErrBadConn)
+		})
+
+		t.Run("ctx が生きていれば、ErrBadConn のまま変えない", func(t *testing.T) {
+			t.Parallel()
+
+			db := &gorm.DB{Error: driver.ErrBadConn, Statement: &gorm.Statement{Context: context.Background()}}
+			keepContextError(db)
+
+			assert.Equal(t, driver.ErrBadConn, db.Error)
+		})
+
+		t.Run("ErrBadConn でなければ、ctx が終わっていても変えない", func(t *testing.T) {
+			t.Parallel()
+
+			db := &gorm.DB{Error: sql.ErrTxDone, Statement: &gorm.Statement{Context: canceled}}
+			keepContextError(db)
+
+			assert.Equal(t, sql.ErrTxDone, db.Error)
 		})
 	})
 }
