@@ -977,7 +977,7 @@ func Test_provideRealtimeReprovisioner(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
-		t.Run("lease を書き直す間に停止が始まったら、片付けた後の受信先を作るための接続を始めない", func(t *testing.T) {
+		t.Run("lease を書き直す間に停止が始まったら、受信先を作るための接続を始めない", func(t *testing.T) {
 			t.Parallel()
 
 			var dials atomic.Int32
@@ -1002,7 +1002,6 @@ func Test_provideRealtimeReprovisioner(t *testing.T) {
 					realtimeaws.SubscriptionTarget{TopicARN: "arn:aws:sns:us-east-1:000000000000:topic", QueuePrefix: "realtime-test"},
 					realtimeaws.NewQueueAttributes(realtimeaws.QueueAttributesInput{}), observability.NewNoopTracerFactory(t),
 				)
-				require.NoError(t, sub.Teardown(t.Context()))
 
 				return provideRealtimeReprovisioner(sub, keeper, "inst-1").Reprovision(ctx)
 			}

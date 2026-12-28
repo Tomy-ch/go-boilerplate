@@ -834,7 +834,14 @@ func Test_serveLifecycle_stop(t *testing.T) {
 
 			expired, cancel := context.WithCancel(t.Context())
 			cancel()
-			require.NoError(t, f.lc.stop(expired))
+			stopped := make(chan error, 1)
+			go func() { stopped <- f.lc.stop(expired) }()
+			select {
+			case err := <-stopped:
+				require.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "猶予が尽きても停止が戻らない")
+			}
 			require.ErrorIs(t, runErr, context.Canceled)
 			require.ErrorIs(t, teardownErr, context.Canceled)
 		})
