@@ -36,7 +36,7 @@ func requireMissingColumnRejected(t *testing.T, column string, idCount, userIDCo
 		scopeKinds[i], expiresAts[i], issuedAts[i] = scopeKind, c.ExpiresAt(), c.IssuedAt()
 	}
 
-	result := driver.Gorm(ctx, e.db).Exec(
+	result := driver.Gorm(driver.WithQueryName(ctx, "test.insert_all"), e.db).Exec(
 		insertCouponsSQL,
 		ids[:idCount], e.userIDs[:userIDCount], discountKinds, discountValues, make([]*int64, n), scopeKinds,
 		make([]*uuid.UUID, n), make([]*int64, n), make([]*time.Time, n), expiresAts, issuedAts,
