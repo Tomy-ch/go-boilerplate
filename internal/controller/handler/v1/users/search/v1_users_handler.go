@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/search/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/tools/paging"
 	search "go-boilerplate/internal/usecase/user/search"
@@ -18,23 +19,20 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     search.Usecase
+	uc search.Usecase
 }
 
 // BindHandler は、ユーザー検索エンドポイントのハンドラーをEchoに登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, us search.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     us,
-	}, nil))
+		uc: us,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetUsersSearch は、検索条件に基づいてユーザーの一覧を取得します。
 func (s *server) GetUsersSearch(ctx context.Context, request gen.GetUsersSearchRequestObject) (gen.GetUsersSearchResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

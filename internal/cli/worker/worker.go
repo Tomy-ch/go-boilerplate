@@ -3,8 +3,8 @@ package worker
 
 import (
 	"context"
-	"time"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -17,21 +17,21 @@ type StartFunc func(ctx context.Context, name string) <-chan error
 type StopFunc func(ctx context.Context) error
 
 // RunWorkerWith は、provide が返す開始・停止関数で worker を実行します。
-// grace は、停止の開始から、停止処理と実行結果の待ちを終えるまでの上限です。
+// grace は、起動の失敗後の片付け・停止処理・実行結果の待ちが分け合う猶予です。
 func RunWorkerWith(
 	ctx context.Context,
 	name string,
-	grace time.Duration,
+	grace *stopgrace.Grace,
 	provide func() (StartFunc, StopFunc),
 ) error {
 	start, stop := provide()
 	return runWorker(ctx, name, grace, start, stop)
 }
 
-// runWorker は、worker を起動し、ctx の完了または engine 自走停止でグレースフルに停止します。
-// 停止の開始から grace を過ぎても実行結果が届かなければ errResultTimeout を返します。
+// runWorker は、worker を起動し、ctx の完了か実行結果の到着を受けてグレースフルに停止します。
+// 猶予の期限（[stopgrace.Grace.Begin]）を過ぎても実行結果が届かなければ errResultTimeout を返します。
 // stop の失敗は戻り値に含めません。
-func runWorker(ctx context.Context, name string, grace time.Duration, start StartFunc, stop StopFunc) error {
+func runWorker(ctx context.Context, name string, grace *stopgrace.Grace, start StartFunc, stop StopFunc) error {
 	done := start(ctx, name)
 
 	var (
@@ -40,13 +40,13 @@ func runWorker(ctx context.Context, name string, grace time.Duration, start Star
 	)
 	select {
 	case runErr = <-done:
-		// engine が自走停止。done は消費済み。
+		// 起動を終えなかった start の結果もここに届く。done は消費済み。
 		selfStopped = true
 	case <-ctx.Done():
 	}
 
 	// 親の ctx は既にキャンセルされていることがあるため、キャンセルだけ切り離す（trace/baggage は引き継ぐ）。
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
+	stopCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), grace.Begin())
 	defer cancel()
 	_ = stop(stopCtx)
 

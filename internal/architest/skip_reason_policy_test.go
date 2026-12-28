@@ -1,15 +1,11 @@
 package architest
 
 import (
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,19 +40,8 @@ func TestSkipReasonDoesNotNameCoveringTest(t *testing.T) {
 
 	var violations []string
 	for _, root := range moduleSubdirs(t, "internal", "pkg") {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if d.IsDir() || !strings.HasSuffix(path, "_test.go") || filepath.Base(path) == selfFile {
-				return nil
-			}
-			src, rerr := pkgfs.OS{}.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
-			violations = append(violations, collectSkipReasonViolations(path, strings.Split(string(src), "\n"))...)
-			return nil
+		err := walkFiles(root, testFilesExcept(selfFile), func(path string, content []byte) {
+			violations = append(violations, collectSkipReasonViolations(path, strings.Split(string(content), "\n"))...)
 		})
 		require.NoError(t, err)
 	}

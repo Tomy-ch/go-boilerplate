@@ -145,7 +145,7 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available（lock_timeo
 
 ## エラーラッピング
 
-`NormalizeError` は `apperror` の sentinel と元の DB エラーを `xerrors.Join` で結合し、元のエラーを chain に保持します。
+`NormalizeError` は `apperror` の sentinel と `SafeError(err)` を `xerrors.Join` で結合します。元のエラーには `xerrors.Is` / `xerrors.As` で届きますが、その文は表示されません。
 
 これにより `xerrors.Is` は
 
@@ -155,6 +155,34 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available（lock_timeo
 の両方に一致します。
 
 （`NormalizeExecResult` の 0 件ケースは例外で、結合すべき下層の DB エラーが無いため `xerrors.Wrap(apperror.ErrNotFound, ...)` を使います。）
+
+## エラーの文
+
+DB のエラーの説明には、SQL に渡した値が入ることがあります。`SafeError` は、どの環境でも、決まった項目だけで文を組み直し、判定は元のエラーに委ねます。
+
+```go
+func SafeError(err error) error
+```
+
+|失敗|文|
+|---|---|
+|PostgreSQL のエラー|深刻度、SQLSTATE、表・列・型・制約の名前、SQL の中の位置|
+|引数の変換|何番目の引数か|
+|列の読み取り|何番目の列か|
+|接続|接続先と原因をそのまま。接続中にサーバーが返した説明も含む|
+|行なし、取り消し、期限切れ、閉じた接続、終わったトランザクション、引数の数の誤り、GORM の条件なしの更新・削除、GORM の無いフィールド|そのエラーの固定の文。切れた接続が取り消しや期限切れと重なったときは、取り消し・期限切れの文|
+|そのほかの通信の失敗|失敗の種類|
+|それ以外|`database driver error` と型の名前|
+
+値を文に出さないための決まり:
+
+- DB のエラーは、`apperror` の sentinel を付ける前に `NormalizeError` へ渡すこと。`NormalizeError` は分類済みのエラーをそのまま返すため、先に分類を付けた生の DB エラーは、元の文のまま残ります。
+- DB の関数は、自分で起こすエラーの名前の欄（`TABLE` / `COLUMN` / `DATATYPE` / `CONSTRAINT`）に値を入れないこと。この名前は表示されます。
+- 接続中に呼ばれる処理（`pgconn` の `AfterConnect` / `ValidateConnect`）で、引数つきの SQL を実行しないこと。その失敗は接続の失敗として扱われ、原因の文がそのまま表示されます。
+- `SafeError` が返すエラーに、`Unwrap`・`Cause`・独自の書式を足さないこと。
+
+driver のクエリトレーサーもエラーを `SafeError` に通すため、span とクエリログも同じ決まりに従います。トランザクションマネージャがログに残す
+エラーと、結果の分からない `COMMIT` に付ける原因も同じです。
 
 ## 必要度
 

@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-27
+date: 2026-12-28
 deciders: [maintainers]
 tags: [config]
 ---
@@ -27,21 +27,23 @@ messages and prevents partial initialization.
 Configuration is loaded **exactly once per application start**, by the command in `cmd/` that
 starts the application. The command calls `config.SetUpConfig()`, which chains `config.Load()`
 (reads the embedded `env/.env` into process env vars) then `config.New()` (parse + validate), and
-passes the resulting `*Config` to the DI container as an argument. The container derives the
+passes the resulting `Config` to the DI container as an argument. The container derives the
 SubConfig values from it and never loads configuration itself. The loading sequence is:
 
 ```text
 config.Load(): env/.env (embedded) → process env
-config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → *Config
+config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → Config
 ```
 
 One-shot tools that do not start the application, such as migration and seeding, load configuration
 for themselves and are outside this rule.
 
-The returned `*Config` type is **immutable**: it exposes only getter methods; no setter
-methods exist. Components receive narrowly scoped SubConfig values (e.g.,
-`*config.ServerConfig`, `*config.DatabaseConfig`) via DI providers rather than the full
-`*Config` object.
+The returned `Config` is **immutable** and passed **by value**: it exposes only getter methods; no
+setter methods exist. Components receive narrowly scoped SubConfig values (e.g.,
+`config.ServerConfig`, `config.DatabaseConfig`) via DI providers rather than the full `Config`.
+Assigning to a received value changes only the receiver's own copy. Slices, maps and pointers are
+detached from the input when the `Config` is built, and a getter returns a copy of them or only the
+result of a lookup.
 
 `validateConfig()` enforces constraints (port ranges, timeout ordering, allowed-origins non-empty,
 etc.), `validateLocalSignIn()` checks the development-only sign-in, and `parseCIDR()` rejects a
@@ -56,8 +58,8 @@ interpretation is confined to the `config` package.
 
 ### Positive Consequences
 
-- The effective configuration at any point in time is fixed and observable from startup
-  logs; no runtime mutation can change the values a component sees.
+- The effective configuration is fixed for the lifetime of the process; no runtime mutation can
+  change the values a component sees.
 - Invalid or incomplete configuration surfaces immediately at startup with a clear error,
   not mid-request.
 - SubConfig providers expose only the fields a component needs, reducing its visible
@@ -92,6 +94,17 @@ before the container exists (stop grace, log level). Rejected: every start then 
 twice, and the command and the container can hold different values if the environment changes in
 between. Loading only inside the container does not work either, because the command needs those
 values before it builds the container.
+
+### Hand out pointers to the finished config
+
+Return `*Config` and pointers to its SubConfig values. Rejected: getter-only types do not stop a
+consumer from assigning a whole struct through the pointer, and the DI container shares one pointer
+among all consumers, so one assignment changes the value for every one of them.
+
+### Read-only interfaces
+
+Return an interface per subsystem instead of a value. Rejected: it can be made equally safe, but it
+adds one interface per subsystem, and every new setting has to be added in two places.
 
 ## Notes
 

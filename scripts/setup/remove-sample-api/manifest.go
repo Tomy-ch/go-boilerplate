@@ -370,6 +370,7 @@ var (
 				"openapi/components/schemas/PurchaseSubGroupResponse.yaml",
 				"docs/spec/domain/purchase.md",
 				"docs/spec/usecase/purchase.md",
+				"docs/spec/usecase/checkout.md",
 				"docs/spec/domain/purchase/status.md",
 				"docs/spec/usecase/purchase/status.md",
 			},

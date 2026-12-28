@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+// sha256Hello は、文字列 hello の SHA-256。
+const sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
 
 var errGetwd = xerrors.New("作業ディレクトリが消えました")
 
@@ -35,6 +39,15 @@ func git(t *testing.T, root string, args ...string) {
 	require.NoError(t, err, string(out))
 }
 
+// writeRecord は、いまの HEAD を撤去の前の commit とした記録を書く。more は、足す項目の JSON。
+func writeRecord(t *testing.T, root, more string) {
+	t.Helper()
+
+	head, err := output(t.Context(), root, "git", "rev-parse", "HEAD")
+	require.NoError(t, err)
+	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"baseCommit":"`+strings.TrimSpace(head)+`"`+more+`}`)
+}
+
 // removedTree は、サンプルを消した直後の、過不足の無いリポジトリを返す。
 func removedTree(t *testing.T) string {
 	t.Helper()
@@ -46,12 +59,36 @@ func removedTree(t *testing.T) string {
 	writeFile(t, root, "makefile", "help:\n\t@echo 'make serve'\n")
 	writeFile(t, root, openapiEntrypoint, "$ref: './components/schemas/Health.yaml'\n")
 	writeFile(t, root, "openapi/components/schemas/Health.yaml", "type: object\n")
-	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"]}`)
 	writeFile(t, root, selfDir+"/main.go", "package main\n")
 	git(t, root, "init", "-q")
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-q", "-m", "base")
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "internal/domain")))
+	writeRecord(t, root, "")
+
+	return root
+}
+
+// renumberedTree は、removedTree に、番号を 2 から 1 へ詰めたマイグレーションを足したリポジトリを返す。
+func renumberedTree(t *testing.T) string {
+	t.Helper()
+
+	root := removedTree(t)
+	writeFile(t, root, migrationsDir+"/000002_索引 追加.up.sql", "hello")
+	writeFile(t, root, migrationsDir+"/000002_索引 追加.down.sql", "hello")
+	git(t, root, "add", migrationsDir)
+	git(t, root, "commit", "-q", "-m", "migration", "--", migrationsDir)
+
+	for _, direction := range []string{"up", "down"} {
+		require.NoError(t, os.Rename(
+			filepath.Join(root, migrationsDir, "000002_索引 追加."+direction+".sql"),
+			filepath.Join(root, migrationsDir, "000001_索引 追加."+direction+".sql"),
+		))
+	}
+
+	writeRecord(t, root, `,"renumbered":[`+
+		`{"from":"database/migrations/000002_索引 追加.up.sql","to":"database/migrations/000001_索引 追加.up.sql","sha256":"`+sha256Hello+`"},`+
+		`{"from":"database/migrations/000002_索引 追加.down.sql","to":"database/migrations/000001_索引 追加.down.sql","sha256":"`+sha256Hello+`"}]`)
 
 	return root
 }

@@ -178,7 +178,7 @@ flowchart TB
 |---|---|---|---|
 |`auth/`|Authentication infrastructure (environment-specific Authenticator impl)|Usecase boundary|[README](auth/README.md)|
 |`authz/`|Authorization infrastructure (Authorizer impl; default `allowall` for non-production)|Usecase boundary|[README](authz/README.md)|
-|`awsclient/`|AWS credential resolution shared by `objectstorage/s3`, `queue/sqs` and `dynamodbclient`|— (substrate, no domain/usecase IF)|[README](awsclient/README.md)|
+|`awsclient/`|AWS credential resolution and SDK error text shared by `objectstorage/s3`, `queue/sqs`, `realtime/aws` and `dynamodbclient`; `testkit/` for the contract test of the error text|— (substrate, no domain/usecase IF)|[README](awsclient/README.md)|
 |`dynamodbclient/`|DynamoDB client substrate shared by the Realtime Delivery stores: endpoint override, fixed retry bound, error normalization, idempotent `EnsureTable`; `testkit/` for the contract tests|— (substrate, no domain/usecase IF)|[README](dynamodbclient/README.md)|
 |`eventlog/`|Realtime Delivery EventLog adapter (DynamoDB impl of `realtime.EventLogStore`; bounded replay store)|Usecase boundary|[README](eventlog/README.md)|
 |`streamticket/`|Realtime Delivery stream-ticket adapter (DynamoDB impl of `realtime.StreamTicketStore`)|Usecase boundary|[README](streamticket/README.md)|

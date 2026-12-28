@@ -12,28 +12,27 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	"go-boilerplate/internal/usecase/tools/paging"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     inquiryuc.Usecase
+	uc inquiryuc.Usecase
 }
 
 // BindHandler は、問い合わせ一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc inquiryuc.Usecase) {
-	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{tracer: tf.Controller(), uc: uc}, nil))
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetInquiries は、問い合わせを更新日時の新しい順に 1 ページ返します。
 func (s *server) GetInquiries(
 	ctx context.Context, request gen.GetInquiriesRequestObject,
 ) (gen.GetInquiriesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

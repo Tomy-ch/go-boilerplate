@@ -133,8 +133,16 @@ func auditSecrets(t *testing.T) {
 	bare := newObservedEnv(t, "A19", envOptions{quiet: true}, auditObservation{tracer: true})
 	values := bare.canaries(t, *auditCanary)
 	sendCanaries(context.Background(), t, bare)
+	_, err := bare.sqlDB.ExecContext(context.Background(), "SELECT $1::text", values.bind)
+	require.NoError(t, err)
 	bare.shutdown(t)
-	require.Positive(t, values.countIn(bare.output(t)))
+	shown := bare.output(t)
+	require.Positive(t, values.countIn(shown))
+	require.Positive(t, strings.Count(shown, values.raw), "直接書いた値を、対照が見つけられない")
+	recordEvidence(t, "A19", map[string]any{
+		"shownBind": strings.Count(shown, values.bind), "shownRaw": strings.Count(shown, values.raw),
+		"shownFailure": strings.Count(shown, values.failure), "shownNumber": strings.Count(shown, strconv.Itoa(auditCanaryNumber)),
+	})
 
 	refused := newAuditEnv(t, "A19", envOptions{quiet: true})
 	refusedCtx, refusedSection := refused.section(context.Background(), t, mainSection)
@@ -146,7 +154,7 @@ func auditSecrets(t *testing.T) {
 	values = env.canaries(t, *auditCanary)
 	ctx, sec := env.section(context.Background(), t, mainSection)
 	gormLogger := &countingGormLogger{}
-	err := env.mgr.Do(ctx, func(ctx context.Context) error {
+	err = env.mgr.Do(ctx, func(ctx context.Context) error {
 		n, err := readBoundValue(ctx, gormLogger, values.bind)
 		if err != nil {
 			return err

@@ -36,7 +36,7 @@ var (
 
 // Run は、dbCfg の DB の既定のスキーマの表を読み、空の outDir の下の system と app に、model と DAO を書きます。
 // 失敗すると、書きかけのファイルが残ることがあります。
-func Run(dbCfg *config.DatabaseConfig, outDir string) error {
+func Run(dbCfg config.DatabaseConfig, outDir string) error {
 	db, err := open(dbCfg)
 	if err != nil {
 		return err
@@ -45,7 +45,7 @@ func Run(dbCfg *config.DatabaseConfig, outDir string) error {
 	return generate(db, outDir)
 }
 
-func open(dbCfg *config.DatabaseConfig) (*gorm.DB, error) {
+func open(dbCfg config.DatabaseConfig) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(driver.DSN(dbCfg).String()),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {

@@ -25,7 +25,7 @@ const targetPath = "/v1/purchases/statuses"
 func newServer(t *testing.T) (*server, *mock_status.MockUsecase) {
 	t.Helper()
 	mockUC := mock_status.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 func TestBindHandler(t *testing.T) {

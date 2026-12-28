@@ -15,7 +15,7 @@ liveness / readiness プローブとは異なり、これはヘルスチェッ�
 
 これは[親ハンドラガイド](../README.md)に記載された標準パターンに従う恒久ハンドラ
 です。`server` 構造体を `BindHandler` が `gen.NewStrictHandler` /
-`gen.RegisterHandlers` を通じて組み立て、ハンドラ本体を tracer span で包みます。
+`gen.RegisterHandlers` を通じて組み立て、観測のミドルウェアが操作を span の中で実行します。
 
 ```go
 func BindHandler(
@@ -23,15 +23,15 @@ func BindHandler(
     tf observability.TracerFactory,
     loc *time.Location,
     bi system.BuildInfo,
-    ac *config.ApplicationConfig,
+    ac config.ApplicationConfig,
 )
 ```
 
 - `bi system.BuildInfo` は、`ldflags` で注入された `Version()`・`Revision()`・
   `BuildDate()` の値を提供します。
-- `ac *config.ApplicationConfig` は、稼働中の `Env()` と `Name()` を提供します。
+- `ac config.ApplicationConfig` は、稼働中の `Env()` と `Name()` を提供します。
 - `loc *time.Location` は、ビルド日時の描画に用いる location です。
-- `tf observability.TracerFactory` は、controller 層の `LayerTracer` を生成します。
+- `tf observability.TracerFactory` は、観測のミドルウェアに渡す controller 層の `LayerTracer` を生成します。
 
 `BindHandler` は controller DI モジュール
 （[`internal/di/module/controller.go`](../../../di/module/controller.go)）で
@@ -54,9 +54,3 @@ func BindHandler(
 RFC 3339 UTC 値でない場合、ハンドラは `apperror.ErrInternal` をラップした
 エラー（`invalid build date`）を返します。これはクライアント起因ではなく、
 壊れたビルドを表します。
-
-## 補足
-
-このハンドラは下流の usecase 呼び出しを持ちません。再束縛した `ctx` を伝搬しない
-ため、親ガイドのプローブ系ハンドラ向け例外に従い、
-`_, endSpan := s.tracer.Start(ctx)` で span を開始します。

@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"database/sql/driver"
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const version7 = 7
 
 // UUID は、128 ビットの一意識別子を表す値オブジェクトです。
 type UUID struct{ b [16]byte } //nolint:recvcheck // immutable VO; pointer receiver only for Scan/UnmarshalJSON
@@ -32,6 +35,15 @@ func (u UUID) ToPrimitive() uuid.UUID { return toGoogle(u) }
 
 // IsNil は、UUIDが全てゼロであるかどうかを判定します。
 func (u UUID) IsNil() bool { return u.b == [16]byte{} }
+
+// Time は、UUIDv7 に含まれる生成時刻（ミリ秒精度、UTC）を返します。UUIDv7 でない場合は false を返します。
+func (u UUID) Time() (time.Time, bool) {
+	g := toGoogle(u)
+	if g.Variant() != uuid.RFC4122 || g.Version() != version7 {
+		return time.Time{}, false
+	}
+	return time.Unix(g.Time().UnixTime()).UTC(), true
+}
 
 // Equal は、引数のUUIDと等しいかどうかを判定します。
 func (u UUID) Equal(v UUID) bool { return u.b == v.b }

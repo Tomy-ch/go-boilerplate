@@ -30,8 +30,8 @@ var errConfig = xerrors.New("failed to load database config")
 var errDroppedOut = xerrors.New("the output for the dropped column must be an empty directory outside the committed DAO")
 
 type (
-	generator   func(name string, dbCfg *config.DatabaseConfig, outDir string) error
-	pgGenerator func(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error
+	generator   func(name string, dbCfg config.DatabaseConfig, outDir string) error
+	pgGenerator func(random io.Reader, name string, dbCfg config.DatabaseConfig, outDir, ddl string) error
 )
 
 func main() {
@@ -55,7 +55,7 @@ func selectGenerator(
 	if out == "" {
 		return withPG(core, pg, readFile)
 	}
-	return func(name string, dbCfg *config.DatabaseConfig, committed string) error {
+	return func(name string, dbCfg config.DatabaseConfig, committed string) error {
 		if !isSeparate(committed, out) {
 			return errDroppedOut
 		}
@@ -107,7 +107,7 @@ func realPath(path string) (string, error) {
 
 // withPG は、core の後に、PostgreSQL 固有機能の PoC の表を outDir の下の pg へ生成します。
 func withPG(core generator, pg pgGenerator, readFile func(string) ([]byte, error)) generator {
-	return func(name string, dbCfg *config.DatabaseConfig, outDir string) error {
+	return func(name string, dbCfg config.DatabaseConfig, outDir string) error {
 		ddl, err := readFile(pgSchema)
 		if err != nil {
 			return xerrors.Wrap(err, readDDLFailed)
@@ -132,15 +132,15 @@ func generateFromEnv(getenv func(string) string, generate generator) error {
 	return generate(name, dbCfg, outDir)
 }
 
-func loadConfig(name string) (*config.DatabaseConfig, error) {
+func loadConfig(name string) (config.DatabaseConfig, error) {
 	restore, err := envutil.Override("DB_NAME", name)
 	if err != nil {
-		return nil, errConfig
+		return config.DatabaseConfig{}, errConfig
 	}
 	defer restore()
 	cfg, err := config.SetUpConfig()
 	if err != nil {
-		return nil, errConfig
+		return config.DatabaseConfig{}, errConfig
 	}
 	return config.NewDatabaseConfig(cfg), nil
 }

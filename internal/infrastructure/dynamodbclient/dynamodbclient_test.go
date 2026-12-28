@@ -322,6 +322,8 @@ func TestNumberAttr(t *testing.T) {
 
 			_, err := NumberAttr(map[string]types.AttributeValue{"n": &types.AttributeValueMemberN{Value: "1.5"}}, "n", "test")
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), "test item: n is not an integer")
+			assert.NotContains(t, err.Error(), "1.5")
 		})
 	})
 }
@@ -364,6 +366,30 @@ func Test_withCallTimeout(t *testing.T) {
 
 				_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
 
+				got := Normalize(err, "find")
+				require.ErrorIs(t, got, apperror.ErrUnavailable)
+				assert.Contains(t, got.Error(), errCallTimedOut.Error())
+			})
+		})
+
+		t.Run("上限で打ち切られた呼び出しは、内側のエラーの文を残さない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout()(stack))
+				ctx, cancel := context.WithTimeout(t.Context(), 2*CallTimeout)
+				defer cancel()
+
+				_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(
+					func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+						<-ctx.Done()
+						return nil, smithymiddleware.Metadata{}, xerrors.Wrap(ctx.Err(), "responsemark")
+					},
+				))
+
+				require.Error(t, err)
+				assert.NotContains(t, err.Error(), "responsemark")
 				require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
 			})
 		})

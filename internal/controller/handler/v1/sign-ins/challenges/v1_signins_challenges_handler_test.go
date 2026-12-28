@@ -27,7 +27,7 @@ func TestBindHandler(t *testing.T) {
 func Test_server_PostSignInChallenges(t *testing.T) {
 	t.Parallel()
 
-	handler := &server{tracer: observability.NewMockControllerLayerTracer(t)}
+	handler := &server{}
 	res, err := handler.PostSignInChallenges(t.Context(), gen.PostSignInChallengesRequestObject{})
 	require.ErrorIs(t, err, apperror.ErrUnavailable)
 	assert.Nil(t, res)

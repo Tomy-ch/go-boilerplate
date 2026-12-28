@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/carts/items/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	cartuc "go-boilerplate/internal/usecase/cart"
 	"go-boilerplate/pkg/decimal"
@@ -20,25 +21,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     cartuc.Usecase
+	uc cartuc.Usecase
 }
 
 // BindHandler は、カート明細のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc cartuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // PutCartsMeItem は、呼び出し主体のカートに指定商品の数量を設定します。
 func (s *server) PutCartsMeItem(
 	ctx context.Context, request gen.PutCartsMeItemRequestObject,
 ) (gen.PutCartsMeItemResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	subject, err := toSubject(ctx, request.Params.XCartSession)
 	if err != nil {
 		return nil, err
@@ -65,9 +63,6 @@ func (s *server) PutCartsMeItem(
 func (s *server) DeleteCartsMeItem(
 	ctx context.Context, request gen.DeleteCartsMeItemRequestObject,
 ) (gen.DeleteCartsMeItemResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	subject, err := toSubject(ctx, request.Params.XCartSession)
 	if err != nil {
 		return nil, err

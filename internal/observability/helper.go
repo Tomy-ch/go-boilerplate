@@ -22,7 +22,7 @@ func SpanIDFromContext(ctx context.Context) string {
 // NewTraceExtractor は、ctx から trace_id / span_id を抽出する logging.TraceExtractor を返します。
 // obs 無効時・ctx に有効な span が無い場合は 3 番目の戻り値 false を返し、Logger 側の trace 注入を
 // 抑止します。
-func NewTraceExtractor(obsCfg *config.ObservabilityConfig) logging.TraceExtractor {
+func NewTraceExtractor(obsCfg config.ObservabilityConfig) logging.TraceExtractor {
 	return func(ctx context.Context) (string, string, bool) {
 		if !obsCfg.Enabled() {
 			return "", "", false

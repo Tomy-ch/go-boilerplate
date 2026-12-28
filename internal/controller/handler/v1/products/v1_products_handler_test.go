@@ -30,7 +30,7 @@ const targetPath = "/v1/products"
 func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockApp := mock_product.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {

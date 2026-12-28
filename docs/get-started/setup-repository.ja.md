@@ -71,9 +71,11 @@ make graphify-install                              # Graphify（本体はマシ�
 ローカルで起動してみて、問題なく動作することを確認してください。
 
 ```sh
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->
@@ -479,7 +481,7 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ```bash
 # 0. DB コンテナを起動
-docker compose up -d database
+make infra-start
 
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api
@@ -491,7 +493,7 @@ make setup-remove-sample-api
 
 補足:
 
-- core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002` と `000020`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
+- core の表 `idempotency_keys`・`outbox`・`realtime_stream_sequences` のマイグレーションは**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。`migration-check` は番号の抜けを通さないので、残したものは `000001` から抜けの無い番号に付け直します。古い番号を適用済みのデータベースは作り直しが必要で、local と test はこのコマンドが作り直します。
 - `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは `models.gen.go` にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
@@ -515,34 +517,6 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
 
 業務語彙には専用の家があります。[`docs/spec/glossary.md`](../spec/glossary.md) の用語表も同じ撤去で空に
 なりますが、埋め直すための規則はページに残ります。
-
-<details>
-<summary>手動手順（参考・現在は不要）</summary>
-
-1. [openapi.yaml](../../openapi/openapi.yaml) のサンプルAPI定義の削除
-    - `サンプルAPI用のパス` の下に書かれているPath定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用のパラメーター定義` の下に書かれているParameter定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用の型定義` の下に書かれているSchema定義を削除し、そのリンク先のyamlファイルも回帰的に削除してください。
-2. サンプルAPIのControllerとUsecaseの削除
-    1. `make gen-api` でコードを再生成して、サンプルAPIのControllerコードを削除してください。
-    2. サンプルAPIが参照している、Usecaseファイルとそのテストファイルを削除してください。
-        - mockファイルも削除してください。
-    3. [internal/integration](../../internal/integration) でエラーを起こしているファイルがあれば、そのファイルも削除してください。
-    4. サンプルAPIの生成コードがないことで影響を出しているハンドラファイルおよびテストファイルを削除してください。
-    5. この時、Infra層で参照エラー(QueryServiceやCommandServiceのインターフェースエラー)が出る場合は、これらのインターフェースからサンプルAPIで使っているファイルとそのテストコードを削除してください。
-3. サンプルAPIのInfraコードの削除
-    1. `make db-test-migrate-down` と `make db-local-migrate-down` を実行して、DBをクリーンな状態にする。
-    2. `dml` にある実行SQLを削除する。
-        - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
-        - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
-        - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、コアのもの（`000001`、`000002`、`000020`）は残す。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
-    4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
-    5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
-4. サンプルAPIのドメインコードの削除。
-    - [internal/domain/](../../internal/domain) の配下のサンプルAPIで使っているコードとそのテストコードを削除してください。このディレクトリの配下のディレクトリはサンプルAPIのドメインコードのみなので、配下のディレクトリごと削除しても構いません。
-
-</details>
 
 ## Phase 16: 自分の ADR regime を決める
 

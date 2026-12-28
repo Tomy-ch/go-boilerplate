@@ -35,7 +35,7 @@ const subject = "11111111-1111-1111-1111-111111111111"
 func newServer(t *testing.T) (*server, *mock_user.MockUsecase) {
 	t.Helper()
 	mockApp := mock_user.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 // wantUserResponse は、本番 toUserResponse とは独立な検証用オラクル（フィールド取り違え検出）。
@@ -380,7 +380,7 @@ func Test_server_DeleteUsersDetail(t *testing.T) {
 	newDeleteServer := func(t *testing.T) (*server, *mock_withdrawal.MockUsecase) {
 		t.Helper()
 		wd := mock_withdrawal.NewMockUsecase(gomock.NewController(t))
-		return &server{tracer: observability.NewMockControllerLayerTracer(t), withdrawal: wd}, wd
+		return &server{withdrawal: wd}, wd
 	}
 
 	t.Run("正常系", func(t *testing.T) {

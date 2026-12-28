@@ -74,7 +74,7 @@ WHERE id IN (
 FROM outbox
 WHERE status = 'pending'
     AND delivery_channel = $1
-ORDER BY id
+ORDER BY created_at
 LIMIT 1`
 
 	countBlockedStreamsSQL = `SELECT COUNT(*)
@@ -275,8 +275,8 @@ func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int
 	return res.RowsAffected, nil
 }
 
-// OldestPendingCreatedAt は、channel の pending 行を id 順に 1 件読んで created_at を返します。
-// 行が無ければ ok=false を返します。バックオフ中の行も含みます。
+// OldestPendingCreatedAt は、channel の pending 行のうち、最も古い created_at を返します。
+// pending 行がなければ ok=false を返します。バックオフ中の行も含みます。
 func (s *store) OldestPendingCreatedAt(
 	ctx context.Context,
 	channel outboxbndry.Channel,

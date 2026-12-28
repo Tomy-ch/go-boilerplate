@@ -58,6 +58,11 @@ kept twice — by stream, because a wakeup names a stream, and by subject, becau
 subject. Neither is a feature word: the mechanism never learns which subject is a user and which is an
 operator.
 
+`RevocationReconciler` reads the same index for the consumer engine: it checks the connections open at one
+moment against the revocation records and closes with `STOP` those whose own ticket is covered. It judges
+each connection rather than each subject × destination, because a subject granted access again can hold a
+newer connection beside a revoked one.
+
 Each committed connection runs two goroutines that share nothing but channels:
 
 | Goroutine | Owns | Does |

@@ -2,6 +2,7 @@ package fixcollation
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"go-boilerplate/internal/logging"
@@ -64,6 +65,13 @@ func Test_validateDatabaseName(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateDatabaseName("wt1_prod"), errInvalidDatabaseName)
 		})
+		t.Run("エラーの表示に入力したDB名を含まない", func(t *testing.T) {
+			t.Parallel()
+			err := validateDatabaseName("rejected-input")
+			require.ErrorIs(t, err, errInvalidDatabaseName)
+			require.ErrorContains(t, err, "--database")
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
+		})
 		t.Run("SQLを差し込む形のDB名は不許可", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateDatabaseName("local; DROP DATABASE test"), errInvalidDatabaseName)
@@ -94,6 +102,15 @@ func Test_withDatabase(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "postgres://user@db.example.com:6543/wt3_test?sslmode=require", actual)
 		})
+
+		t.Run("ゾーン付きの IPv6 のホストと、ユーザー名の予約文字は保持する", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := withDatabase("postgres://dummy%3Auser@[fe80::1%25eth0]:5432/local?sslmode=disable", "template1")
+
+			require.NoError(t, err)
+			assert.Equal(t, "postgres://dummy%3Auser@[fe80::1%25eth0]:5432/template1?sslmode=disable", actual)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -102,10 +119,12 @@ func Test_withDatabase(t *testing.T) {
 		t.Run("解釈できない接続URLはErrInvalidDSNを返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := withDatabase("postgres://user@localhost:5432/local\x7f", "local")
+			actual, err := withDatabase("postgres://user@[rejected-host:5432/local", "local")
 
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, errInvalidDSN)
+			require.ErrorContains(t, err, "DB_HOST")
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-host")
 		})
 	})
 }

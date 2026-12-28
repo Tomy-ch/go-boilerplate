@@ -45,6 +45,26 @@ func Test_classifyOutcome(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrRetryable)
 		})
 
+		t.Run("追従しないリダイレクトは再試行しても変わらない失敗として分類する", func(t *testing.T) {
+			t.Parallel()
+
+			err := classifyOutcome(&httpclient.Response{StatusCode: 302}, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, apperror.ErrPermanent)
+		})
+
+		t.Run("接続先の拒否は、クライアントが再試行しなくても一時失敗として分類する", func(t *testing.T) {
+			t.Parallel()
+
+			blocked := xerrors.Wrap(httpclient.ErrDestinationBlocked, "dial failed")
+			require.False(t, httpclient.RetryableOutcome(nil, blocked))
+
+			err := classifyOutcome(nil, blocked)
+
+			require.ErrorIs(t, err, apperror.ErrRetryable)
+			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+		})
+
 		t.Run("応答を得られない transport 失敗は一時失敗として分類する", func(t *testing.T) {
 			t.Parallel()
 

@@ -8,7 +8,7 @@
 |---|---|---|---|
 |`RegisterHTTPServerHooks`|Startup probes → provisioners → runners → Echo server listen|Drainers → runners stop → provisioners teardown → graceful Shutdown|The serve instance's lifecycle: HTTP plus every registered participant, in one fixed order|
 |`RegisterDBCloseHooks`|—|Close DB connection|Safely close DB connection on shutdown|
-|`RegisterObservabilityShutdownHooks`|—|Shut down TracerProvider / MeterProvider|Flush and release OpenTelemetry providers on shutdown|
+|`RegisterObservabilityShutdownHooks`|—|Shut down TracerProvider / MeterProvider / LoggerProvider|Flush and release OpenTelemetry providers on shutdown|
 
 ## Flow
 
@@ -38,13 +38,27 @@ a drain-before-shutdown requirement can rest on).
 
 - **Start**: every `StartupProbe` (a failure aborts startup — a dependency the runtime cannot do
   without fails fast, `docs/design/realtime-delivery.md` §2.6) → every `Provisioner.Provision` → every
-  `Runner` start → open the listener (a bind failure aborts startup), serve in a goroutine, log port /
-  allowed_origins / CIDR / mode. A failure part-way stops the runners and tears down the provisioners
-  already started, in reverse, before the error is returned.
+  `Runner` start → ask `StopGrace.StopRequested` → open the listener (a bind failure aborts startup), serve in a goroutine, log port /
+  allowed_origins / CIDR / mode. A failure part-way is reported to
+  `StopGrace.Fail` first, then the runners and the provisioners already started are stopped and torn
+  down in reverse. The start failure and every rollback failure are joined into the returned error.
+- **Stop requested during startup**: when `StopRequested` returns a reason, the listener is not opened and the
+  participants are rolled back in the same order. The reason is returned as it is when the rollback has no
+  failure, so the caller can tell it from a failed start; fx still logs it as a failed start. The question is
+  asked once, so a stop requested after it is handled as a stop of the running server. Drainers do not run,
+  because the HTTP server accepted no connection.
+- **Rollback deadline**: the rollback uses the start context and sets no deadline of its own. The
+  implementation of `StopGrace` ends that context when the grace expires (`internal/cli/stopgrace`), which also
+  bounds the fx rollback that follows. Only this start hook reports, so a new `OnStart` hook in the serve
+  graph that can fail must report too. Once the context has ended or the grace has expired, no further
+  participant is started.
 - **Stop**: every `Drainer.Drain` (closes the long-lived responses and refuses new ones) → runners stop
   (reverse) → `Provisioner.Teardown` (reverse) → graceful Shutdown via `srv.Shutdown(ctx)`. A participant's
   failure is logged and the sequence continues — stopping half-way would leave resources behind — and
   the failures are joined into the returned error.
+- **Requests that arrive during the stop**: the listener stays open until `srv.Shutdown`, so ordinary requests are
+  still accepted while the participants stop; only the drainers refuse new long-lived ones. `Shutdown` waits for the
+  requests in flight with what is left of the stop context, so one that outlasts it is cut off when the process exits.
 - Receives `extension.AppliedServerExtends` to ensure registration occurs after server extensions are applied
 
 ### Participants (`participant.go`)
@@ -67,11 +81,11 @@ Registers a hook to close the database connection on shutdown.
 
 ## RegisterObservabilityShutdownHooks
 
-Registers shutdown hooks for the OpenTelemetry `TracerProvider` / `MeterProvider`.
+Registers shutdown hooks for the OpenTelemetry `TracerProvider` / `MeterProvider` / `LoggerProvider`.
 
-- **Stop**: Calls `observability.ProviderShutdowner.Shutdown()`, which flushes buffered spans / metrics and releases the `TracerProvider` / `MeterProvider`
-- Construction (`observability.NewTracerProvider` / `NewMeterProvider`) is lifecycle-agnostic; this hook owns the shutdown registration, keeping the `observability` package free of any `di/lifecycle` dependency
-- Receives `observability.ProviderShutdowner` — an otel-agnostic handle that bundles both providers' `Shutdown` — so that otel SDK types do not leak into the DI layer
+- **Stop**: Calls `provider.ProviderShutdowner.Shutdown()`, which flushes buffered spans / metrics / logs and releases the providers
+- Construction (`provider.NewTracerProvider` / `NewMeterProvider` / `NewLoggerProvider`) is lifecycle-agnostic; this hook owns the shutdown registration, keeping the `observability/provider` package free of any `di/lifecycle` dependency
+- Receives `provider.ProviderShutdowner` — an otel-agnostic handle that bundles the `Shutdown` of the three providers — so that otel SDK types do not leak into the DI layer
 
 ## DI Registration Example
 
@@ -87,13 +101,13 @@ fx.Invoke(
 
 Hooks are tested by **capturing the registered closures and calling them**, never by booting fx: a `lifecycle.Registrar` mock records the `RegisterStart` / `RegisterStop` arguments (`gomock.AssignableToTypeOf`), and the test then drives those functions directly. This keeps registration and behavior as two separate contracts — a hook silently dropped from the wiring fails the registration test even when its body still works.
 
-The logger is the generated `logging.Logger` mock with the expected `Named(...)` / `CallerSkip(...)` chain, so log identity (name, message) is part of the asserted contract, not incidental output.
+The logger is the generated `logging.Logger` mock with the expected `Named(...)` call, so log identity (name, message) is part of the asserted contract, not incidental output. The caller is asserted separately, with an observed logger: every log points at the function that emitted it.
 
 `serveLifecycle` (the orchestrator behind `RegisterHTTPServerHooks`) is tested with recording participants and fake HTTP start / stop functions: the happy-path order on both sides, the zero-participant case (HTTP only), and each failure direction — a probe failure creates nothing, a provisioner failure tears down what was created, a runner start failure stops the runners already started and tears down, a listen failure stops the runners and tears down, and on stop a participant failure is logged, joined and never skips `Shutdown`. The assertion that matters most is that `Drain` has completed before `Shutdown` is called.
 
 The HTTP half (`newStartServerFunc` / `newStopServerFunc`) has three paths, and each needs its own case because they fail in different directions:
 
-1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. This is the only server error that propagates to fx, so it is what stops a half-started process from being reported healthy.
+1. **Bind failure aborts startup** — the start function returns the `listen` error. Reproduce it by occupying the port with a listener of your own first. A start context that has already ended aborts startup too: the listener is closed before anything is served. These are the only errors of the HTTP server itself that propagate to fx during startup, so they are what stops a half-started process from being reported healthy.
 2. **Graceful shutdown** — the stop function returns nil once no connection is in flight, and returns the error *plus* an error log when `Shutdown` cannot drain within the context deadline. Reproduce the latter by holding a handler open and passing an already-tight context.
 3. **Abnormal `Serve` exit is log-only** — `serveHTTP` runs in a goroutine, so its failure cannot surface as a start error. Assert that a normal stop (`http.ErrServerClosed`) logs nothing and that any other exit logs an error; a closed listener reproduces the latter.
 

@@ -40,11 +40,13 @@ The claim and the business write share **one** transaction (strict consistency).
 
 Two steps (opt-in; an endpoint without the steps is unchanged):
 
-1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument:
+1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument, after the observability one:
 
    ```go
-   gen.RegisterHandlers(e, gen.NewStrictHandler(server,
-       []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+   gen.RegisterHandlers(e, gen.NewStrictHandler(server, []gen.StrictMiddlewareFunc{
+       observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+       idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+   }))
    ```
 
 2. **Wrap the usecase call** in `Run[T]` with the success status:
@@ -68,7 +70,7 @@ Two steps (opt-in; an endpoint without the steps is unchanged):
 - **`Idempotency-Key` header**: non-empty, ≤ 255 chars, printable ASCII (`0x21`–`0x7E`). UUID is recommended but not required. Malformed → **400**.
 - **Replay**: a retry with the same key + same request returns the original response.
 - **409 Conflict** (`code`: `IDEMPOTENCY_KEY_IN_PROGRESS`): the key is currently being processed (concurrent retry) — retry later.
-- **422 Unprocessable Entity** (`code`: `IDEMPOTENCY_KEY_REUSED`): the same key was reused with a *different* request body — send it again under a new key.
+- **422 Unprocessable Entity** (`code`: `IDEMPOTENCY_KEY_REUSED`): the same key was reused with a *different* request — send it again under a new key.
 - `Run` signals these two as `ErrKeyInProgress` / `ErrKeyReused`, which wrap `apperror.ErrConflict` / `apperror.ErrValidation`; the codes and their messages are attached by the controller middleware ([`internal/controller/httpstack/idempotency`](../../controller/httpstack/idempotency/README.md)), because the user-facing message belongs to the controller (`apperror.Meta.WithMessage`). A business error returned by `businessFn` keeps its own code.
 - Scoped to the authenticated principal: a key is unique **per user** (`UNIQUE (scope, idempotency_key)`), so one user cannot collide with or read another user's key.
 

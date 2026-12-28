@@ -3,7 +3,10 @@ package main
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -48,7 +51,7 @@ func newTree(t *testing.T, contents map[string]string) string {
 func sampleTree(t *testing.T) string {
 	t.Helper()
 
-	return newTree(t, map[string]string{
+	root := newTree(t, map[string]string{
 		"internal/domain/user/user.go":                "package user\n",
 		"internal/app.go":                             "package app\n\n// " + marker + ":begin\nvar sample = 1\n// " + marker + ":end\nvar core = 2\n",
 		"docs/rules.md":                               "規則\n",
@@ -59,12 +62,38 @@ func sampleTree(t *testing.T) string {
 		"scripts/setup/verify-sample-removal/main.go": "package main\n",
 		"scripts/setup/replace-module/main.go":        "package main\n",
 	})
+	commitTree(t, root)
+
+	return root
+}
+
+func git(t *testing.T, root string, args ...string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "git",
+		"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+	cmd.Args = append(cmd.Args, args...)
+	cmd.Dir = root
+	// フックから動かすと、別のリポジトリを指す変数が渡る。
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	return string(out)
+}
+
+func commitTree(t *testing.T, root string) {
+	t.Helper()
+
+	git(t, root, "init", "-q")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "base")
 }
 
 func readTree(t *testing.T, root string) map[string]string {
 	t.Helper()
 
-	found, err := files.List(root, func(string) bool { return false }, func(string) bool { return true })
+	found, err := files.List(root, func(rel string) bool { return rel == ".git" }, func(string) bool { return true })
 	require.NoError(t, err)
 
 	contents := map[string]string{}

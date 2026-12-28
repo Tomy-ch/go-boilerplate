@@ -4,6 +4,7 @@ package dbslot
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -17,7 +18,14 @@ import (
 // （渡さない down が空振りする理由は README.md「Compose」）。
 const appProfile = "development"
 
-// Compose は、docker compose 操作を抽象化します（テストでフェイク可能）。
+// compose がコンテナへ付けるラベルです。
+const (
+	labelProject    = "com.docker.compose.project"
+	labelService    = "com.docker.compose.service"
+	labelWorkingDir = "com.docker.compose.project.working_dir"
+)
+
+// Compose は、docker compose 操作を抽象化します。
 type Compose interface {
 	// UpSharedDB は、共有 DB コンテナを固定プロジェクトで起動し healthcheck 完了まで待ちます。
 	UpSharedDB(ctx context.Context, project string) error
@@ -26,6 +34,9 @@ type Compose interface {
 	DownServe(ctx context.Context, project string, removeImages bool) error
 	// RunningContainers は、指定プロジェクトで稼働中のコンテナ数を返します。
 	RunningContainers(ctx context.Context, project string) (int, error)
+	// RunningLabels は、compose が起動した稼働中のコンテナごとに、labels の値を渡した順で返します。
+	// プロジェクトは問いません。付いていないラベルの値は空です。
+	RunningLabels(ctx context.Context, labels ...string) ([][]string, error)
 }
 
 // ExecCompose は、docker compose をホストで実行する Compose 実装です。
@@ -60,6 +71,32 @@ func (c ExecCompose) RunningContainers(ctx context.Context, project string) (int
 	}
 
 	return len(strings.Fields(out)), nil
+}
+
+// RunningLabels は、compose のプロジェクトに属する稼働中のコンテナを `docker ps` で列挙します。
+func (ExecCompose) RunningLabels(ctx context.Context, labels ...string) ([][]string, error) {
+	fields := make([]string, 0, len(labels))
+	for _, label := range labels {
+		fields = append(fields, fmt.Sprintf("{{.Label %q}}", label))
+	}
+
+	var buf bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, "docker", "ps", //nolint:gosec // labels は本パッケージ内の固定文字列のみ
+		"--filter", "label="+labelProject, "--format", strings.Join(fields, "\t"))
+	cmd.Stdout = &buf
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return nil, xerrors.Wrap(err, "docker ps failed")
+	}
+
+	var containers [][]string
+	for line := range strings.Lines(buf.String()) {
+		containers = append(containers, strings.Split(strings.TrimSuffix(line, "\n"), "\t"))
+	}
+
+	return containers, nil
 }
 
 func (ExecCompose) run(ctx context.Context, project string, args ...string) error {

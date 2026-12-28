@@ -36,7 +36,7 @@ func (m shuffledMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
 	return columns, err
 }
 
-func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
+func testDBConfig(t *testing.T, edits ...func(*config.Loader)) config.DatabaseConfig {
 	t.Helper()
 	edits = append([]func(*config.Loader){
 		func(in *config.Loader) { in.Database.Host = "localhost" },

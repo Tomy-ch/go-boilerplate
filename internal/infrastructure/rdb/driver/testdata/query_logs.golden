@@ -54,7 +54,7 @@ span_name=""
 raw_query="SELECT 1 FROM no_such_table_for_test"
 query_compact="SELECT 1 FROM no_such_table_for_test"
 latency_ms=<measured>
-internal_error="ERROR: relation \"no_such_table_for_test\" does not exist (SQLSTATE 42P01)"
+internal_error="ERROR (SQLSTATE 42P01) position=15"
 parent_span_id="1"
 stacktrace=<stack>
 ---

@@ -1,0 +1,4 @@
+#!/bin/sh
+# ルートの直下に作ろうとすれば、作らずに $STATE/calls へ記録して失敗する。ほかは本物の mkdir に任せる。
+case "$*" in *" /.cache/"*) printf 'mkdir %s\036' "$*" >> "$STATE/calls"; exit 1 ;; esac
+exec /bin/mkdir "$@"

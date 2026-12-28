@@ -27,26 +27,27 @@ obscure whether a problem is transient or permanent. The design doc calls this c
 
 ## Decision
 
-Use **poll-loop retry** as the sole at-least-once mechanism. When `Publish` fails, the
-relay does **not** roll back the transaction; the row stays `pending`, `attempts` is
-incremented, and `last_error` is updated. The next poll cycle reclaims and retries it.
-Transport-level retry is disabled: `MaxAttempts = 1` in `NewDownstreamProfile` (D10).
+Use **poll-loop retry** as the sole at-least-once mechanism. When `Publish` fails, the relay
+does **not** roll back the transaction; `attempts` is incremented and `last_error` is updated.
+Unless the failure is permanent ([ADR-0058](0058-outbox-dead-on-permanent-error.md)), the row
+stays `pending`, and the first poll after its backoff reclaims and retries it. Transport-level
+retry is disabled: `MaxAttempts = 1` in `NewDownstreamProfile` (D10).
 
 ## Consequences
 
 ### Positive Consequences
 
-- Retry behaviour is deterministic: exactly one transport attempt per poll cycle.
+- Retry behaviour of the HTTP delivery is deterministic: exactly one transport attempt per poll cycle.
 - A single delivery failure does not stall the relay loop or block other rows.
 - `attempts` and `last_error` provide direct, unambiguous observability of what failed
   and how many times.
-- Eventual dead-lettering (see [ADR-0058](0058-outbox-dead-on-permanent-error.md)) is
-  predictable because `attempts` advances at most once per poll.
+- Dead-lettering (see [ADR-0058](0058-outbox-dead-on-permanent-error.md)) is predictable
+  because it depends on the kind of the failure, not on `attempts`.
 
 ### Negative Consequences
 
-- Delivery latency after a failure is bounded by `PollInterval` (default 1 s), not by an
-  immediate transport retry.
+- Delivery after a transient failure waits for the row's backoff (at most 60 s) and then
+  for the next poll (`PollInterval`, default 1 s), instead of an immediate transport retry.
 - At-least-once semantics mean the receiver must be idempotent on the `Idempotency-Key`
   header (see [ADR-0057](0057-message-id-idempotency-propagation.md)).
 

@@ -6,13 +6,10 @@ import (
 	"go.uber.org/fx"
 )
 
-// identityModule は、外部アイデンティティの結び付け（IdentityRegistrar）と逆引き（SubjectFinder）を提供する
-// fx.Module です。IdentityResolver は含みません（配線先の違いは internal/infrastructure/auth/README.md）。
+// identityModule は、外部アイデンティティの結び付け（IdentityRegistrar）を提供する fx.Module です。
+// IdentityResolver は含みません（配線先の違いは internal/infrastructure/auth/README.md）。
 func identityModule() fx.Option {
 	return fx.Module("identity",
-		fx.Provide(
-			useridentity.NewRegistrar,
-			useridentity.NewSubjectFinder,
-		),
+		fx.Provide(useridentity.NewRegistrar),
 	)
 }

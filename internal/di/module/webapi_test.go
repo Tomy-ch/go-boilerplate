@@ -59,7 +59,7 @@ func Test_webapiModule(t *testing.T) {
 			// このモジュール自身の寄与が自己完結していることを value group の突き合わせで確認する。
 			// profile の一部は env から SSRF ガードを決めるため、設定も併せて配線する。
 			deps := func() fx.Option {
-				return fx.Options(webapiModule(), fx.Provide(func() *config.ApplicationConfig {
+				return fx.Options(webapiModule(), fx.Provide(func() config.ApplicationConfig {
 					return config.NewApplicationConfig(config.MockConfigForTest(t))
 				}))
 			}
@@ -98,7 +98,7 @@ func Test_provideExchangeRateDownstreamProfile(t *testing.T) {
 
 		t.Run("それ以外の env では private network を許可しない profile を構築する", func(t *testing.T) {
 			t.Parallel()
-			appCfg := config.NewApplicationConfig(&config.Config{})
+			appCfg := config.NewApplicationConfig(config.Config{})
 			assert.False(t, provideExchangeRateDownstreamProfile(appCfg).Profile.AllowPrivateNetwork)
 		})
 	})

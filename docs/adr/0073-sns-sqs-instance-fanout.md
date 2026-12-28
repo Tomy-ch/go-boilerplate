@@ -40,7 +40,9 @@ thousands of them.
 - Each instance heartbeats an **instance lease** (30 s heartbeat, 2 min expiry) so that a queue and
   subscription left behind by a crashed instance are detected and reclaimed — after a 5 min safety
   margin, under a cleanup ownership taken by a DynamoDB conditional update, in the order
-  unsubscribe → delete queue → delete lease. The lease exists for this reclaim and nothing else
+  delete queue → unsubscribe → delete lease. A subscription whose queue could not be deleted is
+  kept: after a queue-prefix change it is the only record of the queue's name, and the next run
+  finds the queue through it. The lease exists for this reclaim and nothing else
   ([ADR-0071] fixes its scope and its import allowlist).
 
 ```mermaid

@@ -119,9 +119,9 @@ type ProductImageInput struct {
 	// Example: 1
 	DisplaySort int32 `json:"displaySort"`
 
-	// ImagePath 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。
+	// ImagePath 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。 新しく紐付けられるのは、アップロードから 23 時間以内のパスだけです。過ぎている場合は 422 を返すので、画像をアップロードし直してください。時刻はパスに含まれる UUIDv7 から読むため、UUIDv7 でないパスも 422 です。更新で、その商品に既に付いているパスを送る場合は、この制限を受けません。
 	//
-	// Example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+	// Example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
 	ImagePath string `json:"imagePath"`
 }
 
@@ -151,7 +151,7 @@ type ProductImagePostRequest struct {
 type ProductImageResponse struct {
 	// ImagePath 格納されたオブジェクトのパス（オブジェクトキー）。
 	//
-	// Example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+	// Example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
 	ImagePath string `json:"imagePath"`
 }
 

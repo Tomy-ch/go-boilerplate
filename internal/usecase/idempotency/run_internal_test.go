@@ -230,3 +230,86 @@ func Test_decideExisting(t *testing.T) {
 		})
 	})
 }
+
+func Test_ensureSameRequest(t *testing.T) {
+	t.Parallel()
+
+	req := Request{Fingerprint: []byte("same"), OperationID: "op"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指紋が一致すれば計上せずに nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			deps := Deps{Metrics: mock_idempotencyuc.NewMockMetrics(gomock.NewController(t))}
+
+			require.NoError(t, ensureSameRequest(context.Background(), deps, req, &idempotencybndry.Record{Fingerprint: []byte("same")}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指紋が違えば不一致を計上して ErrKeyReused を返す", func(t *testing.T) {
+			t.Parallel()
+
+			metrics := mock_idempotencyuc.NewMockMetrics(gomock.NewController(t))
+			metrics.EXPECT().IncFingerprintMismatch(gomock.Any(), "op").Times(1)
+
+			err := ensureSameRequest(context.Background(), Deps{Metrics: metrics}, req, &idempotencybndry.Record{Fingerprint: []byte("other")})
+
+			require.ErrorIs(t, err, ErrKeyReused)
+		})
+	})
+}
+
+func Test_restore(t *testing.T) {
+	t.Parallel()
+
+	type payloadT struct {
+		Value string
+	}
+	req := Request{OperationID: "op"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保存済みの応答を復元し IncHit を計上する", func(t *testing.T) {
+			t.Parallel()
+
+			metrics := mock_idempotencyuc.NewMockMetrics(gomock.NewController(t))
+			metrics.EXPECT().IncHit(gomock.Any(), "op").Times(1)
+
+			result, replayed, err := restore[payloadT](
+				context.Background(), Deps{Metrics: metrics}, req, &idempotencybndry.Record{ResponsePayload: []byte(`{"Value":"stored"}`)},
+			)
+
+			require.NoError(t, err)
+			assert.True(t, replayed)
+			assert.Equal(t, payloadT{Value: "stored"}, result)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("途中まで読めた応答は、計上せずゼロ値と ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			type twoFields struct {
+				Value string
+				Count int
+			}
+			deps := Deps{Metrics: mock_idempotencyuc.NewMockMetrics(gomock.NewController(t))}
+
+			result, replayed, err := restore[twoFields](
+				context.Background(), deps, req, &idempotencybndry.Record{ResponsePayload: []byte(`{"Value":"stored","Count":"x"}`)},
+			)
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.False(t, replayed)
+			assert.Equal(t, twoFields{}, result)
+		})
+	})
+}

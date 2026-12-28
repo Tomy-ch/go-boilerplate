@@ -1506,6 +1506,10 @@ CREATE UNIQUE INDEX outbox_ordering_unique_idx ON public.outbox USING btree (ord
 --
 CREATE INDEX outbox_pending_claim_idx ON public.outbox USING btree (delivery_channel, id) WHERE (status = 'pending'::text);
 --
+-- Name: outbox_pending_oldest_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX outbox_pending_oldest_idx ON public.outbox USING btree (delivery_channel, created_at) WHERE (status = 'pending'::text);
+--
 -- Name: outbox_published_gc_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX outbox_published_gc_idx ON public.outbox USING btree (published_at) WHERE (status = 'published'::text);

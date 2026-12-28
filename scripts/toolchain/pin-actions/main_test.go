@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1291,15 +1293,20 @@ func Test_githubGet(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
-		t.Run("接続できなければエラーを返す", func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			url := srv.URL
-			srv.Close()
+		t.Run("応答を得られなければステータスを返さずエラーにする", func(t *testing.T) {
+			var reached atomic.Int32
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached.Add(1)
+				panic(http.ErrAbortHandler)
+			})
 
 			var out payload
-			_, err := githubGet(t.Context(), url, &out)
+			st, err := githubGet(t.Context(), base, &out)
 
-			require.Error(t, err)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, int32(1), reached.Load())
+			assert.Zero(t, st)
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
@@ -1416,13 +1423,18 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			base := srv.URL
-			srv.Close()
+			var reached atomic.Int32
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached.Add(1)
+				panic(http.ErrAbortHandler)
+			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
-			require.ErrorContains(t, err, "/releases/tags/"+tag)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, base+"/repos/"+repo+"/releases/tags/"+tag, failure.URL)
+			assert.Equal(t, int32(1), reached.Load())
 		})
 
 		t.Run("commit の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
@@ -2064,10 +2076,9 @@ func useGitStub(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// githubAPIStub は GitHub API の代わりに応答するテストサーバを立て、その base URL を返す。
+// githubAPIStub は GitHub API の代わりに要求を h に渡すテストサーバを立て、その base URL を返す。
 // keep-alive は無効にする。githubGet が使う http.DefaultClient の接続プールはプロセス共有で、
-// httptest.Server.Close() はそのプールの idle 接続をまとめて閉じるため、接続が残っていると
-// 別の並列サブテストのサーバ終了が進行中のリクエストを切る。
+// 並列のサブテストが httptest.Server.Close() を呼ぶと、そのプールの idle 接続もまとめて閉じられるため。
 func githubAPIStub(t *testing.T, h http.HandlerFunc) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)

@@ -110,6 +110,7 @@ docs/portal/index.html
 /required-check-lint
 /semver
 /shell-lint
+/skill-lint
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown

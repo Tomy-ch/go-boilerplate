@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/module/core"
 	"go-boilerplate/internal/di/server"
+	"go-boilerplate/internal/di/server/hook"
 
 	"go.uber.org/fx"
 )
@@ -27,8 +28,8 @@ func NewApplicationServer(app *fx.App) (func(context.Context) error, func(contex
 }
 
 // applicationCoreOptions は、アプリケーションコアを構成する fx.Option 群を返します。
-func applicationCoreOptions(cfg *config.Config) []fx.Option {
-	return append(serveBaseOptions(cfg), serveRealtimeOptions()...)
+func applicationCoreOptions(cfg config.Config, grace hook.StopGrace) []fx.Option {
+	return append(serveBaseOptions(cfg, grace), serveRealtimeOptions()...)
 }
 
 // serveRealtimeOptions は、Realtime Delivery の受信側 runtime を結線します。結線は sample-api:line の
@@ -42,39 +43,34 @@ func serveRealtimeOptions() []fx.Option {
 }
 
 // serveBaseOptions は、Realtime Delivery を含まないアプリケーションコアです。
-func serveBaseOptions(cfg *config.Config) []fx.Option {
+func serveBaseOptions(cfg config.Config, grace hook.StopGrace) []fx.Option {
 	return []fx.Option{
-		// Lifecycle Module
 		lifecycle.Module(),
-		// Config Module
 		module.ConfigModule(cfg),
-		// Core Module
 		core.ValidatorModule(),
 		core.RedactionModule(),
 		core.SecurityCookieModule(),
 		core.AuthnModule(),
 		core.BasicAuthModule(),
 		core.SkipperModule(),
-		// Common Module
 		module.LoggingModule(),
 		module.ObservabilityModule(),
 		module.DatabaseModule(),
 		module.SystemModule(),
-		// DDD Modules
 		module.InfrastructureModule(),
 		module.UsecaseModule(),
 		module.ServeSignInModule(),
 		module.ControllerModule(),
-		// Server Module
 		server.MiddlewareModule(),
 		server.Module(),
-		server.HookModule(),
+		server.HookModule(grace),
 	}
 }
 
 // NewApplicationCore は、アプリケーションの fx.App インスタンスを作成します。
+// grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 // extra はテスト時に依存を差し替える（fx.Replace / fx.Decorate）ための seam で、本番呼び出しでは渡しません。
-func NewApplicationCore(cfg *config.Config, extra ...fx.Option) *fx.App {
-	opts := append(applicationCoreOptions(cfg), fx.WithLogger(NewFxEventLogger))
+func NewApplicationCore(cfg config.Config, grace hook.StopGrace, extra ...fx.Option) *fx.App {
+	opts := append(applicationCoreOptions(cfg, grace), fx.WithLogger(NewFxEventLogger))
 	return fx.New(append(opts, extra...)...)
 }

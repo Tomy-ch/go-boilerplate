@@ -10,7 +10,6 @@ package architest
 // import は正規表現で拾う（go/ 配下の package は application code から使わない方針のため）。
 
 import (
-	"io/fs"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -196,43 +195,6 @@ func isRealtimeDIModule(rel string) bool {
 	return dir == "internal/di/module/" && strings.HasPrefix(file, "realtime")
 }
 
-// walkProductionGoFiles は、dir 配下の production code（テスト・生成物・mock を除く .go）を fn へ渡す。
-// dir が無ければ何もしない（まだ実装されていない package を許すため）。
-func walkProductionGoFiles(dir string, fn func(path string, content []byte)) error {
-	matches, err := pkgfs.OS{}.Glob(dir)
-	if err != nil || len(matches) == 0 {
-		return err
-	}
-
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
-		}
-
-		if d.IsDir() {
-			if d.Name() == "mock" || d.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-
-			return nil
-		}
-
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".gen.go") {
-			return nil
-		}
-
-		content, err := pkgfs.OS{}.ReadFile(path)
-		if err != nil {
-			return err
-		}
-
-		fn(path, content)
-
-		return nil
-	})
-}
-
 func Test_collectRealtimeFeatureImports(t *testing.T) {
 	t.Parallel()
 
@@ -306,48 +268,4 @@ func Test_isInstanceLeaseStoreAllowed(t *testing.T) {
 	// 機構の外へ持ち出す経路。job / CLI は Sweeper 越しに使うので store は要らない。
 	assert.False(t, isInstanceLeaseStoreAllowed("internal/controller/job/orphancleanup/job.go"))
 	assert.False(t, isInstanceLeaseStoreAllowed("internal/cli/realtimeinit/init.go"))
-}
-
-func Test_walkProductionGoFiles(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("テスト・生成物を除いた .go だけを渡す", func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			for _, name := range []string{"a.go", "a_test.go", "b.gen.go", "d.txt"} {
-				require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600))
-			}
-
-			var seen []string
-			require.NoError(t, walkProductionGoFiles(dir, func(path string, _ []byte) { seen = append(seen, filepath.Base(path)) }))
-			assert.Equal(t, []string{"a.go"}, seen)
-		})
-
-		t.Run("無いディレクトリは何もしない", func(t *testing.T) {
-			t.Parallel()
-
-			missing := filepath.Join(t.TempDir(), "missing")
-			require.NoError(t, walkProductionGoFiles(missing, func(string, []byte) { t.Fatal("must not be called") }))
-		})
-
-		t.Run("mock と node_modules は丸ごと飛ばす", func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			for _, sub := range []string{"mock", "node_modules", "impl"} {
-				require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(dir, sub), 0o750))
-				require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, sub, "x.go"), []byte("x"), 0o600))
-			}
-
-			var seen []string
-			require.NoError(t, walkProductionGoFiles(dir, func(path string, _ []byte) {
-				seen = append(seen, filepath.Base(filepath.Dir(path)))
-			}))
-			assert.Equal(t, []string{"impl"}, seen)
-		})
-	})
 }

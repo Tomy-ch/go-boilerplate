@@ -72,7 +72,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			actual, err := s.PostInquiriesMeStreamTicket(
 				authnContext(t, userID), gen.PostInquiriesMeStreamTicketRequestObject{},
@@ -85,7 +85,6 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			assert.Equal(t, "stream-id", response.StreamId)
 			assert.Equal(t, expiresAt, response.ExpiresAt)
 			assert.Equal(t, userID, captured.UserID)
-			assert.Equal(t, "user-john-doe", captured.Subject)
 		})
 	})
 
@@ -95,13 +94,26 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesMeStreamTicket(
 				context.Background(), gen.PostInquiriesMeStreamTicketRequestObject{},
 			)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
+		})
+
+		t.Run("内部ユーザーIDが未解決ならユースケースを呼ばない", func(t *testing.T) {
+			t.Parallel()
+			s := &server{uc: mock_inquiryuc.NewMockUsecase(gomock.NewController(t))}
+			authn, err := auth.New("user-john-doe", "issuer", nil, nil)
+			require.NoError(t, err)
+			ctx := ctxhelper.WithAuthn(context.Background())
+			require.True(t, ctxhelper.SetAuthn(ctx, *authn))
+
+			_, err = s.PostInquiriesMeStreamTicket(ctx, gen.PostInquiriesMeStreamTicketRequestObject{})
+
+			require.ErrorIs(t, err, auth.ErrUserIDUnresolved)
 		})
 
 		t.Run("購読する問い合わせが無い失敗をそのまま返す", func(t *testing.T) {
@@ -111,7 +123,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			uc.EXPECT().IssueStreamTicket(gomock.Any(), gomock.Any()).
 				Return(inquiryuc.TicketView{}, apperror.ErrNotFound)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesMeStreamTicket(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),

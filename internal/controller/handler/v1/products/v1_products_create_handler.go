@@ -12,9 +12,6 @@ import (
 
 // PostProducts は、admin が商品を作成し、作成した商品を返します。認証必須です。
 func (s *server) PostProducts(ctx context.Context, request gen.PostProductsRequestObject) (gen.PostProductsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

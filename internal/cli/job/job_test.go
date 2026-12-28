@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -53,7 +54,7 @@ func Test_runJob(t *testing.T) {
 			done <- nil
 			stop := &recordingStop{}
 
-			err := runJob(context.Background(), "j", nil, 0, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 0, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.NoError(t, err)
 			assert.Equal(t, 1, stop.calls, "停止処理が呼ばれること")
@@ -66,7 +67,7 @@ func Test_runJob(t *testing.T) {
 			done <- nil
 			stop := &recordingStop{}
 
-			err := runJob(context.Background(), "j", nil, 10*time.Second, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 10*time.Second, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.NoError(t, err)
 			assert.Equal(t, 1, stop.calls)
@@ -83,7 +84,7 @@ func Test_runJob(t *testing.T) {
 			done <- jobErr
 			stop := &recordingStop{}
 
-			err := runJob(context.Background(), "j", nil, 0, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 0, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, jobErr)
 			assert.Equal(t, 1, stop.calls)
@@ -97,7 +98,7 @@ func Test_runJob(t *testing.T) {
 			done <- jobErr
 			stop := &recordingStop{}
 
-			err := runJob(context.Background(), "j", nil, 10*time.Second, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 10*time.Second, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, jobErr)
 			assert.Equal(t, 1, stop.calls)
@@ -109,7 +110,7 @@ func Test_runJob(t *testing.T) {
 			done := make(chan error) // 送信されない
 			stop := &recordingStop{}
 
-			err := runJob(context.Background(), "j", nil, 20*time.Millisecond, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 20*time.Millisecond, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.Equal(t, 1, stop.calls)
@@ -124,9 +125,9 @@ func Test_runJob(t *testing.T) {
 			done := make(chan error) // 送信されない
 			stop := &recordingStop{}
 
-			cancel() // 親をキャンセル済みにしてから実行する
+			cancel()
 
-			err := runJob(ctx, "j", nil, 10*time.Second, testGrace, makeStart(done), stop.fn())
+			err := runJob(ctx, "j", nil, 10*time.Second, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Equal(t, 1, stop.calls)
@@ -140,7 +141,7 @@ func Test_runJob(t *testing.T) {
 				time.AfterFunc(time.Minute, cancel)
 				stop := &recordingStop{}
 
-				err := runJob(ctx, "j", nil, 0, testGrace, makeStart(make(chan error)), stop.fn())
+				err := runJob(ctx, "j", nil, 0, stopgrace.New(testGrace), makeStart(make(chan error)), stop.fn())
 
 				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, 1, stop.calls)
@@ -158,7 +159,7 @@ func Test_runJob(t *testing.T) {
 				startedAt := time.Now()
 				stop := &recordingStop{}
 
-				err := runJob(ctx, "j", nil, -time.Second, testGrace, makeStart(make(chan error)), stop.fn())
+				err := runJob(ctx, "j", nil, -time.Second, stopgrace.New(testGrace), makeStart(make(chan error)), stop.fn())
 
 				require.ErrorIs(t, err, context.Canceled)
 				assert.Equal(t, time.Minute, time.Since(startedAt))
@@ -174,7 +175,7 @@ func Test_runJob(t *testing.T) {
 				stopErr := xerrors.New("stop failed")
 				stop := &recordingStop{err: stopErr}
 
-				err := runJob(ctx, "j", nil, 0, testGrace, makeStart(make(chan error)), stop.fn())
+				err := runJob(ctx, "j", nil, 0, stopgrace.New(testGrace), makeStart(make(chan error)), stop.fn())
 
 				require.ErrorIs(t, err, context.Canceled)
 				require.ErrorIs(t, err, stopErr)
@@ -194,12 +195,53 @@ func Test_runJob(t *testing.T) {
 					return nil
 				}
 
-				err := runJob(ctx, "j", nil, 0, testGrace, makeStart(done), stop)
+				err := runJob(ctx, "j", nil, 0, stopgrace.New(testGrace), makeStart(done), stop)
 
 				require.ErrorIs(t, err, context.Canceled)
 				require.NotErrorIs(t, err, jobErr)
 				assert.Len(t, done, 1)
 			})
+		})
+
+		t.Run("待機を始めた後に届いた本体の失敗を、停止の失敗と合わせて返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				jobErr, stopErr := xerrors.New("job failed"), xerrors.New("stop failed")
+				start := func(context.Context, string, []string) <-chan error {
+					done := make(chan error, 1)
+					time.AfterFunc(time.Hour, func() { done <- jobErr })
+
+					return done
+				}
+				stops := 0
+				stop := func(context.Context) error { stops++; return stopErr }
+
+				err := runJob(t.Context(), "j", nil, 0, stopgrace.New(testGrace), start, stop)
+				require.ErrorIs(t, err, jobErr)
+				require.ErrorIs(t, err, stopErr)
+				assert.Equal(t, 1, stops)
+			})
+		})
+
+		t.Run("起動の失敗は、同時に届いた親contextのキャンセルに負けずに返る", func(t *testing.T) {
+			t.Parallel()
+
+			startErr := xerrors.New("start failed")
+
+			// 選ばれ方が偶然に左右される作りに戻れば、繰り返しのどこかで失敗する。
+			for range 100 {
+				ctx, cancel := context.WithCancel(context.Background())
+				start := func(context.Context, string, []string) <-chan error {
+					cancel()
+					done := make(chan error, 1)
+					done <- startErr
+
+					return done
+				}
+
+				require.ErrorIs(t, runJob(ctx, "j", nil, 0, stopgrace.New(testGrace), start, (&recordingStop{}).fn()), startErr)
+			}
 		})
 
 		t.Run("本体成功でも停止が失敗すれば停止エラーを返す", func(t *testing.T) {
@@ -210,7 +252,7 @@ func Test_runJob(t *testing.T) {
 			done <- nil
 			stop := &recordingStop{err: stopErr}
 
-			err := runJob(context.Background(), "j", nil, 0, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 0, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, stopErr)
 		})
@@ -224,7 +266,7 @@ func Test_runJob(t *testing.T) {
 			done <- jobErr
 			stop := &recordingStop{err: stopErr}
 
-			err := runJob(context.Background(), "j", nil, 0, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 0, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, jobErr)
 			require.ErrorIs(t, err, stopErr)
@@ -237,7 +279,7 @@ func Test_runJob(t *testing.T) {
 			done := make(chan error) // 送信されない
 			stop := &recordingStop{err: stopErr}
 
-			err := runJob(context.Background(), "j", nil, 20*time.Millisecond, testGrace, makeStart(done), stop.fn())
+			err := runJob(context.Background(), "j", nil, 20*time.Millisecond, stopgrace.New(testGrace), makeStart(done), stop.fn())
 
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			require.ErrorIs(t, err, stopErr)
@@ -258,12 +300,25 @@ func Test_gracefulStop(t *testing.T) {
 			cancel()
 			stop := &recordingStop{}
 
-			_ = gracefulStop(ctx, testGrace, stop.fn())
+			_ = gracefulStop(ctx, stopgrace.New(testGrace), stop.fn())
 
 			assert.Equal(t, 1, stop.calls, "停止処理が呼ばれること")
 			require.True(t, stop.hasDeadline, "停止用 context に deadline があること")
 			require.NoError(t, stop.ctxErr, "停止用 context が期限切れでないこと")
 			assert.Greater(t, time.Until(stop.deadline), testGrace/2, "grace 相当の猶予が残っていること")
+		})
+
+		t.Run("起動の途中で始まった猶予は延ばさず、残りだけを停止に渡す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				grace, stop := stopgrace.New(testGrace), &recordingStop{}
+				deadline := grace.Begin()
+				time.Sleep(testGrace / 3)
+
+				require.NoError(t, gracefulStop(t.Context(), grace, stop.fn()))
+				assert.Equal(t, deadline, stop.deadline)
+			})
 		})
 	})
 }
@@ -285,7 +340,7 @@ func TestRunJobWith(t *testing.T) {
 				return makeStart(done), stop.fn()
 			}
 
-			err := RunJobWith(context.Background(), "j", nil, 0, testGrace, provide)
+			err := RunJobWith(context.Background(), "j", nil, 0, stopgrace.New(testGrace), provide)
 
 			require.NoError(t, err)
 			assert.Equal(t, 1, stop.calls, "provide 由来の停止処理が呼ばれること")
@@ -303,7 +358,7 @@ func TestRunJobWith(t *testing.T) {
 				time.AfterFunc(time.Minute, cancel)
 				stop := &recordingStop{}
 
-				err := RunJobWith(ctx, "j", nil, 0, testGrace, func() (StartFunc, StopFunc) {
+				err := RunJobWith(ctx, "j", nil, 0, stopgrace.New(testGrace), func() (StartFunc, StopFunc) {
 					return makeStart(make(chan error)), stop.fn()
 				})
 
