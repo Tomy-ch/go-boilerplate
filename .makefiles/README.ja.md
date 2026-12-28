@@ -424,7 +424,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make fmt` | Go コードをフォーマットします。 | `go fmt ./...` を実行します。 |
 | `make go-lint` | GolangCI-Lint による静的解析を実行します。 | なし |
 | `make go-lint-config-check` | golangci の 3 設定が構文として妥当か検証します（`golangci-lint config verify`）。 | CI が重い lint の前に実行します。ゲートが読むのは `.golangci.yaml` だけなので、残る 2 つが受ける唯一の検査です（ADR-0088）。 |
-| `make go-dao-typecheck-ci` | GORM に依存するすべてのパッケージが、生成された DAO を許した形だけで使っているかを、型まで調べます。DAO を生成・接続するパッケージと PoC は、名前を挙げて除きます。 | CI 用ターゲットで（`.makefiles/go/dao-typecheck.mk`）、`go-lint.yaml` と `sample-removal-check.yaml` が実行します。DB は不要です。データアクセスを移すまでは、DAO の操作が無くても合格にします。 |
+| `make go-dao-typecheck-ci` | GORM に依存するすべてのパッケージが、生成された DAO を許した形だけで使っているかを、型まで調べます。DAO を生成・接続するパッケージと PoC は、名前を挙げて除きます。 | CI 用ターゲットで（`.makefiles/go/dao-typecheck.mk`）、`go-lint.yaml` と `sample-removal-check.yaml` が実行します。DB は不要です。DAO の操作が 1 つも見つからなければ失敗します。`DAO_TYPECHECK_FLAGS` に `-allow-empty` があるときは合格にします。 |
 | `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。`go-test-arch` と対の、手元の答えが要るときに使う軽い組です（ADR-0088）。 |
 | `make go-fix` | GolangCI-Lint の自動修正を実行します。 | なし |
 | `make tidy-lib` | Go モジュール依存関係を整理し、`vendor` を更新します。 | `go mod tidy` と `go mod vendor` を順に実行します。 |

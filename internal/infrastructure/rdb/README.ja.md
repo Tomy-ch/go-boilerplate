@@ -7,7 +7,7 @@
 このディレクトリは次の責務を持ちます。
 
 - PostgreSQL への接続管理
-- SQL 実行（sqlc）
+- SQL 実行（sqlc、GORM Gen の DAO）
 - Repository / QueryService 実装
 - SQL 実行ログとトレース（Observability）
 - PostgreSQL エラーの正規化
@@ -61,7 +61,7 @@ Repository は **Domain の Repository Interface を実装する層**です。
 
 主な責務
 
-- sqlc クエリ実行
+- sqlc と DAO のクエリ実行
 - Row → Domain エンティティ変換
 - DB エラー正規化
 
@@ -109,8 +109,8 @@ QueryService は検索用途に特化します。
 
 ## dao
 
-`dao/gen/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。まだどこからも使っていません。
-移行が済むまで、データアクセスは `sqlc` を通します。
+`dao/gen/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。データアクセスは
+1 つずつ移します。まだ移していないものは `sqlc` を通します。
 
 |ディレクトリ|表|
 |---|---|
@@ -151,6 +151,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
   値のある全行に当たる。
+- 負の値は、`Limit` に渡す前に弾く。GORM は負の値だと `LIMIT` を書かず、全部の行を返す。道具はこれを検査しない。
 - 結合した列を読むときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。

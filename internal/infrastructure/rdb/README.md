@@ -7,7 +7,7 @@
 This directory has the following responsibilities.
 
 - Connection management to PostgreSQL
-- SQL execution (sqlc)
+- SQL execution (sqlc, GORM Gen DAO)
 - Repository / QueryService implementation
 - SQL execution logging and tracing (Observability)
 - PostgreSQL error normalization
@@ -61,7 +61,7 @@ Repository is the layer that **implements the Domain Repository Interface**.
 
 Main responsibilities
 
-- sqlc query execution
+- sqlc and DAO query execution
 - Row → Domain entity conversion
 - DB error normalization
 
@@ -111,8 +111,8 @@ See details below.
 
 ## dao
 
-`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Nothing uses them yet: until a data access
-is migrated, it goes through `sqlc`.
+`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Data accesses move over one at
+a time: one that has not been migrated goes through `sqlc`.
 
 |Directory|Tables|
 |---|---|
@@ -157,6 +157,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
+- Reject a negative value before passing it to `Limit`. GORM leaves `LIMIT` out for one, and the query returns every row.
+  The tool does not check this.
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
