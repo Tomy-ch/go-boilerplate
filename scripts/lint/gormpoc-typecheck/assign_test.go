@@ -89,6 +89,13 @@ func Test_checker_setSubquery(t *testing.T) {
 		t.Parallel()
 
 		t.Run("1 列に、同じ型の 1 列を選ぶ副問い合わせ", produces(set("q.Outbox.Status", matched), ""))
+		t.Run("Order に部品の関数を展開する副問い合わせ", func(t *testing.T) {
+			t.Parallel()
+			ordered := set("q.Outbox.Status", matched+".Order(p(q)...).Limit(1)")
+			assert.Empty(t, productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\n"+
+				"out = append(out, q.RealtimeStreamSequence.StreamID)\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB, name string) {\nq := query.Use(db)\n"+ordered+"\n}\n"))
+		})
 		t.Run("更新する表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
 			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))"), ""))
 	})
