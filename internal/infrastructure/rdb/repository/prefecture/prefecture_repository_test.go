@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/prefecture"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -80,6 +81,17 @@ func Test_repository_FindByName(t *testing.T) {
 				assert.Nil(t, actual)
 			})
 		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindByName(ctx, "東京都")
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
+		})
 	})
 }
 
@@ -137,6 +149,19 @@ func Test_repository_FindByID(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 				assert.Nil(t, actual)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+
+			actual, err := repo.FindByID(ctx, tokyoID)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -354,6 +379,36 @@ func Test_repository_FindByIDs(t *testing.T) {
 				assert.Equal(t, expected, actual)
 			})
 		})
+
+		t.Run("ID一覧が空の場合、空の一覧を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, nil)
+				require.NoError(t, err)
+				assert.NotNil(t, actual)
+				assert.Empty(t, actual)
+			})
+		})
+
+		t.Run("重複したIDと存在しないIDが混ざると、存在する都道府県を1件ずつ表示順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+			osakaID, err := uuid.Parse("d647fc85-ff46-4530-88cb-198f4a68a9d7")
+			require.NoError(t, err)
+			unknownID, err := uuid.New()
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, []uuid.UUID{osakaID, unknownID, tokyoID, osakaID})
+				require.NoError(t, err)
+				require.Len(t, actual, 2)
+				assert.Equal(t, tokyoID, actual[0].ID())
+				assert.Equal(t, osakaID, actual[1].ID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -392,6 +447,56 @@ func Test_repository_FindByIDs(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				require.NotErrorIs(t, err, prefecture.ErrInvalidCode)
 			})
+		})
+	})
+}
+
+func Test_rowsToPrefectures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の並びのままエンティティの一覧に変換する", func(t *testing.T) {
+			t.Parallel()
+
+			osakaID, err := uuid.New()
+			require.NoError(t, err)
+			tokyoID, err := uuid.New()
+			require.NoError(t, err)
+			osaka, err := prefecture.New(osakaID, "大阪府", 27)
+			require.NoError(t, err)
+			tokyo, err := prefecture.New(tokyoID, "東京都", 13)
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: osakaID, Name: "大阪府", Code: 27},
+				{ID: tokyoID, Name: "東京都", Code: 13},
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, prefecture.Prefectures{osaka, tokyo}, actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再構築できない行が混ざると、一覧を返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			validID, err := uuid.New()
+			require.NoError(t, err)
+			invalidID, err := uuid.New()
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: validID, Name: "東京都", Code: 13},
+				{ID: invalidID, Name: "範囲外", Code: 99},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, actual)
 		})
 	})
 }
