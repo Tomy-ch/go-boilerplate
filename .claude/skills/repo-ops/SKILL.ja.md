@@ -25,7 +25,7 @@
 | --- | --- |
 | `docker compose ps` が空 / "port 5432 already allocated" / サービスが見つからない | §1 |
 | `schema.gen.sql` や sqlc 出力がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
-| `make gen-query` が DB に届かない / 複数 checkout が互いを壊す | §3 |
+| `make gen-query` が DB に届かない / スロットの無い worktree がデータベースを所有していない | §3 |
 | `git add` / `restore` が生成ディレクトリで permission denied | §4 |
 | `make slot-acquire` 後にテスト・マイグレーションが別 DB を見る | §5 |
 | ブランチ切り替え直後に統合テストが落ちる | §5 |
