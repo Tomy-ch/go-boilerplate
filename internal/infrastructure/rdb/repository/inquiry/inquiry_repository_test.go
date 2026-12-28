@@ -408,7 +408,7 @@ func Test_repository_ListForOperator(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				older := createInquiry(ctx, t, repo, testDB, 6)
 				base := time.Now().UTC().Truncate(time.Microsecond)
-				// 作成日時より前へ動かすと読み直しが不変条件で落ちる（表に CHECK 制約が無く書けてしまう)。
+				// 作成日時より前へ動かすと読み直しが不変条件で落ちる（表に CHECK 制約が無く書けてしまう）。
 				updateUpdatedAt(ctx, t, repo, older, base.Add(2*time.Hour))
 
 				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
