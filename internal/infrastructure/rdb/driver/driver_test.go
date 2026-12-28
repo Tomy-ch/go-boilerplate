@@ -402,6 +402,7 @@ func Test_dbDriver_Conn(t *testing.T) {
 
 			conn, err := db.Conn(context.Background())
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
 			var got int
 			require.NoError(t, conn.QueryRowContext(context.Background(), "SELECT 7").Scan(&got))
 			assert.Equal(t, 7, got)

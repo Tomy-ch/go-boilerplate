@@ -176,8 +176,36 @@ func TestDatabaseModule_Stop(t *testing.T) {
 		case <-holding:
 		case err := <-done:
 			t.Fatalf("tx が始まらずに終わった: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("tx が始まらなかった")
 		}
 		return release, done
+	}
+
+	// waitRefused は、停止が DB を閉じ始めて、新しい接続を断るまで待ちます。
+	waitRefused := func(t *testing.T, db driver.DatabaseDriver) {
+		t.Helper()
+
+		require.Eventually(t, func() bool {
+			conn, err := db.Conn(context.Background())
+			if err == nil {
+				_ = conn.Close()
+			}
+			return err != nil
+		}, 10*time.Second, 10*time.Millisecond)
+	}
+
+	// result は、ch の結果を期限つきで受け取ります。
+	result := func(t *testing.T, ch <-chan error) error {
+		t.Helper()
+
+		select {
+		case err := <-ch:
+			return err
+		case <-time.After(20 * time.Second):
+			t.Fatal("終わらなかった")
+			return nil
+		}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -191,13 +219,7 @@ func TestDatabaseModule_Stop(t *testing.T) {
 
 			stopped := make(chan error, 1)
 			go func() { stopped <- app.Stop(context.Background()) }()
-			require.Eventually(t, func() bool {
-				conn, err := db.Conn(context.Background())
-				if err == nil {
-					_ = conn.Close()
-				}
-				return err != nil
-			}, 10*time.Second, 10*time.Millisecond)
+			waitRefused(t, db)
 			select {
 			case err := <-stopped:
 				t.Fatalf("実行中の tx を待たずに停止した: %v", err)
@@ -205,8 +227,8 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			}
 			release()
 
-			require.NoError(t, <-done)
-			require.NoError(t, <-stopped)
+			require.NoError(t, result(t, done))
+			require.NoError(t, result(t, stopped))
 			called := false
 			require.Error(t, txm.Do(context.Background(), func(context.Context) error {
 				called = true
@@ -224,16 +246,15 @@ func TestDatabaseModule_Stop(t *testing.T) {
 
 			app, db, txm := start(t)
 			release, done := hold(t, db, txm)
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 
 			require.ErrorIs(t, app.Stop(ctx), context.DeadlineExceeded)
-			_, err := db.Conn(context.Background())
-			require.Error(t, err)
+			waitRefused(t, db)
 			assert.Positive(t, db.Stats().TotalConns())
 			release()
 
-			require.NoError(t, <-done)
+			require.NoError(t, result(t, done))
 			require.Eventually(t, func() bool { return db.Stats().TotalConns() == 0 }, 10*time.Second, 10*time.Millisecond)
 		})
 	})

@@ -246,8 +246,10 @@ func TestQueryTracerOutput(t *testing.T) {
 				require.NoError(t, err)
 				defer rows.Close()
 				require.True(t, rows.Next())
-				assert.Equal(t, 1, strings.Count(out.spans.Render(), " unfinished\n"))
-				assert.Contains(t, out.logs(), `raw_query="SELECT generate_series(1, 2)"`)
+				spans := out.spans.Render()
+				assert.Equal(t, 1, strings.Count(spans, " unfinished\n"))
+				assert.Contains(t, spans, "db.query.text=STRING:\"SELECT generate_series(1, 2)\"\n")
+				assert.Contains(t, spans, "pgx.rows_affected=INT64:\"2\"\n")
 
 				return rows.Err()
 			}))

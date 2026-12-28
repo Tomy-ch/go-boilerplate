@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	faultTimeout  = 300 * time.Millisecond
-	beginDeadline = time.Second
+	faultTimeout  = time.Second
+	beginDeadline = 2 * time.Second
 )
 
 type stubTx struct {
@@ -40,10 +40,11 @@ type stubTx struct {
 	rollbacks int
 }
 
-// stubDriver は、Conn のエラーを注入します。生成 mock は driver を import するので、内部テストから使うと循環します。
+// stubDriver は、Conn の結果を注入します。生成 mock は driver を import するので、内部テストから使うと循環します。
 type stubDriver struct {
 	DatabaseDriver
 
+	conn    *sql.Conn
 	connErr error
 }
 
@@ -100,7 +101,7 @@ func (e *endedQueries) errorClassOf(operation string) string {
 	return "not recorded"
 }
 
-func (s *stubDriver) Conn(context.Context) (*sql.Conn, error) { return nil, s.connErr }
+func (s *stubDriver) Conn(context.Context) (*sql.Conn, error) { return s.conn, s.connErr }
 
 func newRelayedTx(t *testing.T) *relayedTx {
 	t.Helper()
@@ -131,18 +132,32 @@ func newRelayedTx(t *testing.T) *relayedTx {
 	return &relayedTx{db: db, relay: relay, m: m, logs: logs, ended: ended}
 }
 
-// hold は、次の cmd の応答を release まで止めます。返した reached は、文が中継に届くと閉じます。
+// hold は、次の cmd の応答を release まで止めます。返した held は、サーバーの応答を止めると閉じます。
 func (r *relayedTx) hold(t *testing.T, cmd txpoc.Command) (<-chan struct{}, func()) {
 	t.Helper()
 
-	reached, gate := make(chan struct{}), make(chan struct{})
+	held, gate := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
 	r.mu.Lock()
 	r.releases = append(r.releases, release)
 	r.mu.Unlock()
-	r.relay.Expect(cmd, &txpoc.Directive{Action: txpoc.ActionHoldResponse, Reached: reached, Release: gate})
-	return reached, release
+	r.relay.Expect(cmd, &txpoc.Directive{Action: txpoc.ActionHoldResponse, Held: held, Release: gate})
+	return held, release
+}
+
+// after は、ch が閉じたら run を呼びます。閉じないまま試験が終われば、呼ばずに終わります。
+func after(t *testing.T, ch <-chan struct{}, run func()) {
+	t.Helper()
+
+	ended := t.Context().Done()
+	go func() {
+		select {
+		case <-ch:
+			run()
+		case <-ended:
+		}
+	}()
 }
 
 // bounded は、run の結果を返します。戻らなければ、止めている応答を全部流してから試験を失敗させます。
@@ -159,6 +174,10 @@ func (r *relayedTx) bounded(t *testing.T, run func() error) error {
 		defer r.mu.Unlock()
 		for _, release := range r.releases {
 			release()
+		}
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
 		}
 		t.Fatal("止めた応答を待ち続けて戻らなかった")
 		return nil
@@ -187,12 +206,12 @@ func requireXactStatus(t *testing.T, want, xid string) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-func requireReached(t *testing.T, reached <-chan struct{}) {
+func requireHeld(t *testing.T, held <-chan struct{}) {
 	t.Helper()
 	select {
-	case <-reached:
+	case <-held:
 	case <-time.After(10 * time.Second):
-		t.Fatal("待っていた文が中継に届かなかった")
+		t.Fatal("応答を止める所まで進まなかった")
 	}
 }
 
@@ -354,16 +373,15 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			reached, release := r.hold(t, txpoc.CommandCommit)
+			held, release := r.hold(t, txpoc.CommandCommit)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
 			var xid string
-			go func() {
-				<-reached
+			after(t, held, func() {
 				cancel()
 				release()
-			}()
+			})
 			err := r.bounded(t, func() error {
 				return r.m.doOnce(ctx, func(ctx context.Context) error {
 					return New(ctx, r.db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid)
@@ -399,13 +417,10 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			reached, _ := r.hold(t, txpoc.CommandBegin)
+			held, _ := r.hold(t, txpoc.CommandBegin)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			go func() {
-				<-reached
-				cancel()
-			}()
+			after(t, held, cancel)
 
 			var called atomic.Bool
 			err := r.bounded(t, func() error {
@@ -425,7 +440,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			reached, _ := r.hold(t, txpoc.CommandBegin)
+			held, _ := r.hold(t, txpoc.CommandBegin)
 			ctx, cancel := context.WithTimeout(context.Background(), beginDeadline)
 			defer cancel()
 
@@ -437,7 +452,7 @@ func Test_txManager_doOnce(t *testing.T) {
 				})
 			})
 
-			requireReached(t, reached)
+			requireHeld(t, held)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			assert.False(t, called.Load())
@@ -461,6 +476,28 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			assert.False(t, called)
 			r.requireConnReturned(t)
+		})
+
+		t.Run("BEGIN が SQLSTATE を返した場合は fn を実行せず、その SQLSTATE を残して返す", func(t *testing.T) {
+			t.Parallel()
+
+			conn, err := sharedTestDriver(t).Conn(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = conn.ExecContext(context.Background(), "BEGIN")
+			require.NoError(t, err)
+			_, err = conn.ExecContext(context.Background(), "SELECT 1 / 0")
+			require.Error(t, err)
+			m := &txManager{db: &stubDriver{conn: conn}, logger: logging.NewTestLogger(t)}
+
+			called := false
+			err = m.doOnce(context.Background(), func(context.Context) error {
+				called = true
+				return nil
+			})
+
+			requirePgCode(t, err, "25P02")
+			assert.False(t, called)
 		})
 
 		t.Run("fn が失敗した場合はロールバックしコミットせずそのエラーを返す", func(t *testing.T) {
@@ -539,7 +576,8 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			r := newRelayedTx(t)
 			r.m.commitTimeout = faultTimeout
-			r.hold(t, txpoc.CommandCommit)
+			held, _ := r.hold(t, txpoc.CommandCommit)
+			began := time.Now()
 
 			var (
 				xid      string
@@ -556,6 +594,9 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			assert.Equal(t, 1, attempts)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			requireHeld(t, held)
+			assert.Less(t, time.Since(began), defaultCommitTimeout)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
 			requireXactStatus(t, "committed", xid)
 			r.requireConnReturned(t)
@@ -587,7 +628,8 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			r := newRelayedTx(t)
 			r.m.cleanupTimeout = faultTimeout
-			r.hold(t, txpoc.CommandRollback)
+			held, _ := r.hold(t, txpoc.CommandRollback)
+			began := time.Now()
 			fnErr := xerrors.New("fn failed")
 
 			err := r.bounded(t, func() error {
@@ -595,6 +637,8 @@ func Test_txManager_doOnce(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, fnErr)
+			requireHeld(t, held)
+			assert.Less(t, time.Since(began), defaultCleanupTimeout)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("rollback"))
 			failed := r.logs.FilterMessage("Failed to rollback transaction").All()
 			require.Len(t, failed, 1)
@@ -646,7 +690,11 @@ func Test_txManager_doOnce(t *testing.T) {
 					return nil
 				})
 			}()
-			<-done
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("Goexit 中断時にロールバックされなかった")
+			}
 
 			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			assert.Equal(t, 0, r.relay.Counts().Commit)
