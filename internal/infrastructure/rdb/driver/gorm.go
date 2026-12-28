@@ -55,12 +55,13 @@ func openGorm(conn gorm.ConnPool) (GormPool, error) {
 	return GormPool{db: db}, nil
 }
 
-// keepContextError は、ctx が終わって送れなかった文のエラーに、ctx のエラーを重ねます。pgx の stdlib は、これを driver.ErrBadConn に替えて返します。
+// keepContextError は、ctx が終わっていれば、driver.ErrBadConn に ctx のエラーを重ねます。
+// pgx の stdlib は、ctx が終わって送れなかった文のエラーも driver.ErrBadConn に替えるので、そのままでは取り消しと見分けられません。
 func keepContextError(db *gorm.DB) {
 	if !xerrors.Is(db.Error, driver.ErrBadConn) {
 		return
 	}
-	if err := db.Statement.Context.Err(); err != nil {
+	if err := db.Statement.Context.Err(); err != nil && !xerrors.Is(db.Error, err) {
 		db.Error = xerrors.Join(err, db.Error)
 	}
 }

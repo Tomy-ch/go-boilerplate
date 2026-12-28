@@ -191,6 +191,16 @@ func Test_keepContextError(t *testing.T) {
 			require.ErrorIs(t, db.Error, driver.ErrBadConn)
 		})
 
+		t.Run("もう重ねてあれば、二度は重ねない", func(t *testing.T) {
+			t.Parallel()
+
+			joined := xerrors.Join(context.Canceled, driver.ErrBadConn)
+			db := &gorm.DB{Error: joined, Statement: &gorm.Statement{Context: canceled}}
+			keepContextError(db)
+
+			assert.Equal(t, joined, db.Error)
+		})
+
 		t.Run("ctx が生きていれば、ErrBadConn のまま変えない", func(t *testing.T) {
 			t.Parallel()
 
