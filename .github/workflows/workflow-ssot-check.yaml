@@ -12,6 +12,8 @@ on:
       - 'scripts/workflow/egress/**'
       - 'scripts/toolchain/pin-actions/**'
       - 'scripts/lib/ghfiles/**'
+      - 'scripts/lib/pinlock/**'
+      - 'scripts/lib/pinselection/**'
       - 'scripts/lib/workflow/**'
       - 'scripts/lib/yamlblock/**'
       - 'go.mod'

@@ -12,10 +12,14 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
 	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/me/messages/gen"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/auth"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
@@ -174,6 +178,26 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 			})
 
 			require.Error(t, err)
+		})
+
+		t.Run("内部IDが未解決なら、冪等処理もユースケースも始めずErrUserIDUnresolvedを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			s := &server{uc: mock_inquiryuc.NewMockUsecase(ctrl), idem: idempotency.Deps{
+				Txm: mock_tx.NewMockManager(ctrl), Store: mock_idempotency.NewMockStore(ctrl),
+			}}
+			ctx := idempotency.WithRequest(
+				ctxhelper.WithAuthn(context.Background()), idempotency.Request{Scope: "scope", Key: "key"},
+			)
+			authn, err := auth.New("user-john-doe", "issuer", nil, nil)
+			require.NoError(t, err)
+			require.True(t, ctxhelper.SetAuthn(ctx, *authn))
+
+			_, err = s.PostInquiriesMeMessages(ctx, gen.PostInquiriesMeMessagesRequestObject{
+				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
+			})
+
+			require.ErrorIs(t, err, auth.ErrUserIDUnresolved)
 		})
 
 		t.Run("ユースケースの失敗をそのまま返す", func(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,34 +31,52 @@ type declarationError struct {
 	message string
 }
 
+type transformer func(declared edits, content string) (string, error)
+
+// attempt は、宣言した文字列のうち本文に在るものだけを content から取り除いた結果。
+type attempt struct {
+	content  string
+	declared int
+	missed   int
+	// firstMissing は、本文に無かった最初の宣言。すべて在れば nil。
+	firstMissing error
+}
+
 // Error は、直す場所が分かる文を返す。
 func (e *declarationError) Error() string { return e.message }
 
 // Unwrap は、食い違いの種類を返す。
 func (e *declarationError) Unwrap() error { return e.reason }
 
-// apply は、宣言した文字列を content から取り除く。1 つでも本文に無ければ失敗する。
-func (e edits) apply(content string) (string, error) {
-	for _, declared := range e.headings {
-		next, err := removeSection(content, declared, e.file)
-		if err != nil {
-			return "", err
-		}
+// removals は、宣言を 1 つずつ取り除く処理を、当てる順で返す。
+func (e edits) removals() []func(content string) (string, error) {
+	removals := make([]func(content string) (string, error), 0, len(e.headings)+len(e.blocks)+len(e.fragments))
 
-		content = next
+	for _, declared := range e.headings {
+		removals = append(removals, func(content string) (string, error) {
+			return removeSection(content, declared, e.file)
+		})
 	}
 
 	for _, declared := range e.blocks {
-		next, err := removeExact(content, declared, e.file, "行")
-		if err != nil {
-			return "", err
-		}
-
-		content = next
+		removals = append(removals, func(content string) (string, error) {
+			return removeExact(content, declared, e.file, "行")
+		})
 	}
 
 	for _, declared := range e.fragments {
-		next, err := removeExact(content, declared, e.file, "語句")
+		removals = append(removals, func(content string) (string, error) {
+			return removeExact(content, declared, e.file, "語句")
+		})
+	}
+
+	return removals
+}
+
+// apply は、宣言した文字列を content から取り除く。1 つでも本文に無ければ失敗する。
+func (e edits) apply(content string) (string, error) {
+	for _, remove := range e.removals() {
+		next, err := remove(content)
 		if err != nil {
 			return "", err
 		}
@@ -68,17 +87,83 @@ func (e edits) apply(content string) (string, error) {
 	return content, nil
 }
 
-func applyAll(content string, declared []edits) (string, error) {
-	for _, entry := range declared {
-		next, err := entry.apply(content)
-		if err != nil {
-			return "", err
-		}
+func (e edits) try(content string) (attempt, error) {
+	removals := e.removals()
+	result := attempt{content: content, declared: len(removals)}
 
-		content = next
+	for _, remove := range removals {
+		next, err := remove(result.content)
+
+		switch {
+		case err == nil:
+			result.content = next
+		case !xerrors.Is(err, errMissingDeclaration):
+			return attempt{}, err
+		default:
+			result.missed++
+
+			if result.firstMissing == nil {
+				result.firstMissing = err
+			}
+		}
 	}
 
-	return content, nil
+	return result, nil
+}
+
+// applyUnlessRemoved は、宣言した文字列を content から取り除く。どれも本文に無ければ、撤去済みとみなして
+// content をそのまま返す。一部だけが無ければ失敗する。
+func (e edits) applyUnlessRemoved(content string) (string, error) {
+	result, err := e.try(content)
+	if err != nil {
+		return "", err
+	}
+
+	if result.missed > 0 && result.missed < result.declared {
+		return "", result.firstMissing
+	}
+
+	return result.content, nil
+}
+
+// withoutDeclared は、本文 docs から、1 つの製品の宣言 declared を取り除いた写しを返す。
+// どの文書にも宣言が無ければ、撤去済みとみなして docs をそのまま返す。一部だけが無ければ失敗する。
+func withoutDeclared(docs map[string]string, declared []edits) (map[string]string, error) {
+	var (
+		firstMissing  error
+		total, missed int
+	)
+
+	next := maps.Clone(docs)
+
+	for _, entry := range declared {
+		content, ok := next[entry.file]
+		if !ok {
+			continue
+		}
+
+		result, err := entry.try(content)
+		if err != nil {
+			return nil, err
+		}
+
+		next[entry.file] = result.content
+		total += result.declared
+		missed += result.missed
+
+		if firstMissing == nil {
+			firstMissing = result.firstMissing
+		}
+	}
+
+	switch missed {
+	case 0:
+		return next, nil
+	case total:
+		return docs, nil
+	default:
+		return nil, firstMissing
+	}
 }
 
 // isPinReferenced は、key の `owner/repo` を contents のどれかが使っているかを返す。サブパスを付けた参照も含む。

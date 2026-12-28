@@ -170,10 +170,11 @@ output:
     - cart.Repository.FindByOwnerID
     - product.Repository.FindByIDs
     - cart.CartItem.Evaluate      # 購入できる明細だけを対象にする
+    - coupon.Coupon.IsRedeemable  # 引き換えられるか（Redeem と同じ判定）
     - coupon.Coupon.DiscountFor   # 値引き額の算出（丸めはここ 1 箇所）
   behavior: |
     認証主体のカートに対して使えるクーポンと、それぞれの値引き額を返す。
-    使用済み・失効済みと、値引きが 0 になるクーポンは並べない。
+    使用済み・失効済み・利用開始前と、値引きが 0 になるクーポンは並べない。
 
     対象にするのはいま購入できる明細だけ。カートの再評価が issue を立てた明細は購入へ進めないため、
     値引きの対象にもしない。クーポンを 1 枚も持たない場合はカートを引かずに空を返す。
