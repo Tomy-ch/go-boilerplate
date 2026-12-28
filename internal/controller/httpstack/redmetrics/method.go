@@ -1,16 +1,17 @@
 package redmetrics
 
-import "net/http"
+import (
+	"net/http"
 
-// methodOther は、標準でない HTTP メソッドに対する method label の値です。
+	"github.com/labstack/echo/v5"
+)
+
 const methodOther = "other"
 
-// methodLabel は、標準の HTTP メソッドをそのまま返し、それ以外は other に丸めます。
-// 任意のメソッドを送るクライアントが、時系列を増やせないようにするためです。
 func methodLabel(method string) string {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace, echo.QUERY:
 		return method
 	default:
 		return methodOther

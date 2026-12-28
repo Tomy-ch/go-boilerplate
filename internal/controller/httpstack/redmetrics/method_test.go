@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -25,6 +26,7 @@ func Test_methodLabel(t *testing.T) {
 			assert.Equal(t, "CONNECT", methodLabel(http.MethodConnect))
 			assert.Equal(t, "OPTIONS", methodLabel(http.MethodOptions))
 			assert.Equal(t, "TRACE", methodLabel(http.MethodTrace))
+			assert.Equal(t, "QUERY", methodLabel(echo.QUERY))
 		})
 
 		t.Run("標準でないメソッドはotherにまとめる", func(t *testing.T) {
