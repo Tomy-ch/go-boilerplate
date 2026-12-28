@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +38,11 @@ var schemaSQL string
 type samples struct {
 	db   driver.DatabaseDriver
 	sent func() []map[string]any
+}
+
+type statement struct {
+	sql  string
+	args int64
 }
 
 type insert struct {
@@ -119,26 +123,29 @@ func (s samples) otherRow(t *testing.T) func(*testing.T) {
 	}
 }
 
-func (s samples) statement(t *testing.T, prefix string) (string, int64) {
-	t.Helper()
-	var sql string
-	var args int64
-	count := 0
+func (s samples) statements(prefix string) []statement {
+	var found []statement
 	for _, fields := range s.sent() {
 		text, _ := fields[logging.RawQueryKey].(string)
-		if !strings.HasPrefix(text, prefix) {
-			continue
+		if strings.HasPrefix(text, prefix) {
+			args, _ := fields[logging.QueryArgsCountKey].(int64)
+			found = append(found, statement{sql: text, args: args})
 		}
-		sql, count = text, count+1
-		args, _ = fields[logging.QueryArgsCountKey].(int64)
 	}
-	require.Equal(t, 1, count)
-	return sql, args
+	return found
+}
+
+func (s samples) statement(t *testing.T, prefix string) statement {
+	t.Helper()
+	found := s.statements(prefix)
+	require.Len(t, found, 1)
+	return found[0]
 }
 
 func (s samples) insert(t *testing.T) insert {
 	t.Helper()
-	sql, args := s.statement(t, `INSERT INTO "type_samples" (`)
+	sent := s.statement(t, `INSERT INTO "type_samples" (`)
+	sql := sent.sql
 	_, rest, _ := strings.Cut(sql, "(")
 	columns, rest, found := strings.Cut(rest, ") VALUES (")
 	require.True(t, found, sql)
@@ -149,7 +156,13 @@ func (s samples) insert(t *testing.T) insert {
 	for i, name := range names {
 		values[strings.Trim(name, `"`)] = exprs[i]
 	}
-	return insert{values: values, args: args}
+	return insert{values: values, args: sent.args}
+}
+
+func (i insert) requireSingleArg(t *testing.T, column string) {
+	t.Helper()
+	require.Regexp(t, `^\$\d+$`, i.values[column])
+	require.Equal(t, int64(len(i.values)), i.args)
 }
 
 func newSample(t *testing.T) *model.TypeSample {
@@ -199,11 +212,6 @@ func TestTypes(t *testing.T) {
 		require.NoError(t, err)
 		at := time.Date(2026, time.January, 2, 12, 4, 5, 123456000, time.FixedZone("UTC+9", 9*60*60))
 		const doc = `{"a": {"b": [1, null, "x"]}, "n": null}`
-		decode := func(text string) any {
-			var v any
-			assert.NoError(t, json.Unmarshal([]byte(text), &v))
-			return v
-		}
 		hexOf := func(s *model.TypeSample) any {
 			return show(s.Raw, func(b []byte) any { return hex.EncodeToString(b) })
 		}
@@ -243,11 +251,18 @@ func TestTypes(t *testing.T) {
 			wantRead: "inactive", expr: "kind", wantText: "inactive",
 		}))
 
-		t.Run("JSONB は、入れ子と配列と null を含む文書が、同じ意味で読める", roundTrips(schema, typeCase{
-			set:      func(s *model.TypeSample) { s.Doc = new(doc) },
-			read:     func(s *model.TypeSample) any { return show(s.Doc, decode) },
-			wantRead: decode(doc), expr: "doc = '" + doc + "'::jsonb", wantText: "true",
-		}))
+		t.Run("JSONB は、入れ子と配列と null を含む文書が、同じ意味で読める", func(t *testing.T) {
+			t.Parallel()
+			s := openSamples(t, schema)
+			row := newSample(t)
+			row.Doc = new(doc)
+			require.NoError(t, s.create(caseContext(t), row))
+
+			got := s.take(t, row.ID).Doc
+			require.NotNil(t, got)
+			assert.JSONEq(t, doc, *got)
+			assert.Equal(t, "true", s.text(t, row.ID, "doc = '"+doc+"'::jsonb"))
+		})
 
 		t.Run("BYTEA は、00 と ff を含む値がそのまま読める", roundTrips(schema, typeCase{
 			set:  func(s *model.TypeSample) { s.Raw = &[]byte{0x00, 0xff, 0x10, 0xab} },
@@ -283,14 +298,12 @@ func keepsArray[T any](schema testkit.IsolatedSchema, c arrayCase[T]) func(*test
 
 		assert.Equal(t, c.value, *c.field(s.take(t, row.ID)))
 		stored := s.text(t, row.ID, "to_jsonb("+c.column+")")
-		if want, ok := c.wantJSON.(string); ok {
-			assert.JSONEq(t, want, stored.(string))
-		} else {
-			assert.Nil(t, stored)
+		want, wantText := c.wantJSON.(string)
+		got, gotText := stored.(string)
+		if assert.Equal(t, wantText, gotText) && wantText {
+			assert.JSONEq(t, want, got)
 		}
-		sent := s.insert(t)
-		assert.Regexp(t, `^\$\d+$`, sent.values[c.column])
-		assert.Equal(t, int64(len(sent.values)), sent.args)
+		s.insert(t).requireSingleArg(t, c.column)
 	}
 }
 
@@ -353,7 +366,7 @@ func keepsValue(schema testkit.IsolatedSchema, column string, want any, set func
 		set(row)
 		require.NoError(t, s.create(caseContext(t), row))
 
-		assert.Contains(t, s.insert(t).values, column)
+		s.insert(t).requireSingleArg(t, column)
 		assert.Equal(t, want, s.text(t, row.ID, column))
 	}
 }
@@ -402,6 +415,8 @@ func TestDefaults(t *testing.T) {
 		t.Run("文字列の列を省くと、DB の既定値が入る",
 			fillsDefault(schema, "default_text", "default", func(q *query.Query) field.Expr { return q.TypeSample.DefaultText }))
 
+		t.Run("要素のある配列は、既定値に置き換わらない",
+			keepsValue(schema, "default_texts", "{a,b}", func(s *model.TypeSample) { s.DefaultTexts = &[]*string{new("a"), new("b")} }))
 		t.Run("空の配列は、既定値に置き換わらない",
 			keepsValue(schema, "default_texts", "{}", func(s *model.TypeSample) { s.DefaultTexts = &[]*string{} }))
 		t.Run("配列の NULL は、既定値に置き換わらない",
@@ -461,16 +476,18 @@ func TestDBTime(t *testing.T) {
 			require.NoError(t, s.create(caseContext(t), row))
 			createdAt := s.text(t, row.ID, "created_at")
 			unchanged := s.otherRow(t)
+			var updated int64
 			assert.True(t, s.inTx(t, row.ID, "updated_at = now()", func(ctx context.Context) error {
 				q := s.query(ctx).TypeSample
 				info, err := q.WithContext(ctx).Where(q.ID.Eq(row.ID)).
 					UpdateSimple(q.UpdatedAt.SetCol(field.NewTime("", "").Now()))
-				assert.Equal(t, int64(1), info.RowsAffected)
+				updated = info.RowsAffected
 				return err
 			}))
+			assert.Equal(t, int64(1), updated)
 			assert.Equal(t, createdAt, s.text(t, row.ID, "created_at"))
 			unchanged(t)
-			sql, _ := s.statement(t, `UPDATE "type_samples"`)
+			sql := s.statement(t, `UPDATE "type_samples"`).sql
 			assert.Contains(t, sql, `"updated_at"=NOW()`)
 		})
 
@@ -487,7 +504,7 @@ func TestDBTime(t *testing.T) {
 
 			assert.Equal(t, "changed", s.text(t, row.ID, "source"))
 			assert.Equal(t, before, s.text(t, row.ID, "updated_at"))
-			sql, _ := s.statement(t, `UPDATE "type_samples"`)
+			sql := s.statement(t, `UPDATE "type_samples"`).sql
 			assert.NotContains(t, sql, "updated_at")
 		})
 
@@ -512,6 +529,12 @@ bool_and(created_at = now() AND updated_at = now()) FILTER (WHERE id = $2)
 FROM nullable_time_samples`, null.String(), omitted.String()).Scan(&got)
 			}))
 			assert.Equal(t, "true true", got)
+			sent := s.statements(`INSERT INTO "nullable_time_samples"`)
+			require.Len(t, sent, 2)
+			for _, column := range []string{"created_at", "updated_at"} {
+				assert.Contains(t, sent[0].sql, column)
+				assert.NotContains(t, sent[1].sql, column)
+			}
 		})
 	})
 }
@@ -536,7 +559,9 @@ func TestGeneratedColumn(t *testing.T) {
 			assert.NotContains(t, values, "source_length")
 			assert.Equal(t, "ABC", s.text(t, row.ID, "source_upper"))
 			assert.Equal(t, "3", s.text(t, row.ID, "source_length"))
-			assert.Equal(t, new("ABC"), s.take(t, row.ID).SourceUpper)
+			got := s.take(t, row.ID)
+			assert.Equal(t, new("ABC"), got.SourceUpper)
+			assert.Equal(t, new(int32(3)), got.SourceLength)
 		})
 
 		t.Run("生成列に値を入れた行で更新しても、生成列は送らず、元の列に追随する", func(t *testing.T) {
@@ -554,7 +579,7 @@ func TestGeneratedColumn(t *testing.T) {
 			assert.Equal(t, int64(1), info.RowsAffected)
 			unchanged(t)
 
-			sql, _ := s.statement(t, `UPDATE "type_samples"`)
+			sql := s.statement(t, `UPDATE "type_samples"`).sql
 			assert.Contains(t, sql, `"source"`)
 			assert.NotContains(t, sql, "source_upper")
 			assert.NotContains(t, sql, "source_length")
@@ -597,7 +622,7 @@ func TestTypeTag(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("model の type タグは、どの列も、PostgreSQL が返す型と同じになる", func(t *testing.T) {
+		t.Run("TypeSample の type タグは、どの列も、PostgreSQL が返す型と同じになる", func(t *testing.T) {
 			t.Parallel()
 			s := openSamples(t, newSchema(t))
 			ctx := caseContext(t)

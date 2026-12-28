@@ -55,11 +55,24 @@ func TestGeneratedDAO(t *testing.T) {
 			defer cancel()
 
 			// Output は、失敗したコマンドの標準出力を捨てる。中の go test が落ちても出力を読めるよう、その終了コードを出力の最後の行で受け取る。
-			// GOFLAGS は、-run や -skip で中の試験が選り分けられないように空にする。
+			// -run と -skip は、GOFLAGS に在っても中の試験が減らないように、引数で決める。
 			// vet は、overlay にしか無い model と query のディレクトリへ移れずに落ちるので切る。
-			out, err := pkgexec.OS{}.Output(ctx, ".", []string{"GOFLAGS="}, "sh", []string{
-				"-c", `"$@" 2>&1; echo "exit=$?"`, "sh",
-				"go", "test", "-race", "-count=1", "-v", "-timeout=4m", "-vet=off", "-tags=daogen_roundtrip", "-overlay=" + overlay, "./" + roundTripDir,
+			out, err := pkgexec.OS{}.Output(ctx, ".", nil, "sh", []string{
+				"-c",
+				`"$@" 2>&1; echo "exit=$?"`,
+				"sh",
+				"go",
+				"test",
+				"-race",
+				"-count=1",
+				"-v",
+				"-timeout=4m",
+				"-run=.",
+				"-skip=",
+				"-vet=off",
+				"-tags=daogen_roundtrip",
+				"-overlay=" + overlay,
+				"./" + roundTripDir,
 			})
 			require.NoError(t, err)
 			require.Regexp(t, `(?m)^ok\s[^\n]*\nexit=0\n\z`, string(out))
