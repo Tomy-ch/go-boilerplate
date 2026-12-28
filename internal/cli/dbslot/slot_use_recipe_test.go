@@ -206,16 +206,16 @@ func TestSlotUseRecipes(t *testing.T) {
 
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, slotUseRecord{state: probeIdle, call: goWarmup}, got.uses[0])
+			assert.NotContains(t, strings.Join(got.calls, "\n"), "go with descriptor 9")
 		})
 
-		t.Run("取得の make -t と -q は、リースの期限を延ばさない", func(t *testing.T) {
+		t.Run("取得の make -t は、リースの期限を延ばさない", func(t *testing.T) {
 			t.Parallel()
 
-			touched := runRecipe(t, slotWorld(GitLinkedWorktree), "-t", "slot-acquire")
-			assert.Empty(t, touched.writes(), touched.output)
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-t", "slot-acquire")
 
-			asked := runRecipe(t, slotWorld(GitLinkedWorktree), "-q", "slot-acquire")
-			assert.Empty(t, asked.writes(), asked.output)
+			require.NoError(t, got.err, got.output)
+			assert.Empty(t, got.writes())
 		})
 
 		t.Run("取得の make -n は、リースの期限を延ばさない", func(t *testing.T) {

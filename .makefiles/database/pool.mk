@@ -34,9 +34,9 @@ override sh_quote = '$(subst ','\'',$(1))'
 # ロックはシェルの開いた記述子に付くので、行が終われば、失敗でも外れる。番号が 9 なのは、sh の exec が 1 桁しか
 # 受け付けず、3 と 4 は make -j が使うため。1 つの行で 2 度呼ばない（開き直す間だけロックが外れる）。
 # go は 1 日に 1 度、最初の呼び出しで、終わりを待たない集計の子を起動する。子が記述子を継ぐと行の後もロックが残るため、
-# 開く前に 1 度呼んで、先に起動させておく。
+# 開く前に 1 度呼んで、先に起動させておく。親の make から継いだ記述子も、ここでは渡さない。
 # 開けなければ記述子を閉じ、hold-slot に断らせる（git の無いコンテナでは --allow-no-git がロックを省く）。
-override hold_slot = go env GOROOT >/dev/null; \
+override hold_slot = go env GOROOT >/dev/null 9>&-; \
 	slot_use=$$(sed -n 's/^SLOT=//p' .gobp-db-slot 2>/dev/null); \
 	case "$$slot_use" in ''|*[!0-9]*) slot_use=default ;; *) slot_use=wt$$slot_use ;; esac; \
 	slot_use="$$HOME/.cache/gobp-slot-use/$$slot_use.lock"; \
