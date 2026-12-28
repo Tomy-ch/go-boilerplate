@@ -66,6 +66,7 @@ type suiteSerializer struct {
 	txLock sync.Mutex
 	// timedOut は、最初に時間切れになった取得のエラーです。txLock を持つ間だけ読み書きします。
 	timedOut error
+	lastWait time.Duration
 }
 
 // acquireDeadline は、直列化の取得にだけ掛ける期限です。取得した後の処理は打ち切りません。
@@ -141,6 +142,7 @@ func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
 	ctx, deadline := t.suite.startDeadline(context.Background())
 	defer deadline.stop()
 
+	startedAt := time.Now()
 	err := t.inner.Do(ctx, func(txCtx context.Context) error {
 		if lockErr := lockSuiteSerialization(txCtx, driver.New(txCtx, t.db)); lockErr != nil {
 			return lockErr
@@ -149,6 +151,9 @@ func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
 			// 取得と同時に期限が来た。txCtx は打ち切られるので、fn へ渡さない。
 			<-txCtx.Done()
 			return context.Cause(txCtx)
+		}
+		if wait := time.Since(startedAt); wait > time.Second {
+			t.t.Errorf("計測: WithinTx の直列化の待ち %s", wait)
 		}
 		// 再試行のたびに、トランザクションの開始から取り直すため。
 		defer deadline.timer.Reset(deadline.timeout)
@@ -180,6 +185,9 @@ func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver) {
 
 	release, err := suite.hold(context.Background(), db)
 	require.NoError(t, err)
+	if suite.lastWait > time.Second {
+		t.Errorf("計測: HoldSuiteSerialization の直列化の待ち %s", suite.lastWait)
+	}
 	t.Cleanup(release)
 }
 
@@ -201,6 +209,7 @@ func (s *suiteSerializer) hold(ctx context.Context, db driver.DatabaseDriver) (f
 	acquireCtx, deadline := s.startDeadline(ctx)
 	defer deadline.stop()
 
+	startedAt := time.Now()
 	holder, err := db.Begin(acquireCtx)
 	if err != nil {
 		err = s.acquireError(acquireCtx, err)
@@ -220,6 +229,8 @@ func (s *suiteSerializer) hold(ctx context.Context, db driver.DatabaseDriver) (f
 		release()
 		return nil, err
 	}
+
+	s.lastWait = time.Since(startedAt)
 
 	return release, nil
 }
