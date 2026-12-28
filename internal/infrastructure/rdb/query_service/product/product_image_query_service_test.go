@@ -7,12 +7,14 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // 既存 seed の FK 対象（products の status_id / category_id）。
@@ -92,14 +94,14 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			})
 		})
 
-		t.Run("どの商品も参照していなければ空を返す", func(t *testing.T) {
+		t.Run("どの商品も参照していなければnilを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan})
 
 				require.NoError(t, err)
-				assert.Empty(t, got)
+				assert.Nil(t, got)
 			})
 		})
 
@@ -115,6 +117,23 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, []string{referenced}, got)
+			})
+		})
+
+		t.Run("複数のパスのそれぞれが複数の商品から参照されていても、パスごとに1つだけ返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000006", "画像1-A", &referenced, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000007", "画像2-A", &orphan, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000008", "画像1-B", &referenced, nil)
+				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000009", "画像2-B", &orphan, nil)
+
+				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan, referenced})
+
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{referenced, orphan}, got)
 			})
 		})
 
@@ -149,15 +168,16 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			})
 		})
 
-		t.Run("パスが空なら問い合わせず空を返す", func(t *testing.T) {
+		t.Run("パスが空なら、DBを使わずにnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				got, err := svc.FilterExistingImagePaths(ctx, nil)
+			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+			emptySvc := &service{db: mockDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-				require.NoError(t, err)
-				assert.Empty(t, got)
-			})
+			got, err := emptySvc.FilterExistingImagePaths(t.Context(), nil)
+
+			require.NoError(t, err)
+			assert.Nil(t, got)
 		})
 	})
 

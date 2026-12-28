@@ -5,9 +5,9 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/product/category"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
 )
@@ -33,8 +33,10 @@ func (r *repository) FindAll(ctx context.Context) (category.Categories, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.GetProductCategoryDomainAll(ctx)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product_category.find_all")).
+		Order(q.ProductCategory.SortKey.Asc()).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -56,8 +58,10 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*category.Cate
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.GetProductCategoryByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product_category.find_by_id")).
+		Where(q.ProductCategory.ID.Eq(id)).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
