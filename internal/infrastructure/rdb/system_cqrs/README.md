@@ -98,6 +98,9 @@ func NewSequenceAllocator(provider driver.DatabaseDriver, tf observability.Trace
 |`Allocate(ctx, streamID)`|Take the stream's next position within the business tx; the row stays locked to commit, so a stream's numbering is serialized|
 |`Current(ctx, streamID)`|Read the stream's current position (`ok=false` when nothing has been allocated yet)|
 
+`Allocate` cannot tell that no row was returned, and would report position 1. The statement always returns a row today. Before
+adding a trigger that skips writes, or row-level security, to `realtime_stream_sequences`, revisit how it handles no rows.
+
 ## Structure
 
 One directory per operational concern, named after the same concern in `database/dml/system_cqrs/`.

@@ -31,10 +31,10 @@ which the relay calls when the publisher classified the failure as permanent
 ## Why Abstract?
 
 - Ensure testability of emit / relay / GC logic without a real database
-- Keep Usecase and the relay engine depending on a persistence port, not on sqlc or `FOR UPDATE SKIP LOCKED` SQL details
+- Keep Usecase and the relay engine depending on a persistence port, not on `FOR UPDATE SKIP LOCKED` SQL details
 - Allow mock substitution in tests for deterministic behavior
 - Share one contract between the in-transaction `Insert` (usecase) and the claim/mark/replay/SLI calls (relay engine)
 
 ## Implementation
 
-`internal/infrastructure/rdb/system_cqrs/outbox/` provides the concrete RDB implementation backed by sqlc-generated queries.
+`internal/infrastructure/rdb/system_cqrs/outbox/` provides the concrete RDB implementation.
