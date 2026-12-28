@@ -115,6 +115,24 @@ func newCoupon(t *testing.T, salt string, userID uuid.UUID, discount domaincoupo
 	return c
 }
 
+func newCouponUsableFrom(
+	t *testing.T, salt string, userID uuid.UUID, discount domaincoupon.Discount, usableFrom time.Time,
+) *domaincoupon.Coupon {
+	t.Helper()
+
+	c, err := domaincoupon.New(uuidtestkit.NewTestFromSalt(t, salt), domaincoupon.Attributes{
+		UserID:     userID,
+		Discount:   discount,
+		Scope:      domaincoupon.NewAllScope(),
+		UsableFrom: &usableFrom,
+		ExpiresAt:  testExpiresAt,
+		IssuedAt:   testIssuedAt,
+	})
+	require.NoError(t, err)
+
+	return c
+}
+
 func rateDiscount(t *testing.T, v string) domaincoupon.Discount {
 	t.Helper()
 	d, err := domaincoupon.NewRateDiscount(newDecimal(t, v))
@@ -378,6 +396,66 @@ func Test_usecase_ListApplicableToMyCart(t *testing.T) {
 			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, p.ID()), nil)
 			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{p}, nil)
 			deps.clock.EXPECT().Now().Return(testExpiresAt)
+
+			got, err := u.ListApplicableToMyCart(t.Context(), authn)
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("利用開始前のクーポンは並べない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			authn, userID := newTestAuthn(t)
+			p := newTestProduct(t, "not_yet_usable_product", "100.00", 10)
+			c := newCouponUsableFrom(t, "not_yet_usable_coupon", userID, rateDiscount(t, "0.10"), testNow)
+
+			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{c}, nil)
+			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, p.ID()), nil)
+			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{p}, nil)
+			deps.clock.EXPECT().Now().Return(testNow.Add(-time.Nanosecond))
+
+			got, err := u.ListApplicableToMyCart(t.Context(), authn)
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("利用開始ちょうどのクーポンは並べる", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			authn, userID := newTestAuthn(t)
+			p := newTestProduct(t, "just_usable_product", "100.00", 10)
+			c := newCouponUsableFrom(t, "just_usable_coupon", userID, rateDiscount(t, "0.10"), testNow)
+
+			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{c}, nil)
+			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, p.ID()), nil)
+			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{p}, nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+
+			got, err := u.ListApplicableToMyCart(t.Context(), authn)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, c.ID(), got[0].Coupon.ID)
+			assert.Equal(t, 1000, got[0].DiscountAmount)
+		})
+
+		t.Run("利用開始前のクーポンは値引き額を計算できない明細でもエラーにせず並べない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			authn, userID := newTestAuthn(t)
+			a := newTestProduct(t, "unusable_overflow_a", "90000000000000000", 10)
+			b := newTestProduct(t, "unusable_overflow_b", "90000000000000000", 10)
+			c := newCouponUsableFrom(t, "unusable_overflow_coupon", userID, rateDiscount(t, "1"), testNow)
+
+			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{c}, nil)
+			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, a.ID(), b.ID()), nil)
+			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{a, b}, nil)
+			deps.clock.EXPECT().Now().Return(testNow.Add(-time.Nanosecond))
 
 			got, err := u.ListApplicableToMyCart(t.Context(), authn)
 

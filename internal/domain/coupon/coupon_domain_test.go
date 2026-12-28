@@ -789,6 +789,23 @@ func TestCoupon_Redeem(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrAlreadyUsed)
 		})
+
+		t.Run("使用済みかつ利用開始日時より前の場合は使用済みを先に返し使用日時を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			from := testIssuedAt.Add(24 * time.Hour)
+			usedAt := from.Add(time.Hour)
+			attrs := validCouponArgs(t)
+			attrs.UsableFrom = &from
+			c, err := Reconstruct(newTestUUID(t), attrs, &usedAt)
+			require.NoError(t, err)
+
+			err = c.Redeem(from.Add(-time.Nanosecond))
+
+			require.ErrorIs(t, err, ErrAlreadyUsed)
+			require.NotNil(t, c.UsedAt())
+			assert.Equal(t, usedAt, *c.UsedAt())
+		})
 	})
 }
 
