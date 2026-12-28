@@ -74,6 +74,9 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	if !ok || !c.isExpr(c.pkg) || !c.belongs(def.Signature().Results(), valuePaths) {
 		return false
 	}
+	if def.Name() == nullSetter {
+		return true
+	}
 	sig := def.Signature()
 	call := c.exprBody(fn)
 	if call == nil || sig.Recv() != nil || sig.TypeParams() != nil || sig.Variadic() || sig.Results().Len() != 1 {

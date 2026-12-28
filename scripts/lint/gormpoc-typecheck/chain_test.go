@@ -433,6 +433,7 @@ func Test_checker_assignment(t *testing.T) {
 		t.Run("値", ruled(check, `o.Status.Value("x")`, ""))
 		t.Run("足し算", ruled(check, `o.Attempts.Add(1)`, ""))
 		t.Run("列", ruled(check, `o.CreatedAt.SetCol(o.NextAttemptAt)`, ""))
+		t.Run("NULL を入れられる列の NULL", ruled(check, `o.LastError.Null()`, ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -442,7 +443,7 @@ func Test_checker_assignment(t *testing.T) {
 		t.Run("列を持たない式", ruled(check, `field.NewString("", "x").Value("x")`, "position"))
 		t.Run("別の表の列", ruled(check, `p.Name.Value("x")`, "table"))
 		t.Run("型の違う列", ruled(check, `o.CreatedAt.SetCol(o.Status)`, "col-type"))
-		t.Run("NULL", ruled(check, `o.Status.Null()`, "method"))
+		t.Run("NULL を入れられない列の NULL", ruled(check, `o.Status.Null()`, "nil"))
 		t.Run("ゼロ値", ruled(check, `o.Status.Zero()`, "method"))
 	})
 }

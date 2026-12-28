@@ -159,6 +159,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - 1 つの問い合わせの中でも、副問い合わせとその外側の間でも、同じ表の名前を 2 回使わない。名前は、別名があれば別名、無ければ
   DB の表の名前になる。内側の表にも同じ列があると、PostgreSQL はエラーを出さずに内側を読む。別名は、英字・数字・`_` で 63 文字
   まで。検索のあるファイルでは、表に別名を付けない。
+- 列を `NULL` にするのは、`NULL` を入れられる列だけにする。いつも `NULL` なら `Null()`、値が nil のことがあるなら `daoexpr.ValueOrNull` を
+  使う。代入は、`UpdateSimple` の呼び出しの中に 1 つずつ書く。ほかの表の値を入れるときは、DB の型が同じ列を 1 つだけ選び、`Where` のある
+  副問い合わせを、`Columns(列).Set(...)` に渡す。行が無ければ、その列は `NULL` になる。
 - `UpdateSimple` の表には別名を付けない。GORM Gen が `SET` にも別名を書き、PostgreSQL がエラーにする。検査では見つけない。
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
@@ -181,8 +184,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |関数|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
+|`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
-関数は、最初に使う問い合わせと一緒に足します。式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
+関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
 ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取らず、SQL の中に表や列の名前も書きません。
 列はどれも、`field.String` のような決まった型の引数で受け取ります。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。

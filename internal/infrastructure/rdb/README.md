@@ -164,6 +164,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Do not use one table name twice in a query, or in a subquery and the queries around it. The name is the alias, or the
   database table name without one. If the inner table has the column too, PostgreSQL reads it without an error. An alias
   is up to 63 letters, digits and `_`. Do not alias tables in a file with a search.
+- Set a column to `NULL` only if it allows one: with `Null()`, or with `daoexpr.ValueOrNull` when the value may be nil. Write each
+  assignment in the `UpdateSimple` call itself. To set a column from another table, pass a subquery that selects one column of
+  the same database type and has a `Where` to `Columns(column).Set(...)`. If it finds no row, the column becomes `NULL`.
 - Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
   not check this.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
@@ -189,8 +192,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 |Function|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
+|`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
-Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
+Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
 The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
