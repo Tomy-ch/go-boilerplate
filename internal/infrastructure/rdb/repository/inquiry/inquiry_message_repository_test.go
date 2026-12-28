@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -29,11 +30,22 @@ func newMessage(
 	seq int64,
 ) *domaininquiry.Message {
 	t.Helper()
+	return newMessageWithBody(t, kind, subject, seq, "本文")
+}
+
+func newMessageWithBody(
+	t *testing.T,
+	kind domaininquiry.AuthorKind,
+	subject uuid.UUID,
+	seq int64,
+	body string,
+) *domaininquiry.Message {
+	t.Helper()
 	author, err := domaininquiry.NewAuthor(kind, subject)
 	require.NoError(t, err)
 	m, err := domaininquiry.ReconstructMessage(mustNewUUID(t), domaininquiry.MessageAttributes{
 		Author:   author,
-		Body:     "本文",
+		Body:     body,
 		Sequence: seq,
 	})
 	require.NoError(t, err)
@@ -75,7 +87,7 @@ func Test_repository_CreateMessage(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 0)
 				operator := takeSeedUser(ctx, t, testDB, 1)
-				m := newMessage(t, domaininquiry.AuthorKindOperator, operator, 7)
+				m := newMessageWithBody(t, domaininquiry.AuthorKindOperator, operator, 7, "7 通目の\n「本文」")
 
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))
 
@@ -86,7 +98,7 @@ func Test_repository_CreateMessage(t *testing.T) {
 						"FROM inquiry_messages WHERE id = $1", m.ID(),
 				).Scan(&row.ID, &row.InquiryID, &row.AuthorKind, &row.AuthorSubjectID, &row.Body, &row.StreamSequence, &createdNow))
 				assert.Equal(t, model.InquiryMessage{
-					ID: m.ID(), InquiryID: i.ID(), AuthorKind: "operator", AuthorSubjectID: operator, Body: "本文", StreamSequence: 7,
+					ID: m.ID(), InquiryID: i.ID(), AuthorKind: "operator", AuthorSubjectID: operator, Body: m.Body(), StreamSequence: 7,
 				}, row)
 				assert.True(t, createdNow)
 			})
@@ -121,6 +133,17 @@ func Test_repository_CreateMessage(t *testing.T) {
 
 				err := repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1))
 				require.ErrorIs(t, err, apperror.ErrConflict)
+			})
+		})
+
+		t.Run("存在しない送り手はErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+
+				err := repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, mustNewUUID(t), 1))
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
 		})
 	})
@@ -197,6 +220,43 @@ func Test_repository_ListMessages(t *testing.T) {
 			})
 		})
 
+		t.Run("登録と作成日時の順が位置と逆でも、位置の昇順に、それぞれの本文を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				second := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 2, "2 通目")
+				first := newMessageWithBody(t, domaininquiry.AuthorKindUser, i.UserID(), 1, "1 通目")
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), second))
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), first))
+				_, err := driver.New(ctx, testDB).Exec(ctx,
+					"UPDATE inquiry_messages SET created_at = created_at + INTERVAL '1 hour' WHERE id = $1", first.ID())
+				require.NoError(t, err)
+				setReadOnly(ctx, t, testDB)
+
+				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 2, Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, first.ID(), got[0].ID())
+				assert.Equal(t, "1 通目", got[0].Body())
+				assert.Equal(t, second.ID(), got[1].ID())
+				assert.Equal(t, "2 通目", got[1].Body())
+			})
+		})
+
+		t.Run("上限件数が0なら、メッセージがあっても何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
+
+				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 1})
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+		})
+
 		t.Run("メッセージが無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -218,7 +278,7 @@ func Test_repository_ListMessages(t *testing.T) {
 				_, err := repo.ListMessages(ctx, mustNewUUID(t), domaininquiry.HistoryParams{
 					UpToSequence: 1, Limit: math.MaxInt32 + 1,
 				})
-				require.Error(t, err)
+				require.ErrorIs(t, err, safecast.ErrOverflow)
 			})
 		})
 
@@ -229,6 +289,33 @@ func Test_repository_ListMessages(t *testing.T) {
 				_, err := repo.ListMessages(ctx, mustNewUUID(t), domaininquiry.HistoryParams{UpToSequence: 1, Limit: -1})
 				require.ErrorIs(t, err, apperror.ErrInternal)
 			})
+		})
+
+		t.Run("空の本文の行があれば、読めた行も返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				broken := newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 2)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), broken))
+				_, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE inquiry_messages SET body = '' WHERE id = $1", broken.ID())
+				require.NoError(t, err)
+
+				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 2, Limit: 10})
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, got)
+			})
+		})
+
+		t.Run("取り消し済みならErrCanceled、期限切れならErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+			params := domaininquiry.HistoryParams{UpToSequence: 1, Limit: 1}
+
+			_, err := repo.ListMessages(canceledContext(t), mustNewUUID(t), params)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			_, err = repo.ListMessages(expiredContext(t), mustNewUUID(t), params)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 	})
 }

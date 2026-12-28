@@ -84,7 +84,7 @@ func (r *repository) FindActiveByUserID(ctx context.Context, userID uuid.UUID) (
 }
 
 // CreateIfAbsent は、利用者の問い合わせが無ければ i を登録し、あれば既存のものを返します。
-// 競合しても一意制約違反を上げません。
+// 同じ利用者の作成が競合しても、一意制約違反を上げません。
 func (r *repository) CreateIfAbsent(ctx context.Context, i *inquiry.Inquiry) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -250,8 +250,8 @@ func checkLimit(ctx context.Context, limit int) error {
 }
 
 // afterCursor は、一覧の並びで cursor より後ろの行の条件を返します。
-// 1 つ目の条件は cursor より新しい行を除き、索引を cursor の位置から読ませます。
-// 「更新日時が前、または同じで ID が小さい」だけにまとめると、結果は同じでも索引を先頭から読みます。
+// 更新日時の上限を単独の条件にするのは、索引で cursor より新しい行を読み飛ばせるようにするためです。
+// 「更新日時が前、または同じで ID が小さい」だけにまとめると、結果は同じでも読み飛ばせません。
 func afterCursor(q *query.Query, cursor *inquiry.Cursor) []gen.Condition {
 	var out []gen.Condition
 	if cursor != nil {

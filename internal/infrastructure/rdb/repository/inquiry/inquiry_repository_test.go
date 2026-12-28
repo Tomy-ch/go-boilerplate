@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -50,6 +51,7 @@ func createInquiry(ctx context.Context, t *testing.T, repo *repository, testDB d
 	require.NoError(t, err)
 	created, cerr := repo.CreateIfAbsent(ctx, i)
 	require.NoError(t, cerr)
+	require.Equal(t, i.ID(), created.ID(), "利用者は、既に問い合わせを持っています")
 	return created
 }
 
@@ -69,10 +71,32 @@ func updateUpdatedAt(
 	require.NoError(t, repo.Update(ctx, updated))
 }
 
-// createTiedInquiries は、更新日時がほかのどれよりも新しい 5 件を登録し、その ID を一覧の並びで返します。
+// setReadOnly は、tx を読み取り専用にします。以後、行をロックする SQL は失敗します。
+func setReadOnly(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) {
+	t.Helper()
+	_, err := driver.New(ctx, testDB).Exec(ctx, "SET TRANSACTION READ ONLY")
+	require.NoError(t, err)
+}
+
+func canceledContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	return ctx
+}
+
+func expiredContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// createTiedInquiries は、問い合わせをこの 5 件だけにし、その ID を一覧の並びで返します。
 // 中の 3 件は更新日時が同じです。
 func createTiedInquiries(ctx context.Context, t *testing.T, repo *repository, testDB driver.DatabaseDriver) []uuid.UUID {
 	t.Helper()
+	clearInquiries(ctx, t, testDB)
 	tiedAt := time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)
 	ids := make([]uuid.UUID, 0, 5)
 	for index, at := range []time.Time{tiedAt.Add(time.Microsecond), tiedAt, tiedAt, tiedAt, tiedAt.Add(-time.Microsecond)} {
@@ -117,16 +141,19 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 			})
 		})
 
-		t.Run("作成日時と更新日時はDBの既定値が入る", func(t *testing.T) {
+		t.Run("作成日時と更新日時はDBの既定値が入り、登録した行をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 1)
 
+				var now time.Time
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, "SELECT NOW()").Scan(&now))
+				assert.True(t, now.Equal(i.CreatedAt()))
+				assert.True(t, now.Equal(i.UpdatedAt()))
 				got, err := repo.FindByID(ctx, i.ID())
 				require.NoError(t, err)
-				assert.False(t, got.CreatedAt().IsZero())
-				assert.False(t, got.UpdatedAt().IsZero())
+				assert.Equal(t, got, i)
 			})
 		})
 
@@ -204,6 +231,8 @@ func Test_repository_FindByID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				i := createInquiry(ctx, t, repo, testDB, 3)
+				createInquiry(ctx, t, repo, testDB, 4)
+				setReadOnly(ctx, t, testDB)
 
 				got, err := repo.FindByID(ctx, i.ID())
 				require.NoError(t, err)
@@ -228,10 +257,7 @@ func Test_repository_FindByID(t *testing.T) {
 		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			_, err := repo.FindByID(ctx, mustNewUUID(t))
+			_, err := repo.FindByID(canceledContext(t), mustNewUUID(t))
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
@@ -281,10 +307,7 @@ func Test_repository_LockByID(t *testing.T) {
 		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			_, err := repo.LockByID(ctx, mustNewUUID(t))
+			_, err := repo.LockByID(canceledContext(t), mustNewUUID(t))
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
@@ -300,15 +323,19 @@ func Test_repository_FindActiveByUserID(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("利用者から問い合わせを再構築して返す", func(t *testing.T) {
+		t.Run("ほかの利用者の問い合わせがあっても、その利用者の問い合わせだけを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 4)
+				first, second := createInquiry(ctx, t, repo, testDB, 4), createInquiry(ctx, t, repo, testDB, 5)
+				setReadOnly(ctx, t, testDB)
 
-				got, err := repo.FindActiveByUserID(ctx, i.UserID())
+				got, err := repo.FindActiveByUserID(ctx, first.UserID())
 				require.NoError(t, err)
-				assert.Equal(t, i.ID(), got.ID())
+				assert.Equal(t, first, got)
+				got, err = repo.FindActiveByUserID(ctx, second.UserID())
+				require.NoError(t, err)
+				assert.Equal(t, second, got)
 			})
 		})
 	})
@@ -320,6 +347,8 @@ func Test_repository_FindActiveByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				createInquiry(ctx, t, repo, testDB, 0)
+
 				_, err := repo.FindActiveByUserID(ctx, mustNewUUID(t))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
@@ -328,10 +357,7 @@ func Test_repository_FindActiveByUserID(t *testing.T) {
 		t.Run("取り消し済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			_, err := repo.FindActiveByUserID(ctx, mustNewUUID(t))
+			_, err := repo.FindActiveByUserID(canceledContext(t), mustNewUUID(t))
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
@@ -387,7 +413,23 @@ func Test_repository_Update(t *testing.T) {
 				})
 				require.NoError(t, rerr)
 				require.NoError(t, repo.Update(ctx, absent))
+
+				_, err := repo.FindByID(ctx, absent.ID())
+				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り消し済みならErrCanceled、期限切れならErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+			i, err := domaininquiry.New(mustNewUUID(t), domaininquiry.Attributes{UserID: mustNewUUID(t)})
+			require.NoError(t, err)
+
+			require.ErrorIs(t, repo.Update(canceledContext(t), i), apperror.ErrCanceled)
+			require.ErrorIs(t, repo.Update(expiredContext(t), i), apperror.ErrUnavailable)
 		})
 	})
 }
@@ -402,22 +444,16 @@ func Test_repository_ListForOperator(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("更新日時の新しい順に先頭ページを返す", func(t *testing.T) {
+		t.Run("更新日時の新しい順に、上限件数までの先頭ページを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				older := createInquiry(ctx, t, repo, testDB, 6)
-				base := time.Now().UTC().Truncate(time.Microsecond)
-				// 作成日時より前へ動かすと読み直しが不変条件で落ちる（表に CHECK 制約が無く書けてしまう）。
-				updateUpdatedAt(ctx, t, repo, older, base.Add(2*time.Hour))
+				want := createTiedInquiries(ctx, t, repo, testDB)
+				setReadOnly(ctx, t, testDB)
 
-				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 3})
 				require.NoError(t, err)
-
-				require.NotEmpty(t, got)
-				for idx := 1; idx < len(got); idx++ {
-					assert.False(t, got[idx-1].UpdatedAt().Before(got[idx].UpdatedAt()))
-				}
+				assert.Equal(t, want[:3], inquiryIDs(got))
 			})
 		})
 
@@ -425,20 +461,15 @@ func Test_repository_ListForOperator(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				first, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
-				require.NoError(t, err)
-				if len(first) == 0 {
-					t.Skip("問い合わせが 1 件も無いため cursor を組めない")
-				}
-				cursor := &domaininquiry.Cursor{UpdatedAt: first[0].UpdatedAt(), ID: first[0].ID()}
-
-				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Cursor: cursor, Limit: 100})
+				want := createTiedInquiries(ctx, t, repo, testDB)
+				at, err := repo.FindByID(ctx, want[1])
 				require.NoError(t, err)
 
-				for _, i := range got {
-					assert.False(t, i.UpdatedAt().After(cursor.UpdatedAt))
-					assert.NotEqual(t, cursor.ID, i.ID())
-				}
+				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{
+					Cursor: &domaininquiry.Cursor{UpdatedAt: at.UpdatedAt(), ID: at.ID()}, Limit: 100,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, want[2:], inquiryIDs(got))
 			})
 		})
 
@@ -473,16 +504,6 @@ func Test_repository_ListForOperator(t *testing.T) {
 				assert.Empty(t, got)
 			})
 		})
-
-		t.Run("上限件数を超えて返さない", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
-				require.NoError(t, err)
-				assert.LessOrEqual(t, len(got), 1)
-			})
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -493,7 +514,7 @@ func Test_repository_ListForOperator(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				_, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: math.MaxInt32 + 1})
-				require.Error(t, err)
+				require.ErrorIs(t, err, safecast.ErrOverflow)
 			})
 		})
 
@@ -507,6 +528,30 @@ func Test_repository_ListForOperator(t *testing.T) {
 				_, err = repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
 				require.NoError(t, err)
 			})
+		})
+
+		t.Run("更新日時が作成日時より前の行があれば、読めた行も返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				clearInquiries(ctx, t, testDB)
+				createInquiry(ctx, t, repo, testDB, 0)
+				broken := createInquiry(ctx, t, repo, testDB, 1)
+				updateUpdatedAt(ctx, t, repo, broken, broken.CreatedAt().Add(-time.Hour))
+
+				got, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, got)
+			})
+		})
+
+		t.Run("取り消し済みならErrCanceled、期限切れならErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.ListForOperator(canceledContext(t), domaininquiry.ListParams{Limit: 1})
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			_, err = repo.ListForOperator(expiredContext(t), domaininquiry.ListParams{Limit: 1})
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 	})
 }
@@ -572,10 +617,11 @@ func Test_checkLimit(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("0は通す", func(t *testing.T) {
+		t.Run("0とint32の最大値は通す", func(t *testing.T) {
 			t.Parallel()
 
 			require.NoError(t, checkLimit(t.Context(), 0))
+			require.NoError(t, checkLimit(t.Context(), math.MaxInt32))
 		})
 	})
 
@@ -585,7 +631,7 @@ func Test_checkLimit(t *testing.T) {
 		t.Run("int32へ収まらない値はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			require.Error(t, checkLimit(t.Context(), math.MaxInt32+1))
+			require.ErrorIs(t, checkLimit(t.Context(), math.MaxInt32+1), safecast.ErrOverflow)
 		})
 
 		t.Run("負数はErrInternalを返す", func(t *testing.T) {
@@ -594,13 +640,11 @@ func Test_checkLimit(t *testing.T) {
 			require.ErrorIs(t, checkLimit(t.Context(), -1), apperror.ErrInternal)
 		})
 
-		t.Run("負数でもctxが取り消し済みならErrCanceledを返す", func(t *testing.T) {
+		t.Run("負数でも、取り消し済みならErrCanceled、期限切れならErrUnavailableを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
+			require.ErrorIs(t, checkLimit(canceledContext(t), -1), apperror.ErrCanceled)
+			require.ErrorIs(t, checkLimit(expiredContext(t), -1), apperror.ErrUnavailable)
 		})
 	})
 }

@@ -236,6 +236,7 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			require.NoError(t, firstErr)
 			require.NoError(t, secondErr)
 			assert.Equal(t, target.ID(), joined.ID())
+			assert.True(t, target.CreatedAt().Equal(joined.CreatedAt()))
 			assert.True(t, ahead.Equal(joined.UpdatedAt()))
 		})
 
@@ -280,20 +281,14 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
-			var (
-				created *domaininquiry.Inquiry
-				joined  *domaininquiry.Inquiry
-				ahead   time.Time
-			)
+			ahead := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
+
+			var created, joined *domaininquiry.Inquiry
 			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
 				func(txCtx context.Context) error {
 					var cerr error
 					created, cerr = repo.CreateIfAbsent(txCtx, first)
-					if cerr != nil {
-						return cerr
-					}
-					ahead = created.UpdatedAt().Add(2 * time.Second)
-					return nil
+					return cerr
 				},
 				func(txCtx context.Context) error {
 					return appendAt(txCtx, repo, created, 1, ahead)
