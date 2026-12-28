@@ -45,7 +45,7 @@ func checkProduct(pkgs map[string]listed, o options) (result, error) {
 			return res, xerrors.Wrap(err, target)
 		}
 		for _, u := range units {
-			c, err := checkUnit(u, o.rdb, columns)
+			c, err := checkUnit(u, o.rdb, []string{o.rdb + systemQuery, o.rdb + appQuery}, columns)
 			if err != nil {
 				return res, xerrors.Wrap(err, target)
 			}
@@ -79,17 +79,17 @@ func productPackages(pkgs map[string]listed, skip []string) ([]string, error) {
 		p := pkgs[name]
 		internal, external := testPaths(name)
 		deps := slices.Concat(p.Deps, pkgs[internal].Deps, pkgs[external].Deps)
-		_, tested := pkgs[strings.TrimSuffix(name, ".test")]
-		return !p.Module.Main || p.ForTest != "" || strings.HasSuffix(name, ".test") && tested ||
+		tested, ok := pkgs[strings.TrimSuffix(name, ".test")]
+		return !p.Module.Main || p.ForTest != "" || strings.HasSuffix(name, ".test") && ok && tested.Dir == p.Dir ||
 			!slices.Contains(deps, gormPath) || slices.ContainsFunc(skip, under(name))
 	}), nil
 }
 
 // checkUnit は、u の全ファイルを調べます。部品の関数は、どのファイルから使われてもよいよう、先に全部読みます。
-func checkUnit(u *unit, rdb string, columns schema) (*checker, error) {
+func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, error) {
 	c := &checker{
 		unit: u, catalog: &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}},
-		dao: []string{rdb + systemQuery, rdb + appQuery}, driver: rdb + driverDir, product: true, search: true,
+		dao: dao, driver: rdb + driverDir, product: true, search: true,
 		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
 	}
 	for _, p := range u.pkg.Imports() {
@@ -147,7 +147,7 @@ func (c *checker) models(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
-			if n.Recv != nil && n.Name.Name == "TableName" && n.Type.Params.NumFields() == 0 {
+			if fn, ok := c.info.Defs[n.Name].(*types.Func); ok && n.Name.Name == "TableName" && namesTable(fn.Signature()) {
 				c.report(n.Pos(), ruleModel, "表の名前を持つ型を、手で書いている")
 			}
 		case *ast.Ident:
@@ -160,4 +160,10 @@ func (c *checker) models(f *ast.File) {
 		}
 		return true
 	})
+}
+
+// namesTable は、sig が、GORM が表の名前を読むメソッドの形なら真を返します。
+func namesTable(sig *types.Signature) bool {
+	return sig.Recv() != nil && types.TypeString(sig.Results(), nil) == "(string)" &&
+		(sig.Params().Len() == 0 || sig.Params().Len() == 1 && isNamed(sig.Params().At(0).Type(), gormPath+"/schema", "Namer"))
 }

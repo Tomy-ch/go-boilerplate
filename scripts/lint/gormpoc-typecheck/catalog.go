@@ -3,7 +3,7 @@ package main
 import (
 	"go/constant"
 	"go/types"
-	"strconv"
+	"reflect"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -154,20 +154,8 @@ func modelOf(query *types.Package, dao *types.Var) (*types.Named, string) {
 }
 
 func gormTag(tag string) (string, string) {
-	_, rest, ok := strings.Cut(tag, `gorm:`)
-	if !ok {
-		return "", ""
-	}
-	quoted, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		return "", ""
-	}
-	value, err := strconv.Unquote(quoted)
-	if err != nil {
-		return "", ""
-	}
 	name, db := "", ""
-	for setting := range strings.SplitSeq(value, ";") {
+	for setting := range strings.SplitSeq(reflect.StructTag(tag).Get("gorm"), ";") {
 		k, v, _ := strings.Cut(setting, ":")
 		switch k {
 		case "column":

@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"strings"
 )
 
 const (
@@ -39,8 +40,8 @@ func (c *checker) selects(e ast.Expr) {
 	}
 	col := c.wantColumn(s.X)
 	name, _ := c.text(call.Args[0])
-	if name == "" {
-		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、固定の文字列でない")
+	if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英小文字・数字・_ の固定の文字列でない")
 		return
 	}
 	if col != nil {
@@ -64,7 +65,7 @@ func (c *checker) scan(dest ast.Expr) {
 		field := row.Field(i)
 		at := slices.IndexFunc(rest, func(s selected) bool {
 			if s.col == nil {
-				return field.Embedded() && row.Tag(i) == "" && types.Identical(field.Type(), s.table.row)
+				return field.Embedded() && field.Exported() && row.Tag(i) == "" && types.Identical(field.Type(), s.table.row)
 			}
 			return !field.Embedded() && field.Exported() && row.Tag(i) == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), s.col.model)
 		})

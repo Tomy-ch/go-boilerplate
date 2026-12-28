@@ -215,7 +215,7 @@ func Test_gormTag(t *testing.T) {
 
 		t.Run("gorm のタグが無いか壊れていれば空を返す", func(t *testing.T) {
 			t.Parallel()
-			name, db := gormTag(`json:"id"`)
+			name, db := gormTag(`notgorm:"column:id;type:uuid"`)
 			assert.Empty(t, name+db)
 			name, db = gormTag(`gorm:column`)
 			assert.Empty(t, name+db)

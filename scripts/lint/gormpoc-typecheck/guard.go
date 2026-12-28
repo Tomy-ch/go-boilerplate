@@ -15,7 +15,8 @@ const (
 	ruleName  = "query-name"
 )
 
-// guards は、f の if len(x) > 0 の中にある変数 x の位置を返します。中か、いつ動くか分からない所で x を書き換えるものは含めません。
+// guards は、f の if len(x) > 0 の中にある変数 x の位置を返します。中か、いつ動くか分からない所で x を書き換えるものと、
+// 後で動くかもしれない関数リテラルの中の x は含めません。
 func (c *checker) guards(f *ast.File) []token.Pos {
 	var out []token.Pos
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -31,7 +32,8 @@ func (c *checker) guards(f *ast.File) []token.Pos {
 				if e, ok := n.(ast.Expr); ok && c.isVariable(e, x) {
 					out = append(out, e.Pos())
 				}
-				return true
+				_, later := n.(*ast.FuncLit)
+				return !later
 			})
 		}
 		return true
@@ -64,9 +66,9 @@ func (c *checker) filled(cond ast.Expr) []types.Object {
 	return nil
 }
 
-// shared は、x のアドレスを取るか、x を外から使う関数リテラルの中で x に代入しているなら真を返します。
+// shared は、x がパッケージの変数か、x のアドレスを取るか、x を外から使う関数リテラルの中で x に代入しているなら真を返します。
 func (c *checker) shared(f *ast.File, x types.Object) bool {
-	found := false
+	found := x.Parent() == c.pkg.Scope()
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.UnaryExpr:
@@ -104,8 +106,10 @@ func (c *checker) changes(n ast.Node, x types.Object) bool {
 // filledList は、NotIn に展開した一覧が、空でないと確かめた変数かを調べます。
 // GORM Gen は、空の一覧の NotIn を IS NOT NULL にするため、値のある全行に当たります。
 func (c *checker) filledList(call *ast.CallExpr) {
-	id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
-	if call.Ellipsis.IsValid() && (!ok || !slices.Contains(c.guarded, id.Pos())) {
+	if !call.Ellipsis.IsValid() {
+		return
+	}
+	if id, ok := ast.Unparen(call.Args[0]).(*ast.Ident); !ok || !slices.Contains(c.guarded, id.Pos()) {
 		c.report(call.Args[0].Pos(), ruleNotIn, "NotIn に渡す一覧が空でないことを、if len(...) > 0 で確かめていない")
 	}
 }

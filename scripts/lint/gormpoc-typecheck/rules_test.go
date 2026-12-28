@@ -2,6 +2,7 @@ package main
 
 import (
 	"go/ast"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,7 @@ func Test_checker_literalRow(t *testing.T) {
 		t.Run("後から別の行に替えた変数", creates("x := &"+row+"\nx = &model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("繰り返しで別の行に替えた変数", creates("x := &"+row+"\nfor _, x = range []*model.Outbox{nil} {}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("ほかの変数にも入れた変数", creates("x := &"+row+"\ny := x\n*y = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
+		t.Run("並びにも入れた変数", creates("x := &"+row+"\nbox := []*model.Outbox{x}\n*box[0] = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("後から中身を替えた変数", creates("x := &"+row+"\n*x = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 	})
 }
@@ -60,8 +62,10 @@ func Test_checker_created(t *testing.T) {
 		t.Run("Omit を分ける", creates(outbox("Omit(q.Outbox.ID).Omit(q.Outbox.LastError).Create(&"+row+")"), ruleDefault))
 		t.Run(
 			"副問い合わせの Omit",
-			creates(outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Omit(q.Outbox.MessageID))).Create(&model.Outbox{})"), ruleDefault),
+			creates(outbox("Where(gen.Exists(q.Outbox.WithContext(ctx).Omit(q.Outbox.MessageID))).Create(&"+
+				strings.Replace(row, "MessageID: uuid.UUID{}, ", "", 1)+")"), ruleDefault),
 		)
+		t.Run("列でないものを外す", creates(outbox("Omit(nil).Create(&"+row+")"), rulePosition))
 		t.Run("別の表の列を外す", creates(outbox("Omit(q.RealtimeStreamSequence.StreamID).Create(&"+row+")"), ruleTable))
 	})
 }
@@ -118,6 +122,10 @@ func Test_checker_scan(t *testing.T) {
 		t.Run("名前が違う", scans("N int64 `gorm:\"column:n\"`", "q.Outbox.ID", ruleScan))
 		t.Run("読み込まない指定のある項目", scans("N int64 `gorm:\"column:id;-\"`", "q.Outbox.ID", ruleScan))
 		t.Run("モデルと同じ形の別の型", produces("type Copy model.Outbox\nvar r []struct{ Copy }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
+		t.Run("タグを区切る文字のある名前", scans("N int64 `gorm:\"column:id;-\"`", `q.Outbox.ID.As("id;-")`, "scan scan"))
+		t.Run("外から見えない埋め込み", produces("type outbox = model.Outbox\nvar r []struct{ outbox }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
+		t.Run("何も選ばない", scans("", "", ruleEmpty))
+		t.Run("アドレスでない受け取る先", produces("var r []struct{}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
 		t.Run("外から見えない項目", scans("n int64 `gorm:\"column:id\"`", "q.Outbox.ID", ruleScan))
 		t.Run("受け取る項目が足りない", scans("", "q.Outbox.ID", ruleScan))
 		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
@@ -218,6 +226,15 @@ func Test_checker_filledList(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("引数が無い", produces("_, "+outbox("Where(q.Outbox.ID.NotIn()).Find()"), ruleEmpty))
+		t.Run("後で動く関数リテラルの中", produces("if len(ids) > 0 {\ndefer func() {\n_, "+
+			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}()\n}\nids = nil", ruleNotIn))
+		t.Run("パッケージの変数", func(t *testing.T) {
+			t.Parallel()
+			_, got := productRules(t, "var ids []int64\nfunc f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+
+				"if len(ids) > 0 {\n_, "+outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}\n}")
+			assert.Equal(t, ruleNotIn, got)
+		})
 		t.Run("一覧の一部", produces("if len(ids) > 0 {\n_, "+outbox("Where(q.Outbox.ID.NotIn(ids[:0]...)).Find()")+"\n}", ruleNotIn))
 		t.Run("その場に並べた値", produces("_, "+outbox("Where(q.Outbox.ID.NotIn(1, 2)).Find()"), ""))
 	})

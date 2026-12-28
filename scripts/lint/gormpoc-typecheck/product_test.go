@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/ast"
 	"go/types"
 	"io/fs"
 	"maps"
@@ -14,6 +15,8 @@ import (
 const schemaPath = "../../../database/gen/schema.gen.sql"
 
 // productHead は、製品の規則を試す断片の前に置く宣言です。
+var daoPaths = []string{rdbPath + systemQuery, rdbPath + appQuery}
+
 const productHead = `package snippet
 import (
 	"context"
@@ -24,6 +27,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 	"gorm.io/gen"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 var (
 	_ context.Context
@@ -31,6 +35,7 @@ var (
 	_ model.Outbox
 	_ gen.ResultInfo
 	_ *gorm.DB
+	_ schema.Namer
 	_, _ any = time.Time{}, uuid.UUID{}
 )
 `
@@ -52,7 +57,7 @@ func productRules(t *testing.T, source string) (*checker, string) {
 	t.Helper()
 	columns, err := readSchema(schemaPath)
 	require.NoError(t, err)
-	c, err := checkUnit(snippetUnit(t, productHead+source), rdbPath, columns)
+	c, err := checkUnit(snippetUnit(t, productHead+source), rdbPath, daoPaths, columns)
 	require.NoError(t, err)
 	return c, strings.Join(c.rules(), " ")
 }
@@ -140,18 +145,18 @@ func Test_productPackages(t *testing.T) {
 			t.Parallel()
 			pkgs, err := decodeList(strings.NewReader(`
 {"ImportPath":"m/a","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
-{"ImportPath":"m/b","Module":{"Main":true}}
+{"ImportPath":"m/b","Dir":"b","Module":{"Main":true}}
 {"ImportPath":"m/b_test [m/b.test]","ForTest":"m/b","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
-{"ImportPath":"m/b.test","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
+{"ImportPath":"m/b.test","Dir":"b","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
 {"ImportPath":"m/c","Module":{"Main":true}}
 {"ImportPath":"m/d/e","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
 {"ImportPath":"m/dd","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
-{"ImportPath":"m/real.test","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
+{"ImportPath":"m/a.test","Dir":"a.test","Module":{"Main":true},"Deps":["gorm.io/gorm"]}
 {"ImportPath":"other","Module":{},"Deps":["gorm.io/gorm"]}`))
 			require.NoError(t, err)
 			got, err := productPackages(pkgs, []string{"m/d"})
 			require.NoError(t, err)
-			assert.Equal(t, []string{"m/a", "m/b", "m/dd", "m/real.test"}, got)
+			assert.Equal(t, []string{"m/a", "m/a.test", "m/b", "m/dd"}, got)
 		})
 	})
 }
@@ -164,8 +169,27 @@ func Test_checkUnit(t *testing.T) {
 
 		t.Run("DAO の表が schema に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkUnit(snippetUnit(t, productHead+"var _ query.Query"), rdbPath, schema{})
+			_, err := checkUnit(snippetUnit(t, productHead+"var _ query.Query"), rdbPath, daoPaths, schema{})
 			require.ErrorIs(t, err, errNoSchema)
+		})
+
+		t.Run("1 つのファイルで 2 つの DAO を使う", func(t *testing.T) {
+			t.Parallel()
+			u := snippetUnit(t, snippetHead+"}")
+			paths, columns := []string{queryPath, rdbPath + "/gormpoc/gen/query"}, schema{}
+			for _, path := range paths {
+				cat, err := newCatalog(u.pkg, path)
+				require.NoError(t, err)
+				for _, table := range cat.tables {
+					columns[table.db] = map[string]bool{}
+					for name := range table.columns {
+						columns[table.db][name] = false
+					}
+				}
+			}
+			c, err := checkUnit(u, rdbPath, paths, columns)
+			require.NoError(t, err)
+			assert.Equal(t, violation{File: "snippet.go", Line: 1, Rule: rulePosition, Message: "1 つのファイルで、2 つの DAO を使っている"}, c.violations[0])
 		})
 	})
 }
@@ -181,9 +205,11 @@ func Test_checker_searches(t *testing.T) {
 		))
 		t.Run("部品の関数を使うファイルでは、別名を使えない", func(t *testing.T) {
 			t.Parallel()
-			_, got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
-				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n}")
-			assert.Equal(t, "position position method position", got)
+			c, got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
+				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n_ = p(nil)\n}")
+			assert.Equal(t, "position position method position position", got)
+			f := c.files[0]
+			assert.True(t, c.searches(&ast.File{Name: f.Name, Decls: f.Decls[len(f.Decls)-1:]}))
 		})
 	})
 }
@@ -197,8 +223,8 @@ func Test_checker_models(t *testing.T) {
 		t.Run("表の名前を持つ型と、GORM の型と関数", func(t *testing.T) {
 			t.Parallel()
 			_, got := productRules(t, "type m struct { gorm.Model }\nfunc (m) TableName() string { return \"\" }\n"+
-				"func TableName() {}\nfunc (m) Other() {}\nvar _ = gorm.G[m](nil)\nvar _ query.Query")
-			assert.Equal(t, "model model model position", got)
+				"func TableName() {}\nfunc (m) Other() {}\ntype n struct{}\nfunc (n) TableName(schema.Namer) string { return \"\" }\nvar _ = gorm.G[m](nil)\nvar _ query.Query")
+			assert.Equal(t, "model model model model position", got)
 		})
 	})
 
@@ -207,55 +233,8 @@ func Test_checker_models(t *testing.T) {
 
 		t.Run("表の名前を返す形でないメソッド", func(t *testing.T) {
 			t.Parallel()
-			_, got := productRules(t, "type m struct{}\nfunc (m) TableName(int) string { return \"\" }\nvar _ query.Query")
+			_, got := productRules(t, "type m struct{}\nfunc (m) TableName() int { return 0 }\nvar _ query.Query")
 			assert.Equal(t, "position", got)
-		})
-	})
-}
-
-func Test_checker_paths(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("DAO のパッケージを加えて返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, []string{genPath, fieldPath, clausePath, "q"}, (&checker{dao: []string{"q"}}).paths())
-		})
-	})
-}
-
-func Test_checker_mixes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("2 つの DAO を使うファイルでだけ真を返す", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newChecker(t)
-			c.dao = []string{queryPath, rdbPath + "/gormpoc/gen/query"}
-			assert.True(t, c.mixes(c.files[0]))
-			c.dao[1] = rdbPath + appQuery
-			assert.False(t, c.mixes(c.files[0]))
-		})
-	})
-}
-
-func Test_checker_productStep(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Omit に書いた列を覚える", func(t *testing.T) {
-			t.Parallel()
-			c, es := newChecker(t, "o.WithContext(ctx).Omit(o.Status, name)", "o.WithContext(ctx).Limit(1)")
-			assert.True(t, c.productStep(callOf(t, es[0]), selectorOf(t, es[0]).Sel, outboxOf(t, c)))
-			assert.Equal(t, []*column{outboxOf(t, c).columns["status"]}, c.op.omitted)
-			assert.Equal(t, []string{rulePosition}, c.rules())
-			assert.False(t, c.productStep(callOf(t, es[1]), selectorOf(t, es[1]).Sel, outboxOf(t, c)))
 		})
 	})
 }
@@ -316,7 +295,7 @@ func Test_parseSchema(t *testing.T) {
 			t.Parallel()
 			got, err := parseSchema("CREATE TABLE public.t (\n    a integer DEFAULT 1 NOT NULL,\n    b text NOT NULL,\n" +
 				"    c text GENERATED ALWAYS AS ((b || ' DEFAULT '::text)) STORED,\n    CONSTRAINT k CHECK ((b <> ' DEFAULT '::text))\n);\n" +
-				"ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT nextval('s'::regclass);")
+				"ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT nextval('s'::regclass);\nCOMMENT ON COLUMN t.b IS 'ALTER COLUMN b';")
 			require.NoError(t, err)
 			assert.Equal(t, schema{"t": {"a": true, "b": true, "c": false}}, got)
 		})
@@ -337,6 +316,7 @@ func Test_parseSchema(t *testing.T) {
 		t.Run("閉じていない表", unread("CREATE TABLE t (\n    a integer", "EOF"))
 		t.Run("読めない列", unread("CREATE TABLE t (\n    \"A b\" text", `"A b" text`))
 		t.Run("読んでいない列の既定値", unread("ALTER TABLE t ALTER COLUMN z SET DEFAULT 1;", "COLUMN z"))
+		t.Run("2 行に分かれた既定値", unread("ALTER TABLE t ALTER COLUMN a\nSET DEFAULT 1;", "COLUMN a"))
 		t.Run("読めない既定値", unread("ALTER TABLE t ALTER COLUMN \"a\" SET DEFAULT 1;", `COLUMN "a"`))
 	})
 }

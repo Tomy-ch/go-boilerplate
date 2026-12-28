@@ -120,6 +120,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	switch name.Name {
 	case "Select":
+		c.notEmpty(call, name)
 		c.op.selected = nil
 		for _, a := range call.Args {
 			c.selects(a)

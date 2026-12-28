@@ -10,24 +10,28 @@ import (
 
 const ruleDefault = "default"
 
-// literalRow は、x の宣言で入れた複合リテラルを返します。代入し直すか、ほかの変数にも入れていれば nil です。関数に渡した先は追いません。
+// literalRow は、ローカル変数 x の宣言で入れた複合リテラルを返します。代入し直すか、ほかの変数や並びにも入れていれば nil です。関数に渡した先は追いません。
 func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
 	var lit *ast.CompositeLit
-	shared := c.changes(c.file, x)
+	shared := x.Parent() == c.pkg.Scope() || c.changes(c.file, x)
 	ast.Inspect(c.file, func(n ast.Node) bool {
-		s, _ := n.(*ast.AssignStmt)
-		if v, ok := n.(*ast.ValueSpec); ok {
-			s = &ast.AssignStmt{Rhs: v.Values}
-			for _, name := range v.Names {
-				s.Lhs = append(s.Lhs, name)
+		var names, values []ast.Expr
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			names, values = n.Lhs, n.Rhs
+		case *ast.ValueSpec:
+			for _, name := range n.Names {
+				names = append(names, name)
 			}
+			values = n.Values
+		case *ast.CompositeLit:
+			values = n.Elts
+		case *ast.KeyValueExpr:
+			values = []ast.Expr{n.Value}
 		}
-		if s == nil {
-			return true
-		}
-		for i, e := range s.Rhs {
+		for i, e := range values {
 			shared = shared || c.isVariable(pointee(e), x)
-			if len(s.Lhs) == len(s.Rhs) && s.Lhs[i].Pos() == x.Pos() {
+			if len(names) == len(values) && names[i].Pos() == x.Pos() {
 				lit, _ = pointee(e).(*ast.CompositeLit)
 			}
 		}
