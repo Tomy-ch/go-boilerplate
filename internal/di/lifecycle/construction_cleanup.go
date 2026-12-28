@@ -22,6 +22,13 @@ type constructionCleanup struct {
 	sealed bool
 }
 
+// cleanupRegistrar は、登録された停止関数を cleanup にも覚えさせる Registrar です。
+type cleanupRegistrar struct {
+	Registrar
+
+	cleanup *constructionCleanup
+}
+
 // HandleError は、登録の逆順に停止関数を 1 回だけ呼びます。停止関数のエラーは、呼び出し元へ返せないのでログに残します。
 func (c *constructionCleanup) HandleError(error) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
@@ -35,12 +42,6 @@ func (c *constructionCleanup) HandleError(error) {
 				Error(ctx, "failed to release a resource after construction failed", logging.Error(logging.ErrorKey, err))
 		}
 	}
-}
-
-// cleanupRegistrar は、登録された停止関数を cleanup にも覚えさせる Registrar です。
-type cleanupRegistrar struct {
-	Registrar
-	cleanup *constructionCleanup
 }
 
 func (r cleanupRegistrar) RegisterStart(start func(ctx context.Context) error) {

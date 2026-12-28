@@ -84,6 +84,7 @@ func TestNewApplicationCore(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 		t.Run("構築に失敗すると DB と観測を 1 回だけ片付け、その後の停止では片付け直さない", func(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
