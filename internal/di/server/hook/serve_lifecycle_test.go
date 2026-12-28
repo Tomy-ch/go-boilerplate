@@ -239,6 +239,22 @@ func (f *fixture) serveHTTP(t *testing.T, took time.Duration) *pipeListener {
 	return ln
 }
 
+func newCallerHooksIn(t *testing.T) (HTTPServerHooksIn, func() []string) {
+	t.Helper()
+
+	logger, emitted := newCallerLogger(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = 0 })
+	srvCfg := config.NewServerConfig(cfg)
+	_, srv := newTestHTTPServer(t, srvCfg)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	return HTTPServerHooksIn{
+		Srv: srv, Log: logger, AppCfg: config.NewApplicationConfig(cfg), SecCfg: config.NewSecurityConfig(cfg),
+		SrvCfg: srvCfg, OSCfg: config.NewOperatingSystemConfig(cfg),
+		Grace: &fakeGrace{calls: &callLog{}},
+	}, emitted
+}
+
 func Test_newServeLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -279,6 +295,68 @@ func Test_newServeLifecycle(t *testing.T) {
 			assert.Equal(t, "sse", lc.drainers[0].Name)
 			assert.NotNil(t, lc.httpStart)
 			assert.NotNil(t, lc.httpStop)
+		})
+
+		t.Run("HTTP の開始と停止のログの caller は、ログを出した関数を指す", func(t *testing.T) {
+			t.Parallel()
+
+			in, emitted := newCallerHooksIn(t)
+			lc := newServeLifecycle(in)
+
+			require.NoError(t, lc.start(t.Context()))
+			require.NoError(t, lc.stop(t.Context()))
+			assert.Equal(t, []string{
+				"info server.Start: http started (http_server_hook.go newStartServerFunc)",
+				"info server.Stop: http stopping (http_server_hook.go newStopServerFunc)",
+			}, emitted())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止のときの参加者の失敗のログの caller は、ログを出した関数を指す", func(t *testing.T) {
+			t.Parallel()
+
+			in, emitted := newCallerHooksIn(t)
+			in.Drainers = []Drainer{{Name: "sse", Drain: func(context.Context) error { return errParticipant }}}
+			in.Provisioners = []Provisioner{{Name: "lease", Teardown: func(context.Context) error { return errTeardown }}}
+			lc := newServeLifecycle(in)
+			lc.runners = []boundRunner{{name: "consumer", stop: func(context.Context) error { return errRunnerStop }}}
+
+			require.Error(t, lc.stop(t.Context()))
+			assert.Equal(t, []string{
+				"error server.Lifecycle: serve drainer failed (serve_lifecycle.go stop)",
+				"error server.Lifecycle: serve runner failed to stop (serve_lifecycle.go stopRunners)",
+				"error server.Lifecycle: serve provisioner failed to tear down (serve_lifecycle.go teardown)",
+				"info server.Stop: http stopping (http_server_hook.go newStopServerFunc)",
+			}, emitted())
+		})
+
+		t.Run("起動に失敗して片付けるときのログの caller も、ログを出した関数を指す", func(t *testing.T) {
+			t.Parallel()
+
+			in, emitted := newCallerHooksIn(t)
+			in.Provisioners = []Provisioner{{
+				Name:      "lease",
+				Provision: func(context.Context) error { return nil },
+				Teardown:  func(context.Context) error { return errTeardown },
+			}}
+			lc := newServeLifecycle(in)
+			lc.runners = []boundRunner{
+				{
+					name:  "consumer",
+					start: func(context.Context) error { return nil },
+					stop:  func(context.Context) error { return errRunnerStop },
+				},
+				{name: "poller", start: func(context.Context) error { return errParticipant }},
+			}
+
+			require.ErrorIs(t, lc.start(t.Context()), errParticipant)
+			assert.Equal(t, []string{
+				"error server.Lifecycle: serve runner failed to stop (serve_lifecycle.go stopRunners)",
+				"error server.Lifecycle: serve provisioner failed to tear down (serve_lifecycle.go teardown)",
+			}, emitted())
 		})
 	})
 }

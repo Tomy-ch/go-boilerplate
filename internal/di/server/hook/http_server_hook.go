@@ -14,10 +14,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// serverCallerSkip は、起動と停止のログの caller が飛ばすフレーム数です。
-// ログを出す深さは経路で違う（serveLifecycle.stop が直接出すものは 1 段浅い）ため、指す位置は揃いません。
-const serverCallerSkip = 2
-
 // newStartServerFunc は、HTTPサーバーを起動する関数を生成します。
 func newStartServerFunc(
 	srv *http.Server,
@@ -48,7 +44,7 @@ func newStartServerFunc(
 			logging.String("cidr", secCfg.CIDR().IP.String()),
 			logging.String("mode", appCfg.Mode()),
 		)
-		log.Named("server.Start").CallerSkip(serverCallerSkip).Info(ctx, "http started", fields...)
+		log.Named("server.Start").Info(ctx, "http started", fields...)
 		return nil
 	}
 }
@@ -66,7 +62,7 @@ func newStopServerFunc(
 	srv *http.Server, log logging.Logger, osCfg config.OperatingSystemConfig,
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
-		l := log.Named("server.Stop").CallerSkip(serverCallerSkip)
+		l := log.Named("server.Stop")
 		l.Info(ctx, "http stopping", lifecycleEventFields(logging.EventTypeEnd, osCfg.TimeZone())...)
 		if err := srv.Shutdown(ctx); err != nil {
 			l.Error(ctx, "failed to shutdown http server", logging.Error(logging.ErrorKey, err))

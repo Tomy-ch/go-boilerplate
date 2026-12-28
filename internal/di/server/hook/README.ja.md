@@ -96,7 +96,7 @@ fx.Invoke(
 
 フックは fx を起動せず、**登録されたクロージャを捕捉して呼び出す**形でテストする。`lifecycle.Registrar` のモックが `RegisterStart` / `RegisterStop` の引数を記録し（`gomock.AssignableToTypeOf`）、テストはその関数を直接駆動する。これにより「登録」と「挙動」が別々の契約として保たれ、配線からフックが黙って落ちた場合は、本体が動いていても登録側のテストで落ちる。
 
-ロガーは生成された `logging.Logger` のモックを使い、`Named(...)` / `CallerSkip(...)` の連鎖を期待値として置く。ログの同定情報（名前・メッセージ）は付随的な出力ではなく検証対象の契約とする。
+ロガーは生成された `logging.Logger` のモックを使い、`Named(...)` の呼び出しを期待値として置く。ログの同定情報（名前・メッセージ）は付随的な出力ではなく検証対象の契約とする。caller は観測用の Logger で別に検証し、どのログも、出した関数を指すことを確かめる。
 
 `serveLifecycle`（`RegisterHTTPServerHooks` の背後にいるオーケストレータ）は、記録用の participant と HTTP の start / stop の fake 関数でテストする。両側の正常経路の順序、participant がゼロの場合（HTTP のみ）、そして失敗の向きごと —— probe の失敗では何も作られない、provisioner の失敗では作られた分が teardown される、runner の起動失敗では起動済みの runner が止まり teardown される、listen の失敗では runner が止まり teardown される、停止時は participant の失敗をログに出して束ね `Shutdown` を飛ばさない。最も重要な検証は、`Shutdown` が呼ばれる前に `Drain` が完了していることである。
 

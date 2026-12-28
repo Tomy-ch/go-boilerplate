@@ -101,7 +101,7 @@ fx.Invoke(
 
 Hooks are tested by **capturing the registered closures and calling them**, never by booting fx: a `lifecycle.Registrar` mock records the `RegisterStart` / `RegisterStop` arguments (`gomock.AssignableToTypeOf`), and the test then drives those functions directly. This keeps registration and behavior as two separate contracts — a hook silently dropped from the wiring fails the registration test even when its body still works.
 
-The logger is the generated `logging.Logger` mock with the expected `Named(...)` / `CallerSkip(...)` chain, so log identity (name, message) is part of the asserted contract, not incidental output.
+The logger is the generated `logging.Logger` mock with the expected `Named(...)` call, so log identity (name, message) is part of the asserted contract, not incidental output. The caller is asserted separately, with an observed logger: every log points at the function that emitted it.
 
 `serveLifecycle` (the orchestrator behind `RegisterHTTPServerHooks`) is tested with recording participants and fake HTTP start / stop functions: the happy-path order on both sides, the zero-participant case (HTTP only), and each failure direction — a probe failure creates nothing, a provisioner failure tears down what was created, a runner start failure stops the runners already started and tears down, a listen failure stops the runners and tears down, and on stop a participant failure is logged, joined and never skips `Shutdown`. The assertion that matters most is that `Drain` has completed before `Shutdown` is called.
 
