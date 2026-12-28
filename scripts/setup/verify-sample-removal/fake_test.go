@@ -13,6 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// sha256Hello は、文字列 hello の SHA-256。
+const sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
 var errGetwd = xerrors.New("作業ディレクトリが消えました")
 
 func writeFile(t *testing.T, root, rel, content string) {
@@ -52,6 +55,22 @@ func removedTree(t *testing.T) string {
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-q", "-m", "base")
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "internal/domain")))
+
+	return root
+}
+
+// renumberedTree は、removedTree に、番号を 2 から 1 へ詰めたマイグレーションを足したリポジトリを返す。
+func renumberedTree(t *testing.T) string {
+	t.Helper()
+
+	root := removedTree(t)
+	writeFile(t, root, "database/migrations/000002_a.up.sql", "hello")
+	git(t, root, "add", "database")
+	git(t, root, "commit", "-q", "-m", "migration", "--", "database")
+	require.NoError(t, os.Remove(filepath.Join(root, "database/migrations/000002_a.up.sql")))
+	writeFile(t, root, "database/migrations/000001_a.up.sql", "hello")
+	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"renumbered":[{`+
+		`"from":"database/migrations/000002_a.up.sql","to":"database/migrations/000001_a.up.sql","sha256":"`+sha256Hello+`"}]}`)
 
 	return root
 }

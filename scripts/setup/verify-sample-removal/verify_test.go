@@ -59,7 +59,7 @@ func Test_parseSnapshot(t *testing.T) {
 			got, err := parseSnapshot([]byte(`{"registeredPaths":["a","b"]}`))
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"a", "b"}, got)
+			assert.Equal(t, record{RegisteredPaths: []string{"a", "b"}}, got)
 		})
 	})
 
@@ -104,6 +104,51 @@ func Test_parseSnapshot(t *testing.T) {
 			_, err := parseSnapshot([]byte("not json"))
 
 			require.ErrorContains(t, err, "撤去の記録を読めません")
+		})
+	})
+}
+
+func Test_expectedDeletions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録したパスに、番号を詰めたファイルの元の名前だけを足す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a", "m/2"}, expectedDeletions(evidence{
+				registered: []string{"a"}, renumbered: []renumbering{{From: "m/2", To: "m/1"}},
+			}))
+		})
+	})
+}
+
+func Test_findLostMigrations(t *testing.T) {
+	t.Parallel()
+
+	moved := []renumbering{{From: "m/2", To: "m/1", SHA256: "x"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先のファイルの中身が元と同じなら、空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findLostMigrations(moved, func(rel string) string { return map[string]string{"m/1": "x"}[rel] }))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先のファイルが無いか、中身が違えば、元と先を示す", func(t *testing.T) {
+			t.Parallel()
+
+			want := []string{"番号を詰めたファイルが無いか、中身が違います: m/2 -> m/1"}
+
+			assert.Equal(t, want, findLostMigrations(moved, func(string) string { return "" }))
+			assert.Equal(t, want, findLostMigrations(moved, func(string) string { return "y" }))
 		})
 	})
 }

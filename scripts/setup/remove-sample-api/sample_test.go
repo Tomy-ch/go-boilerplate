@@ -165,12 +165,14 @@ func Test_writeSnapshot(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t, map[string]string{snapshotFile: "古い記録がここに長く残っている"})
+			moved := []renumbering{{From: "a", To: "b", SHA256: "c"}}
 
-			require.NoError(t, writeSnapshot(root, []string{"b", "a<b"}))
+			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}))
 
-			var got map[string][]string
+			var got snapshot
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &got))
-			assert.Equal(t, map[string][]string{"registeredPaths": {"b", "a<b"}}, got)
+			assert.Equal(t, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}, got)
+			assert.Contains(t, read(t, root, snapshotFile), `"sha256": "c"`)
 		})
 
 		t.Run("前の記録がリンクなら、リンク先を残して置き換える", func(t *testing.T) {
@@ -180,7 +182,7 @@ func Test_writeSnapshot(t *testing.T) {
 			outside := newTree(t, map[string]string{"keep.json": "残す"})
 			require.NoError(t, os.Symlink(filepath.Join(outside, "keep.json"), filepath.Join(root, snapshotFile)))
 
-			require.NoError(t, writeSnapshot(root, []string{"a"}))
+			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"a"}}))
 
 			assert.Equal(t, "残す", read(t, outside, "keep.json"))
 			assert.JSONEq(t, `{"registeredPaths":["a"]}`, read(t, root, snapshotFile))
@@ -193,7 +195,7 @@ func Test_writeSnapshot(t *testing.T) {
 		t.Run("書けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, writeSnapshot(t.TempDir(), nil), os.ErrNotExist)
+			require.ErrorIs(t, writeSnapshot(t.TempDir(), snapshot{}), os.ErrNotExist)
 		})
 	})
 }

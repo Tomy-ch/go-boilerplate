@@ -44,8 +44,22 @@ type deletions struct {
 	actual     []string
 }
 
+// record は、撤去の道具が残した記録。
+type record struct {
+	RegisteredPaths []string      `json:"registeredPaths"`
+	Renumbered      []renumbering `json:"renumbered"`
+}
+
+type renumbering struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	SHA256 string `json:"sha256"`
+}
+
 type evidence struct {
 	registered []string
+	renumbered []renumbering
+	digest     func(rel string) string
 	exists     func(rel string) bool
 	gitStatus  string
 	makeHelp   string
@@ -57,7 +71,8 @@ type evidence struct {
 func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
-		findUnregisteredDeletions(deletions{registered: found.registered, actual: parseDeletedPaths(found.gitStatus)}),
+		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: parseDeletedPaths(found.gitStatus)}),
+		findLostMigrations(found.renumbered, found.digest),
 		findLeftoverMakeTarget(found.makeHelp),
 		findDanglingReferences(found.dangling),
 		findOrphans(found.components, found.reachable),
@@ -65,19 +80,17 @@ func findFailures(found evidence) []string {
 }
 
 // parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
-func parseSnapshot(content []byte) ([]string, error) {
-	var snapshot struct {
-		RegisteredPaths []string `json:"registeredPaths"`
-	}
+func parseSnapshot(content []byte) (record, error) {
+	var snapshot record
 	if err := json.Unmarshal(content, &snapshot); err != nil {
-		return nil, xerrors.Wrap(err, "撤去の記録を読めません")
+		return record{}, xerrors.Wrap(err, "撤去の記録を読めません")
 	}
 
 	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
-		return nil, errSnapshot
+		return record{}, errSnapshot
 	}
 
-	return snapshot.RegisteredPaths, nil
+	return snapshot, nil
 }
 
 func parseDeletedPaths(status string) []string {
@@ -112,6 +125,28 @@ func findUnregisteredDeletions(found deletions) []string {
 			return rel == known || strings.HasPrefix(rel, known+"/")
 		}) {
 			failures = append(failures, "登録外の削除を検出: "+rel)
+		}
+	}
+
+	return failures
+}
+
+// expectedDeletions は、git から消えて見えてよいパスを返す。番号を詰めたファイルは、元の名前が消えて見える。
+func expectedDeletions(found evidence) []string {
+	expected := slices.Clone(found.registered)
+	for _, item := range found.renumbered {
+		expected = append(expected, item.From)
+	}
+
+	return expected
+}
+
+func findLostMigrations(renumbered []renumbering, digest func(rel string) string) []string {
+	var failures []string
+
+	for _, item := range renumbered {
+		if digest(item.To) != item.SHA256 {
+			failures = append(failures, "番号を詰めたファイルが無いか、中身が違います: "+item.From+" -> "+item.To)
 		}
 	}
 

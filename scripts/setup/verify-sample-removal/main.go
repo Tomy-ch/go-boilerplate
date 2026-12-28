@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -111,7 +113,7 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 }
 
 func collect(ctx context.Context, root string, start command) (evidence, error) {
-	registered, err := readSnapshot(root)
+	snapshot, err := readSnapshot(root)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -137,7 +139,9 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	}
 
 	return evidence{
-		registered: registered,
+		registered: snapshot.RegisteredPaths,
+		renumbered: snapshot.Renumbered,
+		digest:     func(rel string) string { return digest(root, rel) },
 		exists: func(rel string) bool {
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 
@@ -151,17 +155,29 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	}, nil
 }
 
-func readSnapshot(root string) ([]string, error) {
+func readSnapshot(root string) (record, error) {
 	content, err := fs.ReadFile(os.DirFS(root), snapshotFile)
 	if xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrap(errNoSnapshot, snapshotFile)
+		return record{}, xerrors.Wrap(errNoSnapshot, snapshotFile)
 	}
 
 	if err != nil {
-		return nil, xerrors.Wrap(err, snapshotFile+" を読めません")
+		return record{}, xerrors.Wrap(err, snapshotFile+" を読めません")
 	}
 
 	return parseSnapshot(content)
+}
+
+// digest は、rel の中身の SHA-256 を返す。読めなければ、どの記録とも一致しない空文字を返す。
+func digest(root, rel string) string {
+	content, err := fs.ReadFile(os.DirFS(root), rel)
+	if err != nil {
+		return ""
+	}
+
+	sum := sha256.Sum256(content)
+
+	return hex.EncodeToString(sum[:])
 }
 
 // readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。

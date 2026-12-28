@@ -118,10 +118,31 @@ func Test_run(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(root, selfDir))
 			assert.FileExists(t, filepath.Join(root, "internal/app.go"))
 		})
+
+		t.Run("番号を詰めたファイルの元の名前は、登録外の削除とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, run(t.Context(), renumberedTree(t), output, nil, io.Discard))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("番号を詰めたファイルの中身が違えば、記録と自分を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := renumberedTree(t)
+			writeFile(t, root, "database/migrations/000001_a.up.sql", "changed")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{
+				"番号を詰めたファイルが無いか、中身が違います: database/migrations/000002_a.up.sql -> database/migrations/000001_a.up.sql",
+			}, incomplete.failures)
+			assert.FileExists(t, filepath.Join(root, snapshotFile))
+		})
 
 		t.Run("過不足があれば、記録と自分を残す", func(t *testing.T) {
 			t.Parallel()
@@ -347,7 +368,7 @@ func Test_readSnapshot(t *testing.T) {
 			got, err := readSnapshot(removedTree(t))
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"internal/domain/user"}, got)
+			assert.Equal(t, record{RegisteredPaths: []string{"internal/domain/user"}}, got)
 		})
 	})
 
@@ -371,6 +392,33 @@ func Test_readSnapshot(t *testing.T) {
 			_, err := readSnapshot(root)
 
 			require.ErrorContains(t, err, "を読めません")
+		})
+	})
+}
+
+func Test_digest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("中身の SHA-256 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "a.sql", "hello")
+
+			assert.Equal(t, sha256Hello, digest(root, "a.sql"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めなければ、空文字を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, digest(t.TempDir(), "a.sql"))
 		})
 	})
 }

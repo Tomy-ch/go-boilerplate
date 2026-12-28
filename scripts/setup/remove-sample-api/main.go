@@ -70,10 +70,15 @@ func remove(root string, dryRun bool, report *strings.Builder) error {
 
 	report.WriteString(describeRemoval(result, false))
 
-	return finish(root, hasBaseline, result.deleted, report)
+	return finish(root, hasBaseline, result, report)
 }
 
 func apply(root string, dryRun bool) (removal, error) {
+	renumbered, err := planRenumbering(root)
+	if err != nil {
+		return removal{}, err
+	}
+
 	stripped, err := stripFiles(root, dryRun)
 	if err != nil {
 		return removal{}, err
@@ -89,21 +94,28 @@ func apply(root string, dryRun bool) (removal, error) {
 		return removal{}, err
 	}
 
-	return removal{deleted: deleted, stripped: stripped, undeclared: undeclared}, nil
+	if !dryRun {
+		if err := renumber(root, renumbered); err != nil {
+			return removal{}, err
+		}
+	}
+
+	return removal{deleted: deleted, stripped: stripped, undeclared: undeclared, renumbered: renumbered}, nil
 }
 
 // finish は、撤去した後の木に合わせて記録を書き、空になった置き場と、使う道具の無くなった部品を片付ける。
-func finish(root string, hasBaseline bool, deleted []string, report *strings.Builder) error {
+func finish(root string, hasBaseline bool, result removal, report *strings.Builder) error {
 	shared, err := unusedSharedPaths(root)
 	if err != nil {
 		return err
 	}
 
-	if err := writeSnapshot(root, append(registeredPaths(), shared...)); err != nil {
+	record := snapshot{RegisteredPaths: append(registeredPaths(), shared...), Renumbered: result.renumbered}
+	if err := writeSnapshot(root, record); err != nil {
 		return err
 	}
 
-	report.WriteString(describeEmptied(removeEmptyDirectories(root, deleted)))
+	report.WriteString(describeEmptied(removeEmptyDirectories(root, result.deleted)))
 
 	removed, err := files.Remove(root, shared, false)
 	if err != nil {
