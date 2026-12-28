@@ -1108,7 +1108,7 @@ func Test_repositoryOf(t *testing.T) {
 		t.Run("空なら空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "", repositoryOf(""))
+			assert.Empty(t, repositoryOf(""))
 		})
 	})
 }
