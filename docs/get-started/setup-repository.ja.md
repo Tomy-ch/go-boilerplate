@@ -518,35 +518,6 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
 業務語彙には専用の家があります。[`docs/spec/glossary.md`](../spec/glossary.md) の用語表も同じ撤去で空に
 なりますが、埋め直すための規則はページに残ります。
 
-<details>
-<summary>手動手順（参考・現在は不要）</summary>
-
-1. [openapi.yaml](../../openapi/openapi.yaml) のサンプルAPI定義の削除
-    - `サンプルAPI用のパス` の下に書かれているPath定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用のパラメーター定義` の下に書かれているParameter定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用の型定義` の下に書かれているSchema定義を削除し、そのリンク先のyamlファイルも回帰的に削除してください。
-2. サンプルAPIのControllerとUsecaseの削除
-    1. `make gen-api` でコードを再生成して、サンプルAPIのControllerコードを削除してください。
-    2. サンプルAPIが参照している、Usecaseファイルとそのテストファイルを削除してください。
-        - mockファイルも削除してください。
-    3. [internal/integration](../../internal/integration) でエラーを起こしているファイルがあれば、そのファイルも削除してください。
-    4. サンプルAPIの生成コードがないことで影響を出しているハンドラファイルおよびテストファイルを削除してください。
-    5. この時、Infra層で参照エラー(QueryServiceやCommandServiceのインターフェースエラー)が出る場合は、これらのインターフェースからサンプルAPIで使っているファイルとそのテストコードを削除してください。
-3. サンプルAPIのInfraコードの削除
-    1. `make db-test-migrate-down` と `make db-local-migrate-down` を実行して、DBをクリーンな状態にする。
-    2. `dml` にある実行SQLを削除する。
-        - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
-        - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
-        - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、`scripts/setup/remove-sample-api/manifest.go` に載っていない組はすべて残す。同じファイルに載っている [database/seed](../../database/seed) の seed を削除する。残したマイグレーションは、いまの並びのまま `000001` から番号を付け直す（up と down の組は同じ番号にする）。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
-    4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
-    5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
-4. サンプルAPIのドメインコードの削除。
-    - [internal/domain/](../../internal/domain) の配下のサンプルAPIで使っているコードとそのテストコードを削除してください。このディレクトリの配下のディレクトリはサンプルAPIのドメインコードのみなので、配下のディレクトリごと削除しても構いません。
-5. 消したサンプルのコードへの残りの参照（[internal/di](../../internal/di/) など）を、`go build ./...` が通るまで取り除く。その後に、`make db-local-reinit` と `make db-test-reinit` で両方のデータベースを作り直す。この 2 つは、このアプリケーションの CLI を動かします。
-
-</details>
-
 ## Phase 16: 自分の ADR regime を決める
 
 上流自身の ADR 規約は、このリポジトリがボイラープレートであることに乗っていた記述もろとも除去されました。残るのはあなたにしか下せない決定です。この決定は、上流がどう出荷したかではなく、あなたのプロジェクトが自分の歴史をどう記録するかについてのものだからです。

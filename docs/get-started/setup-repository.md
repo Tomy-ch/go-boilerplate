@@ -536,35 +536,6 @@ The business vocabulary has its own home. The term table in
 [`docs/spec/glossary.md`](../spec/glossary.md) is emptied by the same removal, and the rules for
 filling it back in stay on the page.
 
-<details>
-<summary>Manual procedure (reference — no longer required)</summary>
-
-1. Remove sample API definitions from [openapi.yaml](../../openapi/openapi.yaml)
-    - Remove Path definitions under `サンプルAPI用のパス` and delete the referenced YAML files.
-    - Remove Parameter definitions under `サンプルAPI用のパラメーター定義` and delete the referenced YAML files.
-    - Remove Schema definitions under `サンプルAPI用の型定義` and recursively delete the referenced YAML files.
-2. Remove sample API Controller and Usecase
-    1. Run `make gen-api` to regenerate code and remove sample API Controller code.
-    2. Delete Usecase files referenced by the sample API and their test files.
-        - Also delete mock files.
-    3. If there are files causing errors in [internal/integration](../../internal/integration/), delete those files as well.
-    4. Delete handler files and test files affected by the absence of generated sample API code.
-    5. If reference errors occur in the Infra layer (QueryService or CommandService interface errors), remove files used by the sample API and their test code from those interfaces.
-3. Remove sample API Infra code
-    1. Run `make db-test-migrate-down` and `make db-local-migrate-down` to reset the DB to a clean state.
-    2. Delete execution SQL in `dml`.
-        - Delete directories under [database/dml/repository](../../database/dml/repository).
-        - Delete directories under [database/dml/query_service](../../database/dml/query_service).
-        - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep every pair that `scripts/setup/remove-sample-api/manifest.go` does not list. Delete the seed files in [database/seed](../../database/seed) that the same file lists. Renumber the kept migrations from `000001` in their current order, giving each up/down pair the same number. Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
-    4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
-    5. Remove sample Infra code and its test code that now cause errors.
-4. Remove sample API domain code
-    - Delete code used by the sample API and its test code under [internal/domain/](../../internal/domain/). Since directories under this path contain only sample domain code, you may delete entire directories.
-5. Remove the remaining references to the deleted sample code, such as those in [internal/di](../../internal/di/), until `go build ./...` passes. Then rebuild both databases with `make db-local-reinit` and `make db-test-reinit`, which run this application's CLI.
-
-</details>
-
 ## Phase 16: Decide your own ADR regime
 
 The upstream's own ADR conventions were removed along with everything else that rested on this
