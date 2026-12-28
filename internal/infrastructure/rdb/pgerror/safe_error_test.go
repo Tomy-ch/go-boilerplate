@@ -24,17 +24,39 @@ func newValueError(code string) *pgconn.PgError {
 	}
 }
 
-// newConnectError は、通信をせずに、接続先への接続を拒まれた失敗を作ります。
-func newConnectError(t *testing.T) error {
+// newConnectError は、通信をせずに、cause で終わった接続の失敗を作ります。
+func newConnectError(t *testing.T, cause error) error {
 	t.Helper()
 
 	cfg, err := pgconn.ParseConfig("host=127.0.0.1 port=5432 user=app database=appdb sslmode=disable")
 	require.NoError(t, err)
-	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, syscall.ECONNREFUSED }
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, cause }
 	_, err = pgconn.ConnectConfig(context.Background(), cfg)
 	require.Error(t, err)
 
 	return err
+}
+
+// newRefusedError は、ホスト名の入った接続先を持つ、通信の失敗を作ります。
+func newRefusedError() error {
+	return &net.OpError{Op: "read", Net: "tcp", Addr: &net.UnixAddr{Name: valueText, Net: "unix"}, Err: syscall.ECONNRESET}
+}
+
+// requireNoValue は、known をどう包んでも並べても、替えた後の文にも詳細にも valueText が出ないことを確かめます。
+func requireNoValue(t *testing.T, known error) {
+	t.Helper()
+
+	carrier := newValueError("22P02")
+	for _, cause := range []error{
+		xerrors.Wrap(known, valueText), xerrors.Join(carrier, known), xerrors.Join(known, carrier),
+		xerrors.Join(xerrors.New(valueText), known), xerrors.Join(known, xerrors.New(valueText)),
+	} {
+		got := SafeError(cause)
+
+		require.NotContains(t, got.Error(), valueText)
+		require.NotContains(t, fmt.Sprintf("%+v", got), valueText)
+		require.NotContains(t, xerrors.StackTrace(xerrors.Wrap(got, "call")), valueText)
+	}
 }
 
 func TestSafeError(t *testing.T) {
@@ -48,113 +70,60 @@ func TestSafeError(t *testing.T) {
 			require.NoError(t, SafeError(nil))
 		})
 
-		t.Run("PostgreSQLのエラーはSQLSTATEと名前と位置だけの文になる", func(t *testing.T) {
+		t.Run("文だけを替えて元のエラーの判定を保つ", func(t *testing.T) {
 			t.Parallel()
 
-			cause := newValueError("23514")
-			cause.TableName, cause.ColumnName, cause.DataTypeName = "orders", "code", "order_code"
-			cause.ConstraintName, cause.Position = "orders_code_check", 15
+			cause := newValueError("22P02")
 
-			assert.Equal(t,
-				"ERROR (SQLSTATE 23514) table=orders column=code type=order_code constraint=orders_code_check position=15",
-				SafeError(cause).Error())
+			got := SafeError(cause)
+
+			assert.Equal(t, "ERROR (SQLSTATE 22P02)", got.Error())
+			require.ErrorIs(t, got, cause)
 		})
 
-		t.Run("SQLの誤りと権限の種類でも説明の文を載せない", func(t *testing.T) {
+		t.Run("PostgreSQLのエラーは包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "ERROR (SQLSTATE 42P01)", SafeError(newValueError("42P01")).Error())
+			requireNoValue(t, newValueError("42P01"))
 		})
 
-		t.Run("引数の変換の失敗は何番目の引数かだけの文になる", func(t *testing.T) {
+		t.Run("接続の失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-
-			cause := xerrors.Wrap(xerrors.New(valueText), "failed to encode args[2]")
-
-			assert.Equal(t, "failed to encode args[2]", SafeError(cause).Error())
+			requireNoValue(t, newConnectError(t, syscall.ECONNREFUSED))
 		})
 
-		t.Run("列の読み取りの失敗は何番目の列かだけの文になる", func(t *testing.T) {
+		t.Run("行なしは包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-
-			cause := pgx.ScanArgError{ColumnIndex: 3, FieldName: valueText, Err: xerrors.New(valueText)}
-
-			assert.Equal(t, "can't scan into dest[3]", SafeError(cause).Error())
+			requireNoValue(t, pgx.ErrNoRows)
 		})
 
-		t.Run("接続の失敗は接続先と原因の文を残す", func(t *testing.T) {
+		t.Run("取り消しは包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-
-			cause := newConnectError(t)
-
-			got := SafeError(xerrors.Wrap(cause, valueText)).Error()
-
-			assert.Equal(t, cause.Error(), got)
-			assert.Contains(t, got, "127.0.0.1")
-			assert.Contains(t, got, "connection refused")
+			requireNoValue(t, context.Canceled)
 		})
 
-		t.Run("行なしは固定の文を残す", func(t *testing.T) {
+		t.Run("期限切れは包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, pgx.ErrNoRows.Error(), SafeError(pgx.ErrNoRows).Error())
-			assert.Equal(t, sql.ErrNoRows.Error(), SafeError(sql.ErrNoRows).Error())
+			requireNoValue(t, context.DeadlineExceeded)
 		})
 
-		t.Run("閉じたプールの失敗は固定の文を残す", func(t *testing.T) {
+		t.Run("通信の失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "closed pool", SafeError(xerrors.New("closed pool")).Error())
+			requireNoValue(t, newRefusedError())
 		})
 
-		t.Run("取り消しと期限切れは固定の文を残す", func(t *testing.T) {
+		t.Run("引数の変換の失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "context canceled", SafeError(context.Canceled).Error())
-			assert.Equal(t, "context deadline exceeded", SafeError(context.DeadlineExceeded).Error())
+			requireNoValue(t, xerrors.Wrap(xerrors.New(valueText), "failed to encode args[0]"))
 		})
 
-		t.Run("通信の失敗は種類の文になる", func(t *testing.T) {
+		t.Run("列の読み取りの失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-
-			cause := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
-
-			assert.Contains(t, SafeError(cause).Error(), "connection reset")
+			requireNoValue(t, pgx.ScanArgError{FieldName: valueText, Err: xerrors.New(valueText)})
 		})
 
-		t.Run("知らないエラーは型の名前だけの文になる", func(t *testing.T) {
+		t.Run("閉じたプールの失敗は包んでも並べても値を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "database driver error (pgerror.mockNetError)", SafeError(mockNetError{}).Error())
-		})
-
-		t.Run("替えた後のエラーをもう一度通しても文は変わらない", func(t *testing.T) {
-			t.Parallel()
-
-			once := SafeError(newValueError("22P02"))
-
-			assert.Equal(t, once.Error(), SafeError(once).Error())
-			assert.Equal(t, once.Error(), SafeError(xerrors.Wrap(once, valueText)).Error())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("値を持つエラーをどう包んでも並べても、文にも詳細にも値を出さない", func(t *testing.T) {
-			t.Parallel()
-
-			carrier := newValueError("22P02")
-			for _, known := range []error{
-				context.DeadlineExceeded, context.Canceled, pgx.ErrNoRows, newConnectError(t), newValueError("42P01"),
-				&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET},
-			} {
-				for _, cause := range []error{
-					xerrors.Wrap(known, valueText), xerrors.Join(carrier, known), xerrors.Join(known, carrier),
-					xerrors.Join(xerrors.New(valueText), known), xerrors.Join(known, xerrors.New(valueText)),
-				} {
-					got := SafeError(cause)
-
-					assert.NotContains(t, got.Error(), valueText)
-					assert.NotContains(t, fmt.Sprintf("%+v", got), valueText)
-					assert.NotContains(t, xerrors.StackTrace(xerrors.Wrap(got, "call")), valueText)
-				}
-			}
+			requireNoValue(t, xerrors.New("closed pool"))
 		})
 	})
 }
@@ -210,6 +179,305 @@ func Test_safeError_As(t *testing.T) {
 			assert.Same(t, cause, pgErr)
 			var netErr net.Error
 			assert.False(t, err.As(&netErr))
+		})
+	})
+}
+
+func Test_safeText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("替えた後の文を、PostgreSQLのエラーより優先する", func(t *testing.T) {
+			t.Parallel()
+
+			once := SafeError(xerrors.New(valueText))
+
+			assert.Equal(t, once.Error(), safeText(xerrors.Join(newValueError("22P02"), once)))
+		})
+
+		t.Run("接続の失敗の文を、PostgreSQLのエラーより優先する", func(t *testing.T) {
+			t.Parallel()
+
+			connect := newConnectError(t, syscall.ECONNREFUSED)
+
+			assert.Equal(t, connect.Error(), safeText(xerrors.Join(newValueError("22P02"), connect)))
+		})
+
+		t.Run("PostgreSQLのエラーの文を、列の読み取りの失敗より優先する", func(t *testing.T) {
+			t.Parallel()
+
+			scan := pgx.ScanArgError{ColumnIndex: 3, Err: xerrors.New(valueText)}
+
+			assert.Equal(t, "ERROR (SQLSTATE 22P02)", safeText(xerrors.Join(scan, newValueError("22P02"))))
+		})
+
+		t.Run("列の読み取りの失敗の文を、固定の文より優先する", func(t *testing.T) {
+			t.Parallel()
+
+			scan := pgx.ScanArgError{ColumnIndex: 3, Err: xerrors.New(valueText)}
+
+			assert.Equal(t, "can't scan into dest[3]", safeText(xerrors.Join(pgx.ErrNoRows, scan)))
+		})
+
+		t.Run("引数の変換の失敗の文を、固定の文より優先する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "failed to encode args[1]", safeText(xerrors.Wrap(context.Canceled, "failed to encode args[1]")))
+		})
+
+		t.Run("固定の文を、通信の失敗より優先する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, pgx.ErrTxClosed.Error(), safeText(xerrors.Join(newRefusedError(), pgx.ErrTxClosed)))
+		})
+
+		t.Run("通信の失敗は、接続先の名前を除いた文になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "read tcp: connection reset by peer", safeText(newRefusedError()))
+		})
+
+		t.Run("取り消しと期限切れは固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "context canceled", safeText(context.Canceled))
+			assert.Equal(t, "context deadline exceeded", safeText(context.DeadlineExceeded))
+		})
+
+		t.Run("どの規則にも当たらなければ型の名前だけの文になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "database driver error (pgerror.mockNetError)", safeText(mockNetError{}))
+		})
+	})
+}
+
+func Test_rebuiltText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("包まれていても替えた後の文を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := rebuiltText(xerrors.Wrap(&safeError{text: "safe", cause: xerrors.New(valueText)}, valueText))
+
+			assert.True(t, ok)
+			assert.Equal(t, "safe", got)
+		})
+
+		t.Run("替えていないエラーには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := rebuiltText(xerrors.New(valueText))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_connectText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続を拒まれた失敗は、接続先と原因の文を残し、外側の文を除く", func(t *testing.T) {
+			t.Parallel()
+
+			cause := newConnectError(t, syscall.ECONNREFUSED)
+
+			got, ok := connectText(xerrors.Wrap(cause, valueText))
+
+			assert.True(t, ok)
+			assert.Equal(t, cause.Error(), got)
+			assert.Contains(t, got, "127.0.0.1")
+			assert.Contains(t, got, "connection refused")
+		})
+
+		t.Run("サーバーが接続を断った失敗は、サーバーの説明を残す", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := connectText(newConnectError(t, &pgconn.PgError{Severity: "FATAL", Code: "53300", Message: "too many clients"}))
+
+			assert.True(t, ok)
+			assert.Contains(t, got, "127.0.0.1")
+			assert.Contains(t, got, "too many clients")
+		})
+
+		t.Run("接続の失敗でなければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := connectText(newValueError("22P02"))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_serverText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQLSTATEと名前と位置だけの文になる", func(t *testing.T) {
+			t.Parallel()
+
+			cause := newValueError("23514")
+			cause.TableName, cause.ColumnName, cause.DataTypeName = "orders", "code", "order_code"
+			cause.ConstraintName, cause.Position = "orders_code_check", 15
+
+			got, ok := serverText(cause)
+
+			assert.True(t, ok)
+			assert.Equal(t,
+				"ERROR (SQLSTATE 23514) table=orders column=code type=order_code constraint=orders_code_check position=15", got)
+		})
+
+		t.Run("名前と位置が無ければ、その項目を載せない", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := serverText(newValueError("42P01"))
+
+			assert.True(t, ok)
+			assert.Equal(t, "ERROR (SQLSTATE 42P01)", got)
+		})
+
+		t.Run("PostgreSQLのエラーでなければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := serverText(pgx.ErrNoRows)
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_scanText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何番目の列かだけの文になる", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := scanText(pgx.ScanArgError{ColumnIndex: 3, FieldName: valueText, Err: xerrors.New(valueText)})
+
+			assert.True(t, ok)
+			assert.Equal(t, "can't scan into dest[3]", got)
+		})
+
+		t.Run("列の読み取りの失敗でなければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := scanText(xerrors.New(valueText))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_encodeText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何番目の引数かだけの文になる", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := encodeText(xerrors.Wrap(xerrors.New(valueText), "failed to encode args[65534]"))
+
+			assert.True(t, ok)
+			assert.Equal(t, "failed to encode args[65534]", got)
+		})
+
+		t.Run("文の途中にある同じ形の文字には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := encodeText(xerrors.New(valueText + " failed to encode args[12345]"))
+
+			assert.False(t, ok)
+		})
+
+		t.Run("引数の上限を超える桁の数字には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := encodeText(xerrors.New("failed to encode args[123456]"))
+
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_fixedText(t *testing.T) {
+	t.Parallel()
+
+	// requireFixed は、err が want の文になることを確かめます。
+	requireFixed := func(t *testing.T, want string, err error) {
+		t.Helper()
+
+		got, ok := fixedText(err)
+
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("pgxの行なしは固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, "no rows in result set", xerrors.Wrap(pgx.ErrNoRows, valueText))
+		})
+
+		t.Run("database/sqlの行なしは固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, "sql: no rows in result set", xerrors.Wrap(sql.ErrNoRows, valueText))
+		})
+
+		t.Run("行が多すぎる失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, pgx.ErrTooManyRows.Error(), xerrors.Wrap(pgx.ErrTooManyRows, valueText))
+		})
+
+		t.Run("閉じたトランザクションの失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, pgx.ErrTxClosed.Error(), xerrors.Wrap(pgx.ErrTxClosed, valueText))
+		})
+
+		t.Run("確定が巻き戻しになった失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, pgx.ErrTxCommitRollback.Error(), xerrors.Wrap(pgx.ErrTxCommitRollback, valueText))
+		})
+
+		t.Run("閉じた接続の失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, pgconn.ErrConnClosed.Error(), xerrors.Wrap(pgconn.ErrConnClosed, valueText))
+		})
+
+		t.Run("閉じたプールの失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, "closed pool", xerrors.New("closed pool"))
+		})
+
+		t.Run("使用中の接続の失敗は固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, "conn busy", xerrors.New("conn busy"))
+		})
+
+		t.Run("引数の数の誤りは、数を除いた固定の文になる", func(t *testing.T) {
+			t.Parallel()
+			requireFixed(t, "mismatched param and argument count", xerrors.New("expected 2 arguments, got 1"))
+			requireFixed(t, "mismatched param and argument count", xerrors.New("mismatched param and argument count"))
+		})
+
+		t.Run("固定の文でも、外側に文があれば当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := fixedText(xerrors.Wrap(xerrors.New("closed pool"), valueText))
+
+			assert.False(t, ok)
 		})
 	})
 }

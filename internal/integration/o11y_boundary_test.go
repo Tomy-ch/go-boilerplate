@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -472,11 +473,15 @@ func TestErrorResponseStatus(t *testing.T) {
 
 			body, err := io.ReadAll(res.Body)
 			require.NoError(t, err)
+			res.Body = io.NopCloser(bytes.NewReader(body))
+			AssertErrorResponse(t, res, http.StatusInternalServerError)
 			assert.NotContains(t, string(body), value)
 			assert.NotContains(t, spans, value)
 			assert.NotContains(t, logs, value)
 			assert.Contains(t, spans, "ERROR (SQLSTATE 22003)")
 			assert.Contains(t, logs, "ERROR (SQLSTATE 22003)")
+			assert.Contains(t, logs, logging.InternalErrorKey+":")
+			assert.Contains(t, logs, logging.InternalStackTraceKey+":")
 		})
 
 		t.Run("deadline超過の503が全信号で一致する", func(t *testing.T) {

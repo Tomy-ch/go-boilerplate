@@ -164,8 +164,8 @@ func SafeError(err error) error
 |PostgreSQL のエラー|深刻度、SQLSTATE、表・列・型・制約の名前、SQL の中の位置|
 |引数の変換|何番目の引数か|
 |列の読み取り|何番目の列か|
-|接続|接続先と原因をそのまま。接続中にサーバーが返した説明も含む（SQL を送る前なので、引数は入らない）|
-|行なし、取り消し、期限切れ、閉じた接続|そのエラーの固定の文|
+|接続|接続先と原因をそのまま。接続中にサーバーが返した説明も含む|
+|行なし、取り消し、期限切れ、閉じた接続、引数の数の誤り|そのエラーの固定の文|
 |そのほかの通信の失敗|失敗の種類|
 |それ以外|`database driver error` と型の名前|
 
@@ -173,6 +173,7 @@ func SafeError(err error) error
 
 - DB のエラーは、`apperror` の sentinel を付ける前に `NormalizeError` へ渡すこと。`NormalizeError` は分類済みのエラーをそのまま返すため、先に分類を付けた生の DB エラーは、元の文のまま残ります。
 - DB の関数は、自分で起こすエラーの名前の欄（`TABLE` / `COLUMN` / `DATATYPE` / `CONSTRAINT`）に値を入れないこと。この名前は表示されます。
+- 接続中に呼ばれる処理（`pgconn` の `AfterConnect` / `ValidateConnect`）で、引数つきの SQL を実行しないこと。その失敗は接続の失敗として扱われ、原因の文がそのまま表示されます。
 - `SafeError` が返すエラーに、`Unwrap`・`Cause`・独自の書式を足さないこと。
 
 driver のクエリトレーサーもエラーを `SafeError` に通すため、span とクエリログも同じ決まりに従います。

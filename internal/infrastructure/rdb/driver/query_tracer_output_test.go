@@ -42,6 +42,7 @@ var (
 
 type queryOutput struct {
 	db       DatabaseDriver
+	logger   logging.Logger
 	dbCfg    config.DatabaseConfig
 	spans    *testkit.SpanRecorder
 	logs     func() string
@@ -72,7 +73,7 @@ func newQueryOutput(t *testing.T, slowThreshold time.Duration) queryOutput {
 	require.NoError(t, db.Ping(context.Background()))
 	connected := len(logs())
 
-	return queryOutput{db: db, dbCfg: dbCfg, spans: spans, exported: exported, logs: func() string {
+	return queryOutput{db: db, logger: logger, dbCfg: dbCfg, spans: spans, exported: exported, logs: func() string {
 		return logging.RenderJSONLog(t, logs()[connected:])
 	}}
 }
@@ -276,6 +277,9 @@ func TestQueryTracerOutput(t *testing.T) {
 			var pgErr *pgconn.PgError
 			require.True(t, xerrors.As(violated, &pgErr))
 			require.Contains(t, pgErr.Detail, text)
+			for _, failure := range []error{invalid, outOfRange, unencodable, violated} {
+				out.logger.Error(ctx, "normalized", logging.Error(logging.ErrorKey, pgerror.NormalizeError(failure)))
+			}
 
 			spans, logs, exported := out.spans.Render(), out.logs(), out.exported.Render()
 			for _, output := range []string{

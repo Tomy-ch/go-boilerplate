@@ -15,14 +15,23 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// argumentCountText は、SQL の引数の数が合わないときの文です。
+const argumentCountText = "mismatched param and argument count"
+
 var (
 	// fixedErrors は、文が固定で、値を含まないエラーです。
 	fixedErrors = []error{
 		pgx.ErrNoRows, sql.ErrNoRows, pgx.ErrTooManyRows, pgx.ErrTxClosed, pgx.ErrTxCommitRollback, pgconn.ErrConnClosed,
 	}
 	// fixedTexts は、文で照合する、値を含まない固定の文です。
-	fixedTexts       = []string{"closed pool", "conn busy"}
-	encodeArgPattern = regexp.MustCompile(`failed to encode args\[\d+\]`)
+	fixedTexts = []string{
+		"closed pool", "conn busy", argumentCountText,
+		"cannot use QueryExecModeCacheStatement with disabled statement cache",
+		"cannot use QueryExecModeCacheDescribe with disabled description cache",
+	}
+	// encodeArgPattern は、pgx が変換の失敗の先頭に付ける番号です。途中や、引数の上限（65535 個）を超える桁には当てません。
+	encodeArgPattern     = regexp.MustCompile(`^failed to encode args\[\d{1,5}\]`)
+	argumentCountPattern = regexp.MustCompile(`^expected \d{1,5} arguments, got \d{1,5}$`)
 )
 
 // safeError は、組み直した文だけを見せ、判定は元のエラーに委ねるエラーです。
@@ -79,7 +88,8 @@ func rebuiltText(err error) (string, bool) {
 	return safe.text, true
 }
 
-// connectText は、接続の失敗の文を返します。入るのは接続先の設定と失敗の原因で、SQL の引数は入りません。
+// connectText は、接続の失敗の文を、接続先の設定と原因を含めてそのまま返します。
+// 接続中に引数つきの SQL を実行する設定（AfterConnect など）を足すと、その引数が文に入り得ます。
 func connectText(err error) (string, bool) {
 	var connect *pgconn.ConnectError
 	if !xerrors.As(err, &connect) {
@@ -132,5 +142,8 @@ func fixedText(err error) (string, bool) {
 		}
 	}
 	text := err.Error()
+	if argumentCountPattern.MatchString(text) {
+		return argumentCountText, true
+	}
 	return text, slices.Contains(fixedTexts, text)
 }
