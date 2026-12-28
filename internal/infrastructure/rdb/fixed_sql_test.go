@@ -72,6 +72,7 @@ func loadFixedSQL(t *testing.T, root string) ([]fixedSQL, []string) {
 
 	var statements []fixedSQL
 	var problems []string
+	packages := newSources(root)
 	for _, file := range ledgerFiles(t, root) {
 		dir, err := filepath.Rel(root, filepath.Dir(file))
 		require.NoError(t, err)
@@ -86,7 +87,7 @@ func loadFixedSQL(t *testing.T, root string) ([]fixedSQL, []string) {
 			continue
 		}
 
-		src, err := newSources(root).read(dir, false)
+		src, err := packages.read(dir, false)
 		require.NoError(t, err)
 		for _, row := range rows {
 			statement, problem := src.statement(row)
@@ -132,8 +133,7 @@ func (s *sources) Import(importPath string) (*types.Package, error) {
 	if pkg, ok := s.loaded[importPath]; ok {
 		return pkg, nil
 	}
-	dir := strings.TrimPrefix(importPath, modulePrefix)
-	if strings.HasPrefix(dir, rdbRoot+"/") {
+	if dir, ok := strings.CutPrefix(importPath, modulePrefix); ok {
 		src, err := s.read(dir, true)
 		if err != nil {
 			return nil, err
@@ -178,7 +178,7 @@ func (s *source) statement(row ledgerRow) (fixedSQL, string) {
 	if !ok || text.Val().Kind() != constant.String {
 		return fixedSQL{}, "文字列の定数 " + row.SQL + " を読めない"
 	}
-	calls := s.calls(row)
+	calls := s.calls(row.Function, text)
 	if len(calls) != 1 {
 		return fixedSQL{}, row.Function + " の中で " + row.SQL + " を送る所が、1 つではなく " + strconv.Itoa(len(calls)) + " つある"
 	}
@@ -186,16 +186,16 @@ func (s *source) statement(row ledgerRow) (fixedSQL, string) {
 	return fixedSQL{name: row.Name, text: constant.StringVal(text.Val()), want: want}, problem
 }
 
-func (s *source) calls(row ledgerRow) []*ast.CallExpr {
+func (s *source) calls(function string, sql types.Object) []*ast.CallExpr {
 	var calls []*ast.CallExpr
 	for _, file := range s.files {
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || functionName(fn) != row.Function {
+			if !ok || functionName(fn) != function {
 				continue
 			}
 			ast.Inspect(fn, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok && sends(call, row.SQL) {
+				if call, ok := n.(*ast.CallExpr); ok && s.sends(call, sql) {
 					calls = append(calls, call)
 				}
 				return true
@@ -219,35 +219,42 @@ func functionName(fn *ast.FuncDecl) string {
 	return ""
 }
 
-func sends(call *ast.CallExpr, sql string) bool {
-	method, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	switch method.Sel.Name {
+func (s *source) sends(call *ast.CallExpr, sql types.Object) bool {
+	receiver, method := methodCall(call)
+	switch method {
 	case "Exec":
-		return passes(call, sql)
+		return s.passes(call, receiver, sql)
 	case "Scan", "Take":
-		raw, ok := method.X.(*ast.CallExpr)
+		raw, ok := receiver.(*ast.CallExpr)
 		if !ok {
 			return false
 		}
-		inner, ok := raw.Fun.(*ast.SelectorExpr)
-		return ok && inner.Sel.Name == "Raw" && passes(raw, sql)
+		root, method := methodCall(raw)
+		return method == "Raw" && s.passes(raw, root, sql)
 	}
 	return false
 }
 
-func passes(call *ast.CallExpr, sql string) bool {
-	if len(call.Args) == 0 {
+func methodCall(call *ast.CallExpr) (ast.Expr, string) {
+	method, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil, ""
+	}
+	return ast.Unparen(method.X), method.Sel.Name
+}
+
+// passes は、root が driver.Gorm(...) で、call が最初の引数に sql の定数を渡していれば真を返します。
+func (s *source) passes(call *ast.CallExpr, root ast.Expr, sql types.Object) bool {
+	gorm, ok := root.(*ast.CallExpr)
+	if !ok || types.ExprString(gorm.Fun) != "driver.Gorm" || len(call.Args) == 0 {
 		return false
 	}
-	name, ok := call.Args[0].(*ast.Ident)
-	return ok && name.Name == sql
+	name, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	return ok && s.info.Uses[name] == sql
 }
 
 func (s *source) received(call *ast.CallExpr) (received, string) {
-	if method, ok := call.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "Exec" {
+	if _, method := methodCall(call); method == "Exec" {
 		return received{}, ""
 	}
 	to := s.info.TypeOf(call.Args[0])
@@ -262,8 +269,8 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 		}
 		break
 	}
-	// 空のパッケージで代えた外の型（uuid.UUID など）は nil か invalid になる。中身が分からないので、1 つの値としてだけ許す。
-	if to == nil {
+	// 空のパッケージで代えた外部のモジュールの型（time.Time など）は nil か invalid になる。中身が分からないので、1 つの値としてだけ許す。
+	if to == nil || types.NewMethodSet(types.NewPointer(to)).Lookup(nil, "Scan") != nil {
 		return received{single: true}, ""
 	}
 	switch t := to.Underlying().(type) {
@@ -280,6 +287,9 @@ func structColumns(s *types.Struct) ([]string, string) {
 	var columns []string
 	for i := range s.NumFields() {
 		field := s.Field(i)
+		if !field.Exported() {
+			return nil, "受ける構造体の " + field.Name() + " が非公開で、GORM が読み込まない"
+		}
 		if inner, ok := field.Type().Underlying().(*types.Struct); ok && field.Embedded() {
 			embedded, problem := structColumns(inner)
 			if problem != "" {
@@ -288,24 +298,29 @@ func structColumns(s *types.Struct) ([]string, string) {
 			columns = append(columns, embedded...)
 			continue
 		}
-		column := columnTag(s.Tag(i))
+		column := readableColumn(s.Tag(i))
 		if column == "" {
-			return nil, "受ける構造体の " + field.Name() + " に、gorm の column のタグが無い"
+			return nil, "受ける構造体の " + field.Name() + " に、gorm の column のタグが無いか、読み込みを止めるタグがある"
 		}
 		columns = append(columns, column)
 	}
 	return columns, ""
 }
 
-func columnTag(tag string) string {
+func readableColumn(tag string) string {
 	_, rest, _ := strings.Cut(tag, `gorm:"`)
 	options, _, _ := strings.Cut(rest, `"`)
+	column := ""
 	for option := range strings.SplitSeq(options, ";") {
-		if column, ok := strings.CutPrefix(option, "column:"); ok {
-			return column
+		switch strings.ToLower(strings.ReplaceAll(option, " ", "")) {
+		case "-", "-:all", "->:false":
+			return ""
+		}
+		if name, ok := strings.CutPrefix(option, "column:"); ok {
+			column = name
 		}
 	}
-	return ""
+	return column
 }
 
 func preparable(statements []fixedSQL) ([]fixedSQL, []string) {
@@ -424,6 +439,12 @@ func Test_fixedSQLProblems(t *testing.T) {
 			assert.Empty(t, problems(t, "SELECT id, status FROM outbox WHERE message_id = $1", received{columns: []string{"status", "id"}}))
 		})
 
+		t.Run("実行すると失敗する文でも、PREPARE できれば何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, problems(t, "SELECT 1 / 0 AS id", received{single: true}))
+		})
+
 		t.Run("RETURNING の無い更新は、列を受けなければ何も返さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -480,6 +501,27 @@ func Test_fixedSQLProblems(t *testing.T) {
 				problems(t, "SELECT id, status FROM outbox", received{single: true}))
 		})
 
+		t.Run("1 つの値で受けるのに列を返さない文を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"dir: sample: 1 つの値で受けるのに、返す列が 1 つではない: "},
+				problems(t, "DELETE FROM outbox WHERE message_id = $1", received{single: true}))
+		})
+
+		t.Run("正しい文の後に続く違反も、全部返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := fixedSQLProblems(t.Context(), db, []fixedSQL{
+				{name: "ok", at: "dir", text: "SELECT id FROM outbox", want: received{single: true}},
+				{name: "broken", at: "dir", text: "SELECT id FROM no_such_table", want: received{single: true}},
+				{name: "extra", at: "dir", text: "SELECT id, status FROM outbox", want: received{columns: []string{"id"}}},
+			})
+			require.Len(t, got, 2)
+			assert.Contains(t, got[0], "dir: broken: ")
+			assert.Contains(t, got[0], "42P01")
+			assert.Equal(t, "dir: extra: 返す列 [id, status] と、受ける列 [id] が違う", got[1])
+		})
+
 		t.Run("列を受けないのに RETURNING がある文を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -521,8 +563,17 @@ func Test_preparable(t *testing.T) {
 		t.Run("除外する文が台帳に無ければ、理由を返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, problems := preparable([]fixedSQL{set, find})
+			rest, problems := preparable([]fixedSQL{set, find})
+			assert.Equal(t, []fixedSQL{find}, rest)
 			assert.Equal(t, []string{"除外する文が、台帳と合わない: SetClaimLockTimeout"}, problems)
+		})
+
+		t.Run("除外する名前が重なれば、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			rest, problems := preparable([]fixedSQL{set, set, find, reset})
+			assert.Equal(t, []fixedSQL{find}, rest)
+			assert.Equal(t, []string{"除外する文が、台帳と合わない: ResetClaimLockTimeout, SetClaimLockTimeout, SetClaimLockTimeout"}, problems)
 		})
 
 		t.Run("除外する文が SET LOCAL でなければ、理由を返す", func(t *testing.T) {
@@ -564,14 +615,14 @@ import "example.com/other/uuid"
 
 type store struct{}
 
-type base struct {
+type Base struct {
 	ID uuid.UUID `+"`gorm:\"column:id;primaryKey\"`"+`
 }
 
 type row struct {
-	base
+	Base
 
-	Total int64 `+"`json:\"t\" gorm:\"column:total\"`"+`
+	Total int64 `+"`json:\"t\" gorm:\"column:total;->\"`"+`
 }
 
 const table = "samples"
@@ -613,6 +664,60 @@ func (s store) Find() error {
 			assert.Empty(t, problems)
 			require.Len(t, statements, 1)
 			assert.Equal(t, received{single: true}, statements[0].want)
+		})
+
+		t.Run("Scan を持つ型は、構造体でも 1 つの値として読む", func(t *testing.T) {
+			t.Parallel()
+
+			statements, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+type code struct{ value string }
+
+func (c *code) Scan(src any) error { return nil }
+
+const findSQL = "SELECT code FROM samples"
+
+func (s store) Find() error {
+	var codes []code
+	return driver.Gorm(nil, nil).Raw(findSQL).Scan(&codes).Error
+}
+`))
+
+			assert.Empty(t, problems)
+			require.Len(t, statements, 1)
+			assert.Equal(t, received{single: true}, statements[0].want)
+		})
+
+		t.Run("台帳の複数の行を、書いた順に全部読む", func(t *testing.T) {
+			t.Parallel()
+
+			statements, problems := loadFixedSQL(
+				t,
+				writeSample(t, ledger+"- name: sample.delete\n  sql: deleteSQL\n  function: Delete\n", `package sample
+
+type store struct{}
+
+const (
+	findSQL   = "SELECT total FROM samples"
+	deleteSQL = "DELETE FROM samples"
+)
+
+func (s store) Find() error {
+	var total int64
+	return driver.Gorm(nil, nil).Raw((findSQL)).Take(&total).Error
+}
+
+func Delete() error { return driver.Gorm(nil, nil).Exec(deleteSQL).Error }
+`),
+			)
+
+			assert.Empty(t, problems)
+			assert.Equal(t, []fixedSQL{
+				{name: "sample.find", at: rdbRoot + "/sample", text: "SELECT total FROM samples", want: received{single: true}},
+				{name: "sample.delete", at: rdbRoot + "/sample", text: "DELETE FROM samples"},
+			}, statements)
 		})
 
 		t.Run("Exec で送る文は、列を受けない", func(t *testing.T) {
@@ -685,6 +790,127 @@ func (s store) Other() error { return driver.Gorm(nil, nil).Exec(findSQL).Error 
 			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: store.Find の中で findSQL を送る所が、1 つではなく 0 つある")
 		})
 
+		t.Run("同じ定数を 2 か所で送る行だけを外し、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			statements, problems := loadFixedSQL(
+				t,
+				writeSample(t, ledger+"- name: sample.delete\n  sql: deleteSQL\n  function: Delete\n", `package sample
+
+type store struct{}
+
+const (
+	findSQL   = "DELETE FROM samples"
+	deleteSQL = "DELETE FROM samples"
+)
+
+func (s store) Find() error {
+	_ = driver.Gorm(nil, nil).Exec(findSQL).Error
+	return driver.Gorm(nil, nil).Exec(findSQL).Error
+}
+
+func Delete() error { return driver.Gorm(nil, nil).Exec(deleteSQL).Error }
+`),
+			)
+
+			require.Len(t, statements, 1)
+			assert.Equal(t, "sample.delete", statements[0].name)
+			assert.Equal(t, []string{rdbRoot + "/sample: sample.find: store.Find の中で findSQL を送る所が、1 つではなく 2 つある"}, problems)
+		})
+
+		t.Run("driver.Gorm から始まらない呼び出しと、同じ名前の別の定数は数えない", func(t *testing.T) {
+			t.Parallel()
+
+			_, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+const findSQL = "DELETE FROM samples"
+
+func (s store) Find() error {
+	_ = other.Exec(findSQL)
+	_ = other.Gorm(nil, nil).Exec(findSQL).Error
+	const findSQL = "DELETE FROM others"
+	return driver.Gorm(nil, nil).Exec(findSQL).Error
+}
+`))
+
+			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: store.Find の中で findSQL を送る所が、1 つではなく 0 つある")
+		})
+
+		t.Run("rdb の外の構造体で受けていれば、中身まで読んで理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := writeSample(t, ledger, `package sample
+
+import "go-boilerplate/internal/boundary"
+
+type store struct{}
+
+const findSQL = "SELECT total FROM samples"
+
+func (s store) Find() error {
+	var row boundary.Message
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&row).Error
+}
+`)
+			dir := filepath.Join(root, "internal", "boundary")
+			require.NoError(t, pkgfs.OS{}.MkdirAll(dir, 0o750))
+			require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "boundary.go"),
+				[]byte("package boundary\n\ntype Message struct{ Total int64 }\n"), 0o600))
+
+			statements, problems := loadFixedSQL(t, root)
+
+			assert.Empty(t, statements)
+			assert.Contains(t, problems,
+				rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無いか、読み込みを止めるタグがある")
+		})
+
+		t.Run("受ける構造体の埋め込みが非公開なら、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+type base struct {
+	Total int64 `+"`gorm:\"column:total\"`"+`
+}
+
+const findSQL = "SELECT total FROM samples"
+
+func (s store) Find() error {
+	var row struct{ base }
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&row).Error
+}
+`))
+
+			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の base が非公開で、GORM が読み込まない")
+		})
+
+		t.Run("受ける構造体に読み込みを止めるタグがあれば、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+type row struct {
+	Total int64 `+"`gorm:\"column:total;->:false\"`"+`
+}
+
+const findSQL = "SELECT total FROM samples"
+
+func (s store) Find() error {
+	var r row
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&r).Error
+}
+`))
+
+			assert.Contains(t, problems,
+				rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無いか、読み込みを止めるタグがある")
+		})
+
 		t.Run("受ける構造体に column のタグが無ければ、理由を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -700,7 +926,7 @@ func (s store) Find() error {
 }
 `))
 
-			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無い")
+			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無いか、読み込みを止めるタグがある")
 		})
 
 		t.Run("受ける型が構造体でも 1 つの値でもなければ、理由を返す", func(t *testing.T) {
