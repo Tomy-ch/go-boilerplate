@@ -10,15 +10,12 @@ import (
 const joinLateral = "JoinLateral"
 
 var (
-	// clauseParts は、daoexpr の、句を返す部品の型と、その中に書ける文字列です。
 	clauseParts = map[string][]string{
 		"lateral": {"JOIN LATERAL", "INNER JOIN LATERAL (", ") AS ", " ON TRUE"},
 	}
-	// clauseCalls は、句を返す部品の中で呼べる、GORM のメソッドです。
 	clauseCalls = []string{"Alias", "Name", "UnderlyingDB", "AddClause", "WriteString", "WriteQuoted", "AddVar"}
 )
 
-// clauseTexts は、fn が句を返す部品の関数かメソッドなら、中に書ける文字列を返します。
 func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
 	def, ok := c.info.Defs[fn.Name].(*types.Func)
 	if !ok || !c.isExpr(c.pkg) || fn.Body == nil {
@@ -39,7 +36,6 @@ func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
 	return clauseParts[n.Obj().Name()]
 }
 
-// clauseDecl は、fn が句を返す部品の関数かメソッドなら真を返し、中の文字列と GORM の呼び出しを調べます。
 func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 	texts := c.clauseTexts(fn)
 	if texts == nil {
@@ -57,7 +53,7 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		if !ok || c.info.Types[call.Fun].IsBuiltin() {
 			return true
 		}
-		if called := c.function(call); called == nil || !slices.Contains(clauseCalls, called.Name()) {
+		if !c.clauseCall(call) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品で呼べないもの: "+types.ExprString(call.Fun))
 		}
 		return true
@@ -65,7 +61,24 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 	return true
 }
 
-// lateral は、e が daoexpr.JoinLateral の呼び出しなら真を返し、副問い合わせと、行を受ける別名を調べます。
+// clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数だけを渡せます。
+func (c *checker) clauseCall(call *ast.CallExpr) bool {
+	called := c.function(call)
+	if called == nil || called.Signature().Recv() == nil || !slices.Contains(clauseCalls, called.Name()) {
+		return false
+	}
+	if n, ok := deref(called.Signature().Recv().Type()).(*types.Named); ok && n.Obj().Pkg() == c.pkg {
+		return false
+	}
+	switch called.Name() {
+	case "WriteString":
+		return c.info.Types[call.Args[0]].Value != nil
+	case "AddClause":
+		return isClause(c.typeOf(call.Args[0]), "From")
+	}
+	return true
+}
+
 func (c *checker) lateral(e ast.Expr) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
@@ -77,8 +90,9 @@ func (c *checker) lateral(e ast.Expr) bool {
 	}
 	from := len(c.op.used)
 	sub := c.subquery(call.Args[0])
-	if sub != nil && (sub.hasPart || slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0) {
-		c.report(e.Pos(), ruleLimit, "JoinLateral の副問い合わせに、部品の関数か、Order の無い Limit がある")
+	c.ownColumns(call.Args[0], sub)
+	if sub != nil && (sub.hasPart || sub.locked) {
+		c.report(e.Pos(), ruleClause, "JoinLateral の副問い合わせに、部品の関数か行のロックがある")
 	}
 	for _, u := range c.op.used[from:] {
 		if slices.Contains(c.op.left, u.name) {

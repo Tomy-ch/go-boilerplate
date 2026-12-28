@@ -5,7 +5,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// lateral は、FROM の最後に足す INNER JOIN LATERAL です。
 type lateral struct {
 	rows *gorm.DB
 	name string
@@ -17,7 +16,7 @@ func JoinLateral(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias(
 	return lateral{rows: rows.UnderlyingDB(), name: as.Alias()}
 }
 
-// Name は、Gen が句を見分ける名前を返します。
+// Name は、Gen の句の検査に渡る名前を返します。Gen は FROM を断ります。
 func (lateral) Name() string { return "JOIN LATERAL" }
 
 // MergeClause は、何もしません。句を足すのは ModifyStatement です。
@@ -30,7 +29,7 @@ func (l lateral) ModifyStatement(s *gorm.Statement) {
 	s.AddClause(from)
 }
 
-// Build は、結合の SQL を書きます。
+// Build は、副問い合わせを引数として渡し、別名を引用符で囲みます。
 func (l lateral) Build(b clause.Builder) {
 	_, _ = b.WriteString("INNER JOIN LATERAL (")
 	b.AddVar(b, l.rows)

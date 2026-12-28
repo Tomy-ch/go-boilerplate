@@ -175,9 +175,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   of its own tables. The selected column must not allow `NULL`. The subquery may have an `Order`, a row lock, and a
   `Limit` if it has an `Order`, so one `Delete` can lock its rows in order or remove at most a given number. A function
   that builds conditions may be expanded in the subquery only when the outer query reads, because without conditions it
-  selects every row; the same holds for `gen.Exists`. Do not build its order with a function. Alias the inner table if it is the outer one.
-- Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
-  not check this.
+  selects every row; the same holds for `gen.Exists`. Before a write, a `gen.Exists` must use a column of the outer table. Do not build its order with a function. Alias the inner table if it is the outer one.
+- Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. To join to an
+  aliased table, write the `Select`: without one, GORM reads the columns by the table name, which PostgreSQL rejects.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
@@ -205,10 +205,10 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - With `LeftJoin`, receive the joined table's columns in pointer fields, end the query with `Scan`, and write that
   table's conditions in the `LeftJoin` itself. The tool rejects its columns in a `Where`, a `Not` or a later `Join`,
   because such a condition can drop the rows that have no match. Do not use it in a subquery or with a row lock.
-- To join one row per outer row, such as the first of its children, pass `daoexpr.JoinLateral(rows, alias)` to `Clauses`. `rows`
-  selects only `ALL` of the table that `alias` names again, has an `Order` if it has a `Limit`, and expands no function. Its
+- To join, for each outer row, the rows of a subquery that depends on it, such as the first of its children, pass `daoexpr.JoinLateral(rows, alias)` to `Clauses`. `rows`
+  selects only `ALL` of the table that `alias` names again, has an `Order` if it has a `Limit`, and expands no function or row lock. To get at most one row, write `Limit(1)`. Its
   conditions may use only the tables joined before it, none of them from a `LeftJoin`. Read the row through `alias`, in
-  the joins after it too. Do not use it with a row lock or before a write.
+  the joins after it too. With a `Group`, write each column read through `alias` in the `Group`; its primary key does not cover the others. Do not use it with a row lock or before a write.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

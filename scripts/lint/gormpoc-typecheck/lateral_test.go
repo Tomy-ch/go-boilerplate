@@ -13,10 +13,15 @@ const (
 	partCaller = "func f(ctx context.Context, db *gorm.DB, id *int64) {\nq := query.Use(db)\n"
 )
 
-// lateralJoined は、ストリームごとに sub の行を first で受け、rest で終える操作です。
 func lateralJoined(sub, rest string) string {
 	return "o, first := q.Outbox.As(\"o\"), q.Outbox.As(\"first\")\nvar rows []struct{ EventType string `gorm:\"column:event_type\"` }\n_ = rows\n" +
 		`_ = q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Clauses(daoexpr.JoinLateral(` + sub + ", first))." + rest
+}
+
+func outerRow(sub string) string {
+	return "o, outer, first := q.Outbox.As(\"o\"), q.Outbox.As(\"outer\"), q.Outbox.As(\"first\")\nvar rows []struct{ EventType string `gorm:\"column:event_type\"` }\n" +
+		`_ = outer.WithContext(driver.WithQueryName(ctx, "f")).Clauses(daoexpr.JoinLateral(o.WithContext(ctx).` + sub +
+		".Where(o.EventType.EqCol(outer.EventType)).Limit(1), first)).Select(first.EventType).Scan(&rows)"
 }
 
 func Test_checker_lateral(t *testing.T) {
@@ -28,6 +33,10 @@ func Test_checker_lateral(t *testing.T) {
 		t.Parallel()
 
 		t.Run("先頭の 1 行を、別名で受けて読む", produces(lateralJoined(oneOutbox, read), ""))
+		t.Run("Limit が無ければ、Order も要らない", produces(lateralJoined("o.WithContext(ctx).Select(o.ALL)", "Where(gen.Exists("+oneOutbox+"))."+read), ""))
+		t.Run("受けた列を、そのまま Group に入れる", produces(lateralJoined(oneOutbox, "Select(first.EventType).Group(first.EventType).Scan(&rows)"), ""))
+		t.Run("中で使わない表の LeftJoin", produces("s := q.RealtimeStreamSequence.As(\"s\")\n"+lateralJoined(
+			oneOutbox, "LeftJoin(s, s.StreamID.EqCol(q.RealtimeStreamSequence.StreamID))."+read), ""))
 		t.Run("受けた列で、後の表を結合する", produces(lateralJoined(oneOutbox, "Join(q.Outbox, q.Outbox.ID.EqCol(first.ID))."+read), ""))
 	})
 
@@ -35,6 +44,9 @@ func Test_checker_lateral(t *testing.T) {
 		t.Parallel()
 
 		t.Run("Order の無い Limit", produces(lateralJoined("o.WithContext(ctx).Select(o.ALL).Limit(1)", read), "limit"))
+		t.Run("同じ表の、外側の別名の ALL を選ぶ", produces(outerRow("Select(outer.ALL).Order(o.ID)"), "table"))
+		t.Run("同じ表の、外側の別名の列で並べる", produces(outerRow("Select(o.ALL).Order(outer.ID)"), "table"))
+		t.Run("中で行をロックする", produces(lateralJoined(oneOutbox+`.Clauses(clause.Locking{Strength: "UPDATE"})`, read), "clause"))
 		t.Run("ALL でない列を選ぶ", produces(lateralJoined("o.WithContext(ctx).Select(o.EventType)", read), "scan"))
 		t.Run("ALL のほかの列も選ぶ", produces(lateralJoined("o.WithContext(ctx).Select(o.ALL, o.EventType)", read), "scan"))
 		t.Run("別の表の行を選ぶ", produces("s := q.RealtimeStreamSequence.As(\"s\")\n"+lateralJoined(
@@ -58,7 +70,7 @@ func Test_checker_lateral(t *testing.T) {
 		t.Run("主キーを Group に入れても、受けた表のほかの列は決まらない", produces(lateralJoined(oneOutbox, "Select(first.EventType).Group(first.ID).Scan(&rows)"), "aggregate"))
 		t.Run("部品の関数で絞る副問い合わせ", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "limit", productRules(t, partOfID+partCaller+"first := q.Outbox.As(\"first\")\n_, _ = "+
+			assert.Equal(t, "clause", productRules(t, partOfID+partCaller+"first := q.Outbox.As(\"first\")\n_, _ = "+
 				`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Clauses(daoexpr.JoinLateral(`+
 				"q.Outbox.WithContext(ctx).Select(q.Outbox.ALL).Where(p(q, id)...), first)).Find()\n}\n"))
 		})
@@ -70,7 +82,7 @@ func Test_checker_keepOpen(t *testing.T) {
 
 	const (
 		chosen = "o.Columns(o.ID).In(q.Outbox.WithContext(ctx).Select(q.Outbox.ID).Where(p(q, id)...))"
-		found  = "gen.Exists(q.Outbox.WithContext(ctx).Where(p(q, id)...))"
+		found  = "gen.Exists(q.Outbox.WithContext(ctx).Where(q.Outbox.EventType.EqCol(o.EventType)).Where(p(q, id)...))"
 		start  = `o.WithContext(driver.WithQueryName(ctx, "f")).Where(`
 	)
 	checks := func(body, want string) func(*testing.T) {
@@ -90,10 +102,14 @@ func Test_checker_keepOpen(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("外側の列を使わない Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
+			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Delete()"), "empty"))
 		t.Run("書き込みの行を、部品の関数で選ぶ In", checks(start+chosen+").Delete()", "empty"))
 		t.Run("書き込みの行を、部品の関数で選ぶ Exists", checks(start+found+").Delete()", "empty"))
 		t.Run("書き込みの行を選ぶ副問い合わせの中の、部品の関数で選ぶ Exists", checks(
-			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.ID.Eq(1), `+found+"))).Delete()", "empty"))
+			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+found+"))).Delete()", "empty"))
+		t.Run("書き込みの行を選ぶ Exists の中の、部品の関数で選ぶ In", checks(
+			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+chosen+"))).Delete()", "empty"))
 	})
 }
 
@@ -117,12 +133,23 @@ func Test_checker_clauseTexts(t *testing.T) {
 	})
 }
 
+func Test_checker_clauseCall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("メソッドでない関数を呼ぶ", declared(lateralType+"func AddVar() {}\nfunc (l lateral) Build(clause.Builder) { AddVar() }", "expr"))
+	})
+}
+
 func Test_checker_clauseDecl(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("FROM に結合を足す", declared(lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { var from clause.From; from.Joins = append(from.Joins, clause.Join{}); s.AddClause(from) }", ""))
 		t.Run("決めた文字列だけを書く", declared(lateralType+"func (l lateral) Build(b clause.Builder) { _, _ = b.WriteString(\") AS \"); b.WriteQuoted(l.name) }", ""))
 	})
 
@@ -130,6 +157,9 @@ func Test_checker_clauseDecl(t *testing.T) {
 		t.Parallel()
 
 		t.Run("決めていない文字列を書く", declared(lateralType+"func (l lateral) Build(b clause.Builder) { _, _ = b.WriteString(\" ON FALSE\") }", "expr"))
+		t.Run("定数でない文字列を書く", declared(lateralType+"func (l lateral) Build(b clause.Builder) { _, _ = b.WriteString(l.name) }", "expr"))
+		t.Run("FROM でない句を足す", declared(lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { s.AddClause(clause.Where{}) }", "expr"))
+		t.Run("同じ名前の、自分のメソッドを呼ぶ", declared(lateralType+"func (l lateral) WriteQuoted(string) {}\nfunc (l lateral) Build(clause.Builder) { l.WriteQuoted(l.name) }", "expr"))
 		t.Run("決めていないメソッドを呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { _ = s.AddError(nil) }", "expr"))
 		t.Run("変数に入れた関数を呼ぶ", declared(lateralType+"func (l lateral) Build(b clause.Builder) { w := b.WriteString; _, _ = w(\") AS \") }", "expr"))
 	})

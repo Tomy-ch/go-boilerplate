@@ -71,8 +71,8 @@ func (s *service) FindFeedAll(
 	return s.find(ctx, nil, params)
 }
 
-// find は、ページに入る購入を副問い合わせで先に決めてから、明細を結合します。
-// 先に結合すると、ページに入らない購入の明細も読みます。
+// find の件数の上限は、明細を結合する外側でなく、購入を選ぶ副問い合わせに掛けます。外側に掛けると、
+// 明細の無い購入を除いた分を、次の購入で補ってしまいます。
 func (s *service) find(ctx context.Context, userID *uuid.UUID, params query.ListFeedParams) ([]query.PurchaseFeedReadModel, error) {
 	if err := checkLimit(ctx, params.Limit); err != nil {
 		return nil, err
@@ -108,7 +108,6 @@ func (s *service) find(ctx context.Context, userID *uuid.UUID, params query.List
 	return toFeedReadModels(rows), nil
 }
 
-// selected は、所有者・ステータス・商品で購入を絞る条件を返します。nil の指定では絞りません。空の statusCodes は 0 件にします。
 func selected(q *daoquery.Query, ctx context.Context, userID *uuid.UUID, statusCodes []int16, productID *uuid.UUID) []gen.Condition {
 	var out []gen.Condition
 	if userID != nil {
@@ -125,7 +124,6 @@ func selected(q *daoquery.Query, ctx context.Context, userID *uuid.UUID, statusC
 	return out
 }
 
-// orderedWithin は、注文日時が after 以降、before より前の購入に絞る条件を返します。nil の側では絞りません。
 func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition {
 	var out []gen.Condition
 	if after != nil {
@@ -137,7 +135,6 @@ func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition 
 	return out
 }
 
-// after は、並び順で (orderedAt, id) の次から後の購入に絞る条件を返します。どちらかが nil なら絞りません。
 func after(q *daoquery.Query, orderedAt *time.Time, id *uuid.UUID) []gen.Condition {
 	var out []gen.Condition
 	if orderedAt != nil && id != nil {
@@ -146,7 +143,7 @@ func after(q *daoquery.Query, orderedAt *time.Time, id *uuid.UUID) []gen.Conditi
 	return out
 }
 
-// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かないため、件数の上限が外れます。
+// checkLimit は、負の件数を DAO に渡す前に断ります。GORM は、負の件数では LIMIT を書きません。
 func checkLimit(ctx context.Context, limit int32) error {
 	if limit >= 0 {
 		return nil

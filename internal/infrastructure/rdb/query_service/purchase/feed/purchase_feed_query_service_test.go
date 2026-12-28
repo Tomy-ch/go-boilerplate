@@ -65,7 +65,6 @@ func insertFeedUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 		}))
 }
 
-// insertFeedProduct は、明細から結合される商品を挿入するヘルパーです。同じ ID の商品があれば、何もしません。
 func insertFeedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, name string) {
 	t.Helper()
 	price, err := decimal.Parse("80000")
@@ -95,8 +94,7 @@ func insertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseD
 		}))
 }
 
-// insertPurchase は、keyset 検証用に user_id / ordered_at / id / status_id / total_amount を明示した購入を、
-// 既定の商品の明細 1 件と一緒に挿入します。
+// insertPurchase は、既定の商品の明細 1 件を伴う購入を挿入します。
 func insertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64, orderedAt time.Time) {
 	t.Helper()
 	insertPurchaseWithoutDetail(ctx, t, db, id, userID, statusID, total, orderedAt)
@@ -105,8 +103,7 @@ func insertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	insertPurchaseDetail(ctx, t, db, id, defaultProductID, detailSeq)
 }
 
-// insertPurchaseWithoutDetail は、明細の無い購入を挿入します。購入集約は明細の無い購入を作らないので、
-// 一覧がそれをどう扱うかを確かめるときだけ、直接使います。
+// insertPurchaseWithoutDetail は、購入集約を通さず、購入の行だけを挿入します。
 func insertPurchaseWithoutDetail(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64, orderedAt time.Time,
 ) {
@@ -1119,6 +1116,93 @@ func Test_service_find(t *testing.T) {
 			})
 		})
 
+		t.Run("上限1でも、同じ注文日時の購入をIDの降順で1件ずつめくれる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertFeedUser(ctx, t, testDB, owner)
+				for _, id := range []string{middle, newest, oldest} {
+					insertPurchase(ctx, t, testDB, id, owner, statusCompletedID, 100, base)
+				}
+
+				var ids []string
+				params := query.ListFeedParams{Limit: 1}
+				for range 3 {
+					got, err := svc.find(ctx, &ownerID, params)
+					require.NoError(t, err)
+					require.Len(t, got, 1)
+					ids = append(ids, got[0].ID.String())
+					params.AfterOrderedAt, params.AfterID = &got[0].OrderedAt, &got[0].ID
+				}
+				assert.Equal(t, []string{oldest, middle, newest}, ids)
+			})
+		})
+
+		t.Run("続きのページでは、すべての条件に合う購入だけが上限の枠を使う", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				const (
+					other       = "ffffffff-1111-4000-8000-000000000002"
+					wanted      = "ffffffff-3333-4000-8000-000000000009"
+					otherOwner  = "ffffffff-2222-4000-8000-000000000014"
+					otherStatus = "ffffffff-2222-4000-8000-000000000013"
+					otherItem   = "ffffffff-2222-4000-8000-000000000012"
+					matched     = "ffffffff-2222-4000-8000-000000000011"
+				)
+				insertFeedUser(ctx, t, testDB, owner)
+				insertFeedUser(ctx, t, testDB, other)
+				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
+				insertPurchase(ctx, t, testDB, otherOwner, other, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, otherStatus, owner, statusUnprocessedID, 100, base)
+				insertPurchase(ctx, t, testDB, otherItem, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, matched, owner, statusCompletedID, 100, base)
+				for _, id := range []string{otherOwner, otherStatus, matched} {
+					detailSeq++
+					insertPurchaseDetail(ctx, t, testDB, id, wanted, detailSeq)
+				}
+
+				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{
+					Limit: 1, StatusCodes: []int16{statusCompletedCode}, ProductID: ptr.To(mustParseUUID(t, wanted)),
+					AfterOrderedAt: &base, AfterID: ptr.To(mustParseUUID(t, "ffffffff-2222-4000-8000-000000000015")),
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParseUUID(t, matched), got[0].ID)
+			})
+		})
+
+		t.Run("同じ商品の明細が複数ある購入も、上限の枠を1件分だけ使う", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertFeedUser(ctx, t, testDB, owner)
+				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, oldest, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				detailSeq++
+				insertPurchaseDetail(ctx, t, testDB, newest, defaultProductID, detailSeq)
+
+				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 2, ProductID: ptr.To(mustParseUUID(t, defaultProductID))})
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, mustParseUUID(t, oldest), got[1].ID)
+			})
+		})
+
+		t.Run("条件が1つも無ければ、すべての利用者の購入から新しい順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertFeedUser(ctx, t, testDB, owner)
+				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
+
+				got, err := svc.find(ctx, nil, query.ListFeedParams{Limit: 1})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParseUUID(t, newest), got[0].ID)
+			})
+		})
+
 		t.Run("商品の指定はページを選ぶだけで、先頭の商品と件数はすべての明細から求める", func(t *testing.T) {
 			t.Parallel()
 
@@ -1152,7 +1236,6 @@ func Test_service_find(t *testing.T) {
 	})
 }
 
-// canceledContext は、キャンセル済みのコンテキストを返します。
 func canceledContext(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1169,11 +1252,8 @@ const (
 	conditionExtra = "ffffffff-3333-4000-8000-000000000009"
 )
 
-// conditionBase は、conditionLow と conditionHigh の注文日時です。conditionOld は、その 1 時間前です。
 var conditionBase = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-// insertConditionPurchases は、購入を 3 件入れます。conditionOld だけは、別の利用者の未処理の購入で、
-// conditionExtra の明細を 2 件持ちます。
 func insertConditionPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 	t.Helper()
 	insertFeedUser(ctx, t, db, conditionOwner)
@@ -1187,7 +1267,6 @@ func insertConditionPurchases(ctx context.Context, t *testing.T, db driver.Datab
 	insertPurchaseDetail(ctx, t, db, conditionOld, conditionExtra, detailSeq)
 }
 
-// conditionIDs は、insertConditionPurchases が入れる購入の ID を返します。
 func conditionIDs(t *testing.T) []uuid.UUID {
 	t.Helper()
 	return []uuid.UUID{mustParseUUID(t, conditionLow), mustParseUUID(t, conditionHigh), mustParseUUID(t, conditionOld)}
@@ -1236,6 +1315,12 @@ func Test_selected(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionOld}, matched(t, nil, []int16{statusUnprocessedCode, unknownStatusCode}, nil))
+		})
+
+		t.Run("ステータスを複数指定すると、どちらかに合う購入を残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, nil, []int16{statusCompletedCode, statusUnprocessedCode}, nil))
 		})
 
 		t.Run("空のステータスの並びなら1件も残さない", func(t *testing.T) {

@@ -61,7 +61,7 @@ type Join = func(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias(
 // written は、句が書いた SQL を溜めます。引数は ? で書きます。
 type written struct{ strings.Builder }
 
-// WriteQuoted は、名前を引用符で囲んで書きます。
+// WriteQuoted は、clause.Table なら表の名前、ほかは文字列にした値を、引用符で囲んで書きます。
 func (w *written) WriteQuoted(field any) {
 	name := fmt.Sprint(field)
 	if t, ok := field.(clause.Table); ok {
@@ -142,7 +142,7 @@ func Next(ctx context.Context, t *testing.T, db driver.DatabaseDriver, join Join
 	return got
 }
 
-// JoinSQL は、結合が 1 つある同じ FROM に joins を別々に足し、できた FROM の中身をそれぞれ返します。
+// JoinSQL は、結合が 1 つある同じ FROM に joins を別々に足し、できた FROM の中身をそれぞれ返します。clause.Interface でない句は足しません。
 func JoinSQL(joins ...clause.Expression) []string {
 	before := append(make([]clause.Join, 0, len(joins)+1), clause.Join{Type: clause.CrossJoin, Table: clause.Table{Name: "before"}})
 	statements := make([]*gorm.Statement, len(joins))

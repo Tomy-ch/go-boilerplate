@@ -143,7 +143,6 @@ func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, err
 	return c, nil
 }
 
-// searches は、f が部品の関数を宣言するか使うとき、または Count を使うときに真を返します。真のファイルでは、Not を使えません。
 func (c *checker) searches(f *ast.File) bool {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {

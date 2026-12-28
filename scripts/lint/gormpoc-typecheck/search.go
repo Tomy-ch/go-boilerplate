@@ -68,7 +68,7 @@ type (
 		partOrder  bool
 		locked     bool
 		lateral    []string
-		open       []ast.Expr // 部品の関数の条件が空なら、行を絞らない、In と Exists の副問い合わせ
+		open       []ast.Expr // 書き込みで断る副問い合わせ。入れ子の中のものも含む
 	}
 )
 
@@ -318,10 +318,11 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishDistinct(name)
 	c.finishAggregate(name)
 	c.finishLeftJoin(name)
+	c.finishAlias(name)
 	reads := slices.Contains(readers, name.Name)
 	if !reads {
 		for _, e := range c.op.open {
-			c.report(e.Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせに、空になり得る部品の関数を使っている")
+			c.report(e.Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
 		}
 	}
 	if c.product && !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
@@ -329,6 +330,20 @@ func (c *checker) finish(name *ast.Ident) {
 	}
 	if c.product || reads {
 		c.closeOperation()
+	}
+}
+
+// finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
+func (c *checker) finishAlias(name *ast.Ident) {
+	if !c.product || len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
+		return
+	}
+	if name.Name == "UpdateSimple" {
+		c.report(name.Pos(), ruleAlias, "別名を付けた表を UpdateSimple で更新すると、SET に別名が付いて失敗する")
+	}
+	chosen := func(s string) bool { return s == "Select" || s == distinctMethod }
+	if len(c.op.tables) > 1 && name.Name != countMethod && !slices.ContainsFunc(c.op.steps, chosen) {
+		c.report(name.Pos(), ruleAlias, "別名を付けた表に結合して Select を書かないと、別名でなく表の名前で列を読んで失敗する")
 	}
 }
 
