@@ -385,6 +385,20 @@ func TestNormalizeError(t *testing.T) {
 			require.ErrorIs(t, got, context.DeadlineExceeded)
 		})
 
+		t.Run("写像後の文にも詳細にも元のエラーの文を出さない", func(t *testing.T) {
+			t.Parallel()
+
+			got := NormalizeError(&pgconn.PgError{Severity: "ERROR", Code: "22P02", Message: valueText, Detail: valueText})
+
+			assert.Equal(t, "invalid argument\nERROR (SQLSTATE 22P02)", got.Error())
+			assert.NotContains(t, xerrors.StackTrace(got), valueText)
+		})
+
+		t.Run("写像後も元のSQLSTATEで再試行の対象と判定できる", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsRetryableTxError(NormalizeError(&pgconn.PgError{Code: "40001"})))
+		})
+
 		t.Run("分類不能なエラーはErrInternalへ写像し元エラーもチェーンに残す", func(t *testing.T) {
 			t.Parallel()
 			src := xerrors.New("boom")

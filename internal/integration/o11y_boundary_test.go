@@ -29,6 +29,7 @@ import (
 	"go-boilerplate/internal/di/server/extension/inbound"
 	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/di/server/extension/outbound"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
@@ -37,6 +38,7 @@ import (
 	signinusecase "go-boilerplate/internal/usecase/signin"
 	mock_signin "go-boilerplate/internal/usecase/signin/mock"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -382,7 +384,7 @@ func TestErrorResponseStatus(t *testing.T) {
 	recorded := regexp.MustCompile(
 		`(?m)^\S+ (http\.server\.\S+) .*\n  \{.*http\.response\.status_code=INT64:"(\d+)".*\} count=1 `,
 	)
-	serve := func(t *testing.T, failure error, status int, statusClass string) (*http.Response, string) {
+	serve := func(t *testing.T, failure error, status int, statusClass string) (*http.Response, string, string) {
 		t.Helper()
 
 		spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
@@ -429,7 +431,12 @@ func TestErrorResponseStatus(t *testing.T) {
 		rendered := spans.Render()
 		assert.Contains(t, rendered, `http.response.status_code=INT64:"`+code+`"`)
 
-		return res, rendered
+		var entries strings.Builder
+		for _, entry := range logs.All() {
+			fmt.Fprintln(&entries, entry.Message, entry.ContextMap())
+		}
+
+		return res, rendered, entries.String()
 	}
 
 	t.Run("異常系", func(t *testing.T) {
@@ -437,7 +444,7 @@ func TestErrorResponseStatus(t *testing.T) {
 			t.Setenv(tracesSamplerEnv, "always_on")
 			meta := apperror.NewMeta("EXAMPLE_CONFLICT", "exampleField").WithMessage("example message")
 
-			res, spans := serve(t, apperror.WithMeta(apperror.ErrConflict, meta), http.StatusConflict, "4xx")
+			res, spans, _ := serve(t, apperror.WithMeta(apperror.ErrConflict, meta), http.StatusConflict, "4xx")
 
 			body := AssertErrorResponseBody(t, res, http.StatusConflict)
 			assert.Equal(t, "EXAMPLE_CONFLICT", body.Code)
@@ -450,16 +457,32 @@ func TestErrorResponseStatus(t *testing.T) {
 		t.Run("5xxのステータスが全信号で一致する", func(t *testing.T) {
 			t.Setenv(tracesSamplerEnv, "always_on")
 
-			res, spans := serve(t, apperror.ErrUnavailable, http.StatusServiceUnavailable, "5xx")
+			res, spans, _ := serve(t, apperror.ErrUnavailable, http.StatusServiceUnavailable, "5xx")
 
 			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
 			assert.Contains(t, spans, ` kind=server status=Error:"service unavailable" `)
 		})
 
+		t.Run("DBのエラーの説明は応答にもサーバーのspanにもログにも出ない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			const value = "valuemark"
+			failure := pgerror.NormalizeError(&pgconn.PgError{Severity: "ERROR", Code: "22003", Message: value, Detail: value})
+
+			res, spans, logs := serve(t, failure, http.StatusInternalServerError, "5xx")
+
+			body, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), value)
+			assert.NotContains(t, spans, value)
+			assert.NotContains(t, logs, value)
+			assert.Contains(t, spans, "ERROR (SQLSTATE 22003)")
+			assert.Contains(t, logs, "ERROR (SQLSTATE 22003)")
+		})
+
 		t.Run("deadline超過の503が全信号で一致する", func(t *testing.T) {
 			t.Setenv(tracesSamplerEnv, "always_on")
 
-			res, spans := serve(t, context.DeadlineExceeded, http.StatusServiceUnavailable, "5xx")
+			res, spans, _ := serve(t, context.DeadlineExceeded, http.StatusServiceUnavailable, "5xx")
 
 			AssertErrorResponse(t, res, http.StatusServiceUnavailable)
 			assert.Contains(t, spans, ` kind=server status=Error:"context deadline exceeded" `)
