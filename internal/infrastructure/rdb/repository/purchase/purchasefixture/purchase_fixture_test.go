@@ -76,6 +76,14 @@ func seededCouponID(ctx context.Context, t *testing.T, db driver.DatabaseDriver)
 	return row.ID
 }
 
+// databaseDefaultTime は、部品からは渡せない明細の created_at に入る、ctx のトランザクションでの DB の既定の時刻を返します。
+func databaseDefaultTime(ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID uuid.UUID) time.Time {
+	t.Helper()
+
+	id := InsertPurchaseDetail(ctx, t, db, PurchaseDetail{PurchaseID: purchaseID, ProductID: seededProductID(ctx, t, db)})
+	return takeDetail(ctx, t, db, id).CreatedAt.UTC()
+}
+
 func TestInsertPurchase(t *testing.T) {
 	t.Parallel()
 
@@ -138,23 +146,19 @@ func TestInsertPurchase(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				before := time.Now()
-
 				got := InsertPurchase(ctx, t, testDB, Purchase{})
 
 				assert.False(t, got.IsNil())
 				row := takePurchase(ctx, t, testDB, got)
-				assert.WithinRange(t, row.OrderedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
-				assert.Equal(t, row.OrderedAt, row.CreatedAt)
-				assert.Equal(t, row.OrderedAt, row.UpdatedAt)
+				defaultTime := databaseDefaultTime(ctx, t, testDB, got)
 				assert.Equal(t, &model.Purchase{
 					ID:        got,
 					Code:      generatedPrefix + got.String(),
 					UserID:    parse(t, "550e8400-e29b-41d4-a716-446655440000"),
 					StatusID:  parse(t, "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"),
-					OrderedAt: row.OrderedAt,
-					CreatedAt: row.CreatedAt,
-					UpdatedAt: row.UpdatedAt,
+					OrderedAt: defaultTime,
+					CreatedAt: defaultTime,
+					UpdatedAt: defaultTime,
 				}, row)
 			})
 		})
@@ -164,13 +168,12 @@ func TestInsertPurchase(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
-				before := time.Now()
 
 				row := takePurchase(ctx, t, testDB, InsertPurchase(ctx, t, testDB, Purchase{CreatedAt: createdAt}))
 
 				assert.Equal(t, createdAt, row.CreatedAt)
 				assert.Equal(t, createdAt, row.UpdatedAt)
-				assert.WithinRange(t, row.OrderedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
+				assert.Equal(t, databaseDefaultTime(ctx, t, testDB, row.ID), row.OrderedAt)
 			})
 		})
 	})
@@ -263,6 +266,18 @@ func Test_completePurchase(t *testing.T) {
 				UserID:   parse(t, "550e8400-e29b-41d4-a716-446655440000"),
 				StatusID: parse(t, "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"),
 			}, got)
+		})
+
+		t.Run("CreatedAt だけがあれば、UpdatedAt に同じ値を入れる", func(t *testing.T) {
+			t.Parallel()
+
+			createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
+
+			got := completePurchase(t, Purchase{CreatedAt: createdAt})
+
+			assert.Equal(t, createdAt, got.CreatedAt)
+			assert.Equal(t, createdAt, got.UpdatedAt)
+			assert.True(t, got.OrderedAt.IsZero())
 		})
 	})
 }

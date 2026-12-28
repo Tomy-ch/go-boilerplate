@@ -162,8 +162,6 @@ func TestInsertCartItem(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				before := time.Now()
-
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					CartID:    InsertCart(ctx, t, testDB, Cart{}),
 					ProductID: seededProductID(ctx, t, testDB),
@@ -172,7 +170,7 @@ func TestInsertCartItem(t *testing.T) {
 				assert.False(t, got.IsNil())
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
-				assert.WithinRange(t, row.AddedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
+				assert.False(t, row.CreatedAt.IsZero())
 				assert.Equal(t, row.CreatedAt, row.AddedAt)
 			})
 		})

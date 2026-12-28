@@ -55,7 +55,7 @@ type (
 // InsertPurchase は、購入を 1 件挿入し、その ID を返します。
 // 省いた ID は新しい UUID、空の Code は ID から作った値、UserID と StatusID は seed の利用者と「未処理」になります。
 // 省いた OrderedAt・CreatedAt・UpdatedAt は DB の既定値になります。CreatedAt だけを渡すと、UpdatedAt も同じ値になります。
-// 渡した日時は挿入の後の別の文で書くので、日時を渡すときは、ctx のトランザクションの中で呼んでください。
+// この 3 つは、渡すと挿入の後の別の文で書くので、渡すときは、ctx のトランザクションの中で呼んでください。
 func InsertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Purchase) uuid.UUID {
 	t.Helper()
 

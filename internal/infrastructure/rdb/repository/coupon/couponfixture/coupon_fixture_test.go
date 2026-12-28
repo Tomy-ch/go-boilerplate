@@ -132,7 +132,7 @@ func Test_complete(t *testing.T) {
 			assert.Equal(t, want, complete(t, want))
 		})
 
-		t.Run("発行日時だけを渡すと、期限はその 720 時間後になり、ほかの項目も埋まる", func(t *testing.T) {
+		t.Run("発行日時を渡して期限を省くと、期限はその 720 時間後になり、ほかの項目も埋まる", func(t *testing.T) {
 			t.Parallel()
 
 			got := complete(t, Coupon{ID: mustParse(t, couponID), IssuedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)})
