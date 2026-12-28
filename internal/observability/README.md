@@ -211,6 +211,10 @@ parentSpanID := observability.SpanIDFromContext(ctx)
 
 Returns the value instrumentation records in the `error.type` attribute for an error, for packages that cannot import OTel.
 
+### 7. PanicText
+
+Returns the text of a recovered panic value for logs and spans. It carries the type name only, because the value's own text may hold data; a Go runtime error carries its message instead.
+
 ## Span / Log Correlation
 
 `LayerTracer` emits **spans only** — it does not write log lines itself. Each span carries
