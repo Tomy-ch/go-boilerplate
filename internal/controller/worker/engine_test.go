@@ -539,14 +539,22 @@ func engineRunOutcomeUnknownNacked(t *testing.T) {
 	})}
 
 	cancel, done := startEngine(t, baseSettings(), logging.NewTestLogger(t), w)
-	defer cancel()
+	stop := sync.OnceValue(func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			return xerrors.New("engine did not stop")
+		}
+	})
+	defer func() { assert.NoError(t, stop()) }()
 	select {
 	case <-redelivered:
 	case <-time.After(eventually):
 		require.FailNow(t, "再配送されなかった")
 	}
-	cancel()
-	require.NoError(t, <-done)
+	require.NoError(t, stop())
 
 	assert.True(t, f.NackBackoffApplied("a"))
 	assert.Empty(t, f.AckedIDs())

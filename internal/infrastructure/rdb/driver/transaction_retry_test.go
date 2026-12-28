@@ -124,7 +124,7 @@ func Test_txManager_Do(t *testing.T) {
 			assertCommitConflictWritesOnce(t, db)
 		})
 
-		t.Run("接続が 1 本でも、入れ子の Do は外側の tx を使い、並行する別の要求も成功する", nestedOnSingleConnection)
+		t.Run("接続が 1 本でも、入れ子の Do は外側の tx を使い、接続を待っていた別の要求も成功する", nestedOnSingleConnection)
 		t.Run("書いた後の文が serialization_failure なら、やり直した 1 回分だけが残る", writesOnceAfterConflict)
 		t.Run("入れ子の中で競合したら、内側だけをやり直さず、外側の tx 全体をやり直す", nestedConflictRetriesOuter)
 		t.Run("実際のデッドロックで取り消された側だけが tx 全体をやり直し、両方が確定する", deadlockVictimRetries)
@@ -467,7 +467,7 @@ func Test_txManager_Do(t *testing.T) {
 			}, 2*time.Second, 10*time.Millisecond)
 		})
 
-		t.Run("接続を待つ要求を取り消すと、接続が返る前に ErrCanceled を返し、fn を動かさない", canceledWhileWaitingForConnection)
+		t.Run("接続を待つ間に要求が取り消されたら、待つのをやめて ErrCanceled を返し、fn を動かさない", canceledWhileWaitingForConnection)
 		t.Run("終わった tx の中で得たものを使っても、文を送らず ErrTxDone を返す", handlesAfterEnd)
 		t.Run("fn の文が毎回 serialization_failure なら、設定した上限で止める", retriesUpToLimit)
 		t.Run("再試行を待つ間に取り消されたら、次の試行をせず元の失敗を返す", canceledWhileBackingOff)

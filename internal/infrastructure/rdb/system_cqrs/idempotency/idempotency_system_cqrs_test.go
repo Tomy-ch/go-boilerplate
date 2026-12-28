@@ -3,6 +3,7 @@ package idempotency
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -26,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // errHolderRollback は、ロック競合テストで保持側 tx を最後にロールバックさせるための sentinel です。
@@ -479,7 +482,22 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 		func(r testkit.StatementRecord) { sent = append(sent, r.Name) },
 		func(in *config.Loader) { in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0 })
 	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}
-	txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	var lent []*sql.Conn
+	lender := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	lender.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
+		conn, err := db.Conn(ctx)
+		if conn != nil {
+			lent = append(lent, conn)
+		}
+		return conn, err
+	}).AnyTimes()
+	// 返し忘れた接続が残ると、db を閉じる所で止まる。
+	t.Cleanup(func() {
+		for _, conn := range lent {
+			_ = conn.Close()
+		}
+	})
+	txm := driver.NewTransactionManager(lender, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	read := func(ctx context.Context) (session, error) {

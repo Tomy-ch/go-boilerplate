@@ -70,22 +70,28 @@ type endedQueries struct {
 	attrs []QueryAttrs
 }
 
-// borrowCounter は、refuse を有効にした後に、pool から借りた回数と、借りるのを 1 回だけ拒んだ回数を数えます。
+// borrowCounter は、refuse を有効にした後の、pool から借りようとした回数を数え、その 1 回目だけを拒みます。
 type borrowCounter struct {
 	refuse   atomic.Bool
 	borrowed atomic.Int32
 	refused  atomic.Int32
 }
 
-// connCounter は、Conn を呼ばれた回数を数えます。
-type connCounter struct {
+// lentConns は、Conn で貸した接続を覚えます。
+type lentConns struct {
 	DatabaseDriver
 
-	calls atomic.Int32
+	conns []*sql.Conn
 }
 
 // unsentError は、送る前に失敗したと分かるエラーです。
 type unsentError struct{ cause error }
+
+// expiringContext は、deadline を期限として答え、閉じた done を見て期限切れになる ctx です。
+type expiringContext struct {
+	deadline time.Time
+	done     chan struct{}
+}
 
 // endedContext は、終わったのに AfterFunc へまだ伝わっていない時点の要求の ctx です。
 type endedContext struct{}
@@ -94,6 +100,19 @@ func (endedContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 func (endedContext) Done() <-chan struct{}       { return nil }
 func (endedContext) Err() error                  { return context.DeadlineExceeded }
 func (endedContext) Value(any) any               { return nil }
+
+func (c expiringContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c expiringContext) Done() <-chan struct{}       { return c.done }
+func (expiringContext) Value(any) any                 { return nil }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
 
 func (c *borrowCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
 	return ctx
@@ -120,9 +139,12 @@ func (c *borrowCounter) prepare(context.Context, *pgx.Conn) (bool, error) {
 	return true, nil
 }
 
-func (c *connCounter) Conn(ctx context.Context) (*sql.Conn, error) {
-	c.calls.Add(1)
-	return c.DatabaseDriver.Conn(ctx)
+func (l *lentConns) Conn(ctx context.Context) (*sql.Conn, error) {
+	conn, err := l.DatabaseDriver.Conn(ctx)
+	if conn != nil {
+		l.conns = append(l.conns, conn)
+	}
+	return conn, err
 }
 
 func (e unsentError) Error() string     { return "unsent: " + e.cause.Error() }
@@ -495,7 +517,13 @@ func Test_txManager_doOnce(t *testing.T) {
 			db, err := openPool(poolCfg, dbCfg, config.NewDBConnectionConfig(cfg), counter)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
-			lender := &connCounter{DatabaseDriver: db}
+			lender := &lentConns{DatabaseDriver: db}
+			// 返し忘れた接続が残ると、db を閉じる所で止まる。
+			t.Cleanup(func() {
+				for _, conn := range lender.conns {
+					_ = conn.Close()
+				}
+			})
 			m := NewTransactionManager(lender, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -511,7 +539,8 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.NoError(t, err)
 			requireXactStatus(t, "committed", xid)
 			assert.Equal(t, 1, attempts)
-			assert.Equal(t, int32(1), lender.calls.Load())
+			assert.Len(t, lender.conns, 1)
+			assert.Zero(t, db.Stats().AcquiredConns())
 			assert.Equal(t, int32(1), counter.refused.Load())
 			assert.Equal(t, int32(2), counter.borrowed.Load())
 		})
@@ -546,14 +575,13 @@ func Test_txManager_doOnce(t *testing.T) {
 			r := newRelayedTx(t)
 			r.m.commitTimeout = time.Minute
 			held, release := r.hold(t, txpoc.CommandCommit)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
+			ctx := expiringContext{deadline: time.Now().Add(500 * time.Millisecond), done: make(chan struct{})}
 
 			var xid string
 			after(t, held, func() {
-				<-ctx.Done()
+				close(ctx.done)
 				// 期限に合わせて COMMIT を止める実装なら、応答より先に止まるだけの間を置く。
-				time.AfterFunc(200*time.Millisecond, release)
+				time.AfterFunc(max(time.Until(ctx.deadline), 0)+200*time.Millisecond, release)
 			})
 			err := r.bounded(t, func() error {
 				return r.m.doOnce(ctx, func(ctx context.Context) error {

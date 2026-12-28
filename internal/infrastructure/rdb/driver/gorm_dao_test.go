@@ -3,6 +3,7 @@ package driver_test
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"slices"
 	"sync"
@@ -137,8 +138,36 @@ func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loade
 
 	return daoEnv{
 		db: db,
-		m:  driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
+		m:  driver.NewTransactionManager(newLender(t, db), dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
 	}
+}
+
+// newLender は、Manager に貸した接続を覚え、返っていなければ試験を失敗させてから返します。残すと、db を閉じる所で止まります。
+func newLender(t *testing.T, db driver.DatabaseDriver) driver.DatabaseDriver {
+	t.Helper()
+
+	var (
+		mu    sync.Mutex
+		conns []*sql.Conn
+	)
+	lender := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	lender.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
+		conn, err := db.Conn(ctx)
+		if conn != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			conns = append(conns, conn)
+		}
+		return conn, err
+	}).AnyTimes()
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			assert.ErrorIs(t, conn.Close(), sql.ErrConnDone, "借りた接続が戻らなかった")
+		}
+	})
+	return lender
 }
 
 // restoreClaimConstraint は、古い DAO の文が名前で指す一意制約を、写した表でも元と同じ名前に戻します。
