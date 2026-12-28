@@ -73,8 +73,8 @@ func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 	if col == nil || sub == nil {
 		return true
 	}
-	if !slices.Contains(sub.steps, "Where") || sub.hasPart {
-		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無いか、空になり得る部品の関数を使っている")
+	if !slices.Contains(sub.steps, "Where") || sub.loose {
+		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無いか、そこに空になり得る部品の関数を使っている")
 	}
 	if len(sub.selected) != 1 || sub.selected[0].col == nil {
 		c.report(call.Args[0].Pos(), ruleScan, "代入する副問い合わせが、Select で列を 1 つだけ選んでいない")

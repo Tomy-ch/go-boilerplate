@@ -153,11 +153,11 @@ Two properties of the generated models matter to a write:
 or the DAO, which golangci-lint checks. On top of the forms the tool allows, code that uses the DAO follows these rules:
 
 - Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
-- Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
-  `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
-  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`, or write
+- Before `Create`, treat each column that has a database default in one of two ways: set it in the literal of the row, or leave
+  it out with the one `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
+  variable or a composite literal. For a slice of rows, to set such a column, write
   `rows := make([]*model.X, n)`, set every element at one place before the `Create` with such a literal
-  (`rows[i] = &model.X{...}`), and use `rows` nowhere else. The tool does not check that every element is set.
+  (`rows[i] = &model.X{...}`), and use `rows` nowhere else; otherwise leave them all out with `Omit`. The tool does not check that every element is set.
 - Give `Join` a condition, and do not `Join` before a write.
 - Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
   the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock
