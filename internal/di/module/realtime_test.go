@@ -2,9 +2,11 @@ package module
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"go-boilerplate/internal/di/server/hook"
 	"go-boilerplate/internal/infrastructure/dynamodbclient/testkit"
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
+	realtimeaws "go-boilerplate/internal/infrastructure/realtime/aws"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
@@ -972,6 +975,54 @@ func Test_provideRealtimeReprovisioner(t *testing.T) {
 
 			err := provideRealtimeReprovisioner(sub, keeper, "inst-1").Reprovision(t.Context())
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("lease を書き直す間に停止が始まったら、受信先を作るための接続を始めない", func(t *testing.T) {
+			t.Parallel()
+
+			var dials atomic.Int32
+			dialed := func() {}
+			clients, err := realtimeaws.NewClients(t.Context(), realtimeaws.ClientConfig{
+				Endpoint: "http://aws.test", Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s",
+				HTTPClient: &http.Client{Transport: &http.Transport{
+					DialContext: func(context.Context, string, string) (net.Conn, error) {
+						dials.Add(1)
+						dialed()
+
+						return nil, xerrors.New("dial refused")
+					},
+				}},
+			})
+			require.NoError(t, err)
+
+			keeper := mock_realtime.NewMockLeaseKeeper(gomock.NewController(t))
+			reprovision := func(ctx context.Context) error {
+				sub := realtimeaws.NewInstanceSubscription(
+					clients.SNS, clients.SQS,
+					realtimeaws.SubscriptionTarget{TopicARN: "arn:aws:sns:us-east-1:000000000000:topic", QueuePrefix: "realtime-test"},
+					realtimeaws.NewQueueAttributes(realtimeaws.QueueAttributesInput{}), observability.NewNoopTracerFactory(t),
+				)
+
+				return provideRealtimeReprovisioner(sub, keeper, "inst-1").Reprovision(ctx)
+			}
+
+			// 停止が始まっていなければ接続を始める。SDK の再試行を待たないよう、接続の中で取り消す。
+			running, stopRunning := context.WithCancel(t.Context())
+			defer stopRunning()
+			dialed = stopRunning
+			keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).Return(nil)
+			require.ErrorIs(t, reprovision(running), apperror.ErrCanceled)
+			require.Equal(t, int32(1), dials.Load())
+
+			stopping, stop := context.WithCancel(t.Context())
+			defer stop()
+			keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, rt.InstanceID) error {
+				stop()
+
+				return nil
+			})
+			require.ErrorIs(t, reprovision(stopping), apperror.ErrCanceled)
+			assert.Equal(t, int32(1), dials.Load())
 		})
 	})
 }
