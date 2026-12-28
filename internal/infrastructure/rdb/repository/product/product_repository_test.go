@@ -11,9 +11,9 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainproduct "go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -68,6 +68,27 @@ func insertProduct(
 		id, name, description, price, 10, nil, statusID, categoryID, publishedAt,
 	)
 	require.NoError(t, err)
+}
+
+// seededProductID は、seed の商品の ID を返します。
+// tx の中で挿入した商品では、外部キーの確認も状態とカテゴリの行をロックするので、ロックの検証に使えません。
+func seededProductID(ctx context.Context, t *testing.T, db driver.DBTX) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	require.NoError(t, db.QueryRow(ctx, "SELECT id FROM products ORDER BY id LIMIT 1").Scan(&id))
+	return id
+}
+
+// rowLockedTables は、この tx が行のロックを取った表の名前を返します。
+func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string {
+	t.Helper()
+	var tables []string
+	require.NoError(t, db.QueryRow(ctx, `
+		SELECT COALESCE(ARRAY_AGG(c.relname::text ORDER BY c.relname), '{}')
+		FROM pg_locks AS l
+		INNER JOIN pg_class AS c ON c.oid = l.relation
+		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'`).Scan(&tables))
+	return tables
 }
 
 // insertProductAt は、登録日時を明示して商品を挿入します。
@@ -429,8 +450,6 @@ func Test_repository_FindPublishedList(t *testing.T) {
 		t.Run("昇順・カーソル以降のページでもcode絞り込みが効く", func(t *testing.T) {
 			t.Parallel()
 
-			// code 条件は 4 本のクエリ（昇順／降順 × 先頭／カーソル以降）へ個別に書かれているため、
-			// 既定の降順・先頭ページだけを通しても残る 3 本の書き間違いを検出できない。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				bookID := "eeeeeeee-0000-4000-8000-0000000000c4"
@@ -1137,7 +1156,7 @@ func Test_rowToProduct(t *testing.T) {
 
 		t.Run("商品行(マスタ JOIN 込み)をドメインエンティティへ変換する", func(t *testing.T) {
 			t.Parallel()
-			row := gen.Products{
+			row := model.Product{
 				ID:                    id,
 				Name:                  "商品",
 				Description:           ptr.To("説明"),
@@ -1156,7 +1175,7 @@ func Test_rowToProduct(t *testing.T) {
 					domainproduct.ImageAttributes{ImagePath: "products/earphone.png", DisplaySort: 1},
 				),
 			}
-			got, err := rowToProduct(productRow{p: row, statusName: "在庫あり", categoryName: "電子機器"}, images)
+			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, images)
 			require.NoError(t, err)
 			assert.Equal(t, id, got.ID())
 			assert.Equal(t, "商品", got.Name())
@@ -1183,7 +1202,7 @@ func Test_rowToProduct(t *testing.T) {
 
 		t.Run("不変条件違反(価格が負数)はデータ不整合としてErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
-			row := gen.Products{
+			row := model.Product{
 				ID:          id,
 				Name:        "商品",
 				Price:       decimal.FromInt(-1),
@@ -1193,14 +1212,14 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: ptr.To(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{p: row, statusName: "在庫あり", categoryName: "電子機器"}, nil)
+			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 
 		t.Run("JOIN で解決したステータス名が空の場合はデータ不整合としてErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
-			row := gen.Products{
+			row := model.Product{
 				ID:          id,
 				Name:        "商品",
 				Price:       decimal.FromInt(1999),
@@ -1210,14 +1229,14 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: ptr.To(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{p: row, statusName: "", categoryName: "電子機器"}, nil)
+			got, err := rowToProduct(productRow{Product: row, StatusName: "", CategoryName: "電子機器"}, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 
 		t.Run("JOIN で解決したカテゴリ名が空の場合はデータ不整合としてErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
-			row := gen.Products{
+			row := model.Product{
 				ID:          id,
 				Name:        "商品",
 				Price:       decimal.FromInt(1999),
@@ -1227,14 +1246,14 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: ptr.To(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{p: row, statusName: "在庫あり", categoryName: ""}, nil)
+			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: ""}, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 
 		t.Run("バージョンが下限未満の行はエンティティ再構築の失敗としてErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
-			row := gen.Products{
+			row := model.Product{
 				ID:          id,
 				Name:        "商品",
 				Price:       decimal.FromInt(1999),
@@ -1245,7 +1264,7 @@ func Test_rowToProduct(t *testing.T) {
 				LockVersion: 0,
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{p: row, statusName: "在庫あり", categoryName: "電子機器"}, nil)
+			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			require.NotErrorIs(t, err, domainproduct.ErrInvalidVersion)
@@ -1316,6 +1335,25 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
+		t.Run("版と更新日時は DB の既定値になり、登録日時は渡した値になる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "create_defaults_id")
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, nil)))
+
+				var version int
+				var createdAt time.Time
+				var updatedNow bool
+				require.NoError(t, driver.New(ctx, testDB).
+					QueryRow(ctx, "SELECT lock_version, created_at, updated_at = NOW() FROM products WHERE id = $1", id).
+					Scan(&version, &createdAt, &updatedNow))
+				assert.Equal(t, 1, version)
+				assert.True(t, testCreatedAt.Equal(createdAt))
+				assert.True(t, updatedNow)
+			})
+		})
+
 		t.Run("published_at が nil・画像が空の場合、DB へ NULL と 0 件として登録される", func(t *testing.T) {
 			t.Parallel()
 
@@ -1382,7 +1420,6 @@ func Test_repository_Create(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			// db.CreateProduct が context.Canceled を返し、pgerror.NormalizeError が ErrCanceled へ正規化する。
 			err = repo.Create(ctx, entity)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
@@ -1681,6 +1718,7 @@ func Test_repository_Update(t *testing.T) {
 
 				version, err := repo.Update(ctx, stale)
 				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+				require.NotErrorIs(t, err, apperror.ErrNotFound)
 				assert.Equal(t, 0, version)
 
 				got, err := repo.FindByID(ctx, mustParse(t, conflictID))
@@ -1783,6 +1821,19 @@ func Test_repository_LockByID(t *testing.T) {
 				assert.Nil(t, got.PublishedAt())
 				assert.Equal(t, "在庫あり", got.Status().Name())
 				assert.Equal(t, "電子機器", got.Category().Name())
+			})
+		})
+
+		t.Run("商品の行だけをロックし、状態とカテゴリの行はロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := seededProductID(ctx, t, drv)
+
+				_, err := repo.LockByID(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"products"}, rowLockedTables(ctx, t, drv))
 			})
 		})
 
@@ -1953,6 +2004,31 @@ func Test_repository_LockByIDs(t *testing.T) {
 	)
 }
 
+func Test_repository_LockByIDs_rowLock(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("商品の行だけをロックし、状態とカテゴリの行はロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := seededProductID(ctx, t, drv)
+
+				_, err := repo.LockByIDs(ctx, []uuid.UUID{id})
+				require.NoError(t, err)
+				assert.Equal(t, []string{"products"}, rowLockedTables(ctx, t, drv))
+			})
+		})
+	})
+}
+
 func Test_repository_UpdateStock(t *testing.T) {
 	t.Parallel()
 
@@ -2054,6 +2130,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 
 				version, err := repo.UpdateStock(ctx, stale)
 				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+				require.NotErrorIs(t, err, apperror.ErrNotFound)
 				assert.Equal(t, 0, version)
 
 				got, err := repo.FindByID(ctx, mustParse(t, conflictID))
@@ -2203,53 +2280,6 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	assert.Equal(t, 3, got.Version(), "在庫更新のたびにバージョンが進む")
 }
 
-func Test_toProductRows(t *testing.T) {
-	t.Parallel()
-
-	newRow := func(t *testing.T, salt string) productRow {
-		t.Helper()
-		return productRow{
-			p: gen.Products{
-				ID:          uuidtestkit.NewTestFromSalt(t, salt),
-				Name:        "商品",
-				Description: ptr.To("説明"),
-				Price:       decimal.FromInt(1999),
-				Quantity:    100,
-				StatusID:    uuidtestkit.NewTestFromSalt(t, salt+"_status"),
-				CategoryID:  uuidtestkit.NewTestFromSalt(t, salt+"_category"),
-				LockVersion: 3,
-				CreatedAt:   testCreatedAt,
-			},
-			statusName:   "在庫あり",
-			categoryName: "電子機器",
-		}
-	}
-	identity := func(r productRow) productRow { return r }
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("行スライスを順序を保って共通の変換元へ揃える", func(t *testing.T) {
-			t.Parallel()
-
-			r1 := newRow(t, "rows_a")
-			r2 := newRow(t, "rows_b")
-
-			got := toProductRows([]productRow{r1, r2}, identity)
-
-			require.Len(t, got, 2)
-			assert.Equal(t, r1.p.ID, got[0].p.ID)
-			assert.Equal(t, r2.p.ID, got[1].p.ID)
-		})
-
-		t.Run("空スライスは空の列を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, toProductRows([]productRow{}, identity))
-		})
-	})
-}
-
 func Test_repository_Count(t *testing.T) {
 	t.Parallel()
 
@@ -2279,6 +2309,22 @@ func Test_repository_Count(t *testing.T) {
 
 				assert.Equal(t, before.Total+2, after.Total)
 				assert.Equal(t, before.Published+1, after.Published)
+			})
+		})
+
+		t.Run("商品が 1 件も無い場合、エラーにせず総数も公開数も 0 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTxE(func(ctx context.Context) error {
+				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE products CASCADE"); execErr != nil {
+					return execErr
+				}
+
+				got, err := repo.Count(ctx)
+				require.NoError(t, err)
+				assert.Zero(t, got)
+
+				return nil
 			})
 		})
 	})
@@ -2446,6 +2492,18 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			})
 		})
 
+		t.Run("limitが0の場合は空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertProbeSet(ctx, t, driver.New(ctx, testDB))
+
+				actual, err := repo.FindAllLowStock(ctx, 0)
+				require.NoError(t, err)
+				assert.Empty(t, actual)
+			})
+		})
+
 		t.Run("limitで取得件数が打ち切られる", func(t *testing.T) {
 			t.Parallel()
 
@@ -2472,6 +2530,17 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			actual, err := repo.FindAllLowStock(ctx, 10)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Nil(t, actual)
+		})
+
+		t.Run("limitが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				got, err := repo.FindAllLowStock(ctx, -1)
+
+				assert.Nil(t, got)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+			})
 		})
 
 		t.Run("不正な行(価格が負数)が含まれるとデータ不整合としてErrInternalを返す", func(t *testing.T) {
@@ -2515,7 +2584,7 @@ func Test_repository_FindByIDs(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	// ロックを取らないことは同一 tx では観測できないため、Test_findByIDsDoesNotWaitForRowLocks が担う。
+	// ロックを取らないことは、Test_findByIDsDoesNotWaitForRowLocks が検証する。
 	assertBatchProductFetchContract(
 		t, testDB, testkit.NewTestTransactionRunner(t),
 		"cccccccc-0000-4000-8002-", "FINDS", repo.FindByIDs,
