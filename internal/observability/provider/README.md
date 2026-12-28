@@ -35,7 +35,7 @@ Characteristics
 - Registers the W3C `TraceContext` + `Baggage` propagator via `otel.SetTextMapPropagator`
   (required for cross-service trace continuity)
 - Builds the OTLP `SpanExporter` (batch processor) only when `TracesEnabled()`; otherwise nothing is exported and no goroutine runs, while spans still carry valid IDs
-- Uses the SDK default sampler (`ParentBased(AlwaysSample)`); sampling is not currently env-configurable
+- Sets the sampler to `ParentBased(AlwaysSample)` in code, so `OTEL_TRACES_SAMPLER` does not change it
 - Lifecycle-agnostic: returns the concrete `*sdktrace.TracerProvider` (which exposes `Shutdown`)
   so the DI layer (`hook.RegisterObservabilityShutdownHooks`) owns the shutdown registration.
   This keeps this package free of any `di/lifecycle` dependency.

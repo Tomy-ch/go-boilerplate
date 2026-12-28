@@ -321,16 +321,15 @@ func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint strin
 }
 
 // TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
-// 採取の環境変数は、実行環境の値が span の状態を変えないよう各ケースで固定します。
 func TestObservabilityModule_SignalSwitches(t *testing.T) {
 	const (
 		samplerEnv = "OTEL_TRACES_SAMPLER"
-		alwaysOn   = "parentbased_always_on"
+		alwaysOff  = "always_off"
 	)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("全信号が無効なら何も送らず相関IDも付けない", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{},
@@ -341,7 +340,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("tracesだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/traces"},
@@ -352,7 +351,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics"},
@@ -363,7 +362,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("traces・metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics", "/v1/traces"},
@@ -374,7 +373,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs"},
@@ -385,7 +384,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("traces・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/traces"},
@@ -396,7 +395,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("metrics・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics"},
@@ -407,7 +406,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("全信号が有効なら3つのパスへ送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics", "/v1/traces"},
@@ -430,7 +429,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 		t.Run("ほかの信号の誤記で止めるときは、有効なtracesのProviderも登録しない", func(t *testing.T) {
 			receiver := testkit.NewOTLPReceiver(t)
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 			testkit.PreserveGlobalProviders(t)
 
 			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")

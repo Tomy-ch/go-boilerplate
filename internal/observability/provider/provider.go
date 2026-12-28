@@ -44,7 +44,7 @@ func NewResource(appCfg config.ApplicationConfig, bi system.BuildInfo) (*resourc
 
 // NewTracerProvider は TracerProvider と W3C 伝播器をグローバル登録し、構築した TracerProvider を返す。
 // TracesEnabled が偽でも span 自体は有効な TraceID / SpanID を持って生成され続け、止まるのは OTLP への
-// エクスポートのみ（log-trace 相関はこの経路でも成立する）。sampler は SDK 既定のままで env からは調整できない。
+// エクスポートのみ（log-trace 相関はこの経路でも成立する）。sampler は ParentBased(AlwaysSample) に固定し、OTEL_TRACES_SAMPLER では変わらない。
 func NewTracerProvider(
 	obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource,
 ) (*sdktrace.TracerProvider, error) {
@@ -52,7 +52,10 @@ func NewTracerProvider(
 		return nil, err
 	}
 
-	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
+	opts := []sdktrace.TracerProviderOption{
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())),
+	}
 
 	if obsCfg.TracesEnabled() {
 		exporter, err := newSpanExporter(context.Background(), obsCfg, epCfg)

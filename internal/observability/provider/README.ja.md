@@ -32,7 +32,7 @@ func NewTracerProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointC
 - W3C `TraceContext` + `Baggage` 伝播器を `otel.SetTextMapPropagator` で登録
   （サービス跨ぎのトレース継続に必須）
 - OTLP `SpanExporter`（batch processor）は `TracesEnabled()` のときのみ構築（無効時は何も送出せず goroutine も動かないが、span は有効な ID を持つ）
-- サンプラは SDK 既定（`ParentBased(AlwaysSample)`）。サンプリングは現状 env で設定不可
+- サンプラはコードで `ParentBased(AlwaysSample)` に設定するため、`OTEL_TRACES_SAMPLER` では変わらない
 - ライフサイクル非依存：`Shutdown` を公開する具象 `*sdktrace.TracerProvider` を返し、
   シャットダウン登録は di 層（`hook.RegisterObservabilityShutdownHooks`）が担う。これにより
   このパッケージは `di/lifecycle` への依存を持たない。

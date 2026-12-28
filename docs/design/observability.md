@@ -82,7 +82,7 @@ stateDiagram-v2
     end note
 ```
 
-- **Sampling** is the SDK default `ParentBased(AlwaysSample)`; it is **not** currently env-configurable.
+- **Sampling** is fixed in code to `ParentBased(AlwaysSample)`; no environment variable changes it, `OTEL_TRACES_SAMPLER` included.
 - **Propagation** is a composite of W3C `TraceContext` + `Baggage`, registered globally via `otel.SetTextMapPropagator` — required for cross-service trace continuity (HTTP inbound/outbound, worker `traceparent`).
 
 ---
