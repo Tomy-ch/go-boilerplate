@@ -275,7 +275,7 @@ func TestMockConfigForTest(t *testing.T) {
 			assert.PanicsWithValue(t, errTestStopped, func() {
 				MockConfigForTest(tb, func(in *Loader) { in.Security.CIDR = "invalid_cidr" })
 			})
-			assert.Contains(t, tb.message, "invalid_cidr")
+			assert.Contains(t, tb.message, "SECURITY_CIDR")
 		})
 	})
 }

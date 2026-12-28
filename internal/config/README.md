@@ -159,7 +159,7 @@ The following describes importance and expected impact in real-world operations.
     func New() (Config, error) {
         cfg, err := env.ParseAs[Loader]()
         if err != nil {
-            return Config{}, xerrors.Join(ErrFailedToParseConfig, err)
+            return Config{}, newParseConfigError(err)
         }
 
         if err := validateConfig(cfg); err != nil { // perform validation here
@@ -269,7 +269,7 @@ the boot-check CI (`entrypoint-boot-check`, which runs the actual binary through
 
 |File|Function|Why not unit-tested|
 |---|---|---|
-|`loader.go`|`Load`|The remaining branches are I/O failures on the **embedded** env file (`root.FS.ReadFile` / `godotenv.Parse` / `os.Setenv`). These effectively never fail at runtime and would need an injected failing FS / env to hit.|
+|`loader.go`|`Load`|The remaining branches return errors from loading the **embedded** env file (`root.FS.ReadFile` / `parseEnvFile` / `os.Setenv`). These effectively never fail at runtime and would need an injected failing FS / env to hit.|
 |`setup.go`|`SetUpConfig`|Composition-root glue called from `cmd/` (itself excluded from the coverage gate). Only the `Load()` error early-return is uncovered; startup is exercised by the boot-check CI.|
 
 > Do **not** add contrived failure-injection tests just to color these lines. If one of

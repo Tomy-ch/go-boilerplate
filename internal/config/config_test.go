@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -322,6 +323,35 @@ func TestNew(t *testing.T) {
 			require.ErrorContains(t, err, "APP_MODE")
 		})
 
+		t.Run("型へ変換できない値がある場合、環境変数の名前を返し、値は返さない", func(t *testing.T) {
+			setEnvVarsForTesting(t)
+			t.Setenv("DB_STATEMENT_TIMEOUT", "rejected-input")
+
+			actual, err := New()
+			assert.Zero(t, actual)
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.ErrorContains(t, err, `environment variable "DB_STATEMENT_TIMEOUT" is not a valid time.Duration`)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
+		})
+
+		t.Run("型の違い、未設定、空が同時にある場合、全部の環境変数の名前を返し、値は返さない", func(t *testing.T) {
+			setEnvVarsForTesting(t)
+			t.Setenv("SERVER_PORT", "rejected-input")
+			t.Setenv("DB_PORT", "rejected-input")
+			t.Setenv("OS_TZ", "")
+			require.NoError(t, os.Unsetenv("APP_MODE"))
+
+			_, err := New()
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.ErrorContains(t, err, `environment variable "SERVER_PORT" is not a valid int`)
+			require.ErrorContains(t, err, `environment variable "DB_PORT" is not a valid int`)
+			require.ErrorContains(t, err, `environment variable "OS_TZ" should not be empty`)
+			require.ErrorContains(t, err, `required environment variable "APP_MODE" is not set`)
+			require.NotErrorIs(t, err, errUnreadableEnv)
+			assert.NotContains(t, err.Error(), "rejected-input")
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
+		})
+
 		t.Run("バリデート結果がエラーの場合", func(t *testing.T) {
 			setEnvVarsForTesting(t)
 			t.Setenv("APP_MODE", "invalid_env")
@@ -338,6 +368,7 @@ func TestNew(t *testing.T) {
 			actual, err := New()
 			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
+			require.ErrorContains(t, err, "SECURITY_CIDR")
 		})
 
 		t.Run("OS_TZが空文字の場合、notEmptyでエラーになること", func(t *testing.T) {
@@ -1251,6 +1282,7 @@ func Test_parseCIDR(t *testing.T) {
 			actual, err := parseCIDR("invalid_cidr")
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "invalid_cidr")
 		})
 	})
 }

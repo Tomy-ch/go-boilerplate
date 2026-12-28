@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
-
-	"go-boilerplate/pkg/xerrors"
 )
 
 // exporterNone は、送出を明示的に無効化する exporter 値。
@@ -21,7 +19,7 @@ const exporterNone = "none"
 func New() (Config, error) {
 	cfg, err := env.ParseAs[Loader]()
 	if err != nil {
-		return Config{}, xerrors.Join(ErrFailedToParseConfig, err)
+		return Config{}, newParseConfigError(err)
 	}
 
 	if err := validateConfig(cfg); err != nil {
@@ -287,7 +285,7 @@ func validateSecurityConfig(secCfg securityEnv, appCfg applicationEnv) error {
 func parseCIDR(s string) (*net.IPNet, error) {
 	_, cidr, err := net.ParseCIDR(s)
 	if err != nil {
-		return nil, xerrors.Join(ErrFailedToParseCIDR, err)
+		return nil, ErrFailedToParseCIDR
 	}
 	return cidr, nil
 }
