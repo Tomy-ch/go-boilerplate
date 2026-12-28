@@ -157,7 +157,7 @@ func Test_registrar_Register(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrConflict)
 				var pgErr *pgconn.PgError
 				require.ErrorAs(t, err, &pgErr)
-				require.Equal(t, "user_identities_issuer_subject_unique", pgErr.ConstraintName)
+				assert.Equal(t, "user_identities_issuer_subject_unique", pgErr.ConstraintName)
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_registration")
 				require.NoError(t, err)
 
