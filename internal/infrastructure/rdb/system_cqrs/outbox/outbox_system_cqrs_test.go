@@ -26,6 +26,26 @@ import (
 // errRollbackForTest は、SKIP LOCKED 並行テストで保持側 tx を行を残さず終えるための sentinel です。
 var errRollbackForTest = xerrors.New("rollback tx for test")
 
+// outboxRow は、保存された 1 行の全部の列です。
+type outboxRow struct {
+	ID               int64
+	MessageID        uuid.UUID
+	AggregateType    string
+	AggregateID      string
+	EventType        string
+	Payload          string
+	Headers          string
+	Status           string
+	Attempts         int32
+	LastError        *string
+	CreatedAt        time.Time
+	PublishedAt      *time.Time
+	Channel          string
+	OrderingKey      *string
+	OrderingSequence *int64
+	NextAttemptAt    time.Time
+}
+
 func emitParams() outboxbndry.EmitParams {
 	return outboxbndry.EmitParams{
 		AggregateType: "Resource",
@@ -62,26 +82,6 @@ func canceledContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
-}
-
-// outboxRow は、保存された 1 行の全部の列です。
-type outboxRow struct {
-	ID               int64
-	MessageID        uuid.UUID
-	AggregateType    string
-	AggregateID      string
-	EventType        string
-	Payload          string
-	Headers          string
-	Status           string
-	Attempts         int32
-	LastError        *string
-	CreatedAt        time.Time
-	PublishedAt      *time.Time
-	Channel          string
-	OrderingKey      *string
-	OrderingSequence *int64
-	NextAttemptAt    time.Time
 }
 
 func (r outboxRow) pendingMessage() outboxbndry.PendingMessage {
