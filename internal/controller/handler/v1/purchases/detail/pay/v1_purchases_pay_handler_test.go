@@ -86,7 +86,7 @@ func Test_server_PatchPurchasesPay(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hp_user")
 			const purchaseCode = "hp-code"
@@ -120,7 +120,7 @@ func Test_server_PatchPurchasesPay(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PatchPurchasesPay(context.Background(), gen.PatchPurchasesPayRequestObject{
 				PurchaseCode: "hp-noauth",
@@ -133,7 +133,7 @@ func Test_server_PatchPurchasesPay(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().PayPurchase(gomock.Any(), gomock.Any()).
 				Return(purchaseuc.PayPurchaseView{}, apperror.ErrConflict)
@@ -150,7 +150,7 @@ func Test_server_PatchPurchasesPay(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
@@ -169,7 +169,7 @@ func Test_server_PatchPurchasesPay(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			view := payViewFixture(t)
 			view.Details[0].Quantity = math.MaxInt32 + 1

@@ -92,7 +92,7 @@ stateDiagram-v2
     end note
 ```
 
-> Branch → status mapping: **409 `ErrConflict`** = a concurrent/in-flight claim (lock timeout, `status='claimed'`, or a vanished record); **422 `ErrValidation`** = same key reused with a different request body; **replay** = same key + same fingerprint on a completed op (response restored, `businessFn` not called). `Run` returns `(T, replayed bool, error)`; on replay only the saved body `T` is restored, not the stored status code (the op is assumed single-success-status, e.g. 201).
+> Branch → status mapping: **409 `ErrConflict`** = a concurrent/in-flight claim (lock timeout, `status='claimed'`, or a vanished record); **422 `ErrValidation`** = same key reused with a different request; **replay** = same key + same fingerprint on a completed op (response restored, `businessFn` not called). `Run` returns `(T, replayed bool, error)`; on replay only the saved body `T` is restored, not the stored status code (the op is assumed single-success-status, e.g. 201).
 
 ### 2.3 TTL & GC
 
@@ -110,6 +110,12 @@ stateDiagram-v2
       DeleteExpired removes ≤ limit rows ordered by expires_at; the index keeps it cheap.
     end note
 ```
+
+### 2.4 External calls and `Replay[T]`
+
+With an `Idempotency-Key`, `businessFn` runs inside the transaction of `Run`. An external call made there holds that transaction and its row locks for as long as the response takes. Fetching the value before `Run` and passing it in avoids this.
+
+`Replay` reads the stored response of a completed key outside any transaction. An operation that waits on an external service before `Run` uses it so that a retry does not wait as well. A completed key with a different fingerprint returns 422. When the record is missing or not completed, `Replay` decides nothing, and the claim in `Run` makes the final decision.
 
 ---
 
@@ -220,7 +226,7 @@ flowchart LR
 
 | # | Required implementation | Location | Reference |
 | --- | --- | --- | --- |
-| ① | add `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` to the handler's `NewStrictHandler` middleware slice; take `idempotency.Deps` in `BindHandler` | `internal/controller/handler/<path>/*_handler.go` | the sample POST handler |
+| ① | add `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` to the handler's `NewStrictHandler` middleware slice, after the observability one (the last one is the outermost, so a rejected key opens no controller span); take `idempotency.Deps` in `BindHandler` | `internal/controller/handler/<path>/*_handler.go` | the sample POST handler |
 | ② | wrap the usecase call: `idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx) (T, error) { return s.uc.Create(...) })` | same handler method | its `Post<Resource>` method |
 | ③ (opt) | inject `Deps.Metrics` when an o11y backend exists; widen `Scope` (e.g. `subject:operationID`) in the middleware if per-endpoint isolation is wanted | DI / middleware | `NewDeps`, `WithRequest` |
 
@@ -238,13 +244,13 @@ Operational notes (no per-route config flags — these are coded constants):
 | --- | --- |
 | **Idempotency-Key** | Client-supplied request header (≤255 printable-ASCII chars) identifying one logical operation within a scope. |
 | **scope** | The namespace for key uniqueness = the authenticated principal (`authn.Subject()`). `UNIQUE(scope, key)` prevents cross-user collision / IDOR. Every `Store` call requires it. |
-| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`. Detects the same key reused with a different body (→ 422). Computed fail-closed by the middleware. |
+| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`. Detects the same key reused with a different request (→ 422). Computed fail-closed by the middleware. |
 | **Claim** | `INSERT ... ON CONFLICT DO NOTHING` under `SET LOCAL lock_timeout='3s'`. Returns `claimed=true` (new), `false` (exists), or `ErrLockTimeout`. Runs inside the business tx. |
 | **claimed / completed** | The two `status` values. `claimed` = reserved, result not yet saved; `completed` = `businessFn` succeeded and the response is stored. |
 | **Complete** | `UPDATE claimed→completed` saving `response_status` + `response_payload` (JSON of `T`), in the same tx. |
 | **replay** | Returning the stored response for a same-`(scope,key,fingerprint)` completed op; `businessFn` is not run. `Run` returns `replayed=true`. Counter `IncHit`. |
 | **409 `ErrConflict`** | A concurrent / in-flight claim — lock timeout, `status='claimed'`, or a record that vanished after a claim collision. Client should retry later. Counter `IncConflict`. |
-| **422 `ErrValidation`** | Same key reused with a different request body (fingerprint mismatch). Client bug. Counter `IncFingerprintMismatch`. |
+| **422 `ErrValidation`** | Same key reused with a different request (fingerprint mismatch). Client bug. Counter `IncFingerprintMismatch`. |
 | **ErrLockTimeout** | Boundary sentinel from `Claim` when the row lock is unavailable after 3s; the usecase maps it to 409. |
 | **Run[T]** | The orchestrator. `Run(ctx, deps, successStatus, businessFn) (T, bool, error)`. No key in ctx (or empty scope) → `businessFn` runs directly. |
 | **Deps** | Injected bundle for `Run`: `Txm` (`tx.Manager`), `Store`, `Clock`, optional `Metrics` (nil = no-op). |

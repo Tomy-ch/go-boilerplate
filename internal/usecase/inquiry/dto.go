@@ -29,8 +29,6 @@ type HistoryParams struct {
 type IssueStreamTicketParams struct {
 	// UserID は、認証済みの内部ユーザー ID です。
 	UserID uuid.UUID
-	// Subject は、Realtime Delivery へ渡す principal 識別子です。
-	Subject string
 }
 
 // ListInquiriesParams は、運営の一覧取得の入力 DTO です。

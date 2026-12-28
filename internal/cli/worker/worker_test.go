@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -40,7 +41,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := runWorker(ctx, "w", testGrace, start, stop)
+			err := runWorker(ctx, "w", stopgrace.New(testGrace), start, stop)
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load())
@@ -70,7 +71,7 @@ func Test_runWorker(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "trace"))
 				time.AfterFunc(2*testGrace, cancel) // grace より長く動いた後の停止
 
-				require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
+				require.NoError(t, runWorker(ctx, "w", stopgrace.New(testGrace), start, stop))
 
 				require.NoError(t, stopErr)
 				assert.True(t, hasDeadline)
@@ -91,7 +92,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
+			require.NoError(t, runWorker(ctx, "w", stopgrace.New(testGrace), start, stop))
 		})
 	})
 
@@ -112,7 +113,7 @@ func Test_runWorker(t *testing.T) {
 				return nil
 			}
 
-			err := runWorker(context.Background(), "w", testGrace, start, stop)
+			err := runWorker(context.Background(), "w", stopgrace.New(testGrace), start, stop)
 
 			require.ErrorIs(t, err, wantErr)
 			assert.True(t, stopped.Load())
@@ -133,7 +134,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := runWorker(ctx, "w", testGrace, start, stop)
+			err := runWorker(ctx, "w", stopgrace.New(testGrace), start, stop)
 
 			require.ErrorIs(t, err, wantErr)
 		})
@@ -150,7 +151,7 @@ func Test_runWorker(t *testing.T) {
 				cancel()
 				began := time.Now()
 
-				err := runWorker(ctx, "w", testGrace, start, stop)
+				err := runWorker(ctx, "w", stopgrace.New(testGrace), start, stop)
 
 				require.ErrorIs(t, err, errResultTimeout)
 				require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -172,7 +173,7 @@ func Test_runWorker(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 
-				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
+				require.ErrorIs(t, runWorker(ctx, "w", stopgrace.New(testGrace), start, stop), wantErr)
 			})
 		})
 
@@ -190,9 +191,56 @@ func Test_runWorker(t *testing.T) {
 				cancel()
 				began := time.Now()
 
-				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
+				require.ErrorIs(t, runWorker(ctx, "w", stopgrace.New(testGrace), start, stop), wantErr)
 
 				assert.Equal(t, testGrace/4, time.Since(began))
+			})
+		})
+
+		t.Run("起動の失敗で始まった猶予の期限を、停止処理が引き継ぐ", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				startErr := xerrors.New("start failed")
+				grace := stopgrace.New(testGrace)
+				failedAt := time.Now()
+				var deadline time.Time
+				start := func(context.Context, string) <-chan error {
+					grace.Fail(startErr)
+					time.Sleep(testGrace / 3)
+					done := make(chan error, 1)
+					done <- startErr
+					return done
+				}
+				stop := func(ctx context.Context) error {
+					deadline, _ = ctx.Deadline()
+					return nil
+				}
+
+				require.ErrorIs(t, runWorker(t.Context(), "w", grace, start, stop), startErr)
+
+				assert.Equal(t, failedAt.Add(testGrace), deadline)
+			})
+		})
+
+		t.Run("engine が自走停止したときは、その時点から猶予を数える", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				wantErr := xerrors.New("fatal")
+				want := time.Now().Add(time.Hour + testGrace)
+				var deadline time.Time
+				done := make(chan error, 1)
+				start := func(context.Context, string) <-chan error {
+					time.AfterFunc(time.Hour, func() { done <- wantErr })
+					return done
+				}
+				stop := func(ctx context.Context) error {
+					deadline, _ = ctx.Deadline()
+					return nil
+				}
+
+				require.ErrorIs(t, runWorker(t.Context(), "w", stopgrace.New(testGrace), start, stop), wantErr)
+
+				assert.Equal(t, want, deadline)
 			})
 		})
 
@@ -209,7 +257,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			err := runWorker(ctx, "w", testGrace, start, stop)
+			err := runWorker(ctx, "w", stopgrace.New(testGrace), start, stop)
 
 			require.ErrorIs(t, err, wantErr)
 			require.NotErrorIs(t, err, stopErr)
@@ -278,7 +326,11 @@ func TestRunWorkerWith(t *testing.T) {
 			done := make(chan error, 1)
 			var stopped atomic.Bool
 			start := func(context.Context, string) <-chan error { return done }
-			stop := func(context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
+			grace := stopgrace.New(testGrace)
+			want := grace.Begin()
+			stop := func(ctx context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
+				deadline, _ := ctx.Deadline()
+				assert.Equal(t, want, deadline)
 				stopped.Store(true)
 				done <- nil // drain 完了で engine が結果を書く
 				return nil
@@ -288,7 +340,7 @@ func TestRunWorkerWith(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := RunWorkerWith(ctx, "w", testGrace, provide)
+			err := RunWorkerWith(ctx, "w", grace, provide)
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load(), "provide 由来の停止処理が呼ばれること")

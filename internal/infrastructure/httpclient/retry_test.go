@@ -120,6 +120,11 @@ func TestRetryableOutcome(t *testing.T) {
 			t.Parallel()
 			assert.False(t, RetryableOutcome(nil, errResponseTooLarge))
 		})
+
+		t.Run("接続先の拒否(ErrDestinationBlocked=ErrUnavailable内包)は対象外", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, RetryableOutcome(nil, xerrors.Wrap(ErrDestinationBlocked, "dial error")))
+		})
 	})
 }
 

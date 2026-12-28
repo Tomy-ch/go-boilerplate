@@ -74,6 +74,18 @@ func (s *StreamTicketStore) Invalidate(_ context.Context, revocation rt.TicketRe
 	return nil
 }
 
+// RevokedUntil は、失効の記録の RevokedUntil を返します。記録が無ければ ok=false です。
+func (s *StreamTicketStore) RevokedUntil(
+	_ context.Context, subject string, destination rt.StreamID,
+) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	revocation, ok := s.revocations[revocationKey{subject: subject, destination: destination}]
+
+	return revocation.RevokedUntil, ok, nil
+}
+
 // Len は、保持している ticket の件数を返します。
 func (s *StreamTicketStore) Len() int {
 	s.mu.Lock()

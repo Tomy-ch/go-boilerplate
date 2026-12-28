@@ -23,11 +23,12 @@ backoff を持たない relay の安全弁だった——失敗した行は次�
 することは決してなかった。[ADR-0111] がその帰結を記録している: 数十秒の downstream 障害が pending の
 backlog 全体を `dead` へ追いやり、回復は operator が全行を手で replay することになる。
 
-realtime 配送 channel（[ADR-0072]）は、その帰結を不便から correctness の問題に変える。その順序規則は
-まだ append されていない最初の sequence で stream を止める。一時的な障害がその先頭行を dead にできる
-なら、1 分の substrate の不調が operator の介入まで全 active stream を止める。さらにこの channel には
-message ごとの恒久失敗がそもそも無い——payload は行を書く前に検証され、substrate は append を受け付ける
-か全員に対して到達不能かのどちらかである——ので、回数基準の規則がそこで発火するのは一時的な失敗に
+realtime 配送 channel（[ADR-0072]）は、その帰結を不便から correctness の問題に変える。その
+順序規則はまだ append されていない最初の sequence で stream を止める。一時的な障害がその先頭行を
+dead にできるなら、1 分の substrate の不調が operator の介入まで全 active stream を止める。
+さらにこの channel では、message ごとの恒久失敗は運用で起きるものではなく不具合である——payload は
+機能の側が検証済みの値から組み立て、substrate は append を受け付けるか全員に対して
+到達不能かのどちらかである——ので、回数基準の規則がそこで発火するのは、実際には一時的な失敗に
 対してだけになる。
 
 ## 決定
@@ -35,10 +36,14 @@ message ごとの恒久失敗がそもそも無い——payload は行を書く�
 **行が `dead` になるのは失敗が恒久的だからであり、頻繁に失敗したからではない。**
 
 - publisher は `apperror` の sentinel（[ADR-0047]、[ADR-0048]）で分類した error を返す: retry しても
-  変わらない失敗は `ErrPermanent`、変わり得る失敗は `ErrRetryable`。HTTP publisher は outbound client の
-  既存の判定（[ADR-0024]）から class を導く: retry 不可の応答（429 以外の 4xx）は permanent、5xx / 429 /
-  transport 失敗は retryable。realtime publisher は到達不能な substrate を retryable として報告する。
-  payload 検証は emit 前に行うので、permanent class を持たない。
+  変わらない失敗は `ErrPermanent`、変わり得る失敗は `ErrRetryable`。HTTP publisher は outbound
+  client の既存の判定（[ADR-0024]）から class を導く: retry 不可の応答（429 以外の 4xx、追従しない
+  リダイレクト、上限を超えた本文）は permanent、5xx / 429 / transport 失敗は retryable。client の
+  判定とあえて変えるものが 1 つある。egress ガードが拒否した宛先（[ADR-0025]）は、1 回の送信の中では
+  retry しないが、ここでは retryable とする。DNS の答えや設定は、行に触らずに直せるからである。
+  realtime publisher は到達不能な substrate を retryable として報告する。イベントは append の前に
+  検証し、permanent になるのは不具合だけである: 読めない・不正な・大きすぎるイベント、行と異なる
+  `eventId`、同じ sequence に既にある別のイベント、組み立てられない wakeup。
 - **permanent → 即座に `MarkDead`。** `last_error` に理由を記録し、`outbox.dead` を増やし、warning を
   log する。dead 行は operator が `outbox-relay replay [--message-id=<uuid>]` を実行するまで終端で
   ある——これまでどおり。
@@ -65,19 +70,18 @@ pending 行の timestamp である。
 - downstream の障害が費やすのは latency であって dead な backlog ではない。行は待ち、間隔を広げながら
   retry し、receiver が戻れば流れる。relay はもはや一時的な失敗を incident に変える部品ではない。
 - 恒久失敗は、何も足さない同じ試行を 10 回重ねた後ではなく、最初の発生で理由付きの dead になる。
-- realtime channel の head-of-line 規則を安全に保てる。stream が止まるのは、この channel が生まない
-  恒久失敗か、自然に解消する障害のときだけである。
+- realtime channel の head-of-line 規則を安全に保てる。stream が止まるのは、この channel では
+  不具合にあたる恒久失敗か、自然に解消する障害のときだけである。
 - relay が使う分類は codebase の他の部分が既に話しているものであり、新しい error 分類法を持ち込まない。
 
 ### ネガティブな影響
 
 - 誰も分類しなかった恒久失敗——永遠に `500` を返す receiver、transport error として現れる bug——は
-  backoff 上限で無期限に retry する。自動で終端させるものは無く、lag SLI とその alert だけが守りで
-  あり、それは監視されなければならない。realtime channel で stream の先頭が詰まる経路はこれだけである
-  ——この channel には permanent class がそもそも無いため、その行は決して `dead` にならず、
-  `outbox-relay replay` は適用されない。復旧は誤分類の原因を直して deploy することであり、行を `dead` へ
-  強制する operator command は意図的に提供しない。それは sequence を飛ばす手段になり、[ADR-0072] が
-  禁じているからである。
+  backoff 上限で無期限に retry する。自動で終端させるものは無く、lag SLI とその alert だけが
+  守りであり、それは監視されなければならない。realtime channel では、そのような行は `dead`
+  にならないまま stream を止めるので、`outbox-relay replay` は適用されない。復旧は誤分類の原因を
+  直して deploy することであり、行を `dead` へ強制する operator command は意図的に提供しない。それは
+  sequence を飛ばす手段になり、[ADR-0072] が禁じているからである。
 - `next_attempt_at` 列と claim 述語の変更は schema migration と index の変更であり、設定の切り替え
   ではない。
 - backoff の parameter（初期間隔、上限、jitter）は code 上の固定値である。違う値が欲しい deployment は
@@ -112,8 +116,7 @@ realtime channel の順序規則の下では、短い障害で全 active stream 
 
 ## 備考
 
-- 設計正本: `docs/design/outbox.md`——その状態遷移図と用語集はまだ以前の回数基準の規則を記述しており、
-  実装と一緒に書き換える（決定の節を参照）。それまでは本 ADR が分類規則の唯一の記述である。
+- 設計正本: `docs/design/outbox.md`。
 - 本決定は [ADR-0111] の hardening blueprint の項 3（`next_attempt_at` による message ごとの backoff）
   を単独で採択する——運用エビデンスによってではなく、realtime channel が回数基準の dead を許容できない
   からである。blueprint の他の項はその ADR が述べるとおり延期のまま。
@@ -122,6 +125,7 @@ realtime channel の順序規則の下では、短い障害で全 active stream 
   [ADR-0059]（retention GC）、[ADR-0072]（dead な先頭行が stream を止める理由）。
 
 [ADR-0024]: 0024-outbound-http-resilience.ja.md
+[ADR-0025]: 0025-egress-ssrf-guard.ja.md
 [ADR-0047]: 0047-apperror-protocol-agnostic-errors.ja.md
 [ADR-0048]: 0048-error-metadata-code-message-details.ja.md
 [ADR-0055]: 0055-at-least-once-outbox-poll.ja.md

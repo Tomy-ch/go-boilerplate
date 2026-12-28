@@ -24,7 +24,7 @@ transactional outbox は **dual-write 異常の排除** のために存在しま
 | **Engine**（`controller/outbox/relay.go`） | controller | poll ループの統括: 周期・sleep/backoff・ctx 完了での drain・span | claim/publish/mark の業務（usecase へ委譲） |
 | **outbox-gc job**（`controller/job/outboxgc`） | controller | 外部スケジューラ向けの one-shot GC 入口 | ループ自体（daemon ではなく cron） |
 | **httpPublisher**（`infrastructure/publisher`） | infrastructure | `Publisher` の HTTP 実装: POST + `Idempotency-Key` + 非標準 client profile | retry（poll ループが retry 本体） |
-| **realtime publisher**（`infrastructure/realtime`） | infrastructure | `realtime` チャネル向けの `Publisher` 実装: EventLog への append（`eventId` で冪等）→ SNS への wakeup publish。sequence の衝突なら恒久、基盤の障害なら一時と分類する（[Realtime Delivery](realtime-delivery.ja.md)） | retry・Streamer |
+| **realtime publisher**（`infrastructure/realtime`） | infrastructure | `realtime` チャネル向けの `Publisher` 実装: EventLog への append（`eventId` で冪等）→ SNS への wakeup publish。読めない・不正な・大きすぎるイベント、`eventId` の不一致、sequence の衝突、組み立てられない wakeup なら恒久、基盤の障害なら一時と分類する（[Realtime Delivery](realtime-delivery.ja.md)） | retry・Streamer |
 | **outbox store**（`infrastructure/rdb/system_cqrs/outbox`） | infrastructure | sqlc gen + `pgerror.NormalizeError` 上の `Store` 実装 | 業務判断 |
 | **DI / cli / cmd** | di / cli / cmd(main) | relay プロセスの合成 / サブコマンド / ライフサイクル | 業務ロジック |
 | **OutboxConfig** | config | relay チューニング（`OUTBOX_*`） | broker/endpoint の内部 |
@@ -32,8 +32,8 @@ transactional outbox は **dual-write 異常の排除** のために存在しま
 設計上の不変条件:
 
 - **dual-write 回避**: `Emit` はドメイン変更と同じ `tx.Manager.Do` の **中で** 呼ばれるため、業務 tx が巻き戻れば outbox 行も破棄される — lost も phantom も起きない。
-- **at-least-once / retry-by-poll**: publish 失敗は巻き戻さない。行は `pending` のまま `next_attempt_at` が先へ進み、*その時刻以降の poll が retry 本体*。よって transport 層 retry は二重化を避けるため無効（`MaxAttempts=1`、D10）。
-- **dead は回数でなく種別で決まる**: 行が `dead` になるのは publisher が失敗を恒久的と分類したときだけ（[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）。一時失敗は上限 60 秒の指数バックオフで再試行し続け、dead にはならない。下流障害の代償は遅延であって、手作業で replay する滞留ではない。
+- **at-least-once / retry-by-poll**: publish 失敗は巻き戻さない。恒久失敗でなければ、行は `pending` のまま `next_attempt_at` が先へ進み、*その時刻以降の poll が retry 本体*。よって transport 層 retry は二重化を避けるため無効（`MaxAttempts=1`、D10）。
+- **dead は回数でなく種別で決まる**: 行が `dead` になるのは publisher が失敗を恒久的と分類したときだけ（[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）。一時失敗は上限 60 秒の指数バックオフで再試行し続け、dead にはならない。下流障害の代償は遅延であって、手作業で replay する滞留ではない。egress ガードが拒否した宛先も、ここでは一時失敗とする。DNS の答えや設定は、行に触らずに直せるからである。そのため宛先が直るまで行は待ち続け、`outbox.lag_seconds` で気づく。
 - **チャネル隔離**: 各行は `delivery_channel` を持ち、relay プロセスはちょうど 1 チャネルを捌く。claim も失敗時の進行もチャネルをまたがないため、あるチャネルの停止が別のチャネルを止めない。
 - **ストリーム内の順序**: 行は `ordering_key`（ストリーム）と `ordering_sequence`（位置）を持てる。claim 述語は同一キーの先行 sequence が未 publish の間その行を選ばないため、consumer から見える範囲は穴の無い連続 prefix になる（[ADR-0072](../adr/0072-postgres-state-dynamodb-eventlog.md)）。順序キーを持たない行は影響を受けない。
 - **多インスタンス安全**: `ClaimPending` は `FOR UPDATE SKIP LOCKED` を用い、claim→publish→mark 全体を 1 tx で回すため、行ロックは送出が確定するまで保持される — 2 つの relay が同一行を publish しない。
@@ -88,7 +88,8 @@ stateDiagram-v2
       バッチごとに繰り返し続ける。
     end note
     note right of Batch
-      publish 失敗は tx を巻き戻さない（行は次 poll 用に保持）。
+      publish 失敗は tx を巻き戻さない（行は後の poll 用に保持、
+      恒久失敗なら dead）。
       DB / mark 失敗のみ巻き戻し、ループエラーとして返す。
     end note
 ```
@@ -199,7 +200,7 @@ sequenceDiagram
             U->>S: MarkPublished(id)
         else 非 2xx / transport 失敗
             R-->>P: error (apperror)
-            U->>S: MarkFailed(id, err, nextAttemptAt)
+            U->>S: MarkFailed(id, err, nextAttemptAt)  // 恒久的な失敗ではバックオフしない
             opt 失敗が恒久的
                 U->>S: MarkDead(id)
             end
@@ -248,7 +249,7 @@ flowchart LR
 | ④ | `ENDPOINT_OUTBOX`（必須。空/不正 URL は relay が起動拒否）+ 任意の `OUTBOX_POLL_INTERVAL` / `OUTBOX_ERROR_BACKOFF` / `OUTBOX_BATCH_SIZE` | `env/` & IaC | `OutboxConfig` 既定値 |
 | ⑤ | `cmd outbox-relay --channel=<channel>` を常駐プロセスとして、使用する配送チャネルごとに 1 つ起動（SIGTERM まで常駐・stop で drain） | デプロイ / IaC | `cmd/outbox_relay.go` |
 | ⑥ | `cmd job outbox-gc [--batch-size=N]` をスケジュール（k8s CronJob / cron）し retention 超過の `published` 行を剪定 | スケジューラ | `controller/job/outboxgc` |
-| ⑦ | `outbox.dead`・チャネル別の `outbox.lag_seconds`（旧来の試行回数の歯止めを置き換える経過時間 alert。[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）・`outbox.blocked_streams` で alert し `outbox-relay replay [--message-id=<uuid>]` で回復 | runbook | `cmd outbox-relay replay` |
+| ⑦ | `outbox.dead`・チャネル別の `outbox.lag_seconds`（旧来の試行回数の歯止めを置き換える経過時間 alert。[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）・`outbox.blocked_streams` で alert し `outbox-relay replay [--message-id=<uuid>]` で `dead` 行を回復。egress ガードが拒否した宛先など、`pending` 行の滞留に replay は要らない。DNS の答えか設定を直せば、次の試行で配送される | runbook | `cmd outbox-relay replay` |
 
 > relay・GC・replay は共有 infra 結線を再利用し、非標準 HTTP publisher profile を持つのは常駐 relay プロセスだけ。GC job は main server の job group に在るため `cmd job outbox-gc` は同一バイナリから使える — 単独では走らない。
 
@@ -282,8 +283,8 @@ flowchart LR
 | **relay** | 非同期側の半身: pending 行を claim・publish・mark する常駐 `Engine` poll ループ（`controller/outbox` + `usecase/outbox/relay.go`）。 |
 | **Store** | outbox テーブルの永続化ポート（`usecase/boundary/outbox`）。`infrastructure/rdb/system_cqrs/outbox` で sqlc gen 上に実装。 |
 | **Publisher** | 送出ポート（`usecase/boundary/publisher`）。HTTP 実装が `ENDPOINT_OUTBOX` へ POST する。 |
-| **status** | 行のライフサイクル列 — 厳密に `pending` / `published` / `dead`（CHECK 制約）。`failed` という status は無く、publish 失敗は `pending` のまま。 |
-| **attempts / last_error** | publish 試行回数と直近失敗理由。`MarkFailed` が両方を進める。`attempts` は診断のためだけに残り、何かの判定基準ではない。 |
+| **status** | 行のライフサイクル列 — 厳密に `pending` / `published` / `dead`（CHECK 制約）。`failed` という status は無く、一時的な理由で失敗した publish は `pending` のまま。 |
+| **attempts / last_error** | publish 試行回数と直近失敗理由。`MarkFailed` が両方を進める。`attempts` は次のバックオフの長さを決め、診断のためにも残る。行を `dead` にする判定には使わない。 |
 | **next_attempt_at** | その行を再び claim してよくなる時刻。一時失敗のたびに、上限 60 秒の指数バックオフ + full jitter だけ先へ進む。claim 述語は時刻の来ていない行を単に選ばないので、バックオフ中の行はロックもされない。 |
 | **delivery channel** | 行を配送するレーン（`delivery_channel`、`NOT NULL`・既定値なし — `http` / `realtime`）。relay プロセスはちょうど 1 チャネルを捌き、チャネル間で何も共有しない。 |
 | **ordering key / ordering sequence** | 行が属するストリームと、その中の位置（順序を持たないチャネルではいずれも `NULL`）。 |
@@ -295,7 +296,7 @@ flowchart LR
 | **message_id** | 行ごとの安定 UUID（INSERT 時採番）。受信側 dedup 用に HTTP `Idempotency-Key` として伝搬。 |
 | **traceparent** | W3C trace context。emit 時に `headers` へ capture し publisher が再生するため、受信側が起点 trace に繋がる。 |
 | **FOR UPDATE SKIP LOCKED** | 多インスタンス relay を安全にする claim 機構 — ロック中の行は保持 tx が確定するまで他インスタンスがスキップする。 |
-| **retry-by-poll** | relay の at-least-once 機構: publish 失敗は `pending` のまま残し、`next_attempt_at` 以降の最初の poll で再送する。二重化回避のため transport retry は無効（`MaxAttempts=1`、D10）。 |
+| **retry-by-poll** | relay の at-least-once 機構: 一時的な publish 失敗は `pending` のまま残し、`next_attempt_at` 以降の最初の poll で再送する。二重化回避のため transport retry は無効（`MaxAttempts=1`、D10）。 |
 | **PollInterval / ErrorBackoff** | 進捗なし poll の後の待機（`OUTBOX_POLL_INTERVAL = 1s`）/ DB レベルの `RelayBatch` エラー後の待機（`OUTBOX_ERROR_BACKOFF = 5s`）。満杯だが publish 0 件のバッチは必ず待機させる。 |
 | **BatchSize** | 1 poll で claim する行数（`OUTBOX_BATCH_SIZE = 100`。≤ 0 なら `DefaultBatchSize = 100` へ clamp）。 |
 | **outbox.lag_seconds / outbox.dead / outbox.blocked_streams** | サブシステム固有 SLI（meter `<module>/outbox`（`<module>` は Go のモジュール名）、いずれも `channel` 属性を持つ）: 最古 pending 行の経過秒数 / dead 化した行数 / 先頭が dead で停止しているストリーム数。publish の latency/error は `httpclient` downstream=`outbox` 計装が賄う。 |

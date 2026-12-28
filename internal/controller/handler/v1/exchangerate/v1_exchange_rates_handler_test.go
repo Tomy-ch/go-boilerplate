@@ -25,7 +25,7 @@ const targetPath = "/v1/exchange-rates"
 func newServer(t *testing.T) (*server, *mock_exchangerate.MockUsecase) {
 	t.Helper()
 	mockUC := mock_exchangerate.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 func TestBindHandler(t *testing.T) {

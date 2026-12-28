@@ -29,7 +29,7 @@ const targetPath = "/v1/purchases/shippable"
 func newServer(t *testing.T) (*server, *mock_purchase.MockUsecase) {
 	t.Helper()
 	mockUC := mock_purchase.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 // authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。

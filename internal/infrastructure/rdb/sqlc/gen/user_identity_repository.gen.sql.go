@@ -58,39 +58,6 @@ func (q *Queries) CreateUserIdentity(ctx context.Context, arg *CreateUserIdentit
 	return err
 }
 
-const findSubjectsByUserID = `-- name: FindSubjectsByUserID :many
-SELECT DISTINCT ui.subject
-FROM user_identities AS ui
-WHERE ui.user_id = $1
-ORDER BY ui.subject
-`
-
-// === source: database/dml/repository/user_identity/find_subjects_by_user_id.sql ===
-//
-//	SELECT DISTINCT ui.subject
-//	FROM user_identities AS ui
-//	WHERE ui.user_id = $1
-//	ORDER BY ui.subject
-func (q *Queries) FindSubjectsByUserID(ctx context.Context, userIDParam uuid.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, findSubjectsByUserID, userIDParam)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var subject string
-		if err := rows.Scan(&subject); err != nil {
-			return nil, err
-		}
-		items = append(items, subject)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const resolveUserByIdentity = `-- name: ResolveUserByIdentity :one
 SELECT
     u.id,

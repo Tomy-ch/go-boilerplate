@@ -45,7 +45,7 @@ func newServer(t *testing.T) (*server, *mock_couponuc.MockUsecase) {
 	t.Helper()
 	uc := mock_couponuc.NewMockUsecase(gomock.NewController(t))
 
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}, uc
+	return &server{uc: uc}, uc
 }
 
 // newCouponView は、カテゴリ限定の定率クーポンのビューを組み立てます。

@@ -71,6 +71,7 @@ store, not a call-expectation script.
 - `Find(ctx, hash, destination, asOf)` — returns `ok=false` for an unknown hash, for one bound to
   another destination, for one that has reached `ExpiresAt`, and for one issued up to its pair's `RevokedUntil`. Expiry is decided here rather than by a sweep, which is the same split the real store
   makes.
+- `RevokedUntil(ctx, subject, destination)` — returns the recorded cutoff of that pair, or `ok=false`.
 - `Invalidate(ctx, revocation)` — records the revocation, so a ticket saved afterwards is refused too.
   An older revocation leaves the record as it is.
 - `Len()` — how many tickets are held. Invalidation does not change it.

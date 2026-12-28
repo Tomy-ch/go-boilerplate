@@ -19,6 +19,7 @@ Adapters that implement the stream-ticket seam (`internal/usecase/boundary/realt
 | `Save` | `PutItem` — a second save of the same hash overwrites; an empty hash is `ErrInvalidArgument` |
 | `Find(hash, destination, asOf)` | `GetItem` with `ConsistentRead` for the ticket, then a second one for the revocation item of its `subject` × `destination`. Absent, bound to another destination, `asOf >= expires_at`, or `issued_at <= revoked_until` is `ok=false`; the first three are settled before the second read, so a failure of that read never makes them an error — the caller's clock decides expiry, the TTL sweep merely tidies up. A revocation item that cannot be read is an error, never a valid ticket |
 | `Invalidate(revocation)` | `PutItem` of the revocation item, conditional on there being none or an older `revoked_until`. A refused condition is success: the record already there covers at least as much |
+| `RevokedUntil(subject, destination)` | `GetItem` with `ConsistentRead` of the revocation item alone — the same read `Find` makes second. Absent is `ok=false`; one that cannot be read or parsed is an error |
 
 Why a record rather than deleting the tickets: a delete reaches only the tickets already saved, and
 finding them needs an index, which DynamoDB reads with eventual consistency only. A ticket saved an

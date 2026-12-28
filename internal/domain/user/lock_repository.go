@@ -16,7 +16,7 @@ type LockRepository interface {
 	// 論理削除済み・不存在はいずれも NotFound を返します。
 	LockByID(ctx context.Context, id uuid.UUID) (*User, error)
 	// LockShareByID は、単一ユーザーを悲観ロック（共有）して取得します。共有ロック同士は両立するため
-	// 同一ユーザーへの並行取得は直列化されず、LockByID の排他ロックとだけ衝突します。
+	// 同一ユーザーへの並行取得は直列化されず、LockByID の排他ロックとは衝突します。
 	// 在籍しているかどうかは判定せず、退会済みのユーザーもそのまま返します（判定は IsActive の責務）。
 	// 不存在は NotFound を返します。
 	LockShareByID(ctx context.Context, id uuid.UUID) (*User, error)

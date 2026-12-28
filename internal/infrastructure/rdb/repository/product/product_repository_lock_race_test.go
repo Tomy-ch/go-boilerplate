@@ -30,7 +30,7 @@ const (
 	raceTestTimeout = time.Minute
 )
 
-// errRollbackHolderTx は、ロック保持役の tx をロールバックさせるための番兵です。
+// errRollbackHolderTx は、試験の tx をロールバックさせるための番兵です。
 var errRollbackHolderTx = xerrors.New("rollback holder tx")
 
 // Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
@@ -301,4 +301,99 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	require.Len(t, locked, 1)
 	require.NotNil(t, locked[0].DiscontinuedAt())
 	assert.True(t, discontinuedAt.Equal(*locked[0].DiscontinuedAt()))
+}
+
+func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ版の商品の更新が先の更新の確定を待つと、ErrVersionConflictになり先の行と画像が残る", func(t *testing.T) {
+			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			id := mustParse(t, "cccccccc-0000-4000-8006-000000000001")
+			t.Cleanup(func() {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+				defer cleanupCancel()
+				db := driver.New(cleanupCtx, testDB)
+				_, err := db.Exec(cleanupCtx, "DELETE FROM product_images WHERE product_id = $1", id)
+				require.NoError(t, err)
+				_, err = db.Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", id)
+				require.NoError(t, err)
+			})
+			insertProduct(ctx, t, driver.New(ctx, testDB), id.String(),
+				probeKeyword+"-UPDATE-RACE", nil, 1999, statusInStock, categoryElectronics, nil)
+			edit := func(name string, image domainproduct.Image) *domainproduct.Product {
+				attrs := distinctAttributes(t)
+				attrs.Name, attrs.Images = name, []domainproduct.Image{image}
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				return entity
+			}
+			first := edit("先の更新", newImage(t, "update_race_first", "products/first.png", 1))
+			second := edit("後の更新", newImage(t, "update_race_second", "products/second.png", 2))
+			readRows := func(txCtx context.Context, rows *string) error {
+				return driver.New(txCtx, testDB).QueryRow(txCtx,
+					"SELECT JSONB_BUILD_OBJECT('product', to_jsonb(p), 'images', (SELECT JSONB_AGG(to_jsonb(i) ORDER BY i.id) "+
+						"FROM product_images AS i WHERE i.product_id = p.id))::text FROM products AS p WHERE p.id = $1", id,
+				).Scan(rows)
+			}
+			txManager := driver.NewTransactionManager(
+				testDB,
+				config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 })),
+				logging.NewTestLogger(t),
+				system.NewSleeper(),
+			)
+
+			var (
+				updated   = make(chan struct{})
+				secondPID = make(chan int, 1)
+				secondEnd = make(chan struct{})
+
+				updateErr, secondErr    error
+				afterFirst, afterSecond string
+			)
+			signalUpdated := sync.OnceFunc(func() { close(updated) })
+			go func() {
+				defer close(secondEnd)
+				<-updated
+				secondErr = txManager.Do(ctx, func(txCtx context.Context) error {
+					if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); err != nil {
+						return err
+					}
+					_, updateErr = repo.Update(txCtx, second)
+					// 書いてからエラーを返しても見つけられるよう、同じ tx の中で読む。
+					if err := readRows(txCtx, &afterSecond); err != nil {
+						return err
+					}
+					return errRollbackHolderTx
+				})
+			}()
+			firstErr := txManager.Do(ctx, func(txCtx context.Context) error {
+				if _, err := repo.Update(txCtx, first); err != nil {
+					return err
+				}
+				if err := readRows(txCtx, &afterFirst); err != nil {
+					return err
+				}
+				signalUpdated()
+				return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondEnd)
+			})
+			signalUpdated()
+			<-secondEnd
+
+			require.NoError(t, firstErr)
+			require.ErrorIs(t, updateErr, domainproduct.ErrVersionConflict)
+			require.ErrorIs(t, secondErr, errRollbackHolderTx)
+			assert.Contains(t, afterFirst, "先の更新")
+			assert.JSONEq(t, afterFirst, afterSecond)
+		})
+	})
 }

@@ -138,10 +138,10 @@ Agent tool を起動して controller 層 test 観点を実装前に列挙:
 実装ファイル規約（`internal/controller/handler/README.md` の reference snippet 準拠 — README が canonical）:
 
 - `package <handler-package>`（lowercase）
-- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` の登録 — 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
+- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` の登録（観測の `StrictMiddleware` をスライスの先頭に置く） — 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
 - 各 method:
   - 生成 `ServerInterface` signature と完全一致
-  - 冒頭で `ctx, endSpan := s.tracer.Start(ctx); defer endSpan()`（tracer span）
+  - tracer span は開かない。`BindHandler` で登録した観測の `StrictMiddleware` が開く
   - 生成 request 型から request 抽出
   - Step 2 で resolve した usecase method 呼び出し
   - DTO → 生成 response 型変換（README reference snippet に従う 1:1 フィールド map、複雑な変換は TODO 化）
@@ -168,7 +168,7 @@ go vet ./path/to/pkg/...
 
 handler test の目標は 100%（project 規約）。handler をテストと突き合わせて読み、漏れている経路にテストを足す。手元で走らせたテストが失敗したときは surface + TODO + FB。
 
-> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`BindHandler` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Invoke(<pkg>.BindHandler)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`BindHandler` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Invoke(<pkg>.BindHandler)`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. integration テストを chain
 
@@ -184,7 +184,7 @@ handler test の目標は 100%（project 規約）。handler をテストと突�
 <Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加。
 コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 HTTP 境界 integration テストも internal/integration/<feature>_test.go に生成しました（scaffold-integration-test）。
-全層が揃いました — `make serve` + curl での実機ランタイム確認に進めます。
+全層が揃いました — `make dev-up` + curl での実機ランタイム確認に進めます。
 ```
 
 手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。

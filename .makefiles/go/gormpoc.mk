@@ -31,7 +31,7 @@ PGPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/pg_expectations
 
 # 子の make を挟むと、呼び出し側がコマンドラインで渡した同名の変数が照合済みの値に勝つため、生成器を直接起動する。
 gen-gormpoc: require-db-owner
-	@$(LOAD_SLOT); $(DB_SLOT_ENV); \
+	@$(call hold_slot); $(LOAD_SLOT); $(DB_SLOT_ENV); \
 		if [ -z "$$DB_TEST" ] || [ "$$DB_TEST" != "$$DB_NAME_TEST" ]; then \
 			echo "❌ 接続先を確定できません（DB_TEST='$$DB_TEST' DB_NAME_TEST='$$DB_NAME_TEST'）"; exit 1; \
 		fi; \

@@ -28,7 +28,7 @@ const (
 // 戻り値のエラーとして返すため、その外側でスタック付きのログを出し、
 // エラーハンドラへは包む前のエラーを渡します。
 func Middleware(
-	z logging.Logger, lf logging.LogFieldBuilder, appCfg *config.ApplicationConfig, red redaction.Redactor,
+	z logging.Logger, lf logging.LogFieldBuilder, appCfg config.ApplicationConfig, red redaction.Redactor,
 ) echo.MiddlewareFunc {
 	recoverMW := middleware.RecoverWithConfig(newRecoverConfig(z, appCfg))
 	logPanic := newPanicLogFunc(z, lf, red)
@@ -49,7 +49,7 @@ func Middleware(
 }
 
 // newRecoverConfig は、環境設定に基づいてリカバリミドルウェアの設定を生成します。
-func newRecoverConfig(logger logging.Logger, appCfg *config.ApplicationConfig) middleware.RecoverConfig {
+func newRecoverConfig(logger logging.Logger, appCfg config.ApplicationConfig) middleware.RecoverConfig {
 	switch {
 	case appCfg.IsDevelopmentMode():
 		return developmentConfig()

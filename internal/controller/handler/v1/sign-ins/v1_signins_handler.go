@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/sign-ins/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	boundary "go-boilerplate/internal/usecase/boundary/signin"
 	"go-boilerplate/internal/usecase/signin"
@@ -18,21 +19,19 @@ import (
 )
 
 type server struct {
-	tracer  observability.LayerTracer
 	service signin.Usecase
 }
 
 // BindHandler は、サインイン開始のルートを登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, service signin.Usecase) {
-	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{tracer: tf.Controller(), service: service}, nil))
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{service: service}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 func (s *server) PostSignIns(
 	ctx context.Context, in gen.PostSignInsRequestObject,
 ) (gen.PostSignInsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	if s.service == nil {
 		return nil, apperror.ErrUnavailable
 	}

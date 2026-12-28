@@ -12,6 +12,10 @@ import (
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	checkoutuc "go-boilerplate/internal/usecase/checkout"
 	mock_checkoutuc "go-boilerplate/internal/usecase/checkout/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -90,13 +94,13 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod")
 			view := checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams) (checkoutuc.PurchaseView, error) {
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 					assert.Equal(t, userID, params.UserID)
 					require.Len(t, params.Details, 1)
 					assert.Equal(t, productID, params.Details[0].ProductID)
@@ -128,7 +132,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_dc")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_dc")
@@ -141,8 +145,8 @@ func Test_server_PostPurchases(t *testing.T) {
 					RateDate: "2026-07-21",
 				},
 			}
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams) (checkoutuc.PurchaseView, error) {
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 					require.NotNil(t, params.DisplayCurrency)
 					assert.Equal(t, "JPY", *params.DisplayCurrency)
 					return view, nil
@@ -162,6 +166,50 @@ func Test_server_PostPurchases(t *testing.T) {
 			require.NotNil(t, r.ReferenceAmount)
 			assert.Equal(t, int64(26475), r.ReferenceAmount.Amount)
 		})
+
+		t.Run("Usecaseへ渡す実行関数は、Idempotency-Keyのclaimと201の保存で処理を挟む", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			view := checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}
+			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) { return view, nil })
+				},
+			)
+			store := mock_idempotency.NewMockStore(ctrl)
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+			)
+			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
+			store.EXPECT().Complete(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, params idempotencybndry.CompleteParams) error {
+					assert.Equal(t, int32(http.StatusCreated), params.ResponseStatus)
+					return nil
+				},
+			)
+			s := &server{
+				checkout: checkout,
+				idem: idempotency.Deps{
+					Txm: txm, Store: store, Clock: clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
+				},
+			}
+
+			ctx := idempotency.WithRequest(
+				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_user_idem")),
+				idempotency.Request{Scope: "scope", Key: "key"},
+			)
+			resp, err := s.PostPurchases(ctx, gen.PostPurchasesRequestObject{
+				Body: &gen.PurchasesPostRequest{Details: []gen.PurchaseDetailInput{}},
+			})
+			require.NoError(t, err)
+
+			r, ok := resp.(gen.PostPurchases201JSONResponse)
+			require.True(t, ok)
+			assert.Equal(t, view.Purchase.Code, r.Code)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -172,7 +220,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			_, err := s.PostPurchases(context.Background(), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{Details: []gen.PurchaseDetailInput{}},
@@ -185,7 +233,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
@@ -204,10 +252,10 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			wantErr := xerrors.Wrap(apperror.ErrConflict, "insufficient stock")
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, wantErr)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_err")
@@ -225,11 +273,11 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			purchaseView := newTestPurchaseView(t)
 			purchaseView.Details[0].Quantity = math.MaxInt32 + 1
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{Purchase: purchaseView}, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_overflow")

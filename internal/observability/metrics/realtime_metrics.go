@@ -56,6 +56,7 @@ type RealtimeMetrics struct {
 	eventLogLagMs         metric.Float64Histogram
 	wakeupPublishFailures metric.Int64Counter
 	recoveryExecutions    metric.Int64Counter
+	revocationChecks      metric.Int64Counter
 
 	leaseHeartbeatFailures metric.Int64Counter
 	cleanupExecutions      metric.Int64Counter
@@ -87,6 +88,7 @@ func NewRealtimeMetrics(mp metric.MeterProvider) (*RealtimeMetrics, error) {
 		eventLogLagMs:         b.histogram("realtime.eventlog.lag_ms", "outbox 行の作成から EventLog 追記までの時間(ミリ秒)"),
 		wakeupPublishFailures: b.counter("realtime.wakeup.publish_failures", "wakeup の publish に失敗した回数"),
 		recoveryExecutions:    b.counter("realtime.recovery.executions", "消えた受信先を作り直した回数"),
+		revocationChecks:      b.counter("realtime.revocation_check.executions", "開いている接続を失効の記録と照合した回数"),
 
 		leaseHeartbeatFailures: b.counter("realtime.lease.heartbeat_failures", "instance lease の heartbeat に失敗した回数"),
 		cleanupExecutions:      b.counter("realtime.cleanup.executions", "orphan cleanup ジョブの実行回数"),
@@ -177,6 +179,11 @@ func (m *RealtimeMetrics) WakeupPublishFailed(ctx context.Context) {
 // RecoveryExecuted は、消えた受信先の作り直しを結果別に計上します。
 func (m *RealtimeMetrics) RecoveryExecuted(ctx context.Context, result string) {
 	m.recoveryExecutions.Add(ctx, 1, metric.WithAttributes(attribute.String(attrResult, result)))
+}
+
+// RevocationChecked は、開いている接続と失効の記録との照合 1 回を結果別に計上します。
+func (m *RealtimeMetrics) RevocationChecked(ctx context.Context, result string) {
+	m.revocationChecks.Add(ctx, 1, metric.WithAttributes(attribute.String(attrResult, result)))
 }
 
 // LeaseHeartbeatFailed は、instance lease の heartbeat 失敗を計上します。

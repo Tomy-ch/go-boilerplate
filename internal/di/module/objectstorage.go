@@ -24,8 +24,8 @@ func objectStorageModule() fx.Option {
 // provideObjectStorage は、オブジェクトストレージ実装を組み立てて boundary.Storage を返します。
 // 資格情報を解決できない場合はエラーを返し、app.Start を失敗させます。
 func provideObjectStorage(
-	cfg *config.ObjectStorageConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.ObjectStorageConfig,
+	epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (objectstoragebd.Storage, error) {

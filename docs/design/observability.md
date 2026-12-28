@@ -17,11 +17,12 @@ Responsibility split (who owns what):
 
 | Component | Layer | Responsibility | Does NOT hold |
 | --- | --- | --- | --- |
-| **providers** (`TracerProvider` / `MeterProvider` / `LoggerProvider`) | observability | build the SDK pipeline per signal, gated on config | export destination policy, vendor knobs |
-| **`TracerFactory` / `LayerTracer`** | observability | per-layer span namespaces + span-event structured logging | business logic |
+| **providers** (`TracerProvider` / `MeterProvider` / `LoggerProvider`) | observability/provider | build the SDK pipeline per signal, gated on config | export destination policy, vendor knobs |
+| **`TracerFactory` / `LayerTracer`** | observability | per-layer span namespaces | business logic, log lines |
 | **meter instruments** (`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`) | observability/metrics | own a meter, expose typed record methods | when/what to record (the owning subsystem decides) |
 | **Prometheus collectors** (`buildinfo` / `queue`) | observability | expose process/broker state on the scrape endpoint | push over OTLP |
-| **application code** (handlers / usecases / repositories) | controller / usecase / infra | `Start` a span, `record` a metric at the right moment | provider construction, exporter selection |
+| **application code** (usecases / repositories, and controllers outside a generated strict handler) | controller / usecase / infra | `Start` a span, `record` a metric at the right moment | provider construction, exporter selection |
+| **`StrictMiddleware`** (`httpstack/observability`) | controller | start one controller span for each invocation of a generated strict handler method, after binding and any outer strict middleware checks | the HTTP root span, usecase / infra spans |
 | **DI wiring** (`ObservabilityModule` + shutdown hook) | di | provide the providers, register `Shutdown` | business logic |
 | **`ObservabilityConfig`** | config | the `OBS_*` typed settings (exporter toggles, protocol, masking, target status codes) | vendor-specific OTLP keys |
 | **`EndpointConfig`** | config | `ENDPOINT_OTLP`, the shared export destination | credentials (they belong in the Collector) |
@@ -81,7 +82,7 @@ stateDiagram-v2
     end note
 ```
 
-- **Sampling** is the SDK default `ParentBased(AlwaysSample)`; it is **not** currently env-configurable.
+- **Sampling** is fixed in code to `ParentBased(AlwaysSample)`; no environment variable changes it, `OTEL_TRACES_SAMPLER` included.
 - **Propagation** is a composite of W3C `TraceContext` + `Baggage`, registered globally via `otel.SetTextMapPropagator` — required for cross-service trace continuity (HTTP inbound/outbound, worker `traceparent`).
 
 ---
@@ -96,15 +97,15 @@ flowchart TD
         OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
-        PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
-        LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
+        PROV["provider/provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
+        LOGP["provider/log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["httpclient/: outbound transport + SSRF guard"]
         MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
-        SD["shutdown.go: ProviderShutdowner"]
+        SD["provider/shutdown.go: ProviderShutdowner"]
     end
     subgraph diL["internal/di"]
         DIM["module/observability.go: ObservabilityModule"]
@@ -151,7 +152,7 @@ flowchart TD
     class OBSCFG,PROV,LOGP,TF,HELP,PGX,HC,MET,PROM,SD,DIM,HOOK,CTRL,UC,INFRA,LOGGING,OTLP,SCRAPE done;
 ```
 
-> Dependencies from the application layers always point **into** `observability`; `observability` itself depends on `config` / `system` / `pkg`, `internal/logging` (the `TraceExtractor` interface it implements + the `LogCore` type it returns), and the OTel SDK. The reverse never holds — `logging` does not import `observability`, so the trace gate is injected as a `TraceExtractor` rather than pulled. `observability` never imports `di/lifecycle` (shutdown is inverted via `ProviderShutdowner`).
+> Dependencies from the application layers always point **into** `observability`; `observability` itself depends on `config` / `system` / `pkg`, `internal/logging` (the `TraceExtractor` interface it implements + the `LogCore` type that `observability/provider` returns), and the OTel SDK. The reverse never holds — `logging` does not import `observability`, so the trace gate is injected as a `TraceExtractor` rather than pulled. `observability` never imports `di/lifecycle` (shutdown is inverted via `ProviderShutdowner`).
 
 ### 3.2 Two metric exit paths (this is deliberate)
 
@@ -170,7 +171,7 @@ The substrate ships the following ready-to-use instrumentation. An integrator mo
 
 | Capability | Surface | Notes |
 | --- | --- | --- |
-| **Per-layer tracing** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start` | span name `layer.package.function`; auto start/end + `trace_id`/`span_id` structured logs |
+| **Per-layer tracing** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start`; a generated strict handler gets its span from `StrictMiddleware`, which calls `LayerTracer.StartNamed` | span name `layer.package.function`; spans only, no log lines |
 | **Ad-hoc span helper** | `RunWithSpan` (`layer_tracer.go`) | run any function inside a span on a given `LayerTracer`; the layer, package and function names are passed in, so multiple spans in one function can be told apart |
 | **Span link to an origin trace** | `LayerTracer.StartWithLink` | parent stays the caller's span, the carrier becomes a link; for work that happens long after — and elsewhere than — the trace that caused it |
 | **HTTP root spans** | `echootel` middleware | per-request root span (the controller-layer span largely duplicates it — see README §Design Policy 5) |
@@ -203,11 +204,11 @@ flowchart LR
 
 | # | Required implementation | Location (recommended) | Reference |
 | --- | --- | --- | --- |
-| ① | wrap new work in a span | handler / usecase / repository | existing `LayerTracer.Start` call sites; `RunWithSpan` for arbitrary code |
+| ① | wrap new work in a span | generated strict handlers: register the observability `StrictMiddleware` in `BindHandler`; other instrumented controllers, usecases and repositories: in the method | existing `BindHandler` and `LayerTracer.Start` call sites; `RunWithSpan` for arbitrary code |
 | ② | a new metric | a meter-owning struct like `WorkerMetrics`, `fx.Provide`d in the DI module of the process that records it, recorded from the owning subsystem | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | a new pull metric | `prometheus.Collector` + a `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | turn export on for the environment | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP` (+ `OBS_OTLP_PROTOCOL`) | `env/.env.*`, `env/README.md` |
-| ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression |
+| ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression, `pgerror.SafeError` for the text of DB errors that are instrumented or normalized |
 
 > Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op where `OBS_*_EXPORTER` is empty and pushes OTLP where it is `otlp`.
 
@@ -222,8 +223,8 @@ flowchart LR
 | **exporter / `isActiveExporter`** | The per-signal toggle. Active when the `OBS_*_EXPORTER` value is non-empty and not `none` (case-insensitive); an active value other than `otlp` stops startup. |
 | **no-op fallback** | A resource-only provider used when a signal is disabled: no exporter, no batch processor / periodic reader, no goroutine. |
 | **resource** | The shared OTel identity (`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`) built by `NewResource` from app config + `system.BuildInfo`. |
-| **`TracerFactory` / `LayerTracer`** | Factory yielding a per-layer tracer; the layer tracer produces spans named `layer.package.function` and emits start/end structured logs. |
-| **`RunWithSpan`** | Helper that runs an arbitrary function inside a span + observability log, layer-agnostic. |
+| **`TracerFactory` / `LayerTracer`** | Factory yielding a per-layer tracer; the layer tracer produces spans named `layer.package.function`. It writes no log lines. |
+| **`RunWithSpan`** | Helper that runs an arbitrary function inside a span, layer-agnostic. It writes no log lines. |
 | **propagator** | The W3C `TraceContext` + `Baggage` composite that carries trace context across service / worker boundaries. |
 | **otelzap core** | The `NewLogCore` bridge that exports `zap` logs over OTLP. `nil` when `LogsEnabled()` is false. |
 | **`ProviderShutdowner`** | An otel-agnostic shutdown handle so the DI hook can register `Shutdown` without `observability` depending on `di/lifecycle`. |

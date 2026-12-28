@@ -12,12 +12,16 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/provider"
 	"go-boilerplate/internal/observability/testkit"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,10 +42,12 @@ var (
 )
 
 type queryOutput struct {
-	db    DatabaseDriver
-	dbCfg *config.DatabaseConfig
-	spans *testkit.SpanRecorder
-	logs  func() string
+	db       DatabaseDriver
+	logger   logging.Logger
+	dbCfg    config.DatabaseConfig
+	spans    *testkit.SpanRecorder
+	logs     func() string
+	exported *testkit.LogRecorder
 }
 
 // newQueryOutput は、初期接続までのログを除いた queryOutput を返します。
@@ -56,6 +62,8 @@ func newQueryOutput(t *testing.T, slowThreshold time.Duration) queryOutput {
 	spans := testkit.NewSpanRecorder(t)
 	logger, logs := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(),
 		observability.NewTraceExtractor(obsCfg), time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC))
+	exported := testkit.NewLogRecorder(t)
+	logger = logging.WithCore(logger, provider.NewLogCore(obsCfg, config.NewApplicationConfig(cfg), exported.LoggerProvider()))
 	tracer := NewQueryTracer(dbCfg, obsCfg,
 		observability.NewPgxTracer(spans.TracerProvider(), testkit.NewMetricRecorder(t).MeterProvider()),
 		nil, logger, logging.NewTestLogFieldBuilder(t))
@@ -66,7 +74,7 @@ func newQueryOutput(t *testing.T, slowThreshold time.Duration) queryOutput {
 	require.NoError(t, db.Ping(context.Background()))
 	connected := len(logs())
 
-	return queryOutput{db: db, dbCfg: dbCfg, spans: spans, logs: func() string {
+	return queryOutput{db: db, logger: logger, dbCfg: dbCfg, spans: spans, exported: exported, logs: func() string {
 		return logging.RenderJSONLog(t, logs()[connected:])
 	}}
 }
@@ -271,6 +279,54 @@ func TestQueryTracerOutput(t *testing.T) {
 			assert.Contains(t, logs, "level=\"error\"\n")
 			assert.Contains(t, logs, "\nmsg=\"DB query failed\"\n")
 			assert.NotContains(t, logs, "DB slow query")
+		})
+
+		t.Run("渡した値は失敗の種類によらずspanにもログにも正規化したエラーにも出ない", func(t *testing.T) {
+			t.Parallel()
+
+			const text, number = "valuemark", "987654321012"
+			out := newQueryOutput(t, time.Hour)
+			ctx, end := out.spans.StartSpan(context.Background(), "request")
+			_, err := out.db.Exec(ctx, "CREATE TEMP TABLE value_check (v text CONSTRAINT value_check_length CHECK (length(v) < 3))")
+			require.NoError(t, err)
+
+			_, invalid := out.db.Exec(ctx, "SELECT $1::text::int", text)
+			_, outOfRange := out.db.Exec(ctx, "SELECT $1::text::int", number)
+			_, unencodable := out.db.Exec(ctx, "SELECT $1::int4", int64(987654321012))
+			_, violated := out.db.Exec(ctx, "INSERT INTO value_check (v) VALUES ($1)", text)
+			end()
+
+			require.ErrorContains(t, invalid, text)
+			require.ErrorContains(t, outOfRange, number)
+			require.ErrorContains(t, unencodable, number)
+			var pgErr *pgconn.PgError
+			require.True(t, xerrors.As(violated, &pgErr))
+			require.Contains(t, pgErr.Detail, text)
+			queryLogs, queryExported := len(out.logs()), len(out.exported.Render())
+			for _, failure := range []error{invalid, outOfRange, unencodable, violated} {
+				out.logger.Error(ctx, "normalized", logging.Error(logging.ErrorKey, pgerror.NormalizeError(failure)))
+			}
+
+			spans, logs, exported := out.spans.Render(), out.logs(), out.exported.Render()
+			for _, output := range []string{
+				spans, logs, exported,
+				xerrors.StackTrace(pgerror.NormalizeError(invalid)),
+				xerrors.StackTrace(pgerror.NormalizeError(outOfRange)),
+				xerrors.StackTrace(pgerror.NormalizeError(unencodable)),
+				xerrors.StackTrace(pgerror.NormalizeError(violated)),
+			} {
+				assert.NotContains(t, output, text)
+				assert.NotContains(t, output, number)
+			}
+			normalizedLogs, normalizedExported := logs[queryLogs:], exported[queryExported:]
+			assert.Equal(t, 4, strings.Count(normalizedLogs, "\nerror="))
+			assert.Equal(t, 4, strings.Count(normalizedExported, "exception.message="))
+			for _, output := range []string{spans, logs[:queryLogs], exported[:queryExported], normalizedLogs, normalizedExported} {
+				assert.Contains(t, output, "ERROR (SQLSTATE 22P02)")
+				assert.Contains(t, output, "ERROR (SQLSTATE 22003)")
+				assert.Contains(t, output, "failed to encode args[0]")
+				assert.Contains(t, output, "ERROR (SQLSTATE 23514) table=value_check constraint=value_check_length")
+			}
 		})
 	})
 }

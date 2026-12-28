@@ -87,7 +87,7 @@ func Test_server_GetInquiriesDetailMessages(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.GetInquiriesDetailMessages(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
@@ -108,7 +108,7 @@ func Test_server_GetInquiriesDetailMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.GetInquiriesDetailMessages(
 				context.Background(), gen.GetInquiriesDetailMessagesRequestObject{},
@@ -140,7 +140,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.PostInquiriesDetailMessages(
 				authnContext(t, operatorID),
@@ -165,7 +165,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesDetailMessages(
 				context.Background(),
@@ -184,7 +184,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			uc.EXPECT().Reply(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(inquiryuc.MessageView{}, apperror.ErrNotFound)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesDetailMessages(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),

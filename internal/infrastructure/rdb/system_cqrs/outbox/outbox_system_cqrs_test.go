@@ -13,13 +13,18 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
+	"go-boilerplate/internal/usecase/boundary/tx"
+	outboxuc "go-boilerplate/internal/usecase/outbox"
+	mock_relay "go-boilerplate/internal/usecase/outbox/mock"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // errRollbackForTest は、SKIP LOCKED 並行テストで保持側 tx を行を残さず終えるための sentinel です。
@@ -72,6 +77,19 @@ func newTestStore(t *testing.T) (*store, testkit.TransactionRunner) {
 	lt := observability.NewMockInfraLayerTracer(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	return &store{tracer: lt, db: testDB}, txm
+}
+
+func insertAt(ctx context.Context, t *testing.T, s *store, params outboxbndry.EmitParams, createdAt time.Time) int64 {
+	t.Helper()
+
+	messageID, err := s.Insert(ctx, params)
+	require.NoError(t, err)
+
+	var id int64
+	require.NoError(t, driver.New(ctx, s.db).QueryRow(
+		ctx, "UPDATE outbox SET created_at = $2 WHERE message_id = $1 RETURNING id", messageID.String(), createdAt,
+	).Scan(&id))
+	return id
 }
 
 // canceledContext は、キャンセル済みの context を返すテストヘルパーです。
@@ -363,6 +381,21 @@ func Test_store_ClaimPending(t *testing.T) {
 				assert.Equal(t, "resource.created.v1", msgs[0].EventType)
 				assert.JSONEq(t, `{"v":1}`, string(msgs[0].Payload))
 				assert.Equal(t, int32(0), msgs[0].Attempts)
+			})
+		})
+
+		t.Run("created_atが逆順でもid順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+				first := insertAt(ctx, t, s, emitParams(), base)
+				second := insertAt(ctx, t, s, emitParams(), base.Add(-time.Minute))
+
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
+				require.NoError(t, err)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, []int64{first, second}, []int64{msgs[0].ID, msgs[1].ID})
 			})
 		})
 
@@ -1147,6 +1180,7 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 	t.Parallel()
 
 	s, txm := newTestStore(t)
+	base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -1155,37 +1189,79 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 空状態では ok=false。
-				_, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.False(t, ok)
+				assert.True(t, createdAt.IsZero())
 
 				_, err = s.Insert(ctx, emitParams())
 				require.NoError(t, err)
 
-				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				createdAt, ok, err = s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.True(t, ok)
 				assert.False(t, createdAt.IsZero())
 			})
 		})
 
-		t.Run("作成時刻の順と違っても、id が最小の pending の行の作成時刻を返す", func(t *testing.T) {
+		t.Run("idが大きくても最も古いcreated_atを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertRow(ctx, t, s, orderedEmitParams("stream-oldest-other-channel", 1))
-				published := insertRow(ctx, t, s, emitParams())
-				require.NoError(t, s.MarkPublished(ctx, published.ID))
-				first := insertRow(ctx, t, s, emitParams())
-				second := insertRow(ctx, t, s, emitParams())
-				execSQL(ctx, t, s, "UPDATE outbox SET created_at = '2002-01-01', next_attempt_at = '2100-01-01' WHERE id = $1", first.ID)
-				execSQL(ctx, t, s, "UPDATE outbox SET created_at = '2001-01-01' WHERE id = $1", second.ID)
+				newer := insertAt(ctx, t, s, emitParams(), base)
+				older := insertAt(ctx, t, s, emitParams(), base.Add(-time.Minute))
+				require.Greater(t, older, newer)
 
 				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
 				require.NoError(t, err)
 				assert.True(t, ok)
-				assert.Equal(t, readRow(ctx, t, s, first.MessageID).CreatedAt, createdAt)
+				assert.True(t, createdAt.Equal(base.Add(-time.Minute)), createdAt)
+			})
+		})
+
+		t.Run("最も古い行がバックオフ中でもそのcreated_atを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertAt(ctx, t, s, emitParams(), base)
+				older := insertAt(ctx, t, s, emitParams(), base.Add(-time.Minute))
+				require.NoError(t, s.MarkFailed(ctx, older, "retry", time.Now().Add(time.Hour)))
+
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				assert.True(t, createdAt.Equal(base.Add(-time.Minute)), createdAt)
+			})
+		})
+
+		t.Run("先頭がdeadで止まったストリームの後続もpendingとして数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				head := insertAt(ctx, t, s, orderedEmitParams("lag-blocked", 1), base.Add(-time.Hour))
+				insertAt(ctx, t, s, orderedEmitParams("lag-blocked", 2), base)
+				require.NoError(t, s.MarkDead(ctx, head))
+
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				assert.True(t, createdAt.Equal(base), createdAt)
+			})
+		})
+
+		t.Run("より古い別チャネル・published・deadの行は選ばない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertAt(ctx, t, s, emitParams(), base)
+				insertAt(ctx, t, s, orderedEmitParams("lag-other-channel", 1), base.Add(-time.Hour))
+				require.NoError(t, s.MarkPublished(ctx, insertAt(ctx, t, s, emitParams(), base.Add(-2*time.Hour))))
+				require.NoError(t, s.MarkDead(ctx, insertAt(ctx, t, s, emitParams(), base.Add(-3*time.Hour))))
+
+				createdAt, ok, err := s.OldestPendingCreatedAt(ctx, outboxbndry.ChannelHTTP)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				assert.True(t, createdAt.Equal(base), createdAt)
 			})
 		})
 
@@ -1210,6 +1286,49 @@ func Test_store_OldestPendingCreatedAt(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
+}
+
+//nolint:paralleltest // committed fixture が並列テストの全体空アサートと衝突するため非並列
+func Test_store_OldestPendingCreatedAt_recordLagOnReversedInsertOrder(t *testing.T) {
+	const (
+		aggregateID = "reversed-insert-order-test"
+		insertSQL   = `INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload, delivery_channel)
+			VALUES ('Resource', $1, 'resource.created.v1', '{}', $2) RETURNING id, created_at`
+	)
+	ctx := context.Background()
+	testDB := testkit.NewTestDB(t)
+	testkit.HoldSuiteSerialization(t, testDB)
+	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	autoCommit := driver.New(ctx, testDB)
+	t.Cleanup(func() {
+		_, err := autoCommit.Exec(ctx, "DELETE FROM outbox WHERE aggregate_id = $1", aggregateID)
+		require.NoError(t, err)
+	})
+
+	early, err := testDB.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = early.Rollback(ctx) })
+
+	var (
+		earlyID, lateID int64
+		earlyAt, lateAt time.Time
+	)
+	channel := outboxbndry.ChannelHTTP.String()
+	require.NoError(t, autoCommit.QueryRow(ctx, insertSQL, aggregateID, channel).Scan(&lateID, &lateAt))
+	require.NoError(t, early.QueryRow(ctx, insertSQL, aggregateID, channel).Scan(&earlyID, &earlyAt))
+	require.NoError(t, early.Commit(ctx))
+	require.Greater(t, earlyID, lateID)
+	require.True(t, earlyAt.Before(lateAt))
+
+	metrics := mock_relay.NewMockMetrics(gomock.NewController(t))
+	metrics.EXPECT().SetLagSeconds(gomock.Any(), channel, int64(60)).Times(1)
+	relay := outboxuc.NewRelay(outboxuc.RelayDeps{
+		Store:   s,
+		Metrics: metrics,
+		Clock:   clocktestkit.NewMockClock(t, earlyAt.Add(time.Minute)),
+		Tracer:  observability.NewNoopTracerFactory(t),
+	}, outboxbndry.ChannelHTTP)
+	require.NoError(t, relay.RecordLag(ctx))
 }
 
 func Test_store_ClaimPending_headOfLine(t *testing.T) {
@@ -1478,6 +1597,106 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 
 			_, err := s.CountBlockedStreams(canceledContext(t), outboxbndry.ChannelRealtime)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+// newIsolatedStore は、専用スキーマの outbox だけを使う store と、その tx の管理を作ります。
+func newIsolatedStore(t *testing.T) (*store, tx.Manager) {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t, "outbox").
+		Open(t, logging.NewTestLogger(t), func(r testkit.StatementRecord) { assert.Equal(t, "success", r.Status, r.Name) },
+			func(l *config.Loader) { l.Database.LockTimeout = 100 * time.Millisecond })
+	txm := driver.NewTransactionManager(
+		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+	)
+	return &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}, txm
+}
+
+// insertStreams は、順序の先頭、同じ順序キーの後続、別の順序キーの行を、この順に作り、先頭と、別の順序キーの行を返します。
+func insertStreams(ctx context.Context, t *testing.T, s *store) (outboxRow, outboxRow) {
+	t.Helper()
+
+	head := insertRow(ctx, t, s, orderedEmitParams("stream-a", 1))
+	insertRow(ctx, t, s, orderedEmitParams("stream-a", 2))
+	return head, insertRow(ctx, t, s, orderedEmitParams("stream-b", 1))
+}
+
+// claimInTx は、realtime の行を 1 つの tx で claim し、その message_id を返します。
+func claimInTx(ctx context.Context, t *testing.T, s *store, txm tx.Manager) []uuid.UUID {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var claimed []outboxbndry.PendingMessage
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		claimed, err = s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+		return err
+	}))
+
+	ids := make([]uuid.UUID, len(claimed))
+	for i, m := range claimed {
+		ids[i] = m.MessageID
+	}
+	return ids
+}
+
+func Test_store_ClaimPending_otherStreams(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先頭を別の tx がロックしている間は、待たずに、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, txm := newIsolatedStore(t)
+			head, other := insertStreams(t.Context(), t, s)
+
+			outside := t.Context()
+			err := txm.Do(outside, func(ctx context.Context) error {
+				held, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 1)
+				require.NoError(t, err)
+				require.Equal(t, []outboxbndry.PendingMessage{head.pendingMessage()}, held)
+
+				assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(outside, t, s, txm))
+				return errRollbackForTest
+			})
+			require.ErrorIs(t, err, errRollbackForTest)
+		})
+
+		t.Run("先頭が dead なら、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, txm := newIsolatedStore(t)
+			head, other := insertStreams(t.Context(), t, s)
+			require.NoError(t, s.MarkDead(t.Context(), head.ID))
+
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
+		})
+
+		t.Run("先頭が次の試行を待っていれば、別の順序キーの行だけを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s, txm := newIsolatedStore(t)
+			head, other := insertStreams(t.Context(), t, s)
+			require.NoError(t, s.MarkFailed(t.Context(), head.ID, "boom", time.Now().Add(time.Hour)))
+
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
+		})
+
+		t.Run("順序キーの無い行は、前の行が次の試行を待っていても取る", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			s, txm := newIsolatedStore(t)
+			unordered := orderedEmitParams("", 0)
+			waiting, next := insertRow(ctx, t, s, unordered), insertRow(ctx, t, s, unordered)
+			require.NoError(t, s.MarkFailed(ctx, waiting.ID, "boom", time.Now().Add(time.Hour)))
+
+			assert.Equal(t, []uuid.UUID{next.MessageID}, claimInTx(t.Context(), t, s, txm))
 		})
 	})
 }

@@ -45,7 +45,7 @@ func Test_server_GetHealthz(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t)}
+			s := &server{}
 			expectedResponse := gen.HealthResponse{Status: "ok"}
 
 			resp, err := s.GetHealthz(ctx, gen.GetHealthzRequestObject{})

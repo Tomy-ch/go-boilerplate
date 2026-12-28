@@ -1,5 +1,5 @@
 {
-  "baseCommit": "15b647ec32c6",
+  "baseCommit": "d974d3251aae",
   "source": "database/dml/**/*.sql",
   "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
   "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
@@ -940,13 +940,6 @@
       "file": "database/dml/repository/user/update_user.sql",
       "name": "UpdateUser",
       "kind": ":execrows",
-      "area": "repository",
-      "category": "M1"
-    },
-    {
-      "file": "database/dml/repository/user_identity/find_subjects_by_user_id.sql",
-      "name": "FindSubjectsByUserID",
-      "kind": ":many",
       "area": "repository",
       "category": "M1"
     },

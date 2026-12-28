@@ -69,6 +69,26 @@ func (mr *MockComposeMockRecorder) RunningContainers(ctx, project any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunningContainers", reflect.TypeOf((*MockCompose)(nil).RunningContainers), ctx, project)
 }
 
+// RunningLabels mocks base method.
+func (m *MockCompose) RunningLabels(ctx context.Context, labels ...string) ([][]string, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx}
+	for _, a := range labels {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "RunningLabels", varargs...)
+	ret0, _ := ret[0].([][]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RunningLabels indicates an expected call of RunningLabels.
+func (mr *MockComposeMockRecorder) RunningLabels(ctx any, labels ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx}, labels...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunningLabels", reflect.TypeOf((*MockCompose)(nil).RunningLabels), varargs...)
+}
+
 // UpSharedDB mocks base method.
 func (m *MockCompose) UpSharedDB(ctx context.Context, project string) error {
 	m.ctrl.T.Helper()

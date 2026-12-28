@@ -84,8 +84,8 @@ func (s *store) Find(
 		return realtime.StreamTicket{}, false, nil
 	}
 
-	revoked, err := s.revoked(ctx, ticket)
-	if err != nil || revoked {
+	until, found, err := s.readRevokedUntil(ctx, ticket.Subject, ticket.Destination)
+	if err != nil || (found && !ticket.IssuedAt.After(until)) {
 		return realtime.StreamTicket{}, false, err
 	}
 
@@ -112,28 +112,40 @@ func (s *store) Invalidate(ctx context.Context, revocation realtime.TicketRevoca
 	return nil
 }
 
-// revoked は、ticket が失効の記録の範囲に入るかを、強い一貫性で読んで返します。
+// RevokedUntil は、subject × destination の失効の記録を強い一貫性で読みます。記録が無ければ ok=false です。
+func (s *store) RevokedUntil(
+	ctx context.Context, subject string, destination realtime.StreamID,
+) (time.Time, bool, error) {
+	ctx, endSpan := s.tracer.Start(ctx)
+	defer endSpan()
+
+	return s.readRevokedUntil(ctx, subject, destination)
+}
+
+// readRevokedUntil は、RevokedUntil の span を持たない本体です。
 // 記録の形が崩れていて判定できない場合は ErrUnavailable です。
-func (s *store) revoked(ctx context.Context, ticket realtime.StreamTicket) (bool, error) {
+func (s *store) readRevokedUntil(
+	ctx context.Context, subject string, destination realtime.StreamID,
+) (time.Time, bool, error) {
 	out, err := s.c.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName:      aws.String(s.table),
-		Key:            key(revocationHash(ticket.Subject, ticket.Destination)),
+		Key:            key(revocationHash(subject, destination)),
 		ConsistentRead: aws.Bool(true),
 	})
 	if err != nil {
-		return false, dynamodbclient.Normalize(err, "find ticket revocation")
+		return time.Time{}, false, dynamodbclient.Normalize(err, "find ticket revocation")
 	}
 
 	if len(out.Item) == 0 {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 
 	until, err := dynamodbclient.NumberAttr(out.Item, attrRevokedUntil, revocationItemKind)
 	if err != nil {
-		return false, xerrors.Wrap(apperror.ErrUnavailable, "find ticket revocation: "+err.Error())
+		return time.Time{}, false, xerrors.Wrap(apperror.ErrUnavailable, "find ticket revocation: "+err.Error())
 	}
 
-	return ticket.IssuedAt.UnixNano() <= until, nil
+	return time.Unix(0, until).UTC(), true, nil
 }
 
 // revocationHash は、失効の記録の key を返します。接頭辞が ticket の hash（16 進）との衝突を、
@@ -187,7 +199,7 @@ func fromItem(item map[string]types.AttributeValue) (realtime.StreamTicket, erro
 
 	issuedAt, err := time.Parse(time.RFC3339Nano, dynamodbclient.StringAttr(item, attrIssuedAt))
 	if err != nil {
-		return realtime.StreamTicket{}, xerrors.Wrap(apperror.ErrInternal, "stream ticket item: issued_at: "+err.Error())
+		return realtime.StreamTicket{}, xerrors.Wrap(apperror.ErrInternal, "stream ticket item: issued_at is not a timestamp")
 	}
 
 	return realtime.StreamTicket{

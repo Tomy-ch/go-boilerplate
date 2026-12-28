@@ -33,7 +33,7 @@ const searchSubject = "11111111-1111-1111-1111-111111111111"
 func newServer(t *testing.T) (*server, *mock_query.MockUsecase) {
 	t.Helper()
 	mockApp := mock_query.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 // wantSearchItem は、本番の変換とは独立な検証用オラクル（フィールド取り違え検出）。

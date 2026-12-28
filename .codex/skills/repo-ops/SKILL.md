@@ -1,7 +1,7 @@
 ---
 name: repo-ops
 description: >-
-  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Read-only knowledge skill — it names the exact command; it does not silently mutate state. Use it for a symptom: 「schema.gen.sql が diff る / gen-*-artifacts-check が落ちる」「docker compose ps に何も出ない / 5432 が既に使われている」「git が docs/portal や mock を permission denied」「gen-query が DB に繋がらず落ちる / 2 つの checkout がスキーマ生成で競合する」「slot 取得後にテストが別 DB を見る」「新しい worktree で make serve しても API が上がらない / air が inconsistent vendoring で落ちる」「触っていないのに hook や CI が落ちる（secret-scan / sample-removal-check / pin-images-check / migration 番号 / sync-versions）」「env/.env が勝手に汚れる」「ローカルの golangci-lint が CI と食い違う」「commitlint / orval が not found」「per-env イメージのビルド」「どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる」. Do NOT use it for a goal with no symptom behind it (`how-to`) or to explain how something works (`repo-truth`).
+  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Read-only knowledge skill — it names the exact command; it does not silently mutate state. Use it for a symptom: 「schema.gen.sql が diff る / gen-*-artifacts-check が落ちる」「docker compose ps に何も出ない / 5432 が既に使われている」「git が docs/portal や mock を permission denied」「gen-query が DB に繋がらず落ちる / 2 つの checkout がスキーマ生成で競合する」「slot 取得後にテストが別 DB を見る」「新しい worktree で make dev-up しても API が上がらない / air が inconsistent vendoring で落ちる」「触っていないのに hook や CI が落ちる（secret-scan / sample-removal-check / pin-images-check / migration 番号 / sync-versions）」「env/.env が勝手に汚れる」「ローカルの golangci-lint が CI と食い違う」「commitlint / orval が not found」「per-env イメージのビルド」「どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる」. Do NOT use it for a goal with no symptom behind it (`how-to`) or to explain how something works (`repo-truth`).
 ---
 
 # Repo Ops Runbook
@@ -150,13 +150,14 @@ because the one-off container joined a different network.
 Fix: drive infra through `make`, or set the project explicitly.
 
 ```bash
-make infra-up                                    # start database / observability / garage (+ garage_init)
-make serve                                       # infra-up + this checkout's app layer
+make infra-start                                 # start database / observability / garage (+ garage_init)
+make dev-up                                      # infra-start + this checkout's app layer
 make serve-stop                                  # stop only this checkout's app
 COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgres -l
 ```
 
-`make infra-down` stops the infra for **every** checkout and worktree — confirm before running it.
+`make infra-down` stops the infra for **every** checkout and worktree, and `make serve*` / `infra-up` /
+`tools` / `all` can re-create it. Those are for humans: ask one to run them.
 
 ## 2. Generated DB artifacts drift → `gen-db-artifacts-check` fails
 
@@ -166,7 +167,7 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgre
 regenerated output fails the CI check (regenerate → `git diff`).
 
 ```bash
-make infra-up
+make infra-start
 make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
 git add database/gen internal/infrastructure/rdb/sqlc/gen
 ```
@@ -316,8 +317,9 @@ make tool-runners-build-clean     # --no-cache --pull, when the cached layer is 
 **While the cause of a containerized failure is still unidentified, rebuild clean before concluding
 anything about it.** "Unrelated to my change" and "a pre-existing failure on the base branch" are
 conclusions, and a stale image produces evidence for both. So spend the rebuild first: run
-`make tool-runners-build-clean`, restart whatever is already up (`make serve` and the tool stack, not
-only the runner that failed), then re-run the gate. It costs minutes and it is the cheapest way to
+`make tool-runners-build-clean`, restart whatever is already up (`make dev-up`, and ask a human to run
+`make tools` for the tool stack, not only the runner that failed), then re-run the gate.
+It costs minutes and it is the cheapest way to
 eliminate the one explanation that mimics every other one. Reaching for `--no-verify` while the cause
 is unknown skips that check rather than passing it.
 
@@ -374,11 +376,11 @@ an existing committed migration, per `AGENTS.md`. Scaffold new ones with
 ## 13. Local S3 calls return 503
 
 The `garage` bucket, layout, and access key are provisioned by a **one-shot `garage_init`** container.
-`make infra-up` starts it and waits for it to finish, because compose's `depends_on` cannot express it
+`make infra-start` starts it and waits for it to finish, because compose's `depends_on` cannot express it
 across projects; an app started before provisioning completes gets 503 from the S3 endpoint.
 
 ```bash
-make infra-up                     # idempotent; waits for garage_init to exit
+make infra-start                  # idempotent; waits for garage_init to exit
 ```
 
 The bucket is shared by every checkout (unlike databases, it has no schema to break across branches).
@@ -431,7 +433,7 @@ which treat **any non-empty value as truthy** — `DRY_RUN=0 make <target>` is s
 actually run, omit the variable entirely; to preview, `DRY_RUN=1 make <target>`. `setup-repo` rejects
 `DRY_RUN` outright because it cannot be previewed.
 
-## 18. `go: inconsistent vendoring` in a fresh worktree — `make serve` reports success but the API never answers
+## 18. `go: inconsistent vendoring` in a fresh worktree — `make dev-up` fails and the API never answers
 
 `vendor/` is untracked (`.gitignore`) — deliberately, for the supply-chain reason recorded in
 `docs/design/security.md` — so a fresh worktree or clone starts without it. Exactly two build paths
@@ -447,14 +449,13 @@ go: inconsistent vendoring in /app:
 ```
 
 Do not read that wall of `go.mod`-vs-`vendor/modules.txt` lines as a merge or dependency-update
-accident; the usual cause is simply that `vendor/` does not exist yet. Note that `make serve` still
-prints its success line — it runs `docker compose up -d` without `--wait`, so it returns before air
-compiles. The failure surfaces as an API that never answers, with the error in the `api_server`
-logs, and your editor's LSP reports the same thing across unrelated files.
+accident; the usual cause is simply that `vendor/` does not exist yet. `make dev-up` waits
+for the `api_server` healthcheck, so it fails once the wait runs out and prints the tail of the
+`api_server` log, where the error is. Your editor's LSP reports the same thing across unrelated files.
 
 ```bash
 go mod vendor       # the whole fix
-make serve
+make dev-up
 ```
 
 `make tidy-lib` owns this step, but it runs `go mod tidy` first and can therefore rewrite `go.mod`;
@@ -598,8 +599,8 @@ DRY_RUN=1 make setup-remove-sample-api
 
 - ✅ Read-only knowledge: surface the exact command; run it only when the user asked you to perform
   the operation.
-- ✅ Warn before anything destructive: DB rebuilds (§5), `chown -R` (§4), `make infra-down` and other
-  shared-infra operations that affect every checkout (§1).
+- ✅ Warn before anything destructive: DB rebuilds (§5), `chown -R` (§4). Leave `make infra-down` and
+  the other shared-infra operations that affect every checkout to a human (§1).
 - ✅ Prefer `make` over raw `docker compose`; when raw compose is unavoidable, set
   `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` explicitly (§1).
 - ✅ Prefer the dockerized `--user root … chown` recovery over host `sudo`.

@@ -3,38 +3,40 @@ package config
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
-
-	"go-boilerplate/pkg/xerrors"
 )
 
 // exporterNone は、送出を明示的に無効化する exporter 値。
 const exporterNone = "none"
 
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 // New は、環境変数から設定を読み込み、埋め込まれた env との組み合わせも含めて検証したうえで Config を構築して返します。
 // 型変換の失敗、値の範囲・相互整合性の違反、CIDR の解析失敗のいずれでもエラーを返します。
-func New() (*Config, error) {
+func New() (Config, error) {
 	cfg, err := env.ParseAs[Loader]()
 	if err != nil {
-		return nil, xerrors.Join(ErrFailedToParseConfig, err)
+		return Config{}, newParseConfigError(err)
 	}
 
 	if err := validateConfig(cfg); err != nil {
-		return nil, err
+		return Config{}, err
 	}
 
 	if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
-		return nil, err
+		return Config{}, err
 	}
 
 	cidr, err := parseCIDR(cfg.Security.CIDR)
 	if err != nil {
-		return nil, err
+		return Config{}, err
 	}
 
 	return buildConfig(cfg, cidr), nil
@@ -42,7 +44,7 @@ func New() (*Config, error) {
 
 // buildConfig は、入力から Config を組み立てます。入力の検証はしません。
 // 引数が持つスライスとポインタは複製するため、組み立てた後に引数を書き換えても Config は変わりません。
-func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+func buildConfig(cfg Loader, cidr *net.IPNet) Config {
 	observability := cfg.Observability
 	observability.TargetStatusCodes = nil
 
@@ -58,7 +60,7 @@ func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
 	auth := cfg.Auth
 	auth.AllowedAlgorithms = slices.Clone(auth.AllowedAlgorithms)
 
-	return &Config{
+	return Config{
 		localSignIn: buildLocalSignInConfig(cfg.LocalSignIn),
 		os:          OperatingSystemConfig{env: cfg.OS},
 		app:         ApplicationConfig{env: cfg.App},
@@ -192,7 +194,7 @@ func validateMetricsConfig(metricsCfg metricsEnv) error {
 // ValidateServerShutdown は、graceful shutdown 猶予が処理中リクエストの予算を下回らないことを検証します。
 // 値の妥当性ルールは config の責務だが、この制約は HTTP サーバーを組むプロセスにのみ意味を持つため、
 // New() では全プロファイル共通に走らせない。
-func ValidateServerShutdown(appCfg *ApplicationConfig, srvCfg *ServerConfig) error {
+func ValidateServerShutdown(appCfg ApplicationConfig, srvCfg ServerConfig) error {
 	return validateServerShutdown(appCfg.ShutdownTimeout(), srvCfg.RequestTimeout())
 }
 
@@ -206,7 +208,7 @@ func validateServerShutdown(shutdown, request time.Duration) error {
 
 // ValidateUploadBodyLimit は、リクエストボディ上限がアップロード上限を上回ることを検証します。
 // ValidateServerShutdown と同じ理由で、New() では走らせない。
-func ValidateUploadBodyLimit(srvCfg *ServerConfig, objCfg *ObjectStorageConfig) error {
+func ValidateUploadBodyLimit(srvCfg ServerConfig, objCfg ObjectStorageConfig) error {
 	return validateUploadBodyLimit(srvCfg.BodyLimitMB(), objCfg.MaxUploadBytes())
 }
 
@@ -224,13 +226,36 @@ func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if err := validatePortRange(dbCfg.Port, ErrInvalidDBPortRange); err != nil {
 		return err
 	}
+	if !isHostNameOrIP(dbCfg.Host) {
+		return ErrInvalidDBHost
+	}
+	if dbCfg.User == "" {
+		return ErrInvalidDBUser
+	}
+	if dbCfg.Name == "" || strings.ContainsAny(dbCfg.Name, "/@=") {
+		return ErrInvalidDBName
+	}
 	if dbCfg.PingTimeout <= 0 {
 		return ErrInvalidDBPingTimeout
 	}
 	if dbCfg.SlowQueryWarnThreshold < 0 {
 		return ErrInvalidSlowQueryWarnThreshold
 	}
+	if dbCfg.StatementTimeout < 0 || dbCfg.StatementTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBStatementTimeout
+	}
+	if dbCfg.LockTimeout < 0 || dbCfg.LockTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBLockTimeout
+	}
 	return nil
+}
+
+func isHostNameOrIP(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return hostNamePattern.MatchString(host)
+	}
+	return addr.Zone() == "" || hostNamePattern.MatchString(addr.Zone())
 }
 
 // validateDBConnectionConfig は、データベース接続設定を検証します。
@@ -278,7 +303,7 @@ func validateSecurityConfig(secCfg securityEnv, appCfg applicationEnv) error {
 func parseCIDR(s string) (*net.IPNet, error) {
 	_, cidr, err := net.ParseCIDR(s)
 	if err != nil {
-		return nil, xerrors.Join(ErrFailedToParseCIDR, err)
+		return nil, ErrFailedToParseCIDR
 	}
 	return cidr, nil
 }

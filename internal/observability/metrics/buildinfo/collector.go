@@ -24,7 +24,7 @@ type Collector struct {
 }
 
 // NewCollector は、ラベル値を結線時に一度だけ解決・正規化して Collector を生成します。
-func NewCollector(appCfg *config.ApplicationConfig, bi system.BuildInfo) *Collector {
+func NewCollector(appCfg config.ApplicationConfig, bi system.BuildInfo) *Collector {
 	// ラベル名と値を 1 箇所で対にし、位置依存の取り違え（version に revision 値が
 	// 入る等のサイレントな順序ずれ）を構造的に排除します。
 	pairs := []struct{ name, value string }{

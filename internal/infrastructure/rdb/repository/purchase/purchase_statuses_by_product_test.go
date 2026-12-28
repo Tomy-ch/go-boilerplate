@@ -47,6 +47,29 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("対象商品と別商品の購入が並ぶ場合、対象商品の購入のステータスだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				userID := "fc000000-0000-4000-8000-000000000004"
+				target, other := mustParse(t, "fd000000-0000-4000-8000-000000000006"), mustParse(t, "fd000000-0000-4000-8000-000000000007")
+				insertPurchaseOwner(ctx, t, drv, userID)
+				insertProductRow(ctx, t, drv, target, "対象商品", 10)
+				insertProductRow(ctx, t, drv, other, "別商品", 10)
+				shipped, completed := "fe000000-0000-4000-8000-000000000006", "fe000000-0000-4000-8000-000000000007"
+				insertPurchaseWithStatus(ctx, t, drv, shipped, userID, seedShippedSID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, drv, completed, userID, seedCompletedSID, 200, orderedAt)
+				insertPurchaseDetailRow(ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000006"), mustParse(t, shipped), target)
+				insertPurchaseDetailRow(ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000007"), mustParse(t, completed), other)
+
+				statuses, err := repo.FindStatusesByProductID(ctx, target)
+
+				require.NoError(t, err)
+				assert.Equal(t, []domainpurchase.Status{domainpurchase.StatusShipped}, statuses)
+			})
+		})
+
 		t.Run("対象商品を明細に持つ購入のステータスを進行中も終端も区別せず返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -173,7 +196,6 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 				insertPurchaseOwner(ctx, t, drv, userID)
 				insertProductRow(ctx, t, drv, productID, "未知ステータス対象", 10)
 
-				// 業務キーの解決はドメインが持つため、永続化側に未知の code があれば再構築で弾かれる。
 				unknownStatusID := "fb000000-0000-4000-8000-0000000000ee"
 				_, err := drv.Exec(ctx,
 					"INSERT INTO purchase_statuses (id, code, name, sort_key) VALUES ($1,$2,$3,$4)",

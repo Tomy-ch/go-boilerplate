@@ -40,6 +40,7 @@ The following exist as supporting components.
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
+|daoexpr|PostgreSQL expressions that the DAO does not have|
 |like|Escaping and patterns for LIKE / ILIKE searches|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
@@ -53,7 +54,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -168,14 +169,33 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
-- Reject a negative value before passing it to `Limit`. GORM leaves `LIMIT` out for one, and the query returns every row.
-  The tool does not check this.
+- Reject a negative value before passing it to `Limit` or `Offset`. GORM leaves the clause out for one, so a negative limit
+  returns every row. The tool does not check this.
+- Use `Offset` once, in a query that ends with `Find` or `Scan` and has both `Order` and `Limit`, never in a subquery. An order
+  built by a function must have at least one column; the tool does not check this.
+- For a condition the DAO does not have, call a function of [`daoexpr`](#daoexpr) where the condition goes, and pass it the generated
+  column itself.
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
+
+### daoexpr
+
+`daoexpr/` holds PostgreSQL expressions that GORM Gen does not have, as functions with typed columns and values.
+Use it before you write fixed SQL.
+
+|Function|SQL|
+|---|---|
+|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
+
+Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
+`field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
+takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
+The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
+`_`, such as `'pending'`. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 
 ### Fixed SQL
 
@@ -210,6 +230,9 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 - List each statement once per function that sends it, in `fixed_sql.yaml` next to the code. The check fails when the list and the code differ, when two entries
   anywhere share a name, and when the test is not in the package. It does not see whether the test runs the statement, so write one
   that runs it on a real database and checks the result. SQL in test files is not listed.
+- A test prepares every statement in these lists against the migrated database, without running it. It fails on a missing table or
+  column, on types that do not fit, and when the columns do not match the struct that receives them. It does not check the Go types of
+  the arguments or the rows, so the test of each statement is still needed.
 
 ```yaml
 - name: idempotency.count_by_scope # the name given to WithQueryName
@@ -257,9 +280,9 @@ Main functions
 
 - OpenTelemetry span per query (via `otelpgx`, including batch / copy)
 - Info log on successful completion (with latency)
-- Error log on query failure (`span.RecordError` + log)
+- Error log on query failure (`span.RecordError` + log), with the error text rebuilt by [`pgerror.SafeError`](pgerror/README.md)
 - Slow query warning log (threshold: `DB_SLOW_QUERY_WARN_THRESHOLD`)
-- Query argument masking (`OBS_MASKED_DB_QUERY_ARGS`)
+- Omission of the argument count from the query log (`OBS_MASKED_DB_QUERY_ARGS`)
 
 ## PostgreSQL Error Normalization
 
@@ -334,7 +357,7 @@ nothing else, so no atomicity requirement puts it here; its recipients are likew
 predicate, and that alone is why it cannot decompose. It is the worked instance of branch 3b in
 [ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md).
 **Read the two together:** the category is not "writes that span aggregates", and the second
-implementation is what shows it. Both call the same generated `InsertCoupons` query: the table and the
+implementation is what shows it. Both write through the same `InsertCoupons` function: the table and the
 columns are the same, so duplicating the statement per issuing reason would leave one copy behind the
 next column that is added.
 
@@ -487,8 +510,6 @@ than covered with a contrived test.
 |`repository/campaign/campaign_repository.go`|`Create`|`safecast.IntToInt32` error for `c.PerUserLimit()` / `c.IssuedCount()`|`campaign` keeps both at or below `totalLimit`, whose own conversion fails first|
 |`repository/coupon/coupon_repository.go`|`Create`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 |`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`uuid.New()` error|`crypto/rand` failure only|
-|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
-|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|FK 23503 normalization|recipients come from an inner join on `users`, so the reference cannot be missing within the same transaction|
 |`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`uuid.New()` error|`crypto/rand` failure only|
 |`command_service/coupon/insert_coupons.go`|`InsertCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 <!-- sample-api:replace-with -->

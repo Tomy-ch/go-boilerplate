@@ -16,8 +16,8 @@ import (
 // endpoint / 資格情報の差し替えだけで Garage・MinIO・本番 S3 のいずれにも接続します。
 func New(
 	ctx context.Context,
-	cfg *config.ObjectStorageConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.ObjectStorageConfig,
+	epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (boundary.Storage, error) {

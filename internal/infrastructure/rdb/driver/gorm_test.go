@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/tx"
@@ -154,6 +156,18 @@ func TestGorm(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("値を受け取れない Scan の失敗は、列の番号だけの文に直せる", func(t *testing.T) {
+			t.Parallel()
+
+			var n int
+			err := Gorm(t.Context(), sharedTestDriver(t)).Raw("SELECT 'valuemark' AS code").Row().Scan(&n)
+
+			require.Error(t, err)
+			text := pgerror.SafeError(err).Error()
+			require.Zero(t, strings.Count(text, "valuemark"), "読み取った値が文に出た")
+			assert.Equal(t, "sql: Scan error on column index 0", text)
+		})
 
 		t.Run("tx が終わった後の ctx では、pool へ戻らず sql.ErrTxDone になる", func(t *testing.T) {
 			t.Parallel()

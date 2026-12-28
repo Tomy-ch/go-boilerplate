@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 	"time"
 
@@ -95,10 +96,22 @@ func TestNewHealthServer(t *testing.T) {
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
-			assert.NotPanics(t, func() {
-				start()
-				stop(context.Background())
-			})
+			require.NoError(t, start(t.Context()))
+			assert.NotPanics(t, func() { stop(context.Background()) })
+		})
+
+		t.Run("start が戻った時点で、自身の /healthz が応答する", func(t *testing.T) {
+			t.Parallel()
+
+			addr := reserveTCPAddr(t)
+			start, stop := NewHealthServer(addr, func() bool { return true }, logging.NewTestLogger(t))
+			require.NoError(t, start(t.Context()))
+			t.Cleanup(func() { stop(context.Background()) })
+
+			res := httpGet(t, "http://"+addr+"/healthz")
+			defer func() { _ = res.Body.Close() }()
+			assert.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, "ok", readBody(t, res))
 		})
 
 		t.Run("起動していないサーバーへの停止でもpanicしない", func(t *testing.T) {
@@ -113,17 +126,27 @@ func TestNewHealthServer(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("bind不能なaddrはListenAndServeのエラーをログする", func(t *testing.T) {
+		t.Run("アドレスが使用中なら、start はエラーを返し、後の stop は詰まらない", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
-			// ポート番号が範囲外の addr は bind に失敗し、ErrServerClosed 以外のエラーとしてログされる。
-			start, _ := NewHealthServer("127.0.0.1:999999", func() bool { return true }, logger)
-			start()
+			occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = occupied.Close() })
 
-			require.Eventually(t, func() bool {
-				return observed.FilterMessage("health server error").Len() == 1
-			}, time.Second, 5*time.Millisecond)
+			logger, observed := logging.NewObservedTestLogger(t)
+			start, stop := NewHealthServer(occupied.Addr().String(), func() bool { return true }, logger)
+
+			require.ErrorIs(t, start(t.Context()), syscall.EADDRINUSE)
+			stop(t.Context())
+			assert.Zero(t, observed.Len())
+		})
+
+		t.Run("ポート番号が範囲外なら、start はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			start, _ := NewHealthServer("127.0.0.1:999999", func() bool { return true }, logging.NewTestLogger(t))
+
+			require.ErrorContains(t, start(t.Context()), "127.0.0.1:999999")
 		})
 
 		t.Run("進行中リクエストがあるとShutdownの期限切れをエラーとしてログする", func(t *testing.T) {
@@ -135,7 +158,7 @@ func TestNewHealthServer(t *testing.T) {
 
 			addr := reserveTCPAddr(t)
 			start, stop := NewHealthServer(addr, blockingReady(entered, release), logger)
-			start()
+			require.NoError(t, start(t.Context()))
 
 			driveInFlight(t, "http://"+addr+"/readyz", entered, release)
 
@@ -172,7 +195,7 @@ func blockingReady(entered chan<- struct{}, release <-chan struct{}) func() bool
 // driveInFlight は、url へ接続してハンドラを進行中（非アイドル接続）にし、進入を待ちます。
 func driveInFlight(t *testing.T, url string, entered <-chan struct{}, release chan struct{}) {
 	t.Helper()
-	go sendUntilConnected(url)
+	go sendOnce(url)
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
@@ -181,22 +204,18 @@ func driveInFlight(t *testing.T, url string, entered <-chan struct{}, release ch
 	}
 }
 
-// sendUntilConnected は、bind 完了まで接続を試み、接続できたら応答を読み切ります。
-func sendUntilConnected(url string) {
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
-		if err != nil {
-			return
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err == nil {
-			_, _ = io.Copy(io.Discard, res.Body)
-			_ = res.Body.Close()
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+// sendOnce は、url へ 1 回だけ要求を送り、応答を読み切ります。
+func sendOnce(url string) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return
 	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
 }
 
 // canceledContext は、生成直後にキャンセル済みの context を返します。

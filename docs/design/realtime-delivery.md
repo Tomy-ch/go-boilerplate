@@ -75,15 +75,15 @@ stateDiagram-v2
     Pending --> Pending: predecessor on same ordering_key unpublished<br/>→ not claimable (head-of-line)
     Pending --> Claimed: claim — FOR UPDATE SKIP LOCKED<br/>AND next_attempt_at <= now()<br/>AND no earlier unpublished sequence on this key
     Claimed --> Published: append OK → publish wakeup → MarkPublished
-    Claimed --> Pending: retryable error → next_attempt_at += backoff (full jitter, cap 60 s)
+    Claimed --> Pending: retryable error → next_attempt_at = now() + backoff (full jitter, cap 60 s)
     Claimed --> Dead: permanent error → MarkDead
     Dead --> Pending: ReplayDead (operator)
     note right of Dead
       A dead head halts its stream: successors stay Pending
-      (never claimed). Surfaced as realtime_blocked_streams.
-      The realtime channel produces no permanent error of
-      its own — payload validity is checked before emit —
-      so this state is reached only through a systemic fault.
+      (never claimed). Surfaced as outbox.blocked_streams.
+      On the realtime channel this state means a defect:
+      an invalid or oversized event, an eventId mismatch,
+      or a sequence conflict.
     end note
 ```
 
@@ -138,7 +138,7 @@ stateDiagram-v2
     Unsubscribing --> [*]: HTTP shutdown
     Ready --> Crashed: process dies without Stop
     Crashed --> Orphaned: lease expires (2 min) + safety margin (5 min)
-    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>unsubscribe → delete queue → delete lease
+    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>delete queue → unsubscribe → delete lease
 ```
 
 Start order is provisioning → subscription → consumer → HTTP listen / ready, and the instance lease is written **first**, before the queue exists: a queue that outlives a process which died before any lease named it can never be reclaimed, since the orphan-cleanup job reaches resources only through expired leases. Stop order is the reverse — SSE drain **before** the consumer stops and before `http.Server.Shutdown`, so a long-lived connection never blocks shutdown, and the lease is deleted **last**, only after the queue and subscription are gone (a lease deleted ahead of a failed teardown would hide the leftovers from the cleanup job).
@@ -155,6 +155,16 @@ the start order exists at all. That order is composed where the lease and the su
 DI module — never inside the subscription, which does not know the lease. A failed recreation is not
 retried on the spot; the next receive fails the same way and asks again, which is what carries it past
 the 60 s AWS enforces between deleting a queue and creating one with that name.
+
+An instance can miss a revocation while its receiving end is unavailable, and for up to a minute after
+it is created, while the queue attributes take effect. Revocations are not replayed from the EventLog.
+After re-provisioning, the instance therefore checks the tickets of its registered connections against
+the revocation records, once immediately and once more after 90 seconds; the later check also runs
+after startup. It closes each connection whose ticket was issued at or before the recorded cutoff,
+attempting to send `STOP`. If a read fails, the instance retries the check without closing connections
+solely because their revocation status is unknown. Until a check completes, a connection revoked in
+that period can stay open. A notification lost for any other reason, or after the later check, leaves
+the connection open until its maximum lifetime.
 
 ### 2.6 Degraded operation
 
@@ -175,8 +185,8 @@ This section states the **planned** placement. The dependency direction and the 
 
 | Package | Contents |
 | --- | --- |
-| `internal/usecase/boundary/realtime/` | `DeliveryEvent` (eventId / streamId / sequence as a decimal string / type / occurredAt / schemaVersion / payload ≤ 64 KiB); `SequenceAllocator` (`Allocate(streamID)` — next sequence, row locked to commit; `Current(streamID)` — the stream's current position, used as the cursor of a read endpoint (History, list)); `EventLogStore` (conditional append, read after cursor with `ConsistentRead`, latest by descending read); `StreamTicketStore` (hashed ticket, bindings, invalidate); `InstanceLeaseStore` (heartbeat, expiry, conditional cleanup ownership); `RevocationNotifier` (tell every instance a subject lost a destination) |
-| `internal/usecase/realtime/` | ticket issue / verify; the revocation seam `AccessRevoker` (invalidate the tickets, then notify); cursor validation and replay-floor derivation; replay reads; lease heartbeat and orphan cleanup ownership |
+| `internal/usecase/boundary/realtime/` | `DeliveryEvent` (eventId / streamId / sequence as a decimal string / type / occurredAt / schemaVersion / payload ≤ 64 KiB); `SequenceAllocator` (`Allocate(streamID)` — next sequence, row locked to commit; `Current(streamID)` — the stream's current position, used as the cursor of a read endpoint (History, list)); `EventLogStore` (conditional append, read after cursor with `ConsistentRead`, latest by descending read); `StreamTicketStore` (hashed ticket, bindings, invalidate, read a revocation record); `InstanceLeaseStore` (heartbeat, expiry, conditional cleanup ownership); `RevocationNotifier` (tell every instance a subject lost a destination) |
+| `internal/usecase/realtime/` | ticket issue / verify; the revocation seam `AccessRevoker` (invalidate the tickets, then notify); the read of revocation records for open connections; cursor validation and replay-floor derivation; replay reads; lease heartbeat and orphan cleanup ownership |
 | `internal/controller/stream/` | connection registry indexed by subject; capacity gate; initial-replay admission; replay / catch-up semaphore and jittered scheduler; heartbeat; write deadline; buffer and close-on-full; drain; control-event writer; the non-strict SSE handler |
 | `internal/infrastructure/rdb/system_cqrs/realtime/` | the `SequenceAllocator` over a PostgreSQL `system_cqrs` table (`stream_id`, `last_sequence`) — the same category as the outbox and idempotency tables ([ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.md)) |
 | `internal/infrastructure/eventlog/dynamodb/`, `internal/infrastructure/streamticket/dynamodb/`, `internal/infrastructure/instancelease/dynamodb/` | the DynamoDB stores; idempotent one-shot table initializer (never at application start) |
@@ -222,7 +232,7 @@ Added by the outbox delivery-channel work, shared by every channel:
 | Kind | Values |
 | --- | --- |
 | **Typed config** (deployment-dependent) | EventLog endpoint / region; the table suffix every store's table name is derived from (`<store>_<suffix>`, which is what lets parallel checkouts share one DynamoDB); credentials (empty → SDK default chain); fan-out endpoint; SNS topic; SQS resource prefix; DLQ (empty → no redrive); both are ARNs on AWS; **max SSE connections per instance**; **replay / catch-up concurrency** |
-| **Fixed in code** (one canonical definition each) | write deadline 10 s; heartbeat 15 s; per-connection buffer = one replay page (64), so a page can never overflow it; catch-up interval 30 s; jitter ratio (a fifth of the interval); initial-replay admission wait 2 s; drain budget 10 s; the `Retry-After` hint 5 s, shared by the 503 header and `retryAfterMs`; ticket TTL 5 min; revocation margin 2 min / record retention 2 h; maximum connection lifetime 1 h; lease heartbeat 30 s / expiry 2 min / cleanup margin 5 min; payload cap 64 KiB; EventLog retention 7 days; backoff cap 60 s; instance queue visibility timeout 30 s / long polling 20 s / redrive `maxReceiveCount` 5 |
+| **Fixed in code** (one canonical definition each) | write deadline 10 s; heartbeat 15 s; per-connection buffer = one replay page (64), so a page can never overflow it; catch-up interval 30 s; jitter ratio (a fifth of the interval); initial-replay admission wait 2 s; drain budget 10 s; the `Retry-After` hint 5 s, shared by the 503 header and `retryAfterMs`; ticket TTL 5 min; revocation margin 2 min / record retention 2 h; maximum connection lifetime 1 h; revocation check 90 s after the receiving end is created; lease heartbeat 30 s / expiry 2 min / cleanup margin 5 min; payload cap 64 KiB; EventLog retention 7 days; backoff cap 60 s; instance queue visibility timeout 30 s / long polling 20 s / redrive `maxReceiveCount` 5 |
 
 ### 3.4 Observability contract
 
@@ -234,7 +244,7 @@ A close is one metric carrying `reason`, not one metric per way of closing — a
 | --- | --- |
 | connection | `connections.active`; `connections.accepted`; `connections.rejected` (`reason`: capacity, admission, degraded, draining); `connections.closed` (`reason`, which is where a slow client is counted); `connections.reconnects` (a connect carrying `Last-Event-ID` or `after`); `connections.duration_ms` |
 | replay / catch-up | `replay.executions` (`trigger`); `replay.events`; `replay.depth`; `replay.failures`; `replay.in_flight` (the concurrency gate's occupancy); `replay.admission_timeouts` (a slot not won within the bounded wait); `catchup.lag_ms` (per batch of wakeups pending when a read starts: the first one received → the highest position among them read into the send buffer; a batch a read falls short of is recorded by the read that gets there; the initial replay is not recorded) |
-| delivery | `eventlog.appends` (`result`); **`delivery.latency_ms`** = `occurredAt` → successful SSE write (spans two instances, so clock skew is included; an approximation by construction); **`eventlog.lag_ms`** = outbox `created_at` → append; `wakeup.publish_failures`; `recovery.executions` (`result`) |
+| delivery | `eventlog.appends` (`result`); **`delivery.latency_ms`** = `occurredAt` → successful SSE write (spans two instances, so clock skew is included; an approximation by construction); **`eventlog.lag_ms`** = outbox `created_at` → append; `wakeup.publish_failures`; `recovery.executions` (`result`); `revocation_check.executions` (`result`; one attempt to compare the open connections with the revocation records, `error` when any record could not be read) |
 | cleanup | `lease.heartbeat_failures`; `cleanup.executions` (`result`); `cleanup.instances` (`outcome`) |
 | outbox | lag per delivery channel; age of the oldest pending row per channel (the alert that replaces the attempt count, [ADR-0058]). These live on the outbox meter, not the realtime one — **blocked streams** (head dead) is read from there |
 
@@ -252,7 +262,7 @@ Traces: command → outbox → relay → EventLog share one trace through the ou
 | **Event type and payload schema** | `<feature>.<noun>.<verb>.vN` plus `schemaVersion`; both stay. Declared as an OpenAPI component so a client generator can type it. Payload ≤ 64 KiB, self-contained, and free of credentials, tokens, tickets, cookies, binaries, and raw personal data beyond what the feature already exposes. |
 | **Sequence allocation** | In the business transaction, call `SequenceAllocator.Allocate(streamID)` — the mechanism's own row for the stream is updated with `UPDATE … RETURNING` and stays locked to commit. Do not give the aggregate a sequence field and do not allocate in a Repository. |
 | **Emit** | One outbox row per destination, `delivery_channel = realtime`, `ordering_key` = the stream, `ordering_sequence` = the allocated sequence. |
-| **Ticket-issuing endpoint** | Authorize subject × destination, then obtain a ticket. One endpoint per destination kind; the scope is the feature's to define. |
+| **Ticket-issuing endpoint** | Authorize subject × destination, then obtain a ticket. One endpoint per destination kind; the scope is the feature's to define. Use the same stable principal identifier when issuing a ticket and when revoking access to its destination. The identifier must distinguish principals across all issuers that share that destination; a token's `sub` alone is insufficient when issuers can assign the same value to different principals. |
 | **Canonical recovery path** | A read endpoint (History, list) whose response carries a `streamCursor` consistent with the rows it returns. Read the cursor **first** (`SequenceAllocator.Current`), then read rows with `sequence <= cursor`: because allocation holds the row lock to commit, every row at or below a cursor you could read is already committed, and anything above it is excluded — equivalent to one snapshot under the default `READ COMMITTED`, with no isolation change and no single-statement join. That bound needs append-only rows. A list whose rows are updated in place reads the cursor first and then the rows, unbounded: no update after the cursor is missed, but the rows may already reflect some of the events that follow it, so an event can describe an older state than the row. The client treats such an event as a signal to re-read, not as a value to overwrite with, and subscribes from the first page's cursor. `RESYNC` and `410` both send the client here. |
 | **Revocation calls** | Invoke the revocation seam when the feature withdraws a subject's access to a destination, and from the membership soft-delete path. |
 | **Idempotency on commands** | Opt the feature's mutating endpoints into the idempotency middleware where a client retry after a timeout would otherwise duplicate the effect. |
@@ -275,9 +285,11 @@ deployment that provisions the resources above without wiring these is running t
 | **EventLog lag** (outbox `created_at` → append) | The relay is behind. Clients see committed changes late, and the gap grows until the relay catches up. | Check the relay is running (`outbox-relay --channel=realtime`) and that DynamoDB is accepting appends; a relay that died shows as lag, not as an error. |
 | **delivery latency** (`occurredAt` → SSE write) | Rising while EventLog lag is flat means the stream half is the bottleneck, not the relay: replay saturation, slow clients, or an instance at capacity. | Compare replay concurrency saturation and rejected-connection counts before scaling; a slow-client problem is not fixed by more instances. |
 | **rejected connections** (capacity) | Instances are at `REALTIME_MAX_CONNECTIONS`. Clients are being turned away with `503`, and the edge's reconnect policy decides how hard they retry. | Add instances, or raise the per-instance cap if the process has the memory and file descriptors for it (§3.3). |
+| **revocation check failures** | The check that catches missed revocations could not finish reading the records. What is left is normally retried `ErrorBackoff` (5 s by default) after the failed attempt ends. Until it succeeds, a connection whose revocation notification was lost can stay open, at most until its maximum lifetime. Readiness does not show this. | Read the error in the log entry `failed to check open connections against revocation records`, then check that the StreamTicket table is reachable, not throttled, and readable by the serve instance, and that the record it names is well formed. A timeout points at slow reads. |
 | **heartbeat failures / expired instances** | Leases are not being renewed. An instance that dies leaves its queue and subscription behind, which cost money and receive messages nobody reads. | Confirm the orphan-cleanup job is scheduled and succeeding; a rising expired count with no cleanup executions means the job is not running. |
 | **cleanup failures** | The job is running but cannot reclaim. Usually IAM: it needs `sns:ListSubscriptionsByTopic` and `sqs:GetQueueUrl` on `<prefix>-*`, and a denial is indistinguishable from "already gone". | Check the job's permissions before its logic — this is the failure the IAM list above exists to prevent. |
-| **append failures / recovery failures** | The EventLog itself is rejecting writes: throttling, or a table that no longer matches what the code expects. | Check DynamoDB capacity and that the table's key schema and TTL are what the initializer creates. |
+| **recovery failures** | An instance could not rebuild its receiving end — the lease, the queue and the subscription — after the queue disappeared. Until a rebuild succeeds, that instance receives no wakeups and no revocations. | Read the error in the log entry `failed to reprovision the realtime receiving end`, then check that the InstanceLease table accepts writes and that the serve instance has the SQS and SNS permissions listed above. |
+| **append failures** | The EventLog itself is rejecting writes: throttling, or a table that no longer matches what the code expects. | Check DynamoDB capacity and that the table's key schema and TTL are what the initializer creates. |
 
 A DLQ that is filling is not on this list because it is not a correctness signal: a lost wakeup is
 covered by the periodic catch-up. Treat it as evidence about the fan-out's health, not as delivery
@@ -334,10 +346,10 @@ stateDiagram-v2
 | **replay floor** | The oldest sequence still replayable. Derived from the log and its append watermark: `cursor + 1` absent while a later item exists, or present but older than retention → `410`; nothing after the cursor and `cursor < watermark` → `410` (what followed was appended and has aged out); nothing after and `cursor >= watermark` → replayable, whether the client is caught up or the relay has not reached the cursor yet. Whether the item *at* the cursor survives plays no part, and the initial position is the cursor `0` against a watermark of `0`. |
 | **append watermark** | The highest sequence the relay has written to a stream's EventLog. Kept per stream and never rolled back, so it outlives the events themselves — which is what separates "gone with the retention" from "not written yet" once an item is missing. |
 | **wakeup** | The SNS → SQS notification "re-read stream S after your cursor". Stateless; duplicates coalesce; loss is covered by catch-up. |
-| **blocked stream** | A stream whose head row is dead; halted until replayed; counted by `realtime_blocked_streams`. |
+| **blocked stream** | A stream whose head row is dead; halted until replayed; counted by `outbox.blocked_streams`. |
 | **ticket** | The opaque 256-bit credential presented on connect, stored hashed, bound to subject / destination / scope / expiry, reusable for its 5-minute TTL. |
 | **connection maximum lifetime** | The 1-hour bound on an established connection, after which `REAUTHENTICATE` is sent. Independent of the ticket TTL. |
-| **grant** | The bindings a verified ticket confers on a connection (`boundary/realtime.StreamGrant`): subject, destination, scope, initial cursor. The ticket is the credential; the grant is what verifying it yields, carried in the request context to the stream handler. |
+| **grant** | The bindings a verified ticket confers on a connection (`boundary/realtime.StreamGrant`): subject, destination, scope, initial cursor, and the time the ticket was issued. The ticket is the credential; the grant is what verifying it yields, carried in the request context to the stream handler. |
 | **revocation seam** | The call a feature makes when a subject loses access to a destination inside this service (`usecase/realtime.AccessRevoker`); invalidates tickets first, then closes connections via the fan-out (`boundary/realtime.RevocationNotifier`). |
 | **control event** | `event: control`, no `id`; actions `RECONNECT` / `RETRY_LATER` / `REAUTHENTICATE` / `RESYNC` / `STOP`. |
 | **instance lease** | A serve instance's liveness record (heartbeat 30 s, expiry 2 min) used only to reclaim its queue and subscription after a crash. Not a lock, not a leader election. |

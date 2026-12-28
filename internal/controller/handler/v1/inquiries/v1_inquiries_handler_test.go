@@ -69,7 +69,7 @@ func Test_server_GetInquiries(t *testing.T) {
 				}}}, nil,
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin"))
 
 			actual, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{})
@@ -98,7 +98,7 @@ func Test_server_GetInquiries(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin"))
 
 			_, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{
@@ -117,7 +117,7 @@ func Test_server_GetInquiries(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetInquiries(context.Background(), gen.GetInquiriesRequestObject{})
 
@@ -131,7 +131,7 @@ func Test_server_GetInquiries(t *testing.T) {
 			uc.EXPECT().ListInquiries(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil, apperror.ErrPermissionDenied)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "user"))
 
 			_, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{})

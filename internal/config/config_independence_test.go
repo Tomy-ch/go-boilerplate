@@ -16,7 +16,7 @@ type sharedValues struct {
 	cidr       *net.IPNet
 }
 
-func readSharedValues(cfg *config.Config) sharedValues {
+func readSharedValues(cfg config.Config) sharedValues {
 	return sharedValues{
 		origins:    config.NewSecurityConfig(cfg).AllowedOrigins(),
 		algorithms: config.NewAuthConfig(cfg).AllowedAlgorithms(),

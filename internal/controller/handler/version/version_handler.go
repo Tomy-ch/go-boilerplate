@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/handler/version/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/system"
 	"go-boilerplate/pkg/datetime"
@@ -23,9 +24,8 @@ var errInvalidBuildDate = xerrors.Wrap(apperror.ErrInternal, "invalid build date
 
 type server struct {
 	buildInfo system.BuildInfo
-	appCfg    *config.ApplicationConfig
+	appCfg    config.ApplicationConfig
 	loc       *time.Location
-	tracer    observability.LayerTracer
 }
 
 // BindHandler は、バージョン情報を返すハンドラを Echo に登録します。
@@ -34,21 +34,19 @@ func BindHandler(
 	tf observability.TracerFactory,
 	loc *time.Location,
 	bi system.BuildInfo,
-	ac *config.ApplicationConfig,
+	ac config.ApplicationConfig,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
 		buildInfo: bi,
 		appCfg:    ac,
 		loc:       loc,
-		tracer:    tf.Controller(),
-	}, nil))
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetVersion は、アプリケーションのバージョン情報を取得します。
-func (s *server) GetVersion(ctx context.Context, _ gen.GetVersionRequestObject) (gen.GetVersionResponseObject, error) {
-	_, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
+func (s *server) GetVersion(_ context.Context, _ gen.GetVersionRequestObject) (gen.GetVersionResponseObject, error) {
 	buildDate, err := datetime.ParseRFC3339UTCToLocation(s.buildInfo.BuildDate(), s.loc)
 	if err != nil {
 		return nil, xerrors.Join(errInvalidBuildDate, err)
