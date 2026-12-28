@@ -97,14 +97,6 @@ func (u *usecase) DeliverPurchase(
 }
 
 func toDeliverPurchaseView(d *purchase.Detail) DeliverPurchaseView {
-	views := make([]PurchaseDetailView, len(d.Details))
-	for i, detail := range d.Details {
-		views[i] = PurchaseDetailView{
-			ProductID: detail.ProductID(),
-			Quantity:  detail.Quantity(),
-			UnitPrice: detail.UnitPrice().Decimal(),
-		}
-	}
 	return DeliverPurchaseView{
 		Code:           d.Code,
 		UserID:         d.UserID,
@@ -115,7 +107,7 @@ func toDeliverPurchaseView(d *purchase.Detail) DeliverPurchaseView {
 		TaxAmount:      d.TaxAmount,
 		ShippingFee:    d.ShippingFee,
 		TotalAmount:    d.TotalAmount,
-		Details:        views,
+		Details:        toPurchaseDetailViews(d.Details),
 		OrderedAt:      d.OrderedAt,
 		DeliveredAt:    d.DeliveredAt,
 	}

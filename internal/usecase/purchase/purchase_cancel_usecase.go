@@ -60,14 +60,6 @@ func (u *usecase) CancelPurchase(ctx context.Context, params CancelPurchaseParam
 }
 
 func toCancelPurchaseView(d *purchase.Detail) CancelPurchaseView {
-	views := make([]PurchaseDetailView, len(d.Details))
-	for i, detail := range d.Details {
-		views[i] = PurchaseDetailView{
-			ProductID: detail.ProductID(),
-			Quantity:  detail.Quantity(),
-			UnitPrice: detail.UnitPrice().Decimal(),
-		}
-	}
 	return CancelPurchaseView{
 		Code:           d.Code,
 		UserID:         d.UserID,
@@ -78,7 +70,7 @@ func toCancelPurchaseView(d *purchase.Detail) CancelPurchaseView {
 		TaxAmount:      d.TaxAmount,
 		ShippingFee:    d.ShippingFee,
 		TotalAmount:    d.TotalAmount,
-		Details:        views,
+		Details:        toPurchaseDetailViews(d.Details),
 		OrderedAt:      d.OrderedAt,
 		CanceledAt:     d.CanceledAt,
 	}

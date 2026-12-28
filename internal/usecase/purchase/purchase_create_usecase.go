@@ -187,15 +187,6 @@ func toAppliedCouponView(c *coupon.Coupon) *AppliedCouponView {
 }
 
 func toPurchaseView(p *purchase.Purchase, applied *coupon.Coupon) PurchaseView {
-	details := p.Details()
-	views := make([]PurchaseDetailView, len(details))
-	for i, d := range details {
-		views[i] = PurchaseDetailView{
-			ProductID: d.ProductID(),
-			Quantity:  d.Quantity(),
-			UnitPrice: d.UnitPrice().Decimal(),
-		}
-	}
 	return PurchaseView{
 		Code:           p.Code(),
 		UserID:         p.UserID(),
@@ -206,7 +197,7 @@ func toPurchaseView(p *purchase.Purchase, applied *coupon.Coupon) PurchaseView {
 		TaxAmount:      p.TaxAmount(),
 		ShippingFee:    p.ShippingFee(),
 		TotalAmount:    p.TotalAmount(),
-		Details:        views,
+		Details:        toPurchaseDetailViews(p.Details()),
 		OrderedAt:      p.OrderedAt(),
 	}
 }
