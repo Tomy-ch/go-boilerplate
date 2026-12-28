@@ -64,7 +64,7 @@ func TestTxPoCBridgeMemory(t *testing.T) {
 		return nil
 	}))
 
-	recordEvidence(t, "B-01", map[string]any{
+	recordEvidence(t, "BR-01", map[string]any{
 		"rows": bridgeMemoryRows, "directAllocBytes": direct, "bridgeAllocBytes": bridged,
 	})
 }

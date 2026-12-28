@@ -893,7 +893,7 @@
       }
     },
     {
-      "id": "B-01",
+      "id": "BR-01",
       "group": "bridge",
       "kind": "observation",
       "injection": "UUID と bigint の 1 万行を、同じ pool の pgx.Tx と橋渡しで読み、メモリの割り当てを測る",
