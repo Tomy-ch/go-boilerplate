@@ -29,10 +29,14 @@ with-schema-gen)
 	. "$STATE/env"
 	[ -n "$SCHEMA_GEN_DB" ] || { echo "no schema-generation database" >&2; exit 1; }
 	shift 5
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=run "$LOCKER" "$@"
 	export SCHEMA_GEN_DB GOBP_SCHEMA_GEN_LOCK_FD=64
 	exec "$@"
 	;;
-require-schema-gen) [ -z "$GOBP_SCHEMA_GEN_LOCK_FD" ] || exit 0; echo "lock not held" >&2; exit 1 ;;
+require-schema-gen)
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER"
+	[ -z "$GOBP_SCHEMA_GEN_LOCK_FD" ] || exit 0; echo "lock not held" >&2; exit 1
+	;;
 infra-flag)
 	[ ! -e "$STATE/env-fails" ] || exit 1
 	. "$STATE/env"

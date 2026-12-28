@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -133,6 +134,18 @@ func Test_newDBSlotReleaseCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			assert.False(t, registry.Exists(1))
 		})
 	})
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("生成が動いていれば、何も止めずに断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			registry, calls := enterLeasedCheckout(t)
+			holdSchemaGenLock(t, "gen_schema_wt1")
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotReleaseCommand()), "a schema generation is running")
+
+			assert.True(t, registry.Exists(1))
+			assert.FileExists(t, ".gobp-db-slot")
+			assert.NoFileExists(t, calls)
+		})
+	})
 }
 
 func Test_newDBSlotInfraFlagCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
@@ -202,4 +215,100 @@ func Test_newDBSlotRequireOwnerCommand(t *testing.T) {
 			require.ErrorContains(t, executeQuietly(t, newDBSlotRequireOwnerCommand(), "wt3_local"), "unknown command")
 		})
 	})
+}
+
+// holdSchemaGenLock は、HOME の下の決まった場所で name のロックを持ち、その記述子の番号を返します。
+func holdSchemaGenLock(t *testing.T, name string) string {
+	t.Helper()
+
+	lock, ok, err := dbslot.NewSchemaGenLocks(filepath.Join(os.Getenv("HOME"), ".cache", "gobp-schema-gen")).TryLock(name)
+	require.NoError(t, err)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = lock.Close() })
+
+	return strconv.Itoa(int(lock.Fd()))
+}
+
+func Test_newSlotSchemaGenLocks(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("台帳の置き場所を分けても、HOME の下の同じ場所を使う", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			enterLeasedCheckout(t)
+			holdSchemaGenLock(t, "gen_schema_wt1")
+
+			locks, err := newSlotSchemaGenLocks()
+			require.NoError(t, err)
+
+			_, ok, err := locks.TryLock("gen_schema_wt1")
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("HOME が分からなければエラーを返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			t.Setenv("HOME", "")
+
+			_, err := newSlotSchemaGenLocks()
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_newDBSlotRequireSchemaGenCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("環境変数の指すロックを持っていれば通す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			enterLeasedCheckout(t)
+			t.Setenv(dbslot.SchemaGenDBEnv, "gen_schema_wt1")
+			t.Setenv(dbslot.SchemaGenLockEnv, holdSchemaGenLock(t, "gen_schema_wt1"))
+
+			require.NoError(t, executeQuietly(t, newDBSlotRequireSchemaGenCommand()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("記述子の番号が無ければ断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			enterLeasedCheckout(t)
+			t.Setenv(dbslot.SchemaGenDBEnv, "gen_schema_wt1")
+			t.Setenv(dbslot.SchemaGenLockEnv, "")
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotRequireSchemaGenCommand()), "lock is not held")
+		})
+	})
+}
+
+func Test_newDBSlotWithSchemaGenCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実行するコマンドが無ければ断る", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotWithSchemaGenCommand()), "requires at least 1 arg")
+		})
+	})
+}
+
+func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("スロットを持たない checkout の生成が動いていれば、取る前に断る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			_, calls := enterLeasedCheckout(t)
+			require.NoError(t, os.Remove(".gobp-db-slot"))
+			writeStubGit(t, filepath.Dir(calls))
+			holdSchemaGenLock(t, "gen_schema")
+
+			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a schema generation is running")
+
+			assert.NoFileExists(t, calls)
+		})
+	})
+}
+
+// writeStubGit は、主 checkout の構成を答える偽の git を bin に置きます。
+func writeStubGit(t *testing.T, bin string) {
+	t.Helper()
+
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '.git\\n.git\\n'\n"), 0o700)) //nolint:gosec // 起動するスタブなので実行権限が要る
 }

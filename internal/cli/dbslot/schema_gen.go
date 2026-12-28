@@ -31,8 +31,8 @@ var (
 	errNoSchemaGenDB = xerrors.New("this checkout owns no schema-generation database")
 	// errSchemaGenDBChanged は、ロックを待つ間に、所有する生成用データベースが替わった場合のエラーです。
 	errSchemaGenDBChanged = xerrors.New("the schema-generation database changed while waiting for the lock; run the same command again")
-	// errSchemaGenRunning は、スロットの生成用データベースを使う生成が動いている場合のエラーです。
-	errSchemaGenRunning = xerrors.New("a schema generation is using the slot; wait for it to finish, then run the same command again")
+	// errSchemaGenRunning は、スロットを替えると巻き込む生成が動いている場合のエラーです。
+	errSchemaGenRunning = xerrors.New("a schema generation is running; wait for it to finish, then run the same command again")
 	// errSchemaGenLockMissing は、生成用データベースのロックを持たずに呼ばれた場合のエラーです。
 	errSchemaGenLockMissing = xerrors.New("the schema-generation lock is not held; run the public make target instead")
 
@@ -98,7 +98,7 @@ func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
 		return nil, false, err
 	}
 
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	err = tryFlock(f)
 	if err == nil {
 		return f, true, nil
 	}
@@ -112,18 +112,19 @@ func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
 
 // Verify は、fd が name のロックを持つことを確かめます。fd は閉じません。
 func (l *SchemaGenLocks) Verify(name string, fd int) error {
-	want, err := l.open(name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = want.Close() }()
-
+	// 先に複製する。後にすると、閉じている番号を want が使い、want を渡されたものと取り違える。
 	dup, err := syscall.Dup(fd)
 	if err != nil {
 		return xerrors.Wrap(errSchemaGenLockMissing, err.Error())
 	}
 	got := os.NewFile(uintptr(dup), name) //nolint:gosec // Dup が返す値は負にならない
 	defer func() { _ = got.Close() }()
+
+	want, err := l.open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = want.Close() }()
 
 	wantInfo, err := want.Stat()
 	if err != nil {
@@ -136,8 +137,12 @@ func (l *SchemaGenLocks) Verify(name string, fd int) error {
 	if !os.SameFile(wantInfo, gotInfo) {
 		return xerrors.Wrap(errSchemaGenLockMissing, name)
 	}
-	// すでに持っているロックを取り直しても待たない。ほかが持っていれば、ここで断られる。
-	if err := syscall.Flock(dup, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+
+	// 別に開いた側が取れず、渡された側が取れるのは、渡された側がすでに持っているときだけである。
+	if err := tryFlock(want); !xerrors.Is(err, syscall.EWOULDBLOCK) {
+		return xerrors.Wrap(errSchemaGenLockMissing, name)
+	}
+	if err := tryFlock(got); err != nil {
 		return xerrors.Wrap(errSchemaGenLockMissing, err.Error())
 	}
 
@@ -164,7 +169,7 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 	}
 	defer func() { _ = lock.Close() }()
 
-	// ロックを持つ間は解放も回収もできないので、所有の確認はここで 1 度やり直せば足りる。
+	// ロックを持つ間は、所有するデータベースが替わらないので、所有の確認はここで 1 度やり直せば足りる。
 	current, err := g.ownedDB(ctx)
 	if err != nil {
 		return err
@@ -183,6 +188,30 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 	env = replaceEnv(env, SchemaGenLockEnv, strconv.Itoa(fd))
 
 	return xerrors.Wrap(g.exec(path, command, env), "failed to start the command")
+}
+
+// SwitchSlot は、スロットを取る switchSlot を実行します。
+// スロットを持たない主 checkout では、その間、既定の生成用データベースのロックを持ちます。動いている生成があれば、
+// switchSlot を呼ばずにエラーを返します。スロットを取ると使うデータベースが替わり、同じ checkout で 2 つ目を始められるためです。
+func (g *SchemaGen) SwitchSlot(ctx context.Context, switchSlot func(context.Context) error) error {
+	usesDefault, err := g.usesDefaultDB(ctx)
+	if err != nil {
+		return err
+	}
+	if !usesDefault {
+		return switchSlot(ctx)
+	}
+
+	lock, ok, err := g.locks.TryLock(defaultSchemaGenDB)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return xerrors.Wrap(errSchemaGenRunning, defaultSchemaGenDB)
+	}
+	defer func() { _ = lock.Close() }()
+
+	return switchSlot(ctx)
 }
 
 // RequireLock は、Run の渡した database と fd が、本物のロックを指すことを確かめます。
@@ -224,6 +253,26 @@ func (g *SchemaGen) ownedDB(ctx context.Context) (string, error) {
 	}
 
 	return values.SchemaGenDB, nil
+}
+
+// usesDefaultDB は、この checkout がスロットを持たず、既定の生成用データベースを使うかを返します。
+// スロットを保持しているか読み取れなければ、取り直しで直せるよう、保持していないものとして扱います。
+func (g *SchemaGen) usesDefaultDB(ctx context.Context) (bool, error) {
+	gitCtx, err := g.resolver.inspectGit(ctx)
+	if err != nil {
+		return false, err
+	}
+	if gitCtx == GitLinkedWorktree || gitCtx == GitUnavailable {
+		return false, nil
+	}
+	_, held, err := g.resolver.heldSlot()
+
+	return err != nil || !held, nil
+}
+
+// tryFlock は、f のロックを待たずに取ります。ほかが持っていれば EWOULDBLOCK を返します。
+func tryFlock(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
 // inheritableFD は、fd と同じロックを指し、exec の後も開いたままの記述子を返します。

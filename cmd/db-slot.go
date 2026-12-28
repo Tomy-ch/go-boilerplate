@@ -31,8 +31,7 @@ func newDBSlotCommand() *cobra.Command {
 		Short: "worktree 並列開発用の DB スロットプールを操作します（acquire/release/stop/heartbeat/status）。",
 	}
 	cmd.AddCommand(
-		newDBSlotSubCommand("acquire", "空きスロットをリースし共有 DB に自 worktree の DB を用意します。",
-			func(ctx context.Context, p *dbslot.Pool) error { return p.Acquire(ctx) }),
+		newDBSlotAcquireCommand(),
 		newDBSlotReleaseCommand(),
 		newDBSlotStopCommand(),
 		newDBSlotSubCommand("heartbeat", "保持中スロットの heartbeat を更新します。",
@@ -47,6 +46,18 @@ func newDBSlotCommand() *cobra.Command {
 		newDBSlotRequireSchemaGenCommand(),
 	)
 	return cmd
+}
+
+func newDBSlotAcquireCommand() *cobra.Command {
+	return newDBSlotSubCommand("acquire", "空きスロットをリースし共有 DB に自 worktree の DB を用意します。",
+		func(ctx context.Context, p *dbslot.Pool) error {
+			gen, err := newSlotSchemaGen(ctx)
+			if err != nil {
+				return err
+			}
+
+			return gen.SwitchSlot(ctx, p.Acquire)
+		})
 }
 
 func newDBSlotReleaseCommand() *cobra.Command {

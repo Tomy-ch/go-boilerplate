@@ -12,11 +12,10 @@
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
 # 生成用データベースのロックを持ったまま、$(1) のターゲットを動かす。
-# レシピの行に $(MAKE) を直接書かない: make -n でもロックを取りに行くため。
 override with_schema_gen = $(refuse_ignored_errors)go run ./cmd/ db-slot with-schema-gen -- $(MAKE) $(1)
 
 # SCHEMA_GEN_DB が、with_schema_gen の決めた名前のままで、ロックを持っていることを確かめる。
-override require_schema_gen = go run ./cmd/ db-slot require-schema-gen || exit 1
+override require_schema_gen = $(refuse_ignored_errors)go run ./cmd/ db-slot require-schema-gen || exit 1
 
 schema-gen-db dump-schema gen-db-schema:
 	@$(call with_schema_gen,$@-locked)
@@ -61,7 +60,7 @@ schema-gen-db-locked:
 		echo "🔄 生成用の使い捨てデータベースを migration から作り直します (database=$$SCHEMA_GEN_DB)..."; \
 		docker compose exec -T database psql -U postgres -v ON_ERROR_STOP=1 \
 			-c "DROP DATABASE IF EXISTS $$SCHEMA_GEN_DB" -c "CREATE DATABASE $$SCHEMA_GEN_DB TEMPLATE template0"
-	@# 上と行を分ける: $(MAKE) を含む行は make -n でも実行され、DROP まで本当に走る。
+	@# 上と行を分ける: $(MAKE) を含む行は make -n でも実行されるため、DROP と同じ行に置かない。
 	@$(require_schema_gen); set -e; \
 		$(MAKE) db-ensure DB="$$SCHEMA_GEN_DB"; \
 		$(MAKE) db-migrate-up DB="$$SCHEMA_GEN_DB"

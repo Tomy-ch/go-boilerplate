@@ -397,6 +397,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 2, lease.slot)
 			assert.Equal(t, "acquired", lease.verb)
 			m, ok := pool.reg.ReadMeta(1)
@@ -414,6 +415,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 2, lease.slot)
 			assert.False(t, pool.reg.Exists(1))
 		})
@@ -437,6 +439,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 3, lease.slot)
 			assert.Equal(t, "reclaimed stale", lease.verb)
 			m, ok := pool.reg.ReadMeta(1)
@@ -460,6 +463,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 3, lease.slot)
 			assert.Equal(t, "reuse", lease.verb)
 		})
@@ -474,6 +478,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 2, lease.slot)
 			assert.DirExists(t, pool.reg.metaPath(1))
 		})
@@ -490,6 +495,7 @@ func TestPool_leaseSlot(t *testing.T) {
 			lease, err := pool.leaseSlot(context.Background())
 
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = lease.gen.Close() })
 			assert.Equal(t, 2, lease.slot)
 			assert.Equal(t, "acquired", lease.verb)
 		})
@@ -497,6 +503,36 @@ func TestPool_leaseSlot(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("記録した自分のスロットで生成が動いていれば、別の番号を取らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 3, time.Unix(1_000_000, 0))
+			writeSlot(t, root, "SLOT=3\n")
+			holdLock(t, pool.gen, "gen_schema_wt3")
+
+			_, err := pool.leaseSlot(context.Background())
+
+			require.ErrorIs(t, err, errSchemaGenRunning)
+			assert.False(t, pool.reg.Exists(1))
+		})
+
+		t.Run("記録の無い自分のスロットで生成が動いていれば、別の番号を取らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, admin, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 3, time.Unix(1_000_000, 0))
+			expectIdle(admin, comp, "3")
+			holdLock(t, pool.gen, "gen_schema_wt3")
+
+			_, err := pool.leaseSlot(context.Background())
+
+			require.ErrorIs(t, err, errSchemaGenRunning)
+			assert.False(t, pool.reg.Exists(1))
+		})
 
 		t.Run("取れる番号が無ければ errNoFreeSlot を返す", func(t *testing.T) {
 			t.Parallel()

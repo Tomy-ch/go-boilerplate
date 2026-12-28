@@ -39,8 +39,8 @@ gen-query gen-query-repo gen-query-qs gen-query-sysq:
 	@$(call with_schema_gen,$@-locked)
 
 gen-query-locked:
+	@$(require_schema_gen)
 	@echo "🔄 SQLCのコードとDBスキーマHTMLを生成します..."
-	@# 1 回の make に渡し、共通の前提 schema-gen-db-locked による作り直しを 1 度で済ませる。
 	@$(MAKE) dump-schema-locked gen-db-schema-locked
 	@$(MAKE) merge-dml
 	@$(MAKE) gen-sqlc
@@ -48,6 +48,7 @@ gen-query-locked:
 	@echo "✅ SQLCのコードとDBスキーマHTMLの生成が完了しました。"
 
 gen-query-repo-locked:
+	@$(require_schema_gen)
 	@echo "🔄 ドメイン用のSQLCコードを生成します..."
 	@$(MAKE) dump-schema-locked
 	@$(MAKE) merge-dml-repo
@@ -56,6 +57,7 @@ gen-query-repo-locked:
 	@echo "✅ ドメイン用のSQLCコード生成が完了しました。"
 
 gen-query-qs-locked:
+	@$(require_schema_gen)
 	@echo "🔄 クエリサービス用のSQLCコードを生成します..."
 	@$(MAKE) dump-schema-locked
 	@$(MAKE) merge-dml-qs
@@ -64,6 +66,7 @@ gen-query-qs-locked:
 	@echo "✅ クエリサービス用のSQLCコード生成が完了しました。"
 
 gen-query-sysq-locked:
+	@$(require_schema_gen)
 	@echo "🔄 システムクエリ用のSQLCコードを生成します..."
 	@$(MAKE) dump-schema-locked
 	@$(MAKE) merge-dml-sysq

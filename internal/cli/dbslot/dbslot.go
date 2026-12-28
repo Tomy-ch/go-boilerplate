@@ -286,7 +286,7 @@ func (p *Pool) ensureLocalEnv() error {
 	return nil
 }
 
-// leaseSlot は、使うスロットを選んでリースし、その番号と選び方を返します。Lock を保持して呼びます。
+// leaseSlot は、使うスロットを選んでリースします。Lock を保持して呼び、返す生成用データベースのロックは、呼び出し側が閉じます。
 // 記録済みの自分のスロット、記録を失った自分のリース、空き、期限切れの順に選びます。
 // 自分のスロットで生成が動いていれば、別の番号は取らずにエラーを返します。
 func (p *Pool) leaseSlot(ctx context.Context) (slotLease, error) {
