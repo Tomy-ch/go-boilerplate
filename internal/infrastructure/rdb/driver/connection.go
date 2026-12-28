@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// txKey は、実行中のトランザクション（pgx.Tx）を context に保持・識別するためのキーです。
 type txKey struct{}
 
 // DBTX は、トランザクション・コネクションプールの双方に対して SQL を実行できる最小インターフェースです。
@@ -18,8 +17,11 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// New は、context にトランザクションが在ればそれを、無ければ接続プールを DBTX として返します（新規接続は生成しません）。
+// New は、ctx の Bridge、ctx の pgx.Tx、db の順に選んで返します。
 func New(ctx context.Context, db DatabaseDriver) DBTX {
+	if b, ok := ctx.Value(bridgeKey{}).(*Bridge); ok {
+		return b
+	}
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	if ok {
 		return tx
