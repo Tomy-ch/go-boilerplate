@@ -635,7 +635,11 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			defer func() {
 				cancel()
 				release()
-				<-done
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					assert.Fail(t, "止めても発券が終わらない")
+				}
 			}()
 
 			select {
