@@ -36,6 +36,13 @@ func newTestEngine(t *testing.T, set Settings, w bw.Worker) *Engine {
 	return eng
 }
 
+// resumeAndWait は、release を待つ処理を再開させ、終わるまで待ちます。synctest の中で呼びます。
+// 待たずにテストを終えると、残った処理のログの出力が、テストの終了と競合します。
+func resumeAndWait(release chan struct{}) {
+	close(release)
+	synctest.Wait()
+}
+
 func TestEngine_Names(t *testing.T) {
 	t.Parallel()
 
@@ -992,7 +999,7 @@ func Test_run_loop(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				defer close(release)
+				defer resumeAndWait(release)
 				f := testkit.NewFake()
 				f.Enqueue(bw.Message{ID: "a"})
 				w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
@@ -1076,7 +1083,7 @@ func Test_run_loop(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				defer close(release)
+				defer resumeAndWait(release)
 				stuck := make(chan struct{})
 				f := testkit.NewFake()
 				f.Enqueue(bw.Message{ID: "fatal"}, bw.Message{ID: "stuck"})
@@ -1312,7 +1319,7 @@ func Test_run_poll(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				defer close(release)
+				defer resumeAndWait(release)
 				f := testkit.NewFake()
 				f.Enqueue(bw.Message{ID: "a"})
 				w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
