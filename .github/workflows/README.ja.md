@@ -29,6 +29,7 @@
 | `name` | CI Gate の要約に出る名前。必須で、重複できない |
 | `workflow` | workflow のファイル名。必須で、重複できない |
 | `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、`!` だけは使えない |
+| `pathsReason` | `paths` に当たる変更が無いときに、飛ばしてよい理由。任意で、広げると起動が増える重い検査に書く。`paths` が要る |
 | `absentPaths` | `paths` のうちリポジトリに実在しないものと、それぞれの理由 |
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
@@ -176,7 +177,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済み sqlc コードと DB スキーマのページが、コミット済み成果物と一致するかの検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
-|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
+|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します。Go Test はほかのワークフローだけの変更では起動しないため、全ワークフローを読むタイムゾーンのテスト 2 件もここで実行します|
 |OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|サーバー、job、worker、各チャネルの outbox relay を 1 つの job で起動し、`cmd` のユニットテストと `make worker` の引数の検査も実行。1 つ失敗しても次の検査は止まらず、それぞれの結果を job の要約に並べる|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
@@ -273,7 +274,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | DevSkim | 全 PR | `develop` / `staging` / `production` / `release/*` | 週次 |
 | Bearer | Go / TypeScript 変更 PR | 同上 | 週次 |
 | ESLint（security） | TypeScript ワークスペース変更 PR | 同上 | 週次 |
-| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | — | — （下記参照） |
+| SonarQube Cloud | Go / JavaScript / TypeScript、Dockerfile、スキャナ設定、ワークフローの変更 | — | — （下記参照） |
 | lockfile-lint | lockfile 変更 PR | 不要 | 不要 |
 | Spectral（OpenAPI） | spec 変更 PR | `release/*` / デプロイ先ブランチ | 不要 |
 | capslock | `go.mod` 変更 PR | 不要 | 不要 |

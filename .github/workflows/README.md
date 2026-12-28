@@ -52,6 +52,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `name` | The name in the CI Gate summary. Required, and unique |
 | `workflow` | The file name of the workflow. Required, and unique |
 | `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, without `!` |
+| `pathsReason` | Why the check may be skipped when no changed file matches `paths`. Optional, written for the heavy checks that a wider list would start more often. It needs `paths` |
 | `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
@@ -200,7 +201,7 @@ All three rules live in one check rather than three, because they are not three 
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
-|Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
+|Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate. It also runs the two timezone tests that read every workflow, because Go Test does not start when only other workflows change|
 |OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|Boot the server, the job, the worker, and the outbox relay on each channel in one job, and run the `cmd` unit tests and the `make worker` argument check. A failed check does not stop the next one; the job summary lists the result of each|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
@@ -298,7 +299,7 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | DevSkim | all PRs | `develop` / `staging` / `production` / `release/*` | weekly |
 | Bearer | Go / TypeScript-change PRs | same as above | weekly |
 | ESLint (security) | TypeScript-workspace-change PRs | same as above | weekly |
-| SonarQube Cloud | Go / JavaScript / TypeScript, scanner config, or workflow changes | — | — (see below) |
+| SonarQube Cloud | Go / JavaScript / TypeScript, Dockerfile, scanner config, or workflow changes | — | — (see below) |
 | lockfile-lint | lockfile-change PRs | — | — |
 | Spectral (OpenAPI) | spec-change PRs | `release/*` / deploy branches | — |
 | capslock | `go.mod`-change PRs | — | — |

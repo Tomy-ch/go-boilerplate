@@ -56,7 +56,7 @@ func scanners() []scanner {
 						"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud analysis of first-party source, read back over the Web " +
 							"API and converted to SARIF (**gates on Sonar's quality gate**, issue list report-only; needs `SONAR_TOKEN`, " +
 							"see [Removing the credential-bearing scanners](#removing-the-credential-bearing-scanners))|\n",
-						"| SonarQube Cloud | Go / JavaScript / TypeScript, scanner config, or workflow changes | \u2014 | \u2014 (see below) |\n",
+						"| SonarQube Cloud | Go / JavaScript / TypeScript, Dockerfile, scanner config, or workflow changes | \u2014 | \u2014 (see below) |\n",
 						"| `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and coverage " +
 							"gates run in their owning workflows |\n",
 						"\n" +
@@ -75,7 +75,7 @@ func scanners() []scanner {
 					blocks: []string{
 						"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud による一次ソースの解析。結果は Web API から読み戻して SARIF へ変換する（**Sonar " +
 							"の品質ゲートでブロックする**。issue の一覧は報告専用。`SONAR_TOKEN` が必要。[資格情報を要するスキャナの撤去](#資格情報を要するスキャナの撤去)を参照）|\n",
-						"| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | \u2014 | \u2014 （下記参照） |\n",
+						"| SonarQube Cloud | Go / JavaScript / TypeScript、Dockerfile、スキャナ設定、ワークフローの変更 | \u2014 | \u2014 （下記参照） |\n",
 						"| `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |\n",
 						"\n" +
 							"SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取得します。release ブランチは Sonar プロジェクトの main ブランチではないため、SonarQube " +
