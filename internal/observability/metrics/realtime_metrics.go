@@ -181,7 +181,7 @@ func (m *RealtimeMetrics) RecoveryExecuted(ctx context.Context, result string) {
 	m.recoveryExecutions.Add(ctx, 1, metric.WithAttributes(attribute.String(attrResult, result)))
 }
 
-// RevocationChecked は、開いている接続と失効の記録との照合 1 回を結果別に計上します。停止で打ち切った照合では呼びません。
+// RevocationChecked は、開いている接続と失効の記録との照合 1 回を結果別に計上します。
 func (m *RealtimeMetrics) RevocationChecked(ctx context.Context, result string) {
 	m.revocationChecks.Add(ctx, 1, metric.WithAttributes(attribute.String(attrResult, result)))
 }

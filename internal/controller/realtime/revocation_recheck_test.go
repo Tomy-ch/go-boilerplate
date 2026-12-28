@@ -97,7 +97,10 @@ func recordChecks(t *testing.T, r *revocationRecheck) func() string {
 	r.metrics = metrics
 
 	return func() string {
-		_, points, _ := strings.Cut(rec.Render(t), "\n")
+		head, points, counted := strings.Cut(rec.Render(t), "\n")
+		if counted {
+			assert.Contains(t, head, " realtime.revocation_check.executions ")
+		}
 
 		return points
 	}
@@ -202,7 +205,10 @@ func Test_revocationRecheck_run(t *testing.T) {
 				time.Sleep(time.Second)
 				assert.Equal(t, "  {result=STRING:\"error\"} value=1\n", counted())
 
-				time.Sleep(time.Minute)
+				time.Sleep(5 * time.Second)
+				assert.Equal(t, "  {result=STRING:\"error\"} value=2\n", counted())
+
+				time.Sleep(5 * time.Second)
 				assert.Equal(t, "  {result=STRING:\"error\"} value=2\n  {result=STRING:\"ok\"} value=1\n", counted())
 
 				time.Sleep(time.Hour)
