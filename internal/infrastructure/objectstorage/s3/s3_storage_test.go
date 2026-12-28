@@ -24,9 +24,9 @@ import (
 )
 
 const (
-	testBucket   = "test-bucket"
-	tokenElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
-	datedObject  = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
+	testBucket      = "test-bucket"
+	nextPageElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
+	datedObject     = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
 )
 
 // requestHeaders は、fake S3 が受け取った最後のリクエストヘッダを保持します。
@@ -302,7 +302,7 @@ func Test_storage_List(t *testing.T) {
 		t.Run("続きなしの応答に付いた続きの位置は無視し、最終ページとして返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+tokenElement+datedObject)
+			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+nextPageElement+datedObject)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"products/keymark.png"}, listedKeys(got))
@@ -339,7 +339,7 @@ func Test_storage_List(t *testing.T) {
 		t.Run("更新時刻の無いオブジェクトが混じれば、ページごと失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+tokenElement+datedObject+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+nextPageElement+datedObject+
 				"<Contents><Key>products/keymark-2.png</Key></Contents>")
 
 			assertListRejected(t, got, err)
@@ -373,7 +373,7 @@ func Test_storage_List(t *testing.T) {
 		t.Run("続きの有無が無いのに位置があれば失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := listFrom(t, tokenElement+datedObject)
+			got, err := listFrom(t, nextPageElement+datedObject)
 
 			assertListRejected(t, got, err)
 		})
