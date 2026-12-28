@@ -204,13 +204,16 @@ func Test_heldLock_Close(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("閉じた後にもう一度閉じると、閉じ済みのエラーを返す", func(t *testing.T) {
+		t.Run("閉じた後にもう一度閉じると、解錠と閉じる処理の両方のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			held := holdLock(t, NewSchemaGenLocks(t.TempDir()), "gen_schema")
 			require.NoError(t, held.Close())
 
-			require.ErrorIs(t, held.Close(), os.ErrClosed)
+			err := held.Close()
+
+			require.ErrorIs(t, err, syscall.EBADF)
+			require.ErrorIs(t, err, os.ErrClosed)
 		})
 	})
 }
