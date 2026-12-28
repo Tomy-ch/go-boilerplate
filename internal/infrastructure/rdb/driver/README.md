@@ -220,7 +220,7 @@ This allows transparent switching between `Tx` and `DB`.
 
 ## DSN Helpers (config.go)
 
-Utilities for building DB connection DSNs.
+Utilities for building DB connection DSNs. The URL keeps every setting as it was given, reserved characters and IPv6 hosts included; `internal/config` rejects a `DB_HOST` that is not a single host name or IP address.
 
 |Function|Description|
 |---|---|

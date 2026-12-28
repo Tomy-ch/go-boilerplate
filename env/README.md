@@ -102,7 +102,7 @@ The application and migrations both connect to PostgreSQL with pgx. The connecti
 
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
-|DB_HOST|DB host|string|database|docker service name (change per environment). Per-environment value — the compose service name in `local`, `localhost` in `ci` / `dast`. Injected at deploy time for `dev` / `stg` / `prd`|
+|DB_HOST|DB host|string|database|A host name or an IP address, without brackets or a port. docker service name (change per environment). Per-environment value — the compose service name in `local`, `localhost` in `ci` / `dast`. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PORT|DB port|int|5432|Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_USER|User|string|postgres|Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PASSWORD|Password|string|postgres-password|Secret management required. Injected at deploy time for `dev` / `stg` / `prd`|
