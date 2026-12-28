@@ -160,7 +160,6 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | Job | Minutes | Why not the formula |
 | --- | --- | --- |
 | `auto-generate-docs.yaml` `generate-docs` | 25 | measured ~7m |
-| `go-lint.yaml` `go-lint` | 30 | measured ~4m; golangci-lint runs with its own timeout disabled, so this is its only cut-off, and the rest is room for the repository to grow |
 | `go-test.yaml` `go-test` | 20 | measured ~5m |
 | `image-scan.yaml` `build`, `deploy-app.yaml` `build` | 15 | image build with a cold layer cache varies well beyond its measured run |
 | `deploy-app.yaml` `deploy` | 30 | a placeholder today; a real deployment wired in downstream must not meet a 10-minute cap |

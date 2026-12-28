@@ -136,7 +136,6 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | ジョブ | 分 | 式から外した理由 |
 | --- | --- | --- |
 | `auto-generate-docs.yaml` `generate-docs` | 25 | 実測 約 7 分 |
-| `go-lint.yaml` `go-lint` | 30 | 実測 約 4 分。golangci-lint は自身のタイムアウトを無効にして走るため、ここが唯一の打ち切りで、残りはリポジトリが育つ余地 |
 | `go-test.yaml` `go-test` | 20 | 実測 約 5 分 |
 | `image-scan.yaml` `build`、`deploy-app.yaml` `build` | 15 | レイヤキャッシュが冷えたイメージビルドは実測を大きく超えて振れる |
 | `deploy-app.yaml` `deploy` | 30 | 現状はプレースホルダ。作成先が実デプロイを配線したときに 10 分の上限へ当てない |
