@@ -158,6 +158,42 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
 
+### 固定の SQL
+
+SQL を手で書くのは、上の形の DAO で書けない文と、DAO にすると保ちたいもの（使う索引など）が変わる文だけです。`driver.Gorm` から始め、
+操作の全体を 1 つの式で書き、次の 3 つのどれかで終えます。
+
+|結果|形|
+|---|---|
+|何行でも|`.Raw(sql, args...).Scan(&rows)`|
+|1 行、または無し（`RETURNING` を含む）|`.Raw(sql, args...).Take(&row)`|
+|行を返さない|`.Exec(sql, args...)`|
+
+```go
+const countByScopeSQL = `SELECT count(*) FROM idempotency_keys WHERE scope = ANY($1)`
+
+err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db).Raw(countByScopeSQL, scopes).Scan(&n).Error
+```
+
+- `Error` をその場で読むか、結果を新しい変数に入れて、その `Error` と `RowsAffected` だけを読む。
+- `Scan` は、行が無くてもエラーを返さず、受け取る変数も変えない。区別が要るときは `RowsAffected` を見る。`Take` は
+  `gorm.ErrRecordNotFound` を返すが、`LIMIT 1` は足さない。2 行以上になり得る文では、SQL の中で絞る。
+- SQL は、パッケージの文字列の定数にして、名前で渡す。引数の番号は `$1` から付け、同じ番号を何度使ってもよい。`?`・`@`・コメント・
+  `$$`・バックスラッシュは書けない。
+- 引数は `args...` で展開せず、1 つずつ渡す。型が interface のものと、GORM・pgx の型は渡せない。一覧は `= ANY($1)` のように 1 つの引数で渡す。
+- 文ごとに、コードの隣の `fixed_sql.yaml` に 1 行書く。台帳とコードが合わないとき、どこかの 2 つの行の名前が同じとき、試験が同じパッケージに
+  無いときは、検査が失敗する。試験がその文を実行するかまでは見ないので、実際の DB で実行し、結果を確かめる試験を書く。試験のファイルの
+  SQL は台帳に書かない。
+
+```yaml
+- name: idempotency.count_by_scope # WithQueryName に渡す名前
+  sql: countByScopeSQL             # 定数の名前
+  function: store.CountByScope     # 送る関数。メソッドなら型の名前も付ける
+  owner: idempotency               # 持ち主の機能
+  purpose: DAO で書けない理由
+  test: Test_store_CountByScope
+```
+
 ## driver
 
 `driver` は **DB 接続とトランザクション管理を提供する最下位レイヤー**です。

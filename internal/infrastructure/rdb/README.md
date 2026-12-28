@@ -164,6 +164,44 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
 
+### Fixed SQL
+
+Write SQL by hand only when the DAO cannot express the statement in the forms above, or would change what the statement must
+keep, such as the index it uses. Start from `driver.Gorm`, write the whole operation as one expression, and end it in one of three
+ways:
+
+|Result|Form|
+|---|---|
+|Any number of rows|`.Raw(sql, args...).Scan(&rows)`|
+|One row or none, `RETURNING` included|`.Raw(sql, args...).Take(&row)`|
+|No rows|`.Exec(sql, args...)`|
+
+```go
+const countByScopeSQL = `SELECT count(*) FROM idempotency_keys WHERE scope = ANY($1)`
+
+err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db).Raw(countByScopeSQL, scopes).Scan(&n).Error
+```
+
+- Read `Error` on the spot, or put the result in a new variable and read only its `Error` and `RowsAffected`.
+- `Scan` returns no error for no rows and leaves the variable as it was, so check `RowsAffected` when that matters. `Take` returns
+  `gorm.ErrRecordNotFound`, but it does not add `LIMIT 1`: a statement that can return more rows must limit them itself.
+- Pass the SQL as a string constant of the package, by its name. Number the arguments from `$1`; one number may appear many times.
+  `?`, `@`, comments, `$$` and backslashes are not allowed.
+- Pass each argument on its own, not as `args...`, with a type that is not an interface and does not come from GORM or pgx. A list is
+  one argument: `= ANY($1)`.
+- List each statement in `fixed_sql.yaml` next to the code. The check fails when the list and the code differ, when two entries
+  anywhere share a name, and when the test is not in the package. It does not see whether the test runs the statement, so write one
+  that runs it on a real database and checks the result. SQL in test files is not listed.
+
+```yaml
+- name: idempotency.count_by_scope # the name given to WithQueryName
+  sql: countByScopeSQL             # the constant
+  function: store.CountByScope     # the function that sends it, with its type
+  owner: idempotency               # the feature that owns it
+  purpose: why the DAO cannot express it
+  test: Test_store_CountByScope
+```
+
 ## driver
 
 `driver` is the **lowest layer that provides DB connection and transaction management**.
