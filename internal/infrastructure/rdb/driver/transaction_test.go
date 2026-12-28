@@ -77,6 +77,13 @@ type borrowCounter struct {
 	refused  atomic.Int32
 }
 
+// connCounter は、Conn を呼ばれた回数を数えます。
+type connCounter struct {
+	DatabaseDriver
+
+	calls atomic.Int32
+}
+
 // unsentError は、送る前に失敗したと分かるエラーです。
 type unsentError struct{ cause error }
 
@@ -111,6 +118,11 @@ func (c *borrowCounter) prepare(context.Context, *pgx.Conn) (bool, error) {
 		return false, sqldriver.ErrBadConn
 	}
 	return true, nil
+}
+
+func (c *connCounter) Conn(ctx context.Context) (*sql.Conn, error) {
+	c.calls.Add(1)
+	return c.DatabaseDriver.Conn(ctx)
 }
 
 func (e unsentError) Error() string     { return "unsent: " + e.cause.Error() }
@@ -349,6 +361,18 @@ func TestNewTransactionManager(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, defaultTxMaxAttempts, txm.maxAttempts)
 		})
+
+		t.Run("初期待機と待機上限が負の場合も既定値へフォールバックする", func(t *testing.T) {
+			t.Parallel()
+
+			negative := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.TxRetryBaseBackoff, in.Database.TxRetryMaxBackoff = -time.Second, -time.Second
+			}))
+			txm, ok := NewTransactionManager(db, negative, testLogger, system.NewSleeper()).(*txManager)
+			require.True(t, ok)
+			assert.Equal(t, defaultTxBackoffInitial, txm.backoff.Initial)
+			assert.Equal(t, defaultTxBackoffMax, txm.backoff.Max)
+		})
 	})
 }
 
@@ -457,7 +481,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("借りた接続が使えず pool が借り直しても、fn は 1 回だけ実行して確定する", func(t *testing.T) {
+		t.Run("借りた接続が使えなければ database/sql が借り直し、Conn も fn も 1 回だけ呼んで確定する", func(t *testing.T) {
 			t.Parallel()
 
 			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
@@ -471,19 +495,23 @@ func Test_txManager_doOnce(t *testing.T) {
 			db, err := openPool(poolCfg, dbCfg, config.NewDBConnectionConfig(cfg), counter)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
-			m := NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+			lender := &connCounter{DatabaseDriver: db}
+			m := NewTransactionManager(lender, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			counter.refuse.Store(true)
 
 			attempts := 0
-			err = m.Do(ctx, func(context.Context) error {
+			var xid string
+			err = m.Do(ctx, func(ctx context.Context) error {
 				attempts++
-				return nil
+				return Gorm(ctx, db).Raw("SELECT pg_current_xact_id()::text").Row().Scan(&xid)
 			})
 
 			require.NoError(t, err)
+			requireXactStatus(t, "committed", xid)
 			assert.Equal(t, 1, attempts)
+			assert.Equal(t, int32(1), lender.calls.Load())
 			assert.Equal(t, int32(1), counter.refused.Load())
 			assert.Equal(t, int32(2), counter.borrowed.Load())
 		})
@@ -509,6 +537,32 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			require.NoError(t, err)
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
+			requireXactStatus(t, "committed", xid)
+		})
+
+		t.Run("COMMIT の応答を待つ間に要求の期限が切れても、確定した結果を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.m.commitTimeout = time.Minute
+			held, release := r.hold(t, txpoc.CommandCommit)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+
+			var xid string
+			after(t, held, func() {
+				<-ctx.Done()
+				// 期限に合わせて COMMIT を止める実装なら、応答より先に止まるだけの間を置く。
+				time.AfterFunc(200*time.Millisecond, release)
+			})
+			err := r.bounded(t, func() error {
+				return r.m.doOnce(ctx, func(ctx context.Context) error {
+					return Gorm(ctx, r.db).Raw("SELECT pg_current_xact_id()::text").Row().Scan(&xid)
+				})
+			})
+
+			require.NoError(t, err)
+			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 			requireXactStatus(t, "committed", xid)
 		})
 	})

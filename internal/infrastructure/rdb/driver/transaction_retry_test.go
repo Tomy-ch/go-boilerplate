@@ -123,6 +123,13 @@ func Test_txManager_Do(t *testing.T) {
 
 			assertCommitConflictWritesOnce(t, db)
 		})
+
+		t.Run("接続が 1 本でも、入れ子の Do は外側の tx を使い、並行する別の要求も成功する", nestedOnSingleConnection)
+		t.Run("書いた後の文が serialization_failure なら、やり直した 1 回分だけが残る", writesOnceAfterConflict)
+		t.Run("入れ子の中で競合したら、内側だけをやり直さず、外側の tx 全体をやり直す", nestedConflictRetriesOuter)
+		t.Run("実際のデッドロックで取り消された側だけが tx 全体をやり直し、両方が確定する", deadlockVictimRetries)
+		t.Run("使っている間に接続を切られても、次の要求は新しい接続で成功する", nextRequestAfterTermination)
+		t.Run("試行のたびに取り出した *gorm.DB には、前の試行の条件が残らない", conditionsDoNotAccumulate)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -459,6 +466,36 @@ func Test_txManager_Do(t *testing.T) {
 				return goexitDB.Stats().AcquiredConns() <= before
 			}, 2*time.Second, 10*time.Millisecond)
 		})
+
+		t.Run("接続を待つ要求を取り消すと、接続が返る前に ErrCanceled を返し、fn を動かさない", canceledWhileWaitingForConnection)
+		t.Run("終わった tx の中で得たものを使っても、文を送らず ErrTxDone を返す", handlesAfterEnd)
+		t.Run("fn の文が毎回 serialization_failure なら、設定した上限で止める", retriesUpToLimit)
+		t.Run("再試行を待つ間に取り消されたら、次の試行をせず元の失敗を返す", canceledWhileBackingOff)
+		t.Run("fn の文が lock_not_available なら、再試行せず ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+			requireNotRetried(t, "55P03", apperror.ErrUnavailable)
+		})
+		t.Run("fn の文が query_canceled なら、再試行せず ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+			requireNotRetried(t, "57014", apperror.ErrUnavailable)
+		})
+		t.Run("fn の文が unique_violation なら、再試行せず ErrConflict を返す", func(t *testing.T) {
+			t.Parallel()
+			requireNotRetried(t, "23505", apperror.ErrConflict)
+		})
+		t.Run("失敗した文のエラーを fn が捨てても、成功にせず、書いた行を残さない", swallowedFailure)
+		t.Run("書いた後に要求が取り消されたら、fn が nil を返しても COMMIT を送らず、行を残さない", func(t *testing.T) {
+			t.Parallel()
+			requireNotCommittedAfterRequestEnd(t, context.Canceled, apperror.ErrCanceled)
+		})
+		t.Run("書いた後に要求の期限が切れたら、fn が nil を返しても COMMIT を送らず、行を残さない", func(t *testing.T) {
+			t.Parallel()
+			requireNotCommittedAfterRequestEnd(t, context.DeadlineExceeded, apperror.ErrUnavailable)
+		})
+		t.Run("実行中の文は、要求が取り消されるとサーバーでも止まる", runningStatementCanceled)
+		t.Run("COMMIT が届く前にサーバーが接続を終わらせたら、再試行せず結果不明を返す", terminatedBeforeCommit)
+		t.Run("ROLLBACK が届かなければ、期限で fn のエラーを返し、接続を切って tx とロックを終わらせる", rollbackNeverArrives)
+		t.Run("切れた接続に続けて送った文は、サーバーへ送られず、別の接続でもやり直されない", statementAfterBadConn)
 	})
 }
 

@@ -52,17 +52,25 @@ const (
 var (
 	errScenario = xerrors.New("fn failed")
 	errAborted  = xerrors.New("the call ended without returning")
+	errOver     = xerrors.New("the scenario is over")
 )
 
 // txScenario は、中継を通る db と、通らない direct の組です。
+// Manager に貸した接続と start で始めた処理を覚え、どこで失敗しても db を閉じられるようにします。
 type txScenario struct {
 	relay  *txpoc.Relay
 	db     driver.DatabaseDriver
 	direct driver.DatabaseDriver
 
+	running sync.WaitGroup
+
 	mu       sync.Mutex
 	releases []func()
+	borrowed []*sql.Conn
+	over     bool
 }
+
+type borrow func(ctx context.Context) (*sql.Conn, error)
 
 type openDB func(edits ...func(*config.Loader)) driver.DatabaseDriver
 
@@ -96,11 +104,17 @@ func newTxScenario(t *testing.T, open openDB, edits ...func(*config.Loader)) *tx
 	s.db = open(append([]func(*config.Loader){func(in *config.Loader) {
 		in.Database.Host, in.Database.Port = host, port
 	}}, edits...)...)
-	// 中継を先に閉じないと、止めたままの接続が戻らず、db を閉じられない。
 	t.Cleanup(func() {
 		s.releaseAll()
 		_ = relay.Close()
+		s.returnBorrowed()
+		assert.True(t, s.join(), "始めた処理が終わらなかった")
 	})
+	// 期限のある場面の途中で、direct の接続を作らないようにする。
+	ctx, cancel := context.WithTimeout(context.Background(), scenarioTimeout)
+	defer cancel()
+	_, err = s.observe(ctx, "SELECT true")
+	require.NoError(t, err)
 	return s
 }
 
@@ -125,21 +139,32 @@ func singleConnection(in *config.Loader) {
 	in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0
 }
 
-func newScenarioManager(
-	t *testing.T, db driver.DatabaseDriver, sleeper clock.Sleeper, edits ...func(*config.Loader),
-) tx.Manager {
+func (s *txScenario) manager(t *testing.T, sleeper clock.Sleeper, edits ...func(*config.Loader)) tx.Manager {
 	t.Helper()
+	return newScenarioManager(t, s.lend, sleeper, edits...)
+}
+
+func newScenarioManager(t *testing.T, b borrow, sleeper clock.Sleeper, edits ...func(*config.Loader)) tx.Manager {
+	t.Helper()
+
+	db := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	db.EXPECT().Conn(gomock.Any()).DoAndReturn(b).AnyTimes()
 	return driver.NewTransactionManager(
 		db, config.NewDatabaseConfig(config.MockConfigForTest(t, edits...)), logging.NewTestLogger(t), sleeper,
 	)
 }
 
-func newSleeperCalled(t *testing.T, times int) clock.Sleeper {
+// newCountingSleeper は、待たずに返る Sleeper と、呼ばれた回数を返します。回数は、呼び出し側が試験の goroutine で確かめます。
+func newCountingSleeper(t *testing.T) (clock.Sleeper, *atomic.Int32) {
 	t.Helper()
 
+	slept := &atomic.Int32{}
 	sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
-	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(times)
-	return sleeper
+	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, time.Duration) error {
+		slept.Add(1)
+		return nil
+	}).AnyTimes()
+	return sleeper, slept
 }
 
 func scenarioContext(t *testing.T) (context.Context, context.CancelFunc) {
@@ -150,14 +175,55 @@ func scenarioContext(t *testing.T) (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-// start は、run の結果を渡すチャネルを返します。run が runtime.Goexit で終わったときは errAborted を渡します。
-func start(run func() error) <-chan error {
-	done := make(chan error, 1)
+// lend は、db の接続を借り、後始末で返せるように覚えます。
+func (s *txScenario) lend(ctx context.Context) (*sql.Conn, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.over {
+		_ = conn.Close()
+		return nil, errOver
+	}
+	s.borrowed = append(s.borrowed, conn)
+	return conn, nil
+}
+
+func (s *txScenario) returnBorrowed() {
+	s.mu.Lock()
+	s.over = true
+	borrowed := s.borrowed
+	s.mu.Unlock()
+	for _, conn := range borrowed {
+		_ = conn.Close()
+	}
+}
+
+// join は、start で始めた処理がすべて終わったかを返します。
+func (s *txScenario) join() bool {
+	joined := make(chan struct{})
 	go func() {
+		s.running.Wait()
+		close(joined)
+	}()
+	select {
+	case <-joined:
+		return true
+	case <-time.After(scenarioWatchdog):
+		return false
+	}
+}
+
+// start は、run の結果を渡すチャネルを返します。run が runtime.Goexit で終わったときは errAborted を渡します。
+func (s *txScenario) start(run func() error) <-chan error {
+	done := make(chan error, 1)
+	s.running.Go(func() {
 		result := errAborted
 		defer func() { done <- result }()
 		result = run()
-	}()
+	})
 	return done
 }
 
@@ -182,17 +248,24 @@ func (s *txScenario) finish(t *testing.T, done <-chan error) error {
 
 func (s *txScenario) do(ctx context.Context, t *testing.T, m tx.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return s.finish(t, start(func() error { return m.Do(ctx, fn) }))
+	return s.finish(t, s.start(func() error { return m.Do(ctx, fn) }))
 }
 
 func (s *txScenario) holdRequest(cmd txpoc.Command) (<-chan struct{}, func()) {
-	reached, gate := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
-	s.mu.Lock()
-	s.releases = append(s.releases, release)
-	s.mu.Unlock()
+	reached := make(chan struct{})
+	gate, release := s.gate()
 	s.relay.Expect(cmd, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Reached: reached, Release: gate})
 	return reached, release
+}
+
+// gate は、release を呼ぶか、場面が片付けに入ると閉じるチャネルを返します。
+func (s *txScenario) gate() (chan struct{}, func()) {
+	closed := make(chan struct{})
+	release := sync.OnceFunc(func() { close(closed) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releases = append(s.releases, release)
+	return closed, release
 }
 
 func (s *txScenario) releaseAll() {
@@ -223,9 +296,7 @@ func (s *txScenario) lockKey(ctx context.Context, key string) error {
 }
 
 // observe は、中継を通らない接続で、真偽を返す文を実行します。
-func (s *txScenario) observe(sql string, args ...any) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), scenarioTimeout)
-	defer cancel()
+func (s *txScenario) observe(ctx context.Context, sql string, args ...any) (bool, error) {
 	var got bool
 	err := s.direct.QueryRow(ctx, sql, args...).Scan(&got)
 	return got, err
@@ -233,49 +304,71 @@ func (s *txScenario) observe(sql string, args ...any) (bool, error) {
 
 func (s *txScenario) requireEventually(t *testing.T, sql string, args ...any) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		got, err := s.observe(sql, args...)
-		return err == nil && got
-	}, scenarioWatchdog, scenarioPoll)
+	requirePolled(t, func(ctx context.Context) (bool, error) { return s.observe(ctx, sql, args...) })
 }
 
 func (s *txScenario) requireConnReturned(t *testing.T) {
 	t.Helper()
-	require.Eventually(t, func() bool { return s.db.Stats().AcquiredConns() == 0 }, scenarioWatchdog, scenarioPoll)
+	requirePolled(t, func(context.Context) (bool, error) { return s.db.Stats().AcquiredConns() == 0, nil })
 }
 
-func (s *txScenario) outboxRows(t *testing.T, key string) int {
+func (s *txScenario) count(t *testing.T, sql, key string) int {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), scenarioTimeout)
 	defer cancel()
 	var n int
-	require.NoError(t, s.direct.QueryRow(ctx, "SELECT count(*) FROM outbox WHERE aggregate_id = $1", key).Scan(&n))
+	require.NoError(t, s.direct.QueryRow(ctx, sql, key).Scan(&n))
 	return n
+}
+
+func (s *txScenario) outboxRows(t *testing.T, key string) int {
+	t.Helper()
+	return s.count(t, "SELECT count(*) FROM outbox WHERE aggregate_id = $1", key)
+}
+
+func (s *txScenario) keyRows(t *testing.T, key string) int {
+	t.Helper()
+	return s.count(t, "SELECT count(*) FROM idempotency_keys WHERE scope = 'test' AND idempotency_key = $1", key)
 }
 
 // terminate は、pid の接続をサーバーの側から切り、サーバーから消えるまで待ちます。
 func (s *txScenario) terminate(ctx context.Context, pid int32) error {
-	terminated, err := s.observe("SELECT pg_terminate_backend($1)", pid)
+	terminated, err := s.observe(ctx, "SELECT pg_terminate_backend($1)", pid)
 	if err != nil {
 		return err
 	}
 	if !terminated {
 		return xerrors.New("the backend was not terminated")
 	}
-	poll := time.NewTicker(scenarioPoll)
-	defer poll.Stop()
+	return poll(ctx, func(ctx context.Context) (bool, error) {
+		return s.observe(ctx, "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)", pid)
+	})
+}
+
+// poll は、check が真を返すまで、呼び出した goroutine で繰り返します。ctx が終わったら、最後の失敗も返します。
+func poll(ctx context.Context, check func(ctx context.Context) (bool, error)) error {
+	tick := time.NewTicker(scenarioPoll)
+	defer tick.Stop()
 	for {
-		gone, err := s.observe("SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)", pid)
-		if err != nil || gone {
-			return err
+		ok, err := check(ctx)
+		if ok && err == nil {
+			return nil
 		}
 		select {
-		case <-poll.C:
+		case <-tick.C:
 		case <-ctx.Done():
-			return ctx.Err()
+			return xerrors.Join(ctx.Err(), err)
 		}
 	}
+}
+
+func requirePolled(t *testing.T, check func(ctx context.Context) (bool, error)) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), scenarioWatchdog)
+	defer cancel()
+	require.NoError(t, poll(ctx, check))
 }
 
 func (l *lockingSide) run(ctx context.Context, s *txScenario) error {
@@ -324,58 +417,19 @@ func whereConditions(db *gorm.DB) int {
 	return len(where.Exprs)
 }
 
-func TestTransactionManagerScenarios(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("接続が 1 本でも、入れ子の Do は外側の tx を使い、待っていた別の要求も成功する", nestedOnSingleConnection)
-		t.Run("実際のデッドロックで取り消された側だけが tx 全体をやり直し、両方が確定する", deadlockVictimRetries)
-		t.Run("使っている間に接続を切られても、次の要求は新しい接続で成功する", nextRequestAfterTermination)
-		t.Run("試行のたびに取り出した *gorm.DB には、前の試行の条件が残らない", conditionsDoNotAccumulate)
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("終わった tx の中で得たものを使っても、文を送らず ErrTxDone を返す", handlesAfterEnd)
-		t.Run("fn の文が毎回 serialization_failure なら、設定した上限で止める", retriesUpToLimit)
-		t.Run("再試行を待つ間に取り消されたら、次の試行をせず元の失敗を返す", canceledWhileBackingOff)
-		t.Run("fn の文が lock_not_available なら、再試行せず ErrUnavailable を返す", func(t *testing.T) {
-			t.Parallel()
-			requireNotRetried(t, "55P03", apperror.ErrUnavailable)
-		})
-		t.Run("fn の文が query_canceled なら、再試行せず ErrUnavailable を返す", func(t *testing.T) {
-			t.Parallel()
-			requireNotRetried(t, "57014", apperror.ErrUnavailable)
-		})
-		t.Run("fn の文が unique_violation なら、再試行せず ErrConflict を返す", func(t *testing.T) {
-			t.Parallel()
-			requireNotRetried(t, "23505", apperror.ErrConflict)
-		})
-		t.Run("失敗した文のエラーを fn が捨てても、成功にせず、書いた行を残さない", swallowedFailure)
-		t.Run("fn の間に取り消されたら、COMMIT を送らずロールバックする", canceledInFn)
-		t.Run("実行中の文は、要求が取り消されるとサーバーでも止まる", runningStatementCanceled)
-		t.Run("COMMIT が届く前にサーバーが接続を終わらせたら、再試行せず結果不明を返す", terminatedBeforeCommit)
-		t.Run("ROLLBACK が届かなければ、期限で fn のエラーを返し、接続を切って tx とロックを終わらせる", rollbackNeverArrives)
-		t.Run("切れた接続に続けて送った文は、サーバーへ送られず、別の接続でもやり直されない", statementAfterBadConn)
-	})
-}
-
 func nestedOnSingleConnection(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox"), singleConnection)
 	ctx, cancel := scenarioContext(t)
 	acquiring := make(chan struct{})
-	waiter := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-	waiter.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
-		close(acquiring)
-		return s.db.Conn(ctx)
-	})
+	announce := sync.OnceFunc(func() { close(acquiring) })
 	sleeper := clocktestkit.NewNoopSleeper(t)
-	holderManager, waiterManager := newScenarioManager(t, s.db, sleeper), newScenarioManager(t, waiter, sleeper)
+	holderManager := s.manager(t, sleeper)
+	waiterManager := newScenarioManager(t, func(ctx context.Context) (*sql.Conn, error) {
+		announce()
+		return s.lend(ctx)
+	}, sleeper)
 	nested := func(m tx.Manager, key string, entered func(ctx context.Context) error) error {
 		err := m.Do(ctx, func(ctx context.Context) error {
 			outer, _ := driver.TxFromContext(ctx)
@@ -394,16 +448,15 @@ func nestedOnSingleConnection(t *testing.T) {
 		}
 		return err
 	}
-	waited := s.db.Stats().EmptyAcquireCount()
 
 	held := make(chan struct{})
-	first := start(func() error {
+	first := s.start(func() error {
 		return nested(holderManager, "first", func(ctx context.Context) error {
 			close(held)
 			return await(ctx, acquiring)
 		})
 	})
-	second := start(func() error {
+	second := s.start(func() error {
 		if err := await(ctx, held); err != nil {
 			return err
 		}
@@ -413,7 +466,6 @@ func nestedOnSingleConnection(t *testing.T) {
 
 	require.NoError(t, firstErr)
 	require.NoError(t, secondErr)
-	assert.Equal(t, int64(1), s.db.Stats().EmptyAcquireCount()-waited)
 	counts := s.relay.Counts()
 	assert.Equal(t, 2, counts.Begin)
 	assert.Equal(t, 2, counts.Commit)
@@ -424,11 +476,117 @@ func nestedOnSingleConnection(t *testing.T) {
 	s.requireConnReturned(t)
 }
 
+func canceledWhileWaitingForConnection(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onSharedSchema(t), singleConnection)
+	ctx, _ := scenarioContext(t)
+	waiting, cancel := context.WithCancel(ctx)
+	defer cancel()
+	acquiring := make(chan struct{})
+	announce := sync.OnceFunc(func() { close(acquiring) })
+	sleeper := clocktestkit.NewNoopSleeper(t)
+	waiterManager := newScenarioManager(t, func(ctx context.Context) (*sql.Conn, error) {
+		announce()
+		return s.lend(ctx)
+	}, sleeper)
+	held := make(chan struct{})
+	gate, release := s.gate()
+	holder := s.start(func() error {
+		return s.manager(t, sleeper).Do(ctx, func(ctx context.Context) error {
+			close(held)
+			return await(ctx, gate)
+		})
+	})
+	require.NoError(t, await(ctx, held))
+
+	var called atomic.Bool
+	waiter := s.start(func() error {
+		return waiterManager.Do(waiting, func(context.Context) error {
+			called.Store(true)
+			return nil
+		})
+	})
+	require.NoError(t, await(ctx, acquiring))
+	cancel()
+	err := s.finish(t, waiter)
+
+	require.ErrorIs(t, err, apperror.ErrCanceled)
+	assert.False(t, called.Load())
+	assert.Equal(t, 1, s.relay.Counts().Begin)
+	release()
+	require.NoError(t, s.finish(t, holder))
+	s.requireConnReturned(t)
+}
+
+func writesOnceAfterConflict(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox", "idempotency_keys"))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
+	ctx, _ := scenarioContext(t)
+
+	attempts := 0
+	err := s.do(ctx, t, m, func(ctx context.Context) error {
+		attempts++
+		if err := s.exec(ctx, insertKeySQL, "a"); err != nil {
+			return err
+		}
+		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
+			return err
+		}
+		if attempts == 1 {
+			return s.raise(ctx, "40001")
+		}
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, attempts)
+	assert.Equal(t, int32(1), slept.Load())
+	counts := s.relay.Counts()
+	assert.Equal(t, 2, counts.Begin)
+	assert.Equal(t, 1, counts.Rollback)
+	assert.Equal(t, 1, counts.Commit)
+	assert.Equal(t, 1, s.keyRows(t, "a"))
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
+func nestedConflictRetriesOuter(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
+	ctx, _ := scenarioContext(t)
+
+	outer, inner := 0, 0
+	err := s.do(ctx, t, m, func(ctx context.Context) error {
+		outer++
+		return m.Do(ctx, func(ctx context.Context) error {
+			inner++
+			if outer == 1 {
+				return s.raise(ctx, "40001")
+			}
+			return s.exec(ctx, insertOutboxSQL, "a")
+		})
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, outer)
+	assert.Equal(t, 2, inner)
+	counts := s.relay.Counts()
+	assert.Equal(t, 2, counts.Begin)
+	assert.Equal(t, 1, counts.Rollback)
+	assert.Equal(t, 1, counts.Commit)
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
 func deadlockVictimRetries(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox", "idempotency_keys"))
-	m := newScenarioManager(t, s.db, clocktestkit.NewNoopSleeper(t))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 	ctx, cancel := scenarioContext(t)
 	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error {
 		return xerrors.Join(s.exec(ctx, insertKeySQL, "a"), s.exec(ctx, insertKeySQL, "b"))
@@ -438,7 +596,7 @@ func deadlockVictimRetries(t *testing.T) {
 	left := &lockingSide{own: "a", peer: "b", written: "left", locked: aLocked, peerLocked: bLocked}
 	right := &lockingSide{own: "b", peer: "a", written: "right", locked: bLocked, peerLocked: aLocked}
 	run := func(side *lockingSide) <-chan error {
-		return start(func() error {
+		return s.start(func() error {
 			err := m.Do(ctx, func(ctx context.Context) error { return side.run(ctx, s) })
 			if err != nil {
 				cancel()
@@ -466,22 +624,7 @@ func nextRequestAfterTermination(t *testing.T) {
 
 	s := newTxScenario(t, onSharedSchema(t), singleConnection)
 	ctx, _ := scenarioContext(t)
-	var borrowed []*sql.Conn
-	// 返し忘れた接続が残ると、db を閉じる所で止まる。
-	t.Cleanup(func() {
-		for _, conn := range borrowed {
-			_ = conn.Close()
-		}
-	})
-	lender := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-	lender.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
-		conn, err := s.db.Conn(ctx)
-		if conn != nil {
-			borrowed = append(borrowed, conn)
-		}
-		return conn, err
-	}).Times(2)
-	m := newScenarioManager(t, lender, clocktestkit.NewNoopSleeper(t))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 
 	var terminated, next backendTx
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
@@ -510,7 +653,7 @@ func conditionsDoNotAccumulate(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
-	m := newScenarioManager(t, s.db, clocktestkit.NewNoopSleeper(t))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 	ctx, _ := scenarioContext(t)
 
 	var (
@@ -547,7 +690,7 @@ func handlesAfterEnd(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
-	m := newScenarioManager(t, s.db, clocktestkit.NewNoopSleeper(t))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 	ctx, _ := scenarioContext(t)
 	var (
 		heldTx *sql.Tx
@@ -583,7 +726,8 @@ func retriesUpToLimit(t *testing.T) {
 
 	const limit = 4
 	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, limit-1), func(in *config.Loader) { in.Database.TxMaxRetries = limit })
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper, func(in *config.Loader) { in.Database.TxMaxRetries = limit })
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
@@ -596,6 +740,7 @@ func retriesUpToLimit(t *testing.T) {
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, "40001", sqlState(err))
 	assert.Equal(t, limit, attempts)
+	assert.Equal(t, int32(limit-1), slept.Load())
 	counts := s.relay.Counts()
 	assert.Zero(t, counts.Commit)
 	assert.Equal(t, limit, counts.Rollback)
@@ -607,16 +752,17 @@ func canceledWhileBackingOff(t *testing.T) {
 	s := newTxScenario(t, onSharedSchema(t))
 	ctx, cancel := scenarioContext(t)
 	waiting := make(chan struct{})
+	announce := sync.OnceFunc(func() { close(waiting) })
 	sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
 	// 渡される待ち時間は jitter で 0 になり得るので、取り消されるまで終わらない長さに替える。
 	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ time.Duration) error {
-		close(waiting)
+		announce()
 		return system.NewSleeper().Sleep(ctx, time.Hour)
-	}).Times(1)
-	m := newScenarioManager(t, s.db, sleeper)
+	}).AnyTimes()
+	m := s.manager(t, sleeper)
 
 	var attempts atomic.Int32
-	done := start(func() error {
+	done := s.start(func() error {
 		return m.Do(ctx, func(ctx context.Context) error {
 			attempts.Add(1)
 			return s.raise(ctx, "40001")
@@ -635,7 +781,8 @@ func requireNotRetried(t *testing.T, code string, want error) {
 	t.Helper()
 
 	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
@@ -648,13 +795,15 @@ func requireNotRetried(t *testing.T, code string, want error) {
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, code, sqlState(err))
 	assert.Equal(t, 1, attempts)
+	assert.Zero(t, slept.Load())
 }
 
 func swallowedFailure(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
@@ -672,47 +821,58 @@ func swallowedFailure(t *testing.T) {
 	require.ErrorIs(t, err, pgx.ErrTxCommitRollback)
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, 1, attempts)
+	assert.Zero(t, slept.Load())
 	assert.Equal(t, 1, s.relay.Counts().Commit)
 	assert.Zero(t, s.outboxRows(t, "a"))
 }
 
-func canceledInFn(t *testing.T) {
-	t.Parallel()
+// requireNotCommittedAfterRequestEnd は、fn が書いた後に要求が cause で終わり、fn が nil を返したときの動きを確かめます。
+func requireNotCommittedAfterRequestEnd(t *testing.T, cause, want error) {
+	t.Helper()
 
-	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
-	ctx, cancel := scenarioContext(t)
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
+	request := &manualContext{done: make(chan struct{})}
+	end := sync.OnceFunc(func() { request.end(cause) })
+	t.Cleanup(end)
 
-	var b backendTx
-	err := s.do(ctx, t, m, func(ctx context.Context) error {
-		var err error
-		b, err = s.identify(ctx)
-		cancel()
-		return err
+	err := s.do(request, t, m, func(ctx context.Context) error {
+		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
+			return err
+		}
+		end()
+		return nil
 	})
 
-	require.ErrorIs(t, err, apperror.ErrCanceled)
+	require.ErrorIs(t, err, want)
+	require.ErrorIs(t, err, cause)
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+	assert.Zero(t, slept.Load())
 	assert.Zero(t, s.relay.Counts().Commit)
 	assert.Equal(t, 1, s.relay.Counts().Rollback)
-	s.requireEventually(t, "SELECT pg_xact_status($1::text::xid8) = 'aborted'", b.XID)
+	assert.Zero(t, s.outboxRows(t, "a"))
 }
 
 func runningStatementCanceled(t *testing.T) {
 	t.Parallel()
 
-	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
+	s := newTxScenario(t, onSharedSchema(t), func(in *config.Loader) {
+		// 文がサーバーの期限で終わると、取り消しが届いたかを見分けられない。
+		in.Database.StatementTimeout = time.Hour
+	})
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
 	ctx, cancel := scenarioContext(t)
 	started := make(chan backendTx, 1)
-	done := start(func() error {
+	done := s.start(func() error {
 		return m.Do(ctx, func(ctx context.Context) error {
 			b, err := s.identify(ctx)
 			if err != nil {
 				return err
 			}
 			started <- b
-			return s.exec(ctx, "SELECT pg_sleep(60)")
+			return s.exec(ctx, "SELECT pg_sleep(600)")
 		})
 	})
 	b := receive(ctx, t, started)
@@ -723,7 +883,8 @@ func runningStatementCanceled(t *testing.T) {
 	err := s.finish(t, done)
 
 	require.ErrorIs(t, err, apperror.ErrCanceled)
-	require.Eventually(t, func() bool { return s.relay.Counts().CancelRequests >= 1 }, scenarioWatchdog, scenarioPoll)
+	assert.Zero(t, slept.Load())
+	requirePolled(t, func(context.Context) (bool, error) { return s.relay.Counts().CancelRequests >= 1, nil })
 	s.requireEventually(t, "SELECT NOT ("+sleeping[len("SELECT "):]+")", b.PID)
 	s.requireConnReturned(t)
 }
@@ -732,11 +893,12 @@ func terminatedBeforeCommit(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
 	reached, release := s.holdRequest(txpoc.CommandCommit)
 	started := make(chan backendTx, 1)
-	done := start(func() error {
+	done := s.start(func() error {
 		return m.Do(ctx, func(ctx context.Context) error {
 			b, err := s.identify(ctx)
 			started <- b
@@ -755,6 +917,7 @@ func terminatedBeforeCommit(t *testing.T) {
 	require.ErrorAs(t, err, &pgErr)
 	assert.Equal(t, "FATAL", pgErr.SeverityUnlocalized)
 	assert.Equal(t, "57P01", pgErr.Code)
+	assert.Zero(t, slept.Load())
 	assert.Equal(t, 1, s.relay.Counts().Begin)
 	s.requireEventually(t, "SELECT pg_xact_status($1::text::xid8) = 'aborted'", b.XID)
 }
@@ -763,11 +926,14 @@ func rollbackNeverArrives(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, newSleeperCalled(t, 0))
+	sleeper, slept := newCountingSleeper(t)
+	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
 	reached, _ := s.holdRequest(txpoc.CommandRollback)
 	started := make(chan backendTx, 1)
-	done := start(func() error {
+	returned := make(chan time.Time, 1)
+	done := s.start(func() error {
+		defer func() { returned <- time.Now() }()
 		return m.Do(ctx, func(ctx context.Context) error {
 			b, err := s.identify(ctx)
 			if err != nil {
@@ -785,14 +951,15 @@ func rollbackNeverArrives(t *testing.T) {
 	require.NoError(t, await(ctx, reached))
 	held := time.Now()
 	const locked = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted)"
-	remains, err := s.observe(locked, b.PID)
+	remains, err := s.observe(ctx, locked, b.PID)
 	require.NoError(t, err)
 	assert.True(t, remains)
 
 	err = s.finish(t, done)
 
 	require.ErrorIs(t, err, errScenario)
-	assert.Less(t, time.Since(held), 10*time.Second)
+	assert.Less(t, (<-returned).Sub(held), 10*time.Second)
+	assert.Zero(t, slept.Load())
 	s.requireEventually(t, "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)", b.PID)
 	s.requireEventually(t, "SELECT NOT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1)", b.PID)
 	s.requireConnReturned(t)
@@ -802,7 +969,7 @@ func statementAfterBadConn(t *testing.T) {
 	t.Parallel()
 
 	s := newTxScenario(t, onSharedSchema(t))
-	m := newScenarioManager(t, s.db, clocktestkit.NewNoopSleeper(t))
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0

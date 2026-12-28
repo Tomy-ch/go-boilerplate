@@ -529,14 +529,25 @@ func engineRunOutcomeUnknownNacked(t *testing.T) {
 
 	f := testkit.NewFake()
 	f.Enqueue(bw.Message{ID: "a"})
+	redelivered := make(chan struct{})
+	var deliveries atomic.Int32
 	w := testWorker{name: "w", cons: f, failure: f, handler: handlerFunc(func(context.Context, bw.Message) error {
+		if deliveries.Add(1) == 2 {
+			close(redelivered)
+		}
 		return xerrors.Join(apperror.ErrOutcomeUnknown, xerrors.New("connection lost during commit"))
 	})}
 
 	cancel, done := startEngine(t, baseSettings(), logging.NewTestLogger(t), w)
-	defer func() { cancel(); assert.NoError(t, <-done) }()
+	defer cancel()
+	select {
+	case <-redelivered:
+	case <-time.After(eventually):
+		require.FailNow(t, "再配送されなかった")
+	}
+	cancel()
+	require.NoError(t, <-done)
 
-	require.Eventually(t, func() bool { return f.NackBackoffApplied("a") || len(f.AckedIDs()) > 0 }, eventually, tick)
 	assert.True(t, f.NackBackoffApplied("a"))
 	assert.Empty(t, f.AckedIDs())
 	assert.Empty(t, f.Failed())
