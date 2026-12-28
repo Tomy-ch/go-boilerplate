@@ -442,6 +442,36 @@ func Test_dbDriver_Conn(t *testing.T) {
 	})
 }
 
+func Test_dbDriver_GormDB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼ぶたびに、同じ pool に結んだ同じ *gorm.DB を返す", func(t *testing.T) {
+			t.Parallel()
+
+			db := sharedTestDriver(t)
+
+			require.NotNil(t, db.GormDB())
+			assert.Same(t, db.GormDB(), db.GormDB())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じた後は文を実行できない", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			require.NoError(t, db.Close())
+
+			require.Error(t, db.GormDB().Exec("SELECT 1").Error)
+		})
+	})
+}
+
 func Test_dbDriver_Ping(t *testing.T) {
 	t.Parallel()
 

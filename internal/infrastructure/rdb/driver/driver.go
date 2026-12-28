@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"gorm.io/gorm"
 )
 
 // DatabaseDriver は、PostgreSQL 接続プールに対するトランザクション開始・疎通確認・統計取得を含む
@@ -25,14 +26,16 @@ type DatabaseDriver interface {
 
 	Begin(ctx context.Context) (pgx.Tx, error)
 	Conn(ctx context.Context) (*sql.Conn, error)
+	GormDB() *gorm.DB
 	Ping(ctx context.Context) error
 	Close() error
 	Stats() *pgxpool.Stat
 }
 
 type dbDriver struct {
-	pool  *pgxpool.Pool
-	sqlDB *sql.DB
+	pool   *pgxpool.Pool
+	sqlDB  *sql.DB
+	gormDB *gorm.DB
 }
 
 // NewDB は Postgres のDB接続を初期化して返します（クエリトレーサーなし）。
@@ -98,7 +101,15 @@ func openPool(
 		return nil, xerrors.Wrap(err, "failed to ping DB")
 	}
 
-	return &dbDriver{pool: pool, sqlDB: stdlib.OpenDBFromPool(pool)}, nil
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	gormDB, err := openGorm(sqlDB)
+	if err != nil {
+		_ = sqlDB.Close()
+		pool.Close()
+		return nil, err
+	}
+
+	return &dbDriver{pool: pool, sqlDB: sqlDB, gormDB: gormDB}, nil
 }
 
 // applyDBTimeouts は、statement_timeout / lock_timeout を接続 RuntimeParams（ミリ秒）として設定します。
@@ -130,6 +141,12 @@ func (d *dbDriver) Begin(ctx context.Context) (pgx.Tx, error) {
 
 func (d *dbDriver) Conn(ctx context.Context) (*sql.Conn, error) {
 	return d.sqlDB.Conn(ctx)
+}
+
+// GormDB は、tx に結び付いていない共有の *gorm.DB を返します。
+// 返り値を書き換えてはいけません。tx に従う *gorm.DB は [Gorm] で得ます。
+func (d *dbDriver) GormDB() *gorm.DB {
+	return d.gormDB
 }
 
 func (d *dbDriver) Ping(ctx context.Context) error {

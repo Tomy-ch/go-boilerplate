@@ -18,6 +18,7 @@ import (
 	pgconn "github.com/jackc/pgx/v5/pgconn"
 	pgxpool "github.com/jackc/pgx/v5/pgxpool"
 	gomock "go.uber.org/mock/gomock"
+	gorm "gorm.io/gorm"
 )
 
 // MockDatabaseDriver is a mock of DatabaseDriver interface.
@@ -106,6 +107,20 @@ func (mr *MockDatabaseDriverMockRecorder) Exec(ctx, arg1 any, args ...any) *gomo
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, arg1}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exec", reflect.TypeOf((*MockDatabaseDriver)(nil).Exec), varargs...)
+}
+
+// GormDB mocks base method.
+func (m *MockDatabaseDriver) GormDB() *gorm.DB {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GormDB")
+	ret0, _ := ret[0].(*gorm.DB)
+	return ret0
+}
+
+// GormDB indicates an expected call of GormDB.
+func (mr *MockDatabaseDriverMockRecorder) GormDB() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GormDB", reflect.TypeOf((*MockDatabaseDriver)(nil).GormDB))
 }
 
 // Ping mocks base method.

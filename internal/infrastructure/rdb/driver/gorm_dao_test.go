@@ -1,0 +1,328 @@
+package driver_test
+
+import (
+	"context"
+	"crypto/rand"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	gomock "go.uber.org/mock/gomock"
+
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
+	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/logging"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	daoTestScope  = "gorm-dao-test"
+	txIdentitySQL = "SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xact"
+)
+
+var errDiscard = xerrors.New("discard the transaction")
+
+type daoEnv struct {
+	db driver.DatabaseDriver
+	m  tx.Manager
+}
+
+type txIdentity struct {
+	Pid  int32
+	Xact string
+}
+
+func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loader)) daoEnv {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, edits...)
+	dbCfg, osCfg := config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg)
+	connCfg := config.NewDBConnectionConfig(cfg)
+	admin, err := driver.NewDB(dbCfg, osCfg, connCfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, admin.Close()) })
+
+	schema, err := txpoc.NewSchemaName(rand.Reader)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin, schema)) })
+	require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), admin, schema, txpoc.CoreTables))
+
+	db, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{Schema: schema, Tracer: tracer})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	return daoEnv{
+		db: db,
+		m:  driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
+	}
+}
+
+func (e daoEnv) claimWithOldDAO(ctx context.Context, key string) error {
+	_, err := gen.New(driver.New(ctx, e.db)).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
+		Scope: daoTestScope, IdempotencyKey: key, RequestMethod: "POST", RequestPath: "/",
+		RequestFingerprint: []byte("fingerprint"), ExpiresAt: time.Now().Add(time.Hour),
+	})
+	return err
+}
+
+func (e daoEnv) emitWithNewDAO(ctx context.Context, key string) error {
+	o := query.Use(driver.Gorm(ctx, e.db)).Outbox
+	return o.WithContext(ctx).
+		Omit(o.MessageID, o.Headers, o.Status, o.Attempts, o.CreatedAt, o.NextAttemptAt).
+		Create(&model.Outbox{
+			AggregateType: "test", AggregateID: key, EventType: "test.v1", Payload: "{}", DeliveryChannel: "http",
+		})
+}
+
+func (e daoEnv) emitted(ctx context.Context, key string) (int64, error) {
+	o := query.Use(driver.Gorm(ctx, e.db)).Outbox
+	return o.WithContext(ctx).Where(o.AggregateID.Eq(key)).Count()
+}
+
+func (e daoEnv) claimed(ctx context.Context, key string) (int64, error) {
+	k := query.Use(driver.Gorm(ctx, e.db)).IdempotencyKey
+	return k.WithContext(ctx).Where(k.Scope.Eq(daoTestScope), k.IdempotencyKey.Eq(key)).Count()
+}
+
+func (e daoEnv) writeWithBoth(ctx context.Context, key string) (txIdentity, txIdentity, error) {
+	var older, newer txIdentity
+	if err := e.claimWithOldDAO(ctx, key); err != nil {
+		return older, newer, err
+	}
+	if err := e.emitWithNewDAO(ctx, key); err != nil {
+		return older, newer, err
+	}
+	if err := driver.New(ctx, e.db).QueryRow(ctx, txIdentitySQL).Scan(&older.Pid, &older.Xact); err != nil {
+		return older, newer, err
+	}
+	return older, newer, driver.Gorm(ctx, e.db).Raw(txIdentitySQL).Scan(&newer).Error
+}
+
+func (e daoEnv) requireRows(t *testing.T, key string, want int64) {
+	t.Helper()
+
+	claimed, err := e.claimed(context.Background(), key)
+	require.NoError(t, err)
+	emitted, err := e.emitted(context.Background(), key)
+	require.NoError(t, err)
+	assert.Equal(t, want, claimed)
+	assert.Equal(t, want, emitted)
+}
+
+func requireSameClass(t *testing.T, want, older, newer error) {
+	t.Helper()
+
+	require.ErrorIs(t, pgerror.NormalizeError(older), want)
+	require.ErrorIs(t, pgerror.NormalizeError(newer), want)
+}
+
+func TestGormWithSQLC(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新旧の DAO の書き込みは、同じ接続の同じ tx に入り、一緒に確定する", func(t *testing.T) {
+			t.Parallel()
+
+			env := newDAOEnv(t, nil)
+			var older, newer txIdentity
+			require.NoError(t, env.m.Do(context.Background(), func(ctx context.Context) error {
+				var err error
+				older, newer, err = env.writeWithBoth(ctx, "commit")
+				return err
+			}))
+
+			assert.Positive(t, older.Pid)
+			assert.Equal(t, older, newer)
+			env.requireRows(t, "commit", 1)
+		})
+
+		t.Run("新旧の DAO の書き込みは、fn が失敗すると一緒に消える", func(t *testing.T) {
+			t.Parallel()
+
+			env := newDAOEnv(t, nil)
+			var older, newer txIdentity
+			err := env.m.Do(context.Background(), func(ctx context.Context) error {
+				var err error
+				if older, newer, err = env.writeWithBoth(ctx, "rollback"); err != nil {
+					return err
+				}
+				return errDiscard
+			})
+
+			require.ErrorIs(t, err, errDiscard)
+			assert.Equal(t, older, newer)
+			env.requireRows(t, "rollback", 0)
+		})
+
+		t.Run("並行する 2 つの tx と tx の外の問い合わせは、接続も結果も混ざらない", func(t *testing.T) {
+			t.Parallel()
+
+			env := newDAOEnv(t, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			var (
+				wg       sync.WaitGroup
+				written  sync.WaitGroup
+				ids      [2]txIdentity
+				errs     [2]error
+				outcomes = [2]error{nil, errDiscard}
+				keys     = [2]string{"concurrent-commit", "concurrent-rollback"}
+				release  = make(chan struct{})
+			)
+			written.Add(len(keys))
+			for i, key := range keys {
+				wg.Go(func() {
+					arrive := sync.OnceFunc(written.Done)
+					defer arrive()
+					errs[i] = env.m.Do(ctx, func(ctx context.Context) error {
+						var err error
+						if _, ids[i], err = env.writeWithBoth(ctx, key); err != nil {
+							return err
+						}
+						arrive()
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+						var after txIdentity
+						if err := driver.Gorm(ctx, env.db).Raw(txIdentitySQL).Scan(&after).Error; err != nil {
+							return err
+						}
+						if after != ids[i] {
+							return xerrors.New("the transaction moved to another connection")
+						}
+						return outcomes[i]
+					})
+				})
+			}
+
+			written.Wait()
+			var outside txIdentity
+			outsideErr := driver.Gorm(ctx, env.db).Raw(txIdentitySQL).Scan(&outside).Error
+			visible, visibleErr := env.emitted(ctx, keys[0])
+			close(release)
+			wg.Wait()
+
+			require.NoError(t, outsideErr)
+			require.NoError(t, visibleErr)
+			require.NoError(t, errs[0])
+			require.ErrorIs(t, errs[1], errDiscard)
+			assert.Zero(t, visible)
+			assert.NotEqual(t, ids[0].Pid, ids[1].Pid)
+			assert.NotContains(t, []int32{ids[0].Pid, ids[1].Pid}, outside.Pid)
+			env.requireRows(t, keys[0], 1)
+			env.requireRows(t, keys[1], 0)
+		})
+
+		t.Run("同じ文なら、ログの引数の数とメトリクスの query_name が pgx の API と同じになる", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t)
+			recorder := mock_driver.NewMockQueryRecorder(gomock.NewController(t))
+			var names []string
+			recorder.EXPECT().Observe(gomock.Any(), gomock.Any()).AnyTimes().
+				Do(func(_ context.Context, attrs driver.QueryAttrs) { names = append(names, attrs.QueryName) })
+			logger, observed := logging.NewObservedTestLogger(t)
+			env := newDAOEnv(t, driver.NewQueryTracer(config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
+				otelpgx.NewTracer(), recorder, logger, logging.NewTestLogFieldBuilder(t)),
+				func(in *config.Loader) { in.DBConnection.MaxConns = 1 })
+			observed.TakeAll()
+			names = nil
+
+			const sum = "SELECT $1::int + $2::int"
+			ctx := driver.WithQueryName(context.Background(), "test.sum")
+			var older, newer, renamed int
+			require.NoError(t, driver.New(ctx, env.db).QueryRow(ctx, sum, 1, 2).Scan(&older))
+			require.NoError(t, driver.Gorm(ctx, env.db).Raw(sum, 1, 2).Scan(&newer).Error)
+			require.NoError(t, driver.Gorm(context.Background(), env.db).WithContext(ctx).Raw(sum, 1, 2).Scan(&renamed).Error)
+
+			assert.Equal(t, []int{3, 3, 3}, []int{older, newer, renamed})
+			assert.Equal(t, []string{"test.sum", "test.sum", "test.sum"}, names)
+			var counts []any
+			for _, entry := range observed.FilterMessage("DB query completed").All() {
+				counts = append(counts, entry.ContextMap()[logging.QueryArgsCountKey])
+			}
+			assert.Equal(t, []any{int64(2), int64(2), int64(2)}, counts)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行が無いと、どちらも ErrNotFound になる", func(t *testing.T) {
+			t.Parallel()
+
+			env, ctx := newDAOEnv(t, nil), context.Background()
+			_, older := gen.New(driver.New(ctx, env.db)).GetIdempotencyKey(ctx,
+				&gen.GetIdempotencyKeyParams{Scope: daoTestScope, IdempotencyKey: "absent"})
+			k := query.Use(driver.Gorm(ctx, env.db)).IdempotencyKey
+			_, newer := k.WithContext(ctx).Where(k.Scope.Eq(daoTestScope), k.IdempotencyKey.Eq("absent")).Take()
+
+			requireSameClass(t, apperror.ErrNotFound, older, newer)
+		})
+
+		t.Run("一意制約に反すると、どちらも SQLSTATE 23505 の ErrConflict になる", func(t *testing.T) {
+			t.Parallel()
+
+			env, ctx := newDAOEnv(t, nil), context.Background()
+			require.NoError(t, env.claimWithOldDAO(ctx, "duplicate"))
+			_, older := driver.New(ctx, env.db).Exec(ctx, `INSERT INTO idempotency_keys
+				(scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)
+				VALUES ($1, 'duplicate', 'POST', '/', '', 'claimed', now())`, daoTestScope)
+			k := query.Use(driver.Gorm(ctx, env.db)).IdempotencyKey
+			newer := k.WithContext(ctx).Omit(k.ID, k.CreatedAt).Create(&model.IdempotencyKey{
+				Scope: daoTestScope, IdempotencyKey: "duplicate", RequestMethod: "POST", RequestPath: "/",
+				RequestFingerprint: []byte{}, Status: "claimed", ExpiresAt: time.Now(),
+			})
+
+			requireSameClass(t, apperror.ErrConflict, older, newer)
+			var olderPg, newerPg *pgconn.PgError
+			require.ErrorAs(t, older, &olderPg)
+			require.ErrorAs(t, newer, &newerPg)
+			assert.Equal(t, "23505", olderPg.Code)
+			assert.Equal(t, olderPg.Code, newerPg.Code)
+		})
+
+		t.Run("取り消した ctx では、どちらも ErrCanceled になる", func(t *testing.T) {
+			t.Parallel()
+
+			env := newDAOEnv(t, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			requireSameClass(t, apperror.ErrCanceled, env.claimWithOldDAO(ctx, "canceled"), env.emitWithNewDAO(ctx, "canceled"))
+		})
+
+		t.Run("文の途中で期限が切れると、どちらも ErrUnavailable になる", func(t *testing.T) {
+			t.Parallel()
+
+			env := newDAOEnv(t, nil)
+			olderCtx, cancelOlder := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancelOlder()
+			_, older := driver.New(olderCtx, env.db).Exec(olderCtx, "SELECT pg_sleep(5)")
+			newerCtx, cancelNewer := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancelNewer()
+			newer := driver.Gorm(newerCtx, env.db).Exec("SELECT pg_sleep(5)").Error
+
+			requireSameClass(t, apperror.ErrUnavailable, older, newer)
+		})
+	})
+}
