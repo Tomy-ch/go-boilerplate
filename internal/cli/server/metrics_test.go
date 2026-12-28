@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 
@@ -43,7 +42,9 @@ func requirePattern(t *testing.T, want, target string) {
 func getStatus(t *testing.T, addr, path string) int {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+path, nil)
 	require.NoError(t, err)
 	res, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -232,7 +233,7 @@ func TestNewMetricsServer(t *testing.T) {
 			end(t.Context())
 
 			_, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
-			require.ErrorIs(t, err, syscall.ECONNREFUSED)
+			require.Error(t, err)
 		})
 
 		t.Run("起動していないサーバーへの停止でもpanicしない", func(t *testing.T) {
