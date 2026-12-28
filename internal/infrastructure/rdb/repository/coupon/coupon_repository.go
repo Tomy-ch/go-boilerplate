@@ -136,9 +136,12 @@ func (r *repository) UpdateUnused(ctx context.Context, id uuid.UUID) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	result := driver.Gorm(driver.WithQueryName(ctx, "coupon.update_unused"), r.db).Exec(updateCouponUnusedSQL, id)
-	if result.Error != nil {
-		return pgerror.NormalizeError(result.Error)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.update_unused")).
+		Where(q.Coupon.ID.Eq(id), q.Coupon.UsedAt.IsNotNull()).
+		UpdateSimple(q.Coupon.UsedAt.Null(), q.Coupon.UpdatedAt.SetCol(field.NewTime("", "").Now()))
+	if err != nil {
+		return pgerror.NormalizeError(err)
 	}
 	if result.RowsAffected == 0 {
 		return coupon.ErrNotUsed

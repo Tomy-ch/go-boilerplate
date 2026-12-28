@@ -382,26 +382,38 @@ func (r *repository) Update(ctx context.Context, p *product.Product) (int, error
 		return 0, xerrors.Wrap(err, "invalid product version")
 	}
 
-	var lockVersion int32
-	err = driver.Gorm(driver.WithQueryName(ctx, "product.update"), r.db).Raw(
-		updateProductSQL,
-		p.Name(), p.Description(), p.Price().Decimal(), quantity, stockWarningThreshold,
-		p.Status().ID(), p.Category().ID(), p.PublishedAt(), p.DiscontinuedAt(), p.ID(), currentVersion,
-	).Take(&lockVersion).Error
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var updated model.Product
+	result, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.update")).
+		Returning(&updated, "lock_version").
+		Where(q.Product.ID.Eq(p.ID()), q.Product.LockVersion.Eq(currentVersion)).
+		UpdateSimple(
+			q.Product.Name.Value(p.Name()),
+			daoexpr.ValueOrNull(q.Product.Description, p.Description()),
+			q.Product.Price.Value(p.Price().Decimal()),
+			q.Product.Quantity.Value(quantity),
+			daoexpr.ValueOrNull(q.Product.StockWarningThreshold, stockWarningThreshold),
+			q.Product.StatusID.Value(p.Status().ID()),
+			q.Product.CategoryID.Value(p.Category().ID()),
+			daoexpr.ValueOrNull(q.Product.PublishedAt, p.PublishedAt()),
+			daoexpr.ValueOrNull(q.Product.DiscontinuedAt, p.DiscontinuedAt()),
+			q.Product.LockVersion.Add(1),
+			q.Product.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
 	if err != nil {
+		return 0, pgerror.NormalizeError(err)
+	}
+	if result.RowsAffected == 0 {
 		// 対象行なしはリトライ対象と混同してはなりません
 		// （詳細: docs/spec/domain/product.md の Product.Update）。
-		if pgerror.IsNoRows(err) {
-			return 0, xerrors.Wrap(product.ErrVersionConflict, "product was updated by another transaction")
-		}
-		return 0, pgerror.NormalizeError(err)
+		return 0, xerrors.Wrap(product.ErrVersionConflict, "product was updated by another transaction")
 	}
 
 	if err = r.syncImages(ctx, p); err != nil {
 		return 0, err
 	}
 
-	return int(lockVersion), nil
+	return int(updated.LockVersion), nil
 }
 
 func (r *repository) Count(ctx context.Context) (product.Counts, error) {

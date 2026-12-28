@@ -1,9 +1,3 @@
-- name: user.update
-  sql: updateUserSQL
-  function: repository.Update
-  owner: user
-  purpose: NULL にできる建物名と退会日時を、値の有無を問わず書く。DAO の代入は NULL を渡す形を許さない
-  test: Test_repository_Update
 - name: user.purge_carts
   sql: deleteCartsByUserIDsSQL
   function: repository.purgeDependents

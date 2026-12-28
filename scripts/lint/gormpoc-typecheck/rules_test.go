@@ -2,10 +2,12 @@ package main
 
 import (
 	"go/ast"
+	"go/types"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -68,6 +70,111 @@ func Test_checker_created(t *testing.T) {
 			strings.Replace(row, "MessageID: uuid.UUID{}, ", "", 1)+")"), ruleDefault))
 		t.Run("列でないものを外す", produces(outbox("Omit(nil).Create(&"+row+")"), rulePosition))
 		t.Run("別の表の列を外す", produces(outbox("Omit(q.RealtimeStreamSequence.StreamID).Create(&"+row+")"), ruleTable))
+	})
+}
+
+func Test_checker_filledRows(t *testing.T) {
+	t.Parallel()
+
+	const made = "rows := make([]*model.Outbox, 2)\n"
+	const fill = "for i := range 2 { rows[i] = &" + row + " }\n"
+	create := outbox("Create(rows...)")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("make で作り、1 か所で全部の列を書いて埋める並び", produces(made+fill+create, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("埋めるリテラルに、既定値のある列が無い並び", produces(made+"for i := range 2 { rows[i] = &model.Outbox{} }\n"+create, ruleDefault))
+		t.Run("2 か所で埋める並び", produces(made+"rows[0] = &model.Outbox{}\n"+fill+create, ruleDefault))
+		t.Run("埋めない並び", produces(made+create, ruleDefault))
+		t.Run("Create の後で埋める並び", produces(made+create+"\n"+fill, ruleDefault))
+		t.Run("埋めた後に中身を替えた並び", produces(made+fill+"*rows[0] = model.Outbox{}\n"+create, ruleDefault))
+		t.Run("ほかの変数にも入れた並び", produces(made+fill+"other := rows\nother[0] = &model.Outbox{}\n"+create, ruleDefault))
+		t.Run("make で作らない並び", produces("rows := []*model.Outbox{{}, {}}\nfor i := range 1 { rows[i] = &"+row+" }\n"+create, ruleDefault))
+		t.Run("変数を入れて埋める並び", produces(made+"x := &"+row+"\nfor i := range 2 { rows[i] = x }\n"+create, ruleDefault))
+	})
+}
+
+func Test_checker_isMake(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("組み込みの make の呼び出しだけを認める", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "make([]int, 1)", "len(name)", "name")
+			assert.Equal(t, []bool{true, false, false}, verdicts(es, c.isMake))
+		})
+	})
+}
+
+func Test_checker_elementLiteral(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("その変数の添字に入れるリテラルだけを返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, `func() {
+rows, others := make([]*model.Outbox, 1), make([]*model.Outbox, 1)
+rows[0] = &model.Outbox{}
+rows[0] = row
+others[0] = &model.Outbox{}
+rows = nil
+}`)
+			fn, ok := es[0].(*ast.FuncLit)
+			require.True(t, ok)
+			var found []bool
+			var x types.Object
+			for _, s := range fn.Body.List {
+				assign, ok := s.(*ast.AssignStmt)
+				require.True(t, ok)
+				if id, ok := assign.Lhs[0].(*ast.Ident); ok && x == nil {
+					x = c.info.Defs[id]
+					continue
+				}
+				found = append(found, c.elementLiteral(assign, x) != nil)
+			}
+			assert.Equal(t, []bool{true, false, false, false}, found)
+		})
+	})
+}
+
+func Test_checker_rowLiteral(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("その場のリテラルを返し、中身の決まらない変数と、ほかの式では返さない", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "&model.Outbox{}", "model.Outbox{}", "row", "nil", "new(model.Outbox)")
+			assert.Equal(t, []bool{true, true, false, false, false}, verdicts(es, func(e ast.Expr) bool { return c.rowLiteral(e) != nil }))
+		})
+	})
+}
+
+func Test_checker_writtenFields(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("モデルのリテラルに書いた項目の名前だけを返す", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, `&model.Outbox{Status: "", Headers: ""}`, `&model.Product{Name: ""}`)
+			o := outboxOf(t, c)
+			assert.Equal(t, []string{"Status", "Headers"}, c.writtenFields(c.rowLiteral(es[0]), o))
+			assert.Empty(t, c.writtenFields(c.rowLiteral(es[1]), o))
+			assert.Empty(t, c.writtenFields(nil, o))
+		})
 	})
 }
 

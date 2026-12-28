@@ -121,6 +121,11 @@ func queryFixed(ctx context.Context, db *gorm.DB, dest any, name string, args ..
 	return db.WithContext(ctx).Raw(body, args...).Scan(dest).Error
 }
 
+func changeGenerated(ctx context.Context, db *gorm.DB, id uuid.UUID, value string) error {
+	_, err := execFixed(ctx, db, "update_generated", value, id)
+	return err
+}
+
 func insertCoupons(ctx context.Context, db *gorm.DB, ids, users []uuid.UUID) (int64, error) {
 	return execFixed(ctx, db, "dml/insert_coupons",
 		int16(1), decimal.FromInt(500), int16(1), (*uuid.UUID)(nil), couponIssuedAt.AddDate(1, 0, 0), couponIssuedAt, ids, users)

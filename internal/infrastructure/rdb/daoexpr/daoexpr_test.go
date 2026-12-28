@@ -4,8 +4,12 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr/internal/sample"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/uuid"
 
@@ -149,6 +153,62 @@ func TestEqAny(t *testing.T) {
 			values := slices.Repeat(refs[:1], 65536)
 			assert.Equal(t, []any{array[uuid.UUID](values)}, sample.Bind(t.Context(), t, testDB, EqAny(sample.Ref, values)))
 			assert.Equal(t, []int64{1}, matched(t, values))
+		})
+	})
+}
+
+func TestValueOrNull(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	updated := func(t *testing.T, value *int32) *int32 {
+		t.Helper()
+		var got *int32
+		txm.WithinTx(func(ctx context.Context) {
+			id, err := uuid.New()
+			require.NoError(t, err)
+			q := query.Use(driver.Gorm(ctx, testDB))
+			before := int32(200)
+			require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).
+				Create(&model.IdempotencyKey{
+					ID: id, Scope: id.String(), IdempotencyKey: "key", RequestMethod: "POST", RequestPath: "/",
+					RequestFingerprint: []byte{1}, Status: "claimed", ResponseStatus: &before, CreatedAt: time.Now(), ExpiresAt: time.Now(),
+				}))
+			_, err = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_value_or_null")).
+				Where(q.IdempotencyKey.ID.Eq(id)).
+				UpdateSimple(ValueOrNull(q.IdempotencyKey.ResponseStatus, value))
+			require.NoError(t, err)
+			row, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_take")).
+				Where(q.IdempotencyKey.ID.Eq(id)).
+				Take()
+			require.NoError(t, err)
+			got = row.ResponseStatus
+		})
+		return got
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("nilでなければ、ゼロ値でも、指す値に更新する", func(t *testing.T) {
+			t.Parallel()
+
+			value := int32(0)
+			assert.Equal(t, &value, updated(t, &value))
+		})
+
+		t.Run("ゼロ値でない値も、指す値に更新する", func(t *testing.T) {
+			t.Parallel()
+
+			value := int32(201)
+			assert.Equal(t, &value, updated(t, &value))
+		})
+
+		t.Run("nilなら、NULLに更新する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Nil(t, updated(t, nil))
 		})
 	})
 }
