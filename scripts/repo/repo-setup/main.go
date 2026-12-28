@@ -199,7 +199,7 @@ func branchPushStep() step {
 	return step{name: "git", args: args}
 }
 
-// fullRefspec は、送る元と宛先を固定する。短い名前だと、同名のタグとブランチが在るときに送る元が決まらず、remote.origin.push で宛先も変わる。
+// fullRefspec を使うのは、短い名前だと、同名のタグとブランチが在るときに送る元が決まらず、remote.origin.push で宛先も変わる。
 func fullRefspec(ref string) string { return ref + ":" + ref }
 
 // defaultBranchStep は、GitHub 上のデフォルトブランチを移す手順を返します。
@@ -405,7 +405,7 @@ func operatesOn(gitDir, branch string) bool {
 	return false
 }
 
-// tryCreateBranch は、branch を作れるかを git に確かめさせる。確定せずに取り消すので、ブランチは増えない。
+// tryCreateBranch は、branch を作れるかを git に確かめさせる。
 // 取り消しても参照のフックは走るので、フックのディレクトリを外して呼ぶ。
 func tryCreateBranch(branch string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -500,7 +500,7 @@ func blocksPush(r runner, ref, tip string) bool {
 	}
 
 	if strings.HasPrefix(ref, "refs/tags/"+initialTag+"/") {
-		// 手元にも在るタグは、resetTags が origin からも消す。
+		// 手元にも在るタグは、resetTags が origin からも消そうとする。
 		listed, err := r.output("git", "for-each-ref", "--format=%(refname)", ref)
 
 		return err != nil || !slices.Contains(parseLines(listed), ref)

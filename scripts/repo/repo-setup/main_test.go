@@ -138,14 +138,6 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
-// runGit は、成功したかだけを返します。
-func runGit(t *testing.T, dir string, args ...string) bool {
-	t.Helper()
-
-	//nolint:gosec // 引数はテスト内で組み立てた一時ディレクトリのパスと固定値
-	return exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).Run() == nil
-}
-
 func refsOf(t *testing.T, dir string) string {
 	t.Helper()
 
@@ -1086,12 +1078,16 @@ func Test_tryCreateBranch(t *testing.T) {
 			hooks := t.TempDir()
 			git(t, dir, "config", "core.hooksPath", hooks)
 
-			hook := filepath.Join(hooks, "reference-transaction")
+			hook, called := filepath.Join(hooks, "reference-transaction"), filepath.Join(t.TempDir(), "called")
+			t.Setenv("HOOK_CALLED", called)
 			//nolint:gosec // フックは実行できる必要がある
-			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
-			require.False(t, runGit(t, dir, "branch", "hooked"), "フックが動いていないと、切ったことを確かめられない")
+			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\n: >\"$HOOK_CALLED\"\n"), 0o700))
+			git(t, dir, "branch", "hooked")
+			require.FileExists(t, called, "フックが動いていないと、切ったことを確かめられない")
+			require.NoError(t, os.Remove(called))
 
 			require.NoError(t, tryCreateBranch("develop"))
+			assert.NoFileExists(t, called)
 		})
 	})
 
@@ -1789,14 +1785,18 @@ func Test_execute(t *testing.T) {
 		})
 
 		t.Run("bootstrap は、origin を調べて止まる場合、手順を 1 つも実行しない", func(t *testing.T) {
-			dir, _ := initRepoWithOrigin(t)
+			dir, origin := initRepoWithOrigin(t)
 			t.Chdir(dir)
 			git(t, dir, "tag", "v1.0.0")
 			git(t, dir, "push", "--quiet", "origin", "v1.0.0", "HEAD:refs/heads/staging/topic")
 
+			localBefore, originBefore := refsOf(t, dir), refsOf(t, origin)
+
 			f := &fakeRunner{}
 			require.ErrorIs(t, execute(readOnlyRunner(f), []string{"bootstrap"}), errOriginBlocksPush)
 			assert.Empty(t, f.calls)
+			assert.Equal(t, localBefore, refsOf(t, dir))
+			assert.Equal(t, originBefore, refsOf(t, origin))
 		})
 
 		t.Run("bootstrap の失敗をそのまま返す", func(t *testing.T) {
