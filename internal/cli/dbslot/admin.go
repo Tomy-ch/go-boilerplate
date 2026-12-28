@@ -3,8 +3,8 @@ package dbslot
 
 import (
 	"context"
-	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 
 	"go-boilerplate/pkg/xerrors"
@@ -117,8 +117,14 @@ func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
 }
 
 func (a *PgxAdmin) dsn(dbName string) string {
-	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable",
-		a.user, a.password, net.JoinHostPort(a.host, strconv.Itoa(a.port)), dbName)
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(a.user, a.password),
+		Host:     net.JoinHostPort(a.host, strconv.Itoa(a.port)),
+		Path:     "/" + dbName,
+		RawQuery: "sslmode=disable",
+	}
+	return u.String()
 }
 
 func (a *PgxAdmin) connect(ctx context.Context, dbName string) (*pgx.Conn, error) {

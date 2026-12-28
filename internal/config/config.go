@@ -3,7 +3,9 @@ package config
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +15,8 @@ import (
 
 // exporterNone は、送出を明示的に無効化する exporter 値。
 const exporterNone = "none"
+
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // New は、環境変数から設定を読み込み、埋め込まれた env との組み合わせも含めて検証したうえで Config を構築して返します。
 // 型変換の失敗、値の範囲・相互整合性の違反、CIDR の解析失敗のいずれでもエラーを返します。
@@ -222,6 +226,12 @@ func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if err := validatePortRange(dbCfg.Port, ErrInvalidDBPortRange); err != nil {
 		return err
 	}
+	if !isHostNameOrIP(dbCfg.Host) {
+		return ErrInvalidDBHost
+	}
+	if dbCfg.User == "" {
+		return ErrInvalidDBUser
+	}
 	if dbCfg.Name == "" || strings.ContainsAny(dbCfg.Name, "/@=") {
 		return ErrInvalidDBName
 	}
@@ -238,6 +248,14 @@ func validateDatabaseConfig(dbCfg databaseEnv) error {
 		return ErrInvalidDBLockTimeout
 	}
 	return nil
+}
+
+func isHostNameOrIP(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return hostNamePattern.MatchString(host)
+	}
+	return addr.Zone() == "" || hostNamePattern.MatchString(addr.Zone())
 }
 
 // validateDBConnectionConfig は、データベース接続設定を検証します。

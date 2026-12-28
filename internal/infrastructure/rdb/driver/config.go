@@ -1,13 +1,13 @@
 package driver
 
 import (
-	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 
 	"go-boilerplate/internal/config"
 )
 
-// buildDSN は、sslmode と追加クエリパラメータから接続URLを組み立てます。
 func buildDSN(dbCfg config.DatabaseConfig, extra url.Values) *url.URL {
 	q := url.Values{}
 	q.Set("sslmode", dbCfg.SSLMode())
@@ -20,7 +20,7 @@ func buildDSN(dbCfg config.DatabaseConfig, extra url.Values) *url.URL {
 	return &url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(dbCfg.User(), dbCfg.Password()),
-		Host:     fmt.Sprintf("%s:%d", dbCfg.Host(), dbCfg.Port()),
+		Host:     net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())),
 		Path:     dbCfg.DBName(),
 		RawQuery: q.Encode(),
 	}
