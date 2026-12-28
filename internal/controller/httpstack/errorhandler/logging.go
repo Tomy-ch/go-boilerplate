@@ -10,9 +10,7 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-const (
-	errorLevelBoundHTTPStatus = 500
-)
+const errorLevelBoundHTTPStatus = 500
 
 // httpErrorField は、HTTPエラーに関するログフィールドを生成します。
 func httpErrorField(
