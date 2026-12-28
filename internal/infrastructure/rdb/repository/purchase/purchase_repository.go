@@ -102,20 +102,18 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	return rowToPurchase(rows[0], details)
 }
 
-// LockByCode は、購入コードで引いた購入行のみ悲観ロックして明細込みで再構築し返します。
+// LockByCode は、購入コードで引いた購入行のみ悲観ロックし、ロックを取れた時点の内容で明細込みに再構築して返します。
 // 存在しない場合は NotFound を返します。
 func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Purchase, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []joinedPurchase
-	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
-		Select(q.Purchase.ALL, q.PurchaseStatus.Code.As("status_code")).
-		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
+	rows, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
+		Select(q.Purchase.ID).
 		Where(q.Purchase.Code.Eq(code)).
-		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "purchases"}}).
-		Scan(&rows)
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -123,12 +121,9 @@ func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Pur
 		return nil, xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
 	}
 
-	details, err := r.findDetails(ctx, rows[0].ID)
-	if err != nil {
-		return nil, err
-	}
-
-	return rowToPurchase(rows[0], details)
+	// 状態のマスタとの結合を、ロックの文に含めてはならない。ロックを待つ間に status_id が変わると、
+	// PostgreSQL は待つ前に読んだマスタの行で結合を判定し直し、購入が在るのに 0 行を返す。
+	return r.FindByID(ctx, rows[0].ID)
 }
 
 // UpdatePaid は、購入の状態更新（status_id / paid_at）を渡された tx 内で実行します。

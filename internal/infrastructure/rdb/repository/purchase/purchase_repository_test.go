@@ -483,6 +483,57 @@ func Test_repository_LockByCode(t *testing.T) {
 			require.NoError(t, tryLock(t.Context(), testDB, tryPurchaseLockSQL, id))
 		})
 
+		t.Run("先にロックしたtxが状態を変えて確定するまで待ち、変わった後の購入を返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			row := newStoredPurchase(t, "lock-race")
+			detail, _ := newStoredDetails(t, "e")
+			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000003"), row, detail)
+
+			ctx, shippedAt := t.Context(), row.OrderedAt.Add(2*time.Hour)
+			firstLocked, secondDone := make(chan struct{}), make(chan struct{})
+			secondErr, secondResult := make(chan error, 1), make(chan purchaseSnapshot, 1)
+			go func() {
+				defer close(secondDone)
+				select {
+				case <-firstLocked:
+				case <-ctx.Done():
+					return
+				}
+				secondErr <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
+					locked, err := repo.LockByCode(txCtx, row.Code)
+					if err != nil {
+						return err
+					}
+					secondResult <- snapshotPurchase(locked)
+					return errRollbackTx
+				})
+			}()
+
+			require.NoError(t, newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
+				locked, err := repo.LockByCode(txCtx, row.Code)
+				if err != nil {
+					return err
+				}
+				close(firstLocked)
+				waitUntilBlocking(txCtx, t, driver.New(txCtx, testDB))
+				if _, err = locked.Ship(shippedAt); err != nil {
+					return err
+				}
+				return repo.UpdateShipped(txCtx, locked)
+			}))
+
+			<-secondDone
+			require.ErrorIs(t, <-secondErr, errRollbackTx)
+			got := <-secondResult
+			assert.Equal(t, domainpurchase.StatusShipped.Code(), got.StatusCode)
+			assert.Equal(t, mustParse(t, statusShippedID), got.StatusID)
+			assert.Equal(t, &shippedAt, got.ShippedAt)
+			assert.Equal(t, []storedDetail{detail}, got.Details)
+		})
+
 		t.Run("未処理購入を行ロックし再構築する（PaidAtはnil）", func(t *testing.T) {
 			t.Parallel()
 

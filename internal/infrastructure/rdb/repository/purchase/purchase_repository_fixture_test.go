@@ -315,6 +315,24 @@ func insertBystander(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.
 	return p
 }
 
+// waitUntilBlocking は、ctx の tx が持つロックを、ほかの接続が待ち始めるまで待ちます。
+// 一定の時間だけ待つ形では、相手の開始が遅れたときに、競合が起きないまま試験が通ります。
+func waitUntilBlocking(ctx context.Context, t *testing.T, db driver.DBTX) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var blocking bool
+		require.NoError(t, db.QueryRow(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+		).Scan(&blocking))
+		if blocking {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "ロックを待つ接続が現れない")
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // tryLock は、ctx の tx の外の接続で、行ロックを待たずに取ります。
 // driver.New を通すと ctx の tx の接続を使い、自分のロックとは競合しないため、db へ直接送ります。
 func tryLock(ctx context.Context, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) error {
