@@ -61,7 +61,9 @@ func lockedCommand(t *testing.T, dir string, command ...string) *exec.Cmd {
 
 	self, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), self, command...) //nolint:gosec // 引数はテストの中の固定値だけ
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, self, command...) //nolint:gosec // 引数はテストの中の固定値だけ
 	cmd.Env = append(os.Environ(), schemaGenHelperEnv+"="+helperRun, schemaGenHelperDirEnv+"="+dir)
 
 	return cmd
@@ -526,6 +528,21 @@ func TestSchemaGen_Run(t *testing.T) {
 			require.NoError(t, err)
 
 			output, err := lockedCommand(t, t.TempDir(), self, "sh", "-c", "echo started").CombinedOutput()
+
+			require.Error(t, err)
+			assert.Contains(t, string(output), errSchemaGenNested.Error())
+			assert.NotContains(t, string(output), "started")
+		})
+
+		t.Run("別のデータベースのロックを持つコマンドの中から呼んでも、待たずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			cmd := lockedCommand(t, dir, "sh", "-c", "echo started")
+			cmd.ExtraFiles = []*os.File{holdLock(t, NewSchemaGenLocks(dir), "gen_schema_wt3")} // 子では 3 番になる
+			cmd.Env = append(cmd.Env, SchemaGenDBEnv+"=gen_schema_wt3", SchemaGenLockEnv+"=3")
+
+			output, err := cmd.CombinedOutput()
 
 			require.Error(t, err)
 			assert.Contains(t, string(output), errSchemaGenNested.Error())

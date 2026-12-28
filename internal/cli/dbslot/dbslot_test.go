@@ -1779,6 +1779,19 @@ func TestPool_releaseUnrecorded(t *testing.T) {
 			assert.FileExists(t, pool.slotFilePath())
 		})
 
+		t.Run("そのスロットで生成が動いていれば、ファイルを残して断る", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			writeSlot(t, root, "SLOT=1\n")
+			holdLock(t, pool.gen, "gen_schema_wt1")
+
+			require.ErrorIs(t, pool.releaseUnrecorded(context.Background(), 1), errSchemaGenRunning)
+
+			assert.FileExists(t, pool.slotFilePath())
+		})
+
 		t.Run("app が動いているかを確かめられなければ、ファイルを残してエラーを返す", func(t *testing.T) {
 			t.Parallel()
 

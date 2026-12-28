@@ -33,9 +33,10 @@ var (
 	errSchemaGenDBChanged = xerrors.New("the schema-generation database changed while waiting for the lock; run the same command again")
 	// errSchemaGenRunning は、スロットを替えると巻き込む生成が動いている場合のエラーです。
 	errSchemaGenRunning = xerrors.New("a schema generation is running; wait for it to finish, then run the same command again")
-	// errSchemaGenNested は、ロックを持って動くコマンドの中から、同じロックをもう一度取ろうとした場合のエラーです。
-	// 待つと、外側の終わりを待つ内側と、内側の終わりを待つ外側が、どちらも進まなくなります。
-	errSchemaGenNested = xerrors.New("the schema-generation lock is already held by this command; call the *-locked target instead")
+	// errSchemaGenNested は、ロックを持って動くコマンドの中から、もう一度ロックを取ろうとした場合のエラーです。
+	// 待つと、外側の終わりを待つ内側と、内側の終わりを待つ外側が、どちらも進まなくなります。データベースが違っても、
+	// さらに外側が持つことがあるので断ります。
+	errSchemaGenNested = xerrors.New("this command already runs inside a schema generation; do not start another one from it")
 	// errSchemaGenLockMissing は、生成用データベースのロックを持たずに呼ばれた場合のエラーです。
 	errSchemaGenLockMissing = xerrors.New("the schema-generation lock is not held; run the public make target instead")
 
@@ -164,8 +165,10 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 		return err
 	}
 
-	if g.RequireLock(name, os.Getenv(SchemaGenLockEnv)) == nil {
-		return xerrors.Wrap(errSchemaGenNested, name)
+	for _, held := range []string{name, os.Getenv(SchemaGenDBEnv)} {
+		if g.RequireLock(held, os.Getenv(SchemaGenLockEnv)) == nil {
+			return xerrors.Wrap(errSchemaGenNested, held)
+		}
 	}
 
 	lock, err := g.locks.Lock(name, func() {

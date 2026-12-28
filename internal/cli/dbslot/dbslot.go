@@ -490,7 +490,14 @@ func (p *Pool) releaseOwned(ctx context.Context, slot int, removeImages bool) er
 
 // releaseUnrecorded は、リースの記録が無いスロットの .gobp-db-slot を片付けます。
 // 動いている app コンテナは誰のものか確かめられないため、停止せずエラーを返します。
+// リースの記録が無くても、生成のロックは確かめる。台帳の置き場所を替えると、生成中のスロットも記録が無いように見えるため。
 func (p *Pool) releaseUnrecorded(ctx context.Context, slot int) error {
+	gen, err := p.holdSchemaGen(slot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = gen.Close() }()
+
 	running, err := p.comp.RunningContainers(ctx, serveProject(slot))
 	if err != nil {
 		return err
