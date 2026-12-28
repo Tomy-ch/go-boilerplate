@@ -264,8 +264,13 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 |`fn` の後の確認より後|`COMMIT` は中断されず、実際の結果を返す|
 
 `Do` は、確定したかを判定できないとき `apperror.ErrOutcomeUnknown` を返します。`COMMIT` の応答が `commitTimeout` までに届かない、
-接続が切れた、`COMMIT` 自体がエラーを返した、のいずれかです。原因が `40001` でも再試行しません。PostgreSQL が知らせた
-rollback（`pgx.ErrTxCommitRollback`）と、送っていないことが確かな `COMMIT` は、結果不明ではありません。
+応答の前に接続が切れた、`COMMIT` が下に挙げるもの以外のエラーを返した、のいずれかです。再試行はしません。次のものは、確定していないと
+分かるので、結果不明ではありません。
+
+- `COMMIT` が返した `40001` と `40P01`。PostgreSQL は競合を、確定を記録する前に知らせるので、前の文が返した競合と同じように
+  再試行します
+- PostgreSQL が知らせた rollback（`pgx.ErrTxCommitRollback`）
+- 送っていないことが確かな `COMMIT`
 
 #### cleanupTimeout と commitTimeout について
 
@@ -324,7 +329,7 @@ Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装する�
 有限回まで再試行します（`sleeper` で指数 backoff + full jitter, `pkg/retry`）。再試行回数と backoff は
 config（`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` / `DB_TX_RETRY_MAX_BACKOFF`）から取得し、
 0 以下の場合は組み込み既定値にフォールバックします。`fn` の冪等性契約は `tx` 境界 README を参照してください。
-`COMMIT` 自体が返したエラーは、この 2 つのコードでも再試行しません（「キャンセルと COMMIT」を参照）。
+この 2 つのコードは、`COMMIT` が返したときも再試行します。`COMMIT` のほかのエラーは再試行しません（「キャンセルと COMMIT」を参照）。
 
 ## クエリトレーサー（query_tracer.go）
 

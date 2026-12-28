@@ -1,0 +1,6 @@
+- name: coupon.update_unused
+  sql: updateCouponUnusedSQL
+  function: repository.UpdateUnused
+  owner: coupon
+  purpose: 使用日時を NULL へ戻す。DAO の代入は NULL を渡す形を許さない
+  test: Test_repository_UpdateUnused

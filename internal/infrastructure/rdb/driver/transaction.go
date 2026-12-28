@@ -216,7 +216,8 @@ func beginTx(ctx, txCtx context.Context, cancelTx context.CancelCauseFunc, conn 
 }
 
 // commit は、確定したかを判定できなければ、原因に apperror.ErrOutcomeUnknown を重ねて返します。
-// 送っていないと分かる期限切れは context.DeadlineExceeded に直し、ほかの確定していないエラーはそのまま返します。
+// 送っていないと分かる期限切れは context.DeadlineExceeded に直します。
+// serialization_failure と deadlock_detected は、PostgreSQL が確定を記録する前に返すので、確定していません。
 func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder) error {
 	timer := time.AfterFunc(t.commitTimeout, func() { cancelTx(errTxTimeout) })
 	defer timer.Stop()
@@ -227,6 +228,9 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 	}
 	if pgconn.SafeToRetry(err) {
 		return timeoutCause(txCtx, err)
+	}
+	if pgerror.IsRetryableTxError(err) {
+		return err
 	}
 	// 期限切れには直さない。HTTP の timeout ミドルウェアが、期限切れを含むエラーに ErrUnavailable を足すため。
 	return xerrors.Join(apperror.ErrOutcomeUnknown, err)

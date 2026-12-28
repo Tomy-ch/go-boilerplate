@@ -324,7 +324,7 @@ identity で名指しできる書き込みはロックできるため Repository
 [ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md)
 の分岐 3b の実例です。
 **この 2 つを併せて読んでください。** このカテゴリは「集約を跨ぐ書き込み」ではなく、2 つ目の実装が
-それを示しています。どちらも同じ生成済み `InsertCoupons` を呼びます。書き込む表も列も同じである以上、
+それを示しています。どちらも同じ関数 `InsertCoupons` で書き込みます。書き込む表も列も同じである以上、
 発行の事由ごとに文を複製すると、次に列が足されたとき片方が取り残されます。
 
 どちらのメソッドも、共有する列は渡された素のパラメータではなく、直前に組み立てた検証済みの集約から

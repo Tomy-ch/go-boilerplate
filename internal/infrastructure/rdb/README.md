@@ -334,7 +334,7 @@ nothing else, so no atomicity requirement puts it here; its recipients are likew
 predicate, and that alone is why it cannot decompose. It is the worked instance of branch 3b in
 [ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md).
 **Read the two together:** the category is not "writes that span aggregates", and the second
-implementation is what shows it. Both call the same generated `InsertCoupons` query: the table and the
+implementation is what shows it. Both write through the same `InsertCoupons` function: the table and the
 columns are the same, so duplicating the statement per issuing reason would leave one copy behind the
 next column that is added.
 
@@ -484,13 +484,11 @@ than covered with a contrived test.
 |`repository/product/product_repository.go`|`syncImages`|`safecast.IntToInt16(img.DisplaySort())` error|同上|
 |`repository/cart/cart_repository.go`|`Create`|`safecast.IntToInt32(item.Quantity())` error|`cart` validates each item's `quantity` into `[1, 99]`|
 |`repository/cart/cart_repository.go`|`Update`|`safecast.IntToInt32(item.Quantity())` error|同上|
+|`repository/campaign/campaign_repository.go`|`Create`|`safecast.IntToInt32` error for `c.PerUserLimit()` / `c.IssuedCount()`|`campaign` keeps both at or below `totalLimit`, whose own conversion fails first|
 |`repository/coupon/coupon_repository.go`|`Create`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 |`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`uuid.New()` error|`crypto/rand` failure only|
-|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
-|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|FK 23503 normalization|recipients come from an inner join on `users`, so the reference cannot be missing within the same transaction|
 |`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`uuid.New()` error|`crypto/rand` failure only|
-|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
-|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|FK 23503 normalization|recipients are selected from `users` in the same transaction, so the reference cannot be missing|
+|`command_service/coupon/insert_coupons.go`|`InsertCoupons`|`safecast.IntToInt16(...Kind().Code())` error|`DiscountKind` / `ScopeKind` are closed sets whose codes are single digits|
 <!-- sample-api:replace-with -->
 <!-- = |File|Function|Uncovered branch|Why unreachable| -->
 <!-- = |---|---|---|---| -->
