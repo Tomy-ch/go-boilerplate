@@ -93,7 +93,6 @@ func startRelay(ctx context.Context, t *testing.T, c *Counter) net.Conn {
 	return far
 }
 
-// acceptOne は、listener に届いた接続を 1 つ受け取ります。
 func acceptOne(t *testing.T, listener net.Listener) net.Conn {
 	t.Helper()
 	tcp, ok := listener.(*net.TCPListener)
@@ -106,7 +105,6 @@ func acceptOne(t *testing.T, listener net.Listener) net.Conn {
 	return conn
 }
 
-// requirePassed は、from に書いた message が、to にそのまま届くことを確かめます。
 func requirePassed(t *testing.T, from io.Writer, to io.Reader, message []byte) {
 	t.Helper()
 	_, err := from.Write(message)
@@ -323,7 +321,7 @@ func TestCounter_relay(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("両側のメッセージをそのまま渡し、区切りの応答が届くと 1 往復に数える", func(t *testing.T) {
+		t.Run("両側のメッセージをそのまま渡し、文がエラーでも、区切りの応答が届いた時に 1 往復と数える", func(t *testing.T) {
 			t.Parallel()
 			upstream := unstarted(t, "").listener
 			c := &Counter{upstream: upstream.Addr().String()}
@@ -338,11 +336,13 @@ func TestCounter_relay(t *testing.T) {
 			require.Equal(t, startup, got)
 
 			requirePassed(t, server, client, ready)
+			requirePassed(t, client, server, frontend(t, 'P', "\x00SELECT\x00\x00\x00"))
 			requirePassed(t, client, server, frontend(t, 'S', ""))
+			requirePassed(t, client, server, frontend(t, 'Q', poolPing))
+			requirePassed(t, server, client, frontend(t, 'E', "\x00"))
 			assert.Zero(t, c.Snapshot().RoundTrips)
 			requirePassed(t, server, client, ready)
 			assert.Equal(t, 1, c.Snapshot().RoundTrips)
-			requirePassed(t, client, server, frontend(t, 'Q', poolPing))
 			requirePassed(t, server, client, ready)
 			assert.Equal(t, 1, c.Snapshot().RoundTrips)
 		})
@@ -380,6 +380,22 @@ func TestCounter_relay(t *testing.T) {
 			_, err := client.Write(startupMessage(t, protocolVersion3, ""))
 			require.NoError(t, err)
 			requireClosed(t, client)
+		})
+
+		t.Run("Sync の前の単純な問い合わせは送らず、往復に数えずに接続を閉じる", func(t *testing.T) {
+			t.Parallel()
+			upstream := unstarted(t, "").listener
+			c := &Counter{upstream: upstream.Addr().String()}
+			client := startRelay(t.Context(), t, c)
+			passed := slices.Concat(startupMessage(t, protocolVersion3, ""), frontend(t, 'P', "\x00SELECT\x00\x00\x00"))
+
+			_, err := client.Write(slices.Concat(passed, frontend(t, 'Q', poolPing)))
+			require.NoError(t, err)
+			requireClosed(t, client)
+			got, err := io.ReadAll(acceptOne(t, upstream))
+			require.NoError(t, err)
+			assert.Equal(t, passed, got)
+			assert.Equal(t, Counts{}, c.Snapshot())
 		})
 
 		t.Run("引数の数を読めない Bind は送らず、接続を閉じる", func(t *testing.T) {

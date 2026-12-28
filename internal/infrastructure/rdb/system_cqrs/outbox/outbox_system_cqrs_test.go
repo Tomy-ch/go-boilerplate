@@ -1484,7 +1484,6 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 }
 
 // newIsolatedStore は、専用スキーマの outbox だけを使う store と、その tx の管理を作ります。
-// ロックを待つ文はすぐに期限切れで失敗し、失敗した文が 1 つでもあれば、試験も失敗します。
 func newIsolatedStore(t *testing.T) (*store, tx.Manager) {
 	t.Helper()
 
