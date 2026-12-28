@@ -27,6 +27,7 @@ type searchProbe struct {
 	description    *string
 	price          string
 	quantity       int32
+	threshold      *int32
 	statusID       string
 	categoryID     string
 	publishedAt    *time.Time
@@ -58,10 +59,11 @@ func insertSearchProbes(ctx context.Context, t *testing.T, db driver.DBTX, probe
 	t.Helper()
 	for _, p := range probes {
 		_, err := db.Exec(ctx,
-			"INSERT INTO products (id, name, description, price, quantity, status_id, category_id, "+
-				"published_at, created_at, discontinued_at) VALUES ($1,$2,$3,$4::text::numeric,$5,$6,$7,$8,$9,$10)",
-			p.id, p.name, p.description, p.price, p.quantity, p.statusID, p.categoryID,
-			p.publishedAt, p.createdAt, p.discontinuedAt,
+			"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, "+
+				"status_id, category_id, published_at, created_at, discontinued_at) "+
+				"VALUES ($1,$2,$3,$4::text::numeric,$5,$6,$7,$8,$9,$10,$11)",
+			p.id, p.name, p.description, p.price, p.quantity, p.threshold,
+			p.statusID, p.categoryID, p.publishedAt, p.createdAt, p.discontinuedAt,
 		)
 		require.NoError(t, err)
 	}
@@ -216,37 +218,41 @@ func Test_productConditions(t *testing.T) {
 		t.Run("在庫数の下限は境目を含む", func(t *testing.T) {
 			t.Parallel()
 
-			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
-			hit.quantity, miss.quantity = 10, 9
+			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
+			outside := newSearchProbe(probeIDs[2], "範囲の外")
+			edge.quantity, inside.quantity, outside.quantity = 10, 11, 9
 			f := domainproduct.SearchFilter{MinQuantity: ptr.To(int32(10))}
-			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
+			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
 		t.Run("在庫数の上限は境目を含む", func(t *testing.T) {
 			t.Parallel()
 
-			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
-			hit.quantity, miss.quantity = 10, 11
+			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
+			outside := newSearchProbe(probeIDs[2], "範囲の外")
+			edge.quantity, inside.quantity, outside.quantity = 10, 9, 11
 			f := domainproduct.SearchFilter{MaxQuantity: ptr.To(int32(10))}
-			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
+			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
 		t.Run("価格の下限は、丸めずに境目を含む", func(t *testing.T) {
 			t.Parallel()
 
-			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
-			hit.price, miss.price = "19.995", "19.994"
+			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
+			outside := newSearchProbe(probeIDs[2], "範囲の外")
+			edge.price, inside.price, outside.price = "19.995", "19.996", "19.994"
 			f := domainproduct.SearchFilter{MinPrice: mustPrice(t, "19.995")}
-			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
+			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
 		t.Run("価格の上限は、丸めずに境目を含む", func(t *testing.T) {
 			t.Parallel()
 
-			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
-			hit.price, miss.price = "19.995", "19.996"
+			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
+			outside := newSearchProbe(probeIDs[2], "範囲の外")
+			edge.price, inside.price, outside.price = "19.995", "19.994", "19.996"
 			f := domainproduct.SearchFilter{MaxPrice: mustPrice(t, "19.995")}
-			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
+			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
 		t.Run("廃番だけを指定すると、廃番の商品だけを返す", func(t *testing.T) {
@@ -328,18 +334,21 @@ func Test_categoryCodeConditions(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
 	matched := func(t *testing.T, codes []int16) []int16 {
 		t.Helper()
-		ctx := context.Background()
-		q := query.Use(driver.Gorm(ctx, testDB))
-		rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
-			Where(categoryCodeConditions(q, codes)...).
-			Find()
-		require.NoError(t, err)
-		actual := make([]int16, len(rows))
-		for i, row := range rows {
-			actual[i] = row.Code
-		}
+		var actual []int16
+		txm.WithinTx(func(ctx context.Context) {
+			q := query.Use(driver.Gorm(ctx, testDB))
+			rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
+				Where(categoryCodeConditions(q, codes)...).
+				Find()
+			require.NoError(t, err)
+			actual = make([]int16, len(rows))
+			for i, row := range rows {
+				actual[i] = row.Code
+			}
+		})
 		return actual
 	}
 
@@ -374,18 +383,21 @@ func Test_statusCodeConditions(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
 	matched := func(t *testing.T, codes []int16) []int16 {
 		t.Helper()
-		ctx := context.Background()
-		q := query.Use(driver.Gorm(ctx, testDB))
-		rows, err := q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_status_codes")).
-			Where(statusCodeConditions(q, codes)...).
-			Find()
-		require.NoError(t, err)
-		actual := make([]int16, len(rows))
-		for i, row := range rows {
-			actual[i] = row.Code
-		}
+		var actual []int16
+		txm.WithinTx(func(ctx context.Context) {
+			q := query.Use(driver.Gorm(ctx, testDB))
+			rows, err := q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_status_codes")).
+				Where(statusCodeConditions(q, codes)...).
+				Find()
+			require.NoError(t, err)
+			actual = make([]int16, len(rows))
+			for i, row := range rows {
+				actual[i] = row.Code
+			}
+		})
 		return actual
 	}
 
@@ -425,7 +437,10 @@ func Test_afterPublished(t *testing.T) {
 		t.Helper()
 		var names []string
 		txm.WithinTx(func(ctx context.Context) {
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), boundaryProbes()...)
+			probes := boundaryProbes()
+			// 登録日時の前後を公開日時と逆にして、登録日時で比べる誤りを見つけられるようにします。
+			probes[0].createdAt, probes[4].createdAt = probes[4].createdAt, probes[0].createdAt
+			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_published")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
@@ -478,7 +493,10 @@ func Test_afterCreated(t *testing.T) {
 		t.Helper()
 		var names []string
 		txm.WithinTx(func(ctx context.Context) {
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), boundaryProbes()...)
+			probes := boundaryProbes()
+			// 公開日時の前後を登録日時と逆にして、公開日時で比べる誤りを見つけられるようにします。
+			probes[0].publishedAt, probes[4].publishedAt = probes[4].publishedAt, probes[0].publishedAt
+			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_created")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
