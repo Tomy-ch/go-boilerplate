@@ -44,6 +44,8 @@ import (
 // testQueryPrefix で始まる名前の文は、テストが送った文です。
 const testQueryPrefix = "test."
 
+const currentTxIDSQL = "SELECT pg_current_xact_id()::text"
+
 const injectedFault = "injected fault"
 
 // failOnceSQL は、最初に動いたときだけ直列化の失敗を起こす関数を作ります。シーケンスは、取り消しても戻りません。
@@ -174,7 +176,7 @@ func (r *postingTrace) newStore(
 		func(ctx context.Context, p idempotencybndry.ClaimParams) (bool, error) {
 			var id string
 			if err := driver.Gorm(driver.WithQueryName(ctx, testQueryPrefix+"tx_id"), db).
-				Raw("SELECT pg_current_xact_id()::text").Take(&id).Error; err != nil {
+				Raw(currentTxIDSQL).Take(&id).Error; err != nil {
 				return false, err
 			}
 			r.addAttempt(id)
