@@ -29,6 +29,18 @@ const (
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
 
+func userRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+	t.Helper()
+
+	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+	require.NoError(t, err)
+	var row string
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT (to_jsonb(u) - 'search_text' - COALESCE($2::text[], '{}'))::text FROM users AS u WHERE id = $1", id, except).Scan(&row))
+
+	return row
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -470,7 +482,6 @@ func Test_repository_Create(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	db := testkit.NewTestDB(t)
 	lt := observability.NewMockInfraLayerTracer(t)
 	txm := testkit.NewTestTransactionRunner(t)
 
@@ -482,17 +493,14 @@ func Test_repository_Create(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("有効なユーザーエンティティの場合、ユーザーが作成できる", func(t *testing.T) {
+		t.Run("渡した値を対応する列へ書き、削除日時はNULLにする", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				now := time.Now()
-
 				userID, err := uuid.Parse("123e4567-e89b-12d3-a456-426614174000")
 				require.NoError(t, err)
 				prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
 				require.NoError(t, err)
-
 				userEntity, err := user.New(userID, user.Attributes{
 					FirstName:    "Alice",
 					LastName:     "Smith",
@@ -503,28 +511,28 @@ func Test_repository_Create(t *testing.T) {
 					Street:       "5-5-5",
 					Building:     new("Building X"),
 					PostalCode:   "160-0022",
-					CreatedAt:    now,
-					UpdatedAt:    now,
+					CreatedAt:    time.Date(2020, time.January, 2, 3, 4, 5, 123456000, time.UTC),
+					UpdatedAt:    time.Date(2021, time.February, 3, 4, 5, 6, 0, time.UTC),
 				})
 				require.NoError(t, err)
 
-				createErr := repo.Create(ctx, userEntity)
-				require.NoError(t, createErr)
+				require.NoError(t, repo.Create(ctx, userEntity))
 
-				q := query.Use(driver.Gorm(ctx, db))
-				got, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_created")).Where(q.User.ID.Eq(userEntity.ID())).Take()
-				require.NoError(t, err)
-				assert.Equal(t, userEntity.ID(), got.ID)
-				assert.Equal(t, userEntity.FirstName(), got.FirstName)
-				assert.Equal(t, userEntity.LastName(), got.LastName)
-				assert.Equal(t, userEntity.Email(), got.Email)
-				assert.Equal(t, userEntity.Phone(), got.Phone)
-				assert.Equal(t, userEntity.PrefectureID(), got.PrefectureID)
-				assert.Equal(t, userEntity.City(), got.City)
-				assert.Equal(t, userEntity.Street(), got.Street)
-				assert.Equal(t, userEntity.Building(), got.Building)
-				assert.Equal(t, userEntity.PostalCode(), got.PostalCode)
-				assert.Nil(t, got.DeletedAt)
+				assert.JSONEq(t, `{
+					"id": "123e4567-e89b-12d3-a456-426614174000",
+					"first_name": "Alice",
+					"last_name": "Smith",
+					"email": "alice.smith@example.com",
+					"phone": "5555555555",
+					"prefecture_id": "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
+					"city": "新宿区",
+					"street": "5-5-5",
+					"building": "Building X",
+					"postal_code": "160-0022",
+					"deleted_at": null,
+					"created_at": "2020-01-02T03:04:05.123456+00:00",
+					"updated_at": "2021-02-03T04:05:06+00:00"
+				}`, userRowJSON(ctx, t, driver.New(ctx, testDB), userID))
 			})
 		})
 
