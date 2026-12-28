@@ -35,8 +35,9 @@ func Test_lockProductsByIDsSQL(t *testing.T) {
 				rows, err := drv.Query(ctx, lockProductsByIDsSQL, []uuid.UUID{})
 				require.NoError(t, err)
 				defer rows.Close()
-				var selected []string
-				for _, f := range rows.FieldDescriptions() {
+				fields := rows.FieldDescriptions()
+				selected := make([]string, 0, len(fields))
+				for _, f := range fields {
 					selected = append(selected, f.Name)
 				}
 				rows.Close()
