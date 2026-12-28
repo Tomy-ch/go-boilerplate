@@ -10,7 +10,7 @@
 
 都道府県は ID 参照のみを保持する設計のため、一覧・作成ともに `prefecture.Repository` から都道府県名を解決して DTO に詰める。作成時はトランザクション境界内で都道府県解決・エンティティ生成・永続化を行い、同じ境界で外部アイデンティティの結び付けとウェルカムクーポンの発行を行う。
 
-認可は 2 通りに分かれる。詳細系（GetUser / UpdateUser / UpdateUserPartially / DeleteUser）は対象ユーザーを所有者とするリソースとして問い合わせるため admin または本人が通る。列挙系（ListUsers / ListUsersWithTotal / ListUsersFeed）は他ユーザーを開示する操作であり、所有者を持たないリソース（`ownerID = nil`）として問い合わせて所有者フォールバックを成立させないことで admin 限定にする。いずれも認可はリポジトリ呼び出しより前に置き、拒否された呼出元がデータへ到達しないようにする。
+認可は 2 通りに分かれる。詳細系（GetUser / UpdateUser / UpdateUserPartially / DeleteUser）は対象ユーザーを所有者とするリソースとして問い合わせるため admin または本人が通る。列挙系（ListUsersWithTotal / ListUsersFeed）は他ユーザーを開示する操作であり、所有者を持たないリソース（`ownerID = nil`）として問い合わせて所有者フォールバックを成立させないことで admin 限定にする。いずれも認可はリポジトリ呼び出しより前に置き、拒否された呼出元がデータへ到達しないようにする。
 
 ## Interface
 
@@ -19,8 +19,6 @@ package: internal/usecase/user
 name: Usecase
 methods:
   # 列挙系（他ユーザーを開示するため admin 限定。認可判定のため認証主体 authn を受け取る）
-  - name: ListUsers
-    signature: ListUsers(ctx context.Context, authn *auth.Authn, active *bool, page *paging.Page) ([]UserView, error)
   - name: ListUsersWithTotal
     signature: ListUsersWithTotal(ctx context.Context, authn *auth.Authn, active *bool, page *paging.Page) (*UserListView, error)
   - name: ListUsersFeed
@@ -167,7 +165,7 @@ methods:
 
 ## Workflow
 
-### ListUsers
+### ListUsersWithTotal
 
 ```yaml
 tx_required: false
@@ -177,23 +175,7 @@ steps:
   - 取得した各ユーザーの prefectureID を集約し、pftRepo.FindByIDs で都道府県をまとめて解決（N+1 回避、子 span で計測）
   - prefectureID -> Prefecture のマップを構築
   - 各ユーザーを UserView へ変換し、都道府県名を埋める
-calls:
-  - authorizer.Authorize
-  - user_repository.FindByActive
-  - prefecture_repository.FindByIDs
-errors:
-  - authn が nil の場合は apperror.ErrUnauthenticated（401）。認可判定そのものを行わない
-  - 認可が拒否された場合は authz.ErrForbidden（403）。リポジトリには到達しない
-  - userRepo / pftRepo のエラーを伝播。ユーザーが参照する都道府県を FindByIDs で解決できない場合は参照整合性破れとして ErrInternal(500)
-```
-
-### ListUsersWithTotal
-
-```yaml
-tx_required: false
-steps:
-  - authorizer.Authorize で列挙の認可を確認（ListUsers と同じ admin 限定の判定。authn が nil なら ErrUnauthenticated）
-  - 認可済みの内部処理として一覧と総件数を取得し、UserListView へまとめる（認可はこの入口で 1 度だけ行い、内部処理では繰り返さない）
+  - userRepo.CountByActive で総件数を取得し、UserListView へまとめる
 calls:
   - authorizer.Authorize
   - user_repository.FindByActive
@@ -202,7 +184,9 @@ calls:
 errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）。認可判定そのものを行わない
   - 認可が拒否された場合は authz.ErrForbidden（403）。リポジトリには到達しない
+  - page が nil の場合は apperror.ErrInvalidArgument
   - 一覧取得・件数取得のエラーをそのまま伝播
+  - ユーザーが参照する都道府県を FindByIDs で解決できない場合は参照整合性破れとして ErrInternal(500)
 ```
 
 ### ListUsersFeed
@@ -210,7 +194,7 @@ errors:
 ```yaml
 tx_required: false
 steps:
-  - authorizer.Authorize で列挙の認可を確認（ListUsers と同じ admin 限定の判定。authn が nil なら ErrUnauthenticated）
+  - authorizer.Authorize で列挙の認可を確認（所有者を持たないリソースとして問い合わせるため所有者フォールバックが成立せず admin のみ許可。authn が nil なら ErrUnauthenticated）
   - cursor を復号し、userRepo.FindFeed で未削除ユーザーを作成日時の降順に limit+1 件取得
   - limit を超えた分を切り落として次ページの有無を判定し、最終要素から次カーソルを構築
   - 各ユーザーを UserView へ変換し、UserFeedView へまとめる
