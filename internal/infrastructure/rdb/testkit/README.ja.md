@@ -129,7 +129,9 @@ commit が要る試験のためのものです。`NewIsolatedSchema` は、渡�
 
 - 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
   トリガーは複製しません。
-- `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含むすべての文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
+- 文をスキーマの中に留めるのは、検索経路だけです。`public` を名指しする SQL は、共有の表に届きます。
+- `HoldSuiteSerialization` より前に、`WithinTx` の外で呼んでください。同じロックを取るので、期限まで待つことになります。
+- `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含む文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
   外へ出ていないことを、PID で確かめられます。`observe` と `edits` の決まりは、`NewObservedTestDB` と同じです。
 - トランザクションは、返された driver に `driver.NewTransactionManager` を使って始めてください。取り消してよい試験では、
   `WithinTx` を使ってください。

@@ -60,6 +60,8 @@ type statementObserver func(StatementRecord)
 
 type backendPIDKey struct{}
 
+type untracedKey struct{}
+
 type backendPIDTracer struct {
 	inner pgx.QueryTracer
 }
@@ -76,9 +78,9 @@ type foreignKey struct {
 }
 
 // NewIsolatedSchema は、public の tables を空のまま複製した専用スキーマを作り、テストの終わりに消します。
-// commit を確かめるテストが、ほかのテストと行を共有しないために使います。
 //
 // 制約は元の名前で複製します。外部キーは tables どうしのものだけで、一覧に無い表への参照は検査されません。
+// スイートの直列化を占有している間と、WithinTx の中では呼べません。同じロックを待ち、期限切れになります。
 func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema {
 	t.Helper()
 
@@ -89,19 +91,21 @@ func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema {
 
 	ctx, cancel := context.WithTimeout(context.Background(), isolatedSchemaTimeout)
 	defer cancel()
-	require.NoError(t, createIsolatedSchema(ctx, db, name, tables))
+	// commit の結果が分からないまま失敗しても残さないよう、作る前に登録する。
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), isolatedSchemaTimeout)
 		defer cancel()
-		_, err := db.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{name}.Sanitize()+" CASCADE")
+		_, err := db.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{name}.Sanitize()+" CASCADE")
 		require.NoError(t, err)
 	})
+	require.NoError(t, createIsolatedSchema(ctx, db, name, tables))
 
 	return IsolatedSchema{name: name}
 }
 
 // Open は、このスキーマだけを検索経路に持つ、専用の接続の DB を作ります。
 // observe は、BEGIN・COMMIT・ROLLBACK も含む文が終わるたびに、文を実行した goroutine で呼ばれます。
+// 接続を作るときの検査と同じ文（SELECT current_schemas(false)）だけは渡しません。
 func (s IsolatedSchema) Open(
 	t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader),
 ) driver.DatabaseDriver {
@@ -135,14 +139,16 @@ func (o statementObserver) Observe(ctx context.Context, attrs driver.QueryAttrs)
 func (r backendPIDTracer) TraceQueryStart(
 	ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData,
 ) context.Context {
-	// 接続を作るときの検査の文は、呼び出し側が送った文ではないので記録しない。
 	if data.SQL == searchPathCheckSQL {
-		return ctx
+		return context.WithValue(ctx, untracedKey{}, true)
 	}
 	return r.inner.TraceQueryStart(context.WithValue(ctx, backendPIDKey{}, conn.PgConn().PID()), conn, data)
 }
 
 func (r backendPIDTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData) {
+	if untraced, _ := ctx.Value(untracedKey{}).(bool); untraced {
+		return
+	}
 	r.inner.TraceQueryEnd(ctx, conn, data)
 }
 

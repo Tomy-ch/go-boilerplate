@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/logging"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -173,7 +174,7 @@ func Test_backendPIDTracer_TraceQueryStart(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("接続を作るときの検査の文は、渡さない", func(t *testing.T) {
+		t.Run("接続を作るときの検査の文は、始まりも終わりも渡さない", func(t *testing.T) {
 			t.Parallel()
 			inner := &stubTracer{}
 
@@ -181,8 +182,10 @@ func Test_backendPIDTracer_TraceQueryStart(t *testing.T) {
 				context.Background(), nil, pgx.TraceQueryStartData{SQL: searchPathCheckSQL},
 			)
 
+			backendPIDTracer{inner: inner}.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
+
 			assert.Empty(t, inner.started)
-			assert.Nil(t, ctx.Value(backendPIDKey{}))
+			assert.Zero(t, inner.ended)
 		})
 	})
 }
@@ -283,14 +286,26 @@ func Test_setSearchPath(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("検索経路を、渡したスキーマだけにする", func(t *testing.T) {
+		t.Run("その tx の間だけ、検索経路を渡したスキーマだけにする", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
-			tx := beginForTest(t)
+			conn, err := NewTestDB(t).Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			require.NoError(t, conn.Raw(func(raw any) error {
+				c, ok := raw.(*stdlib.Conn)
+				require.True(t, ok)
+				before := queryStrings(ctx, t, c.Conn(), "SHOW search_path")
+				tx, err := c.Conn().Begin(ctx)
+				require.NoError(t, err)
 
-			require.NoError(t, setSearchPath(ctx, tx, "public"))
+				require.NoError(t, setSearchPath(ctx, tx, "pg_catalog"))
 
-			assert.Equal(t, []string{"public"}, queryStrings(ctx, t, tx, "SELECT unnest(current_schemas(false))::text"))
+				assert.Equal(t, []string{"pg_catalog"}, queryStrings(ctx, t, tx, "SHOW search_path"))
+				require.NoError(t, tx.Commit(ctx))
+				assert.Equal(t, before, queryStrings(ctx, t, c.Conn(), "SHOW search_path"))
+				return nil
+			}))
 		})
 	})
 }

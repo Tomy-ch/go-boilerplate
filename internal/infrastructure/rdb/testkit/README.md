@@ -129,7 +129,9 @@ connections that see only that schema; call it again for a separate connection t
 
 - Constraints keep their names. Foreign keys are copied only between the listed tables, so a reference to a table outside the
   list is not checked. Triggers are not copied.
-- `observe` gets every statement, `BEGIN`, `COMMIT` and `ROLLBACK` included, with the PID of the connection that ran it. Use the
+- Only the search path keeps statements in the schema. SQL that names `public` still reaches the shared tables.
+- Call it before `HoldSuiteSerialization` and outside `WithinTx`. It takes the same lock, so it would wait until its deadline.
+- `observe` gets the statements, `BEGIN`, `COMMIT` and `ROLLBACK` included, with the PID of the connection that ran it. Use the
   PID to check that a statement did not leave its transaction. The rules for `observe` and `edits` in `NewObservedTestDB` apply.
 - Begin transactions with `driver.NewTransactionManager` on the returned driver. Use `WithinTx` whenever a rollback is enough.
 

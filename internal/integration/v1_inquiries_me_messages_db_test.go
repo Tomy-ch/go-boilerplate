@@ -6,13 +6,17 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/config"
 	messages "go-boilerplate/internal/controller/handler/v1/inquiries/me/messages"
@@ -28,9 +32,11 @@ import (
 	"go-boilerplate/internal/observability"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	ucoutbox "go-boilerplate/internal/usecase/outbox"
+	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -60,30 +66,20 @@ type postingEnv struct {
 	key     string
 	body    string
 	// reader は、投稿の処理とは別の接続です。
-	reader     driver.DatabaseDriver
-	logs       func() string
-	statements *[]rdbtestkit.StatementRecord
-	emit       *faultyEmit
-	store      *faultyStore
+	reader driver.DatabaseDriver
+	logs   func() string
+	trace  *postingTrace
 }
 
-// faultyEmit は、failAt 回目の Emit を、記録の前に失敗させます。0 なら失敗させません。
-type faultyEmit struct {
-	ucoutbox.EmitUsecase
+// postingTrace は、投稿の処理の記録と、起こす失敗です。サーバーとテストの両方の goroutine が使います。
+type postingTrace struct {
+	mu         sync.Mutex
+	statements []rdbtestkit.StatementRecord
+	attempts   []string
 
-	failAt int
-	calls  int
-}
-
-// faultyStore は、failComplete が真の間、Complete を保存の前に失敗させます。
-// attempts は、Claim を呼んだ tx の ID です。
-type faultyStore struct {
-	idempotencybndry.Store
-
-	db           driver.DatabaseDriver
-	failComplete bool
-	completes    int
-	attempts     []string
+	emits, completes atomic.Int32
+	failEmitAt       atomic.Int32
+	failComplete     atomic.Bool
 }
 
 type postedRows struct {
@@ -98,39 +94,94 @@ type storedView struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+type storedMessage struct {
+	ID         string
+	InquiryID  string
+	AuthorKind string
+	AuthorID   string
+	Body       string
+	Sequence   int64
+	CreatedAt  time.Time
+}
+
 type storedOutbox struct {
+	Channel          string
 	EventType        string
+	AggregateID      string
 	OrderingKey      string
 	OrderingSequence int64
 	Status           string
-	EnvelopeSequence int64
-	PayloadSequence  int64
 }
 
-func (f *faultyEmit) Emit(ctx context.Context, in ucoutbox.EmitInput) (uuid.UUID, error) {
-	f.calls++
-	if f.calls == f.failAt {
-		return uuid.UUID{}, xerrors.New(injectedFault)
-	}
-	return f.EmitUsecase.Emit(ctx, in)
+func (r *postingTrace) addStatement(s rdbtestkit.StatementRecord) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statements = append(r.statements, s)
 }
 
-func (f *faultyStore) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool, error) {
-	var id string
-	if err := driver.Gorm(driver.WithQueryName(ctx, testQueryPrefix+"tx_id"), f.db).
-		Raw("SELECT pg_current_xact_id()::text").Take(&id).Error; err != nil {
-		return false, err
-	}
-	f.attempts = append(f.attempts, id)
-	return f.Store.Claim(ctx, p)
+func (r *postingTrace) addAttempt(txID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attempts = append(r.attempts, txID)
 }
 
-func (f *faultyStore) Complete(ctx context.Context, p idempotencybndry.CompleteParams) error {
-	f.completes++
-	if f.failComplete {
-		return xerrors.New(injectedFault)
-	}
-	return f.Store.Complete(ctx, p)
+func (r *postingTrace) takeStatements() []rdbtestkit.StatementRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	taken := r.statements
+	r.statements = nil
+	return taken
+}
+
+func (r *postingTrace) attemptIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.attempts)
+}
+
+// newEmit は、failEmitAt 回目の Emit を記録の前に失敗させ、ほかは inner に渡します。
+func (r *postingTrace) newEmit(t *testing.T, inner ucoutbox.EmitUsecase) ucoutbox.EmitUsecase {
+	t.Helper()
+	m := mock_outbox.NewMockEmitUsecase(gomock.NewController(t))
+	m.EXPECT().Emit(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, in ucoutbox.EmitInput) (uuid.UUID, error) {
+			if r.emits.Add(1) == r.failEmitAt.Load() {
+				return uuid.UUID{}, xerrors.New(injectedFault)
+			}
+			return inner.Emit(ctx, in)
+		},
+	)
+	return m
+}
+
+// newStore は、Claim を呼んだ tx の ID を記録し、failComplete が真の間は Complete を保存の前に失敗させます。
+func (r *postingTrace) newStore(
+	t *testing.T, inner idempotencybndry.Store, db driver.DatabaseDriver,
+) idempotencybndry.Store {
+	t.Helper()
+	m := mock_idempotency.NewMockStore(gomock.NewController(t))
+	m.EXPECT().Claim(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, p idempotencybndry.ClaimParams) (bool, error) {
+			var id string
+			if err := driver.Gorm(driver.WithQueryName(ctx, testQueryPrefix+"tx_id"), db).
+				Raw("SELECT pg_current_xact_id()::text").Take(&id).Error; err != nil {
+				return false, err
+			}
+			r.addAttempt(id)
+			return inner.Claim(ctx, p)
+		},
+	)
+	m.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(inner.Get)
+	m.EXPECT().Complete(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, p idempotencybndry.CompleteParams) error {
+			r.completes.Add(1)
+			if r.failComplete.Load() {
+				return xerrors.New(injectedFault)
+			}
+			return inner.Complete(ctx, p)
+		},
+	)
+	return m
 }
 
 func newPostingEnv(t *testing.T) *postingEnv {
@@ -139,8 +190,8 @@ func newPostingEnv(t *testing.T) *postingEnv {
 	schema := rdbtestkit.NewIsolatedSchema(t,
 		"idempotency_keys", "inquiries", "inquiry_messages", "realtime_stream_sequences", "outbox")
 	logger, logs := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, time.Now())
-	var statements []rdbtestkit.StatementRecord
-	db := schema.Open(t, logger, func(r rdbtestkit.StatementRecord) { statements = append(statements, r) },
+	trace := &postingTrace{}
+	db := schema.Open(t, logger, trace.addStatement,
 		func(l *config.Loader) { l.DBConnection.MaxConns, l.DBConnection.MinConns = 2, 1 })
 	reader := schema.Open(t, logging.NewTestLogger(t), func(rdbtestkit.StatementRecord) {},
 		func(l *config.Loader) { l.DBConnection.MaxConns, l.DBConnection.MinConns = 1, 1 })
@@ -149,8 +200,8 @@ func newPostingEnv(t *testing.T) *postingEnv {
 	txm := driver.NewTransactionManager(
 		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logger, clocktestkit.NewNoopSleeper(t),
 	)
-	emit := &faultyEmit{EmitUsecase: ucoutbox.NewEmit(outboxsq.New(db, tf), tf)}
-	store := &faultyStore{Store: idempotencysq.New(db, tf), db: db}
+	emit := trace.newEmit(t, ucoutbox.NewEmit(outboxsq.New(db, tf), tf))
+	store := trace.newStore(t, idempotencysq.New(db, tf), db)
 	uc := inquiryuc.New(inquiryuc.Deps{
 		Txm:       txm,
 		Clock:     system.NewClock(),
@@ -172,8 +223,7 @@ func newPostingEnv(t *testing.T) *postingEnv {
 
 	return &postingEnv{
 		server: StartServer(t, e), headers: headers, userID: userID, key: key.String(),
-		body: "届きません " + userID.String(), reader: reader, logs: logs, statements: &statements,
-		emit: emit, store: store,
+		body: "届きません " + userID.String(), reader: reader, logs: logs, trace: trace,
 	}
 }
 
@@ -214,7 +264,6 @@ func (e *postingEnv) snapshot(t *testing.T) string {
 	return s
 }
 
-// assertWrittenBy は、確定した行が、すべて txID の tx の書いたものであることを確かめます。
 func (e *postingEnv) assertWrittenBy(t *testing.T, txID string) {
 	t.Helper()
 	var writers []string
@@ -228,26 +277,30 @@ func (e *postingEnv) assertWrittenBy(t *testing.T, txID string) {
 	assert.Equal(t, []string{want}, writers)
 }
 
-func (e *postingEnv) assertAttempts(t *testing.T, want ...string) {
+// requireAttempts は、試行ごとの tx の結果を確かめ、最後の試行の tx の ID を返します。
+func (e *postingEnv) requireAttempts(t *testing.T, want ...string) string {
 	t.Helper()
-	got := make([]string, 0, len(e.store.attempts))
-	for _, id := range e.store.attempts {
+	ids := e.trace.attemptIDs()
+	require.Len(t, ids, len(want))
+	got := make([]string, 0, len(ids))
+	for _, id := range ids {
 		var status string
 		e.queryRow(t, []any{&status}, "SELECT pg_xact_status($1::text::xid8)", id)
 		got = append(got, status)
 	}
-	assert.Equal(t, want, got)
-	assert.Len(t, slices.Compact(slices.Sorted(slices.Values(e.store.attempts))), len(want), "試行ごとに別の tx")
+	require.Equal(t, want, got)
+	require.Len(t, slices.Compact(slices.Sorted(slices.Values(ids))), len(want), "試行ごとに別の tx")
+	return ids[len(ids)-1]
 }
 
-// takeStatements は、前に呼んだ後に送った文の名前を、tx ごとに返します。
-// tx の外の文と、tx の途中で接続が変わることを許しません。失敗した文には「!」を付けます。
+// takeStatements は、前に呼んだ後の文を、tx ごとに返します。
+// テストが送った文は除き、tx の制御の文は操作の名前で表します。失敗した文には「!」を付けます。
 func (e *postingEnv) takeStatements(t *testing.T) [][]string {
 	t.Helper()
 	var txs [][]string
 	var pid uint32
 	open := false
-	for _, r := range *e.statements {
+	for _, r := range e.trace.takeStatements() {
 		if r.Operation == "begin" {
 			require.False(t, open, "前の tx が終わる前に、次の tx が始まっている")
 			txs, pid, open = append(txs, nil), r.PID, true
@@ -262,7 +315,6 @@ func (e *postingEnv) takeStatements(t *testing.T) [][]string {
 		}
 	}
 	require.False(t, open, "tx が終わっていない")
-	*e.statements = nil
 	return txs
 }
 
@@ -280,7 +332,7 @@ func statementLabel(r rdbtestkit.StatementRecord) string {
 	return name
 }
 
-// untilFirstEmit は、最初の投稿が 1 件目の Outbox を書くまでの文です。
+// untilFirstEmit は、最初の投稿が 1 件目の Outbox を書くまでの文に、rest を続けたものです。
 func untilFirstEmit(rest ...string) []string {
 	return append([]string{
 		"begin", "SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout",
@@ -289,7 +341,6 @@ func untilFirstEmit(rest ...string) []string {
 	}, rest...)
 }
 
-// assertNoSecrets は、投稿の本文と冪等性キーが、ログに出ていないことを確かめます。
 func (e *postingEnv) assertNoSecrets(t *testing.T) {
 	t.Helper()
 	// ログを書く側が終わってから読む。
@@ -310,7 +361,6 @@ func (e *postingEnv) assertFailedWithoutRows(t *testing.T) {
 	assert.Equal(t, postedRows{}, e.rows(t))
 }
 
-// assertPostedOnce は、投稿 1 回分の行が、応答と同じ内容で確定していることを確かめます。
 func (e *postingEnv) assertPostedOnce(t *testing.T, raw string, feedSequence int64) {
 	t.Helper()
 	assert.Equal(t, postedRows{inquiries: 1, messages: 1, sequences: 2, outbox: 2, keys: 1}, e.rows(t))
@@ -320,47 +370,65 @@ func (e *postingEnv) assertPostedOnce(t *testing.T, raw string, feedSequence int
 	assert.Equal(t, e.body, res.Message.Body)
 	assert.Equal(t, int64(1), res.Message.Sequence)
 
-	var id, inquiryID, body, ownerID string
-	var sequence int64
-	e.queryRow(t, []any{&id, &inquiryID, &body, &sequence, &ownerID}, `
-		SELECT m.id::text, i.id::text, m.body, m.stream_sequence, i.user_id::text
+	var row storedMessage
+	var ownerID string
+	var updatedAt time.Time
+	e.queryRow(t, []any{
+		&row.ID, &row.InquiryID, &row.AuthorKind, &row.AuthorID, &row.Body, &row.Sequence, &row.CreatedAt,
+		&ownerID, &updatedAt,
+	}, `
+		SELECT m.id::text, m.inquiry_id::text, m.author_kind, m.author_subject_id::text, m.body, m.stream_sequence,
+		       m.created_at, i.user_id::text, i.updated_at
 		FROM inquiry_messages m JOIN inquiries i ON i.id = m.inquiry_id`)
-	assert.Equal(t, res.Message.Id.String(), id)
-	assert.Equal(t, res.Message.InquiryId.String(), inquiryID)
-	assert.Equal(t, e.body, body)
-	assert.Equal(t, int64(1), sequence)
 	assert.Equal(t, e.userID.String(), ownerID)
+	assert.True(t, res.Message.CreatedAt.Equal(row.CreatedAt), "%s と %s", res.Message.CreatedAt, row.CreatedAt)
+	createdAt := row.CreatedAt.UTC().Format(time.RFC3339Nano)
+	row.CreatedAt = time.Time{}
+	assert.Equal(t, storedMessage{
+		ID: res.Message.Id.String(), InquiryID: res.Message.InquiryId.String(),
+		AuthorKind: string(res.Message.AuthorKind), AuthorID: e.userID.String(), Body: e.body, Sequence: 1,
+	}, row)
+	assert.Equal(t, "user", row.AuthorKind)
 
-	e.assertOutbox(t, inquiryID, feedSequence)
+	e.assertOutbox(t, 0, storedOutbox{
+		Channel: "realtime", EventType: "inquiry.message.created.v1", AggregateID: row.InquiryID,
+		OrderingKey: row.InquiryID, OrderingSequence: 1, Status: "pending",
+	}, createdAt, map[string]any{
+		"messageId": row.ID, "inquiryId": row.InquiryID, "author": map[string]any{"kind": "user"},
+		"body": e.body, "sequence": 1, "createdAt": createdAt,
+	})
+	e.assertOutbox(t, 1, storedOutbox{
+		Channel: "realtime", EventType: "inquiry.thread.updated.v1", AggregateID: row.InquiryID,
+		OrderingKey: "inquiry-feed", OrderingSequence: feedSequence, Status: "pending",
+	}, createdAt, map[string]any{
+		"inquiryId": row.InquiryID, "userId": e.userID.String(), "sequence": 1,
+		"updatedAt": updatedAt.UTC().Format(time.RFC3339Nano),
+	})
 	e.assertCompletedKey(t, res)
 }
 
-func (e *postingEnv) assertOutbox(t *testing.T, inquiryID string, feedSequence int64) {
+// assertOutbox は、n 番目のイベントの列と封筒を確かめます。採番の行と位置が合わないイベントは読めません。
+func (e *postingEnv) assertOutbox(t *testing.T, n int, want storedOutbox, occurredAt string, payload map[string]any) {
 	t.Helper()
-	got := make([]storedOutbox, 2)
-	dest := func(o *storedOutbox) []any {
-		return []any{
-			&o.EventType, &o.OrderingKey, &o.OrderingSequence, &o.Status, &o.EnvelopeSequence, &o.PayloadSequence,
-		}
-	}
-	const query = `
-		SELECT o.event_type, o.ordering_key, o.ordering_sequence, o.status,
-		       (o.payload->>'sequence')::bigint, (o.payload->'payload'->>'sequence')::bigint
+	var got storedOutbox
+	var envelope string
+	e.queryRow(t, []any{
+		&got.Channel, &got.EventType, &got.AggregateID, &got.OrderingKey, &got.OrderingSequence, &got.Status, &envelope,
+	}, `
+		SELECT o.delivery_channel, o.event_type, o.aggregate_id, o.ordering_key, o.ordering_sequence, o.status,
+		       o.payload::text
 		FROM outbox o JOIN realtime_stream_sequences s
 		  ON s.stream_id = o.ordering_key AND s.last_sequence = o.ordering_sequence
-		ORDER BY o.id LIMIT 1 OFFSET $1`
-	e.queryRow(t, dest(&got[0]), query, 0)
-	e.queryRow(t, dest(&got[1]), query, 1)
+		ORDER BY o.id LIMIT 1 OFFSET $1`, n)
+	assert.Equal(t, want, got)
 
-	assert.Contains(t, got[0].OrderingKey, inquiryID)
-	got[0].OrderingKey = ""
-	assert.Equal(t, []storedOutbox{
-		{EventType: "inquiry.message.created.v1", OrderingSequence: 1, Status: "pending", EnvelopeSequence: 1, PayloadSequence: 1},
-		{
-			EventType: "inquiry.thread.updated.v1", OrderingKey: "inquiry-feed", OrderingSequence: feedSequence,
-			Status: "pending", EnvelopeSequence: feedSequence, PayloadSequence: 1,
-		},
-	}, got)
+	wantEnvelope, err := json.Marshal(map[string]any{
+		"type": want.EventType, "eventId": "", "streamId": want.OrderingKey,
+		"sequence": strconv.FormatInt(want.OrderingSequence, 10), "occurredAt": occurredAt,
+		"schemaVersion": 1, "payload": payload,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantEnvelope), envelope)
 }
 
 func (e *postingEnv) assertCompletedKey(t *testing.T, res gen.InquiryMessageResponse) {
@@ -402,7 +470,7 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			assert.Equal(t, [][]string{untilFirstEmit("InsertOutbox", "CompleteIdempotencyKey", "commit")},
 				env.takeStatements(t))
 			env.assertPostedOnce(t, first, 8)
-			env.assertWrittenBy(t, env.store.attempts[0])
+			env.assertWrittenBy(t, env.requireAttempts(t, "committed"))
 			before := env.snapshot(t)
 
 			status, second := env.post(t)
@@ -413,8 +481,8 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 				"begin", "SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout", "GetIdempotencyKey", "commit",
 			}}, env.takeStatements(t))
 			assert.Equal(t, before, env.snapshot(t))
-			assert.Equal(t, 2, env.emit.calls)
-			env.assertAttempts(t, "committed", "committed")
+			assert.Equal(t, int32(2), env.trace.emits.Load())
+			env.requireAttempts(t, "committed", "committed")
 			env.assertNoSecrets(t)
 		})
 
@@ -431,9 +499,8 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 				untilFirstEmit("InsertOutbox!", "rollback"),
 				untilFirstEmit("InsertOutbox", "CompleteIdempotencyKey", "commit"),
 			}, env.takeStatements(t))
-			env.assertAttempts(t, "aborted", "committed")
 			env.assertPostedOnce(t, raw, 1)
-			env.assertWrittenBy(t, env.store.attempts[1])
+			env.assertWrittenBy(t, env.requireAttempts(t, "aborted", "committed"))
 			env.assertNoSecrets(t)
 		})
 	})
@@ -444,35 +511,34 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 		t.Run("2件目のイベントの前で失敗すると、500を返し、行は残らない", func(t *testing.T) {
 			t.Parallel()
 			env := newPostingEnv(t)
-			env.emit.failAt = 2
+			env.trace.failEmitAt.Store(2)
 
 			env.assertFailedWithoutRows(t)
 
-			assert.Equal(t, 2, env.emit.calls)
+			assert.Equal(t, int32(2), env.trace.emits.Load())
 			assert.Equal(t, [][]string{untilFirstEmit("rollback")}, env.takeStatements(t))
-			env.assertAttempts(t, "aborted")
+			env.requireAttempts(t, "aborted")
 			env.assertNoSecrets(t)
 		})
 
 		t.Run("結果の保存の前で失敗すると、行は残らず、同じキーの再送は1回だけ成功する", func(t *testing.T) {
 			t.Parallel()
 			env := newPostingEnv(t)
-			env.store.failComplete = true
+			env.trace.failComplete.Store(true)
 
 			env.assertFailedWithoutRows(t)
 
-			assert.Equal(t, 1, env.store.completes)
+			assert.Equal(t, int32(1), env.trace.completes.Load())
 			assert.Equal(t, [][]string{untilFirstEmit("InsertOutbox", "rollback")}, env.takeStatements(t))
 
-			env.store.failComplete = false
+			env.trace.failComplete.Store(false)
 			status, raw := env.post(t)
 
 			require.Equal(t, http.StatusCreated, status, raw)
 			assert.Equal(t, [][]string{untilFirstEmit("InsertOutbox", "CompleteIdempotencyKey", "commit")},
 				env.takeStatements(t))
-			env.assertAttempts(t, "aborted", "committed")
 			env.assertPostedOnce(t, raw, 1)
-			env.assertWrittenBy(t, env.store.attempts[1])
+			env.assertWrittenBy(t, env.requireAttempts(t, "aborted", "committed"))
 			env.assertNoSecrets(t)
 		})
 	})
