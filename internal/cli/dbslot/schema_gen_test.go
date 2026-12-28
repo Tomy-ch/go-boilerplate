@@ -114,8 +114,16 @@ func requireLocked(t *testing.T, locks *SchemaGenLocks, name string) {
 }
 
 // releaseLater は、少し後に holder のロックを放します。待たずに取ろうとする実装なら、放される前に失敗します。
-func releaseLater(holder io.Closer) {
-	time.AfterFunc(50*time.Millisecond, func() { _ = holder.Close() })
+// 放し終わるのを後始末で待つため、holder を閉じる後始末は、これより先に登録します。
+func releaseLater(t *testing.T, holder io.Closer) {
+	t.Helper()
+
+	released := make(chan struct{})
+	time.AfterFunc(50*time.Millisecond, func() {
+		defer close(released)
+		_ = holder.Close()
+	})
+	t.Cleanup(func() { <-released })
 }
 
 // envValue は、env の中の key の値を返します。key がちょうど 1 つでなければ失敗させます。
@@ -246,7 +254,7 @@ func TestSchemaGenLocks_Lock(t *testing.T) {
 			f, err := locks.Lock("gen_schema", func() {
 				waited++
 				requireLocked(t, locks, "gen_schema")
-				releaseLater(holder)
+				releaseLater(t, holder)
 			})
 			require.NoError(t, err)
 			defer func() { _ = f.Close() }()
@@ -499,7 +507,7 @@ func TestSchemaGen_Run(t *testing.T) {
 			logw := writerFunc(func(p []byte) (int, error) {
 				assert.Contains(t, string(p), "waiting for another schema generation to finish (gen_schema)")
 				order = append(order, "waiting")
-				releaseLater(holder)
+				releaseLater(t, holder)
 
 				return len(p), nil
 			})
