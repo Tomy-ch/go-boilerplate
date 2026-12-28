@@ -8,7 +8,12 @@ import (
 	"strings"
 )
 
-const ruleDefault = "default"
+const (
+	ruleDefault = "default"
+
+	// filledUses は、行の並びを、埋める所と Create に渡す所で 1 回ずつ使う回数です。
+	filledUses = 2
+)
 
 // literalRow は、ローカル変数 x の宣言で入れた複合リテラルを返します。x か x の指す先に代入し直すか、
 // x をほかの変数か複合リテラルにも入れていれば nil です。append を含め、関数に渡した先は追いません。
@@ -39,6 +44,36 @@ func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
 		return true
 	})
 	if shared {
+		return nil
+	}
+	return lit
+}
+
+// filledRows は、make で作り、添字への代入 1 か所だけで埋めるローカル変数 x に入れる複合リテラルを返します。
+// 作ることと埋めることのほかに、Create へ 1 回渡すより多く x を使っていれば nil です。
+func (c *checker) filledRows(x types.Object) *ast.CompositeLit {
+	var lit *ast.CompositeLit
+	made, uses := false, 0
+	ast.Inspect(c.file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Ident:
+			if c.info.Uses[n] == x {
+				uses++
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) != 1 || len(n.Rhs) != 1 {
+				return true
+			}
+			if at, ok := n.Lhs[0].(*ast.IndexExpr); ok && c.isVariable(at.X, x) {
+				lit, _ = pointee(n.Rhs[0]).(*ast.CompositeLit)
+			}
+			if call, ok := n.Rhs[0].(*ast.CallExpr); ok && n.Lhs[0].Pos() == x.Pos() {
+				made = c.object(call.Fun) == types.Universe.Lookup("make")
+			}
+		}
+		return true
+	})
+	if !made || uses != filledUses {
 		return nil
 	}
 	return lit
@@ -82,7 +117,12 @@ func (c *checker) created(call *ast.CallExpr, name *ast.Ident, t *table) {
 func (c *checker) unset(row ast.Expr, t *table) []string {
 	lit, _ := pointee(row).(*ast.CompositeLit)
 	if id, ok := pointee(row).(*ast.Ident); ok && c.info.Uses[id].Pos().IsValid() {
-		lit = c.literalRow(c.info.Uses[id])
+		x := c.info.Uses[id]
+		if _, many := x.Type().Underlying().(*types.Slice); many {
+			lit = c.filledRows(x)
+		} else {
+			lit = c.literalRow(x)
+		}
 	}
 	var written []string
 	if lit != nil && types.Identical(deref(c.typeOf(lit)).Underlying(), t.model) {

@@ -155,7 +155,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
 - Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
   `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
-  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`.
+  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`, or create the slice with `make`, fill
+  it at one place with such a literal (`rows[i] = &model.X{...}`), and use it nowhere else but in the `Create`.
 - Give `Join` a condition, and do not `Join` before a write.
 - Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
   the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock
