@@ -116,14 +116,11 @@ type usecase struct {
 
 // Usecase は、ユーザーに関するユースケースを定義します。
 type Usecase interface {
-	// ListUsers は、認可を確認したうえでユーザー一覧を取得します。他ユーザーを列挙する操作のため
+	// ListUsersWithTotal は、認可を確認したうえでユーザー一覧と総件数をまとめて取得します。他ユーザーを列挙する操作のため
 	// admin ロールを持つ主体のみ許可し、拒否された場合は authz.ErrForbidden を返します。
-	ListUsers(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) ([]UserView, error)
-	// ListUsersWithTotal は、認可を確認したうえでユーザー一覧と総件数をまとめて取得します。
-	// 認可条件は ListUsers と同じく admin 限定です。
 	ListUsersWithTotal(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) (*UserListView, error)
 	// ListUsersFeed は、認可を確認したうえで未削除ユーザーを作成日時の降順（cursor ページネーション）で
-	// 取得します。認可条件は ListUsers と同じく admin 限定です。
+	// 取得します。認可条件は ListUsersWithTotal と同じく admin 限定です。
 	ListUsersFeed(ctx context.Context, authn *authbd.Authn, cursor *paging.Cursor) (*UserFeedView, error)
 	// CreateUser は、認証済みの主体を内部ユーザーとして登録します。ユーザーの作成・外部アイデンティティの
 	// 結び付け・ウェルカムクーポンの発行を単一トランザクションで行います。
@@ -179,17 +176,6 @@ func New(deps Deps) Usecase {
 		identities:   deps.Identities,
 		emit:         deps.Emit,
 	}
-}
-
-func (u *usecase) ListUsers(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) ([]UserView, error) {
-	ctx, endSpan := u.tracer.Start(ctx)
-	defer endSpan()
-
-	if err := u.authorizeUserCollection(ctx, authn); err != nil {
-		return nil, err
-	}
-
-	return u.listUsers(ctx, active, page)
 }
 
 func (u *usecase) CreateUser(ctx context.Context, dto *CreateParamsDTO) (UserView, error) {
