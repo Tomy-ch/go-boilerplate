@@ -183,7 +183,8 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 ```
 
 - Read `Error` on the spot, or put the result in a new variable with `:=` and read only its `Error` and `RowsAffected`,
-  `Error` first: after a failure `RowsAffected` is 0 too.
+  `Error` first: `RowsAffected` means something only when `Error` is nil. The check looks at the order in the file, not at
+  the branches.
 - `Scan` returns no error for no rows and leaves the variable as it was, so check `RowsAffected` when that matters. `Take` returns
   `gorm.ErrRecordNotFound`, but it does not add `LIMIT 1`: a statement that can return more rows must limit them itself.
 - To receive a single column with `Take`, use a built-in type such as `int64` or `string`, or a struct, and convert it to your own

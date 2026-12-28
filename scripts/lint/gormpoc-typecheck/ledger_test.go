@@ -82,10 +82,11 @@ func Test_ledgers_match(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("台帳とコードが合うか、どちらも無ければ違反は無い", func(t *testing.T) {
+		t.Run("台帳とコードが合うか、どちらも無ければ違反は無い。同じ関数の 2 か所は 1 行でよい", func(t *testing.T) {
 			t.Parallel()
 			l := &ledgers{names: map[string]string{}}
-			got, err := l.match("a", ledgerDir(t, ledgerRow), []fixedUse{ledgerUse("a.one", "oneSQL", "repository.One")}, []string{"TestOne"})
+			one := ledgerUse("a.one", "oneSQL", "repository.One")
+			got, err := l.match("a", ledgerDir(t, ledgerRow), []fixedUse{one, one}, []string{"TestOne"})
 			require.NoError(t, err)
 			assert.Empty(t, got)
 			got, err = l.match("b", t.TempDir(), nil, nil)

@@ -218,7 +218,7 @@ func Test_checker_fixedStatement(t *testing.T) {
 		t.Run("SQL が関数の中の定数", finds("const s = none\n_ = g.Exec(s).Error", constant))
 		t.Run("SQL と引数を関数から渡す", finds("_ = g.Exec(pair()).Error", constant))
 		t.Run("引数の一覧を展開する", finds("_ = g.Exec(one, xs...).Error", "一覧の展開"))
-		t.Run("SQL が空", finds("_ = g.Raw(empty).Scan(&x).Error", "空か空白"))
+		t.Run("SQL が空白だけ", finds("_ = g.Raw(empty).Scan(&x).Error", "空か空白"))
 		t.Run("引数の数が合わない", finds("_ = g.Exec(one).Error", "引数の数 0"))
 		t.Run("書けない文字がある", finds("_ = g.Exec(wrong).Error", "書けない文字"))
 		t.Run("引数の型が分からない", finds("_ = g.Exec(one, v).Error", "interface"))

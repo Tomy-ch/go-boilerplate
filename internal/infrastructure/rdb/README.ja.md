@@ -176,7 +176,7 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 ```
 
 - `Error` をその場で読むか、結果を `:=` で新しい変数に入れて、その `Error` と `RowsAffected` だけを読む。先に `Error` を
-  読む。失敗したときも `RowsAffected` は 0 になるため。
+  読む。`RowsAffected` に意味があるのは、`Error` が nil のときだけのため。検査が見るのはファイルの中の順番で、分岐までは追わない。
 - `Scan` は、行が無くてもエラーを返さず、受け取る変数も変えない。区別が要るときは `RowsAffected` を見る。`Take` は
   `gorm.ErrRecordNotFound` を返すが、`LIMIT 1` は足さない。2 行以上になり得る文では、SQL の中で絞る。
 - `Take` で列を 1 つだけ受け取るときは、`int64` や `string` などの組み込みの型か構造体で受け、自分の型へは後で変換する。
