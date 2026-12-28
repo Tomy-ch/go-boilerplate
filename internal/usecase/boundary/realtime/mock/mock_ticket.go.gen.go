@@ -72,6 +72,22 @@ func (mr *MockStreamTicketStoreMockRecorder) Invalidate(ctx, revocation any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Invalidate", reflect.TypeOf((*MockStreamTicketStore)(nil).Invalidate), ctx, revocation)
 }
 
+// RevokedUntil mocks base method.
+func (m *MockStreamTicketStore) RevokedUntil(ctx context.Context, subject string, destination realtime.StreamID) (time.Time, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevokedUntil", ctx, subject, destination)
+	ret0, _ := ret[0].(time.Time)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// RevokedUntil indicates an expected call of RevokedUntil.
+func (mr *MockStreamTicketStoreMockRecorder) RevokedUntil(ctx, subject, destination any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokedUntil", reflect.TypeOf((*MockStreamTicketStore)(nil).RevokedUntil), ctx, subject, destination)
+}
+
 // Save mocks base method.
 func (m *MockStreamTicketStore) Save(ctx context.Context, ticket realtime.StreamTicket) error {
 	m.ctrl.T.Helper()

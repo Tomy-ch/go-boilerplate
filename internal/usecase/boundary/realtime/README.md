@@ -34,6 +34,7 @@ type EventLogStore interface {
 type StreamTicketStore interface {
     Save(ctx context.Context, ticket StreamTicket) error
     Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)  // other destination, expired or revoked ⇒ ok=false
+    RevokedUntil(ctx context.Context, subject string, destination StreamID) (time.Time, bool, error)  // no revocation record ⇒ ok=false
     Invalidate(ctx context.Context, revocation TicketRevocation) error            // every ticket issued up to RevokedUntil, saved before or after
 }
 

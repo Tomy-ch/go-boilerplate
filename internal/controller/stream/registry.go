@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 
@@ -301,7 +302,7 @@ func (r *Registry) register(req StreamRequest) (*connection, error) {
 	}
 
 	r.nextID++
-	conn := newConnection(r.nextID, req.Subject, req.Destination, req.Cursor)
+	conn := newConnection(r.nextID, req)
 	r.conns[conn.id] = conn
 	addIndex(r.byStream, conn.stream, conn)
 	addIndex(r.bySubject, conn.subject, conn)
@@ -377,6 +378,14 @@ func (r *Registry) refuseAdmission(ctx context.Context, c *echo.Context, err err
 		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
 		HintRetryAfter(c)
 	}
+}
+
+// snapshot は、いま索引に載っている接続の写しを返します。
+func (r *Registry) snapshot() map[uint64]*connection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return maps.Clone(r.conns)
 }
 
 // startDraining は、新規接続の受付を止め、そのとき保持していた接続を返します。
