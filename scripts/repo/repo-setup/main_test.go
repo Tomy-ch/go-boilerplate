@@ -2598,6 +2598,15 @@ func Test_execute(t *testing.T) {
 			assert.Equal(t, before, refsOf(t, dir))
 		})
 
+		t.Run("bootstrap は、GIT_CONFIG が在れば、設定を読む前に止める", func(t *testing.T) {
+			t.Setenv("GIT_CONFIG", os.DevNull)
+
+			f := bootstrappableRunner()
+
+			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errConfigOverridden)
+			assert.Equal(t, []string{hostCall}, f.calls)
+		})
+
 		t.Run("bootstrap は、push 先の URL に改行が在れば、手順を 1 つも実行しない", func(t *testing.T) {
 			dir, origin := initRepoWithOrigin(t)
 			t.Chdir(dir)

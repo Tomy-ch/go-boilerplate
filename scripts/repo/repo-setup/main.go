@@ -71,6 +71,8 @@ var (
 		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
 	errTargetOverridden = xerrors.New("❌ 環境変数 GH_REPO が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"GH_REPO を外してから、もう一度実行してください")
+	errConfigOverridden = xerrors.New("❌ 環境変数 GIT_CONFIG が在ると、git の実際の設定を確かめられません。何も変えずに止めました。" +
+		"GIT_CONFIG を外してから、もう一度実行してください")
 	errOtherRemotes = xerrors.New("が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"git remote remove <名前> で消してから、もう一度実行してください。" +
 		"消した remote は、終わった後で足し直せます。消す前に git remote -v で URL を控えてください")
@@ -595,6 +597,11 @@ func inspectViewedHost(r runner) error {
 
 // inspectOriginConfig は、接続先を URL から確かめられなくする設定が在れば失敗する。
 func inspectOriginConfig(r runner) error {
+	// GIT_CONFIG が在ると、git config だけがそのファイルを読み、git push は実際の設定を使う。
+	if os.Getenv("GIT_CONFIG") != "" {
+		return errConfigOverridden
+	}
+
 	settings, err := r.output("git", "config", "--null", "--list")
 	if err != nil {
 		return errOriginUnreadable
