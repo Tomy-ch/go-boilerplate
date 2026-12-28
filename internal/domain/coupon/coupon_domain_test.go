@@ -1194,10 +1194,12 @@ func TestCoupon_IsRedeemable(t *testing.T) {
 			assert.True(t, newConditionedCoupon(t, nil, &from).IsRedeemable(from))
 		})
 
-		t.Run("有効期限の直前の場合はtrueを返す", func(t *testing.T) {
+		t.Run("最低購入金額を持つ場合も有効期限の直前ならtrueを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, newTestCoupon(t).IsRedeemable(testExpiresAt.Add(-time.Nanosecond)))
+			minPurchase := int64(5000)
+
+			assert.True(t, newConditionedCoupon(t, &minPurchase, nil).IsRedeemable(testExpiresAt.Add(-time.Nanosecond)))
 		})
 
 		t.Run("有効期限ちょうどの場合はfalseを返す", func(t *testing.T) {

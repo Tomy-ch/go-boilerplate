@@ -183,17 +183,18 @@ func (c *Campaign) SuspendedAt() *time.Time { return ptr.Copy(c.suspendedAt) }
 // IsSuspended は、キャンペーンが停止済みかどうかを返します。
 func (c *Campaign) IsSuspended() bool { return c.suspendedAt != nil }
 
-// IsDistributing は、渡された時点でキャンペーンが受け取りを認めるかどうかを返します。
+// IsDistributing は、渡された時点でキャンペーン全体として受け取りを認めるかどうかを返します。
+// 1 人あたり上限は見ないため、true でも [Campaign.Claim] が拒む利用者はいます。
 //
-// 開始日時ちょうどは認める側に、終了日時ちょうどは認めない側に含めます（有効期限の判定と同じ向きです）。
+// 開始日時ちょうどは認める側に、終了日時ちょうどは認めない側に含めます。
 // 停止済み、または総枚数上限に達している場合も認めません。
 func (c *Campaign) IsDistributing(now time.Time) bool { return c.checkDistributing(now) == nil }
 
 // Claim は、受け取りを 1 件受け付け、発行済み枚数を 1 増やし、受け取りの事実を返します。
 //
-// 停止済みなら ErrSuspended、配布期間の外なら ErrNotDistributing、総枚数上限に達していれば
-// ErrTotalLimitReached、その利用者が 1 人あたり上限に達していれば ErrPerUserLimitReached を返し、
-// いずれも状態を変えません。受け取り枚数が負の場合は ErrInvalidClaimedByUser を返します。
+// 受け取り枚数が負なら ErrInvalidClaimedByUser、停止済みなら ErrSuspended、配布期間の外なら
+// ErrNotDistributing、総枚数上限に達していれば ErrTotalLimitReached、その利用者が 1 人あたり上限に
+// 達していれば ErrPerUserLimitReached を、この順に判定して返し、いずれも状態を変えません。
 //
 // **受け取りの事実（[Claim]）はこのメソッドだけが生みます。** 遷移に成功したときだけ記録を返すため、
 // 記録を得た呼び出し元は必ず遷移を通っています（理由は internal/domain/README.md の

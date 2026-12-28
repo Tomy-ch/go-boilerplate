@@ -403,34 +403,17 @@ func Test_usecase_ListApplicableToMyCart(t *testing.T) {
 			assert.Empty(t, got)
 		})
 
-		t.Run("利用開始前のクーポンは並べない", func(t *testing.T) {
+		t.Run("利用開始前のクーポンを除き、後ろに続く利用開始ちょうどのクーポンは並べる", func(t *testing.T) {
 			t.Parallel()
 
 			u, deps := newTestUsecase(t)
 			authn, userID := newTestAuthn(t)
-			p := newTestProduct(t, "not_yet_usable_product", "100.00", 10)
-			c := newCouponUsableFrom(t, "not_yet_usable_coupon", userID, rateDiscount(t, "0.10"), testNow)
+			p := newTestProduct(t, "usable_from_product", "100.00", 10)
+			discount := rateDiscount(t, "0.10")
+			notYet := newCouponUsableFrom(t, "not_yet_usable_coupon", userID, discount, testNow.Add(time.Nanosecond))
+			justUsable := newCouponUsableFrom(t, "just_usable_coupon", userID, discount, testNow)
 
-			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{c}, nil)
-			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, p.ID()), nil)
-			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{p}, nil)
-			deps.clock.EXPECT().Now().Return(testNow.Add(-time.Nanosecond))
-
-			got, err := u.ListApplicableToMyCart(t.Context(), authn)
-
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-
-		t.Run("利用開始ちょうどのクーポンは並べる", func(t *testing.T) {
-			t.Parallel()
-
-			u, deps := newTestUsecase(t)
-			authn, userID := newTestAuthn(t)
-			p := newTestProduct(t, "just_usable_product", "100.00", 10)
-			c := newCouponUsableFrom(t, "just_usable_coupon", userID, rateDiscount(t, "0.10"), testNow)
-
-			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{c}, nil)
+			deps.couponRepo.EXPECT().FindByUserID(gomock.Any(), userID).Return(domaincoupon.Coupons{notYet, justUsable}, nil)
 			deps.cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newTestCart(t, userID, p.ID()), nil)
 			deps.productRepo.EXPECT().FindByIDs(gomock.Any(), gomock.Any()).Return(product.Products{p}, nil)
 			deps.clock.EXPECT().Now().Return(testNow)
@@ -439,7 +422,7 @@ func Test_usecase_ListApplicableToMyCart(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, got, 1)
-			assert.Equal(t, c.ID(), got[0].Coupon.ID)
+			assert.Equal(t, justUsable.ID(), got[0].Coupon.ID)
 			assert.Equal(t, 1000, got[0].DiscountAmount)
 		})
 
