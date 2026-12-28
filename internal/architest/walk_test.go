@@ -95,7 +95,7 @@ func walkFiles(dir string, want func(path string) bool, fn func(path string, con
 	})
 }
 
-// walkProductionGoFiles は、dir 配下の production code（テスト・生成物・mock を除く .go）を fn へ渡す。
+// walkProductionGoFiles は、dir 配下の production code（テスト・.gen.go・mock を除く .go）を fn へ渡す。
 // dir が無ければ何もしない（まだ実装されていない package を許すため）。
 func walkProductionGoFiles(dir string, fn func(path string, content []byte)) error {
 	matches, err := pkgfs.OS{}.Glob(dir)
@@ -106,10 +106,11 @@ func walkProductionGoFiles(dir string, fn func(path string, content []byte)) err
 	return walkFiles(dir, isPlainGoFile, fn, "mock", dependencyTreeDir)
 }
 
-// isGoFile は、テストも含む Go ファイルかどうかを返します。
+// anyFile は、選別を fn の側で行う走査に渡します。
+func anyFile(string) bool { return true }
+
 func isGoFile(path string) bool { return strings.HasSuffix(path, ".go") }
 
-// isYAMLFile は、拡張子が .yaml のファイルかどうかを返します。
 func isYAMLFile(path string) bool { return strings.HasSuffix(path, ".yaml") }
 
 // testFilesExcept は、self という名前のファイルを除いた Go のテストファイルかを判定する関数を返します。
@@ -129,7 +130,7 @@ func repoRelative(root, path string) string {
 	return filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
 }
 
-// isPlainGoFile は、生成物でもテストでもない Go ファイルかどうかを返します。
+// isPlainGoFile は、テストと .gen.go を除いた Go ファイルかどうかを返します。
 func isPlainGoFile(path string) bool {
 	return strings.HasSuffix(path, ".go") &&
 		!strings.HasSuffix(path, "_test.go") &&
@@ -151,7 +152,7 @@ func readLines(path string) ([]string, error) {
 	return strings.Split(string(src), "\n"), nil
 }
 
-// plainGoFiles は、ディレクトリ直下の生成物でもテストでもない Go ファイルをソートして返します。
+// plainGoFiles は、ディレクトリ直下で isPlainGoFile に当たるファイルをソートして返します。
 func plainGoFiles(dir string) ([]string, error) {
 	matches, err := pkgfs.OS{}.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -352,7 +353,7 @@ func Test_walkProductionGoFiles(t *testing.T) {
 }
 
 // Test_isScannableGoFile は、走査対象の絞り込みを固定する。テストファイルを除外し損なうと、
-// このファイル自身に埋め込んだ合成フィクスチャが実在のルート登録として索引に混入する。
+// route_spec_parity_test.go に埋め込んだ合成フィクスチャが実在のルート登録として索引に混入する。
 func Test_isScannableGoFile(t *testing.T) {
 	t.Parallel()
 
@@ -383,7 +384,6 @@ func Test_isScannableGoFile(t *testing.T) {
 	})
 }
 
-// Test_repoRelative は、違反報告に絶対パスが漏れないことを固定する。
 func Test_repoRelative(t *testing.T) {
 	t.Parallel()
 

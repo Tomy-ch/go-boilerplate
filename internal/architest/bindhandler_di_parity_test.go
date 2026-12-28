@@ -625,7 +625,7 @@ func scanHandlerTree(t *testing.T) handlerTreeIndex {
 	index := newHandlerTreeIndex()
 
 	for _, treeRoot := range []string{handlerRoot(t), filepath.Join(root, streamTreeDir)} {
-		err := walkFiles(treeRoot, isScannableGoFile, func(p string, content []byte) {
+		err := walkFiles(treeRoot, anyFile, func(p string, content []byte) {
 			index.addFile(repoRelative(root, p), string(content))
 		})
 		require.NoError(t, err)

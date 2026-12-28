@@ -67,7 +67,6 @@ func (r *payloadFieldRule) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
-// collectBuildPayloadNames は、ファイルを読んで payloadNamesFromLines へ渡します。
 func collectBuildPayloadNames(path string) ([]string, error) {
 	lines, err := readLines(path)
 	if err != nil {
@@ -114,7 +113,7 @@ func lowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
-// collectDirPayloadNames は、ディレクトリ内の全 Go ファイルから payload 型名を集めます。
+// collectDirPayloadNames は、ディレクトリ直下の plainGoFiles から payload 型名を集めます。
 func collectDirPayloadNames(dir string) ([]string, error) {
 	paths, err := plainGoFiles(dir)
 	if err != nil {
