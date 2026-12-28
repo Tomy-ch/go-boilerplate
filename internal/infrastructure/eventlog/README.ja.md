@@ -13,7 +13,10 @@ partition key / `ConsistentRead` / `LastEvaluatedKey`）はここで止まり、
 |---|---|
 |`eventlog.go`|実装を選ぶ唯一の場所。DI module が [`dynamodbclient`](../dynamodbclient/README.ja.md) で組み立てた共有の `*dynamodb.Client` を渡す|
 |`dynamodb/table.go`|`TableSpec` — `realtime-init` と contract test が作る table 定義|
-|`dynamodb/event_log.go`|adapter 本体|
+|`dynamodb/event_log.go`|adapter 本体: 構築と `Append`。event を書いた後に watermark を進める順序もここが持つ|
+|`dynamodb/read.go`|`ReadAfter`、`Latest`、`Find`|
+|`dynamodb/watermark.go`|追記の watermark の読み取りと前進|
+|`dynamodb/item.go`|key と、封筒と item の相互変換|
 
 ## seam の写像
 
