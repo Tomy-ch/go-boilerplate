@@ -169,8 +169,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   `Find` を拒むので、`Scan` で並び（slice）に受け取り、空なら行が無いものとして扱ってください。
   `Scan` は、`Take` と違って `LIMIT 1` を付けません。条件に合う行が 2 つ以上あり得るときは、並び順と `Limit(1)` を付けてください。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
-- 問い合わせが、行を返す前に panic するか、その goroutine が終わると（引数の `driver.Valuer` やクエリトレーサーの中など）、
-  `database/sql` が接続のロックを持ったままになります。ロールバックは戻らず、接続も返りません。
+- トランザクションの中の問い合わせで、行を返す前に動く処理（引数の `driver.Valuer` やクエリトレーサーなど）が panic するか、
+  その goroutine を終わらせると、`*sql.Tx` が自分のロックを持ったままになります。ロールバックは待ち続け、接続も返りません。
 - 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
   `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
   付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。

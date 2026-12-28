@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -283,8 +284,8 @@ func requireSafeNormalized(t *testing.T, want, cause error) {
 
 	require.ErrorIs(t, got, want)
 	require.ErrorIs(t, got, cause)
-	require.NotContains(t, got.Error(), valueText)
-	require.NotContains(t, xerrors.StackTrace(got), valueText)
+	require.Zero(t, strings.Count(got.Error(), valueText), "元のエラーの文が残った")
+	require.Zero(t, strings.Count(xerrors.StackTrace(got), valueText), "元のエラーの文が残った")
 }
 
 func TestNormalizeError(t *testing.T) {
@@ -461,7 +462,7 @@ func TestNormalizeError(t *testing.T) {
 			got := NormalizeError(&pgconn.PgError{Severity: "ERROR", Code: "22P02", Message: valueText, Detail: valueText})
 
 			assert.Equal(t, "invalid argument\nERROR (SQLSTATE 22P02)", got.Error())
-			assert.NotContains(t, xerrors.StackTrace(got), valueText)
+			assert.Zero(t, strings.Count(xerrors.StackTrace(got), valueText), "元のエラーの文が残った")
 		})
 
 		t.Run("行なしは外側の文を文にも詳細にも出さない", func(t *testing.T) {

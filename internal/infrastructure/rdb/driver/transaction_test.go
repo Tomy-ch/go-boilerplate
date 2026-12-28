@@ -598,8 +598,10 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Equal(t, 0, r.relay.Counts().Commit)
+			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			failed := r.logged()
 			require.Len(t, failed, 1)
+			assert.Equal(t, "Failed to rollback transaction", failed[0]["msg"])
 			assert.Equal(t, context.Canceled.Error(), failed[0][logging.OriginalErrorKey])
 			assert.NotEmpty(t, failed[0][logging.ErrorKey])
 			assert.NotEqual(t, context.Canceled.Error(), failed[0][logging.ErrorKey])

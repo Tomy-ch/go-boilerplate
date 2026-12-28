@@ -170,8 +170,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   rejects `Take` and `Find` there, so receive the row in a slice with `Scan` and treat an empty slice as no row.
   `Scan` does not add `LIMIT 1` as `Take` does: when the conditions can match more rows, add an order and `Limit(1)`.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
-- If a query panics, or its goroutine exits, before it returns rows, for example in an argument's `driver.Valuer` or in a query
-  tracer, `database/sql` keeps the lock of the connection: the rollback does not return, and neither does the connection.
+- Inside a transaction, if the code that a query runs before it returns rows panics or exits its goroutine, for example an argument's
+  `driver.Valuer` or a query tracer, `*sql.Tx` keeps its own lock: the rollback waits forever, and the connection is not returned.
 - The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a
   generated DAO. For SQL written by hand, name it in the context given to `Gorm`. Product DAOs call `Raw` and `Exec` only
   in the forms of [*Fixed SQL*](../README.md#fixed-sql), and the DAO check rejects every other use.

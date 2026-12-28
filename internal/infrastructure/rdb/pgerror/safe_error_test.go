@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -60,9 +61,9 @@ func requireNoValue(t *testing.T, known error) {
 	} {
 		got := SafeError(cause)
 
-		require.NotContains(t, got.Error(), valueText)
-		require.NotContains(t, fmt.Sprintf("%+v", got), valueText)
-		require.NotContains(t, xerrors.StackTrace(xerrors.Wrap(got, "call")), valueText)
+		require.Zero(t, strings.Count(got.Error(), valueText), "元のエラーの文が残った")
+		require.Zero(t, strings.Count(fmt.Sprintf("%+v", got), valueText), "元のエラーの文が残った")
+		require.Zero(t, strings.Count(xerrors.StackTrace(xerrors.Wrap(got, "call")), valueText), "元のエラーの文が残った")
 	}
 }
 
@@ -159,12 +160,22 @@ func TestSafeError(t *testing.T) {
 
 		t.Run("取り消しと重なった接続の失敗は、取り消しの文になる", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "context canceled", SafeError(xerrors.Join(context.Canceled, driver.ErrBadConn)).Error())
+
+			got := SafeError(xerrors.Join(context.Canceled, driver.ErrBadConn))
+
+			assert.Equal(t, "context canceled", got.Error())
+			require.ErrorIs(t, got, context.Canceled)
+			require.ErrorIs(t, got, driver.ErrBadConn)
 		})
 
 		t.Run("期限切れと重なった接続の失敗は、期限切れの文になる", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "context deadline exceeded", SafeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn)).Error())
+
+			got := SafeError(xerrors.Join(context.DeadlineExceeded, driver.ErrBadConn))
+
+			assert.Equal(t, "context deadline exceeded", got.Error())
+			require.ErrorIs(t, got, context.DeadlineExceeded)
+			require.ErrorIs(t, got, driver.ErrBadConn)
 		})
 
 		t.Run("閉じたプールの失敗は包んでも並べても値を出さない", func(t *testing.T) {
