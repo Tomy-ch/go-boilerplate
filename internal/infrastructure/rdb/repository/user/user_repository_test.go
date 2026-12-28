@@ -62,7 +62,7 @@ func insertFilledUser(ctx context.Context, t *testing.T, db driver.DBTX) *user.U
 	require.NoError(t, err)
 	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
 	require.NoError(t, err)
-	createdAt := time.Date(2999, 1, 2, 3, 4, 5, 6000, time.UTC)
+	createdAt := time.Date(2999, time.January, 2, 3, 4, 5, 6000, time.UTC)
 	want, err := user.New(id, user.Attributes{
 		FirstName: "FilledFirst", LastName: "FilledLast", Email: "filled@example.com", Phone: "0312345678",
 		PrefectureID: prefectureID, City: "FilledCity", Street: "FilledStreet", Building: new("FilledBuilding"),
@@ -980,7 +980,11 @@ func Test_keywordConditions(t *testing.T) {
 		t.Run("語が複数なら、前の条件を満たし、いずれかの語に一致する行に絞る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionProbeSmall, conditionProbeLarge}, matched(t, conditionProbeSmall, conditionOutsider, conditionProbeLarge))
+			assert.Equal(
+				t,
+				[]string{conditionProbeSmall, conditionProbeLarge},
+				matched(t, conditionProbeSmall, conditionOutsider, conditionProbeLarge),
+			)
 		})
 	})
 }
