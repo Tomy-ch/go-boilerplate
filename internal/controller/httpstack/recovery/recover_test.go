@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
@@ -153,6 +154,7 @@ func TestMiddleware(t *testing.T) {
 			require.ErrorAs(t, got, &named)
 			assert.Same(t, panicked, named)
 			assert.Equal(t, "panic: *recovery.namedError", got.Error())
+			assert.Equal(t, "*recovery.namedError", observability.ErrorType(got))
 			assert.NotContains(t, fmt.Sprintf("%+v", got), "boom-panic")
 			var pse *middleware.PanicStackError
 			assert.False(t, xerrors.As(got, &pse), "スタックを抱えたままのエラーは伝播しない")

@@ -22,12 +22,11 @@ const (
 	developmentStackSize = 10 << 10 // 10KB
 )
 
-// Middleware は、Echoフレームワークのミドルウェアで、パニックからのリカバリを行います。
+// Middleware は、ハンドラの panic から復帰し、スタック付きのログを残して、エラーを返すミドルウェアです。
 //
-// [middleware.RecoverWithConfig] は復帰した panic を [middleware.PanicStackError] へ包んで
-// 戻り値のエラーとして返すため、その外側でスタック付きのログを出し、
-// エラーハンドラへは、型の名前だけを文に持ち、errors.Is と errors.As の判定を元のエラーに委ねるエラーを渡します。
+// 返すエラーの文は [observability.PanicText] のもので、errors.Is と errors.As の判定は元のエラーに委ねます。
 // error 以外の値の panic は、echo がエラーに変換した後の型の名前になります。
+// http.ErrAbortHandler の panic からは復帰しません。
 func Middleware(
 	z logging.Logger, lf logging.LogFieldBuilder, appCfg config.ApplicationConfig, red redaction.Redactor,
 ) echo.MiddlewareFunc {
