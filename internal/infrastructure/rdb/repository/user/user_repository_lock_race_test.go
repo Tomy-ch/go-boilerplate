@@ -214,22 +214,32 @@ func Test_updateDoesNotRestoreUserWithdrawnWhileWaiting(t *testing.T) {
 			stale, err := repo.FindByID(ctx, id)
 			require.NoError(t, err)
 
-			withdrawalErr, updateErr := runWhileHolderHolds(ctx, t, testDB,
-				func(txCtx context.Context) error { return withdraw(txCtx, repo, leaving) },
+			var (
+				firstName                      string
+				deleted                        bool
+				withdrawAttempts, editAttempts int
+				updateErr                      error
+			)
+			withdrawalErr, readErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					withdrawAttempts++
+					return withdraw(txCtx, repo, leaving)
+				},
 				func(context.Context) error { return nil },
 				func(txCtx context.Context) error {
-					return updateProfile(txCtx, repo, stale, func(p *user.Profile) { p.FirstName = "Stale" })
+					editAttempts++
+					updateErr = updateProfile(txCtx, repo, stale, func(p *user.Profile) { p.FirstName = "Stale" })
+					// 書いてからエラーを返しても見つけられるよう、同じ tx の中で読む。
+					return driver.New(txCtx, testDB).
+						QueryRow(txCtx, "SELECT first_name, deleted_at IS NOT NULL FROM users WHERE id = $1", id).Scan(&firstName, &deleted)
 				},
 			)
 
 			require.NoError(t, withdrawalErr)
 			require.ErrorIs(t, updateErr, apperror.ErrNotFound)
-			var (
-				firstName string
-				deleted   bool
-			)
-			require.NoError(t, driver.New(ctx, testDB).
-				QueryRow(ctx, "SELECT first_name, deleted_at IS NOT NULL FROM users WHERE id = $1", id).Scan(&firstName, &deleted))
+			require.NoError(t, readErr)
+			assert.Equal(t, 1, withdrawAttempts)
+			assert.Equal(t, 1, editAttempts)
 			assert.Equal(t, "Race", firstName)
 			assert.True(t, deleted)
 		})

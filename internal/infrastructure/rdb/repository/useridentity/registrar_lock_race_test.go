@@ -50,7 +50,8 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cancel()
 		db := driver.New(ctx, testDB)
-		_, err := db.Exec(ctx, "DELETE FROM user_identities WHERE user_id = ANY($1)", []uuid.UUID{r.first, r.second})
+		_, err := db.Exec(ctx, "DELETE FROM user_identities WHERE user_id = ANY($1) OR (issuer = $2 AND subject = $3)",
+			[]uuid.UUID{r.first, r.second}, r.issuer, r.subject)
 		require.NoError(t, err)
 		_, err = db.Exec(ctx, "DELETE FROM users WHERE id = ANY($1)", []uuid.UUID{r.first, r.second})
 		require.NoError(t, err)

@@ -337,28 +337,40 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 
 				return entity
 			}
-			first := edit("先の更新", newImage(t, "update_race_first", "products/first.png", 1))
+			firstImage := newImage(t, "update_race_first", "products/first.png", 1)
+			first := edit("先の更新", firstImage)
 			second := edit("後の更新", newImage(t, "update_race_second", "products/second.png", 2))
 			txManager := driver.NewTransactionManager(
-				testDB, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+				testDB,
+				config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 })),
+				logging.NewTestLogger(t),
+				system.NewSleeper(),
 			)
 
 			var (
 				updated   = make(chan struct{})
 				secondPID = make(chan int, 1)
 				secondEnd = make(chan struct{})
-				secondErr error
+
+				updateErr, readErr error
+				name, images       string
+				version            int
 			)
 			signalUpdated := sync.OnceFunc(func() { close(updated) })
 			go func() {
 				defer close(secondEnd)
 				<-updated
-				secondErr = txManager.Do(ctx, func(txCtx context.Context) error {
-					if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); err != nil {
+				readErr = txManager.Do(ctx, func(txCtx context.Context) error {
+					db := driver.New(txCtx, testDB)
+					if err := testkit.SendBackendPID(txCtx, db, secondPID); err != nil {
 						return err
 					}
-					_, err := repo.Update(txCtx, second)
-					return err
+					_, updateErr = repo.Update(txCtx, second)
+					// 書いてからエラーを返しても見つけられるよう、同じ tx の中で読む。
+					return db.QueryRow(txCtx,
+						"SELECT p.name, p.lock_version, (SELECT JSONB_AGG(to_jsonb(i) - '{created_at,updated_at}'::text[]) "+
+							"FROM product_images AS i WHERE i.product_id = p.id)::text FROM products AS p WHERE p.id = $1", id,
+					).Scan(&name, &version, &images)
 				})
 			}()
 			firstErr := txManager.Do(ctx, func(txCtx context.Context) error {
@@ -372,13 +384,17 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 			<-secondEnd
 
 			require.NoError(t, firstErr)
-			require.ErrorIs(t, secondErr, domainproduct.ErrVersionConflict)
-			stored, err := repo.FindByID(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, "先の更新", stored.Name())
-			assert.Equal(t, 2, stored.Version())
-			require.Len(t, stored.Images(), 1)
-			assert.Equal(t, "products/first.png", stored.Images()[0].ImagePath())
+			require.ErrorIs(t, updateErr, domainproduct.ErrVersionConflict)
+			require.NoError(t, readErr)
+			assert.Equal(t, "先の更新", name)
+			assert.Equal(t, 2, version)
+			assert.JSONEq(t, `[{
+				"id": "`+firstImage.ID().String()+`",
+				"product_id": "cccccccc-0000-4000-8006-000000000001",
+				"image_path": "products/first.png",
+				"display_sort": 1,
+				"deleted_at": null
+			}]`, images)
 		})
 	})
 }

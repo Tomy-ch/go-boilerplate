@@ -24,6 +24,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1975,7 +1976,7 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
-		t.Run("画像の表示順が衝突すると、商品の行を書いた後でもErrConflictを返す", func(t *testing.T) {
+		t.Run("画像の表示順が衝突するとErrConflictを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -1994,7 +1995,9 @@ func Test_repository_Update(t *testing.T) {
 				version, err := repo.Update(ctx, entity)
 
 				require.ErrorIs(t, err, apperror.ErrConflict)
-				require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "product_images_product_id_display_sort_unique", pgErr.ConstraintName)
 				assert.Equal(t, 0, version)
 			})
 		})

@@ -143,6 +143,9 @@ func Test_registrar_Register(t *testing.T) {
 				err = reg.Register(ctx, userID, issuer, "user-registrar-subject-2")
 
 				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "user_identities_user_id_issuer_unique", pgErr.ConstraintName)
 			})
 		})
 
