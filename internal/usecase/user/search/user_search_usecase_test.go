@@ -285,7 +285,6 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			p, err := paging.NewPageFrom1Based(&page, &perPage)
 			require.NoError(t, err)
 
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
 			u := &usecase{
 				tracer:     lt,
 				authorizer: newDenyAuthorizer(ctrl),
