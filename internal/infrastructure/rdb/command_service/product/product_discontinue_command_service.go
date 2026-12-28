@@ -36,7 +36,8 @@ func New(
 	}
 }
 
-// IssueDiscontinuationCoupons は、対象商品の明細を持つカートの所有者へクーポンを一括発行します。
+// IssueDiscontinuationCoupons は、廃番の影響を受ける利用者へクーポンを一括発行します。
+// 対象の条件と件数の意味は [command.CommandService] を参照。
 //
 // 分割の正当性・往復回数・行構築の契約は docs/spec/usecase/coupon.md の Command Service と
 // ADR-0034 (commandservice-atomicity-criterion) の Worked instances を参照。

@@ -2,7 +2,6 @@ package product
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +28,8 @@ const (
 	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
+
+const insertCartItemSQL = "INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)"
 
 // committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
 type committedRow struct {
@@ -97,9 +98,19 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targ
 	require.NoError(t, failures)
 }
 
-// commitRecipientCart は、対象商品と、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// commitDiscontinuedProduct は、廃番対象となる商品をコミットし、テストの終わりに消します。
 // 呼び出し側が先に testkit.HoldSuiteSerialization を呼んでおきます。
-func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, productID, userID, cartID uuid.UUID) {
+func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		deleteCommittedRows(ctx, t, db, []committedRow{{"DELETE FROM products WHERE id = $1", id}})
+	})
+	insertDiscontinuedProduct(ctx, t, db, id)
+}
+
+// commitRecipientCart は、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// 明細が参照する商品より先に消えるよう、commitDiscontinuedProduct の後に呼びます。
+func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, userID, cartID uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
 		deleteCommittedRows(ctx, t, db, []committedRow{
@@ -107,10 +118,8 @@ func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, prod
 			{"DELETE FROM cart_items WHERE cart_id = $1", cartID},
 			{"DELETE FROM carts WHERE id = $1", cartID},
 			{"DELETE FROM users WHERE id = $1", userID},
-			{"DELETE FROM products WHERE id = $1", productID},
 		})
 	})
-	insertDiscontinuedProduct(ctx, t, db, productID)
 	insertRecipientUser(ctx, t, db, userID, false)
 	_, err := db.Exec(ctx,
 		"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 day')", cartID, userID)
@@ -120,10 +129,7 @@ func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, prod
 // insertCartItem は、既にあるカートへ対象商品の明細を 1 件挿入します。
 func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)",
-		uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID,
-	)
+	_, err := db.Exec(ctx, insertCartItemSQL, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID)
 	require.NoError(t, err)
 }
 
@@ -445,29 +451,45 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			defer cancel()
 
 			productID := uuidtestkit.NewTestFromSalt(t, "cs_race_product")
-			userID := uuidtestkit.NewTestFromSalt(t, "cs_race_user")
-			cartID := uuidtestkit.NewTestFromSalt(t, "cs_race_cart")
-			commitRecipientCart(ctx, t, testDB, productID, userID, cartID)
+			first := uuidtestkit.NewTestFromSalt(t, "cs_race_user_first")
+			late := uuidtestkit.NewTestFromSalt(t, "cs_race_user_late")
+			firstCart := uuidtestkit.NewTestFromSalt(t, "cs_race_cart_first")
+			lateCart := uuidtestkit.NewTestFromSalt(t, "cs_race_cart_late")
+			lateItem := uuidtestkit.NewTestFromSalt(t, "cs_race_item_late")
+			commitDiscontinuedProduct(ctx, t, testDB, productID)
+			commitRecipientCart(ctx, t, testDB, first, firstCart)
+			commitRecipientCart(ctx, t, testDB, late, lateCart)
+			insertCartItem(ctx, t, testDB, firstCart, productID)
 			params := newIssueParams(t, productID)
-			addItem := sync.OnceFunc(func() { insertCartItem(ctx, t, testDB, cartID, productID) })
-			var queries []testkit.ObservedQuery
+			var (
+				queries []testkit.ObservedQuery
+				addErr  error
+			)
 			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
 				queries = append(queries, q)
-				addItem()
+				if len(queries) == 1 {
+					// ここで試験を止めると接続が返らず、後片付けが終わらない。
+					_, addErr = testDB.Exec(ctx, insertCartItemSQL, lateItem, lateCart, productID)
+				}
 			})
 			racing := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
 			got, err := racing.IssueDiscontinuationCoupons(ctx, params)
+			require.NoError(t, addErr)
 			require.NoError(t, err)
-			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{
+				AffectedCartCount: 1, AffectedUserCount: 1, IssuedCouponCount: 1,
+			}, got)
 			assert.Equal(t, []testkit.ObservedQuery{
 				{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+				{Name: "coupon.insert_all", Status: "success"},
 			}, queries)
 
 			reread, err := svc.IssueDiscontinuationCoupons(ctx, params)
 			require.NoError(t, err)
-			assert.Equal(t, int64(1), reread.AffectedCartCount)
-			assert.Equal(t, int64(1), reread.IssuedCouponCount)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{
+				AffectedCartCount: 2, AffectedUserCount: 2, IssuedCouponCount: 2,
+			}, reread)
 		})
 	})
 
@@ -497,7 +519,8 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			productID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_product")
 			userID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_user")
 			cartID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_cart")
-			commitRecipientCart(setupCtx, t, testDB, productID, userID, cartID)
+			commitDiscontinuedProduct(setupCtx, t, testDB, productID)
+			commitRecipientCart(setupCtx, t, testDB, userID, cartID)
 			insertCartItem(setupCtx, t, testDB, cartID, productID)
 
 			ctx, cancel := context.WithCancel(setupCtx)
