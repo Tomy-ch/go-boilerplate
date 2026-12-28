@@ -1923,6 +1923,29 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("廃番日時の無い商品で更新すると廃番日時をNULLにし、公開日時を書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := uuidtestkit.NewTestFromSalt(t, "update_clear_discontinued_id")
+				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-UNDISC", nil, 1999, statusInStock, categoryElectronics, nil)
+				_, err := drv.Exec(ctx, "UPDATE products SET discontinued_at = $2 WHERE id = $1", id, base)
+				require.NoError(t, err)
+				attrs := distinctAttributes(t)
+				publishedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
+				attrs.PublishedAt = &publishedAt
+				attrs.DiscontinuedAt = nil
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				_, err = repo.Update(ctx, entity)
+
+				require.NoError(t, err)
+				assertPublication(ctx, t, drv, id, &publishedAt, nil)
+			})
+		})
+
 		t.Run("画像もエンティティが保持する集合へ一致する", func(t *testing.T) {
 			t.Parallel()
 

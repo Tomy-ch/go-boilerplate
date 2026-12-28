@@ -2,6 +2,7 @@ package purchase
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
@@ -92,6 +94,29 @@ func newPurchaseToCreate(t *testing.T, code string, productID uuid.UUID, stock i
 		mustParse(t, seedUserID),
 		[]domainpurchase.DetailInput{{ID: detailID, ProductID: productID, Quantity: 2}},
 		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, price, stock, false)},
+	)
+	require.NoError(t, err)
+
+	return entity
+}
+
+// newPurchaseWithManyDetails は、商品を count 件挿入し、それぞれを 1 件の明細に持つ購入集約を組み立てます。
+func newPurchaseWithManyDetails(ctx context.Context, t *testing.T, db driver.DBTX, count int) *domainpurchase.Purchase {
+	t.Helper()
+
+	inputs := make([]domainpurchase.DetailInput, count)
+	locked := make([]domainpurchase.LockedProduct, count)
+	for i := range count {
+		productID := mustParse(t, fmt.Sprintf("f6000000-0000-4000-8000-%012d", i))
+		insertProductRow(ctx, t, db, productID, fmt.Sprintf("purchase-create-many-%d", i), i+1)
+		detailID := mustParse(t, fmt.Sprintf("f7000000-0000-4000-8000-%012d", i))
+		price, err := money.NewPrice(decimaltestkit.MustParse(t, fmt.Sprintf("%d.25", i+1)))
+		require.NoError(t, err)
+		inputs[i] = domainpurchase.DetailInput{ID: detailID, ProductID: productID, Quantity: i%9 + 1}
+		locked[i] = domainpurchase.NewLockedProduct(productID, price, 9, false)
+	}
+	entity, err := domainpurchase.New(
+		mustParse(t, "f8000000-0000-4000-8000-000000000001"), "create-many", mustParse(t, seedUserID), inputs, locked,
 	)
 	require.NoError(t, err)
 
@@ -199,28 +224,20 @@ func Test_repository_Create(t *testing.T) {
 
 			testkit.HoldSuiteSerialization(t, testDB)
 
-			// 2 件目は、存在しない商品の外部キー違反で失敗する。
-			existing, missing := mustParse(t, shippableProductIDs[0]), mustParse(t, "f4000000-0000-4000-8000-0000000000ff")
-			purchaseID := mustParse(t, "ea000000-0000-4000-8000-000000000001")
-			price, err := money.NewPrice(decimaltestkit.MustParse(t, "8"))
-			require.NoError(t, err)
-			entity, err := domainpurchase.New(
-				purchaseID, "create-half", mustParse(t, seedUserID),
-				[]domainpurchase.DetailInput{
-					{ID: mustParse(t, "eb000000-0000-4000-8000-000000000001"), ProductID: existing, Quantity: 1},
-					{ID: mustParse(t, "eb000000-0000-4000-8000-000000000002"), ProductID: missing, Quantity: 1},
-				},
-				[]domainpurchase.LockedProduct{
-					domainpurchase.NewLockedProduct(existing, price, 9, false), domainpurchase.NewLockedProduct(missing, price, 9, false),
-				},
-			)
-			require.NoError(t, err)
-
+			var purchaseID uuid.UUID
 			var queries []testkit.ObservedQuery
 			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
 
-			err = newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				entity := newPurchaseWithManyDetails(ctx, t, drv, 1001)
+				purchaseID = entity.ID()
+				// 明細の 2 つ目の INSERT だけを、外部キー違反で失敗させる。
+				_, derr := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", entity.Details()[1000].ProductID())
+				require.NoError(t, derr)
+				queries = nil
+
 				if cerr := observedRepo.Create(ctx, entity); cerr != nil {
 					return cerr
 				}
@@ -230,8 +247,8 @@ func Test_repository_Create(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Equal(t, []testkit.ObservedQuery{
 				{Name: "purchase.create", Status: "success"},
-				{Name: "purchase.create_detail", Status: "success"},
-				{Name: "purchase.create_detail", Status: "error", ErrorClass: "constraint"},
+				{Name: "purchase.create_details", Status: "success"},
+				{Name: "purchase.create_details", Status: "error", ErrorClass: "constraint"},
 			}, queries)
 			drv := driver.New(t.Context(), testDB)
 			assert.Zero(t, countRows(t.Context(), t, drv, "SELECT COUNT(*) FROM purchases WHERE id = $1", purchaseID))
@@ -325,6 +342,48 @@ func Test_repository_insertDetails(t *testing.T) {
 				assert.True(t, now.Equal(createdAt))
 				assert.True(t, now.Equal(updatedAt))
 			})
+		})
+
+		t.Run("明細を1000件ごとに1つの文で登録し、明細が無ければ文を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			counter := pgcount.Start(t)
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) }, counter.Route)
+			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
+
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				drv := driver.New(ctx, observed)
+				entity := newPurchaseWithManyDetails(ctx, t, drv, 2001)
+				insertPurchaseOnly(ctx, t, drv, entity)
+				queries = nil
+				counter.Reset()
+
+				require.NoError(t, observedRepo.insertDetails(ctx, &domainpurchase.Purchase{}))
+				assert.Empty(t, queries)
+				require.NoError(t, observedRepo.insertDetails(ctx, entity))
+
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "purchase.create_details", Status: "success"},
+					{Name: "purchase.create_details", Status: "success"},
+					{Name: "purchase.create_details", Status: "success"},
+				}, queries)
+				assert.Equal(t, []int{5000, 5000, 5}, counter.Snapshot().Binds)
+				got, err := observedRepo.findDetails(ctx, entity.ID())
+				require.NoError(t, err)
+				require.Len(t, got, 2001)
+				for i, want := range entity.Details() {
+					assert.Equal(t, want.ID(), got[i].ID())
+					assert.Equal(t, want.ProductID(), got[i].ProductID())
+					assert.Equal(t, want.Quantity(), got[i].Quantity())
+					assert.Equal(t, want.UnitPrice().Decimal().String(), got[i].UnitPrice().Decimal().String())
+				}
+				return errRollbackTx
+			})
+
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 	})
 

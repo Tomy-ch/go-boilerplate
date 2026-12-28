@@ -4,9 +4,3 @@
   owner: product
   purpose: 総数と公開中の数を、同じ時点で数える。DAO は FILTER を書けず、2 文に分けると数が食い違う
   test: Test_repository_Count
-- name: product.update
-  sql: updateProductSQL
-  function: repository.Update
-  owner: product
-  purpose: NULL にできる 4 列を、値の有無を問わず書く。DAO の代入は NULL を渡す形を許さない
-  test: Test_repository_Update
