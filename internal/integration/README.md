@@ -22,6 +22,10 @@ One purchase test also departs from *Mock Usecase* below: it runs the real check
 exchange-rate gateway against a local HTTP server, while the purchase usecase stays mocked, because
 whether a failure that checkout absorbs still reaches the outbound HTTP metrics shows only when these
 run together.
+
+One inquiry test departs in the same way: it runs the real inquiry usecase over a substituted
+repository, because whether a row updated between two page requests is still returned shows only
+across several requests.
 <!-- sample-api:end -->
 
 ## Test Strategy
