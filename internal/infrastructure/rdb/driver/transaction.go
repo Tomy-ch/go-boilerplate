@@ -227,7 +227,8 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 	if pgconn.SafeToRetry(err) {
 		return timeoutCause(txCtx, err)
 	}
-	return xerrors.Join(apperror.ErrOutcomeUnknown, timeoutCause(txCtx, err))
+	// 期限切れには直さない。HTTP の timeout ミドルウェアが、期限切れを含むエラーに ErrUnavailable を足すため。
+	return xerrors.Join(apperror.ErrOutcomeUnknown, err)
 }
 
 // rollback はロールバックし、失敗時に fields を併記してログを残します。

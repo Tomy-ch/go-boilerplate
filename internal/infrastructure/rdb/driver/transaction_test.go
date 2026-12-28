@@ -594,7 +594,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			assert.Equal(t, 1, attempts)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
 			requireHeld(t, held)
 			assert.Less(t, time.Since(began), defaultCommitTimeout)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
