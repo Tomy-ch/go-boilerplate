@@ -26,9 +26,8 @@ func IsIgnorable(err error) bool {
 // Read は lockfile を、参照から固定した値への対応として読みます。entry は 1 行の代入に当たり、
 // 1 つ目の組がキー、2 つ目の組が値です。resolve は、直し方としてエラーに載せるコマンドです。
 //
-// 空行とコメント行以外で代入として解釈できない行、および既出キーの再定義はエラーにします。読み飛ばしや
-// 後勝ちの上書きは、そのエントリが「存在しない」あるいは「行順で決まる」状態を警告なく作り、lockfile が
-// SSOT として機能しなくなります。
+// 空行とコメント行以外で代入として解釈できない行、および既出キーの再定義は、読み飛ばしや後勝ちにせず
+// エラーにします。
 func Read(path string, entry *regexp.Regexp, resolve string) (map[string]string, error) {
 	f, err := os.Open(path) //nolint:gosec // path is constructed from cwd + literal filename
 	if err != nil {

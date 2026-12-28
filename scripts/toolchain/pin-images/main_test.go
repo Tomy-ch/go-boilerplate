@@ -952,7 +952,6 @@ func Test_readLock(t *testing.T) {
 	})
 }
 
-// writeLockFile は body を lockfile として一時ディレクトリへ書き出し、そのパスを返す。
 func writeLockFile(t *testing.T, body string) string {
 	t.Helper()
 
