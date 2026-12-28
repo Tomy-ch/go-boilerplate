@@ -1569,6 +1569,9 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				// 対象の行が無いと、実行計画によっては上限が評価されない。
+				insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
+
 				deleted, err := repo.DeleteExpired(ctx, baseTime, -1)
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
