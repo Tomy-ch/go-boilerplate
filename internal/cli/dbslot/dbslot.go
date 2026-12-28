@@ -49,6 +49,9 @@ type Config struct {
 	PprofBase     int    // PPROF_HOST_PORT のベース
 	APPEnv        string // 実行環境ラベル（deploy 系ガードに使用）
 
+	// DefaultRegistries は、GOBP_DB_POOL_DIR を設定しない checkout が使い得る台帳の置き場所です。
+	DefaultRegistries []string
+
 	Realtime RealtimeBase // Realtime Delivery の資源名の基底（LoadRealtimeBase が埋め込み env から読む）
 }
 
@@ -102,6 +105,10 @@ func (p *Pool) Acquire(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+
+	if err := p.requireRegistry(ctx); err != nil {
+		return err
+	}
 
 	lease, err := p.leaseSlot(ctx)
 	if err != nil {

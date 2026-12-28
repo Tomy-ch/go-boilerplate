@@ -44,6 +44,8 @@ func newDBSlotCommand() *cobra.Command {
 		newDBSlotInfraFlagCommand(),
 		newDBSlotWithSchemaGenCommand(),
 		newDBSlotRequireSchemaGenCommand(),
+		newDBSlotSubCommand("move-registry", "共有 DB が受け付けるリースレジストリを、この checkout のものに替えます。",
+			func(ctx context.Context, p *dbslot.Pool) error { return p.MoveRegistry(ctx) }),
 	)
 	return cmd
 }
@@ -321,6 +323,8 @@ func slotConfig(root string) (dbslot.Config, error) {
 		DlvBase:       envInt("GOBP_DLV_POOL_BASE", defaultPoolDlvBasePort),
 		PprofBase:     envInt("GOBP_PPROF_POOL_BASE", defaultPoolPprofBasePort),
 		APPEnv:        os.Getenv("APP_ENV"),
+
+		DefaultRegistries: defaultPoolDirs(),
 	}
 
 	base, err := dbslot.LoadRealtimeBase()
@@ -337,12 +341,20 @@ func poolDir() string {
 	if v := os.Getenv("GOBP_DB_POOL_DIR"); v != "" {
 		return v
 	}
-	cache := os.Getenv("XDG_CACHE_HOME")
-	if cache == "" {
-		home, _ := os.UserHomeDir()
-		cache = home + "/.cache"
+
+	return defaultPoolDirs()[0]
+}
+
+// defaultPoolDirs は、GOBP_DB_POOL_DIR を設定しないときの置き場所を、いまの環境で使うものから順に返します。
+// XDG_CACHE_HOME の有無は端末ごとに違い得るので、使わない側も返します。
+func defaultPoolDirs() []string {
+	home, _ := os.UserHomeDir()
+	fallback := home + "/.cache/gobp-db-pool"
+	if cache := os.Getenv("XDG_CACHE_HOME"); cache != "" {
+		return []string{cache + "/gobp-db-pool", fallback}
 	}
-	return cache + "/gobp-db-pool"
+
+	return []string{fallback}
 }
 
 func envStr(key, def string) string {

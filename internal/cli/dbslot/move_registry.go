@@ -1,0 +1,160 @@
+package dbslot
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+var (
+	// errOtherRegistry は、PostgreSQL に別の台帳が記録されている場合のエラーです。
+	errOtherRegistry = xerrors.New("this PostgreSQL instance is recorded under another lease registry")
+	// errDefaultRegistryInUse は、既定でない台帳を最初に記録しようとしたとき、既定の台帳にリースが在る場合のエラーです。
+	errDefaultRegistryInUse = xerrors.New("the default lease registry still holds leases, so another one cannot be recorded")
+	// errRegistryNotEmpty は、記録済みの台帳にリースが残っている場合のエラーです。
+	errRegistryNotEmpty = xerrors.New("the recorded lease registry still holds leases")
+	// errRegistryChanged は、台帳を移す間に、記録が替わった場合のエラーです。
+	errRegistryChanged = xerrors.New("the recorded lease registry changed in the meantime; run the same command again")
+)
+
+// MoveRegistry は、PostgreSQL が受け付ける台帳の記録を、この checkout の台帳に替えます。
+// 記録済みの台帳にリースが 1 つでも在れば、期限切れでも替えずにエラーを返します。
+// 記録済みの台帳のフォルダが無ければ、リースを確かめられなかったことを表示して替えます。
+func (p *Pool) MoveRegistry(ctx context.Context) error {
+	if err := p.ensureLocalEnv(); err != nil {
+		return err
+	}
+	if err := p.reg.EnsureDir(); err != nil {
+		return err
+	}
+	own, err := p.reg.Location()
+	if err != nil {
+		return err
+	}
+	if err := p.comp.UpSharedDB(ctx, p.cfg.SharedProject); err != nil {
+		return err
+	}
+
+	recorded, err := p.recordedRegistry(ctx, own)
+	if err != nil {
+		return err
+	}
+	if sameDir(recorded, own) {
+		p.logf("this PostgreSQL instance is recorded under %s; nothing to move", recorded)
+
+		return nil
+	}
+
+	return p.replaceRegistry(ctx, recorded, own)
+}
+
+// requireRegistry は、この checkout の台帳が、PostgreSQL の受け付ける台帳であることを確かめます。
+func (p *Pool) requireRegistry(ctx context.Context) error {
+	own, err := p.reg.Location()
+	if err != nil {
+		return err
+	}
+	recorded, err := p.recordedRegistry(ctx, own)
+	if err != nil {
+		return err
+	}
+	if !sameDir(recorded, own) {
+		return xerrors.Wrap(errOtherRegistry, fmt.Sprintf(
+			"recorded %q, this checkout uses %q; set GOBP_DB_POOL_DIR to the recorded one, "+
+				"or free every slot and run `go run ./cmd/ db-slot move-registry`",
+			recorded, own,
+		))
+	}
+
+	return nil
+}
+
+// recordedRegistry は、記録済みの台帳を返します。記録が無ければ own を記録し、その結果を返します。
+func (p *Pool) recordedRegistry(ctx context.Context, own string) (string, error) {
+	recorded, err := p.admin.RecordedRegistry(ctx)
+	if err != nil || recorded != "" {
+		return recorded, err
+	}
+
+	for _, dir := range p.cfg.DefaultRegistries {
+		if sameDir(dir, own) {
+			continue
+		}
+		leases, err := p.reg.at(dir).Leases()
+		if err != nil {
+			return "", err
+		}
+		if len(leases) > 0 {
+			return "", xerrors.Wrap(errDefaultRegistryInUse, describeLeases(p.reg.at(dir), leases))
+		}
+	}
+
+	return p.admin.RecordRegistry(ctx, own)
+}
+
+func (p *Pool) replaceRegistry(ctx context.Context, from, to string) error {
+	_, err := os.Lstat(from)
+	missing := xerrors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return xerrors.Wrap(err, "failed to inspect the recorded lease registry")
+	}
+
+	// 記録済みの台帳で取得している途中の checkout と重ならないよう、フォルダが無くても作ってロックを取る。
+	old := p.reg.at(from)
+	if err := old.EnsureDir(); err != nil {
+		return err
+	}
+	p.logf("moving the registry from %s to %s (waits while another checkout uses the pool)", from, to)
+	unlock, err := old.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	leases, err := old.Leases()
+	if err != nil {
+		return err
+	}
+	if len(leases) > 0 {
+		return xerrors.Wrap(errRegistryNotEmpty, describeLeases(old, leases))
+	}
+	if missing {
+		p.logf("%s does not exist, so its leases cannot be checked", from)
+	}
+
+	replaced, err := p.admin.ReplaceRegistry(ctx, from, to)
+	if err != nil {
+		return err
+	}
+	if !replaced {
+		return xerrors.Wrap(errRegistryChanged, from)
+	}
+	if missing {
+		p.logf("moved the registry to %s WITHOUT checking the leases of %s", to, from)
+
+		return nil
+	}
+	p.logf("moved the registry to %s", to)
+
+	return nil
+}
+
+// describeLeases は、残っているリースと、それを片付ける方法を返します。
+func describeLeases(reg *Registry, leases []Meta) string {
+	var msg strings.Builder
+	for _, m := range leases {
+		owner := m.Owner
+		if owner == "" {
+			owner = "unknown"
+		}
+		_, _ = fmt.Fprintf(&msg, "slot %d held by %s (%s); ", m.Slot, owner, reg.lockDir(m.Slot))
+	}
+	_, _ = fmt.Fprintf(&msg, "run `make slot-free` with GOBP_DB_POOL_DIR=%s in each of those checkouts, "+
+		"or delete the lease directory when its checkout no longer exists", reg.dir)
+
+	return msg.String()
+}

@@ -50,6 +50,8 @@ func newMockPool(t *testing.T, root, appEnv string) (*Pool, *mock_dbslot.MockDBA
 		APIBasePort: 8080, MockAuthBase: 4000, DlvBase: 2345, PprofBase: 6060,
 		APPEnv: appEnv,
 	}
+	admin.EXPECT().RecordedRegistry(gomock.Any()).Return(reg.dir, nil).AnyTimes()
+
 	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), admin, comp, cfg, io.Discard, io.Discard), admin, comp
 }
 
@@ -310,6 +312,33 @@ func TestPool_Acquire(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("別の台帳が記録されていれば、空きが在っても、リースもせず DB にも触れずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			// 空きの確認と DB の作成の期待を登録していないので、どちらかに進めば失敗する。
+			pool, _, comp, _ := newRecordingPool(t, realTempDir(t), realTempDir(t))
+			comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errOtherRegistry)
+
+			assert.False(t, pool.reg.Exists(1))
+			assert.NoFileExists(t, pool.slotFilePath())
+			requireScanUnlocked(t, pool.reg)
+		})
+
+		t.Run("別の台帳が記録されていれば、保持中のスロットの DB も作り直さずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			pool, _, comp, _ := newRecordingPool(t, realTempDir(t), realTempDir(t))
+			leaseAt(t, pool.reg.dir, pool.cfg.Root, 1, time.Unix(1_000_000, 0))
+			writeSlot(t, pool.cfg.Root, "SLOT=1\n")
+			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+
+			require.ErrorIs(t, pool.Acquire(context.Background()), errOtherRegistry)
+
+			assert.True(t, pool.leasedToSelf(1))
+		})
 
 		t.Run("deploy 系 env（prd）では実行を拒否する", func(t *testing.T) {
 			t.Parallel()

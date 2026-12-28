@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -14,8 +16,35 @@ import (
 )
 
 // 共有 DB（localhost:5432）へ実接続する。
+// 台帳の記録は、在り得ないデータベースへ向ける。本物に使い捨ての台帳を記録すると、全 checkout がスロットを取れなくなる。
 func testAdmin() *PgxAdmin {
-	return NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", "postgres")
+	a := NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", "postgres")
+	a.registryDB = "dbslot_it_use_test_registry_admin"
+
+	return a
+}
+
+// testRegistryAdmin は、台帳の記録を、この試験だけの空のデータベースに置く PgxAdmin を返します。
+func testRegistryAdmin(t *testing.T, purpose string) *PgxAdmin {
+	t.Helper()
+
+	a := testAdmin()
+	a.registryDB = testDBName(t, "registry_"+purpose)
+	requireNotRealRegistry(t, a)
+	dropTestDB(t, a, a.registryDB)
+	t.Cleanup(func() { dropTestDB(t, a, a.registryDB) })
+	require.NoError(t, a.EnsureDatabase(context.Background(), a.registryDB))
+
+	return a
+}
+
+// requireNotRealRegistry は、a の記録の置き場所が、本物でも、試験の消してはならないデータベースでもないことを求めます。
+func requireNotRealRegistry(t *testing.T, a *PgxAdmin) {
+	t.Helper()
+
+	require.NotEqual(t, "postgres", a.registryDB)
+	require.NotEqual(t, registryDB, a.registryDB)
+	require.True(t, strings.HasPrefix(a.registryDB, "dbslot_it_"), a.registryDB)
 }
 
 // testDBName は、checkout ごとに違うデータベース名を返します。
@@ -237,6 +266,160 @@ func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // 実 DB 状態を作って検証するため並列化不可
+func TestPgxAdmin_RecordedRegistry(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("表が無ければ空を返し、表を作らない", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "read")
+
+			got, err := a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+
+			conn, err := a.connect(ctx, a.registryDB)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close(ctx) }()
+			var tables int
+			require.NoError(t, conn.QueryRow(ctx,
+				"SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables))
+			assert.Zero(t, tables)
+		})
+
+		t.Run("行が無ければ空を返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "empty")
+			_, err := a.RecordRegistry(ctx, "/pool/a")
+			require.NoError(t, err)
+			conn, err := a.connect(ctx, a.registryDB)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close(ctx) }()
+			_, err = conn.Exec(ctx, "DELETE FROM public.gobp_db_slot_registry")
+			require.NoError(t, err)
+
+			got, err := a.RecordedRegistry(ctx)
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("接続不能なら、空ではなくエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").RecordedRegistry(ctx)
+			require.Error(t, err)
+		})
+	})
+}
+
+//nolint:paralleltest // 実 DB 状態を作って検証するため並列化不可
+func TestPgxAdmin_RecordRegistry(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("最初の 1 回だけを記録し、後の記録には先のものを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "record")
+
+			first, err := a.RecordRegistry(ctx, "/pool/a")
+			require.NoError(t, err)
+			second, err := a.RecordRegistry(ctx, "/pool/b")
+			require.NoError(t, err)
+			read, err := a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{"/pool/a", "/pool/a", "/pool/a"}, []string{first, second, read})
+		})
+
+		t.Run("maintenance DB が違っても、同じ記録を見る", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "maint")
+			_, err := a.RecordRegistry(ctx, "/pool/a")
+			require.NoError(t, err)
+			other := *a
+			other.maintenanceDB = "template1"
+
+			got, err := other.RecordedRegistry(ctx)
+
+			require.NoError(t, err)
+			assert.Equal(t, "/pool/a", got)
+		})
+
+		t.Run("表の無い状態から同時に記録しても、どれも失敗せず、同じ 1 つを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "race")
+			const writers = 8
+			got := make([]string, writers)
+			errs := make([]error, writers)
+
+			var wg sync.WaitGroup
+			for i := range writers {
+				wg.Go(func() { got[i], errs[i] = a.RecordRegistry(ctx, fmt.Sprintf("/pool/%d", i)) })
+			}
+			wg.Wait()
+
+			for i := range writers {
+				require.NoError(t, errs[i])
+				assert.Equal(t, got[0], got[i])
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("空の置き場所は、記録が無い状態と区別できないため拒否する", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "blank")
+
+			_, err := a.RecordRegistry(ctx, "")
+			require.Error(t, err)
+
+			got, err := a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").RecordRegistry(ctx, "/pool/a")
+			require.Error(t, err)
+		})
+	})
+}
+
+//nolint:paralleltest // 実 DB 状態を作って検証するため並列化不可
+func TestPgxAdmin_ReplaceRegistry(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("記録が一致するときだけ替える", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			a := testRegistryAdmin(t, "replace")
+			_, err := a.RecordRegistry(ctx, "/pool/a")
+			require.NoError(t, err)
+
+			replaced, err := a.ReplaceRegistry(ctx, "/pool/other", "/pool/b")
+			require.NoError(t, err)
+			assert.False(t, replaced)
+			got, err := a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, "/pool/a", got)
+
+			replaced, err = a.ReplaceRegistry(ctx, "/pool/a", "/pool/b")
+			require.NoError(t, err)
+			assert.True(t, replaced)
+			got, err = a.RecordedRegistry(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, "/pool/b", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+		t.Run("表が無ければエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			_, err := testRegistryAdmin(t, "notable").ReplaceRegistry(ctx, "/pool/a", "/pool/b")
+			require.Error(t, err)
+		})
+
+		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
+			_, err := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres").ReplaceRegistry(ctx, "/pool/a", "/pool/b")
+			require.Error(t, err)
+		})
+	})
+}
+
 func TestNewPgxAdmin(t *testing.T) {
 	t.Parallel()
 
@@ -248,10 +431,16 @@ func TestNewPgxAdmin(t *testing.T) {
 
 			expected := &PgxAdmin{
 				host: "db.example", port: 5433,
-				user: "admin", password: "secret", maintenanceDB: "postgres",
+				user: "admin", password: "secret", maintenanceDB: "postgres", registryDB: "postgres",
 			}
 
 			assert.Equal(t, expected, NewPgxAdmin("db.example", 5433, "admin", "secret", "postgres"))
+		})
+
+		t.Run("maintenance DB を変えても、台帳の記録は postgres に置く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "postgres", NewPgxAdmin("db.example", 5433, "admin", "secret", "maint").registryDB)
 		})
 	})
 }

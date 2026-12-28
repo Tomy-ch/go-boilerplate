@@ -106,6 +106,7 @@ func Test_newDBSlotCommand(t *testing.T) {
 			requireAccepted(t, "infra-flag")
 			requireAccepted(t, "with-schema-gen", "--", "make", "gen-query-locked")
 			requireAccepted(t, "require-schema-gen")
+			requireAccepted(t, "move-registry")
 			requireAccepted(t, "require-owner")
 			requireAccepted(t, "require-owner", "--db", "wt3_local")
 			requireAccepted(t, "require-owner", "--db", "wt3_local", "--role", "local")
@@ -302,6 +303,52 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 			require.ErrorContains(t, executeQuietly(t, newDBSlotAcquireCommand()), "a schema generation is running")
 
 			assert.NoFileExists(t, calls)
+		})
+	})
+}
+
+func Test_defaultPoolDirs(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("XDG_CACHE_HOME が無ければ、ホームの .cache だけを返す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "")
+
+			assert.Equal(t, []string{"/home-dir/.cache/gobp-db-pool"}, defaultPoolDirs())
+		})
+
+		t.Run("XDG_CACHE_HOME が在れば、それを先に、ホームの .cache も返す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "/xdg")
+
+			assert.Equal(t, []string{"/xdg/gobp-db-pool", "/home-dir/.cache/gobp-db-pool"}, defaultPoolDirs())
+		})
+	})
+}
+
+func Test_poolDir(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("GOBP_DB_POOL_DIR が在ればそれを、無ければ既定の先頭を返す", func(t *testing.T) {
+			t.Setenv("XDG_CACHE_HOME", "/xdg")
+			t.Setenv("GOBP_DB_POOL_DIR", "/custom")
+			assert.Equal(t, "/custom", poolDir())
+
+			t.Setenv("GOBP_DB_POOL_DIR", "")
+			assert.Equal(t, "/xdg/gobp-db-pool", poolDir())
+		})
+	})
+}
+
+func Test_slotConfig(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("台帳を分けていても、既定の台帳の場所を渡す", func(t *testing.T) {
+			t.Setenv("HOME", "/home-dir")
+			t.Setenv("XDG_CACHE_HOME", "")
+			t.Setenv("GOBP_DB_POOL_DIR", "/custom")
+
+			cfg, err := slotConfig("/w/self")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"/home-dir/.cache/gobp-db-pool"}, cfg.DefaultRegistries)
 		})
 	})
 }
