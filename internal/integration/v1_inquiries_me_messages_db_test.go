@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zaptest/observer"
 
 	"go-boilerplate/internal/config"
 	messages "go-boilerplate/internal/controller/handler/v1/inquiries/me/messages"
@@ -61,7 +61,7 @@ type postingEnv struct {
 	body    string
 	// reader は、投稿の処理とは別の接続です。
 	reader     driver.DatabaseDriver
-	logs       *observer.ObservedLogs
+	logs       func() string
 	statements *[]rdbtestkit.StatementRecord
 	emit       *faultyEmit
 	store      *faultyStore
@@ -88,6 +88,14 @@ type faultyStore struct {
 
 type postedRows struct {
 	inquiries, messages, sequences, outbox, keys int
+}
+
+type storedView struct {
+	ID        string    `json:"id"`
+	InquiryID string    `json:"inquiryId"`
+	Body      string    `json:"body"`
+	Sequence  int64     `json:"sequence"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 type storedOutbox struct {
@@ -130,7 +138,7 @@ func newPostingEnv(t *testing.T) *postingEnv {
 
 	schema := rdbtestkit.NewIsolatedSchema(t,
 		"idempotency_keys", "inquiries", "inquiry_messages", "realtime_stream_sequences", "outbox")
-	logger, logs := logging.NewObservedTestLogger(t)
+	logger, logs := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, time.Now())
 	var statements []rdbtestkit.StatementRecord
 	db := schema.Open(t, logger, func(r rdbtestkit.StatementRecord) { statements = append(statements, r) },
 		func(l *config.Loader) { l.DBConnection.MaxConns, l.DBConnection.MinConns = 2, 1 })
@@ -284,14 +292,12 @@ func untilFirstEmit(rest ...string) []string {
 // assertNoSecrets は、投稿の本文と冪等性キーが、ログに出ていないことを確かめます。
 func (e *postingEnv) assertNoSecrets(t *testing.T) {
 	t.Helper()
-	require.NotZero(t, e.logs.Len())
-	for _, entry := range e.logs.All() {
-		fields, err := json.Marshal(entry.ContextMap())
-		require.NoError(t, err)
-		line := entry.Message + string(fields)
-		assert.NotContains(t, line, e.body)
-		assert.NotContains(t, line, e.key)
-	}
+	// ログを書く側が終わってから読む。
+	e.server.ts.Close()
+	out := e.logs()
+	require.Contains(t, out, "DB query completed")
+	assert.NotContains(t, out, e.body)
+	assert.NotContains(t, out, e.key)
 }
 
 func (e *postingEnv) assertFailedWithoutRows(t *testing.T) {
@@ -368,10 +374,10 @@ func (e *postingEnv) assertCompletedKey(t *testing.T, res gen.InquiryMessageResp
 	assert.Equal(t, "completed", status)
 	assert.Equal(t, http.StatusCreated, responseStatus)
 
-	var view inquiryuc.MessageView
+	var view storedView
 	require.NoError(t, json.Unmarshal(payload, &view))
-	assert.Equal(t, res.Message.Id.String(), view.ID.String())
-	assert.Equal(t, res.Message.InquiryId.String(), view.InquiryID.String())
+	assert.Equal(t, res.Message.Id.String(), view.ID)
+	assert.Equal(t, res.Message.InquiryId.String(), view.InquiryID)
 	assert.Equal(t, res.Message.Body, view.Body)
 	assert.Equal(t, res.Message.Sequence, view.Sequence)
 	assert.True(t, res.Message.CreatedAt.Equal(view.CreatedAt))

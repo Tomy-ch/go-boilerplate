@@ -4,14 +4,30 @@
 
 ユニットテストでは拾いきれない、Echo サーバを立ち上げて **実際の HTTP 通信経路** を通した検証を行います。
 
-このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 2 つです。1 つ目は認証境界で、
+<!-- sample-api:replace-begin -->
+このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 3 つです。1 つ目は認証境界で、
 `jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を動かします。
 JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は
 [`docs/design/auth.md`](../../docs/design/auth.ja.md) を参照してください。
+<!-- sample-api:replace-with -->
+<!-- = このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 2 つです。1 つ目は認証境界で、 -->
+<!-- = `jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を動かします。 -->
+<!-- = JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は -->
+<!-- = [`docs/design/auth.md`](../../docs/design/auth.ja.md) を参照してください。 -->
+<!-- sample-api:replace-end -->
 
 2 つ目の例外は realtime の stream のテストです。開いている接続が閉じるかどうかは、配信と失効のユースケースを
 一緒に動かさないと現れないため、保存先だけを差し替えて実物のユースケースを動かします。HTTP の接続について
 検証するのであれば、worker の配信から始めてもかまいません。
+
+<!-- sample-api:begin -->
+3 つ目の例外は、投稿のテスト `v1_inquiries_me_messages_db_test.go` です。自分で作って消すスキーマの中で、実物の DB
+まで経路の全部を動かします。確定・取り消し・再送・再試行が HTTP の応答と合うかどうかは、全部を一緒に動かさないと
+現れないためです。ここに置くのは、それらが合うことを確かめるテストだけです。Repository や SQL の振る舞いは、
+infrastructure のテストで確かめます。
+
+<!-- sample-api:end -->
+以下の規則は、これらの例外を除くすべてのテストに適用します。
 
 ## テスト戦略
 
@@ -340,8 +356,7 @@ integration テストでは以下の原則を守ります。
 
 ### 1 DB / SQL / Repository を使用しない
 
-integration テストではいずれも使用しません。文書化された例外は、認証境界と realtime の stream の
-テストの 2 つです。本ファイル冒頭の注記を参照してください。
+integration テストではいずれも使用しません。文書化された例外は、本ファイル冒頭の注記にあります。
 
 ### 2 Usecase は mock する
 
