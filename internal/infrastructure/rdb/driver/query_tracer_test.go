@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -332,6 +333,17 @@ func Test_timeoutCause(t *testing.T) {
 			t.Parallel()
 			err := timeoutCause(canceledBy(nil), context.Canceled)
 			require.ErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("期限切れで先に終わった tx のエラーは、期限切れになる", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, timeoutCause(canceledBy(errTxTimeout), sql.ErrTxDone), context.DeadlineExceeded)
+		})
+
+		t.Run("印と同じ文の別のエラーが理由なら、取り消しのまま返す", func(t *testing.T) {
+			t.Parallel()
+			err := timeoutCause(canceledBy(xerrors.New(errTxTimeout.Error())), context.Canceled)
 			require.NotErrorIs(t, err, context.DeadlineExceeded)
 		})
 

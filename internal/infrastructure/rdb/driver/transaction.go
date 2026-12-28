@@ -35,7 +35,10 @@ const (
 
 // errTxTimeout は、期限切れで tx を取り消した印です。context.WithCancelCause の ctx は、理由が期限切れでも
 // Canceled を返すので、この印が無いと、期限切れが取り消しとして記録されます。
-var errTxTimeout = xerrors.New("transaction control statement timed out")
+var errTxTimeout error = txTimeoutError{}
+
+// txTimeoutError は、errTxTimeout の型です。xerrors.Is は型と文が同じなら別の値でも一致とみなすので、専用の型にします。
+type txTimeoutError struct{}
 
 type txManager struct {
 	db          DatabaseDriver
@@ -178,6 +181,8 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 	return t.commit(txCtx, cancelTx, sqlTx)
 }
 
+func (txTimeoutError) Error() string { return "transaction control statement timed out" }
+
 // txCancelCause は、要求の ctx のエラーを、tx を取り消す理由に直します。
 func txCancelCause(ctxErr error) error {
 	if xerrors.Is(ctxErr, context.DeadlineExceeded) {
@@ -186,8 +191,8 @@ func txCancelCause(ctxErr error) error {
 	return ctxErr
 }
 
-// beginTx は、txCtx で tx を開きます。戻る前に ctx が終わったら、tx を取り消し、BEGIN のエラーではなく ctx のエラーを返します。
-// 戻った後は、ctx が終わっても tx を取り消しません。
+// beginTx は、txCtx で tx を開きます。BEGIN の後の ctx の確認までに ctx が終わったら、tx を取り消し、BEGIN のエラーではなく
+// ctx のエラーを返します。その後は、ctx が終わっても tx を取り消しません。
 func beginTx(ctx, txCtx context.Context, cancelTx context.CancelCauseFunc, conn *sql.Conn) (*sql.Tx, error) {
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -222,7 +227,7 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 	if pgconn.SafeToRetry(err) {
 		return timeoutCause(txCtx, err)
 	}
-	return xerrors.Join(apperror.ErrOutcomeUnknown, err)
+	return xerrors.Join(apperror.ErrOutcomeUnknown, timeoutCause(txCtx, err))
 }
 
 // rollback はロールバックし、失敗時に fields を併記してログを残します。

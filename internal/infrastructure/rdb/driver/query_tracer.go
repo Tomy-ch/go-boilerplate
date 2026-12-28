@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"go-boilerplate/internal/config"
@@ -100,8 +101,10 @@ func (t *queryTracer) TraceQueryEnd(
 }
 
 // timeoutCause は、errTxTimeout を理由に取り消された ctx での取り消しのエラーを、期限切れのエラーに直します。
+// database/sql が先に tx を終えたときの sql.ErrTxDone も、同じ取り消しの結果です。
 func timeoutCause(ctx context.Context, err error) error {
-	if xerrors.Is(err, context.Canceled) && xerrors.Is(context.Cause(ctx), errTxTimeout) {
+	canceled := xerrors.Is(err, context.Canceled) || xerrors.Is(err, sql.ErrTxDone)
+	if canceled && xerrors.Is(context.Cause(ctx), errTxTimeout) {
 		return xerrors.Wrap(context.DeadlineExceeded, "timeout")
 	}
 	return err

@@ -236,7 +236,8 @@ sent are not unknown.
 #### About `cleanupTimeout` and `commitTimeout`
 
 - Maximum time for `ROLLBACK` / `COMMIT`, counted from just before the call
-- When it is exceeded, the trace, the log and the query metrics record a timeout, not a cancellation
+- When it is exceeded while the statement waits for the server, the trace, the log and the query metrics record a timeout, not a
+  cancellation
 - Currently fixed to `5 seconds` each
 - The wait for statements still running when `fn` returns is not included
 
