@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/cooldown"
 )
 
 // maxGoProxyProbes は go backend で公開時刻を問い合わせる版数の上限。module proxy は版の一覧に
@@ -217,7 +218,7 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 func goModuleVersions(ctx context.Context, client *http.Client, pkg string) ([]string, string, error) {
 	var lastErr error
 	for path := pkg; strings.Contains(path, "/"); path = path[:strings.LastIndex(path, "/")] {
-		body, err := getText(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/list")
+		body, err := getText(ctx, client, goProxyBase+cooldown.EscapeModulePath(path)+"/@v/list")
 		if xerrors.Is(err, errNotFound) {
 			lastErr = err
 

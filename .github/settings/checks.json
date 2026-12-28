@@ -312,6 +312,7 @@
       "paths": [
         "go.mod",
         "go.sum",
+        "scripts/lib/cooldown/**",
         "scripts/toolchain/go-cooldown/**",
         ".github/go-cooldown-bypass.toml",
         ".github/workflows/go-cooldown.yaml"
@@ -734,6 +735,7 @@
         "mise.tool.toml",
         "python/*.in",
         "python/*.txt",
+        "scripts/lib/cooldown/**",
         "scripts/toolchain/tool-cooldown/**",
         ".github/tool-cooldown-bypass.toml",
         ".github/workflows/tool-cooldown.yaml"
