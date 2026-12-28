@@ -201,8 +201,8 @@ make db-migrate-up-10 DB=local
 | `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema` and `gen-db-schema`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Stops when another generation is still reading the database. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
-| `make sql-fix-collation` | Fixes database collation. | None |
-| `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target |
+| `make sql-fix-collation` | Reindexes one database this checkout owns and refreshes its collation version. | Uses the local database unless `DB=<name>` names another one this checkout owns; a worktree without a slot is refused. For `template1`, run `fix-collation --database template1` directly. |
+| `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target. Takes `DB=<name>` without checking who owns it. |
 | `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |
 
 ### DML merge related
