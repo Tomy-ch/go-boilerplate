@@ -13,7 +13,10 @@ above speaks of streams, sequences and envelopes.
 |---|---|
 |`eventlog.go`|The single place that chooses an implementation. The DI module passes the shared `*dynamodb.Client` built by [`dynamodbclient`](../dynamodbclient/README.md)|
 |`dynamodb/table.go`|`TableSpec` — the table definition `realtime-init` and the contract tests create from|
-|`dynamodb/event_log.go`|The adapter|
+|`dynamodb/event_log.go`|The adapter: construction and `Append`, including the order that advances the watermark after the event is written|
+|`dynamodb/read.go`|`ReadAfter`, `Latest` and `Find`|
+|`dynamodb/watermark.go`|Reading and advancing the append watermark|
+|`dynamodb/item.go`|The key and the conversion between an envelope and an item|
 
 ## Port mapping
 
