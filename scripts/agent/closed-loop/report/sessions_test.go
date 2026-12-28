@@ -144,10 +144,11 @@ func TestReadSessions(t *testing.T) {
 			claude, codex := t.TempDir(), t.TempDir()
 			writeLog(t, claude, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
 			writeLog(t, codex, "broken.jsonl.zst", "圧縮されていない中身")
+			require.NoError(t, os.WriteFile(filepath.Join(codex, "empty.jsonl.zst"), nil, 0o600))
 
 			got := ReadSessions(&claude, &codex, testPeriod, declared)
 
-			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, got.Inputs.Codex)
+			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 2}, got.Inputs.Codex)
 			assert.Nil(t, got.UncalledSkills)
 		})
 

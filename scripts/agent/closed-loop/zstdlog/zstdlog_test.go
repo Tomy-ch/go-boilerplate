@@ -3,8 +3,10 @@ package zstdlog
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -42,6 +44,13 @@ func TestExpand(t *testing.T) {
 
 			_, err := Expand(strings.NewReader(""))
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		})
+
+		t.Run("最初の読み取りに失敗すれば、続きを読まずにその失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Expand(io.MultiReader(iotest.ErrReader(fs.ErrPermission), strings.NewReader(compressed(t, "記録"))))
+			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
 }
