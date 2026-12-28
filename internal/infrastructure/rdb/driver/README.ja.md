@@ -164,7 +164,9 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   `Rollback` は、トランザクションの開始と終了を `tx.Manager` が受け持つためです。`SavePoint`・`RollbackTo` は、savepoint を使わないためです。
   `Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
   できます。
-- 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
+- 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。例外は、生成した DAO の `Select` に、
+  別の名前を付けた列（`As`）か、表の全部の列（`ALL`）があるときです。結合した表の列も一緒に読む場合などです。DAO の検査が `Take` と
+  `Find` を拒むので、`Scan` で並び（slice）に受け取り、空なら行が無いものとして扱ってください。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
 - 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
   `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
