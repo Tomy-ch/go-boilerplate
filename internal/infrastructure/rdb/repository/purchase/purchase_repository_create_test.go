@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strconv"
 	"testing"
 	"time"
 
@@ -111,7 +110,7 @@ func newPurchaseWithManyDetails(ctx context.Context, t *testing.T, db driver.DBT
 		productID := mustParse(t, fmt.Sprintf("f6000000-0000-4000-8000-%012d", i))
 		insertProductRow(ctx, t, db, productID, fmt.Sprintf("purchase-create-many-%d", i), i+1)
 		detailID := mustParse(t, fmt.Sprintf("f7000000-0000-4000-8000-%012d", i))
-		price, err := money.NewPrice(decimaltestkit.MustParse(t, strconv.Itoa(i+1)))
+		price, err := money.NewPrice(decimaltestkit.MustParse(t, fmt.Sprintf("%d.25", i+1)))
 		require.NoError(t, err)
 		inputs[i] = domainpurchase.DetailInput{ID: detailID, ProductID: productID, Quantity: i%9 + 1}
 		locked[i] = domainpurchase.NewLockedProduct(productID, price, 9, false)
@@ -234,7 +233,7 @@ func Test_repository_Create(t *testing.T) {
 				drv := driver.New(ctx, observed)
 				entity := newPurchaseWithManyDetails(ctx, t, drv, 1001)
 				purchaseID = entity.ID()
-				// 最後の明細だけが、存在しない商品の外部キー違反で失敗する。
+				// 2 つ目の INSERT だけを、外部キー違反で失敗させる。
 				_, derr := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", entity.Details()[1000].ProductID())
 				require.NoError(t, derr)
 				queries = nil
@@ -357,7 +356,7 @@ func Test_repository_insertDetails(t *testing.T) {
 
 			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
 				drv := driver.New(ctx, observed)
-				entity := newPurchaseWithManyDetails(ctx, t, drv, 1001)
+				entity := newPurchaseWithManyDetails(ctx, t, drv, 2001)
 				insertPurchaseOnly(ctx, t, drv, entity)
 				queries = nil
 				counter.Reset()
@@ -369,11 +368,12 @@ func Test_repository_insertDetails(t *testing.T) {
 				assert.Equal(t, []testkit.ObservedQuery{
 					{Name: "purchase.create_details", Status: "success"},
 					{Name: "purchase.create_details", Status: "success"},
+					{Name: "purchase.create_details", Status: "success"},
 				}, queries)
-				assert.Equal(t, []int{5000, 5}, counter.Snapshot().Binds)
+				assert.Equal(t, []int{5000, 5000, 5}, counter.Snapshot().Binds)
 				got, err := observedRepo.findDetails(ctx, entity.ID())
 				require.NoError(t, err)
-				require.Len(t, got, 1001)
+				require.Len(t, got, 2001)
 				for i, want := range entity.Details() {
 					assert.Equal(t, want.ID(), got[i].ID())
 					assert.Equal(t, want.ProductID(), got[i].ProductID())

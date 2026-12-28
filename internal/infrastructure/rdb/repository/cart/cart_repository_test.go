@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
@@ -375,7 +376,7 @@ func Test_repository_Create(t *testing.T) {
 			target := newGuestCart(t, "fla")
 			deleteCartAtEnd(t, testDB, target.ID())
 			require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
-			// 2 件目は、存在しない商品の外部キー違反で失敗する。
+			// 明細をまとめた INSERT が、存在しない商品の外部キー違反で失敗する。
 			missing := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}
 			require.NoError(t, target.SetItem(missing, baseTime.Add(time.Minute)))
 
@@ -1403,6 +1404,20 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("存在しない利用者を所有者にするとErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				guest := newGuestCart(t, "upf")
+				require.NoError(t, repo.Create(ctx, guest))
+				missing := mustNewUUID(t)
+				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &missing, ExpiresAt: guest.ExpiresAt()})
+				require.NoError(t, err)
+
+				require.ErrorIs(t, repo.Update(ctx, owned), apperror.ErrInvalidArgument)
+			})
+		})
+
 		t.Run("存在しないカートはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1712,7 +1727,7 @@ func Test_repository_insertItems(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				pricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000001")
 				unpricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000002")
-				price, err := money.NewPrice(decimal.FromInt(1500))
+				price, err := money.NewPrice(decimaltestkit.MustParse(t, "1500.25"))
 				require.NoError(t, err)
 				guest := newGuestCart(t, "ii1")
 				priced := domaincart.NewCartItem(mustNewUUID(t), domaincart.CartItemAttributes{
@@ -1725,7 +1740,6 @@ func Test_repository_insertItems(t *testing.T) {
 					SessionToken: guest.SessionToken(), ExpiresAt: guest.ExpiresAt(), Items: []domaincart.CartItem{priced, unpriced},
 				})
 				require.NoError(t, err)
-				// カート本体だけを先に入れ、明細の登録は insertItems 単体で行う。
 				require.NoError(t, repo.Create(ctx, guest))
 
 				require.NoError(t, repo.insertItems(ctx, target))
@@ -1735,7 +1749,7 @@ func Test_repository_insertItems(t *testing.T) {
 				assert.Equal(t, priced.ID(), gotPriced.id)
 				assert.Equal(t, 2, gotPriced.quantity)
 				require.NotNil(t, gotPriced.lastSeenPrice)
-				assert.Equal(t, "1500", *gotPriced.lastSeenPrice)
+				assert.Equal(t, "1500.25", *gotPriced.lastSeenPrice)
 				assert.True(t, baseTime.Equal(gotPriced.addedAt))
 				assert.True(t, now.Equal(gotPriced.createdAt))
 				assert.True(t, now.Equal(gotPriced.updatedAt))
@@ -1756,6 +1770,24 @@ func Test_repository_insertItems(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ほかのカートの明細とIDが重なるとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000004")
+				item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
+				holder := newGuestCart(t, "ii4")
+				require.NoError(t, holder.SetItem(item, baseTime))
+				require.NoError(t, repo.Create(ctx, holder))
+				target := newGuestCart(t, "ii5")
+				require.NoError(t, repo.Create(ctx, target))
+				require.NoError(t, target.SetItem(item, baseTime))
+
+				require.ErrorIs(t, repo.insertItems(ctx, target), apperror.ErrConflict)
+			})
+		})
 
 		t.Run("カート行が存在しない明細は外部キー違反として返す", func(t *testing.T) {
 			t.Parallel()

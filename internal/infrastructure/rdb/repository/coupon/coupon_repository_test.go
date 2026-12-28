@@ -713,6 +713,19 @@ func Test_repository_UpdateUnused(t *testing.T) {
 			})
 		})
 
+		t.Run("使用済みかどうかの判定も含めて1つの文で更新する", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{db: observed, tracer: observability.NewMockInfraLayerTracer(t)}
+
+			err := observedRepo.UpdateUnused(t.Context(), mustParse(t, "44444444-4444-4444-8444-444444444444"))
+
+			require.ErrorIs(t, err, domaincoupon.ErrNotUsed)
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "coupon.update_unused", Status: "success"}}, queries)
+		})
+
 		t.Run("存在しないIDもErrNotUsedを返す", func(t *testing.T) {
 			t.Parallel()
 
