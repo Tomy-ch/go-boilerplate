@@ -122,6 +122,8 @@ func Test_checker_step(t *testing.T) {
 		t.Run("選ぶ列に式", ruled(check, `o.WithContext(ctx).Select(o.ID.Desc())`, "position"))
 		t.Run("除く列に ALL", ruled(check, `o.WithContext(ctx).Omit(o.ALL)`, "position"))
 		t.Run("空の並び", ruled(check, `o.WithContext(ctx).Order()`, ruleEmpty))
+		t.Run("空の条件", ruled(check, `o.WithContext(ctx).Where()`, ruleEmpty))
+		t.Run("空の否定の条件", ruled(check, `o.WithContext(ctx).Not()`, ruleEmpty))
 		t.Run("飛ばす行の数に隠した列", ruled(check, `o.WithContext(ctx).Offset(func() int { _ = o.ID; return 1 }())`, "position"))
 		t.Run("並びに ALL", ruled(check, `o.WithContext(ctx).Order(o.ALL)`, "position"))
 		t.Run("許していない条件", ruled(check, `o.WithContext(ctx).Where(o.Status.Like("x"))`, "method"))

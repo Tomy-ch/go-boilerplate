@@ -1,8 +1,12 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
 
-// setting は、Outbox の操作で e を代入する文です。
+	"github.com/stretchr/testify/assert"
+)
+
 func setting(e string) string {
 	return "_, " + outbox("Where(q.Outbox.ID.Eq(1)).UpdateSimple("+e+")")
 }
@@ -20,6 +24,14 @@ func Test_checker_assigned(t *testing.T) {
 		t.Parallel()
 
 		t.Run("別の表の列", produces(setting(`q.RealtimeStreamSequence.StreamID.Value(name)`), "table"))
+		t.Run("DB が値を決める列", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.Status")
+			o := outboxOf(t, c)
+			o.columns["status"].readOnly = true
+			assert.Nil(t, c.assigned(es[0], o, false))
+			assert.Equal(t, []string{ruleMethod}, c.rules())
+		})
 	})
 }
 
@@ -55,7 +67,8 @@ func Test_checker_valueOrNull(t *testing.T) {
 		t.Run("別の表の列", produces(setting(`daoexpr.ValueOrNull(q.RealtimeStreamSequence.StreamID, &name)`), "table"))
 		t.Run("自作の列", produces(setting(`daoexpr.ValueOrNull(field.NewString("outbox", "last_error"), &name)`), "position"))
 		t.Run("型引数を書いた呼び出し", produces(setting(`daoexpr.ValueOrNull[string](q.Outbox.LastError, &name)`), "position"))
-		t.Run("条件の位置", produces("_, "+outbox("Where(q.Outbox.ID.Eq(1)).Select(daoexpr.ValueOrNull(q.Outbox.LastError, &name)).Find()"), "position"))
+		t.Run("条件の位置", produces("_, "+outbox("Where(daoexpr.ValueOrNull(q.Outbox.LastError, &name)).Find()"), "position"))
+		t.Run("選ぶ列の位置", produces("_, "+outbox("Where(q.Outbox.ID.Eq(1)).Select(daoexpr.ValueOrNull(q.Outbox.LastError, &name)).Find()"), "position"))
 		t.Run("操作の外", produces(`_ = daoexpr.ValueOrNull(q.Outbox.LastError, &name)`, "position"))
 	})
 }
@@ -65,6 +78,9 @@ func Test_checker_setSubquery(t *testing.T) {
 
 	const sub = "q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID)"
 	const matched = sub + ".Where(q.RealtimeStreamSequence.StreamID.Eq(name))"
+	selecting := func(columns string) string {
+		return strings.Replace(matched, "Select(q.RealtimeStreamSequence.StreamID)", "Select("+columns+")", 1)
+	}
 	set := func(columns, query string) string {
 		return setting("q.Outbox.Columns(" + columns + ").Set(" + query + ")")
 	}
@@ -73,13 +89,25 @@ func Test_checker_setSubquery(t *testing.T) {
 		t.Parallel()
 
 		t.Run("1 列に、同じ型の 1 列を選ぶ副問い合わせ", produces(set("q.Outbox.Status", matched), ""))
+		t.Run("更新する表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
+			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))"), ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("2 列", produces(set("q.Outbox.Status, q.Outbox.LastError", matched), "position"))
+		t.Run("別の表の Columns", produces(setting("q.RealtimeStreamSequence.Columns(q.Outbox.Status).Set("+matched+")"), "position"))
 		t.Run("Where の無い副問い合わせ", produces(set("q.Outbox.Status", sub), "empty"))
+		t.Run("Where が空の副問い合わせ", produces(set("q.Outbox.Status", sub+".Where()"), "empty"))
+		t.Run("どの問い合わせにも無い表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
+			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.IdempotencyKey.Scope))"), "unjoined"))
+		t.Run(
+			"2 列を選ぶ副問い合わせ",
+			produces(set("q.Outbox.Status", selecting("q.RealtimeStreamSequence.StreamID, q.RealtimeStreamSequence.LastSequence")), "scan"),
+		)
+		t.Run("ALL を選ぶ副問い合わせ", produces(set("q.Outbox.Status", selecting("q.RealtimeStreamSequence.ALL")), "scan"))
+		t.Run("Go の型は同じで、DB の型が違う列", produces(set("q.Outbox.Payload", matched), "col-type"))
 		t.Run("型の違う列", produces(set("q.Outbox.CreatedAt", matched), "col-type"))
 		t.Run("別の表の列", produces(set("q.RealtimeStreamSequence.StreamID", matched), "table"))
 		t.Run("Select の無い副問い合わせ", produces(set("q.Outbox.Status",

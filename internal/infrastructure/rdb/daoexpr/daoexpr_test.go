@@ -159,6 +159,13 @@ func TestValueOrNull(t *testing.T) {
 			assert.Equal(t, &value, updated(t, &value))
 		})
 
+		t.Run("ゼロ値でない値も、指す値に更新する", func(t *testing.T) {
+			t.Parallel()
+
+			value := int32(201)
+			assert.Equal(t, &value, updated(t, &value))
+		})
+
 		t.Run("nilなら、NULLに更新する", func(t *testing.T) {
 			t.Parallel()
 

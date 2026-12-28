@@ -11,7 +11,7 @@ import (
 const (
 	ruleDefault = "default"
 
-	// filledUses は、行の並びを、埋める所と Create に渡す所で 1 回ずつ使う回数です。
+	// filledUses は、filledRows が求める、並びを使う回数です。
 	filledUses = 2
 )
 
@@ -49,9 +49,9 @@ func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
 	return lit
 }
 
-// filledRows は、make で作り、添字への代入 1 か所だけで埋めるローカル変数 x に入れる複合リテラルを返します。
-// 作ることと埋めることのほかに、Create へ 1 回渡すより多く x を使っていれば nil です。
-func (c *checker) filledRows(x types.Object) *ast.CompositeLit {
+// filledRows は、make で作り、at より前の、添字への代入 1 か所だけで埋めるローカル変数 x に入れる複合リテラルを返します。
+// x を使う所が、その代入と at の Create の 1 回ずつでなければ nil です。
+func (c *checker) filledRows(x types.Object, at token.Pos) *ast.CompositeLit {
 	var lit *ast.CompositeLit
 	made, uses := false, 0
 	ast.Inspect(c.file, func(n ast.Node) bool {
@@ -64,7 +64,7 @@ func (c *checker) filledRows(x types.Object) *ast.CompositeLit {
 			if len(n.Lhs) != 1 || len(n.Rhs) != 1 {
 				return true
 			}
-			if at, ok := n.Lhs[0].(*ast.IndexExpr); ok && c.isVariable(at.X, x) {
+			if e, ok := n.Lhs[0].(*ast.IndexExpr); ok && c.isVariable(e.X, x) && n.End() < at {
 				lit, _ = pointee(n.Rhs[0]).(*ast.CompositeLit)
 			}
 			if call, ok := n.Rhs[0].(*ast.CallExpr); ok && n.Lhs[0].Pos() == x.Pos() {
@@ -119,7 +119,7 @@ func (c *checker) unset(row ast.Expr, t *table) []string {
 	if id, ok := pointee(row).(*ast.Ident); ok && c.info.Uses[id].Pos().IsValid() {
 		x := c.info.Uses[id]
 		if _, many := x.Type().Underlying().(*types.Slice); many {
-			lit = c.filledRows(x)
+			lit = c.filledRows(x, row.Pos())
 		} else {
 			lit = c.literalRow(x)
 		}

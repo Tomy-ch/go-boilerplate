@@ -88,6 +88,7 @@ func Test_checker_filledRows(t *testing.T) {
 		t.Run("埋めるリテラルに、既定値のある列が無い並び", produces(made+"for i := range 2 { rows[i] = &model.Outbox{} }\n"+create, ruleDefault))
 		t.Run("2 か所で埋める並び", produces(made+"rows[0] = &model.Outbox{}\n"+fill+create, ruleDefault))
 		t.Run("埋めない並び", produces(made+create, ruleDefault))
+		t.Run("Create の後で埋める並び", produces(made+create+"\n"+fill, ruleDefault))
 		t.Run("埋めた後に中身を替えた並び", produces(made+fill+"*rows[0] = model.Outbox{}\n"+create, ruleDefault))
 		t.Run("ほかの変数にも入れた並び", produces(made+fill+"other := rows\nother[0] = &model.Outbox{}\n"+create, ruleDefault))
 		t.Run("make で作らない並び", produces("rows := []*model.Outbox{{}, {}}\nfor i := range 1 { rows[i] = &"+row+" }\n"+create, ruleDefault))

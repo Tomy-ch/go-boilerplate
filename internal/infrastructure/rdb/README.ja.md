@@ -161,7 +161,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   まで。検索のあるファイルでは、表に別名を付けない。
 - 列を `NULL` にするのは、`NULL` を入れられる列だけにする。いつも `NULL` なら `Null()`、値が nil のことがあるなら `daoexpr.ValueOrNull` を
   使う。代入は、`UpdateSimple` の呼び出しの中に 1 つずつ書く。ほかの表の値を入れるときは、DB の型が同じ列を 1 つだけ選び、`Where` のある
-  副問い合わせを、`Columns(列).Set(...)` に渡す。行が無ければ、その列は `NULL` になる。
+  副問い合わせを、`Columns(列).Set(...)` に渡す。行が無ければ `NULL` を入れることになり、
+  `NOT NULL` の列では失敗する。2 行以上あっても失敗する。
 - `UpdateSimple` の表には別名を付けない。GORM Gen が `SET` にも別名を書き、PostgreSQL がエラーにする。検査では見つけない。
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、

@@ -167,7 +167,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   is up to 63 letters, digits and `_`. Do not alias tables in a file with a search.
 - Set a column to `NULL` only if it allows one: with `Null()`, or with `daoexpr.ValueOrNull` when the value may be nil. Write each
   assignment in the `UpdateSimple` call itself. To set a column from another table, pass a subquery that selects one column of
-  the same database type and has a `Where` to `Columns(column).Set(...)`. If it finds no row, the column becomes `NULL`.
+  the same database type and has a `Where` to `Columns(column).Set(...)`. If it finds no row, it gives `NULL`,
+  which fails for a `NOT NULL` column. If it finds more than one, the update fails.
 - Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
   not check this.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
