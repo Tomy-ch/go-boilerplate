@@ -91,6 +91,14 @@ func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string
 	return tables
 }
 
+// productRowJSON は、商品の行を、除く列を外した JSON で返します。
+func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string, except ...string) string {
+	t.Helper()
+	var row string
+	require.NoError(t, db.QueryRow(ctx, "SELECT (to_jsonb(p) - $2::text[])::text FROM products AS p WHERE id = $1", id, except).Scan(&row))
+	return row
+}
+
 // insertProductAt は、登録日時を明示して商品を挿入します。
 // 未公開込みの一覧は登録日時で並ぶため、DEFAULT now() 任せでは順序を検証できません。
 func insertProductAt(
@@ -1537,7 +1545,8 @@ func Test_repository_Update(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				insertProduct(ctx, t, drv, updatedID, probeKeyword+"-UPD", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
-				_, err := drv.Exec(ctx, "UPDATE products SET updated_at = $1 WHERE id = $2", testCreatedAt, updatedID)
+				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $2 WHERE id = $3",
+					testCreatedAt, testCreatedAt.Add(time.Hour), updatedID)
 				require.NoError(t, err)
 
 				entity, err := repo.FindByID(ctx, mustParse(t, updatedID))
@@ -1580,6 +1589,7 @@ func Test_repository_Update(t *testing.T) {
 				require.NotNil(t, got.PublishedAt())
 				assert.True(t, publishedAt.Equal(*got.PublishedAt()))
 				assert.Equal(t, 2, got.Version())
+				assert.True(t, testCreatedAt.Equal(got.CreatedAt()))
 				var updatedNow bool
 				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", updatedID).Scan(&updatedNow))
 				assert.True(t, updatedNow)
@@ -2116,8 +2126,11 @@ func Test_repository_UpdateStock(t *testing.T) {
 					ptr.To(base),
 				)
 
-				_, err := drv.Exec(ctx, "UPDATE products SET updated_at = $1 WHERE id = $2", testCreatedAt, untouchedID)
+				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $2 WHERE id = $3",
+					testCreatedAt, testCreatedAt.Add(time.Hour), untouchedID)
 				require.NoError(t, err)
+
+				before := productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at")
 
 				entity, err := repo.LockByID(ctx, mustParse(t, untouchedID))
 				require.NoError(t, err)
@@ -2129,15 +2142,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", untouchedID).Scan(&updatedNow))
 				assert.True(t, updatedNow)
 
-				got, err := repo.FindByID(ctx, mustParse(t, untouchedID))
-				require.NoError(t, err)
-				assert.Equal(t, probeKeyword+"-STOCK-KEEP", got.Name())
-				require.NotNil(t, got.Description())
-				assert.Equal(t, "据え置きの説明", *got.Description())
-				assert.Equal(t, "1999", got.Price().String())
-				assert.Equal(t, mustParse(t, statusInStock), got.Status().ID())
-				require.NotNil(t, got.PublishedAt())
-				assert.True(t, base.Equal(*got.PublishedAt()))
+				assert.JSONEq(t, before, productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at"))
 			})
 		})
 	})
@@ -2567,7 +2572,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			assert.Nil(t, actual)
 		})
 
-		t.Run("limitが負数の場合、SQLを送らずにErrInternalを返し、同じtxを続けられる", func(t *testing.T) {
+		t.Run("limitが負数の場合、ErrInternalを返し、同じtxを続けられる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
