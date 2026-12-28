@@ -86,14 +86,14 @@ func TestGorm(t *testing.T) {
 		t.Run("tx が終わった後の ctx では、pool へ戻らず sql.ErrTxDone になる", func(t *testing.T) {
 			t.Parallel()
 
-			var ended context.Context
+			ended := make(chan context.Context, 1)
 			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
-				ended = ctx
+				ended <- ctx
 				return nil
 			}))
 
 			var pid int
-			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+			err := Gorm(<-ended, db).Raw(backendPIDSQL).Scan(&pid).Error
 
 			require.ErrorIs(t, err, sql.ErrTxDone)
 			assert.Zero(t, pid)
@@ -104,15 +104,15 @@ func TestGorm(t *testing.T) {
 
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			var ended context.Context
+			ended := make(chan context.Context, 1)
 			require.NoError(t, m.Do(parent, func(ctx context.Context) error {
-				ended = ctx
+				ended <- ctx
 				return nil
 			}))
 			cancel()
 
 			var pid int
-			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+			err := Gorm(<-ended, db).Raw(backendPIDSQL).Scan(&pid).Error
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Zero(t, pid)

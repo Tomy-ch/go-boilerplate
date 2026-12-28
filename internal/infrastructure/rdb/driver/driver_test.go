@@ -453,8 +453,10 @@ func Test_dbDriver_GormPool(t *testing.T) {
 
 			db := sharedTestDriver(t)
 
-			require.NotNil(t, db.GormPool().db)
-			assert.Same(t, db.GormPool().db, db.GormPool().db)
+			first := db.GormPool().db
+
+			require.NotNil(t, first)
+			assert.Same(t, first, db.GormPool().db)
 		})
 	})
 
