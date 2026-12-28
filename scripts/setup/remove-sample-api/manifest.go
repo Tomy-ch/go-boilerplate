@@ -94,7 +94,7 @@ var (
 				"user サンプルに同梱削除され、削除後は DI が passthrough resolver（core）へ差し替わる。passthrough は解決だけを担い、" +
 				"結び付ける先のユーザーストアを持たないため、結び付けを配線する DI モジュールごと消える",
 			paths: []string{
-				"internal/infrastructure/auth/useridentity",
+				"internal/infrastructure/rdb/repository/useridentity",
 				"internal/di/module/identity.go",
 				"internal/di/module/identity_test.go",
 				"database/dml/repository/user_identity",

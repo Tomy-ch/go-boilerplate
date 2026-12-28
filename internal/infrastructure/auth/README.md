@@ -2,7 +2,7 @@
 
 `internal/infrastructure/auth` is a directory that provides **Authentication Infrastructure**.
 
-This directory contains the **implementations of the auth Boundary interfaces** (`Authenticator`, `IdentityResolver`, `IdentityRegistrar` and `SubjectFinder`) used by the application.  
+This directory contains the **implementations of the auth Boundary interfaces** (`Authenticator` and the default `IdentityResolver`) used by the application.  
 Authenticator implementations are **separated by verification method (local / jwt, etc.)**, and the DI layer selects which method to wire **per environment**.
 
 The abstraction interface for authentication is defined as a **Boundary in the Usecase layer**.
@@ -89,10 +89,10 @@ IdP-specific dialects (Cognito `token_use`, Azure AD `scp`, opaque tokens, EC ke
 
 ## IdentityResolver / IdentityRegistrar / SubjectFinder Implementations
 
-Besides `Authenticator`, this directory also holds implementations of the three identity boundaries. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction; `SubjectFinder` reads it in reverse, from an internal user to the linked subjects.
+Besides `Authenticator`, there are three identity boundaries. This directory holds only the default resolver; an implementation that reads or writes the database goes under `../rdb/`, the only place where the DAO can be used. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction; `SubjectFinder` reads it in reverse, from an internal user to the linked subjects.
 
 - `identity` — the substrate default (`passthrough`) that leaves the internal UserID unresolved; wired when no user store is present. It implements the resolver only: with no user store there is nothing to register into or look up.
-- `useridentity` — reads (`resolver.go`, and `subject_finder.go` for the reverse lookup `SubjectFinder`) and writes (`registrar.go`) the `user_identities` table (sample; removed together with the user sample, after which DI falls back to `identity`). <!-- sample-api:line -->
+- `../rdb/repository/useridentity` — reads (`resolver.go`, and `subject_finder.go` for the reverse lookup `SubjectFinder`) and writes (`registrar.go`) the `user_identities` table (sample; removed together with the user sample, after which DI falls back to `identity`). <!-- sample-api:line -->
 
 They are wired from different places because their callers differ. The resolver is used only by the auth middleware, so it is provided by the server-only `core.AuthnModule`; the registrar and the subject finder are used by usecases, so they are provided by `identityModule()` under `InfrastructureModule` and are therefore reachable from every application that builds those usecases. <!-- sample-api:line -->
 
@@ -125,7 +125,7 @@ the **verification method** is selected (e.g. `local` stub for CI / test; `jwt` 
 
 This directory has no single substrate. What a test must stand up is decided by the verification method,
 not by the directory, so the infrastructure layer's real-DB strategy does not govern it as a whole. Each
-implementation below states what it closes over; the one that genuinely needs a database says so.
+implementation below states what it closes over; none of them needs a database.
 
 - **`local`** — string parsing with nothing to double. Plain unit tests over the token forms it accepts
   and rejects. Because it is the stub that skips signature verification, the rejections matter more than
@@ -138,12 +138,6 @@ implementation below states what it closes over; the one that genuinely needs a 
   `clock` testkit — a test that waits on wall time for a token to expire is flaky by construction.
 - **`identity`** — a passthrough with no branch. Its test exists to pin that it *stays* one: the resolver
   must leave the internal UserID unresolved rather than inventing a value for it.
-<!-- sample-api:begin -->
-- **`useridentity`** — the exception here. It reads `user_identities` through the RDB driver, so the
-  real-DB strategy in [`../README.md`](../README.md) governs it: a real database, `rdb/testkit`, and
-  transaction rollback for state isolation. The identities it reads come from the seed, whose issuer is
-  environment-dependent, so it runs through `make go-test` rather than a bare `go test`.
-<!-- sample-api:end -->
 
 Which method a given environment receives is DI-layer scope and is verified there, not here.
 

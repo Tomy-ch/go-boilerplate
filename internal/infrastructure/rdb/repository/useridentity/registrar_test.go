@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
@@ -79,6 +80,34 @@ func Test_registrar_Register(t *testing.T) {
 				assert.Equal(t, johnUserID, got.String())
 			})
 		})
+
+		t.Run("結び付けの行に専用のIDが付き、作成と更新の日時はDBの既定値になる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				userID, err := uuid.Parse(johnUserID)
+				require.NoError(t, err)
+
+				require.NoError(t, reg.Register(ctx, userID, "https://registrar-test.example.com/columns", "user-registrar-columns"))
+
+				var (
+					id, linkedUserID       uuid.UUID
+					issuer, subject        string
+					createdNow, updatedNow bool
+				)
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT id, user_id, issuer, subject, created_at = NOW(), updated_at = NOW() FROM user_identities WHERE subject = $1",
+					"user-registrar-columns",
+				).Scan(&id, &linkedUserID, &issuer, &subject, &createdNow, &updatedNow))
+				assert.False(t, id.IsNil())
+				assert.NotEqual(t, userID, id)
+				assert.Equal(t, userID, linkedUserID)
+				assert.Equal(t, "https://registrar-test.example.com/columns", issuer)
+				assert.Equal(t, "user-registrar-columns", subject)
+				assert.True(t, createdNow)
+				assert.True(t, updatedNow)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -98,6 +127,37 @@ func Test_registrar_Register(t *testing.T) {
 				// 二重登録を止めるのはこの一意制約。登録ユースケースはこの Conflict に乗っている。
 				err = reg.Register(ctx, userID, issuer, subject)
 				require.ErrorIs(t, err, apperror.ErrConflict)
+			})
+		})
+
+		t.Run("結び付けに失敗したとき、同じトランザクションで先に登録した利用者も呼び出し元が戻せる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				issuer := "https://registrar-test.example.com/rollback"
+				subject := "user-registrar-rollback"
+				johnID, err := uuid.Parse(johnUserID)
+				require.NoError(t, err)
+				require.NoError(t, reg.Register(ctx, johnID, issuer, subject))
+				newUserID, err := uuid.New()
+				require.NoError(t, err)
+
+				_, err = drv.Exec(ctx, "SAVEPOINT before_registration")
+				require.NoError(t, err)
+				_, err = drv.Exec(ctx,
+					"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
+						"SELECT $1, '花子', '登録', 'registrar.rollback@example.com', '000-0000', id, '市区町村', '1-1', '000-0000' "+
+						"FROM prefectures LIMIT 1",
+					newUserID)
+				require.NoError(t, err)
+				require.ErrorIs(t, reg.Register(ctx, newUserID, issuer, subject), apperror.ErrConflict)
+				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_registration")
+				require.NoError(t, err)
+
+				var users int64
+				require.NoError(t, drv.QueryRow(ctx, "SELECT COUNT(*) FROM users WHERE id = $1", newUserID).Scan(&users))
+				assert.Zero(t, users)
 			})
 		})
 
