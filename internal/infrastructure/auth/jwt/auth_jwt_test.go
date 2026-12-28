@@ -118,6 +118,19 @@ func newAuthenticatorWithLeeway(t *testing.T, pub *rsa.PublicKey, leeway time.Du
 	return a
 }
 
+func newAuthenticatorWithAlgs(t *testing.T, pub *rsa.PublicKey, algs ...string) authbd.Authenticator {
+	t.Helper()
+	a, err := New(Params{
+		PublicKeyPEM: publicKeyPEM(t, pub),
+		Issuer:       testIssuer,
+		Audience:     testAudience,
+		AllowedAlgs:  algs,
+		Clock:        testkit.NewMockClock(t, fixedNow),
+	})
+	require.NoError(t, err)
+	return a
+}
+
 // newCredential はトークン文字列から Credential を生成します。
 func newCredential(t *testing.T, token string) *authbd.Credential {
 	t.Helper()
@@ -282,6 +295,43 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			token := signToken(t, key, jwtlib.SigningMethodRS256, "at+jwt", validClaims())
 
 			authn, err := a.Authenticate(context.Background(), newCredential(t, token))
+			require.NoError(t, err)
+			assert.Equal(t, testSubject, authn.Subject())
+		})
+
+		t.Run("AllowedAlgs に指定した方式で署名したトークンは受理される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticatorWithAlgs(t, &key.PublicKey, "PS256")
+			token := signToken(t, key, jwtlib.SigningMethodPS256, "", validClaims())
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			require.NoError(t, err)
+			assert.Equal(t, testSubject, authn.Subject())
+		})
+
+		t.Run("Leeway を指定しない場合、exp が既定の 60 秒以内の超過なら受理される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticator(t, &key.PublicKey, "")
+			claims := validClaims()
+			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-59 * time.Second))
+			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			require.NoError(t, err)
+			assert.Equal(t, testSubject, authn.Subject())
+		})
+
+		t.Run("指定した Leeway が既定より長い場合、その範囲の超過は受理される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticatorWithLeeway(t, &key.PublicKey, 5*time.Minute)
+			claims := validClaims()
+			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-2 * time.Minute))
+			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
 			require.NoError(t, err)
 			assert.Equal(t, testSubject, authn.Subject())
 		})
@@ -495,6 +545,65 @@ func Test_authenticator_Authenticate(t *testing.T) {
 			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
 
 			authn, err := a.Authenticate(context.Background(), newCredential(t, token))
+			assert.Nil(t, authn)
+			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("AllowedAlgs を指定しない場合、RS384 で署名したトークンは拒否される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticator(t, &key.PublicKey, "")
+			token := signToken(t, key, jwtlib.SigningMethodRS384, "", validClaims())
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			assert.Nil(t, authn)
+			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("AllowedAlgs を指定しない場合、PS256 で署名したトークンは拒否される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticator(t, &key.PublicKey, "")
+			token := signToken(t, key, jwtlib.SigningMethodPS256, "", validClaims())
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			assert.Nil(t, authn)
+			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("AllowedAlgs に RS256 を含めない場合、RS256 で署名したトークンは拒否される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticatorWithAlgs(t, &key.PublicKey, "PS256")
+			token := signToken(t, key, jwtlib.SigningMethodRS256, "", validClaims())
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			assert.Nil(t, authn)
+			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("Leeway を指定しない場合、exp が既定の 60 秒を超えて過ぎたトークンは拒否される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticator(t, &key.PublicKey, "")
+			claims := validClaims()
+			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-61 * time.Second))
+			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
+			assert.Nil(t, authn)
+			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
+		})
+
+		t.Run("指定した Leeway が既定より短い場合、その範囲を超えた超過は拒否される", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			a := newAuthenticatorWithLeeway(t, &key.PublicKey, 10*time.Second)
+			claims := validClaims()
+			claims["exp"] = jwtlib.NewNumericDate(fixedNow.Add(-30 * time.Second))
+			token := signToken(t, key, jwtlib.SigningMethodRS256, "", claims)
+
+			authn, err := a.Authenticate(t.Context(), newCredential(t, token))
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 		})
@@ -879,6 +988,26 @@ func Test_authenticator_Drain(t *testing.T) {
 			require.NoError(t, d.Drain(context.Background()))
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待つ間に ctx が終わった場合は、その理由を返す", func(t *testing.T) {
+			t.Parallel()
+			a, err := NewWithKeyResolver(Params{
+				Issuer:   testIssuer,
+				Audience: testAudience,
+				Clock:    testkit.NewMockClock(t, fixedNow),
+			}, &drainRecorder{})
+			require.NoError(t, err)
+			d, ok := a.(Drainer)
+			require.True(t, ok)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, d.Drain(ctx), context.Canceled)
+		})
+	})
 }
 
 // ResolveKey は、テストでは使わないため常にエラーを返します。
@@ -886,8 +1015,8 @@ func (r *drainRecorder) ResolveKey(context.Context, string) (crypto.PublicKey, e
 	return nil, errBoom
 }
 
-// Drain は、呼ばれたことを記録します。
-func (r *drainRecorder) Drain(context.Context) error {
+// Drain は、呼ばれたことを記録し、受け取った ctx の状態を返します。
+func (r *drainRecorder) Drain(ctx context.Context) error {
 	r.drained = true
-	return nil
+	return ctx.Err()
 }
