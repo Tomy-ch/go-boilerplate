@@ -329,17 +329,19 @@ func Test_lockSuiteSerialization(t *testing.T) {
 		t.Run("順番を待つ長さに、上限を持たせる", func(t *testing.T) {
 			t.Parallel()
 
+			var startedAt time.Time
 			q := mock_driver.NewMockDBTX(gomock.NewController(t))
 			q.EXPECT().Exec(gomock.Any(), gomock.Any()).Return(pgconn.CommandTag{}, nil).Times(2)
 			q.EXPECT().Exec(gomock.Any(), "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey).DoAndReturn(
 				func(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 					deadline, ok := ctx.Deadline()
 					assert.True(t, ok)
-					assert.LessOrEqual(t, time.Until(deadline), suiteSerializationTimeout)
+					assert.WithinDuration(t, startedAt.Add(2*time.Minute), deadline, 30*time.Second)
 					return pgconn.CommandTag{}, nil
 				},
 			)
 
+			startedAt = time.Now()
 			require.NoError(t, lockSuiteSerialization(context.Background(), q))
 		})
 
@@ -354,14 +356,7 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = holder.Rollback(ctx) })
 
-			// このキーは全パッケージが共有するため、保持側自身も接続既定の lock_timeout(10s) と
-			// statement_timeout(30s) で打ち切られうる。検証対象と同じ理由でここでも無効化する。
-			_, err = holder.Exec(ctx, "SET LOCAL lock_timeout = 0")
-			require.NoError(t, err)
-			_, err = holder.Exec(ctx, "SET LOCAL statement_timeout = 0")
-			require.NoError(t, err)
-			_, err = holder.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey)
-			require.NoError(t, err)
+			require.NoError(t, lockSuiteSerialization(ctx, holder))
 
 			type waitResult struct {
 				err     error

@@ -170,7 +170,7 @@ func holdSuiteSerialization(ctx context.Context, db driver.DatabaseDriver) (func
 }
 
 // lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
-// lock_timeout と statement_timeout は、取った後もそのトランザクションの終わりまで無効のままです。
+// そのトランザクションの lock_timeout と statement_timeout は無効にしたまま返します。戻すのは呼び出し側です。
 func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
 	// 順番待ちは接続の lock_timeout と statement_timeout の対象で、混むと打ち切られる。
 	// 待つ長さは ctx の期限だけで決める。

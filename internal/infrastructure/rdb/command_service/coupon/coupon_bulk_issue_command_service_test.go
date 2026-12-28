@@ -72,10 +72,14 @@ func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcou
 	gotCounts := counter.Snapshot()
 
 	assert.Equal(t, slices.Concat([]string{"begin unknown"}, statements, []string{"commit unknown"}), sent)
+	assert.NotContains(t, pids, uint32(0))
 	assert.Len(t, slices.Compact(pids), 1)
 	assert.Equal(t, counts, gotCounts)
 	var recipients int
-	require.NoError(t, e.outside.QueryRow(ctx, "SELECT COUNT(DISTINCT user_id) FROM coupons").Scan(&recipients))
+	require.NoError(t, e.outside.QueryRow(ctx,
+		"SELECT COUNT(DISTINCT user_id) FROM coupons WHERE scope_kind = $1 AND scope_target_id = $2",
+		scope.Kind().Code(), scope.TargetID(),
+	).Scan(&recipients))
 	assert.Equal(t, users, recipients)
 	assert.Equal(t, users, e.countCoupons(ctx, t, e.outside))
 }
