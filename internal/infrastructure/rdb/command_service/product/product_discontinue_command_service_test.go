@@ -184,7 +184,8 @@ func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX
 	require.NoError(t, err)
 }
 
-// withinRolledBackTx は、db のトランザクションの中で fn を実行し、最後に必ず巻き戻します。
+// withinRolledBackTx は、db の新しいトランザクションの中で fn を実行し、最後に巻き戻します。
+// ctx には、トランザクションを含まないものを渡してください。
 func withinRolledBackTx(ctx context.Context, t *testing.T, db driver.DatabaseDriver, fn func(ctx context.Context)) {
 	t.Helper()
 
@@ -387,7 +388,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("対象のカートがゲストのものだけのときは、受給者の取得だけを送る", func(t *testing.T) {
+		t.Run("対象のカートがゲストのものだけのときは、影響したカートの数を返し、検索の1文だけを送る", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
