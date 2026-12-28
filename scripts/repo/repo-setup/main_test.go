@@ -187,8 +187,8 @@ func unrelatedCommit(t *testing.T, dir string) string {
 	return gitOutput(t, dir, "commit-tree", "HEAD^{tree}", "-m", "unrelated root")
 }
 
-// readOnlyRunner は、git の読み取りだけを実際に行う実行器を返します。ほかの問い合わせには outputs で答えます。
-// 検査が抜けても、手元と origin と GitHub を変える手順は記録されるだけです。
+// readOnlyRunner は、output に渡された git だけを実際に行い、ほかの問い合わせには outputs で答える実行器を返します。
+// 検査が抜けても、run に渡された、手元と origin と GitHub を変える手順は記録されるだけです。
 func readOnlyRunner(f *fakeRunner) runner {
 	r := f.runner()
 	r.output = func(name string, args ...string) (string, error) {
@@ -1545,111 +1545,49 @@ func Test_runBootstrap(t *testing.T) {
 	})
 }
 
-func Test_inspectHost(t *testing.T) {
+func Test_inspectViewedHost(t *testing.T) {
 	t.Parallel()
 
-	const enterpriseURL = "https://github.example.com/example-org/example-api"
-
-	inspect := func(viewed, destinations string) (*fakeRunner, error) {
-		f := &fakeRunner{outputs: map[string]string{
-			hostCall:                      viewed,
-			"ssh -G -- work":              "user git\nhostname github.com\nport 22\n",
-			"ssh -G -- github.com":        "hostname github.com\n",
-			"ssh -G -- ssh.github.com":    "hostname ssh.github.com\n",
-			"ssh -G -- enterprise":        "hostname github.example.com\n",
-			"ssh -G -- without-host-name": "user git\n",
-		}}
-		r := f.runner()
-		r.output = func(name string, args ...string) (string, error) {
-			answer, err := f.output(name, args...)
-			if err == nil && (step{name: name, args: args}).String() == pushURLCall {
-				return destinations, nil
-			}
-
-			return answer, err
-		}
-
-		return f, inspectHost(r)
+	viewing := func(answer string) runner {
+		return (&fakeRunner{outputs: map[string]string{hostCall: answer}}).runner()
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("gh の見る origin と push 先が github.com なら通す", func(t *testing.T) {
+		t.Run("gh の見る origin が github.com なら、大文字と小文字を区別せずに通す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := inspect(gitHubURL, gitHubURL)
-
-			require.NoError(t, err)
-		})
-
-		t.Run("ホストの大文字と小文字は区別しない", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := inspect("https://GitHub.com/example-org/example-api\n", "https://GitHub.com/example-org/example-api.git\n")
-
-			require.NoError(t, err)
-		})
-
-		t.Run("push 先が ssh の別名でも、指すホストが github.com なら通す", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := inspect(gitHubURL, "git@work:example-org/example-api.git\nssh://git@ssh.github.com:443/example-org/example-api.git\n")
-
-			require.NoError(t, err)
+			require.NoError(t, inspectViewedHost(viewing(gitHubURL)))
+			require.NoError(t, inspectViewedHost(viewing("https://GitHub.com/example-org/example-api\n")))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("gh の見る origin が別のホストなら、push 先を見る前に止める", func(t *testing.T) {
+		t.Run("gh の見る origin が別のホストなら止める", func(t *testing.T) {
 			t.Parallel()
 
-			f, err := inspect(enterpriseURL+"\n", gitHubURL)
-
-			require.ErrorIs(t, err, errHostNotGitHub)
-			assert.Equal(t, []string{hostCall}, f.calls)
+			require.ErrorIs(t, inspectViewedHost(viewing("https://github.example.com/example-org/example-api\n")), errHostNotGitHub)
 		})
 
 		t.Run("名前の途中に github.com を含むだけのホストなら止める", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := inspect("https://github.com.example.com/example-org/example-api\n", gitHubURL)
-
-			require.ErrorIs(t, err, errHostNotGitHub)
-		})
-
-		t.Run("push 先の 1 つだけが別のホストでも止める", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := inspect(gitHubURL, gitHubURL+enterpriseURL+".git\n")
-
-			require.ErrorIs(t, err, errHostNotGitHub)
-		})
-
-		t.Run("push 先の ssh の別名が別のホストを指していれば止める", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := inspect(gitHubURL, "git@enterprise:example-org/example-api.git\n")
-
-			require.ErrorIs(t, err, errHostNotGitHub)
+			require.ErrorIs(t, inspectViewedHost(viewing("https://github.com.example.com/example-org/example-api\n")), errHostNotGitHub)
 		})
 
 		t.Run("gh の答えにホストが無ければ止める", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := inspect("\n", gitHubURL)
-
-			require.ErrorIs(t, err, errHostNotGitHub)
+			require.ErrorIs(t, inspectViewedHost(viewing("\n")), errHostNotGitHub)
 		})
 
 		t.Run("gh の答えが URL でなければ止める", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := inspect("https://[::1\n", gitHubURL)
-
-			require.ErrorIs(t, err, errHostUnreadable)
+			require.ErrorIs(t, inspectViewedHost(viewing("https://[::1\n")), errHostUnreadable)
 		})
 
 		t.Run("gh が答えられなければ止める", func(t *testing.T) {
@@ -1657,23 +1595,94 @@ func Test_inspectHost(t *testing.T) {
 
 			f := &fakeRunner{failOn: hostCall}
 
-			require.ErrorIs(t, inspectHost(f.runner()), errHostUnreadable)
+			require.ErrorIs(t, inspectViewedHost(f.runner()), errHostUnreadable)
+		})
+	})
+}
+
+func Test_inspectPushHosts(t *testing.T) {
+	t.Parallel()
+
+	pushing := func(destinations string) runner {
+		f := &fakeRunner{outputs: map[string]string{
+			"ssh -G -- git@work":                   "hostname github.com\n",
+			"ssh -G -p 443 -- git@ssh.github.com":  "hostname ssh.github.com\n",
+			"ssh -G -- git@enterprise":             "hostname github.example.com\n",
+			"ssh -G -- enterprise-user@github.com": "hostname github.example.com\n",
+		}}
+		r := f.runner()
+		r.output = func(name string, args ...string) (string, error) {
+			if (step{name: name, args: args}).String() == pushURLCall {
+				return destinations, nil
+			}
+
+			return f.output(name, args...)
+		}
+
+		return r
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("push 先が github.com なら、資格情報や大文字を含んでも通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, inspectPushHosts(pushing("https://user@GitHub.com/example-org/example-api.git\n")))
+		})
+
+		t.Run("push 先が ssh の別名でも、指すホストが github.com なら通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, inspectPushHosts(pushing("git@work:example-org/example-api.git\n")))
+		})
+
+		t.Run("443 番の ssh で GitHub につなぐ push 先なら通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, inspectPushHosts(pushing("ssh://git@ssh.github.com:443/example-org/example-api.git\n")))
+		})
+
+		t.Run("手元のパスなら通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, inspectPushHosts(pushing("/srv/git/example-api.git\n")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("push 先の 1 つだけが別のホストでも止める", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, inspectPushHosts(pushing(gitHubURL+"https://github.example.com/example-org/example-api.git\n")), errHostNotGitHub)
+		})
+
+		t.Run("push 先の ssh の別名が別のホストを指していれば止める", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, inspectPushHosts(pushing("git@enterprise:example-org/example-api.git\n")), errHostNotGitHub)
+		})
+
+		t.Run("ssh の設定が、ユーザー名によって別のホストを指していれば止める", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, inspectPushHosts(pushing("enterprise-user@github.com:example-org/example-api.git\n")), errHostNotGitHub)
+		})
+
+		t.Run("ホストを確かめられない push 先なら止める", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, inspectPushHosts(pushing("https::https://github.example.com/example-org/example-api.git\n")), errHostUnreadable)
 		})
 
 		t.Run("push 先を読めなければ止める", func(t *testing.T) {
 			t.Parallel()
 
-			f := &fakeRunner{outputs: map[string]string{hostCall: gitHubURL}, failOn: pushURLCall}
+			f := &fakeRunner{failOn: pushURLCall}
 
-			require.ErrorIs(t, inspectHost(f.runner()), errOriginUnreadable)
-		})
-
-		t.Run("ssh の設定からホストが分からなければ止める", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := inspect(gitHubURL, "git@without-host-name:example-org/example-api.git\n")
-
-			require.ErrorIs(t, err, errHostUnreadable)
+			require.ErrorIs(t, inspectPushHosts(f.runner()), errOriginUnreadable)
 		})
 	})
 }
@@ -1681,7 +1690,11 @@ func Test_inspectHost(t *testing.T) {
 func Test_hostOf(t *testing.T) {
 	t.Parallel()
 
-	r := (&fakeRunner{outputs: map[string]string{"ssh -G -- work": "hostname github.com\n"}}).runner()
+	r := (&fakeRunner{outputs: map[string]string{
+		"ssh -G -- work":             "hostname github.com\n",
+		"ssh -G -- git@work":         "hostname github.com\n",
+		"ssh -G -p 2222 -- git@work": "hostname github.example.com\n",
+	}}).runner()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -1690,15 +1703,22 @@ func Test_hostOf(t *testing.T) {
 			t.Parallel()
 
 			host, err := hostOf(r, "https://user@github.example.com:8443/example-org/example-api.git")
-
 			require.NoError(t, err)
 			assert.Equal(t, "github.example.com", host)
 		})
 
-		t.Run("ssh の URL と scp の形は、別名の指すホストを返す", func(t *testing.T) {
+		t.Run("ssh の URL と scp の形は、ユーザー名とポートも渡して、ssh の設定が決めるホストを返す", func(t *testing.T) {
 			t.Parallel()
 
 			host, err := hostOf(r, "ssh://git@work/example-org/example-api.git")
+			require.NoError(t, err)
+			assert.Equal(t, "github.com", host)
+
+			host, err = hostOf(r, "ssh://git@work:2222/example-org/example-api.git")
+			require.NoError(t, err)
+			assert.Equal(t, "github.example.com", host)
+
+			host, err = hostOf(r, "ssh://work/example-org/example-api.git")
 			require.NoError(t, err)
 			assert.Equal(t, "github.com", host)
 
@@ -1717,19 +1737,31 @@ func Test_hostOf(t *testing.T) {
 			host, err = hostOf(r, "../example-api.git")
 			require.NoError(t, err)
 			assert.Empty(t, host)
+
+			host, err = hostOf(r, "file:///srv/git/example-api.git")
+			require.NoError(t, err)
+			assert.Empty(t, host)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("URL として読めなければ、URL を出さずに失敗する", func(t *testing.T) {
+		t.Run("URL として読めなければ、資格情報を出さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := hostOf(r, "https://[::1/example-org/example-api.git")
+			_, err := hostOf(r, "https://dummy-user:dummy-word@[::1/example-org/example-api.git")
 
 			require.ErrorIs(t, err, errHostUnreadable)
-			assert.NotContains(t, err.Error(), "example-org")
+			assert.NotContains(t, err.Error(), "dummy-")
+		})
+
+		t.Run("接続先の分からない形なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := hostOf(r, "https::https://github.example.com/example-org/example-api.git")
+
+			require.ErrorIs(t, err, errHostUnreadable)
 		})
 	})
 }
@@ -1744,10 +1776,10 @@ func Test_sshHostOf(t *testing.T) {
 			t.Parallel()
 
 			f := &fakeRunner{outputs: map[string]string{
-				"ssh -G -- work": "canonicalizehostname false\nhostname github.com\n",
+				"ssh -G -p 443 -- git@work": "canonicalizehostname false\nhostname github.com\n",
 			}}
 
-			host, err := sshHostOf(f.runner(), "work")
+			host, err := sshHostOf(f.runner(), "git@work", "443")
 
 			require.NoError(t, err)
 			assert.Equal(t, "github.com", host)
@@ -1762,7 +1794,17 @@ func Test_sshHostOf(t *testing.T) {
 
 			f := &fakeRunner{failOn: "ssh -G -- work"}
 
-			_, err := sshHostOf(f.runner(), "work")
+			_, err := sshHostOf(f.runner(), "work", "")
+
+			require.ErrorIs(t, err, errHostUnreadable)
+		})
+
+		t.Run("ssh の設定にホストが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{outputs: map[string]string{"ssh -G -- work": "user git\n"}}
+
+			_, err := sshHostOf(f.runner(), "work", "")
 
 			require.ErrorIs(t, err, errHostUnreadable)
 		})
@@ -2299,7 +2341,7 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errBranchNotCreatable)
-			assert.Equal(t, []string{hostCall, pushURLCall, pushURLCall, originRefsCall}, f.calls)
+			assert.Equal(t, []string{hostCall, pushURLCall, originRefsCall}, f.calls)
 		})
 
 		t.Run("bootstrap は、preflight の後に remote が増えていれば、手順を 1 つも実行しない", func(t *testing.T) {
@@ -2311,7 +2353,7 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errOtherRemotes)
-			assert.Equal(t, []string{hostCall, pushURLCall, pushURLCall, originRefsCall}, f.calls)
+			assert.Equal(t, []string{hostCall, pushURLCall, originRefsCall}, f.calls)
 		})
 
 		t.Run("bootstrap は、origin を調べて止まる場合、手順を 1 つも実行しない", func(t *testing.T) {
@@ -2342,6 +2384,26 @@ func Test_execute(t *testing.T) {
 			assert.Empty(t, f.calls)
 			assert.Equal(t, localBefore, refsOf(t, dir))
 			assert.Equal(t, originBefore, refsOf(t, origin))
+		})
+
+		t.Run("bootstrap は、preflight の後に push 先が別のホストへ変わっていれば、手順を 1 つも実行しない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			f := bootstrappableRunner()
+			r := f.runner()
+			r.output = func(name string, args ...string) (string, error) {
+				answer, err := f.output(name, args...)
+				if err == nil && slices.Contains(f.calls, originRefsCall) && f.calls[len(f.calls)-1] == pushURLCall {
+					return "https://github.example.com/origin/example-api.git\n", nil
+				}
+
+				return answer, err
+			}
+
+			require.ErrorIs(t, execute(r, []string{"bootstrap"}), errHostNotGitHub)
+			assert.Equal(t, []string{hostCall, pushURLCall, originRefsCall, pushURLCall}, f.calls)
 		})
 
 		t.Run("bootstrap の失敗をそのまま返す", func(t *testing.T) {

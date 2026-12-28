@@ -132,7 +132,7 @@ func execute(r runner, args []string) error {
 	case "preflight":
 		return runPreflight()
 	case "bootstrap":
-		if err := inspectHost(r); err != nil {
+		if err := inspectViewedHost(r); err != nil {
 			return err
 		}
 
@@ -142,6 +142,10 @@ func execute(r runner, args []string) error {
 
 		// 認証と origin の応答を待つ間に手元が変わることがあるので、消す直前に調べる。
 		if err := runPreflight(); err != nil {
+			return err
+		}
+
+		if err := inspectPushHosts(r); err != nil {
 			return err
 		}
 
@@ -560,8 +564,8 @@ func runBootstrap(r runner) error {
 	return moveDefaultBranch(r)
 }
 
-// inspectHost は、gh が見る origin か、git の push 先が github.com の外に在れば失敗する。
-func inspectHost(r runner) error {
+// inspectViewedHost は、gh が見る origin が github.com に無ければ失敗する。
+func inspectViewedHost(r runner) error {
 	viewed, err := r.output("gh", "repo", "view", "--json", "url", "-q", ".url")
 	if err != nil {
 		return errHostUnreadable
@@ -576,18 +580,22 @@ func inspectHost(r runner) error {
 		return errHostNotGitHub
 	}
 
-	pushURLs, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
+	return nil
+}
+
+// inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
+func inspectPushHosts(r runner) error {
+	destinations, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
 	if err != nil {
 		return errOriginUnreadable
 	}
 
-	for _, destination := range parseLines(pushURLs) {
+	for _, destination := range parseLines(destinations) {
 		host, err := hostOf(r, destination)
 		if err != nil {
 			return err
 		}
 
-		// 手元のパスには、ホストが無い。
 		if host != "" && !slices.Contains(gitHubGitHosts, strings.ToLower(host)) {
 			return errHostNotGitHub
 		}
@@ -599,30 +607,49 @@ func inspectHost(r runner) error {
 // hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返す。
 // 失敗の文に destination を入れない。資格情報を含むことがある。
 func hostOf(r runner, destination string) (string, error) {
-	if strings.Contains(destination, "://") {
-		parsed, err := url.Parse(destination)
-		if err != nil {
-			return "", errHostUnreadable
+	if !strings.Contains(destination, "://") {
+		login, _, found := strings.Cut(destination, ":")
+		if !found || strings.Contains(login, "/") {
+			return "", nil
 		}
 
-		if !strings.Contains(parsed.Scheme, "ssh") {
-			return parsed.Hostname(), nil
-		}
-
-		return sshHostOf(r, parsed.Hostname())
+		return sshHostOf(r, login, "")
 	}
 
-	login, _, found := strings.Cut(destination, ":")
-	if !found || strings.Contains(login, "/") {
+	parsed, err := url.Parse(destination)
+	if err != nil {
+		return "", errHostUnreadable
+	}
+
+	if parsed.Scheme == "file" {
 		return "", nil
 	}
 
-	return sshHostOf(r, login[strings.LastIndex(login, "@")+1:])
+	host := parsed.Hostname()
+	if host == "" {
+		return "", errHostUnreadable
+	}
+
+	if !strings.Contains(parsed.Scheme, "ssh") {
+		return host, nil
+	}
+
+	if user := parsed.User.Username(); user != "" {
+		host = user + "@" + host
+	}
+
+	return sshHostOf(r, host, parsed.Port())
 }
 
-// sshHostOf は、ssh の設定の別名 alias が指すホストを返す。別名でなければ alias をそのまま返す。
-func sshHostOf(r runner, alias string) (string, error) {
-	settings, err := r.output("ssh", "-G", "--", alias)
+// sshHostOf は、login（ホストか、ユーザー名@ホスト）へつなぐときに、ssh の設定が決めるホストを返す。
+// 設定を読むだけで、接続はしない。
+func sshHostOf(r runner, login, port string) (string, error) {
+	args := []string{"-G"}
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+
+	settings, err := r.output("ssh", append(args, "--", login)...)
 	if err != nil {
 		return "", errHostUnreadable
 	}
