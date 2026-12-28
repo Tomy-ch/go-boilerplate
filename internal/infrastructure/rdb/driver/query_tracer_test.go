@@ -409,3 +409,26 @@ func Test_queryTracer_endFields(t *testing.T) {
 		})
 	})
 }
+
+func Test_withoutResultFormats(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先頭の結果の形式の指定だけを除く", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []any{1, "a"}, withoutResultFormats([]any{pgx.QueryResultFormatsByOID{}, 1, "a"}))
+		})
+
+		t.Run("指定が無ければ、引数をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []any{1, "a"}, withoutResultFormats([]any{1, "a"}))
+		})
+
+		t.Run("引数が無ければ、空のまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, withoutResultFormats(nil))
+		})
+	})
+}

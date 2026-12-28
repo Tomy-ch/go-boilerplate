@@ -69,7 +69,7 @@ func (t *queryTracer) TraceQueryStart(
 	ctx = t.Tracer.TraceQueryStart(ctx, conn, data)
 	return context.WithValue(ctx, queryLogKey{}, queryLogData{
 		sql:          data.SQL,
-		args:         data.Args,
+		args:         withoutResultFormats(data.Args),
 		start:        time.Now(),
 		parentSpanID: parentSpanID,
 	})
@@ -98,6 +98,17 @@ func (t *queryTracer) TraceQueryEnd(
 	default:
 		t.logger.Info(ctx, "DB query completed", t.endFields(ld, duration, nil)...)
 	}
+}
+
+// withoutResultFormats は、database/sql を通る問い合わせで stdlib が引数の先頭に付ける、結果の形式の指定を除きます。
+func withoutResultFormats(args []any) []any {
+	if len(args) == 0 {
+		return args
+	}
+	if _, ok := args[0].(pgx.QueryResultFormatsByOID); ok {
+		return args[1:]
+	}
+	return args
 }
 
 // timeoutCause は、errTxTimeout を理由に取り消された ctx での取り消しのエラーを、期限切れのエラーに直します。

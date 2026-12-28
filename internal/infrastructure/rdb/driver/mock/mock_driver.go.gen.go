@@ -12,6 +12,7 @@ package mock_driver
 import (
 	context "context"
 	sql "database/sql"
+	driver "go-boilerplate/internal/infrastructure/rdb/driver"
 	reflect "reflect"
 
 	pgx "github.com/jackc/pgx/v5"
@@ -106,6 +107,20 @@ func (mr *MockDatabaseDriverMockRecorder) Exec(ctx, arg1 any, args ...any) *gomo
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, arg1}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exec", reflect.TypeOf((*MockDatabaseDriver)(nil).Exec), varargs...)
+}
+
+// GormPool mocks base method.
+func (m *MockDatabaseDriver) GormPool() driver.GormPool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GormPool")
+	ret0, _ := ret[0].(driver.GormPool)
+	return ret0
+}
+
+// GormPool indicates an expected call of GormPool.
+func (mr *MockDatabaseDriverMockRecorder) GormPool() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GormPool", reflect.TypeOf((*MockDatabaseDriver)(nil).GormPool))
 }
 
 // Ping mocks base method.

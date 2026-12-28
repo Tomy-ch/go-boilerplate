@@ -81,6 +81,7 @@ environment for that shape of load rather than reading the failure as a broken d
 
      Begin(ctx context.Context) (pgx.Tx, error)
      Conn(ctx context.Context) (*sql.Conn, error)
+     GormPool() GormPool
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -99,6 +100,9 @@ Implementation is provided by `dbDriver`.
 `*sql.DB` behind it keeps no idle connections, so the pool stays the only place that limits and counts connections, and the
 timeouts and the query tracer of the pool apply to it. `Close` first refuses new `Conn` calls, then waits until every borrowed
 connection has been returned.
+
+`GormPool` holds the one `*gorm.DB` of the pool. That `*gorm.DB` knows nothing about transactions, so only `Gorm(ctx, db)` can take
+it out (see *GORM*).
 
 ## DBTX
 
@@ -137,6 +141,32 @@ flowchart TB
 ```
 
 With this, the Repository layer can execute queries without being aware of the difference between `DB` and `Tx`.
+
+## GORM
+
+`Gorm()` in `gorm.go` is what `New()` is for sqlc: it gives the GORM DAOs a connection that follows the transaction in `ctx`.
+
+```go
+func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
+```
+
+- Inside `tx.Manager.Do`, the statements run on the `*sql.Tx` of the current attempt, the same connection and transaction as the
+  sqlc DAOs that use the bridge. Outside, each statement borrows a connection of the pool and returns it when it ends.
+- After the transaction has ended, a statement fails with `sql.ErrTxDone`, or with the error of `ctx` if `ctx` has ended too. It
+  never falls back to the pool.
+- Call it in every DAO method, and do not keep the result. It is bound to the transaction and the context it was made with.
+- The pool has one `*gorm.DB`, shared by all requests. `Gorm` binds the transaction to a copy.
+- GORM opens no transaction for a write, creates no savepoint, prepares no statement itself, and does not translate errors: pass
+  the error to `pgerror.NormalizeError`. The SQL log of its session is discarded, because it would hold the arguments; the query
+  tracer of the pool logs these statements.
+- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit` and `Rollback`,
+  because `tx.Manager` starts and ends transactions; `SavePoint` and `RollbackTo`, because no savepoints are used; `Connection` and `DB`, which reach another connection; or `Session`, which can
+  override the settings.
+- Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
+- Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
+- The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a
+  generated DAO. Product DAOs do not call `Raw` or `Exec` on `*gorm.DB`, and the DAO check rejects them. Code of the connection layer
+  that does names the query in the context given to `Gorm`.
 
 ## Bridge (migration only)
 
@@ -264,7 +294,7 @@ In the Repository layer:
 driver.New(ctx, db)
 ```
 
-Use this to obtain `DBTX`.
+Use this to obtain `DBTX`. A DAO that uses GORM calls `driver.Gorm(ctx, db)` instead.
 
 This allows transparent switching between `Tx` and `DB`.
 
@@ -312,6 +342,8 @@ Features:
 - **Error log** on query failure (in addition to `span.RecordError`)
 - **Slow query Warn log** when `DB_SLOW_QUERY_WARN_THRESHOLD` is exceeded
 - Query argument masking via `OBS_MASKED_DB_QUERY_ARGS`
+- `args_count` counts only the arguments of the statement. The result format setting that `database/sql` puts in front of them is
+  left out, so the count is the same for sqlc and GORM
 - **Query metrics** recorded on every `TraceQueryEnd` via an injected `QueryRecorder` (implemented in the `metrics` package)
 
 ## Query Metrics (query_metric.go)

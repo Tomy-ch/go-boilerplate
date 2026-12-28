@@ -25,14 +25,16 @@ type DatabaseDriver interface {
 
 	Begin(ctx context.Context) (pgx.Tx, error)
 	Conn(ctx context.Context) (*sql.Conn, error)
+	GormPool() GormPool
 	Ping(ctx context.Context) error
 	Close() error
 	Stats() *pgxpool.Stat
 }
 
 type dbDriver struct {
-	pool  *pgxpool.Pool
-	sqlDB *sql.DB
+	pool     *pgxpool.Pool
+	sqlDB    *sql.DB
+	gormPool GormPool
 }
 
 // NewDB は Postgres のDB接続を初期化して返します（クエリトレーサーなし）。
@@ -98,7 +100,15 @@ func openPool(
 		return nil, xerrors.Wrap(err, "failed to ping DB")
 	}
 
-	return &dbDriver{pool: pool, sqlDB: stdlib.OpenDBFromPool(pool)}, nil
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	gormPool, err := openGorm(sqlDB)
+	if err != nil {
+		_ = sqlDB.Close()
+		pool.Close()
+		return nil, err
+	}
+
+	return &dbDriver{pool: pool, sqlDB: sqlDB, gormPool: gormPool}, nil
 }
 
 // applyDBTimeouts は、statement_timeout / lock_timeout を接続 RuntimeParams（ミリ秒）として設定します。
@@ -130,6 +140,10 @@ func (d *dbDriver) Begin(ctx context.Context) (pgx.Tx, error) {
 
 func (d *dbDriver) Conn(ctx context.Context) (*sql.Conn, error) {
 	return d.sqlDB.Conn(ctx)
+}
+
+func (d *dbDriver) GormPool() GormPool {
+	return d.gormPool
 }
 
 func (d *dbDriver) Ping(ctx context.Context) error {

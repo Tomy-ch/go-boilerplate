@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
@@ -292,6 +294,38 @@ func Test_txManager_Do(t *testing.T) {
 			err := m.Do(context.Background(), func(context.Context) error { return nil })
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("借りた直後に閉じていた接続では、fnを動かさず再試行せずにErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			conn, err := db.Conn(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			require.NoError(t, conn.Raw(func(dc any) error {
+				c, ok := dc.(*stdlib.Conn)
+				if !ok {
+					return xerrors.New("not a pgx connection")
+				}
+				return c.Conn().Close(context.Background())
+			}))
+			ctrl := gomock.NewController(t)
+			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
+			mockDB.EXPECT().Conn(gomock.Any()).Return(conn, nil).Times(1)
+			sleeper := mock_clock.NewMockSleeper(ctrl)
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
+
+			m := driver.NewTransactionManager(mockDB, dbCfg, logging.NewTestLogger(t), sleeper)
+			called := false
+			err = m.Do(context.Background(), func(context.Context) error {
+				called = true
+				return nil
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, sqldriver.ErrBadConn)
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			assert.False(t, called)
 		})
 
 		t.Run("接続の取得がcontext.Canceledを返すとErrCanceledへ正規化される", func(t *testing.T) {

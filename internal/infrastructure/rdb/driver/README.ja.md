@@ -80,6 +80,7 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 
      Begin(ctx context.Context) (pgx.Tx, error)
      Conn(ctx context.Context) (*sql.Conn, error)
+     GormPool() GormPool
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -97,6 +98,9 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 `Conn` は、同じ pool の接続を 1 本、`*sql.Conn` として貸します。トランザクションマネージャは、この接続でトランザクションを
 開きます。裏にある `*sql.DB` は空きの接続を持ちません。そのため、接続の数を制限し数えるのは pool だけで、pool の制限時間と
 クエリトレーサーも効きます。`Close` は、先に新しい `Conn` を断り、貸した接続がすべて戻るのを待ちます。
+
+`GormPool` は、pool に 1 つだけある `*gorm.DB` を持ちます。その `*gorm.DB` はトランザクションのことを知らないので、取り出せるのは
+`Gorm(ctx, db)` だけです（「GORM」を参照）。
 
 ## DBTX
 
@@ -137,6 +141,32 @@ flowchart TB
 ```
 
 これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
+
+## GORM
+
+`gorm.go` の `Gorm()` は、sqlc にとっての `New()` に当たります。GORM の DAO に、`ctx` のトランザクションに従う接続を渡します。
+
+```go
+func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
+```
+
+- `tx.Manager.Do` の中では、いまの試行の `*sql.Tx` で文を実行します。橋渡しを使う sqlc の DAO と、同じ接続・同じトランザクションです。
+  外では、文ごとに pool の接続を借り、文が終わると返します。
+- トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。`ctx` も終わっていれば、`ctx` のエラーになります。pool の別の接続で実行し直すことはありません。
+- DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
+- `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。
+- GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
+  `pgerror.NormalizeError` に渡してください。GORM のセッションが出す SQL のログは、引数を含むので捨てています。これらの文は、pool の
+  クエリトレーサーがログに残します。
+- これらは既定の設定で、呼び出し側は GORM の API で外せます。次のものは呼ばないでください。`Begin`・`Transaction`・`Commit`・
+  `Rollback` は、トランザクションの開始と終了を `tx.Manager` が受け持つためです。`SavePoint`・`RollbackTo` は、savepoint を使わないためです。
+  `Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
+  できます。
+- 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
+- `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
+- 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
+  `WithContext(driver.WithQueryName(ctx, "..."))` です。製品の DAO は `*gorm.DB` の `Raw` と `Exec` を呼びません（DAO の検査が拒みます）。
+  接続層のコードで使うときは、`Gorm` に渡す context に名前を付けます。
 
 ## Bridge（移行の間だけ）
 
@@ -262,7 +292,7 @@ Repository 層では
 driver.New(ctx, db)
 ```
 
-を利用して `DBTX` を取得します。
+を利用して `DBTX` を取得します。GORM を使う DAO は、代わりに `driver.Gorm(ctx, db)` を呼びます。
 
 これにより`Tx`と`DB`を透過的に切り替えることができます。
 
@@ -308,6 +338,8 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 - クエリ失敗時の**エラーログ**（`span.RecordError` に加えて）
 - `DB_SLOW_QUERY_WARN_THRESHOLD` 超過時の**スロークエリ Warn ログ**
 - `OBS_MASKED_DB_QUERY_ARGS` によるクエリ引数のマスキング
+- `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、sqlc と GORM で同じ数に
+  なります
 - `TraceQueryEnd` ごとに、注入された `QueryRecorder`（実装は `metrics` パッケージ）で**クエリメトリクス**を記録
 
 ## クエリメトリクス（query_metric.go）

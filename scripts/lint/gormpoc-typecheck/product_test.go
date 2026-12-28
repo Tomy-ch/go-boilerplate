@@ -45,7 +45,8 @@ func productOptions(t *testing.T) options {
 	o := fixtureOptions(t, "good")
 	o.all, o.rdb, o.schema = true, rdbPath, schemaPath
 	o.skip = []string{
-		rdbPath + "/dao/gen", rdbPath + "/gormpoc", fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside",
+		rdbPath + "/dao/gen", rdbPath + "/driver", rdbPath + "/gormpoc", rdbPath + "/pgerror",
+		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside",
 	}
 	return o
 }

@@ -1,0 +1,156 @@
+package driver
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/logging"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/logger"
+)
+
+const backendPIDSQL = "SELECT pg_backend_pid()"
+
+// endedTxContext は、m が fn を 1 回だけ呼んだことを確かめ、その終わった tx の ctx を返します。
+func endedTxContext(parent context.Context, t *testing.T, m tx.Manager) context.Context {
+	t.Helper()
+
+	ended := make(chan context.Context, 1)
+	require.NoError(t, m.Do(parent, func(ctx context.Context) error {
+		select {
+		case ended <- ctx:
+			return nil
+		default:
+			return xerrors.New("fn was called more than once")
+		}
+	}))
+	require.Len(t, ended, 1)
+	return <-ended
+}
+
+func TestGorm(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
+	dbCfg := config.NewDatabaseConfig(cfg)
+	db, err := NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	m := NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("tx の外では、接続を pool から借り、文が終わると返す", func(t *testing.T) {
+			t.Parallel()
+
+			outside := newTestDriver(t)
+			t.Cleanup(func() { require.NoError(t, outside.Close()) })
+			var pid int
+			require.NoError(t, Gorm(context.Background(), outside).Raw(backendPIDSQL).Scan(&pid).Error)
+			assert.Positive(t, pid)
+			assert.Zero(t, outside.Stats().AcquiredConns())
+		})
+
+		t.Run("tx の中では、橋渡しと同じ接続を使う", func(t *testing.T) {
+			t.Parallel()
+
+			var bridged, viaGorm int
+			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
+				if err := New(ctx, db).QueryRow(ctx, backendPIDSQL).Scan(&bridged); err != nil {
+					return err
+				}
+				return Gorm(ctx, db).Raw(backendPIDSQL).Scan(&viaGorm).Error
+			}))
+
+			assert.Positive(t, bridged)
+			assert.Equal(t, bridged, viaGorm)
+		})
+
+		t.Run("tx の中で呼んでも、pool に結んだ元の *gorm.DB は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			before := db.GormPool().db.Statement.ConnPool
+			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
+				g := Gorm(ctx, db)
+				assert.IsType(t, &sql.Tx{}, g.Statement.ConnPool)
+				assert.Same(t, before, db.GormPool().db.Statement.ConnPool)
+				return g.Error
+			}))
+		})
+
+		t.Run("= ANY($1) に一覧をそのまま渡せる", func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+			err := Gorm(context.Background(), db).
+				Raw("SELECT v FROM unnest(ARRAY['a', 'b', 'c']) AS v WHERE v = ANY($1) ORDER BY v", []string{"c", "a"}).
+				Scan(&got).Error
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "c"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("tx が終わった後の ctx では、pool へ戻らず sql.ErrTxDone になる", func(t *testing.T) {
+			t.Parallel()
+
+			ended := endedTxContext(context.Background(), t, m)
+
+			var pid int
+			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+
+			require.ErrorIs(t, err, sql.ErrTxDone)
+			assert.Zero(t, pid)
+		})
+
+		t.Run("tx の後に取り消された ctx では、pool へ戻らず ctx のエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ended := endedTxContext(parent, t, m)
+			cancel()
+
+			var pid int
+			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Zero(t, pid)
+		})
+	})
+}
+
+func Test_openGorm(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続を使わずに開き、暗黙の tx・savepoint・文の準備・エラーの変換・GORM のログを使わない", func(t *testing.T) {
+			t.Parallel()
+
+			conn := &sql.DB{}
+			pool, err := openGorm(conn)
+
+			require.NoError(t, err)
+			db := pool.db
+			assert.Same(t, conn, db.ConnPool)
+			assert.True(t, db.SkipDefaultTransaction)
+			assert.True(t, db.DisableNestedTransaction)
+			assert.False(t, db.PrepareStmt)
+			assert.False(t, db.TranslateError)
+			assert.Same(t, logger.Discard, db.Logger)
+		})
+	})
+}
