@@ -265,9 +265,13 @@ The transaction does not inherit the cancellation of the request; it follows the
 |After the check that follows `fn`|`COMMIT` is not interrupted, and its real result is returned|
 
 `Do` returns `apperror.ErrOutcomeUnknown` when it cannot tell whether the transaction was committed: the response to `COMMIT` did
-not arrive within `commitTimeout`, the connection was lost, or `COMMIT` itself returned an error. It is never retried, even
-when the cause is `40001`. A rollback that PostgreSQL reported (`pgx.ErrTxCommitRollback`) and a `COMMIT` that was certainly not
-sent are not unknown.
+not arrive within `commitTimeout`, the connection was lost before an answer, or `COMMIT` returned an error other than the ones below. It is never
+retried. These are not unknown, because nothing was committed:
+
+- `40001` or `40P01` returned by `COMMIT`. PostgreSQL reports a conflict before it records the commit, so the transaction is
+  retried like a conflict reported by an earlier statement
+- a rollback that PostgreSQL reported (`pgx.ErrTxCommitRollback`)
+- a `COMMIT` that was certainly not sent
 
 #### About `cleanupTimeout` and `commitTimeout`
 
@@ -327,7 +331,7 @@ Constructor that implements `tx.Manager` (`internal/usecase/boundary/tx`) for th
 `deadlock_detected` (40P01), using `sleeper` for exponential backoff + full jitter (`pkg/retry`). The
 retry bound and backoff come from config (`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` /
 `DB_TX_RETRY_MAX_BACKOFF`); non-positive values fall back to built-in defaults. See the `tx` boundary
-README for the `fn`-idempotency contract. An error returned by `COMMIT` itself is not retried, even with these codes
+README for the `fn`-idempotency contract. The two codes are retried also when `COMMIT` returns them; its other errors are not
 (see *Cancellation and COMMIT*).
 
 ## Query Tracer (query_tracer.go)
