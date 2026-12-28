@@ -11,7 +11,8 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # also the bundler and docs generator (ADR-0013 (redocly-modular-spec-pipeline)); Spectral is additive.
 #
 # Rule dispositions live in .spectral.yaml, each with the ADR or implementation
-# that justifies it. Nothing is disabled in bulk.
+# that justifies it. Some rules are off as a whole; a single accepted finding is
+# scoped to its JSON pointer.
 
 on:
   pull_request:
