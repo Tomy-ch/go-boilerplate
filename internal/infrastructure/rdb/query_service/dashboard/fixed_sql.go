@@ -1,6 +1,7 @@
 package dashboard
 
 const (
+	// canceled_at IS NULL は、Purchase.IsCanceled の否定の実行形です。
 	summarizeSalesSQL = `
 SELECT
     COALESCE(SUM(total_amount), 0)::BIGINT AS sales_amount,

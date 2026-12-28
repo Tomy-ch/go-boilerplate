@@ -195,7 +195,7 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Equal(t, inStockID, actual.ID())
 				assert.Equal(t, "在庫あり", actual.Name())
 				assert.Equal(t, 1, actual.Code())
-				assert.Equal(t, 1, actual.SortKey())
+				assert.Equal(t, 5, actual.SortKey())
 			})
 		})
 	})

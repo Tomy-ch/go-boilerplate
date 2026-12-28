@@ -41,7 +41,7 @@ func New(
 }
 
 // SummarizeSales は、指定期間に注文された購入の売上合計と件数を返します。
-// キャンセル済みの購入は WHERE 述語（canceled_at IS NULL）で除外し、未払いの購入は含めます。
+// キャンセル済みの購入は除外し、未払いの購入は含めます。
 func (s *service) SummarizeSales(ctx context.Context, window timewindow.Window) (query.SalesResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -58,7 +58,6 @@ func (s *service) SummarizeSales(ctx context.Context, window timewindow.Window) 
 }
 
 // CountPurchasesByStatus は、指定期間に注文された購入のステータス別件数を返します。
-// ステータス名は purchase_statuses との一意な等結合で解決します。
 func (s *service) CountPurchasesByStatus(
 	ctx context.Context, window timewindow.Window,
 ) ([]query.PurchaseStatusCountResult, error) {

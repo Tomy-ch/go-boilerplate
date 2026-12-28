@@ -35,8 +35,7 @@ func NewDiscontinueImpactQueryService(
 }
 
 // EstimateDiscontinueImpact は、商品を廃番にした場合の影響を件数で取得します。
-// 進行中の購入は母集団が異なるため、カートと受給者とは別の問い合わせで数えます。実行側との対応関係は
-// [query.DiscontinueImpactQueryService.EstimateDiscontinueImpact] を参照。
+// 実行側との対応関係は [query.DiscontinueImpactQueryService.EstimateDiscontinueImpact] を参照。
 func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	ctx context.Context,
 	productID uuid.UUID,

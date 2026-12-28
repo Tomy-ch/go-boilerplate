@@ -166,15 +166,16 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			})
 		})
 
-		t.Run("パスが空なら問い合わせず空を返す", func(t *testing.T) {
+		t.Run("パスが空なら、キャンセル済みコンテキストでも問い合わせずにnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				got, err := svc.FilterExistingImagePaths(ctx, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
 
-				require.NoError(t, err)
-				assert.Empty(t, got)
-			})
+			got, err := svc.FilterExistingImagePaths(ctx, nil)
+
+			require.NoError(t, err)
+			assert.Nil(t, got)
 		})
 	})
 

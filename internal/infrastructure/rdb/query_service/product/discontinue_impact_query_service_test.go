@@ -25,9 +25,11 @@ import (
 // 既存 seed の FK 対象（users.prefecture_id / purchases.status_id が要求する行）。
 const (
 	seedPrefecture = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
-	// 購入ステータスマスタ（seed 済み）。進行中と終端を 1 つずつ使う。
+	// 購入ステータスマスタ（seed 済み）。進行中を 1 つと、終端のすべてを使う。
 	seedShippedStatusID   = "5c9a1f3b-2d4e-4b6f-9c8a-3e0d1f2b4c5d"
 	seedCompletedStatusID = "1904bf76-7d37-4288-bc15-359d2512ac91"
+	seedCanceledStatusID  = "e9d72547-adfe-48d9-9037-bd1f55d4158b"
+	seedDeliveredStatusID = "6d0b2a4c-3e5f-4c7a-ad9b-4f1e2a3c5d6e"
 )
 
 // interleavingTracer は、SELECT を送る直前に、それより前に送った SELECT を before へ渡します。
@@ -291,7 +293,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			})
 		})
 
-		t.Run("同じ商品の明細が2行ある購入は、1件と数える", func(t *testing.T) {
+		t.Run("購入の件数を数え、同じ商品の明細が2行ある購入も1件とする", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -306,11 +308,13 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 					"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,1,100)",
 					uuidtestkit.NewTestFromSalt(t, "impact_twodetails_second"), purchaseID, productID)
 				require.NoError(t, err)
+				anotherID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_another")
+				insertImpactPurchase(ctx, t, drv, anotherID, productID, userID, seedShippedStatusID)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
 				require.NoError(t, err)
-				assert.Equal(t, int64(1), got.InProgressPurchaseCount)
+				assert.Equal(t, int64(2), got.InProgressPurchaseCount)
 			})
 		})
 
@@ -323,10 +327,10 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_user")
 				insertImpactProduct(ctx, t, drv, productID)
 				insertDiscontinueUser(ctx, t, drv, userID, false)
-				insertImpactPurchase(
-					ctx, t, drv,
-					uuidtestkit.NewTestFromSalt(t, "impact_terminal_purchase"), productID, userID, seedCompletedStatusID,
-				)
+				for _, statusID := range []string{seedCompletedStatusID, seedCanceledStatusID, seedDeliveredStatusID} {
+					purchaseID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_"+statusID)
+					insertImpactPurchase(ctx, t, drv, purchaseID, productID, userID, statusID)
+				}
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -424,13 +428,14 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,$3)", cartID, userID, now.Add(time.Hour))
 			require.NoError(t, err)
 
+			itemID := uuidtestkit.NewTestFromSalt(t, "impact_race_item")
 			added := false
+			var addErr error
+			// 問い合わせの途中で試験を止めると、使用中の接続が返らず DB を閉じられないので、エラーは後で確かめる。
 			addItem := sync.OnceFunc(func() {
-				_, ierr := testDB.Exec(ctx,
-					"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)",
-					uuidtestkit.NewTestFromSalt(t, "impact_race_item"), cartID, productID)
-				require.NoError(t, ierr)
 				added = true
+				_, addErr = testDB.Exec(ctx,
+					"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)", itemID, cartID, productID)
 			})
 			addItemAfterCartQuery := func(executed []string) {
 				if slices.ContainsFunc(executed, func(sql string) bool { return strings.Contains(sql, "cart_items") }) {
@@ -445,6 +450,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			got, err := racing.EstimateDiscontinueImpact(ctx, productID, now)
 			require.NoError(t, err)
 			require.True(t, added)
+			require.NoError(t, addErr)
 			assert.Equal(t, got.AffectedCartCount, got.AffectedUserCount)
 
 			reread, err := svc.EstimateDiscontinueImpact(ctx, productID, now)

@@ -491,6 +491,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 
 				require.Len(t, got, 2)
 				assert.Equal(t, pricyFew, got[0].ProductID)
+				assert.Equal(t, "高い商品", got[0].Name)
+				assert.Equal(t, "100", got[0].Price.String())
 				assert.Equal(t, "201", got[0].SalesAmount.String())
 				assert.Equal(t, cheapMany, got[1].ProductID)
 				// 50 × 1.005 = 50.25。決済スケールへ丸めればここが 50 になり、この assert が赤くなる。
