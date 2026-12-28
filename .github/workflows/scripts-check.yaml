@@ -150,6 +150,15 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
+      # These two tests read every workflow, and go-test.yaml does not start on a change to workflows
+      # alone. The count is checked because -run passes when no test matches.
+      - name: Run the timezone tests that read the workflows
+        run: |
+          set -o pipefail
+          go test ./internal/architest -count=1 -v \
+            -run '^(TestTimezoneMechanismValuesMatch|TestPostgresProvisionersDeclareTimeZone)$' | tee /tmp/timezone-tests.log
+          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2
+
       - name: Run Go tool tests
         env:
           REQUIRE_SHELLCHECK: '1'
