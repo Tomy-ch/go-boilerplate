@@ -3,26 +3,32 @@ package campaign
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	domaincampaign "go-boilerplate/internal/domain/campaign"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// 既存 seed の利用者とカテゴリ（database/seed）。
+// 既存 seed の利用者・カテゴリ・キャンペーン（database/seed）。
 const (
-	seedAliceUserID = "0b393ac1-b8a2-4f69-8972-de680aeb0a95"
-	seedCategoryID  = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+	seedAliceUserID  = "0b393ac1-b8a2-4f69-8972-de680aeb0a95"
+	seedBobUserID    = "090f5b51-37ac-4413-b326-1709ae4661f4"
+	seedCategoryID   = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+	seedCampaignID   = "0193a1c0-0002-7000-8000-000000000001"
+	seedCampaignCode = "WELCOME-2026"
 )
 
 func mustParse(t *testing.T, s string) uuid.UUID {
@@ -161,6 +167,37 @@ func Test_repository_Create(t *testing.T) {
 				assert.Equal(t, targetID, *got.Template().ScopeTargetID())
 			})
 		})
+
+		t.Run("発行済み枚数は集約の値を書き、停止日時は空のまま登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				base := newTestCampaign(t, "CREATE-ISSUED", nil)
+				want, err := domaincampaign.Reconstruct(base.ID(), domaincampaign.Attributes{
+					Code:         base.Code(),
+					Template:     base.Template(),
+					StartsAt:     base.StartsAt(),
+					EndsAt:       base.EndsAt(),
+					TotalLimit:   base.TotalLimit(),
+					PerUserLimit: base.PerUserLimit(),
+				}, 3, nil)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				var (
+					issuedCount int
+					suspendedAt *time.Time
+					stamped     bool
+				)
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT issued_count, suspended_at, created_at = NOW() AND updated_at = NOW() FROM campaigns WHERE id = $1", want.ID(),
+				).Scan(&issuedCount, &suspendedAt, &stamped))
+				assert.Equal(t, 3, issuedCount)
+				assert.Nil(t, suspendedAt)
+				assert.True(t, stamped)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -174,6 +211,23 @@ func Test_repository_Create(t *testing.T) {
 
 				require.ErrorIs(t, repo.Create(ctx, newTestCampaign(t, "CREATE-DUP", nil)), apperror.ErrConflict)
 			})
+		})
+
+		t.Run("総枚数上限がint32に収まらない場合、書き込まずにErrOverflowを返す", func(t *testing.T) {
+			t.Parallel()
+
+			// ドメインは上限が正であることしか検証しないため、ここが最後の防御になる。
+			err := repo.Create(t.Context(), newOverflowingCampaign(t, math.MaxInt32+1, 2))
+
+			require.ErrorIs(t, err, safecast.ErrOverflow)
+		})
+
+		t.Run("1人あたり上限がint32に収まらない場合、書き込まずにErrOverflowを返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := repo.Create(t.Context(), newOverflowingCampaign(t, math.MaxInt32+2, math.MaxInt32+1))
+
+			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
 	})
 }
@@ -201,6 +255,20 @@ func Test_repository_LockByCode(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.True(t, got.IsSuspended())
+			})
+		})
+
+		t.Run("取得した行をトランザクションの終わりまでロックする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				code, err := domaincampaign.NewCode(seedCampaignCode)
+				require.NoError(t, err)
+
+				_, err = repo.LockByCode(ctx, code)
+
+				require.NoError(t, err)
+				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -244,6 +312,17 @@ func Test_repository_LockByID(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, want.Code(), got.Code())
+			})
+		})
+
+		t.Run("取得した行をトランザクションの終わりまでロックする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.LockByID(ctx, mustParse(t, seedCampaignID))
+
+				require.NoError(t, err)
+				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -298,6 +377,42 @@ func Test_repository_RecordClaim(t *testing.T) {
 				assert.Equal(t, 1, count)
 			})
 		})
+
+		t.Run("受け取り記録の値をそのまま書き、対象のキャンペーンの枚数と更新日時だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				c := newTestCampaign(t, "CLAIM-VALUES", nil)
+				other := newTestCampaign(t, "CLAIM-OTHER", nil)
+				require.NoError(t, repo.Create(ctx, c))
+				require.NoError(t, repo.Create(ctx, other))
+				ageCampaign(ctx, t, drv, c.ID())
+				before := campaignRowJSON(ctx, t, drv, c.ID(), "issued_count", "updated_at")
+				otherBefore := campaignRowJSON(ctx, t, drv, other.ID())
+				params := newClaimParams(t, insertTestCoupon(ctx, t, testDB), 0)
+				params.ClaimedAt = c.StartsAt().Add(time.Hour)
+				record, err := c.Claim(params)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.RecordClaim(ctx, record))
+
+				var (
+					campaignID, userID, couponID uuid.UUID
+					claimedAt                    time.Time
+				)
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT campaign_id, user_id, coupon_id, claimed_at FROM campaign_claims WHERE id = $1", record.ID(),
+				).Scan(&campaignID, &userID, &couponID, &claimedAt))
+				assert.Equal(t, c.ID(), campaignID)
+				assert.Equal(t, params.UserID, userID)
+				assert.Equal(t, params.CouponID, couponID)
+				assert.WithinDuration(t, params.ClaimedAt, claimedAt, 0)
+				assert.True(t, campaignUpdatedNow(ctx, t, drv, c.ID()))
+				assert.JSONEq(t, before, campaignRowJSON(ctx, t, drv, c.ID(), "issued_count", "updated_at"))
+				assert.JSONEq(t, otherBefore, campaignRowJSON(ctx, t, drv, other.ID()))
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -338,6 +453,27 @@ func Test_repository_RecordClaim(t *testing.T) {
 				require.ErrorIs(t, repo.RecordClaim(ctx, record), domaincampaign.ErrIssuedConcurrently)
 			})
 		})
+
+		t.Run("総枚数上限が既に埋まっている場合、受け取り記録も枚数も変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				c := newTestCampaign(t, "CLAIM-FULL-KEEP", nil)
+				require.NoError(t, repo.Create(ctx, c))
+				fillToTotalLimit(ctx, t, testDB, c.ID(), c.TotalLimit())
+				record, err := c.Claim(newClaimParams(t, insertTestCoupon(ctx, t, testDB), 0))
+				require.NoError(t, err)
+
+				require.ErrorIs(t, repo.RecordClaim(ctx, record), domaincampaign.ErrIssuedConcurrently)
+
+				var claims, issuedCount int
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT (SELECT COUNT(*) FROM campaign_claims WHERE campaign_id = c.id), c.issued_count FROM campaigns AS c WHERE c.id = $1", c.ID(),
+				).Scan(&claims, &issuedCount))
+				assert.Zero(t, claims)
+				assert.Equal(t, c.TotalLimit(), issuedCount)
+			})
+		})
 	})
 }
 
@@ -367,6 +503,36 @@ func Test_repository_CountClaims(t *testing.T) {
 				assert.Zero(t, got)
 			})
 		})
+
+		t.Run("ほかのキャンペーンとほかの利用者の受け取りは数えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				target := newTestCampaign(t, "COUNT-CLAIMS-A", nil)
+				other := newTestCampaign(t, "COUNT-CLAIMS-B", nil)
+				require.NoError(t, repo.Create(ctx, target))
+				require.NoError(t, repo.Create(ctx, other))
+				claim := func(c *domaincampaign.Campaign, userID string, claimedByUser int) {
+					params := newClaimParams(t, insertTestCoupon(ctx, t, testDB), claimedByUser)
+					params.UserID = mustParse(t, userID)
+					record, err := c.Claim(params)
+					require.NoError(t, err)
+					require.NoError(t, repo.RecordClaim(ctx, record))
+				}
+				claim(target, seedAliceUserID, 0)
+				claim(target, seedAliceUserID, 1)
+				claim(target, seedBobUserID, 0)
+				claim(other, seedAliceUserID, 0)
+
+				got, err := repo.CountClaims(ctx, domaincampaign.ClaimCountParams{
+					CampaignID: target.ID(),
+					UserID:     mustParse(t, seedAliceUserID),
+				})
+
+				require.NoError(t, err)
+				assert.Equal(t, 2, got)
+			})
+		})
 	})
 }
 
@@ -394,6 +560,27 @@ func Test_repository_UpdateSuspended(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, got.SuspendedAt())
 				assert.WithinDuration(t, suspendedAt, *got.SuspendedAt(), time.Millisecond)
+			})
+		})
+
+		t.Run("対象のキャンペーンの停止日時と更新日時だけを変える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				c := newTestCampaign(t, "SUSPEND-ONLY", nil)
+				other := newTestCampaign(t, "SUSPEND-OTHER", nil)
+				require.NoError(t, repo.Create(ctx, c))
+				require.NoError(t, repo.Create(ctx, other))
+				ageCampaign(ctx, t, drv, c.ID())
+				before := campaignRowJSON(ctx, t, drv, c.ID(), "suspended_at", "updated_at")
+				otherBefore := campaignRowJSON(ctx, t, drv, other.ID())
+
+				require.NoError(t, repo.UpdateSuspended(ctx, c.ID(), time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)))
+
+				assert.True(t, campaignUpdatedNow(ctx, t, drv, c.ID()))
+				assert.JSONEq(t, before, campaignRowJSON(ctx, t, drv, c.ID(), "suspended_at", "updated_at"))
+				assert.JSONEq(t, otherBefore, campaignRowJSON(ctx, t, drv, other.ID()))
 			})
 		})
 	})
@@ -515,6 +702,105 @@ func Test_repository_FindList(t *testing.T) {
 				assert.Equal(t, second.ID(), got[0].ID())
 			})
 		})
+
+		t.Run("開始日時が同じ場合はIDの降順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				// seed のどのキャンペーンよりも後に始まる 2 件で、一覧の先頭を占める。
+				startsAt := time.Now().UTC().Add(60 * 24 * time.Hour)
+				a := newTestCampaignStartingAt(t, "LIST-TIE-A", startsAt)
+				b := newTestCampaignStartingAt(t, "LIST-TIE-B", startsAt)
+				require.NoError(t, repo.Create(ctx, a))
+				require.NoError(t, repo.Create(ctx, b))
+				want := []string{a.ID().String(), b.ID().String()}
+				slices.Sort(want)
+				slices.Reverse(want)
+
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 2, Offset: 0})
+
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				assert.Equal(t, want, []string{got[0].ID().String(), got[1].ID().String()})
+			})
+		})
+
+		t.Run("取得件数の上限が0の場合、nilでない空の一覧を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 0, Offset: 0})
+
+				require.NoError(t, err)
+				assert.NotNil(t, got)
+				assert.Empty(t, got)
+			})
+		})
+
+		t.Run("末尾を超えて読み飛ばす場合、nilでない空の一覧を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				total, err := repo.CountAll(ctx)
+				require.NoError(t, err)
+				offset, err := safecast.IntToInt32(total)
+				require.NoError(t, err)
+
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 10, Offset: offset})
+
+				require.NoError(t, err)
+				assert.NotNil(t, got)
+				assert.Empty(t, got)
+			})
+		})
+
+		t.Run("SQLは表のすべての列を読む", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				rows, err := drv.Query(ctx, findCampaignsSQL, 1, 0)
+				require.NoError(t, err)
+				rows.Close()
+				var got []string
+				for _, column := range rows.FieldDescriptions() {
+					got = append(got, column.Name)
+				}
+
+				var want []string
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT array_agg(column_name::text) FROM information_schema.columns "+
+						"WHERE table_schema = current_schema() AND table_name = 'campaigns'",
+				).Scan(&want))
+				assert.ElementsMatch(t, want, got)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得件数の上限が負の場合、ErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: -1, Offset: 0})
+
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, got)
+			})
+		})
+
+		t.Run("読み飛ばす件数が負の場合、ErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 1, Offset: -1})
+
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, got)
+			})
+		})
 	})
 }
 
@@ -622,12 +908,12 @@ func Test_rowToCampaign(t *testing.T) {
 	t.Parallel()
 
 	// validRow は、再構築に成功する行を組み立てます。
-	validRow := func(t *testing.T) gen.Campaigns {
+	validRow := func(t *testing.T) *model.Campaign {
 		t.Helper()
 
 		startsAt := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
 
-		return gen.Campaigns{
+		return &model.Campaign{
 			ID:              newID(t),
 			Code:            "WELCOME-2026",
 			DiscountKind:    "rate",
@@ -713,59 +999,6 @@ func Test_rowToCampaign(t *testing.T) {
 	})
 }
 
-func Test_campaignToCreateParams(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("集約を挿入パラメータへ写す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newTestCampaign(t, "TO-PARAMS", nil)
-
-			got, err := campaignToCreateParams(c)
-
-			require.NoError(t, err)
-			assert.Equal(t, c.ID(), got.ID)
-			assert.Equal(t, c.Code().Value(), got.Code)
-			assert.Equal(t, "rate", got.DiscountKind)
-			assert.Equal(t, "all", got.ScopeKind)
-			assert.Equal(t, int32(10), got.TotalLimit)
-			assert.Equal(t, int32(2), got.PerUserLimit)
-			assert.Zero(t, got.IssuedCount)
-			assert.Nil(t, got.DiscountMaxAmount)
-			assert.Nil(t, got.CouponMinPurchaseAmount)
-			assert.Nil(t, got.CouponUsableFrom)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("総枚数上限がint32に収まらない場合、エラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			// ドメインは上限が正であることしか検証しないため、ここが最後の防御になる。
-			c := newOverflowingCampaign(t, math.MaxInt32+1, 2)
-
-			_, err := campaignToCreateParams(c)
-
-			require.Error(t, err)
-		})
-
-		t.Run("1人あたり上限がint32に収まらない場合、エラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newOverflowingCampaign(t, math.MaxInt32+2, math.MaxInt32+1)
-
-			_, err := campaignToCreateParams(c)
-
-			require.Error(t, err)
-		})
-	})
-}
-
 // newOverflowingCampaign は、int32 に収まらない上限を持つキャンペーンを組み立てます。
 // ドメインは上限の大きさを制限しないため、この状態は正当に構築できます。
 func newOverflowingCampaign(t *testing.T, totalLimit, perUserLimit int) *domaincampaign.Campaign {
@@ -792,4 +1025,46 @@ func mustDecimal(t *testing.T, s string) decimal.Decimal {
 	require.NoError(t, err)
 
 	return d
+}
+
+// campaignRowJSON は、campaigns の行を、除く列を外した JSON で返します。
+func campaignRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+	t.Helper()
+
+	var row string
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT (to_jsonb(r) - $2::text[])::text FROM campaigns AS r WHERE id = $1", id, except).Scan(&row))
+
+	return row
+}
+
+// ageCampaign は、行の更新日時を過去に戻します。
+// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
+func ageCampaign(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+
+	_, err := db.Exec(ctx, "UPDATE campaigns SET updated_at = NOW() - INTERVAL '1 day' WHERE id = $1", id)
+	require.NoError(t, err)
+}
+
+// campaignUpdatedNow は、行の更新日時がトランザクションの開始日時と一致するかを返します。
+func campaignUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) bool {
+	t.Helper()
+
+	var updated bool
+	require.NoError(t, db.QueryRow(ctx, "SELECT updated_at = NOW() FROM campaigns WHERE id = $1", id).Scan(&updated))
+
+	return updated
+}
+
+// requireRowLocked は、別の接続からは campaigns の行をロックできないことを確かめます。
+func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	var locked uuid.UUID
+	err := testDB.QueryRow(t.Context(), "SELECT id FROM campaigns WHERE id = $1 FOR UPDATE NOWAIT", id).Scan(&locked)
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "55P03", pgErr.Code)
 }
