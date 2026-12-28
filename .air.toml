@@ -2,7 +2,7 @@
 # 基本設定
 # =========================
 root = "."                      # プロジェクトルート（Docker内 /app）を起点に監視
-tmp_dir = "tmp"                # ビルド済バイナリなどを一時出力するディレクトリ
+tmp_dir = "tmp/air"            # ビルド済バイナリなどを一時出力するディレクトリ。終了時に丸ごと消えるため、tmp/ と分ける
 
 # =========================
 # ビルド対象設定
@@ -12,13 +12,13 @@ tmp_dir = "tmp"                # ビルド済バイナリなどを一時出力�
   # --mod=vendor: vendorディレクトリを優先
   # -gcflags "all=-N -l": 最適化無効でデバッグしやすくする
   # -buildvcs=false: バージョンは -ldflags で注入するため不要。外すとコンテナ内の go build が失敗する
-  cmd = "go build --mod=vendor -buildvcs=false -gcflags='all=-N -l' -o tmp/main ./cmd/"
+  cmd = "go build --mod=vendor -buildvcs=false -gcflags='all=-N -l' -o tmp/air/main ./cmd/"
 
   # ビルド成果物の相対パス（airがここを監視して実行）
-  bin = "./tmp/main"
+  bin = "./tmp/air/main"
 
   # airがビルド後に実行するコマンド（ここではDelveデバッグサーバーを起動）
-  full_bin = "dlv --listen=:2345 --headless=true --api-version=2 --accept-multiclient exec --continue tmp/main"
+  full_bin = "dlv --listen=:2345 --headless=true --api-version=2 --accept-multiclient exec --continue tmp/air/main"
 
   # バイナリに引数を渡したい場合に使う
   args_bin = ["serve"]
@@ -62,8 +62,8 @@ tmp_dir = "tmp"                # ビルド済バイナリなどを一時出力�
   # ファイル変更がなくても一定間隔で再起動するか
   rerun = false
 
-  # ビルドログを保存するファイル
-  log = "tmp/air.log"
+  # ビルドの失敗を書き足すファイル（tmp_dir からの相対パス）
+  log = "air.log"
 
 # =========================
 # ログ表示の制御
@@ -88,5 +88,5 @@ tmp_dir = "tmp"                # ビルド済バイナリなどを一時出力�
 # その他の設定
 # =========================
 [misc]
-  # 終了時に `tmp/main` を削除する（クリーンな状態で再起動）
+  # 終了時に tmp_dir を丸ごと削除する（クリーンな状態で再起動）
   clean_on_exit = true

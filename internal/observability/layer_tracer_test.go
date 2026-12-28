@@ -60,6 +60,38 @@ func TestLayerTracer_Start(t *testing.T) {
 	})
 }
 
+func TestLayerTracer_StartNamed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼び出しごとに渡した名前と開始の指定で親の下にspanを開始する", func(t *testing.T) {
+			t.Parallel()
+
+			tp, recorded := NewRecordingTracerProvider(t)
+			lt := LayerTracer{tracer: tp.Tracer("test"), layer: Controller, pkgName: "pkg", funcName: "Fixed"}
+			parentCtx, parent := tp.Tracer("test").Start(context.Background(), "parent")
+			defer parent.End()
+
+			ctx, endFirst := lt.StartNamed(parentCtx, "First", trace.WithSpanKind(trace.SpanKindProducer))
+			assert.Empty(t, recorded())
+			endFirst()
+			_, endSecond := lt.StartNamed(parentCtx, "Second")
+			endSecond()
+
+			spans := recorded()
+			require.Len(t, spans, 2)
+			assert.Equal(t, "controller.pkg.First", spans[0].Name())
+			assert.Equal(t, trace.SpanKindProducer, spans[0].SpanKind())
+			assert.Equal(t, parent.SpanContext(), spans[0].Parent())
+			assert.Equal(t, spans[0].SpanContext(), trace.SpanContextFromContext(ctx))
+			assert.Equal(t, "controller.pkg.Second", spans[1].Name())
+			assert.Equal(t, trace.SpanKindInternal, spans[1].SpanKind())
+		})
+	})
+}
+
 func startFromNamedCaller(lt LayerTracer) {
 	_, end := lt.Start(context.Background())
 	end()

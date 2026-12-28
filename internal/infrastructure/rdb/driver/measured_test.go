@@ -22,7 +22,7 @@ import (
 type foreignDriver struct{ DatabaseDriver }
 
 func newMeasurementConfigs(t *testing.T, edits ...func(*config.Loader)) (
-	*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig,
+	config.DatabaseConfig, config.OperatingSystemConfig, config.DBConnectionConfig,
 ) {
 	t.Helper()
 	edits = append([]func(*config.Loader){

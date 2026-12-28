@@ -245,9 +245,9 @@ flowchart TB
 
 - クエリごとの OpenTelemetry span（`otelpgx` 経由、batch / copy も対象）
 - 正常終了時の Info ログ（latency 付き）
-- クエリ失敗時のエラーログ（`span.RecordError` に加えて）
+- クエリ失敗時のエラーログ（`span.RecordError` に加えて）。エラーの文は [`pgerror.SafeError`](pgerror/README.ja.md) で組み直す
 - スロークエリ警告ログ（しきい値: `DB_SLOW_QUERY_WARN_THRESHOLD`）
-- クエリ引数のマスク（`OBS_MASKED_DB_QUERY_ARGS`）
+- クエリログの引数の数の省略（`OBS_MASKED_DB_QUERY_ARGS`）
 
 ## PostgreSQL エラー正規化
 

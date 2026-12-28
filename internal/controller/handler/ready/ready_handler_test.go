@@ -74,7 +74,6 @@ func Test_server_GetReady(t *testing.T) {
 			)
 
 			s := &server{
-				tracer:        observability.NewMockControllerLayerTracer(t),
 				healthUsecase: uc,
 			}
 
@@ -118,7 +117,6 @@ func Test_server_GetReady(t *testing.T) {
 			)
 
 			s := &server{
-				tracer:        observability.NewMockControllerLayerTracer(t),
 				healthUsecase: uc,
 			}
 
@@ -151,7 +149,6 @@ func Test_server_GetReady(t *testing.T) {
 				expectedErr,
 			)
 			s := &server{
-				tracer:        observability.NewMockControllerLayerTracer(t),
 				healthUsecase: uc,
 			}
 

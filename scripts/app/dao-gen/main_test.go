@@ -70,8 +70,8 @@ func Test_run(t *testing.T) {
 			code := run(
 				&stderr,
 				outDir,
-				func() (*config.Config, error) { return config.MockConfigForTest(t), nil },
-				func(dbCfg *config.DatabaseConfig, dir string) error {
+				func() (config.Config, error) { return config.MockConfigForTest(t), nil },
+				func(dbCfg config.DatabaseConfig, dir string) error {
 					name = dbCfg.DBName()
 					put(t, dir, newFile, "new")
 					return nil
@@ -94,8 +94,8 @@ func Test_run(t *testing.T) {
 			called := false
 
 			code := run(&stderr, newOutDir(t),
-				func() (*config.Config, error) { return nil, xerrors.New("password=leaked") },
-				func(*config.DatabaseConfig, string) error { called = true; return nil })
+				func() (config.Config, error) { return config.Config{}, xerrors.New("password=leaked") },
+				func(config.DatabaseConfig, string) error { called = true; return nil })
 
 			assert.Equal(t, 1, code)
 			assert.False(t, called)
@@ -106,8 +106,8 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
 
-			code := run(&stderr, newOutDir(t), func() (*config.Config, error) { return config.MockConfigForTest(t), nil },
-				func(*config.DatabaseConfig, string) error { return xerrors.New("generate failed") })
+			code := run(&stderr, newOutDir(t), func() (config.Config, error) { return config.MockConfigForTest(t), nil },
+				func(config.DatabaseConfig, string) error { return xerrors.New("generate failed") })
 
 			assert.Equal(t, 1, code)
 			assert.Equal(t, "generate failed\n", stderr.String())

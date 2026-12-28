@@ -25,7 +25,7 @@
 | --- | --- |
 | `docker compose ps` が空 / "port 5432 already allocated" / サービスが見つからない | §1 |
 | `schema.gen.sql` や sqlc 出力がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
-| `make gen-query` が DB に届かない / 複数 checkout が互いを壊す | §3 |
+| `make gen-query` が DB に届かない / スロットの無い worktree がデータベースを所有していない | §3 |
 | `git add` / `restore` が生成ディレクトリで permission denied | §4 |
 | `make slot-acquire` 後にテスト・マイグレーションが別 DB を見る | §5 |
 | ブランチ切り替え直後に統合テストが落ちる | §5 |
@@ -118,32 +118,32 @@ docker compose -p gobp-shared ps   # ← 実際の共有インフラ
 対処: インフラは `make` 経由で操作する。素の compose が避けられないならプロジェクトを明示する。
 
 ```bash
-make infra-up                                    # database / observability / garage（+ garage_init）を起動
-make serve                                       # infra-up + この checkout の app 層
+make infra-start                                 # database / observability / garage（+ garage_init）を起動
+make dev-up                                      # infra-start + この checkout の app 層
 make serve-stop                                  # この checkout の app だけ停止
 COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgres -l
 ```
 
-`make infra-down` は**全** checkout / worktree のインフラを止める。実行前に確認すること。
+`make infra-down` は**全** checkout / worktree のインフラを止め、`make serve*` / `infra-up` / `tools` / `all` は作り直すことがある。これらは人間用なので、人間に実行を頼むこと。
 
 ## 2. DB 生成物のドリフト → `gen-db-artifacts-check` が落ちる
 
 `database/gen/schema.gen.sql` と sqlc 出力（`internal/infrastructure/rdb/sqlc/gen/*.gen.sql.go`・`database/gen/*.gen.sql`）は `make gen-query` が生成する。`database/migrations/**`・`database/dml/**`・`docker/database/**` に触れば内容が変わるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
 
 ```bash
-make infra-up
+make infra-start
 make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
 git add database/gen internal/infrastructure/rdb/sqlc/gen
 ```
 
 原則: **スキーマ / DML に影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（sqlc バージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
 
-## 3. `make gen-query` — インフラ起動が前提、かつ `gen_schema` は共有
+## 3. `make gen-query` — インフラ起動と、この checkout が所有する DB が前提
 
-`dump-schema` はもう自分の `local` データベースをダンプしない。専用の **`gen_schema`** データベース（`.makefiles/database/gen.mk` の `SCHEMA_GEN_DB`）を用意してテーブルを削除し、*このブランチの* migration で migrate-up してからダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
+`dump-schema` はもう自分の `local` データベースをダンプしない。専用の使い捨てデータベース（`gen_schema`。スロットを持つ間は `gen_schema_wt<N>`）を削除し、*このブランチの* migration から作り直してダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
 
 - 実体は `docker compose exec database` 経由で共有 Postgres を叩くので、インフラ起動は依然必須（§1）。落ちていれば接続エラーで死ぬ。
-- **`gen_schema` は唯一の共有インスタンス上の単一データベース名**。複数 checkout が同時に `make gen-query` を走らせると同じデータベースを作り直し、互いの出力を壊す。スキーマ生成は 1 checkout ずつ行うこと。（この制約は現在 `gen.mk` のコメントにしか無く、`docs/` には載っていない。）
+- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が同時に生成してもよい（`docs/maintenance/db-worktree-pool.md`）。
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 
@@ -229,7 +229,7 @@ make tool-runners-build           # go / node / python ランナーを先に組�
 make tool-runners-build-clean     # --no-cache --pull。イメージの名前に含まれない変化のとき
 ```
 
-**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、壊れたイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。この再ビルドは、入力が同じすべての checkout のイメージを置き換える。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま「無関係な失敗」と呼ぶのは、この確認を通過することではなく飛ばすこと。
+**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、壊れたイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく）再起動し（app は `make dev-up`、ツールスタックは人間に `make tools` を頼む）、そのうえでゲートを回し直す。この再ビルドは、入力が同じすべての checkout のイメージを置き換える。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま「無関係な失敗」と呼ぶのは、この確認を通過することではなく飛ばすこと。
 
 node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが壊れているとこれらも壊れる。
 
@@ -264,10 +264,10 @@ pin を上げてはならない。
 
 ## 13. ローカルの S3 呼び出しが 503 を返す
 
-`garage` のバケット・レイアウト・アクセスキーは one-shot の **`garage_init`** コンテナがプロビジョニングする。プロジェクトを跨ぐため compose の `depends_on` では表現できず、`make infra-up` が起動して終了まで待つ。プロビジョニング完了前に上げた app は S3 エンドポイントから 503 を受ける。
+`garage` のバケット・レイアウト・アクセスキーは one-shot の **`garage_init`** コンテナがプロビジョニングする。プロジェクトを跨ぐため compose の `depends_on` では表現できず、`make infra-start` が起動して終了まで待つ。プロビジョニング完了前に上げた app は S3 エンドポイントから 503 を受ける。
 
 ```bash
-make infra-up                     # 冪等。garage_init の終了まで待つ
+make infra-start                  # 冪等。garage_init の終了まで待つ
 ```
 
 バケットは全 checkout で共有される（データベースと違いスキーマを持たないため、ブランチ間で壊れない）。ブランチ毎に隔離したい場合は `OBJECT_STORAGE_BUCKET` を分ける。Go のテストは garage を使わず in-process の gofakes3 を使う。
@@ -306,7 +306,7 @@ make gen-go-code
 
 setup / teardown 系ターゲットは `$(if $(DRY_RUN),--dry-run,)` と `[ -n "$(DRY_RUN)" ]` で dry-run を判定するため、**空でない値はすべて真**＝`DRY_RUN=0 make <target>` でも dry-run になる。実際に実行するときは変数自体を付けない。プレビューは `DRY_RUN=1 make <target>`。`setup-repo` はプレビュー不可能なため `DRY_RUN` 自体を拒否する。
 
-## 18. 新しい worktree の `go: inconsistent vendoring` — `make serve` は成功と出るが API が応答しない
+## 18. 新しい worktree の `go: inconsistent vendoring` — `make dev-up` が失敗し API が応答しない
 
 `vendor/` は追跡外（`.gitignore`）である——サプライチェーン上の理由は `docs/design/security.md` に記録されている——ため、新しい worktree / clone には最初から存在しない。vendor モードを強制するビルド経路はちょうど 2 つで、air のホットリロードビルド（`.air.toml` の `go build --mod=vendor`）と runtime イメージビルド（`docker/server/Dockerfile` の `go build -mod=vendor`。`GOPROXY=off` 下なので取得へフォールバックできない）。それ以外——`make go-test`・`make go-lint`・ホストの `go run`——はモジュールキャッシュから解決して緑のままなので、アプリ本体がビルドされるまで何も警告してくれない:
 
@@ -315,11 +315,11 @@ go: inconsistent vendoring in /app:
         github.com/…: is explicitly required in go.mod, but not marked as explicit in vendor/modules.txt
 ```
 
-`go.mod` と `vendor/modules.txt` の不一致が延々と並ぶ出力を、マージ事故や依存更新の失敗と読まないこと。通常の原因は単に `vendor/` がまだ無いだけである。なお `make serve` は成功行を出力する——`docker compose up -d` を `--wait` なしで実行するため、air のコンパイル前に戻ってくる。失敗は「API が応答しない」という形で現れ、エラーは `api_server` のログに居る。エディタの LSP も無関係なファイルにまで同じエラーを出す。
+`go.mod` と `vendor/modules.txt` の不一致が延々と並ぶ出力を、マージ事故や依存更新の失敗と読まないこと。通常の原因は単に `vendor/` がまだ無いだけである。`make dev-up` は `api_server` の healthcheck を待つので、待ち時間が尽きると失敗し、`api_server` のログの末尾を出す。エラーはそこに居る。エディタの LSP も無関係なファイルにまで同じエラーを出す。
 
 ```bash
 go mod vendor       # 対処はこれだけ
-make serve
+make dev-up
 ```
 
 この手順は `make tidy-lib` が所管するが、先に `go mod tidy` を走らせるため `go.mod` を書き換えうる。欠けている `vendor/` を用意するだけなら素の `go mod vendor` を選ぶ。この状態を守る仕組みは無い: フックも CI チェックも `vendor/` を検査せず（`tidy-check.yaml` に明記がある）、イメージをビルドするワークフローは先に作り直すため落ちない。依存が変わるベース取り込みの後は、自分でコマンドを再実行する。同じ罠は手動のイメージビルド（§14）にも当たる——vendor モードの `Dockerfile` を直接叩くためである。
@@ -439,7 +439,7 @@ DRY_RUN=1 make setup-remove-sample-api
 ## 制約
 
 - ✅ 知識提供（read-only）: 正確なコマンドを提示し、実行はユーザーに依頼されたときだけ行う。
-- ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）・`make infra-down` など全 checkout に影響する共有インフラ操作（§1）。
+- ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）。`make infra-down` など全 checkout に影響する共有インフラ操作は、人間に任せる（§1）。
 - ✅ 素の `docker compose` より `make` を優先する。素の compose が避けられないときは `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` を明示する（§1）。
 - ✅ ホストの `sudo` より docker の `--user root … chown` による復旧を優先する。
 - ❌ 生成物（`*.gen.go`・`*.sql.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。

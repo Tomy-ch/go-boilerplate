@@ -17,11 +17,12 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 
 | コンポーネント | 層 | 責務 | 持たないもの |
 | --- | --- | --- | --- |
-| **providers**（`TracerProvider` / `MeterProvider` / `LoggerProvider`） | observability | config でゲートしつつシグナル別に SDK パイプラインを構築 | 送出先ポリシー・ベンダー knob |
-| **`TracerFactory` / `LayerTracer`** | observability | レイヤー別 span 名前空間 + span イベントの構造化ログ | 業務ロジック |
+| **providers**（`TracerProvider` / `MeterProvider` / `LoggerProvider`） | observability/provider | config でゲートしつつシグナル別に SDK パイプラインを構築 | 送出先ポリシー・ベンダー knob |
+| **`TracerFactory` / `LayerTracer`** | observability | レイヤー別 span 名前空間 | 業務ロジック・ログ行 |
 | **meter instruments**（`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`） | observability/metrics | meter を所有し型付き記録メソッドを公開 | いつ何を記録するか（所有サブシステムが決める） |
 | **Prometheus collectors**（`buildinfo` / `queue`） | observability | scrape エンドポイントにプロセス/broker 状態を公開 | OTLP push |
-| **アプリケーションコード**（handler / usecase / repository） | controller / usecase / infra | 適切な瞬間に span を `Start` / metric を記録 | provider 構築・exporter 選択 |
+| **アプリケーションコード**（usecase / repository と、生成された strict handler の外の controller） | controller / usecase / infra | 適切な瞬間に span を `Start` / metric を記録 | provider 構築・exporter 選択 |
+| **`StrictMiddleware`**（`httpstack/observability`） | controller | 生成された strict handler のメソッドの呼び出しごとに、バインドと外側の strict middleware の検査の後で、controller の span を 1 つ開始 | HTTP のルート span、usecase / infra の span |
 | **DI 配線**（`ObservabilityModule` + shutdown hook） | di | providers の提供・`Shutdown` 登録 | 業務ロジック |
 | **`ObservabilityConfig`** | config | `OBS_*` の typed 設定（exporter トグル・protocol・masking・対象ステータス） | ベンダー固有 OTLP キー |
 | **`EndpointConfig`** | config | 共用の送出先 `ENDPOINT_OTLP` | 資格情報（Collector 側に置く） |
@@ -80,7 +81,7 @@ stateDiagram-v2
     end note
 ```
 
-- **サンプリング**は SDK 既定の `ParentBased(AlwaysSample)`。現状 env で設定不可。
+- **サンプリング**はコードで `ParentBased(AlwaysSample)` に固定する。`OTEL_TRACES_SAMPLER` を含め、どの環境変数でも変わらない。
 - **伝播（propagation）**は W3C `TraceContext` + `Baggage` の複合で、`otel.SetTextMapPropagator` によりグローバル登録される — サービス跨ぎのトレース継続（HTTP in/out、worker の `traceparent`）に必須。
 
 ---
@@ -95,15 +96,15 @@ flowchart TD
         OBSCFG["ObservabilityConfig<br/>OBS_* (exporter トグル / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
-        PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
-        LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
+        PROV["provider/provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
+        LOGP["provider/log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["httpclient/: outbound transport + SSRF guard"]
         MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
-        SD["shutdown.go: ProviderShutdowner"]
+        SD["provider/shutdown.go: ProviderShutdowner"]
     end
     subgraph diL["internal/di"]
         DIM["module/observability.go: ObservabilityModule"]
@@ -150,7 +151,7 @@ flowchart TD
     class OBSCFG,PROV,LOGP,TF,HELP,PGX,HC,MET,PROM,SD,DIM,HOOK,CTRL,UC,INFRA,LOGGING,OTLP,SCRAPE done;
 ```
 
-> アプリケーション各層からの依存は常に `observability` へ**内向き**に入る。`observability` 自身は `config` / `system` / `pkg`、`internal/logging`（実装する `TraceExtractor` interface と返す `LogCore` 型）、および OTel SDK に依存する。逆方向は成り立たない — `logging` は `observability` を import しないため、trace ゲートは pull ではなく `TraceExtractor` として注入される。`observability` は `di/lifecycle` を import しない（shutdown は `ProviderShutdowner` で反転）。
+> アプリケーション各層からの依存は常に `observability` へ**内向き**に入る。`observability` 自身は `config` / `system` / `pkg`、`internal/logging`（実装する `TraceExtractor` interface と`observability/provider` が返す `LogCore` 型）、および OTel SDK に依存する。逆方向は成り立たない — `logging` は `observability` を import しないため、trace ゲートは pull ではなく `TraceExtractor` として注入される。`observability` は `di/lifecycle` を import しない（shutdown は `ProviderShutdowner` で反転）。
 
 ### 3.2 metrics の 2 つの出口（これは意図的）
 
@@ -169,7 +170,7 @@ substrate は以下の即利用可能な計装を同梱します。integrator �
 
 | 機能 | 面 | 備考 |
 | --- | --- | --- |
-| **レイヤー別トレーシング** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start` | span 名 `layer.package.function`。開始/終了 + `trace_id`/`span_id` の構造化ログを自動出力 |
+| **レイヤー別トレーシング** | `TracerFactory.Controller()/Usecase()/Infra()` → `LayerTracer.Start`。生成された strict handler の span は、`LayerTracer.StartNamed` を呼ぶ `StrictMiddleware` が開始 | span 名 `layer.package.function`。span だけで、ログ行は出さない |
 | **アドホック span helper** | `RunWithSpan`（`layer_tracer.go`） | 渡した `LayerTracer` の上で、任意の関数を span の中で実行。レイヤー名・パッケージ名・関数名を引数で渡すので、同一関数内の複数の span を区別できる |
 | **起点 trace への span link** | `LayerTracer.StartWithLink` | 親は呼び出し側の span のままで、carrier は link になる。起因となった trace とは別の時刻・別の場所で起きる処理のための形 |
 | **HTTP root span** | `echootel` middleware | リクエスト毎の root span（controller 層 span はこれとほぼ重複 — README 設計ポリシー 5 参照） |
@@ -202,11 +203,11 @@ flowchart LR
 
 | # | 必要な実装 | 推奨箇所 | 参考 |
 | --- | --- | --- | --- |
-| ① | 新規処理を span で包む | handler / usecase / repository | 既存 `LayerTracer.Start` 呼び出し / 任意コードは `RunWithSpan` |
+| ① | 新規処理を span で包む | 生成された strict handler は `BindHandler` で観測の `StrictMiddleware` を登録。計装するほかの controller と usecase・repository はメソッドの中 | 既存の `BindHandler` と `LayerTracer.Start` 呼び出し / 任意コードは `RunWithSpan` |
 | ② | 新規 metric | `WorkerMetrics` 等の meter 所有 struct を、記録するプロセスの DI module で `fx.Provide` し、所有サブシステムから記録 | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | 新規 pull metric | `prometheus.Collector` + `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | 環境で送出を有効化 | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP`（+ `OBS_OTLP_PROTOCOL`） | `env/.env.*` / `env/README.md` |
-| ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止 |
+| ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止、計装または正規化を通る DB エラーの文を組み直す `pgerror.SafeError` |
 
 > 送出の有効化は **config/IaC** の操作でありコード変更ではない。同一バイナリが、`OBS_*_EXPORTER` が空の環境では no-op、`otlp` の環境では OTLP を push する。
 
@@ -221,8 +222,8 @@ flowchart LR
 | **exporter / `isActiveExporter`** | シグナル別トグル。`OBS_*_EXPORTER` 値が空でも `none` でもないとき有効（大文字小文字は区別しない）。有効な値が `otlp` でなければ起動エラー。 |
 | **no-op フォールバック** | シグナル無効時に使う resource のみの provider。exporter 無し・batch processor / periodic reader 無し・goroutine 無し。 |
 | **resource** | `NewResource` がアプリ設定 + `system.BuildInfo` から構築する共有 OTel 識別情報（`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`）。 |
-| **`TracerFactory` / `LayerTracer`** | レイヤー別 tracer を生む factory と、`layer.package.function` 名の span を生み開始/終了の構造化ログを出す layer tracer。 |
-| **`RunWithSpan`** | 任意関数を span + observability ログ内で実行する layer 非依存の helper。 |
+| **`TracerFactory` / `LayerTracer`** | レイヤー別 tracer を生む factory と、`layer.package.function` 名の span を生む layer tracer。ログ行は書かない。 |
+| **`RunWithSpan`** | 任意関数を span の中で実行する layer 非依存の helper。ログは出さない。 |
 | **propagator** | サービス / worker 境界を越えてトレースコンテキストを運ぶ W3C `TraceContext` + `Baggage` 複合。 |
 | **otelzap core** | `zap` ログを OTLP 送出する `NewLogCore` の bridge。`LogsEnabled()` が偽なら `nil`。 |
 | **`ProviderShutdowner`** | `observability` が `di/lifecycle` に依存せず DI hook が `Shutdown` を登録できるようにする otel 非依存の後始末ハンドル。 |

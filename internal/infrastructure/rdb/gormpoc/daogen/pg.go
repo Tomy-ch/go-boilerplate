@@ -13,7 +13,7 @@ import (
 
 // RunPG は、dbCfg の DB に一時のスキーマを作って ddl を流し、その表から outDir の model と query を上書きします。
 // 接続先の照合と ddl の適用が済むまで outDir には触れません。一時のスキーマは、終わるときに消します。
-func RunPG(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) (err error) {
+func RunPG(random io.Reader, name string, dbCfg config.DatabaseConfig, outDir, ddl string) (err error) {
 	schema, err := txpoc.NewSchemaName(random)
 	if err != nil {
 		return err

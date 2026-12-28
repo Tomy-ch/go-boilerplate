@@ -3,11 +3,14 @@ package hook
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
@@ -48,7 +51,7 @@ func TestRegisterJobHooks(t *testing.T) {
 			sd.EXPECT().Shutdown().Return(nil).Times(1)
 
 			osCfg := config.NewOperatingSystemConfig(config.MockConfigForTest(t))
-			RegisterJobHooks(reg, sd, runner, logger, osCfg, state)
+			RegisterJobHooks(reg, sd, runner, logger, osCfg, state, stopgrace.New(time.Minute))
 
 			require.NotNil(t, startFn)
 			require.NoError(t, startFn(context.Background()))
@@ -57,6 +60,36 @@ func TestRegisterJobHooks(t *testing.T) {
 			require.NoError(t, <-doneCh)
 			_, ok := <-doneCh
 			require.False(t, ok)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開始の直前に停止を求められていれば、ジョブを開始せずにその理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+
+				var start func(context.Context) error
+				reg := mock_lifecycle.NewMockRegistrar(ctrl)
+				reg.EXPECT().RegisterStart(gomock.Any()).Do(func(fn func(context.Context) error) { start = fn })
+				reg.EXPECT().RegisterStop(gomock.Any())
+				state := mock_job.NewMockState(ctrl)
+				state.EXPECT().Snapshot().Times(0)
+
+				grace := stopgrace.New(time.Minute)
+				grace.Begin()
+
+				RegisterJobHooks(
+					reg, mock_shutdowner.NewMockShutdowner(ctrl), mock_job.NewMockRunner(ctrl), mock_logging.NewMockLogger(ctrl),
+					config.NewOperatingSystemConfig(config.MockConfigForTest(t)), state, grace,
+				)
+
+				require.ErrorIs(t, start(t.Context()), grace.StopRequested())
+				synctest.Wait()
+			})
 		})
 	})
 }

@@ -79,5 +79,5 @@ OpenTelemetry の OTLP エクスポーターパッケージのみである。
 - 設定駆動ゲーティング: [ADR-0075](0075-config-driven-observability-gating.ja.md)。
 - 出典: `docs/design/observability.md` §1「Role theory」、`internal/observability/README.md`
   「Configuration boundary」。
-- 実装: `internal/observability/provider.go`（`newSpanExporter` / `newMetricExporter` における
+- 実装: `internal/observability/provider/provider.go`（`newSpanExporter` / `newMetricExporter` における
   OTLP 専用エクスポーター構築）。

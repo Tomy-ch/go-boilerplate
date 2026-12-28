@@ -71,7 +71,7 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			actual, err := s.PostInquiriesFeedStreamTicket(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
@@ -94,7 +94,7 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesFeedStreamTicket(
 				context.Background(), gen.PostInquiriesFeedStreamTicketRequestObject{},
@@ -110,7 +110,7 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 			uc.EXPECT().IssueFeedTicket(gomock.Any(), gomock.Any()).
 				Return(inquiryuc.TicketView{}, apperror.ErrPermissionDenied)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesFeedStreamTicket(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),

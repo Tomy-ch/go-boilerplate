@@ -181,7 +181,7 @@ So the upgrade and its base-image pin are coupled: it lands cleanly once the new
 
 Bumping the Go base image invalidates layers in the Dockerfile. Use the clean (`--no-cache --pull`) variants so the new `golang:` image is actually pulled.
 
-Server containers
+Server containers (an AI agent uses `make dev-up-build-clean`, here and in the lists below)
 
 ```sh
 make serve-build-clean

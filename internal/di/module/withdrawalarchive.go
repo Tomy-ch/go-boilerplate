@@ -34,7 +34,7 @@ type withdrawalArchiveQueue struct {
 // 機能しない設定のまま起動すると、受信できない・再配送が続くといった形でしか現れないため、
 // クライアントを作る前に弾き、[ErrInvalidConsumerQueue] を返します。
 func provideWithdrawalArchiveQueue(
-	cfg *config.ConsumerQueueConfig, workerCfg *config.WorkerConfig, epCfg *config.EndpointConfig,
+	cfg config.ConsumerQueueConfig, workerCfg config.WorkerConfig, epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 ) (withdrawalArchiveQueue, error) {
 	if cfg.URL() == "" {

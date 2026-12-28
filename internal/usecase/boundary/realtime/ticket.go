@@ -52,6 +52,8 @@ type StreamGrant struct {
 	Scope string
 	// InitialCursor は、cursor 無しで接続したときの開始位置です。
 	InitialCursor Sequence
+	// IssuedAt は、ticket の発行時刻です。
+	IssuedAt time.Time
 }
 
 // StreamTicketStore は、発行済み ticket の保存境界です。失敗は apperror sentinel で返します。
@@ -65,4 +67,6 @@ type StreamTicketStore interface {
 	// Invalidate は、revocation の subject × destination に RevokedUntil までに発行された ticket を無効にします。
 	// 呼び出しの後に保存されたものも含みます。RevokedUntil が同じか新しい記録が既にあれば、それを残して成功します。
 	Invalidate(ctx context.Context, revocation TicketRevocation) error
+	// RevokedUntil は、subject × destination の失効の記録にある RevokedUntil を返します。記録が無ければ ok=false です。
+	RevokedUntil(ctx context.Context, subject string, destination StreamID) (time.Time, bool, error)
 }

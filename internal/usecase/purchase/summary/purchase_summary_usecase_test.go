@@ -1,6 +1,7 @@
 package summary
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -254,6 +255,24 @@ func Test_usecase_GetPurchaseSummary(t *testing.T) {
 			assert.Equal(t, SummaryView{}, actual)
 		})
 
+		t.Run("支払金額の合計がint64に収まらない場合、明細を読まずゼロ値とErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			userID := uuidtestkit.NewTestFromSalt(t, "sm_overflow_user")
+
+			qs := mock_query.NewMockPurchaseSummaryQueryService(ctrl)
+			qs.EXPECT().SummarizeByUserID(gomock.Any(), userID, gomock.Any()).Return([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MaxInt64},
+				{Count: 1, TotalAmount: 1},
+			}, nil)
+			qs.EXPECT().SumItemsByUserID(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+			actual, err := newUsecase(t, qs).GetPurchaseSummary(t.Context(), newAuthn(t, userID), GetSummaryParams{})
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Equal(t, SummaryView{}, actual)
+		})
+
 		t.Run("グループ化に未知の単位があるときInvalidArgumentを返しQSを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
@@ -322,10 +341,11 @@ func Test_toSummaryView(t *testing.T) {
 			first := uuidtestkit.NewTestFromSalt(t, "tv_first")
 			second := uuidtestkit.NewTestFromSalt(t, "tv_second")
 
-			actual := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
 				{StatusID: first, StatusName: "未処理", Count: 1, TotalAmount: 100},
 				{StatusID: second, StatusName: "完了", Count: 3, TotalAmount: 900},
 			})
+			require.NoError(t, err)
 
 			assert.Equal(t, int64(4), actual.TotalCount)
 			assert.Equal(t, int64(1000), actual.TotalAmount)
@@ -338,12 +358,66 @@ func Test_toSummaryView(t *testing.T) {
 		t.Run("集計結果が空の場合はnilではない空の内訳とゼロ値を返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual := toSummaryView(nil)
+			actual, err := toSummaryView(nil)
+			require.NoError(t, err)
 
 			assert.Equal(t, int64(0), actual.TotalCount)
 			assert.Equal(t, int64(0), actual.TotalAmount)
 			assert.NotNil(t, actual.StatusBreakdown)
 			assert.Empty(t, actual.StatusBreakdown)
+		})
+
+		t.Run("総額がint64の上限ちょうどなら、その値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MaxInt64 - 1},
+				{Count: 1, TotalAmount: 1},
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(math.MaxInt64), actual.TotalAmount)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("総額がint64の上限を1超えたら、ゼロ値とErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MaxInt64},
+				{Count: 1, TotalAmount: 1},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Equal(t, SummaryView{}, actual)
+		})
+
+		t.Run("3つ目のステータスで初めて総額が上限を超えても、ゼロ値とErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MaxInt64 / 2},
+				{Count: 1, TotalAmount: math.MaxInt64 / 2},
+				{Count: 1, TotalAmount: 2},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Equal(t, SummaryView{}, actual)
+		})
+
+		t.Run("保存された金額が負で総額がint64の下限を下回っても、ゼロ値とErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MinInt64},
+				{Count: 1, TotalAmount: -1},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Equal(t, SummaryView{}, actual)
 		})
 	})
 }

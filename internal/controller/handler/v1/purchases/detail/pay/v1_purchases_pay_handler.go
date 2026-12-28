@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/pay/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	"go-boilerplate/pkg/ptr"
@@ -20,16 +21,16 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     purchaseuc.Usecase
+	uc purchaseuc.Usecase
 }
 
 // BindHandler は、購入支払いのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // PatchPurchasesPay は、本人の購入を支払い済みへ遷移させます。認証必須。404: 不存在 / 他人の購入。409: 不正遷移
@@ -38,9 +39,6 @@ func (s *server) PatchPurchasesPay(
 	ctx context.Context,
 	request gen.PatchPurchasesPayRequestObject,
 ) (gen.PatchPurchasesPayResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	userID, err := ctxhelper.RequireUserID(ctx)
 	if err != nil {
 		return nil, err

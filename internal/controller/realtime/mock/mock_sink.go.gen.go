@@ -89,6 +89,56 @@ func (mr *MockRevokerMockRecorder) Revoke(ctx, subject, destination any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Revoke", reflect.TypeOf((*MockRevoker)(nil).Revoke), ctx, subject, destination)
 }
 
+// MockRevocationReconciler is a mock of RevocationReconciler interface.
+type MockRevocationReconciler struct {
+	ctrl     *gomock.Controller
+	recorder *MockRevocationReconcilerMockRecorder
+	isgomock struct{}
+}
+
+// MockRevocationReconcilerMockRecorder is the mock recorder for MockRevocationReconciler.
+type MockRevocationReconcilerMockRecorder struct {
+	mock *MockRevocationReconciler
+}
+
+// NewMockRevocationReconciler creates a new mock instance.
+func NewMockRevocationReconciler(ctrl *gomock.Controller) *MockRevocationReconciler {
+	mock := &MockRevocationReconciler{ctrl: ctrl}
+	mock.recorder = &MockRevocationReconcilerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockRevocationReconciler) EXPECT() *MockRevocationReconcilerMockRecorder {
+	return m.recorder
+}
+
+// Begin mocks base method.
+func (m *MockRevocationReconciler) Begin() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Begin")
+}
+
+// Begin indicates an expected call of Begin.
+func (mr *MockRevocationReconcilerMockRecorder) Begin() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Begin", reflect.TypeOf((*MockRevocationReconciler)(nil).Begin))
+}
+
+// Reconcile mocks base method.
+func (m *MockRevocationReconciler) Reconcile(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reconcile", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Reconcile indicates an expected call of Reconcile.
+func (mr *MockRevocationReconcilerMockRecorder) Reconcile(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reconcile", reflect.TypeOf((*MockRevocationReconciler)(nil).Reconcile), ctx)
+}
+
 // MockFanoutObserver is a mock of FanoutObserver interface.
 type MockFanoutObserver struct {
 	ctrl     *gomock.Controller

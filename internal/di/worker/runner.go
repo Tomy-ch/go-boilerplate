@@ -24,7 +24,7 @@ type EngineIn struct {
 	fx.In
 
 	Workers []workerboundary.Worker `group:"workers"`
-	Config  *config.WorkerConfig
+	Config  config.WorkerConfig
 	TF      observability.TracerFactory
 	Metrics *otelmetrics.WorkerMetrics
 	Logger  logging.Logger
@@ -35,7 +35,7 @@ type EngineIn struct {
 //
 // drain が停止猶予以上だと OnStop の drain が途中で打ち切られ、未完了の in-flight handler と後続の
 // 停止処理（DB pool close 等）が競合し得ます。
-func ValidateShutdownGrace(appCfg *config.ApplicationConfig, workerCfg *config.WorkerConfig) error {
+func ValidateShutdownGrace(appCfg config.ApplicationConfig, workerCfg config.WorkerConfig) error {
 	return validateShutdownGrace(workerCfg.DrainTimeout(), appCfg.ShutdownTimeout())
 }
 

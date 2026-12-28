@@ -34,7 +34,7 @@ subscription・不透明な receipt を伴う通知・wakeup・revocation だけ
 | `Receive(limit)` | `WaitTimeSeconds=20`・`MaxNumberOfMessages=min(limit,10)`・`MessageAttributeNames=[All]` の `ReceiveMessage`。`type` を読めないメッセージは `Kind` が空のまま receipt 付きで返るので、consumer は永遠に再配送させる代わりに削除できる |
 | `Delete(n)` | receipt handle による `DeleteMessage` |
 | `Teardown()` | `Unsubscribe` → `DeleteQueue`。前段が失敗しても各段を試み、失敗は束ねる — 残ったものは orphan-cleanup job が回収する。`CreateQueue` か `Subscribe` から識別子を得られず（エラー、または空の応答）、その後に `Provision` が成功していない場合も失敗を返す。消すための識別子が無いまま resource が在り得るためで、このエラーを受けた呼び出し側が lease を残す |
-| `Reclaim(id)` | `ListSubscriptionsByTopic`（ページを辿る）→ `Unsubscribe` → `GetQueueUrl` → `DeleteQueue`。順序が `Teardown` と同じ理由も同じで、違うのは instance 自身の状態ではなく識別子から辿る点。削除する queue の名前は、一覧が返した endpoint が持つ実際の名前と、現在の `QueuePrefix` から導ける名前の両方。lease は queue への参照を持たないため、設定から導くだけでは prefix を変えた後に旧世代の残骸へ届かず、しかも「無いものは成功」なので回収は成功を報告し、残骸を辿る唯一の索引である lease が消えてしまう。既に無いものは成功として扱うので、繰り返しても同じ状態に収束する。確認待ちの subscription は ARN の代わりに `PendingConfirmation` を持つため触らない |
+| `Reclaim(id)` | `ListSubscriptionsByTopic`（最後まで辿る）→ `GetQueueUrl` → `DeleteQueue` → `Unsubscribe`。instance 自身の状態ではなく識別子から辿る。先に queue を消すのは `Teardown` と逆の順序で、queue を削除できなかった subscription は残す。その endpoint が queue の名前の唯一の記録であり得るためで、次の回収はそこから queue を見つける。解除は一覧を読み終えてから始めるので、残りのページをずらさない。既に使った `NextToken` が返ったら、一覧を `ErrUnavailable` で終える。それまでに見つけた分の回収は試み、このエラーを受けた掃除役が lease を残す。削除する queue の名前は、一覧が返した endpoint が持つ実際の名前と、現在の `QueuePrefix` から導ける名前の両方。lease は queue への参照を持たないため、設定から導くだけでは prefix を変えた後に旧世代の残骸へ届かず、しかも「無いものは成功」なので回収は成功を報告し、残骸を辿る唯一の索引である lease が消えてしまう。既に無いものは成功として扱うので、繰り返しても同じ状態に収束する。確認待ちの subscription は ARN の代わりに `PendingConfirmation` を持つため触らない |
 
 `Receive` と `Delete` は「受信先が無い」を通常の失敗と区別します。キャッシュした queue の識別子を捨て（subscription は
 queue が消えても残り得るので、識別子を残します）、`ErrReceivingEndGone` を返し（`currentQueueURL` も `Provision` が
@@ -58,7 +58,7 @@ publisher は outbox publisher なので、そのエラーは relay の dead-let
 
 | 失敗 | 分類 | 効果 |
 | --- | --- | --- |
-| payload が `DeliveryEvent` でない、封筒が不正、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
+| payload が `DeliveryEvent` でない、封筒が不正または大きすぎる、wakeup を組み立てられない、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
 | `realtime.ErrSequenceConflict`（その位置に別の event が既にある） | `ErrPermanent` | 同上 — retry してもその位置は空かない |
 | EventLog に到達できない / SNS の `Publish` が失敗 | `ErrRetryable`（+ `ErrUnavailable`） | `next_attempt_at` が先へ進む。retry は冪等に再 append し（同じ `eventId` なら成功）改めて publish する — wakeup が 2 度出るが無害 |
 

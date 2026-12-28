@@ -57,12 +57,12 @@ These must be true before the **core** runs. In Mode A they are the *output* of 
 | 2 | Spec format valid + cross-spec references consistent + naming convention satisfied | verify-spec |
 | 3 | OpenAPI YAML written and `make gen-api` produced `internal/controller/handler/<path>/gen/` | scaffold-controller precondition |
 | 4 | SQL files under `database/dml/...` written and `make gen-query` produced sqlc gen files | scaffold-infra-db precondition |
-| 5 | DB running + migrated + seeded (DB schema matches the new SQL) | manual: start env with `make serve`, then `make db-init` |
+| 5 | DB running + migrated + seeded (DB schema matches the new SQL) | manual: `make infra-start`, then `make db-init` |
 | 6 | Boundary interfaces the usecase spec depends on exist under `internal/usecase/boundary/` | scaffold-usecase precondition |
 
 If any precondition fails when the core starts, the relevant child skill will surface it and this skill aborts the chain.
 
-> **Environment note (preconditions 3–5):** `make gen-query` dumps the live DB schema via `pg_dump`, so the database **must be running** — `make gen-query` (and `make go-test`) fail with `could not translate host name "database"` when it is not. Bring the environment up with the **dedicated make targets, not raw `docker compose`**: `make serve` (starts the development profile incl. the `database` service), then **`make db-init`** — which migrates **and seeds** both the local and test DBs (the test suite assumes seed data exists; piecemeal `db-*-migrate-up` alone is insufficient) — and only then `make gen-query` / `make gen-api`.
+> **Environment note (preconditions 3–5):** `make gen-query` dumps the live DB schema via `pg_dump`, so the database **must be running** — `make gen-query` (and `make go-test`) fail with `could not translate host name "database"` when it is not. Bring the environment up with the **dedicated make targets, not raw `docker compose`**: `make infra-start` (starts the shared infra incl. the `database` service), then **`make db-init`** — which migrates **and seeds** both the local and test DBs (the test suite assumes seed data exists; piecemeal `db-*-migrate-up` alone is insufficient) — and only then `make gen-query` / `make gen-api`.
 >
 > **Toolchain note (when you run a target locally):** if `make go-fix` or `make go-lint` fails on a **tool version mismatch** (e.g. `golangci-lint` reporting "you are using a configuration file for golangci-lint v2 with golangci-lint v1"), do **not** work around it — align the local toolchain with `make install-tools` (installs the versions pinned in `mise.toml`; run `make sync-versions` first if `mise.toml` itself changed), then re-run. Do not hand-edit `PATH` or invoke version-specific binaries as a substitute.
 
@@ -188,7 +188,7 @@ After all 4 child skills succeed, run the **runtime verification (curl + o11y)**
 
 Preconditions:
 
-- `make serve` is running and the `api_server` log reached `[Fx] RUNNING` (the DI boot check from `scaffold-controller`).
+- `make dev-up` is running and the `api_server` log reached `[Fx] RUNNING` (the DI boot check from `scaffold-controller`).
 - `make db-init` has run (seeds local + test DB — the canonical setup).
 
 Steps:

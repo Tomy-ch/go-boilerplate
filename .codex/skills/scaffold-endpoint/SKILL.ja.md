@@ -51,12 +51,12 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 | 2 | spec format 有効 + cross-spec 参照整合 + 命名規約充足 | verify-spec |
 | 3 | OpenAPI YAML 書き込み済み + `make gen-api` で `internal/controller/handler/<path>/gen/` 生成済み | scaffold-controller 前提 |
 | 4 | `database/dml/...` 配下に SQL 書き込み済み + `make gen-query` で sqlc gen 生成済み | scaffold-infra-db 前提 |
-| 5 | DB 起動中 + migrate + seed 済み（DB スキーマが新 SQL と一致） | 手動: `make serve` → `make db-init` |
+| 5 | DB 起動中 + migrate + seed 済み（DB スキーマが新 SQL と一致） | 手動: `make infra-start` → `make db-init` |
 | 6 | usecase spec が依存する boundary interface が `internal/usecase/boundary/` 配下に存在 | scaffold-usecase 前提 |
 
 コア開始時に前提未充足なら、該当 child skill が surface し本 skill が chain 中断。
 
-> **環境に関する注記（前提 3〜5）:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、**DB が起動している必要がある**（未起動だと `make gen-query` / `make go-test` が `could not translate host name "database"` で失敗する）。環境は**生 `docker compose` ではなく専用 make ターゲット**で起動すること: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`**（local/test 両 DB を migrate **かつ seed**。テストは seed 前提のため、`db-*-migrate-up` 単体では不十分）→ その後に `make gen-query` / `make gen-api`。
+> **環境に関する注記（前提 3〜5）:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、**DB が起動している必要がある**（未起動だと `make gen-query` / `make go-test` が `could not translate host name "database"` で失敗する）。環境は**生 `docker compose` ではなく専用 make ターゲット**で起動すること: `make infra-start`（共有インフラを起動。`database` サービス含む）→ **`make db-init`**（local/test 両 DB を migrate **かつ seed**。テストは seed 前提のため、`db-*-migrate-up` 単体では不十分）→ その後に `make gen-query` / `make gen-api`。
 >
 > **ツールチェーンに関する注記（最終 `make go-fix` / `make go-test`）:** `make go-fix` や `make go-lint` が**ツールのバージョン不整合**（例: `golangci-lint` の "you are using a configuration file for golangci-lint v2 with golangci-lint v1"）で失敗した場合は回避策を取らず、`make install-tools` でローカルのツールを `mise.toml` 固定バージョンに揃えてから再実行する（`mise.toml` 自体を変更した場合は先に `make sync-versions`）。`PATH` の手動書き換えやバージョン指定バイナリの直叩きで代替しないこと。
 
@@ -193,7 +193,7 @@ cross-layer 統合（handler → usecase → domain → infra）が全体とし�
   `sh .codex/scripts/runtime-check.sh start` で起動し、`get-trace /PATH [SEEDED_SUBJECT]` で
   GET の応答とトレースを確認する。アプリの調査には `ps` と `logs` を使い、
   終了時は `stop` を実行する。更新系は対象エンドポイントに合わせたリクエストで確認する。
-- `make serve` 稼働中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
+- `make dev-up` で起動中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
 - `make db-init` 実行済み（local + test を seed する正準セットアップ）。
 
 手順:

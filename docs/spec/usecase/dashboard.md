@@ -52,6 +52,8 @@ methods:
   fields:
     - name: StatusID
       type: uuid.UUID
+    - name: StatusCode
+      type: int
     - name: StatusName
       type: string
     - name: Count

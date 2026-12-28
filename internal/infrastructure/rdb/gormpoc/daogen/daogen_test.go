@@ -20,7 +20,7 @@ const (
 	otherOutput  = "package query // generator does not produce this file\n"
 )
 
-func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
+func testDBConfig(t *testing.T, edits ...func(*config.Loader)) config.DatabaseConfig {
 	t.Helper()
 	edits = append([]func(*config.Loader){
 		func(in *config.Loader) { in.Database.Host = "localhost" },

@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -26,6 +28,8 @@ const (
 	snapshotFile      = "scripts/setup/.sample-removal-snapshot.json"
 	openapiEntrypoint = "openapi/openapi.yaml"
 	componentsDir     = "openapi/components"
+	migrationsDir     = "database/migrations"
+	unreadable        = " を読めません"
 )
 
 var (
@@ -97,6 +101,10 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 		return err
 	}
 
+	if len(found.missing) > 0 {
+		_, _ = fmt.Fprintf(stdout, "撤去を始める前から無かった %d 件のパスは、登録外の削除に数えません。\n", len(found.missing))
+	}
+
 	if failures := findFailures(found); len(failures) > 0 {
 		return &incompleteError{failures: failures}
 	}
@@ -111,12 +119,12 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 }
 
 func collect(ctx context.Context, root string, start command) (evidence, error) {
-	registered, err := readSnapshot(root)
+	snapshot, err := readSnapshot(root)
 	if err != nil {
 		return evidence{}, err
 	}
 
-	status, err := start(ctx, root, "git", "status", "--porcelain")
+	deleted, err := readDeletions(ctx, root, start, snapshot.BaseCommit)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -131,19 +139,25 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
+	migrations, err := listMigrations(root)
+	if err != nil {
+		return evidence{}, err
+	}
+
 	reachable, err := reachableFiles(openapiEntrypoint, func(rel string) ([]string, error) { return readRefs(root, rel) })
 	if err != nil {
 		return evidence{}, err
 	}
 
 	return evidence{
-		registered: registered,
-		exists: func(rel string) bool {
-			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-
-			return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
-		},
-		gitStatus:  status,
+		registered: snapshot.RegisteredPaths,
+		renumbered: snapshot.Renumbered,
+		digest:     func(rel string) string { return digest(root, rel) },
+		migrations: migrations,
+		exists:     func(rel string) bool { return pathExists(root, rel) },
+		// index から外しただけで、作業ツリーに在るファイルも出る。
+		deleted:    slices.DeleteFunc(slices.Concat(deleted, snapshot.AddedBefore), func(rel string) bool { return isFile(root, rel) }),
+		missing:    snapshot.MissingBefore,
 		makeHelp:   readMakeHelp(ctx, root, start),
 		dangling:   dangling,
 		components: components,
@@ -151,17 +165,71 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	}, nil
 }
 
-func readSnapshot(root string) ([]string, error) {
+func pathExists(root, rel string) bool {
+	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+
+	return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
+}
+
+// isFile は、rel がフォルダ以外として在るかを返す。有無を確かめられないものは、在るとする。
+func isFile(root, rel string) bool {
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+
+	return pathExists(root, rel) && (err != nil || !info.IsDir())
+}
+
+// readDeletions は、base からいまの作業ツリーまでに消えたパスを返す。間に commit を挟んでいても同じ結果になる。
+func readDeletions(ctx context.Context, root string, start command, base string) ([]string, error) {
+	if _, err := start(ctx, root, "git", "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
+		return nil, xerrors.Wrap(err, "撤去の前の commit "+base+" を、いまの履歴に確かめられません（履歴を書き換えたか、浅い clone の可能性があります）")
+	}
+
+	deleted, err := start(ctx, root, "git", "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "--")
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.FieldsFunc(deleted, func(r rune) bool { return r == 0 }), nil
+}
+
+func readSnapshot(root string) (record, error) {
 	content, err := fs.ReadFile(os.DirFS(root), snapshotFile)
 	if xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrap(errNoSnapshot, snapshotFile)
+		return record{}, xerrors.Wrap(errNoSnapshot, snapshotFile)
 	}
 
 	if err != nil {
-		return nil, xerrors.Wrap(err, snapshotFile+" を読めません")
+		return record{}, xerrors.Wrap(err, snapshotFile+unreadable)
 	}
 
 	return parseSnapshot(content)
+}
+
+// digest は、rel の中身の SHA-256 を返す。読めなければ空文字を返す。
+func digest(root, rel string) string {
+	content, err := fs.ReadFile(os.DirFS(root), rel)
+	if err != nil {
+		return ""
+	}
+
+	sum := sha256.Sum256(content)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// listMigrations は、マイグレーションの置き場に在る名前を返す。置き場が無ければ空を返す。
+func listMigrations(root string) ([]string, error) {
+	entries, err := fs.ReadDir(os.DirFS(root), migrationsDir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+
+	return names, xerrors.Wrap(err, migrationsDir+unreadable)
 }
 
 // readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。
@@ -227,7 +295,7 @@ func readRefs(root, rel string) ([]string, error) {
 	}
 
 	if err != nil {
-		return nil, xerrors.Wrap(err, rel+" を読めません")
+		return nil, xerrors.Wrap(err, rel+unreadable)
 	}
 
 	return extractFileRefs(string(content)), nil

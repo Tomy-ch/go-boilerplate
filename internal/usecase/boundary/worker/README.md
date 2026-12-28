@@ -80,6 +80,6 @@ An adapter that can report depth (e.g. SQS) implements this capability and is pr
 
 ## Implementation
 
-- `internal/infrastructure/queue/sqs/` provides the concrete `Consumer` and `FailureHandler` (SQS adapter), plus the optional `QueueStatsProvider` via `NewQueueStatsProvider`.
+- The broker adapter packages under `internal/infrastructure/queue/` provide the concrete `Consumer` and `FailureHandler`, plus the optional `QueueStatsProvider`.
 - `internal/controller/worker/` provides the concrete `State` and hosts the engine that drives these seams; `Worker` instances are assembled in `internal/di/module/worker.go`.
 - `internal/observability/metrics/queue/` is the Prometheus collector that scrapes `QueueStatsProvider`; targets are wired via the `worker.queue_stats_targets` DI group.

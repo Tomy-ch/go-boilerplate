@@ -140,7 +140,7 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available (lock_timeou
 
 ## Error Wrapping
 
-`NormalizeError` combines the `apperror` sentinel with the original DB error via `xerrors.Join`, preserving the original error in the chain.
+`NormalizeError` combines the `apperror` sentinel with `SafeError(err)` via `xerrors.Join`. The original error stays reachable through `xerrors.Is` / `xerrors.As`, but its text is not shown.
 
 This allows `xerrors.Is` to match both:
 
@@ -148,6 +148,33 @@ This allows `xerrors.Is` to match both:
 - the original DB error (e.g. the underlying `pgconn.PgError` / `pgx.ErrNoRows` / `gorm.ErrRecordNotFound`)
 
 (`NormalizeExecResult`'s 0-rows case is the exception: it uses `xerrors.Wrap(apperror.ErrNotFound, ...)` since there is no underlying DB error to join.)
+
+## Error Text
+
+The message of a DB error can contain the values passed to the SQL. `SafeError` rebuilds the text from fixed items, in every environment, and leaves classification to the original error.
+
+```go
+func SafeError(err error) error
+```
+
+|Failure|Text|
+|---|---|
+|PostgreSQL error|severity, SQLSTATE, the names of the table / column / type / constraint, and the position in the SQL|
+|Argument encoding|the index of the argument|
+|Column scan|the index of the column|
+|Connection|the connection target and the cause as they are, including what the server answered while connecting|
+|No rows, cancellation, deadline, closed connection, wrong number of arguments|the fixed text of that error|
+|Other network failure|the kind of failure|
+|Anything else|`database driver error` and the type name|
+
+Rules that keep values out of the text:
+
+- Pass a DB error to `NormalizeError` before attaching any `apperror` sentinel to it. `NormalizeError` returns an already classified error as it is, so a raw DB error classified beforehand keeps its own text.
+- A DB function must not put a value into the name fields of an error it raises (`TABLE` / `COLUMN` / `DATATYPE` / `CONSTRAINT`). Those names are shown.
+- Do not run SQL that takes arguments in a connection callback (`AfterConnect` / `ValidateConnect` of `pgconn`). Its failure is reported as a connection failure, whose cause is shown as it is.
+- Do not add `Unwrap`, `Cause` or a formatter to the error `SafeError` returns.
+
+The driver's query tracer passes errors through `SafeError` as well, so spans and query logs follow the same rules.
 
 ## Necessity
 

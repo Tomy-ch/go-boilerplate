@@ -30,7 +30,7 @@ func main() {
 
 func run(
 	stderr io.Writer, outDir string,
-	load func() (*config.Config, error), generate func(*config.DatabaseConfig, string) error,
+	load func() (config.Config, error), generate func(config.DatabaseConfig, string) error,
 ) int {
 	cfg, err := load()
 	if err != nil {

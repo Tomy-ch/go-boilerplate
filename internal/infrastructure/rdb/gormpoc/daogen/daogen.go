@@ -27,7 +27,7 @@ var ErrOpen = xerrors.New("failed to open target database")
 
 // Run は、dbCfg の DB に接続し、その名前が name と一致するときだけ、outDir の model と query を上書きします。
 // 接続先の照合と対象テーブルの読み取りが済むまで outDir には触れません。テーブルが無ければ panic します。
-func Run(name string, dbCfg *config.DatabaseConfig, outDir string) error {
+func Run(name string, dbCfg config.DatabaseConfig, outDir string) error {
 	db, err := openVerified(name, dbCfg)
 	if err != nil {
 		return err
@@ -37,7 +37,7 @@ func Run(name string, dbCfg *config.DatabaseConfig, outDir string) error {
 	return nil
 }
 
-func openVerified(name string, dbCfg *config.DatabaseConfig) (*gorm.DB, error) {
+func openVerified(name string, dbCfg config.DatabaseConfig) (*gorm.DB, error) {
 	if err := dbguard.VerifyHost(dbCfg.Host()); err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func verifyConnected(db *gorm.DB, name string) error {
 	return dbguard.VerifyConnected(name, current)
 }
 
-func open(dbCfg *config.DatabaseConfig, schema string) (*gorm.DB, error) {
+func open(dbCfg config.DatabaseConfig, schema string) (*gorm.DB, error) {
 	u := driver.DSN(dbCfg)
 	q := u.Query()
 	q.Set("search_path", schema)

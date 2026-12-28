@@ -50,9 +50,9 @@ func OpenSharedSQLDB(d DatabaseDriver) (*sql.DB, error) {
 // NewMeasuredDB は、測定用の DB 接続を作ります。新しい接続の実効の検索経路が opts.Schema の 1 要素と
 // 一致しなければ、その接続を pool に入れずに拒みます。
 func NewMeasuredDB(
-	dbCfg *config.DatabaseConfig,
-	osCfg *config.OperatingSystemConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	osCfg config.OperatingSystemConfig,
+	dbConnCfg config.DBConnectionConfig,
 	opts MeasurementOptions,
 ) (DatabaseDriver, error) {
 	poolCfg, err := measuredPoolConfig(dbCfg, osCfg, opts)
@@ -63,7 +63,7 @@ func NewMeasuredDB(
 }
 
 func measuredPoolConfig(
-	dbCfg *config.DatabaseConfig, osCfg *config.OperatingSystemConfig, opts MeasurementOptions,
+	dbCfg config.DatabaseConfig, osCfg config.OperatingSystemConfig, opts MeasurementOptions,
 ) (*pgxpool.Config, error) {
 	if err := validateMeasurementSchema(opts.Schema); err != nil {
 		return nil, err

@@ -33,13 +33,6 @@ The identity core is Subject (token `sub`), Issuer (token issuer) and UserID (in
 - No matching identity → `ErrIdentityNotFound`; the resolved user is unavailable (e.g. soft-deleted) → `ErrUserUnavailable` (both fail closed)
 - Applied after authentication succeeds, so the token-verification concern (`Authenticator`) stays independent of user lookup
 
-## SubjectFinder Details
-
-`SubjectFinder` goes the other way: from an internal user to the subjects linked to it. A usecase needs it when a mechanism is keyed by subject but the caller only knows the user, such as revoking a user's stream access.
-
-- `FindSubjectsByUserID(ctx, uuid.UUID) ([]string, error)` — returns the subjects across all issuers, without duplicates; empty when none is linked
-- It does not look at whether the user is available, so it still answers after a withdrawal
-
 ## Errors
 
 |Error|Description|

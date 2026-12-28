@@ -56,7 +56,7 @@ func (m *IdempotencyMetrics) IncConflict(ctx context.Context, operationID string
 	m.incRequest(ctx, operationID, "conflict")
 }
 
-// IncFingerprintMismatch は、同一キー別ボディの再利用（422）を計上します。
+// IncFingerprintMismatch は、同じキーを別の要求に使ったこと（422）を計上します。
 func (m *IdempotencyMetrics) IncFingerprintMismatch(ctx context.Context, operationID string) {
 	m.incRequest(ctx, operationID, "fingerprint_mismatch")
 }

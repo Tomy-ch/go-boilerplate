@@ -91,9 +91,11 @@ make install-tools
 make activate-tools
 
 # 3. ローカル起動（API + PostgreSQL + otel-lgtm）と DB 初期化。
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 `make serve` は API を <http://localhost:8080>、Grafana を <http://localhost:3000> で起動します。

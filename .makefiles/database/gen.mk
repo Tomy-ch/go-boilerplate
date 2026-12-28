@@ -4,14 +4,27 @@
 .PHONY: schema-gen-db ## 生成用の使い捨てDBを migration から作り直す
 .PHONY: dump-schema ## スキーマのダンプを実行
 .PHONY: gen-dao ## GORM Gen の model と DAO を、使い捨てDBから作り直す
+.PHONY: schema-gen-db-locked ## schema-gen-db の本体（ロックを持つ make から呼ぶ）
+.PHONY: dump-schema-locked ## dump-schema の本体（ロックを持つ make から呼ぶ）
+.PHONY: gen-db-schema-locked ## gen-db-schema の本体（ロックを持つ make から呼ぶ）
+.PHONY: gen-dao-locked ## gen-dao の本体（ロックを持つ make から呼ぶ）
 .PHONY: db-ensure ## 指定DBを無ければ作成し、拡張(pg_trgm)を初期化する
 # ----CI用ターゲット-----
 .PHONY: gen-db-schema-pages-ci ## 指定した出力先にDBスキーマHTMLを生成する（CI用）
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 .PHONY: gen-dao-ci ## GORM Gen の model と DAO を、接続先のDBから作り直す（CI用）
 
-gen-db-schema: schema-gen-db
-	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+# 生成用データベースのロックを持ったまま、$(1) のターゲットを動かす。
+override with_schema_gen = $(refuse_ignored_errors)go run ./cmd/ db-slot with-schema-gen -- $(MAKE) $(1)
+
+# SCHEMA_GEN_DB が、with_schema_gen の決めた名前のままで、ロックを持っていることを確かめる。
+override require_schema_gen = $(refuse_ignored_errors)go run ./cmd/ db-slot require-schema-gen || exit 1
+
+schema-gen-db dump-schema gen-db-schema gen-dao:
+	@$(call with_schema_gen,$@-locked)
+
+gen-db-schema-locked: schema-gen-db-locked
+	@$(require_schema_gen); \
 		echo "🔄 スキーマHTMLを生成します (database=$$SCHEMA_GEN_DB)..."; \
 		password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
 		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
@@ -40,29 +53,29 @@ gen-db-schema-pages-ci:
 
 # 作業用データベースではなく使い捨て DB を読む。理由は docs/maintenance/db-worktree-pool.md
 # 「schema-generation isolation」参照。
-schema-gen-db: require-db-owner
-	@# FORCE を付けない: 同じ DB を読んでいる別の生成があれば、切断せずここで止まる。
+schema-gen-db-locked:
+	@# FORCE を付けない: ロックを取らずに同じ DB を読んでいる接続があれば、切断せずここで止まる。
 	@# template0: template1 に手元で足された物を図へ持ち込まない。
-	@$(DB_SLOT_ENV); set -e; \
+	@$(require_schema_gen); set -e; \
 		printf '%s\n' "$$SCHEMA_GEN_DB" | grep -qxE 'gen_schema(_wt[0-9]+)?' \
 			|| { echo "❌ 生成用のデータベースではないため、作り直しません: '$$SCHEMA_GEN_DB'" >&2; exit 1; }; \
 		go run ./cmd/ db-slot require-owner --db "$$SCHEMA_GEN_DB"; \
 		echo "🔄 生成用の使い捨てデータベースを migration から作り直します (database=$$SCHEMA_GEN_DB)..."; \
 		docker compose exec -T database psql -U postgres -v ON_ERROR_STOP=1 \
 			-c "DROP DATABASE IF EXISTS $$SCHEMA_GEN_DB" -c "CREATE DATABASE $$SCHEMA_GEN_DB TEMPLATE template0"
-	@# 上と行を分ける: $(MAKE) を含む行は make -n でも実行され、DROP まで本当に走る。
-	@$(DB_SLOT_ENV); set -e; : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+	@# 上と行を分ける: $(MAKE) を含む行は make -n でも実行されるため、DROP と同じ行に置かない。
+	@$(require_schema_gen); set -e; \
 		$(MAKE) db-ensure DB="$$SCHEMA_GEN_DB"; \
 		$(MAKE) db-migrate-up DB="$$SCHEMA_GEN_DB"
 
-dump-schema: schema-gen-db
-	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+dump-schema-locked: schema-gen-db-locked
+	@$(require_schema_gen); \
 		echo "🔄 スキーマのダンプを実行します (database=$$SCHEMA_GEN_DB)..."; \
 		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
-gen-dao: schema-gen-db
-	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+gen-dao-locked: schema-gen-db-locked
+	@$(require_schema_gen); \
 		echo "🔄 DAOを生成します (database=$$SCHEMA_GEN_DB)..."; \
 		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make gen-dao-ci
 	@echo "✅ DAOの生成が完了しました。"

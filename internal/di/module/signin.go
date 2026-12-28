@@ -26,8 +26,8 @@ import (
 type signInParams struct {
 	fx.In
 
-	Local    *config.LocalSignInConfig
-	Auth     *config.AuthConfig
+	Local    config.LocalSignInConfig
+	Auth     config.AuthConfig
 	HTTP     httpclient.Client
 	Verifier auth.Authenticator
 	Clock    clock.Clock
@@ -58,11 +58,11 @@ func provideSignInService(p signInParams) signin.Usecase {
 	return signin.New(provider, p.Clock, p.Tx, p.Claims, rand.Text)
 }
 
-func provideLocalSignInProfile(cfg *config.LocalSignInConfig) httpclient.DownstreamProfile {
+func provideLocalSignInProfile(cfg config.LocalSignInConfig) httpclient.DownstreamProfile {
 	return localsignin.NewProfile(cfg.TokenURL(), cfg.IssuerHost())
 }
 
-func provideBFFScheme(cfg *config.LocalSignInConfig, clk clock.Clock) ([]oapiauth.SchemeAuthenticator, error) {
+func provideBFFScheme(cfg config.LocalSignInConfig, clk clock.Clock) ([]oapiauth.SchemeAuthenticator, error) {
 	if !cfg.Enabled() {
 		return nil, nil
 	}
@@ -77,7 +77,7 @@ func provideBFFScheme(cfg *config.LocalSignInConfig, clk clock.Clock) ([]oapiaut
 	return []oapiauth.SchemeAuthenticator{oapiauth.NewBFF(verifier)}, nil
 }
 
-func provideSignInTLS(e *echo.Echo, cfg *config.LocalSignInConfig, srvCfg *config.ServerConfig, log logging.Logger) []hook.Provisioner {
+func provideSignInTLS(e *echo.Echo, cfg config.LocalSignInConfig, srvCfg config.ServerConfig, log logging.Logger) []hook.Provisioner {
 	if !cfg.Enabled() {
 		return nil
 	}

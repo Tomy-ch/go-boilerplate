@@ -310,7 +310,7 @@ This allows transparent switching between `Tx` and `DB`.
 
 ## DSN Helpers (config.go)
 
-Utilities for building DB connection DSNs.
+Utilities for building DB connection DSNs. Each setting is escaped as its part of the URL requires, and an IPv6 host is put in brackets; `internal/config` rejects a `DB_HOST` that is not a single host name or IP address.
 
 |Function|Description|
 |---|---|
@@ -323,7 +323,7 @@ Utilities for building DB connection DSNs.
 ## NewTransactionManager
 
 ```go
-func NewTransactionManager(db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
+func NewTransactionManager(db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
 ```
 
 Constructor that implements `tx.Manager` (`internal/usecase/boundary/tx`) for the Usecase layer.
@@ -343,15 +343,16 @@ queries at Warn, and failures at Error.
 |Type / Function|Description|
 |---|---|
 |`NewQueryTracer`|Build a `pgx.QueryTracer` (receives DB / Observability config, otelpgx tracer, `QueryRecorder`, Logger, LogFieldBuilder)|
-|`queryTracer`|Embeds `*otelpgx.Tracer`; overrides `TraceQueryStart` / `TraceQueryEnd` to add logging and query metrics|
+|`queryTracer`|Embeds `*otelpgx.Tracer`; overrides `TraceQueryStart` / `TraceQueryEnd` to add logging and query metrics, and every hook that receives an error to rebuild its text|
 
 Features:
 
 - OpenTelemetry span per query via `otelpgx` (with semconv DB attributes; batch / copy covered too)
 - **Info log** on successful completion (with latency)
 - **Error log** on query failure (in addition to `span.RecordError`)
+- Error text rebuilt by [`pgerror.SafeError`](../pgerror/README.md) before it reaches a span or a log, so it never carries the SQL arguments
 - **Slow query Warn log** when `DB_SLOW_QUERY_WARN_THRESHOLD` is exceeded
-- Query argument masking via `OBS_MASKED_DB_QUERY_ARGS`
+- Omission of the argument count from the query log via `OBS_MASKED_DB_QUERY_ARGS` (the argument values are never logged)
 - `args_count` counts only the arguments of the statement. The result format setting that `database/sql` puts in front of them is
   left out, so the count is the same for sqlc and GORM
 - **Query metrics** recorded on every `TraceQueryEnd` via an injected `QueryRecorder` (implemented in the `metrics` package)

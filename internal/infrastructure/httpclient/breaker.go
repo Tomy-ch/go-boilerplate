@@ -14,8 +14,16 @@ const (
 	breakerOpen
 )
 
+const (
+	attemptSucceeded attemptOutcome = iota
+	attemptFailed
+	attemptIgnored
+)
+
 // breakerState は、circuit breaker の状態を表します。
 type breakerState int
+
+type attemptOutcome int
 
 // breaker は、Downstream ごとの circuit breaker です。
 type breaker struct {
@@ -48,6 +56,7 @@ type breakerManager struct {
 
 // newBreaker は、closed 状態の breaker を生成します。
 func newBreaker(config BreakerConfig) *breaker {
+	config.HalfOpenProbes = max(1, config.HalfOpenProbes)
 	return &breaker{config: config, state: breakerClosed, window: newOutcomeWindow(config.MinRequests)}
 }
 
@@ -77,32 +86,41 @@ func (b *breaker) allow(now time.Time) (bool, uint64) {
 	}
 }
 
-// record は、試行結果を記録し状態遷移を行います。success=false は downstream 起因の失敗です。
-func (b *breaker) record(success bool, now time.Time, generation uint64) {
+// record は、試行結果を記録し状態遷移を行います。
+func (b *breaker) record(outcome attemptOutcome, now time.Time, generation uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if generation != b.generation {
+		return
+	}
+
 	switch b.state {
 	case breakerHalfOpen:
-		// half-open は厳密にプローブ数で回復判定するため、別エポックの遅延結果を無視する。
-		if generation != b.generation {
-			return
-		}
-		if !success {
-			b.toOpen(now)
-			return
-		}
-		b.halfOpenSuccess++
-		if b.halfOpenSuccess >= b.config.HalfOpenProbes {
-			b.toClosed()
-		}
+		b.recordProbe(outcome, now)
 	case breakerClosed:
-		// closed の集計は状態遷移時にリセットされるため、競合した遅延 record も無害に計上できる。
-		b.window.add(!success)
+		if outcome == attemptIgnored {
+			return
+		}
+		b.window.add(outcome == attemptFailed)
 		if b.shouldOpen() {
 			b.toOpen(now)
 		}
 	default: // breakerOpen（allow が遷移を司るため記録は無視）
+	}
+}
+
+func (b *breaker) recordProbe(outcome attemptOutcome, now time.Time) {
+	switch outcome {
+	case attemptIgnored:
+		b.halfOpenProbes--
+	case attemptFailed:
+		b.toOpen(now)
+	default: // attemptSucceeded
+		b.halfOpenSuccess++
+		if b.halfOpenSuccess >= b.config.HalfOpenProbes {
+			b.toClosed()
+		}
 	}
 }
 

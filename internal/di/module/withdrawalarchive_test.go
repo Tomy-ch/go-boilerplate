@@ -24,7 +24,7 @@ const (
 	testConsumerQueueDLQURL = "http://elasticmq:9324/000000000000/gobp-events-dlq"
 )
 
-func newConsumerQueueConfig(t *testing.T, url, region string) *config.ConsumerQueueConfig {
+func newConsumerQueueConfig(t *testing.T, url, region string) config.ConsumerQueueConfig {
 	t.Helper()
 
 	cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t, func(in *config.Loader) {

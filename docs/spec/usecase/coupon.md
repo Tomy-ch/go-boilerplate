@@ -68,6 +68,12 @@ output:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
+    - name: MinPurchaseAmount
+      type: "*int64"          # 使うために必要な購入額の下限（USD セント）。条件が無ければ nil
+    - name: UsableFrom
+      type: "*time.Time"      # 使えるようになる日時。発行時点から使えるなら nil
     - name: ExpiresAt
       type: time.Time
     - name: UsedAt
@@ -96,6 +102,12 @@ input:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
+    - name: MinPurchaseAmount
+      type: "*int64"          # 使うために必要な購入額の下限（USD セント）。条件が無ければ nil
+    - name: UsableFrom
+      type: "*time.Time"      # 使えるようになる日時。発行時点から使えるなら nil
     - name: ExpiresAt
       type: time.Time         # 絶対時刻。締切を名指しする
 
@@ -215,7 +227,7 @@ output:
     - admin 以外: 403
     - 受給者が存在しない、または退会済み: 404
     - 適用範囲が指すカテゴリ・商品が存在しない: 404
-    - 値引き・適用範囲・有効期限がドメインの検証に落ちる: 422
+    - 値引き（上限を含む）・適用範囲・最低購入金額・利用開始日時・有効期限がドメインの検証に落ちる: 422
 
 - name: IssuePromotionalCoupons
   tx_required: true
@@ -276,7 +288,7 @@ output:
     params.ProductID の明細を持つカートの所有者のうち退会していないユーザーへ、同一条件のクーポンを
     1 枚ずつ発行する。渡された ctx のトランザクション内で実行する。
 
-    受給者は述語（cart_items への結合と退会の除外）でしか決まらず件数に上限も無いため、呼び出し側が
+    受給者は述語（cart_items への結合、期限切れのカートの除外、退会の除外）でしか決まらず件数に上限も無いため、呼び出し側が
     集約を組み立てて渡すことはできない。そのため引数は「決まった集約」ではなく発行条件のテンプレートで、
     個々の Coupon はこのメソッドの中で採番される。
 

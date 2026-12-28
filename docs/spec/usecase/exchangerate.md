@@ -9,7 +9,8 @@
 
 為替レート換算ユースケース（`GET /v1/exchange-rates`）は、基軸通貨 `base` から `quote` への現在レートを
 外部サービス（gateway 経由）で取得し、`original` を換算した `converted` を返す thin orchestrator。
-`displayCurrency` が指定されたときのみ、`base → displayCurrency` のレートを追加取得して
+`displayCurrency` が指定されたときのみ、`base → displayCurrency` のレート（`quote` と同じ通貨なら主レートを
+再利用し、違うときだけ追加取得）を使って
 **参考換算額（`referenceAmount`）**を添える。外部レスポンスの型・エラーは gateway 内で完結しており、
 本 usecase は boundary DTO（`exchangerate.Rate`）のみを扱う（外部型の内層非漏洩）。
 
@@ -106,7 +107,7 @@ steps:
   - 取得に失敗した場合は degrade せず error を伝播する（状態1。ErrUnavailable -> 503）
   - Converted = Amount × rate.Value を正確な十進で計算する（ここでは丸めない）
   - DisplayCurrency が nil ならここで ConvertResult{Converted} を返す
-  - exchangerate_gateway.GetRate(base, displayCurrency) で表示用レートを取得する
+  - displayCurrency が quote と同じなら主レートを使い、違うときだけ exchangerate_gateway.GetRate(base, displayCurrency) で取得する
   - 取得に失敗した場合は Warn ログを出し Reference: nil で返す（状態2。error は返さない）
   - BuildReferenceAmount で money.ApplyRateHalfUp(amount, rate, displayMinorUnitDigits) を呼び最小単位整数へ丸める
   - int64 を超える場合は Warn ログを出し Reference: nil で返す（状態3）

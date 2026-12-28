@@ -59,8 +59,18 @@ reads to know what that payload promised.
 
 ## Notes
 
+- `TestMockConfigIsConfinedToTestSupport` and `TestEgressGuardBypassIsConfinedToTestSupport` tell test
+  support from production code by one structural sign: the file imports `testing`. A helper that tests of
+  other packages need therefore goes in a file that imports it, not in an exception to the check.
 - `depguard` forbids `go/ast` here, so detection is text scanning over gofmt-normalised sources.
   Assuming gofmt's output (indentation depth, `var (` blocks at column 0) is what makes that tractable.
+- `TestStrictMiddlewareRegistration` requires at least one generated strict handler, because the health
+  probes remain after sample removal. It does not require one that declares `Idempotency-Key`: every such
+  operation is a sample.
+- Helpers that several checks share for walking the tree and selecting files live in `walk_test.go`. The
+  starting directories, the selection and the handling of an empty result stay in each check, because they
+  differ on purpose. A check that outgrows one file keeps its contract test in `<contract>_test.go` and moves
+  its source parsing, with the tests for it, to `<contract>_parse_test.go`.
 - A check may legitimately match zero subjects — the code it scans may hold none. The scan-logic tests
   above are what keep a zero count from being indistinguishable from a broken scanner.
 - **A `require.NotEmpty` canary over the subject set is only safe when that set survives sample removal.**

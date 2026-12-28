@@ -75,15 +75,15 @@ stateDiagram-v2
     Pending --> Pending: predecessor on same ordering_key unpublished<br/>→ not claimable (head-of-line)
     Pending --> Claimed: claim — FOR UPDATE SKIP LOCKED<br/>AND next_attempt_at <= now()<br/>AND no earlier unpublished sequence on this key
     Claimed --> Published: append OK → publish wakeup → MarkPublished
-    Claimed --> Pending: retryable error → next_attempt_at += backoff (full jitter, cap 60 s)
+    Claimed --> Pending: retryable error → next_attempt_at = now() + backoff (full jitter, cap 60 s)
     Claimed --> Dead: permanent error → MarkDead
     Dead --> Pending: ReplayDead (operator)
     note right of Dead
       A dead head halts its stream: successors stay Pending
-      (never claimed). Surfaced as realtime_blocked_streams.
-      The realtime channel produces no permanent error of
-      its own — payload validity is checked before emit —
-      so this state is reached only through a systemic fault.
+      (never claimed). Surfaced as outbox.blocked_streams.
+      On the realtime channel this state means a defect:
+      an invalid or oversized event, an eventId mismatch,
+      or a sequence conflict.
     end note
 ```
 
@@ -138,7 +138,7 @@ stateDiagram-v2
     Unsubscribing --> [*]: HTTP shutdown
     Ready --> Crashed: process dies without Stop
     Crashed --> Orphaned: lease expires (2 min) + safety margin (5 min)
-    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>unsubscribe → delete queue → delete lease
+    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>delete queue → unsubscribe → delete lease
 ```
 
 起動順は provisioning → subscription → consumer → HTTP listen / ready であり、instance lease は queue が存在するより**先**に書く。lease に名指される前に死んだプロセスが queue を残した場合、orphan-cleanup job は期限切れの lease 経由でしか resource に辿り着けないため、その queue は二度と回収できないからである。停止はその逆順で、SSE の drain を consumer 停止と `http.Server.Shutdown` の**前**に行うため、長寿命接続が shutdown を塞ぐことはない。そして lease は queue と subscription が消えた後に**最後**に削除する（teardown に失敗しているのに lease を先に消すと、残骸が cleanup job から見えなくなる）。
@@ -153,6 +153,14 @@ queue への受信も、まだ作っていない受信先への受信も、同�
 subscription が出会う場所——DI module——で合成する。subscription 自身は lease を知らないので、そこには置かない。
 作り直しの失敗はその場で再試行しない。次の受信が同じように失敗して再び依頼するので、AWS が queue の削除から
 同名 queue の作成まで要求する 60 秒は、その繰り返しが越える。
+
+instance は、受信先が使えない間と、受信先を作ってから queue の属性が効くまでの最大 1 分の間、失効を
+取りこぼし得る。失効は EventLog から再送されない。そのため作り直しの後、instance は登録済みの接続の
+ticket を失効の記録と照合する。直後に 1 回、90 秒後にもう 1 回行い、後の照合は起動の後にも走る。記録された
+上限の時刻までに発行された ticket の接続を、`STOP` を送ろうとしたうえで閉じる。読み取りに失敗したら照合を
+やり直し、失効しているか分からないというだけでは接続を閉じない。照合が終わるまでは、その間に失効した
+接続が開いたままのことがある。ほかの理由で失われた通知や、後の照合より後に失われた通知の分は、接続が
+最長の接続時間に達するまで開いたままになる。
 
 ### 2.6 degraded 時の動作
 
@@ -173,8 +181,8 @@ subscription が出会う場所——DI module——で合成する。subscripti
 
 | package | 内容 |
 | --- | --- |
-| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
-| `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
+| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化、失効の記録の読み取り）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
+| `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、開いている接続のための失効の記録の読み取り、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
 | `internal/controller/stream/` | subject で索引する connection registry、capacity gate、初回 replay の admission、replay / catch-up の semaphore と jitter 付き scheduler、heartbeat、write deadline、buffer と満杯時 close、drain、control-event writer、非 strict の SSE handler |
 | `internal/infrastructure/rdb/system_cqrs/realtime/` | PostgreSQL の `system_cqrs` table（`stream_id`、`last_sequence`）上の `SequenceAllocator`——outbox / idempotency の table と同じ区分（[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.ja.md)） |
 | `internal/infrastructure/eventlog/dynamodb/`、`internal/infrastructure/streamticket/dynamodb/`、`internal/infrastructure/instancelease/dynamodb/` | DynamoDB の store。idempotent な one-shot table initializer（application 起動時には作らない） |
@@ -220,7 +228,7 @@ outbox の delivery-channel の作業で追加され、全 channel で共有さ�
 | 種別 | 値 |
 | --- | --- |
 | **typed config**（deployment 依存） | EventLog endpoint / region、各 store の table 名を導く table suffix（`<store>_<suffix>`。並行する checkout が 1 つの DynamoDB を共有できるのはこれによる）、credentials（空 → SDK default chain）、fan-out endpoint、SNS topic、SQS resource prefix、DLQ（空 → redrive しない）、いずれも AWS では ARN、**instance あたりの最大 SSE 接続数**、**replay / catch-up の並行数** |
-| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、失効の余白 2 分 / 記録の保持 2 時間、maximum connection lifetime 1 時間、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
+| **code 上の固定値**（それぞれ単一の正規定義） | write deadline 10 s、heartbeat 15 s、connection ごとの buffer = replay 1 ページ分（64。1 ページが buffer を溢れさせないため）、catch-up 間隔 30 s、jitter 比率（間隔の 5 分の 1）、初回 replay の枠を待つ上限 2 s、drain の予算 10 s、503 の `Retry-After` と `retryAfterMs` が共用する目安 5 s、ticket TTL 5 分、失効の余白 2 分 / 記録の保持 2 時間、maximum connection lifetime 1 時間、受信先を作った 90 秒後の失効の照合、lease heartbeat 30 s / expiry 2 分 / cleanup margin 5 分、payload 上限 64 KiB、EventLog 保持 7 日、backoff 上限 60 s、instance queue の visibility timeout 30 s / long polling 20 s / redrive の `maxReceiveCount` 5 |
 
 ### 3.4 observability の契約
 
@@ -232,7 +240,7 @@ close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表
 | --- | --- |
 | connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / admission / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
 | replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms`（読み取りを始める時に未読だった通知の一群ごとに、最初の通知を受けた時 → その中で最大の位置までを送出バッファに読み込んだ時。読み取りが届かなかった一群は、届いた読み取りが記録する。初回 replay は記録しない） |
-| delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`） |
+| delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`）、`revocation_check.executions`（`result`。開いている接続を失効の記録と照合した 1 回ごと。1 件でも記録を読めなければ `error`） |
 | cleanup | `lease.heartbeat_failures`、`cleanup.executions`（`result`）、`cleanup.instances`（`outcome`） |
 | outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0058]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
 
@@ -250,7 +258,7 @@ trace: command → outbox → relay → EventLog は outbox header を通じて 
 | **event type と payload schema** | `<feature>.<noun>.<verb>.vN` + `schemaVersion`。どちらも維持する。client generator が型付けできるよう OpenAPI component として宣言する。payload は 64 KiB 以下で自己完結し、credential・token・ticket・cookie・binary・feature が既に公開している範囲を超える生の個人情報を含まない。 |
 | **sequence の採番** | 業務 transaction の中で `SequenceAllocator.Allocate(streamID)` を呼ぶ——機構自身の stream 行を `UPDATE … RETURNING` し、commit まで lock を保持する。aggregate に sequence の field を持たせず、Repository で採番しない。 |
 | **emit** | destination ごとに 1 行の outbox 行。`delivery_channel = realtime`、`ordering_key` = stream、`ordering_sequence` = 採番した sequence。 |
-| **ticket 発行 endpoint** | subject × destination を認可してから ticket を得る。destination の種類ごとに 1 endpoint。scope は feature が定義する。 |
+| **ticket 発行 endpoint** | subject × destination を認可してから ticket を得る。destination の種類ごとに 1 endpoint。scope は feature が定義する。ticket の発行と、その destination の権利の失効には、同じ、変わらない principal の識別子を使う。識別子は、その destination を共有するすべての issuer をまたいで principal を区別できなければならない。issuer が別々の principal に同じ値を割り当て得るなら、token の `sub` だけでは足りない。 |
 | **正規の recovery 経路** | 返す行と整合する `streamCursor` を response に持つ読み出し endpoint（History、一覧）。cursor を**先に**読み（`SequenceAllocator.Current`）、次に `sequence <= cursor` の行を読む: 採番が行ロックを commit まで保持するため、読めた cursor 以下の行はすべて commit 済みで、それより上は除外される——既定の `READ COMMITTED` のままで単一 snapshot と等価になり、分離レベルの変更も単一 SQL の join も要らない。この上限の付け方は、追記だけの行でしか使えない。その場で更新される行の一覧は、cursor を先に読み、次に行を上限なしで読む。cursor より後の更新は落ちないが、行がその先の event を既に反映していることがあり、event が行より古い状態を表すことがある。クライアントはその event を、上書きする値ではなく読み直しの合図として扱い、最初のページの cursor から購読する。`RESYNC` と `410` はどちらもクライアントをここへ送る。 |
 | **失効の呼び出し** | feature が subject の destination アクセスを取り消すとき、および membership の soft-delete 経路から、失効 seam を呼ぶ。 |
 | **command の idempotency** | timeout 後のクライアント再送で効果が重複する変更 endpoint を idempotency middleware に opt-in する。 |
@@ -270,9 +278,11 @@ trace: command → outbox → relay → EventLog は outbox header を通じて 
 | **EventLog lag**（outbox `created_at` → append） | relay が遅れている。クライアントには commit 済みの変更が遅れて見え、relay が追いつくまで gap が広がり続ける。 | relay が動いているか（`outbox-relay --channel=realtime`）、DynamoDB が append を受け付けているかを確認する。死んだ relay は error ではなく lag として現れる。 |
 | **delivery latency**（`occurredAt` → SSE write） | EventLog lag が横ばいのまま上昇しているなら、ボトルネックは relay ではなく stream 側にある: replay の飽和、slow client、または instance が capacity 上限に達している、のいずれか。 | scale する前に replay の並行数の飽和と rejected connection 数を比較する。slow client の問題は instance を増やしても直らない。 |
 | **rejected connection**（capacity） | instance が `REALTIME_MAX_CONNECTIONS` に達している。クライアントは `503` で追い返され、どれだけ強く retry するかは edge の reconnect policy が決める。 | instance を追加するか、process に memory と file descriptor の余裕があれば instance あたりの上限を引き上げる（§3.3）。 |
+| **失効の照合の失敗** | 取りこぼした失効を拾う照合が、記録を読み切れなかった。通常は、失敗した試行が終わって `ErrorBackoff`（既定 5 秒）の後に、残りをやり直す。成功するまで、失効の通知が失われた接続は、最長で接続の最長時間まで開いたままになり得る。readiness には出ない。 | ログ `failed to check open connections against revocation records` のエラーを読み、StreamTicket の表に届くか、制限に掛かっていないか、serve に読む権限があるか、記録の形式が正しいかを確かめる。期限切れなら、読み取りが遅い。 |
 | **heartbeat 失敗 / expired instance** | lease が更新されていない。死んだ instance は queue と subscription を残したままになり、費用がかかるうえ誰も読まない message を受信し続ける。 | orphan-cleanup job が scheduled され成功しているか確認する。cleanup の実行が無いまま expired 件数が増えているなら、job が動いていないということである。 |
 | **cleanup 失敗** | job は動いているが回収できていない。多くは IAM が原因: `<prefix>-*` への `sns:ListSubscriptionsByTopic` と `sqs:GetQueueUrl` が要り、拒否は「既に無い」と区別が付かない。 | ロジックより先に job の permission を確認する——これは上の IAM の一覧がまさに防ごうとしている失敗である。 |
-| **append 失敗 / recovery 失敗** | EventLog 自体が書き込みを拒否している: throttling か、table がコードの想定と一致しなくなっている。 | DynamoDB の capacity と、table の key schema・TTL が initializer が作るものと一致しているかを確認する。 |
+| **作り直しの失敗** | キューが消えた後、instance が受信先（lease・キュー・購読）を作り直せなかった。成功するまで、その instance には wakeup も失効の通知も届かない。 | ログ `failed to reprovision the realtime receiving end` のエラーを読み、InstanceLease の表に書けるか、serve に上の一覧の SQS と SNS の権限があるかを確かめる。 |
+| **append 失敗** | EventLog 自体が書き込みを拒否している: throttling か、table がコードの想定と一致しなくなっている。 | DynamoDB の capacity と、table の key schema・TTL が initializer が作るものと一致しているかを確認する。 |
 
 DLQ が溜まっていくことはこの一覧に含めていない。それは正しさの signal ではないからである: wakeup を 1 つ失っても定期 catch-up が拾う。replay しなければならない配送としてではなく、fan-out の健全性についての証拠として扱う。
 
@@ -327,10 +337,10 @@ stateDiagram-v2
 | **replay floor** | まだ replay できる最古の sequence。ログと append watermark から導出する: `cursor + 1` が無く後続が存在する、または存在しても retention より古い → `410`。cursor より後ろに何も無く `cursor < watermark` → `410`（続きは追記され、その後に期限切れした）。後ろに何も無く `cursor >= watermark` → replay 可能（追いついているか、relay がまだ cursor に到達していない）。cursor *自身*の item が残っているかは関与せず、初期位置は watermark `0` に対する cursor `0` である。 |
 | **append watermark** | relay が stream の EventLog へ書いた最大の sequence。stream ごとに保持し、後戻りしない。event そのものより長く残るため、item が無いときに「retention で消えた」のか「まだ書かれていない」のかを分けられる。 |
 | **wakeup** | SNS → SQS の通知「stream S を cursor の後から読み直せ」。状態を持たず、重複は畳まれ、欠落は catch-up が覆う。 |
-| **blocked stream** | 先頭行が dead の stream。replay されるまで停止。`realtime_blocked_streams` で数える。 |
+| **blocked stream** | 先頭行が dead の stream。replay されるまで停止。`outbox.blocked_streams` で数える。 |
 | **ticket** | 接続時に提示する opaque な 256-bit credential。hash で保存し、subject / destination / scope / expiry に bind し、5 分の TTL の間は再利用可。 |
 | **connection maximum lifetime** | 確立済み接続の 1 時間の上限。到達で `REAUTHENTICATE` を送る。ticket TTL とは独立。 |
-| **grant** | 検証を通った ticket が接続に与える束縛（`boundary/realtime.StreamGrant`）: subject、destination、scope、initial cursor。ticket は credential、grant はそれを検証して得られるもので、request の context に載せて stream handler へ渡す。 |
+| **grant** | 検証を通った ticket が接続に与える束縛（`boundary/realtime.StreamGrant`）: subject、destination、scope、initial cursor、ticket の発行時刻。ticket は credential、grant はそれを検証して得られるもので、request の context に載せて stream handler へ渡す。 |
 | **revocation seam** | この service 内で subject が destination へのアクセスを失ったときに feature が呼ぶ呼び出し（`usecase/realtime.AccessRevoker`）。先に ticket を無効化し、次に fan-out（`boundary/realtime.RevocationNotifier`）経由で接続を閉じる。 |
 | **control event** | `event: control`、`id` なし。action は `RECONNECT` / `RETRY_LATER` / `REAUTHENTICATE` / `RESYNC` / `STOP`。 |
 | **instance lease** | serve instance の生存記録（heartbeat 30 s、expiry 2 分）。crash 後に queue と subscription を回収するためだけに使う。lock でも leader election でもない。 |

@@ -88,7 +88,7 @@ not change, but a core that reads the fields directly can see the values in the 
 trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`; if it
 has no span, those fields stay empty.
 
-This is the connection point for OpenTelemetry log export: `internal/observability`
+This is the connection point for OpenTelemetry log export: `internal/observability/provider`
 provides `NewLogCore`, which returns an `otelzap` core bridging zap logs to OTLP when
 log export is enabled (and `nil` otherwise). `provideLogger` in
 `internal/di/module/logging.go` wires the two together via `WithCore`.

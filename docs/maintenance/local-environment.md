@@ -168,7 +168,7 @@ disagreement. On a local dataset this takes seconds. CI is unaffected: its `data
 container starts from an empty volume every run.
 
 The shared instance is what makes this bite twice. While one checkout runs the new `database`
-image and another still runs the old one, whichever ran `make infra-up` last owns the container,
+image and another still runs the old one, whichever last re-created the container owns it,
 and the volume's recorded collation version follows it — so the mismatch reappears in the other
 direction and has to be refreshed again. Until every checkout is on the same `database` image,
 expect to re-run the command above after another checkout brings the shared infra up.
@@ -199,9 +199,10 @@ docker compose -p gobp-shared exec garage /garage -c /etc/garage.toml meta snaps
 
 The dev target of `api_server` runs `CMD ["air", "-c", ".air.toml"]`. [`.air.toml`](../../.air.toml)
 watches `.go` changes under `internal` / `cmd` / `pkg`, runs `go build` (`-gcflags='all=-N -l'`
-to keep debug info) → produces `tmp/main` → launches `serve` under **delve**
+to keep debug info) → produces `tmp/air/main` → launches `serve` under **delve**
 (`dlv --listen=:2345 --headless … exec --continue`). Saving a source file auto-rebuilds and
-restarts, and you can attach an IDE remote debugger to the published dlv port (`2345+N`).
+restarts, and you can attach an IDE remote debugger to the published dlv port (`2345+N`). Stopping the
+container deletes `tmp/air/`; everything else under `tmp/` stays.
 
 air keeps the container alive when the app inside it dies, so a container that exists says nothing
 about whether the API is up. That is what the `api_server` healthcheck is for: `make serve` waits on

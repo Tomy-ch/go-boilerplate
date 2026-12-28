@@ -3,8 +3,8 @@ package dbslot
 
 import (
 	"context"
-	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 
 	"go-boilerplate/pkg/xerrors"
@@ -12,7 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// DBAdmin は、共有 DB に対する管理操作を抽象化します（テストでフェイク可能）。
+// registryLockKey は、台帳の記録を直列化する advisory lock のキーです。
+const registryLockKey = 2_166_001
+
+// DBAdmin は、共有 DB に対する管理操作を抽象化します。
 type DBAdmin interface {
 	// EnsureDatabase は、データベースが無ければ作成します（冪等）。
 	EnsureDatabase(ctx context.Context, name string) error
@@ -20,18 +23,29 @@ type DBAdmin interface {
 	SetupDatabase(ctx context.Context, name string) error
 	// ActiveConnections は、指定データベース群への稼働中接続数を返します。
 	ActiveConnections(ctx context.Context, names ...string) (int, error)
+	// ConnectedDatabases は、稼働中の接続があるデータベースの名前を返します。
+	ConnectedDatabases(ctx context.Context) ([]string, error)
+	// RecordedRegistry は、この PostgreSQL が受け付ける台帳の置き場所を返します。記録が無ければ空です。
+	RecordedRegistry(ctx context.Context) (string, error)
+	// RecordRegistry は、記録が無ければ dir を記録します。戻り値は、終わった時点で記録されている置き場所です。
+	RecordRegistry(ctx context.Context, dir string) (string, error)
+	// ReplaceRegistry は、記録が from のときだけ to に替えます（替えたら true）。
+	ReplaceRegistry(ctx context.Context, from, to string) (bool, error)
 }
 
 // PgxAdmin は、pgx でホストから共有 DB へ接続する DBAdmin 実装です。
-// CREATE DATABASE / pg_stat_activity は maintenance DB へ、拡張は対象 DB へ接続します。
 type PgxAdmin struct {
-	host, user, password, maintenanceDB string
-	port                                int
+	host, user, password, maintenanceDB, registryDB string
+	port                                            int
 }
 
 // NewPgxAdmin は PgxAdmin を生成します。
 func NewPgxAdmin(host string, port int, user, password, maintenanceDB string) *PgxAdmin {
-	return &PgxAdmin{host: host, port: port, user: user, password: password, maintenanceDB: maintenanceDB}
+	return &PgxAdmin{
+		host: host, port: port, user: user, password: password, maintenanceDB: maintenanceDB,
+		// maintenanceDB に合わせると、GOBP_DB_POOL_PGMAINTDB の違う checkout が別の記録を見る。
+		registryDB: "postgres",
+	}
 }
 
 // EnsureDatabase は、対象 DB が無ければ CREATE DATABASE します。
@@ -91,9 +105,122 @@ func (a *PgxAdmin) ActiveConnections(ctx context.Context, names ...string) (int,
 	return count, nil
 }
 
+// ConnectedDatabases は、クライアントが接続しているデータベースの名前を、重複を除いて返します。
+// この問い合わせ自身の接続は数えません。
+func (a *PgxAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
+	conn, err := a.connect(ctx, a.maintenanceDB)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	rows, err := conn.Query(ctx, `SELECT DISTINCT datname::text FROM pg_stat_activity
+		WHERE datname IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid() ORDER BY 1`)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to list connected databases")
+	}
+
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to list connected databases")
+	}
+
+	return names, nil
+}
+
+// RecordedRegistry は、記録された台帳の置き場所を返します。表が無いときも、作らずに空を返します。
+func (a *PgxAdmin) RecordedRegistry(ctx context.Context) (string, error) {
+	conn, err := a.connectRegistry(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	var exists bool
+	if err := conn.QueryRow(ctx,
+		"SELECT to_regclass('public.gobp_db_slot_registry') IS NOT NULL").Scan(&exists); err != nil {
+		return "", xerrors.Wrap(err, "failed to look up the registry record")
+	}
+	if !exists {
+		return "", nil
+	}
+
+	var dir string
+	err = conn.QueryRow(ctx, "SELECT dir FROM public.gobp_db_slot_registry").Scan(&dir)
+	if xerrors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to read the registry record")
+	}
+
+	return dir, nil
+}
+
+// RecordRegistry は、記録が無ければ dir を記録し、終わった時点の記録を返します。
+func (a *PgxAdmin) RecordRegistry(ctx context.Context, dir string) (string, error) {
+	conn, err := a.connectRegistry(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	var recorded string
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		// CREATE TABLE IF NOT EXISTS は、同時に走ると片方が一意制約の違反で失敗し得る。
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(registryLockKey)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS public.gobp_db_slot_registry (
+			singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+			dir text NOT NULL CHECK (dir <> '')
+		)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			"INSERT INTO public.gobp_db_slot_registry (dir) VALUES ($1) ON CONFLICT (singleton) DO NOTHING", dir); err != nil {
+			return err
+		}
+
+		return tx.QueryRow(ctx, "SELECT dir FROM public.gobp_db_slot_registry").Scan(&recorded)
+	})
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to record the registry")
+	}
+
+	return recorded, nil
+}
+
+// ReplaceRegistry は、比較と書き換えを 1 つの文で行います。
+func (a *PgxAdmin) ReplaceRegistry(ctx context.Context, from, to string) (bool, error) {
+	conn, err := a.connectRegistry(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	tag, err := conn.Exec(ctx, "UPDATE public.gobp_db_slot_registry SET dir = $2 WHERE dir = $1", from, to)
+	if err != nil {
+		return false, xerrors.Wrap(err, "failed to replace the registry record")
+	}
+
+	return tag.RowsAffected() == 1, nil
+}
+
 func (a *PgxAdmin) dsn(dbName string) string {
-	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable",
-		a.user, a.password, net.JoinHostPort(a.host, strconv.Itoa(a.port)), dbName)
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(a.user, a.password),
+		Host:     net.JoinHostPort(a.host, strconv.Itoa(a.port)),
+		Path:     "/" + dbName,
+		RawQuery: "sslmode=disable",
+	}
+	return u.String()
+}
+
+// connectRegistry は、台帳の記録を置くデータベースへ接続します。
+func (a *PgxAdmin) connectRegistry(ctx context.Context) (*pgx.Conn, error) {
+	return a.connect(ctx, a.registryDB)
 }
 
 func (a *PgxAdmin) connect(ctx context.Context, dbName string) (*pgx.Conn, error) {

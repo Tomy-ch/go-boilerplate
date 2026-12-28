@@ -174,9 +174,9 @@ func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 	repo := &repository{tracer: tracer, db: testDB}
 	lockRepo := &lockRepository{tracer: tracer, db: testDB}
 
+	testkit.HoldSuiteSerialization(t, testDB)
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
-	testkit.HoldSuiteSerialization(t, testDB)
 	id := createRaceUser(ctx, t, testDB, repo, "race-withdrawal-user", "race.target@example.com")
 
 	var purchaser *user.User
@@ -207,9 +207,9 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 
 		t.Run("先行役が書き込む前でも、後続役のLockByIDは待たされる", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-exclusive", "race.exclusive@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -225,9 +225,9 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 
 		t.Run("別々の項目を同時に更新した場合、両方の変更が残る", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-distinct", "race.distinct@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -253,9 +253,9 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 
 		t.Run("同じ項目を同時に更新した場合、後からロックを取った側の値が残る", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-same", "race.same@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -284,9 +284,9 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 
 		t.Run("退会の確定を待った更新は、ErrNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-withdrawn", "race.withdrawn@example.com")
 
 			withdrawalErr, updateErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,

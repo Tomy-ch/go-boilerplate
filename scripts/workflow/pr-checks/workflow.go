@@ -171,9 +171,6 @@ func (w workflow) inspect(check *prCheck, trigger span) []error {
 	if check.paths != nil && !check.watched.matches(workflowDir+"/"+w.name) {
 		problems = append(problems, &detailError{errSelfUnwatched, w.name})
 	}
-	if check.paths != nil && w.usesMise() && !slices.ContainsFunc(miseFiles, check.watched.matches) {
-		problems = append(problems, &detailError{errMiseUnwatched, w.name})
-	}
 	if !w.cancelsStaleRuns() {
 		problems = append(problems, &detailError{errConcurrency, w.name})
 	}

@@ -119,6 +119,28 @@ func Test_usecase_Convert(t *testing.T) {
 			assert.Equal(t, "150.5", got.Reference.Rate.String())
 		})
 
+		t.Run("displayCurrencyがquoteと同じならレートの取得は1回で、両方に同じレートを使う", func(t *testing.T) {
+			t.Parallel()
+
+			gw := mock_exchangerate.NewMockGateway(gomock.NewController(t))
+			gw.EXPECT().
+				GetRate(gomock.Any(), "USD", "JPY").
+				Return(&boundary.Rate{Base: "USD", Quote: "JPY", Value: decimaltestkit.MustParse(t, "150.5"), Date: "2026-07-21"}, nil).
+				Times(1)
+
+			uc := exchangerate.New(gw, logging.NewTestLogger(t), observability.NewNoopTracerFactory(t))
+			got, err := uc.Convert(context.Background(), exchangerate.ConvertInput{
+				Base: "USD", Quote: "JPY", Amount: decimal.FromInt(1), DisplayCurrency: new("JPY"),
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, "150.5", got.Converted.String())
+			require.NotNil(t, got.Reference)
+			assert.Equal(t, int64(151), got.Reference.Amount)
+			assert.Equal(t, "150.5", got.Reference.Rate.String())
+			assert.Equal(t, "2026-07-21", got.Reference.RateDate)
+		})
+
 		t.Run("degrade: 参考換算のレート取得失敗でも本体換算は継続しReferenceはnil", func(t *testing.T) {
 			t.Parallel()
 

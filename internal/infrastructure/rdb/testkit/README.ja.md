@@ -84,6 +84,11 @@ func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver)
 「1 本 + ロールバック」では表現できないテストに限られます。占有はシードする行の作成を含めて
 テスト全体を覆ってください。一部しか守らないと、シードした行が競合の手前で truncate される窓が残ります。
 
+直列化の取得には、ここでも `WithinTx` でも期限があります。期限が掛かるのは、トランザクションの開始と
+ロックの待ちまでで、テストの本体には掛かりません。期限が過ぎると、直列化の取得で止まったことを示すエラーで
+テストが失敗し、同じプロセスのその後の取得はすぐに失敗します。応答しなくなった DB が、`go test` の
+時間切れとしてではなく、原因の分かる形で報告されます。
+
 ### SendBackendPID / WaitUntilBlocked
 
 ```go
@@ -257,8 +262,10 @@ txLock sync.Mutex
 ```
 
 ```go
-txLock.Lock()
-defer txLock.Unlock()
+if err := t.suite.lock(); err != nil {
+    return err
+}
+defer t.suite.txLock.Unlock()
 ```
 
 これにより

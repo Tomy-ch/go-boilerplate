@@ -15,7 +15,7 @@ import (
 func commonDeps() []fx.Option {
 	return []fx.Option{
 		lifecycle.Module(),
-		ConfigModule(&config.Config{}),
+		ConfigModule(config.Config{}),
 		LoggingModule(),
 		ObservabilityModule(),
 		SystemModule(),

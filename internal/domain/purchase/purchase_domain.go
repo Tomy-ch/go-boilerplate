@@ -229,7 +229,7 @@ func resolveLocked(in DetailInput, lockedByID map[uuid.UUID]LockedProduct) (Lock
 // 検証エラー（422）を返し、要求数量がロック済み在庫を超える場合は ErrInsufficientStock（409）、
 // 廃番の商品を含む場合は ErrProductDiscontinued（409）を返します。
 // 単価は対応するロック済み商品の価格スナップショットとし、金額（小計・税・送料・合計）を整数で計算します
-// （税・送料の丸めは切り捨てで本メソッド内 1 箇所に集約）。ステータスは「未処理」で生成します。
+// （小計と税の端数は切り捨て、送料は固定額です）。ステータスは「未処理」で生成します。
 func New(
 	id uuid.UUID,
 	code string,

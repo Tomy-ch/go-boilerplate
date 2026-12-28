@@ -308,7 +308,7 @@ driver.New(ctx, db)
 
 ## DSN ヘルパー（config.go）
 
-DB 接続用の DSN を組み立てるユーティリティです。
+DB 接続用の DSN を組み立てるユーティリティです。設定の値は、URL のそれぞれの部分で必要な文字をエスケープし、IPv6 のホストは括弧で囲みます。単独のホスト名でも IP アドレスでもない `DB_HOST` は、`internal/config` が断ります。
 
 |関数|説明|
 |---|---|
@@ -321,7 +321,7 @@ DB 接続用の DSN を組み立てるユーティリティです。
 ## NewTransactionManager
 
 ```go
-func NewTransactionManager(db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
+func NewTransactionManager(db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
 ```
 
 Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装するコンストラクタです。
@@ -339,15 +339,16 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 |型 / 関数|説明|
 |---|---|
 |`NewQueryTracer`|`pgx.QueryTracer` を生成（DB / Observability 設定、otelpgx トレーサー、`QueryRecorder`、Logger、LogFieldBuilder を受け取る）|
-|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加|
+|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加し、エラーを受け取るすべての口を上書きして文を組み直す|
 
 特徴：
 
 - `otelpgx` によるクエリごとの OpenTelemetry span（semconv の DB 属性付き、batch / copy も対象）
 - 正常終了時の**Info ログ**（latency 付き）
 - クエリ失敗時の**エラーログ**（`span.RecordError` に加えて）
+- span とログに出す前に、エラーの文を [`pgerror.SafeError`](../pgerror/README.ja.md) で組み直す（SQL の引数は入らない）
 - `DB_SLOW_QUERY_WARN_THRESHOLD` 超過時の**スロークエリ Warn ログ**
-- `OBS_MASKED_DB_QUERY_ARGS` によるクエリ引数のマスキング
+- `OBS_MASKED_DB_QUERY_ARGS` による、クエリログの引数の数の省略（引数の値は常に出さない）
 - `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、sqlc と GORM で同じ数に
   なります
 - `TraceQueryEnd` ごとに、注入された `QueryRecorder`（実装は `metrics` パッケージ）で**クエリメトリクス**を記録

@@ -21,12 +21,10 @@ type requestLog struct {
 	red redaction.Redactor
 }
 
-// Middleware は、Echoフレームワークのミドルウェアで、リクエストのログを出力します。
-// ただし /health, /metrics 等の運用系エンドポイントはログ出力をスキップし、SSE として確定した接続は
-// 応答ログだけをスキップします（その 1 行は接続が閉じるまで出ず、duration もリクエストではなく接続の
-// 長さになるため）。確定前の拒否は普通のレスポンスなので、要求ログも応答ログもそのまま出ます。
-// レスポンスを取り出せない場合はログを出さず素通しします。
-// URI と query は red を通してから出すため、query で運ばれる資格情報はログに残りません。
+// Middleware は、要求ログと応答ログを出力する Echo ミドルウェアを返します。
+// 運用系エンドポイントとレスポンスを取り出せない場合はログを出さず素通しします。
+// SSE として確定した接続では応答ログだけを省き、確定前の拒否では両方を出します。理由は ../streampath/README.md を参照してください。
+// サインインと追加認証ではクエリを省き、他の操作では red が秘匿対象とするクエリ値をマスクします。
 func Middleware(logger logging.Logger, lf logging.LogFieldBuilder, red redaction.Redactor) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -52,7 +50,7 @@ func Middleware(logger logging.Logger, lf logging.LogFieldBuilder, red redaction
 			reqFields := l.buildRequestLogFields(start)
 			logger.Named("http.request").Info(ctx, "request received", reqFields...)
 
-			res.After(func() {
+			defer server.RecordOnCompletion(res, func() {
 				if streampath.IsCommittedStream(res.Header()) {
 					return
 				}
@@ -67,7 +65,7 @@ func Middleware(logger logging.Logger, lf logging.LogFieldBuilder, red redaction
 				} else {
 					resLogger.Info(ctx, "request handled", fields...)
 				}
-			})
+			})()
 
 			return next(c)
 		}

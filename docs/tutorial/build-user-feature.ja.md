@@ -64,8 +64,10 @@ spec (domain + usecase)
 
 - ツールチェーンが用意済み（`mise`）で Docker が使えること —— コードジェネレーターと DB はコンテナで
   動く。ルートの [`README.md`](../../README.ja.md) の Quick Start を参照。
-- DB コンテナ（`database`）が起動していること。`make gen-query` は **ライブ** スキーマをダンプし、
-  infra/結合テストは実 DB を必要とする。
+- DB コンテナ（`database`）が起動していること。`make gen-query` は、そこに使い捨ての DB を
+  このブランチの migration から作ってスキーマをダンプし、infra のテストは実 DB を必要とする。
+- `git worktree` では、DB のスロット（`make slot-acquire`）があること。Step 0 は、先にサンプルを削除し、続けて開発用と
+  テスト用の DB を作り直して中身を消すので、専用のスロットが要る。
 - 参照実装を `git restore` 一発で戻せるよう、**作業用ブランチ** で行うこと:
 
 ```bash
@@ -98,13 +100,8 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 > を共有しているため）。User のみの再構築ではこれで問題ない —— それらは未使用のマイグレーションである
 > —— が、リセットは「全サンプル」であって「user のみ」ではない点に注意。
 
-`gen-query` はライブスキーマをダンプするため、削除済みの `users` テーブルが生成モデルに残らないよう、
-開発用とテスト用の DB から落としてから再生成する:
-
-```bash
-make db-init-local db-init-test
-make gen-query
-```
+このターゲットは、開発用とテスト用の DB もこのブランチの migration から作り直し、コードも再生成する。そのため、
+削除済みの `users` テーブルはどちらにも残らない。
 
 この時点でツリーは User 機能 **なし** でコンパイル・lint が通る。これがゼロ状態である。以下はすべて
 これを再構築する。
@@ -375,8 +372,9 @@ go test ./internal/usecase/user/...
 
 - **`BindHandler(echo, tracerFactory, usecase)`** が `server` を構築し、`gen.NewStrictHandler` +
   `gen.RegisterHandlers` で登録する。これはハンドラー README にある正典の参照スニペットである。
+  そこで渡す観測の `StrictMiddleware` が controller の span を開くので、ハンドラー本体は開かない。
 - **`operationId` ごとに 1 メソッド、名前で 1:1 一致** —— 生成された `ServerInterface` と。
-- **ハンドラー本体は純粋なテンプレート:** span 開始 → リクエスト解析 → **1 つの** usecase メソッド呼び
+- **ハンドラー本体は純粋なテンプレート:** リクエスト解析 → **1 つの** usecase メソッド呼び
   出し → DTO を OpenAPI レスポンス型へ変換 → 返す。業務ロジックなし、infra アクセスなし、手動ステータス
   コードなし（apperror → HTTP ステータスは自動）。
 - **HTTP の語彙は controller に留める。** OpenAPI 型を `internal/controller/conv` でドメイン型へ変換する
@@ -385,7 +383,6 @@ go test ./internal/usecase/user/...
 ```go
 // 形のみ —— 実本体は v1_users_handler.go を参照
 func (s *server) GetUsers(ctx context.Context, req gen.GetUsersRequestObject) (gen.GetUsersResponseObject, error) {
- ctx, endSpan := s.tracer.Start(ctx); defer endSpan()
  page, err := paging.NewPageFrom1Based(req.Params.Page, req.Params.PerPage)
  // … list, err := s.uc.<ListMethod>(ctx, …) …
  return gen.GetUsers200JSONResponse(/* マップした DTO */), nil

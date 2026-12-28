@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/me/registration-status/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/user/registration"
 
@@ -16,21 +17,19 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     registration.Usecase
+	uc registration.Usecase
 }
 
 // BindHandler は、本人の登録状態を返すルートを登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc registration.Usecase) {
-	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{tracer: tf.Controller(), uc: uc}, nil))
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 func (s *server) GetUsersMeRegistrationStatus(
 	ctx context.Context, _ gen.GetUsersMeRegistrationStatusRequestObject,
 ) (gen.GetUsersMeRegistrationStatusResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	principal, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

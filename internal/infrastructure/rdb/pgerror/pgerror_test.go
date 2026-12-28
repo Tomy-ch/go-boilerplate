@@ -275,6 +275,18 @@ func TestNormalizeReconstructError(t *testing.T) {
 	})
 }
 
+// requireSafeNormalized は、valueText で包んだ cause が、want に分類され、元の判定を保ち、valueText を出さないことを確かめます。
+func requireSafeNormalized(t *testing.T, want, cause error) {
+	t.Helper()
+
+	got := NormalizeError(xerrors.Wrap(cause, valueText))
+
+	require.ErrorIs(t, got, want)
+	require.ErrorIs(t, got, cause)
+	require.NotContains(t, got.Error(), valueText)
+	require.NotContains(t, xerrors.StackTrace(got), valueText)
+}
+
 func TestNormalizeError(t *testing.T) {
 	t.Parallel()
 
@@ -423,6 +435,50 @@ func TestNormalizeError(t *testing.T) {
 			got := NormalizeError(context.DeadlineExceeded)
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
 			require.ErrorIs(t, got, context.DeadlineExceeded)
+		})
+
+		t.Run("写像後の文にも詳細にも元のエラーの文を出さない", func(t *testing.T) {
+			t.Parallel()
+
+			got := NormalizeError(&pgconn.PgError{Severity: "ERROR", Code: "22P02", Message: valueText, Detail: valueText})
+
+			assert.Equal(t, "invalid argument\nERROR (SQLSTATE 22P02)", got.Error())
+			assert.NotContains(t, xerrors.StackTrace(got), valueText)
+		})
+
+		t.Run("行なしは外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrNotFound, pgx.ErrNoRows)
+		})
+
+		t.Run("取り消しは外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrCanceled, context.Canceled)
+		})
+
+		t.Run("期限切れは外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrUnavailable, context.DeadlineExceeded)
+		})
+
+		t.Run("接続例外クラスは外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrUnavailable, newValueError("08006"))
+		})
+
+		t.Run("通信の失敗は外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrUnavailable, mockNetError{})
+		})
+
+		t.Run("分類不能なエラーは外側の文を文にも詳細にも出さない", func(t *testing.T) {
+			t.Parallel()
+			requireSafeNormalized(t, apperror.ErrInternal, newValueError("99999"))
+		})
+
+		t.Run("写像後も元のSQLSTATEで再試行の対象と判定できる", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsRetryableTxError(NormalizeError(&pgconn.PgError{Code: "40001"})))
 		})
 
 		t.Run("分類不能なエラーはErrInternalへ写像し元エラーもチェーンに残す", func(t *testing.T) {

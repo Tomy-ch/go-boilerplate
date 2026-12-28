@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -290,10 +291,15 @@ func Test_journey_request(t *testing.T) {
 		t.Parallel()
 		t.Run("応答を得られなければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(http.NotFoundHandler())
-			server.Close()
-			status, err := (&journey{baseURL: server.URL}).request(t.Context(), http.MethodGet, "/ready", "")
-			require.ErrorIs(t, err, syscall.ECONNREFUSED)
+			reached := make(chan struct{}, 1)
+			baseURL := apiStub(t, func(http.ResponseWriter, *http.Request) {
+				reached <- struct{}{}
+				panic(http.ErrAbortHandler)
+			})
+			status, err := (&journey{baseURL: baseURL}).request(t.Context(), http.MethodGet, "/ready", "")
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Len(t, reached, 1)
 			assert.Zero(t, status)
 		})
 		t.Run("要求を組み立てられなければ失敗する", func(t *testing.T) {
@@ -671,7 +677,7 @@ func stubCommand(t *testing.T, name, body string) string {
 	return path
 }
 
-// apiStub は、handler で応答するサーバを立て、その URL を返します。
+// apiStub は、要求を handler に渡すサーバを立て、その URL を返します。
 // keep-alive は無効にします。request が使う既定の接続はプロセスで共有され、並列のテストがサーバを閉じると
 // 待機中の接続も一緒に閉じられるためです。
 func apiStub(t *testing.T, handler http.HandlerFunc) string {

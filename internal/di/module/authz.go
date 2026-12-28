@@ -24,7 +24,7 @@ var errNoAuthorizerForEnv = xerrors.New("no authorizer configured for environmen
 type authorizerParams struct {
 	fx.In
 
-	AppCfg   *config.ApplicationConfig
+	AppCfg   config.ApplicationConfig
 	Logger   logging.Logger
 	RoleRepo user.RoleRepository // sample-api:line
 }

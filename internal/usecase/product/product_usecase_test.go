@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	mock_objectstorage "go-boilerplate/internal/usecase/boundary/objectstorage/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
@@ -27,6 +28,7 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -225,6 +227,61 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(view.Path, "products/"))
 			assert.True(t, strings.HasSuffix(view.Path, ".png"))
+		})
+
+		t.Run("返したパスを使って、直後に商品を登録できる", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(2)
+			storage := mock_objectstorage.NewMockStorage(ctrl)
+			storage.EXPECT().Put(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, obj objectstorage.PutObject) (objectstorage.Path, error) {
+					return objectstorage.Path(obj.Key), nil
+				},
+			)
+			statusID := uuidtestkit.NewTestFromSalt(t, "upload_then_create_status")
+			categoryID := uuidtestkit.NewTestFromSalt(t, "upload_then_create_category")
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
+			statusRepo := mock_status.NewMockRepository(ctrl)
+			statusRepo.EXPECT().FindByID(gomock.Any(), statusID).Return(mustStatus(t, statusID), nil)
+			categoryRepo := mock_category.NewMockRepository(ctrl)
+			categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(mustCategory(t, categoryID), nil)
+			var created *domainproduct.Product
+			repo := mock_product.NewMockRepository(ctrl)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainproduct.Product) error {
+					created = p
+					return nil
+				},
+			)
+			u := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), authorizer: authorizer, storage: storage, maxUploadBytes: 1024,
+				txm: txm, statusRepo: statusRepo, categoryRepo: categoryRepo, repo: repo,
+			}
+
+			view, err := u.UploadProductImage(context.Background(), &auth.Authn{},
+				UploadProductImageParams{ContentType: "image/png", Data: pngData})
+			require.NoError(t, err)
+
+			// 現在時刻は、アップロードの後に採番した UUIDv7 から得る。
+			issuedLater, err := uuid.New()
+			require.NoError(t, err)
+			now, ok := issuedLater.Time()
+			require.True(t, ok)
+			u.clock = clocktestkit.NewMockClock(t, now)
+
+			_, err = u.CreateProduct(context.Background(), &auth.Authn{}, CreateProductParams{
+				Name: "アップロード直後の商品", Price: "1", StatusID: statusID, CategoryID: categoryID,
+				Images: []ProductImageParams{{ImagePath: view.Path, DisplaySort: 1}},
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, created)
+			require.Len(t, created.Images(), 1)
+			assert.Equal(t, view.Path, created.Images()[0].ImagePath())
 		})
 
 		t.Run("サイズ上限ちょうどの画像はアップロードできる", func(t *testing.T) {

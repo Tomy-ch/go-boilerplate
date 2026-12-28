@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,8 +24,49 @@ const seedPurgeCategoryID = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 // seedGeneralRoleID は、既存 seed の一般ロール ID です（user_roles の FK を満たすために使います）。
 const seedGeneralRoleID = "a1b2c3d4-0000-4000-8000-000000000002"
 
+const (
+	// purgeDeleted は、参照する行を PurgeByIDs が先に消す扱いです。
+	purgeDeleted purgeHandling = iota + 1
+	// purgeExcluded は、参照する行を持つユーザーを usecase が対象から外す扱いです。
+	purgeExcluded
+	// purgeCascaded は、参照する行を ON DELETE CASCADE が消す扱いです。
+	purgeCascaded
+)
+
 // purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
 var purgeCutoff = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// purgeHandlings は、物理削除が消す行を参照する外部キーと、その扱いです。扱いが purgeDeleted なら
+// PurgeByIDs が、purgeExcluded なら PurgeUsecase が、実際にそうしていることを確かめてから足します。
+var purgeHandlings = map[purgeForeignKeyID]purgeHandling{
+	{"campaign_claims", "campaign_claims_coupon_id_foreign"}:           purgeDeleted,
+	{"campaign_claims", "campaign_claims_user_id_foreign"}:             purgeDeleted,
+	{"cart_items", "cart_items_cart_id_foreign"}:                       purgeCascaded,
+	{"carts", "carts_user_id_foreign"}:                                 purgeDeleted,
+	{"coupons", "coupons_user_id_foreign"}:                             purgeDeleted,
+	{"inquiries", "inquiries_user_id_foreign"}:                         purgeExcluded,
+	{"inquiry_messages", "inquiry_messages_author_subject_id_foreign"}: purgeExcluded,
+	{"purchases", "purchases_coupon_id_foreign"}:                       purgeExcluded,
+	{"purchases", "purchases_user_id_foreign"}:                         purgeExcluded,
+	{"user_identities", "user_identities_user_id_foreign"}:             purgeDeleted,
+	{"user_roles", "user_roles_user_id_foreign"}:                       purgeDeleted,
+}
+
+// purgeHandling は、参照する側の行を物理削除がどう扱うかです。
+type purgeHandling int
+
+// purgeForeignKeyID は、外部キーを持つ表と制約の名前です。制約の名前は、表ごとにしか一意ではありません。
+type purgeForeignKeyID struct {
+	Child string
+	Name  string
+}
+
+type purgeForeignKey struct {
+	purgeForeignKeyID
+
+	Parent   string
+	Cascades bool
+}
 
 // insertPurgeUser は、deletedAt を明示したユーザーを挿入するヘルパーです。deletedAt=nil で未削除になります。
 func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DBTX, id string, deletedAt *time.Time) uuid.UUID {
@@ -299,6 +342,127 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 	})
 }
 
+// listForeignKeys は、スキーマにあるすべての外部キーを返します。
+func listForeignKeys(ctx context.Context, t *testing.T, db driver.DBTX) []purgeForeignKey {
+	t.Helper()
+	rows, err := db.Query(ctx,
+		"SELECT conrelid::regclass::text, conname::text, confrelid::regclass::text, confdeltype = 'c' "+
+			"FROM pg_constraint WHERE contype = 'f' ORDER BY 1, 2",
+	)
+	require.NoError(t, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowToStructByPos[purgeForeignKey])
+	require.NoError(t, err)
+	return keys
+}
+
+// purgeForeignKeyProblems は、users から物理削除が消す表をたどり、handlings と合わない外部キーを返します。
+func purgeForeignKeyProblems(keys []purgeForeignKey, handlings map[purgeForeignKeyID]purgeHandling) []string {
+	var problems []string
+	used := map[purgeForeignKeyID]bool{}
+	seen := map[string]bool{"users": true}
+	for queue := []string{"users"}; len(queue) > 0; queue = queue[1:] {
+		for _, key := range keys {
+			if key.Parent != queue[0] {
+				continue
+			}
+			used[key.purgeForeignKeyID] = true
+			label := key.Name + "（" + key.Child + " → " + key.Parent + "）"
+			handling, ok := handlings[key.purgeForeignKeyID]
+			switch {
+			case !ok:
+				problems = append(problems, label+": 物理削除での扱いが決まっていない")
+			case (handling == purgeCascaded) != key.Cascades:
+				problems = append(problems, label+": ON DELETE CASCADE の有無が扱いと合わない")
+			case handling != purgeExcluded && !seen[key.Child]:
+				seen[key.Child] = true
+				queue = append(queue, key.Child)
+			}
+		}
+	}
+	for id := range handlings {
+		if !used[id] {
+			problems = append(problems, id.Name+"（"+id.Child+"）: 物理削除が消す表を参照する外部キーに無い")
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+func Test_purgeForeignKeyProblems(t *testing.T) {
+	t.Parallel()
+
+	ordersUser := purgeForeignKeyID{"orders", "orders_user"}
+	ticketsUser := purgeForeignKeyID{"tickets", "tickets_user"}
+	ticketLogs := purgeForeignKeyID{"ticket_logs", "ticket_logs_ticket"}
+	keys := []purgeForeignKey{
+		{purgeForeignKeyID: ordersUser, Parent: "users"},
+		{purgeForeignKeyID: ticketsUser, Parent: "users"},
+		{purgeForeignKeyID: ticketLogs, Parent: "tickets", Cascades: true},
+		{purgeForeignKeyID: purgeForeignKeyID{"order_items", "order_items_order"}, Parent: "orders"},
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消す表への外部キーがすべて分類されていれば、対象から外す表の先は問わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, purgeForeignKeyProblems(keys, map[purgeForeignKeyID]purgeHandling{
+				ordersUser: purgeExcluded, ticketsUser: purgeDeleted, ticketLogs: purgeCascaded,
+			}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("分類の無い外部キーを、users からも、一緒に消す表からもたどって返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"orders_user（orders → users）: 物理削除での扱いが決まっていない",
+				"ticket_logs_ticket（ticket_logs → tickets）: 物理削除での扱いが決まっていない",
+			}, purgeForeignKeyProblems(keys, map[purgeForeignKeyID]purgeHandling{ticketsUser: purgeDeleted}))
+		})
+
+		t.Run("CASCADE の有無が扱いと合わない外部キーを、どちら向きでも返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"ticket_logs_ticket（ticket_logs → tickets）: ON DELETE CASCADE の有無が扱いと合わない",
+			}, purgeForeignKeyProblems(keys, map[purgeForeignKeyID]purgeHandling{
+				ordersUser: purgeExcluded, ticketsUser: purgeDeleted, ticketLogs: purgeExcluded,
+			}))
+			assert.Contains(t, purgeForeignKeyProblems(keys, map[purgeForeignKeyID]purgeHandling{
+				ordersUser: purgeExcluded, ticketsUser: purgeCascaded, ticketLogs: purgeCascaded,
+			}), "tickets_user（tickets → users）: ON DELETE CASCADE の有無が扱いと合わない")
+		})
+
+		t.Run("ほかの表にある同じ名前の外部キーを、分類済みと取り違えない", func(t *testing.T) {
+			t.Parallel()
+
+			sameName := purgeForeignKey{purgeForeignKeyID: purgeForeignKeyID{"notes", "tickets_user"}, Parent: "users"}
+			assert.Equal(t, []string{"tickets_user（notes → users）: 物理削除での扱いが決まっていない"},
+				purgeForeignKeyProblems([]purgeForeignKey{keys[1], sameName}, map[purgeForeignKeyID]purgeHandling{
+					ticketsUser: purgeDeleted,
+				}))
+			assert.Equal(t, []string{
+				"tickets_user（notes → users）: 物理削除での扱いが決まっていない",
+				"tickets_user（tickets）: 物理削除が消す表を参照する外部キーに無い",
+			}, purgeForeignKeyProblems([]purgeForeignKey{sameName}, map[purgeForeignKeyID]purgeHandling{
+				ticketsUser: purgeDeleted,
+			}))
+		})
+
+		t.Run("もう無い外部キーの分類を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"dropped（gone）: 物理削除が消す表を参照する外部キーに無い"},
+				purgeForeignKeyProblems(nil, map[purgeForeignKeyID]purgeHandling{{"gone", "dropped"}: purgeDeleted}))
+		})
+	})
+}
+
 func Test_repository_PurgeByIDs(t *testing.T) {
 	t.Parallel()
 
@@ -441,6 +605,16 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			})
 		})
 
+		t.Run("消す行を参照する外部キーは、すべて物理削除での扱いが決まっている", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				keys := listForeignKeys(ctx, t, driver.New(ctx, testDB))
+				assert.Empty(t, purgeForeignKeyProblems(keys, purgeHandlings),
+					"PurgeByIDs か PurgeUsecase を直し、purgeHandlings に扱いを足す")
+			})
+		})
+
 		t.Run("対象が空なら何も削除せず0件を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -466,7 +640,6 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 		t.Run("従属データが残る参照を持つユーザーは削除できずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// purchases.user_id が users を参照するため、購入が残るユーザーの物理削除は外部キー制約で失敗する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
