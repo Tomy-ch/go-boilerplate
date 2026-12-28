@@ -96,7 +96,10 @@ func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string
 func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string, except ...string) string {
 	t.Helper()
 	var row string
-	require.NoError(t, db.QueryRow(ctx, "SELECT (to_jsonb(p) - COALESCE($2::text[], '{}'))::text FROM products AS p WHERE id = $1", id, except).Scan(&row))
+	require.NoError(
+		t,
+		db.QueryRow(ctx, "SELECT (to_jsonb(p) - COALESCE($2::text[], '{}'))::text FROM products AS p WHERE id = $1", id, except).Scan(&row),
+	)
 	return row
 }
 

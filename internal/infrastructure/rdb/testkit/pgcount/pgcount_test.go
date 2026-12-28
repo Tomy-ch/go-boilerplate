@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/pkg/safecast"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,14 +24,24 @@ const (
 	waitLimit        = 5 * time.Second
 )
 
-// frontend は、種類が typ で、本文が body のメッセージを作ります。
-func frontend(typ byte, body string) []byte {
-	return append(binary.BigEndian.AppendUint32([]byte{typ}, uint32(lengthSize+len(body))), body...)
+func appendLength(t *testing.T, dst []byte, length int) []byte {
+	t.Helper()
+	size, err := safecast.IntToInt32(length)
+	require.NoError(t, err)
+	dst, err = binary.Append(dst, binary.BigEndian, size)
+	require.NoError(t, err)
+	return dst
 }
 
-func startupMessage(code uint32, rest string) []byte {
-	message := binary.BigEndian.AppendUint32(nil, uint32(startupHeaderSize+len(rest)))
-	return append(binary.BigEndian.AppendUint32(message, code), rest...)
+// frontend は、種類が typ で、本文が body のメッセージを作ります。
+func frontend(t *testing.T, typ byte, body string) []byte {
+	t.Helper()
+	return append(appendLength(t, []byte{typ}, lengthSize+len(body)), body...)
+}
+
+func startupMessage(t *testing.T, code uint32, rest string) []byte {
+	t.Helper()
+	return append(binary.BigEndian.AppendUint32(appendLength(t, nil, startupHeaderSize+len(rest)), code), rest...)
 }
 
 // openCounted は、counter を通る、接続が 1 本だけの DB を開きます。
@@ -177,7 +188,7 @@ func TestCounter_Snapshot(t *testing.T) {
 
 			got := c.Snapshot()
 			got.Binds[0] = 9
-			c.count(frontend('S', ""))
+			c.count(frontend(t, 'S', ""))
 			assert.Equal(t, 1, got.RoundTrips)
 			assert.Equal(t, Counts{RoundTrips: 2, Binds: []int{3}}, c.Snapshot())
 		})
@@ -253,7 +264,7 @@ func TestCounter_relay(t *testing.T) {
 			near, far := net.Pipe()
 			c.wg.Go(func() { c.relay(near) })
 
-			_, err := far.Write(startupMessage(sslRequestCode, ""))
+			_, err := far.Write(startupMessage(t, sslRequestCode, ""))
 			require.NoError(t, err)
 			requireClosed(t, far)
 			c.wg.Wait()
@@ -267,7 +278,7 @@ func TestCounter_relay(t *testing.T) {
 			near, far := net.Pipe()
 			c.wg.Go(func() { c.relay(near) })
 
-			_, err := far.Write(startupMessage(protocolVersion3, ""))
+			_, err := far.Write(startupMessage(t, protocolVersion3, ""))
 			require.NoError(t, err)
 			requireClosed(t, far)
 			c.wg.Wait()
@@ -283,7 +294,7 @@ func TestCounter_forward(t *testing.T) {
 
 		t.Run("数えながら、同じ並びで送る", func(t *testing.T) {
 			t.Parallel()
-			sent := append(frontend('Q', "SELECT 1\x00"), frontend('S', "")...)
+			sent := append(frontend(t, 'Q', "SELECT 1\x00"), frontend(t, 'S', "")...)
 			c := &Counter{}
 			var got bytes.Buffer
 
@@ -302,7 +313,7 @@ func TestCounter_forward(t *testing.T) {
 			require.NoError(t, far.Close())
 			c := &Counter{}
 
-			c.forward(bytes.NewReader(append(frontend('S', ""), frontend('S', "")...)), near)
+			c.forward(bytes.NewReader(append(frontend(t, 'S', ""), frontend(t, 'S', "")...)), near)
 			assert.Equal(t, 1, c.Snapshot().RoundTrips)
 		})
 	})
@@ -318,11 +329,11 @@ func TestCounter_count(t *testing.T) {
 			t.Parallel()
 			c := &Counter{}
 
-			c.count(frontend('P', "stmt\x00SELECT $1\x00\x00\x00"))
-			c.count(frontend('B', bindBody("", "stmt", 0, 1)))
-			c.count(frontend('E', "\x00\x00\x00\x00\x00"))
-			c.count(frontend('S', ""))
-			c.count(frontend('Q', "SELECT 1\x00"))
+			c.count(frontend(t, 'P', "stmt\x00SELECT $1\x00\x00\x00"))
+			c.count(frontend(t, 'B', bindBody("", "stmt", 0, 1)))
+			c.count(frontend(t, 'E', "\x00\x00\x00\x00\x00"))
+			c.count(frontend(t, 'S', ""))
+			c.count(frontend(t, 'Q', "SELECT 1\x00"))
 			assert.Equal(t, Counts{RoundTrips: 2, Binds: []int{1}}, c.Snapshot())
 		})
 
@@ -330,7 +341,7 @@ func TestCounter_count(t *testing.T) {
 			t.Parallel()
 			c := &Counter{}
 
-			c.count(frontend('Q', "-- ping\x00"))
+			c.count(frontend(t, 'Q', "-- ping\x00"))
 			assert.Equal(t, Counts{}, c.Snapshot())
 		})
 	})
@@ -362,7 +373,7 @@ func Test_readStartup(t *testing.T) {
 
 		t.Run("接続の始まりのメッセージを、そのまま返す", func(t *testing.T) {
 			t.Parallel()
-			want := startupMessage(protocolVersion3, "user\x00test\x00\x00")
+			want := startupMessage(t, protocolVersion3, "user\x00test\x00\x00")
 
 			got, err := readStartup(bytes.NewReader(append(bytes.Clone(want), 'Q')))
 			require.NoError(t, err)
@@ -371,7 +382,7 @@ func Test_readStartup(t *testing.T) {
 
 		t.Run("文の取り消しの依頼を、そのまま返す", func(t *testing.T) {
 			t.Parallel()
-			want := startupMessage(cancelRequestCode, "12345678")
+			want := startupMessage(t, cancelRequestCode, "12345678")
 
 			got, err := readStartup(bytes.NewReader(want))
 			require.NoError(t, err)
@@ -384,7 +395,7 @@ func Test_readStartup(t *testing.T) {
 
 		t.Run("TLS の依頼は断る", func(t *testing.T) {
 			t.Parallel()
-			_, err := readStartup(bytes.NewReader(startupMessage(sslRequestCode, "")))
+			_, err := readStartup(bytes.NewReader(startupMessage(t, sslRequestCode, "")))
 			require.ErrorIs(t, err, errUnsupportedStartup)
 		})
 
@@ -404,9 +415,9 @@ func Test_readMessage(t *testing.T) {
 
 		t.Run("1 つ分だけを読む", func(t *testing.T) {
 			t.Parallel()
-			want := frontend('Q', "SELECT 1\x00")
+			want := frontend(t, 'Q', "SELECT 1\x00")
 
-			got, err := readMessage(bytes.NewReader(append(bytes.Clone(want), frontend('S', "")...)))
+			got, err := readMessage(bytes.NewReader(append(bytes.Clone(want), frontend(t, 'S', "")...)))
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})

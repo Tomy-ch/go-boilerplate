@@ -58,10 +58,10 @@ func (g *guardedOutbox) count(t *testing.T) int {
 	return n
 }
 
-// requireUnchangedBy は、2 行ある outbox に write を当てても行が変わらないことを確かめ、write のエラーと、送った文を返します。
+// requireUnchangedBy は、2 行ある outbox に write を当てても行が変わらないことを確かめ、送った文と、write のエラーを返します。
 func (g *guardedOutbox) requireUnchangedBy(
 	t *testing.T, write func(context.Context, *query.Query) error,
-) (error, []testkit.StatementRecord) {
+) ([]testkit.StatementRecord, error) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -78,7 +78,7 @@ func (g *guardedOutbox) requireUnchangedBy(
 	sent := g.sent
 
 	require.Equal(t, before, read())
-	return err, sent
+	return sent, err
 }
 
 func TestGormDAOGuards(t *testing.T) {
@@ -102,7 +102,7 @@ func TestGormDAOGuards(t *testing.T) {
 		t.Run("条件の無い更新は、文を送らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			err, sent := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
+			sent, err := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
 				_, err := q.Outbox.WithContext(ctx).UpdateSimple(q.Outbox.Status.Value("dead"))
 				return err
 			})
@@ -113,7 +113,7 @@ func TestGormDAOGuards(t *testing.T) {
 		t.Run("条件の無い削除は、文を送らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			err, sent := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
+			sent, err := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
 				_, err := q.Outbox.WithContext(ctx).Delete()
 				return err
 			})
@@ -124,7 +124,7 @@ func TestGormDAOGuards(t *testing.T) {
 		t.Run("結合していない表の列を条件にした更新は、PostgreSQL が拒む", func(t *testing.T) {
 			t.Parallel()
 
-			err, _ := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
+			_, err := newGuardedOutbox(t).requireUnchangedBy(t, func(ctx context.Context, q *query.Query) error {
 				_, err := q.Outbox.WithContext(ctx).
 					Where(q.Outbox.Status.Eq("pending"), q.IdempotencyKey.Scope.Neq("absent")).
 					UpdateSimple(q.Outbox.Status.Value("dead"))
