@@ -442,7 +442,7 @@ func Test_dbDriver_Conn(t *testing.T) {
 	})
 }
 
-func Test_dbDriver_GormDB(t *testing.T) {
+func Test_dbDriver_GormPool(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -453,8 +453,8 @@ func Test_dbDriver_GormDB(t *testing.T) {
 
 			db := sharedTestDriver(t)
 
-			require.NotNil(t, db.GormDB())
-			assert.Same(t, db.GormDB(), db.GormDB())
+			require.NotNil(t, db.GormPool().db)
+			assert.Same(t, db.GormPool().db, db.GormPool().db)
 		})
 	})
 
@@ -465,10 +465,10 @@ func Test_dbDriver_GormDB(t *testing.T) {
 			t.Parallel()
 
 			db := newTestDriver(t)
-			require.NoError(t, db.GormDB().Exec("SELECT 1").Error)
+			require.NoError(t, db.GormPool().db.Exec("SELECT 1").Error)
 			require.NoError(t, db.Close())
 
-			require.Error(t, db.GormDB().Exec("SELECT 1").Error)
+			require.Error(t, db.GormPool().db.Exec("SELECT 1").Error)
 		})
 	})
 }

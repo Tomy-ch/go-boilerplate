@@ -80,7 +80,7 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 
      Begin(ctx context.Context) (pgx.Tx, error)
      Conn(ctx context.Context) (*sql.Conn, error)
-     GormDB() *gorm.DB
+     GormPool() GormPool
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -99,8 +99,8 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 開きます。裏にある `*sql.DB` は空きの接続を持ちません。そのため、接続の数を制限し数えるのは pool だけで、pool の制限時間と
 クエリトレーサーも効きます。`Close` は、先に新しい `Conn` を断り、貸した接続がすべて戻るのを待ちます。
 
-`GormDB` は、pool に 1 つだけある `*gorm.DB` を返します。トランザクションのことは知らないので、DAO はこれではなく
-`Gorm(ctx, db)` から `*gorm.DB` を受け取ります（「GORM」を参照）。
+`GormPool` は、pool に 1 つだけある `*gorm.DB` を持ちます。その `*gorm.DB` はトランザクションのことを知らないので、取り出せるのは
+`Gorm(ctx, db)` だけです（「GORM」を参照）。
 
 ## DBTX
 
@@ -154,13 +154,13 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   外では、文ごとに pool の接続を借り、文が終わると返します。
 - トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。`ctx` も終わっていれば、`ctx` のエラーになります。pool の別の接続で実行し直すことはありません。
 - DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
-- `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。共有の側には書き込まないで
-  ください。
+- `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。
 - GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
   `pgerror.NormalizeError` に渡してください。GORM 自身のロガーは、SQL を引数ごと書き出すので捨てています。これらの文は、pool の
   クエリトレーサーがログに残します。
-- これらは既定の設定で、呼び出し側は GORM の API で外せます。`Begin`・`Transaction`・`Commit`・`Rollback`・`SavePoint`・`RollbackTo`・
-  `Connection`・`Session` は呼ばないでください。`tx.Manager` の知らないところでトランザクションを終わらせるか、別の接続で実行します。
+- これらは既定の設定で、呼び出し側は GORM の API で外せます。次のものは呼ばないでください。`Begin`・`Transaction`・`Commit`・
+  `Rollback`・`SavePoint`・`RollbackTo` は `tx.Manager` の役目です。`Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
+  できます。
 - 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
 - 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では

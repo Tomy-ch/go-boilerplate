@@ -58,11 +58,11 @@ func TestGorm(t *testing.T) {
 		t.Run("tx の中で呼んでも、pool に結んだ元の *gorm.DB は変わらない", func(t *testing.T) {
 			t.Parallel()
 
-			before := db.GormDB().Statement.ConnPool
+			before := db.GormPool().db.Statement.ConnPool
 			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
 				g := Gorm(ctx, db)
 				assert.IsType(t, &sql.Tx{}, g.Statement.ConnPool)
-				assert.Same(t, before, db.GormDB().Statement.ConnPool)
+				assert.Same(t, before, db.GormPool().db.Statement.ConnPool)
 				return g.Error
 			}))
 		})
@@ -130,9 +130,10 @@ func Test_openGorm(t *testing.T) {
 			t.Parallel()
 
 			conn := &sql.DB{}
-			db, err := openGorm(conn)
+			pool, err := openGorm(conn)
 
 			require.NoError(t, err)
+			db := pool.db
 			assert.Same(t, conn, db.ConnPool)
 			assert.True(t, db.SkipDefaultTransaction)
 			assert.True(t, db.DisableNestedTransaction)

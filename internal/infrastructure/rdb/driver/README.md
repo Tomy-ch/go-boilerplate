@@ -81,7 +81,7 @@ environment for that shape of load rather than reading the failure as a broken d
 
      Begin(ctx context.Context) (pgx.Tx, error)
      Conn(ctx context.Context) (*sql.Conn, error)
-     GormDB() *gorm.DB
+     GormPool() GormPool
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -101,8 +101,8 @@ Implementation is provided by `dbDriver`.
 timeouts and the query tracer of the pool apply to it. `Close` first refuses new `Conn` calls, then waits until every borrowed
 connection has been returned.
 
-`GormDB` returns the one `*gorm.DB` of the pool. It knows nothing about transactions, so a DAO takes its `*gorm.DB` from
-`Gorm(ctx, db)` instead (see *GORM*).
+`GormPool` holds the one `*gorm.DB` of the pool. That `*gorm.DB` knows nothing about transactions, so only `Gorm(ctx, db)` can take
+it out (see *GORM*).
 
 ## DBTX
 
@@ -155,12 +155,13 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - After the transaction has ended, a statement fails with `sql.ErrTxDone`, or with the error of `ctx` if `ctx` has ended too. It
   never falls back to the pool.
 - Call it in every DAO method, and do not keep the result. It is bound to the transaction and the context it was made with.
-- The pool has one `*gorm.DB`, shared by all requests. `Gorm` binds the transaction to a copy; do not write to the shared one.
+- The pool has one `*gorm.DB`, shared by all requests. `Gorm` binds the transaction to a copy.
 - GORM opens no transaction for a write, creates no savepoint, prepares no statement itself, and does not translate errors: pass
   the error to `pgerror.NormalizeError`. Its own logger is discarded, because it would write the SQL with its arguments; the query
   tracer of the pool logs these statements.
-- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit`, `Rollback`, `SavePoint`,
-  `RollbackTo`, `Connection` or `Session`: they end the transaction behind the back of `tx.Manager`, or run on another connection.
+- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit`, `Rollback`, `SavePoint`
+  and `RollbackTo`, which belong to `tx.Manager`; `Connection` and `DB`, which reach another connection; or `Session`, which can
+  override the settings.
 - Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
 - The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a

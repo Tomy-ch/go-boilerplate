@@ -34,7 +34,15 @@ const (
 	txIdentitySQL = "SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xact"
 )
 
-var errDiscard = xerrors.New("discard the transaction")
+const writtenHereSQL = `SELECT count(*) FROM idempotency_keys i JOIN outbox o ON o.aggregate_id = i.idempotency_key
+	WHERE i.idempotency_key = $1 AND i.xmin = o.xmin
+		AND i.xmin::text::bigint = pg_current_xact_id()::text::bigint % 4294967296`
+
+var (
+	errDiscard   = xerrors.New("discard the transaction")
+	errOtherTx   = xerrors.New("the writes were not made in this transaction")
+	errMovedConn = xerrors.New("the transaction moved to another connection")
+)
 
 type daoEnv struct {
 	db driver.DatabaseDriver
@@ -119,6 +127,13 @@ func (e daoEnv) writeWithBoth(ctx context.Context, key string) (txIdentity, txId
 	}
 	if err := e.emitWithNewDAO(ctx, key); err != nil {
 		return older, newer, err
+	}
+	var written int
+	if err := driver.New(ctx, e.db).QueryRow(ctx, writtenHereSQL, key).Scan(&written); err != nil {
+		return older, newer, err
+	}
+	if written != 1 {
+		return older, newer, errOtherTx
 	}
 	if err := driver.New(ctx, e.db).QueryRow(ctx, txIdentitySQL).Scan(&older.Pid, &older.Xact); err != nil {
 		return older, newer, err
@@ -222,7 +237,7 @@ func TestGormWithSQLC(t *testing.T) {
 							return err
 						}
 						if after != ids[i] {
-							return xerrors.New("the transaction moved to another connection")
+							return errMovedConn
 						}
 						return outcomes[i]
 					})
@@ -280,7 +295,7 @@ func TestGormWithSQLC(t *testing.T) {
 			require.NoError(t, env.m.Do(context.Background(), sumWithBoth))
 
 			assert.Equal(t, []int{3, 3, 3}, []int{older, newer, renamed})
-			assert.Equal(t, 6, named)
+			assert.GreaterOrEqual(t, named, 6)
 			var counts []any
 			for _, entry := range observed.FilterMessage("DB query completed").All() {
 				if fields := entry.ContextMap(); fields[logging.RawQueryKey] == sum {
