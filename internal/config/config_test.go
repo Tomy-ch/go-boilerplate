@@ -348,6 +348,7 @@ func TestNew(t *testing.T) {
 			require.ErrorContains(t, err, `environment variable "OS_TZ" should not be empty`)
 			require.ErrorContains(t, err, `required environment variable "APP_MODE" is not set`)
 			require.NotErrorIs(t, err, errUnreadableEnv)
+			assert.NotContains(t, err.Error(), "rejected-input")
 			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
 		})
 

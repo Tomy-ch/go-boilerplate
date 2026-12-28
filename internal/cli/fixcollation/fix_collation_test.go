@@ -110,12 +110,12 @@ func Test_withDatabase(t *testing.T) {
 		t.Run("解釈できない接続URLはErrInvalidDSNを返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := withDatabase("postgres://user@localhost:5432/local\x7f", "local")
+			actual, err := withDatabase("postgres://user@[rejected-host:5432/local", "local")
 
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, errInvalidDSN)
 			require.ErrorContains(t, err, "DB_HOST")
-			assert.NotContains(t, fmt.Sprintf("%+v", err), "user@localhost")
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-host")
 		})
 	})
 }

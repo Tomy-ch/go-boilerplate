@@ -19,7 +19,6 @@ type invalidEnvValueError struct {
 	typeName string
 }
 
-// Error は、環境変数の名前とあるべき型だけを返します。
 func (e invalidEnvValueError) Error() string {
 	return fmt.Sprintf("environment variable %q is not a valid %s", e.key, e.typeName)
 }

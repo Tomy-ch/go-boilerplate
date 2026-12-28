@@ -268,7 +268,7 @@ composition 境界のエラー分岐であり、失敗注入なしには通せ�
 
 |ファイル|関数|ユニット非対象の理由|
 |---|---|---|
-|`loader.go`|`Load`|残る分岐は**埋め込み** env ファイルの I/O 失敗（`root.FS.ReadFile` / `parseEnvFile` / `os.Setenv`）。実行時にはまず失敗せず、被覆には失敗する FS / env の注入が必要。|
+|`loader.go`|`Load`|残る分岐は**埋め込み** env ファイルの読み込みのエラーの返却（`root.FS.ReadFile` / `parseEnvFile` / `os.Setenv`）。実行時にはまず失敗せず、被覆には失敗する FS / env の注入が必要。|
 |`setup.go`|`SetUpConfig`|`cmd/`（それ自体カバレッジゲート対象外）から呼ばれる composition-root の glue。未被覆は `Load()` 失敗時の early-return のみで、起動は boot-check CI が担保。|
 
 > これらの行を塗るためだけの不自然な失敗注入テストは**追加しない**こと。これらの関数が
