@@ -396,3 +396,121 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 		})
 	})
 }
+
+// runWhileHolding は、hold の tx を開いたまま、待ちを短く区切った別の tx で contender を走らせ、その結果を返します。
+func runWhileHolding(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, hold, contender func(txCtx context.Context) error) error {
+	t.Helper()
+
+	newTxManager := func() tx.Manager {
+		return driver.NewTransactionManager(
+			testDB, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+		)
+	}
+	holderTx, contenderTx := newTxManager(), newTxManager()
+
+	var contenderErr error
+	require.NoError(t, holderTx.Do(ctx, func(holderCtx context.Context) error {
+		if err := hold(holderCtx); err != nil {
+			return err
+		}
+		contenderErr = contenderTx.Do(ctx, func(txCtx context.Context) error {
+			if _, err := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
+				return err
+			}
+			return contender(txCtx)
+		})
+		return nil
+	}))
+	return contenderErr
+}
+
+func Test_lockStrength(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	tracer := observability.NewMockInfraLayerTracer(t)
+	repo := &repository{tracer: tracer, db: testDB}
+	lockRepo := &lockRepository{tracer: tracer, db: testDB}
+	lockExclusive := func(id uuid.UUID) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := lockRepo.LockByID(ctx, id)
+			return err
+		}
+	}
+	lockShare := func(id uuid.UUID) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := lockRepo.LockShareByID(ctx, id)
+			return err
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じユーザーの共有ロックは、先行のトランザクションが終わる前に取れる", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			id := createRaceUser(ctx, t, testDB, repo, "race-share-share", "race.share@example.com")
+
+			require.NoError(t, runWhileHolding(ctx, t, testDB, lockShare(id), lockShare(id)))
+		})
+
+		t.Run("従属するカートを消す文は、ユーザーの行をロックしない", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			id := createRaceUser(ctx, t, testDB, repo, "race-cart-delete", "race.cart@example.com")
+			db := driver.New(ctx, testDB)
+			t.Cleanup(func() {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
+				defer cleanupCancel()
+				_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = $1", id)
+				require.NoError(t, err)
+			})
+			_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = $1", id)
+			require.NoError(t, err)
+			insertPurgeCart(ctx, t, db, &id, "0000000000f4")
+
+			var deletedCarts int64
+			require.NoError(t, runWhileHolding(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					tag, err := driver.New(txCtx, testDB).Exec(txCtx, deleteCartsByUserIDsSQL, []uuid.UUID{id})
+					deletedCarts = tag.RowsAffected()
+					return err
+				},
+				func(txCtx context.Context) error {
+					_, err := driver.New(txCtx, testDB).Exec(txCtx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", id)
+					return err
+				},
+			))
+			assert.Equal(t, int64(1), deletedCarts)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("排他ロックの待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			id := createRaceUser(ctx, t, testDB, repo, "race-exclusive-timeout", "race.exclusive.timeout@example.com")
+
+			require.ErrorIs(t, runWhileHolding(ctx, t, testDB, lockExclusive(id), lockExclusive(id)), apperror.ErrUnavailable)
+		})
+
+		t.Run("共有ロックの待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			id := createRaceUser(ctx, t, testDB, repo, "race-share-timeout", "race.share.timeout@example.com")
+
+			require.ErrorIs(t, runWhileHolding(ctx, t, testDB, lockExclusive(id), lockShare(id)), apperror.ErrUnavailable)
+		})
+	})
+}

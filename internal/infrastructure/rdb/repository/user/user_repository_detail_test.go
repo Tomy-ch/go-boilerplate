@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -53,7 +54,6 @@ func Test_repository_FindByID(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // 同一行のロック競合回避のためサブテストを直列実行する
 func Test_repository_Update(t *testing.T) {
 	t.Parallel()
 
@@ -69,9 +69,12 @@ func Test_repository_Update(t *testing.T) {
 	lastID, err := uuid.Parse("550e8400-e29b-41d4-a716-446655440000")
 	require.NoError(t, err)
 
-	// 同一行（firstID）を更新するため、ロック競合回避にサブテストは直列実行する（t.Parallel を付けない）。
 	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
 		t.Run("プロフィール更新が永続化される", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
@@ -97,6 +100,8 @@ func Test_repository_Update(t *testing.T) {
 		})
 
 		t.Run("建物名を値ありからNULLへ更新できる", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
@@ -122,6 +127,8 @@ func Test_repository_Update(t *testing.T) {
 		})
 
 		t.Run("各列に渡した値が入り、ほかのユーザーと作成日時は変わらない", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
@@ -150,14 +157,32 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("退会時に渡した削除日時を、マイクロ秒まで保って保存する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				u, err := repo.FindByID(ctx, firstID)
+				require.NoError(t, err)
+				deletedAt := time.Date(2098, time.March, 4, 5, 6, 7, 123456000, time.UTC)
+				require.NoError(t, u.MarkAsDeleted(deletedAt))
+
+				require.NoError(t, repo.Update(ctx, u))
+
+				var got time.Time
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, "SELECT deleted_at FROM users WHERE id = $1", firstID).Scan(&got))
+				assert.True(t, deletedAt.Equal(got))
+			})
+		})
+
 		t.Run("論理削除すると以降FindByIDの対象外になる", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
 				require.NoError(t, u.MarkAsDeleted(time.Now()))
 				require.NoError(t, repo.Update(ctx, u))
 
-				// FindByID / Update は deleted_at IS NULL でフィルタするため、削除後は NotFound
 				_, err = repo.FindByID(ctx, firstID)
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
@@ -165,14 +190,17 @@ func Test_repository_Update(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
 		t.Run("メールアドレス重複でErrConflictが返る", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				target, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
 				other, err := repo.FindByID(ctx, lastID)
 				require.NoError(t, err)
 
-				// 別ユーザーのメールアドレスへ更新 → unique 制約違反
 				err = target.UpdateProfile(user.Profile{
 					FirstName:    target.FirstName(),
 					LastName:     target.LastName(),
@@ -192,6 +220,8 @@ func Test_repository_Update(t *testing.T) {
 		})
 
 		t.Run("退会済みのユーザーのUpdateはErrNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
@@ -203,12 +233,13 @@ func Test_repository_Update(t *testing.T) {
 		})
 
 		t.Run("存在しないIDのUpdateはErrNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+
 			txm.WithinTx(func(ctx context.Context) {
 				prefID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344") // シード済み都道府県
 				require.NoError(t, err)
 				now := time.Now()
 
-				// DB に存在しない ID のエンティティ
 				u, err := user.New(uuidtestkit.NewTestFromSalt(t, "missing-update"), user.Attributes{
 					FirstName:    "X",
 					LastName:     "Y",

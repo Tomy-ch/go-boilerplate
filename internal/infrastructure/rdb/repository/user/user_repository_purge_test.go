@@ -16,14 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seedGeneralRoleID は、既存 seed の一般ロール ID です（user_roles の FK を満たすために使います）。
 // seedPurgeCategoryID は、クーポンの適用範囲が指す既存 seed の商品カテゴリです。
 const seedPurgeCategoryID = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 
+// seedGeneralRoleID は、既存 seed の一般ロール ID です（user_roles の FK を満たすために使います）。
 const seedGeneralRoleID = "a1b2c3d4-0000-4000-8000-000000000002"
 
-// purgeCutoff は、物理削除候補の判定に用いる打ち切り時刻です。seed の論理削除済みユーザー
-// （deleted_at は 2025 年）を候補に含めないよう、それより十分過去に置いています。
+// purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
 var purgeCutoff = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // insertPurgeUser は、deletedAt を明示したユーザーを挿入するヘルパーです。deletedAt=nil で未削除になります。
@@ -105,8 +104,6 @@ func insertPurgeCart(ctx context.Context, t *testing.T, db driver.DBTX, ownerID 
 }
 
 // insertPurgeUserCoupon は、指定ユーザーへ廃番の代替クーポンを 1 枚持たせます。
-// クーポンは users を参照する FK を持ち、かつアプリに行を消す経路が無いため、purge が
-// 先に消さないと物理削除そのものが FK 違反で止まります。
 func insertPurgeUserCoupon(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID, couponID string) {
 	t.Helper()
 	_, err := db.Exec(ctx,
@@ -118,7 +115,6 @@ func insertPurgeUserCoupon(ctx context.Context, t *testing.T, db driver.DBTX, us
 	require.NoError(t, err)
 }
 
-// countPurgeRows は、指定ユーザーに紐づく行数を数えるヘルパーです。
 func countPurgeRows(ctx context.Context, t *testing.T, db driver.DBTX, query string, userID uuid.UUID) int64 {
 	t.Helper()
 	var count int64
@@ -229,6 +225,27 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 			})
 		})
 
+		t.Run("削除日時の順がIDの順と逆でも、IDの昇順で全候補をたどれる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				later := deletedAt.Add(time.Hour)
+				latest := deletedAt.Add(2 * time.Hour)
+				firstID := insertPurgeUser(ctx, t, drv, oldest, &latest)
+				secondID := insertPurgeUser(ctx, t, drv, middle, &later)
+				thirdID := insertPurgeUser(ctx, t, drv, newest, &deletedAt)
+
+				firstPage, err := repo.FindDeletedBefore(ctx, purgeCutoff, nil, 2)
+				require.NoError(t, err)
+				require.Equal(t, []uuid.UUID{firstID, secondID}, firstPage)
+
+				secondPage, err := repo.FindDeletedBefore(ctx, purgeCutoff, &secondID, 2)
+				require.NoError(t, err)
+				assert.Equal(t, []uuid.UUID{thirdID}, secondPage)
+			})
+		})
+
 		t.Run("候補が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -246,8 +263,6 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 		t.Run("cutoffちょうどに削除されたユーザーは候補に含まない", func(t *testing.T) {
 			t.Parallel()
 
-			// 保持期間の境界は厳密（cutoff より前のみ対象）。物理削除は取り消せないため、
-			// 境界の等値を含めるか否かが反転する退行をここで固定する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				atCutoffID := insertPurgeUser(ctx, t, drv, atCutoff, &purgeCutoff)
@@ -407,9 +422,6 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 		t.Run("論理削除されていないユーザーは従属データを含め削除しない", func(t *testing.T) {
 			t.Parallel()
 
-			// 物理削除は取り消せないため、候補列挙を誤って現役ユーザーの ID が届いても消えないことを
-			// SQL 側の最終防壁として固定する。users にだけガードを付けると、生存したまま
-			// 認証アイデンティティとロールだけを失ったアカウントが残るため、従属データも併せて検証する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				aliveID := insertPurgeUser(ctx, t, drv, alive, nil)
@@ -454,8 +466,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 		t.Run("従属データが残る参照を持つユーザーは削除できずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// 購入を持つユーザーは purchases からの FK が残るため、users の削除が外部キー違反になる。
-			// 購入保持ユーザーの除外は usecase の責務で、Repository は DB 制約に守られていることを固定する。
+			// purchases.user_id が users を参照するため、購入が残るユーザーの物理削除は外部キー制約で失敗する。
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
@@ -511,6 +522,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 
 				_, err = repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				require.ErrorContains(t, err, "inquiries_user_id_foreign")
 
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_purge")
 				require.NoError(t, err)
@@ -554,6 +566,26 @@ func Test_repository_purgeDependents(t *testing.T) {
 	)
 	deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
 
+	assertBlockedBy := func(t *testing.T, createRefs, insertRef, constraint, identityID string) {
+		t.Helper()
+
+		txm.WithinTx(func(ctx context.Context) {
+			drv := driver.New(ctx, testDB)
+			targetID := insertPurgeUser(ctx, t, drv, targetUser, &deletedAt)
+			insertPurgeUserDependents(ctx, t, drv, targetID, identityID)
+			_, err := drv.Exec(ctx, createRefs)
+			require.NoError(t, err)
+			tag, err := drv.Exec(ctx, insertRef, targetID)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), tag.RowsAffected())
+
+			err = repo.purgeDependents(ctx, []uuid.UUID{targetID})
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorContains(t, err, constraint)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -586,6 +618,45 @@ func Test_repository_purgeDependents(t *testing.T) {
 			require.NoError(t, err)
 
 			require.ErrorIs(t, repo.purgeDependents(ctx, []uuid.UUID{targetID}), apperror.ErrCanceled)
+		})
+
+		t.Run("受け取り記録を削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertBlockedBy(t,
+				"CREATE TABLE purge_test_claim_refs (ref_id UUID CONSTRAINT purge_test_claim_fk REFERENCES campaign_claims (id))",
+				"INSERT INTO purge_test_claim_refs SELECT id FROM campaign_claims WHERE user_id = $1",
+				"purge_test_claim_fk", "eeeeeeee-2222-4000-8000-000000000031")
+		})
+
+		t.Run("クーポンを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertBlockedBy(t,
+				"CREATE TABLE purge_test_coupon_refs (ref_id UUID CONSTRAINT purge_test_coupon_fk REFERENCES coupons (id))",
+				"INSERT INTO purge_test_coupon_refs SELECT id FROM coupons WHERE user_id = $1",
+				"purge_test_coupon_fk", "eeeeeeee-2222-4000-8000-000000000032")
+		})
+
+		t.Run("認証の結び付けを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertBlockedBy(t,
+				"CREATE TABLE purge_test_identity_refs (ref_id UUID CONSTRAINT purge_test_identity_fk REFERENCES user_identities (id))",
+				"INSERT INTO purge_test_identity_refs SELECT id FROM user_identities WHERE user_id = $1",
+				"purge_test_identity_fk", "eeeeeeee-2222-4000-8000-000000000033")
+		})
+
+		t.Run("ロールを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			assertBlockedBy(
+				t,
+				"CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID, CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))",
+				"INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1",
+				"purge_test_role_fk",
+				"eeeeeeee-2222-4000-8000-000000000034",
+			)
 		})
 	})
 }

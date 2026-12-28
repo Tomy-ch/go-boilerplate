@@ -3,14 +3,36 @@ package user
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var errRollbackSearchFixture = xerrors.New("検索の試験の行を戻す")
+
+// withinHeldTx は、HoldSuiteSerialization の占有中に、fn を tx の中で走らせて戻します。
+// testkit の WithinTx は同じ占有を待つので、占有したままでは使えません。
+func withinHeldTx(t *testing.T, testDB driver.DatabaseDriver, fn func(ctx context.Context)) {
+	t.Helper()
+
+	txm := driver.NewTransactionManager(
+		testDB, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+	)
+	require.ErrorIs(t, txm.Do(context.Background(), func(ctx context.Context) error {
+		fn(ctx)
+		return errRollbackSearchFixture
+	}), errRollbackSearchFixture)
+}
 
 func Test_buildLikeTokens(t *testing.T) {
 	t.Parallel()
@@ -136,6 +158,47 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, actual, 5)
 		})
+
+		t.Run("どの在籍条件でも、大文字と小文字の違う語で一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			keywords := []string{"gRACE", "cHARLIE"}
+
+			all, err := repo.SearchByKeyword(ctx, keywords, nil, 10, 0)
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+			assert.Equal(t, "Grace", all[0].FirstName())
+			assert.Equal(t, "Charlie", all[1].FirstName())
+
+			active, err := repo.SearchByKeyword(ctx, keywords, new(true), 10, 0)
+			require.NoError(t, err)
+			require.Len(t, active, 1)
+			assert.Equal(t, "Grace", active[0].FirstName())
+
+			deleted, err := repo.SearchByKeyword(ctx, keywords, new(false), 10, 0)
+			require.NoError(t, err)
+			require.Len(t, deleted, 1)
+			assert.Equal(t, "Charlie", deleted[0].FirstName())
+		})
+
+		t.Run("バックスラッシュとパーセントと下線を含む語は、文字どおりに一致する", func(t *testing.T) {
+			t.Parallel()
+
+			withinHeldTx(t, testDB, func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				literalID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000011", nil)
+				otherID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000012", nil)
+				_, err := drv.Exec(ctx, "UPDATE users SET street = CASE WHEN id = $1 THEN $2 ELSE $3 END WHERE id IN ($1, $4)",
+					literalID, `escape\%_end`, `escape\x_end`, otherID)
+				require.NoError(t, err)
+
+				actual, err := repo.SearchByKeyword(ctx, []string{`escape\%_`}, nil, 10, 0)
+				require.NoError(t, err)
+				require.Len(t, actual, 1)
+				assert.Equal(t, literalID, actual[0].ID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -221,6 +284,47 @@ func Test_repository_CountByKeyword(t *testing.T) {
 			actual, err := repo.CountByKeyword(ctx, []string{"Grace"}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), actual)
+		})
+
+		t.Run("在籍条件ごとに、大文字と小文字を区別せずいずれかの語に一致したユーザーを重複なく数える", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			keywords := []string{"gRACE", "gRAC", "cHARLIE"}
+
+			all, err := repo.CountByKeyword(ctx, keywords, nil)
+			require.NoError(t, err)
+			active, err := repo.CountByKeyword(ctx, keywords, new(true))
+			require.NoError(t, err)
+			deleted, err := repo.CountByKeyword(ctx, keywords, new(false))
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(2), all)
+			assert.Equal(t, int64(1), active)
+			assert.Equal(t, int64(1), deleted)
+		})
+
+		t.Run("同じトランザクションの確定前の追加と退会を件数に反映する", func(t *testing.T) {
+			t.Parallel()
+
+			withinHeldTx(t, testDB, func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000021", nil)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000022", nil)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000023", new(time.Now()))
+				keywords := []string{"purge-eeeeeeee-8888-4000-8000-00000000002"}
+
+				all, err := repo.CountByKeyword(ctx, keywords, nil)
+				require.NoError(t, err)
+				active, err := repo.CountByKeyword(ctx, keywords, new(true))
+				require.NoError(t, err)
+				deleted, err := repo.CountByKeyword(ctx, keywords, new(false))
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(3), all)
+				assert.Equal(t, int64(2), active)
+				assert.Equal(t, int64(1), deleted)
+			})
 		})
 	})
 

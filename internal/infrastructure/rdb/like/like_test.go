@@ -67,5 +67,11 @@ func TestEscapeForLike(t *testing.T) {
 			got := EscapeForLike("a%_b", DefaultLikeEscapeChar)
 			assert.Equal(t, "a\\%\\_b", got)
 		})
+
+		t.Run("バックスラッシュ自体も、%と_より先に二重化される", func(t *testing.T) {
+			t.Parallel()
+			got := EscapeForLike(`a\%_b`, DefaultLikeEscapeChar)
+			assert.Equal(t, `a\\\%\_b`, got)
+		})
 	})
 }

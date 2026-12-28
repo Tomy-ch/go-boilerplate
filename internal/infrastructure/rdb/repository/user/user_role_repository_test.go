@@ -133,7 +133,6 @@ func Test_roleRepository_FindRolesByUserID(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 既知ロール外の code を持つ行を割り当て、行→エンティティ再構築の失敗経路を誘発する。
 				insertInvalidRole(ctx, t, driver.New(ctx, testDB), generalUserID, uuidtestkit.NewTestFromSalt(t, "invalid_role"))
 
 				actual, err := repo.FindRolesByUserID(ctx, generalUserID)
@@ -145,13 +144,12 @@ func Test_roleRepository_FindRolesByUserID(t *testing.T) {
 }
 
 // insertInvalidRole は、既知ロール外の code(99) を持つロールを対象ユーザーへ割り当てるヘルパーです。
-// FindRolesByUserID が行→エンティティ変換で再構築エラーになる経路を検証するために使用します。
 func insertInvalidRole(ctx context.Context, t *testing.T, db driver.DBTX, userID, roleID uuid.UUID) {
 	t.Helper()
 
 	_, err := db.Exec(ctx,
 		"INSERT INTO roles (id, name, code, sort_key) VALUES ($1, $2, $3, $4)",
-		roleID, "invalid-role", int16(99), int16(99), // code=99 は RoleCode.valid() を満たさずドメイン不変条件違反となる。
+		roleID, "invalid-role", int16(99), int16(99),
 	)
 	require.NoError(t, err)
 
@@ -192,11 +190,12 @@ func Test_rowToRole(t *testing.T) {
 			id, err := uuid.New()
 			require.NoError(t, err)
 
-			// code=0 は未知のロールコードのため domain 構築が失敗する。
 			role, err := rowToRole(&model.Role{ID: id, Name: "admin", Code: int16(0)})
 			require.Error(t, err)
 			require.Nil(t, role)
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			require.NotErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, user.ErrInvalidRoleCode)
 		})
 	})
 }

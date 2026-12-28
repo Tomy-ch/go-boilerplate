@@ -26,7 +26,6 @@ const (
 	conditionProbeLarge  = "eeeeeeee-8888-4000-8000-000000000003"
 )
 
-// conditionProbeAt は、条件の試験で入れるユーザーの登録日時です。
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
 
 func TestNew(t *testing.T) {
@@ -459,7 +458,6 @@ func Test_repository_Create(t *testing.T) {
 				q := query.Use(driver.Gorm(ctx, db))
 				got, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_created")).Where(q.User.ID.Eq(userEntity.ID())).Take()
 				require.NoError(t, err)
-				// 各列の往復を確認し、INSERT のパラメータバインドずれ（例: 列削除に伴う $n オフセット誤り）を検知する。
 				assert.Equal(t, userEntity.ID(), got.ID)
 				assert.Equal(t, userEntity.FirstName(), got.FirstName)
 				assert.Equal(t, userEntity.LastName(), got.LastName)
@@ -498,6 +496,28 @@ func Test_repository_Create(t *testing.T) {
 				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
 				assert.Nil(t, got.Building())
 				assert.Nil(t, got.DeletedAt())
+			})
+		})
+
+		t.Run("作成日時と更新日時がゼロ値でも、DBの既定の時刻に置き換えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				userID := uuidtestkit.NewTestFromSalt(t, "create_zero_timestamps")
+				prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
+				require.NoError(t, err)
+				userEntity, err := user.New(userID, user.Attributes{
+					FirstName: "時刻", LastName: "ゼロ", Email: "create-zero-timestamps@example.com", Phone: "000",
+					PrefectureID: prefectureID, City: "市", Street: "1", PostalCode: "000-0000",
+				})
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, userEntity))
+
+				got, err := repo.FindByID(ctx, userID)
+				require.NoError(t, err)
+				assert.True(t, got.CreatedAt().IsZero())
+				assert.True(t, got.UpdatedAt().IsZero())
 			})
 		})
 	})
@@ -574,6 +594,27 @@ func Test_repository_CountByActive(t *testing.T) {
 				got, err := repo.CountByActive(ctx, nil)
 				require.NoError(t, err)
 				assert.Equal(t, int64(50), got)
+			})
+		})
+
+		t.Run("同じトランザクションの確定前の追加と退会を件数に反映する", func(t *testing.T) {
+			t.Parallel()
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000001", nil)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000002", nil)
+				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000003", new(time.Now()))
+
+				active, err := repo.CountByActive(ctx, new(true))
+				require.NoError(t, err)
+				deleted, err := repo.CountByActive(ctx, new(false))
+				require.NoError(t, err)
+				all, err := repo.CountByActive(ctx, nil)
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(47), active)
+				assert.Equal(t, int64(6), deleted)
+				assert.Equal(t, int64(53), all)
 			})
 		})
 	})
@@ -655,6 +696,8 @@ func Test_rowToUser(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, entity)
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			require.NotErrorIs(t, err, apperror.ErrValidation)
+			require.NotErrorIs(t, err, user.ErrInvalidID)
 		})
 	})
 }
@@ -681,10 +724,10 @@ func Test_rowsToUsers(t *testing.T) {
 		t.Run("変換失敗があれば nil とエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// ゼロ値の行は ID が nil で rowToUser が失敗する（成功経路は実 DB テストでカバー）。
+			// ゼロ値の行は ID が nil で rowToUser が失敗する。
 			got, err := rowsToUsers([]*model.User{{}})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, apperror.ErrInternal)
 			assert.Nil(t, got)
 		})
 	})

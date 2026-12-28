@@ -149,6 +149,40 @@ func Test_repository_FindFeed(t *testing.T) {
 			})
 		})
 
+		t.Run("境目の前後に退会済みのユーザーがいても、フィードには返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, tieHigh, base)
+				insertFeedUser(ctx, t, drv, mid, base.Add(-time.Hour))
+				insertFeedUser(ctx, t, drv, old, base.Add(-2*time.Hour))
+				withdrawn := []string{
+					"ffffffff-0000-4000-8000-0000000000b1",
+					"ffffffff-0000-4000-8000-0000000000b2",
+					"ffffffff-0000-4000-8000-0000000000b3",
+				}
+				insertFeedUser(ctx, t, drv, withdrawn[0], base.Add(time.Hour))
+				insertFeedUser(ctx, t, drv, withdrawn[1], base.Add(-30*time.Minute))
+				insertFeedUser(ctx, t, drv, withdrawn[2], base.Add(-90*time.Minute))
+				_, err := drv.Exec(ctx, "UPDATE users SET deleted_at = created_at WHERE id = ANY($1::UUID[])", withdrawn)
+				require.NoError(t, err)
+
+				firstPage, err := repo.FindFeed(ctx, nil, 2)
+				require.NoError(t, err)
+				require.Len(t, firstPage, 2)
+				assert.Equal(t, mustParse(tieHigh), firstPage[0].ID())
+				assert.Equal(t, mustParse(mid), firstPage[1].ID())
+
+				afterCursor := user.NewFeedCursor(base, mustParse(tieHigh))
+				secondPage, err := repo.FindFeed(ctx, &afterCursor, 2)
+				require.NoError(t, err)
+				require.Len(t, secondPage, 2)
+				assert.Equal(t, mustParse(mid), secondPage[0].ID())
+				assert.Equal(t, mustParse(old), secondPage[1].ID())
+			})
+		})
+
 		t.Run("limit=0の場合、空配列になる", func(t *testing.T) {
 			t.Parallel()
 
@@ -180,11 +214,21 @@ func Test_repository_FindFeed(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindFeed(ctx, nil, 10)
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
 		t.Run("先頭ページでlimitが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 負数 LIMIT は PostgreSQL の 2201W（map 未定義）となり ErrInternal へ写像される。
 				actual, err := repo.FindFeed(ctx, nil, -1)
 				require.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)

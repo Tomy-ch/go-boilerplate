@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// assertSelectsAllUserColumns は、sql が users の表のすべての列を返すことを検証します。
 func assertSelectsAllUserColumns(t *testing.T, sql string, args ...any) {
 	t.Helper()
 

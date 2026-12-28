@@ -56,7 +56,6 @@ func (r *roleRepository) FindRolesByUserID(ctx context.Context, userID uuid.UUID
 	return roles, nil
 }
 
-// rowToRole は、ロールの行をロールエンティティへ変換します。
 func rowToRole(row *model.Role) (*user.Role, error) {
 	entity, err := user.NewRole(row.ID, row.Name, int(row.Code))
 	if err != nil {

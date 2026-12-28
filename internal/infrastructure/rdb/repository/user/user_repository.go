@@ -83,9 +83,8 @@ func (r *repository) FindFeed(ctx context.Context, after *user.FeedCursor, limit
 	return rowsToUsers(rows)
 }
 
-// SearchByKeyword は、buildLikeTokens が組み立てた ILIKE パターン列のいずれかに search_text が一致するユーザーを、
-// active の値で 3 つの固定クエリ（全件 / アクティブのみ / 削除済みのみ）へ振り分けて取得します。
-// keywords が空の場合は全件マッチのパターン（%）を用います。
+// SearchByKeyword は、検索テキストがいずれかのキーワードに大文字・小文字を区別せず部分一致するユーザーを取得します。
+// active が nil なら全状態、true なら未削除、false なら論理削除済みが対象です。keywords が空ならキーワードで絞り込みません。
 func (r *repository) SearchByKeyword(ctx context.Context, keywords []string, active *bool, limit, offset int32) (user.Users, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -155,7 +154,6 @@ func idAfter(q *query.Query, id *uuid.UUID) []gen.Condition {
 	return out
 }
 
-// buildLikeTokens は、キーワードを部分一致の LIKE パターンへ変換します。空の場合は全件マッチの ["%"] を返します。
 func buildLikeTokens(keywords []string) []string {
 	if len(keywords) == 0 {
 		return []string{"%"}
@@ -168,7 +166,6 @@ func buildLikeTokens(keywords []string) []string {
 	return tokens
 }
 
-// rowToUser は、利用者の行をドメインエンティティへ変換します。
 func rowToUser(u *model.User) (*user.User, error) {
 	entity, err := user.New(u.ID, user.Attributes{
 		FirstName:    u.FirstName,
@@ -190,7 +187,6 @@ func rowToUser(u *model.User) (*user.User, error) {
 	return entity, nil
 }
 
-// rowsToUsers は、行スライスをドメインエンティティ列へ変換します。
 func rowsToUsers(rows []*model.User) (user.Users, error) {
 	users := make(user.Users, len(rows))
 	for i, row := range rows {
@@ -226,7 +222,7 @@ func (r *repository) Create(ctx context.Context, u *user.User) error {
 		}))
 }
 
-// FindByID は、IDから単一ユーザーを取得します。存在しない場合は NotFound に正規化したエラーを返します。
+// FindByID は、ID から未削除の単一ユーザーを取得します。論理削除済み・不存在の場合は NotFound に正規化したエラーを返します。
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*user.User, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -243,7 +239,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*user.User, er
 }
 
 // Update は、ユーザーの mutable フィールドと updatedAt / deletedAt を更新します。
-// 影響行数 0 は対象不存在として pgerror.NormalizeExecResult が NotFound へ正規化します。
+// 論理削除済み・不存在の場合は NotFound に正規化したエラーを返します。
 func (r *repository) Update(ctx context.Context, u *user.User) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()

@@ -13,6 +13,7 @@ import (
 
 // PurgeByIDs は、指定した ID の論理削除済みユーザーを従属データごと物理削除し、削除したユーザーの件数を返します。
 // 論理削除されていないユーザーは従属データも残るため、返る件数が ids の件数を下回ることがあります。
+// 複数の文で消すため、呼び出し側のトランザクションの中で呼びます。外で呼ぶと、途中で失敗したときに従属データだけが失われます。
 func (r *repository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -36,7 +37,6 @@ func (r *repository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, er
 	return result.RowsAffected, nil
 }
 
-// purgeDependents は、ids のうち論理削除済みのユーザーに従属する行を消します。
 // 受け取り記録はクーポンを参照するため、クーポンより先に消します。
 // 論理削除済みに限る条件は、ユーザーの削除とそろえます。ずれると、残るユーザーの従属行だけが失われます。
 func (r *repository) purgeDependents(ctx context.Context, ids []uuid.UUID) error {
