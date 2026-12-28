@@ -16,6 +16,7 @@ db-slot env            # 解決済み値を make が eval するための KEY=VA
 db-slot require-owner  # この checkout がデータベース（--db があればその名前のもの）を所有していなければ失敗（終了コードが interface）
 db-slot infra-flag     # --no-recreate を出力。共有インフラを作り直してよければ空行
 db-slot with-schema-gen  # この checkout のスキーマ生成のロックを持ったまま、コマンドを実行する
+db-slot require-schema-gen  # with-schema-gen の中で動いていなければ失敗する（終了ステータスがインターフェース）
 ```
 
 通常は make ラッパ（`make slot-acquire` / `slot-free` / `slot-release` / `slot-status`）を使う。`slot-acquire` はリースした DB のスキーマ再構築も行い、`slot-release` は worktree ごと撤収する。

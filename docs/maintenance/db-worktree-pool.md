@@ -143,9 +143,9 @@ That is the point — before this guard it quietly ran against the shared `test`
   `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.
-  It exits non-zero, and can be retried, in three cases. When it cannot tell who holds the slot (the
-  lock, the lease, or the slot file cannot be read, or the lease is gone while the app still runs), it
-  leaves the containers, the lease, and the slot file as they are. When the containers do not stop, it
+  It exits non-zero, and can be retried, in four cases. When a schema generation is using the slot, it
+  changes nothing. When it cannot tell who holds the slot (the lock, the lease, or the slot file cannot
+  be read, or the lease is gone while the app still runs), it leaves the containers, the lease, and the slot file as they are. When the containers do not stop, it
   keeps the lease and the slot file, so a retry starts again from the stop. When the lease
   cannot be released or the slot file cannot be deleted, it reports which one. A directory left over from
   a lease that was already released is only a warning.

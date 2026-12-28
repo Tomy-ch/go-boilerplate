@@ -16,6 +16,7 @@ db-slot env            # print the resolved values as KEY=VALUE for `make` to ev
 db-slot require-owner  # fail unless this checkout owns a database, or the one named by --db (exit status is the interface)
 db-slot infra-flag     # print --no-recreate, or an empty line when the shared infra may be re-created
 db-slot with-schema-gen  # run a command while holding this checkout's schema-generation lock
+db-slot require-schema-gen  # fail unless running inside with-schema-gen (exit status is the interface)
 ```
 
 Prefer the make wrappers (`make slot-acquire` / `slot-free` / `slot-release` / `slot-status`) — `slot-acquire` also rebuilds the schema of the leased DBs, and `slot-release` tears the whole worktree down.
