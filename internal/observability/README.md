@@ -59,6 +59,19 @@ Service identity (`service.name` / `deployment.environment` / `service.version` 
 build-time `internal/system` build info (ldflags) via `NewResource`, so no OTLP-specific
 keys leak into the typed config.
 
+The SDK reads some `OTEL_*` variables by itself. The providers pass explicit values for everything
+that decides where telemetry goes, how it is authenticated and encoded, and what is sampled, so
+`OTEL_EXPORTER_OTLP_*` and `OTEL_TRACES_SAMPLER` do not change what is exported or how. The SDK may
+still read them at startup and report an invalid value on stderr. Variables that only tune the SDK
+stay in effect, such as batching (`OTEL_BSP_*`, `OTEL_BLRP_*`, `OTEL_METRIC_EXPORT_*`), the
+attribute, event and link limits, and `OTEL_RESOURCE_ATTRIBUTES`, whose values lose to the
+attributes set by `NewResource`. A project that needs a client certificate, a private CA or
+compression adds a typed `OBS_*` setting.
+
+When an export fails, the SDK writes the error to stderr as plain text. For HTTP, the text can carry
+the destination host and path and the Collector's response body. The startup check keeps credentials
+and queries out of the configured URL.
+
 ## Architecture
 
 The observability package is designed with the following structure.

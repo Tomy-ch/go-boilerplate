@@ -88,15 +88,14 @@ func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 	t.Setenv("WORKER_DRAIN_TIMEOUT", "0s")
 
-	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-
 	app := fx.New(
 		NewWorkerCore(loadConfig(t), stopgrace.New(time.Minute)),
-		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
+		releasedOnce(t),
 		fx.NopLogger,
 	)
 
 	require.ErrorIs(t, app.Err(), diworker.ErrInvalidShutdownGrace)
+	require.NoError(t, app.Stop(t.Context()))
 }
 
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可

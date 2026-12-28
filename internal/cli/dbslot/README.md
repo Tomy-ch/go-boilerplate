@@ -56,7 +56,7 @@ The criterion is the subject, not the package: a component whose contract is a *
 |`GOBP_DB_POOL_TTL`|`1800`|Heartbeat staleness grace (seconds)|
 |`GOBP_API_POOL_BASE` / `GOBP_MOCK_AUTH_POOL_BASE`|`8080` / `2010`|Base host ports of the API / mock auth server (slot N = base + N)|
 |`GOBP_DLV_POOL_BASE` / `GOBP_PPROF_POOL_BASE`|`2345` / `6060`|Base host ports of the dlv debug / pprof endpoints (slot N = base + N)|
-|`GOBP_DB_POOL_PGHOST` / `GOBP_DB_POOL_PGPORT`|`localhost` / `5432`|Postgres the pool administers|
+|`GOBP_DB_POOL_PGHOST` / `GOBP_DB_POOL_PGPORT`|`localhost` / `5432`|Postgres the pool administers. The host is a host name or an IP address, without brackets or a port|
 |`GOBP_DB_POOL_PGUSER` / `GOBP_DB_POOL_PGPASSWORD`|`postgres` / `postgres-password`|Credentials used for `CREATE DATABASE`|
 |`GOBP_DB_POOL_PGMAINTDB`|`postgres`|Maintenance database connected to while creating / dropping|
 

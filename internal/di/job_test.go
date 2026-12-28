@@ -61,6 +61,22 @@ func TestNewJobCore_BootsWithMockedDB(t *testing.T) {
 }
 
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
+func TestNewJobCore_ReleasesOnConstructionFailure(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
+	errBuild := xerrors.New("build failed")
+	app := fx.New(
+		NewJobCore(loadConfig(t), stopgrace.New(time.Minute)),
+		releasedOnce(t),
+		fx.Invoke(func() error { return errBuild }),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), errBuild)
+	require.NoError(t, app.Stop(t.Context()))
+}
+
+//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 func TestRunJob(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 

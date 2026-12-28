@@ -18,6 +18,8 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability/provider"
+	mock_provider "go-boilerplate/internal/observability/provider/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -82,6 +84,25 @@ func TestNewApplicationCore(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
+		t.Run("構築に失敗すると DB と観測を 1 回だけ片付け、その後の停止では片付け直さない", func(t *testing.T) {
+			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
+			errBuild := xerrors.New("build failed")
+			app := NewApplicationCore(
+				loadConfig(t),
+				stopgrace.New(time.Minute),
+				releasedOnce(t),
+				realtimeSubstrate(t, gomock.NewController(t)),
+				fx.Invoke(func() error { return errBuild }),
+				fx.NopLogger,
+			)
+
+			start, stop := NewApplicationServer(app)
+			require.ErrorIs(t, start(t.Context()), errBuild)
+			require.NoError(t, stop(t.Context()))
+		})
+
 		t.Run("HTTP のポートを使えず起動に失敗すると、渡した猶予が始まる", func(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 			t.Setenv("SERVER_PORT", strconv.Itoa(occupiedPort(t)))
@@ -126,6 +147,25 @@ func startWithMockedDB(t *testing.T, grace *stopgrace.Grace) error {
 	defer cancel()
 
 	return start(ctx)
+}
+
+// releasedOnce は、DB と観測の停止をモックに差し替え、それぞれちょうど 1 回片付けられることを期待します。
+func releasedOnce(t *testing.T) fx.Option {
+	t.Helper()
+
+	ctrl := gomock.NewController(t)
+	shutdowner := mock_provider.NewMockProviderShutdowner(ctrl)
+	shutdowner.EXPECT().Shutdown(gomock.Any()).Return(nil).Times(1)
+
+	mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
+	mockDB.EXPECT().Close().Return(nil).Times(1)
+	mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
+	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
+
+	return fx.Replace(
+		fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver))),
+		fx.Annotate(shutdowner, fx.As(new(provider.ProviderShutdowner))),
+	)
 }
 
 // occupiedPort は、テストが終わるまで使用中のポートを返します。
