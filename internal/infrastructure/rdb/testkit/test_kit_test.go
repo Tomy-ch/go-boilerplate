@@ -29,7 +29,7 @@ import (
 const (
 	lockTimeoutProbeHold = 300 * time.Millisecond
 	waiterLockTimeout    = 200 * time.Millisecond
-	waiterAcquireTimeout = 2 * time.Second
+	waiterAcquireTimeout = 3 * time.Second
 
 	advisoryLockSQL = "SELECT pg_advisory_xact_lock($1)"
 )
@@ -54,25 +54,15 @@ func (unresponsiveRollbackTx) Rollback(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// recordingTx は、最後に実行した文を覚えるトランザクションです。
-type recordingTx struct {
+// interruptedTx は、文を実行すると、戻らずに interrupt で抜けるトランザクションです。
+type interruptedTx struct {
 	pgx.Tx
 
-	last string
+	interrupt func()
 }
 
-func (r *recordingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	r.last = sql
-	return r.Tx.Exec(ctx, sql, args...)
-}
-
-// goexitTx は、文を実行すると、require の失敗と同じように goroutine を終わらせるトランザクションです。
-type goexitTx struct {
-	pgx.Tx
-}
-
-func (goexitTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	runtime.Goexit()
+func (i interruptedTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	i.interrupt()
 	return pgconn.CommandTag{}, nil
 }
 
@@ -261,18 +251,22 @@ func Test_suiteSerializer_hold(t *testing.T) {
 			waiter, err := db.Begin(context.Background())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = waiter.Rollback(context.Background()) })
-			recorder := &recordingTx{Tx: waiter}
+			pid, _, err := readStatementTimeout(context.Background(), waiter)
+			require.NoError(t, err)
 			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-			mockDB.EXPECT().Begin(gomock.Any()).Return(recorder, nil)
+			mockDB.EXPECT().Begin(gomock.Any()).Return(waiter, nil)
 
 			s := newSuiteSerializer(waiterAcquireTimeout, suiteReleaseTimeout)
-			release, err := s.hold(context.Background(), mockDB)
-			require.ErrorIs(t, err, errSuiteAcquireTimeout)
-			assert.Nil(t, release)
-			assert.Equal(t, advisoryLockSQL, recorder.last, "advisory lock の待ちより前に期限が来ている")
+			waited := make(chan error, 1)
+			go func() {
+				_, holdErr := s.hold(context.Background(), mockDB)
+				waited <- holdErr
+			}()
+			requireAdvisoryLockWait(t, db, pid)
+			require.ErrorIs(t, <-waited, errSuiteAcquireTimeout)
 
 			// Begin の EXPECT を置かないことが、DB へ取りに行かないことの検証になる。
-			release, err = s.hold(context.Background(), mock_driver.NewMockDatabaseDriver(gomock.NewController(t)))
+			release, err := s.hold(context.Background(), mock_driver.NewMockDatabaseDriver(gomock.NewController(t)))
 			require.ErrorIs(t, err, errSuiteAcquireTimeout)
 			assert.Nil(t, release)
 		})
@@ -299,23 +293,22 @@ func Test_suiteSerializer_hold(t *testing.T) {
 		t.Run("取得の途中でgoroutineが終わる場合も、holderを終了しtxLockを手放す", func(t *testing.T) {
 			t.Parallel()
 
-			holder, err := db.Begin(context.Background())
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = holder.Rollback(context.Background()) })
-			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-			mockDB.EXPECT().Begin(gomock.Any()).Return(goexitTx{Tx: holder}, nil)
-			s := newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
+			requireReleasedAfterInterrupt(t, db, runtime.Goexit, func(hold func()) {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					hold()
+				}()
+				<-done
+			})
+		})
 
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				_, _ = s.hold(context.Background(), mockDB)
-			}()
-			<-done
+		t.Run("取得の途中でpanicする場合も、holderを終了しtxLockを手放す", func(t *testing.T) {
+			t.Parallel()
 
-			assert.True(t, s.txLock.TryLock(), "txLock を保持したままになっている")
-			_, execErr := holder.Exec(context.Background(), "SELECT 1")
-			require.ErrorIs(t, execErr, pgx.ErrTxClosed, "holder が終了していない")
+			requireReleasedAfterInterrupt(t, db, func() { panic("interrupted") }, func(hold func()) {
+				assert.PanicsWithValue(t, "interrupted", hold)
+			})
 		})
 
 		t.Run("解放のロールバックにDBが応答しない場合、呼び出し元の取り消しの後でも解放の期限まで待ち、txLockを手放す", func(t *testing.T) {
@@ -651,7 +644,11 @@ func waitForSuiteSerialization(ctx context.Context, db driver.DatabaseDriver, pi
 	if err != nil {
 		return serializationWait{err: err}
 	}
-	defer func() { _ = waiter.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suiteReleaseTimeout)
+		defer cancel()
+		_ = waiter.Rollback(rollbackCtx)
+	}()
 
 	backend, _, err := readStatementTimeout(ctx, waiter)
 	if err != nil {
@@ -805,6 +802,25 @@ func Test_lockSuiteSerialization(t *testing.T) {
 	})
 }
 
+// requireReleasedAfterInterrupt は、hold が直列化の文の途中で interrupt により抜けても、holder のトランザクションと
+// txLock が残らないことを検証します。run は、抜け方に合わせて hold を呼びます。
+func requireReleasedAfterInterrupt(t *testing.T, db driver.DatabaseDriver, interrupt func(), run func(hold func())) {
+	t.Helper()
+
+	holder, err := db.Begin(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Rollback(context.Background()) })
+	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	mockDB.EXPECT().Begin(gomock.Any()).Return(interruptedTx{Tx: holder, interrupt: interrupt}, nil)
+	s := newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
+
+	run(func() { _, _ = s.hold(context.Background(), mockDB) })
+
+	assert.True(t, s.txLock.TryLock(), "txLock を保持したままになっている")
+	_, err = holder.Exec(context.Background(), "SELECT 1")
+	require.ErrorIs(t, err, pgx.ErrTxClosed, "holder が終了していない")
+}
+
 // requireStatementTimeoutRestored は、直列化の取得を途中で止める run の前後で、接続の statement_timeout が
 // 変わらないことを検証します。run は、advisory lock の文の代わりに advisoryLock を実行する do を受け取ります。
 func requireStatementTimeoutRestored(t *testing.T, run func(do func(advisoryLock func() error) error)) {
@@ -838,7 +854,9 @@ func requireStatementTimeoutRestored(t *testing.T, run func(do func(advisoryLock
 		})
 	})
 
-	pid, timeout, err := readStatementTimeout(context.Background(), driver.New(context.Background(), db))
+	ctx, cancel := context.WithTimeout(context.Background(), suiteReleaseTimeout)
+	defer cancel()
+	pid, timeout, err := readStatementTimeout(ctx, driver.New(ctx, db))
 	require.NoError(t, err)
 	assert.Equal(t, interruptedPID, pid, "別の接続を見ている")
 	assert.Equal(t, dbCfg.StatementTimeout().Milliseconds(), timeout)

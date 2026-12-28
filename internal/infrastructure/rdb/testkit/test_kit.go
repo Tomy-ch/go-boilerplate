@@ -250,7 +250,7 @@ func (s *suiteSerializer) startDeadline(parent context.Context) (context.Context
 	return ctx, &acquireDeadline{timer: timer, timeout: s.acquireTimeout, cancel: cancel}
 }
 
-// acquireError は、期限が来ていればその理由を記録して err に添え、来ていなければ err をそのまま返します。
+// acquireError は、err があり期限も来ていれば、その理由を記録して err に添え、それ以外は err をそのまま返します。
 // txLock を持って呼びます。
 func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
 	cause := context.Cause(ctx)
@@ -272,19 +272,18 @@ func (d *acquireDeadline) stop() {
 
 // lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
 func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
-	// advisory lock 待ちは lock_timeout(10s) の対象で、高負荷で超過すると 55P03（非リトライ）で
-	// 落ちる。このトランザクションの間は無効化する（直列化ゆえテーブルロック競合は起きず待ち詰まりの懸念はない）。
+	// advisory lock 待ちは lock_timeout の対象で、高負荷で超過すると 55P03（非リトライ）で
+	// 落ちる。このトランザクションの間は無効化する。
 	if _, err := q.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
 		return err
 	}
-	// statement_timeout(30s) も待ちに掛かり、直列化の待ちだと分からないエラーで先に落ちる。待つ長さは ctx の期限で決める。
+	// statement_timeout も待ちに掛かり、直列化の待ちだと分からないエラーで先に落ちる。待つ長さは ctx の期限で決める。
 	if _, err := q.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey); err != nil {
 		return err
 	}
-	// テストの本体の文には、接続の既定の上限を効かせる。
 	_, err := q.Exec(ctx, "SET LOCAL statement_timeout TO DEFAULT")
 	return err
 }
