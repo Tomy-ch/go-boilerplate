@@ -143,7 +143,6 @@ func assertAllocatedWithSQLC(t *testing.T) {
 		_, err := a.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", id)
 		require.NoError(t, err)
 	})
-	var ownRows int
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
 			db := driver.New(ctx, a.db)
@@ -156,12 +155,14 @@ func assertAllocatedWithSQLC(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			var ownRows int
 			if err := db.QueryRow(ctx, `SELECT
 				(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)
 				+ (SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)`, id,
 			).Scan(&ownRows); err != nil {
 				return err
 			}
+			assert.Equal(t, 2, ownRows)
 			return outcome
 		})
 	}
@@ -181,7 +182,6 @@ func assertAllocatedWithSQLC(t *testing.T) {
 	streams, keys = count()
 	assert.Equal(t, 1, streams)
 	assert.Equal(t, 1, keys)
-	assert.Equal(t, 2, ownRows)
 }
 
 // observeAllocator は、取り消す tx の中で call を呼び、送った文を返します。
@@ -316,6 +316,8 @@ func allocateWhileHeld(t *testing.T, streamID realtimebndry.StreamID, outcome er
 	t.Helper()
 
 	a, txm := newConcurrentAllocator(t, streamID.String())
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	pid, ended := make(chan int, 1), make(chan struct{})
 	var (
 		waited    realtimebndry.Sequence
@@ -323,7 +325,7 @@ func allocateWhileHeld(t *testing.T, streamID realtimebndry.StreamID, outcome er
 	)
 	waiter := func() {
 		defer close(ended)
-		waiterErr = txm.Do(context.Background(), func(ctx context.Context) error {
+		waiterErr = txm.Do(base, func(ctx context.Context) error {
 			if err := testkit.SendBackendPID(ctx, driver.New(ctx, a.db), pid); err != nil {
 				return err
 			}
@@ -334,7 +336,7 @@ func allocateWhileHeld(t *testing.T, streamID realtimebndry.StreamID, outcome er
 	}
 
 	started := false
-	holderErr := txm.Do(context.Background(), func(ctx context.Context) error {
+	holderErr := txm.Do(base, func(ctx context.Context) error {
 		seq, err := a.Allocate(ctx, streamID)
 		if err != nil {
 			return err

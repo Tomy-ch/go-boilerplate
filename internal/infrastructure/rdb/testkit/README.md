@@ -106,9 +106,10 @@ full deadline.
 func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
 ```
 
-Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement that carries a
-`query_name`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
-metrics record. A statement whose metric name is `unknown`, `BEGIN` and `COMMIT` included, is left out. Use it to check which statements a method sends, and that one is not sent after another fails.
+Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement except
+`BEGIN`, `COMMIT` and `ROLLBACK`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
+metrics record. A statement without a `query_name` is named `unknown`, and that
+includes the ones the test itself sends. Use it to check which statements a method sends, and that one is not sent after another fails.
 
 `observe` runs before the method gets the statement's result, so a test can cancel the context between two statements.
 `edits` changes the configuration, for example to limit the pool to one connection. `WithinTx` uses the shared

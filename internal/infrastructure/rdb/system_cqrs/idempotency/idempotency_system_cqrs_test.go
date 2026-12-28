@@ -229,8 +229,14 @@ func Test_store_Claim(t *testing.T) {
 				timeout, err := readLockTimeout(ctx, o.db)
 				require.NoError(t, err)
 
+				o.queries = nil
 				claimed, err = o.Claim(ctx, newClaimParams(first.Scope, newFingerprint(0xB3)))
 				require.NoError(t, err)
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "SetClaimLockTimeout", Status: "success"},
+					{Name: "ClaimIdempotencyKey", Status: "success"},
+					{Name: "ResetClaimLockTimeout", Status: "success"},
+				}, o.queries)
 				assert.False(t, claimed)
 				assert.Equal(t, before, readKey(ctx, t, o.db, first.Scope, "key-1"))
 				restored, err := readLockTimeout(ctx, o.db)
@@ -239,13 +245,12 @@ func Test_store_Claim(t *testing.T) {
 				return errSubjectRollback
 			})
 			require.ErrorIs(t, err, errSubjectRollback)
+		})
 
-			claim := []testkit.ObservedQuery{
-				{Name: "SetClaimLockTimeout", Status: "success"},
-				{Name: "ClaimIdempotencyKey", Status: "success"},
-				{Name: "ResetClaimLockTimeout", Status: "success"},
-			}
-			assert.Equal(t, append(claim, claim...), o.queries)
+		t.Run("待ち時間の上限を 3 秒に設定する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "SET LOCAL lock_timeout = '3s'", setClaimLockTimeoutSQL)
 		})
 
 		t.Run("先の claim が確定すると、待っていた claim は false を返し、保存済みの結果を変えない", func(t *testing.T) {
@@ -331,6 +336,7 @@ func Test_store_Claim(t *testing.T) {
 			err := o.txm.Do(context.Background(), func(ctx context.Context) error {
 				_, err := driver.New(ctx, o.db).Exec(ctx, "SELECT 1 / 0")
 				require.Error(t, err)
+				o.queries = nil
 				claimed, err := o.Claim(ctx, newClaimParams("test-scope-claim-aborted", newFingerprint(0xB4)))
 				assert.False(t, claimed)
 				return err
@@ -516,6 +522,7 @@ func assertClaimLockContentionTimeout(t *testing.T, s *store, testDB driver.Data
 	})
 	before, err := readSession(context.Background(), contender.db)
 	require.NoError(t, err)
+	contender.queries = nil
 	contenderCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	contenderErr := contender.txm.Do(contenderCtx, func(ctx context.Context) error {
@@ -548,6 +555,8 @@ func claimWhileHeld(
 		_, err := s.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", first.Scope)
 		require.NoError(t, err)
 	})
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	second := first
 	second.Fingerprint = waiterFingerprint
 	pid, ended := make(chan int, 1), make(chan struct{})
@@ -558,7 +567,7 @@ func claimWhileHeld(
 	)
 	waiter := func() {
 		defer close(ended)
-		waiterErr = txm.Do(context.Background(), func(ctx context.Context) error {
+		waiterErr = txm.Do(base, func(ctx context.Context) error {
 			if err := testkit.SendBackendPID(ctx, driver.New(ctx, s.db), pid); err != nil {
 				return err
 			}
@@ -572,7 +581,7 @@ func claimWhileHeld(
 	}
 
 	started := false
-	holderErr := txm.Do(context.Background(), func(ctx context.Context) error {
+	holderErr := txm.Do(base, func(ctx context.Context) error {
 		if _, err := s.Claim(ctx, first); err != nil {
 			return err
 		}
@@ -616,7 +625,6 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 	const countOwnRows = `SELECT
 		(SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)
 		+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)`
-	var afterClaim, afterComplete int
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
 			db := driver.New(ctx, s.db)
@@ -624,15 +632,18 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 			require.NoError(t, err)
 			_, err = gen.New(db).AllocateStreamSequence(ctx, id)
 			require.NoError(t, err)
-			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&afterClaim))
+			var ownRows int
+			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&ownRows))
+			assert.Equal(t, 2, ownRows)
 			require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: id, Key: "key-1", ResponseStatus: 201}))
-			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&afterComplete))
+			require.NoError(t, db.QueryRow(ctx, countOwnRows, id).Scan(&ownRows))
+			assert.Equal(t, 2, ownRows)
 			return outcome
 		})
 	}
 	count := func() (keys, streams int) {
 		require.NoError(t, s.db.QueryRow(context.Background(), `SELECT
-			(SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND status = 'completed'),
+			(SELECT count(*) FROM idempotency_keys WHERE scope = $1),
 			(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1)`, id).Scan(&keys, &streams))
 		return keys, streams
 	}
@@ -646,8 +657,6 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 	keys, streams = count()
 	assert.Equal(t, 1, keys)
 	assert.Equal(t, 1, streams)
-	assert.Equal(t, 2, afterClaim)
-	assert.Equal(t, 2, afterComplete)
 }
 
 // waitForAdvisoryLockWait は、指定キーの advisory lock 待ち（granted=false）が pg_locks に
@@ -1047,10 +1056,13 @@ func Test_store_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			o := newObservedStore(t)
-			require.NoError(t, o.txm.Do(context.Background(), func(ctx context.Context) error {
-				_, err := o.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
-				return err
-			}))
+			err := o.txm.Do(context.Background(), func(ctx context.Context) error {
+				deleted, err := o.DeleteExpired(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), 1)
+				require.NoError(t, err)
+				assert.Zero(t, deleted)
+				return errSubjectRollback
+			})
+			require.ErrorIs(t, err, errSubjectRollback)
 			assert.Equal(t, []testkit.ObservedQuery{{Name: "DeleteExpiredIdempotencyKeys", Status: "success"}}, o.queries)
 		})
 

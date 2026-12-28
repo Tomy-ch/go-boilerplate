@@ -17,7 +17,7 @@ func TestNewObservedTestDB(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前の付いた文の成功と失敗を、実行した順に渡す", func(t *testing.T) {
+		t.Run("文の成功と失敗を、名前の無い文も含めて、実行した順に渡す", func(t *testing.T) {
 			t.Parallel()
 
 			var got []ObservedQuery
@@ -36,6 +36,7 @@ func TestNewObservedTestDB(t *testing.T) {
 
 			assert.Equal(t, []ObservedQuery{
 				{Name: "test.one", Status: "success"},
+				{Name: "unknown", Status: "success"},
 				{Name: "test.broken", Status: "error", ErrorClass: "unknown"},
 			}, got)
 		})
@@ -56,13 +57,15 @@ func Test_queryObserver_Observe(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前の無い文は渡さない", func(t *testing.T) {
+		t.Run("トランザクションの開始と終了の文は渡さない", func(t *testing.T) {
 			t.Parallel()
 
 			var got []ObservedQuery
 			o := queryObserver(func(q ObservedQuery) { got = append(got, q) })
 
-			o.Observe(context.Background(), driver.QueryAttrs{QueryName: "unknown", Status: "success"})
+			for _, operation := range []string{"begin", "commit", "rollback"} {
+				o.Observe(context.Background(), driver.QueryAttrs{QueryName: "unknown", Operation: operation, Status: "success"})
+			}
 			o.Observe(context.Background(), driver.QueryAttrs{QueryName: "test.one", Status: "error", ErrorClass: "timeout"})
 
 			assert.Equal(t, []ObservedQuery{{Name: "test.one", Status: "error", ErrorClass: "timeout"}}, got)
