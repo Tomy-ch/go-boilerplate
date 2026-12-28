@@ -6,18 +6,14 @@ import (
 	"io"
 	"net/http"
 	"testing"
-	"time"
 
-	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/handler/ready"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
-	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/healthcheck"
 	mock_healthcheck "go-boilerplate/internal/usecase/healthcheck/mock"
-	"go-boilerplate/internal/usecase/healthcheck/query"
-	mock_query "go-boilerplate/internal/usecase/healthcheck/query/mock"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,14 +96,10 @@ func TestReady_Integration(t *testing.T) {
 			UseAppErrorHandler(t, e)
 			tf := observability.NewNoopTracerFactory(t)
 
-			db := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
-			db.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
-				<-ctx.Done()
+			mockApp := mock_healthcheck.NewMockUsecase(gomock.NewController(t))
+			mockApp.EXPECT().CheckHealth(gomock.Any()).Return(nil, pgerror.NormalizeError(context.DeadlineExceeded))
 
-				return query.DBHealth{}, pgerror.NormalizeError(ctx.Err())
-			}).Times(1)
-
-			ready.BindHandler(e, tf, healthcheck.New(db, tf, clocktest.NewMockClock(t, time.Time{}), nil))
+			ready.BindHandler(e, tf, mockApp)
 			actual := StartServer(t, e).DoJSON(http.MethodGet, "/ready", nil, nil)
 
 			errResp := AssertErrorResponseBody(t, actual, http.StatusServiceUnavailable)
@@ -122,7 +114,7 @@ func TestReady_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			mockApp := mock_healthcheck.NewMockUsecase(gomock.NewController(t))
-			mockApp.EXPECT().CheckHealth(gomock.Any()).Return(nil, apperror.ErrInternal)
+			mockApp.EXPECT().CheckHealth(gomock.Any()).Return(nil, pgerror.NormalizeError(&pgconn.PgError{Code: "XX000"}))
 
 			ready.BindHandler(e, tf, mockApp)
 			actual := StartServer(t, e).DoJSON(http.MethodGet, "/ready", nil, nil)

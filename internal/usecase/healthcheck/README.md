@@ -12,8 +12,9 @@ Usecase for reporting service health: it captures the application time from the
   must not be dereferenced, and no `Probe` runs. On success it runs every `Probe` and returns a `*DTO`
   with `ApplicationTime`, the `DBHealthCheck` result, one `DependencyStatus` per
   probe, and `Status = Ok` when they all pass or `Degraded` when any fails.
-- The database query and each probe get one second. A database that does not answer in time
-  is an error, which becomes `503`; a probe that does not is a failed probe.
+- The database query and each probe run with a deadline of at most one second. A database
+  that does not answer in time is an error, which becomes `503`; a probe that returns an
+  error, a passed deadline included, counts as failed.
 
 `DTO` carries `Status`, `ApplicationTime`, `DBHealthCheck` (`query.DBHealth`) and
 `Dependencies`. The status constants are `Ok` and `Degraded`. A database that cannot

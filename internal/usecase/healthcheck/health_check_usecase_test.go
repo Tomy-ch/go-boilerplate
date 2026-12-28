@@ -3,6 +3,7 @@ package healthcheck
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/internal/observability"
@@ -188,25 +189,26 @@ func Test_usecase_checkDB(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("DB には上限までの期限を付けた ctx を渡し、応答をそのまま返す", func(t *testing.T) {
+		t.Run("DB には 1 秒の期限を付けた ctx を渡し、応答をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			want := query.DBHealth{Ready: true, Latency: time.Millisecond}
-			var deadline time.Time
-			var ok bool
-			db := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
-			db.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
-				deadline, ok = ctx.Deadline()
+			synctest.Test(t, func(t *testing.T) {
+				want := query.DBHealth{Ready: true, Latency: time.Millisecond}
+				var remaining time.Duration
+				db := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
+				db.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
+					deadline, _ := ctx.Deadline()
+					remaining = time.Until(deadline)
 
-				return want, nil
-			}).Times(1)
+					return want, nil
+				}).Times(1)
 
-			got, err := (&usecase{dbSystemCqrs: db}).checkDB(t.Context())
+				got, err := (&usecase{dbSystemCqrs: db}).checkDB(t.Context())
 
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-			require.True(t, ok)
-			assert.LessOrEqual(t, time.Until(deadline), checkTimeout)
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+				assert.Equal(t, checkTimeout, remaining)
+			})
 		})
 	})
 
@@ -216,9 +218,14 @@ func Test_usecase_checkDB(t *testing.T) {
 		t.Run("上限を超えて応答しない DB は、期限切れのエラーになる", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := waitDone(t).checkDB(t.Context())
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 
-			require.ErrorIs(t, err, context.DeadlineExceeded)
+				_, err := waitDone(t).checkDB(t.Context())
+
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, checkTimeout, time.Since(start))
+			})
 		})
 
 		t.Run("呼び出し元の取り消しは、期限切れにならない", func(t *testing.T) {
@@ -287,7 +294,6 @@ func Test_usecase_checkProbe(t *testing.T) {
 			}})
 
 			require.NoError(t, err)
-			// 上限が外れると、応答しない依存が status ではなく応答時間の側から instance を落とす。
 			require.True(t, ok, "probe に渡る ctx へ期限が付いていること")
 			assert.LessOrEqual(t, time.Until(deadline), checkTimeout)
 		})

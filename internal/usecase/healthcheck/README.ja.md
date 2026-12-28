@@ -12,8 +12,9 @@
   DTO を参照してはいけません。`Probe` も実行しません。成功時は各 `Probe` を実行し、`ApplicationTime`・
   `DBHealthCheck`・probe ごとの `DependencyStatus`・そして全 probe が通れば
   `Status = Ok`、1 つでも落ちれば `Degraded` を持つ `*DTO` を返します。
-- データベースの問い合わせと、probe の 1 つずつに与える時間は 1 秒です。時間内に応答しない
-  データベースはエラーになり、`503` になります。時間内に応答しない probe は失敗として扱います。
+- データベースの問い合わせと、probe の 1 つずつには、長くても 1 秒の期限を付けます。時間内に
+  応答しないデータベースはエラーになり、`503` になります。期限切れを含めてエラーを返した probe は、
+  失敗として扱います。
 
 `DTO` は `Status`・`ApplicationTime`・`DBHealthCheck`（`query.DBHealth`）・
 `Dependencies` を保持します。ステータス定数は `Ok` と `Degraded` です。応答できない
