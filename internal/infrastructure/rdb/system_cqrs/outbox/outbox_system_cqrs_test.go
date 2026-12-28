@@ -66,10 +66,11 @@ func insertAt(ctx context.Context, t *testing.T, s *store, params outboxbndry.Em
 
 	row := insertRow(ctx, t, s, params)
 	q := query.Use(driver.Gorm(ctx, s.db))
-	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_created_at")).
+	res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_created_at")).
 		Where(q.Outbox.ID.Eq(row.ID)).
 		UpdateSimple(q.Outbox.CreatedAt.Value(createdAt))
 	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 	return row.ID
 }
 
@@ -77,10 +78,11 @@ func setStatus(ctx context.Context, t *testing.T, s *store, messageID uuid.UUID,
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, s.db))
-	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_status")).
+	res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_status")).
 		Where(q.Outbox.MessageID.Eq(messageID)).
 		UpdateSimple(q.Outbox.Status.Value(status))
 	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 }
 
 func deleteByAggregateID(ctx context.Context, t *testing.T, s *store, aggregateID string) {
@@ -134,14 +136,14 @@ func insertPublished(ctx context.Context, t *testing.T, s *store, publishedAt ti
 
 	messageID := insertRow(ctx, t, s, emitParams()).MessageID
 	q := query.Use(driver.Gorm(ctx, s.db))
-	_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_published")).
+	res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_published")).
 		Where(q.Outbox.MessageID.Eq(messageID)).
 		UpdateSimple(q.Outbox.Status.Value(statusPublished), q.Outbox.PublishedAt.Value(publishedAt))
 	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 	return messageID
 }
 
-// remaining は、messageIDs のうち残っている行の message_id を返します。
 func remaining(ctx context.Context, t *testing.T, s *store, messageIDs []uuid.UUID) []uuid.UUID {
 	t.Helper()
 
@@ -481,11 +483,28 @@ func Test_store_ClaimPending(t *testing.T) {
 				assert.Nil(t, msgs)
 			})
 		})
+
+		t.Run("limit が負なら、SQL を送らずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, -1)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				return nil
+			})
+			assert.Empty(t, queries)
+		})
+
+		t.Run("limit が負でも、キャンセル済みコンテキストなら ErrCanceled を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := s.ClaimPending(canceledContext(t), outboxbndry.ChannelHTTP, -1)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
 	})
 }
 
 // Test_store_Insert_withSequence は、採番と outbox 行が 1 つの tx に入り、一緒に確定・取り消しされることを確かめます。
-// savepoint の中で書いた行の xmin は、tx の番号と一致しません。
 //
 //nolint:paralleltest // committed fixture が並列テストの全体空アサートと衝突するため非並列
 func Test_store_Insert_withSequence(t *testing.T) {
@@ -529,6 +548,7 @@ func Test_store_Insert_withSequence(t *testing.T) {
 			if _, err := s.Insert(ctx, orderedEmitParams(streamID, int64(sequence))); err != nil {
 				return err
 			}
+			// savepoint の中で書いた行の xmin は、tx の番号と一致しない。
 			var inTx int
 			require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `SELECT
 				(SELECT count(*) FROM outbox WHERE ordering_key = $1 AND xmin = pg_current_xact_id()::xid)
@@ -1013,8 +1033,10 @@ func Test_store_ReplayDead(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				httpDead := insertRow(ctx, t, s, emitParams())
 				realtimeDead := insertRow(ctx, t, s, orderedEmitParams("stream-replay-all", 1))
-				require.NoError(t, s.MarkDead(ctx, httpDead.ID))
-				require.NoError(t, s.MarkDead(ctx, realtimeDead.ID))
+				for _, row := range []*model.Outbox{httpDead, realtimeDead} {
+					require.NoError(t, s.MarkFailed(ctx, row.ID, "boom", time.Now().Add(time.Hour)))
+					require.NoError(t, s.MarkDead(ctx, row.ID))
+				}
 				published := insertPublished(ctx, t, s, time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC))
 				publishedBefore := readRow(ctx, t, s, published)
 				failed := insertFailed(ctx, t, s)
@@ -1212,6 +1234,24 @@ func Test_store_DeletePublished(t *testing.T) {
 				assert.Zero(t, deleted)
 				assert.Equal(t, ids, remaining(ctx, t, s, ids))
 			})
+		})
+
+		t.Run("limit が負なら、SQL を送らずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			queries := observeStore(t, func(ctx context.Context, s *store) error {
+				_, err := s.DeletePublished(ctx, time.Now(), -1)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				return nil
+			})
+			assert.Empty(t, queries)
+		})
+
+		t.Run("limit が負でも、キャンセル済みコンテキストなら ErrCanceled を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := s.DeletePublished(canceledContext(t), time.Now(), -1)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }

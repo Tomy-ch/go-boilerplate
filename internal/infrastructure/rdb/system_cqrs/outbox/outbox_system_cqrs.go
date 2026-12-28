@@ -306,7 +306,7 @@ func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Cha
 	return count, nil
 }
 
-// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かずに、条件に合う行をすべて対象にします。
+// checkLimit は、負の件数を断ります。GORM は負の件数で LIMIT を省くため、DAO に渡す前に調べます。
 func checkLimit(ctx context.Context, limit int32) error {
 	if limit >= 0 {
 		return nil
