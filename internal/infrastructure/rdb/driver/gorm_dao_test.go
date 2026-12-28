@@ -3,6 +3,7 @@ package driver_test
 import (
 	"context"
 	"crypto/rand"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -35,8 +36,7 @@ const (
 )
 
 const writtenHereSQL = `SELECT count(*) FROM idempotency_keys i JOIN outbox o ON o.aggregate_id = i.idempotency_key
-	WHERE i.idempotency_key = $1 AND i.xmin = o.xmin
-		AND i.xmin::text::bigint = pg_current_xact_id()::text::bigint % 4294967296`
+	WHERE i.idempotency_key = $1 AND i.xmin = o.xmin AND i.xmin = pg_current_xact_id()::xid`
 
 var (
 	errDiscard   = xerrors.New("discard the transaction")
@@ -47,6 +47,15 @@ var (
 type daoEnv struct {
 	db driver.DatabaseDriver
 	m  tx.Manager
+}
+
+type tracedSQLKey struct{}
+
+// sqlMarkingTracer は、QueryRecorder が受け取る ctx に SQL を載せます。接続の初期化の文も、呼び出し元の query_name を引き継ぐためです。
+type sqlMarkingTracer struct{ pgx.QueryTracer }
+
+func (t sqlMarkingTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return t.QueryTracer.TraceQueryStart(context.WithValue(ctx, tracedSQLKey{}, data.SQL), conn, data)
 }
 
 type txIdentity struct {
@@ -267,19 +276,19 @@ func TestGormWithSQLC(t *testing.T) {
 
 			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.SlowQueryWarnThreshold = 0 })
 			recorder := mock_driver.NewMockQueryRecorder(gomock.NewController(t))
-			var named int
+			const sum = "SELECT $1::int + $2::int"
+			var names []string
 			recorder.EXPECT().Observe(gomock.Any(), gomock.Any()).AnyTimes().
-				Do(func(_ context.Context, attrs driver.QueryAttrs) {
-					if attrs.QueryName == "test.sum" {
-						named++
+				Do(func(ctx context.Context, attrs driver.QueryAttrs) {
+					if ctx.Value(tracedSQLKey{}) == sum {
+						names = append(names, attrs.QueryName)
 					}
 				})
 			logger, observed := logging.NewObservedTestLogger(t)
-			env := newDAOEnv(t, driver.NewQueryTracer(config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
-				otelpgx.NewTracer(), recorder, logger, logging.NewTestLogFieldBuilder(t)),
+			env := newDAOEnv(t, sqlMarkingTracer{driver.NewQueryTracer(config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
+				otelpgx.NewTracer(), recorder, logger, logging.NewTestLogFieldBuilder(t))},
 				func(in *config.Loader) { in.DBConnection.MaxConns = 1 })
 
-			const sum = "SELECT $1::int + $2::int"
 			var older, newer, renamed int
 			sumWithBoth := func(ctx context.Context) error {
 				named := driver.WithQueryName(ctx, "test.sum")
@@ -295,7 +304,7 @@ func TestGormWithSQLC(t *testing.T) {
 			require.NoError(t, env.m.Do(context.Background(), sumWithBoth))
 
 			assert.Equal(t, []int{3, 3, 3}, []int{older, newer, renamed})
-			assert.GreaterOrEqual(t, named, 6)
+			assert.Equal(t, slices.Repeat([]string{"test.sum"}, 6), names)
 			var counts []any
 			for _, entry := range observed.FilterMessage("DB query completed").All() {
 				if fields := entry.ContextMap(); fields[logging.RawQueryKey] == sum {

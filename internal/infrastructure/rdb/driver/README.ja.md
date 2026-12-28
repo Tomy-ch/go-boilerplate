@@ -156,10 +156,11 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
 - `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。
 - GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
-  `pgerror.NormalizeError` に渡してください。GORM 自身のロガーは、SQL を引数ごと書き出すので捨てています。これらの文は、pool の
+  `pgerror.NormalizeError` に渡してください。GORM のセッションが出す SQL のログは、引数を含むので捨てています。これらの文は、pool の
   クエリトレーサーがログに残します。
 - これらは既定の設定で、呼び出し側は GORM の API で外せます。次のものは呼ばないでください。`Begin`・`Transaction`・`Commit`・
-  `Rollback`・`SavePoint`・`RollbackTo` は `tx.Manager` の役目です。`Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
+  `Rollback` は、トランザクションの開始と終了を `tx.Manager` が受け持つためです。`SavePoint`・`RollbackTo` は、savepoint を使わないためです。
+  `Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
   できます。
 - 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。

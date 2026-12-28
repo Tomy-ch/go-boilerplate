@@ -157,10 +157,10 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - Call it in every DAO method, and do not keep the result. It is bound to the transaction and the context it was made with.
 - The pool has one `*gorm.DB`, shared by all requests. `Gorm` binds the transaction to a copy.
 - GORM opens no transaction for a write, creates no savepoint, prepares no statement itself, and does not translate errors: pass
-  the error to `pgerror.NormalizeError`. Its own logger is discarded, because it would write the SQL with its arguments; the query
+  the error to `pgerror.NormalizeError`. The SQL log of its session is discarded, because it would hold the arguments; the query
   tracer of the pool logs these statements.
-- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit`, `Rollback`, `SavePoint`
-  and `RollbackTo`, which belong to `tx.Manager`; `Connection` and `DB`, which reach another connection; or `Session`, which can
+- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit` and `Rollback`,
+  because `tx.Manager` starts and ends transactions; `SavePoint` and `RollbackTo`, because no savepoints are used; `Connection` and `DB`, which reach another connection; or `Session`, which can
   override the settings.
 - Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
