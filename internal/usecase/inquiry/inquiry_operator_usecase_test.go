@@ -399,18 +399,19 @@ func Test_usecase_Reply(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "operator", view.AuthorKind)
 			require.NotNil(t, created)
+			assert.Equal(t, domaininquiry.AuthorKindOperator, created.Author().Kind())
 			assert.Equal(t, operatorID, created.Author().SubjectID())
 		})
 
-		t.Run("1つのtxの中で、ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
+		t.Run("認可の後に始めた1つのtxの中で、ロックを取ってから採番し、その後の時刻で更新日時を進める", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			clk := mock_clock.NewMockClock(gomock.NewController(t))
 			u.clock = clk
 			i := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryReply, gomock.Any()).Return(nil)
 			gomock.InOrder(append([]any{
+				d.authz.EXPECT().Authorize(gomock.Not(inTx()), gomock.Any(), authz.ActionInquiryReply, gomock.Any()).Return(nil),
 				d.repo.EXPECT().LockByID(inTx(), i.ID()).Return(i, nil),
 			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindOperator)...)...)
 

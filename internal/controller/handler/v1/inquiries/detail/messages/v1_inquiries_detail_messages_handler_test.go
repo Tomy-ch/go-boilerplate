@@ -131,7 +131,12 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			inquiryID := uuidtestkit.NewTestFromSalt(t, "inquiry")
-			operatorID := uuidtestkit.NewTestFromSalt(t, "admin")
+			authn, err := auth.New("operator-jane", "issuer", []string{"inquiry"}, map[string]any{"role": "admin"})
+			require.NoError(t, err)
+			resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "admin"))
+			require.NoError(t, err)
+			ctx := ctxhelper.WithAuthn(context.Background())
+			require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
 
 			var (
 				captured inquiryuc.ReplyParams
@@ -148,7 +153,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.PostInquiriesDetailMessages(
-				authnContext(t, operatorID),
+				ctx,
 				gen.PostInquiriesDetailMessagesRequestObject{
 					InquiryId: inquiryID.ToPrimitive(),
 					Body:      &gen.InquiryMessagePostRequest{Body: "確認します"},
@@ -159,10 +164,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			_, ok := actual.(gen.PostInquiriesDetailMessages201JSONResponse)
 			assert.True(t, ok)
 			assert.Equal(t, inquiryID, captured.InquiryID)
-			require.NotNil(t, caller)
-			callerID, err := caller.UserID()
-			require.NoError(t, err)
-			assert.Equal(t, operatorID, callerID)
+			assert.Equal(t, resolved, caller)
 			assert.Equal(t, "確認します", captured.Body)
 		})
 	})

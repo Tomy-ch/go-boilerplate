@@ -73,10 +73,9 @@ func (u *usecase) emitDelivery(
 }
 
 // deliveryEmitInput は、feature の event を配送封筒へ直列化し、outbox の登録値にします。
-// 封筒と登録値で種別・stream・位置が食い違わないよう、登録値は e から導きます（翻訳をこの package が
-// 担う理由は docs/spec/usecase/inquiry.md Notes「realtime adapter の置き場所」）。
+// 翻訳をこの package が担う理由は docs/spec/usecase/inquiry.md Notes「realtime adapter の置き場所」です。
 //
-// EventID は空のままにします。値は outbox が採番する message_id と同じでなければならず、
+// e の EventID は空で渡します。値は outbox が採番する message_id と同じでなければならず、
 // それが決まるのは Emit の後だからです。publish 側が message_id で埋めてから検証します。
 func deliveryEmitInput(inquiryID string, e rt.DeliveryEvent) (ucoutbox.EmitInput, error) {
 	envelope, err := json.Marshal(e)

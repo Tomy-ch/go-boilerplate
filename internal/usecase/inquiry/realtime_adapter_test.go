@@ -144,6 +144,7 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			assert.Equal(t, feedStreamID, feed.StreamID)
 			assert.Equal(t, event.TypeThreadUpdated, feed.Type)
 			assert.Equal(t, event.SchemaVersionThreadUpdated, feed.SchemaVersion)
+			assert.Empty(t, feed.EventID)
 			// feed の位置は会話 stream とは別に採番される。取り違えると一覧の再開位置がずれる。
 			assert.Equal(t, rt.Sequence(9), feed.Sequence)
 			require.False(t, m.CreatedAt().Equal(i.UpdatedAt()))
