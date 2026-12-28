@@ -1609,6 +1609,7 @@ paths:
           description: 換算元の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: USD
         - name: quote
           in: query
@@ -1616,6 +1617,7 @@ paths:
           description: 換算先の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: JPY
         - name: original
           in: query
@@ -3174,6 +3176,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-07-01T00:00:00+09:00'
     OrderedBeforeParam:
       name: orderedBefore
@@ -3187,6 +3190,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-08-01T00:00:00+09:00'
     PurchaseGroupByParam:
       name: groupBy
@@ -3402,6 +3406,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f
     ShippableLimitParam:
       name: limit
@@ -3507,6 +3512,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: 0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60
   securitySchemes:
     BffServiceAuth:

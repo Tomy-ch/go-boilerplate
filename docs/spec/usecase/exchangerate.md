@@ -135,8 +135,8 @@ infra 層に置き、DI で生の gateway を包む。usecase・domain はキャ
   鮮度を自分で判断できるようにしている。
 - **エラーはキャッシュしない。** 取得に失敗した場合は次のリクエストで再び配信元を叩くので、一過性の障害が
   キャッシュを汚染しない。
-- キャッシュ件数は `maxCacheEntries = 512` で上限を設ける。未認証エンドポイントで `base` / `quote` が
-  自由入力であるため、無制限の map はメモリ枯渇の攻撃面になる。上限到達時は期限切れを掃除し、それでも
+- キャッシュ件数は `maxCacheEntries = 512` で上限を設ける。未認証エンドポイントで `base` / `quote` を
+  呼び出し元が自由に選べる（長さの上限は 3 文字）ため、無制限の map はメモリ枯渇の攻撃面になる。上限到達時は期限切れを掃除し、それでも
   埋まっている場合は保存を諦める（取得したレート自体は呼び出し元へ返す）。
 - キャッシュキーは `base` / `quote` の struct であって文字列連結ではない。区切り文字が値に混入したときに
   別ペアと衝突し得るため。
@@ -149,10 +149,10 @@ infra 層に置き、DI で生の gateway を包む。usecase・domain はキャ
 operation: GetExchangeRates       # GET /v1/exchange-rates（security: [] = 未認証）
 query:
   - name: base
-    type: string
+    type: string                  # maxLength 3
     required: true
   - name: quote
-    type: string
+    type: string                  # maxLength 3
     required: true
   - name: original
     type: string                  # 十進文字列。pattern ^\d{1,20}(\.\d{1,18})?$ / maxLength 40
