@@ -60,6 +60,18 @@ func Test_store_AppendedThrough(t *testing.T) {
 			assert.Equal(t, realtime.Sequence(4), got)
 		})
 
+		t.Run("event が消えた後も、追記済みの位置を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.Append(t.Context(), event("s", 1, "evt-1")))
+			require.NoError(t, s.deleteEventForTest(t.Context(), "s", 1))
+
+			got, err := s.AppendedThrough(t.Context(), "s")
+			require.NoError(t, err)
+			assert.Equal(t, realtime.Sequence(1), got)
+		})
+
 		t.Run("stream ごとに独立している", func(t *testing.T) {
 			t.Parallel()
 

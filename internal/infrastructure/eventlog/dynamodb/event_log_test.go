@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -88,6 +90,25 @@ func Test_store_Append(t *testing.T) {
 			res, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
 			require.NoError(t, err)
 			assert.Len(t, res.Events, 1)
+		})
+
+		t.Run("event だけが保存され位置が進んでいない状態からの再 append で、位置が進む", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			e := event("s", 1, "evt-1")
+			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: toItem(e)})
+			require.NoError(t, err)
+
+			before, err := s.AppendedThrough(t.Context(), "s")
+			require.NoError(t, err)
+			require.Equal(t, realtime.Sequence(0), before)
+
+			require.NoError(t, s.Append(t.Context(), e))
+
+			after, err := s.AppendedThrough(t.Context(), "s")
+			require.NoError(t, err)
+			assert.Equal(t, realtime.Sequence(1), after)
 		})
 	})
 
