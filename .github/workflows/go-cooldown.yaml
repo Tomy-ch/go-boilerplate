@@ -23,6 +23,7 @@ on:
     paths:
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/lib/cooldown/**'
       - 'scripts/toolchain/go-cooldown/**'
       - '.github/go-cooldown-bypass.toml'
       - '.github/workflows/go-cooldown.yaml'
