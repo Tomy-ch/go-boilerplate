@@ -37,6 +37,7 @@
   ".makefiles/app/job.mk": 3,
   ".makefiles/app/worker.mk": 2,
   ".makefiles/github/operation/setup-repository.mk": 11,
+  ".makefiles/go/dao-typecheck.mk": 3,
   ".makefiles/markdown/lint.mk": 7,
   ".makefiles/setup/tools.mk": 6,
   "AGENTS.md": 4,
