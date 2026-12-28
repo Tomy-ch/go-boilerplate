@@ -240,7 +240,7 @@ close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表
 | --- | --- |
 | connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / admission / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
 | replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms`（読み取りを始める時に未読だった通知の一群ごとに、最初の通知を受けた時 → その中で最大の位置までを送出バッファに読み込んだ時。読み取りが届かなかった一群は、届いた読み取りが記録する。初回 replay は記録しない） |
-| delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`） |
+| delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`）、`revocation_check.executions`（`result`。開いている接続を失効の記録と照合した 1 回ごと。1 件でも記録を読めなければ `error`） |
 | cleanup | `lease.heartbeat_failures`、`cleanup.executions`（`result`）、`cleanup.instances`（`outcome`） |
 | outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0058]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
 
@@ -278,9 +278,11 @@ trace: command → outbox → relay → EventLog は outbox header を通じて 
 | **EventLog lag**（outbox `created_at` → append） | relay が遅れている。クライアントには commit 済みの変更が遅れて見え、relay が追いつくまで gap が広がり続ける。 | relay が動いているか（`outbox-relay --channel=realtime`）、DynamoDB が append を受け付けているかを確認する。死んだ relay は error ではなく lag として現れる。 |
 | **delivery latency**（`occurredAt` → SSE write） | EventLog lag が横ばいのまま上昇しているなら、ボトルネックは relay ではなく stream 側にある: replay の飽和、slow client、または instance が capacity 上限に達している、のいずれか。 | scale する前に replay の並行数の飽和と rejected connection 数を比較する。slow client の問題は instance を増やしても直らない。 |
 | **rejected connection**（capacity） | instance が `REALTIME_MAX_CONNECTIONS` に達している。クライアントは `503` で追い返され、どれだけ強く retry するかは edge の reconnect policy が決める。 | instance を追加するか、process に memory と file descriptor の余裕があれば instance あたりの上限を引き上げる（§3.3）。 |
+| **失効の照合の失敗** | 取りこぼした失効を拾う照合が、記録を読み切れなかった。通常は、失敗した試行が終わって `ErrorBackoff`（既定 5 秒）の後に、残りをやり直す。成功するまで、失効の通知が失われた接続は、最長で接続の最長時間まで開いたままになり得る。readiness には出ない。 | ログ `failed to check open connections against revocation records` のエラーを読み、StreamTicket の表に届くか、制限に掛かっていないか、serve に読む権限があるか、記録の形式が正しいかを確かめる。期限切れなら、読み取りが遅い。 |
 | **heartbeat 失敗 / expired instance** | lease が更新されていない。死んだ instance は queue と subscription を残したままになり、費用がかかるうえ誰も読まない message を受信し続ける。 | orphan-cleanup job が scheduled され成功しているか確認する。cleanup の実行が無いまま expired 件数が増えているなら、job が動いていないということである。 |
 | **cleanup 失敗** | job は動いているが回収できていない。多くは IAM が原因: `<prefix>-*` への `sns:ListSubscriptionsByTopic` と `sqs:GetQueueUrl` が要り、拒否は「既に無い」と区別が付かない。 | ロジックより先に job の permission を確認する——これは上の IAM の一覧がまさに防ごうとしている失敗である。 |
-| **append 失敗 / recovery 失敗** | EventLog 自体が書き込みを拒否している: throttling か、table がコードの想定と一致しなくなっている。 | DynamoDB の capacity と、table の key schema・TTL が initializer が作るものと一致しているかを確認する。 |
+| **作り直しの失敗** | キューが消えた後、instance が受信先（lease・キュー・購読）を作り直せなかった。成功するまで、その instance には wakeup も失効の通知も届かない。 | ログ `failed to reprovision the realtime receiving end` のエラーを読み、InstanceLease の表に書けるか、serve に上の一覧の SQS と SNS の権限があるかを確かめる。 |
+| **append 失敗** | EventLog 自体が書き込みを拒否している: throttling か、table がコードの想定と一致しなくなっている。 | DynamoDB の capacity と、table の key schema・TTL が initializer が作るものと一致しているかを確認する。 |
 
 DLQ が溜まっていくことはこの一覧に含めていない。それは正しさの signal ではないからである: wakeup を 1 つ失っても定期 catch-up が拾う。replay しなければならない配送としてではなく、fan-out の健全性についての証拠として扱う。
 
