@@ -10,6 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	missingStringBound  = "文字列に maxLength か enum が無い"
+	missingIntegerBound = "整数に maximum か、int32・int64 の format が無い"
+	missingArrayBound   = "配列に maxItems が無い"
+	unsupportedForm     = "使えない形（type は string・integer・boolean と、その配列だけ。合成と content は使わない）"
+)
+
 // TestOpenAPIParameterBounds は、全 operation のパラメータが、値の大きさの上限を宣言していることを機械検証する。
 // リクエストの本文は、全体の大きさの上限が別にあるため対象にしない。
 func TestOpenAPIParameterBounds(t *testing.T) {
@@ -242,13 +249,6 @@ func Test_missingBound(t *testing.T) {
 		})
 	})
 }
-
-const (
-	missingStringBound  = "文字列に maxLength か enum が無い"
-	missingIntegerBound = "整数に maximum か、int32・int64 の format が無い"
-	missingArrayBound   = "配列に maxItems が無い"
-	unsupportedForm     = "使えない形（type は string・integer・boolean と、その配列だけ。合成と content は使わない）"
-)
 
 func schemaOf(typ string) *openapi3.Schema {
 	return &openapi3.Schema{Type: &openapi3.Types{typ}}
