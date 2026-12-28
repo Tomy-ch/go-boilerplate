@@ -116,6 +116,23 @@ includes the ones the test itself sends. Use it to check which statements a meth
 connections, so begin transactions with `driver.NewTransactionManager` on the returned driver. When statements run at the
 same time, `observe` is called from several goroutines: synchronize it, and do not rely on the order.
 
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+For a test that must commit. `NewIsolatedSchema` creates a schema with empty copies of the listed `public` tables and drops
+it when the test ends, so committed rows never reach the shared tables. `Open` returns a `DatabaseDriver` with its own
+connections that see only that schema; call it again for a separate connection that checks the committed rows.
+
+- Constraints keep their names. Foreign keys are copied only between the listed tables, so a reference to a table outside the
+  list is not checked. Triggers are not copied.
+- `observe` gets every statement, `BEGIN`, `COMMIT` and `ROLLBACK` included, with the PID of the connection that ran it. Use the
+  PID to check that a statement did not leave its transaction. The rules for `observe` and `edits` in `NewObservedTestDB` apply.
+- Begin transactions with `driver.NewTransactionManager` on the returned driver. Use `WithinTx` whenever a rollback is enough.
+
 ## Transaction Execution
 
 ### TransactionRunner

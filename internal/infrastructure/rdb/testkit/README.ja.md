@@ -116,6 +116,24 @@ func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(
 `driver.NewTransactionManager` を使って始めてください。文を並行して実行すると、`observe` は複数の goroutine から
 呼ばれます。受け取る側で同期し、順序には頼らないでください。
 
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+commit が要る試験のためのものです。`NewIsolatedSchema` は、渡した `public` の表の空の複製を持つスキーマを作り、試験が終わると
+消します。commit した行は、共有の表に届きません。`Open` は、そのスキーマだけが見える専用の接続を持つ `DatabaseDriver` を
+返します。もう一度呼ぶと、確定した行を確かめるための別の接続になります。
+
+- 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
+  トリガーは複製しません。
+- `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含むすべての文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
+  外へ出ていないことを、PID で確かめられます。`observe` と `edits` の決まりは、`NewObservedTestDB` と同じです。
+- トランザクションは、返された driver に `driver.NewTransactionManager` を使って始めてください。取り消してよい試験では、
+  `WithinTx` を使ってください。
+
 ## トランザクション実行
 
 ### TransactionRunner
