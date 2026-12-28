@@ -81,6 +81,17 @@ func Test_repository_FindByName(t *testing.T) {
 				assert.Nil(t, actual)
 			})
 		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindByName(ctx, "東京都")
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
+		})
 	})
 }
 
@@ -138,6 +149,19 @@ func Test_repository_FindByID(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 				assert.Nil(t, actual)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+
+			actual, err := repo.FindByID(ctx, tokyoID)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
 		})
 	})
 }

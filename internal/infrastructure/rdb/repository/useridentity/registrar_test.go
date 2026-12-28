@@ -11,6 +11,7 @@ import (
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -152,7 +153,11 @@ func Test_registrar_Register(t *testing.T) {
 					newUserID)
 				require.NoError(t, err)
 				require.Equal(t, int64(1), tag.RowsAffected())
-				require.ErrorIs(t, reg.Register(ctx, newUserID, issuer, subject), apperror.ErrConflict)
+				err = reg.Register(ctx, newUserID, issuer, subject)
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				require.Equal(t, "user_identities_issuer_subject_unique", pgErr.ConstraintName)
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_registration")
 				require.NoError(t, err)
 

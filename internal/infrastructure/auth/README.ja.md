@@ -95,7 +95,7 @@ IdP 固有の方言（Cognito `token_use`、Azure AD `scp`、opaque token、EC �
 - `identity` — substrate 既定（`passthrough`）。内部 UserID を未解決のまま通す。ユーザーストアが無い場合に配線される。実装するのは resolver だけで、ユーザーストアが無ければ登録する先も引く先も無い。
 - `../rdb/repository/useridentity` — `user_identities` テーブルを読み（`resolver.go`、逆引きの `SubjectFinder` は `subject_finder.go`）、書く（`registrar.go`）（サンプル。user サンプルと同梱削除され、削除後は DI が `identity` にフォールバックする）。 <!-- sample-api:line -->
 
-呼び出し側が違うので、配線する場所も違います。resolver を使うのは認証 middleware だけなので、サーバー専用の `core.AuthnModule` が提供します。registrar と subject finder は usecase が使うので、`InfrastructureModule` の下の `identityModule()` が提供し、その usecase を組み立てるすべてのアプリケーションから届きます。 <!-- sample-api:line -->
+呼び出し側が違うので、配線する場所も違います。resolver を使うのは、認証 middleware と、登録状態を照会する usecase です。どちらも必要なのはサーバーだけなので、サーバー専用の `core.AuthnModule` が提供します。registrar と subject finder は usecase が使うので、`InfrastructureModule` の下の `identityModule()` が提供し、その usecase を組み立てるすべてのアプリケーションから届きます。 <!-- sample-api:line -->
 
 ## DI への登録
 
