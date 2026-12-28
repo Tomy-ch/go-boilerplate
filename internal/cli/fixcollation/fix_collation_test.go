@@ -2,6 +2,7 @@ package fixcollation
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"go-boilerplate/internal/logging"
@@ -64,6 +65,12 @@ func Test_validateDatabaseName(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateDatabaseName("wt1_prod"), errInvalidDatabaseName)
 		})
+		t.Run("エラーの表示に入力したDB名を含まない", func(t *testing.T) {
+			t.Parallel()
+			err := validateDatabaseName("rejected-input")
+			require.ErrorIs(t, err, errInvalidDatabaseName)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
+		})
 		t.Run("SQLを差し込む形のDB名は不許可", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateDatabaseName("local; DROP DATABASE test"), errInvalidDatabaseName)
@@ -106,6 +113,7 @@ func Test_withDatabase(t *testing.T) {
 
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, errInvalidDSN)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "user@localhost")
 		})
 	})
 }

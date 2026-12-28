@@ -46,6 +46,16 @@ var (
 		errInvalidConfig,
 		"failed to load env file",
 	)
+	// ErrFailedToParseEnvFile は、埋め込み env ファイルの内容を解釈できないことを示すエラーです。
+	ErrFailedToParseEnvFile = xerrors.Wrap(
+		errInvalidConfig,
+		"failed to parse the embedded env file",
+	)
+	// ErrInvalidTimeZone は、OS_TZ が IANA タイムゾーン名でないことを示すエラーです。
+	ErrInvalidTimeZone = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid time zone, OS_TZ must be an IANA time zone name",
+	)
 	// ErrFailedToParseConfig は、環境変数のパースに失敗したことを示すエラーです。
 	ErrFailedToParseConfig = xerrors.Wrap(
 		errInvalidConfig,
