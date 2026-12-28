@@ -35,7 +35,10 @@ type errReader struct{}
 type stallingBodyTransport struct{ onRead func() }
 
 // unexpectedResponseTransport は、想定外の応答を返し、要求・本文の読み取り・Close の回数を数えます。
-type unexpectedResponseTransport struct{ requests, reads, closes atomic.Int32 }
+type unexpectedResponseTransport struct {
+	status                  int
+	requests, reads, closes atomic.Int32
+}
 
 type unexpectedBody struct{ transport *unexpectedResponseTransport }
 
@@ -56,7 +59,7 @@ func (rt stallingBodyTransport) RoundTrip(req *http.Request) (*http.Response, er
 func (rt *unexpectedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	rt.requests.Add(1)
 	return &http.Response{
-		StatusCode: statusSuccessMin - 1,
+		StatusCode: rt.status,
 		Body:       unexpectedBody{transport: rt},
 		Request:    req,
 	}, nil
@@ -544,19 +547,21 @@ func Test_client_attempt(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				profile := DefaultProfile()
-				start := time.Now()
-				transport := &unexpectedResponseTransport{}
 				c := newTestClient(t)
-				c.httpClient.Transport = transport
+				for status := range statusSuccessMin {
+					start := time.Now()
+					transport := &unexpectedResponseTransport{status: status}
+					c.httpClient.Transport = transport
 
-				resp, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
+					resp, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
 
-				require.ErrorIs(t, err, apperror.ErrUnavailable)
-				assert.Nil(t, resp)
-				assert.Equal(t, attemptFailed, outcome)
-				assert.LessOrEqual(t, time.Since(start), profile.PerAttemptTimeout)
-				assert.Zero(t, transport.reads.Load())
-				assert.Equal(t, int32(1), transport.closes.Load())
+					require.ErrorIs(t, err, apperror.ErrUnavailable)
+					require.Nil(t, resp)
+					require.Equal(t, attemptFailed, outcome)
+					require.LessOrEqual(t, time.Since(start), profile.PerAttemptTimeout)
+					require.Zero(t, transport.reads.Load())
+					require.Equal(t, int32(1), transport.closes.Load())
+				}
 			})
 		})
 
@@ -922,33 +927,49 @@ func Test_client_doWithRetry(t *testing.T) {
 			assert.Equal(t, int32(1), hits.Load())
 		})
 
-		t.Run("想定外の応答は再試行し、試行ごとに breaker の失敗に数える", func(t *testing.T) {
+		t.Run("想定外の応答は再試行し、通信の失敗として breaker と計測に入る", func(t *testing.T) {
 			t.Parallel()
 
-			transport := &unexpectedResponseTransport{}
-			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), retryingProfile())
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c, rec, _, _ := newRetryClient(t, clk, clk, retryingProfile())
+			transport := &unexpectedResponseTransport{status: statusSuccessMin - 1}
 			c.httpClient.Transport = transport
 
-			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, "http://downstream.test"))
+			synctest.Test(t, func(t *testing.T) {
+				_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, "http://downstream.test"))
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+			})
 
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, int32(3), transport.requests.Load())
 			assert.Equal(t, int32(3), transport.closes.Load())
-			assert.Equal(t, []bool{true, true, true}, br.window.failed)
+			assert.Equal(t, []bool{true, true, true}, c.breakers.get(breakerDS, retryingProfile().Breaker).window.failed)
+			assert.InDelta(t, initialTokens-2*retryBudgetRetryCost, c.budget.tokens[breakerDS], 1e-9)
+			rendered := rec.Render(t)
+			assert.Regexp(t, ` httpclient\.retries .*\n  \{downstream=STRING:"breaker"\} value=2\n(?:\S|$)`, rendered)
+			assert.Regexp(t, ` httpclient\.errors .*\n  \{downstream=STRING:"breaker" reason=STRING:"transport"\} value=1\n(?:\S|$)`, rendered)
+			assert.NotContains(t, rendered, "httpclient.requests")
 		})
 
 		t.Run("再試行できない要求は、想定外の応答でも送り直さない", func(t *testing.T) {
 			t.Parallel()
 
-			transport := &unexpectedResponseTransport{}
-			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), retryingProfile())
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c, rec, _, _ := newRetryClient(t, clk, clk, retryingProfile())
+			transport := &unexpectedResponseTransport{status: statusSuccessMin - 1}
 			c.httpClient.Transport = transport
 
-			_, err := c.Do(context.Background(), NewRequest(MethodPost(), breakerDS, "http://downstream.test"))
+			synctest.Test(t, func(t *testing.T) {
+				_, err := c.Do(context.Background(), NewRequest(MethodPost(), breakerDS, "http://downstream.test"))
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+			})
 
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, int32(1), transport.requests.Load())
-			assert.Equal(t, []bool{true}, br.window.failed)
+			assert.Equal(t, int32(1), transport.closes.Load())
+			assert.Equal(t, []bool{true}, c.breakers.get(breakerDS, retryingProfile().Breaker).window.failed)
+			assertNoRetryCounted(t, c, rec)
+			rendered := rec.Render(t)
+			assert.Regexp(t, ` httpclient\.errors .*\n  \{downstream=STRING:"breaker" reason=STRING:"transport"\} value=1\n(?:\S|$)`, rendered)
+			assert.NotContains(t, rendered, "httpclient.requests")
 		})
 
 		t.Run("PerAttemptTimeout の超過は breaker の失敗に数える", func(t *testing.T) {
