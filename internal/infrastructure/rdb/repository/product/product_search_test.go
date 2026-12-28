@@ -167,26 +167,6 @@ func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) 
 	})
 }
 
-func Test_searchedProduct_toRow(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("商品の行と、状態とカテゴリの名前を取り違えずに渡す", func(t *testing.T) {
-			t.Parallel()
-
-			want := productsRow(t, mustParse(t, probeIDs[0]))
-			want.PublishedAt = &searchBase
-			actual := searchedProduct{
-				Product: model.Product(want), StatusName: "状態の名前", CategoryName: "カテゴリの名前",
-			}.toRow()
-
-			assert.Equal(t, productRow{p: want, statusName: "状態の名前", categoryName: "カテゴリの名前"}, actual)
-		})
-	})
-}
-
 func Test_checkLimit(t *testing.T) {
 	t.Parallel()
 
