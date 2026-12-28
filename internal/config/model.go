@@ -259,10 +259,10 @@ func (d DatabaseConfig) PingTimeout() time.Duration { return d.env.PingTimeout }
 // 0以下の値の場合、スロークエリ警告は無効になります。
 func (d DatabaseConfig) SlowQueryWarnThreshold() time.Duration { return d.env.SlowQueryWarnThreshold }
 
-// StatementTimeout は、SQL 文の実行時間上限を返します（0 以下で無効）。ctx を無視する runaway query の backstop。
+// StatementTimeout は、SQL 文の実行時間上限を返します（0 なら DB かロールの既定に従う）。ctx を無視する runaway query の backstop。
 func (d DatabaseConfig) StatementTimeout() time.Duration { return d.env.StatementTimeout }
 
-// LockTimeout は、ロック獲得待ちの上限を返します（0 以下で無効）。長時間ロック待ちの backstop。
+// LockTimeout は、ロック獲得待ちの上限を返します（0 なら DB かロールの既定に従う）。長時間ロック待ちの backstop。
 func (d DatabaseConfig) LockTimeout() time.Duration { return d.env.LockTimeout }
 
 // TxMaxRetries は、トランザクションのリトライ最大試行回数を返します。
