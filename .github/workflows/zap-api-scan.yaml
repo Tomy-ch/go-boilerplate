@@ -664,20 +664,22 @@ jobs:
           cat server.log || true
           docker logs mock-auth-server || true
 
-      # README.md § Notes says how to read the result and re-run. The log itself is not printed.
       - name: Check whether goaws crashed
         if: failure()
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GOAWS_CONTAINER: ${{ job.services.goaws.id }}
         run: |
-          log="${RUNNER_TEMP}/goaws.log"
-          if ! docker logs "${GOAWS_CONTAINER}" > "${log}" 2>&1; then
+          set +e
+          docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -aq '^fatal error: concurrent map'
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
             echo "The goaws log could not be read, so whether goaws crashed is unknown."
-          elif grep -aq '^fatal error: concurrent map' "${log}"; then
-            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race. Re-run the failed jobs (.github/workflows/README.md, Notes)."
           else
-            echo "goaws did not stop on a data race."
+            echo "The goaws log shows no data race crash."
           fi
 
   # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
