@@ -310,5 +310,8 @@ func Test_newDBSlotAcquireCommand(t *testing.T) { //nolint:paralleltest // t.Set
 func writeStubGit(t *testing.T, bin string) {
 	t.Helper()
 
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '.git\\n.git\\n'\n"), 0o700)) //nolint:gosec // 起動するスタブなので実行権限が要る
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '.git\\n.git\\n'\n"), 0o700),
+	) //nolint:gosec // 起動するスタブなので実行権限が要る
 }

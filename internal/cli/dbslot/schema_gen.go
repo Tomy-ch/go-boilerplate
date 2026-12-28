@@ -33,6 +33,9 @@ var (
 	errSchemaGenDBChanged = xerrors.New("the schema-generation database changed while waiting for the lock; run the same command again")
 	// errSchemaGenRunning は、スロットを替えると巻き込む生成が動いている場合のエラーです。
 	errSchemaGenRunning = xerrors.New("a schema generation is running; wait for it to finish, then run the same command again")
+	// errSchemaGenNested は、ロックを持って動くコマンドの中から、同じロックをもう一度取ろうとした場合のエラーです。
+	// 待つと、外側の終わりを待つ内側と、内側の終わりを待つ外側が、どちらも進まなくなります。
+	errSchemaGenNested = xerrors.New("the schema-generation lock is already held by this command; call the *-locked target instead")
 	// errSchemaGenLockMissing は、生成用データベースのロックを持たずに呼ばれた場合のエラーです。
 	errSchemaGenLockMissing = xerrors.New("the schema-generation lock is not held; run the public make target instead")
 
@@ -161,6 +164,10 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 		return err
 	}
 
+	if g.RequireLock(name, os.Getenv(SchemaGenLockEnv)) == nil {
+		return xerrors.Wrap(errSchemaGenNested, name)
+	}
+
 	lock, err := g.locks.Lock(name, func() {
 		_, _ = fmt.Fprintf(g.logw, "[db-slot] waiting for another schema generation to finish (%s)\n", name)
 	})
@@ -191,14 +198,15 @@ func (g *SchemaGen) Run(ctx context.Context, command []string) error {
 }
 
 // SwitchSlot は、スロットを取る switchSlot を実行します。
-// スロットを持たない主 checkout では、その間、既定の生成用データベースのロックを持ちます。動いている生成があれば、
-// switchSlot を呼ばずにエラーを返します。スロットを取ると使うデータベースが替わり、同じ checkout で 2 つ目を始められるためです。
+// 主 checkout では、その間、既定の生成用データベースのロックを持ちます。動いている生成があれば、switchSlot を
+// 呼ばずにエラーを返します。スロットを取ると使うデータベースが替わり、同じ checkout で 2 つ目を始められるためです。
+// スロットを持っていても同じにします。確かめた直後に解放されると、既定のデータベースの生成が始まるためです。
 func (g *SchemaGen) SwitchSlot(ctx context.Context, switchSlot func(context.Context) error) error {
-	usesDefault, err := g.usesDefaultDB(ctx)
+	gitCtx, err := g.resolver.inspectGit(ctx)
 	if err != nil {
 		return err
 	}
-	if !usesDefault {
+	if gitCtx == GitLinkedWorktree || gitCtx == GitUnavailable {
 		return switchSlot(ctx)
 	}
 
@@ -253,21 +261,6 @@ func (g *SchemaGen) ownedDB(ctx context.Context) (string, error) {
 	}
 
 	return values.SchemaGenDB, nil
-}
-
-// usesDefaultDB は、この checkout がスロットを持たず、既定の生成用データベースを使うかを返します。
-// スロットを保持しているか読み取れなければ、取り直しで直せるよう、保持していないものとして扱います。
-func (g *SchemaGen) usesDefaultDB(ctx context.Context) (bool, error) {
-	gitCtx, err := g.resolver.inspectGit(ctx)
-	if err != nil {
-		return false, err
-	}
-	if gitCtx == GitLinkedWorktree || gitCtx == GitUnavailable {
-		return false, nil
-	}
-	_, held, err := g.resolver.heldSlot()
-
-	return err != nil || !held, nil
 }
 
 // tryFlock は、f のロックを待たずに取ります。ほかが持っていれば EWOULDBLOCK を返します。

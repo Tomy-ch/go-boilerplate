@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,6 +104,11 @@ func requireLocked(t *testing.T, locks *SchemaGenLocks, name string) {
 	require.False(t, ok)
 }
 
+// releaseLater は、少し後に holder のロックを放します。待たずに取ろうとする実装なら、放される前に失敗します。
+func releaseLater(holder *os.File) {
+	time.AfterFunc(50*time.Millisecond, func() { _ = holder.Close() })
+}
+
 // envValue は、env の中の key の値を返します。key がちょうど 1 つでなければ失敗させます。
 func envValue(t *testing.T, env []string, key string) string {
 	t.Helper()
@@ -193,7 +199,7 @@ func TestSchemaGenLocks_Lock(t *testing.T) {
 			f, err := locks.Lock("gen_schema", func() {
 				waited++
 				requireLocked(t, locks, "gen_schema")
-				assert.NoError(t, holder.Close())
+				releaseLater(holder)
 			})
 			require.NoError(t, err)
 			defer func() { _ = f.Close() }()
@@ -446,8 +452,9 @@ func TestSchemaGen_Run(t *testing.T) {
 			logw := writerFunc(func(p []byte) (int, error) {
 				assert.Contains(t, string(p), "waiting for another schema generation to finish (gen_schema)")
 				order = append(order, "waiting")
+				releaseLater(holder)
 
-				return len(p), holder.Close()
+				return len(p), nil
 			})
 			gen := NewSchemaGen(resolver, locks, func(string, []string, []string) error {
 				order = append(order, "started")
@@ -511,6 +518,19 @@ func TestSchemaGen_Run(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ロックを持つコマンドの中からもう一度呼べば、待たずに断る", func(t *testing.T) {
+			t.Parallel()
+
+			self, err := os.Executable()
+			require.NoError(t, err)
+
+			output, err := lockedCommand(t, t.TempDir(), self, "sh", "-c", "echo started").CombinedOutput()
+
+			require.Error(t, err)
+			assert.Contains(t, string(output), errSchemaGenNested.Error())
+			assert.NotContains(t, string(output), "started")
+		})
 
 		t.Run("見つからないコマンドのためにロックを取らない", func(t *testing.T) {
 			t.Parallel()
@@ -590,7 +610,7 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("スロットを持たない主 checkout では、切り替えが終わるまで既定の生成を始めさせない", func(t *testing.T) {
+		t.Run("主 checkout では、切り替えが終わるまで既定の生成を始めさせない", func(t *testing.T) {
 			t.Parallel()
 
 			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirs: mainCheckoutDirs})
@@ -606,6 +626,18 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 
 			assert.True(t, switched)
 			holdLock(t, locks, "gen_schema")
+		})
+
+		t.Run("git の無い環境では、既定の生成のロックを取らずに切り替える", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
+			locks := NewSchemaGenLocks(t.TempDir())
+			holdLock(t, locks, "gen_schema")
+
+			err := NewSchemaGen(resolver, locks, nil, io.Discard).SwitchSlot(t.Context(), func(context.Context) error { return errBoom })
+
+			require.ErrorIs(t, err, errBoom)
 		})
 
 		t.Run("リンク worktree は、主 checkout の生成を待たずに切り替える", func(t *testing.T) {
@@ -640,6 +672,38 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 			require.ErrorIs(t, err, errSchemaGenRunning)
 		})
 
+		t.Run("スロットを持つ主 checkout でも、既定の生成が動いていれば切り替えない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			resolver, _ := newResolver(t, root, probeStub{dirs: mainCheckoutDirs})
+			locks := NewSchemaGenLocks(t.TempDir())
+			holdLock(t, locks, "gen_schema")
+
+			err := NewSchemaGen(resolver, locks, nil, io.Discard).SwitchSlot(t.Context(), func(context.Context) error {
+				t.Error("生成の途中で切り替えた")
+
+				return nil
+			})
+
+			require.ErrorIs(t, err, errSchemaGenRunning)
+		})
+
+		t.Run("git の構成を読み取れなければ、切り替えない", func(t *testing.T) {
+			t.Parallel()
+
+			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirsErr: errGitFailed, hasGitEntry: true})
+
+			err := NewSchemaGen(resolver, nil, nil, io.Discard).SwitchSlot(t.Context(), func(context.Context) error {
+				t.Error("確かめられないまま切り替えた")
+
+				return nil
+			})
+
+			require.ErrorIs(t, err, errGitLayoutUnreadable)
+		})
+
 		t.Run("ロックを確かめられなければ、切り替えない", func(t *testing.T) {
 			t.Parallel()
 
@@ -654,66 +718,6 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 			})
 
 			require.ErrorContains(t, err, "failed to open the schema-generation lock")
-		})
-	})
-}
-
-func TestSchemaGen_usesDefaultDB(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("スロットを持つ主 checkout は使わない", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeSlot(t, root, slotFileContent)
-			resolver, _ := newResolver(t, root, probeStub{dirs: mainCheckoutDirs})
-
-			uses, err := NewSchemaGen(resolver, nil, nil, io.Discard).usesDefaultDB(t.Context())
-
-			require.NoError(t, err)
-			assert.False(t, uses)
-		})
-
-		t.Run("主 checkout のリースを読み取れなければ、使うものとして扱う", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeSlot(t, root, slotFileContent)
-			resolver, _ := newResolverWithLease(t, root, probeStub{dirs: mainCheckoutDirs},
-				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
-
-			uses, err := NewSchemaGen(resolver, nil, nil, io.Discard).usesDefaultDB(t.Context())
-
-			require.NoError(t, err)
-			assert.True(t, uses)
-		})
-
-		t.Run("git の無い環境は使わない", func(t *testing.T) {
-			t.Parallel()
-
-			resolver, _ := newResolver(t, t.TempDir(), probeStub{lookErr: errGitFailed})
-
-			uses, err := NewSchemaGen(resolver, nil, nil, io.Discard).usesDefaultDB(t.Context())
-
-			require.NoError(t, err)
-			assert.False(t, uses)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("git の構成を読み取れなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			resolver, _ := newResolver(t, t.TempDir(), probeStub{dirsErr: errGitFailed, hasGitEntry: true})
-
-			_, err := NewSchemaGen(resolver, nil, nil, io.Discard).usesDefaultDB(t.Context())
-
-			require.ErrorIs(t, err, errGitLayoutUnreadable)
 		})
 	})
 }
