@@ -1,0 +1,25 @@
+// Package daoexpr は、GORM Gen の DAO に無い PostgreSQL の条件を、列と値の型を決めた関数で提供します。
+package daoexpr
+
+import (
+	"database/sql/driver"
+
+	"gorm.io/gen/field"
+)
+
+const ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
+
+// array は、並びを要素ごとに開かず、1 つの引数として渡します。
+type array[T any] []T
+
+// Value は、並びをそのまま返します。database/sql の値の型ではないので、pgx の接続でだけ使えます。
+func (a array[T]) Value() (driver.Value, error) {
+	return []T(a), nil
+}
+
+// ILikeAny は、column が patterns のどれかに、大文字と小文字を区別せずに一致する条件を返します。
+// patterns は LIKE のパターンで、文字どおりに探す語は like.EscapeForLike でエスケープしてから渡します。
+// patterns が空か nil のときは、どの行にも一致しません。
+func ILikeAny(column field.String, patterns []string) field.Expr {
+	return field.NewUnsafeFieldRaw(ilikeAnySQL, column.RawExpr(), array[string](patterns))
+}

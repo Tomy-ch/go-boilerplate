@@ -508,6 +508,9 @@ _, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequen
 		t.Parallel()
 
 		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
+		t.Run("並べて件数を限った後の Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Offset(1).Limit(1).Find()", ""))
+		t.Run("Offset の後の Scan", produces(`var rows []struct{ model.Outbox }
+_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(q.Outbox.ALL).Order(q.Outbox.ID).Limit(1).Offset(1).Scan(&rows)`, ""))
 		t.Run("製品でなければ、更新では表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
 	})
 
@@ -529,6 +532,16 @@ _, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequen
 		t.Run("製品では、結合してから UpdateSimple できない", produces(joining("UpdateSimple(q.Outbox.Status.Value(name))"), ruleMethod))
 		t.Run("製品では、結合してから Create できない", produces(`_ = q.RealtimeStreamSequence.
 WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull()).Create(&model.RealtimeStreamSequence{StreamID: "a", LastSequence: 1})`, ruleMethod))
+		t.Run("Order の無い Offset", searched(check, "p.WithContext(ctx).Limit(1).Offset(1).Find()", "offset"))
+		t.Run("Limit の無い Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Offset(1).Find()", "offset"))
+		t.Run("副問い合わせの Offset", produces(
+			`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Offset(1))).Find()`,
+			ruleOffset,
+		))
+		t.Run("2 回目の Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Offset(2).Find()", "offset"))
+		t.Run("Offset の後の Take", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
+		t.Run("Offset の後の Delete", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
+		t.Run("Offset の後の Count", searched(check, "p.WithContext(ctx).Offset(1).Count()", "count offset"))
 		t.Run("Count の前の Select", searched(check, "p.WithContext(ctx).Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
