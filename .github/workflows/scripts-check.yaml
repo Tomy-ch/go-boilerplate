@@ -158,7 +158,7 @@ jobs:
           set -o pipefail
           go test ./internal/architest -count=1 -v \
             -run '^(TestTimezoneMechanismValuesMatch|TestPostgresProvisionersDeclareTimeZone)$' | tee /tmp/timezone-tests.log
-          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2 && ! grep -q -e '--- SKIP' /tmp/timezone-tests.log
+          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2 && ! grep -q '^ *--- SKIP: ' /tmp/timezone-tests.log
 
       - name: Run Go tool tests
         env:

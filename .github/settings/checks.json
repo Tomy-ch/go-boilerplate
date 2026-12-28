@@ -79,7 +79,7 @@
       "workflow": "code-ql.yaml",
       "removable": "make setup-remove-licensed-scanners が外す",
       "skipUnfilteredRun": "所見が出ても失敗しない",
-      "pathsReason": "解析する言語は、Go、JavaScript・TypeScript、GitHub Actions の 3 つ。SQL、文書、OpenAPI だけの変更は、この 3 つのコードを含まない",
+      "pathsReason": "解析する言語は、Go、JavaScript・TypeScript、GitHub Actions の 3 つ。SQL、OpenAPI、docs だけの変更は、この 3 つのコードを含まない",
       "paths": [
         ".github/workflows/code-ql.yaml",
         ".github/codeql/**",
@@ -658,7 +658,7 @@
       "workflow": "sonarqube.yaml",
       "removable": "make setup-remove-licensed-scanners が外す",
       "skipUnfilteredRun": "外の解析サービスと pull request の番号に依る",
-      "pathsReason": "起動するのは、Go、JavaScript・TypeScript、Dockerfile と、この検査の設定の変更。SQL とほかの workflow だけの変更は対象の外とし、SQL と workflow の lint に任せる",
+      "pathsReason": "起動するのは、Go、JavaScript・TypeScript、docker の Dockerfile と、この検査の設定の変更。SQL とほかの workflow だけの変更は対象の外とし、SQL と workflow の lint に任せる",
       "paths": [
         ".github/workflows/sonarqube.yaml",
         "sonar-project.properties",
