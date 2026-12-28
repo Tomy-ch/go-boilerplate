@@ -139,7 +139,7 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	cat, err := newCatalog(u.pkg, queryPath)
 	require.NoError(t, err)
 	c := &checker{
-		unit: u, catalog: cat, dao: []string{queryPath}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
+		unit: u, file: u.files[0], catalog: cat, dao: []string{queryPath}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
 		op: &operation{},
 	}
 	body := functionBody(t, u.files[0], "snippet")
