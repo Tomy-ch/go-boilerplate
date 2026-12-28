@@ -200,7 +200,7 @@ func (r *remover) countPresent(paths []string) (int, error) {
 func (r *remover) isEmptyDir(rel string) (bool, error) {
 	dir := filepath.Join(r.root, filepath.FromSlash(rel))
 
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -213,9 +213,22 @@ func (r *remover) isEmptyDir(rel string) (bool, error) {
 		return false, nil
 	}
 
-	names, err := files.List(dir, func(string) bool { return false }, func(string) bool { return true })
+	empty := true
 
-	return len(names) == 0, err
+	err = fs.WalkDir(os.DirFS(dir), ".", func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+
+		empty = false
+
+		return fs.SkipAll
+	})
+	if err != nil {
+		return false, xerrors.Wrap(err, rel+" の中を確かめられません")
+	}
+
+	return empty, nil
 }
 
 // removable は、paths から空のフォルダを除いて返す。
@@ -242,13 +255,23 @@ func (r *remover) checkEdits(target scanner, transform transformer) error {
 		return err
 	}
 
-	if _, err := files.Update(r.root, pinFile, func(content string) (string, error) { return content, nil }, true); err != nil {
+	if err := r.checkPinFile(); err != nil {
 		return err
 	}
 
 	_, err := r.applyEdits(target.workflowEdits, transform, true)
 
 	return err
+}
+
+// checkPinFile は、lockfile が在れば、読み書きできることを確かめる。
+func (r *remover) checkPinFile() error {
+	present, err := r.exists(pinFile)
+	if err != nil || !present {
+		return err
+	}
+
+	return files.EnsureWritable(filepath.Join(r.root, filepath.FromSlash(pinFile)))
 }
 
 // applyEdits は、declared をそれぞれのファイルに transform で当て、変わったファイルを返す。

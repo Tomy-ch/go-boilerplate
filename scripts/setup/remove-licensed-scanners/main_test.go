@@ -659,6 +659,13 @@ func Test_remover_isEmptyDir(t *testing.T) {
 			empty, err = target.isEmptyDir("absent")
 			require.NoError(t, err)
 			assert.False(t, empty)
+
+			require.NoError(t, os.Mkdir(filepath.Join(root, "linked"), 0o750))
+			require.NoError(t, os.Symlink("../empty", filepath.Join(root, "linked", "link")))
+
+			empty, err = target.isEmptyDir("linked")
+			require.NoError(t, err)
+			assert.False(t, empty)
 		})
 	})
 
@@ -1014,17 +1021,53 @@ func Test_remover_checkEdits(t *testing.T) {
 				target.checkEdits(scanner{workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"無い行\n"}}}}, edits.apply),
 				errMissingDeclaration)
 		})
+	})
+}
 
-		t.Run("lockfile を読めなければ失敗する", func(t *testing.T) {
+func Test_remover_checkPinFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書ける lockfile か、lockfile の無い木なら通す", func(t *testing.T) {
 			t.Parallel()
 
-			root := newRepository(t)
-			require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(pinFile))))
-			require.NoError(t, os.Mkdir(filepath.Join(root, filepath.FromSlash(pinFile)), 0o750))
+			target, _ := newRemover(newRepository(t), false)
+			require.NoError(t, target.checkPinFile())
+
+			target, _ = newRemover(t.TempDir(), false)
+			require.NoError(t, target.checkPinFile())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("lockfile の場所がフォルダなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(pinFile)), 0o750))
 
 			target, _ := newRemover(root, false)
 
-			require.ErrorContains(t, target.checkEdits(products()[0], edits.apply), pinFile+" を読めません")
+			require.Error(t, target.checkPinFile())
+		})
+
+		t.Run("書けない lockfile なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は書き込みの権限に縛られないので、失敗を作れない")
+			}
+
+			root := newRepository(t)
+			require.NoError(t, os.Chmod(filepath.Join(root, filepath.FromSlash(pinFile)), 0o400))
+
+			target, _ := newRemover(root, false)
+
+			require.ErrorIs(t, target.checkPinFile(), fs.ErrPermission)
 		})
 	})
 }
