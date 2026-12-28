@@ -27,10 +27,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const (
-	faultTimeout  = 5 * time.Second
-	beginDeadline = 5 * time.Second
-)
+const beginDeadline = 5 * time.Second
 
 type stubTx struct {
 	commitErr   error
@@ -220,11 +217,10 @@ func (r *relayedTx) releaseAll() {
 	}
 }
 
-// requireConnReturned は、止めている応答を流してから、接続が戻るのを待ちます。
+// requireConnReturned は、接続が戻るのを待ちます。応答が無いままなら、pgx が後始末を打ち切るまで最大 15 秒かかります。
 func (r *relayedTx) requireConnReturned(t *testing.T) {
 	t.Helper()
-	r.releaseAll()
-	require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 30*time.Second, 10*time.Millisecond)
 }
 
 func currentXID(ctx context.Context, t *testing.T, db DatabaseDriver) string {
@@ -613,7 +609,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.m.commitTimeout = faultTimeout
 			held, _ := r.hold(t, txpoc.CommandCommit)
 
 			var (
@@ -635,8 +630,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			requireHeld(t, held)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
 			requireXactStatus(t, "committed", xid)
-			// 応答が無いままでも、pgx が最大 15 秒の後始末を終えれば戻る。
-			require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 30*time.Second, 10*time.Millisecond)
+			r.requireConnReturned(t)
 		})
 
 		t.Run("COMMIT が届く前に接続が切れたら、確定していなくても結果不明を返す", func(t *testing.T) {
@@ -664,7 +658,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.m.cleanupTimeout = faultTimeout
 			held, _ := r.hold(t, txpoc.CommandRollback)
 			fnErr := xerrors.New("fn failed")
 

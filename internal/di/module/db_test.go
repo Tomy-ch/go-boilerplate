@@ -288,7 +288,16 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			_ = relay.Close()
-			_ = db.Close()
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				_ = db.Close()
+			}()
+			select {
+			case <-closed:
+			case <-time.After(30 * time.Second):
+				t.Error("借りた接続が戻らず、pool を閉じられなかった")
+			}
 		})
 		txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
 		relay.Expect(txpoc.CommandCommit, d)
