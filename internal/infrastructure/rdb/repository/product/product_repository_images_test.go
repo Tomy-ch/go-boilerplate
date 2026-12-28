@@ -177,7 +177,8 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 				for _, displaySort := range []int{3, 1, 2} {
 					for _, id := range []uuid.UUID{idA, idB} {
 						_, err := drv.Exec(ctx,
-							"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES (gen_random_uuid(), $1, 'products/a.png', $2)",
+							"INSERT INTO product_images (id, product_id, image_path, display_sort) "+
+								"VALUES (gen_random_uuid(), $1, 'products/a.png', $2)",
 							id, displaySort)
 						require.NoError(t, err)
 					}
@@ -360,7 +361,8 @@ func Test_repository_syncImages(t *testing.T) {
 				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{kept, removed})))
 				// tx の中では NOW() が変わらないので、書き込みを見分けられるように日時を過去へ動かす。
 				_, err := drv.Exec(ctx,
-					"UPDATE product_images SET created_at = $1, updated_at = $1, deleted_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz END "+
+					"UPDATE product_images SET created_at = $1, updated_at = $1, "+
+						"deleted_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz END "+
 						"WHERE product_id = $2 OR product_id = $3",
 					testCreatedAt, id, otherID)
 				require.NoError(t, err)

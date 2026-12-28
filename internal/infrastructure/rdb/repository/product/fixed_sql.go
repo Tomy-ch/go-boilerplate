@@ -7,10 +7,21 @@ SELECT
     COUNT(*) FILTER (WHERE published_at IS NOT NULL) AS published_count
 FROM products`
 
-	// 列を並べて書くと、後から増えた列が、エラーにならずゼロ値になる。
 	lockProductsByIDsSQL = `
 SELECT
-    p.*,
+    p.id,
+    p.name,
+    p.description,
+    p.price,
+    p.quantity,
+    p.stock_warning_threshold,
+    p.status_id,
+    p.category_id,
+    p.published_at,
+    p.lock_version,
+    p.created_at,
+    p.updated_at,
+    p.discontinued_at,
     ps.name AS status_name,
     pc.name AS category_name
 FROM products AS p
