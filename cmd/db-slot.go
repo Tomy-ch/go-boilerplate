@@ -41,6 +41,7 @@ func newDBSlotCommand() *cobra.Command {
 		newDBSlotResolverCommand("env", "スロットから導かれる値を KEY=VALUE で出力します（make が eval します）。",
 			os.Stdout, func(ctx context.Context, r *dbslot.Resolver) error { return r.PrintEnv(ctx) }),
 		newDBSlotRequireOwnerCommand(),
+		newDBSlotHoldSlotCommand(),
 		newDBSlotInfraFlagCommand(),
 		newDBSlotWithSchemaGenCommand(),
 		newDBSlotRequireSchemaGenCommand(),
@@ -58,7 +59,12 @@ func newDBSlotAcquireCommand() *cobra.Command {
 				return err
 			}
 
-			return gen.SwitchSlot(ctx, p.Acquire)
+			use, err := newSlotUse(ctx)
+			if err != nil {
+				return err
+			}
+
+			return gen.SwitchSlot(ctx, func(ctx context.Context) error { return use.SwitchSlot(ctx, p.Acquire) })
 		})
 }
 
@@ -89,15 +95,49 @@ func newDBSlotStopCommand() *cobra.Command {
 }
 
 func newDBSlotRequireOwnerCommand() *cobra.Command {
-	const dbFlag = "db"
-
-	var (
-		database string
-		check    dbslot.OwnerCheck
-	)
+	var check dbslot.OwnerCheck
 
 	cmd := newDBSlotResolverCommand("require-owner", "自分が所有するデータベースがあることを検証します。",
 		os.Stderr, func(ctx context.Context, r *dbslot.Resolver) error { return r.RequireOwner(ctx, check) })
+	bindOwnerCheck(cmd, &check)
+
+	return cmd
+}
+
+func newDBSlotHoldSlotCommand() *cobra.Command {
+	const fdFlag = "fd"
+
+	var (
+		fd    int
+		check dbslot.OwnerCheck
+	)
+
+	cmd := &cobra.Command{
+		Use:   "hold-slot",
+		Short: "レシピの開いたファイル記述子に、スロットの使用中のロックを付けてから、所有を検証します。",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			use, err := newSlotUse(c.Context())
+			if err != nil {
+				return err
+			}
+
+			return use.Hold(c.Context(), fd, check)
+		},
+	}
+	cmd.Flags().IntVar(&fd, fdFlag, 0, "ロックのファイルを指す、開いたままのファイル記述子の番号")
+	cobra.CheckErr(cmd.MarkFlagRequired(fdFlag))
+	bindOwnerCheck(cmd, &check)
+
+	return cmd
+}
+
+// bindOwnerCheck は、check を決めるフラグを cmd に足します。cmd.PreRun も設定します。
+func bindOwnerCheck(cmd *cobra.Command, check *dbslot.OwnerCheck) {
+	const dbFlag = "db"
+
+	var database string
+
 	cmd.PreRun = func(c *cobra.Command, _ []string) {
 		if c.Flags().Changed(dbFlag) {
 			check.Database = &database
@@ -106,8 +146,6 @@ func newDBSlotRequireOwnerCommand() *cobra.Command {
 	cmd.Flags().StringVar(&database, dbFlag, "", "所有しているべきデータベースの名前（空は拒否します）")
 	cmd.Flags().StringVar(&check.Role, "role", "", "--db の役割（local / test）。省略時は、所有するどれでもよい")
 	cmd.Flags().BoolVar(&check.AllowNoGit, "allow-no-git", false, "git の無いコンテナの中では、確かめずに通します")
-
-	return cmd
 }
 
 func newDBSlotInfraFlagCommand() *cobra.Command {
@@ -235,7 +273,14 @@ func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 		return nil, err
 	}
 
-	return dbslot.NewPool(newSlotRegistry(ctx, root), locks, newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+	use, err := newSlotUseLocks()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewPool(
+		newSlotRegistry(ctx, root), dbslot.PoolLocks{SchemaGen: locks, SlotUse: use}, newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr,
+	), nil
 }
 
 func newSlotSchemaGen(ctx context.Context) (*dbslot.SchemaGen, error) {
@@ -260,6 +305,31 @@ func newSlotSchemaGenLocks() (*dbslot.SchemaGenLocks, error) {
 	}
 
 	return dbslot.NewSchemaGenLocks(filepath.Join(home, ".cache", "gobp-schema-gen")), nil
+}
+
+func newSlotUse(ctx context.Context) (*dbslot.SlotUse, error) {
+	resolver, err := newSlotResolver(ctx, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := newSlotUseLocks()
+	if err != nil {
+		// git の無いコンテナはロックを使わないので、ここでは止めない。使うときは、空の置き場所を開けずに失敗する。
+		locks = dbslot.NewSlotUseLocks("")
+	}
+
+	return dbslot.NewSlotUse(resolver, locks), nil
+}
+
+// newSlotUseLocks は、スロットの使用中のロックを、利用者ごとに 1 つの場所へ配線して生成します。
+// 場所は、.makefiles/database/pool.mk の hold_slot と揃えます。GOBP_DB_POOL_DIR を見ない理由は newSlotSchemaGenLocks と同じです。
+func newSlotUseLocks() (*dbslot.SlotUseLocks, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewSlotUseLocks(filepath.Join(home, ".cache", "gobp-slot-use")), nil
 }
 
 func newSlotInfraGuard(ctx context.Context) (*dbslot.InfraGuard, error) {
