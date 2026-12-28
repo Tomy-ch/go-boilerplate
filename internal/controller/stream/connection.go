@@ -73,6 +73,8 @@ type connection struct {
 	subject string
 	// stream は、この接続が配信する stream です。wakeup はこれで接続を引きます。
 	stream rt.StreamID
+	// issuedAt は、ticket の発行時刻です。
+	issuedAt time.Time
 	// openedAt は、索引に載った時刻です。閉じるときに滞在時間へ変えます。
 	openedAt time.Time
 
@@ -112,17 +114,17 @@ type fetcher struct {
 	holdsSlot bool
 }
 
-// newConnection は、subject × stream の接続を生成します。cursor は、client が既に持っている位置です。
-func newConnection(id uint64, subject string, stream rt.StreamID, cursor rt.Sequence) *connection {
+func newConnection(id uint64, req StreamRequest) *connection {
 	return &connection{
 		id:       id,
-		subject:  subject,
-		stream:   stream,
+		subject:  req.Subject,
+		stream:   req.Destination,
+		issuedAt: req.IssuedAt,
 		openedAt: time.Now(),
 		events:   make(chan rt.DeliveryEvent, connectionBuffer),
 		control:  make(chan gen.ControlEvent, 1),
 		signal:   make(chan struct{}, 1),
-		backlog:  backlog{read: cursor},
+		backlog:  backlog{read: req.Cursor},
 		quit:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
@@ -144,6 +146,16 @@ func (c *connection) closeWith(ev gen.ControlEvent, reason string) {
 		c.signalControl(ev)
 		close(c.quit)
 	})
+}
+
+// closed は、接続を閉じると決まっているかを返します。
+func (c *connection) closed() bool {
+	select {
+	case <-c.quit:
+		return true
+	default:
+		return false
+	}
 }
 
 // signalControl は、client へ渡す指示を 1 つ積みます。既に積まれていれば捨てます。

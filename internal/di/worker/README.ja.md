@@ -36,6 +36,7 @@ flowchart TB
 ## DI 登録例
 
 ```go
+fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace))))   // コマンドと共有する停止の猶予
 fx.Provide(
     otelmetrics.NewWorkerMetrics,
     worker.ProvideEngine,
@@ -47,7 +48,7 @@ fx.Invoke(hook.RegisterWorkerHooks)
 fx.Invoke(queuemetrics.RegisterStatsCollector)
 ```
 
-`internal/di/module/worker.go` の `WorkerModule()` は、任意の queue stats 対象を `provideQueueStatsTargets(...)`（`group:"worker.queue_stats_targets"` グループ）でも登録する。
+`internal/di/module/worker.go` の `WorkerModule(grace)` は、任意の queue stats 対象を `provideQueueStatsTargets(...)`（`group:"worker.queue_stats_targets"` グループ）でも登録する。
 
 ## worker 実行フロー
 

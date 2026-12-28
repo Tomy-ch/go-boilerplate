@@ -11,27 +11,26 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/me/streamticket/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     inquiryuc.Usecase
+	uc inquiryuc.Usecase
 }
 
 // BindHandler は、自分の問い合わせを購読する ticket 発行のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc inquiryuc.Usecase) {
-	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{tracer: tf.Controller(), uc: uc}, nil))
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // PostInquiriesMeStreamTicket は、呼び出し主体自身の問い合わせを購読する ticket を発行します。
 func (s *server) PostInquiriesMeStreamTicket(
 	ctx context.Context, _ gen.PostInquiriesMeStreamTicketRequestObject,
 ) (gen.PostInquiriesMeStreamTicketResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -41,10 +40,7 @@ func (s *server) PostInquiriesMeStreamTicket(
 		return nil, err
 	}
 
-	view, err := s.uc.IssueStreamTicket(ctx, inquiryuc.IssueStreamTicketParams{
-		UserID:  userID,
-		Subject: authn.Subject(),
-	})
+	view, err := s.uc.IssueStreamTicket(ctx, inquiryuc.IssueStreamTicketParams{UserID: userID})
 	if err != nil {
 		return nil, err
 	}

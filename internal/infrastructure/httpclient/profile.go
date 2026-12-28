@@ -17,9 +17,8 @@ const (
 	defaultRetryBudgetRatio  = 0.1
 	defaultMaxResponseBytes  = 4 << 20 // 4 MiB
 	defaultPropagateTrace    = true
-	// 既定では内部サービス利用を想定し private/loopback を許可（link-local は常に拒否）。
-	// 外部 downstream は AllowPrivateNetwork=false を明示登録する。
-	defaultAllowPrivateNetwork = true
+	// 許可は Downstream ごとに明示させる。既定を許可にすると、書き忘れた外部 downstream が内部へ届く。
+	defaultAllowPrivateNetwork = false
 
 	// デフォルト BreakerConfig の各値。
 	defaultBreakerFailureThreshold = 0.5

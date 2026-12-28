@@ -78,6 +78,7 @@ func startObservability(t *testing.T, sw signalSwitches, endpoint string, popula
 	app := fx.New(
 		lifecycle.Module(),
 		ObservabilityModule(),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Supply(obsCfg, epCfg, config.NewApplicationConfig(cfg)),
 		fx.Provide(system.NewBuildInfo),
 		fx.Populate(populate...),
@@ -114,7 +115,7 @@ func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 		tf      observability.TracerFactory
 		core    logging.LogCore
 		extract logging.TraceExtractor
-		obsCfg  *config.ObservabilityConfig
+		obsCfg  config.ObservabilityConfig
 	)
 	receiver := testkit.NewOTLPReceiver(t)
 	stop := startObservability(t, sw, receiver.URL(), &tf, &core, &extract, &obsCfg)
@@ -202,10 +203,10 @@ func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 				fx.Provide(func() lifecycle.Registrar { return mockReg }),
 				fx.Provide(func() logging.Logger { return mockLog }),
 				fx.Provide(func() logging.LogFieldBuilder { return mockLF }),
-				fx.Provide(func() *config.ApplicationConfig {
+				fx.Provide(func() config.ApplicationConfig {
 					return config.NewApplicationConfig(config.MockConfigForTest(t))
 				}),
-				fx.Provide(func() *config.ObservabilityConfig {
+				fx.Provide(func() config.ObservabilityConfig {
 					oc := config.NewObservabilityConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 						in.Observability.TracesExporter = ""
 						in.Observability.MetricsExporter = ""
@@ -213,7 +214,7 @@ func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 					}))
 					return oc
 				}),
-				fx.Provide(func() *config.EndpointConfig {
+				fx.Provide(func() config.EndpointConfig {
 					return config.NewEndpointConfig(config.MockConfigForTest(t))
 				}),
 				fx.Provide(system.NewBuildInfo),
@@ -245,13 +246,13 @@ func TestObservabilityModule(t *testing.T) {
 			fx.Provide(func() lifecycle.Registrar { return mockReg }),
 			fx.Provide(func() logging.Logger { return mockLog }),
 			fx.Provide(func() logging.LogFieldBuilder { return mockLF }),
-			fx.Provide(func() *config.ApplicationConfig {
+			fx.Provide(func() config.ApplicationConfig {
 				return config.NewApplicationConfig(config.MockConfigForTest(t))
 			}),
-			fx.Provide(func() *config.ObservabilityConfig {
+			fx.Provide(func() config.ObservabilityConfig {
 				return config.NewObservabilityConfig(config.MockConfigForTest(t))
 			}),
-			fx.Provide(func() *config.EndpointConfig {
+			fx.Provide(func() config.EndpointConfig {
 				return config.NewEndpointConfig(config.MockConfigForTest(t))
 			}),
 			fx.Provide(system.NewBuildInfo),
@@ -314,6 +315,7 @@ func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint strin
 	return fx.New(
 		lifecycle.Module(),
 		ObservabilityModule(),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Supply(config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg)),
 		fx.Provide(system.NewBuildInfo),
 		fx.NopLogger,
@@ -321,16 +323,15 @@ func observabilityBuildError(t *testing.T, traces, metrics, logs, endpoint strin
 }
 
 // TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
-// 採取の環境変数は、実行環境の値が span の状態を変えないよう各ケースで固定します。
 func TestObservabilityModule_SignalSwitches(t *testing.T) {
 	const (
 		samplerEnv = "OTEL_TRACES_SAMPLER"
-		alwaysOn   = "parentbased_always_on"
+		alwaysOff  = "always_off"
 	)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("全信号が無効なら何も送らず相関IDも付けない", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{},
@@ -341,7 +342,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("tracesだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/traces"},
@@ -352,7 +353,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics"},
@@ -363,7 +364,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("traces・metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics", "/v1/traces"},
@@ -374,7 +375,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs"},
@@ -385,7 +386,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("traces・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/traces"},
@@ -396,7 +397,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("metrics・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics"},
@@ -407,7 +408,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 		})
 
 		t.Run("全信号が有効なら3つのパスへ送る", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics", "/v1/traces"},
@@ -430,7 +431,7 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 		t.Run("ほかの信号の誤記で止めるときは、有効なtracesのProviderも登録しない", func(t *testing.T) {
 			receiver := testkit.NewOTLPReceiver(t)
-			t.Setenv(samplerEnv, alwaysOn)
+			t.Setenv(samplerEnv, alwaysOff)
 			testkit.PreserveGlobalProviders(t)
 
 			require.ErrorContains(t, observabilityBuildError(t, "otlp", "console", "none", receiver.URL()), "OBS_METRICS_EXPORTER")

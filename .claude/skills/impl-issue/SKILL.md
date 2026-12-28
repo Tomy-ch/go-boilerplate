@@ -261,7 +261,7 @@ it rather than merely mentioning it — a seam that announces an option nobody a
 and the record has already made everything downstream recoverable, so there is no case for holding
 context here.
 
-**At the PR seam, ask.** Everything after it — `make serve`, the curl transcripts, the traces, the CI
+**At the PR seam, ask.** Everything after it — `make dev-up`, the curl transcripts, the traces, the CI
 logs — is the heaviest reading left in the run, so this is where compacting pays most and where an
 unread notice costs most. The one exception is a run under standing full delegation with the user
 away: there, announce it and continue, because a question nobody is present to answer stalls the run
@@ -378,7 +378,7 @@ cat .gobp-db-slot 2>/dev/null || echo 'slot: none'
 
 A missing or malformed slot is a fact to report, not a fault to fix on the spot. Lease one with
 `make slot-acquire` immediately before DB-backed work actually begins — the first `make go-test`,
-`make serve`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
+`make dev-up`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
 and a build is imminent, not as a resume ritual.
 
 **Never acquire a slot or reinitialize a database because a session resumed.** `slot-acquire` and the
@@ -595,7 +595,7 @@ and the issue URL.
 Exercise the real HTTP path against the running system. No mode relaxes this.
 
 ```bash
-make serve                                    # API on 8080+N, mock-auth on 2010+N
+make dev-up                                   # API on 8080+N, mock-auth on 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \

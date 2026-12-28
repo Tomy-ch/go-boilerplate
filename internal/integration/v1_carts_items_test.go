@@ -125,6 +125,22 @@ func TestV1CartsMeItems_Integration(t *testing.T) {
 			assert.Empty(t, readBody(t, actual))
 		})
 
+		t.Run("本文の無い204もログとREDに1件ずつ残る", func(t *testing.T) {
+			t.Parallel()
+
+			e := echoWithItemsHandler(t, func(uc *mock_cartuc.MockUsecase) {
+				uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).Return(nil)
+			})
+			assertRecorded := useCompletionRecorders(
+				t, e, http.MethodDelete, "/v1/carts/me/items/:productId", http.StatusNoContent, "2xx",
+			)
+
+			actual := StartServer(t, e).DoJSON(http.MethodDelete, meCartItemPath, nil, nil)
+
+			require.Equal(t, http.StatusNoContent, actual.StatusCode)
+			assertRecorded()
+		})
+
 		t.Run("主体を持たない呼び出しには発行されたトークンが返る", func(t *testing.T) {
 			t.Parallel()
 

@@ -30,7 +30,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 `make require-db-owner`（`.makefiles/database/pool.mk`）を、データベース名を解決する全ターゲットの
 前提条件に置いている — `db-migrate-*` / `db-seed` / `db-drop-tables` / `db-ensure` / `dump-schema` に加え、
 `make go-test` / `go-test-cached` / `gen-test-repo`（host 実行の `go test` が `DB_NAME_TEST` を読む）と
-`make serve` / `serve-build` / `serve-build-clean`（app コンテナが解決値 `DB_LOCAL` を読む）。
+`make serve` / `serve-build` / `serve-build-clean` と、対になる `dev-up` 系（アプリのコンテナが、解決した `DB_LOCAL` を読む）。
 判定の実体は `internal/cli/dbslot` にある。リンク worktree は `git-dir` ≠ `git-common-dir` の
 食い違いで識別するため、主 checkout と CI は素通りする。例外は、`.gobp-db-slot` がリースと食い違う
 場合である（この checkout がリースしていないデータベースを宣言しているか、リースしたスロットのものと
@@ -46,9 +46,10 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 データベースのどれかでなければ止まる。前提条件は `make` 1 回につき 1 度しか走らず、`make` は
 `DB_LOCAL` / `DB_TEST` を起動時に決めるため、`make slot-free db-local-reinit` では、どちらもスロットが
 替わったことに気づけない。`slot-*` とデータベースのターゲットは、`make` を分けて実行する。
+同じ確認が、下で説明する使用中のロックも取るので、レシピが終わるまでスロットの持ち主は替わらない。
 対象は、通常の開発用のターゲットと `db-migrate-ci-down`・`db-migrate-ci-down-%` である。
-`db-migrate-ci-up`・`db-seed-ci` と、直接の `go run ./cmd/` は、渡された名前をそのまま使う。CI は
-自分のデータベースを用意するからである。
+`db-migrate-ci-up`・`db-seed-ci`・`sql-fix-collation-ci` と、直接の `go run ./cmd/` は、渡された名前を
+そのまま使う。CI は自分のデータベースを用意するからである。
 
 知っておくべき帰結: worktree では `make slot-acquire` するまで `make go-test` が落ちる。それが狙いで、
 このガードが無かった頃は共有 `test` データベースに対して黙って走っていた。
@@ -57,8 +58,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 
 - **infra 層** = 固定 compose プロジェクト `gobp-shared`（`GOBP_DB_SHARED_PROJECT`）。worktree はディレクトリ毎に
   compose の既定プロジェクト名が変わるため、共有側は明示の固定名に固定する。`make infra-up` で起動し、
-  `make serve` / `make job` / `make worker` も冒頭で冪等に呼ぶ。ここでの冪等は非破壊も含む意味で、
-  既に動いているコンテナは作り直さずそのまま残す（Caveats 参照）。
+  `make serve` / `make job` / `make worker` も冒頭で冪等に呼ぶ。
+  ほかの checkout が使用中の間は、動いているコンテナを作り直さずに残す（Caveats を参照）。
 - **app 層** = `APP_PROJECT`。スロットを持たない主 checkout では `gobp-app-<ディレクトリ名>`、取得時は `gobp-wt-N`。
   `docker-compose.attach.yaml` を重ね、共有インフラを `host.docker.internal` のホスト公開ポート経由で参照する
   （`DB_HOST` / `ENDPOINT_OTLP` / `ENDPOINT_OBJECT_STORAGE` を実行時 env で上書きする。`loader.go` は
@@ -117,11 +118,24 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
   たびに seed が消え、起動中の `make serve` の足元からテーブルが消える）。使い捨てデータベースも他と
   同じく所有者ごとに持ち、名前も `make` の変数ではなく保持中のリースから決まるため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
-  互いに作り直すことは無くなった。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
+  互いに作り直すことは無くなった。生成は、使い捨てデータベースごとに同時に 1 つだけ動く。同じ checkout の 2 つ目は、
+  1 つ目がファイルを書き終えるまで待ち、データベースの名前は全工程を通して 1 度だけ解決する。ロックは、
+  利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されず、保持するプロセスより長くは残らない。
+  生成が動いている間は、そのスロットを解放できず、別の worktree が取ることもできない。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
   して `dump-schema-ci`・`gen-dao-ci`・`gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
+- **使用中のロック**: レシピの中でデータベースの所有を確かめるターゲットのすべてと `make realtime-reset` は、
+  その確認から作業の終わりまで、スロットの共有ロックを持つ。`db-init` と `db-reinit` は全工程を通して持ち、
+  `slot-acquire` はリースより後の全工程を通して持つ。持っている間は、この checkout の
+  `slot-free`・`slot-release`・`slot-acquire` はスロットとそのデータベースを変えずに
+  止まり、別の worktree はそのスロットを取れない。ターゲットどうしは互いに待たせない。スロットを持たない
+  主 checkout は、既定のデータベースのロックを取るので、ターゲットの途中でスロットへ切り替わらない。ロックは
+  利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されない。
+  場所は `HOME` から決まるので、台帳を共有する checkout は同じ `HOME` で動かし、ターゲットの実行中はファイルを
+  消してはならない。ロックはホストのプロセスと一緒に
+  終わるので、それより長く残ったツールランナーのコンテナは対象外である。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して
   から lease と `.gobp-db-slot` を削除する。データベースは warm 保持で次に貸す。
-  次の 3 つの場合は 0 以外で終了し、やり直せる。誰がスロットを保持しているか判定できないとき（ロック・
+  次の 4 つの場合は 0 以外で終了し、やり直せる。スキーマ生成かデータベースのターゲットがそのスロットを使っているときは、何も変えない。誰がスロットを保持しているか判定できないとき（ロック・
   リース・スロットファイルを読めない、またはリースが無いのに app が動いている）は、コンテナ・リース・
   スロットファイルをそのまま残す。コンテナが止まらないときは、リースとスロットファイルを残すので、
   やり直しは停止から始まる。リースを解放できないか、スロットファイルを
@@ -130,14 +144,15 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 - **stale 回収の安全化**: heartbeat が TTL（既定 1800 秒、`GOBP_DB_POOL_TTL`）超過したリースは acquire 時に
   別 worktree が再取得できる（crash した worktree がスロットを握り続けない）。空きスロットを先に取り、stale な
   リースを回収するのは空きが無いときだけである。コンテナや接続はリースより長く残り得るので、空き
-  スロットにも同じ 2 段の確認を行う。heartbeat は `make slot-acquire` と `make serve` の末尾でしか
-  打たないため、起動しっぱなしの app を持つスロットも TTL 超過で stale になる。そこで DB を作り直す前に
+  スロットにも同じ 2 段の確認を行う。heartbeat を送るのは `make slot-acquire` と、
+  `make serve` / `make dev-up` の最後だけなので、起動しっぱなしの app を持つスロットも TTL 超過で stale になる。そこで DB を作り直す前に
   そのスロットが実際に使われていないかを 2 段で確かめ、使用中なら破壊せず skip する:
   1. app プロジェクト（`gobp-wt-N`）に稼働中コンテナが無いこと
   2. `pg_stat_activity` にそのスロットの DB への接続が無いこと
 
   接続プールはアイドルで空になるため、2 だけでは serve 中の worktree を見落とす。逆に 1 だけでは
-  ホスト実行の `go test` を捉えられないため、両方を見る。
+  ホスト実行の `go test` を捉えられないため、両方を見る。まだ接続していないデータベースのターゲットは
+  どちらでも捉えられず、使用中のロックが捉える。
 
 ## 使い方
 
@@ -155,10 +170,20 @@ worktree で並列に作業するときはスロットを取る。
 ```sh
 make slot-acquire    # 空きスロットをリースし自 worktree DB を作成/再構築
 make go-test            # ホストから localhost:5432 経由で wt<N>_test へ接続
-make serve           # app を gobp-wt-N で起動 → curl localhost:$API_HOST_PORT（DB は共有の wt<N>_local）
+make dev-up          # app を gobp-wt-N で起動 → curl localhost:$API_HOST_PORT（DB は共有の wt<N>_local）
 make slot-status     # スロット占有状況（DB 名 / API ポート）を表示
 make slot-free       # スロットだけを解放（データベースは warm 保持、worktree は残す）
 ```
+
+**worktree では `make dev-up` でアプリを起動する。** 共有インフラのうち、無いか止まっているものだけを
+起動し、動いているコンテナは作り直さない。インフラだけなら `make infra-start` が同じ動きをする。
+`make serve`・`serve-build`・`serve-build-clean`・`infra-up`・`tools`・`all` は人間用である。主 checkout で
+実行すると、共有インフラをその checkout の定義にも合わせる。そのとき、全 checkout が共有する
+PostgreSQL・garage・キューのエミュレーターを作り直し、開いている接続を切ることがある。ほかの
+checkout が使用中のときと、使用中かを確かめられないときは、作り直さずに起動し、そのことを表示する。
+リンク worktree からは作り直さない。それでも定義の変更を反映するには、全 checkout が中断を
+受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行する。AI エージェントには、これらと
+`make infra-down` を許可していない。
 
 作業が終わって worktree ごと畳むときは `slot-release` を使う。app の停止とローカルビルド
 イメージの削除、スロット解放、worktree 削除をこの順で行う。
@@ -179,7 +204,7 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 
 | 変数 | 既定 | 意味 |
 | --- | --- | --- |
-| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否） |
+| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否）。1 つの PostgreSQL が受け付けるレジストリは 1 つで、別のレジストリで記録されていれば slot-acquire は止まる。置き場所を変えるときは、すべてのスロットを解放してから、新しい値を設定して go run ./cmd/ db-slot move-registry を実行する。 |
 | `GOBP_DB_SHARED_PROJECT` | `gobp-shared` | 共有インフラの固定 compose プロジェクト名 |
 | `GOBP_API_POOL_BASE` | `8080` | `API_HOST_PORT` のベース（スロット N = ベース+N） |
 | `GOBP_MOCK_AUTH_POOL_BASE` | `2010` | `MOCK_AUTH_HOST_PORT` のベース |
@@ -210,15 +235,17 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   このハッシュには bind mount の source と build context が**絶対パス**で入るため、どの worktree も
   自分のディレクトリ配下へ解決した値を持つ。結果として、まったく同じコミットの checkout 同士でも
   ハッシュは一致しない。再作成はブランチが分岐したときの例外ではなく常態である。影響を受けるのは
-  `database` と `garage`（`docker/database/sql` と `docker/garage/garage.toml` を bind mount する）で、
-  何もマウントしない `observability` は受けない。そのため worktree から `gobp-shared` へ `up` する際は
+  `database`・`garage`・`elasticmq`・`goaws` である。どれも checkout の中のファイルを bind mount するためである。
+  `observability` は何もマウントしないので、影響を受けない。そのため worktree から `gobp-shared` へ `up` する際は
   `--no-recreate` を渡し（`.makefiles/docker/compose.mk` の `INFRA_NO_RECREATE`）、他の checkout が
   使っているコンテナを置き換えずそのまま使う。
-  代償として、image の digest pin 更新や `garage.toml` の編集といった**正当な定義変更も自動では
-  反映されなくなる**。全 checkout が中断を許容できるタイミングで `make infra-down && make infra-up`
-  を実行すること。`tools` プロファイルも同じで、`docs_server` は最初に作った checkout の `docs/` を
-  配り続ける。単一 checkout には奪い合う相手が居ないためフラグは空で、compose は従来どおり
-  定義変更へ再収束する。
+  その代わり、イメージの digest の更新のような正当な定義の変更は、ひとりでには反映されない。
+  全 checkout が中断を受け入れられるときに `make infra-up INFRA_NO_RECREATE=` を実行する。
+  `garage.toml` のようなマウントしたファイルの中身の変更は、定義を変えないので、
+  `make infra-down && make infra-up` が要る。`tools` プロファイルも同じで、`docs_server` は最初に作った checkout の `docs/` を
+  配り続ける。主 checkout で人間用のターゲットがこのフラグを渡すのは、ほかの checkout が使用中のときと、
+  使用中かを確かめられないときだけである。それ以外では空のままで、compose は今までどおり定義の変更に
+  合わせる。`make dev-up` と `make infra-start` は、いつも渡す。
 - **オブジェクトストレージは共有**: `garage` のバケットは全 checkout で共通（DB と違いスキーマを持たないため
   ブランチ間で壊れない）。ブランチ毎に隔離したい場合は `OBJECT_STORAGE_BUCKET` を分ける。
 - **キューは共有で、設定だけでは隔離できない**: `elasticmq` は全 checkout へ同じキュー群を提供する。

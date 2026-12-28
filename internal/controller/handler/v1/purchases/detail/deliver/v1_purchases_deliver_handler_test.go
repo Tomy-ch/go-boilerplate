@@ -86,7 +86,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_admin")
 			const purchaseCode = "hd-code"
@@ -119,7 +119,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -152,7 +152,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PatchPurchasesDeliver(context.Background(), gen.PatchPurchasesDeliverRequestObject{
 				PurchaseCode: "hd-noauth",
@@ -165,7 +165,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().DeliverPurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(purchaseuc.DeliverPurchaseView{}, apperror.ErrPermissionDenied)
@@ -182,7 +182,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().DeliverPurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(purchaseuc.DeliverPurchaseView{}, apperror.ErrConflict)
@@ -199,7 +199,7 @@ func Test_server_PatchPurchasesDeliver(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			view := deliverViewFixture(t)
 			view.Details[0].Quantity = math.MaxInt32 + 1

@@ -42,7 +42,7 @@ var patchPublishedAt = time.Date(2026, time.February, 3, 4, 5, 6, 0, time.UTC)
 func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockApp := mock_product.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {

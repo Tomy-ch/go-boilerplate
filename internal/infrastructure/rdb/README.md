@@ -284,9 +284,9 @@ Main functions
 
 - OpenTelemetry span per query (via `otelpgx`, including batch / copy)
 - Info log on successful completion (with latency)
-- Error log on query failure (`span.RecordError` + log)
+- Error log on query failure (`span.RecordError` + log), with the error text rebuilt by [`pgerror.SafeError`](pgerror/README.md)
 - Slow query warning log (threshold: `DB_SLOW_QUERY_WARN_THRESHOLD`)
-- Query argument masking (`OBS_MASKED_DB_QUERY_ARGS`)
+- Omission of the argument count from the query log (`OBS_MASKED_DB_QUERY_ARGS`)
 
 ## PostgreSQL Error Normalization
 

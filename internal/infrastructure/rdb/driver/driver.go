@@ -39,16 +39,16 @@ type dbDriver struct {
 
 // NewDB は Postgres のDB接続を初期化して返します（クエリトレーサーなし）。
 func NewDB(
-	dbCfg *config.DatabaseConfig, osCfg *config.OperatingSystemConfig, dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig, osCfg config.OperatingSystemConfig, dbConnCfg config.DBConnectionConfig,
 ) (DatabaseDriver, error) {
 	return newDB(dbCfg, osCfg, dbConnCfg, nil)
 }
 
 // NewTracedDB は、pgx クエリトレーサーを結線した Postgres のDB接続を初期化して返します。
 func NewTracedDB(
-	dbCfg *config.DatabaseConfig,
-	osCfg *config.OperatingSystemConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	osCfg config.OperatingSystemConfig,
+	dbConnCfg config.DBConnectionConfig,
 	tracer pgx.QueryTracer,
 ) (DatabaseDriver, error) {
 	return newDB(dbCfg, osCfg, dbConnCfg, tracer)
@@ -56,9 +56,9 @@ func NewTracedDB(
 
 // newDB は、DB接続プールを初期化する共通処理です。tracer が非 nil の場合のみクエリ計装を結線します。
 func newDB(
-	dbCfg *config.DatabaseConfig,
-	osCfg *config.OperatingSystemConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	osCfg config.OperatingSystemConfig,
+	dbConnCfg config.DBConnectionConfig,
 	tracer pgx.QueryTracer,
 ) (DatabaseDriver, error) {
 	poolCfg, err := pgxpool.ParseConfig(DSNWithTimeZoneString(dbCfg, osCfg))
@@ -71,8 +71,8 @@ func newDB(
 
 func openPool(
 	poolCfg *pgxpool.Config,
-	dbCfg *config.DatabaseConfig,
-	dbConnCfg *config.DBConnectionConfig,
+	dbCfg config.DatabaseConfig,
+	dbConnCfg config.DBConnectionConfig,
 	tracer pgx.QueryTracer,
 ) (DatabaseDriver, error) {
 	poolCfg.MaxConns = dbConnCfg.MaxConns()
@@ -112,7 +112,7 @@ func openPool(
 }
 
 // applyDBTimeouts は、statement_timeout / lock_timeout を接続 RuntimeParams（ミリ秒）として設定します。
-// 0 以下は設定せず Postgres 既定（無制限）のままにします。全コネクションに適用されます。
+// 0 は送らず、データベースやロールの既定に任せます。全コネクションに適用されます。
 func applyDBTimeouts(poolCfg *pgxpool.Config, statementTimeout, lockTimeout time.Duration) {
 	if statementTimeout > 0 {
 		poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(statementTimeout.Milliseconds(), 10)

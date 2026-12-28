@@ -12,7 +12,7 @@ import (
 	"go.uber.org/fx"
 )
 
-const openapiUsePriority = 6
+const openapiUsePriority = 7
 
 // OpenAPIModule は、OpenAPIバリデーションのミドルウェアを提供するfxモジュールを返します。
 func OpenAPIModule() fx.Option {

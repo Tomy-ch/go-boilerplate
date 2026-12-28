@@ -88,7 +88,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user")
 			const purchaseCode = "hd-code"
@@ -124,7 +124,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetPurchasesDetail(context.Background(), gen.GetPurchasesDetailRequestObject{
 				PurchaseCode: "hd-code-noauth",
@@ -137,7 +137,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(purchaseuc.PurchaseGetDetailView{}, apperror.ErrNotFound)
@@ -154,7 +154,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			view := detailViewFixture(t)
 			view.Details[0].Quantity = math.MaxInt32 + 1

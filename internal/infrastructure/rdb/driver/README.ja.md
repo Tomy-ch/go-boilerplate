@@ -169,6 +169,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   `Find` を拒むので、`Scan` で並び（slice）に受け取り、空なら行が無いものとして扱ってください。
   `Scan` は、`Take` と違って `LIMIT 1` を付けません。条件に合う行が 2 つ以上あり得るときは、並び順と `Limit(1)` を付けてください。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
+- トランザクションの中の問い合わせで、行を返す前に動く処理（引数の `driver.Valuer` やクエリトレーサーなど）が panic するか、
+  その goroutine を終わらせると、`*sql.Tx` が自分のロックを持ったままになります。ロールバックは待ち続け、接続も返りません。
 - 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
   `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
   付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。
@@ -308,7 +310,7 @@ driver.New(ctx, db)
 
 ## DSN ヘルパー（config.go）
 
-DB 接続用の DSN を組み立てるユーティリティです。
+DB 接続用の DSN を組み立てるユーティリティです。設定の値は、URL のそれぞれの部分で必要な文字をエスケープし、IPv6 のホストは括弧で囲みます。単独のホスト名でも IP アドレスでもない `DB_HOST` は、`internal/config` が断ります。
 
 |関数|説明|
 |---|---|
@@ -321,7 +323,7 @@ DB 接続用の DSN を組み立てるユーティリティです。
 ## NewTransactionManager
 
 ```go
-func NewTransactionManager(db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
+func NewTransactionManager(db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
 ```
 
 Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装するコンストラクタです。
@@ -339,15 +341,16 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 |型 / 関数|説明|
 |---|---|
 |`NewQueryTracer`|`pgx.QueryTracer` を生成（DB / Observability 設定、otelpgx トレーサー、`QueryRecorder`、Logger、LogFieldBuilder を受け取る）|
-|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加|
+|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加し、エラーを受け取るすべての口を上書きして文を組み直す|
 
 特徴：
 
 - `otelpgx` によるクエリごとの OpenTelemetry span（semconv の DB 属性付き、batch / copy も対象）
 - 正常終了時の**Info ログ**（latency 付き）
 - クエリ失敗時の**エラーログ**（`span.RecordError` に加えて）
+- span とログに出す前に、エラーの文を [`pgerror.SafeError`](../pgerror/README.ja.md) で組み直す（SQL の引数は入らない）
 - `DB_SLOW_QUERY_WARN_THRESHOLD` 超過時の**スロークエリ Warn ログ**
-- `OBS_MASKED_DB_QUERY_ARGS` によるクエリ引数のマスキング
+- `OBS_MASKED_DB_QUERY_ARGS` による、クエリログの引数の数の省略（引数の値は常に出さない）
 - `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、sqlc と GORM で同じ数に
   なります
 - `TraceQueryEnd` ごとに、注入された `QueryRecorder`（実装は `metrics` パッケージ）で**クエリメトリクス**を記録

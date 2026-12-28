@@ -3,9 +3,11 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -284,7 +286,7 @@ func TestNewTransactionManager(t *testing.T) {
 			t.Parallel()
 
 			// ゼロ値の DatabaseConfig は各リトライ設定が 0 のため、既定値へフォールバックする。
-			manager := NewTransactionManager(db, &config.DatabaseConfig{}, testLogger, system.NewSleeper())
+			manager := NewTransactionManager(db, config.DatabaseConfig{}, testLogger, system.NewSleeper())
 			require.NotNil(t, manager)
 
 			txm, ok := manager.(*txManager)
@@ -581,6 +583,31 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Empty(t, r.logged())
 		})
 
+		t.Run("fn の間に要求が取り消され、ロールバックも失敗したら、両方の理由をログに残す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			err := r.m.doOnce(ctx, func(context.Context) error {
+				cancel()
+				return nil
+			})
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, 0, r.relay.Counts().Commit)
+			assert.Equal(t, 1, r.relay.Counts().Rollback)
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			assert.Equal(t, "Failed to rollback transaction", failed[0]["msg"])
+			assert.Equal(t, context.Canceled.Error(), failed[0][logging.OriginalErrorKey])
+			assert.NotEmpty(t, failed[0][logging.ErrorKey])
+			assert.NotEqual(t, context.Canceled.Error(), failed[0][logging.ErrorKey])
+			r.requireConnReturned(t)
+		})
+
 		t.Run("橋渡しが tx を取り消した後に fn が nil を返しても、COMMIT を送らずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -737,6 +764,39 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
+		t.Run("ログの文は決まった項目だけになり、返すエラーは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			fnErr := newDetailedPgError()
+
+			err := r.m.doOnce(context.Background(), func(context.Context) error { return fnErr })
+
+			assert.Same(t, fnErr, err)
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			requireFixedText(t, failed[0], logging.OriginalErrorKey)
+			r.requireConnReturned(t)
+		})
+
+		t.Run("ログの文は決まった項目だけになり、再送出する値は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			value := newDetailedPgError()
+
+			assert.PanicsWithValue(t, value, func() {
+				_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
+			})
+
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			requireFixedText(t, failed[0], "panic")
+			r.requireConnReturned(t)
+		})
+
 		t.Run("終わった tx の ctx からは SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
@@ -877,6 +937,17 @@ func Test_beginTx(t *testing.T) {
 	})
 }
 
+func newDetailedPgError() *pgconn.PgError {
+	return &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "valuemark", Detail: "valuemark"}
+}
+
+func requireFixedText(t *testing.T, fields map[string]any, key string) {
+	t.Helper()
+
+	require.Zero(t, strings.Count(fmt.Sprintf("%+v", fields), "valuemark"), "説明の文がログに出た")
+	require.Equal(t, "ERROR (SQLSTATE 23505)", fields[key])
+}
+
 func Test_txManager_commit(t *testing.T) {
 	t.Parallel()
 
@@ -950,23 +1021,29 @@ func Test_txManager_commit(t *testing.T) {
 
 		t.Run("DB が返した serialization_failure は、結果不明にしない", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40001"})
-			requirePgCode(t, err, "40001")
+			conflict := &pgconn.PgError{Code: "40001"}
+			err := commit(conflict)
+			assert.Same(t, conflict, err)
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
 		t.Run("DB が返した deadlock_detected は、結果不明にしない", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40P01"})
-			requirePgCode(t, err, "40P01")
+			conflict := &pgconn.PgError{Code: "40P01"}
+			err := commit(conflict)
+			assert.Same(t, conflict, err)
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
 		t.Run("DB が返したほかのエラーは、原因を残して結果不明にする", func(t *testing.T) {
 			t.Parallel()
-			err := commit(&pgconn.PgError{Code: "40003"})
+			err := commit(&pgconn.PgError{Severity: "FATAL", Code: "40003", Message: "valuemark"})
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
 			requirePgCode(t, err, "40003")
+			require.Zero(t, strings.Count(err.Error(), "valuemark"), "説明の文がエラーに出た")
+			assert.Contains(t, err.Error(), "FATAL (SQLSTATE 40003)")
 		})
 	})
 }
@@ -1056,6 +1133,19 @@ func Test_txManager_rollback(t *testing.T) {
 			})
 		})
 
+		t.Run("ログの文は決まった項目だけになる", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			m := &txManager{logger: logger, cleanupTimeout: time.Minute}
+
+			m.rollback(context.Background(), func(error) {}, &stubTx{rollbackErr: newDetailedPgError()})
+
+			entries := observed.FilterMessage("Failed to rollback transaction").All()
+			require.Len(t, entries, 1)
+			requireFixedText(t, entries[0].ContextMap(), logging.ErrorKey)
+		})
+
 		t.Run("ロールバックが失敗した場合は追加フィールドを併記してエラーログを残す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1072,6 +1162,45 @@ func Test_txManager_rollback(t *testing.T) {
 			ctxMap := entries[0].ContextMap()
 			assert.Contains(t, ctxMap, string(logging.ErrorKey))
 			assert.Equal(t, "commit", ctxMap["phase"])
+		})
+	})
+}
+
+func Test_panicField(t *testing.T) {
+	t.Parallel()
+
+	logged := func(t *testing.T, p any) map[string]any {
+		t.Helper()
+
+		logger, observed := logging.NewObservedTestLogger(t)
+		logger.Error(context.Background(), "panicked", panicField(p))
+		require.Len(t, observed.All(), 1)
+		return observed.All()[0].ContextMap()
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラーの文は、決まった項目だけになる", func(t *testing.T) {
+			t.Parallel()
+			requireFixedText(t, logged(t, newDetailedPgError()), "panic")
+		})
+
+		t.Run("実行時エラーの文は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			var p any
+			func(divisor int) {
+				defer func() { p = recover() }()
+				_ = 1 / divisor
+			}(0)
+
+			assert.Equal(t, "runtime error: integer divide by zero", logged(t, p)["panic"])
+		})
+
+		t.Run("エラーでない値は変えない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "boom", logged(t, "boom")["panic"])
 		})
 	})
 }

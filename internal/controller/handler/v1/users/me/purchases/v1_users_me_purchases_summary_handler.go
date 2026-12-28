@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	summaryuc "go-boilerplate/internal/usecase/purchase/summary"
 	"go-boilerplate/internal/usecase/tools/timewindow"
@@ -17,25 +18,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     summaryuc.Usecase
+	uc summaryuc.Usecase
 }
 
 // BindHandler は、認証ユーザー自身の購入集計のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc summaryuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetUsersMePurchasesSummary は、認証コンテキストの内部 UserID に該当するユーザー自身の購入集計を取得します。
 func (s *server) GetUsersMePurchasesSummary(
 	ctx context.Context, request gen.GetUsersMePurchasesSummaryRequestObject,
 ) (gen.GetUsersMePurchasesSummaryResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

@@ -19,8 +19,10 @@ type queueStatsTargetsIn struct {
 
 // WorkerModule は、worker engine 関連の依存関係を提供する fx.Module です。
 // 既定では worker を 1 つも登録しません。
-func WorkerModule() fx.Option {
+// grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
+func WorkerModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("worker",
+		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
 		provideWorkers(
 			provideWithdrawalArchiveWorker, // sample-api:line
 		),
@@ -36,7 +38,6 @@ func WorkerModule() fx.Option {
 			provideQueueStatsCollector,
 			provideWithdrawalArchiveQueue, // sample-api:line
 		),
-		// 0 < DrainTimeout < grace を検証する。違反時は fx.New の構築が失敗する。
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
 		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する。

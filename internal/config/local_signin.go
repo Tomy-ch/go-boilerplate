@@ -26,31 +26,31 @@ type LocalSignInConfig struct {
 }
 
 // NewLocalSignInConfig は、読み込み済みの開発専用サインイン設定を返します。
-func NewLocalSignInConfig(cfg *Config) *LocalSignInConfig { return &cfg.localSignIn }
+func NewLocalSignInConfig(cfg Config) LocalSignInConfig { return cfg.localSignIn }
 
 // Enabled は、開発専用サインインを有効にする設定かを返します。
-func (c *LocalSignInConfig) Enabled() bool { return c.env.Enabled }
+func (c LocalSignInConfig) Enabled() bool { return c.env.Enabled }
 
 // TLSCertificate は、TLS 証明書のファイルパスを返します。
-func (c *LocalSignInConfig) TLSCertificate() string { return c.env.TLSCertificate }
+func (c LocalSignInConfig) TLSCertificate() string { return c.env.TLSCertificate }
 
 // TLSKey は、TLS 秘密鍵のファイルパスを返します。
-func (c *LocalSignInConfig) TLSKey() string { return c.env.TLSKey }
+func (c LocalSignInConfig) TLSKey() string { return c.env.TLSKey }
 
 // BFFPublicKey は、BFF 資格情報の検証鍵のファイルパスを返します。
-func (c *LocalSignInConfig) BFFPublicKey() string { return c.env.BFFPublicKey }
+func (c LocalSignInConfig) BFFPublicKey() string { return c.env.BFFPublicKey }
 
 // IssuerHost は、mock issuer のホストとポートを返します。無効時は空です。
-func (c *LocalSignInConfig) IssuerHost() string { return c.issuerHost }
+func (c LocalSignInConfig) IssuerHost() string { return c.issuerHost }
 
 // TokenURL は、起動時に検証した mock issuer のトークンエンドポイントを返します。
-func (c *LocalSignInConfig) TokenURL() string { return c.tokenURL }
+func (c LocalSignInConfig) TokenURL() string { return c.tokenURL }
 
 // FixtureInput は、合成アカウントで使う開発用の入力を返します。
-func (c *LocalSignInConfig) FixtureInput() string { return c.env.FixtureInput }
+func (c LocalSignInConfig) FixtureInput() string { return c.env.FixtureInput }
 
 // ListenAddress は、専用 TLS リスナーの待ち受け先を返します。
-func (c *LocalSignInConfig) ListenAddress() string {
+func (c LocalSignInConfig) ListenAddress() string {
 	if c.env.ContainerListen {
 		return ":8443"
 	}

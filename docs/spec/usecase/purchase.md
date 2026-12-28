@@ -1,12 +1,14 @@
 # Purchase — Usecase Spec
 
 > `POST /v1/purchases`（購入作成）の usecase spec。在庫の引当と購入の成立を単一 tx で原子的に行い、
-> 在庫減算・購入作成・明細作成・outbox 発行を単一トランザクションで原子的に行う。最外 tx は `idempotency.Run` が所有し、
-> 本 usecase は nested（`tx.Manager.Do`）で同一 tx に乗る（[ADR-0034 (commandservice-atomicity-criterion)]）。
+> 在庫減算・購入作成・明細作成・outbox 発行を単一トランザクションで原子的に行う（[ADR-0034 (commandservice-atomicity-criterion)]）。
+> 冪等キーがあれば最外 tx は `idempotency.Run` が所有し、本 usecase の `tx.Manager.Do` は nested で同じ tx に乗る。
+> キーが無ければ、本 usecase の `tx.Manager.Do` が最外 tx になる。
+> 表示通貨での参考換算額は、合成 usecase の [`docs/spec/usecase/checkout.md`](./checkout.md) が持つ。
 
 ## Overview
 
-購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-dml-category)] の system_cqrs 区分）。`displayCurrency` 指定時のみ合計金額の参考換算額（`referenceAmount`）を tx 外で付与し、為替障害時は null で degrade する。
+購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。クーポンの指定があれば値引きを適用する。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-dml-category)] の system_cqrs 区分）。
 
 ## Interface
 
@@ -44,40 +46,37 @@ input:
       type: "[]DetailParam"  # { ProductID uuid.UUID; Quantity int }
     - name: CouponID
       type: "*uuid.UUID"     # 適用するクーポン。nil なら値引きしない。1 回の購入に高々 1 枚
-    - name: DisplayCurrency
-      type: "*string"        # nil の場合は referenceAmount を返さない
 
 output:
   struct: PurchaseView
   fields:
-    - name: ID
-      type: uuid.UUID
     - name: Code
       type: string
     - name: UserID
       type: uuid.UUID
     - name: StatusID
       type: uuid.UUID
-    - name: SubtotalAmount / TaxAmount / ShippingFee / TotalAmount
+    - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int              # USD セント整数
+    - name: AppliedCoupon
+      type: "*AppliedCouponView"     # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailView"   # { ProductID, Quantity, UnitPrice }
     - name: OrderedAt
       type: time.Time
-    - name: ReferenceAmount
-      type: "*ReferenceAmountView"   # { Currency, Amount(int64), Rate, RateDate }。degrade 時 nil
 ```
 
 ## Dependencies
 
 ```yaml
-- name: tx.Manager                       # nested で最外 idempotency tx に乗る
+- name: tx.Manager                       # 冪等キーがあれば nested で最外 tx に乗り、無ければ最外 tx を開く
 - name: purchase.Repository              # Create（購入 + 明細の登録）/ FindByID（書き込み後の再検証・DTO 取得元）
 - name: product.Repository               # LockByIDs（在庫行の悲観ロック）/ UpdateStock（減算の永続化）
+- name: coupon.Repository                # LockByID（クーポン行の排他ロック）/ UpdateUsed（使用済みの確定）
 - name: user.LockRepository              # LockShareByID（購入者の共有ロック取得。退会との直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）
 - name: domain/service/membership        # EnsurePurchasable（在籍の判定）
 - name: outbox.EmitUsecase               # purchase.created.v1 の emit（同一 tx）
-- name: exchangerate.Usecase             # referenceAmount の換算消費（#562 成果 / half-up）
+- name: clock.Clock                      # クーポンの失効の判定と使用日時に使う現在時刻
 - name: observability.TracerFactory
 - name: pkg/uuid                         # id / code / detail id の UUIDv7 採番
 ```
@@ -86,20 +85,37 @@ output:
 
 ```yaml
 - method: CreatePurchase
-  tx_required: true          # nested（最外は idempotency.Run が所有）
+  tx_required: true          # 最外 tx の所有者は冒頭を参照
   steps:
     - id / code / 各 detail id を UUIDv7 で採番する
     - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
-    - "txm.Do(nested) 内で:"
+    - clock.Now で現在時刻を取る（クーポンの判定と使用日時に使う。txm.Do の外なので、この txm.Do が再試行されても取り直さない。冪等キーがあり、最外 tx の再試行で CreatePurchase が呼び直されれば取り直す）
+    - "txm.Do 内で:"
     - "  ⓪ userLock.LockShareByID で購入者を共有ロック付きで読み出し、membership.EnsurePurchasable で在籍を判定する（退会と直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）"
+    - "  クーポンの指定があれば、商品行より先にクーポン行をロックし、失効・使用済みを判定して使用済みへ遷移する（詳細は「クーポンの適用（CreatePurchase）」）"
     - "  ① productRepo.LockByIDs(productID 昇順) で在庫行をロックし price/quantity/廃番かどうか を得る"
     - "  ② purchase.New で入力検証・廃番と売り越しの検証・金額計算・snapshot・未処理ステータスを行う"
+    - "  クーポンがあれば、値引き額を計算して購入へ適用する"
     - "  ③ ロック済み商品へ product.AdjustStock で在庫を減算し productRepo.UpdateStock で永続化する"
     - "  ④ repo.Create で purchases + purchase_details を書き込む"
+    - "  クーポンがあれば、購入行を書いた後に使用済みを確定する（couponRepo.UpdateUsed）"
     - "  ⑤ repo.FindByID で再検証しレスポンスの取得元とする"
     - "  ⑥ emit.Emit(purchase.created.v1) を同一 tx で発行する（snapshot payload。注文日時が DB 採番のため、読み直した集約から組む）"
-    - tx 外で DisplayCurrency 指定時のみ referenceAmount を付与（xr.Convert / 障害時 nil degrade）
     - PurchaseView へ写像して返す（ドメインエンティティを外へ出さない）
+  calls:
+    - clock.Clock.Now
+    - tx.Manager.Do
+    - user.LockRepository.LockShareByID
+    - membership.EnsurePurchasable
+    - coupon.Repository.LockByID           # 指定があるときだけ。クーポンの振る舞いの呼び出しは「クーポンの適用（CreatePurchase）」が持つ
+    - product.Repository.LockByIDs
+    - purchase.New
+    - product.AdjustStock
+    - product.Repository.UpdateStock
+    - purchase.Repository.Create
+    - coupon.Repository.UpdateUsed         # 指定があるときだけ
+    - purchase.Repository.FindByID
+    - outbox.EmitUsecase.Emit
   errors:
     - ErrInsufficientStock → 409（売り越し）
     - ErrProductDiscontinued → 409（明細の検証で廃番の商品が見つかった。1 件だけでも購入全体を拒否する）
@@ -107,9 +123,10 @@ output:
     - 在籍ガードが退会済みを読んだ場合と NotFound → 409（認証から在籍の判定までの間に退会が確定した競合時のみ。退会確定済みの主体は useridentity.Resolver が 401 で弾くためここへ到達しない。主体の状態と操作の衝突であり購入対象の不存在ではないため 404 へは畳まない）
     - 在籍ガードのその他のエラーはそのまま伝播（障害を退会済みと区別できなくしないため 409 へ化けさせない）
     - ErrEmptyDetails / ErrDuplicateProductID / ErrInvalidQuantity / ErrProductNotFound → 422
+    - クーポンのエラーは「クーポンの適用（CreatePurchase）」を参照
 ```
 
-ロックはユーザー行 → 商品行（id 昇順）の順で取る。全 tx で順序を固定することでデッドロックを構造的に
+ロックはユーザー行 → クーポン行（指定があるときだけ）→ 商品行（id 昇順）の順で取る。全 tx で順序を固定することでデッドロックを構造的に
 避ける（順序固定・取得位置・ロックモードの規律は [ADR-0036 (ordered-pessimistic-row-locks)]）。
 
 購入者の在籍判定は、退会（`DELETE /v1/users/{userId}`）の「進行中の購入が残っていれば拒否」と
@@ -240,8 +257,10 @@ output:
       type: string / uuid.UUID
     - name: StatusID / StatusCode / StatusName   # 購入ステータスマスタで解決済み
       type: uuid.UUID / int / string
-    - name: SubtotalAmount / TaxAmount / ShippingFee / TotalAmount
+    - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int64                   # USD セント整数
+    - name: AppliedCoupon
+      type: "*AppliedCouponView"    # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailItemView"   # { ProductID, ProductName(products JOIN の現在名), Quantity, UnitPrice(価格スケール decimal) }
     - name: OrderedAt
@@ -275,7 +294,7 @@ workflow:
 配置判断は ADR-0032 (lightweight-cqrs) + `docs/rules.md` § Repository / QueryService Rules で既に固定化されているため**新規 ADR は発行しない**。
 所有権は QS の `WHERE p.user_id = @user_id` で担保し、パスに他者識別子を持たないため所有権チェックは不要。書き込みを伴わないため tx は不要。
 
-ユースケースは `internal/usecase/purchase/purchase_usecase.go`（tx / outbox を持つ書き込み中心の集約）ではなく、
+ユースケースは `internal/usecase/purchase`（tx / outbox を持つ書き込み中心のパッケージ）ではなく、
 読み取り専用の別パッケージ `internal/usecase/purchase/summary` に置く（`product/ranking` と同じ集計 read の形。
 `purchase.PurchaseSummaryView` は一覧要素の DTO 名として既に使われており、集計 DTO と名前空間が衝突する点も理由）。
 
@@ -313,6 +332,7 @@ workflow:
   errors:
     - ErrUnauthenticated → 401（Authn 不在）
     - ErrInvalidArgument → 400（不正な GroupBy。区間の相関検証は controller の timewindow.New が済ませている）
+    - ErrInternal → 500（支払金額の合計が int64 に収まらない。1 ステータスの合計は DB が、総額は usecase が検出する）
 ```
 
 **キャンセル済みの購入はすべての集計値から除外する。** ステータス別内訳も同じ母集団に揃えるため、内訳に
@@ -350,7 +370,7 @@ input:
   struct: CancelPurchaseParams
   fields:
     - name: PurchaseCode         # キャンセル対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -414,7 +434,7 @@ input:
   struct: PayPurchaseParams
   fields:
     - name: PurchaseCode         # 支払い対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -479,7 +499,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 発送対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: ShipPurchaseView
@@ -544,7 +564,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 配達完了対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: DeliverPurchaseView
@@ -610,7 +630,7 @@ output:
   fields:
     - name: Groups
       type: "[]DispatchGroupView"   # { UserID uuid.UUID; Purchases []ShippablePurchaseView }
-      # ShippablePurchaseView = { ID uuid.UUID; Code string; TotalAmount int(USD セント); OrderedAt time.Time }
+      # ShippablePurchaseView = { Code string; TotalAmount int(USD セント); OrderedAt time.Time }
 
 dependencies:
   - authz.Authorizer               # ActionPurchaseListShippable / 所有者なしリソース（admin のみ）
@@ -639,11 +659,8 @@ workflow:
 
 ## Notes
 
-- 冪等スコープは内部 UserID（#581 の確定に追随）。middleware が Scope を設定し、本 usecase 側の固有作業はない。
-- `referenceAmount` は非永続・参考表示専用。丸めは half-up で、決済額（切り捨て）とは目的が異なるため規則が分かれる
-  （決済額は課金される権威的な値、`referenceAmount` は表示のみの参考値）。丸め方式と最小単位桁数は方式そのものが
-  policy であり、汎用の decimal 機構には焼き込まない（[ADR-0038 (two-scale-quantity-model)]）。換算側の仕様は
-  [`docs/spec/usecase/exchangerate.md`](./exchangerate.md)。
+- 冪等スコープは認証主体（`authn.Subject()`）で、購入者の内部ユーザー ID（`UserID`）ではない（[ADR-0063 (idempotency-scope-required)]）。
+  スコープはキーの一意性の範囲を、`UserID` は購入の所有者を表す。スコープは middleware が設定し、本 usecase 側の固有作業はない。
 - 購入集計（`GET /v1/users/me/purchases/summary`）の `WHERE user_id = $1` は、購入履歴一覧用の複合インデックス
   `purchases (user_id, ordered_at DESC, id DESC)`（migration 000012）の先頭列で解決できるため、集計専用のインデックス追加は不要。
 
@@ -652,6 +669,7 @@ workflow:
 [ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md
 [ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
 [ADR-0038 (two-scale-quantity-model)]: ../../adr/0038-two-scale-quantity-model.md
+[ADR-0063 (idempotency-scope-required)]: ../../adr/0063-idempotency-scope-required.md
 
 ## クーポンの適用（CreatePurchase）
 
@@ -679,7 +697,8 @@ invariants:
   - 値引きが 0 になる確定は拒む。クーポンを消費して何も引かれない状態を作らないため
   - 課税の基礎は値引き後の額（docs/spec/domain/purchase.md の Cross-field Invariants）
 errors:
-  - 失効済み / 利用開始日時より前 / 使用済み / 保有していない（存在しない場合を含む）/ 値引きが 0:
+  - |
+    失効済み / 利用開始日時より前 / 使用済み / 保有していない（存在しない場合を含む）/ 値引きが 0:
       422 + `details: ["couponId"]`。次にすべきことがどれも同じ（別のクーポンを選ぶか外す）ため
       呼び出し側からは区別しない。存在の有無を漏らさない狙いも兼ねる。
       最低購入金額に満たない場合は Coupon.DiscountFor が 0 を返すため「値引きが 0」へ収束する

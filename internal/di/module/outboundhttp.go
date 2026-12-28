@@ -8,7 +8,7 @@ import (
 // provideOutboundHTTPClient は、外部 SDK へ渡す SSRF ガード付き HTTP クライアントを構築します。
 // 自前の substrate を通せない SDK（AWS SDK 等）はこれを受け取ります。
 func provideOutboundHTTPClient(
-	transport *otelhttpclient.HTTPClientTransport, appCfg *config.ApplicationConfig,
+	transport *otelhttpclient.HTTPClientTransport, appCfg config.ApplicationConfig,
 ) *otelhttpclient.OutboundHTTPClient {
 	return otelhttpclient.NewOutboundHTTPClient(transport, allowPrivateNetworkForEnv(appCfg.Env()))
 }

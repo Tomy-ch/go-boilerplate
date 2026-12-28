@@ -83,7 +83,7 @@ func (sleeper) Sleep(ctx context.Context, d time.Duration) error {
 
 func testConfigs(
 	t *testing.T, edits ...func(*config.Loader),
-) (*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig) {
+) (config.DatabaseConfig, config.OperatingSystemConfig, config.DBConnectionConfig) {
 	t.Helper()
 	edits = append([]func(*config.Loader){
 		func(in *config.Loader) { in.Database.Host = "localhost" },

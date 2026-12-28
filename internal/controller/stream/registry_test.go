@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -522,6 +523,59 @@ func TestRegistry_Revoke(t *testing.T) {
 				t.Fatal("同じ subject でも destination が違う接続は閉じないこと")
 			default:
 			}
+		})
+	})
+}
+
+func TestRegistry_snapshot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取った後に接続が外れても、写しは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			conn, err := reg.register(testRequest)
+			require.NoError(t, err)
+
+			got := reg.snapshot()
+			reg.unregister(context.Background(), conn)
+
+			assert.Equal(t, map[uint64]*connection{conn.id: conn}, got)
+		})
+
+		t.Run("接続の登録と解除が並行していても、写しを取れる", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			kept, err := reg.register(testRequest)
+			require.NoError(t, err)
+
+			var (
+				churn    sync.WaitGroup
+				churnErr error
+			)
+			churn.Go(func() {
+				for range 100 {
+					conn, err := reg.register(testRequest)
+					if err != nil {
+						churnErr = err
+
+						return
+					}
+
+					reg.unregister(context.Background(), conn)
+				}
+			})
+
+			for range 100 {
+				assert.Contains(t, reg.snapshot(), kept.id)
+			}
+
+			churn.Wait()
+			require.NoError(t, churnErr)
 		})
 	})
 }

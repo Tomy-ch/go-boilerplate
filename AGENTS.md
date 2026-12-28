@@ -343,8 +343,8 @@ This is the default, not a judgment call about which targets look noisy — a co
 otherwise read into your context in full, and a *failing* command is excerpted with no file to
 recover the rest, which cuts exactly the diagnosis you ran it for. **The exceptions are a closed
 list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`,
-`ci-queue`), and targets that never return, where buffering would hang the caller (`serve`, `worker`,
-`outbox-relay`). Convention and `make clean-ai-logs`: `.makefiles/README.md`.
+`ci-queue`), and targets that never return, where buffering would hang the caller (`worker`, `outbox-relay`).
+Convention and `make clean-ai-logs`: `.makefiles/README.md`.
 
 The names below are the registered target names, so reach each one as `ai-<name>`.
 Common ones:
@@ -371,9 +371,12 @@ Run tests and lint locally only when you cannot go on without the result, and th
 
 Run / DB:
 
-- `make serve` — start the local dev environment (for runtime / `curl` verification)
-- `make serve-build` — build the app image first, then start. Reach for it when `serve` exits 0 but
-  the API never answers: a cached image built on an older toolchain fails silently
+- `make dev-up` — start the local dev environment (for runtime / `curl` verification). It never
+  re-creates the shared infra
+- `make dev-up-build` — build the app image first, then start. Reach for it when `dev-up` fails because
+  the cached image was built on an older toolchain
+- `make serve` / `serve-build` / `serve-build-clean` / `infra-up` / `infra-down` / `tools` / `all` are
+  for humans. They can re-create or stop the infra every checkout shares, so ask a human to run them
 - `make serve-stop` — stop this checkout's app container (the shared infra stays up)
 - `make db-init` — migrate + seed both the local and test DBs (prerequisite for DB-backed tests)
 - `make new-migrate-<name>` — scaffold a new migration (`.up.sql` / `.down.sql`)
@@ -429,10 +432,10 @@ per command. Three places using it is wrong:
 The exclusion criterion, and the machine-local setup the pin does not reach: `.claude/README.md`.
 
 **Working in a `git worktree` (DB + serve isolation):** all worktrees share one Postgres, and each
-leases a slot for its own databases. Before DB-backed tasks or `make serve` in a worktree, run
+leases a slot for its own databases. Before DB-backed tasks or `make dev-up` in a worktree, run
 `make slot-acquire` (`make slot-status` shows what the pool holds, and is the first thing to check
 when acquire fails); `make slot-free` when done, or `make slot-release` to retire the worktree
-entirely. `make serve` then isolates the app per worktree — curl `localhost:$API_HOST_PORT`. **Do NOT
+entirely. `make dev-up` then isolates the app per worktree — curl `localhost:$API_HOST_PORT`. **Do NOT
 start a duplicate DB stack or hijack another checkout's containers.** Without `slot-acquire`, targets
 default to `local` / `test` on 5432 / 8080 / 2010 (single-stack, unchanged).
 Details: `docs/maintenance/db-worktree-pool.md`.

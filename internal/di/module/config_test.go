@@ -22,11 +22,33 @@ func TestConfigModule(t *testing.T) {
 
 			cfg := config.MockConfigForTest(t)
 
-			var got *config.Config
+			var got config.Config
 			app := fx.New(ConfigModule(cfg), fx.Populate(&got), fx.NopLogger)
 
 			require.NoError(t, app.Err())
-			assert.Same(t, cfg, got)
+			assert.Equal(t, cfg, got)
+		})
+
+		t.Run("同じグラフの利用者が、受け取った設定へ丸ごと代入しても、別の利用者と元の設定には届かない", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = 18080 })
+
+			var other config.ServerConfig
+			app := fx.New(
+				ConfigModule(cfg),
+				fx.Invoke(func(mine config.ServerConfig) {
+					assert.Equal(t, 18080, mine.Port())
+					mine = config.ServerConfig{}
+					assert.Zero(t, mine.Port())
+				}),
+				fx.Invoke(func(got config.ServerConfig) { other = got }),
+				fx.NopLogger,
+			)
+
+			require.NoError(t, app.Err())
+			assert.Equal(t, 18080, other.Port())
+			assert.Equal(t, 18080, config.NewServerConfig(cfg).Port())
 		})
 
 		t.Run("渡した設定の値が、全 SubConfig とタイムゾーンに届く", func(t *testing.T) {
@@ -53,23 +75,23 @@ func TestConfigModule(t *testing.T) {
 			})
 
 			var (
-				osCfg       *config.OperatingSystemConfig
-				appCfg      *config.ApplicationConfig
-				serverCfg   *config.ServerConfig
-				metricsCfg  *config.MetricsConfig
-				obsCfg      *config.ObservabilityConfig
-				dbCfg       *config.DatabaseConfig
-				dbConnCfg   *config.DBConnectionConfig
-				secCfg      *config.SecurityConfig
-				secCookie   *config.SecureCookieConfig
-				workerCfg   *config.WorkerConfig
-				queueCfg    *config.ConsumerQueueConfig
-				outboxCfg   *config.OutboxConfig
-				authCfg     *config.AuthConfig
-				storageCfg  *config.ObjectStorageConfig
-				realtimeCfg *config.RealtimeConfig
-				endpointCfg *config.EndpointConfig
-				signInCfg   *config.LocalSignInConfig
+				osCfg       config.OperatingSystemConfig
+				appCfg      config.ApplicationConfig
+				serverCfg   config.ServerConfig
+				metricsCfg  config.MetricsConfig
+				obsCfg      config.ObservabilityConfig
+				dbCfg       config.DatabaseConfig
+				dbConnCfg   config.DBConnectionConfig
+				secCfg      config.SecurityConfig
+				secCookie   config.SecureCookieConfig
+				workerCfg   config.WorkerConfig
+				queueCfg    config.ConsumerQueueConfig
+				outboxCfg   config.OutboxConfig
+				authCfg     config.AuthConfig
+				storageCfg  config.ObjectStorageConfig
+				realtimeCfg config.RealtimeConfig
+				endpointCfg config.EndpointConfig
+				signInCfg   config.LocalSignInConfig
 				loc         *time.Location
 			)
 

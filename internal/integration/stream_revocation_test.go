@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/controller/httpstack/oapi/skipper"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
+	ctrlrealtime "go-boilerplate/internal/controller/realtime"
 	"go-boilerplate/internal/controller/stream"
 	streamauth "go-boilerplate/internal/controller/stream/auth"
 	"go-boilerplate/internal/di/server/extension/inbound"
@@ -41,8 +42,25 @@ type revocationFixture struct {
 	issuer   ucrealtime.TicketIssuer
 	revoker  ucrealtime.AccessRevoker
 	registry *stream.Registry
+	tickets  rt.StreamTicketStore
+	health   *ucrealtime.Health
 	clk      *clocktestkit.StepClock
 	log      *rttestkit.EventLog
+}
+
+// droppedNotifier は、どの instance にも届かなかった失効通知です。
+type droppedNotifier struct{}
+
+// scriptedSubscription は、受信の結果をテストが 1 回ずつ渡す受信先です。
+type scriptedSubscription struct {
+	rt.InstanceSubscription
+
+	results chan receiveResult
+}
+
+type receiveResult struct {
+	batch []rt.Notification
+	err   error
 }
 
 // failingTicketStore は、readable 回の照合の後、ticket を読めなくなる store です。
@@ -76,6 +94,30 @@ func (f fanoutToRegistry) NotifyRevoked(ctx context.Context, subject string, des
 	return nil
 }
 
+func (droppedNotifier) NotifyRevoked(context.Context, string, rt.StreamID) error { return nil }
+
+func (s *scriptedSubscription) Receive(ctx context.Context, _ int) ([]rt.Notification, error) {
+	select {
+	case got := <-s.results:
+		return got.batch, got.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *scriptedSubscription) Delete(context.Context, rt.Notification) error { return nil }
+
+// deliver は、engine の次の受信に結果を渡します。戻った時点で、それより前の周回は終わっています。
+func (s *scriptedSubscription) deliver(t *testing.T, got receiveResult) {
+	t.Helper()
+
+	select {
+	case s.results <- got:
+	case <-time.After(sseReadTimeout):
+		t.Fatal("engine が次の受信へ進まなかった")
+	}
+}
+
 func newRevocationServer(t *testing.T) *revocationFixture {
 	t.Helper()
 
@@ -102,8 +144,9 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 	log := rttestkit.NewEventLog()
 	seedEvents(log, 1)
 
+	health := ucrealtime.NewHealth(log)
 	registry := stream.NewRegistry(ucrealtime.NewReplayer(log, tf), newSSESleeper(), logger, tf,
-		otelmetrics.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(log), stream.Settings{})
+		otelmetrics.NewNoopRealtimeMetrics(t), health, stream.Settings{})
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,
@@ -117,6 +160,8 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 		issuer:   ucrealtime.NewTicketIssuer(tickets, realtimesecret.New(), clk, tf),
 		revoker:  ucrealtime.NewAccessRevoker(tickets, fanoutToRegistry{registry: registry}, clk, tf),
 		registry: registry,
+		tickets:  tickets,
+		health:   health,
 		clk:      clk,
 		log:      log,
 	}
@@ -135,19 +180,78 @@ func (f *revocationFixture) passMinutes(t *testing.T, n int) {
 func (f *revocationFixture) issue(t *testing.T, subject string) string {
 	t.Helper()
 
-	return f.issueFor(t, subject, streamTestDestination)
-}
-
-// issueFor は、subject へ destination の ticket を発行し、生値を返します。
-func (f *revocationFixture) issueFor(t *testing.T, subject string, destination rt.StreamID) string {
-	t.Helper()
-
 	view, err := f.issuer.Issue(context.Background(), ucrealtime.IssueTicketInput{
-		Subject: subject, Destination: destination, InitialCursor: 0,
+		Subject: subject, Destination: streamTestDestination, InitialCursor: 0,
 	})
 	require.NoError(t, err)
 
 	return view.Value
+}
+
+// runEngine は、本物の consumer engine を、この fixture の registry と health に繋いで回します。
+func (f *revocationFixture) runEngine(t *testing.T) *scriptedSubscription {
+	t.Helper()
+
+	tf := observability.NewNoopTracerFactory(t)
+	sub := &scriptedSubscription{results: make(chan receiveResult)}
+	engine := ctrlrealtime.NewEngine(ctrlrealtime.EngineDeps{
+		Sub:         sub,
+		Reprovision: ctrlrealtime.ReprovisionFunc(func(context.Context) error { return nil }),
+		Fanout:      f.health,
+		Wakeups:     f.registry,
+		Revocations: f.registry,
+		Reconciler:  stream.NewRevocationReconciler(f.registry, ucrealtime.NewRevocationChecker(f.tickets, tf)),
+		Sleeper:     clocktestkit.NewNoopSleeper(t),
+		Logging:     logging.NewTestLogger(t),
+		Tracer:      tf,
+		Metrics:     otelmetrics.NewNoopRealtimeMetrics(t),
+	}, ctrlrealtime.Settings{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = engine.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+
+		select {
+		case <-done:
+		case <-time.After(sseReadTimeout):
+			t.Error("engine が停止しなかった")
+		}
+	})
+
+	return sub
+}
+
+// revokeUnnoticed は、subject を失効させますが、その通知はどこにも届きません。
+func (f *revocationFixture) revokeUnnoticed(t *testing.T, subject string) {
+	t.Helper()
+
+	revoker := ucrealtime.NewAccessRevoker(f.tickets, droppedNotifier{}, f.clk, observability.NewNoopTracerFactory(t))
+	require.NoError(t, revoker.Revoke(context.Background(), subject, streamTestDestination))
+}
+
+// open は、subject の ticket で 1 本繋ぎ、最初の event まで読みます。
+func (f *revocationFixture) open(t *testing.T, subject string) (*sseClient, string) {
+	t.Helper()
+
+	path := "/v1/streams/" + string(streamTestDestination) + "?ticket=" + f.issue(t, subject)
+	c, res := connectSSE(t, f.srv, path)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.Equal(t, "1", c.next().id)
+
+	return c, path
+}
+
+func requireStopped(t *testing.T, c *sseClient) {
+	t.Helper()
+
+	require.Equal(t, "control", c.next().event)
+	require.NotNil(t, c.lastControl)
+	require.Equal(t, "STOP", string(c.lastControl.Action))
 }
 
 func TestStreamRevocation_Integration(t *testing.T) {
@@ -203,6 +307,32 @@ func TestStreamRevocation_Integration(t *testing.T) {
 
 			_, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+fresh)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
+		})
+
+		t.Run("受信先が無い間に失効した接続は作り直した後に閉じ、ほかの接続は event を受け取り続ける", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRevocationServer(t)
+			sub := f.runEngine(t)
+			lost, lostPath := f.open(t, "subject-1")
+			kept, keptPath := f.open(t, "subject-2")
+			f.revokeUnnoticed(t, "subject-1")
+
+			sub.deliver(t, receiveResult{err: xerrors.Join(rt.ErrReceivingEndGone, apperror.ErrUnavailable)})
+
+			requireStopped(t, lost)
+			_, degraded := connectSSE(t, f.srv, keptPath)
+			assert.Equal(t, http.StatusServiceUnavailable, degraded.StatusCode)
+
+			f.log.Seed(sseEvent(2))
+			sub.deliver(t, receiveResult{batch: []rt.Notification{{
+				Kind: rt.KindWakeup, Wakeup: rt.Wakeup{StreamID: streamTestDestination, Sequence: 2},
+			}}})
+			assert.Equal(t, "2", kept.next().id)
+			_, again := connectSSE(t, f.srv, lostPath)
+			assert.Equal(t, http.StatusUnauthorized, again.StatusCode)
+			_, recovered := connectSSE(t, f.srv, keptPath)
+			assert.Equal(t, http.StatusOK, recovered.StatusCode)
 		})
 
 		t.Run("失効は subject と destination の組にだけ効く", func(t *testing.T) {

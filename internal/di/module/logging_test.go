@@ -11,7 +11,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/provider"
 	"go-boilerplate/internal/observability/testkit"
 )
 
@@ -57,7 +57,7 @@ func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
 func Test_provideLogger(t *testing.T) {
 	t.Parallel()
 
-	newAppCfg := func(t *testing.T, mode, level string) *config.ApplicationConfig {
+	newAppCfg := func(t *testing.T, mode, level string) config.ApplicationConfig {
 		t.Helper()
 		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 			in.App.Mode = mode
@@ -72,7 +72,7 @@ func Test_provideLogger(t *testing.T) {
 		appCfg := newAppCfg(t, mode, level)
 		rec := testkit.NewLogRecorder(t)
 		obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
-		lg, err := provideLogger(appCfg, observability.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
+		lg, err := provideLogger(appCfg, provider.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
 		require.NoError(t, err)
 		lg.Debug(t.Context(), "debugの本文")
 		lg.Info(t.Context(), "infoの本文")
@@ -163,7 +163,7 @@ func TestLoggingModule(t *testing.T) {
 			fx.Provide(func() testing.TB { return t }),
 			fx.Provide(config.MockConfigForTest),
 			fx.Provide(config.NewObservabilityConfig, config.NewOperatingSystemConfig),
-			fx.Provide(func() *config.ApplicationConfig { return appCfg }),
+			fx.Provide(func() config.ApplicationConfig { return appCfg }),
 			fx.Provide(func() logging.LogCore { return nil }),
 			fx.Provide(func() logging.TraceExtractor { return nil }),
 			fx.Populate(targets...),

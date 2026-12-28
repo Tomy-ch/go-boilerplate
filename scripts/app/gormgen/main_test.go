@@ -33,7 +33,7 @@ func targetEnv(dbNameTest string) func(string) string {
 }
 
 func recordCalls(calls *[]generateCall, err error) generator {
-	return func(name string, dbCfg *config.DatabaseConfig, outDir string) error {
+	return func(name string, dbCfg config.DatabaseConfig, outDir string) error {
 		*calls = append(*calls, generateCall{name: name, dbName: dbCfg.DBName(), outDir: outDir})
 		return err
 	}
@@ -83,7 +83,7 @@ func Test_selectGenerator(t *testing.T) {
 		t.Run("行き先の指定が無ければ、コアの表と pg の表を生成する", func(t *testing.T) {
 			t.Parallel()
 			var calls []generateCall
-			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, _ string) error {
+			pg := func(_ io.Reader, name string, dbCfg config.DatabaseConfig, outDir, _ string) error {
 				return recordCalls(&calls, nil)(name, dbCfg, outDir)
 			}
 			require.NoError(t, selectGenerator(env(nil), recordCalls(&calls, nil), pg, echo)("target_db", dbCfg, "out"))
@@ -94,7 +94,7 @@ func Test_selectGenerator(t *testing.T) {
 			t.Parallel()
 			var core, calls []generateCall
 			var gotDDL string
-			pg := func(_ io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+			pg := func(_ io.Reader, name string, dbCfg config.DatabaseConfig, outDir, ddl string) error {
 				gotDDL = ddl
 				return recordCalls(&calls, nil)(name, dbCfg, outDir)
 			}
@@ -248,7 +248,7 @@ func Test_withPG(t *testing.T) {
 			t.Parallel()
 			var calls []generateCall
 			var gotDDL string
-			pg := func(random io.Reader, name string, dbCfg *config.DatabaseConfig, outDir, ddl string) error {
+			pg := func(random io.Reader, name string, dbCfg config.DatabaseConfig, outDir, ddl string) error {
 				require.NotNil(t, random)
 				gotDDL = ddl
 				return recordCalls(&calls, nil)(name, dbCfg, outDir)
@@ -283,7 +283,7 @@ func Test_withPG(t *testing.T) {
 		t.Run("pg の生成の失敗を返す", func(t *testing.T) {
 			t.Parallel()
 			var calls []generateCall
-			pg := func(io.Reader, string, *config.DatabaseConfig, string, string) error { return errGenerate }
+			pg := func(io.Reader, string, config.DatabaseConfig, string, string) error { return errGenerate }
 			require.ErrorIs(t, withPG(recordCalls(&calls, nil), pg, readDDL)("target_db", dbCfg, "out"), errGenerate)
 		})
 	})

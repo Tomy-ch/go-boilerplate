@@ -144,10 +144,10 @@ Order:
 Implementation file conventions (per `internal/controller/handler/README.md` reference snippet — README is canonical):
 
 - `package <handler-package>` (lowercase)
-- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` registration — follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
+- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` registration, with the observability `StrictMiddleware` first in the slice — follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
 - Each method:
   - Match the generated `ServerInterface` signature exactly
-  - Open the tracer span at the top (`s.tracer.Start(ctx)` / `defer endSpan()`), per the README reference snippet
+  - Do not open a tracer span: the observability `StrictMiddleware` registered in `BindHandler` opens it
   - Extract request from generated request type
   - Call mapped usecase method (resolved in Step 2)
   - Convert DTO → generated response type (1:1 field map per README reference snippet; complex conversions left as TODO)
@@ -174,7 +174,7 @@ go vet ./path/to/pkg/...
 
 Handler tests target 100% (per project convention). Read the handler against its tests, and add a test for any path they miss. If a test you ran locally fails, surface + TODO + FB.
 
-> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
+> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Chain Integration Test
 
@@ -190,7 +190,7 @@ Once `go build` and `go vet` pass, invoke `scaffold-integration-test` (via the `
 <Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加。
 コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 HTTP 境界 integration テストも internal/integration/<feature>_test.go に生成しました（scaffold-integration-test）。
-全層が揃いました — `make serve` + curl での実機ランタイム確認に進めます。
+全層が揃いました — `make dev-up` + curl での実機ランタイム確認に進めます。
 ```
 
 If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.

@@ -3,25 +3,29 @@ package outbox
 
 import (
 	"context"
-	"time"
+
+	"go-boilerplate/internal/cli/stopgrace"
 )
 
-// RunRelay は、relay アプリを起動し、ctx のキャンセル（終了シグナル）を受けてから
-// グレースフルシャットダウンを行います。停止猶予の計測方式は [go-boilerplate/internal/cli/server.RunServer] と同じです。
+// RunRelay は、relay アプリを起動し、ctx のキャンセル（終了シグナル）を受けてからグレースフルシャットダウンを行います。
+// 起動の途中のシグナルでは startApp を打ち切らず、戻るのを待ちます。startApp と stopApp に渡す context は、遅くとも grace の期限で終わります。
+// startApp が [stopgrace.Grace.StopRequested] の理由だけを返し、記録済みの失敗も期限切れも無ければ、stopApp を呼ばずに nil を返します。
+// 起動前に ctx が終わっていれば起動しません。このときと起動に失敗したときは、stopApp を呼ばずにエラーを返します。
 func RunRelay(
 	ctx context.Context,
-	shutdownTimeout time.Duration,
+	grace *stopgrace.Grace,
 	startApp func(context.Context) error,
 	stopApp func(context.Context) error,
 ) error {
-	if err := startApp(ctx); err != nil {
+	started, err := grace.Start(ctx, startApp)
+	if !started {
 		return err
 	}
 
 	<-ctx.Done()
 
-	stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	stopCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), grace.Begin())
 	defer cancel()
 
-	return stopApp(stopCtx) //nolint:contextcheck // 停止用 context は意図的に ctx を継承しない
+	return stopApp(stopCtx)
 }

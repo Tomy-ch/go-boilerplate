@@ -29,7 +29,7 @@ const (
 func newServer(t *testing.T) (*server, *mock_ranking.MockUsecase) {
 	t.Helper()
 	mockUC := mock_ranking.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 func TestBindHandler(t *testing.T) {

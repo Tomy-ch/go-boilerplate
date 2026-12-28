@@ -39,6 +39,7 @@ type recipeResult struct {
 	dir    string // レシピを動かした checkout（リンクを解決した場所）
 	output string
 	calls  []string
+	uses   []slotUseRecord // withSlotUse を付けたときだけ、偽の go と docker の呼び出しごとに 1 つ
 	err    error
 }
 
@@ -52,7 +53,8 @@ func (r recipeResult) writes() []string {
 			strings.Contains(call, "realtime-reset"), strings.Contains(call, "[worktree][remove]"),
 			strings.Contains(call, "[db-slot][acquire]"), strings.Contains(call, "[db-slot][stop]"),
 			strings.Contains(call, "[db-slot][release]"), strings.Contains(call, "[db-slot][heartbeat]"),
-			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"):
+			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"),
+			strings.Contains(call, "[fix-collation]"), strings.Contains(call, "[./scripts/app/gormgen]"):
 			got = append(got, call)
 		}
 	}
@@ -77,13 +79,15 @@ func slotWorld(git GitContext) recipeWorld {
 	world := recipeWorld{
 		env: Values{
 			Git: git, SlotHeld: true, DBLocal: "wt3_local", DBTest: "wt3_test", SchemaGenDB: "gen_schema_wt3",
-			AppProject: "gobp-wt-3", RealtimeTableSuffix: "local_wt3", InfraNoRecreate: noRecreateFlag,
+			AppProject: "gobp-wt-3", RealtimeTableSuffix: "local_wt3",
 		},
-		released: Values{Git: GitLinkedWorktree},
+		released: Values{Git: GitLinkedWorktree, InfraNoRecreate: noRecreateFlag},
 		slotFile: slotThreeFile,
 	}
 	if git == GitMainCheckout {
 		world.released = mainCheckoutWorld().env
+	} else {
+		world.env.InfraNoRecreate = noRecreateFlag
 	}
 
 	return world
@@ -92,10 +96,10 @@ func slotWorld(git GitContext) recipeWorld {
 // noSlotWorld は、スロットを保持しないリンク worktree です。取得するとスロット 5 になります。
 func noSlotWorld() recipeWorld {
 	return recipeWorld{
-		env: Values{Git: GitLinkedWorktree},
+		env: Values{Git: GitLinkedWorktree, InfraNoRecreate: noRecreateFlag},
 		acquired: Values{
 			Git: GitLinkedWorktree, SlotHeld: true, DBLocal: "wt5_local", DBTest: "wt5_test", SchemaGenDB: "gen_schema_wt5",
-			AppProject: "gobp-wt-5", RealtimeTableSuffix: "local_wt5",
+			AppProject: "gobp-wt-5", RealtimeTableSuffix: "local_wt5", InfraNoRecreate: noRecreateFlag,
 		},
 	}
 }
@@ -139,7 +143,7 @@ func runRecipe(t *testing.T, world recipeWorld, args ...string) recipeResult {
 	realDir, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 
-	return recipeResult{dir: realDir, output: string(output), calls: calls[:len(calls)-1], err: runErr}
+	return recipeResult{dir: realDir, output: string(output), calls: calls[:len(calls)-1], uses: readSlotUses(t, state), err: runErr}
 }
 
 func writeRecipeFile(t *testing.T, path, content string) {
@@ -155,10 +159,10 @@ func stubBin(t *testing.T, root string) string {
 	t.Helper()
 
 	bin := t.TempDir()
-	for _, stub := range []string{"go", "docker", "git", "gh"} {
+	for _, stub := range []string{"go", "docker", "git", "gh", "mkdir"} {
 		require.NoError(t, os.Symlink(filepath.Join(root, "internal", "cli", "dbslot", "testdata", "recipebin", stub), filepath.Join(bin, stub)))
 	}
-	for _, tool := range []string{"sh", "cat", "echo", "grep", "mkdir", "mv", "rm", "sed", "tr", "env"} {
+	for _, tool := range []string{"sh", "cat", "echo", "grep", "mv", "rm", "sed", "tr", "env", "mktemp", "ln"} {
 		path, err := exec.LookPath(tool)
 		require.NoError(t, err)
 		require.NoError(t, os.Symlink(path, filepath.Join(bin, tool)))
@@ -235,7 +239,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test]",
+				"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test]",
 			}, got.calls)
 		})
@@ -246,7 +250,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test]",
+				"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test][--steps][2]",
 			}, got.calls)
 		})
@@ -272,7 +276,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test", "OWNER_FLAGS=--allow-no-git")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test][--allow-no-git]")
 		})
 
 		t.Run("渡された省略を、CI の段数付きの down も確認へ伝える", func(t *testing.T) {
@@ -280,7 +284,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test", "OWNER_FLAGS=--allow-no-git")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test][--allow-no-git]")
 		})
 
 		t.Run("環境に残った省略は、CI の down が確認へ伝えない", func(t *testing.T) {
@@ -288,7 +292,42 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "OWNER_FLAGS=--allow-no-git"), "db-migrate-ci-down", "DB=test")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]")
+		})
+
+		t.Run("コラテーションの修正は、DB を渡さなければ主 checkout の local だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "sql-fix-collation")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=local]")
+		})
+
+		t.Run("コラテーションの修正は、DB を渡さなければスロットの local だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=wt3_local]")
+		})
+
+		t.Run("コラテーションの修正は、渡した自分の DB だけに渡る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation", "DB=wt3_test")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 1)
+			assert.Contains(t, got.writes()[0], "[make][sql-fix-collation-ci][DB=wt3_test]")
+		})
+
+		t.Run("CI のコラテーションの修正は、渡した名前を 1 つの引数のまま渡す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "sql-fix-collation-ci", "DB=a b")
+			require.NoError(t, got.err, got.output)
+			assert.Equal(t, []string{"go[run][./cmd/][fix-collation][--database][a b]"}, got.calls)
 		})
 
 		t.Run("無い DB は、渡した名前で作ってから拡張を入れる", func(t *testing.T) {
@@ -381,6 +420,24 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			requireStopped(t, runRecipe(t, denied(), "db-migrate-ci-down-2"), "not owned: local")
 		})
 
+		t.Run("スロットの無い worktree では、コラテーションの修正を始めない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, noSlotWorld(), "sql-fix-collation"), "require-db-owner]")
+		})
+
+		t.Run("所有しない DB のコラテーションを修正しない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, slotWorld(GitLinkedWorktree), "sql-fix-collation", "DB=local"), "not owned: local")
+		})
+
+		t.Run("空の DB は、省略とみなさずコラテーションの修正を止める", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, mainCheckoutWorld(), "sql-fix-collation", "DB="), "not owned: ")
+		})
+
 		t.Run("空の DB は、省略とみなさず止める", func(t *testing.T) {
 			t.Parallel()
 
@@ -465,6 +522,12 @@ func TestDatabaseRecipes_goalsInOneMake(t *testing.T) {
 			t.Parallel()
 
 			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-migrate-down"), foreignLocalMessage)
+		})
+
+		t.Run("解放の後のコラテーションの修正は、手放した DB に触れない", func(t *testing.T) {
+			t.Parallel()
+
+			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "sql-fix-collation"), foreignLocalMessage)
 		})
 
 		t.Run("所有を確かめた後に解放しても、続く作り直しは手放した DB に触れない", func(t *testing.T) {
@@ -882,7 +945,25 @@ func TestSlotRecipes_appProject(t *testing.T) {
 		t.Run("Realtime の名前が無い worktree は、インフラを起こす前に止まる", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runRecipe(t, noSlotWorld(), "-o", "require-db-owner", "realtime-reset"), noRealtimeMessage)
+			world := slotWorld(GitLinkedWorktree)
+			world.env.RealtimeTableSuffix = ""
+
+			requireStopped(t, runRecipe(t, world, "realtime-reset"), noRealtimeMessage)
+		})
+
+		t.Run("スロットの無い worktree では、前提の確認を省いても、インフラを起こす前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, noSlotWorld(), "-o", "require-db-owner", "realtime-reset"), "realtime-reset]")
+		})
+
+		t.Run("インフラを起こせなければ、table を消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withMarkers(slotWorld(GitLinkedWorktree), "up-fails"), "realtime-reset")
+			require.Error(t, got.err)
+			assert.True(t, got.written("[dynamodb_local]"))
+			assert.False(t, got.written("realtime-reset"))
 		})
 
 		t.Run("インフラを起こす間に Realtime の名前を失ったら、table を消さずに止まる", func(t *testing.T) {
@@ -1063,15 +1144,15 @@ func TestDatabaseRecipes_declarations(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("DB を名前で操作するターゲットのうち、確認を省くのは CI の up と seed だけ", func(t *testing.T) {
+		t.Run("DB を名前で操作するターゲットのうち、確認を省くのは CI の up と seed とコラテーションの修正だけ", func(t *testing.T) {
 			t.Parallel()
 
 			guarded, unguarded := databaseTargets(t)
-			assert.ElementsMatch(t, []string{"db-migrate-ci-up", "db-migrate-ci-up-%", "db-seed-ci"}, unguarded)
+			assert.ElementsMatch(t, []string{"db-migrate-ci-up", "db-migrate-ci-up-%", "db-seed-ci", "sql-fix-collation-ci"}, unguarded)
 			assert.ElementsMatch(t, []string{
 				"db-drop-tables", "db-reinit", "db-ensure", "db-seed",
 				"db-migrate-up", "db-migrate-up-%", "db-migrate-down", "db-migrate-down-%",
-				"db-migrate-ci-down", "db-migrate-ci-down-%",
+				"db-migrate-ci-down", "db-migrate-ci-down-%", "sql-fix-collation",
 			}, guarded)
 		})
 
@@ -1140,7 +1221,7 @@ func databaseTargets(t *testing.T) ([]string, []string) {
 	var guarded, unguarded []string
 
 	header := regexp.MustCompile(`^([A-Za-z][\w%-]*):`)
-	operation := regexp.MustCompile(`docker compose|tool_run|go run \./cmd/ (migrate|db-seed)|\$\(MAKE\) db-`)
+	operation := regexp.MustCompile(`docker compose|tool_run|go run \./cmd/ (migrate|db-seed|fix-collation)|\$\(MAKE\) db-`)
 	target := ""
 
 	for line := range strings.SplitSeq(strings.ReplaceAll(databaseMakefiles(t), "\\\n", " "), "\n") {

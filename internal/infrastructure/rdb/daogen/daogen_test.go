@@ -28,7 +28,7 @@ CREATE TABLE schema_migrations (version bigint);
 `
 )
 
-func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
+func testDBConfig(t *testing.T, edits ...func(*config.Loader)) config.DatabaseConfig {
 	t.Helper()
 	return config.NewDatabaseConfig(config.MockConfigForTest(t, append([]func(*config.Loader){
 		func(in *config.Loader) { in.Database.Host = "localhost" },
@@ -60,7 +60,7 @@ func newSchema(t *testing.T, ddl string) *gorm.DB {
 }
 
 // newDatabase は、ddl を流した一時の DB の設定を返し、終わるときに DB を消します。
-func newDatabase(t *testing.T, ddl string) *config.DatabaseConfig {
+func newDatabase(t *testing.T, ddl string) config.DatabaseConfig {
 	t.Helper()
 	name := "daogen_" + strings.ToLower(rand.Text())
 	admin, err := open(testDBConfig(t))

@@ -108,10 +108,10 @@ fx.New(
 
 |プロファイル|コマンド|Entrypoint|中心関数|用途|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
-|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / バッチ（ワンショット）|
-|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|キュー consumer engine（常駐）|
-|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
+|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg, grace)` / `RunJob(cfg, grace)`|CLI / バッチ（ワンショット）|
+|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg, grace)` / `RunWorker(cfg, grace)`|キュー consumer engine（常駐）|
+|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel, grace)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|
 
 4つはすべて **同じアーキテクチャ**・同じ内側レイヤ（domain / usecase /
 infrastructure）を共有し、異なるのは DI グラフがどの外側モジュールを結線するかと、
@@ -141,9 +141,12 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
   同じ共通基盤を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
 
-job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
-アプリを止めるときに渡す context と同じ長さなので、fx 既定の 15s が graceful shutdown / drain の
-上限になることはありません。`RunOutboxReplay` は自分でアプリを止め、その長さも同じです。
+これらの関数が受け取る `grace` は、コマンドと DI グラフが共有する停止の猶予です
+（[`internal/cli/stopgrace`](../cli/stopgrace/README.ja.md)）。`RunOutboxReplay` は自分で作ります。
+
+job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。これは
+停止の猶予全体の長さです。コマンドは猶予の残りでアプリを止めるので、fx 既定の 15s が graceful
+shutdown / drain の上限になることはありません。`RunOutboxReplay` は、同じ長さの猶予の中で自分でアプリを止めます。
 
 ## 3. 環境ごとの依存関係切り替え
 
@@ -186,7 +189,7 @@ case config.EnvLocal:
 |モジュール|役割|
 |---|---|
 |`lifecycle.Module()`|Start/Stop の registrar（全プロファイル）|
-|`module.ConfigModule(cfg)`|読み込み済みの `*Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
+|`module.ConfigModule(cfg)`|読み込み済みの `Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
 |`module.LoggingModule()`|Logger + log-field builder（全プロファイル）|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook（全プロファイル）|
 |`module.DatabaseModule()`|`*pgxpool.Pool`・tracer・tx manager・pool metrics + DB-close hook（全プロファイル）|
@@ -202,9 +205,9 @@ case config.EnvLocal:
 
 |モジュール|結線先|補足|
 |---|---|---|
-|`module.JobModule()`|Job|`group:"jobs"` 登録 + Runner + State + hook|
-|`module.WorkerModule()`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（`provideWorkers` / `provideQueueStatsTargets` が seam）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
-|`module.OutboxRelayModule(channel)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
+|`module.JobModule(grace)`|Job|`group:"jobs"` 登録 + Runner + State + hook|
+|`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（`provideWorkers` / `provideQueueStatsTargets` が seam）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
+|`module.OutboxRelayModule(channel, grace)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
 |`shutdowner.Module()`|Job, Worker|ワンショット / シグナル駆動の自己停止用（Server / Relay では不要）|
 
 `outboxPublisherModule()` はあえて共有の `InfrastructureModule()` に **含めません**。
@@ -502,6 +505,10 @@ BackgroundRunner --> RelayEngine
 RegisterStop --> HTTPServerStop
 RegisterStop --> CleanupTasks
 ```
+
+`fx.Invoke` が失敗すると、app は一度も起動せず、`fx` は停止フックを呼びません。このとき `lifecycle.Module()` が、最初の開始より
+前に登録された停止関数を呼ぶため、エントリポイントの側で解放する必要はありません。拾えない場合は
+[`lifecycle/README.ja.md`](lifecycle/README.ja.md)（「構築に失敗したときの片付け」）にあります。
 
 ## Server Extension Architecture
 

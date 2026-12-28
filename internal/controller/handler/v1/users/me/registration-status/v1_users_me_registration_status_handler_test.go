@@ -44,7 +44,7 @@ func Test_server_GetUsersMeRegistrationStatus(t *testing.T) {
 			require.True(t, ctxhelper.SetAuthn(ctx, *principal))
 			uc := registrationmock.NewMockUsecase(gomock.NewController(t))
 			uc.EXPECT().GetStatus(gomock.Any(), principal).Return(registration.Registered, nil)
-			handler := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			handler := &server{uc: uc}
 			res, err := handler.GetUsersMeRegistrationStatus(ctx, gen.GetUsersMeRegistrationStatusRequestObject{})
 			require.NoError(t, err)
 			got, ok := res.(gen.GetUsersMeRegistrationStatus200JSONResponse)
@@ -58,7 +58,7 @@ func Test_server_GetUsersMeRegistrationStatus(t *testing.T) {
 		t.Run("認証情報がなければ照会せず未認証を返す", func(t *testing.T) {
 			t.Parallel()
 			uc := registrationmock.NewMockUsecase(gomock.NewController(t))
-			handler := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			handler := &server{uc: uc}
 			res, err := handler.GetUsersMeRegistrationStatus(t.Context(), gen.GetUsersMeRegistrationStatusRequestObject{})
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 			assert.Nil(t, res)

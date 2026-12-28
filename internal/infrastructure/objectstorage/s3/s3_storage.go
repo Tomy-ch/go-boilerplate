@@ -92,13 +92,15 @@ func (s *storage) Put(ctx context.Context, obj boundary.PutObject) (boundary.Pat
 
 	_, err := s.client.PutObject(ctx, input)
 	if err != nil {
-		return "", xerrors.Wrap(apperror.ErrUnavailable, "objectstorage put failed: "+err.Error())
+		return "", xerrors.Wrap(apperror.ErrUnavailable, "objectstorage put failed: "+awsclient.SafeError(err).Error())
 	}
 	return boundary.Path(obj.Key), nil
 }
 
 // List は、バケットから query.Prefix 配下のオブジェクトを 1 ページ分列挙します。
 // 続きがある場合は NextCursor に S3 の continuation token を載せて返します。
+// 更新日時の無いオブジェクトがあるか、続きの有無か続きの位置を応答から決められない場合は、結果を返さず失敗にします。
+// IsTruncated と NextContinuationToken がどちらも無い応答は、最終ページとみなします。
 // S3 の失敗は apperror.ErrUnavailable へ正規化します。
 func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.ListResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
@@ -119,20 +121,33 @@ func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.
 
 	out, err := s.client.ListObjectsV2(ctx, input)
 	if err != nil {
-		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: "+err.Error())
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: "+awsclient.SafeError(err).Error())
 	}
 
 	objects := make([]boundary.Object, 0, len(out.Contents))
 	for _, c := range out.Contents {
+		modifiedAt := aws.ToTime(c.LastModified)
+		if modifiedAt.IsZero() {
+			return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: object without modification time")
+		}
 		objects = append(objects, boundary.Object{
 			Key:        aws.ToString(c.Key),
-			ModifiedAt: aws.ToTime(c.LastModified),
+			ModifiedAt: modifiedAt,
 		})
 	}
+
+	truncated, next := aws.ToBool(out.IsTruncated), aws.ToString(out.NextContinuationToken)
+	if truncated && next == "" {
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: truncated without continuation token")
+	}
+	if out.IsTruncated == nil && out.NextContinuationToken != nil {
+		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: continuation token without truncation flag")
+	}
+
 	result := boundary.ListResult{Objects: objects}
 	// IsTruncated が false のときの token は続きを表さないため、境界には最終ページを表す空文字だけを渡す。
-	if aws.ToBool(out.IsTruncated) {
-		result.NextCursor = aws.ToString(out.NextContinuationToken)
+	if truncated {
+		result.NextCursor = next
 	}
 	return result, nil
 }
@@ -158,13 +173,13 @@ func (s *storage) Delete(ctx context.Context, keys []string) error {
 		Delete: &s3types.Delete{Objects: ids, Quiet: aws.Bool(true)},
 	})
 	if err != nil {
-		return xerrors.Wrap(apperror.ErrUnavailable, "objectstorage delete failed: "+err.Error())
+		return xerrors.Wrap(apperror.ErrUnavailable, "objectstorage delete failed: "+awsclient.SafeError(err).Error())
 	}
 	// DeleteObjects は一部のキーだけが失敗しても呼び出し自体は成功を返す。
-	// 消えていないキーを消えたものとして扱うと GC が同じ孤児を報告しなくなるため、明示的に失敗させる。
+	// 消えていないキーを削除済みとして数え、成功と報告しないよう、明示的に失敗させる。
 	if len(out.Errors) > 0 {
 		return xerrors.Wrap(apperror.ErrUnavailable,
-			"objectstorage delete failed for "+strconv.Itoa(len(out.Errors))+" keys: "+aws.ToString(out.Errors[0].Message))
+			"objectstorage delete failed for "+strconv.Itoa(len(out.Errors))+" keys: code "+awsclient.SafeToken(aws.ToString(out.Errors[0].Code)))
 	}
 	return nil
 }

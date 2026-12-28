@@ -36,9 +36,9 @@ var errNoAuthenticatorForEnv = xerrors.New("no authenticator configured for envi
 type authenticatorParams struct {
 	fx.In
 
-	AppCfg      *config.ApplicationConfig
-	AuthCfg     *config.AuthConfig
-	EndpointCfg *config.EndpointConfig
+	AppCfg      config.ApplicationConfig
+	AuthCfg     config.AuthConfig
+	EndpointCfg config.EndpointConfig
 	Clock       clock.Clock
 	Logger      logging.Logger
 	HTTPClient  httpclient.Client

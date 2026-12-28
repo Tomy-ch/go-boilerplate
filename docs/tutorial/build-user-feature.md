@@ -65,8 +65,10 @@ it correct** (the "why"), and the **command that proves it**.
 
 - Toolchain bootstrapped (`mise`), Docker available — the code generators and the DB run in
   containers. See the root [`README.md`](../../README.md) Quick Start.
-- The DB container (`database`) running. `make gen-query` dumps the **live** schema, and the
-  infra/integration tests need a real database.
+- The DB container (`database`) running. `make gen-query` builds a throwaway database there from
+  this branch's migrations and dumps its schema, and the infra tests need a real database.
+- In a `git worktree`, a DB slot (`make slot-acquire`). Step 0 deletes the sample first and then
+  rebuilds your dev and test databases, erasing what they hold, so it needs a slot of its own.
 - Do this on a **scratch branch** so the reference implementation is one `git restore` away:
 
 ```bash
@@ -101,13 +103,8 @@ files, the User OpenAPI paths/components, the User DML + migrations + seed, and
 > "sample" manifest). That is fine for a User-only rebuild — they are unused migrations — but
 > be aware the reset is "all samples," not "user only."
 
-Because `gen-query` dumps the live schema, drop the now-removed `users` table from your dev
-and test databases so it does not linger in generated models, then regenerate:
-
-```bash
-make db-init-local db-init-test
-make gen-query
-```
+The target also rebuilds your dev and test databases from this branch's migrations and regenerates the
+code, so the now-removed `users` table is left in neither.
 
 At this point the tree compiles and lints **without** the User feature. That is your zero
 state. Everything below rebuilds it.
@@ -388,9 +385,10 @@ the usecase interface.
 
 - **`BindHandler(echo, tracerFactory, usecase)`** builds the `server`, then registers via
   `gen.NewStrictHandler` + `gen.RegisterHandlers`. This is the canonical reference snippet in
-  the handler README.
+  the handler README. The observability `StrictMiddleware` passed there opens the controller
+  span, so the handler body does not.
 - **One method per `operationId`, name-matched 1:1** with the generated `ServerInterface`.
-- **The handler body is a pure template:** start span → parse request → call **one** usecase
+- **The handler body is a pure template:** parse request → call **one** usecase
   method → convert the DTO to the OpenAPI response type → return. No business logic, no infra
   access, no manual status codes (apperror → HTTP status is automatic).
 - **HTTP vocabulary stays in the controller.** Convert OpenAPI types to domain types via
@@ -400,7 +398,6 @@ the usecase interface.
 ```go
 // shape only — see v1_users_handler.go for the real body
 func (s *server) GetUsers(ctx context.Context, req gen.GetUsersRequestObject) (gen.GetUsersResponseObject, error) {
- ctx, endSpan := s.tracer.Start(ctx); defer endSpan()
  page, err := paging.NewPageFrom1Based(req.Params.Page, req.Params.PerPage)
  // … list, err := s.uc.<ListMethod>(ctx, …) …
  return gen.GetUsers200JSONResponse(/* mapped DTOs */), nil

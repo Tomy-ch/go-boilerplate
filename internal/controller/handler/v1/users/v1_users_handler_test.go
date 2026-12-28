@@ -111,7 +111,6 @@ func Test_server_GetUsers(t *testing.T) {
 			t.Helper()
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, listSubject)
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			wantUsers := make([]gen.UserResponse, len(dtos))
 			for i, d := range dtos {
@@ -129,7 +128,7 @@ func Test_server_GetUsers(t *testing.T) {
 				ListUsersWithTotal(gomock.Any(), gomock.Any(), mockParams.Params.Active, mockPage).
 				Return(&user.UserListView{Items: dtos, Total: total}, nil)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.GetUsers(ctx, mockParams)
 			require.NoError(t, err)
 
@@ -160,7 +159,6 @@ func Test_server_GetUsers(t *testing.T) {
 			t.Helper()
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, listSubject)
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			params := gen.GetUsersRequestObject{
 				Params: gen.GetUsersParams{
@@ -175,7 +173,7 @@ func Test_server_GetUsers(t *testing.T) {
 				ListUsersWithTotal(gomock.Any(), gomock.Any(), &active, mockPage).
 				Return(&user.UserListView{Items: []user.UserView{expectedDTO1}, Total: 1}, nil)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			_, err := s.GetUsers(ctx, params)
 			require.NoError(t, err)
 		}
@@ -198,7 +196,6 @@ func Test_server_GetUsers(t *testing.T) {
 			t.Parallel()
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, listSubject)
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			invalidPage := 1_000_000
 			invalidParams := gen.GetUsersRequestObject{
@@ -210,7 +207,7 @@ func Test_server_GetUsers(t *testing.T) {
 
 			mockApp := mock_user.NewMockUsecase(ctrl)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.GetUsers(ctx, invalidParams)
 			require.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
@@ -221,7 +218,6 @@ func Test_server_GetUsers(t *testing.T) {
 
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, listSubject)
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			expectedError := apperror.ErrInternal
 
@@ -230,7 +226,7 @@ func Test_server_GetUsers(t *testing.T) {
 				ListUsersWithTotal(gomock.Any(), gomock.Any(), mockParams.Params.Active, mockPage).
 				Return(nil, expectedError)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.GetUsers(ctx, mockParams)
 			require.Nil(t, resp)
 			require.ErrorIs(t, err, expectedError)
@@ -239,9 +235,8 @@ func Test_server_GetUsers(t *testing.T) {
 		t.Run("未認証の場合_ErrUnauthenticatedUser", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
-			s := &server{tracer: lt, uc: mock_user.NewMockUsecase(ctrl)}
+			s := &server{uc: mock_user.NewMockUsecase(ctrl)}
 			resp, err := s.GetUsers(context.Background(), mockParams)
 			require.Nil(t, resp)
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -264,7 +259,6 @@ func Test_server_PostUsers(t *testing.T) {
 			ctx := context.Background()
 			ctx = testauth.MakeAvailableAuthn(ctx, t, userID.String())
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			req := gen.PostUsersRequestObject{
 				Body: &gen.PostUsersJSONRequestBody{
@@ -312,7 +306,7 @@ func Test_server_PostUsers(t *testing.T) {
 					return wantView, nil
 				})
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.PostUsers(ctx, req)
 			require.NoError(t, err)
 
@@ -338,7 +332,6 @@ func Test_server_PostUsers(t *testing.T) {
 
 			ctx := context.Background()
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 			req := gen.PostUsersRequestObject{
 				Body: &gen.PostUsersJSONRequestBody{
 					FirstName: "A",
@@ -349,7 +342,7 @@ func Test_server_PostUsers(t *testing.T) {
 
 			mockApp := mock_user.NewMockUsecase(ctrl)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.PostUsers(ctx, req)
 
 			require.Nil(t, resp)
@@ -362,7 +355,6 @@ func Test_server_PostUsers(t *testing.T) {
 			ctx := context.Background()
 			ctx = testauth.MakeAvailableAuthn(ctx, t, userID.String())
 			ctrl := gomock.NewController(t)
-			lt := observability.NewMockControllerLayerTracer(t)
 
 			req := gen.PostUsersRequestObject{
 				Body: &gen.PostUsersJSONRequestBody{
@@ -376,7 +368,7 @@ func Test_server_PostUsers(t *testing.T) {
 			expectedErr := apperror.ErrInternal
 			mockApp.EXPECT().CreateUser(gomock.Any(), gomock.AssignableToTypeOf(&user.CreateParamsDTO{})).Return(user.UserView{}, expectedErr)
 
-			s := &server{tracer: lt, uc: mockApp}
+			s := &server{uc: mockApp}
 			resp, err := s.PostUsers(ctx, req)
 			require.Nil(t, resp)
 			require.ErrorIs(t, err, expectedErr)

@@ -826,7 +826,7 @@ func TestResolver_PrintValues(t *testing.T) {
 			r, out := newResolver(t, t.TempDir(), probeStub{dirs: ".git\n.git\n"})
 
 			require.NoError(t, r.PrintValues(t.Context()))
-			assert.Contains(t, out.String(), "INFRA_NO_RECREATE : （渡さない）")
+			assert.Contains(t, out.String(), "INFRA_NO_RECREATE : （起動のときに、ほかの checkout が使用中かを見て決めます）")
 			assert.Contains(t, out.String(), "slot held         : no")
 		})
 	})
@@ -1167,7 +1167,7 @@ func TestRenderValues(t *testing.T) {
 
 			got := RenderValues(Values{Git: GitMainCheckout})
 
-			assert.Contains(t, got, "INFRA_NO_RECREATE : （渡さない）")
+			assert.Contains(t, got, "INFRA_NO_RECREATE : （起動のときに、ほかの checkout が使用中かを見て決めます）")
 			assert.Contains(t, got, "DB_LOCAL          : （なし）")
 			assert.Contains(t, got, "DB_TEST           : （なし）")
 			assert.Contains(t, got, "SCHEMA_GEN_DB     : （なし）")

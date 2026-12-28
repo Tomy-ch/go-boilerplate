@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -40,7 +41,7 @@ func TestNew(t *testing.T) {
 		t.Run("configに必要な環境変数が全て設定されている場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、mock 側期待値との重複は不可避
-			expected := &Config{
+			expected := Config{
 				os: OperatingSystemConfig{
 					env: operatingSystemEnv{
 						Timezone: expectedOSTimeZone,
@@ -295,7 +296,7 @@ func TestNew(t *testing.T) {
 
 			embeddedAppEnv = EnvDevelopment
 			rejected, err := New()
-			assert.Nil(t, rejected)
+			assert.Zero(t, rejected)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 		})
 
@@ -318,8 +319,37 @@ func TestNew(t *testing.T) {
 			t.Setenv("SERVER_ENV", expectedApplicationEnv)
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "APP_MODE")
+		})
+
+		t.Run("型へ変換できない値がある場合、環境変数の名前を返し、値は返さない", func(t *testing.T) {
+			setEnvVarsForTesting(t)
+			t.Setenv("DB_STATEMENT_TIMEOUT", "rejected-input")
+
+			actual, err := New()
+			assert.Zero(t, actual)
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.ErrorContains(t, err, `environment variable "DB_STATEMENT_TIMEOUT" is not a valid time.Duration`)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
+		})
+
+		t.Run("型の違い、未設定、空が同時にある場合、全部の環境変数の名前を返し、値は返さない", func(t *testing.T) {
+			setEnvVarsForTesting(t)
+			t.Setenv("SERVER_PORT", "rejected-input")
+			t.Setenv("DB_PORT", "rejected-input")
+			t.Setenv("OS_TZ", "")
+			require.NoError(t, os.Unsetenv("APP_MODE"))
+
+			_, err := New()
+			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.ErrorContains(t, err, `environment variable "SERVER_PORT" is not a valid int`)
+			require.ErrorContains(t, err, `environment variable "DB_PORT" is not a valid int`)
+			require.ErrorContains(t, err, `environment variable "OS_TZ" should not be empty`)
+			require.ErrorContains(t, err, `required environment variable "APP_MODE" is not set`)
+			require.NotErrorIs(t, err, errUnreadableEnv)
+			assert.NotContains(t, err.Error(), "rejected-input")
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "rejected-input")
 		})
 
 		t.Run("バリデート結果がエラーの場合", func(t *testing.T) {
@@ -327,7 +357,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("APP_MODE", "invalid_env")
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrInvalidAppMode)
 		})
 
@@ -336,8 +366,9 @@ func TestNew(t *testing.T) {
 			t.Setenv("SECURITY_CIDR", "invalid_cidr") // 無効なCIDR
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
+			require.ErrorContains(t, err, "SECURITY_CIDR")
 		})
 
 		t.Run("OS_TZが空文字の場合、notEmptyでエラーになること", func(t *testing.T) {
@@ -347,7 +378,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("OS_TZ", "")
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "OS_TZ")
 		})
 
@@ -356,7 +387,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("METRICS_USERNAME", "") // 空文字は required を通過するが notEmpty で弾く
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "METRICS_USERNAME")
 		})
 
@@ -365,7 +396,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("METRICS_PASSWORD", "") // 空文字は required を通過するが notEmpty で弾く
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "METRICS_PASSWORD")
 		})
 	})
@@ -787,9 +818,97 @@ func Test_validateDatabaseConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		cfg := mockLoader(t)
-		err := validateDatabaseConfig(cfg.Database)
-		require.NoError(t, err)
+
+		t.Run("既定の設定は通る", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			err := validateDatabaseConfig(cfg.Database)
+			require.NoError(t, err)
+		})
+
+		t.Run("データベース名", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("local は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "local"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("wt4_test は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "wt4_test"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("my-app.db は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "my-app.db"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
+
+		t.Run("文の実行時間の上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("0 は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 0
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("1ms は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
+
+		t.Run("データベースのパスワードが空でも通る", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			cfg.Database.Password = ""
+
+			err := validateDatabaseConfig(cfg.Database)
+			require.NoError(t, err)
+		})
+
+		t.Run("ロック待ちの上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("0 は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 0
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+
+			t.Run("1ms は通る", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.NoError(t, err)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -832,6 +951,160 @@ func Test_validateDatabaseConfig(t *testing.T) {
 
 			err := validateDatabaseConfig(cfg.Database)
 			require.ErrorIs(t, err, ErrInvalidSlowQueryWarnThreshold)
+		})
+
+		t.Run("無効なデータベースのホスト", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("空の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = ""
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+			})
+
+			t.Run("ポートを含む場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = "db.invalid:5432"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+			})
+
+			t.Run("エラーの文に設定の値を含まない", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Host = "db.invalid:5432"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBHost)
+				assert.NotContains(t, err.Error(), "db.invalid")
+				assert.NotContains(t, err.Error(), "5432")
+			})
+		})
+
+		t.Run("データベースのユーザー名が空の場合、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			cfg.Database.User = ""
+
+			err := validateDatabaseConfig(cfg.Database)
+			require.ErrorIs(t, err, ErrInvalidDBUser)
+		})
+
+		t.Run("無効なデータベース名", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("空の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = ""
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("接続 URL の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "postgres://db.invalid/app"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("ユーザー名とホストを含む場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "app@db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("キーと値の形の接続文字列の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "host=db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+			})
+
+			t.Run("エラーの文に設定の値を含まない", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.Name = "host=db.invalid"
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBName)
+				assert.NotContains(t, err.Error(), "db.invalid")
+			})
+		})
+
+		t.Run("無効な文の実行時間の上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("負の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = -time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+
+			t.Run("1ms 未満の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+
+			t.Run("1ms 未満の端数がある場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.StatementTimeout = 1500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBStatementTimeout)
+			})
+		})
+
+		t.Run("無効なロック待ちの上限", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("負の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = -time.Millisecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
+
+			t.Run("1ms 未満の場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
+
+			t.Run("1ms 未満の端数がある場合", func(t *testing.T) {
+				t.Parallel()
+				cfg := mockLoader(t)
+				cfg.Database.LockTimeout = 1500 * time.Microsecond
+
+				err := validateDatabaseConfig(cfg.Database)
+				require.ErrorIs(t, err, ErrInvalidDBLockTimeout)
+			})
 		})
 	})
 }
@@ -1060,6 +1333,7 @@ func Test_parseCIDR(t *testing.T) {
 			actual, err := parseCIDR("invalid_cidr")
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "invalid_cidr")
 		})
 	})
 }
@@ -1111,8 +1385,8 @@ func TestValidateServerShutdown(t *testing.T) {
 		t.Run("シャットダウン猶予がリクエスト予算を上回る場合、nilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := &ApplicationConfig{env: applicationEnv{ShutdownTimeout: 90 * time.Second}}
-			srvCfg := &ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
+			appCfg := ApplicationConfig{env: applicationEnv{ShutdownTimeout: 90 * time.Second}}
+			srvCfg := ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
 
 			require.NoError(t, ValidateServerShutdown(appCfg, srvCfg))
 		})
@@ -1124,8 +1398,8 @@ func TestValidateServerShutdown(t *testing.T) {
 		t.Run("シャットダウン猶予がリクエスト予算を下回る場合、ErrShutdownTimeoutBelowRequestTimeoutを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := &ApplicationConfig{env: applicationEnv{ShutdownTimeout: 60*time.Second - time.Second}}
-			srvCfg := &ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
+			appCfg := ApplicationConfig{env: applicationEnv{ShutdownTimeout: 60*time.Second - time.Second}}
+			srvCfg := ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
 
 			err := ValidateServerShutdown(appCfg, srvCfg)
 			require.ErrorIs(t, err, ErrShutdownTimeoutBelowRequestTimeout)
@@ -1142,8 +1416,8 @@ func TestValidateUploadBodyLimit(t *testing.T) {
 		t.Run("ボディ上限がアップロード上限を上回る場合、nilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			srvCfg := &ServerConfig{env: serverEnv{BodyLimitMB: 6}}
-			objCfg := &ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
+			srvCfg := ServerConfig{env: serverEnv{BodyLimitMB: 6}}
+			objCfg := ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
 
 			require.NoError(t, ValidateUploadBodyLimit(srvCfg, objCfg))
 		})
@@ -1155,8 +1429,8 @@ func TestValidateUploadBodyLimit(t *testing.T) {
 		t.Run("ボディ上限がアップロード上限と同値の場合、ErrBodyLimitBelowMaxUploadBytesを返す", func(t *testing.T) {
 			t.Parallel()
 
-			srvCfg := &ServerConfig{env: serverEnv{BodyLimitMB: 5}}
-			objCfg := &ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
+			srvCfg := ServerConfig{env: serverEnv{BodyLimitMB: 5}}
+			objCfg := ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
 
 			err := ValidateUploadBodyLimit(srvCfg, objCfg)
 			require.ErrorIs(t, err, ErrBodyLimitBelowMaxUploadBytes)
@@ -1192,6 +1466,108 @@ func Test_isActiveExporter(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, isActiveExporter("NoNe"))
+		})
+	})
+}
+
+func Test_isHostNameOrIP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ドットを含むホスト名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("db-1.example.invalid"))
+		})
+
+		t.Run("下線を含むサービス名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("db_primary"))
+		})
+
+		t.Run("IPv4 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("192.0.2.1"))
+		})
+
+		t.Run("括弧の無い IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("2001:db8::1"))
+		})
+
+		t.Run("ゾーン付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isHostNameOrIP("fe80::1%eth0"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP(""))
+		})
+
+		t.Run("括弧付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("[2001:db8::1]"))
+		})
+
+		t.Run("ポートを含むホスト名", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db.invalid:5432"))
+		})
+
+		t.Run("ポートを含む括弧付きの IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("[2001:db8::1]:5432"))
+		})
+
+		t.Run("カンマで並べた複数のホスト", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db1.invalid,db2.invalid"))
+		})
+
+		t.Run("ソケットのパス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("/var/run/postgresql"))
+		})
+
+		t.Run("ユーザー名を含む値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("app@db.invalid"))
+		})
+
+		t.Run("空白を含む値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db invalid"))
+		})
+
+		t.Run("改行で終わる値", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("db.invalid\n"))
+		})
+
+		t.Run("ゾーンに区切り文字を含む IPv6 アドレス", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHostNameOrIP("fe80::1%eth0/app"))
 		})
 	})
 }

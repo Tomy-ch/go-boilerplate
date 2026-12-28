@@ -41,7 +41,7 @@ func provideErrorHandlerServeConfig(
 	detailPolicy errorhandler.DetailPolicy,
 	allowPolicy errorhandler.AllowPolicy,
 	red redaction.Redactor,
-	log logging.Logger, lf logging.LogFieldBuilder, obsCfg *config.ObservabilityConfig,
+	log logging.Logger, lf logging.LogFieldBuilder, obsCfg config.ObservabilityConfig,
 ) extension.ServeCfgOut {
 	policies := errorhandler.NewPolicies(detailPolicy, allowPolicy, red)
 
