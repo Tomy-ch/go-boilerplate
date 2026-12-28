@@ -12,7 +12,7 @@ import (
 const (
 	buildHint   = "make db-local-reinit db-test-reinit gen-api gen-query go-fix go-lint"
 	restoreHint = "撤去の途中で止まりました。Git で撤去の前へ戻してから、やり直してください。" +
-		"番号を詰めた名前のファイルが database/migrations に残っていれば、それだけを消してください"
+		"戻した後も、番号を詰めた名前のファイルが database/migrations に未追跡で残っていれば、やり直す前にそれだけを消してください"
 )
 
 type removal struct {

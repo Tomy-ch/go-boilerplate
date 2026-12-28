@@ -107,9 +107,19 @@ func parseSnapshot(content []byte) (record, error) {
 func parseDeletedPaths(status string) []string {
 	var deleted []string
 
-	for line := range strings.SplitSeq(status, "\x00") {
-		if len(line) > statusWidth && strings.Contains(line[:2], "D") {
-			deleted = append(deleted, line[statusWidth:])
+	entries := strings.Split(status, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) <= statusWidth {
+			continue
+		}
+
+		switch state := entry[:2]; {
+		case strings.ContainsAny(state, "RC"):
+			// 改名と複製は、元のパスだけの項目が後ろに続く。
+			i++
+		case strings.Contains(state, "D"):
+			deleted = append(deleted, entry[statusWidth:])
 		}
 	}
 

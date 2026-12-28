@@ -121,7 +121,7 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	}
 
 	// -z を付けないと、空白や ASCII でない文字を含むパスが書き換えて出され、記録と一致しない。
-	status, err := start(ctx, root, "git", "status", "--porcelain", "-z", "--no-renames")
+	status, err := start(ctx, root, "git", "status", "--porcelain", "-z")
 	if err != nil {
 		return evidence{}, err
 	}

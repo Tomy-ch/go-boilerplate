@@ -304,7 +304,7 @@ func Test_collect(t *testing.T) {
 
 			_, err := collect(t.Context(), root, output)
 
-			require.ErrorContains(t, err, "git status --porcelain -z --no-renames に失敗しました")
+			require.ErrorContains(t, err, "git status --porcelain -z に失敗しました")
 		})
 
 		t.Run("git の状態を取れなければ、残留を探さずに失敗する", func(t *testing.T) {

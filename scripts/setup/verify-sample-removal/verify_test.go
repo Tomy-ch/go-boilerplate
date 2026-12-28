@@ -231,7 +231,13 @@ func Test_parseDeletedPaths(t *testing.T) {
 		t.Run("削除でない行は拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, parseDeletedPaths("A  D.go\x00 M D.go\x00?? D.go\x00R  a.go -> D.go\x00\x00"))
+			assert.Empty(t, parseDeletedPaths("A  D.go\x00 M D.go\x00?? D.go\x00\x00"))
+		})
+
+		t.Run("改名と複製は、後ろに続く元のパスごと飛ばす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"z.go"}, parseDeletedPaths("R  new.go\x00Dockerfile\x00C  copy.go\x00 D x.go\x00 D z.go\x00"))
 		})
 	})
 }
