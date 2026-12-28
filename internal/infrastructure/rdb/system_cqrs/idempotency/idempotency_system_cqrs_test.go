@@ -648,7 +648,7 @@ func claimWhileHeld(
 	waiter := func() {
 		defer close(ended)
 		waiterErr = txm.Do(base, func(ctx context.Context) error {
-			if err := testkit.SendBackendPID(ctx, driver.New(ctx, s.db), pid); err != nil {
+			if err := testkit.SendBackendPID(ctx, s.db, pid); err != nil {
 				return err
 			}
 			var err error
@@ -672,7 +672,7 @@ func claimWhileHeld(
 		}
 		started = true
 		go waiter()
-		if err := testkit.WaitUntilBlocked(ctx, driver.New(ctx, s.db), pid, ended); err != nil {
+		if err := testkit.WaitUntilBlocked(ctx, s.db, pid, ended); err != nil {
 			return err
 		}
 		return outcome
