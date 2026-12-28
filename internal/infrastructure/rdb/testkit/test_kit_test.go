@@ -53,8 +53,9 @@ func TestNewTestTransactionRunner(t *testing.T) {
 func TestTransactionRunnerUsesBridge(t *testing.T) {
 	t.Parallel()
 
+	db := NewTestDB(t)
 	NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
-		assert.IsType(t, (*driver.Bridge)(nil), driver.New(ctx, NewTestDB(t)))
+		assert.IsType(t, (*driver.Bridge)(nil), driver.New(ctx, db))
 	})
 }
 

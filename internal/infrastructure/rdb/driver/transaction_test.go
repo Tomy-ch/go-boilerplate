@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zaptest/observer"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
@@ -56,8 +55,9 @@ type relayedTx struct {
 	db    DatabaseDriver
 	relay *txpoc.Relay
 	m     *txManager
-	logs  *observer.ObservedLogs
-	ended *endedQueries
+	// logged は、txManager が残したログのフィールドに、文を "msg" として足して返します。
+	logged func() []map[string]any
+	ended  *endedQueries
 
 	mu       sync.Mutex
 	releases []func()
@@ -150,7 +150,16 @@ func newRelayedTx(t *testing.T) *relayedTx {
 	logger, logs := logging.NewObservedTestLogger(t)
 	m, ok := NewTransactionManager(db, dbCfg, logger, clocktestkit.NewNoopSleeper(t)).(*txManager)
 	require.True(t, ok)
-	return &relayedTx{db: db, relay: relay, m: m, logs: logs, ended: ended}
+	logged := func() []map[string]any {
+		var got []map[string]any
+		for _, e := range logs.All() {
+			fields := e.ContextMap()
+			fields["msg"] = e.Message
+			got = append(got, fields)
+		}
+		return got
+	}
+	return &relayedTx{db: db, relay: relay, m: m, logged: logged, ended: ended}
 }
 
 // hold は、次の cmd の応答を release まで止めます。返した held は、サーバーの応答を止めると閉じます。
@@ -191,22 +200,29 @@ func (r *relayedTx) bounded(t *testing.T, run func() error) error {
 	case err := <-done:
 		return err
 	case <-time.After(20 * time.Second):
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for _, release := range r.releases {
-			release()
-		}
+		r.releaseAll()
 		select {
-		case <-done:
+		case err := <-done:
+			t.Fatalf("止めた応答を流すまで戻らなかった: %v", err)
 		case <-time.After(10 * time.Second):
+			t.Fatal("止めた応答を流しても戻らなかった")
 		}
-		t.Fatal("止めた応答を待ち続けて戻らなかった")
 		return nil
 	}
 }
 
+func (r *relayedTx) releaseAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, release := range r.releases {
+		release()
+	}
+}
+
+// requireConnReturned は、止めている応答を流してから、接続が戻るのを待ちます。
 func (r *relayedTx) requireConnReturned(t *testing.T) {
 	t.Helper()
+	r.releaseAll()
 	require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 10*time.Second, 10*time.Millisecond)
 }
 
@@ -554,7 +570,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			requireXactStatus(t, "aborted", xid)
 			r.requireConnReturned(t)
-			assert.Zero(t, r.logs.Len())
+			assert.Empty(t, r.logged())
 		})
 
 		t.Run("橋渡しが tx を取り消した後に fn が nil を返しても、COMMIT を送らずエラーを返す", func(t *testing.T) {
@@ -618,7 +634,8 @@ func Test_txManager_doOnce(t *testing.T) {
 			requireHeld(t, held)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("commit"))
 			requireXactStatus(t, "committed", xid)
-			r.requireConnReturned(t)
+			// 応答が無いままでも、pgx が最大 15 秒の後始末を終えれば戻る。
+			require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 30*time.Second, 10*time.Millisecond)
 		})
 
 		t.Run("COMMIT が届く前に接続が切れたら、確定していなくても結果不明を返す", func(t *testing.T) {
@@ -657,9 +674,10 @@ func Test_txManager_doOnce(t *testing.T) {
 			require.ErrorIs(t, err, fnErr)
 			requireHeld(t, held)
 			assert.Equal(t, errorClassTimeout, r.ended.errorClassOf("rollback"))
-			failed := r.logs.FilterMessage("Failed to rollback transaction").All()
+			failed := r.logged()
 			require.Len(t, failed, 1)
-			assert.Contains(t, failed[0].ContextMap()[logging.ErrorKey], context.DeadlineExceeded.Error())
+			assert.Equal(t, "Failed to rollback transaction", failed[0]["msg"])
+			assert.Contains(t, failed[0][logging.ErrorKey], context.DeadlineExceeded.Error())
 			r.requireConnReturned(t)
 		})
 
@@ -667,11 +685,12 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			var ended context.Context
+			captured := make(chan context.Context, 1)
 			require.NoError(t, r.m.doOnce(context.Background(), func(ctx context.Context) error {
-				ended = ctx
+				captured <- ctx
 				return nil
 			}))
+			ended := <-captured
 			before := len(r.relay.Events())
 
 			_, err := New(ended, r.db).Exec(ended, "SELECT 1")
@@ -716,6 +735,21 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			assert.Equal(t, 0, r.relay.Counts().Commit)
 			r.requireConnReturned(t)
+		})
+	})
+}
+
+func Test_txTimeoutError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("context の期限切れと取り消しの、どちらとも一致しない", func(t *testing.T) {
+			t.Parallel()
+			require.NotEmpty(t, errTxTimeout.Error())
+			require.NotErrorIs(t, errTxTimeout, context.DeadlineExceeded)
+			require.NotErrorIs(t, errTxTimeout, context.Canceled)
 		})
 	})
 }
@@ -904,7 +938,7 @@ func Test_txManager_rollback(t *testing.T) {
 			require.ErrorIs(t, err, fnErr)
 			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			requireXactStatus(t, "aborted", xid)
-			assert.Zero(t, r.logs.Len())
+			assert.Empty(t, r.logged())
 		})
 
 		t.Run("呼ぶ前に tx の ctx が取り消されていれば、失敗のログを出さない", func(t *testing.T) {

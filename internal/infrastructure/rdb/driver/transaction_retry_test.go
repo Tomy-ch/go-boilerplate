@@ -137,7 +137,7 @@ func Test_txManager_Do(t *testing.T) {
 			require.NoError(t, err)
 
 			var (
-				firstCtx context.Context
+				firstCtx = make(chan context.Context, 1)
 				xids     []string
 			)
 			err = m.Do(context.Background(), func(ctx context.Context) error {
@@ -147,13 +147,14 @@ func Test_txManager_Do(t *testing.T) {
 				_, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", len(xids))
 				require.NoError(t, err)
 				if len(xids) == 1 {
-					firstCtx = ctx
+					firstCtx <- ctx
 					return retryablePgErr
 				}
 
-				_, err = driver.New(firstCtx, db).Exec(ctx, "SELECT 1")
+				old := <-firstCtx
+				_, err = driver.New(old, db).Exec(ctx, "SELECT 1")
 				require.ErrorIs(t, err, driver.ErrBridgeEnded)
-				tx, ok := driver.TxFromContext(firstCtx)
+				tx, ok := driver.TxFromContext(old)
 				require.True(t, ok)
 				_, err = tx.ExecContext(ctx, "SELECT 1")
 				require.ErrorIs(t, err, sql.ErrTxDone)
