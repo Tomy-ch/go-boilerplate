@@ -256,6 +256,48 @@ graph LR
   スロット取得は**並列作業のための opt-in** に留まる。
 - リース・ブートストラップ・`make slot-acquire` / `slot-free` / `slot-release` 等の**全詳細は正本の [db-worktree-pool.ja.md](db-worktree-pool.ja.md) を参照**。
 
+## ローカルの BFF サインイン
+
+いつもどおり worktree の DB スロットを取得し、スキーマと seed データを初期化する。アプリは
+`make serve LOCAL_SIGN_IN=1` で起動する。起動の前に、次の設定を用意する。ファイルはどれも、
+checkout の外に置いて絶対パスで指定する。
+
+|変数|用途|
+|---|---|
+|`LOCAL_SIGN_IN_CERT_FILE`|BFF が信頼するサーバー証明書。DNS SAN に `localhost` を含む|
+|`LOCAL_SIGN_IN_KEY_FILE`|サーバー証明書に対応する秘密鍵|
+|`LOCAL_SIGN_IN_BFF_PUBLIC_FILE`|BFF の credential を検証する PEM 形式の RSA 公開鍵。2048 bit 以上|
+|`GOBP_LOCAL_SIGN_IN_FIXTURE_INPUT`|fixture のアカウントが受け付ける合成のパスワード。例: `local-fixture-only`|
+
+BFF の署名用の秘密鍵が要るのは BFF だけである。API は、上に挙げた 3 つのファイルを読み取り専用でマウントする。
+公開されたポートは `docker port <api-container> 8443/tcp` で調べ、サインインの 2 つのリクエストには
+`https://localhost:<port>` を使う。コンテナを再起動または再作成したら、ポートを調べ直す。
+BFF は、ローカルの CA を信頼し、ホスト名を検証し、通常の Bearer API を既存の URL で呼ばなければならない。
+このスタックは、同じ設定を付けて `make serve-stop LOCAL_SIGN_IN=1` で止める。
+
+サービスの JWT は、RS256 で署名し、`iss=urn:gbp:local:njbp`、`sub=njbp`、`aud=urn:gbp:local:sign-in` を入れて
+`X-Bff-Credential` で送る。`iat`・`nbf`・`exp` は整数のタイムスタンプで入れる。`nbf` は `iat` 以後、`exp` は `iat` から
+60 秒以内にする。試行 ID は開始のたびに新しくし、各 challenge には、同じ試行 ID と最新の continuation を渡す。
+サービスの credential と、返された access token は、どちらもサーバーに留める。実際にどのサービスを信頼するかの方針は
+デプロイごとに異なり、このローカルの overlay とは別に設定する。
+
+入力には合成の値だけを使う。成功する fixture のアカウントは、どれも設定した fixture の入力値を受け付ける。
+TOTP の fixture のコードは、文字列 `012345` である。ほかのパスワードと、未知のログイン ID は拒否される。
+
+|ログイン ID|期待する結果|
+|---|---|
+|`registered@example.test`|seed 済みの subject `user-john-doe` で直ちに完了する|
+|`unregistered@example.test`|`owner-login-unregistered` で直ちに完了する。この subject は eligible から始まる|
+|`unavailable@example.test`|seed 済みの退会した subject `user-charlie-davis` で直ちに完了する|
+|`totp@example.test`|TOTP を 1 回入力すると、`user-john-doe` で完了する|
+|`repeat@example.test`|TOTP を 2 回入力すると完了する。2 回目の入力には新しい continuation を使う|
+|`expire@example.test`|TOTP の continuation が 10 秒で失効する|
+
+完了したら、返された access token を通常の authorization ヘッダーに付けて使う。
+`GET /v1/users/me/registration-status` を確かめる。`eligible` のときは、新しい idempotency key で `POST /v1/users` を
+呼び、登録状態をもう一度確かめる。`/v1/users/me/roles` を取得するのは `registered` のときだけにする。
+`unavailable` の identity は、登録も、保護リソースへのアクセスもできない。
+
 ## 関連ドキュメント
 
 | 目的 | 参照先 |
