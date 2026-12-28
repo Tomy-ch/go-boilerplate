@@ -1231,6 +1231,27 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("ほかのカートの行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				other := newGuestCart(t, "upo1")
+				require.NoError(t, repo.Create(ctx, other))
+				past := baseTime.Add(-48 * time.Hour)
+				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", other.ID(), past)
+				require.NoError(t, err)
+				before := readCart(ctx, t, drv, other.ID())
+				target := newGuestCart(t, "upo2")
+				require.NoError(t, repo.Create(ctx, target))
+				target.Touch(baseTime.Add(72*time.Hour), 0)
+
+				require.NoError(t, repo.Update(ctx, target))
+
+				assert.Equal(t, before, readCart(ctx, t, drv, other.ID()))
+			})
+		})
+
 		t.Run("ほかのカートの明細は取り除かない", func(t *testing.T) {
 			t.Parallel()
 

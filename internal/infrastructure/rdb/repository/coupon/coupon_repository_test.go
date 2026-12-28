@@ -154,6 +154,54 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
+		t.Run("渡した値を対応する列へ書き、使用日時はNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			value, err := decimal.Parse("0.15")
+			require.NoError(t, err)
+			discount, err := domaincoupon.NewDiscount(domaincoupon.DiscountKindRate, value)
+			require.NoError(t, err)
+			discount, err = discount.WithMaxAmount(2000)
+			require.NoError(t, err)
+			targetID := mustParse(t, seedCategoryID)
+			scope, err := domaincoupon.NewScope(domaincoupon.ScopeKindProduct, &targetID)
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				_, err := drv.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+				require.NoError(t, err)
+				minPurchase, usableFrom := int64(5000), time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
+				want, err := domaincoupon.New(newID(t), domaincoupon.Attributes{
+					UserID:            mustParse(t, seedAliceUserID),
+					Discount:          discount,
+					Scope:             scope,
+					MinPurchaseAmount: &minPurchase,
+					UsableFrom:        &usableFrom,
+					ExpiresAt:         time.Date(2099, time.March, 3, 0, 0, 0, 0, time.UTC),
+					IssuedAt:          time.Date(2099, time.January, 1, 0, 0, 0, 123456000, time.UTC),
+				})
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				assert.JSONEq(t, `{
+					"id": "`+want.ID().String()+`",
+					"user_id": "0b393ac1-b8a2-4f69-8972-de680aeb0a95",
+					"discount_kind": 2,
+					"discount_value": 0.15,
+					"discount_max_amount": 2000,
+					"scope_kind": 3,
+					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
+					"min_purchase_amount": 5000,
+					"usable_from": "2099-02-02T00:00:00+00:00",
+					"expires_at": "2099-03-03T00:00:00+00:00",
+					"used_at": null,
+					"issued_at": "2099-01-01T00:00:00.123456+00:00"
+				}`, couponRowJSON(ctx, t, drv, want.ID(), "created_at", "updated_at"))
+			})
+		})
+
 		t.Run("有効期限までが1マイクロ秒のクーポンも日時を変えずに読み戻す", func(t *testing.T) {
 			t.Parallel()
 

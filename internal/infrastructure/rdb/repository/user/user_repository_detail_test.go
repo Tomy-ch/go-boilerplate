@@ -130,34 +130,43 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				_, err := drv.Exec(ctx,
+					"UPDATE users SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", firstID)
+				require.NoError(t, err)
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
-				other, err := repo.FindByID(ctx, lastID)
+				prefectureID, err := uuid.Parse("faba7bb2-f5a0-4a51-adae-1564929077b2")
 				require.NoError(t, err)
-				updatedAt := time.Date(2098, time.January, 2, 3, 4, 5, 0, time.UTC)
-				want := user.Profile{
+				require.NotEqual(t, prefectureID, u.PrefectureID())
+				otherBefore := userRowJSON(ctx, t, drv, lastID)
+				require.NoError(t, u.UpdateProfile(user.Profile{
 					FirstName: "名", LastName: "姓", Email: "update-columns@example.com", Phone: "111",
-					PrefectureID: other.PrefectureID(), City: "市", Street: "番地", Building: new("棟"), PostalCode: "222-2222",
-				}
-				require.NoError(t, u.UpdateProfile(want, updatedAt))
+					PrefectureID: prefectureID, City: "市", Street: "番地", Building: new("棟"), PostalCode: "222-2222",
+				}, time.Date(2098, time.January, 2, 3, 4, 5, 0, time.UTC)))
 
 				require.NoError(t, repo.Update(ctx, u))
 
-				got, err := repo.FindByID(ctx, firstID)
-				require.NoError(t, err)
-				assert.Equal(t, want, user.Profile{
-					FirstName: got.FirstName(), LastName: got.LastName(), Email: got.Email(), Phone: got.Phone(),
-					PrefectureID: got.PrefectureID(), City: got.City(), Street: got.Street(), Building: got.Building(), PostalCode: got.PostalCode(),
-				})
-				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
-				assert.Equal(t, u.CreatedAt(), got.CreatedAt())
-				otherAfter, err := repo.FindByID(ctx, lastID)
-				require.NoError(t, err)
-				assert.Equal(t, other, otherAfter)
+				assert.JSONEq(t, `{
+					"id": "eaabee3e-3b7a-4f61-8fa9-030944625e92",
+					"first_name": "名",
+					"last_name": "姓",
+					"email": "update-columns@example.com",
+					"phone": "111",
+					"prefecture_id": "faba7bb2-f5a0-4a51-adae-1564929077b2",
+					"city": "市",
+					"street": "番地",
+					"building": "棟",
+					"postal_code": "222-2222",
+					"deleted_at": null,
+					"created_at": "2020-01-02T03:04:05+00:00",
+					"updated_at": "2098-01-02T03:04:05+00:00"
+				}`, userRowJSON(ctx, t, drv, firstID))
+				assert.JSONEq(t, otherBefore, userRowJSON(ctx, t, drv, lastID))
 			})
 		})
 
-		t.Run("退会時に渡した削除日時を、マイクロ秒まで保って保存する", func(t *testing.T) {
+		t.Run("退会時に渡した削除日時を、マイクロ秒まで保って保存し、ほかの列は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -166,11 +175,17 @@ func Test_repository_Update(t *testing.T) {
 				deletedAt := time.Date(2098, time.March, 4, 5, 6, 7, 123456000, time.UTC)
 				require.NoError(t, u.MarkAsDeleted(deletedAt))
 
+				drv := driver.New(ctx, testDB)
+				before := userRowJSON(ctx, t, drv, firstID, "deleted_at", "updated_at")
+
 				require.NoError(t, repo.Update(ctx, u))
 
-				var got time.Time
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, "SELECT deleted_at FROM users WHERE id = $1", firstID).Scan(&got))
-				assert.True(t, deletedAt.Equal(got))
+				var gotDeletedAt, gotUpdatedAt time.Time
+				require.NoError(t, drv.QueryRow(ctx, "SELECT deleted_at, updated_at FROM users WHERE id = $1", firstID).
+					Scan(&gotDeletedAt, &gotUpdatedAt))
+				assert.True(t, deletedAt.Equal(gotDeletedAt))
+				assert.True(t, deletedAt.Equal(gotUpdatedAt))
+				assert.JSONEq(t, before, userRowJSON(ctx, t, drv, firstID, "deleted_at", "updated_at"))
 			})
 		})
 

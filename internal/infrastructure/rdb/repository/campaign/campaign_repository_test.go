@@ -169,6 +169,56 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
+		t.Run("渡した値を対応する列へ書き、停止日時はNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				_, err := drv.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+				require.NoError(t, err)
+				maxAmount, minPurchase, targetID := int64(2000), int64(5000), mustParse(t, seedCategoryID)
+				usableFrom := time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
+				base := newTestCampaign(t, "CREATE-COLUMNS", func(a *domaincampaign.TemplateAttributes) {
+					a.DiscountMaxAmount = &maxAmount
+					a.MinPurchaseAmount = &minPurchase
+					a.UsableFrom = &usableFrom
+					a.ScopeKindName = "category"
+					a.ScopeTargetID = &targetID
+					a.ExpiresAt = time.Date(2099, time.May, 5, 0, 0, 0, 123456000, time.UTC)
+				})
+				want, err := domaincampaign.Reconstruct(base.ID(), domaincampaign.Attributes{
+					Code:         base.Code(),
+					Template:     base.Template(),
+					StartsAt:     time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC),
+					EndsAt:       time.Date(2099, time.March, 3, 0, 0, 0, 0, time.UTC),
+					TotalLimit:   10,
+					PerUserLimit: 2,
+				}, 3, nil)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				assert.JSONEq(t, `{
+					"id": "`+want.ID().String()+`",
+					"code": "CREATE-COLUMNS",
+					"discount_kind": "rate",
+					"discount_value": 0.1,
+					"discount_max_amount": 2000,
+					"scope_kind": "category",
+					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
+					"coupon_min_purchase_amount": 5000,
+					"coupon_usable_from": "2099-02-02T00:00:00+00:00",
+					"coupon_expires_at": "2099-05-05T00:00:00.123456+00:00",
+					"starts_at": "2099-01-01T00:00:00+00:00",
+					"ends_at": "2099-03-03T00:00:00+00:00",
+					"total_limit": 10,
+					"per_user_limit": 2,
+					"issued_count": 3,
+					"suspended_at": null
+				}`, campaignRowJSON(ctx, t, drv, want.ID(), "created_at", "updated_at"))
+			})
+		})
+
 		t.Run("発行済み枚数は集約の値を書き、停止日時は空のまま登録する", func(t *testing.T) {
 			t.Parallel()
 
