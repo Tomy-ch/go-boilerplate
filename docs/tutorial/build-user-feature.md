@@ -67,6 +67,8 @@ it correct** (the "why"), and the **command that proves it**.
   containers. See the root [`README.md`](../../README.md) Quick Start.
 - The DB container (`database`) running. `make gen-query` builds a throwaway database there from
   this branch's migrations and dumps its schema, and the infra tests need a real database.
+- In a `git worktree`, a DB slot (`make slot-acquire`). Step 0 deletes the sample first and then
+  rebuilds your dev and test databases, erasing what they hold, so it needs a slot of its own.
 - Do this on a **scratch branch** so the reference implementation is one `git restore` away:
 
 ```bash

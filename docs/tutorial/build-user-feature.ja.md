@@ -66,6 +66,8 @@ spec (domain + usecase)
   動く。ルートの [`README.md`](../../README.ja.md) の Quick Start を参照。
 - DB コンテナ（`database`）が起動していること。`make gen-query` は、そこに使い捨ての DB を
   このブランチの migration から作ってスキーマをダンプし、infra のテストは実 DB を必要とする。
+- `git worktree` では、DB のスロット（`make slot-acquire`）があること。Step 0 は、先にサンプルを削除し、続けて開発用と
+  テスト用の DB を作り直して中身を消すので、専用のスロットが要る。
 - 参照実装を `git restore` 一発で戻せるよう、**作業用ブランチ** で行うこと:
 
 ```bash
