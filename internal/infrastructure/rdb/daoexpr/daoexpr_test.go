@@ -43,7 +43,7 @@ func TestILikeAny(t *testing.T) {
 			scope, err := uuid.New()
 			require.NoError(t, err)
 			q := query.Use(driver.Gorm(ctx, testDB))
-			for _, key := range []string{"Alpha", "beta", `50%_\off`, "50xy-off"} {
+			for _, key := range []string{"Alpha", "beta", `50%_\off`, `50x_\off`, `50%x\off`, `50%_xoff`} {
 				id, err := uuid.New()
 				require.NoError(t, err)
 				require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).

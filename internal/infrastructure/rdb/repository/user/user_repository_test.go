@@ -41,6 +41,51 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
+// insertFilledUser は、すべての列に別々の値を持つ退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
+func insertFilledUser(ctx context.Context, t *testing.T, db driver.DBTX) *user.User {
+	t.Helper()
+
+	id, err := uuid.Parse("eeeeeeee-8888-4000-8000-000000000031")
+	require.NoError(t, err)
+	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
+	require.NoError(t, err)
+	createdAt := time.Date(2999, 1, 2, 3, 4, 5, 6000, time.UTC)
+	want, err := user.New(id, user.Attributes{
+		FirstName: "FilledFirst", LastName: "FilledLast", Email: "filled@example.com", Phone: "0312345678",
+		PrefectureID: prefectureID, City: "FilledCity", Street: "FilledStreet", Building: new("FilledBuilding"),
+		PostalCode: "123-4567", CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour), DeletedAt: new(createdAt.Add(2 * time.Hour)),
+	})
+	require.NoError(t, err)
+	_, err = db.Exec(ctx,
+		"INSERT INTO users "+
+			"(id, first_name, last_name, email, phone, prefecture_id, city, street, building, postal_code, created_at, updated_at, deleted_at) "+
+			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+		want.ID(), want.FirstName(), want.LastName(), want.Email(), want.Phone(), want.PrefectureID(), want.City(),
+		want.Street(), want.Building(), want.PostalCode(), want.CreatedAt(), want.UpdatedAt(), want.DeletedAt(),
+	)
+	require.NoError(t, err)
+	return want
+}
+
+func assertSameUser(t *testing.T, want, got *user.User) {
+	t.Helper()
+
+	assert.Equal(t, want.ID(), got.ID())
+	assert.Equal(t, want.FirstName(), got.FirstName())
+	assert.Equal(t, want.LastName(), got.LastName())
+	assert.Equal(t, want.Email(), got.Email())
+	assert.Equal(t, want.Phone(), got.Phone())
+	assert.Equal(t, want.PrefectureID(), got.PrefectureID())
+	assert.Equal(t, want.City(), got.City())
+	assert.Equal(t, want.Street(), got.Street())
+	assert.Equal(t, want.Building(), got.Building())
+	assert.Equal(t, want.PostalCode(), got.PostalCode())
+	assert.True(t, want.CreatedAt().Equal(got.CreatedAt()))
+	assert.True(t, want.UpdatedAt().Equal(got.UpdatedAt()))
+	require.NotNil(t, got.DeletedAt())
+	assert.True(t, want.DeletedAt().Equal(*got.DeletedAt()))
+}
+
 func Test_repository_FindByActive(t *testing.T) {
 	t.Parallel()
 
@@ -242,6 +287,18 @@ func Test_repository_FindByActive(t *testing.T) {
 					})
 
 					assert.Equal(t, want, actual)
+				})
+			})
+
+			t.Run("すべての列に値のあるユーザーを、どの値も欠けずに返す", func(t *testing.T) {
+				t.Parallel()
+
+				txm.WithinTx(func(ctx context.Context) {
+					want := insertFilledUser(ctx, t, driver.New(ctx, db))
+					actual, err := repo.FindByActive(ctx, new(false), 1, 0)
+					require.NoError(t, err)
+					require.Len(t, actual, 1)
+					assertSameUser(t, want, actual[0])
 				})
 			})
 
@@ -884,7 +941,7 @@ func Test_keywordConditions(t *testing.T) {
 			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
-				Where(q.User.ID.In(probes...)).
+				Where(q.User.ID.In(probes[:2]...)).
 				Where(keywordConditions(q, keywords)...).
 				Order(q.User.ID).
 				Find()
@@ -897,22 +954,23 @@ func Test_keywordConditions(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("語が無ければ絞り込まない", func(t *testing.T) {
+		t.Run("語が無ければ、前の条件を満たす行をすべて返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle, conditionProbeLarge}, matched(t))
+			assert.Equal(t, []string{conditionProbeSmall, conditionProbeMiddle}, matched(t))
 		})
 
 		t.Run("語が1つなら、前の条件も満たす行だけに絞る", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionProbeMiddle}, matched(t, conditionProbeMiddle))
+			assert.Empty(t, matched(t, conditionProbeLarge))
 		})
 
 		t.Run("語が複数なら、前の条件を満たし、いずれかの語に一致する行に絞る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionProbeSmall, conditionProbeLarge}, matched(t, conditionProbeSmall, "zzz-no-match", conditionProbeLarge))
+			assert.Equal(t, []string{conditionProbeSmall}, matched(t, conditionProbeSmall, "zzz-no-match", conditionProbeLarge))
 		})
 	})
 }
