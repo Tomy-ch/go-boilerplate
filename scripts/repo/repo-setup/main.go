@@ -136,6 +136,10 @@ func execute(r runner, args []string) error {
 			return err
 		}
 
+		if err := inspectPushHosts(r); err != nil {
+			return err
+		}
+
 		if err := inspectOrigin(r); err != nil {
 			return err
 		}
@@ -585,40 +589,63 @@ func inspectViewedHost(r runner) error {
 
 // inspectPushHosts は、origin の push 先のホストが、どれも gitHubGitHosts に含まれることを確かめる。手元のパスは通す。
 func inspectPushHosts(r runner) error {
+	// remote.origin.vcs が在ると、git は URL に関わらず、その名前の別のコマンドに接続を任せる。
+	helper, err := r.output("git", "config", "--default", "", "--get", "remote.origin.vcs")
+	if err != nil {
+		return errOriginUnreadable
+	}
+
+	if strings.TrimSpace(helper) != "" {
+		return errHostUnreadable
+	}
+
 	destinations, err := r.output("git", "remote", "get-url", "--push", "--all", "origin")
 	if err != nil {
 		return errOriginUnreadable
 	}
 
-	for _, destination := range parseLines(destinations) {
-		host, err := hostOf(r, destination)
-		if err != nil {
+	for destination := range strings.SplitSeq(strings.TrimSuffix(destinations, "\n"), "\n") {
+		if err := inspectPushHost(r, destination); err != nil {
 			return err
-		}
-
-		if host != "" && !slices.Contains(gitHubGitHosts, strings.ToLower(host)) {
-			return errHostNotGitHub
 		}
 	}
 
 	return nil
 }
 
-// hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返す。
-// 失敗の文に destination を入れない。資格情報を含むことがある。
+func inspectPushHost(r runner, destination string) error {
+	if strings.TrimSpace(destination) == "" {
+		return errHostUnreadable
+	}
+
+	host, err := hostOf(r, destination)
+	if err != nil {
+		return err
+	}
+
+	if host != "" && !slices.Contains(gitHubGitHosts, strings.ToLower(host)) {
+		return errHostNotGitHub
+	}
+
+	return nil
+}
+
+// hostOf は、git の宛先 destination が実際につなぐホストを返す。手元のパスなら空を返し、接続先の決まり方を
+// 知らない形なら失敗する。失敗の文に destination を入れない。資格情報を含むことがある。
 func hostOf(r runner, destination string) (string, error) {
-	// <名前>::<宛先> の形では、git は名前の付いた別のコマンドに接続を任せるので、接続先は分からない。
-	if helper, _, found := strings.Cut(destination, "::"); found && !strings.Contains(helper, "/") {
+	// git は、最初のコロンより前にスラッシュが在れば、手元のパスとして読む。
+	head, rest, found := strings.Cut(destination, ":")
+	if !found || strings.Contains(head, "/") {
+		return "", nil
+	}
+
+	// <名前>::<宛先> の形では、git は名前の付いた別のコマンドに接続を任せる。
+	if strings.HasPrefix(rest, ":") {
 		return "", errHostUnreadable
 	}
 
-	if !strings.Contains(destination, "://") {
-		login, _, found := strings.Cut(destination, ":")
-		if !found || strings.Contains(login, "/") {
-			return "", nil
-		}
-
-		return sshHostOf(r, login, "")
+	if !strings.HasPrefix(rest, "//") {
+		return sshHostOf(r, head, "")
 	}
 
 	parsed, err := url.Parse(destination)
@@ -626,24 +653,25 @@ func hostOf(r runner, destination string) (string, error) {
 		return "", errHostUnreadable
 	}
 
-	if parsed.Scheme == "file" {
+	switch parsed.Scheme {
+	case "file":
 		return "", nil
-	}
+	case "https", "http":
+		if parsed.Hostname() == "" {
+			return "", errHostUnreadable
+		}
 
-	host := parsed.Hostname()
-	if host == "" {
+		return parsed.Hostname(), nil
+	case "ssh":
+		login := parsed.Hostname()
+		if user := parsed.User.Username(); user != "" {
+			login = user + "@" + login
+		}
+
+		return sshHostOf(r, login, parsed.Port())
+	default:
 		return "", errHostUnreadable
 	}
-
-	if !strings.Contains(parsed.Scheme, "ssh") {
-		return host, nil
-	}
-
-	if user := parsed.User.Username(); user != "" {
-		host = user + "@" + host
-	}
-
-	return sshHostOf(r, host, parsed.Port())
 }
 
 // sshHostOf は、login（ホストか、ユーザー名@ホスト）へつなぐときに、ssh の設定が決めるホストを返す。
