@@ -2,9 +2,14 @@ package integration
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +21,16 @@ import (
 	"go-boilerplate/internal/apperror"
 	inquiries "go-boilerplate/internal/controller/handler/v1/inquiries"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/gen"
+	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	mock_inquiry "go-boilerplate/internal/domain/inquiry/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/authz"
+	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
+	rt "go-boilerplate/internal/usecase/boundary/realtime"
+	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
 
@@ -54,6 +66,56 @@ func TestV1Inquiries_Integration(t *testing.T) {
 			require.Equal(t, http.StatusOK, actual.StatusCode)
 			assertStreamCursor(t, actual, "9007199254740993")
 			AssertJSONResponseType[gen.InquiryListResponse](t, actual)
+		})
+
+		t.Run("取得の間に更新が無ければ、続きのページで残りの行を1度ずつ返す", func(t *testing.T) {
+			t.Parallel()
+
+			first, second, third := listedInquiry(t, "a", 3), listedInquiry(t, "b", 2), listedInquiry(t, "c", 1)
+			list := serveInquiryList(t, &[]*domaininquiry.Inquiry{third, first, second})
+
+			page := list("?first=2")
+			assert.Equal(t, inquiryIDs(first, second), itemIDs(page))
+			require.NotNil(t, page.NextCursor)
+
+			rest := list("?first=2&after=" + url.QueryEscape(*page.NextCursor))
+			assert.Equal(t, inquiryIDs(third), itemIDs(rest))
+			assert.Nil(t, rest.NextCursor)
+		})
+
+		t.Run("更新日時が同じ行も、ページをまたいで1度ずつ返す", func(t *testing.T) {
+			t.Parallel()
+
+			rows := []*domaininquiry.Inquiry{listedInquiry(t, "a", 1), listedInquiry(t, "b", 1), listedInquiry(t, "c", 1)}
+			list := serveInquiryList(t, &rows)
+
+			page := list("?first=2")
+			require.Len(t, page.Items, 2)
+			require.NotNil(t, page.NextCursor)
+			rest := list("?first=2&after=" + url.QueryEscape(*page.NextCursor))
+
+			assert.ElementsMatch(t, inquiryIDs(rows...), append(itemIDs(page), itemIDs(rest)...))
+			assert.Nil(t, rest.NextCursor)
+		})
+
+		t.Run("ページの取得の間に更新された行は、続きのページに現れず、最初のページから取り直すと先頭に現れる", func(t *testing.T) {
+			t.Parallel()
+
+			first, second := listedInquiry(t, "a", 3), listedInquiry(t, "b", 2)
+			rows := []*domaininquiry.Inquiry{first, second, listedInquiry(t, "c", 1)}
+			list := serveInquiryList(t, &rows)
+
+			page := list("?first=2")
+			assert.Equal(t, inquiryIDs(first, second), itemIDs(page))
+			require.NotNil(t, page.NextCursor)
+
+			updated := listedInquiry(t, "c", 4)
+			rows[2] = updated
+
+			rest := list("?first=2&after=" + url.QueryEscape(*page.NextCursor))
+			assert.Empty(t, rest.Items)
+			assert.Nil(t, rest.NextCursor)
+			assert.Equal(t, inquiryIDs(updated, first), itemIDs(list("?first=2")))
 		})
 	})
 
@@ -94,6 +156,35 @@ func TestV1Inquiries_Integration(t *testing.T) {
 	})
 }
 
+func Test_listForOperator(t *testing.T) {
+	t.Parallel()
+
+	older, low, high := listedInquiry(t, "a", 1), listedInquiry(t, "b", 2), listedInquiry(t, "c", 2)
+	if low.ID().String() > high.ID().String() {
+		low, high = high, low
+	}
+	rows := []*domaininquiry.Inquiry{older, low, high}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("更新日時の新しい順、同時刻はIDの降順に、上限の件数まで返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, inquiryIDs(high, low, older), inquiryIDs(listForOperator(rows, domaininquiry.ListParams{Limit: 3})...))
+			assert.Equal(t, inquiryIDs(high, low), inquiryIDs(listForOperator(rows, domaininquiry.ListParams{Limit: 2})...))
+		})
+
+		t.Run("カーソルの行を含まず、その後ろの行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			after := &domaininquiry.Cursor{UpdatedAt: high.UpdatedAt(), ID: high.ID()}
+
+			assert.Equal(t, inquiryIDs(low, older), inquiryIDs(listForOperator(rows, domaininquiry.ListParams{Cursor: after, Limit: 3})...))
+		})
+	})
+}
+
 func assertStreamCursor(t *testing.T, res *http.Response, want string) {
 	t.Helper()
 
@@ -105,4 +196,89 @@ func assertStreamCursor(t *testing.T, res *http.Response, want string) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(raw, &body))
 	assert.Equal(t, want, body["streamCursor"])
+}
+
+func listedInquiry(t *testing.T, salt string, updatedMinute int) *domaininquiry.Inquiry {
+	t.Helper()
+
+	i, err := domaininquiry.Reconstruct(uuidtestkit.NewTestFromSalt(t, "int_inq_"+salt), domaininquiry.Attributes{
+		UserID:    uuidtestkit.NewTestFromSalt(t, "int_inq_user_"+salt),
+		CreatedAt: time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC),
+		UpdatedAt: time.Date(2026, time.September, 1, 11, updatedMinute, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+
+	return i
+}
+
+func inquiryIDs(rows ...*domaininquiry.Inquiry) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID().String())
+	}
+
+	return ids
+}
+
+func itemIDs(page gen.InquiryListResponse) []string {
+	ids := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		ids = append(ids, item.Id.String())
+	}
+
+	return ids
+}
+
+// serveInquiryList は、rows を保存先とする本物の usecase で一覧を公開し、query を付けて 1 ページ取得する関数を返します。
+func serveInquiryList(t *testing.T, rows *[]*domaininquiry.Inquiry) func(query string) gen.InquiryListResponse {
+	t.Helper()
+
+	ctrl := gomock.NewController(t)
+	authorizer := mock_authz.NewMockAuthorizer(ctrl)
+	authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryList, gomock.Any()).Return(nil).AnyTimes()
+	sequences := mock_realtime.NewMockSequenceAllocator(ctrl)
+	sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(1), true, nil).AnyTimes()
+	repo := mock_inquiry.NewMockRepository(ctrl)
+	repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params domaininquiry.ListParams) ([]*domaininquiry.Inquiry, error) {
+			return listForOperator(*rows, params), nil
+		},
+	).AnyTimes()
+
+	e := echo.New()
+	tracers := observability.NewNoopTracerFactory(t)
+	inquiries.BindHandler(e, tracers, inquiryuc.New(inquiryuc.Deps{
+		Repo: repo, Sequences: sequences, Authorizer: authorizer, Tracer: tracers,
+	}))
+	UseAppErrorHandler(t, e)
+	headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "int_admin"))
+	srv := StartServer(t, e)
+
+	return func(query string) gen.InquiryListResponse {
+		t.Helper()
+
+		res := srv.DoJSON(http.MethodGet, inquiriesPath+query, nil, headers)
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		var page gen.InquiryListResponse
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&page))
+
+		return page
+	}
+}
+
+// listForOperator は、Repository.ListForOperator の約束どおりに rows から 1 ページを取り出します。
+func listForOperator(rows []*domaininquiry.Inquiry, params domaininquiry.ListParams) []*domaininquiry.Inquiry {
+	newestFirst := func(aAt time.Time, aID uuid.UUID, bAt time.Time, bID uuid.UUID) int {
+		return cmp.Or(bAt.Compare(aAt), strings.Compare(bID.String(), aID.String()))
+	}
+	page := slices.SortedFunc(slices.Values(rows), func(a, b *domaininquiry.Inquiry) int {
+		return newestFirst(a.UpdatedAt(), a.ID(), b.UpdatedAt(), b.ID())
+	})
+	if after := params.Cursor; after != nil {
+		page = slices.DeleteFunc(page, func(i *domaininquiry.Inquiry) bool {
+			return newestFirst(i.UpdatedAt(), i.ID(), after.UpdatedAt, after.ID) <= 0
+		})
+	}
+
+	return page[:min(len(page), params.Limit)]
 }
