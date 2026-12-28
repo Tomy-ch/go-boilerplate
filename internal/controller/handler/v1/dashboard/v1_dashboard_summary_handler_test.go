@@ -87,7 +87,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user")
 			view := summaryViewFixture(t)
@@ -119,7 +119,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			after := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
@@ -151,7 +151,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			var captured timewindow.Window
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -180,7 +180,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			after := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
@@ -200,7 +200,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetDashboardSummary(context.Background(), gen.GetDashboardSummaryRequestObject{})
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -211,7 +211,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(dashboarduc.SummaryView{}, apperror.ErrPermissionDenied)

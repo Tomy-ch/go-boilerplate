@@ -3,10 +3,14 @@ package integration
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,12 +63,21 @@ var (
 	//go:embed testdata/o11y/signin_panic.golden
 	signInPanicSpansGolden string
 
-	peerPort = regexp.MustCompile(`(network\.peer\.port)=INT64:"[1-9][0-9]*"`)
+	peerPort       = regexp.MustCompile(`(network\.peer\.port)=INT64:"[1-9][0-9]*"`)
+	controllerSpan = regexp.MustCompile(`(?m)^\S+ "controller\..*\n(?: .*\n)*`)
 )
 
 type failingBinder struct{}
 
 type exposeDetails struct{}
+
+type brokenWriter struct {
+	*httptest.ResponseRecorder
+
+	onHeader func()
+	statuses []int
+	writes   int
+}
 
 func (failingBinder) Bind(*echo.Context, any) error {
 	return echo.NewHTTPError(http.StatusBadRequest, "synthetic bind failure")
@@ -72,8 +85,28 @@ func (failingBinder) Bind(*echo.Context, any) error {
 
 func (exposeDetails) Allows(*http.Request) bool { return true }
 
+func (w *brokenWriter) WriteHeader(status int) {
+	w.onHeader()
+	w.statuses = append(w.statuses, status)
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func (w *brokenWriter) Write([]byte) (int, error) {
+	w.writes++
+
+	return 0, io.ErrClosedPipe
+}
+
 // tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
-func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *testkit.SpanRecorder) {
+func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
+	t.Helper()
+
+	return tracedEchoWithLogger(t, logging.NewTestLogger(t))
+}
+
+func tracedEchoWithLogger(
+	t *testing.T, logger logging.Logger, extra ...extension.UseMiddleware,
+) (*echo.Echo, *testkit.SpanRecorder) {
 	t.Helper()
 
 	rec := testkit.NewSpanRecorder(t)
@@ -82,7 +115,6 @@ func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *te
 	spec, err := validator.GetValidator()
 	require.NoError(t, err)
 	cfg := config.MockConfigForTest(t)
-	logger := logging.NewTestLogger(t)
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger, append(extra,
@@ -99,6 +131,14 @@ func tracedSignIns(
 ) (*Server, *testkit.SpanRecorder) {
 	t.Helper()
 
+	return tracedSignInsWithLogger(t, logging.NewTestLogger(t), uc, configure...)
+}
+
+func tracedSignInsWithLogger(
+	t *testing.T, logger logging.Logger, uc signinusecase.Usecase, configure ...func(*echo.Echo),
+) (*Server, *testkit.SpanRecorder) {
+	t.Helper()
+
 	spec, err := validator.GetValidator()
 	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
@@ -107,7 +147,7 @@ func tracedSignIns(
 		[]auth.SchemeAuthenticator{mockBFF(t, 1)},
 	)
 	require.NoError(t, err)
-	e, rec := tracedEcho(t, inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware)
+	e, rec := tracedEchoWithLogger(t, logger, inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware)
 	for _, apply := range configure {
 		apply(e)
 	}
@@ -140,6 +180,11 @@ func renderBoundary(t *testing.T, srv *Server, rec *testkit.SpanRecorder) string
 	return peerPort.ReplaceAllString(spans, `$1=INT64:"<port>"`)
 }
 
+// controllerSpans は、Controller の span の描画を、属性・event・link の行も含めて 1 件ずつ返します。
+func controllerSpans(rec *testkit.SpanRecorder) []string {
+	return controllerSpan.FindAllString(rec.Render(), -1)
+}
+
 func expandSizes(golden, request, response string) string {
 	return strings.NewReplacer(
 		"<request>", strconv.Itoa(len(request)), "<response>", strconv.Itoa(len(response)),
@@ -170,6 +215,27 @@ func TestHealthSpans(t *testing.T) {
 			require.Equal(t, http.StatusOK, first.StatusCode)
 			require.Equal(t, http.StatusOK, second.StatusCode)
 			assert.Equal(t, expandSizes(healthSpansGolden, "", responseText(t, first)), renderBoundary(t, srv, rec))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("応答の書き出しに失敗してもControllerのspanは書き出しの前に1つ終わっている", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			const finished = `1.1 "controller.health.GetHealth" kind=internal status=Unset:"" ` +
+				`scope="controller.health" trace=T1 parent=1` + "\n"
+			e, rec := tracedEcho(t)
+			health.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()))
+			var atHeader []string
+			res := &brokenWriter{ResponseRecorder: httptest.NewRecorder(), onHeader: func() {
+				atHeader = append(atHeader, controllerSpans(rec)...)
+			}}
+
+			e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
+
+			assert.Equal(t, []string{finished}, atHeader)
+			assert.Equal(t, []string{finished}, controllerSpans(rec))
+			assert.Equal(t, []int{http.StatusOK}, res.statuses)
+			assert.Equal(t, 1, res.writes)
 		})
 	})
 }
@@ -283,6 +349,29 @@ func TestSignInSpans(t *testing.T) {
 
 			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 			assert.Equal(t, expandSizes(signInPanicSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
+		})
+
+		t.Run("panicの復旧のログはHTTPのspanを指し1件だけ出る", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			extract := observability.NewTraceExtractor(config.NewObservabilityConfig(config.MockConfigForTest(t)))
+			logger, written := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), extract,
+				time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+			srv, rec := tracedSignInsWithLogger(t, logger, usecaseOf(t, 1,
+				func(context.Context, signinusecase.StartParams) (signinusecase.Result, error) {
+					panic(apperror.ErrInternal)
+				}))
+
+			res := postSignIn(srv, startFixture, "")
+
+			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
+			srv.ts.Close()
+			lines := slices.Collect(strings.Lines(written()))
+			require.Len(t, lines, 1)
+			var logged map[string]any
+			require.NoError(t, json.Unmarshal([]byte(lines[0]), &logged))
+			assert.Equal(t, "panic recovered", logged["msg"])
+			assert.Equal(t, "T1", rec.Relabel(fmt.Sprint(logged[logging.TraceIDKey])))
+			assert.Equal(t, "1", rec.Relabel(fmt.Sprint(logged[logging.SpanIDKey])))
 		})
 	})
 }

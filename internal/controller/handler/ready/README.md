@@ -26,8 +26,9 @@ surfaces as `503` via `apperror.ErrUnavailable`). On success the usecase reports
 
 This is a permanent handler that follows the standard pattern documented in the
 [parent handler guide](../README.md): a `server` struct built by `BindHandler`
-through `gen.NewStrictHandler` / `gen.RegisterHandlers`, with a tracer span
-wrapping the handler body and a single usecase call.
+through `gen.NewStrictHandler` / `gen.RegisterHandlers`, with the
+observability middleware running the operation in a span. The handler makes a single
+usecase call.
 
 ```go
 func BindHandler(
@@ -38,10 +39,10 @@ func BindHandler(
 ```
 
 - `healthUsecase healthcheckuc.Usecase` performs the actual readiness check.
-- `tf observability.TracerFactory` yields the controller-layer `LayerTracer`.
+- `tf observability.TracerFactory` yields the controller-layer `LayerTracer` for
+  the observability middleware.
 
-Because the handler propagates the request context into the usecase, it re-binds
-`ctx` from `ctx, endSpan := s.tracer.Start(ctx)`.
+The `ctx` the handler passes to the usecase already carries that span.
 
 `BindHandler` is wired in the controller DI module
 ([`internal/di/module/controller.go`](../../../di/module/controller.go)) with

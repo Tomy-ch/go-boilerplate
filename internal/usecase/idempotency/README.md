@@ -40,11 +40,13 @@ The claim and the business write share **one** transaction (strict consistency).
 
 Two steps (opt-in; an endpoint without the steps is unchanged):
 
-1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument:
+1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument, after the observability one:
 
    ```go
-   gen.RegisterHandlers(e, gen.NewStrictHandler(server,
-       []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+   gen.RegisterHandlers(e, gen.NewStrictHandler(server, []gen.StrictMiddlewareFunc{
+       observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+       idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+   }))
    ```
 
 2. **Wrap the usecase call** in `Run[T]` with the success status:

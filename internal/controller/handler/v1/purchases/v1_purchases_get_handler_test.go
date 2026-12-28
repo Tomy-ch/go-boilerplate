@@ -8,7 +8,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
-	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/idempotency"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
@@ -47,7 +46,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "get_user")
 			view := newTestSummaryView(t)
@@ -89,7 +88,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "get_user")
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -109,7 +108,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			after := time.Date(2026, time.January, 21, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
@@ -140,7 +139,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			var captured purchaseuc.ListPurchasesParams
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -170,7 +169,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			var captured purchaseuc.ListPurchasesParams
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -198,7 +197,7 @@ func Test_server_GetPurchases(t *testing.T) {
 			// 必要としない。ハンドラが手前で弾かないことを固定する。
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).
 				DoAndReturn(func(
@@ -228,7 +227,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			after := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
@@ -248,7 +247,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
@@ -265,7 +264,7 @@ func Test_server_GetPurchases(t *testing.T) {
 			// 契約側の上限が動いたときに黙って切り捨てへ倒れないことを固定する防御的な分岐である。
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
@@ -283,7 +282,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
@@ -300,7 +299,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "get_user")
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, apperror.ErrInternal)

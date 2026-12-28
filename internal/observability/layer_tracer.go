@@ -1,7 +1,7 @@
 //go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
 
 // Package observability は、OTel ベースの分散トレース・メトリクス・ログ計装ユーティリティを提供します。
-// LayerTracer によるアーキテクチャ層別 span、伝搬の補助、OTLP Provider のセットアップ関数が含まれます。
+// LayerTracer によるアーキテクチャ層別 span と伝搬の補助が含まれます。
 package observability
 
 import (
@@ -43,6 +43,15 @@ func (lt LayerTracer) Start(
 	}
 
 	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, lt.funcName), opts...)
+}
+
+// StartNamed は、funcName を関数の名前として span を開始します。それ以外は Start と同じです。
+func (lt LayerTracer) StartNamed(
+	ctx context.Context,
+	funcName string,
+	opts ...trace.SpanStartOption,
+) (context.Context, func()) {
+	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, funcName), opts...)
 }
 
 // StartWithLink は、carrier が指す trace への link を張って span を開始します。

@@ -452,9 +452,9 @@ func New(
 このプロジェクトでは、Controller層で直接OpenTelemetrySDKを扱わず、
 observability.LayerTracerを経由してspanの開始・終了を行います。
 
-### 1. Controller層でのspanの開始と終了
+### 1. Job での span の開始と終了
 
-各ハンドラーの先頭で必ず次の2行を記述してください。
+各 Job の先頭で必ず次の2行を記述してください。
 
 ```go
 ctx, endSpan := s.tracer.Start(ctx)
@@ -468,7 +468,7 @@ defer endSpan()
 ポイント：
 
 - Controllerはspanの開始・終了だけを知り、OpenTelemetry SDK の詳細には一切触れません。
-- Job Controller でも同様に span を開始します。これにより CLI 実行のトレースも HTTP トレースと同じトレース基盤に統合されます。
+- HTTP の操作の span は、代わりにミドルウェアが開始します（[ハンドラガイド](../handler/README.ja.md#observability)）。Job には包む対象の生成されたハンドラが無いので、自分で span を開始します。これにより CLI 実行のトレースも HTTP トレースと同じトレース基盤に統合されます。
 
 ### 2. TracerのDI（observability.LayerTracer）
 

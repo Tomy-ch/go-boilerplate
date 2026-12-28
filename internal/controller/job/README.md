@@ -452,9 +452,9 @@ Points:
 In this project, the Controller layer does not directly handle the OpenTelemetry SDK,
 but starts/ends spans via observability.LayerTracer.
 
-### 1. Starting and Ending a Span in the Controller Layer
+### 1. Starting and Ending a Span in a Job
 
-At the beginning of each handler, always write the following two lines.
+At the beginning of each job, always write the following two lines.
 
 ```go
 ctx, endSpan := s.tracer.Start(ctx)
@@ -468,7 +468,7 @@ defer endSpan()
 Points:
 
 - Controller only knows how to start/end spans, and does not touch OpenTelemetry SDK details.
-- Job Controller also starts a span in the same way. This allows CLI executions to be integrated into the same trace infrastructure as HTTP traces.
+- An HTTP operation gets its span from a middleware instead ([handler guide](../handler/README.md#observability)). A job has no generated handler to wrap, so it starts the span itself. This allows CLI executions to be integrated into the same trace infrastructure as HTTP traces.
 
 ### 2. DI of Tracer (observability.LayerTracer)
 

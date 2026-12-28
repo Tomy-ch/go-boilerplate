@@ -92,7 +92,7 @@ stateDiagram-v2
       validation/auth failure short-circuits here → error handler (400/401).
     end note
     note right of Handler
-      adopting handlers add StrictMiddleware (e.g. idempotency) in NewStrictHandler.
+      every handler registered through NewStrictHandler passes the observability StrictMiddleware to it; adopting handlers add others (e.g. idempotency) after it.
     end note
 ```
 
@@ -195,8 +195,8 @@ sequenceDiagram
     participant EH as ErrorHandler
     C->>E: HTTP request
     E->>E: middleware chain (uri→…→cookie), span started, request validated
-    E->>H: typed <Op>RequestObject
-    H->>H: tracer.Start, parse/convert request
+    E->>H: controller span started (StrictMiddleware), typed <Op>RequestObject
+    H->>H: parse/convert request
     H->>U: s.uc.<Method>(ctx, params)
     alt success
         U-->>H: DTO
@@ -234,7 +234,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | ① | define the path / operation / schemas in OpenAPI source, re-bundle | `openapi/**/*.yaml` → `openapi/openapi.gen.yaml` | existing paths |
 | ② | regenerate the server interface + types | `make gen-api` → `internal/controller/handler/<path>/gen/` | — |
-| ③ | implement `BindHandler(echo, tracerFactory, usecase, …)` + one method per `operationId` (tracer span → parse → usecase → response) | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, existing handlers |
+| ③ | implement `BindHandler(echo, tracerFactory, usecase, …)` + one method per `operationId` (parse → usecase → response). Register the observability `StrictMiddleware` first in the slice. When idempotency is enabled, register it second so that it runs before the controller span starts | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, existing handlers |
 | ④ | implement the usecase method (if it does not exist), mapping domain → DTO | `internal/usecase/<feature>/` | `scaffold-usecase` |
 | ⑤ | wire the handler: `fx.Invoke(<pkg>.BindHandler)` | `internal/di/module/controller.go` | existing invokes |
 
@@ -249,9 +249,9 @@ flowchart LR
 | **driving adapter** | An entry point that drives the usecase layer. REST (HTTP) is the synchronous one; the [worker](worker.md) (queue) and [job](job.md) (CLI) are its siblings. |
 | **Echo** | The HTTP framework. `server.NewAppServer()` builds the `*echo.Echo` and `server.NewHTTPServer(e, ServerConfig)` wraps it in an `http.Server` carrying the timeouts; routes are registered by generated code. |
 | **ServerInterface / StrictServerInterface** | The OpenAPI-generated route interface / its strongly-typed (request-object, response-object) variant. Handlers implement the strict form. |
-| **RegisterHandlers / NewStrictHandler** | Generated functions: register routes on Echo / wrap the strict handler with a `StrictMiddlewareFunc` slice (e.g. idempotency). |
-| **BindHandler** | The handler package's constructor: builds the `server{}` (tracer + usecase) and calls `RegisterHandlers(e, NewStrictHandler(...))`. Wired via `fx.Invoke`. |
-| **handler / `server{}`** | The thin controller type with one method per `operationId`: tracer span → parse request → call one usecase method → convert DTO → `gen` response. |
+| **RegisterHandlers / NewStrictHandler** | Generated functions: register routes on Echo / wrap the strict handler with a `StrictMiddlewareFunc` slice (observability, then e.g. idempotency; the last one is the outermost). |
+| **BindHandler** | The handler package's constructor: builds the `server{}` (its dependencies), passes the observability `StrictMiddleware`, and calls `RegisterHandlers(e, NewStrictHandler(...))`. Wired via `fx.Invoke`. |
+| **handler / `server{}`** | The thin controller type with one method per `operationId`: parse request → call one usecase method → convert DTO → `gen` response. |
 | **presenter** | The DTO → `gen.<Op><Status>JSONResponse` conversion, implemented inline in the handler method. |
 | **middleware (Use) / Pre** | Per-request cross-cutting functions applied in priority order (`Use`), plus `Pre` (path normalization, request deadline, body-size limit) that runs before routing. |
 | **priority** | The integer in each middleware's `*_di.go` that the extension engine sorts on (uri-pre 1, timeout-pre 2, bodyLimit-pre 3; requestID 1, observability 2, recovery 3, cors 4, security 5, openapi 6, forcejson 7, httpredmetrics 8, logging 9, cookie 10). |

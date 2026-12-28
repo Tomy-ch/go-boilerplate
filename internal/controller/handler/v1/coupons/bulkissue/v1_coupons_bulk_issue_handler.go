@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/coupons/bulkissue/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -25,9 +26,8 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     couponuc.Usecase
-	idem   idempotency.Deps
+	uc   couponuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、販促クーポン一括発行のハンドラを Echo に登録します。
@@ -38,19 +38,18 @@ func BindHandler(
 	idem idempotency.Deps,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // PostCouponsBulkIssue は、退会していないすべての利用者へ販促クーポンを一括発行します。
 func (s *server) PostCouponsBulkIssue(
 	ctx context.Context, request gen.PostCouponsBulkIssueRequestObject,
 ) (gen.PostCouponsBulkIssueResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

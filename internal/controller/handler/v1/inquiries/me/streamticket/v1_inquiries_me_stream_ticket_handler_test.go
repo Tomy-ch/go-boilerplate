@@ -72,7 +72,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			actual, err := s.PostInquiriesMeStreamTicket(
 				authnContext(t, userID), gen.PostInquiriesMeStreamTicketRequestObject{},
@@ -95,7 +95,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesMeStreamTicket(
 				context.Background(), gen.PostInquiriesMeStreamTicketRequestObject{},
@@ -111,7 +111,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			uc.EXPECT().IssueStreamTicket(gomock.Any(), gomock.Any()).
 				Return(inquiryuc.TicketView{}, apperror.ErrNotFound)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesMeStreamTicket(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),

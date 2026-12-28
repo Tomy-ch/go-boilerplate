@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
@@ -21,9 +22,8 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     inquiryuc.Usecase
-	idem   idempotency.Deps
+	uc   inquiryuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、任意の問い合わせの履歴と回答のハンドラを Echo に登録します。冪等ミドルウェアを併用します。
@@ -34,19 +34,18 @@ func BindHandler(
 	idem idempotency.Deps,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetInquiriesDetailMessages は、指定した問い合わせの履歴を 1 ページ返します。
 func (s *server) GetInquiriesDetailMessages(
 	ctx context.Context, request gen.GetInquiriesDetailMessagesRequestObject,
 ) (gen.GetInquiriesDetailMessagesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -68,9 +67,6 @@ func (s *server) GetInquiriesDetailMessages(
 func (s *server) PostInquiriesDetailMessages(
 	ctx context.Context, request gen.PostInquiriesDetailMessagesRequestObject,
 ) (gen.PostInquiriesDetailMessagesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

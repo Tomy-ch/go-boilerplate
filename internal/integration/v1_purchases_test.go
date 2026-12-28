@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
 	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
@@ -115,6 +116,62 @@ func TestV1PurchasesSpans(t *testing.T) {
 
 			require.Equal(t, http.StatusCreated, status)
 			assert.Equal(t, accepted, spans)
+		})
+
+		t.Run("初回も保存済みの応答を返す再送もControllerのspanの中で冪等性を通す", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			e, rec := tracedEcho(t)
+			ctrl := gomock.NewController(t)
+			received, transacted, executed := make(chan context.Context, 2), make(chan context.Context, 2), make(chan context.Context, 2)
+			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					received <- ctx
+
+					return runOnce(ctx, func(ctx context.Context) (checkoutuc.PurchaseView, error) {
+						executed <- ctx
+
+						return checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil
+					})
+				},
+			).Times(2)
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(context.Context) error) error {
+					transacted <- ctx
+
+					return fn(ctx)
+				},
+			).Times(2)
+			clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+			v1purchases.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), nil, checkout,
+				idempotency.Deps{Txm: txm, Store: rememberingStore(t), Clock: clk})
+			headers := availablePurchaseUser(t, e)
+			headers.Set("Idempotency-Key", "integration-key-1")
+			srv := StartServer(t, e)
+			spanOf := func(ctx context.Context) string {
+				_, spanID := testkit.SpanIDsOf(ctx)
+
+				return rec.Relabel(spanID)
+			}
+
+			requirePurchaseCode(t, srv.DoJSON(http.MethodPost, "/v1/purchases", purchaseRequestBody(t), headers), "int-code")
+			requirePurchaseCode(t, srv.DoJSON(http.MethodPost, "/v1/purchases", purchaseRequestBody(t), headers), "int-code")
+
+			require.Len(t, received, 2)
+			assert.Equal(t, "1.1", spanOf(<-received))
+			assert.Equal(t, "2.1", spanOf(<-received))
+			require.Len(t, transacted, 2)
+			assert.Equal(t, "1.1", spanOf(<-transacted))
+			assert.Equal(t, "2.1", spanOf(<-transacted))
+			require.Len(t, executed, 1)
+			assert.Equal(t, "1.1", spanOf(<-executed))
+			assert.Equal(t, []string{
+				`1.1 "controller.purchases.PostPurchases" kind=internal status=Unset:"" ` +
+					`scope="controller.purchases" trace=T1 parent=1` + "\n",
+				`2.1 "controller.purchases.PostPurchases" kind=internal status=Unset:"" ` +
+					`scope="controller.purchases" trace=T2 parent=2` + "\n",
+			}, controllerSpans(rec))
 		})
 	})
 

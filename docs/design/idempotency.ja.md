@@ -226,7 +226,7 @@ flowchart LR
 
 | # | 必要な実装 | 置き場 | 参考 |
 | --- | --- | --- | --- |
-| ① | handler の `NewStrictHandler` の middleware スライスへ `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` を追加、`BindHandler` で `idempotency.Deps` を受け取る | `internal/controller/handler/<path>/*_handler.go` | サンプルの POST handler |
+| ① | handler の `NewStrictHandler` の middleware スライスへ、観測の middleware の後ろに `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` を追加（最後のものが最も外側なので、拒否されたキーでは controller の span を開かない）、`BindHandler` で `idempotency.Deps` を受け取る | `internal/controller/handler/<path>/*_handler.go` | サンプルの POST handler |
 | ② | usecase 呼び出しを包む：`idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx) (T, error) { return s.uc.Create(...) })` | 同 handler メソッド | その `Post<Resource>` メソッド |
 | ③（任意） | o11y バックエンドがあれば `Deps.Metrics` を注入、エンドポイント単位で隔離したければ middleware で `Scope` を拡張（例 `subject:operationID`） | DI / middleware | `NewDeps`, `WithRequest` |
 
