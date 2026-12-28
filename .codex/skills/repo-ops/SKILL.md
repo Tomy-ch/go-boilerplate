@@ -85,11 +85,9 @@ question to `how-to`, and a question about repository truth or governing rules t
 
 ## 0. Finding the authoritative source
 
-Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output
-that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.
-Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated
-`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and
-`docs/db-schema/**` ~400.
+Much of the Markdown in this tree is a Japanese mirror you must not read, and the documentation
+generated under `docs/` lags the code, so a naive repo-wide search buries the one file that actually
+decides the answer.
 
 ### Where the truth lives
 
@@ -118,9 +116,9 @@ rg "<pattern>" \
   -g '!docs/godoc/**' -g '!docs/db-schema/**' -g '!docs/openapi/**' -g '!docs/coverage/**'
 ```
 
-Typical effect: hit counts drop by half or more (e.g. `gen-query`, `NormalizeError`). `rg` honours
-`.gitignore`, so `vendor/` and `node_modules/` are already excluded — but the generated `docs/` trees
-are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a
+`rg` honours `.gitignore`, so `vendor/` and `node_modules/` are already excluded — but the generated
+`docs/` trees are not ignored, so they turn up once generated locally and need these explicit globs.
+Hitting a `*.ja.md` is still useful as a
 **locator** (it proves the topic is documented); read the English original beside it, per
 `AGENTS.md`'s rule never to read `*.ja.md`.
 

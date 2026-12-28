@@ -43,8 +43,8 @@ package responsibility may have changed since it was last seen, and a confident 
 be acted on as fact.
 
 Locating the governing source is a separate operation from reading search hits. This repository has
-518 canonical Markdown files after exclusions, including 110 ADRs and 150 package READMEs, plus 52
-`.mk` files. It also carries 495 `*.ja.md` mirrors and 144 generated copies that must not be treated
+hundreds of canonical Markdown files, ADRs and package READMEs included, plus the `.mk` files.
+It also carries `*.ja.md` mirrors and generated copies that must not be treated
 as authority. The canonical corpus is too large for a partial keyword sweep to establish absence.
 
 More importantly, `AGENTS.md` says documents are named for the concern they own. The file governing
@@ -120,7 +120,7 @@ word in the question:
 
 | Index or chain | Coverage |
 | --- | --- |
-| `docs/adr/README.md` | recorded reasons and rejected alternatives across 110 ADRs |
+| `docs/adr/README.md` | recorded reasons and rejected alternatives |
 | `docs/design/README.md` | subsystem and cross-cutting design |
 | `.makefiles/README.md` | all make targets grouped by concern |
 | README chain from the path to its layer root | package responsibilities, prohibitions, and design intent |
