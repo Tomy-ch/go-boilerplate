@@ -36,9 +36,9 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 0)
 				replier := takeSeedUser(ctx, t, testDB, 1)
 				unrelated := takeSeedUser(ctx, t, testDB, 2)
+				i := createInquiry(ctx, t, repo, testDB, 0)
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindOperator, replier, 1)))
 
 				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{i.UserID(), replier, unrelated})
@@ -81,8 +81,8 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 0)
 				replier := takeSeedUser(ctx, t, testDB, 1)
+				i := createInquiry(ctx, t, repo, testDB, 0)
 				withdrawUser(ctx, t, testDB, replier)
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindOperator, replier, 1)))
 
@@ -97,13 +97,15 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 0)
 				replier := takeSeedUser(ctx, t, testDB, 1)
+				unrelated := takeSeedUser(ctx, t, testDB, 2)
+				i := createInquiry(ctx, t, repo, testDB, 0)
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindOperator, replier, 1)))
 
-				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{takeSeedUser(ctx, t, testDB, 2)})
+				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{unrelated})
 				require.NoError(t, err)
 
+				assert.NotNil(t, got)
 				assert.Empty(t, got)
 			})
 		})

@@ -90,9 +90,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -126,7 +129,7 @@ jobs:
             exit 0
           fi
 
-          git fetch --no-tags --depth=200 origin "${BASE_REF}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git fetch --no-tags --depth=200 origin "${BASE_REF}"
           echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
 
       # The unauthenticated GitHub API allows 60 requests an hour per IP, which one run of this
