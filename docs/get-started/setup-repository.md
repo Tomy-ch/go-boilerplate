@@ -508,7 +508,7 @@ make setup-remove-sample-api
 
 Notes:
 
-- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
+- The migrations of the core tables, `idempotency_keys`, `outbox` and `realtime_stream_sequences`, are **kept**; every other migration goes with the sample it belongs to, `prefecture` included. The kept ones are renumbered from `000001` without gaps, because `migration-check` rejects a gap. A database that already ran the old numbers has to be rebuilt; the command rebuilds the local and test ones.
 - `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in `models.gen.go` or in the schema page (`docs/db-schema/index.html`).
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the published DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
@@ -556,7 +556,7 @@ filling it back in stay on the page.
         - Delete directories under [database/dml/repository](../../database/dml/repository).
         - Delete directories under [database/dml/query_service](../../database/dml/query_service).
         - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep the core ones (`000001`, `000002` and `000020`). Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
+    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep every pair that `scripts/setup/remove-sample-api/manifest.go` does not list. Renumber the kept files from `000001` in their current order, giving each up/down pair the same number, then rebuild both databases with `make db-local-reinit` and `make db-test-reinit`. Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
     4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
     5. Remove sample Infra code and its test code that now cause errors.
 4. Remove sample API domain code

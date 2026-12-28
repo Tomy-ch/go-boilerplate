@@ -493,7 +493,7 @@ make setup-remove-sample-api
 
 補足:
 
-- core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002` と `000020`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
+- core の表 `idempotency_keys`・`outbox`・`realtime_stream_sequences` のマイグレーションは**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。`migration-check` は番号の抜けを通さないので、残したものは `000001` から抜けの無い番号に付け直します。古い番号を適用済みのデータベースは作り直しが必要で、local と test はこのコマンドが作り直します。
 - `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは `models.gen.go` にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
@@ -538,7 +538,7 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
         - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
         - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
         - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、コアのもの（`000001`、`000002`、`000020`）は残す。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
+    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、`scripts/setup/remove-sample-api/manifest.go` に載っていない組はすべて残す。残したファイルは、いまの並びのまま `000001` から番号を付け直し（up と down の組は同じ番号にする）、`make db-local-reinit` と `make db-test-reinit` で両方のデータベースを作り直す。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
     4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
     5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
 4. サンプルAPIのドメインコードの削除。
