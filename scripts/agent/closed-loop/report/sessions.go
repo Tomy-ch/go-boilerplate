@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
+	"go-boilerplate/scripts/agent/closed-loop/zstdlog"
 )
 
 const (
@@ -127,7 +128,8 @@ func readInput(
 	return coverage, sessions
 }
 
-// walk は、dir の下の .jsonl の通常のファイルを名前順に read へ渡し、渡せないものを数えます。
+// walk は、dir の下の .jsonl と、それを圧縮した .jsonl.zst の通常のファイルを名前順に read へ渡し、渡せないものを
+// 数えます。同じ記録の両方があれば、.jsonl だけを渡します。
 func (c *Coverage) walk(dir string, read func(file string)) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -138,11 +140,13 @@ func (c *Coverage) walk(dir string, read func(file string)) {
 
 	for _, entry := range entries {
 		file := filepath.Join(dir, entry.Name())
+		plain, compressed := strings.CutSuffix(entry.Name(), zstdlog.Suffix)
 
 		switch {
 		case entry.IsDir():
 			c.walk(file, read)
-		case !strings.HasSuffix(entry.Name(), ".jsonl"):
+		case !strings.HasSuffix(plain, ".jsonl"):
+		case compressed && hasFile(entries, plain):
 		case entry.Type().IsRegular():
 			read(file)
 		default:
@@ -151,7 +155,17 @@ func (c *Coverage) walk(dir string, read func(file string)) {
 	}
 }
 
-// readLog は、通常のファイルの中身を返します。リンクはたどらず、FIFO でも待ちません。
+// hasFile は、名前順の entries に、通常のファイルの name があるかを返します。
+func hasFile(entries []os.DirEntry, name string) bool {
+	i, found := slices.BinarySearchFunc(entries, name, func(entry os.DirEntry, name string) int {
+		return strings.Compare(entry.Name(), name)
+	})
+
+	return found && entries[i].Type().IsRegular()
+}
+
+// readLog は、通常のファイルの中身を返します。名前が .zst で終われば展開します。末尾のリンクはたどらず、FIFO でも
+// 待ちません。
 func readLog(file string) (string, error) {
 	f, err := os.OpenFile(filepath.Clean(file), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -162,6 +176,10 @@ func readLog(file string) (string, error) {
 
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
 		return "", errNotRegular
+	}
+
+	if filepath.Ext(file) == zstdlog.Suffix {
+		return zstdlog.Expand(f)
 	}
 
 	content, err := io.ReadAll(f)
