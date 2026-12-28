@@ -160,13 +160,13 @@ rows, err := db.Search<Entities>(ctx, &gen.Search<Entities>Params{...})
 
 ## LIKE検索ヘルパー
 
-キーワード検索では`internal/infrastructure/rdb/sqlc`のヘルパーを利用します。
+キーワード検索では`internal/infrastructure/rdb/like`のヘルパーを利用します。
 
 例
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 目的
@@ -512,8 +512,8 @@ func buildLikeTokens(keywords []string) []string {
     }
     tokens := make([]string, len(keywords))
     for i, kw := range keywords {
-        escaped := sqlc.EscapeForLike(kw, sqlc.DefaultLikeEscapeChar)
-        tokens[i] = sqlc.WrapContainsLikePattern(escaped)
+        escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
+        tokens[i] = like.WrapContainsLikePattern(escaped)
     }
     return tokens
 }

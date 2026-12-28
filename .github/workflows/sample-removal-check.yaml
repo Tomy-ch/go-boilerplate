@@ -3,36 +3,17 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 
 on:
   workflow_dispatch:
-  # Mirrors scripts/setup/remove-sample-api/manifest.go, plus what the rebuild reads.
+  # A change to the sample itself does not start this check. The next release note does.
   pull_request:
     paths:
+      - '.github/release/**'
       - '.github/workflows/sample-removal-check.yaml'
-      - 'scripts/app/app-boot-check/**'
-      - '.github/actions/setup-mise/action.yaml'
-      - '.github/actions/setup-postgres/action.yaml'
-      - 'cmd/**.go'
-      - 'internal/**'
-      - 'pkg/**.go'
-      - '*.go'
-      - 'database/**'
-      - 'docker-compose.yaml'
-      - 'docker/tools/**'
-      - '.dockerignore'
-      - 'python/*.txt'
-      - 'docker/database/sql/004-init-extensions-test-db.sql'
-      - 'openapi/**'
-      - 'docs/**'
-      - 'scripts/**'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'go.mod'
-      - 'go.sum'
-      - 'sqlc.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - 'env/.env'
-      - 'env/.env.ci'
-      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read
@@ -138,6 +119,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -155,6 +137,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -224,6 +208,7 @@ jobs:
           git add -A
           git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
             -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
+          test "$(git log -1 --format=%ce)" = 'sample-removal@users.noreply.github.com'
           status=$(git status --porcelain)
           test -z "$status"
 

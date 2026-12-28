@@ -69,6 +69,21 @@ func Test_subjectFinder_FindSubjectsByUserID(t *testing.T) {
 			})
 		})
 
+		t.Run("大文字と小文字だけが違う subject は、別のものとして両方返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				john := parse(t, johnUserID)
+				require.NoError(t, reg.Register(ctx, john, "https://finder-test.example.com/upper", "User-Finder-Case"))
+				require.NoError(t, reg.Register(ctx, john, "https://finder-test.example.com/lower", "user-finder-case"))
+
+				got, err := finder.FindSubjectsByUserID(ctx, john)
+
+				require.NoError(t, err)
+				assert.Subset(t, got, []string{"User-Finder-Case", "user-finder-case"})
+			})
+		})
+
 		t.Run("退会した後も subject を返す", func(t *testing.T) {
 			t.Parallel()
 

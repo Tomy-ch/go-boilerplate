@@ -61,7 +61,7 @@ jobs:
           --health-retries=5
           --health-start-period=20s
       dynamodb_local:
-        # Match the DynamoDB Local service in App Boot Check.
+        # Match the DynamoDB Local service in Entrypoint Boot Check.
         image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
         ports:
           - "8000:8000"
@@ -72,7 +72,7 @@ jobs:
           --health-retries=10
           --health-start-period=10s
       goaws:
-        # Match the GoAWS service in App Boot Check.
+        # Match the GoAWS service in Entrypoint Boot Check.
         image: admiralpiett/goaws:v0.5.4@sha256:18589afe16517751cc981354536c148854157a718bee9059494d6cdee3dc4e2d
         ports:
           - "4100:4100"
@@ -133,6 +133,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -150,6 +151,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 

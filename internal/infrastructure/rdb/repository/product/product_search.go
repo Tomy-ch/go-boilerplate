@@ -83,37 +83,42 @@ func statusCodeConditions(q *query.Query, codes []int16) []gen.Condition {
 	return out
 }
 
+// afterPublished は、境目の日時と ID が両方あるとき、公開日時の並びで続きのページに入る商品の条件を返します。
+// この条件は、公開日の無い商品を除きます。
+// 日時の範囲を単独の条件にするのは、1 回の索引の走査の範囲にできるようにするためです。
 func afterPublished(q *query.Query, p searchPage) []gen.Condition {
 	var out []gen.Condition
 	if p.afterAt != nil && p.afterID != nil {
 		if p.ascending {
-			out = append(out, field.Or(
-				q.Product.PublishedAt.Gt(*p.afterAt),
-				field.And(q.Product.PublishedAt.Eq(*p.afterAt), q.Product.ID.Gt(*p.afterID)),
-			))
+			out = append(out,
+				q.Product.PublishedAt.Gte(*p.afterAt),
+				field.Or(q.Product.PublishedAt.Gt(*p.afterAt), q.Product.ID.Gt(*p.afterID)),
+			)
 		} else {
-			out = append(out, field.Or(
-				q.Product.PublishedAt.Lt(*p.afterAt),
-				field.And(q.Product.PublishedAt.Eq(*p.afterAt), q.Product.ID.Lt(*p.afterID)),
-			))
+			out = append(out,
+				q.Product.PublishedAt.Lte(*p.afterAt),
+				field.Or(q.Product.PublishedAt.Lt(*p.afterAt), q.Product.ID.Lt(*p.afterID)),
+			)
 		}
 	}
 	return out
 }
 
+// afterCreated は、境目の日時と ID が両方あるとき、登録日時の並びで続きのページに入る商品の条件を返します。
+// 条件の形の理由は afterPublished と同じです。
 func afterCreated(q *query.Query, p searchPage) []gen.Condition {
 	var out []gen.Condition
 	if p.afterAt != nil && p.afterID != nil {
 		if p.ascending {
-			out = append(out, field.Or(
-				q.Product.CreatedAt.Gt(*p.afterAt),
-				field.And(q.Product.CreatedAt.Eq(*p.afterAt), q.Product.ID.Gt(*p.afterID)),
-			))
+			out = append(out,
+				q.Product.CreatedAt.Gte(*p.afterAt),
+				field.Or(q.Product.CreatedAt.Gt(*p.afterAt), q.Product.ID.Gt(*p.afterID)),
+			)
 		} else {
-			out = append(out, field.Or(
-				q.Product.CreatedAt.Lt(*p.afterAt),
-				field.And(q.Product.CreatedAt.Eq(*p.afterAt), q.Product.ID.Lt(*p.afterID)),
-			))
+			out = append(out,
+				q.Product.CreatedAt.Lte(*p.afterAt),
+				field.Or(q.Product.CreatedAt.Lt(*p.afterAt), q.Product.ID.Lt(*p.afterID)),
+			)
 		}
 	}
 	return out

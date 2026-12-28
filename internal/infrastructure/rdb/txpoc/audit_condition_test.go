@@ -145,7 +145,7 @@ func scenarioRows(id string, result businessResult) map[string]int {
 
 func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record, int) {
 	t.Helper()
-	env := newObservedEnv(t, "A20", envOptions{}, condition.observation)
+	env := newObservedEnv(t, "A20", envOptions{commitTimeout: auditPatientTimeout}, condition.observation)
 	scenarios := auditScenarios()
 	results := make([]businessResult, 0, len(scenarios))
 	sections := make([]*audit.Section, 0, len(scenarios))
@@ -165,6 +165,9 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 			return scenario.run(ctx, t, key, attempt)
 		})
 		end()
+		if decisionOf(err) == decisionUnknown {
+			t.Logf("%s/%s: %v", condition.name, scenario.id, err)
+		}
 		sections = append(sections, sec)
 		results = append(results, businessResult{
 			Decision: decisionOf(err), Class: classOf(err), Attempts: env.mgr.Counters().Attempts - before,

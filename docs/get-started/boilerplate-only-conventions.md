@@ -164,8 +164,7 @@ the link graph, and it holds however the repository is distributed.
 
 How the upstream *observes* it does not. Here the wiring that selects the adapter belongs to the
 removable sample set, so the condition is checked by running the sample removal and comparing the
-dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` repeats
-on every pull request.
+dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` runs.
 
 **This does not transfer.** A project built from the template has no sample set to remove and no
 pre-sample state to compare against. The condition survives; the removal was only how the upstream
@@ -234,6 +233,24 @@ guessing at an answer.
 side of each edge, and the organisational fact is one somebody there can go and establish. An edge
 left `未確定` in that repository is not a correct terminal state; it is a question nobody has asked
 yet.
+
+## Settings that differ while this is the upstream
+
+Each of these is a value the setup replaces, not an argument a document makes.
+
+### CI Gate passes without reading the results
+
+A project built from the template gets a required `ci-gate` that waits for the declared checks, as
+[ADR-0116 (declared-ci-gate)](../adr/0116-declared-ci-gate.md) decided. **Here the job passes at once.** Many pull requests are open at the
+same time in this repository, and each waiting gate holds a runner that another check could use.
+
+The decision moves to whoever merges: `make ci-verdict PR=<number>` applies the rules of the gate
+once and prints the head it judged, to pass to `gh pr merge --match-head-commit`. The price is that
+**GitHub no longer blocks a pull request whose checks failed.** Nothing but that command stands in
+the way.
+
+The lines that make the difference carry `setup-localize` markers, so `make setup-verify` removes
+them before the setup makes the check required.
 
 ## What applies after setup
 

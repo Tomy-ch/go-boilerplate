@@ -165,10 +165,15 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | `fuzz.yaml`, `scorecard.yaml`, `notify.yaml`, `osv-release-gate.yaml`, `checkov.yaml`, `closed-loop-weekly.yaml`, `scan-issue-report.yaml` | 15 | no recent completed run to measure |
 | `zap-api-scan.yaml` `dast` | 30 | no completed run to measure, and the job builds and boots the application before a scan whose length is set by the size of the OpenAPI definition |
 | `code-ql.yaml` `codeql` | 30 | the limit covers whichever matrix leg is slowest, and no leg but `go` has a completed run to measure; `security-extended` is also a larger suite than the one the previous value was measured against |
-| `secret-scan.yaml`, `trufflehog.yaml` | 15 | measured on pull requests only, where they scan a diff; the weekly run walks the full history and has never completed one to measure |
+| `secret-scan.yaml` | 30 | just above the sum of its step limits. gitleaks keeps 15: a full-history walk started by hand took 38 seconds, and the history only grows; the steps before it have limits of their own, so a stuck Trivy leaves gitleaks its time. A step that runs out of time still leaves the other scan's result and the verdict; the whole job running out does not |
+| `trivy-fs.yaml` | 30 | above the sum of its step limits, so that one scan running out of time leaves room for the other |
+| `workflow-ssot-check.yaml` | 20 | its step limits add up to 14 minutes, so one check running out of time leaves room for the other; the rest covers the runner hardening, which has no limit of its own, and the cleanup |
+| `md-lint.yaml` `md-lint` | 25 | its step limits add up to 22 minutes, so commitlint running out of time leaves room for the document checks; the rest is as above |
+| `trufflehog.yaml` | 15 | measured on pull requests only, where it scans a diff; the weekly run walks the full history and has never completed one to measure |
 | `bearer.yaml` `bearer` | 20 | no completed run to measure, and the scan builds a data-flow model of the whole first-party tree before it reports anything |
 | `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and coverage gates run in their owning workflows |
-| `app-di-startup-check.yaml`, `gen-go-artifacts-check.yaml` | 15 | predate the formula; left as they are, since lowering a working limit only adds risk |
+| `gen-go-artifacts-check.yaml` | 15 | predates the formula; left as it is, since lowering a working limit only adds risk |
+| `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | must outlast the sum of its checks' own limits (20 minutes) plus the setup, or one hang would cut off the checks after it |
 | `claude.yaml`, `go-lint.yaml`, `sample-removal-check.yaml` | 30 | as above; `go-lint` additionally runs golangci-lint with its own timeout disabled, so this is that job's only cutoff |
 | `graphify-extract.yaml` `graphify-extract` | 60 | runs an assistant over however many documents changed, and carries no `--max-turns` for the reason given below, so this is the job's only bound |
 | `setup-scripts-check.yaml`, `doc-language-removal-check.yaml` | 20 | set at creation, before a run existed to measure; each performs a removal end to end and then re-verifies the resulting repository |
@@ -196,18 +201,13 @@ All three rules live in one check rather than three, because they are not three 
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code, the DAOs and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
-|OpenAPI Lint|`oapi-lint.yaml`|Two jobs with separate verdicts: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
-|App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
-|Job Boot Check|`job-boot-check.yaml`|Run the `cmd` unit tests, then verify the job entrypoint boots and rejects an unknown job|
-|Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
+|OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
+|Entrypoint Boot Check|`entrypoint-boot-check.yaml`|Boot the server, the job, the worker, and the outbox relay on each channel in one job, and run the `cmd` unit tests and the `make worker` argument check. A failed check does not stop the next one; the job summary lists the result of each|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
-|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
-|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in the last step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
-|Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route that skips the `commit-msg` hook|
-|Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
+|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation. The job also runs commitlint over the commits the PR adds to the base branch, because a message can skip the `commit-msg` hook. Its summary lists the result of each check.|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in a step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|
-|Egress Check|`egress-check.yaml`|Verify every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening))|
+|Workflow SSOT Check|`workflow-ssot-check.yaml`|Two checks in one job, each with its own verdict: every external action is pinned to the SHA in the lockfile, and every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening)). The job summary lists both results, and `no result` for a check that did not finish|
 |Graphify Check|`graphify-check.yaml`|Reject Git-tracked files under the Graphify output directory|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, the modules the sample remover still needs survive, and the sample remover runs after the identity removal<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
@@ -218,11 +218,15 @@ All three rules live in one check rather than three, because they are not three 
 The setup and removal checks at the end of that table stand apart from the rest: they exercise the
 one-shot tooling a repository created from this template runs, and none of them protects this
 repository. The code they cover runs once, in someone else's checkout, and a failure there turns
-nothing red here — running them as ordinary checks is what puts that failure in front of the person
-who can still fix it. Each performs the removal for real and then re-verifies the resulting
-repository, because what breaks is the checks written against the artefacts the removal took away.
-Each also goes with the tooling it exercises, so a created repository loses them one at a time as it
-takes the corresponding decision.
+nothing red here — running them here is what puts that failure in front of someone who can still fix
+it. They start when a pull request changes the setup tooling, the check itself, the mise setup, or a
+release note, so a promotion that carries a new release note runs all four. A promotion that changes
+none of these does not start them. Before every promotion, follow
+[Unfiltered Run Before a Promotion](#unfiltered-run-before-a-promotion), which includes them. To
+check a fix, start the workflow by hand on that branch. Each performs the removal for real and then
+re-verifies the resulting repository, because what breaks is the checks written against the
+artefacts the removal took away. Each also goes with the tooling it exercises, so a created
+repository loses them one at a time as it takes the corresponding decision.
 <!-- boilerplate-only:end -->
 
 ### Security
@@ -230,14 +234,14 @@ takes the corresponding decision.
 |Workflow|File|Description|
 |---|---|---|
 |CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per language: `go`, `javascript-typescript` (scripts) and `actions` (the workflow definitions themselves)|
-|Dependency Scan|`trivy-fs.yaml`|Trivy filesystem scan for library vulnerabilities (developer-facing)|
+|Dependency Scan|`trivy-fs.yaml`|Two report-only scans in one job, each with its own verdict: the Trivy filesystem scan for library vulnerabilities (developer-facing), and the inventory of dependency licences|
 |Release Dependency Scan|`trivy-release-gate.yaml`|Trivy filesystem scan on PRs into develop/staging/production|
 |Grype Scan|`grype.yaml`|Anchore Grype filesystem scan of the same dependency manifests Trivy reads, against a different vulnerability database and a different matcher|
 |Image Scan|`image-scan.yaml`|Build image, generate the SBOM in both SPDX-JSON and CycloneDX-JSON, run Trivy scan, check the built image against Dockle's practice rules, and re-check the CycloneDX SBOM with `trivy sbom`|
 |Vulnerability Scan|`vulnerability-check.yaml`|govulncheck for actionable Go vulnerabilities|
 |OSV Scan|`osv-scanner.yaml`|OSV database scan across the Go module graph and the npm lockfiles|
 |Release OSV Scan|`osv-release-gate.yaml`|OSV scan on PRs into develop/staging/production, failing on HIGH or above|
-|Secret Scan|`secret-scan.yaml`|Two independent scans of the working tree for committed secrets: gitleaks (wide regex / entropy net) and Trivy (curated rules, far fewer false positives), as separate jobs with separate verdicts|
+|Secret Scan|`secret-scan.yaml`|Two independent scans of the working tree for committed secrets: gitleaks (wide regex / entropy net) and Trivy (curated rules, far fewer false positives), in one job, each with its own verdict|
 |Secret Scan (TruffleHog)|`trufflehog.yaml`|TruffleHog scan for *verified* secrets — credentials that are actually live|
 |Actions Static Analysis|`zizmor.yaml`|zizmor audit of the workflow / composite-action definitions themselves|
 |Dependency Review|`dependency-review.yaml`|Block a PR that introduces a newly vulnerable dependency|
@@ -504,6 +508,19 @@ When the gate is red for a reason other than a failed check:
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 
+`make ci-verdict PR=<number>` selects the checks and judges their runs by the same rules, once and without
+waiting, from a local checkout, and prints the head SHA when it passes. It is stricter in three ways: it
+selects on a merge with the current tip of the base, requires the declaration on both sides, and
+counts only runs created after the PR was last reopened and its head was last force-pushed. A run created in
+the same second does not count: close and reopen the PR, or push to it, if a check is reported as not started.
+
+<!-- boilerplate-only:begin -->
+In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
+nothing about the other checks. The steps above for a red gate do not apply, and rerunning it changes nothing. The comparison of the declarations with
+the workflows runs in the `doc-references` job instead. Run `make ci-verdict` before every merge and promotion. The reason is in
+[boilerplate-only conventions](../../docs/get-started/boilerplate-only-conventions.md#ci-gate-passes-without-reading-the-results).
+
+<!-- boilerplate-only:end -->
 What the gate does not catch, and why it works this way:
 [ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
 
@@ -580,24 +597,27 @@ Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. A
 
 The step stays **inline in every job**, and that is a constraint rather than a preference. A local composite action (`uses: ./.github/actions/*`) resolves only once the repository is checked out, and bullfrog has to run *before* the checkout — the checkout is itself an outbound call, and guarding it is the point. Factoring the step out would open the window it exists to close. Expect this proposal to recur; the answer is that it is not available, not that it was weighed and declined.
 
-**What is not fixed is where the list comes from.** [`.github/egress.toml`](../egress.toml) is the source of truth. `make egress-apply` writes it into the `with:` block of every job's bullfrog step, and `make egress-check` fails when a step has drifted from it, when a job with steps has no bullfrog step first, or when a declaration matches no job — on the pre-push hook and in `egress-check.yaml`. Destinations are domain names without ports; `*.example.com` matches subdomains only, never the apex.
+**What is not fixed is where the list comes from.** [`.github/egress.toml`](../egress.toml) is the source of truth. `make egress-apply` writes it into the `with:` block of every job's bullfrog step, and `make egress-check` fails when a step has drifted from it, when a job with steps has no bullfrog step first, or when a declaration matches no job — on the pre-push hook and in `workflow-ssot-check.yaml`. Destinations are domain names without ports; `*.example.com` matches subdomains only, never the apex.
 
 **A job declares its capability class, not its hosts.** What a job reaches follows from what it *does* — install tooling or build an image — and not from the job's own identity: execution descends from `make` into docker into `mise` inside the container, so the endpoints a job needs are not visible in its YAML. A job names the classes that apply:
 
 | Class | Endpoints | Applies to |
 | --- | --- | --- |
 | `base` | the GitHub API / web / codeload hosts, `objects` / `raw` / `release-assets.githubusercontent.com`, `*.actions.githubusercontent.com`, `*.blob.core.windows.net` | **every job, implicitly** — checkout, action download, artifact upload. It is never written in `classes` |
-| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `uv` | GitHub's TUF trust root (`tuf-repo.github.com`), which mise reads to verify uv's attestation, and `releases.astral.sh`, where uv fetches Python by default | jobs that install `uv` through mise and create an environment with it. They name `mise` as well |
 | `image` | the Docker Hub hosts, both CDNs and the S3 host that serve its images, `mirror.gcr.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Alpine / Debian package mirrors. Inherits `mise`, because the image build runs `mise install` inside the container | jobs that pull or build images after the hardening step, including `make` targets that run Docker |
 | `claude` | Anthropic API and service hosts, Statsig, and Sentry | jobs that run the Claude Code Action |
 
 Anything genuinely particular to one job goes in that job's `extra`: a scanner's data source (`semgrep.dev`, `api.osv.dev`, `vuln.go.dev`), a deploy target, `hooks.slack.com` for the notifier, `zaproxy.org` for the DAST job (ZAP resolves its add-on manifest at startup). A host that turns up in a second job's `extra` belongs in a class instead.
 
-**The classes are deliberately coarse.** Splitting them finer buys a tighter allowlist and costs more classification decisions, and a job in the wrong class is the failure this arrangement exists to remove. A class that is slightly wider than one job needs still refuses everything outside it; a job in the wrong class fails the build.
+**The classes are deliberately coarse.** Splitting them finer buys a tighter allowlist and costs more classification decisions, and a job in the wrong class is the failure this arrangement exists to remove. A class that is slightly wider than one job needs still refuses everything outside it; a job missing a class fails when a tool needs the host, and otherwise only shows it in the blocked list of the job summary.
+
+**Every checkout step names a committer email.** Git records who moved a ref, and without a configured email it looks up the runner's own host name. On some runners the filter refuses that name, and each lookup was measured at about 20 seconds. The `env:` of every `actions/checkout` step therefore sets `GIT_COMMITTER_EMAIL`, and `make egress-check` fails when one lacks it. The variable stays inside that step, so a later commit keeps the identity its job configures. A later step that moves a ref waits the same way; set the variable on that git command alone.
 
 To add an endpoint: edit `.github/egress.toml` — into the class when the need follows from a capability, into the job's `extra` when it does not — then run `make egress-apply` and commit the generated blocks. Never hand-edit a generated block; `make egress-check` rejects it.
 
-A blocked connection appears in the run's job summary, where bullfrog's post step lists every connection with its verdict. That is the thing to read when a job fails for no reason visible in its own logs. To see every name the job resolved, re-run it with debug logging: the agent's log reaches the job log only as debug output. The fix is to widen the class or the `extra`, never to drop the job back to `audit`. Measure on a run that misses the cache and pulls its images, not only on a warm one.
+A blocked connection appears in the run's job summary, where bullfrog's post step lists every connection with its verdict. That is the thing to read when a job fails for no reason visible in its own logs, or goes silent for tens of seconds: a refused name lookup gets no answer, so the client waits for its own timeout — about 20 seconds per name in the runs measured on 2026-12-28 — and a tool that treats the host as optional then carries on without an error. Check for hosts that an allowed one redirects to in the same list. When the host only receives telemetry, turn the telemetry off instead of allowing it. To see every name the job resolved, re-run it with debug logging: the agent's log reaches the job log only as debug output. The fix is to widen the class or the `extra`, never to drop the job back to `audit`. Measure on a run that misses the cache and pulls its images, not only on a warm one.
 
 **Every job also allows the runner-local IP `127.0.0.100`**, declared in an `[ip."…"]` section with its reason and removal condition. `172.18.0.0/16` names only jobs with service containers in its `jobs` list; `172.17.0.0/16` applies only to DAST's mock OIDC container on the default `docker0` bridge. A section without `jobs` applies to every job. The former global `172.16.0.0/12` allowance is gone. Hosted-runner CI verifies service connectivity with the scoped ranges. bullfrog accepts IPv4 only in `allowed-ips`, so a connection to `localhost` that resolves to `::1` shows up as blocked in the job summary; that line is expected, and it is harmless only for a client that falls back to `127.0.0.1`. `setup-postgres` uses a client inside the service container.
 
@@ -605,7 +625,7 @@ A blocked connection appears in the run's job summary, where bullfrog's post ste
 
 **sudo is removed by default (`enable-sudo: false`).** With sudo a step can lift the filter, and without it bullfrog also refuses privileged containers, host-path mounts and host namespaces through the Docker API. A job that cannot run without one of those keeps sudo through a `sudo = "<reason>"` line in its own section, so removing the job removes the exception with it. Such a job gets no long-lived secret; that is why `auto-generate-docs.yaml` opens its pull request from a separate `open-pr` job, which takes only the paths of the generated outputs from the patch it is handed.
 
-**Two behaviours of bullfrog shape the jobs.** A refused IPv6 connection is dropped without a reset, so a client that tries `::1` before `127.0.0.1` hangs until its own connect timeout; `zap-api-scan.yaml` disables IPv6 on the loopback right after the filter for that reason, since ZAP's driver connects to `localhost` on every call. And the generator writes `collect-process-info: false` into every step: the per-verdict process lookup queries the Docker API for each packet from a build container, slow enough to stall a job, so the job summary lists connections without the process that made them.
+**Three behaviours of bullfrog shape the jobs.** A refused IPv6 connection is dropped without a reset, so a client that tries `::1` before `127.0.0.1` hangs until its own connect timeout; `zap-api-scan.yaml` disables IPv6 on the loopback right after the filter for that reason, since ZAP's driver connects to `localhost` on every call. The same workflow also writes the runner's own name into `/etc/hosts`: on runners hosted in AWS that name is a DNS name the filter refuses, and each lookup waits about 20 seconds. And the generator writes `collect-process-info: false` into every step: the per-verdict process lookup queries the Docker API for each packet from a build container, slow enough to stall a job, so the job summary lists connections without the process that made them.
 
 **One job's failure mode is inverted and is called out where it lives.** `trufflehog.yaml` verifies a candidate credential by calling the service that issued it, and that set of services is open-ended. A missing endpoint there does not turn the job red; it turns a real leak into an unverified result the workflow does not report. Treat a disappearing TruffleHog finding as a possible allowlist gap. It is the only job on `egress-policy: audit`, declared as such in the SSOT so that its step carries no allowed domains at all — and `make egress-check` fails if the two ever disagree.
 

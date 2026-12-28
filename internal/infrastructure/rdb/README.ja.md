@@ -40,6 +40,7 @@ flowchart TB
 |---|---|
 |sqlc|SQL から生成された型安全なクエリ実行コード|
 |dao|表から生成した GORM Gen の model と DAO|
+|like|LIKE / ILIKE 検索のエスケープとパターン|
 |pgerror|PostgreSQL エラー → アプリケーションエラー変換|
 |metrics|コネクションプール統計とクエリ duration / error の Prometheus メトリクス|
 |system_cqrs|システム運用クエリ（ヘルスチェック等）|
@@ -52,7 +53,7 @@ flowchart TB
 無い区分（またはその逆）は、誰も決めていない区分だからである。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -94,18 +95,28 @@ QueryService は検索用途に特化します。
 
 `sqlc` は SQL から Go コードを生成するツールです。
 
-このディレクトリでは
-
-- sqlc 生成コード
-- LIKE 検索 helper
-
-などを提供します。
-
 `internal/infrastructure/rdb/sqlc/gen` に生成コードが配置されます。
 
 詳細は以下を参照してください。
 
 [sqlc ディレクトリの README](sqlc/README.ja.md)
+
+## like
+
+`like` は `LIKE` / `ILIKE` 検索のパターンを作ります。先にキーワードをエスケープし、その後にパターンを作ります。
+
+```go
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
+```
+
+`EscapeForLike` は `%`・`_`・エスケープ文字自身をエスケープします。これらを含むキーワードは、ただの文字として一致します。
+
+|関数|一致|結果|
+|---|---|---|
+|`WrapPrefixLikePattern`|前方一致|`token%`|
+|`WrapSuffixLikePattern`|後方一致|`%token`|
+|`WrapContainsLikePattern`|部分一致|`%token%`|
 
 ## dao
 

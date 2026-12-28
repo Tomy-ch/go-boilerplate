@@ -263,9 +263,7 @@ cfg := config.MockConfigForTest(t, func(in *config.Loader) {
 本パッケージの大半（SubConfig の getter・`New()` のバインド・`MockConfigForTest`）はユニットで
 ほぼ 100% 被覆を維持する想定です。以下は**意図的な例外**で、未被覆部分は読み込み /
 composition 境界のエラー分岐であり、失敗注入なしには通せません。実経路は boot-check CI
-（`app-di-startup-check` / `worker-boot-check` / `job-boot-check` /
-`outbox-relay-boot-check`。実バイナリを `SetUpConfig`
-経由で起動）で E2E 検証済みです。
+（`entrypoint-boot-check`。実バイナリを `SetUpConfig` 経由で起動）で E2E 検証済みです。
 
 |ファイル|関数|ユニット非対象の理由|
 |---|---|---|

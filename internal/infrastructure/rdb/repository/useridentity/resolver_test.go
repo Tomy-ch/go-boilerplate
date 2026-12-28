@@ -95,6 +95,25 @@ func Test_resolver_Resolve(t *testing.T) {
 				assert.Equal(t, johnUserID, userID.String())
 			})
 		})
+
+		t.Run("大文字を含む subject は、登録したとおりの表記で解決する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				issuer := "https://resolver-test.example.com/mixed-case"
+				_, err := driver.New(ctx, testDB).Exec(ctx, `
+					INSERT INTO user_identities (id, user_id, issuer, subject)
+					VALUES ('3f2a1c4e-0000-4000-8000-0000000000fe', $1, $2, 'User-Mixed-Case')`,
+					johnUserID, issuer)
+				require.NoError(t, err)
+
+				resolved, err := repo.Resolve(ctx, newAuthn(t, issuer, "User-Mixed-Case"))
+				require.NoError(t, err)
+				userID, err := resolved.UserID()
+				require.NoError(t, err)
+				assert.Equal(t, johnUserID, userID.String())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -125,6 +144,16 @@ func Test_resolver_Resolve(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				resolved, err := repo.Resolve(ctx, newAuthn(t, "https://evil.example.com", "user-john-doe"))
+				assert.Nil(t, resolved)
+				require.ErrorIs(t, err, authbd.ErrIdentityNotFound)
+			})
+		})
+
+		t.Run("subject の大文字と小文字だけが違う場合は ErrIdentityNotFound を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				resolved, err := repo.Resolve(ctx, newAuthn(t, config.ResolvedAuthIssuer(t), "USER-JOHN-DOE"))
 				assert.Nil(t, resolved)
 				require.ErrorIs(t, err, authbd.ErrIdentityNotFound)
 			})
