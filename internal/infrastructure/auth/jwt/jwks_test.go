@@ -491,7 +491,7 @@ func TestNewJWKS(t *testing.T) {
 			t.Parallel()
 			client := newCountingJWKSClient(t, []byte("{"))
 			a, err := NewJWKS(JWKSParams{
-				JWKSURL: jwksTestURL, Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
+				JWKSURL: testIssuer + "/keys.json", Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
 			}, client)
 			require.NoError(t, err)
 
