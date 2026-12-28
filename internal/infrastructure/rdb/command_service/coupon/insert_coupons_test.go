@@ -6,13 +6,19 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +27,9 @@ const (
 	seedAliceUserID = "0b393ac1-b8a2-4f69-8972-de680aeb0a95"
 	seedBobUserID   = "090f5b51-37ac-4413-b326-1709ae4661f4"
 	seedCategoryID  = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+
+	manyUsers        = 8192
+	isolatedDeadline = 30 * time.Second
 )
 
 // couponRow は、coupons の行のうち、発行のときに書く列です。
@@ -35,6 +44,88 @@ type couponRow struct {
 	UsableFrom        *time.Time
 	ExpiresAt         time.Time
 	IssuedAt          time.Time
+}
+
+// isolatedCoupons は、専用スキーマの users と coupons です。
+type isolatedCoupons struct {
+	db  driver.DatabaseDriver
+	txm tx.Manager
+	// outside は、db とは別の接続です。
+	outside driver.DatabaseDriver
+	userIDs []uuid.UUID
+}
+
+func newIsolatedCoupons(t *testing.T, users int, edits ...func(*config.Loader)) isolatedCoupons {
+	t.Helper()
+
+	schema := testkit.NewIsolatedSchema(t, "users", "coupons")
+	logger := logging.NewTestLogger(t)
+	ignore := func(testkit.StatementRecord) {}
+	e := isolatedCoupons{db: schema.Open(t, logger, ignore, edits...), outside: schema.Open(t, logger, ignore)}
+	e.txm = driver.NewTransactionManager(
+		e.db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logger, system.NewSleeper(),
+	)
+	for range users {
+		id, err := uuid.New()
+		require.NoError(t, err)
+		e.userIDs = append(e.userIDs, id)
+	}
+	_, err := e.outside.Exec(t.Context(), "INSERT INTO users "+
+		"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
+		"SELECT id, 'Bulk', 'Recipient', 'bulk-' || id || '@example.com', '0000000000', $2, 'City', 'Street', '000-0000' "+
+		"FROM UNNEST($1::uuid[]) AS u (id)", e.userIDs, seedPrefecture)
+	require.NoError(t, err)
+
+	return e
+}
+
+func (e isolatedCoupons) countCoupons(ctx context.Context, t *testing.T, db driver.DBTX) int {
+	t.Helper()
+	var count int
+	require.NoError(t, db.QueryRow(ctx, "SELECT COUNT(*) FROM coupons").Scan(&count))
+
+	return count
+}
+
+// requireInsertedPerUser は、前からの 1 枚がある表に、すべて違う users 人へ 1 枚ずつ登録し、
+// 確定の前後の見え方と、クーポンと利用者の組を確かめます。
+func requireInsertedPerUser(t *testing.T, users int) {
+	t.Helper()
+
+	e := newIsolatedCoupons(t, users)
+	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
+	defer cancel()
+	existing := newCoupon(t, flatAttributes(t, e.userIDs[0]))
+	_, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{existing})
+	require.NoError(t, err)
+	readExisting := func() string {
+		var row string
+		require.NoError(t, e.outside.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", existing.ID()).Scan(&row))
+		return row
+	}
+	before := readExisting()
+
+	coupons, ids := make(domaincoupon.Coupons, users), make([]uuid.UUID, users)
+	for i, userID := range e.userIDs {
+		coupons[i] = newCoupon(t, flatAttributes(t, userID))
+		ids[i] = coupons[i].ID()
+	}
+	require.NoError(t, e.txm.Do(ctx, func(txCtx context.Context) error {
+		got, err := InsertCoupons(txCtx, e.db, coupons)
+		require.NoError(t, err)
+		assert.Equal(t, int64(users), got)
+		assert.Equal(t, users+1, e.countCoupons(txCtx, t, driver.New(txCtx, e.db)))
+		assert.Equal(t, 1, e.countCoupons(ctx, t, e.outside))
+		return nil
+	}))
+
+	var paired int
+	require.NoError(t, e.outside.QueryRow(ctx,
+		"SELECT COUNT(*) FROM coupons JOIN UNNEST($1::uuid[], $2::uuid[]) AS w (id, user_id) USING (id, user_id)", ids, e.userIDs,
+	).Scan(&paired))
+	assert.Equal(t, users, paired)
+	assert.Equal(t, users+1, e.countCoupons(ctx, t, e.outside))
+	assert.Equal(t, before, readExisting())
 }
 
 func parseID(t *testing.T, s string) uuid.UUID {
@@ -195,6 +286,16 @@ func TestInsertCoupons(t *testing.T) {
 			})
 		})
 
+		t.Run("3人へ1枚ずつ登録し、組を保ち、確定するまで外から見えず、前からの行を変えない", func(t *testing.T) {
+			t.Parallel()
+			requireInsertedPerUser(t, 3)
+		})
+
+		t.Run("8,192人へ1枚ずつ登録し、組を保ち、確定するまで外から見えず、前からの行を変えない", func(t *testing.T) {
+			t.Parallel()
+			requireInsertedPerUser(t, manyUsers)
+		})
+
 		t.Run("1 枚も無い場合は、SQLを送らずに0を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -226,6 +327,32 @@ func TestInsertCoupons(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 				assert.Zero(t, got)
 			})
+		})
+
+		t.Run("固定のSQLは、受給者の配列だけが短いと、余りを落とさずに失敗し、1行も入れない", func(t *testing.T) {
+			t.Parallel()
+
+			const n = 3
+			e := newIsolatedCoupons(t, n)
+			ids := make([]uuid.UUID, n)
+			discounts := make([]decimal.Decimal, n)
+			times := make([]time.Time, n)
+			for i := range n {
+				c := newCoupon(t, flatAttributes(t, e.userIDs[i]))
+				ids[i], discounts[i], times[i] = c.ID(), c.Discount().Value(), c.IssuedAt()
+			}
+
+			result := driver.Gorm(t.Context(), e.db).Exec(
+				insertCouponsSQL,
+				ids, e.userIDs[:n-1], make([]int16, n), discounts, make([]*int64, n), make([]int16, n),
+				make([]*uuid.UUID, n), make([]*int64, n), make([]*time.Time, n), times, times,
+			)
+
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, result.Error, &pgErr)
+			assert.Equal(t, "23502", pgErr.Code)
+			assert.Equal(t, "user_id", pgErr.ColumnName)
+			assert.Zero(t, e.countCoupons(t.Context(), t, e.outside))
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {

@@ -6,14 +6,17 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/coupon/command"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +24,40 @@ import (
 
 // 既存 seed の FK 対象。
 const seedPrefecture = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
+
+var errRollbackForTest = xerrors.New("rollback for test")
+
+// issueCounts は、users 人への一括発行を 1 つの tx で行い、その往復と引数の数を返します。
+// 文の準備を数えないよう、同じ接続で 1 度発行して取り消してから測ります。
+func issueCounts(t *testing.T, users int) pgcount.Counts {
+	t.Helper()
+
+	counter := pgcount.Start(t)
+	e := newIsolatedCoupons(t, users, counter.Route, func(l *config.Loader) {
+		l.DBConnection.MaxConns, l.DBConnection.MinConns = 1, 1
+	})
+	svc := &commandService{db: e.db, tracer: observability.NewMockInfraLayerTracer(t)}
+	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
+	defer cancel()
+	issue := func(result error) error {
+		return e.txm.Do(ctx, func(ctx context.Context) error {
+			got, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
+			require.NoError(t, err)
+			assert.Equal(t, command.IssuePromotionalCouponsResult{
+				RecipientCount: int64(users), IssuedCouponCount: int64(users),
+			}, got)
+			return result
+		})
+	}
+
+	require.ErrorIs(t, issue(errRollbackForTest), errRollbackForTest)
+	counter.Reset()
+	require.NoError(t, issue(nil))
+	counts := counter.Snapshot()
+
+	assert.Equal(t, users, e.countCoupons(ctx, t, e.outside))
+	return counts
+}
 
 // insertUser は、受給者となるユーザーを挿入します。
 // deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
@@ -214,6 +251,26 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				require.NoError(t, row.Scan(&got))
 				assert.Equal(t, categoryID, got)
 			})
+		})
+
+		t.Run("受給者が1人なら、開始・取得・登録・確定の4往復で、登録の引数は11個になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, 1))
+		})
+
+		t.Run("受給者が3人でも、往復と引数の数は1人のときと同じになる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, 3))
+		})
+
+		t.Run("受給者が8,192人でも、往復と引数の数は1人のときと同じになる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, manyUsers))
+		})
+
+		t.Run("受給者が0人なら、登録の文を送らず、開始・取得・確定の3往復で終わる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, pgcount.Counts{RoundTrips: 3, Binds: []int{0}}, issueCounts(t, 0))
 		})
 
 		t.Run("受給者が 0 人の場合は挿入せず件数 0 を返す", func(t *testing.T) {
