@@ -88,7 +88,7 @@ func importPaths(content []byte) []string {
 	var paths []string
 	tokens := scanGoTokens(content)
 	for i, tok := range tokens {
-		if !isTopLevel(tok, "import") {
+		if tok.text != "import" {
 			continue
 		}
 		for _, spec := range importSpecs(tokens[i+1:]) {
@@ -125,6 +125,14 @@ func Test_brokerImportViolations(t *testing.T) {
 			assert.Empty(t, brokerImportViolations(brokerAdapterDir+"/x.go", sdk))
 			assert.Empty(t, brokerImportViolations(realtimeInfraDir+"/aws/x.go", sdk))
 			assert.Empty(t, brokerImportViolations(realtimeInfraDir+"/testkit/x.go", sdk))
+		})
+
+		t.Run("adapter と fan-out の下の package の import も違反にしない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, brokerImportViolations(brokerAdapterDir+"/sub/x.go", adapter))
+			assert.Empty(t, brokerImportViolations(brokerAdapterDir+"/sub/x.go", sdk))
+			assert.Empty(t, brokerImportViolations(realtimeInfraDir+"/aws/sub/x.go", sdk))
 		})
 
 		t.Run("broker でない AWS の SDK は対象にしない", func(t *testing.T) {
@@ -197,16 +205,17 @@ func Test_importPaths(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("別名、空白、生の文字列の import を、括弧の有無によらず返す", func(t *testing.T) {
+		t.Run("別名、blank import、生の文字列、前にコメントのある import を、括弧の有無によらず返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"a/one", "b/two", "c/three", "d/four"}, importPaths(goSource(
+			assert.Equal(t, []string{"a/one", "b/two", "c/three", "d/four", "e/five"}, importPaths(goSource(
 				`import "a/one"`,
 				"import (",
 				`	q "b/two"`,
 				`	_ "c/three"`,
 				"	`d/four`",
 				")",
+				`/* 注記 */ import "e/five"`,
 			)))
 		})
 
