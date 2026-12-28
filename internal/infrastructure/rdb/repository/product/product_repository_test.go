@@ -107,7 +107,7 @@ func insertProbeImages(ctx context.Context, t *testing.T, db driver.DBTX, probes
 	for i, p := range probes {
 		_, err := db.Exec(ctx,
 			"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
-			probeIDs[i], p.id, p.id+".png")
+			probeIDs[len(probeIDs)-1-i], p.id, p.id+".png")
 		require.NoError(t, err)
 	}
 }
@@ -125,6 +125,30 @@ func assertOwnMastersAndImage(
 	assert.Equal(t, category, actual.Category().Name())
 	require.Len(t, actual.Images(), 1)
 	assert.Equal(t, want.id+".png", actual.Images()[0].ImagePath())
+}
+
+// assertCountJoins は、count が、コードの条件があるときだけ、状態とカテゴリの表を読むことを検証します。
+// 読んだ表のロックは tx の終わりまで残るので、それを数えます。
+func assertCountJoins(
+	ctx context.Context, t *testing.T, db driver.DBTX,
+	count func(context.Context, domainproduct.SearchFilter) (int64, error),
+) {
+	t.Helper()
+	readMasters := func(filter domainproduct.SearchFilter) int {
+		_, err := count(ctx, filter)
+		require.NoError(t, err)
+		var tables int
+		require.NoError(t, db.QueryRow(ctx, `
+			SELECT COUNT(DISTINCT relation)
+			FROM pg_locks
+			WHERE pid = pg_backend_pid()
+				AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`).Scan(&tables))
+		return tables
+	}
+
+	assert.Zero(t, readMasters(domainproduct.SearchFilter{}))
+	assert.Zero(t, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{}, StatusCodes: []int16{}}))
+	assert.Equal(t, 2, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{categoryCodeElectronics}}))
 }
 
 // assertSinglePages は、1 件ずつのページが wantIDs の順に並び、その後が空になることを検証します。
@@ -789,6 +813,10 @@ func Test_repository_CountPublished(t *testing.T) {
 					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001c",
 					keyword+"-clothes", nil, 1000, statusInStock, categoryClothes, &publishedAt,
 				)
+				insertProduct(
+					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001d",
+					keyword+"-unpublished", nil, 1000, statusInStock, categoryElectronics, nil,
+				)
 
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
 					CategoryCodes: []int16{categoryCodeElectronics, categoryCodeBooks}, Keyword: &keyword,
@@ -812,6 +840,10 @@ func Test_repository_CountPublished(t *testing.T) {
 				insertProduct(
 					ctx, t, drv, "dddddddd-0000-4000-8000-00000000002b",
 					keyword+"-out", nil, 1000, statusOutOfStock, categoryElectronics, &publishedAt,
+				)
+				insertProduct(
+					ctx, t, drv, "dddddddd-0000-4000-8000-00000000002c",
+					keyword+"-unpublished", nil, 1000, statusOutOfStock, categoryElectronics, nil,
 				)
 
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
@@ -963,6 +995,14 @@ func Test_repository_CountPublished(t *testing.T) {
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(len(page)), count)
+			})
+		})
+
+		t.Run("コードの条件が無ければ、状態とカテゴリの表を読まずに数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertCountJoins(ctx, t, driver.New(ctx, testDB), repo.CountPublished)
 			})
 		})
 	})
@@ -2857,6 +2897,14 @@ func Test_repository_CountAll(t *testing.T) {
 				actual, err := repo.CountAll(ctx, filter)
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), actual)
+			})
+		})
+
+		t.Run("コードの条件が無ければ、状態とカテゴリの表を読まずに数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				assertCountJoins(ctx, t, driver.New(ctx, testDB), repo.CountAll)
 			})
 		})
 	})
