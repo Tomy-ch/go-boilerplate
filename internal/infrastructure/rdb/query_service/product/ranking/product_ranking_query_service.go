@@ -3,19 +3,37 @@ package ranking
 
 import (
 	"context"
+	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/product/ranking/query"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
 
 type service struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
+}
+
+type quantityRow struct {
+	ProductID    uuid.UUID       `gorm:"column:product_id"`
+	Name         string          `gorm:"column:name"`
+	Price        decimal.Decimal `gorm:"column:price"`
+	PublishedAt  *time.Time      `gorm:"column:published_at"`
+	SoldQuantity int64           `gorm:"column:sold_quantity"`
+}
+
+type amountRow struct {
+	ProductID   uuid.UUID       `gorm:"column:product_id"`
+	Name        string          `gorm:"column:name"`
+	Price       decimal.Decimal `gorm:"column:price"`
+	PublishedAt *time.Time      `gorm:"column:published_at"`
+	SalesAmount decimal.Decimal `gorm:"column:sales_amount"`
 }
 
 // New は、商品売上ランキングのクエリサービス実装を生成して返します。
@@ -38,12 +56,10 @@ func (s *service) ListQuantityRanking(
 		return nil, xerrors.Wrap(err, "invalid ranking limit")
 	}
 
-	db := gen.New(driver.New(ctx, s.db))
-	rows, err := db.ListProductQuantityRanking(ctx, &gen.ListProductQuantityRankingParams{
-		OrderedAfter:  params.Window.After(),
-		OrderedBefore: params.Window.Before(),
-		LimitCount:    limitCount,
-	})
+	var rows []quantityRow
+	err = driver.Gorm(driver.WithQueryName(ctx, "product_ranking.list_quantity"), s.db).
+		Raw(listQuantitySQL, params.Window.After(), params.Window.Before(), limitCount).
+		Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -73,12 +89,10 @@ func (s *service) ListAmountRanking(
 		return nil, xerrors.Wrap(err, "invalid ranking limit")
 	}
 
-	db := gen.New(driver.New(ctx, s.db))
-	rows, err := db.ListProductAmountRanking(ctx, &gen.ListProductAmountRankingParams{
-		OrderedAfter:  params.Window.After(),
-		OrderedBefore: params.Window.Before(),
-		LimitCount:    limitCount,
-	})
+	var rows []amountRow
+	err = driver.Gorm(driver.WithQueryName(ctx, "product_ranking.list_amount"), s.db).
+		Raw(listAmountSQL, params.Window.After(), params.Window.Before(), limitCount).
+		Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
