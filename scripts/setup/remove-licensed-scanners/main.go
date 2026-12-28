@@ -139,7 +139,12 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, err
 	}
 
-	touched, err := files.Remove(r.root, gone, r.dryRun)
+	removable, err := r.removable(gone)
+	if err != nil {
+		return false, err
+	}
+
+	touched, err := files.Remove(r.root, removable, r.dryRun)
 	if err != nil {
 		return false, err
 	}
@@ -173,7 +178,16 @@ func (r *remover) countPresent(paths []string) (int, error) {
 			return 0, err
 		}
 
-		if present {
+		if !present {
+			continue
+		}
+
+		empty, err := r.isEmptyDir(rel)
+		if err != nil {
+			return 0, err
+		}
+
+		if !empty {
 			count++
 		}
 	}
@@ -181,9 +195,54 @@ func (r *remover) countPresent(paths []string) (int, error) {
 	return count, nil
 }
 
+// isEmptyDir は、rel が、中にファイルの無いフォルダかを返す。git は空のフォルダを持たないので、消しても
+// コミットに入らず、git add に渡すと失敗する。
+func (r *remover) isEmptyDir(rel string) (bool, error) {
+	dir := filepath.Join(r.root, filepath.FromSlash(rel))
+
+	info, err := os.Stat(dir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, xerrors.Wrap(err, rel+" の有無を確かめられません")
+	}
+
+	if !info.IsDir() {
+		return false, nil
+	}
+
+	names, err := files.List(dir, func(string) bool { return false }, func(string) bool { return true })
+
+	return len(names) == 0, err
+}
+
+// removable は、paths から空のフォルダを除いて返す。
+func (r *remover) removable(paths []string) ([]string, error) {
+	kept := make([]string, 0, len(paths))
+
+	for _, rel := range paths {
+		empty, err := r.isEmptyDir(rel)
+		if err != nil {
+			return nil, err
+		}
+
+		if !empty {
+			kept = append(kept, rel)
+		}
+	}
+
+	return kept, nil
+}
+
 // checkEdits は、target の宣言を、残るファイルのいまの本文から取り除けることを、書かずに確かめる。
 func (r *remover) checkEdits(target scanner, transform transformer) error {
 	if _, err := workflowdecl.Drop(r.root, target.allPaths(), true); err != nil {
+		return err
+	}
+
+	if _, err := files.Update(r.root, pinFile, func(content string) (string, error) { return content, nil }, true); err != nil {
 		return err
 	}
 
