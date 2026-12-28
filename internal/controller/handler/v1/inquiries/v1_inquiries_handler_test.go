@@ -12,30 +12,16 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func TestBindHandler(t *testing.T) {
 	t.Parallel()
@@ -70,7 +56,7 @@ func Test_server_GetInquiries(t *testing.T) {
 			)
 
 			s := &server{uc: uc}
-			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin"))
+			ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "admin"))
 
 			actual, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{})
 
@@ -99,7 +85,7 @@ func Test_server_GetInquiries(t *testing.T) {
 			)
 
 			s := &server{uc: uc}
-			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin"))
+			ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "admin"))
 
 			_, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{
 				Params: gen.GetInquiriesParams{After: &after, First: &first},
@@ -132,7 +118,7 @@ func Test_server_GetInquiries(t *testing.T) {
 				Return(nil, apperror.ErrPermissionDenied)
 
 			s := &server{uc: uc}
-			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "user"))
+			ctx := testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "user"))
 
 			_, err := s.GetInquiries(ctx, gen.GetInquiriesRequestObject{})
 
