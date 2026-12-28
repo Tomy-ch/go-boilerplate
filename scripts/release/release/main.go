@@ -35,8 +35,8 @@ const (
 	commandTimeout = 120 * time.Second
 	tagsPrefix     = "refs/tags/"
 	tagLabel       = "❌ タグ【 "
-	// productionTip は、最後に取得した origin の production の先端。
-	productionTip = "origin/production"
+	// productionTip は、同じ名前のタグが在っても取り違えないように、省略しない名前にする。
+	productionTip = "refs/remotes/origin/production"
 	lsRemote      = "ls-remote"
 )
 
@@ -231,7 +231,7 @@ func tagStep(next, notePath string) step {
 func fetchProductionStep() step {
 	// 宛先を省くと、remote.origin.fetch の設定しだいで origin/production が古いまま残る。
 	return step{name: "git", args: []string{
-		"fetch", "--no-tags", "origin", "+refs/heads/production:refs/remotes/origin/production",
+		"fetch", "--no-tags", "origin", "+refs/heads/production:" + productionTip,
 	}}
 }
 
@@ -242,9 +242,9 @@ func tagPushStep(next string) step {
 	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", ref + ":" + ref}}
 }
 
-// releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。
+// releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。タグが origin に無ければ、gh は作らずに失敗します。
 func releaseStep(next, notePath string) step {
-	return step{name: "gh", args: []string{"release", "create", next, "--title", next, "--notes-file", notePath}}
+	return step{name: "gh", args: []string{"release", "create", next, "--verify-tag", "--title", next, "--notes-file", notePath}}
 }
 
 // branchSteps は、base からブランチを切って push し、デフォルトブランチに設定する手順を返します。
@@ -317,7 +317,7 @@ func syncProduction(r runner) error {
 	return r.runAll(syncProductionSteps())
 }
 
-// ensureTag は、HEAD を指す next のタグが手元に無ければ打ちます。違うコミットを指していれば失敗します。
+// ensureTag は、next のタグが手元に無ければ打ちます。既に在るタグが HEAD と違うコミットを指していれば失敗します。
 func ensureTag(r runner, next, notePath string) error {
 	tagged, err := r.output("git", "tag", "--list", "--format=%(objectname) %(*objectname)", next)
 	if err != nil {
@@ -356,8 +356,9 @@ func publishTag(r runner, next string) error {
 	switch {
 	case err != nil:
 		return xerrors.Wrap(pushErr, tagLabel+next+" 】が公開されたかを確かめられません。走らせ直す前に、"+
-			"git ls-remote --tags --refs origin "+tagsPrefix+next+" と git rev-parse "+tagsPrefix+next+" の ID を比べてください。"+
-			"同じなら公開済みなので、走らせ直さずに GitHub Release を作ってください。何も出なければ、走らせ直してください")
+			"git ls-remote --tags --refs origin "+tagsPrefix+next+" を成功するまで実行し、"+
+			"名前が "+tagsPrefix+next+" の行の ID を git rev-parse "+tagsPrefix+next+" と比べてください。"+
+			"同じなら公開済みなので、走らせ直さずに GitHub Release を作ってください。成功してその行が無いときだけ、走らせ直してください")
 	case remote == "":
 		return pushErr
 	case remote != local:

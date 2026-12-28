@@ -23,13 +23,15 @@ const (
 	localTagCall     = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
 	headCall         = "git rev-parse HEAD"
 	fetchCall        = "git fetch --no-tags origin +refs/heads/production:refs/remotes/origin/production"
-	aheadCall        = "git for-each-ref --no-merged=origin/production refs/heads/production"
+	aheadCall        = "git for-each-ref --no-merged=refs/remotes/origin/production refs/heads/production"
+	switchCall       = "git switch -C production refs/remotes/origin/production"
+	resetCall        = "git reset --hard refs/remotes/origin/production"
 	localObjectCall  = "git rev-parse refs/tags/v1.2.4"
 	remoteObjectCall = "git ls-remote --tags --refs origin refs/tags/v1.2.4"
 	// annotateTagCall / tagPushCall / releaseCreateCall は、取り消しの効かない 3 手順の記録表記。
 	annotateTagCall   = "git tag -a v1.2.4 -F .github/release/v1.2.4.md"
 	tagPushCall       = "git push --no-follow-tags origin refs/tags/v1.2.4:refs/tags/v1.2.4"
-	releaseCreateCall = "gh release create v1.2.4 --title v1.2.4 --notes-file .github/release/v1.2.4.md"
+	releaseCreateCall = "gh release create v1.2.4 --verify-tag --title v1.2.4 --notes-file .github/release/v1.2.4.md"
 	// branchCreateCall / branchPushCall / defaultBranchCall は、ブランチ作成側の後戻りできない手順の記録表記。
 	branchCreateCall  = "git switch -c release/v1.3.0 origin/production"
 	branchPushCall    = "git push origin release/v1.3.0"
@@ -400,8 +402,8 @@ func Test_syncProductionSteps(t *testing.T) {
 		t.Run("production を、切り替えと同時に origin の最新へ揃える", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{
-				"git switch -C production origin/production",
-				"git reset --hard origin/production",
+				switchCall,
+				resetCall,
 			}, commands(syncProductionSteps()))
 		})
 	})
@@ -487,7 +489,7 @@ func Test_branchSteps(t *testing.T) {
 		t.Run("base から切って push した後にデフォルトブランチを変える", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{
-				fetchCall,
+				"git fetch origin production",
 				"git switch -c release/v1.3.0 origin/production",
 				"git push origin release/v1.3.0",
 				"gh repo edit --default-branch release/v1.3.0",
@@ -940,7 +942,8 @@ func Test_publishTag(t *testing.T) {
 
 			err := publishTag(r, "v1.2.4")
 			require.ErrorIs(t, err, errPush)
-			assert.Contains(t, err.Error(), remoteObjectCall+" と "+localObjectCall+" の ID を比べて")
+			assert.Contains(t, err.Error(), remoteObjectCall+" を成功するまで")
+			assert.Contains(t, err.Error(), "名前が refs/tags/v1.2.4 の行の ID を "+localObjectCall+" と比べて")
 		})
 
 		t.Run("origin に中身の違う同じ名前のタグが在れば、走らせ直す前に確かめるよう案内して失敗する", func(t *testing.T) {
@@ -1033,8 +1036,8 @@ func Test_runTag(t *testing.T) {
 				tagListCall,
 				fetchCall,
 				aheadCall,
-				"git switch -C production origin/production",
-				"git reset --hard origin/production",
+				switchCall,
+				resetCall,
 				localTagCall,
 				annotateTagCall,
 				tagPushCall,
@@ -1069,11 +1072,12 @@ func Test_runTag(t *testing.T) {
 			assert.Equal(t, published, gitOutputIn(t, origin, "rev-parse", "v1.2.3"))
 		})
 
-		t.Run("origin の取得先や転送先の設定が違っても、production の最新に、この版の名前で公開する", func(t *testing.T) {
+		t.Run("origin の取得先や転送先の設定が違い、紛らわしい名前のタグが在っても、production の最新に、この版の名前で公開する", func(t *testing.T) {
 			dir, origin := staleClone(t)
 			t.Chdir(dir)
 			gitIn(t, dir, "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
 			gitIn(t, dir, "config", "remote.origin.push", "refs/tags/*:refs/tags/moved-*")
+			gitIn(t, dir, "tag", "origin/production", "production")
 
 			require.NoError(t, runTag(withoutPublishing(t, ""), []string{"-bump", "patch"}))
 			assert.Equal(t, "v1.2.3\nv1.2.4\n", gitOutputIn(t, origin, "tag"))
@@ -1139,14 +1143,14 @@ func Test_runTag(t *testing.T) {
 			f := taggableRunner()
 
 			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "bogus"}), errUnknownBump)
-			assert.NotContains(t, f.calls, "git switch -C production origin/production")
+			assert.NotContains(t, f.calls, switchCall)
 		})
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("production へ合わせられなければノートを見ずにタグを打たない", func(t *testing.T) {
 			writeNote(t)
 			f := taggableRunner()
-			f.failOn = "git reset --hard origin/production"
+			f.failOn = resetCall
 
 			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), errFakeCommand)
 			assert.NotContains(t, f.calls, annotateTagCall)
@@ -1159,7 +1163,7 @@ func Test_runTag(t *testing.T) {
 			f := taggableRunner()
 
 			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), errNoReleaseNote)
-			assert.Contains(t, f.calls, "git switch -C production origin/production")
+			assert.Contains(t, f.calls, switchCall)
 			assert.NotContains(t, f.calls, annotateTagCall)
 			assert.NotContains(t, f.calls, tagPushCall)
 			assert.NotContains(t, f.calls, releaseCreateCall)
@@ -1226,7 +1230,9 @@ func Test_runTag(t *testing.T) {
 			hook := filepath.Join(dir, ".git", "hooks", "post-checkout")
 			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o600))
 
-			require.Error(t, runTag(withoutPublishing(t, ""), []string{"-bump", "patch"}))
+			err := runTag(withoutPublishing(t, ""), []string{"-bump", "patch"})
+			require.ErrorContains(t, err, switchCall)
+			assert.Equal(t, gitOutputIn(t, origin, "rev-parse", "production"), gitOutputIn(t, dir, "rev-parse", "HEAD"))
 			assert.Equal(t, "v1.2.3\n", gitOutputIn(t, dir, "tag"))
 			assert.Equal(t, "v1.2.3\n", gitOutputIn(t, origin, "tag"))
 		})
@@ -1296,7 +1302,7 @@ func Test_runBranch(t *testing.T) {
 			assert.Equal(t, []string{
 				tagListCall,
 				statusCall,
-				fetchCall,
+				"git fetch origin production",
 				branchCreateCall,
 				branchPushCall,
 				defaultBranchCall,
