@@ -101,8 +101,8 @@ func (c *checker) ownColumns(e ast.Expr, sub *operation) {
 	if sub == nil {
 		return
 	}
-	if slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0 {
-		c.report(e.Pos(), ruleLimit, "In の副問い合わせに、Order の無い Limit がある")
+	if sub.hasPart || slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0 {
+		c.report(e.Pos(), ruleLimit, "In の副問い合わせに、部品の関数か、Order の無い Limit がある")
 	}
 	own := slices.Clone(sub.ordered)
 	for _, s := range sub.selected {

@@ -96,6 +96,7 @@ func Test_checker_setSubquery(t *testing.T) {
 				"out = append(out, q.RealtimeStreamSequence.StreamID)\nreturn out\n}\n"+
 				"func f(ctx context.Context, db *gorm.DB, name string) {\nq := query.Use(db)\n"+ordered+"\n}\n"))
 		})
+		t.Run("更新する表の列を選ぶ副問い合わせ", produces(set("q.Outbox.LastError", selecting("q.Outbox.Status")), ""))
 		t.Run("更新する表の列で絞る副問い合わせ", produces(set("q.Outbox.Status",
 			sub+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))"), ""))
 	})
@@ -158,12 +159,12 @@ func Test_checker_inSubquery(t *testing.T) {
 		t.Run("外側の列を別の名前で選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
 			`o.WithContext(ctx).Select(q.Outbox.ID.As("id")).Where(o.ID.Eq(1))`), "table"))
 		t.Run("外側の列で並べる副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Order(q.Outbox.CreatedAt.Desc()).Limit(3)"), "table"))
-		t.Run("Order が空になり得る Limit", func(t *testing.T) {
+		t.Run("部品の関数で並べる副問い合わせ", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "limit", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nreturn out\n}\n"+
 				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+outbox("Where(q.Outbox.Columns(q.Outbox.AggregateID).In("+
 				"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.IsNotNull())."+
-				"Order(p(q)...).Limit(1))).Delete()")+"\n}\n"))
+				"Order(q.RealtimeStreamSequence.StreamID).Order(p(q)...))).Delete()")+"\n}\n"))
 		})
 		t.Run("部品の関数の中の In", func(t *testing.T) {
 			t.Parallel()
