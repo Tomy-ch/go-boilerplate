@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"runtime"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
@@ -67,12 +69,19 @@ func Test_txManager_Do(t *testing.T) {
 			tx, err := conn.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tx.Rollback()) })
+			var outer, inner, after string
+			require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&outer))
 
-			ctx = driver.WithTx(ctx, tx)
-			err = manager.Do(ctx, func(_ context.Context) error {
-				return nil
+			err = manager.Do(driver.WithTx(ctx, tx), func(ctx context.Context) error {
+				got, ok := driver.TxFromContext(ctx)
+				require.True(t, ok)
+				return got.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&inner)
 			})
+
 			require.NoError(t, err)
+			assert.Equal(t, outer, inner)
+			require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&after))
+			assert.Equal(t, outer, after)
 		})
 
 		t.Run("1回目のリトライ可能エラー後に2回目の試行でコミットが成功する", func(t *testing.T) {
@@ -119,21 +128,30 @@ func Test_txManager_Do(t *testing.T) {
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+			schema, err := txpoc.NewSchemaName(rand.Reader)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), db, schema)) })
+			require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), db, schema, nil))
+			table := pgx.Identifier{schema, "writes"}.Sanitize()
+			_, err = db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
+			require.NoError(t, err)
 
 			var (
 				firstCtx context.Context
 				xids     []string
 			)
-			err := m.Do(context.Background(), func(ctx context.Context) error {
+			err = m.Do(context.Background(), func(ctx context.Context) error {
 				var xid string
 				require.NoError(t, driver.New(ctx, db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid))
 				xids = append(xids, xid)
+				_, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", len(xids))
+				require.NoError(t, err)
 				if len(xids) == 1 {
 					firstCtx = ctx
 					return retryablePgErr
 				}
 
-				_, err := driver.New(firstCtx, db).Exec(ctx, "SELECT 1")
+				_, err = driver.New(firstCtx, db).Exec(ctx, "SELECT 1")
 				require.ErrorIs(t, err, driver.ErrBridgeEnded)
 				tx, ok := driver.TxFromContext(firstCtx)
 				require.True(t, ok)
@@ -149,6 +167,11 @@ func Test_txManager_Do(t *testing.T) {
 				"SELECT pg_xact_status($1::text::xid8), pg_xact_status($2::text::xid8)", xids[0], xids[1]).Scan(&first, &second))
 			assert.Equal(t, "aborted", first)
 			assert.Equal(t, "committed", second)
+			rows, err := db.Query(context.Background(), "SELECT attempt FROM "+table)
+			require.NoError(t, err)
+			written, err := pgx.CollectRows(rows, pgx.RowTo[int])
+			require.NoError(t, err)
+			assert.Equal(t, []int{2}, written)
 		})
 
 		t.Run("COMMIT が serialization_failure を返しても、再試行せず結果不明を返す", func(t *testing.T) {

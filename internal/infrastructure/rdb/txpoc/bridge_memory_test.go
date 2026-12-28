@@ -49,6 +49,7 @@ func TestTxPoCBridgeMemory(t *testing.T) {
 
 	tx, err := db.Begin(ctx)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
 	readBridgeMemoryRows(ctx, t, tx)
 	direct := readBridgeMemoryRows(ctx, t, tx)
 	require.NoError(t, tx.Rollback(ctx))

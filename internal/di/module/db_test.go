@@ -2,6 +2,9 @@ package module
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -13,13 +16,17 @@ import (
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/controller/error/response"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/metrics"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/tx"
 )
 
@@ -165,7 +172,11 @@ func TestDatabaseModule_Stop(t *testing.T) {
 				return err
 			})
 		}()
-		<-holding
+		select {
+		case <-holding:
+		case err := <-done:
+			t.Fatalf("tx が始まらずに終わった: %v", err)
+		}
 		return release, done
 	}
 
@@ -217,10 +228,51 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			defer cancel()
 
 			require.ErrorIs(t, app.Stop(ctx), context.DeadlineExceeded)
+			_, err := db.Conn(context.Background())
+			require.Error(t, err)
+			assert.Positive(t, db.Stats().TotalConns())
 			release()
 
 			require.NoError(t, <-done)
 			require.Eventually(t, func() bool { return db.Stats().TotalConns() == 0 }, 10*time.Second, 10*time.Millisecond)
+		})
+	})
+}
+
+func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("COMMIT の途中で接続が切れたら、再試行せず HTTP 500 になる", func(t *testing.T) {
+			t.Parallel()
+
+			direct := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" }))
+			relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = relay.Close() })
+			host, port, err := net.SplitHostPort(relay.Addr())
+			require.NoError(t, err)
+			relayPort, err := strconv.Atoi(port)
+			require.NoError(t, err)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host, in.Database.Port = host, relayPort })
+			dbCfg := config.NewDatabaseConfig(cfg)
+			db, err := driver.NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+			relay.Expect(txpoc.CommandCommit, &txpoc.Directive{Action: txpoc.ActionDrop})
+
+			attempts := 0
+			err = txm.Do(context.Background(), func(context.Context) error {
+				attempts++
+				return nil
+			})
+
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			assert.Equal(t, http.StatusInternalServerError, response.NewHTTPErrorFromAppError(err).HTTPStatus)
+			assert.Equal(t, 1, attempts)
 		})
 	})
 }

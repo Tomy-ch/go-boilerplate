@@ -247,6 +247,7 @@ func TestQueryTracerOutput(t *testing.T) {
 				defer rows.Close()
 				require.True(t, rows.Next())
 				assert.Equal(t, 1, strings.Count(out.spans.Render(), " unfinished\n"))
+				assert.Contains(t, out.logs(), `raw_query="SELECT generate_series(1, 2)"`)
 
 				return rows.Err()
 			}))

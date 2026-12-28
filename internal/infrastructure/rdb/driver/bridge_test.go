@@ -467,6 +467,27 @@ func TestBridge_QueryRow(t *testing.T) {
 	})
 	assert.Equal(t, 42, direct)
 	assert.Equal(t, direct, bridged)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の変換に失敗した後も、同じ tx で同じ文がもう一度動く", func(t *testing.T) {
+			t.Parallel()
+
+			direct, bridged := onBoth(t, func(q DBTX) string {
+				const query = "SELECT $1::text || '-row'"
+				var (
+					wrong int
+					got   string
+				)
+				require.Error(t, q.QueryRow(context.Background(), query, "same").Scan(&wrong))
+				require.NoError(t, q.QueryRow(context.Background(), query, "same").Scan(&got))
+				return got
+			})
+			assert.Equal(t, "same-row", direct)
+			assert.Equal(t, direct, bridged)
+		})
+	})
 }
 
 func TestBridge_use(t *testing.T) {
