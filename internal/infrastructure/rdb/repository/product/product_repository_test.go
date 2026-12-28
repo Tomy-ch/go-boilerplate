@@ -99,7 +99,6 @@ func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string
 	return row
 }
 
-// assertPublication は、商品の公開日時と廃番日時の列を確かめます。
 func assertPublication(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, wantPublishedAt, wantDiscontinuedAt *time.Time) {
 	t.Helper()
 	var matched bool
@@ -109,6 +108,16 @@ func assertPublication(ctx context.Context, t *testing.T, db driver.DBTX, id uui
 	assert.True(t, matched, "公開日時か廃番日時が、期待と違います")
 }
 
+func assertZeroStock(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+	var quantity int
+	var threshold *int
+	require.NoError(t, db.QueryRow(ctx, "SELECT quantity, stock_warning_threshold FROM products WHERE id = $1", id).
+		Scan(&quantity, &threshold))
+	assert.Equal(t, 0, quantity)
+	assert.Equal(t, ptr.To(0), threshold)
+}
+
 // distinctAttributes は、列の取り違えを見分けられるよう、項目ごとに違う値を持つ公開中の商品の属性を返します。
 func distinctAttributes(t *testing.T) domainproduct.Attributes {
 	t.Helper()
@@ -116,7 +125,9 @@ func distinctAttributes(t *testing.T) domainproduct.Attributes {
 	require.NoError(t, err)
 	categoryRef, err := domainproduct.NewCategoryRef(mustParse(t, categoryBooks), "書籍")
 	require.NoError(t, err)
-	price, err := money.NewPrice(decimal.FromInt(2500))
+	amount, err := decimal.Parse("2500.75")
+	require.NoError(t, err)
+	price, err := money.NewPrice(amount)
 	require.NoError(t, err)
 	return domainproduct.Attributes{
 		Name:                  "列の確認の商品",
@@ -130,7 +141,7 @@ func distinctAttributes(t *testing.T) domainproduct.Attributes {
 	}
 }
 
-// setUTC は、JSON で読む日時を UTC で表すよう、tx のタイムゾーンを変えます。
+// setUTC は、JSON で読む日時を UTC に揃えます。
 func setUTC(ctx context.Context, t *testing.T, db driver.DBTX) {
 	t.Helper()
 	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
@@ -1406,8 +1417,8 @@ func Test_repository_Create(t *testing.T) {
 				)
 				attrs := distinctAttributes(t)
 				attrs.Images = []domainproduct.Image{
-					domainproduct.NewImage(mustParse(t, firstID), domainproduct.ImageAttributes{ImagePath: "products/first.png", DisplaySort: 1}),
-					domainproduct.NewImage(mustParse(t, secondID), domainproduct.ImageAttributes{ImagePath: "products/second.png", DisplaySort: 2}),
+					domainproduct.NewImage(mustParse(t, firstID), domainproduct.ImageAttributes{ImagePath: "products/first.png", DisplaySort: 3}),
+					domainproduct.NewImage(mustParse(t, secondID), domainproduct.ImageAttributes{ImagePath: "products/second.png", DisplaySort: 7}),
 				}
 				entity, err := domainproduct.New(mustParse(t, id), attrs, testCreatedAt)
 				require.NoError(t, err)
@@ -1418,7 +1429,7 @@ func Test_repository_Create(t *testing.T) {
 					"id": "bbbbbbbb-0000-4000-8000-000000000011",
 					"name": "列の確認の商品",
 					"description": "列の確認の説明",
-					"price": 2500,
+					"price": 2500.75,
 					"quantity": 7,
 					"stock_warning_threshold": 3,
 					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
@@ -1439,18 +1450,34 @@ func Test_repository_Create(t *testing.T) {
 						"id": "bbbbbbbb-0000-4000-8000-000000000012",
 						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
 						"image_path": "products/first.png",
-						"display_sort": 1,
+						"display_sort": 3,
 						"deleted_at": null
 					},
 					{
 						"id": "bbbbbbbb-0000-4000-8000-000000000013",
 						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
 						"image_path": "products/second.png",
-						"display_sort": 2,
+						"display_sort": 7,
 						"deleted_at": null
 					}
 				]`, images)
 				assert.True(t, stamped)
+			})
+		})
+
+		t.Run("在庫数と警告のしきい値が0なら、0のまま書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "create_zero_id")
+				attrs := distinctAttributes(t)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				entity, err := domainproduct.New(id, attrs, testCreatedAt)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				assertZeroStock(ctx, t, driver.New(ctx, testDB), id)
 			})
 		})
 
@@ -1778,32 +1805,54 @@ func Test_repository_Update(t *testing.T) {
 				for _, productID := range []string{id, otherID} {
 					insertProduct(ctx, t, drv, productID, probeKeyword+"-COLUMNS", nil, 1999, statusInStock, categoryElectronics, nil)
 				}
-				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $1 WHERE id = ANY($2::uuid[])",
+				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $1, lock_version = 4 WHERE id = ANY($2::uuid[])",
 					testCreatedAt, []string{id, otherID})
 				require.NoError(t, err)
 				otherBefore := productRowJSON(ctx, t, drv, otherID, "")
-				// 登録日時は書かない列なので、行と違う値を渡して確かめる。
-				entity, err := domainproduct.Reconstruct(mustParse(t, id), distinctAttributes(t), 1, testCreatedAt.Add(time.Hour))
+				// 上書きを見つけられるよう、行と違う登録日時を渡す。
+				entity, err := domainproduct.Reconstruct(mustParse(t, id), distinctAttributes(t), 4, testCreatedAt.Add(time.Hour))
 				require.NoError(t, err)
 
-				_, err = repo.Update(ctx, entity)
+				version, err := repo.Update(ctx, entity)
 
 				require.NoError(t, err)
+				assert.Equal(t, 5, version)
 				assert.JSONEq(t, `{
 					"id": "bbbbbbbb-0000-4000-8000-000000000021",
 					"name": "列の確認の商品",
 					"description": "列の確認の説明",
-					"price": 2500,
+					"price": 2500.75,
 					"quantity": 7,
 					"stock_warning_threshold": 3,
 					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
 					"category_id": "b39be992-fe5a-4b4c-9f98-e695f0f5101e",
 					"published_at": "2099-06-01T02:03:04.123456+00:00",
 					"discontinued_at": null,
-					"lock_version": 2,
+					"lock_version": 5,
 					"created_at": "2025-12-31T23:59:58+00:00"
 				}`, productRowJSON(ctx, t, drv, id, "updated_at"))
 				assert.JSONEq(t, otherBefore, productRowJSON(ctx, t, drv, otherID, ""))
+			})
+		})
+
+		t.Run("在庫数と警告のしきい値を0にすると、0を書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := uuidtestkit.NewTestFromSalt(t, "update_zero_id")
+				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-ZERO", nil, 1999, statusInStock, categoryElectronics, nil)
+				_, err := drv.Exec(ctx, "UPDATE products SET quantity = 8, stock_warning_threshold = 5 WHERE id = $1", id)
+				require.NoError(t, err)
+				attrs := distinctAttributes(t)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				_, err = repo.Update(ctx, entity)
+
+				require.NoError(t, err)
+				assertZeroStock(ctx, t, drv, id)
 			})
 		})
 
@@ -1903,6 +1952,50 @@ func Test_repository_Update(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, got.Images(), 1)
 				assert.Equal(t, "products/kept.png", got.Images()[0].ImagePath())
+			})
+		})
+
+		t.Run("存在しない商品の更新はErrVersionConflictを返し、商品も画像も作らない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				entity := newProductWithImages(t, uuidtestkit.NewTestFromSalt(t, "update_missing_id"), []domainproduct.Image{
+					newImage(t, "update_missing_image", "products/missing.png", 1),
+				})
+
+				version, err := repo.Update(ctx, entity)
+
+				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+				assert.Equal(t, 0, version)
+				var created bool
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT EXISTS (SELECT 1 FROM products WHERE id = $1) OR EXISTS (SELECT 1 FROM product_images WHERE product_id = $1)",
+					entity.ID()).Scan(&created))
+				assert.False(t, created)
+			})
+		})
+
+		t.Run("画像の表示順が衝突すると、商品の行を書いた後でもErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "update_steal_display_sort_id")
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					newImage(t, "update_steal_kept", "products/kept.png", 1),
+				})))
+				attrs := distinctAttributes(t)
+				attrs.Images = []domainproduct.Image{
+					newImage(t, "update_steal_kept", "products/kept.png", 2),
+					newImage(t, "update_steal_new", "products/new.png", 1),
+				}
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				version, err := repo.Update(ctx, entity)
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
+				assert.Equal(t, 0, version)
 			})
 		})
 

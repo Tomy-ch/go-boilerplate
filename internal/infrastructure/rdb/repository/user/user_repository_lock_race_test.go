@@ -194,6 +194,48 @@ func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 	assert.False(t, purchaser.IsActive())
 }
 
+func Test_updateDoesNotRestoreUserWithdrawnWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在籍中に読んだユーザーの更新が退会の確定を待つと、ErrNotFoundになり退会済みの行は変わらない", func(t *testing.T) {
+			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			id := createRaceUser(ctx, t, testDB, repo, "race-update-withdrawn", "race.update.withdrawn@example.com")
+			leaving, err := repo.FindByID(ctx, id)
+			require.NoError(t, err)
+			stale, err := repo.FindByID(ctx, id)
+			require.NoError(t, err)
+
+			withdrawalErr, updateErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error { return withdraw(txCtx, repo, leaving) },
+				func(context.Context) error { return nil },
+				func(txCtx context.Context) error {
+					return updateProfile(txCtx, repo, stale, func(p *user.Profile) { p.FirstName = "Stale" })
+				},
+			)
+
+			require.NoError(t, withdrawalErr)
+			require.ErrorIs(t, updateErr, apperror.ErrNotFound)
+			var (
+				firstName string
+				deleted   bool
+			)
+			require.NoError(t, driver.New(ctx, testDB).
+				QueryRow(ctx, "SELECT first_name, deleted_at IS NOT NULL FROM users WHERE id = $1", id).Scan(&firstName, &deleted))
+			assert.Equal(t, "Race", firstName)
+			assert.True(t, deleted)
+		})
+	})
+}
+
 func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 	t.Parallel()
 

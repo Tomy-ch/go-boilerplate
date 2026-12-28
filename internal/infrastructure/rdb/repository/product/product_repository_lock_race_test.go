@@ -302,3 +302,83 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	require.NotNil(t, locked[0].DiscontinuedAt())
 	assert.True(t, discontinuedAt.Equal(*locked[0].DiscontinuedAt()))
 }
+
+func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ版の商品の更新が先の更新の確定を待つと、ErrVersionConflictになり先の行と画像が残る", func(t *testing.T) {
+			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			id := mustParse(t, "cccccccc-0000-4000-8006-000000000001")
+			t.Cleanup(func() {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+				defer cleanupCancel()
+				db := driver.New(cleanupCtx, testDB)
+				_, err := db.Exec(cleanupCtx, "DELETE FROM product_images WHERE product_id = $1", id)
+				require.NoError(t, err)
+				_, err = db.Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", id)
+				require.NoError(t, err)
+			})
+			insertProduct(ctx, t, driver.New(ctx, testDB), id.String(),
+				probeKeyword+"-UPDATE-RACE", nil, 1999, statusInStock, categoryElectronics, nil)
+			edit := func(name string, image domainproduct.Image) *domainproduct.Product {
+				attrs := distinctAttributes(t)
+				attrs.Name, attrs.Images = name, []domainproduct.Image{image}
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				return entity
+			}
+			first := edit("先の更新", newImage(t, "update_race_first", "products/first.png", 1))
+			second := edit("後の更新", newImage(t, "update_race_second", "products/second.png", 2))
+			txManager := driver.NewTransactionManager(
+				testDB, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
+			)
+
+			var (
+				updated   = make(chan struct{})
+				secondPID = make(chan int, 1)
+				secondEnd = make(chan struct{})
+				secondErr error
+			)
+			signalUpdated := sync.OnceFunc(func() { close(updated) })
+			go func() {
+				defer close(secondEnd)
+				<-updated
+				secondErr = txManager.Do(ctx, func(txCtx context.Context) error {
+					if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); err != nil {
+						return err
+					}
+					_, err := repo.Update(txCtx, second)
+					return err
+				})
+			}()
+			firstErr := txManager.Do(ctx, func(txCtx context.Context) error {
+				if _, err := repo.Update(txCtx, first); err != nil {
+					return err
+				}
+				signalUpdated()
+				return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondEnd)
+			})
+			signalUpdated()
+			<-secondEnd
+
+			require.NoError(t, firstErr)
+			require.ErrorIs(t, secondErr, domainproduct.ErrVersionConflict)
+			stored, err := repo.FindByID(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, "先の更新", stored.Name())
+			assert.Equal(t, 2, stored.Version())
+			require.Len(t, stored.Images(), 1)
+			assert.Equal(t, "products/first.png", stored.Images()[0].ImagePath())
+		})
+	})
+}

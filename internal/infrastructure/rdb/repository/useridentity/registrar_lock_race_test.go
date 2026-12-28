@@ -25,7 +25,6 @@ import (
 
 const raceTestTimeout = time.Minute
 
-// errRollbackRaceTx は、先行役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
 // identityRace は、同じ issuer と subject を取り合う 2 人の登録です。
@@ -36,7 +35,6 @@ type identityRace struct {
 	first, second   uuid.UUID
 }
 
-// newIdentityRace は、salt ごとに重ならない登録の組を作り、確定した行をテストの終わりに消します。
 func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) identityRace {
 	t.Helper()
 
@@ -52,7 +50,7 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cancel()
 		db := driver.New(ctx, testDB)
-		_, err := db.Exec(ctx, "DELETE FROM user_identities WHERE issuer = $1", r.issuer)
+		_, err := db.Exec(ctx, "DELETE FROM user_identities WHERE user_id = ANY($1)", []uuid.UUID{r.first, r.second})
 		require.NoError(t, err)
 		_, err = db.Exec(ctx, "DELETE FROM users WHERE id = ANY($1)", []uuid.UUID{r.first, r.second})
 		require.NoError(t, err)
@@ -61,22 +59,16 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 	return r
 }
 
-// register は、利用者の行を作ってから外部 ID を結び付けます。
-// メールアドレスは利用者ごとに変えます。同じにすると、外部 ID より先に users の一意制約で待つためです。
-func (r identityRace) register(ctx context.Context, userID uuid.UUID) error {
+// createUser は、メールアドレスを利用者ごとに変えます。同じにすると、外部 ID より先に users の一意制約で待つためです。
+func (r identityRace) createUser(ctx context.Context, userID uuid.UUID) error {
 	_, err := driver.New(ctx, r.db).Exec(ctx,
 		"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
 			"SELECT $1, '花子', '登録', $2, '000-0000', p.id, '市区町村', '1-1', '000-0000' FROM prefectures AS p ORDER BY p.id LIMIT 1",
 		userID, userID.String()+"@example.com")
-	if err != nil {
-		return err
-	}
-
-	return r.registrar.Register(ctx, userID, r.issuer, r.subject)
+	return err
 }
 
-// run は、先行役が登録した tx を開いたまま、後続役の登録がその確定を待つのを確かめます。
-// その後、先行役の tx を outcome の結果で終わらせ、それぞれの tx の結果を返します。
+// run は、後続の登録が先行の tx を待っているのを確かめてから、先行の tx を outcome の結果で終わらせます。
 func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (error, error) {
 	t.Helper()
 
@@ -102,15 +94,21 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 		defer close(secondEnd)
 		<-registered
 		secondErr = secondTx.Do(ctx, func(txCtx context.Context) error {
+			if err := r.createUser(txCtx, r.second); err != nil {
+				return err
+			}
 			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, r.db), secondPID); err != nil {
 				return err
 			}
-			return r.register(txCtx, r.second)
+			return r.registrar.Register(txCtx, r.second, r.issuer, r.subject)
 		})
 	}()
 
 	firstErr := firstTx.Do(ctx, func(txCtx context.Context) error {
-		if err := r.register(txCtx, r.first); err != nil {
+		if err := r.createUser(txCtx, r.first); err != nil {
+			return err
+		}
+		if err := r.registrar.Register(txCtx, r.first, r.issuer, r.subject); err != nil {
 			return err
 		}
 		signalRegistered()
@@ -125,20 +123,20 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 	return firstErr, secondErr
 }
 
-// assertOnlyRegistered は、外部 ID が want だけに結び付き、もう一方の利用者の行が残っていないことを確かめます。
 func (r identityRace) assertOnlyRegistered(ctx context.Context, t *testing.T, want uuid.UUID) {
 	t.Helper()
 
 	db := driver.New(ctx, r.db)
-	var linked, users []uuid.UUID
+	both := []uuid.UUID{r.first, r.second}
+	var linked, users []string
 	require.NoError(t, db.QueryRow(ctx,
-		"SELECT COALESCE(ARRAY_AGG(user_id), '{}') FROM user_identities WHERE issuer = $1 AND subject = $2", r.issuer, r.subject,
+		"SELECT COALESCE(ARRAY_AGG(CONCAT_WS(' ', user_id, issuer, subject)), '{}') FROM user_identities WHERE user_id = ANY($1)", both,
 	).Scan(&linked))
 	require.NoError(t, db.QueryRow(ctx,
-		"SELECT COALESCE(ARRAY_AGG(id), '{}') FROM users WHERE id = ANY($1)", []uuid.UUID{r.first, r.second},
+		"SELECT COALESCE(ARRAY_AGG(id::text), '{}') FROM users WHERE id = ANY($1)", both,
 	).Scan(&users))
-	assert.Equal(t, []uuid.UUID{want}, linked)
-	assert.Equal(t, []uuid.UUID{want}, users)
+	assert.Equal(t, []string{want.String() + " " + r.issuer + " " + r.subject}, linked)
+	assert.Equal(t, []string{want.String()}, users)
 }
 
 func Test_registerSerializesSameIdentity(t *testing.T) {

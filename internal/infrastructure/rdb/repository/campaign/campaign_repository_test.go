@@ -219,6 +219,36 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
+		t.Run("全体に配る定額のキャンペーンは、定額の種別と金額を書き、条件と対象はNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := newTestCampaign(t, "CREATE-FLAT", func(a *domaincampaign.TemplateAttributes) {
+					a.DiscountKindName = "flat"
+					a.DiscountValue = decimal.FromInt(500)
+				})
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				assert.JSONEq(t, `{
+					"id": "`+want.ID().String()+`",
+					"code": "CREATE-FLAT",
+					"discount_kind": "flat",
+					"discount_value": 500,
+					"discount_max_amount": null,
+					"scope_kind": "all",
+					"scope_target_id": null,
+					"coupon_min_purchase_amount": null,
+					"coupon_usable_from": null,
+					"total_limit": 10,
+					"per_user_limit": 2,
+					"issued_count": 0,
+					"suspended_at": null
+				}`, campaignRowJSON(ctx, t, driver.New(ctx, testDB), want.ID(),
+					"coupon_expires_at", "starts_at", "ends_at", "created_at", "updated_at"))
+			})
+		})
+
 		t.Run("発行済み枚数は集約の値を書き、停止日時は空のまま登録する", func(t *testing.T) {
 			t.Parallel()
 

@@ -58,7 +58,6 @@ func createInquiry(ctx context.Context, t *testing.T, repo *repository, testDB d
 	return created
 }
 
-// inquiryRowJSON は、inquiries の行を、除く列を外した JSON で返します。日時は UTC で表します。
 func inquiryRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
 	t.Helper()
 
@@ -211,11 +210,12 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				)
 				require.NoError(t, err)
 
-				updateUpdatedAt(ctx, t, repo, first, first.CreatedAt().Add(time.Hour))
+				drv := driver.New(ctx, testDB)
+				_, err = drv.Exec(ctx,
+					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", first.ID())
+				require.NoError(t, err)
 				want, ferr := repo.FindByID(ctx, first.ID())
 				require.NoError(t, ferr)
-
-				drv := driver.New(ctx, testDB)
 				before := inquiryRowJSON(ctx, t, drv, first.ID())
 
 				got, cerr := repo.CreateIfAbsent(ctx, candidate)
@@ -233,6 +233,20 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("別の利用者の問い合わせのIDと重なるとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				existing := createInquiry(ctx, t, repo, testDB, 3)
+				candidate, err := domaininquiry.New(existing.ID(), domaininquiry.Attributes{UserID: takeSeedUser(ctx, t, testDB, 3)})
+				require.NoError(t, err)
+
+				_, cerr := repo.CreateIfAbsent(ctx, candidate)
+
+				require.ErrorIs(t, cerr, apperror.ErrConflict)
+			})
+		})
 
 		t.Run("存在しない利用者はErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
@@ -419,7 +433,14 @@ func Test_repository_Update(t *testing.T) {
 					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", i.ID())
 				require.NoError(t, err)
 
-				updateUpdatedAt(ctx, t, repo, i, time.Date(2022, time.March, 4, 5, 6, 7, 123456000, time.UTC))
+				// 利用者は書かない列なので、行と違う利用者を渡して確かめる。
+				updated, err := domaininquiry.Reconstruct(i.ID(), domaininquiry.Attributes{
+					UserID:    takeSeedUser(ctx, t, testDB, 5),
+					UpdatedAt: time.Date(2022, time.March, 4, 5, 6, 7, 123456000, time.UTC),
+				})
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Update(ctx, updated))
 
 				assert.JSONEq(t, `{
 					"id": "`+i.ID().String()+`",

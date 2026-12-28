@@ -31,12 +31,29 @@ func Test_repository_FindByID(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("存在するIDでユーザーが取得できる", func(t *testing.T) {
+		t.Run("存在するIDのユーザーを、全ての項目を写して返す", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
+				var createdAt, updatedAt time.Time
+				require.NoError(t, driver.New(ctx, testDB).
+					QueryRow(ctx, "SELECT created_at, updated_at FROM users WHERE id = $1", seededID).Scan(&createdAt, &updatedAt))
+
 				got, err := repo.FindByID(ctx, seededID)
+
 				require.NoError(t, err)
 				assert.Equal(t, seededID, got.ID())
+				assert.Equal(t, "Ivy", got.FirstName())
+				assert.Equal(t, "Clark", got.LastName())
+				assert.Equal(t, "ivy.clark@example.com", got.Email())
+				assert.Equal(t, "8888888888", got.Phone())
+				assert.Equal(t, "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344", got.PrefectureID().String())
+				assert.Equal(t, "鹿児島市", got.City())
+				assert.Equal(t, "7-7-7", got.Street())
+				assert.Equal(t, new("Building G"), got.Building())
+				assert.Equal(t, "890-0001", got.PostalCode())
+				assert.Nil(t, got.DeletedAt())
+				assert.True(t, createdAt.Equal(got.CreatedAt()))
+				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
 			})
 		})
 	})
@@ -131,12 +148,13 @@ func Test_repository_Update(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx,
-					"UPDATE users SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", firstID)
-				require.NoError(t, err)
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
-				prefectureID, err := uuid.Parse("faba7bb2-f5a0-4a51-adae-1564929077b2")
+				// 作成日時は書かない列なので、集約と違う値を行に入れて確かめる。
+				_, err = drv.Exec(ctx,
+					"UPDATE users SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", firstID)
+				require.NoError(t, err)
+				prefectureID, err := uuid.Parse("71e69706-5c1a-4cef-a7cb-c44b8b79c89b")
 				require.NoError(t, err)
 				require.NotEqual(t, prefectureID, u.PrefectureID())
 				otherBefore := userRowJSON(ctx, t, drv, lastID)
@@ -153,7 +171,7 @@ func Test_repository_Update(t *testing.T) {
 					"last_name": "姓",
 					"email": "update-columns@example.com",
 					"phone": "111",
-					"prefecture_id": "faba7bb2-f5a0-4a51-adae-1564929077b2",
+					"prefecture_id": "71e69706-5c1a-4cef-a7cb-c44b8b79c89b",
 					"city": "市",
 					"street": "番地",
 					"building": "棟",

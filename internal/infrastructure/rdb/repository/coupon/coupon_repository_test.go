@@ -20,13 +20,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 既存 seed のクーポンと受給者（database/seed/000041_coupons.sql）。
+// 既存 seed のクーポンと受給者（database/seed/000041_coupons.sql）と、適用範囲の対象にするカテゴリと商品。
 const (
 	seedBobUserID   = "090f5b51-37ac-4413-b326-1709ae4661f4"
 	seedBobFlatAll  = "0193a1c0-0001-7000-8000-000000000001"
 	seedBobRateAll  = "0193a1c0-0001-7000-8000-000000000002"
 	seedAliceUserID = "0b393ac1-b8a2-4f69-8972-de680aeb0a95"
 	seedCategoryID  = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+	seedProductID   = "4f29a84e-7197-51df-bcb8-cf4e63c42dd6"
 )
 
 func mustParse(t *testing.T, s string) uuid.UUID {
@@ -163,7 +164,7 @@ func Test_repository_Create(t *testing.T) {
 			require.NoError(t, err)
 			discount, err = discount.WithMaxAmount(2000)
 			require.NoError(t, err)
-			targetID := mustParse(t, seedCategoryID)
+			targetID := mustParse(t, seedProductID)
 			scope, err := domaincoupon.NewScope(domaincoupon.ScopeKindProduct, &targetID)
 			require.NoError(t, err)
 
@@ -192,13 +193,42 @@ func Test_repository_Create(t *testing.T) {
 					"discount_value": 0.15,
 					"discount_max_amount": 2000,
 					"scope_kind": 3,
-					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
+					"scope_target_id": "4f29a84e-7197-51df-bcb8-cf4e63c42dd6",
 					"min_purchase_amount": 5000,
 					"usable_from": "2099-02-02T00:00:00+00:00",
 					"expires_at": "2099-03-03T00:00:00+00:00",
 					"used_at": null,
 					"issued_at": "2099-01-01T00:00:00.123456+00:00"
 				}`, couponRowJSON(ctx, t, drv, want.ID(), "created_at", "updated_at"))
+			})
+		})
+
+		t.Run("条件の無いカテゴリ限定のクーポンは、カテゴリの種別と対象を書き、条件はNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			discount, err := domaincoupon.NewDiscount(domaincoupon.DiscountKindFlat, decimal.FromInt(500))
+			require.NoError(t, err)
+			targetID := mustParse(t, seedCategoryID)
+			scope, err := domaincoupon.NewScope(domaincoupon.ScopeKindCategory, &targetID)
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				want := newCoupon(t, discount, scope)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				assert.JSONEq(t, `{
+					"id": "`+want.ID().String()+`",
+					"user_id": "0b393ac1-b8a2-4f69-8972-de680aeb0a95",
+					"discount_kind": 1,
+					"discount_value": 500,
+					"discount_max_amount": null,
+					"scope_kind": 2,
+					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
+					"min_purchase_amount": null,
+					"usable_from": null,
+					"used_at": null
+				}`, couponRowJSON(ctx, t, driver.New(ctx, testDB), want.ID(), "expires_at", "issued_at", "created_at", "updated_at"))
 			})
 		})
 

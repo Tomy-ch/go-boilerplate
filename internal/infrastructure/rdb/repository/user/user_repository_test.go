@@ -28,7 +28,6 @@ const (
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
 
-// userRowJSON は、users の行を、生成列と除く列を外した JSON で返します。日時は UTC で表します。
 func userRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
 	t.Helper()
 

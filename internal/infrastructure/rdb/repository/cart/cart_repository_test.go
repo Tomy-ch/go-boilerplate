@@ -1175,8 +1175,9 @@ func Test_repository_Update(t *testing.T) {
 				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", guest.ID(), past)
 				require.NoError(t, err)
 				expiresAt := baseTime.Add(72 * time.Hour)
+				// 作成日時は書かない列なので、行と違う値を渡して確かめる。
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{
-					OwnerID: &ownerID, ExpiresAt: expiresAt, CreatedAt: past, UpdatedAt: past,
+					OwnerID: &ownerID, ExpiresAt: expiresAt, CreatedAt: baseTime, UpdatedAt: baseTime,
 				})
 				require.NoError(t, err)
 
@@ -1309,6 +1310,21 @@ func Test_repository_Update(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("既にカートを持つ利用者を所有者にするとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				ownerID := mustParse(t, seedUserID)
+				require.NoError(t, repo.Create(ctx, newOwnerCart(t, ownerID)))
+				guest := newGuestCart(t, "upc")
+				require.NoError(t, repo.Create(ctx, guest))
+				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: guest.ExpiresAt()})
+				require.NoError(t, err)
+
+				require.ErrorIs(t, repo.Update(ctx, owned), apperror.ErrConflict)
+			})
+		})
 
 		t.Run("存在しないカートはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
