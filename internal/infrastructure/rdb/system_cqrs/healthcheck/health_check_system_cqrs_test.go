@@ -2,15 +2,19 @@ package healthcheck
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/healthcheck/query"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,6 +90,35 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			res, err := s.CheckDBHealth(ctx)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.False(t, res.Ready)
+		})
+
+		t.Run("DBに届かなければErrUnavailableへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			direct := config.NewDatabaseConfig(config.MockConfigForTest(t))
+			relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = relay.Close() })
+			host, port, err := net.SplitHostPort(relay.Addr())
+			require.NoError(t, err)
+			relayPort, err := strconv.Atoi(port)
+			require.NoError(t, err)
+			db := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, func(in *config.Loader) {
+				in.Database.Host, in.Database.Port = host, relayPort
+				in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0
+			})
+			unreachable := &systemQuery{tracer: lt, db: db}
+			_, err = unreachable.CheckDBHealth(context.Background())
+			require.NoError(t, err)
+
+			require.NoError(t, relay.Close())
+			// 切れた接続を pool から除き、次の文が新しい接続を必要とするようにする。
+			_, err = db.Exec(context.Background(), "SELECT 1")
+			require.Error(t, err)
+
+			res, err := unreachable.CheckDBHealth(context.Background())
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, query.DBHealth{}, res)
 		})
 	})
 }

@@ -102,7 +102,6 @@ func Test_txManager_Do(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
-			// 試行間の sleep は1回。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			m := driver.NewTransactionManager(realDB, dbCfg, logging.NewTestLogger(t), sleeper)
 
@@ -117,6 +116,12 @@ func Test_txManager_Do(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, 2, attempts)
+		})
+
+		t.Run("COMMIT が serialization_failure を返したら2回目で確定し、書いた行は1回分だけ残る", func(t *testing.T) {
+			t.Parallel()
+
+			assertCommitConflictWritesOnce(t, db)
 		})
 	})
 
@@ -178,7 +183,58 @@ func Test_txManager_Do(t *testing.T) {
 			assert.Equal(t, []int{2}, written)
 		})
 
-		t.Run("COMMIT が serialization_failure を返しても、再試行せず結果不明を返す", func(t *testing.T) {
+		t.Run("COMMIT が deadlock_detected を返し続けたら、上限まで再試行して ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+
+			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.TxMaxRetries = 2
+			}))
+			ctrl := gomock.NewController(t)
+			sleeper := mock_clock.NewMockSleeper(ctrl)
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+
+			attempts := 0
+			err := m.Do(context.Background(), func(ctx context.Context) error {
+				attempts++
+				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40P01"))
+				return nil
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			assert.Equal(t, 2, attempts)
+		})
+
+		t.Run("COMMIT の前の競合と COMMIT の競合を、同じ上限で数える", func(t *testing.T) {
+			t.Parallel()
+
+			assertConflictsShareLimit(t, db)
+		})
+
+		t.Run("上限が1なら、COMMIT の競合を再試行しない", func(t *testing.T) {
+			t.Parallel()
+
+			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Database.TxMaxRetries = 1
+			}))
+			ctrl := gomock.NewController(t)
+			sleeper := mock_clock.NewMockSleeper(ctrl)
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
+			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+
+			attempts := 0
+			err := m.Do(context.Background(), func(ctx context.Context) error {
+				attempts++
+				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+				return nil
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, 1, attempts)
+		})
+
+		t.Run("COMMIT が競合以外のエラーを返したら、再試行せず結果不明を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -189,11 +245,16 @@ func Test_txManager_Do(t *testing.T) {
 			attempts := 0
 			err := m.Do(context.Background(), func(ctx context.Context) error {
 				attempts++
-				return driver.FailCommitWith(ctx, driver.New(ctx, db), "40001")
+				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "23505"))
+				return nil
 			})
 
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrConflict)
 			require.NotErrorIs(t, err, apperror.ErrUnavailable)
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "23505", pgErr.Code)
 			assert.Equal(t, 1, attempts)
 		})
 
@@ -204,7 +265,6 @@ func Test_txManager_Do(t *testing.T) {
 			err := manager.Do(ctx, func(_ context.Context) error {
 				return xerrors.New("rollback")
 			})
-			// fn が返す非 DB エラー（pg / 接続でない）は正規化せず生のまま返す（既存契約の維持）。
 			require.Error(t, err)
 			require.EqualError(t, err, "rollback")
 		})
@@ -229,11 +289,9 @@ func Test_txManager_Do(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
 			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
-			// maxAttempts は config 値（DB_TX_MAX_RETRIES）から導出される。
 			maxAttempts := dbCfg.TxMaxRetries()
 			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, retryablePgErr).Times(maxAttempts)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
-			// 試行間の sleep は maxAttempts-1 回。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(maxAttempts - 1)
 
 			m := driver.NewTransactionManager(mockDB, dbCfg, logging.NewTestLogger(t), sleeper)
@@ -249,7 +307,6 @@ func Test_txManager_Do(t *testing.T) {
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
 			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, nonRetryablePgErr).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
-			// リトライしないため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
 
 			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
@@ -264,7 +321,6 @@ func Test_txManager_Do(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			// 1回目のリトライ可能エラー後、待機（Sleep）が ctx 打ち切りで失敗するため再試行されない。
 			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, retryablePgErr).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(context.Canceled).Times(1)
@@ -273,8 +329,6 @@ func Test_txManager_Do(t *testing.T) {
 			m := driver.NewTransactionManager(mockDB, dbCfg, logging.NewTestLogger(t), sleeper)
 			err := m.Do(context.Background(), func(context.Context) error { return nil })
 
-			// 待機の context.Canceled ではなく、リトライ対象だった元の失敗（40001）を
-			// 正規化した ErrUnavailable が返る。
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
@@ -283,10 +337,8 @@ func Test_txManager_Do(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
-			// context.DeadlineExceeded はリトライ対象外のため接続の取得は1回のみ。
 			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, context.DeadlineExceeded).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
-			// リトライ対象外のため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
 
 			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
@@ -335,7 +387,6 @@ func Test_txManager_Do(t *testing.T) {
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
 			mockDB.EXPECT().Conn(gomock.Any()).Return(nil, context.Canceled).Times(1)
 			sleeper := mock_clock.NewMockSleeper(ctrl)
-			// リトライ対象外のため待機は発生しない。
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Times(0)
 
 			dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
@@ -348,7 +399,6 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("fnが成功してもcommitが失敗するとそのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// fn がエラーを返さなくても commit 側がロールバックへ倒れた場合に ErrTxCommitRollback が返ること。
 			ctx := context.Background()
 			err := manager.Do(ctx, func(txCtx context.Context) error {
 				_, _ = driver.New(txCtx, db).Exec(txCtx, "SELECT 1/0")
@@ -360,7 +410,7 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("rollback失敗時はエラーログを出力し元のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// rollback が失敗するとエラーログが出力されることを検証する（fn が tx を先に閉じてロールバック不能にした状態を使う）。
+			// fn が tx を先に閉じてロールバック不能にした状態を使う。
 			observedLogger, logs := logging.NewObservedTestLogger(t)
 			m := driver.NewTransactionManager(db, dbCfg, observedLogger, system.NewSleeper())
 
@@ -392,8 +442,7 @@ func Test_txManager_Do(t *testing.T) {
 
 			m := driver.NewTransactionManager(goexitDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 
-			// fn が runtime.Goexit（testify の FailNow と同じ中断）で抜けても
-			// ロールバックされ、取得済み接続がプールへ返却される（リークしない）こと。
+			// runtime.Goexit で testify の FailNow と同じ中断を再現する。
 			before := goexitDB.Stats().AcquiredConns()
 
 			done := make(chan struct{})
@@ -411,4 +460,66 @@ func Test_txManager_Do(t *testing.T) {
 			}, 2*time.Second, 10*time.Millisecond)
 		})
 	})
+}
+
+func assertCommitConflictWritesOnce(t *testing.T, db driver.DatabaseDriver) {
+	t.Helper()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	ctrl := gomock.NewController(t)
+	sleeper := mock_clock.NewMockSleeper(ctrl)
+	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+	m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+	schema, err := txpoc.NewSchemaName(rand.Reader)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), db, schema)) })
+	require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), db, schema, nil))
+	table := pgx.Identifier{schema, "writes"}.Sanitize()
+	_, err = db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
+	require.NoError(t, err)
+
+	attempts := 0
+	err = m.Do(context.Background(), func(ctx context.Context) error {
+		attempts++
+		if _, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", attempts); err != nil {
+			return err
+		}
+		if attempts == 1 {
+			require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+		}
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, attempts)
+	rows, err := db.Query(context.Background(), "SELECT attempt FROM "+table)
+	require.NoError(t, err)
+	written, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	require.NoError(t, err)
+	assert.Equal(t, []int{2}, written)
+}
+
+func assertConflictsShareLimit(t *testing.T, db driver.DatabaseDriver) {
+	t.Helper()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Database.TxMaxRetries = 3
+	}))
+	ctrl := gomock.NewController(t)
+	sleeper := mock_clock.NewMockSleeper(ctrl)
+	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+	m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
+
+	attempts := 0
+	err := m.Do(context.Background(), func(ctx context.Context) error {
+		attempts++
+		if attempts == 1 {
+			return &pgconn.PgError{Code: "40001"}
+		}
+		require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+		return nil
+	})
+
+	require.ErrorIs(t, err, apperror.ErrUnavailable)
+	assert.Equal(t, 3, attempts)
 }
