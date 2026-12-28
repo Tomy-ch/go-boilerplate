@@ -143,12 +143,15 @@ That is the point — before this guard it quietly ran against the shared `test`
   can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
   `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **in-use lock**: every target that checks the ownership of a database inside its recipe, and
-  `make realtime-reset`, holds a shared lock on the slot from that check until the work ends. `db-init`,
-  `db-reinit` and `slot-acquire` hold it across all of their steps. While it is held, `slot-free`,
-  `slot-release` and `slot-acquire` in this checkout stop without changing anything, and no other worktree
+  `make realtime-reset`, holds a shared lock on the slot from that check until the work ends. `db-init`
+  and `db-reinit` hold it across all of their steps, and `slot-acquire` holds it across every step after
+  the lease. While it is held, `slot-free`, `slot-release` and `slot-acquire` in this checkout stop without
+  changing the slot or its databases, and no other worktree
   can lease the slot. The targets do not block each other. A main checkout that holds no slot takes the
   lock for its default databases, so it cannot switch to a slot in the middle of a target. The lock is an
-  flock on a per-user file whose location does not depend on `GOBP_DB_POOL_DIR`. It ends with the processes
+  flock on a per-user file whose location does not depend on `GOBP_DB_POOL_DIR`. It is found through `HOME`,
+  so checkouts that share a registry must run with the same `HOME`, and the file must not be deleted while
+  a target is running. It ends with the processes
   on the host, so a tool-runner container that outlives them is not covered.
 - **release**: `slot-free` stops the containers of this slot's app project (`gobp-wt-N`) before
   deleting the lease and `.gobp-db-slot`. The databases are kept warm for the next tenant.

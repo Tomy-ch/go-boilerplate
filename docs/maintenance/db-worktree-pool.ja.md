@@ -124,11 +124,14 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   生成が動いている間は、そのスロットを解放できず、別の worktree が取ることもできない。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
   して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **使用中のロック**: レシピの中でデータベースの所有を確かめるターゲットのすべてと `make realtime-reset` は、
-  その確認から作業の終わりまで、スロットの共有ロックを持つ。`db-init`・`db-reinit`・`slot-acquire` は、
-  全工程を通して持つ。持っている間は、この checkout の `slot-free`・`slot-release`・`slot-acquire` は何も変えずに
+  その確認から作業の終わりまで、スロットの共有ロックを持つ。`db-init` と `db-reinit` は全工程を通して持ち、
+  `slot-acquire` はリースより後の全工程を通して持つ。持っている間は、この checkout の
+  `slot-free`・`slot-release`・`slot-acquire` はスロットとそのデータベースを変えずに
   止まり、別の worktree はそのスロットを取れない。ターゲットどうしは互いに待たせない。スロットを持たない
   主 checkout は、既定のデータベースのロックを取るので、ターゲットの途中でスロットへ切り替わらない。ロックは
-  利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されない。ホストのプロセスと一緒に
+  利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されない。
+  場所は `HOME` から決まるので、台帳を共有する checkout は同じ `HOME` で動かし、ターゲットの実行中はファイルを
+  消してはならない。ロックはホストのプロセスと一緒に
   終わるので、それより長く残ったツールランナーのコンテナは対象外である。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して
   から lease と `.gobp-db-slot` を削除する。データベースは warm 保持で次に貸す。
