@@ -12,7 +12,7 @@ import (
 
 // MigrateUpRun は、データベースマイグレーションを Up 方向に適用します。
 // steps=0 なら全マイグレーションを適用し、正数なら段数分だけ適用します。steps が負の場合はエラーを返します。
-// 既に最新の場合、steps=0 なら成功扱い（ErrNoChange）、正数ならエラー（os.ErrNotExist）です。
+// 既に最新の場合、steps=0 なら成功扱いで、正数なら os.ErrNotExist を返します。段数の途中で最新に達した場合は、進んだ分を残して migrate.ErrShortLimit を返します。
 // 取得した Migrator は ErrLockTimeout の場合を除き閉じます。Close の失敗はログに記録し、マイグレーションの結果を返します。
 func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator MigratorFactory) error {
 	ctx := context.Background()
@@ -49,7 +49,7 @@ func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator
 	return nil
 }
 
-// executeMigrateUp は、steps が 0 なら全件、正なら段数指定で Up します。ErrNoChange は成功扱いです。
+// executeMigrateUp は、steps が 0 なら全件、正なら段数指定で Up します。
 func executeMigrateUp(m Migrator, steps int) error {
 	var err error
 	if steps == 0 {
