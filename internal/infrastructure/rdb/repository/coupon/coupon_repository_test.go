@@ -7,10 +7,12 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -214,6 +216,10 @@ func Test_repository_Create(t *testing.T) {
 				require.NotNil(t, got.UsableFrom())
 				assert.WithinDuration(t, usableFrom, *got.UsableFrom(), 0)
 				assert.Nil(t, got.UsedAt())
+				var stamped bool
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT created_at = NOW() AND updated_at = NOW() FROM coupons WHERE id = $1", want.ID()).Scan(&stamped))
+				assert.True(t, stamped)
 			})
 		})
 	})
@@ -662,6 +668,30 @@ func Test_repository_UpdateUnused(t *testing.T) {
 func Test_rowToCoupon(t *testing.T) {
 	t.Parallel()
 
+	// validRow は、再構築に成功する定額のクーポンの行を組み立てます。
+	validRow := func(t *testing.T) *model.Coupon {
+		t.Helper()
+
+		discountKind, err := safecast.IntToInt16(domaincoupon.DiscountKindFlat.Code())
+		require.NoError(t, err)
+		scopeKind, err := safecast.IntToInt16(domaincoupon.ScopeKindAll.Code())
+		require.NoError(t, err)
+		issuedAt := time.Now().UTC().Truncate(time.Microsecond)
+		row := &model.Coupon{
+			ID:            mustParse(t, seedBobFlatAll),
+			UserID:        mustParse(t, seedAliceUserID),
+			DiscountKind:  discountKind,
+			DiscountValue: decimal.FromInt(500),
+			ScopeKind:     scopeKind,
+			ExpiresAt:     issuedAt.Add(24 * time.Hour),
+			IssuedAt:      issuedAt,
+		}
+		_, err = rowToCoupon(row)
+		require.NoError(t, err)
+
+		return row
+	}
+
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
@@ -699,6 +729,40 @@ func Test_rowToCoupon(t *testing.T) {
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
 			})
 		})
+
+		t.Run("値引きの値が0の場合は再構築エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			row := validRow(t)
+			row.DiscountValue = decimal.FromInt(0)
+
+			_, err := rowToCoupon(row)
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("定額のクーポンに値引き上限が入っている場合は再構築エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			maxAmount := int64(2000)
+			row := validRow(t)
+			row.DiscountMaxAmount = &maxAmount
+
+			_, err := rowToCoupon(row)
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("有効期限が発行日時と同じ場合は再構築エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			row := validRow(t)
+			row.ExpiresAt = row.IssuedAt
+
+			_, err := rowToCoupon(row)
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
 	})
 }
 
@@ -708,7 +772,7 @@ func couponRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UU
 
 	var row string
 	require.NoError(t, db.QueryRow(ctx,
-		"SELECT (to_jsonb(r) - $2::text[])::text FROM coupons AS r WHERE id = $1", id, except).Scan(&row))
+		"SELECT (to_jsonb(r) - COALESCE($2::text[], '{}'))::text FROM coupons AS r WHERE id = $1", id, except).Scan(&row))
 
 	return row
 }
@@ -732,12 +796,13 @@ func couponUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid
 	return updated
 }
 
-// requireRowLocked は、別の接続からは coupons の行をロックできないことを確かめます。
+// requireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
+// FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
 func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
 	var locked uuid.UUID
-	err := testDB.QueryRow(t.Context(), "SELECT id FROM coupons WHERE id = $1 FOR UPDATE NOWAIT", id).Scan(&locked)
+	err := testDB.QueryRow(t.Context(), "SELECT id FROM coupons WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
 
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
