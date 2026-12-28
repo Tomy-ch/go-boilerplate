@@ -556,11 +556,12 @@ filling it back in stay on the page.
         - Delete directories under [database/dml/repository](../../database/dml/repository).
         - Delete directories under [database/dml/query_service](../../database/dml/query_service).
         - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep every pair that `scripts/setup/remove-sample-api/manifest.go` does not list. Renumber the kept files from `000001` in their current order, giving each up/down pair the same number, then rebuild both databases with `make db-local-reinit` and `make db-test-reinit`. Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
+    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep every pair that `scripts/setup/remove-sample-api/manifest.go` does not list. Delete the seed files in [database/seed](../../database/seed) that the same file lists. Renumber the kept migrations from `000001` in their current order, giving each up/down pair the same number. Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
     4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
     5. Remove sample Infra code and its test code that now cause errors.
 4. Remove sample API domain code
     - Delete code used by the sample API and its test code under [internal/domain/](../../internal/domain/). Since directories under this path contain only sample domain code, you may delete entire directories.
+5. Remove the remaining references to the deleted sample code, such as those in [internal/di](../../internal/di/), until `go build ./...` passes. Then rebuild both databases with `make db-local-reinit` and `make db-test-reinit`, which run this application's CLI.
 
 </details>
 
