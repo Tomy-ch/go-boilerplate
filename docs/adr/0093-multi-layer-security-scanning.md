@@ -101,7 +101,7 @@ PR *adds*, so it can block on an ordinary PR without punishing anyone for inheri
 | Logic-level bugs | CodeQL | PR / protected push / weekly | — |
 | Secrets, by pattern | gitleaks | all PRs; weekly over full history | same workflow |
 | Secrets, verified live | TruffleHog | all PRs (diff); weekly over full history | same workflow |
-| Workflow definitions | zizmor | Actions-file PRs / protected push / weekly | same workflow |
+| Workflow definitions | zizmor | Actions-file PRs / protected push / weekly | same workflow (high) |
 | Container image | Trivy image + SBOM | deploy-branch PRs / weekly | same workflow |
 | Repository posture | OpenSSF Scorecard | default branch / weekly | — |
 | Dependency versions younger than the cooldown | Go cooldown + tool cooldown ([ADR-0095](0095-malicious-package-detection-via-cooldown.md); pnpm enforces its own at resolution time) | `go.mod` / `mise.toml` / `python/*.in` changes / weekly | same workflow (direct Go requirements and tool declarations) |
@@ -303,8 +303,9 @@ allowlist to move to.
 
 - Workflow inventory and the full trigger matrix:
   [`.github/workflows/README.md`](../../.github/workflows/README.md).
-- zizmor's audit exceptions live in `.github/zizmor.yml`; `ignore` there is file-scoped so
-  a new workflow hitting the same audit still fails.
+- zizmor's audit exceptions live in `.github/zizmor.yml`; `ignore` there is file-scoped, so
+  a new workflow hitting the same audit is still reported, and fails the gate if the finding
+  is `high`.
 - Action pinning and the supply-chain quarantine the added actions go through:
   [ADR-0094](0094-sha-pinned-actions.md).
 - Release-image integrity, a separate concern from these scans:

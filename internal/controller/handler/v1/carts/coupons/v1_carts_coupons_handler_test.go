@@ -7,10 +7,9 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/coupons/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	mock_couponuc "go-boilerplate/internal/usecase/coupon/mock"
 	"go-boilerplate/pkg/decimal"
@@ -26,20 +25,6 @@ var (
 	testExpiresAt = time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)
 	testIssuedAt  = time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "coupons_user"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
 
 func newServer(t *testing.T) (*server, *mock_couponuc.MockUsecase) {
 	t.Helper()
@@ -96,7 +81,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 				ListApplicableToMyCart(gomock.Any(), gomock.Any()).
 				Return([]couponuc.CartCouponView{{Coupon: view, DiscountAmount: 332}}, nil)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetCartsMeCoupons200JSONResponse)
@@ -112,7 +100,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 			s, uc := newServer(t)
 			uc.EXPECT().ListApplicableToMyCart(gomock.Any(), gomock.Any()).Return([]couponuc.CartCouponView{}, nil)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetCartsMeCoupons200JSONResponse)
@@ -141,7 +132,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 			s, uc := newServer(t)
 			uc.EXPECT().ListApplicableToMyCart(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrCanceled)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrCanceled)

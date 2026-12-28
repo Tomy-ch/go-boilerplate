@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	mock_campaignuc "go-boilerplate/internal/usecase/campaign/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -29,20 +28,6 @@ var (
 	testEndsAt          = time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
 	testCouponExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "campaign_admin"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
 
 func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	t.Helper()
@@ -112,7 +97,10 @@ func Test_server_PostCampaigns(t *testing.T) {
 					return want, nil
 				})
 
-			got, err := s.PostCampaigns(authnContext(t), gen.PostCampaignsRequestObject{Body: newRequestBody()})
+			got, err := s.PostCampaigns(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsRequestObject{Body: newRequestBody()},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCampaigns201JSONResponse)
@@ -132,7 +120,10 @@ func Test_server_PostCampaigns(t *testing.T) {
 			body := newRequestBody()
 			body.Discount.Value = "not-a-number"
 
-			_, err := s.PostCampaigns(authnContext(t), gen.PostCampaignsRequestObject{Body: body})
+			_, err := s.PostCampaigns(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsRequestObject{Body: body},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -145,7 +136,10 @@ func Test_server_PostCampaigns(t *testing.T) {
 				DefineCampaign(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(campaignuc.CampaignView{}, apperror.ErrConflict)
 
-			_, err := s.PostCampaigns(authnContext(t), gen.PostCampaignsRequestObject{Body: newRequestBody()})
+			_, err := s.PostCampaigns(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsRequestObject{Body: newRequestBody()},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -169,7 +163,10 @@ func Test_server_GetCampaigns(t *testing.T) {
 					Total:     7,
 				}, nil)
 
-			got, err := s.GetCampaigns(authnContext(t), gen.GetCampaignsRequestObject{})
+			got, err := s.GetCampaigns(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.GetCampaignsRequestObject{},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.GetCampaigns200JSONResponse)
@@ -190,7 +187,10 @@ func Test_server_GetCampaigns(t *testing.T) {
 				ListCampaigns(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(campaignuc.CampaignListView{}, apperror.ErrPermissionDenied)
 
-			_, err := s.GetCampaigns(authnContext(t), gen.GetCampaignsRequestObject{})
+			_, err := s.GetCampaigns(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.GetCampaignsRequestObject{},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})

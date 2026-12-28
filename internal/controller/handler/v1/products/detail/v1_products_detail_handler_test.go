@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/detail/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -174,16 +175,6 @@ func Test_server_GetProductsDetail(t *testing.T) {
 	})
 }
 
-// authnContext は、認証済みスロットを仕込んだ context を返します。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	a, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *a))
-	return ctx
-}
-
 // newPatchProductsDetailRequest は、全フィールドを値指定した商品部分更新の gen リクエストを生成します。
 func newPatchProductsDetailRequest(t *testing.T, productID uuid.UUID) gen.PatchProductsDetailRequestObject {
 	t.Helper()
@@ -248,7 +239,10 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchProductsDetail(authnContext(t), newPatchProductsDetailRequest(t, targetID))
+			resp, err := s.PatchProductsDetail(
+				testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"),
+				newPatchProductsDetailRequest(t, targetID),
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PatchProductsDetail200JSONResponse)
@@ -282,7 +276,7 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 				ProductId: targetID.ToPrimitive(),
 				Body:      &gen.ProductPatchRequest{Version: 7},
 			}
-			_, err := s.PatchProductsDetail(authnContext(t), req)
+			_, err := s.PatchProductsDetail(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), req)
 			require.NoError(t, err)
 		})
 
@@ -311,7 +305,7 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 					Images:                nullable.NewNullNullable[[]gen.ProductImageInput](),
 				},
 			}
-			_, err := s.PatchProductsDetail(authnContext(t), req)
+			_, err := s.PatchProductsDetail(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), req)
 			require.NoError(t, err)
 		})
 	})
@@ -336,7 +330,10 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 				UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrConflict)
 
-			resp, err := s.PatchProductsDetail(authnContext(t), newPatchProductsDetailRequest(t, targetID))
+			resp, err := s.PatchProductsDetail(
+				testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"),
+				newPatchProductsDetailRequest(t, targetID),
+			)
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -377,7 +374,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchProductsStock(authnContext(t), newRequest(50))
+			resp, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(50))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PatchProductsStock200JSONResponse)
@@ -398,7 +395,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 					return newProductView(t, "stock_decreased"), nil
 				})
 
-			_, err := s.PatchProductsStock(authnContext(t), newRequest(-3))
+			_, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(-3))
 			require.NoError(t, err)
 		})
 	})
@@ -423,7 +420,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 				UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			resp, err := s.PatchProductsStock(authnContext(t), newRequest(-100))
+			resp, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(-100))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
@@ -697,7 +694,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("0.10", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("0.10", 30))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProductsDiscontinue200JSONResponse)
@@ -718,7 +715,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 				DiscontinueProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueProductView{DiscontinuedAt: discontinuedAt}, nil)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("1", 1))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("1", 1))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProductsDiscontinue200JSONResponse)
@@ -746,7 +743,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 			t.Parallel()
 			s, _ := newServer(t)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("ten-percent", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("ten-percent", 30))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -758,7 +755,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 				DiscontinueProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueProductView{}, apperror.ErrConflict)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("0.10", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("0.10", 30))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -796,7 +793,7 @@ func Test_server_GetProductsDiscontinueImpact(t *testing.T) {
 					}, nil
 				})
 
-			resp, err := s.GetProductsDiscontinueImpact(authnContext(t), newRequest())
+			resp, err := s.GetProductsDiscontinueImpact(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest())
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetProductsDiscontinueImpact200JSONResponse)
@@ -829,7 +826,7 @@ func Test_server_GetProductsDiscontinueImpact(t *testing.T) {
 				GetDiscontinueImpact(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueImpactView{}, apperror.ErrNotFound)
 
-			resp, err := s.GetProductsDiscontinueImpact(authnContext(t), newRequest())
+			resp, err := s.GetProductsDiscontinueImpact(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest())
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})

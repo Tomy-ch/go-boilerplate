@@ -90,8 +90,6 @@ input:
     fields:
       - name: InquiryID
         type: uuid.UUID
-      - name: OperatorID      # 回答者（admin ロールの内部ユーザー ID）
-        type: uuid.UUID
       - name: Body
         type: string
 
@@ -264,7 +262,7 @@ output:
   tx_required: true
   steps:
     - "authz.Authorize(authn, admin)"
-    - "author = NewAuthor(operator, OperatorID)"
+    - "author = NewAuthor(operator, authn.UserID())"
     - "txm.Do 内で: repo.LockByID(InquiryID) → AppendMessage の ①〜⑦ と同じ手順（送り手だけが author に替わる）"
     - 読み直したメッセージを MessageView へ写像して返す
   calls:
@@ -281,6 +279,7 @@ output:
   errors:
     - authn が nil なら ErrUnauthenticated → 401
     - ErrPermissionDenied → 403
+    - 認可の後、内部 ID が未解決なら ErrUserIDUnresolved → 401
     - ErrNotFound → 404
     - ErrEmptyBody / ErrBodyTooLong → 422
     - 読み直しで追加したメッセージが見つからない → 500（読み直しそのものの失敗は、そのまま伝播する）
