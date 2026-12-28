@@ -153,6 +153,59 @@ func TestEqAny(t *testing.T) {
 	})
 }
 
+func TestEqConst(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値と等しい行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "in_doubt"}, sample.Row{ID: 2, Name: "dead"}, sample.Row{ID: 3, Name: "DEAD"})
+				assert.Equal(t, []int64{1}, sample.Find(ctx, t, testDB, EqConst(sample.Name, "in_doubt")))
+				assert.Equal(t, []int64{2}, sample.Find(ctx, t, testDB, EqConst(sample.Name, "dead")))
+			})
+		})
+
+		t.Run("値を引数で送らない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, sample.Bind(t.Context(), t, testDB, EqConst(sample.Name, "dead")))
+		})
+	})
+}
+
+func TestNotEqConst(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値と異なる行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "pending"}, sample.Row{ID: 2, Name: "dead"}, sample.Row{ID: 3, Name: "DEAD"})
+				assert.Equal(t, []int64{1, 3}, sample.Find(ctx, t, testDB, NotEqConst(sample.Name, "dead")))
+			})
+		})
+
+		t.Run("値を引数で送らない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, sample.Bind(t.Context(), t, testDB, NotEqConst(sample.Name, "dead")))
+		})
+	})
+}
+
 func TestValueOrNull(t *testing.T) {
 	t.Parallel()
 
