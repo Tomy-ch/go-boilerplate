@@ -42,7 +42,8 @@ func (r *revocationRecheck) receivingEndRecreated() {
 }
 
 // run は、受信先を作り直した直後と、作って revocationSettleDelay が過ぎた後に、開いている接続を照合します。
-// 照合が終わらなければ、残りを retryDelay の後にやり直します。ctx 完了で返ります。
+// 照合が終わらなければ、残りを retryDelay の後にやり直します。作り直しの合図は、同時に来たほかの予定より優先します。
+// ctx 完了で返ります。
 func (r *revocationRecheck) run(ctx context.Context) {
 	settled := time.NewTimer(revocationSettleDelay)
 	defer settled.Stop()
@@ -59,8 +60,15 @@ func (r *revocationRecheck) run(ctx context.Context) {
 			settled.Reset(revocationSettleDelay)
 			r.reconciler.Begin()
 		case <-settled.C:
+			if len(r.recreated) > 0 {
+				continue
+			}
+
 			r.reconciler.Begin()
 		case <-retry.C:
+			if len(r.recreated) > 0 {
+				continue
+			}
 		}
 
 		if r.reconcile(ctx) {

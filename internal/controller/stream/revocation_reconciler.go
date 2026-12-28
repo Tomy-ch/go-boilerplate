@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"slices"
 
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 )
@@ -12,7 +13,7 @@ type RevocationReconciler struct {
 	registry *Registry
 	checker  ucrealtime.RevocationChecker
 	// pending は、まだ照合できていない接続です。
-	pending map[uint64]*connection
+	pending map[ucrealtime.RevocationTarget][]*connection
 }
 
 // NewRevocationReconciler は、RevocationReconciler を生成します。
@@ -22,7 +23,12 @@ func NewRevocationReconciler(registry *Registry, checker ucrealtime.RevocationCh
 
 // Begin は、いま索引に載っている接続を照合の対象にします。前回の照合の残りは捨てます。
 func (r *RevocationReconciler) Begin() {
-	r.pending = r.registry.snapshot()
+	r.pending = map[ucrealtime.RevocationTarget][]*connection{}
+
+	for _, conn := range r.registry.snapshot() {
+		target := ucrealtime.RevocationTarget{Subject: conn.subject, Destination: conn.stream}
+		r.pending[target] = append(r.pending[target], conn)
+	}
 }
 
 // Reconcile は、対象の接続を照合し、失効した ticket の接続を STOP で閉じます。
@@ -33,47 +39,35 @@ func (r *RevocationReconciler) Reconcile(ctx context.Context) error {
 		return nil
 	}
 
-	statuses, err := r.checker.Check(ctx, targets)
-	for id, conn := range r.pending {
-		status, ok := statuses[revocationTarget(conn)]
-		if !ok {
-			continue
-		}
-
-		if status.Covers(conn.issuedAt) {
-			conn.closeWith(stopControl(), closeReasonRevoked)
-		}
-
-		delete(r.pending, id)
-	}
-
-	return err
+	return r.checker.Check(ctx, targets, r.settle)
 }
 
-// targets は、対象の接続の subject × destination を重複なく返します。既に閉じた接続は対象から外します。
+// targets は、照合の残る subject × destination を返します。既に閉じた接続は対象から外します。
 func (r *RevocationReconciler) targets() []ucrealtime.RevocationTarget {
-	seen := make(map[ucrealtime.RevocationTarget]struct{}, len(r.pending))
 	targets := make([]ucrealtime.RevocationTarget, 0, len(r.pending))
 
-	for id, conn := range r.pending {
-		if conn.closed() {
-			delete(r.pending, id)
+	for target, conns := range r.pending {
+		open := slices.DeleteFunc(conns, (*connection).closed)
+		if len(open) == 0 {
+			delete(r.pending, target)
 
 			continue
 		}
 
-		target := revocationTarget(conn)
-		if _, ok := seen[target]; ok {
-			continue
-		}
-
-		seen[target] = struct{}{}
+		r.pending[target] = open
 		targets = append(targets, target)
 	}
 
 	return targets
 }
 
-func revocationTarget(conn *connection) ucrealtime.RevocationTarget {
-	return ucrealtime.RevocationTarget{Subject: conn.subject, Destination: conn.stream}
+// settle は、target の接続のうち失効したものを閉じ、target を対象から外します。
+func (r *RevocationReconciler) settle(target ucrealtime.RevocationTarget, status ucrealtime.RevocationStatus) {
+	for _, conn := range r.pending[target] {
+		if status.Covers(conn.issuedAt) {
+			conn.closeWith(stopControl(), closeReasonRevoked)
+		}
+	}
+
+	delete(r.pending, target)
 }

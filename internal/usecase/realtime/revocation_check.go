@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -34,9 +35,9 @@ type RevocationStatus struct {
 
 // RevocationChecker は、失効の記録をまとめて読みます。
 type RevocationChecker interface {
-	// Check は、targets の失効の状態を返します。読めなかった組は結果に含めず、1 つでもあればエラーを返します。
-	// エラーのときも、読めた組の結果は返します。
-	Check(ctx context.Context, targets []RevocationTarget) (map[RevocationTarget]RevocationStatus, error)
+	// Check は、targets の失効の状態を読み、読めた組から順に、ほかの組を待たず settle へ渡します。
+	// settle は並行には呼びません。読めなかった組は渡さず、1 つでもあればエラーを返します。
+	Check(ctx context.Context, targets []RevocationTarget, settle func(RevocationTarget, RevocationStatus)) error
 }
 
 type revocationChecker struct {
@@ -55,20 +56,24 @@ func (s RevocationStatus) Covers(issuedAt time.Time) bool {
 }
 
 func (c *revocationChecker) Check(
-	ctx context.Context, targets []RevocationTarget,
-) (map[RevocationTarget]RevocationStatus, error) {
+	ctx context.Context, targets []RevocationTarget, settle func(RevocationTarget, RevocationStatus),
+) error {
 	ctx, endSpan := c.tracer.Start(ctx)
 	defer endSpan()
 
 	var (
-		mu       sync.Mutex
-		statuses = make(map[RevocationTarget]RevocationStatus, len(targets))
-		group    errgroup.Group
+		mu      sync.Mutex
+		settled int
+		group   errgroup.Group
 	)
 	group.SetLimit(revocationCheckConcurrency)
 
 	for _, target := range targets {
 		group.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return xerrors.Join(apperror.ErrCanceled, err)
+			}
+
 			until, revoked, err := c.tickets.RevokedUntil(ctx, target.Subject, target.Destination)
 			if err != nil {
 				return err
@@ -77,16 +82,17 @@ func (c *revocationChecker) Check(
 			mu.Lock()
 			defer mu.Unlock()
 
-			statuses[target] = RevocationStatus{Revoked: revoked, Until: until}
+			settle(target, RevocationStatus{Revoked: revoked, Until: until})
+			settled++
 
 			return nil
 		})
 	}
 
 	if err := group.Wait(); err != nil {
-		return statuses, xerrors.Wrap(err,
-			fmt.Sprintf("check revocations: %d of %d unread", len(targets)-len(statuses), len(targets)))
+		return xerrors.Wrap(err,
+			fmt.Sprintf("check revocations: %d of %d unread", len(targets)-settled, len(targets)))
 	}
 
-	return statuses, nil
+	return nil
 }

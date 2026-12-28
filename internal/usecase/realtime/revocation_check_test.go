@@ -36,6 +36,16 @@ func numberedTargets(n int) []RevocationTarget {
 	return targets
 }
 
+// checkAll は、targets を照合し、settle へ渡された結果を集めて返します。
+func checkAll(
+	ctx context.Context, c *revocationChecker, targets []RevocationTarget,
+) (map[RevocationTarget]RevocationStatus, error) {
+	got := map[RevocationTarget]RevocationStatus{}
+	err := c.Check(ctx, targets, func(target RevocationTarget, status RevocationStatus) { got[target] = status })
+
+	return got, err
+}
+
 func TestNewRevocationChecker(t *testing.T) {
 	t.Parallel()
 
@@ -88,10 +98,32 @@ func Test_revocationChecker_Check(t *testing.T) {
 			tickets.EXPECT().RevokedUntil(gomock.Any(), "alice", rt.StreamID("stream-1")).Return(revokedAt, true, nil)
 			tickets.EXPECT().RevokedUntil(gomock.Any(), "bob", rt.StreamID("stream-1")).Return(time.Time{}, false, nil)
 
-			got, err := c.Check(t.Context(), []RevocationTarget{alice, bob})
+			got, err := checkAll(t.Context(), c, []RevocationTarget{alice, bob})
 
 			require.NoError(t, err)
 			assert.Equal(t, map[RevocationTarget]RevocationStatus{alice: {Revoked: true, Until: revokedAt}, bob: {}}, got)
+		})
+
+		t.Run("読めた組は、ほかの組の読み取りを待たずに渡す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				c, tickets := newRevocationCheckerForTest(t)
+				tickets.EXPECT().RevokedUntil(gomock.Any(), "alice", gomock.Any()).Return(revokedAt, true, nil)
+				tickets.EXPECT().RevokedUntil(gomock.Any(), "bob", gomock.Any()).
+					DoAndReturn(func(context.Context, string, rt.StreamID) (time.Time, bool, error) {
+						time.Sleep(time.Second)
+
+						return time.Time{}, false, nil
+					})
+				began := time.Now()
+				settledAt := map[RevocationTarget]time.Duration{}
+
+				require.NoError(t, c.Check(t.Context(), []RevocationTarget{bob, alice},
+					func(target RevocationTarget, _ RevocationStatus) { settledAt[target] = time.Since(began) }))
+
+				assert.Equal(t, map[RevocationTarget]time.Duration{alice: 0, bob: time.Second}, settledAt)
+			})
 		})
 
 		t.Run("同時に読むのは 16 本まで", func(t *testing.T) {
@@ -116,7 +148,8 @@ func Test_revocationChecker_Check(t *testing.T) {
 
 						return time.Time{}, false, nil
 					}).Times(40)
-				got, err := c.Check(t.Context(), numberedTargets(40))
+
+				got, err := checkAll(t.Context(), c, numberedTargets(40))
 
 				require.NoError(t, err)
 				assert.Len(t, got, 40)
@@ -135,7 +168,7 @@ func Test_revocationChecker_Check(t *testing.T) {
 			tickets.EXPECT().RevokedUntil(gomock.Any(), "alice", rt.StreamID("stream-1")).Return(time.Time{}, false, errStoreOff)
 			tickets.EXPECT().RevokedUntil(gomock.Any(), "bob", rt.StreamID("stream-1")).Return(revokedAt, true, nil)
 
-			got, err := c.Check(t.Context(), []RevocationTarget{alice, bob})
+			got, err := checkAll(t.Context(), c, []RevocationTarget{alice, bob})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, map[RevocationTarget]RevocationStatus{bob: {Revoked: true, Until: revokedAt}}, got)
@@ -154,14 +187,14 @@ func Test_revocationChecker_Check(t *testing.T) {
 					return time.Time{}, false, ctx.Err()
 				}).Times(40)
 
-			got, err := c.Check(t.Context(), numberedTargets(40))
+			got, err := checkAll(t.Context(), c, numberedTargets(40))
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Len(t, got, 39)
 			assert.NotContains(t, got, RevocationTarget{Subject: "0", Destination: "stream-1"})
 		})
 
-		t.Run("読み取りの途中で期限が来たら、読めた組の結果を残して返る", func(t *testing.T) {
+		t.Run("読み取りの途中で期限が来たら、残りの組は読み始めず、読めた組の結果を残して返る", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
@@ -175,12 +208,12 @@ func Test_revocationChecker_Check(t *testing.T) {
 						<-ctx.Done()
 
 						return time.Time{}, false, apperror.ErrCanceled
-					}).Times(40)
+					}).Times(1 + revocationCheckConcurrency)
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 				began := time.Now()
 
-				got, err := c.Check(ctx, numberedTargets(40))
+				got, err := checkAll(ctx, c, numberedTargets(40))
 
 				require.ErrorIs(t, err, apperror.ErrCanceled)
 				assert.Equal(t, 5*time.Second, time.Since(began))

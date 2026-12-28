@@ -42,16 +42,15 @@ func (m *MockRevocationChecker) EXPECT() *MockRevocationCheckerMockRecorder {
 }
 
 // Check mocks base method.
-func (m *MockRevocationChecker) Check(ctx context.Context, targets []realtime.RevocationTarget) (map[realtime.RevocationTarget]realtime.RevocationStatus, error) {
+func (m *MockRevocationChecker) Check(ctx context.Context, targets []realtime.RevocationTarget, settle func(realtime.RevocationTarget, realtime.RevocationStatus)) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Check", ctx, targets)
-	ret0, _ := ret[0].(map[realtime.RevocationTarget]realtime.RevocationStatus)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret := m.ctrl.Call(m, "Check", ctx, targets, settle)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // Check indicates an expected call of Check.
-func (mr *MockRevocationCheckerMockRecorder) Check(ctx, targets any) *gomock.Call {
+func (mr *MockRevocationCheckerMockRecorder) Check(ctx, targets, settle any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Check", reflect.TypeOf((*MockRevocationChecker)(nil).Check), ctx, targets)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Check", reflect.TypeOf((*MockRevocationChecker)(nil).Check), ctx, targets, settle)
 }
