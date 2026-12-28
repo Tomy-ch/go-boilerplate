@@ -8,6 +8,8 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,23 @@ import (
 )
 
 const backendPIDSQL = "SELECT pg_backend_pid()"
+
+// endedTxContext は、m が fn を 1 回だけ呼んだことを確かめ、その終わった tx の ctx を返します。
+func endedTxContext(parent context.Context, t *testing.T, m tx.Manager) context.Context {
+	t.Helper()
+
+	ended := make(chan context.Context, 1)
+	require.NoError(t, m.Do(parent, func(ctx context.Context) error {
+		select {
+		case ended <- ctx:
+			return nil
+		default:
+			return xerrors.New("fn was called more than once")
+		}
+	}))
+	require.Len(t, ended, 1)
+	return <-ended
+}
 
 func TestGorm(t *testing.T) {
 	t.Parallel()
@@ -86,14 +105,10 @@ func TestGorm(t *testing.T) {
 		t.Run("tx が終わった後の ctx では、pool へ戻らず sql.ErrTxDone になる", func(t *testing.T) {
 			t.Parallel()
 
-			ended := make(chan context.Context, 1)
-			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
-				ended <- ctx
-				return nil
-			}))
+			ended := endedTxContext(context.Background(), t, m)
 
 			var pid int
-			err := Gorm(<-ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
 
 			require.ErrorIs(t, err, sql.ErrTxDone)
 			assert.Zero(t, pid)
@@ -104,15 +119,11 @@ func TestGorm(t *testing.T) {
 
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			ended := make(chan context.Context, 1)
-			require.NoError(t, m.Do(parent, func(ctx context.Context) error {
-				ended <- ctx
-				return nil
-			}))
+			ended := endedTxContext(parent, t, m)
 			cancel()
 
 			var pid int
-			err := Gorm(<-ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Zero(t, pid)

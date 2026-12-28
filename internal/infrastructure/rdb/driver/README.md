@@ -165,7 +165,8 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 - Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
 - The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a
-  generated DAO, and the context given to `Gorm` for `Raw` and `Exec`.
+  generated DAO. Product DAOs do not call `Raw` or `Exec` on `*gorm.DB`, and the DAO check rejects them. Code of the connection layer
+  that does names the query in the context given to `Gorm`.
 
 ## Bridge (migration only)
 

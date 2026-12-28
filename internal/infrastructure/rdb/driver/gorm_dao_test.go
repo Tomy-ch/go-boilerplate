@@ -189,11 +189,20 @@ func (e daoEnv) cancelWhileSleeping(t *testing.T, run func(ctx context.Context, 
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, "SELECT pg_sleep(60)") }()
-	require.Eventually(t, func() bool {
-		var sleeping bool
-		err := e.db.QueryRow(context.Background(), sleepingSQL).Scan(&sleeping)
-		return err == nil && sleeping
-	}, 10*time.Second, 20*time.Millisecond)
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for sleeping := false; !sleeping; {
+		select {
+		case err := <-done:
+			require.FailNow(t, "pg_sleep ended before it was canceled", "%v", err)
+		case <-poll.C:
+		}
+		if err := e.db.QueryRow(ctx, sleepingSQL).Scan(&sleeping); err != nil {
+			cancel()
+			<-done
+			require.NoError(t, err)
+		}
+	}
 	cancel()
 	return <-done
 }
@@ -233,6 +242,7 @@ func TestGormWithSQLC(t *testing.T) {
 
 		t.Run("行が無いと、どちらも ErrNotFound になる", missesAlike)
 		t.Run("一意制約に反すると、どちらも SQLSTATE 23505 の ErrConflict になる", conflictsAlike)
+		t.Run("取り消した ctx では、どちらも ErrCanceled になり、書き込まない", refusesCanceledAlike)
 		t.Run("DB が文を実行している間に取り消すと、どちらも ErrCanceled になる", cancelsAlike)
 		t.Run("期限が切れると、どちらも ErrUnavailable になる", expiresAlike)
 	})
@@ -390,6 +400,17 @@ func conflictsAlike(t *testing.T) {
 	require.ErrorAs(t, newer, &newerPg)
 	assert.Equal(t, "23505", olderPg.Code)
 	assert.Equal(t, olderPg.Code, newerPg.Code)
+}
+
+func refusesCanceledAlike(t *testing.T) {
+	t.Parallel()
+
+	env := newDAOEnv(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	requireSameClass(t, apperror.ErrCanceled, env.claimWithOldDAO(ctx, "canceled"), env.emitWithNewDAO(ctx, "canceled"))
+	env.requireRows(t, "canceled", 0)
 }
 
 func cancelsAlike(t *testing.T) {
