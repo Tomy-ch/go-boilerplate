@@ -17,6 +17,8 @@ import (
 	"go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
@@ -125,17 +127,20 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("回答者を認証主体の内部IDにして追加する", func(t *testing.T) {
+		t.Run("認証主体をそのまま渡して追加する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			inquiryID := uuidtestkit.NewTestFromSalt(t, "inquiry")
 			operatorID := uuidtestkit.NewTestFromSalt(t, "admin")
 
-			var captured inquiryuc.ReplyParams
+			var (
+				captured inquiryuc.ReplyParams
+				caller   *auth.Authn
+			)
 			uc := mock_inquiryuc.NewMockUsecase(ctrl)
 			uc.EXPECT().Reply(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, _ *auth.Authn, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
-					captured = params
+				func(_ context.Context, authn *auth.Authn, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
+					captured, caller = params, authn
 					return newTestMessageView(t), nil
 				},
 			)
@@ -154,7 +159,10 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			_, ok := actual.(gen.PostInquiriesDetailMessages201JSONResponse)
 			assert.True(t, ok)
 			assert.Equal(t, inquiryID, captured.InquiryID)
-			assert.Equal(t, operatorID, captured.OperatorID)
+			require.NotNil(t, caller)
+			callerID, err := caller.UserID()
+			require.NoError(t, err)
+			assert.Equal(t, operatorID, callerID)
 			assert.Equal(t, "確認します", captured.Body)
 		})
 	})
@@ -175,6 +183,26 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			)
 
 			require.Error(t, err)
+		})
+
+		t.Run("内部IDが未解決なら、冪等処理もユースケースも始めずErrUserIDUnresolvedを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			s := &server{uc: mock_inquiryuc.NewMockUsecase(ctrl), idem: idempotency.Deps{
+				Txm: mock_tx.NewMockManager(ctrl), Store: mock_idempotency.NewMockStore(ctrl),
+			}}
+			ctx := idempotency.WithRequest(
+				ctxhelper.WithAuthn(context.Background()), idempotency.Request{Scope: "scope", Key: "key"},
+			)
+			authn, err := auth.New("operator-jane", "issuer", nil, nil)
+			require.NoError(t, err)
+			require.True(t, ctxhelper.SetAuthn(ctx, *authn))
+
+			_, err = s.PostInquiriesDetailMessages(ctx, gen.PostInquiriesDetailMessagesRequestObject{
+				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
+			})
+
+			require.ErrorIs(t, err, auth.ErrUserIDUnresolved)
 		})
 
 		t.Run("ユースケースの失敗をそのまま返す", func(t *testing.T) {

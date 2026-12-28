@@ -46,7 +46,8 @@ type Usecase interface {
 	// GetInquiryHistory は、運営向けに任意の問い合わせの履歴を 1 ページ返します。
 	GetInquiryHistory(ctx context.Context, authn *authbd.Authn, params OperatorHistoryParams) (*HistoryView, error)
 
-	// Reply は、運営の回答を追加します。
+	// Reply は、運営の回答を追加します。回答者は、認可した authn の内部ユーザー ID です。
+	// 認可の後、内部ユーザー ID が未解決なら auth.ErrUserIDUnresolved を返します。
 	Reply(ctx context.Context, authn *authbd.Authn, params ReplyParams) (MessageView, error)
 
 	// IssueFeedTicket は、運営の feed stream を購読するための ticket を発行します。

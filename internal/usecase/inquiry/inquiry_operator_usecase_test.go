@@ -11,9 +11,11 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
@@ -378,9 +380,10 @@ func Test_usecase_Reply(t *testing.T) {
 			u, d := newTestUsecase(t)
 			i := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
 			operatorID := uuidtestkit.NewTestFromSalt(t, "operator")
+			authn := newResolvedAuthn(t, operatorID)
 
 			var created *domaininquiry.Message
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryReply, gomock.Any()).Return(nil)
+			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryReply, gomock.Any()).Return(nil)
 			d.repo.EXPECT().LockByID(gomock.Any(), i.ID()).Return(i, nil)
 			d.sequences.EXPECT().Allocate(gomock.Any(), gomock.Any()).Return(rt.Sequence(2), nil).Times(2)
 			d.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -391,9 +394,7 @@ func Test_usecase_Reply(t *testing.T) {
 				Return([]*domaininquiry.Message{newTestMessage(t, domaininquiry.AuthorKindOperator, 2)}, nil)
 			d.emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil).Times(2)
 
-			view, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{
-				InquiryID: i.ID(), OperatorID: operatorID, Body: "確認します",
-			})
+			view, err := u.Reply(context.Background(), authn, ReplyParams{InquiryID: i.ID(), Body: "確認します"})
 
 			require.NoError(t, err)
 			assert.Equal(t, "operator", view.AuthorKind)
@@ -413,9 +414,11 @@ func Test_usecase_Reply(t *testing.T) {
 				d.repo.EXPECT().LockByID(inTx(), i.ID()).Return(i, nil),
 			}, appendCallsInTx(t, d, clk, i, domaininquiry.AuthorKindOperator)...)...)
 
-			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{
-				InquiryID: i.ID(), OperatorID: uuidtestkit.NewTestFromSalt(t, "operator"), Body: "確認します",
-			})
+			_, err := u.Reply(
+				context.Background(),
+				newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "operator")),
+				ReplyParams{InquiryID: i.ID(), Body: "確認します"},
+			)
 
 			require.NoError(t, err)
 			assert.Equal(t, baseTime, i.UpdatedAt())
@@ -425,7 +428,7 @@ func Test_usecase_Reply(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ追加しない", func(t *testing.T) {
+		t.Run("管理者でなければ、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 
@@ -445,22 +448,25 @@ func Test_usecase_Reply(t *testing.T) {
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			d.repo.EXPECT().LockByID(gomock.Any(), inquiryID).Return(nil, apperror.ErrNotFound)
 
-			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{
-				InquiryID: inquiryID, OperatorID: uuidtestkit.NewTestFromSalt(t, "operator"), Body: "確認します",
-			})
+			_, err := u.Reply(
+				context.Background(),
+				newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "operator")),
+				ReplyParams{InquiryID: inquiryID, Body: "確認します"},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
-		t.Run("回答者が未設定なら送り手を組めずに失敗する", func(t *testing.T) {
+		t.Run("認可が通っても内部IDが未解決なら、トランザクションを始めずErrUserIDUnresolvedを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
+			u.txm = mock_tx.NewMockManager(gomock.NewController(t))
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
 			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{Body: "確認します"})
 
-			require.ErrorIs(t, err, domaininquiry.ErrInvalidAuthorSubject)
+			require.ErrorIs(t, err, authbd.ErrUserIDUnresolved)
 		})
 	})
 }
