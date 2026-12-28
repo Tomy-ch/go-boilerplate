@@ -198,6 +198,18 @@ fields:
     論理削除されていないユーザーは従属データを含めて削除対象から外れるため、返る件数が ids の
     件数を下回ることがある。保持期間の判定は usecase の責務だが、「生きているユーザーを不可逆に
     消さない」ことは呼び手を問わない不変条件なので、永続化側の最終防壁として持つ。
+# 悲観ロックを伴う取得（Repository とは別のインターフェース user.LockRepository のメソッド）
+- name: LockByID
+  signature: LockByID(ctx context.Context, id uuid.UUID) (*User, error)
+  behavior: |
+    未削除の単一ユーザーを排他ロックして取得する。更新と退会は、書き込む値と時刻を決める前にこのロックを取る。
+    論理削除済みと不存在は、どちらも apperror.ErrNotFound に正規化されたエラーを返す。
+- name: LockShareByID
+  signature: LockShareByID(ctx context.Context, id uuid.UUID) (*User, error)
+  behavior: |
+    単一ユーザーを共有ロックして取得する。共有ロック同士は待たず、LockByID の排他ロックとだけ待ち合う。
+    退会済みのユーザーもそのまま返し、在籍しているかの判定は呼び出し側が IsActive で行う。
+    不存在は apperror.ErrNotFound に正規化されたエラーを返す。
 ```
 
 ## Notes
