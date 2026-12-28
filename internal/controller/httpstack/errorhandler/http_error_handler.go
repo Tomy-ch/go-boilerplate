@@ -11,14 +11,11 @@ import (
 	"go-boilerplate/internal/controller/httpstack/requestid"
 	"go-boilerplate/internal/controller/server"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
 )
 
 const (
-	lowerBoundHTTPStatus      = 400
-	upperBoundHTTPStatus      = 600
 	errorLevelBoundHTTPStatus = 500
 )
 
@@ -59,11 +56,6 @@ func NewHTTPErrorHandler(
 	return func(c *echo.Context, err error) {
 		handleHTTPError(c, policies, logger, lf, obsCfg, err)
 	}
-}
-
-// StatusOf は、err の正規化で決まる HTTP ステータスを返します。err は変更しません。
-func StatusOf(err error) int {
-	return resolveHTTPError(err).HTTPStatus
 }
 
 // handleHTTPError は、HTTPエラーを処理し、適切なレスポンスをクライアントに返します。
@@ -122,39 +114,6 @@ func writeErrorResponse(c *echo.Context, resp *response.HTTPErrorResponse, expos
 	return c.JSON(resp.HTTPStatus, body)
 }
 
-// normalizeHTTPError は、HTTPエラーを正規化し、エラーレスポンスを生成します。
-// リクエストIDを付与し、エラーの詳細を含めます。
-func normalizeHTTPError(
-	err error,
-	requestID string,
-) *response.HTTPErrorResponse {
-	res := resolveHTTPError(err)
-	res.RequestId = requestID
-	return res
-}
-
-// resolveHTTPError は、err に対応するエラーレスポンスを返します。err が HTTPErrorResponse なら同じ値を返すことがあります。
-func resolveHTTPError(err error) *response.HTTPErrorResponse {
-	var he *response.HTTPErrorResponse
-	if xerrors.As(err, &he) {
-		// ステータスがエラー域外(400〜599 外)の不正な HTTPErrorResponse は、Internal を真とみなして 500 系へ矯正する。
-		if !isErrorStatus(he.HTTPStatus) {
-			res := response.NewHTTPErrorFromAppError(he.Internal)
-			if he.Details != nil {
-				res.Details = he.Details
-			}
-			return res
-		}
-		return he
-	}
-
-	if res := normalizeEchoHTTPError(err); res != nil {
-		return res
-	}
-
-	return response.NewHTTPErrorFromAppError(err)
-}
-
 // responseCommitted は、レスポンスがクライアントへ送出済みかを返します。
 // レスポンスを取り出せない場合は未送出として扱い、エラーレスポンスの書き込みを試みます。
 func responseCommitted(c *echo.Context) bool {
@@ -209,11 +168,4 @@ func logHTTPError(
 	default:
 		logger.Warn(ctx, "errorhandler.client_error", fields...)
 	}
-}
-
-// isErrorStatus は、HTTPステータスコードがエラー範囲（400〜599）にあるかをチェックします。
-func isErrorStatus(
-	s int,
-) bool {
-	return lowerBoundHTTPStatus <= s && s < upperBoundHTTPStatus
 }
