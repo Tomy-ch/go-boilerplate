@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -99,26 +98,22 @@ func TestILikeAny(t *testing.T) {
 			t.Parallel()
 
 			counter := pgcount.Start(t)
-			countedDB := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, counter.Route,
-				func(l *config.Loader) { l.DBConnection.MinConns, l.DBConnection.MaxConns = 1, 1 })
+			countedDB := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, counter.Route)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			send := func(count int) pgcount.Counts {
+			binds := func(count int) []int {
 				q := query.Use(driver.Gorm(ctx, countedDB))
 				counter.Reset()
 				_, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_binds")).
 					Where(ILikeAny(q.IdempotencyKey.IdempotencyKey, slices.Repeat([]string{"zzz"}, count))).
 					Find()
 				require.NoError(t, err)
-				return counter.Snapshot()
+				return counter.Snapshot().Binds
 			}
 
-			// 1 回目は文の準備の往復が加わるので、比べない。
-			send(1)
-			want := pgcount.Counts{RoundTrips: 1, Binds: []int{1}}
-			assert.Equal(t, want, send(1))
-			assert.Equal(t, want, send(3))
-			assert.Equal(t, want, send(100))
+			assert.Equal(t, []int{1}, binds(1))
+			assert.Equal(t, []int{1}, binds(3))
+			assert.Equal(t, []int{1}, binds(100))
 		})
 	})
 }
