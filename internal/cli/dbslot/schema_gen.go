@@ -50,7 +50,6 @@ type SchemaGenLocks struct {
 	dir string
 }
 
-// heldLock は、排他ロックを付けたファイルです。
 type heldLock struct {
 	*os.File
 }
@@ -81,9 +80,7 @@ func NewSchemaGen(
 // Close は、ロックを外してからファイルを閉じます。
 // 閉じるだけでは、同じ時に起動した子が、記述子の複製を exec で閉じるまで、ロックが残ります。
 func (l *heldLock) Close() error {
-	_ = syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
-
-	return l.File.Close()
+	return xerrors.Join(syscall.Flock(int(l.Fd()), syscall.LOCK_UN), l.File.Close())
 }
 
 // Lock は、name のロックを取れるまで待ちます。待つ必要があれば、先に onWait を 1 度だけ呼びます。
@@ -133,7 +130,7 @@ func (l *SchemaGenLocks) Verify(name string, fd int) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = want.Close() }()
+	defer func() { _ = (&heldLock{File: want}).Close() }()
 
 	wantInfo, err := want.Stat()
 	if err != nil {
