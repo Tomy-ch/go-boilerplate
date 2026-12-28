@@ -282,6 +282,12 @@ func Test_store_Claim(t *testing.T) {
 			assertClaimedWithSQLC(t, s)
 		})
 
+		t.Run("claim を確定した後、同じ接続の次の tx に claim の待ち時間が残らない", func(t *testing.T) {
+			t.Parallel()
+
+			assertClaimLockTimeoutNotCarriedOver(t)
+		})
+
 		t.Run("claim後の業務クエリは復元済みlock_timeoutで動き3s超のロック待ちでも55P03にならない", func(t *testing.T) {
 			t.Parallel()
 
@@ -382,6 +388,45 @@ func Test_store_Claim(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
+}
+
+func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
+	t.Helper()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	var sent []string
+	db := testkit.NewIsolatedSchema(t, "idempotency_keys").Open(t, logging.NewTestLogger(t),
+		func(r testkit.StatementRecord) { sent = append(sent, r.Name) },
+		func(in *config.Loader) { in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0 })
+	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+	txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	read := func(ctx context.Context) (session, error) {
+		var v session
+		err := driver.Gorm(ctx, db).Raw("SELECT pg_backend_pid(), current_setting('lock_timeout')").Row().Scan(&v.PID, &v.LockTimeout)
+		return v, err
+	}
+
+	var before, after session
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		if before, err = read(ctx); err != nil {
+			return err
+		}
+		claimed, err := s.Claim(ctx, newClaimParams("test-scope-claim-carried-over", newFingerprint(0xD1)))
+		assert.True(t, claimed)
+		return err
+	}))
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		after, err = read(ctx)
+		return err
+	}))
+
+	assert.Subset(t, sent, []string{"SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout"})
+	assert.NotEqual(t, claimLockTimeout, before.LockTimeout)
+	assert.Equal(t, before, after)
 }
 
 // assertClaimLockTimeoutRestored は、claim 時の SET LOCAL lock_timeout(3s) が業務フェーズへ

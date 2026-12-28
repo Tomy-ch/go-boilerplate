@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"net"
 	"runtime"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -66,6 +68,16 @@ type endedQueries struct {
 	attrs []QueryAttrs
 }
 
+// borrowCounter は、refuse を有効にした後に、pool から借りた回数と、借りるのを 1 回だけ拒んだ回数を数えます。
+type borrowCounter struct {
+	refuse   atomic.Bool
+	borrowed atomic.Int32
+	refused  atomic.Int32
+}
+
+// unsentError は、送る前に失敗したと分かるエラーです。
+type unsentError struct{ cause error }
+
 // endedContext は、終わったのに AfterFunc へまだ伝わっていない時点の要求の ctx です。
 type endedContext struct{}
 
@@ -73,6 +85,35 @@ func (endedContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 func (endedContext) Done() <-chan struct{}       { return nil }
 func (endedContext) Err() error                  { return context.DeadlineExceeded }
 func (endedContext) Value(any) any               { return nil }
+
+func (c *borrowCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (c *borrowCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (c *borrowCounter) TraceAcquireStart(
+	ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData,
+) context.Context {
+	if c.refuse.Load() {
+		c.borrowed.Add(1)
+	}
+	return ctx
+}
+
+func (c *borrowCounter) TraceAcquireEnd(context.Context, *pgxpool.Pool, pgxpool.TraceAcquireEndData) {
+}
+
+func (c *borrowCounter) prepare(context.Context, *pgx.Conn) (bool, error) {
+	if c.refuse.Load() && c.refused.CompareAndSwap(0, 1) {
+		return false, sqldriver.ErrBadConn
+	}
+	return true, nil
+}
+
+func (e unsentError) Error() string     { return "unsent: " + e.cause.Error() }
+func (e unsentError) Unwrap() error     { return e.cause }
+func (e unsentError) SafeToRetry() bool { return true }
 
 func (s *stubTx) Commit() error {
 	s.commits++
@@ -401,6 +442,37 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Equal(t, 0, r.relay.Counts().Rollback)
 			requireXactStatus(t, "committed", xid)
 			r.requireConnReturned(t)
+		})
+
+		t.Run("借りた接続が使えず pool が借り直しても、fn は 1 回だけ実行して確定する", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.DBConnection.MaxConns, in.DBConnection.MinConns = 2, 0
+			})
+			dbCfg := config.NewDatabaseConfig(cfg)
+			poolCfg, err := pgxpool.ParseConfig(DSNWithTimeZoneString(dbCfg, config.NewOperatingSystemConfig(cfg)))
+			require.NoError(t, err)
+			counter := &borrowCounter{}
+			poolCfg.PrepareConn = counter.prepare
+			db, err := openPool(poolCfg, dbCfg, config.NewDBConnectionConfig(cfg), counter)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			m := NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			counter.refuse.Store(true)
+
+			attempts := 0
+			err = m.Do(ctx, func(context.Context) error {
+				attempts++
+				return nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, 1, attempts)
+			assert.Equal(t, int32(1), counter.refused.Load())
+			assert.Equal(t, int32(2), counter.borrowed.Load())
 		})
 
 		t.Run("COMMIT の応答を待つ間に要求が取り消されても、確定した結果を返す", func(t *testing.T) {
@@ -847,6 +919,44 @@ func Test_txManager_commit(t *testing.T) {
 			err := commit(closedConnError{})
 			require.ErrorIs(t, err, pgconn.ErrConnClosed)
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+		})
+
+		t.Run("送っていないと分かるエラーは、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+			unsent := unsentError{cause: xerrors.New("connection closed")}
+			require.Equal(t, unsent, commit(unsent))
+		})
+
+		t.Run("送っていないと分かる取り消しは、結果不明にも期限切れにもしない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(unsentError{cause: context.Canceled})
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+		})
+
+		t.Run("送った後の期限切れは、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(context.DeadlineExceeded)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.False(t, isRetryableAttempt(err))
+		})
+
+		t.Run("制約違反の ERROR は、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(&pgconn.PgError{Severity: "ERROR", Code: "23505"})
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			requirePgCode(t, err, "23505")
+			assert.False(t, isRetryableAttempt(err))
+		})
+
+		t.Run("サーバーが接続を終わらせる FATAL は、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(&pgconn.PgError{Severity: "FATAL", Code: "57P01"})
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			requirePgCode(t, err, "57P01")
+			assert.False(t, isRetryableAttempt(err))
 		})
 
 		t.Run("送る前に自分の期限で止めたら、取り消しではなく期限切れにする", func(t *testing.T) {

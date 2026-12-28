@@ -141,6 +141,7 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("未登録の worker 名が指定された場合はエラー", engineRunUnknownWorkerError)
 		t.Run("Receive が一時的に失敗しても poll を継続し後続メッセージを処理する", engineRunReceiveFailureContinuesPoll)
 		t.Run("Retryable 失敗時は Nack され Ack されない", engineRunRetryableNacked)
+		t.Run("確定したか分からないエラーは、退避も Ack もせず再配送する", engineRunOutcomeUnknownNacked)
 		t.Run("Ack が失敗した場合はエラーログを出力する", engineRunAckErrorLogged)
 		t.Run("Nack が失敗した場合はエラーログを出力する", engineRunNackErrorLogged)
 		t.Run("Extend が失敗してもハートビートは継続し処理は完了する", engineRunExtendErrorHeartbeatContinues)
@@ -521,6 +522,24 @@ func engineRunRetryableNacked(t *testing.T) {
 	require.Eventually(t, func() bool { return len(f.NackedIDs()) >= 1 }, eventually, tick)
 	assert.Empty(t, f.AckedIDs())
 	assert.True(t, f.NackBackoffApplied("a"), "NackWithBackoff で再配送されること")
+}
+
+func engineRunOutcomeUnknownNacked(t *testing.T) {
+	t.Parallel()
+
+	f := testkit.NewFake()
+	f.Enqueue(bw.Message{ID: "a"})
+	w := testWorker{name: "w", cons: f, failure: f, handler: handlerFunc(func(context.Context, bw.Message) error {
+		return xerrors.Join(apperror.ErrOutcomeUnknown, xerrors.New("connection lost during commit"))
+	})}
+
+	cancel, done := startEngine(t, baseSettings(), logging.NewTestLogger(t), w)
+	defer func() { cancel(); assert.NoError(t, <-done) }()
+
+	require.Eventually(t, func() bool { return f.NackBackoffApplied("a") || len(f.AckedIDs()) > 0 }, eventually, tick)
+	assert.True(t, f.NackBackoffApplied("a"))
+	assert.Empty(t, f.AckedIDs())
+	assert.Empty(t, f.Failed())
 }
 
 func engineRunAckErrorLogged(t *testing.T) {
