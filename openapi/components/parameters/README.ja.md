@@ -106,4 +106,5 @@ parameters:
 - `in: path` パラメータは必ず `required: true` を設定する
 - すべてのパラメータに `description` と `example` を記述し、ドキュメント品質を確保する
 - クエリパラメータには適宜 `minimum`, `maximum`, `default` を設定する
+- すべてのパラメータに上限を付ける: 文字列は `maxLength` か `enum`、整数は `maximum` か `format: int32` / `int64`、配列は `maxItems` と上限のある要素。無ければ `internal/architest` の `TestOpenAPIParameterBounds` が失敗する
 - 再利用性を最大化するため、1ファイル = 1パラメータとする

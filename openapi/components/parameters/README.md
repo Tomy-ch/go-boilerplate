@@ -108,4 +108,5 @@ parameters:
 - `in: path` parameters must always set `required: true`
 - Include `description` and `example` on all parameters for documentation quality
 - Use `minimum`, `maximum`, `default` where appropriate for query parameters
+- Bound every parameter: `maxLength` or `enum` for a string, `maximum` or `format: int32` / `int64` for an integer, `maxItems` plus bounded items for an array. `TestOpenAPIParameterBounds` in `internal/architest` fails otherwise
 - One parameter per file for maximum reusability
