@@ -22,9 +22,10 @@ To use it in production, an integrator wires `NewConsumer` / `NewDeadLetter` int
 `worker.Worker` registered in `WorkerModule`, and selects `NewPublisher` as the outbox
 publish target.
 
-`TestBrokerSDKIsConfined` in `internal/architest` checks this for imports: in production Go code,
-only `internal/infrastructure/publisher` and `internal/di/module` may import this package. The link
-graph cannot show it, because `internal/infrastructure/realtime/aws` uses `service/sqs` as well.
+`TestBrokerSDKIsConfined` in `internal/architest` checks this for imports: in production Go code
+under `cmd`, `internal` and `pkg`, only `internal/infrastructure/publisher` and `internal/di/module`
+may import this package. The link graph cannot show it, because
+`internal/infrastructure/realtime/aws` uses `service/sqs` as well.
 
 ## Publishing side
 

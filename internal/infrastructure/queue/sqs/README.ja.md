@@ -20,8 +20,9 @@ worker シーム（`internal/usecase/boundary/worker`）に対する AWS SQS の
 本番で利用するには、integrator が `NewConsumer` / `NewDeadLetter` を `WorkerModule` に登録した
 `worker.Worker` に配線し、outbox の publish 先として `NewPublisher` を選びます。
 
-このうち import は、`internal/architest` の `TestBrokerSDKIsConfined` が検査します。本番の Go コードで
-このパッケージを import してよいのは、`internal/infrastructure/publisher` と `internal/di/module` だけです。
+このうち import は、`internal/architest` の `TestBrokerSDKIsConfined` が検査します。`cmd`・`internal`・`pkg` の
+本番の Go コードでこのパッケージを import してよいのは、`internal/infrastructure/publisher` と
+`internal/di/module` だけです。
 `internal/infrastructure/realtime/aws` も `service/sqs` を使うため、リンクグラフでは確かめられません。
 
 ## 送出側
