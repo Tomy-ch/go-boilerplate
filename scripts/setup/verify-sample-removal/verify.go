@@ -107,7 +107,7 @@ func parseSnapshot(content []byte) (record, error) {
 func parseDeletedPaths(status string) []string {
 	var deleted []string
 
-	for line := range strings.SplitSeq(status, "\n") {
+	for line := range strings.SplitSeq(status, "\x00") {
 		if len(line) > statusWidth && strings.Contains(line[:2], "D") {
 			deleted = append(deleted, line[statusWidth:])
 		}

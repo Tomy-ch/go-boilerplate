@@ -21,7 +21,7 @@ func Test_findFailures(t *testing.T) {
 
 			assert.Empty(t, findFailures(evidence{
 				registered: []string{"internal/domain/user"}, exists: func(string) bool { return false },
-				gitStatus: " D internal/domain/user/user.go\n", makeHelp: "make serve\n",
+				gitStatus: " D internal/domain/user/user.go\x00", makeHelp: "make serve\n",
 			}))
 		})
 	})
@@ -42,7 +42,7 @@ func Test_findFailures(t *testing.T) {
 				"撤去後に孤立した定義: openapi/components/schemas/A.yaml（撤去対象への登録漏れ）",
 			}, findFailures(evidence{
 				registered: []string{"internal/domain/user"}, exists: func(string) bool { return true },
-				gitStatus: " D internal/domain/order/order.go\n", makeHelp: "make setup-remove-sample-api\n",
+				gitStatus: " D internal/domain/order/order.go\x00", makeHelp: "make setup-remove-sample-api\n",
 				renumbered: []renumbering{{From: "m/2", To: "m/1", SHA256: "x"}}, digest: func(string) string { return "" },
 				migrations: []string{"1_a.up.sql"},
 				dangling:   "a.go:1:usercount\n", components: []string{"openapi/components/schemas/A.yaml"},
@@ -221,7 +221,7 @@ func Test_parseDeletedPaths(t *testing.T) {
 		t.Run("ステージした削除と、していない削除を取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"a.go", "b/c.go"}, parseDeletedPaths(" D a.go\nD  b/c.go\n M m.go\n?? u.go\n"))
+			assert.Equal(t, []string{"a.go", "b/c.go"}, parseDeletedPaths(" D a.go\x00D  b/c.go\x00 M m.go\x00?? u.go\x00"))
 		})
 	})
 
@@ -231,7 +231,7 @@ func Test_parseDeletedPaths(t *testing.T) {
 		t.Run("削除でない行は拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, parseDeletedPaths("A  D.go\n M D.go\n?? D.go\nR  a.go -> D.go\n\n"))
+			assert.Empty(t, parseDeletedPaths("A  D.go\x00 M D.go\x00?? D.go\x00R  a.go -> D.go\x00\x00"))
 		})
 	})
 }

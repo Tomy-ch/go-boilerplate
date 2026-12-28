@@ -133,13 +133,13 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := renumberedTree(t)
-			writeFile(t, root, "database/migrations/000001_索引.up.sql", "changed")
+			writeFile(t, root, "database/migrations/000001_索引 追加.up.sql", "changed")
 			var incomplete *incompleteError
 
 			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
 
 			assert.Equal(t, []string{
-				"番号を詰めたファイルが無いか、中身が違います: database/migrations/000002_索引.up.sql -> database/migrations/000001_索引.up.sql",
+				"番号を詰めたファイルが無いか、中身が違います: database/migrations/000002_索引 追加.up.sql -> database/migrations/000001_索引 追加.up.sql",
 			}, incomplete.failures)
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
 			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
@@ -220,7 +220,7 @@ func Test_collect(t *testing.T) {
 			assert.Equal(t, []string{"internal/domain/user"}, got.registered)
 			assert.False(t, got.exists("internal/domain/user"))
 			assert.True(t, got.exists("internal/app.go"))
-			assert.Contains(t, got.gitStatus, " D internal/domain/user/user.go\n")
+			assert.Contains(t, got.gitStatus, " D internal/domain/user/user.go\x00")
 			assert.Contains(t, got.makeHelp, "make serve")
 			assert.Equal(t, "cmd/job.go:2:// UserCount\n", got.dangling)
 			assert.Equal(t, []string{"openapi/components/schemas/Health.yaml"}, got.components)
@@ -304,7 +304,7 @@ func Test_collect(t *testing.T) {
 
 			_, err := collect(t.Context(), root, output)
 
-			require.ErrorContains(t, err, "status --porcelain に失敗しました")
+			require.ErrorContains(t, err, "git status --porcelain -z --no-renames に失敗しました")
 		})
 
 		t.Run("git の状態を取れなければ、残留を探さずに失敗する", func(t *testing.T) {
@@ -436,7 +436,7 @@ func Test_listMigrations(t *testing.T) {
 			got, err := listMigrations(renumberedTree(t))
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"000001_索引.down.sql", "000001_索引.up.sql"}, got)
+			assert.Equal(t, []string{"000001_索引 追加.down.sql", "000001_索引 追加.up.sql"}, got)
 		})
 
 		t.Run("置き場が無ければ、空を返す", func(t *testing.T) {

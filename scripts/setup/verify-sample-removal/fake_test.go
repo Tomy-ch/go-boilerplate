@@ -64,21 +64,21 @@ func renumberedTree(t *testing.T) string {
 	t.Helper()
 
 	root := removedTree(t)
-	writeFile(t, root, migrationsDir+"/000002_索引.up.sql", "hello")
-	writeFile(t, root, migrationsDir+"/000002_索引.down.sql", "hello")
+	writeFile(t, root, migrationsDir+"/000002_索引 追加.up.sql", "hello")
+	writeFile(t, root, migrationsDir+"/000002_索引 追加.down.sql", "hello")
 	git(t, root, "add", migrationsDir)
 	git(t, root, "commit", "-q", "-m", "migration", "--", migrationsDir)
 
 	for _, direction := range []string{"up", "down"} {
 		require.NoError(t, os.Rename(
-			filepath.Join(root, migrationsDir, "000002_索引."+direction+".sql"),
-			filepath.Join(root, migrationsDir, "000001_索引."+direction+".sql"),
+			filepath.Join(root, migrationsDir, "000002_索引 追加."+direction+".sql"),
+			filepath.Join(root, migrationsDir, "000001_索引 追加."+direction+".sql"),
 		))
 	}
 
 	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"renumbered":[`+
-		`{"from":"database/migrations/000002_索引.up.sql","to":"database/migrations/000001_索引.up.sql","sha256":"`+sha256Hello+`"},`+
-		`{"from":"database/migrations/000002_索引.down.sql","to":"database/migrations/000001_索引.down.sql","sha256":"`+sha256Hello+`"}]}`)
+		`{"from":"database/migrations/000002_索引 追加.up.sql","to":"database/migrations/000001_索引 追加.up.sql","sha256":"`+sha256Hello+`"},`+
+		`{"from":"database/migrations/000002_索引 追加.down.sql","to":"database/migrations/000001_索引 追加.down.sql","sha256":"`+sha256Hello+`"}]}`)
 
 	return root
 }

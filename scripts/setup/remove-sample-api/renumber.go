@@ -28,7 +28,7 @@ var (
 	migrationDirection = []string{"up", "down"}
 )
 
-// renumbering は、番号を詰めるマイグレーションの、元と先のパスと、元の中身のハッシュ。
+// renumbering は、番号を詰めるマイグレーションの、元と先のパスと、印を落とした後の中身のハッシュ。
 type renumbering struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
