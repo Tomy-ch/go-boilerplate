@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1181,8 +1182,9 @@ func Test_repository_Update(t *testing.T) {
 				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", guest.ID(), past)
 				require.NoError(t, err)
 				expiresAt := baseTime.Add(72 * time.Hour)
+				// 作成日時は書かない列なので、行と違う値を渡して確かめる。
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{
-					OwnerID: &ownerID, ExpiresAt: expiresAt, CreatedAt: past, UpdatedAt: past,
+					OwnerID: &ownerID, ExpiresAt: expiresAt, CreatedAt: baseTime, UpdatedAt: baseTime,
 				})
 				require.NoError(t, err)
 
@@ -1234,6 +1236,27 @@ func Test_repository_Update(t *testing.T) {
 				assert.Equal(t, itemID, got.id)
 				assert.True(t, baseTime.Equal(got.addedAt))
 				assert.True(t, past.Equal(got.createdAt))
+			})
+		})
+
+		t.Run("ほかのカートの行は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				other := newGuestCart(t, "upo1")
+				require.NoError(t, repo.Create(ctx, other))
+				past := baseTime.Add(-48 * time.Hour)
+				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", other.ID(), past)
+				require.NoError(t, err)
+				before := readCart(ctx, t, drv, other.ID())
+				target := newGuestCart(t, "upo2")
+				require.NoError(t, repo.Create(ctx, target))
+				target.Touch(baseTime.Add(72*time.Hour), 0)
+
+				require.NoError(t, repo.Update(ctx, target))
+
+				assert.Equal(t, before, readCart(ctx, t, drv, other.ID()))
 			})
 		})
 
@@ -1294,6 +1317,26 @@ func Test_repository_Update(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("既にカートを持つ利用者を所有者にするとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				ownerID := mustParse(t, seedUserID)
+				require.NoError(t, repo.Create(ctx, newOwnerCart(t, ownerID)))
+				guest := newGuestCart(t, "upc")
+				require.NoError(t, repo.Create(ctx, guest))
+				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: guest.ExpiresAt()})
+				require.NoError(t, err)
+
+				err = repo.Update(ctx, owned)
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "carts_user_id_unique", pgErr.ConstraintName)
+			})
+		})
 
 		t.Run("存在しないカートはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()

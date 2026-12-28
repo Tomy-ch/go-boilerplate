@@ -110,6 +110,55 @@ func allProductsJSON(ctx context.Context, t *testing.T, db driver.DBTX) string {
 	return rows
 }
 
+func assertPublication(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, wantPublishedAt, wantDiscontinuedAt *time.Time) {
+	t.Helper()
+	var matched bool
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT published_at IS NOT DISTINCT FROM $2::timestamptz AND discontinued_at IS NOT DISTINCT FROM $3::timestamptz "+
+			"FROM products WHERE id = $1", id, wantPublishedAt, wantDiscontinuedAt).Scan(&matched))
+	assert.True(t, matched, "公開日時か廃番日時が、期待と違います")
+}
+
+func assertZeroStock(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+	var quantity int
+	var threshold *int
+	require.NoError(t, db.QueryRow(ctx, "SELECT quantity, stock_warning_threshold FROM products WHERE id = $1", id).
+		Scan(&quantity, &threshold))
+	assert.Equal(t, 0, quantity)
+	assert.Equal(t, ptr.To(0), threshold)
+}
+
+// distinctAttributes は、列の取り違えを見分けられるよう、項目ごとに違う値を持つ公開中の商品の属性を返します。
+func distinctAttributes(t *testing.T) domainproduct.Attributes {
+	t.Helper()
+	statusRef, err := domainproduct.NewStatusRef(mustParse(t, statusOutOfStock), "在庫切れ")
+	require.NoError(t, err)
+	categoryRef, err := domainproduct.NewCategoryRef(mustParse(t, categoryBooks), "書籍")
+	require.NoError(t, err)
+	amount, err := decimal.Parse("2500.75")
+	require.NoError(t, err)
+	price, err := money.NewPrice(amount)
+	require.NoError(t, err)
+	return domainproduct.Attributes{
+		Name:                  "列の確認の商品",
+		Description:           ptr.To("列の確認の説明"),
+		Price:                 price,
+		Quantity:              7,
+		StockWarningThreshold: ptr.To(3),
+		Status:                statusRef,
+		Category:              categoryRef,
+		PublishedAt:           ptr.To(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
+	}
+}
+
+// setUTC は、JSON で読む日時を UTC に揃えます。
+func setUTC(ctx context.Context, t *testing.T, db driver.DBTX) {
+	t.Helper()
+	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+	require.NoError(t, err)
+}
+
 // insertProductAt は、登録日時を明示して商品を挿入します。
 // 未公開込みの一覧は登録日時で並ぶため、DEFAULT now() 任せでは順序を検証できません。
 func insertProductAt(
@@ -1392,6 +1441,101 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
+		t.Run("渡した値を商品と画像の対応する列へ書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				setUTC(ctx, t, drv)
+				const (
+					id       = "bbbbbbbb-0000-4000-8000-000000000011"
+					firstID  = "bbbbbbbb-0000-4000-8000-000000000012"
+					secondID = "bbbbbbbb-0000-4000-8000-000000000013"
+				)
+				attrs := distinctAttributes(t)
+				attrs.Images = []domainproduct.Image{
+					domainproduct.NewImage(mustParse(t, firstID), domainproduct.ImageAttributes{ImagePath: "products/first.png", DisplaySort: 3}),
+					domainproduct.NewImage(mustParse(t, secondID), domainproduct.ImageAttributes{ImagePath: "products/second.png", DisplaySort: 7}),
+				}
+				entity, err := domainproduct.New(mustParse(t, id), attrs, testCreatedAt)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				assert.JSONEq(t, `{
+					"id": "bbbbbbbb-0000-4000-8000-000000000011",
+					"name": "列の確認の商品",
+					"description": "列の確認の説明",
+					"price": 2500.75,
+					"quantity": 7,
+					"stock_warning_threshold": 3,
+					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
+					"category_id": "b39be992-fe5a-4b4c-9f98-e695f0f5101e",
+					"published_at": "2099-06-01T02:03:04.123456+00:00",
+					"discontinued_at": null,
+					"lock_version": 1,
+					"created_at": "2025-12-31T23:59:58+00:00"
+				}`, productRowJSON(ctx, t, drv, id, "updated_at"))
+				var images string
+				var stamped bool
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT JSONB_AGG(to_jsonb(i) - '{created_at,updated_at}'::text[] ORDER BY i.display_sort)::text, "+
+						"BOOL_AND(i.created_at = NOW() AND i.updated_at = NOW()) FROM product_images AS i WHERE i.product_id = $1", id,
+				).Scan(&images, &stamped))
+				assert.JSONEq(t, `[
+					{
+						"id": "bbbbbbbb-0000-4000-8000-000000000012",
+						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
+						"image_path": "products/first.png",
+						"display_sort": 3,
+						"deleted_at": null
+					},
+					{
+						"id": "bbbbbbbb-0000-4000-8000-000000000013",
+						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
+						"image_path": "products/second.png",
+						"display_sort": 7,
+						"deleted_at": null
+					}
+				]`, images)
+				assert.True(t, stamped)
+			})
+		})
+
+		t.Run("在庫数と警告のしきい値が0なら、0のまま書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "create_zero_id")
+				attrs := distinctAttributes(t)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				entity, err := domainproduct.New(id, attrs, testCreatedAt)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				assertZeroStock(ctx, t, driver.New(ctx, testDB), id)
+			})
+		})
+
+		t.Run("廃番の商品は廃番日時を書き、公開日時はNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "create_discontinued_id")
+				attrs := distinctAttributes(t)
+				attrs.PublishedAt = nil
+				discontinuedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
+				attrs.DiscontinuedAt = &discontinuedAt
+				entity, err := domainproduct.New(id, attrs, testCreatedAt)
+				require.NoError(t, err)
+
+				require.NoError(t, repo.Create(ctx, entity))
+
+				assertPublication(ctx, t, driver.New(ctx, testDB), id, nil, &discontinuedAt)
+			})
+		})
+
 		t.Run("版と更新日時は DB の既定値になり、登録日時は渡した値になる", func(t *testing.T) {
 			t.Parallel()
 
@@ -1694,6 +1838,91 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("渡した値を対応する列へ書き、登録日時とほかの商品は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				setUTC(ctx, t, drv)
+				const (
+					id      = "bbbbbbbb-0000-4000-8000-000000000021"
+					otherID = "bbbbbbbb-0000-4000-8000-000000000022"
+				)
+				for _, productID := range []string{id, otherID} {
+					insertProduct(ctx, t, drv, productID, probeKeyword+"-COLUMNS", nil, 1999, statusInStock, categoryElectronics, nil)
+				}
+				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $1, lock_version = 4 WHERE id = ANY($2::uuid[])",
+					testCreatedAt, []string{id, otherID})
+				require.NoError(t, err)
+				otherBefore := productRowJSON(ctx, t, drv, otherID, "")
+				// 上書きを見つけられるよう、行と違う登録日時を渡す。
+				entity, err := domainproduct.Reconstruct(mustParse(t, id), distinctAttributes(t), 4, testCreatedAt.Add(time.Hour))
+				require.NoError(t, err)
+
+				version, err := repo.Update(ctx, entity)
+
+				require.NoError(t, err)
+				assert.Equal(t, 5, version)
+				assert.JSONEq(t, `{
+					"id": "bbbbbbbb-0000-4000-8000-000000000021",
+					"name": "列の確認の商品",
+					"description": "列の確認の説明",
+					"price": 2500.75,
+					"quantity": 7,
+					"stock_warning_threshold": 3,
+					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
+					"category_id": "b39be992-fe5a-4b4c-9f98-e695f0f5101e",
+					"published_at": "2099-06-01T02:03:04.123456+00:00",
+					"discontinued_at": null,
+					"lock_version": 5,
+					"created_at": "2025-12-31T23:59:58+00:00"
+				}`, productRowJSON(ctx, t, drv, id, "updated_at"))
+				assert.JSONEq(t, otherBefore, productRowJSON(ctx, t, drv, otherID, ""))
+			})
+		})
+
+		t.Run("在庫数と警告のしきい値を0にすると、0を書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := uuidtestkit.NewTestFromSalt(t, "update_zero_id")
+				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-ZERO", nil, 1999, statusInStock, categoryElectronics, nil)
+				_, err := drv.Exec(ctx, "UPDATE products SET quantity = 8, stock_warning_threshold = 5 WHERE id = $1", id)
+				require.NoError(t, err)
+				attrs := distinctAttributes(t)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				_, err = repo.Update(ctx, entity)
+
+				require.NoError(t, err)
+				assertZeroStock(ctx, t, drv, id)
+			})
+		})
+
+		t.Run("廃番にすると廃番日時を書き、公開日時をNULLにする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				id := uuidtestkit.NewTestFromSalt(t, "update_discontinued_id")
+				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-DISC", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				attrs := distinctAttributes(t)
+				attrs.PublishedAt = nil
+				discontinuedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
+				attrs.DiscontinuedAt = &discontinuedAt
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				_, err = repo.Update(ctx, entity)
+
+				require.NoError(t, err)
+				assertPublication(ctx, t, drv, id, nil, &discontinuedAt)
+			})
+		})
+
 		t.Run("画像もエンティティが保持する集合へ一致する", func(t *testing.T) {
 			t.Parallel()
 
@@ -1769,6 +1998,53 @@ func Test_repository_Update(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, got.Images(), 1)
 				assert.Equal(t, "products/kept.png", got.Images()[0].ImagePath())
+			})
+		})
+
+		t.Run("存在しない商品の更新はErrVersionConflictを返し、商品も画像も作らない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				entity := newProductWithImages(t, uuidtestkit.NewTestFromSalt(t, "update_missing_id"), []domainproduct.Image{
+					newImage(t, "update_missing_image", "products/missing.png", 1),
+				})
+
+				version, err := repo.Update(ctx, entity)
+
+				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+				assert.Equal(t, 0, version)
+				var created bool
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
+					"SELECT EXISTS (SELECT 1 FROM products WHERE id = $1) OR EXISTS (SELECT 1 FROM product_images WHERE product_id = $1)",
+					entity.ID()).Scan(&created))
+				assert.False(t, created)
+			})
+		})
+
+		t.Run("画像の表示順が衝突するとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "update_steal_display_sort_id")
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					newImage(t, "update_steal_kept", "products/kept.png", 1),
+				})))
+				attrs := distinctAttributes(t)
+				attrs.Images = []domainproduct.Image{
+					newImage(t, "update_steal_kept", "products/kept.png", 2),
+					newImage(t, "update_steal_new", "products/new.png", 1),
+				}
+				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
+				require.NoError(t, err)
+
+				version, err := repo.Update(ctx, entity)
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "product_images_product_id_display_sort_unique", pgErr.ConstraintName)
+				require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
+				assert.Equal(t, 0, version)
 			})
 		})
 
