@@ -160,12 +160,6 @@ func changeSource(ctx context.Context, db *gorm.DB, id uuid.UUID, source string)
 	return err
 }
 
-func changeGenerated(ctx context.Context, db *gorm.DB, id uuid.UUID, value string) error {
-	q := query.Use(db)
-	_, err := q.TypeSample.WithContext(ctx).Where(q.TypeSample.ID.Eq(id)).UpdateSimple(q.TypeSample.SourceUpper.Value(value))
-	return err
-}
-
 func takeKey(ctx context.Context, db *gorm.DB, scope, key string) (*model.IdempotencyKey, error) {
 	q := query.Use(db)
 	return q.IdempotencyKey.WithContext(ctx).

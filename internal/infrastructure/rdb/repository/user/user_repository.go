@@ -257,16 +257,24 @@ func (r *repository) Update(ctx context.Context, u *user.User) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	result := driver.Gorm(driver.WithQueryName(ctx, "user.update"), r.db).Exec(
-		updateUserSQL,
-		u.FirstName(), u.LastName(), u.Email(), u.Phone(), u.PrefectureID(), u.City(), u.Street(), u.Building(), u.PostalCode(),
-		u.UpdatedAt(), u.DeletedAt(), u.ID(),
-	)
-	if result.Error != nil {
-		return pgerror.NormalizeError(result.Error)
-	}
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result, err := q.User.WithContext(driver.WithQueryName(ctx, "user.update")).
+		Where(q.User.ID.Eq(u.ID()), q.User.DeletedAt.IsNull()).
+		UpdateSimple(
+			q.User.FirstName.Value(u.FirstName()),
+			q.User.LastName.Value(u.LastName()),
+			q.User.Email.Value(u.Email()),
+			q.User.Phone.Value(u.Phone()),
+			q.User.PrefectureID.Value(u.PrefectureID()),
+			q.User.City.Value(u.City()),
+			q.User.Street.Value(u.Street()),
+			daoexpr.ValueOrNull(q.User.Building, u.Building()),
+			q.User.PostalCode.Value(u.PostalCode()),
+			q.User.UpdatedAt.Value(u.UpdatedAt()),
+			daoexpr.ValueOrNull(q.User.DeletedAt, u.DeletedAt()),
+		)
 
-	return pgerror.NormalizeExecResult(result.RowsAffected, nil)
+	return pgerror.NormalizeExecResult(result.RowsAffected, err)
 }
 
 // CountByActive は、アクティブ状態に基づいてユーザーの総件数を返します。

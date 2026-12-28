@@ -3,12 +3,14 @@ package purchase
 
 import (
 	"context"
+	"slices"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -17,10 +19,16 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/gen"
+	"gorm.io/gen/field"
 	"gorm.io/gorm/clause"
 )
 
-const purchaseNotFoundMessage = "purchase not found"
+const (
+	purchaseNotFoundMessage = "purchase not found"
+
+	// 1 つの文の引数（明細の件数 × 書く列の数）は、PostgreSQL の上限の 65,535 個までです。
+	detailInsertBatchSize = 1000
+)
 
 type (
 	repository struct {
@@ -138,8 +146,18 @@ func (r *repository) UpdatePaid(ctx context.Context, p *purchase.Purchase) error
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	return pgerror.NormalizeError(driver.Gorm(driver.WithQueryName(ctx, "purchase.update_paid"), r.db).
-		Exec(updatePurchasePaidSQL, statusCode, p.PaidAt(), p.ID()).Error)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_paid")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.PaidAt, p.PaidAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // UpdateShipped は、購入の状態更新（status_id / shipped_at）を渡された tx 内で実行します。
@@ -155,8 +173,18 @@ func (r *repository) UpdateShipped(ctx context.Context, p *purchase.Purchase) er
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	return pgerror.NormalizeError(driver.Gorm(driver.WithQueryName(ctx, "purchase.update_shipped"), r.db).
-		Exec(updatePurchaseShippedSQL, statusCode, p.ShippedAt(), p.ID()).Error)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_shipped")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.ShippedAt, p.ShippedAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // UpdateDelivered は、購入の状態更新（status_id / delivered_at）を渡された tx 内で実行します。
@@ -170,8 +198,18 @@ func (r *repository) UpdateDelivered(ctx context.Context, p *purchase.Purchase) 
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	return pgerror.NormalizeError(driver.Gorm(driver.WithQueryName(ctx, "purchase.update_delivered"), r.db).
-		Exec(updatePurchaseDeliveredSQL, statusCode, p.DeliveredAt(), p.ID()).Error)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_delivered")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.DeliveredAt, p.DeliveredAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // UpdateCancelled は、購入の状態更新（status_id / canceled_at）を渡された tx 内で実行します。
@@ -185,8 +223,18 @@ func (r *repository) UpdateCancelled(ctx context.Context, p *purchase.Purchase) 
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	return pgerror.NormalizeError(driver.Gorm(driver.WithQueryName(ctx, "purchase.update_canceled"), r.db).
-		Exec(updatePurchaseCancelledSQL, statusCode, p.CanceledAt(), p.ID()).Error)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_canceled")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.CanceledAt, p.CanceledAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // FindShippable は、発送可能な購入を注文日時の古い順（同時刻は購入 ID 昇順）に、明細込みで最大 limit 件返します。
@@ -363,22 +411,27 @@ func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uui
 }
 
 func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) error {
-	q := query.Use(driver.Gorm(ctx, r.db))
-	for _, d := range p.Details() {
+	details := p.Details()
+	rows := make([]*model.PurchaseDetail, len(details))
+	for i, d := range details {
 		quantity, err := safecast.IntToInt32(d.Quantity())
 		if err != nil {
 			return xerrors.Wrap(err, "invalid purchase detail quantity")
 		}
+		rows[i] = &model.PurchaseDetail{
+			ID:         d.ID(),
+			PurchaseID: p.ID(),
+			ProductID:  d.ProductID(),
+			Quantity:   quantity,
+			UnitPrice:  d.UnitPrice().Decimal(),
+		}
+	}
 
-		err = q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_detail")).
+	q := query.Use(driver.Gorm(ctx, r.db))
+	for batch := range slices.Chunk(rows, detailInsertBatchSize) {
+		err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_details")).
 			Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
-			Create(&model.PurchaseDetail{
-				ID:         d.ID(),
-				PurchaseID: p.ID(),
-				ProductID:  d.ProductID(),
-				Quantity:   quantity,
-				UnitPrice:  d.UnitPrice().Decimal(),
-			})
+			Create(batch...)
 		if err != nil {
 			return pgerror.NormalizeError(err)
 		}

@@ -153,6 +153,14 @@ func Test_catalog_add(t *testing.T) {
 			assert.Equal(t, "Product", got.name)
 			assert.Equal(t, &column{table: got, name: "id", field: "ID", db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
 		})
+
+		t.Run("DB が値を決める列を、書けない列として覚える", func(t *testing.T) {
+			t.Parallel()
+			pkg := miniPackage(t, "numeric(3,1)", "numeric(3,1);->")
+			cat := emptyCatalog()
+			require.NoError(t, cat.add(pkg, productField(t, pkg)))
+			assert.True(t, cat.tables[productField(t, pkg)].columns["id"].readOnly)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

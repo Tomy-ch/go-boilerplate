@@ -55,6 +55,7 @@ type (
 		selected []selected
 		omitted  []*column
 		hasPart  bool
+		loose    bool // Where に、空になり得る部品の関数を展開した
 		inPart   bool
 	}
 )
@@ -250,6 +251,7 @@ func (c *checker) searchStep(call *ast.CallExpr, name string) (bool, bool) {
 		return true, true
 	case (name == "Where" || name == "Order") && call.Ellipsis.IsValid():
 		c.expand(call.Args[0])
+		c.op.loose = c.op.loose || name == "Where"
 		return true, true
 	}
 	return false, false

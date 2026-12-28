@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -676,6 +677,33 @@ func Test_repository_UpdateUnused(t *testing.T) {
 				require.NoError(t, err)
 				assert.Nil(t, got.UsedAt())
 			})
+		})
+
+		t.Run("使用済みかどうかの判定も含めて1つの文で未使用へ戻す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{db: observed, tracer: observability.NewMockInfraLayerTracer(t)}
+			errRollback := xerrors.New("rollback")
+
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				id := mustParse(t, seedBobFlatAll)
+				require.NoError(t, observedRepo.UpdateUsed(ctx, id, usedAt))
+				queries = nil
+
+				require.NoError(t, observedRepo.UpdateUnused(ctx, id))
+
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "coupon.update_unused", Status: "success"}}, queries)
+				got, err := observedRepo.LockByID(ctx, id)
+				require.NoError(t, err)
+				assert.Nil(t, got.UsedAt())
+				return errRollback
+			})
+
+			require.ErrorIs(t, err, errRollback)
 		})
 
 		t.Run("対象のクーポンの使用日時と更新日時だけを変え、ほかの使用済みのクーポンは戻さない", func(t *testing.T) {

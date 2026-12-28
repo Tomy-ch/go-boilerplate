@@ -1,9 +1,3 @@
-- name: cart.update
-  sql: updateCartSQL
-  function: repository.Update
-  owner: cart
-  purpose: 所有者とセッショントークンの片方に、必ず NULL を書く。DAO の代入は NULL を渡す形を許さない
-  test: Test_repository_Update
 - name: cart.delete_expired
   sql: deleteExpiredCartsSQL
   function: repository.DeleteExpired
