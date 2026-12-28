@@ -173,6 +173,8 @@ func (u *unit) belongs(t types.Type, paths []string) bool {
 		return u.belongs(t.Key(), paths) || u.belongs(t.Elem(), paths)
 	case interface{ Elem() types.Type }:
 		return u.belongs(t.Elem(), paths)
+	case *types.Interface:
+		return slices.ContainsFunc(slices.Collect(t.EmbeddedTypes()), func(e types.Type) bool { return u.belongs(e, paths) })
 	case *types.Tuple:
 		return slices.ContainsFunc(slices.Collect(t.Variables()),
 			func(v *types.Var) bool { return u.belongs(v.Type(), paths) })
@@ -230,6 +232,9 @@ func (c *checker) walk(n ast.Node) {
 		case *ast.AssignStmt:
 			return !c.entry(n) && !c.fixedResult(n)
 		case *ast.CallExpr:
+			if c.sampled(n) {
+				return false
+			}
 			if c.isChain(n) || c.fixedSQL(n) {
 				c.operation(n)
 				return false

@@ -7,7 +7,10 @@ import (
 	"gorm.io/gen/field"
 )
 
-const ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
+const (
+	ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
+	eqAnySQL    = "? = ANY(?)"
+)
 
 // array は、並びを要素ごとに開かず、1 つの引数として渡します。
 type array[T any] []T
@@ -18,8 +21,18 @@ func (a array[T]) Value() (driver.Value, error) {
 }
 
 // ILikeAny は、column が patterns のどれかに、大文字と小文字を区別せずに一致する条件を返します。
-// patterns は LIKE のパターンで、文字どおりに探す語は like.EscapeForLike でエスケープしてから渡します。
+// patterns は LIKE のパターンで、文字どおりに探す語は、LIKE の記号をエスケープしてから渡します。
 // patterns が空か nil のときは、どの行にも一致しません。
 func ILikeAny(column field.String, patterns []string) field.Expr {
 	return field.NewUnsafeFieldRaw(ilikeAnySQL, column.RawExpr(), array[string](patterns))
+}
+
+// EqAny は、column が values のどれかに等しい条件を返します。values は、個数によらず 1 つの引数で送ります。
+// values が空か nil のときは、どの行にも一致しません。column が NULL の行にも一致しません。
+func EqAny[T any](column interface {
+	field.Expr
+	Eq(value T) field.Expr
+}, values []T,
+) field.Expr {
+	return field.NewUnsafeFieldRaw(eqAnySQL, column.RawExpr(), array[T](values))
 }

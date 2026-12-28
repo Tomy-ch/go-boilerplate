@@ -58,7 +58,7 @@ func productRules(t *testing.T, source string) string {
 	columns, err := readSchema(schemaPath)
 	require.NoError(t, err)
 	head := productHead
-	for name, path := range map[string]string{"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field", "daoexpr.": rdbPath + exprDir} {
+	for name, path := range map[string]string{"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field", "daoexpr.": rdbPath + exprDir, "sample.": rdbPath + exprDir + sampleDir} {
 		if strings.Contains(source, name) {
 			head = strings.Replace(head, "import (", "import (\n"+strconv.Quote(path), 1)
 		}

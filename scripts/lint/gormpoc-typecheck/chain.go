@@ -125,6 +125,9 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 	switch name.Name {
 	case "Select":
 		c.notEmpty(call, name)
+		if slices.Contains(c.op.steps, distinctMethod) {
+			c.report(name.Pos(), ruleDistinct, "Distinct の後に Select がある")
+		}
 		for _, s := range c.op.selected {
 			c.op.forget(s.at)
 		}
@@ -132,6 +135,9 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 		for _, a := range call.Args {
 			c.selects(a)
 		}
+		return true
+	case distinctMethod:
+		c.distinct(call, name)
 		return true
 	case "Omit":
 		c.omits(call.Args, t)
@@ -149,6 +155,19 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 		}
 	}
 	return false
+}
+
+// distinct は、重複を除いて読む列を覚えます。
+func (c *checker) distinct(call *ast.CallExpr, name *ast.Ident) {
+	c.notEmpty(call, name)
+	if c.op.outer != nil || slices.Contains(c.op.steps, "Select") || slices.Contains(c.op.steps, distinctMethod) {
+		c.report(name.Pos(), ruleDistinct, "Distinct を、副問い合わせか、Select か Distinct の後に書いている")
+	}
+	for _, a := range call.Args {
+		if col := c.wantColumn(a); col != nil {
+			c.op.selected = append(c.op.selected, selected{at: a, table: col.table, col: col, name: col.name})
+		}
+	}
 }
 
 // omits は、Omit で外す列を覚えます。t の列だけを許します。

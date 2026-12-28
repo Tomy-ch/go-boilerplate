@@ -11,6 +11,9 @@ import (
 const (
 	scanMethod = "Scan"
 	ruleScan   = "scan"
+
+	distinctMethod = "Distinct"
+	ruleDistinct   = "distinct"
 	// maxName は、PostgreSQL が切り詰めずに使う名前の長さです。
 	maxName = 63
 )
@@ -64,8 +67,8 @@ func (c *checker) scan(dest ast.Expr) {
 		c.report(dest.Pos(), ruleScan, "受け取る先が、構造体かその並びのアドレスでない")
 		return
 	}
-	if !slices.Contains(c.op.steps, "Select") {
-		c.report(dest.Pos(), ruleScan, "Scan の前に Select が無い")
+	if !slices.Contains(c.op.steps, "Select") && !slices.Contains(c.op.steps, distinctMethod) {
+		c.report(dest.Pos(), ruleScan, "Scan の前に Select も Distinct も無い")
 	}
 	c.walk(dest)
 	if name := repeated(c.op.selected); name != "" {
