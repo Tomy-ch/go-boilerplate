@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -17,17 +18,16 @@ import (
 )
 
 const (
-	// tagListCall は、origin のタグ一覧を引く output 呼び出しの記録表記。
-	tagListCall = "git ls-remote --tags --refs origin"
-	statusCall  = "git status --porcelain"
-	// localTagCall / headCall は、手元の次の版のタグと production の先端を引く output 呼び出しの記録表記。
-	localTagCall = "git for-each-ref --format=%(objectname) %(*objectname) refs/tags/v1.2.4"
-	headCall     = "git rev-parse HEAD"
-	// fetchTagsCall は、タグを取り直す手順の記録表記。
-	fetchTagsCall = "git fetch --tags origin"
+	tagListCall      = "git ls-remote --tags --refs origin"
+	statusCall       = "git status --porcelain --untracked-files=normal"
+	localTagCall     = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
+	headCall         = "git rev-parse HEAD"
+	aheadCall        = "git branch --list --no-merged origin/production --format=%(refname) production"
+	localObjectCall  = "git rev-parse refs/tags/v1.2.4"
+	remoteObjectCall = "git ls-remote --tags --refs origin refs/tags/v1.2.4"
 	// annotateTagCall / tagPushCall / releaseCreateCall は、取り消しの効かない 3 手順の記録表記。
 	annotateTagCall   = "git tag -a v1.2.4 -F .github/release/v1.2.4.md"
-	tagPushCall       = "git push origin v1.2.4"
+	tagPushCall       = "git push --no-follow-tags origin refs/tags/v1.2.4"
 	releaseCreateCall = "gh release create v1.2.4 --title v1.2.4 --notes-file .github/release/v1.2.4.md"
 	// branchCreateCall / branchPushCall / defaultBranchCall は、ブランチ作成側の後戻りできない手順の記録表記。
 	branchCreateCall  = "git switch -c release/v1.3.0 origin/production"
@@ -97,8 +97,7 @@ func noteDir(t *testing.T) string {
 	return dir
 }
 
-// captureLog は、標準ロガーの出力先をバッファへ差し替え、その内容を読む関数を返します。
-// 出力先はプロセス共通のため、使うテストは並列化できません。
+// captureLog はプロセス共通の標準ロガーの出力先を差し替えるため、使うテストは並列化できません。
 func captureLog(t *testing.T) func() string {
 	t.Helper()
 
@@ -110,13 +109,28 @@ func captureLog(t *testing.T) func() string {
 	return buf.String
 }
 
+// isolateGit は、このテストが起動する git を、外から渡された環境変数と設定から切り離します。
+// GIT_DIR などが残ると、作業ディレクトリに関わらず、別のリポジトリを変えます。
+func isolateGit(t *testing.T) {
+	t.Helper()
+
+	names, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
+	require.NoError(t, err)
+
+	for _, name := range strings.Fields(string(names)) {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
 // staleClone は、production が 1 つ古いままの手元と、その origin のパスを返します。
-// 手元の post-checkout フックは、切り替えた時点の go.mod を .git/seen へ写します。
 // origin も一時ディレクトリに在るので、push は外へ出ません。
 func staleClone(t *testing.T) (string, string) {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	isolateGit(t)
 
 	origin, dir := newRepo(t), t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(origin, "go.mod"), []byte("old\n"), 0o600))
@@ -381,27 +395,25 @@ func Test_syncProductionSteps(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("production を、切り替えと同時に origin の最新へ揃えてからタグを取り直す", func(t *testing.T) {
+		t.Run("production を、切り替えと同時に origin の最新へ揃える", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{
-				"git fetch origin production",
 				"git switch -C production origin/production",
 				"git reset --hard origin/production",
-				"git fetch --tags origin",
 			}, commands(syncProductionSteps()))
 		})
 	})
 }
 
-func Test_tagSteps(t *testing.T) {
+func Test_tagStep(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("リリースノートを本文にタグを作ってから push する", func(t *testing.T) {
+		t.Run("リリースノートを本文に注釈付きのタグを打つ", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{annotateTagCall, tagPushCall}, commands(tagSteps("v1.2.4", notePath("v1.2.4"))))
+			assert.Equal(t, annotateTagCall, tagStep("v1.2.4", notePath("v1.2.4")).String())
 		})
 	})
 }
@@ -735,7 +747,7 @@ func Test_ensureCleanWorktree(t *testing.T) {
 			f := &fakeRunner{outputs: map[string]string{statusCall: " M main.go\n"}}
 
 			require.ErrorIs(t, ensureCleanWorktree(f.runner()), errDirtyWorktree)
-			assert.Equal(t, []string{statusCall, "git status --short"}, f.calls)
+			assert.Equal(t, []string{statusCall, "git status --short --untracked-files=normal"}, f.calls)
 		})
 
 		t.Run("状態を取得できなければ失敗する", func(t *testing.T) {
@@ -747,7 +759,55 @@ func Test_ensureCleanWorktree(t *testing.T) {
 	})
 }
 
-func Test_remainingTagSteps(t *testing.T) {
+func Test_syncProduction(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元にだけ在るコミットが無ければ、取得してから切り替える", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{}
+
+			require.NoError(t, syncProduction(f.runner()))
+			assert.Equal(t, append([]string{"git fetch origin production", aheadCall}, commands(syncProductionSteps())...), f.calls)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元の production にだけ在るコミットが在れば、切り替えずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{outputs: map[string]string{aheadCall: "refs/heads/production\n"}}
+
+			require.ErrorIs(t, syncProduction(f.runner()), errUnpublishedCommits)
+			assert.Equal(t, []string{"git fetch origin production", aheadCall}, f.calls)
+		})
+
+		t.Run("origin の production を取得できなければ、切り替えずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{failOn: "git fetch origin production"}
+
+			require.ErrorIs(t, syncProduction(f.runner()), errFakeCommand)
+			assert.Equal(t, []string{"git fetch origin production"}, f.calls)
+		})
+
+		t.Run("手元にだけ在るコミットの有無を読めなければ、切り替えずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{failOn: aheadCall}
+
+			require.ErrorIs(t, syncProduction(f.runner()), errFakeCommand)
+			assert.Equal(t, []string{"git fetch origin production", aheadCall}, f.calls)
+		})
+	})
+}
+
+func Test_ensureTag(t *testing.T) {
 	t.Parallel()
 
 	note := notePath("v1.2.4")
@@ -755,33 +815,28 @@ func Test_remainingTagSteps(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("手元に次の版のタグが無ければ、作るところから始める", func(t *testing.T) {
+		t.Run("手元に次の版のタグが無ければ打つ", func(t *testing.T) {
 			t.Parallel()
+			f := &fakeRunner{}
 
-			steps, err := remainingTagSteps((&fakeRunner{}).runner(), "v1.2.4", note)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{annotateTagCall, tagPushCall}, commands(steps))
+			require.NoError(t, ensureTag(f.runner(), "v1.2.4", note))
+			assert.Equal(t, []string{localTagCall, annotateTagCall}, f.calls)
 		})
 
-		t.Run("手元の注釈付きタグが先端を指していれば、push だけを返す", func(t *testing.T) {
+		t.Run("手元の注釈付きタグが先端を指していれば、打ち直さない", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{outputs: map[string]string{localTagCall: "tag-object head\n", headCall: "head\n"}}
 
-			steps, err := remainingTagSteps(f.runner(), "v1.2.4", note)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{tagPushCall}, commands(steps))
+			require.NoError(t, ensureTag(f.runner(), "v1.2.4", note))
+			assert.Equal(t, []string{localTagCall, headCall}, f.calls)
 		})
 
-		t.Run("手元の注釈の無いタグが先端を指していても、push だけを返す", func(t *testing.T) {
+		t.Run("手元の注釈の無いタグが先端を指していても、打ち直さない", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{outputs: map[string]string{localTagCall: "head \n", headCall: "head\n"}}
 
-			steps, err := remainingTagSteps(f.runner(), "v1.2.4", note)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{tagPushCall}, commands(steps))
+			require.NoError(t, ensureTag(f.runner(), "v1.2.4", note))
+			assert.Equal(t, []string{localTagCall, headCall}, f.calls)
 		})
 	})
 
@@ -792,25 +847,142 @@ func Test_remainingTagSteps(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{outputs: map[string]string{localTagCall: "tag-object old\n", headCall: "head\n"}}
 
-			_, err := remainingTagSteps(f.runner(), "v1.2.4", note)
-
+			err := ensureTag(f.runner(), "v1.2.4", note)
 			require.ErrorIs(t, err, errTagElsewhere)
 			require.ErrorContains(t, err, "v1.2.4")
 		})
 
-		t.Run("手元のタグを読めなければ失敗する", func(t *testing.T) {
+		t.Run("手元のタグを読めなければ、打たずに失敗する", func(t *testing.T) {
 			t.Parallel()
+			f := &fakeRunner{failOn: localTagCall}
 
-			_, err := remainingTagSteps((&fakeRunner{failOn: localTagCall}).runner(), "v1.2.4", note)
-
-			require.ErrorIs(t, err, errFakeCommand)
+			require.ErrorIs(t, ensureTag(f.runner(), "v1.2.4", note), errFakeCommand)
+			assert.NotContains(t, f.calls, annotateTagCall)
 		})
 
 		t.Run("先端を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{outputs: map[string]string{localTagCall: "tag-object head\n"}, failOn: headCall}
 
-			_, err := remainingTagSteps(f.runner(), "v1.2.4", note)
+			require.ErrorIs(t, ensureTag(f.runner(), "v1.2.4", note), errFakeCommand)
+		})
+
+		t.Run("タグを打てなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{failOn: annotateTagCall}
+
+			require.ErrorIs(t, ensureTag(f.runner(), "v1.2.4", note), errFakeCommand)
+		})
+	})
+}
+
+func Test_publishTag(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("push できれば、origin を確かめずに成功する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{}
+
+			require.NoError(t, publishTag(f.runner(), "v1.2.4"))
+			assert.Equal(t, []string{tagPushCall}, f.calls)
+		})
+
+		t.Run("push が失敗を返しても、同じタグが origin に在れば成功する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{failOn: tagPushCall, outputs: map[string]string{
+				localObjectCall: "tag-object\n", remoteObjectCall: "tag-object\trefs/tags/v1.2.4\n",
+			}}
+
+			require.NoError(t, publishTag(f.runner(), "v1.2.4"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("push に失敗し、origin に同じタグが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeRunner{failOn: tagPushCall, outputs: map[string]string{localObjectCall: "tag-object\n"}}
+
+			err := publishTag(f.runner(), "v1.2.4")
+			require.ErrorIs(t, err, errFakeCommand)
+			assert.NotContains(t, err.Error(), "公開")
+		})
+
+		t.Run("公開されたかを確かめられなければ、確かめるコマンドを案内して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			r := (&fakeRunner{}).runner()
+			errPush := xerrors.New("push failed")
+			r.run = func(step) error { return errPush }
+			r.output = func(string, ...string) (string, error) { return "", errFakeCommand }
+
+			err := publishTag(r, "v1.2.4")
+			require.ErrorIs(t, err, errPush)
+			assert.Contains(t, err.Error(), "git ls-remote --tags origin refs/tags/v1.2.4 で確かめて")
+		})
+	})
+}
+
+func Test_isPublished(t *testing.T) {
+	t.Parallel()
+
+	answer := func(remote string) *fakeRunner {
+		return &fakeRunner{outputs: map[string]string{localObjectCall: "tag-object\n", remoteObjectCall: remote}}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元と同じタグが origin に在れば真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			published, err := isPublished(answer("tag-object\trefs/tags/v1.2.4\n").runner(), "v1.2.4")
+
+			require.NoError(t, err)
+			assert.True(t, published)
+		})
+
+		t.Run("origin のタグが手元と違えば偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			published, err := isPublished(answer("other-object\trefs/tags/v1.2.4\n").runner(), "v1.2.4")
+
+			require.NoError(t, err)
+			assert.False(t, published)
+		})
+
+		t.Run("origin にタグが無ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			published, err := isPublished(answer("").runner(), "v1.2.4")
+
+			require.NoError(t, err)
+			assert.False(t, published)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元のタグを読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := isPublished((&fakeRunner{failOn: localObjectCall}).runner(), "v1.2.4")
+
+			require.ErrorIs(t, err, errFakeCommand)
+		})
+
+		t.Run("origin を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := isPublished((&fakeRunner{failOn: remoteObjectCall}).runner(), "v1.2.4")
 
 			require.ErrorIs(t, err, errFakeCommand)
 		})
@@ -831,9 +1003,9 @@ func Test_runTag(t *testing.T) {
 				statusCall,
 				tagListCall,
 				"git fetch origin production",
+				aheadCall,
 				"git switch -C production origin/production",
 				"git reset --hard origin/production",
-				fetchTagsCall,
 				localTagCall,
 				annotateTagCall,
 				tagPushCall,
@@ -851,6 +1023,46 @@ func Test_runTag(t *testing.T) {
 			seen, err := os.ReadFile(filepath.Join(dir, ".git", "seen"))
 			require.NoError(t, err)
 			assert.Equal(t, "new\n", string(seen))
+		})
+
+		t.Run("手元に、origin と違うタグや名前の似たタグが在っても、この版のタグだけを公開する", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "config", "push.followTags", "true")
+			gitIn(t, dir, "tag", "-f", "-a", "v1.2.3", "-m", "different")
+			gitIn(t, dir, "tag", "-a", "unpublished", "-m", "unpublished")
+			gitIn(t, dir, "tag", "-a", "v1.2.40", "-m", "similar")
+
+			published := gitOutputIn(t, origin, "rev-parse", "v1.2.3")
+
+			require.NoError(t, runTag(withoutPublishing(t, ""), []string{"-bump", "patch"}))
+			assert.Equal(t, "v1.2.3\nv1.2.4\n", gitOutputIn(t, origin, "tag"))
+			assert.Equal(t, published, gitOutputIn(t, origin, "rev-parse", "v1.2.3"))
+		})
+
+		t.Run("push が届いた後で失敗を返しても、この版の Release まで進む", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+
+			r := withoutPublishing(t, "")
+			host := r.run
+			ran := make([]string, 0)
+			r.run = func(s step) error {
+				ran = append(ran, s.String())
+				if err := host(s); err != nil {
+					return err
+				}
+
+				if s.String() == tagPushCall {
+					return errFakeCommand
+				}
+
+				return nil
+			}
+
+			require.NoError(t, runTag(r, []string{"-bump", "patch"}))
+			assert.Equal(t, releaseCreateCall, ran[len(ran)-1])
+			assert.Equal(t, "v1.2.3\nv1.2.4\n", gitOutputIn(t, origin, "tag"))
 		})
 
 		t.Run("push に失敗した後で走らせ直すと、同じ版の push から再開する", func(t *testing.T) {
@@ -941,7 +1153,21 @@ func Test_runTag(t *testing.T) {
 			f.outputs[statusCall] = " M main.go\n"
 
 			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), errDirtyWorktree)
-			assert.Equal(t, []string{statusCall, "git status --short"}, f.calls)
+			assert.Equal(t, []string{statusCall, "git status --short --untracked-files=normal"}, f.calls)
+		})
+
+		t.Run("手元の production にだけ在るコミットを、捨てずに止める", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "switch", "-q", "production")
+			gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "local only")
+			gitIn(t, dir, "switch", "-q", "work")
+
+			before := gitOutputIn(t, dir, "rev-parse", "production", "HEAD")
+
+			require.ErrorIs(t, runTag(withoutPublishing(t, ""), []string{"-bump", "patch"}), errUnpublishedCommits)
+			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "production", "HEAD"))
+			assert.Equal(t, "v1.2.3\n", gitOutputIn(t, origin, "tag"))
 		})
 
 		t.Run("手元の次の版のタグが別のコミットを指していれば、何も push しない", func(t *testing.T) {
@@ -1068,7 +1294,7 @@ func Test_runBranch(t *testing.T) {
 			f.outputs[statusCall] = " M main.go\n"
 
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errDirtyWorktree)
-			assert.Contains(t, f.calls, "git status --short")
+			assert.Contains(t, f.calls, "git status --short --untracked-files=normal")
 			assert.NotContains(t, f.calls, branchCreateCall)
 		})
 
