@@ -153,6 +153,59 @@ func TestEqAny(t *testing.T) {
 	})
 }
 
+func TestNotEqAll(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	refs := make([]uuid.UUID, 3)
+	for i := range refs {
+		ref, err := uuid.New()
+		require.NoError(t, err)
+		refs[i] = ref
+	}
+	matched := func(t *testing.T, values []uuid.UUID) []int64 {
+		t.Helper()
+		var got []int64
+		txm.WithinTx(func(ctx context.Context) {
+			sample.Create(ctx, t, testDB,
+				sample.Row{ID: 1, Name: "a", Ref: &refs[0]}, sample.Row{ID: 2, Name: "b", Ref: &refs[1]}, sample.Row{ID: 3, Name: "c"})
+			got = sample.Find(ctx, t, testDB, NotEqAll(sample.Ref, values))
+		})
+		return got
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値のどれとも異なる行だけを返し、NULLの行は返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []int64{1}, matched(t, refs[1:]))
+			assert.Equal(t, []int64{1, 2}, matched(t, refs[2:]))
+			assert.Empty(t, matched(t, refs))
+		})
+
+		t.Run("値が空なら、NULLの行も含めてすべての行を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []int64{1, 2, 3}, matched(t, []uuid.UUID{}))
+		})
+
+		t.Run("値がnilなら、どの行も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, matched(t, nil))
+		})
+
+		t.Run("値を1つの引数で送る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []any{array[uuid.UUID](refs)}, sample.Bind(t.Context(), t, testDB, NotEqAll(sample.Ref, refs)))
+		})
+	})
+}
+
 func TestValueOrNull(t *testing.T) {
 	t.Parallel()
 

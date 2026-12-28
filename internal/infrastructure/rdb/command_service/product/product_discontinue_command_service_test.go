@@ -2,12 +2,16 @@ package product
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
@@ -15,13 +19,12 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/product/command"
-	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,155 +36,199 @@ const (
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
 
-const insertCartItemSQL = "INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)"
+// insertBatchSize は、1 つの文で挿入する行の数です。
+const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
 
-// committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
-type committedRow struct {
-	deleteSQL string
-	id        uuid.UUID
-}
-
 // insertRecipientUser は、クーポンの受給者となる確定済みユーザーを挿入します。
 // deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
-func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, deleted bool) {
+func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
-	deletedAt := "NULL"
-	if deleted {
-		deletedAt = "NOW()"
+	row := &model.User{
+		ID: id, FirstName: "Recipient", LastName: "User", Email: "recipient-" + id.String() + "@example.com", Phone: "0000000000",
+		PrefectureID: parseID(t, seedPrefecture), City: "City", Street: "Street", PostalCode: "000-0000",
 	}
-	_, err := db.Exec(ctx,
-		"INSERT INTO users "+
-			"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code, deleted_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,"+deletedAt+")",
-		id, "Recipient", "User", "recipient-"+id.String()+"@example.com", "0000000000",
-		seedPrefecture, "City", "Street", "000-0000",
-	)
-	require.NoError(t, err)
+	if deleted {
+		row.DeletedAt = ptr.To(time.Now())
+	}
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		Create(row))
 }
 
 // insertCartWithItem は、対象商品の明細を 1 件持つカートを挿入します。owner が nil ならゲストのカートです。
 func insertCartWithItem(
-	ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID, owner *uuid.UUID,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID, owner *uuid.UUID,
 ) {
 	t.Helper()
+	insertCart(ctx, t, db, cartID, owner)
+	require.NoError(t, insertCartItem(ctx, db, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID))
+}
+
+// insertCart は、明細の無い、期限の来ていないカートを挿入します。owner が nil ならゲストのカートです。
+func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, owner *uuid.UUID) {
+	t.Helper()
+	row := &model.Cart{ID: cartID, UserID: owner, ExpiresAt: time.Now().Add(24 * time.Hour)}
 	// carts は所有者を user_id か session_token のどちらか一方だけ持つ（carts_owner_exclusive）。
-	// ゲストのカートは後者で表すため、owner が nil のときは session_token を入れる。
-	var sessionToken *string
 	if owner == nil {
-		token := "session-" + cartID.String()
-		sessionToken = &token
+		row.SessionToken = ptr.To("session-" + cartID.String())
 	}
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(row))
+}
 
-	_, err := db.Exec(ctx,
-		"INSERT INTO carts (id, user_id, session_token, expires_at) VALUES ($1,$2,$3,NOW() + INTERVAL '1 day')",
-		cartID, owner, sessionToken,
-	)
+// insertCartItem は、カートへ商品の明細を 1 件挿入します。問い合わせの途中でも呼べるよう、試験を止めずにエラーを返します。
+func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
+		Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+		Create(&model.CartItem{ID: id, CartID: cartID, ProductID: productID, Quantity: 1})
+}
+
+func parseID(t *testing.T, s string) uuid.UUID {
+	t.Helper()
+	id, err := uuid.Parse(s)
 	require.NoError(t, err)
-
-	insertCartItem(ctx, t, db, cartID, productID)
+	return id
 }
 
 // setCartExpiry は、カートの有効期限を書き換えます。
-func setCartExpiry(ctx context.Context, t *testing.T, db driver.DBTX, cartID uuid.UUID, expiresAt time.Time) {
+func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
-	_, err := db.Exec(ctx, "UPDATE carts SET expires_at = $2 WHERE id = $1", cartID, expiresAt)
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.set_cart_expiry")).
+		Where(q.Cart.ID.Eq(cartID)).
+		UpdateSimple(q.Cart.ExpiresAt.Value(expiresAt))
 	require.NoError(t, err)
-}
-
-// deleteCommittedRows は、コミット済みの検証用の行を、子から順に削除します。
-// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
-func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targets []committedRow) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	var failures error
-	for _, target := range targets {
-		_, err := db.Exec(ctx, target.deleteSQL, target.id)
-		failures = xerrors.Join(failures, err)
-	}
-	require.NoError(t, failures)
+	require.Equal(t, int64(1), result.RowsAffected)
 }
 
 // commitDiscontinuedProduct は、廃番対象となる商品をコミットし、テストの終わりに消します。
 // 呼び出し側が先に testkit.HoldSuiteSerialization を呼んでおきます。
-func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
-		deleteCommittedRows(ctx, t, db, []committedRow{{"DELETE FROM products WHERE id = $1", id}})
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		q := daoquery.Use(driver.Gorm(cleanupCtx, db))
+		_, err := q.Product.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_product")).
+			Where(q.Product.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
 	})
 	insertDiscontinuedProduct(ctx, t, db, id)
 }
 
-// commitRecipientCart は、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
-// 明細が参照する商品より先に消えるよう、commitDiscontinuedProduct の後に呼びます。
-func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, userID, cartID uuid.UUID) {
-	t.Helper()
-	t.Cleanup(func() {
-		deleteCommittedRows(ctx, t, db, []committedRow{
-			{"DELETE FROM coupons WHERE user_id = $1", userID},
-			{"DELETE FROM cart_items WHERE cart_id = $1", cartID},
-			{"DELETE FROM carts WHERE id = $1", cartID},
-			{"DELETE FROM users WHERE id = $1", userID},
-		})
-	})
-	insertRecipientUser(ctx, t, db, userID, false)
-	_, err := db.Exec(ctx,
-		"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 day')", cartID, userID)
-	require.NoError(t, err)
+// cleanupContext は、本体の期限が切れていても後片付けができるよう、期限を取り直したコンテキストを返します。
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 }
 
-// insertCartItem は、既にあるカートへ対象商品の明細を 1 件挿入します。
-func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID) {
+// commitRecipientCart は、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// 明細が参照する商品より先に消えるよう、commitDiscontinuedProduct の後に呼びます。
+func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID, cartID uuid.UUID) {
 	t.Helper()
-	_, err := db.Exec(ctx, insertCartItemSQL, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID)
-	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		q := daoquery.Use(driver.Gorm(cleanupCtx, db))
+		_, couponErr := q.Coupon.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_coupons")).
+			Where(q.Coupon.UserID.Eq(userID)).
+			Delete()
+		_, cartErr := q.Cart.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_cart")).
+			Where(q.Cart.ID.Eq(cartID)).
+			Delete()
+		_, userErr := q.User.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_user")).
+			Where(q.User.ID.Eq(userID)).
+			Delete()
+		require.NoError(t, xerrors.Join(couponErr, cartErr, userErr))
+	})
+	insertRecipientUser(ctx, t, db, userID, false)
+	insertCart(ctx, t, db, cartID, &userID)
 }
 
 func insertRecipientsWithItem(
-	ctx context.Context, t *testing.T, db driver.DBTX, productID uuid.UUID, count int,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, productID uuid.UUID, count int,
 ) []uuid.UUID {
 	t.Helper()
 	ids := make([]uuid.UUID, count)
+	users, carts, items := make([]*model.User, count), make([]*model.Cart, count), make([]*model.CartItem, count)
+	expiresAt, prefectureID := time.Now().Add(24*time.Hour), parseID(t, seedPrefecture)
 	for i := range ids {
-		id, err := uuid.New()
-		require.NoError(t, err)
-		ids[i] = id
+		userID, cartID, itemID := newID(t), newID(t), newID(t)
+		ids[i] = userID
+		users[i] = &model.User{
+			ID: userID, FirstName: "Recipient", LastName: "User", Email: "recipient-" + userID.String() + "@example.com",
+			Phone: "0000000000", PrefectureID: prefectureID, City: "City", Street: "Street", PostalCode: "000-0000",
+		}
+		carts[i] = &model.Cart{ID: cartID, UserID: &userID, ExpiresAt: expiresAt}
+		items[i] = &model.CartItem{ID: itemID, CartID: cartID, ProductID: productID, Quantity: 1}
 	}
-	_, err := db.Exec(ctx,
-		"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-			"SELECT id, 'Recipient', 'User', 'recipient-' || id || '@example.com', '0000000000', $2, 'City', 'Street', '000-0000' "+
-			"FROM unnest($1::uuid[]) AS id",
-		ids, seedPrefecture,
-	)
-	require.NoError(t, err)
-	_, err = db.Exec(ctx,
-		"INSERT INTO carts (id, user_id, expires_at) "+
-			"SELECT gen_random_uuid(), id, NOW() + INTERVAL '1 day' FROM unnest($1::uuid[]) AS id",
-		ids,
-	)
-	require.NoError(t, err)
-	_, err = db.Exec(ctx,
-		"INSERT INTO cart_items (id, cart_id, product_id, quantity) "+
-			"SELECT gen_random_uuid(), id, $2, 1 FROM carts WHERE user_id = ANY($1)",
-		ids, productID,
-	)
-	require.NoError(t, err)
+
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	// 1 つの文に書ける引数は 65,535 個までなので、分けて送る。
+	for rows := range slices.Chunk(users, insertBatchSize) {
+		require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_users")).
+			Omit(q.User.CreatedAt, q.User.UpdatedAt).
+			Create(rows...))
+	}
+	for rows := range slices.Chunk(carts, insertBatchSize) {
+		require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_carts")).
+			Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+			Create(rows...))
+	}
+	for rows := range slices.Chunk(items, insertBatchSize) {
+		require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_items")).
+			Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+			Create(rows...))
+	}
 
 	return ids
 }
 
-// insertDiscontinuedProduct は、廃番対象となる商品を挿入します。
-func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+func newID(t *testing.T) uuid.UUID {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-		id, "廃番対象-"+id.String(), nil, 100, 10, nil, seedStatusInStock, seedCategory,
-	)
+	id, err := uuid.New()
 	require.NoError(t, err)
+	return id
+}
+
+// findCouponsOf は、受給者 userIDs のクーポンを返します。
+func findCouponsOf(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userIDs ...uuid.UUID) []*model.Coupon {
+	t.Helper()
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.find_coupons")).
+		Where(daoexpr.EqAny(q.Coupon.UserID, userIDs)).
+		Find()
+	require.NoError(t, err)
+	return rows
+}
+
+// findCouponsFor は、適用範囲が categoryID のクーポンを返します。
+func findCouponsFor(ctx context.Context, t *testing.T, db driver.DatabaseDriver, categoryID uuid.UUID) []*model.Coupon {
+	t.Helper()
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.find_coupons_by_target")).
+		Where(q.Coupon.ScopeTargetID.Eq(categoryID)).
+		Find()
+	require.NoError(t, err)
+	return rows
+}
+
+// insertDiscontinuedProduct は、廃番対象となる商品を挿入します。
+func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_product")).
+		Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
+		Create(&model.Product{
+			ID: id, Name: "廃番対象-" + id.String(), Price: decimaltestkit.MustParse(t, "100"), Quantity: 10,
+			StatusID: parseID(t, seedStatusInStock), CategoryID: parseID(t, seedCategory),
+		}))
 }
 
 // withinRolledBackTx は、db の新しいトランザクションの中で fn を実行し、最後に巻き戻します。
@@ -247,38 +294,21 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	svc := &commandService{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-	countCoupons := func(ctx context.Context, t *testing.T, db driver.DBTX, categoryID uuid.UUID) int {
-		t.Helper()
-		var count int
-		row := db.QueryRow(ctx, "SELECT COUNT(*) FROM coupons WHERE scope_target_id = $1", categoryID)
-		require.NoError(t, row.Scan(&count))
-
-		return count
-	}
-
-	couponJSON := func(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) string {
-		t.Helper()
-		var row string
-		require.NoError(t, db.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", id).Scan(&row))
-
-		return row
-	}
-
 	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
 		t.Helper()
-		drv := driver.New(ctx, testDB)
-		insertDiscontinuedProduct(ctx, t, drv, productID)
-		recipients := insertRecipientsWithItem(ctx, t, drv, productID, count)
+		insertDiscontinuedProduct(ctx, t, testDB, productID)
+		recipients := insertRecipientsWithItem(ctx, t, testDB, productID, count)
 		params := newIssueParams(t, productID)
-		existing, err := uuid.New()
-		require.NoError(t, err)
-		_, err = drv.Exec(ctx,
-			"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, scope_target_id, expires_at, issued_at) "+
-				"VALUES ($1,$2,1,100,2,$3,$4,$5)",
-			existing, recipients[0], *params.Scope.TargetID(), params.ExpiresAt, params.IssuedAt,
-		)
-		require.NoError(t, err)
-		before := couponJSON(ctx, t, drv, existing)
+		existing := newID(t)
+		q := daoquery.Use(driver.Gorm(ctx, testDB))
+		require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "test.create_coupon")).
+			Omit(q.Coupon.CreatedAt, q.Coupon.UpdatedAt).
+			Create(&model.Coupon{
+				ID: existing, UserID: recipients[0], DiscountKind: 1, DiscountValue: decimaltestkit.MustParse(t, "100"),
+				ScopeKind: 2, ScopeTargetID: params.Scope.TargetID(), ExpiresAt: params.ExpiresAt, IssuedAt: params.IssuedAt,
+			}))
+		before := findCouponsOf(ctx, t, testDB, recipients...)
+		require.Len(t, before, 1)
 
 		got, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
@@ -286,17 +316,17 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		assert.Equal(t, command.IssueDiscontinuationCouponsResult{
 			AffectedCartCount: int64(count), AffectedUserCount: int64(count), IssuedCouponCount: int64(count),
 		}, got)
-		rows, err := drv.Query(ctx,
-			"SELECT user_id FROM coupons WHERE user_id = ANY($1) AND id <> $2", recipients, existing)
-		require.NoError(t, err)
-		owners, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-		require.NoError(t, err)
+		var owners []uuid.UUID
+		for _, row := range findCouponsOf(ctx, t, testDB, recipients...) {
+			if row.ID == existing {
+				assert.Equal(t, before[0], row)
+				continue
+			}
+			owners = append(owners, row.UserID)
+		}
 		assert.ElementsMatch(t, recipients, owners)
-		assert.Equal(t, before, couponJSON(ctx, t, drv, existing))
-		var visible int
-		require.NoError(t, testDB.QueryRow(ctx,
-			"SELECT COUNT(*) FROM coupons WHERE user_id = ANY($1)", recipients).Scan(&visible))
-		assert.Zero(t, visible)
+		// トランザクションを持たないコンテキストで読むので、ほかの接続から見える行だけが返る。
+		assert.Empty(t, findCouponsOf(t.Context(), t, testDB, recipients...))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -322,10 +352,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_capped_product")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				recipients := insertRecipientsWithItem(ctx, t, drv, productID, 1)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				recipients := insertRecipientsWithItem(ctx, t, testDB, productID, 1)
 				params := newIssueParams(t, productID)
 				capped, err := params.Discount.WithMaxAmount(500)
 				require.NoError(t, err)
@@ -334,10 +363,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err = svc.IssueDiscontinuationCoupons(ctx, params)
 
 				require.NoError(t, err)
-				var maxAmount *int64
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT discount_max_amount FROM coupons WHERE user_id = $1", recipients[0]).Scan(&maxAmount))
-				assert.Equal(t, capped.MaxAmount(), maxAmount)
+				issued := findCouponsOf(ctx, t, testDB, recipients...)
+				require.Len(t, issued, 1)
+				assert.Equal(t, capped.MaxAmount(), issued[0].DiscountMaxAmount)
 			})
 		})
 
@@ -351,10 +379,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				counter.Route, func(l *config.Loader) { l.DBConnection.MinConns, l.DBConnection.MaxConns = 1, 1 })
 			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 			issue := func(ctx context.Context, salt string, count int) (pgcount.Counts, []testkit.ObservedQuery) {
-				drv := driver.New(ctx, observedDB)
 				productID := uuidtestkit.NewTestFromSalt(t, salt)
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientsWithItem(ctx, t, drv, productID, count)
+				insertDiscontinuedProduct(ctx, t, observedDB, productID)
+				insertRecipientsWithItem(ctx, t, observedDB, productID, count)
 				params := newIssueParams(t, productID)
 				queries = nil
 				counter.Reset()
@@ -397,10 +424,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
 			withinRolledBackTx(t.Context(), t, observedDB, func(ctx context.Context) {
-				drv := driver.New(ctx, observedDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_product")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_cart"), productID, nil)
+				insertDiscontinuedProduct(ctx, t, observedDB, productID)
+				insertCartWithItem(ctx, t, observedDB, uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_cart"), productID, nil)
 				params := newIssueParams(t, productID)
 				queries = nil
 
@@ -418,15 +444,14 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_issue_product")
 				userA := uuidtestkit.NewTestFromSalt(t, "cs_issue_user_a")
 				userB := uuidtestkit.NewTestFromSalt(t, "cs_issue_user_b")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userA, false)
-				insertRecipientUser(ctx, t, drv, userB, false)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_issue_cart_a"), productID, &userA)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_issue_cart_b"), productID, &userB)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userA, false)
+				insertRecipientUser(ctx, t, testDB, userB, false)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_issue_cart_a"), productID, &userA)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_issue_cart_b"), productID, &userB)
 
 				params := newIssueParams(t, productID)
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
@@ -435,7 +460,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(2), got.AffectedCartCount)
 				assert.Equal(t, int64(2), got.AffectedUserCount)
 				assert.Equal(t, int64(2), got.IssuedCouponCount)
-				assert.Equal(t, 2, countCoupons(ctx, t, drv, *params.Scope.TargetID()))
+				assert.Len(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()), 2)
 			})
 		})
 
@@ -443,42 +468,26 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_shape_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "cs_shape_user")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userID, false)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_shape_cart"), productID, &userID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userID, false)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_shape_cart"), productID, &userID)
 
 				params := newIssueParams(t, productID)
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 				require.NoError(t, err)
 
-				var (
-					discountKind  int16
-					discountValue decimal.Decimal
-					scopeKind     int16
-					target        uuid.UUID
-					owner         uuid.UUID
-					expiresAt     time.Time
-					issuedAt      time.Time
-				)
-				row := drv.QueryRow(ctx,
-					"SELECT discount_kind, discount_value, scope_kind, scope_target_id, user_id, expires_at, issued_at "+
-						"FROM coupons WHERE scope_target_id = $1",
-					*params.Scope.TargetID(),
-				)
-				require.NoError(t, row.Scan(
-					&discountKind, &discountValue, &scopeKind, &target, &owner, &expiresAt, &issuedAt,
-				))
-
-				assert.Equal(t, coupon.DiscountKindRate.Code(), int(discountKind))
-				assert.Equal(t, coupon.ScopeKindCategory.Code(), int(scopeKind))
-				assert.Equal(t, *params.Scope.TargetID(), target)
-				assert.Equal(t, userID, owner)
-				assert.True(t, params.Discount.Value().Equal(discountValue))
-				assert.True(t, params.ExpiresAt.Equal(expiresAt))
-				assert.True(t, params.IssuedAt.Equal(issuedAt))
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
+				require.Len(t, issued, 1)
+				got := issued[0]
+				assert.Equal(t, coupon.DiscountKindRate.Code(), int(got.DiscountKind))
+				assert.Equal(t, coupon.ScopeKindCategory.Code(), int(got.ScopeKind))
+				assert.Equal(t, params.Scope.TargetID(), got.ScopeTargetID)
+				assert.Equal(t, userID, got.UserID)
+				assert.True(t, params.Discount.Value().Equal(got.DiscountValue))
+				assert.True(t, params.ExpiresAt.Equal(got.ExpiresAt))
+				assert.True(t, params.IssuedAt.Equal(got.IssuedAt))
 			})
 		})
 
@@ -486,10 +495,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_guest_product")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_guest_cart"), productID, nil)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_guest_cart"), productID, nil)
 
 				params := newIssueParams(t, productID)
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
@@ -498,7 +506,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(1), got.AffectedCartCount)
 				assert.Zero(t, got.AffectedUserCount)
 				assert.Zero(t, got.IssuedCouponCount)
-				assert.Equal(t, 0, countCoupons(ctx, t, drv, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 
@@ -506,12 +514,11 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_deleted_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "cs_deleted_user")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userID, true)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_deleted_cart"), productID, &userID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userID, true)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_deleted_cart"), productID, &userID)
 
 				params := newIssueParams(t, productID)
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
@@ -526,25 +533,22 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_ids_product")
 				userA := uuidtestkit.NewTestFromSalt(t, "cs_ids_user_a")
 				userB := uuidtestkit.NewTestFromSalt(t, "cs_ids_user_b")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userA, false)
-				insertRecipientUser(ctx, t, drv, userB, false)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_ids_cart_a"), productID, &userA)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_ids_cart_b"), productID, &userB)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userA, false)
+				insertRecipientUser(ctx, t, testDB, userB, false)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_ids_cart_a"), productID, &userA)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_ids_cart_b"), productID, &userB)
 
 				params := newIssueParams(t, productID)
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 				require.NoError(t, err)
 
-				var distinct int
-				row := drv.QueryRow(ctx,
-					"SELECT COUNT(DISTINCT id) FROM coupons WHERE scope_target_id = $1", *params.Scope.TargetID())
-				require.NoError(t, row.Scan(&distinct))
-				assert.Equal(t, 2, distinct)
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
+				require.Len(t, issued, 2)
+				assert.NotEqual(t, issued[0].ID, issued[1].ID)
 			})
 		})
 
@@ -552,9 +556,8 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_untouched_product")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
 
 				params := newIssueParams(t, productID)
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
@@ -570,7 +573,6 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_mixed_product")
 				active := uuidtestkit.NewTestFromSalt(t, "cs_mixed_active")
 				withdrawn := uuidtestkit.NewTestFromSalt(t, "cs_mixed_withdrawn")
@@ -578,19 +580,19 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				otherProductID := uuidtestkit.NewTestFromSalt(t, "cs_mixed_other_product")
 				otherOwner := uuidtestkit.NewTestFromSalt(t, "cs_mixed_other_owner")
 				expiredCart := uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_expired")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, active, false)
-				insertRecipientUser(ctx, t, drv, withdrawn, true)
-				insertRecipientUser(ctx, t, drv, expired, false)
-				insertDiscontinuedProduct(ctx, t, drv, otherProductID)
-				insertRecipientUser(ctx, t, drv, otherOwner, false)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_other"), otherProductID, &otherOwner)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_guest"), productID, nil)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_withdrawn"), productID, &withdrawn)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_active"), productID, &active)
-				insertCartWithItem(ctx, t, drv, expiredCart, productID, &expired)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, active, false)
+				insertRecipientUser(ctx, t, testDB, withdrawn, true)
+				insertRecipientUser(ctx, t, testDB, expired, false)
+				insertDiscontinuedProduct(ctx, t, testDB, otherProductID)
+				insertRecipientUser(ctx, t, testDB, otherOwner, false)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_other"), otherProductID, &otherOwner)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_guest"), productID, nil)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_withdrawn"), productID, &withdrawn)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_mixed_cart_active"), productID, &active)
+				insertCartWithItem(ctx, t, testDB, expiredCart, productID, &expired)
 				params := newIssueParams(t, productID)
-				setCartExpiry(ctx, t, drv, expiredCart, params.IssuedAt.Add(-time.Microsecond))
+				setCartExpiry(ctx, t, testDB, expiredCart, params.IssuedAt.Add(-time.Microsecond))
 
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
@@ -598,12 +600,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(3), got.AffectedCartCount)
 				assert.Equal(t, int64(1), got.AffectedUserCount)
 				assert.Equal(t, int64(1), got.IssuedCouponCount)
-				rows, err := drv.Query(ctx,
-					"SELECT user_id FROM coupons WHERE scope_target_id = $1", *params.Scope.TargetID())
-				require.NoError(t, err)
-				owners, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-				require.NoError(t, err)
-				assert.Equal(t, []uuid.UUID{active}, owners)
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
+				require.Len(t, issued, 1)
+				assert.Equal(t, active, issued[0].UserID)
 			})
 		})
 
@@ -611,21 +610,20 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_expired_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "cs_expired_user")
 				cartID := uuidtestkit.NewTestFromSalt(t, "cs_expired_cart")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userID, false)
-				insertCartWithItem(ctx, t, drv, cartID, productID, &userID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userID, false)
+				insertCartWithItem(ctx, t, testDB, cartID, productID, &userID)
 				params := newIssueParams(t, productID)
-				setCartExpiry(ctx, t, drv, cartID, params.IssuedAt.Add(-time.Microsecond))
+				setCartExpiry(ctx, t, testDB, cartID, params.IssuedAt.Add(-time.Microsecond))
 
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
 				require.NoError(t, err)
 				assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
-				assert.Equal(t, 0, countCoupons(ctx, t, drv, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 
@@ -633,15 +631,14 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_edge_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "cs_edge_user")
 				cartID := uuidtestkit.NewTestFromSalt(t, "cs_edge_cart")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userID, false)
-				insertCartWithItem(ctx, t, drv, cartID, productID, &userID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userID, false)
+				insertCartWithItem(ctx, t, testDB, cartID, productID, &userID)
 				params := newIssueParams(t, productID)
-				setCartExpiry(ctx, t, drv, cartID, params.IssuedAt)
+				setCartExpiry(ctx, t, testDB, cartID, params.IssuedAt)
 
 				got, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
@@ -667,7 +664,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			commitDiscontinuedProduct(ctx, t, testDB, productID)
 			commitRecipientCart(ctx, t, testDB, first, firstCart)
 			commitRecipientCart(ctx, t, testDB, late, lateCart)
-			insertCartItem(ctx, t, testDB, firstCart, productID)
+			require.NoError(t, insertCartItem(ctx, testDB, newID(t), firstCart, productID))
 			params := newIssueParams(t, productID)
 			var (
 				queries []testkit.ObservedQuery
@@ -677,7 +674,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				queries = append(queries, q)
 				if len(queries) == 1 {
 					// ここで試験を止めると接続が返らず、後片付けが終わらない。
-					_, addErr = testDB.Exec(ctx, insertCartItemSQL, lateItem, lateCart, productID)
+					addErr = insertCartItem(ctx, testDB, lateItem, lateCart, productID)
 				}
 			})
 			racing := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
@@ -729,7 +726,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			cartID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_cart")
 			commitDiscontinuedProduct(setupCtx, t, testDB, productID)
 			commitRecipientCart(setupCtx, t, testDB, userID, cartID)
-			insertCartItem(setupCtx, t, testDB, cartID, productID)
+			require.NoError(t, insertCartItem(setupCtx, testDB, newID(t), cartID, productID))
 
 			ctx, cancel := context.WithCancel(setupCtx)
 			defer cancel()
@@ -749,22 +746,18 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			assert.Equal(t, testkit.ObservedQuery{
 				Name: "coupon.list_discontinue_affected_carts", Status: "success",
 			}, queries[0])
-			var issued int
-			require.NoError(t, testDB.QueryRow(setupCtx,
-				"SELECT COUNT(*) FROM coupons WHERE user_id = $1", userID).Scan(&issued))
-			assert.Zero(t, issued)
+			assert.Empty(t, findCouponsOf(setupCtx, t, testDB, userID))
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := uuidtestkit.NewTestFromSalt(t, "cs_invalid_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "cs_invalid_user")
-				insertDiscontinuedProduct(ctx, t, drv, productID)
-				insertRecipientUser(ctx, t, drv, userID, false)
-				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_invalid_cart"), productID, &userID)
+				insertDiscontinuedProduct(ctx, t, testDB, productID)
+				insertRecipientUser(ctx, t, testDB, userID, false)
+				insertCartWithItem(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "cs_invalid_cart"), productID, &userID)
 
 				params := newIssueParams(t, productID)
 				params.ExpiresAt = params.IssuedAt
@@ -772,7 +765,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
 				require.ErrorIs(t, err, coupon.ErrInvalidExpiresAt)
-				assert.Equal(t, 0, countCoupons(ctx, t, drv, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 	})
