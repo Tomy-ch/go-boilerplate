@@ -180,10 +180,11 @@ func Test_remove(t *testing.T) {
 			var recorded snapshot
 
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
-			assert.ElementsMatch(t, []renumbering{
-				{From: migrationsDir + "/000020_b.up.sql", To: migrationsDir + "/000002_b.up.sql"},
-				{From: migrationsDir + "/000020_b.down.sql", To: migrationsDir + "/000002_b.down.sql"},
-			}, recorded.Renumbered)
+			require.Len(t, recorded.Renumbered, 2)
+			assert.Equal(t, migrationsDir+"/000020_b.down.sql", recorded.Renumbered[0].From)
+			assert.Equal(t, migrationsDir+"/000002_b.down.sql", recorded.Renumbered[0].To)
+			assert.Equal(t, migrationsDir+"/000020_b.up.sql", recorded.Renumbered[1].From)
+			assert.Equal(t, migrationsDir+"/000002_b.up.sql", recorded.Renumbered[1].To)
 			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
 		})
 

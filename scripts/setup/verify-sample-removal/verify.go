@@ -26,7 +26,8 @@ const (
 )
 
 var (
-	errSnapshot = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
+	errRenumbered = xerrors.New("撤去の記録の renumbered に、欠けた項目があります")
+	errSnapshot   = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
 
 	migrationFile = regexp.MustCompile(`^([0-9]+)_.+\.(up|down)\.sql$`)
 
@@ -55,14 +56,15 @@ type record struct {
 }
 
 type renumbering struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	SHA256 string `json:"sha256"`
 }
 
 type evidence struct {
 	registered []string
 	renumbered []renumbering
-	unchanged  func(item renumbering) bool
+	digest     func(rel string) string
 	migrations []string
 	exists     func(rel string) bool
 	gitStatus  string
@@ -76,7 +78,7 @@ func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
 		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: parseDeletedPaths(found.gitStatus)}),
-		findLostMigrations(found.renumbered, found.unchanged),
+		findLostMigrations(found.renumbered, found.digest),
 		findNumberingGaps(found.migrations),
 		findLeftoverMakeTarget(found.makeHelp),
 		findDanglingReferences(found.dangling),
@@ -93,6 +95,10 @@ func parseSnapshot(content []byte) (record, error) {
 
 	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
 		return record{}, errSnapshot
+	}
+
+	if slices.ContainsFunc(snapshot.Renumbered, func(item renumbering) bool { return item.From == "" || item.To == "" || item.SHA256 == "" }) {
+		return record{}, errRenumbered
 	}
 
 	return snapshot, nil
@@ -146,11 +152,11 @@ func expectedDeletions(found evidence) []string {
 	return expected
 }
 
-func findLostMigrations(renumbered []renumbering, unchanged func(item renumbering) bool) []string {
+func findLostMigrations(renumbered []renumbering, digest func(rel string) string) []string {
 	var failures []string
 
 	for _, item := range renumbered {
-		if !unchanged(item) {
+		if digest(item.To) != item.SHA256 {
 			failures = append(failures, "番号を詰めたファイルが無いか、中身が違います: "+item.From+" -> "+item.To)
 		}
 	}

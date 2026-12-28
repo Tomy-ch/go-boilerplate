@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -26,10 +28,11 @@ var (
 	migrationDirection = []string{"up", "down"}
 )
 
-// renumbering は、番号を詰めるマイグレーションの、元と先のパス。
+// renumbering は、番号を詰めるマイグレーションの、元と先のパスと、元の中身のハッシュ。
 type renumbering struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	SHA256 string `json:"sha256"`
 }
 
 type migration struct {
@@ -65,7 +68,13 @@ func planRenumbering(root string) ([]renumbering, error) {
 			return nil, xerrors.Wrap(errMigrationTaken, item.rel+" -> "+to)
 		}
 
-		plan = append(plan, renumbering{From: item.rel, To: to})
+		content, err := fs.ReadFile(os.DirFS(root), item.rel)
+		if err != nil {
+			return nil, xerrors.Wrap(err, item.rel+" を読めません")
+		}
+
+		sum := sha256.Sum256(content)
+		plan = append(plan, renumbering{From: item.rel, To: to, SHA256: hex.EncodeToString(sum[:])})
 	}
 
 	return plan, nil

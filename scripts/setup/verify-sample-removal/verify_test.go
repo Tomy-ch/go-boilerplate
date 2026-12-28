@@ -43,7 +43,7 @@ func Test_findFailures(t *testing.T) {
 			}, findFailures(evidence{
 				registered: []string{"internal/domain/user"}, exists: func(string) bool { return true },
 				gitStatus: " D internal/domain/order/order.go\n", makeHelp: "make setup-remove-sample-api\n",
-				renumbered: []renumbering{{From: "m/2", To: "m/1"}}, unchanged: func(renumbering) bool { return false },
+				renumbered: []renumbering{{From: "m/2", To: "m/1", SHA256: "x"}}, digest: func(string) string { return "" },
 				migrations: []string{"1_a.up.sql"},
 				dangling:   "a.go:1:usercount\n", components: []string{"openapi/components/schemas/A.yaml"},
 			}))
@@ -94,6 +94,16 @@ func Test_parseSnapshot(t *testing.T) {
 			require.ErrorIs(t, err, errSnapshot)
 		})
 
+		t.Run("番号を詰めた記録に欠けた項目があれば、照合せずに通さない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, item := range []string{`{"to":"b","sha256":"c"}`, `{"from":"a","sha256":"c"}`, `{"from":"a","to":"b"}`} {
+				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"renumbered":[` + item + `]}`))
+
+				require.ErrorIs(t, err, errRenumbered, item)
+			}
+		})
+
 		t.Run("一覧が配列でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -131,13 +141,15 @@ func Test_expectedDeletions(t *testing.T) {
 func Test_findLostMigrations(t *testing.T) {
 	t.Parallel()
 
+	moved := []renumbering{{From: "m/3", To: "m/1", SHA256: "x"}, {From: "m/4", To: "m/2", SHA256: "y"}}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("どのファイルも元と同じなら、空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, findLostMigrations([]renumbering{{From: "m/2", To: "m/1"}}, func(renumbering) bool { return true }))
+			assert.Empty(t, findLostMigrations(moved, func(rel string) string { return map[string]string{"m/1": "x", "m/2": "y"}[rel] }))
 		})
 	})
 
@@ -147,10 +159,8 @@ func Test_findLostMigrations(t *testing.T) {
 		t.Run("元と違うファイルだけを、元と先で示す", func(t *testing.T) {
 			t.Parallel()
 
-			moved := []renumbering{{From: "m/3", To: "m/1"}, {From: "m/4", To: "m/2"}}
-
 			assert.Equal(t, []string{"番号を詰めたファイルが無いか、中身が違います: m/4 -> m/2"},
-				findLostMigrations(moved, func(item renumbering) bool { return item.To == "m/1" }))
+				findLostMigrations(moved, func(string) string { return "x" }))
 		})
 	})
 }

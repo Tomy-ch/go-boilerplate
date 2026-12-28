@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -117,7 +119,8 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
-	status, err := start(ctx, root, "git", "status", "--porcelain")
+	// 既定では ASCII でないパスが書き換えて出され、記録と一致しない。
+	status, err := start(ctx, root, "git", "-c", "core.quotePath=false", "status", "--porcelain")
 	if err != nil {
 		return evidence{}, err
 	}
@@ -145,7 +148,7 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 	return evidence{
 		registered: snapshot.RegisteredPaths,
 		renumbered: snapshot.Renumbered,
-		unchanged:  func(item renumbering) bool { return isUnchanged(ctx, root, start, item) },
+		digest:     func(rel string) string { return digest(root, rel) },
 		migrations: migrations,
 		exists: func(rel string) bool {
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
@@ -173,16 +176,16 @@ func readSnapshot(root string) (record, error) {
 	return parseSnapshot(content)
 }
 
-// isUnchanged は、番号を詰めたファイルの中身が、撤去の前の commit に在る元のファイルと同じかを返す。
-func isUnchanged(ctx context.Context, root string, start command, item renumbering) bool {
-	original, err := start(ctx, root, "git", "rev-parse", "--verify", "HEAD:"+item.From)
+// digest は、rel の中身の SHA-256 を返す。読めなければ空文字を返す。
+func digest(root, rel string) string {
+	content, err := fs.ReadFile(os.DirFS(root), rel)
 	if err != nil {
-		return false
+		return ""
 	}
 
-	current, err := start(ctx, root, "git", "hash-object", "--", item.To)
+	sum := sha256.Sum256(content)
 
-	return err == nil && current == original
+	return hex.EncodeToString(sum[:])
 }
 
 // listMigrations は、マイグレーションの置き場に在る名前を返す。置き場が無ければ空を返す。

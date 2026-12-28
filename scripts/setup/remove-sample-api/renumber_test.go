@@ -13,6 +13,9 @@ import (
 
 const sampleMigration = migrationsDir + "/000004_create_users"
 
+// sha256Hello は、文字列 hello の SHA-256。
+const sha256Hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
 // migrationTree は、names の up と down を 1 つずつ持つ木を返す。中身は元のパスと同じ文字列。
 func migrationTree(t *testing.T, names ...string) string {
 	t.Helper()
@@ -65,6 +68,22 @@ func Test_planRenumbering(t *testing.T) {
 			}, moves)
 		})
 
+		t.Run("動かすファイルの、いまの中身のハッシュを載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{
+				migrationsDir + "/000002_a.up.sql":   "hello",
+				migrationsDir + "/000002_a.down.sql": "hello",
+			})
+
+			got, err := planRenumbering(root)
+
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, sha256Hello, got[0].SHA256)
+			assert.Equal(t, sha256Hello, got[1].SHA256)
+		})
+
 		t.Run("既に続いた番号なら、何も動かさない", func(t *testing.T) {
 			t.Parallel()
 
@@ -92,6 +111,21 @@ func Test_planRenumbering(t *testing.T) {
 			_, err := planRenumbering(newTree(t, map[string]string{migrationsDir + "/a.up.sql": ""}))
 
 			require.ErrorIs(t, err, errMigrationName)
+		})
+
+		t.Run("動かすファイルを読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := migrationTree(t, "000002_a")
+			require.NoError(t, os.Chmod(filepath.Join(root, migrationsDir, "000002_a.up.sql"), 0o000))
+
+			_, err := planRenumbering(root)
+
+			require.ErrorIs(t, err, os.ErrPermission)
 		})
 
 		t.Run("詰めた名前が撤去するファイルと同じなら失敗する", func(t *testing.T) {
