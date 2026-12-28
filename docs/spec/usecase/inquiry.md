@@ -223,6 +223,7 @@ output:
     - realtime.TicketIssuer.Issue
   errors:
     - ErrNotFound → 404
+    - UserID がゼロ値なら ErrUserIDZero → 401（問い合わせと利用者を確かめた後に判定する。ticket を発行しない）
 
 - method: ListInquiries
   tx_required: false
@@ -298,6 +299,7 @@ output:
     - realtime.TicketIssuer.Issue
   errors:
     - authn が nil なら ErrUnauthenticated → 401
+    - 内部ユーザーが未解決なら ErrUserIDUnresolved → 401
     - ErrPermissionDenied → 403
 ```
 
