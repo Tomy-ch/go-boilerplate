@@ -105,7 +105,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 - ガード実装: `internal/observability/httpclient/egress_guard.go`（`guardedDialControl`・`reservedPrefixes`・`cgnatPrefix`・`allowPrivateNetworkFromContext`）。
 - トランスポート構築: `NewHTTPClientTransport`が`guardedDialControl`をベーストランスポートに組み込み`otelhttp`でラップする。
 - 外向きダウンストリームで`AllowPrivateNetwork = false`を設定するコンシューマー: `internal/infrastructure/publisher/http_publisher.go`（`NewDownstreamProfile`）。
-- 試行ごとに`AllowPrivateNetwork`コンテキストフラグを伝播するレジリエンス基盤: `internal/infrastructure/httpclient/client.go`（`attempt`）。
+- 試行ごとに`AllowPrivateNetwork`コンテキストフラグを伝播するレジリエンス基盤: `internal/infrastructure/httpclient/attempt.go`（`attempt`）。
 - 拒否した宛先の再試行の判定: `internal/infrastructure/httpclient/retry.go`の`RetryableOutcome`。HTTPで配送するoutboxの行については`internal/infrastructure/publisher/classify.go`。
 - 関連: [ADR-0024](0024-outbound-http-resilience.ja.md)（このトランスポートをホストするレジリエンス基盤）。
 - source: `internal/observability/httpclient/egress_guard.go`；`internal/infrastructure/httpclient/README.md`（§ "Design Policy"・セキュリティデフォルト）。
