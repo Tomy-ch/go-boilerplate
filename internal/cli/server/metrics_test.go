@@ -2,12 +2,11 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -22,8 +22,48 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// metricsBlockPathSeq は、補助サーバーが公開する DefaultServeMux への二重登録 panic を避けるため、一意な登録パスを払い出します。
-var metricsBlockPathSeq atomic.Int64
+func requireStatus(t *testing.T, want int, handler http.Handler, target string) {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+
+	require.Equal(t, want, rec.Code)
+}
+
+func requirePattern(t *testing.T, want, target string) {
+	t.Helper()
+
+	_, pattern := pprofMux().Handler(httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+
+	require.Equal(t, want, pattern)
+}
+
+func getStatus(t *testing.T, addr, path string) int {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+path, nil)
+	require.NoError(t, err)
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+
+	return res.StatusCode
+}
+
+func handleOnDefaultMux(t *testing.T) string {
+	t.Helper()
+
+	id, err := uuid.New()
+	require.NoError(t, err)
+	path := "/__metrics_default_mux__/" + id.String()
+	http.HandleFunc(path, func(http.ResponseWriter, *http.Request) {})
+	requireStatus(t, http.StatusOK, http.DefaultServeMux, path)
+
+	return path
+}
 
 func Test_metricsServer(t *testing.T) {
 	t.Parallel()
@@ -40,11 +80,78 @@ func Test_metricsServer(t *testing.T) {
 			srv := metricsServer(mtcCfg)
 			require.NotNil(t, srv)
 			assert.Equal(t, mtcCfg.Host()+":"+strconv.Itoa(mtcCfg.Port()), srv.Addr)
-			assert.Equal(t, http.DefaultServeMux, srv.Handler)
 			assert.Equal(t, readHeaderTimeout, srv.ReadHeaderTimeout)
 			assert.Equal(t, readTimeout, srv.ReadTimeout)
 			assert.Equal(t, writeTimeout, srv.WriteTimeout)
 			assert.Equal(t, idleTimeout, srv.IdleTimeout)
+		})
+
+		t.Run("pprof が答える", func(t *testing.T) {
+			t.Parallel()
+			requireStatus(t, http.StatusOK, metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler, "/debug/pprof/")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("既定の mux に足した口は見えない", func(t *testing.T) {
+			t.Parallel()
+
+			path := handleOnDefaultMux(t)
+
+			requireStatus(t, http.StatusNotFound, metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler, path)
+		})
+	})
+}
+
+func Test_pprofMux(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧が答える", func(t *testing.T) {
+			t.Parallel()
+			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/")
+		})
+
+		t.Run("名前付きのプロファイルが答える", func(t *testing.T) {
+			t.Parallel()
+			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/heap")
+		})
+
+		t.Run("cmdline が答える", func(t *testing.T) {
+			t.Parallel()
+			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/cmdline")
+		})
+
+		t.Run("profile が登録されている", func(t *testing.T) {
+			t.Parallel()
+			requirePattern(t, "GET /debug/pprof/profile", "/debug/pprof/profile")
+		})
+
+		t.Run("symbol が答える", func(t *testing.T) {
+			t.Parallel()
+			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/symbol")
+		})
+
+		t.Run("trace が登録されている", func(t *testing.T) {
+			t.Parallel()
+			requirePattern(t, "GET /debug/pprof/trace", "/debug/pprof/trace")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("POST は断る", func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			pprofMux().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/debug/pprof/symbol", nil))
+
+			require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 		})
 	})
 }
@@ -106,6 +213,29 @@ func TestNewMetricsServer(t *testing.T) {
 			})
 		})
 
+		t.Run("起動すると pprof だけに答え、停止すると待ち受けを閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			host := config.NewMetricsConfig(config.MockConfigForTest(t)).Host()
+			port := reservePort(t, host)
+			addr := net.JoinHostPort(host, strconv.Itoa(port))
+			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
+
+			onDefaultMux := handleOnDefaultMux(t)
+			start, end := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
+			t.Cleanup(func() { end(context.Background()) })
+			start()
+			requireListening(t, addr)
+
+			assert.Equal(t, http.StatusOK, getStatus(t, addr, "/debug/pprof/"))
+			assert.Equal(t, http.StatusNotFound, getStatus(t, addr, onDefaultMux))
+
+			end(t.Context())
+
+			_, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+			require.Error(t, err)
+		})
+
 		t.Run("起動していないサーバーへの停止でもpanicしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -116,6 +246,14 @@ func TestNewMetricsServer(t *testing.T) {
 
 			assert.NotPanics(t, func() { end(context.Background()) })
 		})
+	})
+}
+
+func Test_startAndStop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("処理中のリクエストを待たずに接続を閉じ、本体の停止に猶予を残す", func(t *testing.T) {
 			t.Parallel()
@@ -123,20 +261,20 @@ func TestNewMetricsServer(t *testing.T) {
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
 
-			blockPath := fmt.Sprintf("/__metrics_stop_block__%d", metricsBlockPathSeq.Add(1))
-			http.HandleFunc(blockPath, blockingHandler(entered, release))
-
 			port := reservePort(t, config.NewMetricsConfig(config.MockConfigForTest(t)).Host())
 			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
 
-			start, stopMetrics := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
+			srv := metricsServer(mtcCfg)
+			srv.Handler = blockingHandler(entered, release)
+
+			start, stopMetrics := startAndStop(srv, logging.NewTestLogger(t))
 			start()
 			t.Cleanup(func() { stopMetrics(context.Background()) })
 			// 停止がハンドラを待つ実装に戻っても後始末が止まらないよう、停止より先に解放する。
 			t.Cleanup(func() { close(release) })
 
 			addr := net.JoinHostPort(mtcCfg.Host(), strconv.Itoa(port))
-			clientErr := requestInFlight(t, addr, blockPath, entered)
+			clientErr := requestInFlight(t, addr, entered)
 
 			ctx, signal := context.WithCancel(t.Context())
 			stopped := false
@@ -214,9 +352,7 @@ func reservePort(t *testing.T, host string) int {
 	return port
 }
 
-// requestInFlight は、addr の待ち受けを待ってから path へリクエストを送り、ハンドラへの進入を待ちます。
-// 戻り値は、そのリクエストの結果を 1 回だけ受け取る channel です。
-func requestInFlight(t *testing.T, addr, path string, entered <-chan struct{}) <-chan error {
+func requireListening(t *testing.T, addr string) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
@@ -227,8 +363,16 @@ func requestInFlight(t *testing.T, addr, path string, entered <-chan struct{}) <
 
 		return conn.Close() == nil
 	}, 10*time.Second, 5*time.Millisecond)
+}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+// requestInFlight は、addr の待ち受けを待ってからリクエストを送り、ハンドラへの進入を待ちます。
+// 戻り値は、そのリクエストの結果を 1 回だけ受け取る channel です。
+func requestInFlight(t *testing.T, addr string, entered <-chan struct{}) <-chan error {
+	t.Helper()
+
+	requireListening(t, addr)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr, nil)
 	require.NoError(t, err)
 
 	result := make(chan error, 1)
