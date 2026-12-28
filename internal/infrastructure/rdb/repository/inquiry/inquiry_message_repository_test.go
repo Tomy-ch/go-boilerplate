@@ -85,8 +85,8 @@ func Test_repository_CreateMessage(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 0)
 				operator := takeSeedUser(ctx, t, testDB, 1)
+				i := createInquiry(ctx, t, repo, testDB, 0)
 				m := newMessageWithBody(t, domaininquiry.AuthorKindOperator, operator, 7, "7 通目の\n「本文」")
 
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))

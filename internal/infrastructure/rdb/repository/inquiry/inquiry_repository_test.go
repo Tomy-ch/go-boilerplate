@@ -26,7 +26,7 @@ import (
 //
 // seed の SQL から ID を書き写すと、その利用者が実際に投入されているかは環境によって変わり、
 // 外部キー違反で落ちます。並び順で取ることで、どの環境でも実在する利用者だけを使います。
-// 問い合わせは利用者ごとに 1 件しか持てないため、並行するケースには別の index を渡します。
+// 選んだ人が問い合わせに出てくると、次からは数えません。2 人以上を使うときは、書き込む前に選びます。
 func takeSeedUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, index int) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -102,8 +102,8 @@ func createTiedInquiries(ctx context.Context, t *testing.T, repo *repository, te
 	clearInquiries(ctx, t, testDB)
 	tiedAt := time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)
 	ids := make([]uuid.UUID, 0, 5)
-	for index, at := range []time.Time{tiedAt.Add(time.Microsecond), tiedAt, tiedAt, tiedAt, tiedAt.Add(-time.Microsecond)} {
-		i := createInquiry(ctx, t, repo, testDB, index)
+	for _, at := range []time.Time{tiedAt.Add(time.Microsecond), tiedAt, tiedAt, tiedAt, tiedAt.Add(-time.Microsecond)} {
+		i := createInquiry(ctx, t, repo, testDB, 0)
 		updateUpdatedAt(ctx, t, repo, i, at)
 		ids = append(ids, i.ID())
 	}
