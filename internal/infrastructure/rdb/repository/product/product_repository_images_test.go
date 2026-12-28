@@ -376,12 +376,14 @@ func Test_repository_syncImages(t *testing.T) {
 				assert.JSONEq(t, before[past.ID()], after[past.ID()])
 				assert.JSONEq(t, before[other.ID()], after[other.ID()])
 
-				var sameTime, createdKept bool
+				var sameTime, restKept bool
 				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT deleted_at = NOW() AND updated_at = NOW(), created_at = $2 FROM product_images WHERE id = $1",
-					removed.ID(), testCreatedAt).Scan(&sameTime, &createdKept))
+					"SELECT deleted_at = NOW() AND updated_at = NOW(), "+
+						"created_at = $2 AND product_id = $3 AND image_path = 'products/removed.png' AND display_sort = 2 "+
+						"FROM product_images WHERE id = $1",
+					removed.ID(), testCreatedAt, id).Scan(&sameTime, &restKept))
 				assert.True(t, sameTime)
-				assert.True(t, createdKept)
+				assert.True(t, restKept)
 			})
 		})
 
@@ -630,29 +632,35 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 			})
 		})
 
-		t.Run("残す画像が無い場合、その商品の画像だけをすべて論理削除する", func(t *testing.T) {
+		t.Run("残す画像が無い場合、その商品の生存している画像だけをすべて論理削除する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				id := uuidtestkit.NewTestFromSalt(t, "remove_all_images_target")
 				otherID := uuidtestkit.NewTestFromSalt(t, "remove_all_images_other")
+				live := newImage(t, "remove_all_images_1", "products/a.png", 1)
+				past := newImage(t, "remove_all_images_2", "products/b.png", 2)
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{
-					newImage(t, "remove_all_images_1", "products/a.png", 1),
-					newImage(t, "remove_all_images_2", "products/b.png", 2),
+					live, past,
 				})))
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, otherID, []domainproduct.Image{
 					newImage(t, "remove_all_images_other_image", "products/other.png", 1),
 				})))
 
+				drv := driver.New(ctx, testDB)
+				_, err := drv.Exec(ctx, "UPDATE product_images SET deleted_at = $1, updated_at = $1 WHERE id = $2", testCreatedAt, past.ID())
+				require.NoError(t, err)
+				before := imageRowsJSON(ctx, t, drv, id, otherID)
+
 				require.NoError(t, repo.removeImagesExcept(ctx, id, nil))
 
-				drv := driver.New(ctx, testDB)
-				live, deleted := countProductImages(ctx, t, drv, id)
-				assert.Equal(t, 0, live)
-				assert.Equal(t, 2, deleted)
-				live, deleted = countProductImages(ctx, t, drv, otherID)
-				assert.Equal(t, 1, live)
-				assert.Equal(t, 0, deleted)
+				liveCount, deletedCount := countProductImages(ctx, t, drv, id)
+				assert.Equal(t, 0, liveCount)
+				assert.Equal(t, 2, deletedCount)
+				liveCount, deletedCount = countProductImages(ctx, t, drv, otherID)
+				assert.Equal(t, 1, liveCount)
+				assert.Equal(t, 0, deletedCount)
+				assert.JSONEq(t, before[past.ID()], imageRowsJSON(ctx, t, drv, id)[past.ID()])
 			})
 		})
 	})

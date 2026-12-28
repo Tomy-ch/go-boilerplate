@@ -8,7 +8,7 @@
   sql: lockProductsByIDsSQL
   function: repository.LockByIDs
   owner: product
-  purpose: 件数に上限の無い ID の一覧を、配列 1 つで送る。DAO は ID ごとに引数を使い、65,535 個で失敗する
+  purpose: 件数に上限の無い ID の一覧を、配列 1 つで送る。DAO は ID ごとに引数を使い、65,535 個を超えると失敗する
   test: Test_repository_LockByIDs
 - name: product.update
   sql: updateProductSQL

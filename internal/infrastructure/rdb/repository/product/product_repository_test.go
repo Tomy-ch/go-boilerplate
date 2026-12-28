@@ -79,7 +79,7 @@ func seededProductID(ctx context.Context, t *testing.T, db driver.DBTX) uuid.UUI
 	return id
 }
 
-// rowLockedTables は、この tx が行のロックを取った表の名前を返します。
+// rowLockedTables は、この tx が行をロックする文（SELECT ... FOR UPDATE など）で読んだ表の名前を返します。
 func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string {
 	t.Helper()
 	var tables []string
@@ -1101,6 +1101,18 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.FindPublishedByID(ctx, uuidtestkit.NewTestFromSalt(t, "canceled"))
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
 		t.Run("未存在のIDはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1479,6 +1491,18 @@ func Test_repository_FindByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.FindByID(ctx, uuidtestkit.NewTestFromSalt(t, "canceled"))
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
 		t.Run("未存在のIDはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1513,6 +1537,8 @@ func Test_repository_Update(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				insertProduct(ctx, t, drv, updatedID, probeKeyword+"-UPD", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				_, err := drv.Exec(ctx, "UPDATE products SET updated_at = $1 WHERE id = $2", testCreatedAt, updatedID)
+				require.NoError(t, err)
 
 				entity, err := repo.FindByID(ctx, mustParse(t, updatedID))
 				require.NoError(t, err)
@@ -1554,6 +1580,9 @@ func Test_repository_Update(t *testing.T) {
 				require.NotNil(t, got.PublishedAt())
 				assert.True(t, publishedAt.Equal(*got.PublishedAt()))
 				assert.Equal(t, 2, got.Version())
+				var updatedNow bool
+				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", updatedID).Scan(&updatedNow))
+				assert.True(t, updatedNow)
 			})
 		})
 
@@ -1858,6 +1887,18 @@ func Test_repository_LockByID(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := repo.LockByID(ctx, uuidtestkit.NewTestFromSalt(t, "canceled"))
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
 		t.Run("未存在のIDはNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1873,10 +1914,10 @@ func Test_repository_LockByID(t *testing.T) {
 // assertBatchProductFetchContract は、ID 集合でまとめて取得するメソッドが共通して満たす契約を検証します。
 // LockByIDs と FindByIDs は行を排他ロックするかどうかだけが異なり、返す内容の契約は同一のため、
 // 表明を 1 箇所へ集めて片方だけが緩む状態を作らないようにします。
-// ロックの有無そのものは、この契約では表現できないため各メソッド側のテストが担います。
+// lockedTables は、fetch が行をロックするときに現れるべき表の名前です。
 func assertBatchProductFetchContract(
 	t *testing.T, testDB driver.DatabaseDriver, txm testkit.TransactionRunner,
-	idPrefix, nameTag string, fetch batchProductFetch,
+	idPrefix, nameTag string, lockedTables []string, fetch batchProductFetch,
 ) {
 	t.Helper()
 
@@ -1904,6 +1945,18 @@ func assertBatchProductFetchContract(
 				assert.Nil(t, got[0].PublishedAt())
 				assert.Equal(t, "在庫あり", got[0].Status().Name())
 				assert.Equal(t, "電子機器", got[0].Category().Name())
+			})
+		})
+
+		t.Run("行をロックする表は、メソッドごとに決めた表だけになる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+
+				_, err := fetch(ctx, []uuid.UUID{seededProductID(ctx, t, drv)})
+				require.NoError(t, err)
+				assert.Equal(t, lockedTables, rowLockedTables(ctx, t, drv))
 			})
 		})
 
@@ -2000,33 +2053,8 @@ func Test_repository_LockByIDs(t *testing.T) {
 
 	assertBatchProductFetchContract(
 		t, testDB, testkit.NewTestTransactionRunner(t),
-		"cccccccc-0000-4000-8001-", "LOCKS", repo.LockByIDs,
+		"cccccccc-0000-4000-8001-", "LOCKS", []string{"products"}, repo.LockByIDs,
 	)
-}
-
-func Test_repository_LockByIDs_rowLock(t *testing.T) {
-	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	txm := testkit.NewTestTransactionRunner(t)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("商品の行だけをロックし、状態とカテゴリの行はロックしない", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				id := seededProductID(ctx, t, drv)
-
-				_, err := repo.LockByIDs(ctx, []uuid.UUID{id})
-				require.NoError(t, err)
-				assert.Equal(t, []string{"products"}, rowLockedTables(ctx, t, drv))
-			})
-		})
-	})
 }
 
 func Test_repository_UpdateStock(t *testing.T) {
@@ -2070,7 +2098,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 			})
 		})
 
-		t.Run("在庫以外の列は更新されない", func(t *testing.T) {
+		t.Run("在庫・版・更新日時だけを更新し、ほかの列は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -2088,11 +2116,18 @@ func Test_repository_UpdateStock(t *testing.T) {
 					ptr.To(base),
 				)
 
+				_, err := drv.Exec(ctx, "UPDATE products SET updated_at = $1 WHERE id = $2", testCreatedAt, untouchedID)
+				require.NoError(t, err)
+
 				entity, err := repo.LockByID(ctx, mustParse(t, untouchedID))
 				require.NoError(t, err)
 				require.NoError(t, entity.AdjustStock(1))
 				_, err = repo.UpdateStock(ctx, entity)
 				require.NoError(t, err)
+
+				var updatedNow bool
+				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", untouchedID).Scan(&updatedNow))
+				assert.True(t, updatedNow)
 
 				got, err := repo.FindByID(ctx, mustParse(t, untouchedID))
 				require.NoError(t, err)
@@ -2532,7 +2567,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			assert.Nil(t, actual)
 		})
 
-		t.Run("limitが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
+		t.Run("limitが負数の場合、SQLを送らずにErrInternalを返し、同じtxを続けられる", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -2540,6 +2575,9 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 
 				assert.Nil(t, got)
 				require.ErrorIs(t, err, apperror.ErrInternal)
+
+				_, err = driver.New(ctx, testDB).Exec(ctx, "SELECT 1")
+				require.NoError(t, err)
 			})
 		})
 
@@ -2584,10 +2622,10 @@ func Test_repository_FindByIDs(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	// ロックを取らないことは、Test_findByIDsDoesNotWaitForRowLocks が検証する。
+	// 他の tx のロックを待たないことは、Test_findByIDsDoesNotWaitForRowLocks が検証する。
 	assertBatchProductFetchContract(
 		t, testDB, testkit.NewTestTransactionRunner(t),
-		"cccccccc-0000-4000-8002-", "FINDS", repo.FindByIDs,
+		"cccccccc-0000-4000-8002-", "FINDS", []string{}, repo.FindByIDs,
 	)
 }
 
