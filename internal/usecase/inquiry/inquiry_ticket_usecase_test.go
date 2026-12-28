@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	domainuser "go-boilerplate/internal/domain/user"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
+	"go-boilerplate/internal/usecase/boundary/authz"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/uuid"
@@ -43,7 +44,7 @@ func Test_usecase_IssueStreamTicket(t *testing.T) {
 				d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(i, nil),
 				d.userRepo.EXPECT().FindByID(gomock.Any(), userID).Return(&domainuser.User{}, nil),
 			)
-			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(4), true, nil)
+			d.sequences.EXPECT().Current(gomock.Any(), rt.StreamID(i.ID().String())).Return(rt.Sequence(4), true, nil)
 			d.tickets.EXPECT().Issue(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, in ucrealtime.IssueTicketInput) (ucrealtime.TicketView, error) {
 					captured = in
@@ -54,11 +55,10 @@ func Test_usecase_IssueStreamTicket(t *testing.T) {
 			view, err := u.IssueStreamTicket(context.Background(), IssueStreamTicketParams{UserID: userID})
 
 			require.NoError(t, err)
-			assert.Equal(t, "raw-ticket", view.Ticket)
-			assert.Equal(t, i.ID().String(), view.StreamID)
+			assert.Equal(t, TicketView{Ticket: "raw-ticket", StreamID: i.ID().String(), ExpiresAt: baseTime}, view)
 			assert.Equal(t, userID.String(), captured.Subject)
 			assert.Equal(t, rt.StreamID(i.ID().String()), captured.Destination)
-			assert.Equal(t, conversationScope, captured.Scope)
+			assert.Equal(t, "inquiry:read", captured.Scope)
 			assert.Equal(t, rt.Sequence(4), captured.InitialCursor)
 		})
 	})
@@ -121,7 +121,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 			require.NoError(t, err)
 
 			var captured ucrealtime.IssueTicketInput
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, gomock.Any()).Return(nil)
 			d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(11), true, nil)
 			d.tickets.EXPECT().Issue(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, in ucrealtime.IssueTicketInput) (ucrealtime.TicketView, error) {
@@ -133,9 +133,10 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 			view, err := u.IssueFeedTicket(context.Background(), authn)
 
 			require.NoError(t, err)
-			assert.Equal(t, feedStreamID.String(), view.StreamID)
+			assert.Equal(t, TicketView{Ticket: "raw-feed-ticket", StreamID: feedStreamID.String(), ExpiresAt: baseTime}, view)
+			assert.Equal(t, feedStreamID, captured.Destination)
 			assert.Equal(t, userID.String(), captured.Subject)
-			assert.Equal(t, feedScope, captured.Scope)
+			assert.Equal(t, "inquiry-feed:read", captured.Scope)
 			assert.Equal(t, rt.Sequence(11), captured.InitialCursor)
 		})
 	})
@@ -146,11 +147,12 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 		t.Run("管理者でなければ発行しない", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
+			authn := newTestAuthn(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, gomock.Any()).
 				Return(apperror.ErrPermissionDenied)
 
-			_, err := u.IssueFeedTicket(context.Background(), newTestAuthn(t))
+			_, err := u.IssueFeedTicket(context.Background(), authn)
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
@@ -158,10 +160,11 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 		t.Run("認可が通っても、内部ユーザーIDが未解決なら発行しない", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
+			authn := newTestAuthn(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, gomock.Any()).Return(nil)
 
-			_, err := u.IssueFeedTicket(context.Background(), newTestAuthn(t))
+			_, err := u.IssueFeedTicket(context.Background(), authn)
 
 			require.ErrorIs(t, err, authbd.ErrUserIDUnresolved)
 		})

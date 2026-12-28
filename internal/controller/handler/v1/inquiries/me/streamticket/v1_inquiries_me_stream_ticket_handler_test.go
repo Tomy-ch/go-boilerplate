@@ -100,7 +100,20 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 				context.Background(), gen.PostInquiriesMeStreamTicketRequestObject{},
 			)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
+		})
+
+		t.Run("内部ユーザーIDが未解決ならユースケースを呼ばない", func(t *testing.T) {
+			t.Parallel()
+			s := &server{uc: mock_inquiryuc.NewMockUsecase(gomock.NewController(t))}
+			authn, err := auth.New("user-john-doe", "issuer", nil, nil)
+			require.NoError(t, err)
+			ctx := ctxhelper.WithAuthn(context.Background())
+			require.True(t, ctxhelper.SetAuthn(ctx, *authn))
+
+			_, err = s.PostInquiriesMeStreamTicket(ctx, gen.PostInquiriesMeStreamTicketRequestObject{})
+
+			require.ErrorIs(t, err, auth.ErrUserIDUnresolved)
 		})
 
 		t.Run("購読する問い合わせが無い失敗をそのまま返す", func(t *testing.T) {

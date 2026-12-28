@@ -82,7 +82,8 @@ func Test_revocationUsecase_RevokeStreamAccess(t *testing.T) {
 			t.Parallel()
 			u, d := newTestRevocation(t)
 
-			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(nil, apperror.ErrNotFound)
+			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).
+				Return(nil, xerrors.Join(apperror.ErrNotFound, xerrors.New("no rows")))
 			d.revoker.EXPECT().Revoke(gomock.Any(), subject, feed).Return(nil)
 
 			require.NoError(t, u.RevokeStreamAccess(context.Background(), userID))

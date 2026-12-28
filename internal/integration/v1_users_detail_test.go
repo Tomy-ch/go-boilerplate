@@ -591,8 +591,9 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 			f.assertStopped(t, thread, threadPath)
 			f.assertStopped(t, feed, feedPath)
 			f.assertAlive(t, other, inquiryFeed)
-			_, res := connectSSE(t, f.srv, otherPath)
-			assert.Equal(t, http.StatusOK, res.StatusCode)
+			again, res := connectSSE(t, f.srv, otherPath)
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, "1", again.next().id)
 			f.open(t, otherID, inquiryFeed)
 		}
 
@@ -631,6 +632,11 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 				defer close(done)
 				view, issueErr = f.inquiries.IssueStreamTicket(ctx, inquiry.IssueStreamTicketParams{UserID: f.target})
 			}()
+			defer func() {
+				cancel()
+				release()
+				<-done
+			}()
 
 			select {
 			case <-saving:
@@ -640,6 +646,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 				require.Fail(t, "発券が保存まで進まない")
 			}
 			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
+			require.NoError(t, ctx.Err(), "退会が終わるまで、発券を保存の手前で止めておけること")
 			release()
 			select {
 			case <-done:
