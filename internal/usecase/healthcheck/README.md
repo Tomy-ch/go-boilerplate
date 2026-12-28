@@ -9,14 +9,16 @@ Usecase for reporting service health: it captures the application time from the
 
 - `CheckHealth(ctx) (*DTO, error)` reads the current time via `clock.Now()`, then
   calls `DBSystemCqrs.CheckDBHealth(ctx)`. On a DB error it returns `nil` — the DTO
-  must not be dereferenced. On success it runs every `Probe` and returns a `*DTO`
+  must not be dereferenced, and no `Probe` runs. On success it runs every `Probe` and returns a `*DTO`
   with `ApplicationTime`, the `DBHealthCheck` result, one `DependencyStatus` per
   probe, and `Status = Ok` when they all pass or `Degraded` when any fails.
+- The database query and each probe get one second. A database that does not answer in time
+  is an error, which becomes `503`; a probe that does not is a failed probe.
 
 `DTO` carries `Status`, `ApplicationTime`, `DBHealthCheck` (`query.DBHealth`) and
-`Dependencies`. The status constants are `Ok`, `Degraded`, and `Unhealthy`;
-`Unhealthy` is not emitted — a database that cannot answer surfaces as the returned
-error, which the shared `apperror` mapping turns into `503`.
+`Dependencies`. The status constants are `Ok` and `Degraded`. A database that cannot
+answer has no status of its own: it surfaces as the returned error, which the shared
+`apperror` mapping turns into an error status.
 
 ## Degradable dependencies — `Probe`
 
@@ -24,8 +26,8 @@ A `Probe` is a `Name` plus a `Check(ctx) error`. The database is not one of them
 is the reason this endpoint exists, so its failure is an error rather than a degraded
 status. What belongs here is a dependency the instance can keep serving ordinary HTTP
 without — Realtime Delivery is the first — and a failing probe therefore never turns
-into an error. Returning `503` for one would drop the instance out of the load
-balancer and stop the traffic that is still healthy.
+into an error. An error would fail the startup or deployment check of an instance that
+can still serve.
 
 This package never learns which subsystems exist. Probes arrive as a value group
 (`readiness.probes`) that the owning DI module contributes to, so the dependency

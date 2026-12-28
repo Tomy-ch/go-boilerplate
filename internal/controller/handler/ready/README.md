@@ -10,6 +10,11 @@ return a static `{ "status": "ok" }` without touching any dependency, `ready`
 actually verifies the critical downstream dependency — the database — before
 reporting ready.
 
+For load balancer routing and restart decisions, use `/health` or `/healthz`, which do not
+look at the database. Use `/ready` to confirm a startup or a deployment, and for monitoring.
+Every instance shares the database, so routing on `/ready` can take all of them out while the
+database fails over.
+
 ## What it checks
 
 `GetReady` delegates to the `healthcheck` usecase's `CheckHealth` — see
@@ -17,10 +22,11 @@ reporting ready.
 for what it probes.
 
 If the database query fails, `CheckHealth` returns an error and the handler
-propagates it (no response body); the error is translated to an HTTP status by
-the shared [apperror](../../../apperror/README.md) mapping (e.g. a DB failure
-surfaces as `503` via `apperror.ErrUnavailable`). On success the usecase reports
-`status: ok`.
+propagates it, so the response is never `200`. The status comes from the shared
+[apperror](../../../apperror/README.md) mapping, for example `503` for a failure
+classified as `apperror.ErrUnavailable`, such as a refused connection or an expired
+deadline, and `500` for one with no classification of its own. When the database
+answers, the usecase reports `ok` or `degraded`.
 
 ## Standard handler pattern
 
@@ -54,16 +60,16 @@ The `ctx` the handler passes to the usecase already carries that span.
 
 | Field | Source |
 | --- | --- |
-| `Status` | usecase status (`ok` / `degraded` / `unhealthy`) |
+| `Status` | usecase status (`ok` / `degraded`) |
 | `ApplicationTime` | `clock.Now()` at check time |
 | `DbLatencyMs` | DB health-check round-trip latency (ms) |
-| `DbRespondedAt` | time the DB last responded successfully |
+| `DbRespondedAt` | time the DB responded to this check |
 | `Dependencies` | one entry per degradable dependency the usecase probed; omitted entirely when none is wired |
 
 A dependency that fails its probe makes `Status` `degraded` while the response stays
-`200`: the instance can still serve ordinary HTTP, and answering `503` would remove it
-from the load balancer along with the traffic that is still healthy. Only the database
-failing produces an error, which the shared `apperror` mapping turns into `503`.
+`200`: the instance can still serve ordinary HTTP, and an error would fail the startup or
+deployment check of an instance that works. Only the database failing produces an error,
+which the shared `apperror` mapping turns into an error status.
 
-`Status` is the `ReadyResponseStatus` enum; its members (`ok`, `degraded`,
-`unhealthy`) mirror the usecase's status constants.
+`Status` is the `ReadyResponseStatus` enum; its members (`ok`, `degraded`) mirror the
+usecase's status constants.
