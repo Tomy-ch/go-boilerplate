@@ -184,6 +184,19 @@ func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX
 	require.NoError(t, err)
 }
 
+// withinRolledBackTx は、db のトランザクションの中で fn を実行し、最後に必ず巻き戻します。
+func withinRolledBackTx(ctx context.Context, t *testing.T, db driver.DatabaseDriver, fn func(ctx context.Context)) {
+	t.Helper()
+
+	manager := driver.NewTransactionManager(db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper())
+	err := manager.Do(ctx, func(ctx context.Context) error {
+		fn(ctx)
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+}
+
 // newIssueParams は、既定の発行条件（定率 10% / カテゴリ限定 / 30 日有効）を組み立てます。
 func newIssueParams(t *testing.T, productID uuid.UUID) command.IssueDiscontinuationCouponsParams {
 	t.Helper()
@@ -336,8 +349,6 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) },
 				counter.Route, func(l *config.Loader) { l.DBConnection.MinConns, l.DBConnection.MaxConns = 1, 1 })
 			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
-			manager := driver.NewTransactionManager(observedDB,
-				config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper())
 			issue := func(ctx context.Context, salt string, count int) (pgcount.Counts, []testkit.ObservedQuery) {
 				drv := driver.New(ctx, observedDB)
 				productID := uuidtestkit.NewTestFromSalt(t, salt)
@@ -356,7 +367,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			err := manager.Do(ctx, func(ctx context.Context) error {
+			withinRolledBackTx(ctx, t, observedDB, func(ctx context.Context) {
 				// 1 回目は文の準備の往復が加わるので、比べない。
 				issue(ctx, "cs_count_warm", 1)
 				oneCounts, oneQueries := issue(ctx, "cs_count_one", 1)
@@ -373,12 +384,10 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				}, oneQueries)
 				assert.Equal(t, oneQueries, threeQueries)
 				assert.Equal(t, oneQueries, manyQueries)
-				return errRollback
 			})
-			require.ErrorIs(t, err, errRollback)
 		})
 
-		t.Run("対象が0人のときは、受給者の取得だけを送る", func(t *testing.T) {
+		t.Run("対象のカートがゲストのものだけのときは、受給者の取得だけを送る", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
@@ -386,15 +395,22 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 			observed := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-			got, err := observed.IssueDiscontinuationCoupons(
-				t.Context(), newIssueParams(t, uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_product")),
-			)
+			withinRolledBackTx(t.Context(), t, observedDB, func(ctx context.Context) {
+				drv := driver.New(ctx, observedDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_product")
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				insertCartWithItem(ctx, t, drv, uuidtestkit.NewTestFromSalt(t, "cs_no_recipient_cart"), productID, nil)
+				params := newIssueParams(t, productID)
+				queries = nil
 
-			require.NoError(t, err)
-			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
-			assert.Equal(t, []testkit.ObservedQuery{
-				{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
-			}, queries)
+				got, err := observed.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				assert.Equal(t, command.IssueDiscontinuationCouponsResult{AffectedCartCount: 1}, got)
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+				}, queries)
+			})
 		})
 
 		t.Run("確定済みユーザーへ1人1枚を発行し件数を返す", func(t *testing.T) {
