@@ -1192,6 +1192,8 @@ func Test_store_DeleteExpired(t *testing.T) {
 				insertExpiring(ctx, t, s, same, cutoff)
 				require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: oldest, Key: "key-1", ResponseStatus: 201}))
 
+				_, err := s.DeleteExpired(ctx, cutoff, -1)
+				require.ErrorIs(t, err, apperror.ErrInternal)
 				assertDeletes(ctx, t, s, cutoff, 0, 0, oldest, older, same)
 				assertDeletes(ctx, t, s, cutoff, 1, 1, older, same)
 				assertDeletes(ctx, t, s, cutoff, 100, 1, same)
@@ -1259,4 +1261,38 @@ func assertDeletes(
 	scopes, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.Equal(t, remaining, scopes)
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
+		})
+	})
 }

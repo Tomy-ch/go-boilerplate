@@ -834,3 +834,53 @@ func Test_repository_purgeDependents(t *testing.T) {
 		})
 	})
 }
+
+func Test_repository_purgeCarts(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("論理削除済みの対象のカートだけを消し、消した件数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+				target := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000041", &deletedAt)
+				active := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000042", nil)
+				other := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000043", &deletedAt)
+				insertPurgeCart(ctx, t, drv, &target, "000000000041")
+				insertPurgeCart(ctx, t, drv, &active, "000000000042")
+				insertPurgeCart(ctx, t, drv, &other, "000000000043")
+
+				got, err := repo.purgeCarts(ctx, []uuid.UUID{target, active})
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), got)
+				const count = "SELECT COUNT(*) FROM carts WHERE user_id = $1"
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, count, target))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, count, active))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, count, other))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, err := repo.purgeCarts(ctx, []uuid.UUID{{}})
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}

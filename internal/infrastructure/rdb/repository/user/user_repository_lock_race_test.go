@@ -549,8 +549,8 @@ func Test_lockStrength(t *testing.T) {
 			var deletedCarts int64
 			require.NoError(t, runWhileHolding(ctx, t, testDB,
 				func(txCtx context.Context) error {
-					tag, err := driver.New(txCtx, testDB).Exec(txCtx, deleteCartsByUserIDsSQL, []uuid.UUID{id})
-					deletedCarts = tag.RowsAffected()
+					var err error
+					deletedCarts, err = repo.purgeCarts(txCtx, []uuid.UUID{id})
 					return err
 				},
 				func(txCtx context.Context) error {

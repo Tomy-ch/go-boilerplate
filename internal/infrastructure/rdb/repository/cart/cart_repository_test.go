@@ -1644,6 +1644,19 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			})
 		})
 
+		t.Run("上限が負数なら、期限切れのカートを1件も消さずにErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := insertCartExpiringAt(ctx, t, "ng1", baseTime)
+
+				_, err := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), -1)
+
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.True(t, exists(ctx, t, id))
+			})
+		})
+
 		t.Run("有効期限の古い順に削除する", func(t *testing.T) {
 			t.Parallel()
 
@@ -2027,6 +2040,40 @@ func Test_lastSeenPriceValue(t *testing.T) {
 
 			require.NotNil(t, got)
 			assert.Equal(t, "500", got.String())
+		})
+	})
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
 		})
 	})
 }
