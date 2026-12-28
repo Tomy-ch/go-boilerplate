@@ -40,6 +40,11 @@ type listed struct {
 	TestImports  []string          `json:"testImports"`
 	XTestImports []string          `json:"xTestImports"`
 	ImportMap    map[string]string `json:"importMap"`
+	Deps         []string          `json:"deps"`
+	ForTest      string            `json:"forTest"`
+	Module       struct {
+		Main bool `json:"main"`
+	} `json:"module"`
 }
 
 // unit は、型検査を終えた 1 つのパッケージです。

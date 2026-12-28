@@ -22,6 +22,7 @@ import (
 
 const (
 	fixtureRoot = "go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/"
+	rdbPath     = "go-boilerplate/internal/infrastructure/rdb"
 	queryPath   = "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
 )
 
@@ -67,7 +68,7 @@ var (
 
 	fixtures = sync.OnceValues(func() (map[string]listed, error) {
 		return goList("-export", "-deps", "-test", fixturePattern("good"), fixturePattern("bad"),
-			fixturePattern("outside"), fixturePattern("idle"))
+			fixturePattern("outside"), fixturePattern("idle"), fixturePattern("product/good"), fixturePattern("product/bad"))
 	})
 	snippets = sync.OnceValues(newSnippetImporter)
 )
@@ -138,7 +139,7 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	cat, err := newCatalog(u.pkg, queryPath)
 	require.NoError(t, err)
 	c := &checker{
-		unit: u, catalog: cat, query: queryPath, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
+		unit: u, catalog: cat, dao: []string{queryPath}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
 		op: &operation{},
 	}
 	body := functionBody(t, u.files[0], "snippet")

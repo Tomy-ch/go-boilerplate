@@ -55,16 +55,22 @@ type (
 		name  string
 	}
 
-	// checker は、1 つのファイルを調べます。許した形を先に読み取り、残った DAO の値をすべて違反にします。
+	// checker は、許した形を先に読み取り、残った DAO の値をすべて違反にします。
+	// product は、製品だけの規則も当てることを表します。nested は、副問い合わせの中を読んでいることを表します。
 	checker struct {
 		*unit
 		*catalog
 
-		query      string
+		dao        []string
+		driver     string
 		search     bool
+		product    bool
+		nested     bool
 		queries    map[types.Object]bool
 		aliases    map[types.Object]alias
 		parts      map[types.Object]*part
+		rows       map[types.Object]*ast.CompositeLit
+		guarded    []token.Pos
 		op         *operation
 		operations int
 		violations []violation
@@ -72,7 +78,7 @@ type (
 )
 
 // checkUnits は、names のファイルを調べ、ほかのファイルが query の値を使っていないことを確かめます。
-func checkUnits(units []*unit, query string, search bool, names []string) ([]violation, error) {
+func checkUnits(units []*unit, query string, names []string) ([]violation, error) {
 	if len(names) == 0 {
 		return nil, errNoFiles
 	}
@@ -88,7 +94,7 @@ func checkUnits(units []*unit, query string, search bool, names []string) ([]vio
 				continue
 			}
 			found = append(found, name)
-			vs, err := checkFile(u, f, query, search)
+			vs, err := checkFile(u, f, query)
 			if err != nil {
 				return nil, xerrors.Wrap(err, name)
 			}
@@ -116,17 +122,14 @@ func usesQuery(u *unit, f *ast.File, query string) bool {
 	return used
 }
 
-func checkFile(u *unit, f *ast.File, query string, search bool) ([]violation, error) {
+func checkFile(u *unit, f *ast.File, query string) ([]violation, error) {
 	cat, err := newCatalog(u.pkg, query)
 	if err != nil {
 		return nil, err
 	}
 	c := &checker{
-		unit: u, catalog: cat, query: query, search: search, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
+		unit: u, catalog: cat, dao: []string{query}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
 		parts: map[types.Object]*part{},
-	}
-	if search {
-		c.readParts(f)
 	}
 	c.walk(f)
 	if c.operations == 0 {
@@ -244,7 +247,7 @@ func (c *checker) walk(n ast.Node) {
 
 // plain は、DAO の操作でない式を調べ、中へ進んでよいかを返します。
 func (c *checker) plain(e ast.Expr) bool {
-	if c.touches(e, genPath, fieldPath, clausePath, c.query) {
+	if c.touches(e, c.paths()...) {
 		c.report(e.Pos(), rulePosition, "DAO の値を、許した位置の外で使っている: "+types.ExprString(e))
 		return false
 	}
@@ -262,6 +265,11 @@ func (c *checker) plain(e ast.Expr) bool {
 	}
 	c.walk(s.X)
 	return false
+}
+
+// paths は、値を決まった位置でだけ使ってよいパッケージです。
+func (c *checker) paths() []string {
+	return append([]string{genPath, fieldPath, clausePath}, c.dao...)
 }
 
 func isGormDB(n *types.Named) bool {
@@ -309,7 +317,7 @@ func (c *checker) entry(s *ast.AssignStmt) bool {
 // source は、e が入口の形なら真を返します。表の別名なら、その表と名前も返します。
 func (c *checker) source(e ast.Expr) (alias, bool) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() || !isIn(c.function(call), c.query) {
+	if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() || !isIn(c.function(call), c.dao...) {
 		return alias{}, false
 	}
 	s, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)

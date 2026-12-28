@@ -1,0 +1,151 @@
+package main
+
+import (
+	"go/ast"
+	"go/types"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	systemQuery = "/dao/gen/system/query"
+	appQuery    = "/dao/gen/app/query"
+	driverDir   = "/driver"
+
+	ruleModel = "model"
+)
+
+var (
+	errNoDAO  = xerrors.New("the package list does not contain the DAO")
+	errNoSkip = xerrors.New("a skipped package is not in the list")
+	errIdle   = xerrors.New("no DAO operation in the product")
+)
+
+// checkProduct は、GORM に依存する自分のモジュールのパッケージを、o.skip とその下を除き、テストを含めて調べます。
+func checkProduct(pkgs map[string]listed, o options) (result, error) {
+	res := result{Violations: []violation{}}
+	if _, ok := pkgs[o.rdb+systemQuery]; !ok {
+		return res, errNoDAO
+	}
+	columns, err := readSchema(o.schema)
+	if err != nil {
+		return res, err
+	}
+	targets, err := productPackages(pkgs, o.skip)
+	if err != nil {
+		return res, err
+	}
+	for _, target := range targets {
+		units, err := loadUnits(pkgs, target)
+		if err != nil {
+			return res, xerrors.Wrap(err, target)
+		}
+		for _, u := range units {
+			c, err := checkUnit(u, o.rdb, columns)
+			if err != nil {
+				return res, xerrors.Wrap(err, target)
+			}
+			for _, v := range c.violations {
+				v.File = path.Join(target, v.File)
+				res.Violations = append(res.Violations, v)
+			}
+			res.Files += len(u.files)
+			res.Operations += c.operations
+		}
+	}
+	if res.Operations == 0 && !o.allowEmpty {
+		return res, errIdle
+	}
+	res.Passed = len(res.Violations) == 0
+	return res, nil
+}
+
+// productPackages は、skip とその下を除いた、調べるパッケージを返します。
+func productPackages(pkgs map[string]listed, skip []string) ([]string, error) {
+	under := func(name string) func(string) bool {
+		return func(dir string) bool { return name == dir || strings.HasPrefix(name, dir+"/") }
+	}
+	names := slices.Sorted(maps.Keys(pkgs))
+	for _, dir := range skip {
+		if !slices.ContainsFunc(names, func(name string) bool { return under(name)(dir) }) {
+			return nil, xerrors.Wrap(errNoSkip, dir)
+		}
+	}
+	return slices.DeleteFunc(names, func(name string) bool {
+		p := pkgs[name]
+		internal, external := testPaths(name)
+		deps := slices.Concat(p.Deps, pkgs[internal].Deps, pkgs[external].Deps)
+		return !p.Module.Main || p.ForTest != "" || strings.HasSuffix(name, ".test") ||
+			!slices.Contains(deps, gormPath) || slices.ContainsFunc(skip, under(name))
+	}), nil
+}
+
+// checkUnit は、u の全ファイルを調べます。部品の関数は、どのファイルから使われてもよいよう、先に全部読みます。
+func checkUnit(u *unit, rdb string, columns schema) (*checker, error) {
+	c := &checker{
+		unit: u, catalog: &catalog{tables: map[types.Object]*table{}, columns: map[types.Object]*column{}},
+		dao: []string{rdb + systemQuery, rdb + appQuery}, driver: rdb + driverDir, product: true, search: true,
+		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
+	}
+	for _, p := range u.pkg.Imports() {
+		if !slices.Contains(c.dao, p.Path()) {
+			continue
+		}
+		cat, err := readCatalog(p)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(c.tables, cat.tables)
+		maps.Copy(c.columns, cat.columns)
+	}
+	if err := columns.apply(c.catalog); err != nil {
+		return nil, err
+	}
+	for _, f := range u.files {
+		c.guarded = append(c.guarded, c.guards(f)...)
+		c.readParts(f)
+	}
+	for _, f := range u.files {
+		c.search, c.rows = c.searches(f), c.literalRows(f)
+		c.models(f)
+		c.walk(f)
+	}
+	return c, nil
+}
+
+// searches は、f が部品の関数を宣言するか使うとき、または Count を使うときに真を返します。真のファイルでは、別名・Exists・Not を使えません。
+func (c *checker) searches(f *ast.File) bool {
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok || found {
+			return !found
+		}
+		fn, isFunc := c.info.Uses[id].(*types.Func)
+		found = c.parts[c.info.Uses[id]] != nil || c.parts[c.info.Defs[id]] != nil ||
+			isFunc && fn.Name() == countMethod && isIn(fn, append(c.dao, genPath)...)
+		return !found
+	})
+	return found
+}
+
+// models は、手で書いた表のモデル（TableName を持つ型）と、DB 以外の GORM の型の使用を違反にします。
+func (c *checker) models(f *ast.File) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncDecl:
+			if n.Recv != nil && n.Name.Name == "TableName" {
+				c.report(n.Pos(), ruleModel, "表の名前を持つ型を、手で書いている")
+			}
+		case *ast.Ident:
+			if t, ok := c.info.Uses[n].(*types.TypeName); ok && t.Pkg() != nil && t.Pkg().Path() == gormPath && t.Name() != "DB" {
+				c.report(n.Pos(), ruleModel, "GORM の型を使っている: "+t.Name())
+			}
+		}
+		return true
+	})
+}

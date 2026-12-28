@@ -16,14 +16,14 @@ var (
 	lists     = []string{"In", "NotIn"}
 	nullTests = []string{"IsNull", "IsNotNull"}
 	numbers   = []string{"smallint", "integer", "bigint", "numeric"}
-	finishers = []string{"Find", "Take", "Create", "Delete", "UpdateSimple"}
+	finishers = []string{"Find", "Take", "Create", "Delete", "UpdateSimple", scanMethod}
 )
 
 // isChain は、call が DAO の操作の一部かを返します。
 func (c *checker) isChain(call *ast.CallExpr) bool {
 	_, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	fn := c.function(call)
-	return ok && isIn(fn, genPath, c.query) && fn.Signature().Recv() != nil
+	return ok && isIn(fn, append(c.dao, genPath)...) && fn.Signature().Recv() != nil
 }
 
 // chain は、WithContext から call までの操作を調べます。表と、終わりのメソッドかどうかを返します。
@@ -45,6 +45,9 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	}
 	if first {
 		c.joined(t)
+		if c.product && !c.nested {
+			c.queryName(call.Args)
+		}
 		c.walkAll(call.Args)
 		return t, false
 	}
@@ -56,12 +59,10 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 		c.report(s.Sel.Pos(), ruleMethod, "許していないメソッド: "+s.Sel.Name)
 		return t, true
 	}
-	if c.search {
-		if finished {
-			c.finish(s.Sel)
-		}
-		c.op.steps = append(c.op.steps, s.Sel.Name)
+	if c.search && finished {
+		c.finish(s.Sel)
 	}
+	c.op.steps = append(c.op.steps, s.Sel.Name)
 	return t, finished
 }
 
@@ -81,6 +82,11 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	if c.search {
 		if handled, ok := c.searchStep(call, name.Name); handled {
 			return ok
+		}
+	}
+	if c.product {
+		if handled := c.productStep(call, name, t); handled {
+			return true
 		}
 	}
 	switch name.Name {
@@ -108,6 +114,36 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		return false
 	}
 	return true
+}
+
+// productStep は、製品を調べるときだけの規則を当てます。引数をすべて調べ終えたら真を返します。
+func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
+	switch name.Name {
+	case "Select":
+		for _, a := range call.Args {
+			c.selects(a)
+		}
+		return true
+	case "Omit":
+		for _, a := range call.Args {
+			if col := c.wantColumn(a); col != nil {
+				c.op.omitted = append(c.op.omitted, col)
+			}
+		}
+		return true
+	case scanMethod:
+		c.scan(call.Args[0])
+		return true
+	case "Create":
+		c.created(call, name, t)
+	case "Find", "Take":
+		for _, s := range c.op.selected {
+			if s.named {
+				c.refuse(s.at, ruleScan)
+			}
+		}
+	}
+	return false
 }
 
 func (c *checker) notEmpty(call *ast.CallExpr, name *ast.Ident) {
@@ -139,6 +175,9 @@ func (c *checker) join(args []ast.Expr) {
 	t := c.tableRef(args[0])
 	if t == nil {
 		c.refuse(args[0], rulePosition)
+	}
+	if len(args) == 1 {
+		c.report(args[0].Pos(), ruleEmpty, "Join に条件が無い")
 	}
 	c.joined(t)
 	from := len(c.op.used)
@@ -181,6 +220,9 @@ func (c *checker) condition(e ast.Expr) {
 		c.values(call, col)
 	case slices.Contains(lists, name):
 		c.notEmpty(call, s.Sel)
+		if c.product && name == "NotIn" {
+			c.filledList(call)
+		}
 		c.values(call, col)
 	case slices.Contains(nullTests, name):
 	default:
@@ -202,7 +244,10 @@ func (c *checker) exists(e ast.Expr) bool {
 		c.refuse(call.Args[0], rulePosition)
 		return true
 	}
+	outer := c.nested
+	c.nested = true
 	c.chain(sub)
+	c.nested = outer
 	return true
 }
 

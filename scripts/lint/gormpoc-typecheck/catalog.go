@@ -31,11 +31,15 @@ type (
 		columns map[string]*column
 	}
 
-	// column は、table の 1 つの列です。db は、桁数などを除いた PostgreSQL の型の名前です。
+	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
+	// hasDefault は、DB に既定値があることを表します。製品を調べるときだけ入ります。
 	column struct {
-		table *table
-		db    string
-		model types.Type
+		table      *table
+		name       string
+		field      string
+		db         string
+		model      types.Type
+		hasDefault bool
 	}
 
 	// catalog は、生成された query のパッケージから読んだ、すべての表と列です。
@@ -109,7 +113,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 		if !ok {
 			return xerrors.Wrap(errUnmatched, t.name+"."+f.Name())
 		}
-		col := &column{table: t, db: db, model: types.Unalias(f.Type())}
+		col := &column{table: t, name: name, field: f.Name(), db: db, model: types.Unalias(f.Type())}
 		t.columns[name], c.columns[v] = col, col
 	}
 	if len(vars) != len(t.columns) {

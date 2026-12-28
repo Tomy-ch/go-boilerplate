@@ -43,6 +43,10 @@ func arguments(o options) []string {
 	}
 }
 
+func productArguments(o options) []string {
+	return []string{"-all", "-rdb", o.rdb, "-schema", o.schema, "-skip", strings.Join(o.skip, ",")}
+}
+
 func readResult(t *testing.T, path string) result {
 	t.Helper()
 	b, err := os.ReadFile(path) //nolint:gosec // テストが書いた一時ファイル
@@ -65,6 +69,15 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, 0, run(arguments(o), &stdout, &stderr))
 			assert.Equal(t, result{Target: o.target, Passed: true, Files: 1, Violations: []violation{}}, readResult(t, o.out))
 			assert.Empty(t, stdout.String()+stderr.String())
+		})
+
+		t.Run("製品の検査なら、調べた数を出して 0 を返す", func(t *testing.T) {
+			t.Parallel()
+			o := productOptions(t)
+			o.skip = append(o.skip, fixtureRoot+"product/bad")
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 0, run(append(arguments(o), productArguments(o)...), &stdout, &stderr))
+			assert.Equal(t, "DAO の書き方: 違反なし（3 ファイル、操作 5）\n", stdout.String())
 		})
 	})
 
@@ -92,6 +105,14 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, readResult(t, o.out).ScopeError, errNoOperation.Error())
 		})
 
+		t.Run("製品の検査で違反があれば、パッケージからの場所を出して 1 を返す", func(t *testing.T) {
+			t.Parallel()
+			o := productOptions(t)
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 1, run(append(arguments(o), productArguments(o)...), &stdout, &stderr))
+			assert.True(t, strings.HasPrefix(stdout.String(), fixtureRoot+"product/bad/bad.go:"))
+		})
+
 		t.Run("引数が誤っているか、結果を書けなければ 2 を返す", func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
@@ -109,9 +130,9 @@ func Test_parseOptions(t *testing.T) {
 
 		t.Run("ファイルの名前をカンマで分け、空を捨てる", func(t *testing.T) {
 			t.Parallel()
-			o, err := parseOptions([]string{"-files", "a.go,,b.go", "-target", "t"}, &bytes.Buffer{})
+			o, err := parseOptions([]string{"-files", "a.go,,b.go", "-target", "t", "-all", "-skip", "p,q", "-allow-empty"}, &bytes.Buffer{})
 			require.NoError(t, err)
-			assert.Equal(t, options{target: "t", files: []string{"a.go", "b.go"}, also: []string{}}, o)
+			assert.Equal(t, options{target: "t", files: []string{"a.go", "b.go"}, skip: []string{"p", "q"}, all: true, allowEmpty: true}, o)
 		})
 	})
 
@@ -141,6 +162,16 @@ func Test_inspect(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("製品の検査で、一覧か schema を読めなければ、合格にせず理由を返す", func(t *testing.T) {
+			t.Parallel()
+			o := productOptions(t)
+			o.schema = "none"
+			res := inspect(o)
+			assert.False(t, res.Passed)
+			assert.Contains(t, res.ScopeError, "failed to read schema")
+			assert.Contains(t, inspect(options{all: true}).ScopeError, "failed to open package list")
+		})
 
 		t.Run("調べられなければ、合格にせず理由を返す", func(t *testing.T) {
 			t.Parallel()
@@ -206,51 +237,6 @@ func Test_splitList(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{"a", "b"}, splitList("a,,b"))
 			assert.Empty(t, splitList(""))
-		})
-	})
-}
-
-func refusesResult(body, want string) func(*testing.T) {
-	return func(t *testing.T) {
-		t.Parallel()
-		path := filepath.Join(t.TempDir(), "res.json")
-		writeFile(t, path, body)
-		_, err := passedPackages([]string{"p=" + path})
-		require.ErrorContains(t, err, want)
-	}
-}
-
-func Test_passedPackages(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("合格した結果のあるパッケージは、DAO を import してよい", func(t *testing.T) {
-			t.Parallel()
-			o := fixtureOptions(t, "good")
-			other := filepath.Join(t.TempDir(), "res.json")
-			writeFile(t, other, `{"target":"other","passed":true,"files":1}`)
-			writeFile(t, o.imports, `{"ImportPath":"`+o.target+`"}{"ImportPath":"other","Imports":["`+queryPath+`"]}`)
-			o.also = []string{"other=" + other}
-			assert.Equal(t, result{Target: o.target, Passed: true, Files: 1, Violations: []violation{}}, inspect(o))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("不合格の結果", refusesResult(`{"target":"p","files":1}`, errNotPassed.Error()))
-		t.Run("別のパッケージの結果", refusesResult(`{"target":"q","passed":true,"files":1}`, errNotPassed.Error()))
-		t.Run("調べたファイルが無い結果", refusesResult(`{"target":"p","passed":true}`, errNotPassed.Error()))
-		t.Run("読めない形の結果", refusesResult("{", "failed to parse result"))
-
-		t.Run("結果が無ければ、合格にしない", func(t *testing.T) {
-			t.Parallel()
-			o := fixtureOptions(t, "good")
-			o.also = []string{"other=none"}
-			_, err := check(o)
-			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
