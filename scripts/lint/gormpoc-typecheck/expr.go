@@ -13,8 +13,12 @@ const (
 	ruleExpr = "expr"
 )
 
-// qualified は、SQL の中の、表の名前を付けた列に一致します。
-var qualified = regexp.MustCompile(`[\pL_]\w*\s*\.`)
+var (
+	// quoted は、SQL の中の文字列リテラルに一致します。
+	quoted = regexp.MustCompile(`'[^']*'`)
+	// qualified は、SQL の中の、表の名前を付けた列に一致します。
+	qualified = regexp.MustCompile(`[\pL_]\w*\s*\.`)
+)
 
 // exprCall は、e が daoexpr の条件の関数の呼び出しなら真を返し、渡した列と値を調べます。
 func (c *checker) exprCall(e ast.Expr) bool {
@@ -78,7 +82,7 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sql, _ := c.text(call.Args[0])
 	args := call.Args[1:]
-	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"") || qualified.MatchString(sql) ||
+	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"") || qualified.MatchString(quoted.ReplaceAllString(sql, "''")) ||
 		strings.Contains(sql, "--") || strings.Contains(sql, "/*") || strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
 		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
 	}
@@ -137,7 +141,13 @@ func spreads(t types.Type) bool {
 	switch t.Underlying().(type) {
 	case *types.Slice, *types.Array:
 		m := types.NewMethodSet(t).Lookup(nil, "Value")
-		return m == nil || m.Type().String() != "func() (database/sql/driver.Value, error)"
+		if m == nil {
+			return true
+		}
+		sig, ok := m.Type().(*types.Signature)
+		return !ok || sig.Params().Len() != 0 || sig.Results().Len() != 2 ||
+			!isNamed(sig.Results().At(0).Type(), "database/sql/driver", "Value") ||
+			!types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type())
 	}
 	return false
 }
