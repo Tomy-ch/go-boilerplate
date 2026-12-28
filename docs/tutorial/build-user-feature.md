@@ -101,13 +101,8 @@ files, the User OpenAPI paths/components, the User DML + migrations + seed, and
 > "sample" manifest). That is fine for a User-only rebuild — they are unused migrations — but
 > be aware the reset is "all samples," not "user only."
 
-`gen-query` reads only this branch's migrations, so the now-removed `users` table does not linger in
-generated models. Your dev and test databases still hold it, so rebuild them as well, then regenerate:
-
-```bash
-make db-init-local db-init-test
-make gen-query
-```
+The target also rebuilds your dev and test databases from this branch's migrations and regenerates the
+code, so the now-removed `users` table is left in neither.
 
 At this point the tree compiles and lints **without** the User feature. That is your zero
 state. Everything below rebuilds it.
