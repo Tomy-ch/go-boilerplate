@@ -81,6 +81,14 @@ func openLine(ctx context.Context, git gitRunner, token tokenSource, c clock, ap
 	if decls == nil {
 		return nil, &detailError{errNoDeclaration, declarationFile}
 	}
+	api, err := openClient(ctx, git, token, c, apiURL)
+	if err != nil {
+		return nil, err
+	}
+	return &line{client: api, branch: branch, sha: sha, decls: decls}, nil
+}
+
+func openClient(ctx context.Context, git gitRunner, token tokenSource, c clock, apiURL string) (*client, error) {
 	remote, err := git(ctx, "remote", "get-url", "origin")
 	if err != nil {
 		return nil, err
@@ -93,12 +101,9 @@ func openLine(ctx context.Context, git gitRunner, token tokenSource, c clock, ap
 	if err != nil {
 		return nil, err
 	}
-	return &line{
-		client: &client{
-			http: &http.Client{Timeout: requestTimeout}, clock: c, deadline: c.now().Add(lineLimit),
-			apiURL: apiURL, repository: repository[1], token: secret,
-		},
-		branch: branch, sha: sha, decls: decls,
+	return &client{
+		http: &http.Client{Timeout: requestTimeout}, clock: c, deadline: c.now().Add(lineLimit),
+		apiURL: apiURL, graphqlURL: apiURL + "/graphql", repository: repository[1], token: secret,
 	}, nil
 }
 
@@ -114,9 +119,21 @@ func lineTip(ctx context.Context, git gitRunner) (string, string, error) {
 		return "", "", err
 	}
 	head = strings.TrimSpace(head)
-	listed, err := git(ctx, "ls-remote", "origin", ref)
+	tip, err := remoteTip(ctx, git, ref)
 	if err != nil {
 		return "", "", err
+	}
+	if tip != head {
+		return "", "", &detailError{errNotAtTip, branch + ": " + head + " != " + cmp.Or(tip, "origin に無し")}
+	}
+	return branch, head, nil
+}
+
+// remoteTip は、origin の ref の先端を返します。ref が無ければ空です。
+func remoteTip(ctx context.Context, git gitRunner, ref string) (string, error) {
+	listed, err := git(ctx, "ls-remote", "origin", ref)
+	if err != nil {
+		return "", err
 	}
 	tip := ""
 	for row := range strings.Lines(listed) {
@@ -124,10 +141,7 @@ func lineTip(ctx context.Context, git gitRunner) (string, string, error) {
 			tip = sha
 		}
 	}
-	if tip != head {
-		return "", "", &detailError{errNotAtTip, branch + ": " + head + " != " + cmp.Or(tip, "origin に無し")}
-	}
-	return branch, head, nil
+	return tip, nil
 }
 
 func (l *line) start(ctx context.Context) error {

@@ -14,63 +14,16 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # 先に踏んでおく。
 
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - 'mise.toml'
-      - 'mise.tool.toml'
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
+      - '.github/release/**'
       - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - '.github/workflows/scan-issue-report.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - '.github/settings/checks.json'
-      - 'scripts/workflow/pr-checks/**'
+      - '.github/actions/setup-mise/**'
   workflow_dispatch:
 
 permissions:
@@ -86,7 +39,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
 
     steps:
       - name: Harden the runner
@@ -132,9 +84,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -179,8 +134,10 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          COMMITTER=$(git config user.email)
           make setup-remove-licensed-scanners
           echo "before=${BEFORE}" >> "${GITHUB_ENV}"
+          echo "committer=${COMMITTER}" >> "${GITHUB_ENV}"
         shell: bash
 
       # 製品ごとに 1 つ + README で 1 つ。数が変わったら撤去の分割が壊れている。
@@ -194,6 +151,11 @@ jobs:
             exit 1
           fi
           git log --oneline "${before}..HEAD"
+          GOT=$(git log --format=%ce "${before}..HEAD" | sort -u)
+          if [ "${GOT}" != "${committer}" ]; then
+            echo "::error::a commit does not carry the committer email this job configured"
+            exit 1
+          fi
         shell: bash
 
       - name: The scanners are gone

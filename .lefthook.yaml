@@ -30,6 +30,7 @@ pre-push:
         - ".github/workflows/*.{yml,yaml}"
         - ".github/egress.toml"
         - "scripts/workflow/egress/*.go"
+        - "scripts/lib/workflow/*.go"
         - ".makefiles/github/egress.mk"
       run: make egress-check
 

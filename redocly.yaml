@@ -2,6 +2,10 @@
 extends:
   - recommended
 
+# 利用状況の送信先は CI の通信の許可に無く、送ろうとすると時間切れまで待つ。
+# この設定は、生成する docs/openapi/index.html の閲覧者側の送信も止める。
+telemetry: off
+
 rules:
   # --- 構造・必須メタの強制 ---
   operation-operationId: error

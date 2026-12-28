@@ -26,6 +26,8 @@ const (
 	selfDir            = "verify-setup"
 	localizationMarker = "setup-localize"
 	unreadable         = " を読めません"
+	gateFile           = ".github/workflows/ci-gate.yaml"
+	gateSwitch         = "READ_RESULTS"
 )
 
 var (
@@ -41,6 +43,8 @@ var (
 	// 道具を呼ぶ make ターゲットと CI の段、その説明、道具の実行ファイルの無視を持つファイル。
 	declarationFiles = []string{
 		".github/workflows/sample-removal-check.yaml",
+		gateFile,
+		".github/workflows/md-lint.yaml",
 		".makefiles/github/operation/setup-repository.mk",
 		".makefiles/setup/tools.mk",
 		".makefiles/README.md",
@@ -56,6 +60,7 @@ var (
 
 	errIncomplete = xerrors.New("初期化の検証に失敗しました")
 	errNoEnv      = xerrors.New("環境変数が必要です")
+	errGateSwitch = xerrors.New("検査の結果を読まない設定が、印の無い行に残っています")
 )
 
 func main() {
@@ -206,6 +211,10 @@ func checkRetirable(root string) (bool, error) {
 		return false, err
 	}
 
+	if err := checkGate(root); err != nil {
+		return false, err
+	}
+
 	if _, err := workflowdecl.Drop(root, workflows, true); err != nil {
 		return false, err
 	}
@@ -228,6 +237,30 @@ func checkRetirable(root string) (bool, error) {
 	_, err = markerbaseline.Scan(root)
 
 	return err == nil, err
+}
+
+// checkGate は、印を外した後の ci-gate に切り替えの行が残っていないことを確かめる。
+// 印だけが消えて切り替えの行が残ると、何も読まずに成功する検査を必須にしてしまう。
+func checkGate(root string) error {
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(gateFile))) //nolint:gosec // 走査ルート配下の固定パス
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return xerrors.Wrap(err, gateFile+unreadable)
+	}
+
+	result, err := markers.Strip(string(content), localizationMarker)
+	if err != nil {
+		return err
+	}
+
+	if strings.Contains(result.Content, gateSwitch) {
+		return xerrors.Wrap(errGateSwitch, gateFile)
+	}
+
+	return nil
 }
 
 func stripDeclarations(root string, report *strings.Builder, dryRun bool) error {

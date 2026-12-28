@@ -87,12 +87,15 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # fetch-depth: 0 so the base commit is available for git worktree. The base
       # tree is materialized outside the workspace so the head analysis cannot walk
       # into it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -126,7 +129,7 @@ jobs:
           # resolve its own would contaminate the comparison with version drift.
           CAPSLOCK="$(mise which capslock)"
 
-          git worktree add --detach "${RUNNER_TEMP}/caps-base" "${BASE_SHA}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git worktree add --detach "${RUNNER_TEMP}/caps-base" "${BASE_SHA}"
           (
             cd "${RUNNER_TEMP}/caps-base"
             "${CAPSLOCK}" -packages ./... -output json -granularity package

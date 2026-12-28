@@ -103,6 +103,11 @@ starting any check that reads it.
 - **A pull request that forges a run name.** The workflow comes from the pull request, so its runs
   can claim another number and base. This matters when both pull requests share a head commit.
 - **Pull requests from forks.** The run names have not been tried on one.
+  <!-- boilerplate-only:begin -->
+- **Every check, in the upstream boilerplate.** There the gate passes at once and reads nothing, so GitHub lets a
+  pull request with failed checks merge. Only `make ci-verdict`, run before each merge, finds them. The reason is
+  in [boilerplate-only conventions](../get-started/boilerplate-only-conventions.md).
+  <!-- boilerplate-only:end -->
 
 ## Alternatives Considered
 

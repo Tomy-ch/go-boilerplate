@@ -17,6 +17,8 @@ import (
 const (
 	errFakeLogin checkError = "fake token failed"
 
+	conclusionStopped = "cancelled" //nolint:misspell // GitHub API の値
+
 	docsSkipped = `{"name": "Docs", "workflow": "docs.yaml", "always": "x", "skipUnfilteredRun": "理由"}`
 	sqlOnly     = `{"name": "SQL", "workflow": "sql.yaml", "paths": ["**.sql"]}`
 )
@@ -294,6 +296,48 @@ func Test_openLine(t *testing.T) {
 	})
 }
 
+func Test_openClient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("REST と GraphQL の宛先を同じ API にそろえる", func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeClock{current: testStart}
+			got, err := openClient(t.Context(), syncedLine().run, fixedToken, fake.clock(), defaultAPIURL)
+			require.NoError(t, err)
+			assert.Equal(t, "https://api.github.com", got.apiURL)
+			assert.Equal(t, "https://api.github.com/graphql", got.graphqlURL)
+			assert.Equal(t, testRepository, got.repository)
+		})
+	})
+}
+
+func Test_remoteTip(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前がすべて一致する ref の先端だけを返す", func(t *testing.T) {
+			t.Parallel()
+			tip, err := remoteTip(t.Context(), syncedLine().run, branchRefPrefix+mainLine)
+			require.NoError(t, err)
+			assert.Equal(t, headSHA, tip)
+		})
+
+		t.Run("ref が無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			git := syncedLine()
+			git.tip = ""
+			tip, err := remoteTip(t.Context(), git.run, branchRefPrefix+mainLine)
+			require.NoError(t, err)
+			assert.Empty(t, tip)
+		})
+	})
+}
+
 func Test_lineTip(t *testing.T) {
 	t.Parallel()
 
@@ -512,7 +556,7 @@ func Test_line_status(t *testing.T) {
 
 		t.Run("取り消された検査を成功と数えない", func(t *testing.T) {
 			captureLog(t)
-			stopped := testRun("sql.yaml", statusCompleted, "cancelled") //nolint:misspell // GitHub API の値
+			stopped := testRun("sql.yaml", statusCompleted, conclusionStopped)
 			l, _ := newTestLine(t, &lineServer{runs: []workflowRun{passed("go.yaml"), stopped}})
 			require.ErrorIs(t, l.status(t.Context()), errLineNotReady)
 		})

@@ -2,6 +2,7 @@
 //
 //	apply: .github/egress.toml を元に各 workflow の bullfrog ステップの with ブロックを書き換える。
 //	check: apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
+//	       actions/checkout のステップに committer のメールが無いときも失敗する。apply は書き足さない。
 //
 // 詳細は .github/workflows/README.md の Runner Hardening 節を参照。
 package main
@@ -169,7 +170,10 @@ func run(args []string, wd func() (string, error)) error {
 	case "apply":
 		return applyOrCheck(root, false)
 	case "check":
-		return applyOrCheck(root, true)
+		if err := applyOrCheck(root, true); err != nil {
+			return err
+		}
+		return checkCheckouts(root)
 	default:
 		return errUsage
 	}
