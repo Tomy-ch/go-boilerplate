@@ -171,7 +171,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   `Columns(column).Set(...)`. It selects one column of the same database type and has a `Where` whose conditions are written
   there. If it finds no row, it gives `NULL`, which fails for a `NOT NULL` column. If it finds more than one, the update fails.
 - To match a column against a subquery, write `Columns(column).In(...)` with a subquery that selects one column of the same database
-  type and has a `Where` written there. The selected column belongs to the subquery's own tables and must not allow `NULL`. The subquery may have an `Order`, a row
+  type and has a `Where` written there. Outside its `Where` and `Join`, the subquery uses only columns of its own tables. The selected column must not allow `NULL`. The subquery may have an `Order`, a row
   lock, and a `Limit` if it has an `Order`, so one `Delete` can lock its rows in order or remove at most a given number. Alias the inner table if it is the outer one.
 - Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
   not check this.

@@ -87,15 +87,33 @@ func (c *checker) inSubquery(e ast.Expr) bool {
 		c.report(s.Pos(), ruleTable, col.table.name+" の列を、別の表の Columns に渡している")
 	}
 	inner := c.subquery(sub)
-	if inner != nil && slices.Contains(inner.steps, "Limit") && !slices.Contains(inner.steps, "Order") {
-		c.report(sub.Pos(), ruleLimit, "In の副問い合わせに、Order の無い Limit がある")
-	}
+	c.ownColumns(sub, inner)
 	if from := c.oneValue(sub, inner, col); from != nil {
 		if _, null := types.Unalias(from.model).(*types.Pointer); null {
 			c.report(sub.Pos(), ruleNil, "In の副問い合わせが、NULL になり得る "+from.name+" を選んでいる")
 		}
 	}
 	return true
+}
+
+// ownColumns は、In の副問い合わせ e の Select と Order が、その中の表の列だけを使い、Limit に Order があるかを調べます。
+func (c *checker) ownColumns(e ast.Expr, sub *operation) {
+	if sub == nil {
+		return
+	}
+	if slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0 {
+		c.report(e.Pos(), ruleLimit, "In の副問い合わせに、Order の無い Limit がある")
+	}
+	own := slices.Clone(sub.ordered)
+	for _, s := range sub.selected {
+		own = append(own, s.at)
+	}
+	for _, at := range own {
+		// 副問い合わせの中の表に無い列は、checkJoined が、書いた場所のまま外側の used へ渡している。
+		if slices.ContainsFunc(c.op.used, func(u usage) bool { return at.Pos() <= u.at && u.at < at.End() }) {
+			c.report(at.Pos(), ruleTable, "In の副問い合わせの Select か Order に、外側の表の列がある")
+		}
+	}
 }
 
 // columnsCall は、e が Columns(...).method(副問い合わせ) なら、Columns を選ぶ式と、列と、副問い合わせを返します。
@@ -119,7 +137,7 @@ func (c *checker) columnsCall(e ast.Expr, method string) (*ast.SelectorExpr, ast
 	return s, columns.Args[0], call.Args[0]
 }
 
-// oneValue は、sub として読んだ副問い合わせ e が、行を絞り、その中の表から col と同じ型の列を 1 つだけ選ぶかを調べ、選んだ列を返します。
+// oneValue は、sub として読んだ副問い合わせ e が、行を絞り、col と同じ型の列を 1 つだけ選ぶかを調べ、選んだ列を返します。
 func (c *checker) oneValue(e ast.Expr, sub *operation, col *column) *column {
 	if col == nil || sub == nil {
 		return nil
@@ -131,10 +149,7 @@ func (c *checker) oneValue(e ast.Expr, sub *operation, col *column) *column {
 		c.report(e.Pos(), ruleScan, "値にする副問い合わせが、Select で列を 1 つだけ選んでいない")
 		return nil
 	}
-	from, at := sub.selected[0].col, sub.selected[0].at
-	if slices.ContainsFunc(c.op.used, func(u usage) bool { return at.Pos() <= u.at && u.at < at.End() }) {
-		c.report(at.Pos(), ruleTable, "値にする副問い合わせが、外側の表の列を選んでいる")
-	}
+	from := sub.selected[0].col
 	if from.db != col.db {
 		c.report(e.Pos(), ruleColType, col.db+" の列に "+from.db)
 	}
