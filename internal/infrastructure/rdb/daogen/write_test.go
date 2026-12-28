@@ -13,10 +13,6 @@ import (
 	"gorm.io/gen/field"
 )
 
-type fieldOption interface {
-	Operator() func(gen.Field) gen.Field
-}
-
 func TestWrite(t *testing.T) {
 	t.Parallel()
 
@@ -63,6 +59,19 @@ func TestWrite(t *testing.T) {
 			query := strings.Join(strings.Fields(got["query/a.gen.go"]), " ")
 			assert.Contains(t, query, "Key field.ValuerNumber[uuid.UUID]")
 			assert.Contains(t, query, "Amount field.ValuerNumber[decimal.Decimal]")
+		})
+
+		t.Run("列が定義と違う順で返っても、定義した順に並べる", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, stableColumnsDDL)
+			db.Dialector = shuffledDialector{Dialector: db.Dialector}
+			dir := newOutputModule(t)
+
+			require.NoError(t, Write(db, dir, []string{"a"}))
+
+			got := outputs(t, dir)
+			assert.Regexp(t, `(?s)B \s*\*int32.*C \s*uuid\.UUID.*A \s*\*string.*D \s*\*time\.Time`, got["model/a.gen.go"])
+			assert.Regexp(t, `(?s)B \s*field\.Int32.*C \s*field\.ValuerNumber.*A \s*field\.String.*D \s*field\.Time`, got["query/a.gen.go"])
 		})
 	})
 
@@ -137,25 +146,6 @@ func Test_pgDataTypes(t *testing.T) {
 				"uuid": "uuid.UUID", "numeric": "decimal.Decimal", "int2": "int16", "bytea": "[]byte",
 				"uuid[]": "[]*uuid.UUID", "text[]": "[]*string", "smallint[]": "[]*int16",
 			}, got)
-		})
-	})
-}
-
-func Test_uniqueColumns(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("別の列は残し、同じ列の 2 つ目を捨てる", func(t *testing.T) {
-			t.Parallel()
-			filter, ok := uniqueColumns().(fieldOption)
-			require.True(t, ok)
-			id, kind := newField("id", "string"), newField("kind", "string")
-			keep := filter.Operator()
-			assert.Same(t, id, keep(id))
-			assert.Same(t, kind, keep(kind))
-			assert.Nil(t, keep(newField("kind", "string")))
 		})
 	})
 }
