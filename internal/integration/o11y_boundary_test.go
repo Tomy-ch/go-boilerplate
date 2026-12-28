@@ -618,11 +618,12 @@ func TestRejectedRequestMetrics(t *testing.T) {
 			e, passed := guardedSignIns(t, mock_redmetrics.NewMockRecorder(gomock.NewController(t)), nil, 0)
 
 			res := StartServer(t, e).Do(http.MethodOptions, signInsPath, http.NoBody, "", http.Header{
-				echo.HeaderOrigin:                     {"https://client.example.com"},
+				echo.HeaderOrigin:                     {"https://example.com"},
 				echo.HeaderAccessControlRequestMethod: {http.MethodPost},
 			})
 
 			assert.Equal(t, http.StatusNoContent, res.StatusCode)
+			assert.Equal(t, "https://example.com", res.Header.Get(echo.HeaderAccessControlAllowOrigin))
 			assert.False(t, passed.Load())
 		})
 	})
@@ -655,7 +656,7 @@ func TestRejectedRequestMetrics(t *testing.T) {
 
 			AssertErrorResponse(t, res, http.StatusMethodNotAllowed)
 			assert.False(t, passed.Load())
-			assert.Equal(t, "OPTIONS, POST", res.Header.Get(echo.HeaderAllow))
+			assert.Equal(t, []string{"OPTIONS, POST"}, res.Header.Values(echo.HeaderAllow))
 		})
 
 		t.Run("標準でないメソッドの405はotherで計上される", func(t *testing.T) {
