@@ -13,17 +13,21 @@ partition key / `ConsistentRead` / `LastEvaluatedKey`）はここで止まり、
 |---|---|
 |`eventlog.go`|実装を選ぶ唯一の場所。DI module が [`dynamodbclient`](../dynamodbclient/README.ja.md) で組み立てた共有の `*dynamodb.Client` を渡す|
 |`dynamodb/table.go`|`TableSpec` — `realtime-init` と contract test が作る table 定義|
-|`dynamodb/event_log.go`|adapter 本体|
+|`dynamodb/event_log.go`|adapter 本体: 構築と `Append`。event を書いた後に watermark を進める順序もここが持つ|
+|`dynamodb/read.go`|`ReadAfter`、`Latest`、`Find`|
+|`dynamodb/watermark.go`|追記の watermark の読み取りと前進|
+|`dynamodb/item.go`|key と、封筒と item の相互変換|
 
 ## seam の写像
 
 | seam | DynamoDB |
 | --- | --- |
-| item | partition key `stream_id`（S）、sort key `sequence`（N、10 進）。`event_id`、`event_type`、`occurred_at`（RFC 3339 nano、UTC）、`schema_version`（N）、`payload`（B、空なら属性無し）、`expires_at`（N、epoch 秒 = `occurred_at` + `realtime.EventLogRetention`）、`origin`（M、起点 command の trace carrier。空なら属性無し） |
+| item | partition key `stream_id`（S）、sort key `sequence`（N、10 進）。`event_id`、`event_type`、`occurred_at`（RFC 3339 nano、UTC）、`schema_version`（N）、`payload`（B、空なら属性無し）、`expires_at`（N、epoch 秒 = `occurred_at` + `realtime.EventLogRetention`）、`origin`（M、起点 command の trace carrier。空なら属性無し）。これとは別に、stream ごとに 1 つの item が sort key `0` で追記の watermark を持つ — `appended_through`（N）を持ち、**`expires_at` は持たない**ので、対象の event が消えても残る。sequence は 1 から始まるため event とは衝突しない |
 | `Append` | `attribute_not_exists(stream_id)` 付きの `PutItem`。`ConditionalCheckFailedException` なら既存 item を `ConsistentRead` で読み戻して `event_id` を比較: 同じなら成功（outbox relay の retry は特別扱い無しで冪等）、違えば `ErrSequenceConflict`。先に `event.Validate()` を通すので不正な封筒は保存されない |
 | `ReadAfter` | `Query` `stream_id = :s AND sequence > :after`、`ConsistentRead`、昇順、`Limit`（既定 100、上限 1000）。`HasMore` は `LastEvaluatedKey != nil` — `len == Limit` ではない。DynamoDB は 1 MiB でも打ち切るため。続きは最後の event の sequence から読む。sequence は gap 無しなので不透明な cursor を seam に通さない |
-| `Latest` | 降順 `Limit: 1` の `Query`、`ConsistentRead` |
+| `Latest` | 降順 `Limit: 1` の `Query`、`ConsistentRead`、`sequence > 0`。watermark の item を event として読み戻さないため |
 | `Find` | `ConsistentRead` の `GetItem` |
+| `AppendedThrough` | watermark の item に対する `ConsistentRead` の `GetItem`。無ければ `0`。`Append` は event を書いた後に、`attribute_not_exists(appended_through) OR appended_through < :seq` を条件にした `UpdateItem` で進める — そこで失敗しても watermark は log より後ろに残るだけで先には出ず、relay の retry が埋める |
 
 `origin` は、その event を生んだ command の trace context を持ちます。数分後に別の instance で起きる配送からでも起点へ link を張れるようにするためで、伝搬ではなく保存にしてあるのは読む側が別プロセス・別時刻だからです。client には届きません — 封筒の直列化形に含まれないので、64 KiB の上限にも影響しません。store は carrier の中身を読まずにそのまま書きます — どのキーが何を意味するかは `internal/observability` の持ち物です。
 
