@@ -21,6 +21,8 @@ type list []string
 func (l list) Value() (driver.Value, error) { return []string(l), nil }
 type named []string
 func (n named) Value() (v driver.Value, err error) { return []string(n), nil }
+type other []string
+func (o other) Value() (string, error) { return "", nil }
 type pointed []string
 func (p *pointed) Value() (driver.Value, error) { return []string(*p), nil }
 type raw string
@@ -122,7 +124,7 @@ func Test_checker_exprDecl(t *testing.T) {
 			declared(`func F(c field.String, v []string) field.Expr { return field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), list(v)) }`, ""),
 		)
 		t.Run("戻り値に名前のある Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), named(p))`), ""))
-		t.Run("ドットのある文字列の SQL", declared(returning(`field.NewUnsafeFieldRaw("? = 'v1.2'", c.RawExpr())`), ""))
+		t.Run("英小文字の定数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? IN ('pending','in_doubt')", c.RawExpr())`), ""))
 		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
 		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
@@ -156,6 +158,13 @@ func Test_checker_exprDecl(t *testing.T) {
 			declared(`func F(c field.Bytes, v []byte) field.Expr { return field.NewUnsafeFieldRaw("? IN (?)", c.RawExpr(), v) }`, "expr"),
 		)
 		t.Run("ポインタだけが Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), pointed(p))`), "expr"))
+		t.Run("英小文字のほかがある定数", declared(returning(`field.NewUnsafeFieldRaw("? = 'v1.2'", c.RawExpr())`), "expr"))
+		t.Run("定数の中の ?", declared(returning(`field.NewUnsafeFieldRaw("? = 'a?'", c.RawExpr(), v)`), "expr"))
+		t.Run("閉じていない引用符", declared(returning(`field.NewUnsafeFieldRaw("? = 'a", c.RawExpr())`), "expr"))
+		t.Run("引用符を重ねた定数", declared(returning(`field.NewUnsafeFieldRaw("? = 'a''b'", c.RawExpr())`), "expr"))
+		t.Run("接頭辞のある定数", declared(returning(`field.NewUnsafeFieldRaw("? = E'a'", c.RawExpr())`), "expr"))
+		t.Run("空の定数", declared(returning(`field.NewUnsafeFieldRaw("? = ''", c.RawExpr())`), "expr"))
+		t.Run("型の違う Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), other(p))`), "expr"))
 		t.Run("文字列の後に表の名前のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = 'a' || o.status", c.RawExpr())`), "expr"))
 		t.Run("表の名前のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = o.status", c.RawExpr())`), "expr"))
 		t.Run("どの型も受ける列", declared(`func F(c field.Expr) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`, "expr"))

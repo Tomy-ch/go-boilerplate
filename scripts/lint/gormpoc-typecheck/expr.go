@@ -14,8 +14,8 @@ const (
 )
 
 var (
-	// quoted は、SQL の中の文字列リテラルに一致します。
-	quoted = regexp.MustCompile(`'[^']*'`)
+	// word は、部品の SQL に書いてよい文字列の定数に一致します。接頭辞のあるものには一致しません。
+	word = regexp.MustCompile(`(^|[^\pL\pN_&'])'[a-z_]+'`)
 	// qualified は、SQL の中の、表の名前を付けた列に一致します。
 	qualified = regexp.MustCompile(`[\pL_]\w*\s*\.`)
 )
@@ -81,9 +81,10 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 		return true
 	}
 	sql, _ := c.text(call.Args[0])
+	sql = word.ReplaceAllString(sql, "$1 _ ")
 	args := call.Args[1:]
-	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"") || qualified.MatchString(quoted.ReplaceAllString(sql, "''")) ||
-		strings.Contains(sql, "--") || strings.Contains(sql, "/*") || strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
+	if strings.TrimSpace(sql) == "" || strings.ContainsAny(sql, "$@;\\\"'") || strings.Contains(sql, "--") || strings.Contains(sql, "/*") ||
+		qualified.MatchString(sql) || strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
 		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
 	}
 	for _, a := range args {

@@ -194,8 +194,8 @@ Use it before you write fixed SQL.
 Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
-The tool finds a name in the SQL only when a table qualifies it. GORM opens a plain slice into one argument per element, so
-convert a list to the package's `array` type.
+The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
+`_`, such as `'pending'`. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 
 ### Fixed SQL
 
