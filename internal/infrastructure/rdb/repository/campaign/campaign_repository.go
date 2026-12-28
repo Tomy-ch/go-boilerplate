@@ -166,7 +166,7 @@ func (r *repository) CountClaims(ctx context.Context, params campaign.ClaimCount
 
 // RecordClaim は、発行済み枚数の加算と受け取り記録の挿入を 1 つのトランザクションの中で行います。
 // 加算は issued_count < total_limit を条件とし、0 行を ErrIssuedConcurrently へ写します。
-// 0 行を NotFound へ正規化しないのは、行が無いのではなく上限が埋まったことを表すためです。
+// 0 行を NotFound へ正規化しない理由は docs/spec/domain/campaign.md の Repository Methods > RecordClaim を参照。
 func (r *repository) RecordClaim(ctx context.Context, claim *campaign.Claim) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
