@@ -542,13 +542,13 @@ func Test_client_attempt(t *testing.T) {
 			})
 		})
 
-		t.Run("想定外の応答でも、制限時間の中で失敗として返り、接続を残さない", func(t *testing.T) {
+		t.Run("想定外の応答でも、制限時間の中で失敗として返り、本文を閉じる", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
 				profile := DefaultProfile()
 				c := newTestClient(t)
-				for status := range statusSuccessMin {
+				for status := range http.StatusOK {
 					start := time.Now()
 					transport := &unexpectedResponseTransport{status: status}
 					c.httpClient.Transport = transport
@@ -556,11 +556,11 @@ func Test_client_attempt(t *testing.T) {
 					resp, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
 
 					require.ErrorIs(t, err, apperror.ErrUnavailable)
-					require.Nil(t, resp)
-					require.Equal(t, attemptFailed, outcome)
-					require.LessOrEqual(t, time.Since(start), profile.PerAttemptTimeout)
-					require.Zero(t, transport.reads.Load())
-					require.Equal(t, int32(1), transport.closes.Load())
+					assert.Nil(t, resp, "status=%d", status)
+					assert.Equal(t, attemptFailed, outcome, "status=%d", status)
+					assert.LessOrEqual(t, time.Since(start), profile.PerAttemptTimeout, "status=%d", status)
+					assert.Zero(t, transport.reads.Load(), "status=%d", status)
+					assert.Equal(t, int32(1), transport.closes.Load(), "status=%d", status)
 				}
 			})
 		})
@@ -932,7 +932,7 @@ func Test_client_doWithRetry(t *testing.T) {
 
 			clk := clocktestkit.NewStepClock(time.Now(), 0)
 			c, rec, _, _ := newRetryClient(t, clk, clk, retryingProfile())
-			transport := &unexpectedResponseTransport{status: statusSuccessMin - 1}
+			transport := &unexpectedResponseTransport{status: http.StatusOK - 1}
 			c.httpClient.Transport = transport
 
 			synctest.Test(t, func(t *testing.T) {
@@ -941,12 +941,14 @@ func Test_client_doWithRetry(t *testing.T) {
 			})
 
 			assert.Equal(t, int32(3), transport.requests.Load())
+			assert.Zero(t, transport.reads.Load())
 			assert.Equal(t, int32(3), transport.closes.Load())
 			assert.Equal(t, []bool{true, true, true}, c.breakers.get(breakerDS, retryingProfile().Breaker).window.failed)
 			assert.InDelta(t, initialTokens-2*retryBudgetRetryCost, c.budget.tokens[breakerDS], 1e-9)
 			rendered := rec.Render(t)
 			assert.Regexp(t, ` httpclient\.retries .*\n  \{downstream=STRING:"breaker"\} value=2\n(?:\S|$)`, rendered)
 			assert.Regexp(t, ` httpclient\.errors .*\n  \{downstream=STRING:"breaker" reason=STRING:"transport"\} value=1\n(?:\S|$)`, rendered)
+			assert.Equal(t, 1, strings.Count(rendered, "httpclient.errors"))
 			assert.NotContains(t, rendered, "httpclient.requests")
 		})
 
@@ -955,7 +957,7 @@ func Test_client_doWithRetry(t *testing.T) {
 
 			clk := clocktestkit.NewStepClock(time.Now(), 0)
 			c, rec, _, _ := newRetryClient(t, clk, clk, retryingProfile())
-			transport := &unexpectedResponseTransport{status: statusSuccessMin - 1}
+			transport := &unexpectedResponseTransport{status: http.StatusOK - 1}
 			c.httpClient.Transport = transport
 
 			synctest.Test(t, func(t *testing.T) {
@@ -964,11 +966,13 @@ func Test_client_doWithRetry(t *testing.T) {
 			})
 
 			assert.Equal(t, int32(1), transport.requests.Load())
+			assert.Zero(t, transport.reads.Load())
 			assert.Equal(t, int32(1), transport.closes.Load())
 			assert.Equal(t, []bool{true}, c.breakers.get(breakerDS, retryingProfile().Breaker).window.failed)
 			assertNoRetryCounted(t, c, rec)
 			rendered := rec.Render(t)
 			assert.Regexp(t, ` httpclient\.errors .*\n  \{downstream=STRING:"breaker" reason=STRING:"transport"\} value=1\n(?:\S|$)`, rendered)
+			assert.Equal(t, 1, strings.Count(rendered, "httpclient.errors"))
 			assert.NotContains(t, rendered, "httpclient.requests")
 		})
 

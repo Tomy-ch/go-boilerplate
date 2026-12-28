@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"syscall"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/xerrors"
@@ -104,6 +105,34 @@ func Test_newHTTPClientTransport(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 			// 既定の guardedDialControl ではなく注入した control が dial 判定に使われている。
 			assert.Equal(t, srv.Listener.Addr().String(), gotAddr)
+		})
+
+		t.Run("応答の本文を読み切らずに閉じると、接続も閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			disconnected := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					return
+				}
+				<-r.Context().Done()
+				close(disconnected)
+			}))
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+			require.NoError(t, err)
+
+			resp, err := (&http.Client{Transport: NewNoopHTTPClientTransport(t).RoundTripper()}).Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			select {
+			case <-disconnected:
+			case <-time.After(requestTimeout):
+				assert.Fail(t, "本文を閉じても接続が残っている")
+			}
 		})
 	})
 
