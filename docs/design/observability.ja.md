@@ -81,7 +81,7 @@ stateDiagram-v2
     end note
 ```
 
-- **サンプリング**は SDK 既定の `ParentBased(AlwaysSample)`。現状 env で設定不可。
+- **サンプリング**はコードで `ParentBased(AlwaysSample)` に固定する。`OTEL_TRACES_SAMPLER` を含め、どの環境変数でも変わらない。
 - **伝播（propagation）**は W3C `TraceContext` + `Baggage` の複合で、`otel.SetTextMapPropagator` によりグローバル登録される — サービス跨ぎのトレース継続（HTTP in/out、worker の `traceparent`）に必須。
 
 ---
