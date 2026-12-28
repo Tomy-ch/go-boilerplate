@@ -36,7 +36,7 @@ var (
 		sql.ErrTxDone, sql.ErrConnDone, driver.ErrBadConn,
 		gorm.ErrRecordNotFound, gorm.ErrMissingWhereClause, gorm.ErrInvalidField,
 	}
-	// sqlScanPattern は、database/sql が列の読み取りの失敗の先頭に付ける番号です。後ろに続く列の名前と原因は取り出しません。
+	// sqlScanPattern は、sqlScanText が照合する、列の番号までの形です。
 	sqlScanPattern = regexp.MustCompile(`^(sql: Scan error on column index \d{1,4}), name "`)
 	// encodeArgPattern は、pgx が変換の失敗の先頭に付ける番号です。途中や、引数の上限（65535 個）を超える桁には当てません。
 	encodeArgPattern     = regexp.MustCompile(`^failed to encode args\[\d{1,5}\]`)
@@ -139,7 +139,8 @@ func scanText(err error) (string, bool) {
 	return "can't scan into dest[" + strconv.Itoa(scan.ColumnIndex) + "]", true
 }
 
-// sqlScanText は、database/sql の列の読み取りの失敗から、何番目の列かだけを取り出します。database/sql はこの失敗に型を持たせていません。
+// sqlScanText は、database/sql の列の読み取りの失敗から、何番目の列かだけを取り出し、列の名前と原因は返しません。
+// database/sql はこの失敗に型を持たせていません。
 func sqlScanText(err error) (string, bool) {
 	found := sqlScanPattern.FindStringSubmatch(err.Error())
 	if found == nil {
@@ -167,8 +168,7 @@ func fixedText(err error) (string, bool) {
 	return text, slices.Contains(fixedTexts, text)
 }
 
-// adapterText は、adapterErrors の文を返します。driver.ErrBadConn は取り消しや期限切れと重なって返るので、
-// そちらの文を返す規則より後に当てます。
+// adapterText は、一致した adapterErrors の文を返します。
 func adapterText(err error) (string, bool) {
 	for _, fixed := range adapterErrors {
 		if xerrors.Is(err, fixed) {

@@ -41,7 +41,6 @@ gen-query gen-query-repo gen-query-qs gen-query-sysq:
 gen-query-locked:
 	@$(require_schema_gen)
 	@echo "🔄 SQLCのコード、DAO、DBスキーマHTMLを生成します..."
-	@# 1 回の make に渡し、共通の前提 schema-gen-db-locked による作り直しを 1 度で済ませる。
 	@$(MAKE) dump-schema-locked gen-db-schema-locked gen-dao-locked
 	@$(MAKE) merge-dml
 	@$(MAKE) gen-sqlc

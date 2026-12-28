@@ -16,7 +16,7 @@ import (
 const appliedKey = "timeout.applied"
 
 // Middleware は、リクエスト context に timeout の deadline を設定するミドルウェアを返します。
-// deadline 超過は apperror.ErrUnavailable(503) へ、それ以外のエラーはそのまま伝播します。
+// エラーは [ConvertError] の規則で変えます。
 // SSE stream endpoint だけには deadline を設定しません — 接続は分単位で開き続けるのが正常な状態で、
 // 単一 budget を当てると必ず途中で切れます。接続側の境界（write deadline・heartbeat・
 // connection maximum lifetime）がこの budget の代わりを務めます。
@@ -35,9 +35,8 @@ func Middleware(timeout time.Duration) echo.MiddlewareFunc {
 	})
 }
 
-// ConvertError は、[Middleware] が呼び出し元へ返すエラーを返します。
-// deadline 超過なら apperror.ErrUnavailable を加え、それ以外と、[Middleware] がこのリクエストに deadline を設定していないときは err をそのまま返します。
-// apperror.ErrOutcomeUnknown を含むエラーには加えません。確定したかもしれない処理に、やり直してよいという応答を返さないためです。
+// ConvertError は、[Middleware] が deadline を設定したリクエストの deadline 超過に、apperror.ErrUnavailable を加えます。
+// apperror.ErrOutcomeUnknown を含むエラーと、ほかのエラーは、そのまま返します。
 func ConvertError(c *echo.Context, err error) error {
 	if applied, _ := c.Get(appliedKey).(bool); !applied || !xerrors.Is(err, context.DeadlineExceeded) {
 		return err

@@ -233,7 +233,6 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 	if pgerror.IsRetryableTxError(err) {
 		return err
 	}
-	// 期限切れには直さない。HTTP の timeout ミドルウェアが、期限切れを含むエラーに ErrUnavailable を足すため。
 	return xerrors.Join(apperror.ErrOutcomeUnknown, pgerror.SafeError(err))
 }
 

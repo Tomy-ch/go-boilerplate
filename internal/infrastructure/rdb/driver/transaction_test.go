@@ -911,12 +911,10 @@ func Test_beginTx(t *testing.T) {
 	})
 }
 
-// newDetailedPgError は、SQLSTATE のほかに説明の文を持つ、PostgreSQL のエラーを作ります。
 func newDetailedPgError() *pgconn.PgError {
 	return &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "valuemark", Detail: "valuemark"}
 }
 
-// requireFixedText は、key の文が newDetailedPgError の決まった項目だけになり、ほかの項目にも説明の文が無いことを確かめます。
 func requireFixedText(t *testing.T, fields map[string]any, key string) {
 	t.Helper()
 

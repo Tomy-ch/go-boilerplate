@@ -44,7 +44,6 @@ func newRefusedError() error {
 	return &net.OpError{Op: "read", Net: "tcp", Addr: &net.UnixAddr{Name: valueText, Net: "unix"}, Err: syscall.ECONNRESET}
 }
 
-// newSQLScanError は、値と列の名前の入った、database/sql の列の読み取りの失敗を作ります。
 func newSQLScanError() error {
 	return fmt.Errorf(`sql: Scan error on column index %d, name %q: %w`, 3, valueText, xerrors.New(valueText))
 }
@@ -564,7 +563,6 @@ func Test_fixedText(t *testing.T) {
 func Test_adapterText(t *testing.T) {
 	t.Parallel()
 
-	// requireFixed は、want を包んだエラーが、want の文だけになることを確かめます。
 	requireFixed := func(t *testing.T, want error) {
 		t.Helper()
 
