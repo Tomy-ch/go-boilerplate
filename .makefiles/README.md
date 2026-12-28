@@ -238,7 +238,7 @@ invariants live in [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make slot-acquire` | Leases a DB slot and rebuilds the databases it hands out. | Runs `go run ./cmd/ db-slot acquire`, then `db-reinit` once per slot database. The two rebuilds are separate `make` invocations on purpose: `make` runs a target once per invocation, so a single one would run `db-reinit` once and leave the second database untouched. |
-| `make slot-free` | Releases the held slot only, leaving the worktree in place. | The databases are kept, so re-acquiring is warm. |
+| `make slot-free` | Releases the held slot only, leaving the worktree in place. | The databases are kept, so re-acquiring is warm. Refused while a database target or a schema generation is using the slot. |
 | `make slot-release` | Retires the worktree: stops the app and removes its local images, frees the slot, then removes the worktree, in that order. | Runs only in a linked worktree, as `db-slot env` reports it. When the release fails or its stop reaches the time limit, the worktree is not removed. |
 | `make slot-status` | Shows what the slot pool is currently holding. | Useful after a failed `slot-acquire`, where the lease often succeeded even though the rebuild did not. |
 
