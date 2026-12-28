@@ -138,6 +138,14 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
+// runGit は、成功したかだけを返します。
+func runGit(t *testing.T, dir string, args ...string) bool {
+	t.Helper()
+
+	//nolint:gosec // 引数はテスト内で組み立てた一時ディレクトリのパスと固定値
+	return exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).Run() == nil
+}
+
 func refsOf(t *testing.T, dir string) string {
 	t.Helper()
 
@@ -194,7 +202,9 @@ func startRebase(t *testing.T, dir string) {
 	t.Helper()
 
 	git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "top")
-	git(t, dir, "-c", "sequence.editor=echo break >", "rebase", "--quiet", "--interactive", "HEAD~1")
+	t.Setenv("GIT_SEQUENCE_EDITOR", "echo break >")
+	git(t, dir, "rebase", "--quiet", "--interactive", "HEAD~1")
+	require.Empty(t, gitOutput(t, dir, "branch", "--show-current"))
 }
 
 func commitGate(t *testing.T, dir, content string) {
@@ -893,6 +903,17 @@ func Test_inspectLocalBranches(t *testing.T) {
 			assert.Contains(t, err.Error(), "other-tree")
 		})
 
+		t.Run("後で消す release ブランチを別の worktree も開いていれば止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "switch", "--quiet", "-c", "release/v1.0.0")
+			git(t, dir, "worktree", "add", "--quiet", "--force", filepath.Join(t.TempDir(), "other-tree"), "release/v1.0.0")
+
+			err := inspectLocalBranches()
+			require.ErrorIs(t, err, errBranchHeldElsewhere)
+			assert.Contains(t, err.Error(), "【release/v1.0.0】")
+		})
+
 		t.Run("最後の環境ブランチだけが作れない場合も止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -966,6 +987,7 @@ func Test_otherWorktreeOf(t *testing.T) {
 			_, origin := initRepoWithOrigin(t)
 			git(t, origin, "branch", defaultBranch, "main")
 			git(t, origin, "symbolic-ref", "HEAD", "refs/heads/"+defaultBranch)
+			writeState(t, origin, "BISECT_START", defaultBranch+"\n")
 
 			linked := filepath.Join(t.TempDir(), "linked")
 			git(t, origin, "worktree", "add", "--quiet", linked, "main")
@@ -1061,10 +1083,13 @@ func Test_tryCreateBranch(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
 
-			hook := filepath.Join(dir, ".git", "hooks", "reference-transaction")
-			require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o750))
+			hooks := t.TempDir()
+			git(t, dir, "config", "core.hooksPath", hooks)
+
+			hook := filepath.Join(hooks, "reference-transaction")
 			//nolint:gosec // フックは実行できる必要がある
 			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+			require.False(t, runGit(t, dir, "branch", "hooked"), "フックが動いていないと、切ったことを確かめられない")
 
 			require.NoError(t, tryCreateBranch("develop"))
 		})
@@ -1202,14 +1227,6 @@ func Test_runBootstrap(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("origin を調べて止まる場合は、読み取りのほかに何も実行しない", func(t *testing.T) {
-			t.Parallel()
-			f := &fakeRunner{outputs: map[string]string{originRefsCall: "aaa\trefs/tags/v0.0.0\n", "git tag": "v1.0.0\n"}}
-
-			require.ErrorIs(t, runBootstrap(f.runner()), errOriginBlocksPush)
-			assert.Equal(t, []string{pushURLCall, originRefsCall}, f.calls)
-		})
-
 		t.Run("タグの初期化に失敗したらブランチ作成へ進まない", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{failOn: "git tag"}
@@ -1318,6 +1335,18 @@ func Test_inspectOrigin(t *testing.T) {
 
 			require.ErrorIs(t, inspectOrigin(readOnlyRunner(&fakeRunner{})), errOriginBlocksPush)
 		})
+
+		t.Run("push 先が複数あれば、2 つ目も見て止める", func(t *testing.T) {
+			dir, first := initRepoWithOrigin(t)
+			t.Chdir(dir)
+
+			_, second := initRepoWithOrigin(t)
+			git(t, dir, "push", "--quiet", second, "HEAD:refs/tags/"+initialTag)
+			git(t, dir, "remote", "set-url", "--push", "origin", first)
+			git(t, dir, "remote", "set-url", "--push", "--add", "origin", second)
+
+			require.ErrorIs(t, inspectOrigin(readOnlyRunner(&fakeRunner{})), errOriginBlocksPush)
+		})
 	})
 }
 
@@ -1326,7 +1355,7 @@ func Test_blocksPush(t *testing.T) {
 
 	const (
 		ancestorCall = "git merge-base --is-ancestor aaa HEAD"
-		localTagCall = "git show-ref --verify refs/tags/v0.0.0/topic"
+		localTagCall = "git for-each-ref --format=%(refname) refs/tags/v0.0.0/topic"
 	)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1342,13 +1371,26 @@ func Test_blocksPush(t *testing.T) {
 
 		t.Run("初期タグの下の名前は、手元に在れば偽を返す", func(t *testing.T) {
 			t.Parallel()
-			f := &fakeRunner{}
+			f := &fakeRunner{outputs: map[string]string{localTagCall: "refs/tags/v0.0.0/topic\n"}}
 
 			assert.False(t, blocksPush(f.runner(), "refs/tags/v0.0.0/topic", "aaa"))
-			assert.Equal(t, []string{localTagCall}, f.calls)
 		})
 
 		t.Run("初期タグの下の名前は、手元に無ければ真を返す", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{}
+
+			assert.True(t, blocksPush(f.runner(), "refs/tags/v0.0.0/topic", "aaa"))
+		})
+
+		t.Run("初期タグの下の名前は、大文字と小文字だけが違うタグが手元に在っても真を返す", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRunner{outputs: map[string]string{localTagCall: "refs/tags/v0.0.0/Topic\n"}}
+
+			assert.True(t, blocksPush(f.runner(), "refs/tags/v0.0.0/topic", "aaa"))
+		})
+
+		t.Run("初期タグの下の名前は、手元を読めなければ真を返す", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{failOn: localTagCall}
 
@@ -1508,7 +1550,7 @@ func Test_moveDefaultBranch(t *testing.T) {
 			assert.Equal(t, []string{
 				ghRepoViewCall,
 				"gh api -X PATCH repos/example-org/example-api -f default_branch=production",
-				"git fetch --prune origin",
+				"git fetch --prune",
 				"git branch --show-current",
 				"git switch production",
 				"git branch -D release/v1.0.0",
@@ -1554,7 +1596,7 @@ func Test_moveDefaultBranch(t *testing.T) {
 			t.Parallel()
 			f := &fakeRunner{
 				outputs: map[string]string{ghRepoViewCall: "example-org/example-api\n"},
-				failOn:  "git fetch --prune origin",
+				failOn:  "git fetch --prune",
 			}
 
 			require.ErrorIs(t, moveDefaultBranch(f.runner()), errFakeCommand)
@@ -1743,6 +1785,17 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errBranchNotCreatable)
+			assert.Equal(t, []string{pushURLCall, originRefsCall}, f.calls)
+		})
+
+		t.Run("bootstrap は、origin を調べて止まる場合、手順を 1 つも実行しない", func(t *testing.T) {
+			dir, _ := initRepoWithOrigin(t)
+			t.Chdir(dir)
+			git(t, dir, "tag", "v1.0.0")
+			git(t, dir, "push", "--quiet", "origin", "v1.0.0", "HEAD:refs/heads/staging/topic")
+
+			f := &fakeRunner{}
+			require.ErrorIs(t, execute(readOnlyRunner(f), []string{"bootstrap"}), errOriginBlocksPush)
 			assert.Empty(t, f.calls)
 		})
 

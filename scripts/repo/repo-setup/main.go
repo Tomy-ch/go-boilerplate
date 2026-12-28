@@ -109,7 +109,11 @@ func execute(r runner, args []string) error {
 	case "preflight":
 		return runPreflight()
 	case "bootstrap":
-		// preflight との間に認証の待ちが入るので、消す直前にも手元を調べる。
+		if err := inspectOrigin(r); err != nil {
+			return err
+		}
+
+		// 認証と origin の応答を待つ間に手元が変わることがあるので、消す直前に調べる。
 		if err := runPreflight(); err != nil {
 			return err
 		}
@@ -195,8 +199,7 @@ func branchPushStep() step {
 	return step{name: "git", args: args}
 }
 
-// fullRefspec は、ref を同じ名前へ送る refspec を返す。
-// 短い名前だと、同名のタグとブランチが在るときに送る元が決まらず、remote.origin.push で宛先も変わる。
+// fullRefspec は、送る元と宛先を固定する。短い名前だと、同名のタグとブランチが在るときに送る元が決まらず、remote.origin.push で宛先も変わる。
 func fullRefspec(ref string) string { return ref + ":" + ref }
 
 // defaultBranchStep は、GitHub 上のデフォルトブランチを移す手順を返します。
@@ -277,7 +280,6 @@ func runPreflight() error {
 	return nil
 }
 
-// inspectWorktree は、いまの worktree で switch かタグの作成が拒まれるなら失敗する。
 func inspectWorktree() error {
 	gitDir, err := gitDirOf(".")
 	if err != nil {
@@ -322,13 +324,25 @@ func inspectLocalBranches() error {
 		return xerrors.Wrap(errBranchNotAtHead, "❌ ブランチ 【"+strings.Join(stale, ", ")+"】")
 	}
 
-	holder, err := otherWorktreeOf(defaultBranch)
+	current, err := output("git", "branch", "--show-current")
 	if err != nil {
 		return err
 	}
 
-	if holder != "" {
-		return xerrors.Wrap(errBranchHeldElsewhere, "❌ ブランチ 【"+defaultBranch+"】（"+holder+"）")
+	needed := []string{defaultBranch}
+	if original := strings.TrimSpace(current); isReleaseBranch(original) {
+		needed = append(needed, original)
+	}
+
+	for _, branch := range needed {
+		holder, err := otherWorktreeOf(branch)
+		if err != nil {
+			return err
+		}
+
+		if holder != "" {
+			return xerrors.Wrap(errBranchHeldElsewhere, "❌ ブランチ 【"+branch+"】（"+holder+"）")
+		}
 	}
 
 	for _, branch := range managedBranches {
@@ -392,7 +406,7 @@ func operatesOn(gitDir, branch string) bool {
 }
 
 // tryCreateBranch は、branch を作れるかを git に確かめさせる。確定せずに取り消すので、ブランチは増えない。
-// 取り消しても参照のフックは走るので、フックを切って呼ぶ。
+// 取り消しても参照のフックは走るので、フックのディレクトリを外して呼ぶ。
 func tryCreateBranch(branch string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -435,10 +449,6 @@ func branchesNotAtHead() ([]string, error) {
 }
 
 func runBootstrap(r runner) error {
-	if err := inspectOrigin(r); err != nil {
-		return err
-	}
-
 	if err := resetTags(r); err != nil {
 		return err
 	}
@@ -490,10 +500,10 @@ func blocksPush(r runner, ref, tip string) bool {
 	}
 
 	if strings.HasPrefix(ref, "refs/tags/"+initialTag+"/") {
-		// 手元にも在るタグは、初期タグを push する前に origin から消える。
-		_, err := r.output("git", "show-ref", "--verify", ref)
+		// 手元にも在るタグは、resetTags が origin からも消す。
+		listed, err := r.output("git", "for-each-ref", "--format=%(refname)", ref)
 
-		return err != nil
+		return err != nil || !slices.Contains(parseLines(listed), ref)
 	}
 
 	for _, managed := range managedBranches {
@@ -584,7 +594,7 @@ func moveDefaultBranch(r runner) error {
 		return err
 	}
 
-	if err := r.run(step{name: "git", args: []string{"fetch", "--prune", "origin"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", "--prune"}}); err != nil {
 		return err
 	}
 
