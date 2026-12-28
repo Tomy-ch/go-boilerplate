@@ -183,15 +183,20 @@ func txNow(ctx context.Context, t *testing.T, s *store) time.Time {
 	return now
 }
 
-// observeStore は、専用の接続の、取り消す tx の中で call を呼び、送った文を返します。
+// observeStore は、専用の接続の、取り消す tx の中で call を呼び、クエリの計測の記録を返します。
+// 接続は 1 本だけなので、tx の外で文を送る退行は、共有の表に行を残さず、接続の待ちの期限切れになります。
 func observeStore(t *testing.T, call func(context.Context, *store) error) []testkit.ObservedQuery {
 	t.Helper()
 
 	var queries []testkit.ObservedQuery
-	db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+	db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) }, func(l *config.Loader) {
+		l.DBConnection.MaxConns, l.DBConnection.MinConns = 1, 1
+	})
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 	txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
-	err := txm.Do(context.Background(), func(ctx context.Context) error {
+	err := txm.Do(base, func(ctx context.Context) error {
 		require.NoError(t, call(ctx, &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}))
 		return errRollbackForTest
 	})
@@ -533,7 +538,7 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 	}))
 
 	// 全 skip: 保持側が 2 行すべてをロックする間、競合側は 0 行（すべて skip される）。
-	assertSkipLockedContention(t, txm.Do, s, 10, 2, 0)
+	assertSkipLockedContention(t, txm.Do, s, 10, 2, 10, 0)
 
 	// release 後は行が pending へ戻り、新規 tx から再 claim できる（ロック解放後は取得可能）。
 	// SELECT のみのため rollback で pending のまま残し、次の部分 skip フェーズで再利用する。
@@ -547,8 +552,9 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 	})
 	require.ErrorIs(t, reclaimErr, errRollbackForTest)
 
-	// 部分 skip: 保持側が 1 行だけロックし、競合側は残り 1 行を取得できる（ロック済のみ skip）。
-	assertSkipLockedContention(t, txm.Do, s, 1, 1, 1)
+	// 部分 skip: 保持側が 1 行だけロックし、競合側は上限が 1 でも残り 1 行を取得できる
+	// （ロック済の行は、競合側の上限に数えない）。
+	assertSkipLockedContention(t, txm.Do, s, 1, 1, 1, 1)
 
 	// 順序の先頭がロック中: 競合側は、skip した先頭の後続を追い越して取得しない。
 	require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
@@ -561,10 +567,10 @@ func Test_store_ClaimPending_concurrentSkipLocked(t *testing.T) {
 		}
 		return nil
 	}))
-	assertSkipLockedContention(t, txm.Do, s, 10, 3, 0)
+	assertSkipLockedContention(t, txm.Do, s, 10, 3, 10, 0)
 }
 
-// assertSkipLockedContention は、保持側 tx が holderLimit 件をロックしている間に別の tx で claim し、
+// assertSkipLockedContention は、保持側 tx が holderLimit 件をロックしている間に別の tx で contenderLimit 件まで claim し、
 // 保持側が wantHolder 件・競合側が保持側と重ならない wantContender 件を得ることを検証します（SKIP LOCKED の排他/部分 skip）。
 // 競合側は、保持側の claim の直後と、保持側が published へ更新した後の 2 度走らせます。
 // 保持側は最後に rollback するので、行は pending のまま残ります。do は TransactionManager.Do を渡します。
@@ -573,7 +579,9 @@ func assertSkipLockedContention(
 	do func(context.Context, func(context.Context) error) error,
 	s *store,
 	holderLimit int32,
-	wantHolder, wantContender int,
+	wantHolder int,
+	contenderLimit int32,
+	wantContender int,
 ) {
 	t.Helper()
 
@@ -582,7 +590,7 @@ func assertSkipLockedContention(
 
 	contend := func(held []outboxbndry.PendingMessage) error {
 		return do(base, func(ctx context.Context) error {
-			claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, 10)
+			claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, contenderLimit)
 			if err != nil {
 				return err
 			}
@@ -1124,7 +1132,10 @@ func Test_store_DeletePublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				deleted, err := s.DeletePublished(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), -1)
+				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
+				insertPublished(ctx, t, s, cutoff.Add(-time.Hour))
+
+				deleted, err := s.DeletePublished(ctx, cutoff, -1)
 				assertInvalidLimit(t, err)
 				assert.Zero(t, deleted)
 			})
