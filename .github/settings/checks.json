@@ -592,7 +592,7 @@
     {
       "name": "scripts-check",
       "workflow": "scripts-check.yaml",
-      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義。SQL や OpenAPI だけの変更で結果が変わり得るのは、初期化が終わると消える道具の試験だけ",
+      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義。SQL、OpenAPI、スキルの文書や README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
