@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -24,15 +25,15 @@ import (
 // 既存 seed の FK 対象（users.prefecture_id / purchases.status_id が要求する行）。
 const (
 	seedPrefecture = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
-	// 購入ステータスマスタ（seed 済み）。進行中と終端を 1 つずつ使う。
+	// 購入ステータスマスタ（seed 済み）。進行中を 1 つと、終端のすべてを使う。
 	seedShippedStatusID   = "5c9a1f3b-2d4e-4b6f-9c8a-3e0d1f2b4c5d"
 	seedCompletedStatusID = "1904bf76-7d37-4288-bc15-359d2512ac91"
+	seedCanceledStatusID  = "e9d72547-adfe-48d9-9037-bd1f55d4158b"
+	seedDeliveredStatusID = "6d0b2a4c-3e5f-4c7a-ad9b-4f1e2a3c5d6e"
 )
 
-// interleavingDB は、問い合わせのたびに、それより前に実行した SQL を before へ渡す DB です。
-type interleavingDB struct {
-	driver.DatabaseDriver
-
+// interleavingTracer は、SELECT を送る直前に、それより前に送った SELECT を before へ渡します。
+type interleavingTracer struct {
 	executed []string
 	before   func(executed []string)
 }
@@ -87,21 +88,28 @@ func insertDiscontinueCart(
 	require.NoError(t, err)
 }
 
-func (d *interleavingDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	d.record(sql)
+func (i *interleavingTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "SELECT") {
+		i.before(i.executed)
+		i.executed = append(i.executed, data.SQL)
+	}
 
-	return d.DatabaseDriver.Query(ctx, sql, args...)
+	return ctx
 }
 
-func (d *interleavingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	d.record(sql)
+func (*interleavingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-	return d.DatabaseDriver.QueryRow(ctx, sql, args...)
-}
+func newInterleavingDB(t *testing.T, tracer *interleavingTracer) driver.DatabaseDriver {
+	t.Helper()
 
-func (d *interleavingDB) record(sql string) {
-	d.before(d.executed)
-	d.executed = append(d.executed, sql)
+	cfg := config.MockConfigForTest(t)
+	db, err := driver.NewTracedDB(
+		config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg), tracer,
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	return db
 }
 
 // setCartExpiry は、カートの有効期限を書き換えます。
@@ -285,6 +293,31 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			})
 		})
 
+		t.Run("購入の件数を数え、同じ商品の明細が2行ある購入も1件とする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_product")
+				userID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_user")
+				purchaseID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_purchase")
+				insertImpactProduct(ctx, t, drv, productID)
+				insertDiscontinueUser(ctx, t, drv, userID, false)
+				insertImpactPurchase(ctx, t, drv, purchaseID, productID, userID, seedShippedStatusID)
+				_, err := drv.Exec(ctx,
+					"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,1,100)",
+					uuidtestkit.NewTestFromSalt(t, "impact_twodetails_second"), purchaseID, productID)
+				require.NoError(t, err)
+				anotherID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_another")
+				insertImpactPurchase(ctx, t, drv, anotherID, productID, userID, seedShippedStatusID)
+
+				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
+
+				require.NoError(t, err)
+				assert.Equal(t, int64(2), got.InProgressPurchaseCount)
+			})
+		})
+
 		t.Run("終端ステータスの購入は進行中件数に数えない", func(t *testing.T) {
 			t.Parallel()
 
@@ -294,10 +327,10 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_user")
 				insertImpactProduct(ctx, t, drv, productID)
 				insertDiscontinueUser(ctx, t, drv, userID, false)
-				insertImpactPurchase(
-					ctx, t, drv,
-					uuidtestkit.NewTestFromSalt(t, "impact_terminal_purchase"), productID, userID, seedCompletedStatusID,
-				)
+				for _, statusID := range []string{seedCompletedStatusID, seedCanceledStatusID, seedDeliveredStatusID} {
+					purchaseID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_"+statusID)
+					insertImpactPurchase(ctx, t, drv, purchaseID, productID, userID, statusID)
+				}
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -395,11 +428,14 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,$3)", cartID, userID, now.Add(time.Hour))
 			require.NoError(t, err)
 
+			itemID := uuidtestkit.NewTestFromSalt(t, "impact_race_item")
+			added := false
+			var addErr error
+			// 問い合わせの途中で試験を止めると、使用中の接続が返らず DB を閉じられないので、エラーは後で確かめる。
 			addItem := sync.OnceFunc(func() {
-				_, ierr := testDB.Exec(ctx,
-					"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)",
-					uuidtestkit.NewTestFromSalt(t, "impact_race_item"), cartID, productID)
-				require.NoError(t, ierr)
+				added = true
+				_, addErr = testDB.Exec(ctx,
+					"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)", itemID, cartID, productID)
 			})
 			addItemAfterCartQuery := func(executed []string) {
 				if slices.ContainsFunc(executed, func(sql string) bool { return strings.Contains(sql, "cart_items") }) {
@@ -407,15 +443,16 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				}
 			}
 			racing := &discontinueImpactService{
-				db:     &interleavingDB{DatabaseDriver: testDB, before: addItemAfterCartQuery},
+				db:     newInterleavingDB(t, &interleavingTracer{before: addItemAfterCartQuery}),
 				tracer: observability.NewMockInfraLayerTracer(t),
 			}
 
 			got, err := racing.EstimateDiscontinueImpact(ctx, productID, now)
 			require.NoError(t, err)
+			require.True(t, added)
+			require.NoError(t, addErr)
 			assert.Equal(t, got.AffectedCartCount, got.AffectedUserCount)
 
-			addItem()
 			reread, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), reread.AffectedCartCount)
@@ -443,17 +480,18 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			interrupted := &interleavingDB{DatabaseDriver: testDB, before: func(executed []string) {
+			interrupted := &interleavingTracer{before: func(executed []string) {
 				if len(executed) == 1 {
 					cancel()
 				}
 			}}
-			canceling := &discontinueImpactService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
+			canceling := &discontinueImpactService{db: newInterleavingDB(t, interrupted), tracer: observability.NewMockInfraLayerTracer(t)}
 
 			_, err := canceling.EstimateDiscontinueImpact(ctx, uuidtestkit.NewTestFromSalt(t, "impact_second_canceled"), now)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
-			assert.Len(t, interrupted.executed, 2)
+			require.Len(t, interrupted.executed, 2)
+			assert.Contains(t, interrupted.executed[1], "purchase_details")
 		})
 	})
 }

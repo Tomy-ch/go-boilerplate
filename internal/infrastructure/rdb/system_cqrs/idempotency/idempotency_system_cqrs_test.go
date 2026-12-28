@@ -1093,7 +1093,16 @@ func Test_store_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				deleted, err := s.DeleteExpired(ctx, time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC), -1)
+				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
+				// 対象の行が無いと、実行計画によっては上限が評価されない。
+				claimed, err := s.Claim(ctx, idempotencybndry.ClaimParams{
+					Scope: "test-scope-gc-negative", Key: "key-1", Method: "POST", Path: "/v1/users",
+					Fingerprint: newFingerprint(0x01), ExpiresAt: cutoff.Add(-time.Hour),
+				})
+				require.NoError(t, err)
+				require.True(t, claimed)
+
+				deleted, err := s.DeleteExpired(ctx, cutoff, -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Zero(t, deleted)
 			})
