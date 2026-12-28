@@ -50,6 +50,11 @@ type SchemaGenLocks struct {
 	dir string
 }
 
+// heldLock は、排他ロックを付けたファイルです。
+type heldLock struct {
+	*os.File
+}
+
 // SchemaGen は、生成用データベースのロックを持ったままコマンドを動かします。
 type SchemaGen struct {
 	resolver *Resolver
@@ -73,16 +78,24 @@ func NewSchemaGen(
 	return &SchemaGen{resolver: resolver, locks: locks, exec: execve, logw: logw}
 }
 
+// Close は、ロックを外してからファイルを閉じます。
+// 閉じるだけでは、同じ時に起動した子が、記述子の複製を exec で閉じるまで、ロックが残ります。
+func (l *heldLock) Close() error {
+	_ = syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
+
+	return l.File.Close()
+}
+
 // Lock は、name のロックを取れるまで待ちます。待つ必要があれば、先に onWait を 1 度だけ呼びます。
 // 戻り値を閉じるとロックを放します。
-func (l *SchemaGenLocks) Lock(name string, onWait func()) (*os.File, error) {
-	f, ok, err := l.TryLock(name)
+func (l *SchemaGenLocks) Lock(name string, onWait func()) (*heldLock, error) {
+	lock, ok, err := l.TryLock(name)
 	if err != nil || ok {
-		return f, err
+		return lock, err
 	}
 
 	onWait()
-	f, err = l.open(name)
+	f, err := l.open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -92,12 +105,12 @@ func (l *SchemaGenLocks) Lock(name string, onWait func()) (*os.File, error) {
 		return nil, xerrors.Wrap(err, "failed to acquire the schema-generation lock")
 	}
 
-	return f, nil
+	return &heldLock{File: f}, nil
 }
 
 // TryLock は、name のロックを待たずに取ります。ほかが持っていれば ok=false を返します。
 // 戻り値を閉じるとロックを放します。
-func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
+func (l *SchemaGenLocks) TryLock(name string) (*heldLock, bool, error) {
 	f, err := l.open(name)
 	if err != nil {
 		return nil, false, err
@@ -283,10 +296,10 @@ func openLockFile(dir, name, what string) (*os.File, error) {
 }
 
 // lockOrClose は、f の排他ロックを待たずに取ります。取れなければ f を閉じ、ほかが持っていれば ok=false を返します。
-func lockOrClose(f *os.File, what string) (*os.File, bool, error) {
+func lockOrClose(f *os.File, what string) (*heldLock, bool, error) {
 	err := tryFlock(f)
 	if err == nil {
-		return f, true, nil
+		return &heldLock{File: f}, true, nil
 	}
 	_ = f.Close()
 	if xerrors.Is(err, syscall.EWOULDBLOCK) {

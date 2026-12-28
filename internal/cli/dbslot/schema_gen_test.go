@@ -94,7 +94,7 @@ func startLocked(t *testing.T, dir, script string) (*exec.Cmd, io.Closer) {
 	return cmd, stdin
 }
 
-func holdLock(t *testing.T, locks *SchemaGenLocks, name string) *os.File {
+func holdLock(t *testing.T, locks *SchemaGenLocks, name string) *heldLock {
 	t.Helper()
 
 	f, ok, err := locks.TryLock(name)
@@ -114,7 +114,7 @@ func requireLocked(t *testing.T, locks *SchemaGenLocks, name string) {
 }
 
 // releaseLater は、少し後に holder のロックを放します。待たずに取ろうとする実装なら、放される前に失敗します。
-func releaseLater(holder *os.File) {
+func releaseLater(holder io.Closer) {
 	time.AfterFunc(50*time.Millisecond, func() { _ = holder.Close() })
 }
 
@@ -176,6 +176,41 @@ func TestNewSchemaGen(t *testing.T) {
 			assert.Same(t, locks, gen.locks)
 			assert.Same(t, logw, gen.logw)
 			require.ErrorIs(t, gen.exec("", nil, nil), errBoom)
+		})
+	})
+}
+
+func Test_heldLock_Close(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記述子の複製が開いたままでも、ロックを外す", func(t *testing.T) {
+			t.Parallel()
+
+			locks := NewSchemaGenLocks(t.TempDir())
+			held := holdLock(t, locks, "gen_schema")
+			dup, err := dupCloseOnExec(int(held.Fd()))
+			require.NoError(t, err)
+			defer func() { _ = syscall.Close(dup) }()
+
+			require.NoError(t, held.Close())
+
+			holdLock(t, locks, "gen_schema")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じた後にもう一度閉じると、閉じ済みのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			held := holdLock(t, NewSchemaGenLocks(t.TempDir()), "gen_schema")
+			require.NoError(t, held.Close())
+
+			require.ErrorIs(t, held.Close(), os.ErrClosed)
 		})
 	})
 }
@@ -546,7 +581,7 @@ func TestSchemaGen_Run(t *testing.T) {
 
 			dir := t.TempDir()
 			cmd := lockedCommand(t, dir, "sh", "-c", "echo started")
-			cmd.ExtraFiles = []*os.File{holdLock(t, NewSchemaGenLocks(dir), "gen_schema_wt3")} // 子では 3 番になる
+			cmd.ExtraFiles = []*os.File{holdLock(t, NewSchemaGenLocks(dir), "gen_schema_wt3").File} // 子では 3 番になる
 			cmd.Env = append(cmd.Env, SchemaGenDBEnv+"=", SchemaGenLockEnv+"=3")
 
 			output, err := cmd.CombinedOutput()
