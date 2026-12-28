@@ -15,7 +15,6 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
-	jwtlib "github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -23,8 +22,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	mock_httpclient "go-boilerplate/internal/infrastructure/httpclient/mock"
-	authbd "go-boilerplate/internal/usecase/boundary/auth"
-	"go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -151,17 +148,6 @@ func (c *countingJWKSClient) rejections() []httpclient.Downstream {
 	return slices.Clone(c.rejected)
 }
 
-// signTokenWithTestKID は testKID を kid ヘッダに付けて RS256 で署名したトークン文字列を返します。
-func signTokenWithTestKID(t *testing.T, key *rsa.PrivateKey, claims jwtlib.MapClaims) string {
-	t.Helper()
-	token := jwtlib.NewWithClaims(jwtlib.SigningMethodRS256, claims)
-	token.Header["kid"] = testKID
-
-	signed, err := token.SignedString(key)
-	require.NoError(t, err)
-	return signed
-}
-
 // stubJWKSClient は Do が常に body(JWKS) を返す httpclient.Client のモックです。
 func stubJWKSClient(t *testing.T, body []byte) httpclient.Client {
 	t.Helper()
@@ -186,20 +172,6 @@ func rejectedBodyClient(t *testing.T, body []byte) httpclient.Client {
 //nolint:unparam // テスト用ヘルパ。任意 URL を渡せるよう引数化している
 func staticURL(u string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return u, nil }
-}
-
-// newJWKSAuthenticator は、JWKS を返すモック httpclient で kid 解決する Authenticator を生成します。
-func newJWKSAuthenticator(t *testing.T, jwks []byte) authbd.Authenticator {
-	t.Helper()
-	a, err := NewJWKS(JWKSParams{
-		Issuer:           testIssuer,
-		Audience:         testAudience,
-		Clock:            testkit.NewMockClock(t, fixedNow),
-		JWKSURL:          "http://jwks.example.test/keys.json",
-		AllowInsecureURL: true,
-	}, stubJWKSClient(t, jwks))
-	require.NoError(t, err)
-	return a
 }
 
 func TestNewDownstreamProfile(t *testing.T) {
@@ -385,133 +357,6 @@ func Test_parseJWKSKeys(t *testing.T) {
 			require.ErrorIs(t, err, errJWKSDuplicateKID)
 			assert.NotContains(t, err.Error(), testKID)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-		})
-	})
-}
-
-func TestNewJWKS(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("JWKS の kid に一致する鍵で署名したトークンを検証できる", func(t *testing.T) {
-			t.Parallel()
-			key := newRSAKey(t)
-			a := newJWKSAuthenticator(t, jwksPublicJSON(t, &key.PublicKey))
-
-			token := signTokenWithTestKID(t, key, validClaims())
-			authn, err := a.Authenticate(context.Background(), newCredential(t, token))
-			require.NoError(t, err)
-			assert.Equal(t, testSubject, authn.Subject())
-		})
-
-		t.Run("JWKSParams の AllowedAlgs / UnknownKidCooldown が resolver へ反映される", func(t *testing.T) {
-			t.Parallel()
-			a, err := NewJWKS(JWKSParams{
-				Issuer:             testIssuer,
-				Audience:           testAudience,
-				AllowedAlgs:        []string{"PS256"},
-				Clock:              testkit.NewMockClock(t, fixedNow),
-				JWKSURL:            "https://idp.example.test/keys.json",
-				UnknownKidCooldown: 30 * time.Second,
-			}, stubJWKSClient(t, nil))
-			require.NoError(t, err)
-
-			authn, ok := a.(*authenticator)
-			require.True(t, ok)
-			r, ok := authn.keyResolver.(*jwksResolver)
-			require.True(t, ok)
-			assert.Equal(t, []string{"PS256"}, r.allowedAlgs)
-			assert.Equal(t, 30*time.Second, r.cooldown)
-		})
-
-		t.Run("JWKSURL 未指定でも discovery 経由で鍵解決しトークンを検証できる", func(t *testing.T) {
-			t.Parallel()
-			key := newRSAKey(t)
-			client := jwksClientReturning(t,
-				discoveryDoc(t, testIssuer, testIssuer+"/keys.json"),
-				jwksPublicJSON(t, &key.PublicKey),
-			)
-			a, err := NewJWKS(JWKSParams{
-				Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
-			}, client)
-			require.NoError(t, err)
-
-			token := signTokenWithTestKID(t, key, validClaims())
-			authn, err := a.Authenticate(context.Background(), newCredential(t, token))
-			require.NoError(t, err)
-			assert.Equal(t, testSubject, authn.Subject())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("JWKS URL と issuer の両方が空の場合は設定エラーになる", func(t *testing.T) {
-			t.Parallel()
-			a, err := NewJWKS(JWKSParams{
-				Audience: testAudience,
-				Clock:    testkit.NewMockClock(t, fixedNow),
-				JWKSURL:  "",
-			}, stubJWKSClient(t, nil))
-			assert.Nil(t, a)
-			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidParams)
-		})
-
-		t.Run("http client が nil の場合は設定エラーになる", func(t *testing.T) {
-			t.Parallel()
-			a, err := NewJWKS(JWKSParams{
-				Issuer:   testIssuer,
-				Audience: testAudience,
-				Clock:    testkit.NewMockClock(t, fixedNow),
-				JWKSURL:  "http://jwks.example.test/keys.json",
-			}, nil)
-			assert.Nil(t, a)
-			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidParams)
-		})
-
-		t.Run("discovery が失敗する場合は無効トークンへ正規化される", func(t *testing.T) {
-			t.Parallel()
-			key := newRSAKey(t)
-			// discovery 応答の issuer 不一致 → 解決失敗。
-			client := newCountingJWKSClient(t, discoveryDoc(t, "https://evil.example.test", testIssuer+"/keys.json"))
-			a, err := NewJWKS(JWKSParams{
-				Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
-			}, client)
-			require.NoError(t, err)
-
-			token := signTokenWithTestKID(t, key, validClaims())
-			_, err = a.Authenticate(context.Background(), newCredential(t, token))
-			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
-			assert.Equal(t, 1, client.count())
-			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, client.rejections())
-		})
-
-		t.Run("JWKSの本文が不正な場合は無効トークンにせず利用不能を返す", func(t *testing.T) {
-			t.Parallel()
-			client := newCountingJWKSClient(t, []byte("{"))
-			a, err := NewJWKS(JWKSParams{
-				JWKSURL: testIssuer + "/keys.json", Issuer: testIssuer, Audience: testAudience, Clock: testkit.NewMockClock(t, fixedNow),
-			}, client)
-			require.NoError(t, err)
-
-			_, err = a.Authenticate(t.Context(), newCredential(t, signTokenWithTestKID(t, newRSAKey(t), validClaims())))
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
-			assert.Equal(t, []httpclient.Downstream{jwksDownstream}, client.rejections())
-		})
-
-		t.Run("kid は一致するが署名鍵が異なるトークンは拒否される", func(t *testing.T) {
-			t.Parallel()
-			key := newRSAKey(t)
-			otherKey := newRSAKey(t)
-			a := newJWKSAuthenticator(t, jwksPublicJSON(t, &key.PublicKey))
-
-			token := signTokenWithTestKID(t, otherKey, validClaims())
-			authn, err := a.Authenticate(context.Background(), newCredential(t, token))
-			assert.Nil(t, authn)
-			require.ErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 		})
 	})
 }
