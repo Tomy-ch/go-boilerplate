@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/internal/config"
@@ -23,9 +24,11 @@ import (
 
 // lockTimeoutProbeHold は、待機側の lock_timeout を確実に超える保持時間です。
 // waiterLockTimeout は、待機側が張る lock_timeout（無効化されなければここで 55P03 になる）です。
+// waiterAcquireTimeout は、占有されている直列化を待つ側に掛ける取得の期限です。
 const (
 	lockTimeoutProbeHold = 300 * time.Millisecond
 	waiterLockTimeout    = 50 * time.Millisecond
+	waiterAcquireTimeout = 500 * time.Millisecond
 )
 
 // errBeginFailed は db.Begin を、errExecFailed は Exec を、それぞれ失敗させるモックが返すエラーです。
@@ -33,6 +36,20 @@ var (
 	errBeginFailed = xerrors.New("begin failed")
 	errExecFailed  = xerrors.New("exec failed")
 )
+
+// unresponsiveRollbackTx は、文は成功し、ロールバックには context が終わるまで応答しないトランザクションです。
+type unresponsiveRollbackTx struct {
+	pgx.Tx
+}
+
+func (unresponsiveRollbackTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (unresponsiveRollbackTx) Rollback(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func TestNewTestDB(t *testing.T) {
 	t.Parallel()
@@ -71,6 +88,7 @@ func Test_testTxRunner_WithinTx(t *testing.T) {
 			txm := &testTxRunner{
 				inner: innerTxm,
 				db:    db,
+				suite: suite,
 				t:     t,
 			}
 			txm.WithinTx(func(_ context.Context) {})
@@ -85,6 +103,7 @@ func Test_testTxRunner_WithinTx(t *testing.T) {
 
 			txm := &testTxRunner{
 				inner: manager,
+				suite: suite,
 				t:     t,
 			}
 			txm.WithinTx(func(_ context.Context) {})
@@ -110,7 +129,7 @@ func Test_testTxRunner_WithinTxE(t *testing.T) {
 
 		t.Run("fnがnilを返す場合、トランザクションはロールバックされ検証は通ること", func(t *testing.T) {
 			t.Parallel()
-			txm := &testTxRunner{inner: innerTxm, db: db, t: t}
+			txm := &testTxRunner{inner: innerTxm, db: db, suite: suite, t: t}
 
 			ran := false
 			txm.WithinTxE(func(_ context.Context) error {
@@ -125,7 +144,7 @@ func Test_testTxRunner_WithinTxE(t *testing.T) {
 			// 本 issue の主題。deadlock は pgerror.IsRetryableTxError がリトライ可能と宣言しており、
 			// エラーを返しさえすればトランザクションマネージャーが tx ごと再試行する。
 			// require で即死させるとこの経路へ到達しない（runtime.Goexit で戻り値が失われる）。
-			txm := &testTxRunner{inner: innerTxm, db: db, t: t}
+			txm := &testTxRunner{inner: innerTxm, db: db, suite: suite, t: t}
 
 			attempts := 0
 			txm.WithinTxE(func(_ context.Context) error {
@@ -141,7 +160,7 @@ func Test_testTxRunner_WithinTxE(t *testing.T) {
 	})
 }
 
-func Test_holdSuiteSerialization(t *testing.T) {
+func Test_suiteSerializer_hold(t *testing.T) {
 	t.Parallel()
 
 	db := NewTestDB(t)
@@ -153,11 +172,11 @@ func Test_holdSuiteSerialization(t *testing.T) {
 			t.Parallel()
 			requireTxLockAvailable(t, "先行するテストが txLock を解放していない")
 
-			release, err := holdSuiteSerialization(context.Background(), db)
+			release, err := suite.hold(context.Background(), db)
 			require.NoError(t, err)
 			require.NotNil(t, release)
 
-			assert.False(t, txLock.TryLock(), "占有中に txLock を取れてしまう")
+			assert.False(t, suite.txLock.TryLock(), "占有中に txLock を取れてしまう")
 
 			release()
 			requireTxLockAvailable(t, "解放関数を呼んでも txLock が解放されていない")
@@ -174,7 +193,7 @@ func Test_holdSuiteSerialization(t *testing.T) {
 			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
 			mockDB.EXPECT().Begin(gomock.Any()).Return(nil, errBeginFailed)
 
-			release, err := holdSuiteSerialization(context.Background(), mockDB)
+			release, err := suite.hold(context.Background(), mockDB)
 			require.ErrorIs(t, err, errBeginFailed)
 			assert.Nil(t, release)
 
@@ -197,7 +216,7 @@ func Test_holdSuiteSerialization(t *testing.T) {
 			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
 			mockDB.EXPECT().Begin(gomock.Any()).Return(holder, nil)
 
-			release, err := holdSuiteSerialization(ctx, mockDB)
+			release, err := suite.hold(ctx, mockDB)
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Nil(t, release)
 
@@ -205,6 +224,276 @@ func Test_holdSuiteSerialization(t *testing.T) {
 			require.ErrorIs(t, execErr, pgx.ErrTxClosed, "holder が終了しておらず、トランザクションが開いたまま残る")
 
 			requireTxLockAvailable(t, "占有に失敗したのに txLock を保持したままになっている")
+		})
+
+		t.Run("advisory lockを待つ間に期限が来た場合、時間切れを返し、次の占有は待たずに同じ理由で失敗する", func(t *testing.T) {
+			t.Parallel()
+			HoldSuiteSerialization(t, db)
+
+			s := newSuiteSerializer(waiterAcquireTimeout, suiteReleaseTimeout)
+			release, err := s.hold(context.Background(), db)
+			require.ErrorIs(t, err, errSuiteAcquireTimeout)
+			assert.Nil(t, release)
+
+			// Begin の EXPECT を置かないことが、DB へ取りに行かないことの検証になる。
+			release, err = s.hold(context.Background(), mock_driver.NewMockDatabaseDriver(gomock.NewController(t)))
+			require.ErrorIs(t, err, errSuiteAcquireTimeout)
+			assert.Nil(t, release)
+		})
+
+		t.Run("トランザクションの開始にDBが応答しない場合、期限で時間切れを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+				mockDB.EXPECT().Begin(gomock.Any()).DoAndReturn(func(ctx context.Context) (pgx.Tx, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				})
+				s := newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
+
+				startedAt := time.Now()
+				release, err := s.hold(context.Background(), mockDB)
+				require.ErrorIs(t, err, errSuiteAcquireTimeout)
+				assert.Nil(t, release)
+				assert.Equal(t, suiteAcquireTimeout, time.Since(startedAt))
+				assert.True(t, s.txLock.TryLock(), "時間切れの後に txLock を保持したままになっている")
+			})
+		})
+
+		t.Run("解放のロールバックにDBが応答しない場合、解放の期限で打ち切りtxLockを手放す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+				mockDB.EXPECT().Begin(gomock.Any()).Return(unresponsiveRollbackTx{}, nil)
+				s := newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
+
+				release, err := s.hold(context.Background(), mockDB)
+				require.NoError(t, err)
+
+				startedAt := time.Now()
+				release()
+				assert.Equal(t, suiteReleaseTimeout, time.Since(startedAt))
+				assert.True(t, s.txLock.TryLock(), "解放の期限の後に txLock を保持したままになっている")
+			})
+		})
+	})
+}
+
+func Test_newSuiteSerializer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得と解放の期限を取り違えずに持つ", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			assert.Equal(t, time.Minute, s.acquireTimeout)
+			assert.Equal(t, time.Second, s.releaseTimeout)
+		})
+	})
+}
+
+func Test_suiteSerializer_lock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("時間切れが無ければ、txLockを取る", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			require.NoError(t, s.lock())
+			assert.False(t, s.txLock.TryLock())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先の取得が時間切れなら、その理由を含むエラーを返しtxLockを手放す", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			s.timedOut = xerrors.Wrap(errSuiteAcquireTimeout, "最初の理由")
+
+			err := s.lock()
+			require.ErrorIs(t, err, errSuiteAcquireTimeout)
+			require.ErrorContains(t, err, "最初の理由")
+			assert.True(t, s.txLock.TryLock())
+		})
+	})
+}
+
+func Test_suiteSerializer_startDeadline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が来るまでは生き、来たら待った長さの分かる時間切れで打ち切る", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, deadline := newSuiteSerializer(time.Minute, time.Second).startDeadline(context.Background())
+				defer deadline.stop()
+
+				time.Sleep(time.Minute - time.Nanosecond)
+				synctest.Wait()
+				require.NoError(t, ctx.Err())
+
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				require.ErrorIs(t, context.Cause(ctx), errSuiteAcquireTimeout)
+				require.ErrorContains(t, context.Cause(ctx), time.Minute.String())
+			})
+		})
+	})
+}
+
+func Test_suiteSerializer_acquireError(t *testing.T) {
+	t.Parallel()
+
+	timedOutCtx, cancel := context.WithCancelCause(context.Background())
+	cancel(errSuiteAcquireTimeout)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラーが無ければ、期限が来ていてもnilを返し記録しない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			require.NoError(t, s.acquireError(timedOutCtx, nil))
+			require.NoError(t, s.timedOut)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("時間切れによるエラーは、理由に置き換えて記録する", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			require.ErrorIs(t, s.acquireError(timedOutCtx, errExecFailed), errSuiteAcquireTimeout)
+			require.ErrorIs(t, s.timedOut, errSuiteAcquireTimeout)
+		})
+
+		t.Run("時間切れでないエラーは、そのまま返し記録しない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newSuiteSerializer(time.Minute, time.Second)
+			require.ErrorIs(t, s.acquireError(context.Background(), errExecFailed), errExecFailed)
+			require.NoError(t, s.timedOut)
+		})
+	})
+}
+
+func Test_acquireDeadline_stop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の後でも、時間切れとして打ち切らない", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, deadline := newSuiteSerializer(time.Minute, time.Second).startDeadline(context.Background())
+				deadline.stop()
+
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				assert.Equal(t, context.Canceled, context.Cause(ctx))
+			})
+		})
+	})
+}
+
+func Test_testTxRunner_withinTx(t *testing.T) {
+	t.Parallel()
+
+	// newRunner は、直列化の文がすぐ成功する DB と、do を実行するトランザクションマネージャーで組みます。
+	newRunner := func(t *testing.T, do func(ctx context.Context, fn func(context.Context) error) error) *testTxRunner {
+		t.Helper()
+		ctrl := gomock.NewController(t)
+		db := mock_driver.NewMockDatabaseDriver(ctrl)
+		db.EXPECT().Exec(gomock.Any(), gomock.Any(), gomock.Any()).Return(pgconn.CommandTag{}, nil).AnyTimes()
+		db.EXPECT().Exec(gomock.Any(), gomock.Any()).Return(pgconn.CommandTag{}, nil).AnyTimes()
+		manager := mock_tx.NewMockManager(ctrl)
+		manager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(do)
+
+		return &testTxRunner{
+			inner: manager, db: db, suite: newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout), t: t,
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得した後は、期限を過ぎてもfnを打ち切らない", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				runner := newRunner(t, func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
+
+				ran := false
+				require.NoError(t, runner.withinTx(func(ctx context.Context) error {
+					time.Sleep(2 * suiteAcquireTimeout)
+					synctest.Wait()
+					ran = true
+					return ctx.Err()
+				}))
+				assert.True(t, ran)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再試行のトランザクションの開始にも期限が掛かり、次は待たずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				runner := newRunner(t, func(ctx context.Context, fn func(context.Context) error) error {
+					if err := fn(ctx); !xerrors.Is(err, errExecFailed) {
+						return err
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				})
+				fail := func(context.Context) error { return errExecFailed }
+
+				require.ErrorIs(t, runner.withinTx(fail), errSuiteAcquireTimeout)
+				// Do の EXPECT は 1 回分なので、2 回目がトランザクションを始めれば失敗する。
+				require.ErrorIs(t, runner.withinTx(fail), errSuiteAcquireTimeout)
+			})
+		})
+
+		t.Run("取得と同時に期限が来た場合、fnを実行せず時間切れを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				runner := newRunner(t, func(ctx context.Context, fn func(context.Context) error) error {
+					<-ctx.Done()
+					return fn(ctx)
+				})
+
+				ran := false
+				err := runner.withinTx(func(context.Context) error {
+					ran = true
+					return nil
+				})
+				require.ErrorIs(t, err, errSuiteAcquireTimeout)
+				assert.False(t, ran)
+			})
+		})
+
+		t.Run("fnのエラーは、時間切れとして扱わずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			runner := newRunner(t, func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
+
+			require.ErrorIs(t, runner.withinTx(func(context.Context) error { return errExecFailed }), errExecFailed)
+			require.NoError(t, runner.suite.timedOut)
 		})
 	})
 }
@@ -222,10 +511,10 @@ func requireTxLockAvailable(t *testing.T, msg string) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
-		if !txLock.TryLock() {
+		if !suite.txLock.TryLock() {
 			return false
 		}
-		txLock.Unlock()
+		suite.txLock.Unlock()
 		return true
 	}, 15*time.Second, 50*time.Millisecond, msg)
 }

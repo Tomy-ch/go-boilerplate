@@ -5,6 +5,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -21,15 +22,24 @@ import (
 // 同士が deadlock しうるため補う。
 const txAdvisoryLockKey = 8_246_913
 
-var errRollbackForTest = xerrors.New("rollback for test")
+const (
+	// suiteAcquireTimeout は、直列化の取得に掛ける期限です。
+	suiteAcquireTimeout = 3 * time.Minute
+	// suiteReleaseTimeout は、直列化を解放するロールバックに掛ける期限です。
+	suiteReleaseTimeout = 10 * time.Second
+)
+
+var (
+	errRollbackForTest = xerrors.New("rollback for test")
+	// errSuiteAcquireTimeout は、直列化の取得が期限を過ぎたことを示すエラーです。
+	errSuiteAcquireTimeout = xerrors.New("テストの直列化の取得が時間切れになりました（トランザクションの開始か、advisory lock の待ち）")
+)
 
 var (
 	testDB  driver.DatabaseDriver
 	errInit error
 	dbOnce  sync.Once
-	// txLock は、テスト用のトランザクションマネージャーでトランザクションを開始する際のロックです。
-	// これにより、テストが並行して実行される場合でも、トランザクションの競合を防止します。
-	txLock sync.Mutex
+	suite   = newSuiteSerializer(suiteAcquireTimeout, suiteReleaseTimeout)
 )
 
 // TransactionRunner は、テスト用に関数をトランザクション内で実行するインターフェースです。
@@ -42,7 +52,27 @@ type TransactionRunner interface {
 type testTxRunner struct {
 	inner tx.Manager
 	db    driver.DatabaseDriver
+	suite *suiteSerializer
 	t     *testing.T
+}
+
+// suiteSerializer は、テストのトランザクションの直列化と、その取得と解放の期限を持ちます。
+type suiteSerializer struct {
+	acquireTimeout time.Duration
+	releaseTimeout time.Duration
+
+	// txLock は、テスト用のトランザクションマネージャーでトランザクションを開始する際のロックです。
+	// これにより、テストが並行して実行される場合でも、トランザクションの競合を防止します。
+	txLock sync.Mutex
+	// timedOut は、最初に時間切れになった取得のエラーです。txLock を持つ間だけ読み書きします。
+	timedOut error
+}
+
+// acquireDeadline は、直列化の取得にだけ掛ける期限です。取得した後の処理は打ち切りません。
+type acquireDeadline struct {
+	timer   *time.Timer
+	timeout time.Duration
+	cancel  context.CancelCauseFunc
 }
 
 // NewTestDB は、テスト用の共有データベースドライバー（シングルトン）を取得します。
@@ -63,6 +93,7 @@ func NewTestTransactionRunner(t *testing.T) TransactionRunner {
 	runner := &testTxRunner{
 		inner: innerTxm,
 		db:    db,
+		suite: suite,
 		t:     t,
 	}
 
@@ -97,15 +128,31 @@ func (t *testTxRunner) WithinTx(fn func(ctx context.Context)) {
 func (t *testTxRunner) WithinTxE(fn func(ctx context.Context) error) {
 	t.t.Helper()
 
-	txLock.Lock()
-	defer txLock.Unlock()
+	require.NoError(t.t, t.withinTx(fn))
+}
 
-	baseCtx := context.Background()
+// withinTx は、直列化を取って fn を実行し、最後にロールバックします。
+func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
+	if err := t.suite.lock(); err != nil {
+		return err
+	}
+	defer t.suite.txLock.Unlock()
 
-	err := t.inner.Do(baseCtx, func(txCtx context.Context) error {
+	ctx, deadline := t.suite.startDeadline(context.Background())
+	defer deadline.stop()
+
+	err := t.inner.Do(ctx, func(txCtx context.Context) error {
 		if lockErr := lockSuiteSerialization(txCtx, driver.New(txCtx, t.db)); lockErr != nil {
 			return lockErr
 		}
+		if !deadline.timer.Stop() {
+			// 取得と同時に期限が来た。txCtx は打ち切られるので、fn へ渡さない。
+			<-txCtx.Done()
+			return context.Cause(txCtx)
+		}
+		// 再試行のたびに、トランザクションの開始から取り直すため。
+		defer deadline.timer.Reset(deadline.timeout)
+
 		if fnErr := fn(txCtx); fnErr != nil {
 			return fnErr
 		}
@@ -113,9 +160,9 @@ func (t *testTxRunner) WithinTxE(fn func(ctx context.Context) error) {
 	})
 
 	if xerrors.Is(err, errRollbackForTest) {
-		return
+		return nil
 	}
-	require.NoError(t.t, err)
+	return t.suite.acquireError(ctx, err)
 }
 
 // HoldSuiteSerialization は、呼び出したテストが終わるまでスイート全体の直列化を占有します。
@@ -131,35 +178,90 @@ func (t *testTxRunner) WithinTxE(fn func(ctx context.Context) error) {
 func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver) {
 	t.Helper()
 
-	release, err := holdSuiteSerialization(context.Background(), db)
+	release, err := suite.hold(context.Background(), db)
 	require.NoError(t, err)
 	t.Cleanup(release)
 }
 
-// holdSuiteSerialization は、直列化を占有し、解放する関数を返します。
+// newSuiteSerializer は、取得と解放の期限を持つ直列化を生成します。
+func newSuiteSerializer(acquireTimeout, releaseTimeout time.Duration) *suiteSerializer {
+	return &suiteSerializer{acquireTimeout: acquireTimeout, releaseTimeout: releaseTimeout}
+}
+
+// hold は、直列化を占有し、解放する関数を返します。
 // 占有に失敗した場合は何も保持せずにエラーだけを返します。
 //
 // 取得と解放をここへ閉じてください。呼び出し側で占有と後始末の登録が別々の文に分かれると、
 // その間で失敗したときに解放されない経路ができます。
-func holdSuiteSerialization(ctx context.Context, db driver.DatabaseDriver) (func(), error) {
-	txLock.Lock()
+func (s *suiteSerializer) hold(ctx context.Context, db driver.DatabaseDriver) (func(), error) {
+	if err := s.lock(); err != nil {
+		return nil, err
+	}
 
-	holder, err := db.Begin(ctx)
+	acquireCtx, deadline := s.startDeadline(ctx)
+	defer deadline.stop()
+
+	holder, err := db.Begin(acquireCtx)
 	if err != nil {
-		txLock.Unlock()
+		err = s.acquireError(acquireCtx, err)
+		s.txLock.Unlock()
 		return nil, err
 	}
 
-	if err := lockSuiteSerialization(ctx, holder); err != nil {
-		_ = holder.Rollback(ctx)
-		txLock.Unlock()
+	release := func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.releaseTimeout)
+		defer cancel()
+		_ = holder.Rollback(releaseCtx)
+		s.txLock.Unlock()
+	}
+
+	if err := lockSuiteSerialization(acquireCtx, holder); err != nil {
+		err = s.acquireError(acquireCtx, err)
+		release()
 		return nil, err
 	}
 
-	return func() {
-		_ = holder.Rollback(ctx)
-		txLock.Unlock()
-	}, nil
+	return release, nil
+}
+
+// lock は、プロセス内の直列化を取ります。先の取得が時間切れになっていれば、取らずにそのエラーを返します。
+// 応答しない DB を残りのテストが 1 つずつ期限まで待つと、go test の時間切れが先に来て、理由が出力に残りません。
+func (s *suiteSerializer) lock() error {
+	s.txLock.Lock()
+	if s.timedOut == nil {
+		return nil
+	}
+	defer s.txLock.Unlock()
+
+	return xerrors.Wrap(s.timedOut, "同じプロセスの先の取得が時間切れになったため、待たずに失敗させます")
+}
+
+// startDeadline は、取得の期限を始めます。
+func (s *suiteSerializer) startDeadline(parent context.Context) (context.Context, *acquireDeadline) {
+	ctx, cancel := context.WithCancelCause(parent)
+	timer := time.AfterFunc(s.acquireTimeout, func() {
+		cancel(xerrors.Wrap(errSuiteAcquireTimeout, s.acquireTimeout.String()+" 待ちました"))
+	})
+
+	return ctx, &acquireDeadline{timer: timer, timeout: s.acquireTimeout, cancel: cancel}
+}
+
+// acquireError は、err が取得の時間切れによるものなら記録してその理由を返し、違えば err を返します。
+// txLock を持って呼びます。
+func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if err == nil || !xerrors.Is(cause, errSuiteAcquireTimeout) {
+		return err
+	}
+	s.timedOut = cause
+
+	return cause
+}
+
+// stop は、期限を終えます。
+func (d *acquireDeadline) stop() {
+	d.timer.Stop()
+	d.cancel(nil)
 }
 
 // lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
