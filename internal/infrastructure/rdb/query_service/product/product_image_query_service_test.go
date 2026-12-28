@@ -172,9 +172,9 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
-			svc := &service{tracer: lt, db: mockDB}
+			emptySvc := &service{db: mockDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-			got, err := svc.FilterExistingImagePaths(t.Context(), nil)
+			got, err := emptySvc.FilterExistingImagePaths(t.Context(), nil)
 
 			require.NoError(t, err)
 			assert.Nil(t, got)
