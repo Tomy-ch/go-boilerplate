@@ -6,11 +6,10 @@ import (
 	"slices"
 )
 
-// nullSetter は、値か NULL を代入する daoexpr の関数の名前です。
 const nullSetter = "ValueOrNull"
 
-// assigned は、更新する列 e を返します。t の列でなければ、違反にして nil を返します。
-// SET の左辺には表の名前が出ないので、右辺にも列が出る代入のほかは、結合した表との照合から外します。
+// assigned は、更新する列 e を返します。t の列でないか、DB が値を決める列なら、違反にして nil を返します。t が nil なら、表は照合しません。
+// SET の左辺には表の名前が出ないので、t の列が右辺にも出る代入だけ、結合した表との照合に残します。
 func (c *checker) assigned(e ast.Expr, t *table, onRight bool) *column {
 	col := c.wantColumn(e)
 	if col == nil {
@@ -21,6 +20,10 @@ func (c *checker) assigned(e ast.Expr, t *table, onRight bool) *column {
 	}
 	if t != nil && col.table != t {
 		c.report(e.Pos(), ruleTable, t.name+" の操作で "+col.table.name+" の列を更新している")
+		return nil
+	}
+	if col.readOnly {
+		c.report(e.Pos(), ruleMethod, col.name+" は DB が値を決める列")
 		return nil
 	}
 	return col
@@ -49,7 +52,8 @@ func (c *checker) valueOrNull(e ast.Expr, t *table) bool {
 	return true
 }
 
-// setSubquery は、e が 列の表.Columns(列).Set(副問い合わせ) なら真を返し、列と副問い合わせを調べます。
+// setSubquery は、e が、呼び出しの結果に続けた GORM Gen の Set なら、違反があっても真を返します。
+// 許すのは、更新する表の Columns(列).Set(副問い合わせ) だけです。
 func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || !isIn(c.function(call), genPath) {
@@ -60,7 +64,7 @@ func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 		return false
 	}
 	s, ok := ast.Unparen(columns.Fun).(*ast.SelectorExpr)
-	if !ok || s.Sel.Name != "Columns" || c.tableRef(s.X) == nil || len(columns.Args) != 1 {
+	if !ok || s.Sel.Name != "Columns" || c.tableRef(s.X) != t || len(columns.Args) != 1 {
 		c.refuse(columns, rulePosition)
 		return true
 	}
@@ -69,8 +73,8 @@ func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 	if col == nil || sub == nil {
 		return true
 	}
-	if !slices.Contains(sub.steps, "Where") {
-		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無い")
+	if !slices.Contains(sub.steps, "Where") || sub.hasPart {
+		c.report(call.Args[0].Pos(), ruleEmpty, "代入する副問い合わせに Where が無いか、空になり得る部品の関数を使っている")
 	}
 	if len(sub.selected) != 1 || sub.selected[0].col == nil {
 		c.report(call.Args[0].Pos(), ruleScan, "代入する副問い合わせが、Select で列を 1 つだけ選んでいない")

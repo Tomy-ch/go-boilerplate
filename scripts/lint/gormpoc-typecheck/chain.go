@@ -76,6 +76,9 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 			check(a)
 		}
 	}
+	if name.Name == "Where" || name.Name == "Not" {
+		c.notEmpty(call, name)
+	}
 	if c.search {
 		if handled, ok := c.searchStep(call, name.Name); handled {
 			return ok
