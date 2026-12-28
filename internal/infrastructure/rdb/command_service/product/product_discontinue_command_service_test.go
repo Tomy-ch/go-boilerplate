@@ -2,7 +2,6 @@ package product
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,7 +18,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,13 +29,7 @@ const (
 	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 )
 
-// interleavingDB は、2 本目の問い合わせの直前に interleave を 1 回だけ実行する DB です。
-type interleavingDB struct {
-	driver.DatabaseDriver
-
-	queries    int
-	interleave func()
-}
+const insertCartItemSQL = "INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)"
 
 // committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
 type committedRow struct {
@@ -85,31 +77,6 @@ func insertCartWithItem(
 	insertCartItem(ctx, t, db, cartID, productID)
 }
 
-func (d *interleavingDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.Exec(ctx, sql, args...)
-}
-
-func (d *interleavingDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.Query(ctx, sql, args...)
-}
-
-func (d *interleavingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	d.beforeQuery()
-
-	return d.DatabaseDriver.QueryRow(ctx, sql, args...)
-}
-
-func (d *interleavingDB) beforeQuery() {
-	d.queries++
-	if d.queries == 2 {
-		d.interleave()
-	}
-}
-
 // setCartExpiry は、カートの有効期限を書き換えます。
 func setCartExpiry(ctx context.Context, t *testing.T, db driver.DBTX, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
@@ -131,9 +98,19 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targ
 	require.NoError(t, failures)
 }
 
-// commitRecipientCart は、対象商品と、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// commitDiscontinuedProduct は、廃番対象となる商品をコミットし、テストの終わりに消します。
 // 呼び出し側が先に testkit.HoldSuiteSerialization を呼んでおきます。
-func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, productID, userID, cartID uuid.UUID) {
+func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		deleteCommittedRows(ctx, t, db, []committedRow{{"DELETE FROM products WHERE id = $1", id}})
+	})
+	insertDiscontinuedProduct(ctx, t, db, id)
+}
+
+// commitRecipientCart は、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
+// 明細が参照する商品より先に消えるよう、commitDiscontinuedProduct の後に呼びます。
+func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, userID, cartID uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
 		deleteCommittedRows(ctx, t, db, []committedRow{
@@ -141,10 +118,8 @@ func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, prod
 			{"DELETE FROM cart_items WHERE cart_id = $1", cartID},
 			{"DELETE FROM carts WHERE id = $1", cartID},
 			{"DELETE FROM users WHERE id = $1", userID},
-			{"DELETE FROM products WHERE id = $1", productID},
 		})
 	})
-	insertDiscontinuedProduct(ctx, t, db, productID)
 	insertRecipientUser(ctx, t, db, userID, false)
 	_, err := db.Exec(ctx,
 		"INSERT INTO carts (id, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 day')", cartID, userID)
@@ -154,10 +129,7 @@ func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DBTX, prod
 // insertCartItem は、既にあるカートへ対象商品の明細を 1 件挿入します。
 func insertCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,1)",
-		uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID,
-	)
+	_, err := db.Exec(ctx, insertCartItemSQL, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID)
 	require.NoError(t, err)
 }
 
@@ -479,25 +451,45 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			defer cancel()
 
 			productID := uuidtestkit.NewTestFromSalt(t, "cs_race_product")
-			userID := uuidtestkit.NewTestFromSalt(t, "cs_race_user")
-			cartID := uuidtestkit.NewTestFromSalt(t, "cs_race_cart")
-			commitRecipientCart(ctx, t, testDB, productID, userID, cartID)
+			first := uuidtestkit.NewTestFromSalt(t, "cs_race_user_first")
+			late := uuidtestkit.NewTestFromSalt(t, "cs_race_user_late")
+			firstCart := uuidtestkit.NewTestFromSalt(t, "cs_race_cart_first")
+			lateCart := uuidtestkit.NewTestFromSalt(t, "cs_race_cart_late")
+			lateItem := uuidtestkit.NewTestFromSalt(t, "cs_race_item_late")
+			commitDiscontinuedProduct(ctx, t, testDB, productID)
+			commitRecipientCart(ctx, t, testDB, first, firstCart)
+			commitRecipientCart(ctx, t, testDB, late, lateCart)
+			insertCartItem(ctx, t, testDB, firstCart, productID)
 			params := newIssueParams(t, productID)
-			addItem := sync.OnceFunc(func() { insertCartItem(ctx, t, testDB, cartID, productID) })
-			racing := &commandService{
-				db:     &interleavingDB{DatabaseDriver: testDB, interleave: addItem},
-				tracer: observability.NewMockInfraLayerTracer(t),
-			}
+			var (
+				queries []testkit.ObservedQuery
+				addErr  error
+			)
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
+				queries = append(queries, q)
+				if len(queries) == 1 {
+					// ここで試験を止めると接続が返らず、後片付けが終わらない。
+					_, addErr = testDB.Exec(ctx, insertCartItemSQL, lateItem, lateCart, productID)
+				}
+			})
+			racing := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
 			got, err := racing.IssueDiscontinuationCoupons(ctx, params)
+			require.NoError(t, addErr)
 			require.NoError(t, err)
-			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{
+				AffectedCartCount: 1, AffectedUserCount: 1, IssuedCouponCount: 1,
+			}, got)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "coupon.list_discontinue_affected_carts", Status: "success"},
+				{Name: "coupon.insert_all", Status: "success"},
+			}, queries)
 
-			addItem()
 			reread, err := svc.IssueDiscontinuationCoupons(ctx, params)
 			require.NoError(t, err)
-			assert.Equal(t, int64(1), reread.AffectedCartCount)
-			assert.Equal(t, int64(1), reread.IssuedCouponCount)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{
+				AffectedCartCount: 2, AffectedUserCount: 2, IssuedCouponCount: 2,
+			}, reread)
 		})
 	})
 
@@ -527,18 +519,32 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			productID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_product")
 			userID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_user")
 			cartID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_cart")
-			commitRecipientCart(setupCtx, t, testDB, productID, userID, cartID)
+			commitDiscontinuedProduct(setupCtx, t, testDB, productID)
+			commitRecipientCart(setupCtx, t, testDB, userID, cartID)
 			insertCartItem(setupCtx, t, testDB, cartID, productID)
 
 			ctx, cancel := context.WithCancel(setupCtx)
 			defer cancel()
-			interrupted := &interleavingDB{DatabaseDriver: testDB, interleave: cancel}
-			canceling := &commandService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
+			var queries []testkit.ObservedQuery
+			observedDB := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) {
+				queries = append(queries, q)
+				cancel()
+			})
+			canceling := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
+			params := newIssueParams(t, productID)
 
-			_, err := canceling.IssueDiscontinuationCoupons(ctx, newIssueParams(t, productID))
+			got, err := canceling.IssueDiscontinuationCoupons(ctx, params)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
-			assert.Equal(t, 2, interrupted.queries)
+			assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
+			require.NotEmpty(t, queries)
+			assert.Equal(t, testkit.ObservedQuery{
+				Name: "coupon.list_discontinue_affected_carts", Status: "success",
+			}, queries[0])
+			var issued int
+			require.NoError(t, testDB.QueryRow(setupCtx,
+				"SELECT COUNT(*) FROM coupons WHERE user_id = $1", userID).Scan(&issued))
+			assert.Zero(t, issued)
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {
