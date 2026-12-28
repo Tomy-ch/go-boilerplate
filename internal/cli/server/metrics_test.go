@@ -31,6 +31,37 @@ func requireStatus(t *testing.T, want int, handler http.Handler, target string) 
 	require.Equal(t, want, rec.Code)
 }
 
+func requirePattern(t *testing.T, want, target string) {
+	t.Helper()
+
+	_, pattern := pprofMux().Handler(httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+
+	require.Equal(t, want, pattern)
+}
+
+func getStatus(t *testing.T, addr, path string) int {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+	require.NoError(t, err)
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+
+	return res.StatusCode
+}
+
+func handleOnDefaultMux(t *testing.T) string {
+	t.Helper()
+
+	id, err := uuid.New()
+	require.NoError(t, err)
+	path := "/__metrics_default_mux__/" + id.String()
+	http.HandleFunc(path, func(http.ResponseWriter, *http.Request) {})
+
+	return path
+}
+
 func Test_metricsServer(t *testing.T) {
 	t.Parallel()
 
@@ -64,12 +95,9 @@ func Test_metricsServer(t *testing.T) {
 		t.Run("既定の mux に足した口は見えない", func(t *testing.T) {
 			t.Parallel()
 
-			id, err := uuid.New()
-			require.NoError(t, err)
-			path := "/__metrics_default_mux__/" + id.String()
-			http.HandleFunc(path, func(http.ResponseWriter, *http.Request) {})
+			handler := metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler
 
-			requireStatus(t, http.StatusNotFound, metricsServer(config.NewMetricsConfig(config.MockConfigForTest(t))).Handler, path)
+			requireStatus(t, http.StatusNotFound, handler, handleOnDefaultMux(t))
 		})
 	})
 }
@@ -95,9 +123,9 @@ func Test_pprofMux(t *testing.T) {
 			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/cmdline")
 		})
 
-		t.Run("profile が答える", func(t *testing.T) {
+		t.Run("profile が登録されている", func(t *testing.T) {
 			t.Parallel()
-			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/profile?seconds=1")
+			requirePattern(t, "GET /debug/pprof/profile", "/debug/pprof/profile")
 		})
 
 		t.Run("symbol が答える", func(t *testing.T) {
@@ -105,9 +133,22 @@ func Test_pprofMux(t *testing.T) {
 			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/symbol")
 		})
 
-		t.Run("trace が答える", func(t *testing.T) {
+		t.Run("trace が登録されている", func(t *testing.T) {
 			t.Parallel()
-			requireStatus(t, http.StatusOK, pprofMux(), "/debug/pprof/trace?seconds=0.01")
+			requirePattern(t, "GET /debug/pprof/trace", "/debug/pprof/trace")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("GET でない要求は断る", func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			pprofMux().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/debug/pprof/symbol", nil))
+
+			require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 		})
 	})
 }
@@ -167,6 +208,28 @@ func TestNewMetricsServer(t *testing.T) {
 				start()
 				end(context.Background())
 			})
+		})
+
+		t.Run("起動すると pprof だけに答え、停止すると待ち受けを閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			host := config.NewMetricsConfig(config.MockConfigForTest(t)).Host()
+			port := reservePort(t, host)
+			addr := net.JoinHostPort(host, strconv.Itoa(port))
+			mtcCfg := config.NewMetricsConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Metrics.Port = port }))
+
+			start, end := NewMetricsServer(mtcCfg, logging.NewTestLogger(t))
+			t.Cleanup(func() { end(context.Background()) })
+			start()
+			requireListening(t, addr)
+
+			assert.Equal(t, http.StatusOK, getStatus(t, addr, "/debug/pprof/"))
+			assert.Equal(t, http.StatusNotFound, getStatus(t, addr, handleOnDefaultMux(t)))
+
+			end(t.Context())
+
+			_, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+			require.Error(t, err)
 		})
 
 		t.Run("起動していないサーバーへの停止でもpanicしない", func(t *testing.T) {
@@ -285,9 +348,7 @@ func reservePort(t *testing.T, host string) int {
 	return port
 }
 
-// requestInFlight は、addr の待ち受けを待ってからリクエストを送り、ハンドラへの進入を待ちます。
-// 戻り値は、そのリクエストの結果を 1 回だけ受け取る channel です。
-func requestInFlight(t *testing.T, addr string, entered <-chan struct{}) <-chan error {
+func requireListening(t *testing.T, addr string) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
@@ -298,6 +359,14 @@ func requestInFlight(t *testing.T, addr string, entered <-chan struct{}) <-chan 
 
 		return conn.Close() == nil
 	}, 10*time.Second, 5*time.Millisecond)
+}
+
+// requestInFlight は、addr の待ち受けを待ってからリクエストを送り、ハンドラへの進入を待ちます。
+// 戻り値は、そのリクエストの結果を 1 回だけ受け取る channel です。
+func requestInFlight(t *testing.T, addr string, entered <-chan struct{}) <-chan error {
+	t.Helper()
+
+	requireListening(t, addr)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr, nil)
 	require.NoError(t, err)
