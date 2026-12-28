@@ -249,8 +249,9 @@ steps:
   - Cursor が nil の場合は apperror.ErrInvalidArgument を返す
   - CategoryID と CategoryCodes、または StatusID と StatusCodes が同時に指定された場合は apperror.ErrInvalidArgument を返す
   - MinPrice / MaxPrice を money.Price へ変換する。非数値・負値・40 文字超過は apperror.ErrInvalidArgument を返す
+  - 価格の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - MinQuantity / MaxQuantity が負値の場合は apperror.ErrInvalidArgument を返す
-  - 価格または在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
+  - 在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - authorizeUnpublishedRead で可視範囲の指定を検査する（IncludeUnpublished が false なら何も課さない）
   - IncludeUnpublished が false の場合は findPublishedPage、true の場合は findAllPage でページを取得する
   - findPublishedPage は decodeProductCursor で境界（publishedAt, id）へ復号し、ListParams を組み立てて product_repository.FindPublishedList を呼び、取得した各 Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
