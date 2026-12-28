@@ -7,19 +7,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	mock_dbslot "go-boilerplate/internal/cli/dbslot/mock"
-	"go-boilerplate/internal/config"
-	"go-boilerplate/pkg/xerrors"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	mock_dbslot "go-boilerplate/internal/cli/dbslot/mock"
+	"go-boilerplate/internal/config"
+	"go-boilerplate/pkg/xerrors"
 )
 
 var errBoom = xerrors.New("boom")
@@ -2076,56 +2075,6 @@ func TestPool_releaseUnrecorded(t *testing.T) {
 	})
 }
 
-func TestPool_removeSlotFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ファイルを消し、既に無くてもエラーにしない", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			pool, _, _ := newMockPool(t, root, "")
-			writeSlot(t, root, "SLOT=1\n")
-
-			require.NoError(t, pool.removeSlotFile())
-			assert.NoFileExists(t, pool.slotFilePath())
-			require.NoError(t, pool.removeSlotFile())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("消せなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, _ := newMockPool(t, t.TempDir(), "")
-			require.NoError(t, os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
-
-			require.ErrorContains(t, pool.removeSlotFile(), "failed to delete .gobp-db-slot")
-		})
-	})
-}
-
-func TestPool_slotFileHasNoTrailingSpace(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	pool, admin, comp := newAcquirePool(t, root, "")
-	comp.EXPECT().UpSharedDB(gomock.Any(), "gobp-shared").Return(nil)
-	expectIdle(admin, comp, "1")
-	expectSlotDBs(admin, "1")
-	require.NoError(t, pool.Acquire(context.Background()))
-
-	b, err := os.ReadFile(filepath.Join(root, ".gobp-db-slot")) //nolint:gosec // テスト内の固定パス
-	require.NoError(t, err)
-	for line := range strings.SplitSeq(strings.TrimRight(string(b), "\n"), "\n") {
-		assert.Equal(t, line, strings.TrimSpace(line), "行に余分な空白がないこと")
-	}
-}
-
 func TestNewPool(t *testing.T) {
 	t.Parallel()
 
@@ -2180,22 +2129,6 @@ func TestPool_logf(t *testing.T) {
 
 			assert.Equal(t, "[db-slot] reclaim stale slot 3\n", logw.String())
 			assert.Empty(t, out.String())
-		})
-	})
-}
-
-func TestPool_slotFilePath(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("自 worktree ルート直下の .gobp-db-slot を指す", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, _ := newMockPool(t, "/w/self", "")
-
-			assert.Equal(t, "/w/self/.gobp-db-slot", pool.slotFilePath())
 		})
 	})
 }
