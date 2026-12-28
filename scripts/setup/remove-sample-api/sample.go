@@ -46,6 +46,7 @@ type snapshot struct {
 	Renumbered      []renumbering `json:"renumbered,omitempty"`
 	BaseCommit      string        `json:"baseCommit"`
 	MissingBefore   []string      `json:"missingBefore,omitempty"` // 撤去を始める前から無かったパス
+	AddedBefore     []string      `json:"addedBefore,omitempty"`   // 撤去を始める前にステージ済みだった、commit に無いパス
 }
 
 func registeredPaths() []string {

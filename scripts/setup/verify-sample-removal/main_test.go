@@ -191,6 +191,33 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go", ownDeletionNote}, incomplete.failures)
 		})
 
+		t.Run("撤去の前にステージ済みだったファイルの消失を、commit した後でも見つける", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeRecord(t, root, `,"addedBefore":["internal/new.go"]`)
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "removal")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{"登録外の削除を検出: internal/new.go", ownDeletionNote}, incomplete.failures)
+		})
+
+		t.Run("同じ名前のフォルダに替わったファイルも、削除とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "internal/app.go")))
+			writeFile(t, root, "internal/app.go/a.txt", "")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go", ownDeletionNote}, incomplete.failures)
+		})
+
 		t.Run("過不足があれば、記録と自分を残す", func(t *testing.T) {
 			t.Parallel()
 
@@ -420,6 +447,41 @@ func Test_pathExists(t *testing.T) {
 			assert.True(t, pathExists(root, "link"))
 			assert.False(t, pathExists(root, "b"))
 			assert.False(t, pathExists(root, "a/b"))
+		})
+	})
+}
+
+func Test_isFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("フォルダ以外で在るパスだけを真とする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "dir/a", "")
+			require.NoError(t, os.Symlink("dir", filepath.Join(root, "link")))
+
+			assert.True(t, isFile(root, "dir/a"))
+			assert.True(t, isFile(root, "link"))
+			assert.False(t, isFile(root, "dir"))
+			assert.False(t, isFile(root, "missing"))
+		})
+
+		t.Run("有無を確かめられないパスは、在るとする", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			writeFile(t, root, "dir/a", "")
+			lock(t, filepath.Join(root, "dir"), 0o000)
+
+			assert.True(t, isFile(root, "dir/a"))
 		})
 	})
 }

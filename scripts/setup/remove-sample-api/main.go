@@ -58,7 +58,7 @@ func remove(ctx context.Context, root string, dryRun bool, report *strings.Build
 	}
 
 	// 止まる理由は、書き始める前に見つける。
-	result, err := apply(root, true)
+	planned, err := apply(root, true)
 	if err != nil {
 		return err
 	}
@@ -69,13 +69,15 @@ func remove(ctx context.Context, root string, dryRun bool, report *strings.Build
 	}
 
 	if dryRun {
-		report.WriteString(describeRemoval(result, true) + describeDryRunEnd())
+		report.WriteString(describeRemoval(planned, true) + describeDryRunEnd())
 
 		return nil
 	}
 
-	result, err = apply(root, false)
+	result, err := apply(root, false)
 	if err != nil {
+		report.WriteString(describeRenumbered("番号を詰める予定だったファイル", planned.renumbered))
+
 		return xerrors.Wrap(err, restoreHint)
 	}
 
@@ -128,6 +130,7 @@ func finish(root string, hasBaseline bool, result removal, report *strings.Build
 		Renumbered:      result.renumbered,
 		BaseCommit:      result.before.Commit,
 		MissingBefore:   result.before.Missing,
+		AddedBefore:     result.before.Added,
 	}
 	if err := writeSnapshot(root, record); err != nil {
 		return err

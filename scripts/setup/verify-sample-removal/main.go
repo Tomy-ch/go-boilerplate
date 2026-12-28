@@ -124,8 +124,6 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
-	exists := func(rel string) bool { return pathExists(root, rel) }
-
 	deleted, err := readDeletions(ctx, root, start, snapshot.BaseCommit)
 	if err != nil {
 		return evidence{}, err
@@ -156,9 +154,9 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		renumbered: snapshot.Renumbered,
 		digest:     func(rel string) string { return digest(root, rel) },
 		migrations: migrations,
-		exists:     exists,
+		exists:     func(rel string) bool { return pathExists(root, rel) },
 		// index から外しただけで、作業ツリーに在るファイルも出る。
-		deleted:    slices.DeleteFunc(deleted, exists),
+		deleted:    slices.DeleteFunc(slices.Concat(deleted, snapshot.AddedBefore), func(rel string) bool { return isFile(root, rel) }),
 		missing:    snapshot.MissingBefore,
 		makeHelp:   readMakeHelp(ctx, root, start),
 		dangling:   dangling,
@@ -171,6 +169,13 @@ func pathExists(root, rel string) bool {
 	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 
 	return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
+}
+
+// isFile は、rel がフォルダ以外として在るかを返す。有無を確かめられないものは、在るとする。
+func isFile(root, rel string) bool {
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+
+	return pathExists(root, rel) && (err != nil || !info.IsDir())
 }
 
 // readDeletions は、base からいまの作業ツリーまでに消えたパスを返す。間に commit を挟んでいても同じ結果になる。

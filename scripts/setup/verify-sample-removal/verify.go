@@ -56,6 +56,7 @@ type record struct {
 	Renumbered      []renumbering `json:"renumbered"`
 	BaseCommit      string        `json:"baseCommit"`
 	MissingBefore   []string      `json:"missingBefore"`
+	AddedBefore     []string      `json:"addedBefore"`
 }
 
 type renumbering struct {

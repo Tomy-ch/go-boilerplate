@@ -30,10 +30,11 @@ func (e *DirtyError) Error() string {
 		"コミットするか退避してから再実行してください。\n\n" + e.Status
 }
 
-// State は、ある時点の HEAD と、その commit に在って作業ツリーに無いパス。
+// State は、ある時点の HEAD と、作業ツリーがその commit と違うところ。
 type State struct {
 	Commit  string
-	Missing []string
+	Missing []string // commit に在って、作業ツリーに無いパス
+	Added   []string // commit に無く、ステージ済みで、作業ツリーに在るパス
 }
 
 // ReadState は、dir のリポジトリの、いまの State を返す。commit が 1 つも無ければ失敗する。
@@ -48,16 +49,23 @@ func ReadState(ctx context.Context, dir string) (State, error) {
 		return State{}, err
 	}
 
-	state := State{Commit: strings.TrimSpace(head)}
-
-	for rel := range strings.FieldsFuncSeq(deleted, func(r rune) bool { return r == 0 }) {
-		// index から外しただけのファイルも出るので、実際に無いものだけを残す。
-		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
-			state.Missing = append(state.Missing, rel)
-		}
+	added, err := git(ctx, dir, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", "--")
+	if err != nil {
+		return State{}, err
 	}
 
-	return state, nil
+	present := func(rel string) bool {
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel)))
+
+		return err == nil && !info.IsDir()
+	}
+
+	return State{
+		Commit: strings.TrimSpace(head),
+		// index から外しただけで、作業ツリーに在るファイルも出る。
+		Missing: slices.DeleteFunc(splitPaths(deleted), present),
+		Added:   slices.DeleteFunc(splitPaths(added), func(rel string) bool { return !present(rel) }),
+	}, nil
 }
 
 // TrackedFiles は、dir のリポジトリで git が追跡しているファイルを相対パスで返す。
@@ -125,6 +133,10 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 
 	return stdout.String(), nil
+}
+
+func splitPaths(output string) []string {
+	return strings.FieldsFunc(output, func(r rune) bool { return r == 0 })
 }
 
 func withoutRedirects(environ []string) []string {

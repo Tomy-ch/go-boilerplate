@@ -76,7 +76,9 @@ func Test_ReadState(t *testing.T) {
 			got, err := ReadState(t.Context(), dir)
 
 			require.NoError(t, err)
-			assert.Equal(t, State{Commit: strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))}, got)
+			assert.Equal(t, strings.TrimSpace(run(t, dir, "rev-parse", "HEAD")), got.Commit)
+			assert.Empty(t, got.Missing)
+			assert.Empty(t, got.Added)
 		})
 
 		t.Run("ステージの有無によらず、消したファイルを返す", func(t *testing.T) {
@@ -92,11 +94,41 @@ func Test_ReadState(t *testing.T) {
 			assert.Equal(t, []string{"kept.txt", "target.txt"}, got.Missing)
 		})
 
-		t.Run("ステージした改名は、元の名前を返す", func(t *testing.T) {
+		t.Run("ステージした改名は、元の名前を無いパス、先の名前を足したパスとして返す", func(t *testing.T) {
 			t.Parallel()
 
 			dir := newRepository(t)
 			run(t, dir, "mv", "target.txt", "索引 追加.txt")
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"target.txt"}, got.Missing)
+			assert.Equal(t, []string{"索引 追加.txt"}, got.Added)
+		})
+
+		t.Run("足したパスは、ステージ済みで作業ツリーに在るものだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			write(t, dir, "untracked.txt", "")
+			write(t, dir, "staged.txt", "")
+			write(t, dir, "gone.txt", "")
+			run(t, dir, "add", "staged.txt", "gone.txt")
+			require.NoError(t, os.Remove(filepath.Join(dir, "gone.txt")))
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"staged.txt"}, got.Added)
+		})
+
+		t.Run("同じ名前のフォルダに替わったファイルは、無いパスとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			require.NoError(t, os.Remove(filepath.Join(dir, "target.txt")))
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "target.txt"), 0o750))
 
 			got, err := ReadState(t.Context(), dir)
 
@@ -367,6 +399,21 @@ func Test_git(t *testing.T) {
 		t.Run("git の出した理由を誤りに含める", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			_, err := git(t.Context(), newRepository(t), "rev-parse", "--verify", "missing")
 			require.ErrorContains(t, err, "fatal:")
+		})
+	})
+}
+
+func Test_splitPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("NUL で区切り、空の項目は捨てる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a b", "c\nd"}, splitPaths("a b\x00c\nd\x00"))
+			assert.Empty(t, splitPaths(""))
 		})
 	})
 }

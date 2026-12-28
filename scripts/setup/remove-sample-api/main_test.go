@@ -188,11 +188,13 @@ func Test_remove(t *testing.T) {
 			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
 		})
 
-		t.Run("撤去の前の commit と、その前から無かったパスを記録に載せる", func(t *testing.T) {
+		t.Run("撤去の前の commit と、その時点での違いを記録に載せる", func(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
 			require.NoError(t, os.Remove(filepath.Join(root, "docs/rules.md")))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "docs/new.md"), nil, 0o600))
+			git(t, root, "add", "docs/new.md")
 
 			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
 
@@ -201,6 +203,7 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
 			assert.Equal(t, strings.TrimSpace(git(t, root, "rev-parse", "HEAD")), recorded.BaseCommit)
 			assert.Equal(t, []string{"docs/rules.md"}, recorded.MissingBefore)
+			assert.Equal(t, []string{"docs/new.md"}, recorded.AddedBefore)
 		})
 
 		t.Run("詰めるファイルが印を持っていたら、印を落とした後のハッシュを記録に載せる", func(t *testing.T) {
@@ -357,6 +360,22 @@ func Test_remove(t *testing.T) {
 			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), os.ErrPermission)
 
 			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("途中で止まったら、番号を詰める予定だった元と先を出す", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := numberedTree(t)
+			lock(t, filepath.Join(root, migrationsDir), 0o500)
+			var report strings.Builder
+
+			require.ErrorContains(t, remove(t.Context(), root, false, &report), restoreHint)
+
+			assert.Contains(t, report.String(), migrationsDir+"/000020_b.up.sql -> 000002_b.up.sql")
 		})
 
 		t.Run("消せないものがあれば失敗し、撤去の記録も基準値も書かない", func(t *testing.T) {
