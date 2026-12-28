@@ -693,6 +693,27 @@ func Test_repository_CountPublished(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("件数の結合を省けるように、商品は実在する状態とカテゴリを必ず持つ", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				var required int
+				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `
+					SELECT COUNT(*)
+					FROM pg_attribute AS a
+					INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
+					WHERE a.attrelid = 'products'::regclass
+						AND a.attnotnull
+						AND c.contype = 'f'
+						AND c.convalidated
+						AND (a.attname, c.confrelid) IN (
+							('status_id', 'product_statuses'::regclass),
+							('category_id', 'product_categories'::regclass)
+						)`).Scan(&required))
+				assert.Equal(t, 2, required)
+			})
+		})
+
 		t.Run("公開済み商品のうち全検索条件に一致する件数を返す", func(t *testing.T) {
 			t.Parallel()
 
