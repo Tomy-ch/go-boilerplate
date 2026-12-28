@@ -10,6 +10,7 @@ import (
 const (
 	ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
 	eqAnySQL    = "? = ANY(?)"
+	notEqAllSQL = "? <> ALL(?)"
 )
 
 // array は、並びを要素ごとに開かず、1 つの引数として渡します。
@@ -35,6 +36,17 @@ func EqAny[T any](column interface {
 }, values []T,
 ) field.Expr {
 	return field.NewUnsafeFieldRaw(eqAnySQL, column.RawExpr(), array[T](values))
+}
+
+// NotEqAll は、column が values のどれとも異なる条件を返します。values は、個数によらず 1 つの引数で送ります。
+// values が空なら、column が NULL の行も含めて、すべての行に一致します。nil なら、どの行にも一致しません。
+// values が空でなければ、column が NULL の行には一致しません。
+func NotEqAll[T any](column interface {
+	field.Expr
+	Eq(value T) field.Expr
+}, values []T,
+) field.Expr {
+	return field.NewUnsafeFieldRaw(notEqAllSQL, column.RawExpr(), array[T](values))
 }
 
 // ValueOrNull は、value が nil なら column を NULL に、そうでなければ value の指す値にする代入を返します。

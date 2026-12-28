@@ -4,9 +4,3 @@
   owner: dashboard
   purpose: 売上の合計と件数を 1 文で求める。DAO は SUM を書けない
   test: Test_service_SummarizeSales
-- name: dashboard.count_purchases_by_status
-  sql: countPurchasesByStatusSQL
-  function: service.CountPurchasesByStatus
-  owner: dashboard
-  purpose: 状態ごとの件数を、同じ時点で数える。DAO は GROUP BY を書けない
-  test: Test_service_CountPurchasesByStatus

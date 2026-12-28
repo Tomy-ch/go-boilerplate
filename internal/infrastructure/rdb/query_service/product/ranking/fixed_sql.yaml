@@ -1,9 +1,3 @@
-- name: product_ranking.list_quantity
-  sql: listQuantitySQL
-  function: service.ListQuantityRanking
-  owner: product
-  purpose: 商品ごとの販売数量で並べる。DAO は SUM と GROUP BY を書けない
-  test: Test_service_ListQuantityRanking
 - name: product_ranking.list_amount
   sql: listAmountSQL
   function: service.ListAmountRanking
