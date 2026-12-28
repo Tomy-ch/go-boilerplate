@@ -2,6 +2,7 @@ package daogen
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const (
@@ -19,6 +21,20 @@ const (
 	oldOutput    = "package query\n"
 	otherOutput  = "package query // generator does not produce this file\n"
 )
+
+type shuffledDialector struct{ gorm.Dialector }
+
+type shuffledMigrator struct{ gorm.Migrator }
+
+func (d shuffledDialector) Migrator(db *gorm.DB) gorm.Migrator {
+	return shuffledMigrator{Migrator: d.Dialector.Migrator(db)}
+}
+
+func (m shuffledMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
+	columns, err := m.Migrator.ColumnTypes(table)
+	slices.SortStableFunc(columns, func(a, b gorm.ColumnType) int { return strings.Compare(b.Name(), a.Name()) })
+	return columns, err
+}
 
 func testDBConfig(t *testing.T, edits ...func(*config.Loader)) config.DatabaseConfig {
 	t.Helper()
@@ -258,6 +274,19 @@ func Test_generate(t *testing.T) {
 			db, err := open(testDBConfig(t), publicSchema)
 			require.NoError(t, err)
 			t.Cleanup(func() { closeDB(db) })
+			dir := newOutputModule(t)
+
+			generate(db, dir)
+
+			requireRegenerated(t, committedDir, genImport, dir)
+		})
+
+		t.Run("列が定義と違う順で返っても、同じ生成物になる", func(t *testing.T) {
+			t.Parallel()
+			db, err := open(testDBConfig(t), publicSchema)
+			require.NoError(t, err)
+			t.Cleanup(func() { closeDB(db) })
+			db.Dialector = shuffledDialector{Dialector: db.Dialector}
 			dir := newOutputModule(t)
 
 			generate(db, dir)
