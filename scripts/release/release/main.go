@@ -3,7 +3,7 @@
 //	tag    -bump <patch|minor|major>                     production HEAD にタグを打ち、GitHub Release を作る
 //	branch -bump <patch|minor|major> -prefix <接頭辞>     次バージョンのブランチを切り、デフォルトブランチに設定する
 //
-// どちらも `git tag` の最新セマンティックバージョンを起点に次バージョンを決める。
+// どちらも origin に在る最新のセマンティックバージョンのタグを起点に次バージョンを決める。
 //
 // 取り消しの効かない操作（タグの push / Release の作成 / デフォルトブランチの切り替え）を
 // 含むため、make のレシピではなくここに在る。理由は scripts/release/README.md の release 行。
@@ -33,6 +33,7 @@ const (
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。push や Release 作成は
 	// ネットワーク越しのため、対話が無い前提で余裕を持たせる。
 	commandTimeout = 120 * time.Second
+	tagsPrefix     = "refs/tags/"
 )
 
 var (
@@ -53,6 +54,9 @@ var (
 	errBranchExists = xerrors.New("は既に存在します。処理を中止します")
 	// errDirtyWorktree は、作業ツリーに未コミットの変更が残っていることを表す。
 	errDirtyWorktree = xerrors.New("❌ 作業ツリーに未コミットの変更があります。変更をコミットまたは退避してから再実行してください")
+	// errTagElsewhere は、次の版のタグが手元にだけ在り、production の先端と違うコミットを指していることを表す。
+	errTagElsewhere = xerrors.New("は手元にだけ在り、production の先端と違うコミットを指しています。何も公開せずに止めました。" +
+		"中身を確かめ、要らなければ git tag -d で消してから、もう一度実行してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: release <tag|branch> [flags]")
 	// errUnknownSubcommand は、未知のサブコマンドが指定されたことを表す。
@@ -136,12 +140,12 @@ func parseVersion(s string) (version, bool) {
 	return version{major: major, minor: minor, patch: patch}, true
 }
 
-// latestVersion は、`git tag` の出力から最新のリリースバージョンを選びます。
+// latestVersion は、1 行に 1 つのタグの名前から最新のリリースバージョンを選びます。
 // 比較は数値ごとに行うため、v1.9.0 より v1.10.0 が新しいと判定されます。
-func latestVersion(tagOutput string) (version, bool) {
+func latestVersion(tagNames string) (version, bool) {
 	versions := make([]version, 0)
 
-	for line := range strings.SplitSeq(tagOutput, "\n") {
+	for line := range strings.SplitSeq(tagNames, "\n") {
 		if v, ok := parseVersion(line); ok {
 			versions = append(versions, v)
 		}
@@ -167,6 +171,20 @@ func latestVersion(tagOutput string) (version, bool) {
 	return versions[0], true
 }
 
+// remoteTagNames は、`git ls-remote` の出力から、タグの名前を 1 行に 1 つずつ取り出します。
+func remoteTagNames(refs string) string {
+	names := make([]string, 0)
+
+	for line := range strings.SplitSeq(refs, "\n") {
+		_, ref, _ := strings.Cut(line, "\t")
+		if name, found := strings.CutPrefix(ref, tagsPrefix); found {
+			names = append(names, name)
+		}
+	}
+
+	return strings.Join(names, "\n")
+}
+
 // bump は、指定の粒度で次のバージョンを返します。
 func bump(v version, kind string) (version, error) {
 	switch kind {
@@ -186,22 +204,31 @@ func bump(v version, kind string) (version, error) {
 func (s step) String() string { return s.name + " " + strings.Join(s.args, " ") }
 
 // syncProductionSteps は、production を origin の最新へ合わせる手順を返します。
+// post-checkout のフックは切り替えた時点の go.mod に合わせて vendor を作るので、切り替えと同時に先端を合わせます。
 func syncProductionSteps() []step {
 	return []step{
 		{name: "git", args: []string{"fetch", "origin", "production"}},
-		{name: "git", args: []string{"switch", "production"}},
+		{name: "git", args: []string{"switch", "-C", "production", "origin/production"}},
 		{name: "git", args: []string{"reset", "--hard", "origin/production"}},
 		{name: "git", args: []string{"fetch", "--tags", "origin"}},
 	}
 }
 
-// tagSteps は、リリースノートを本文にタグを打ち、GitHub Release を作る手順を返します。
+// tagSteps は、リリースノートを本文にタグを打って push する手順を返します。
 func tagSteps(next, notePath string) []step {
 	return []step{
 		{name: "git", args: []string{"tag", "-a", next, "-F", notePath}},
-		{name: "git", args: []string{"push", "origin", next}},
-		{name: "gh", args: []string{"release", "create", next, "--title", next, "--notes-file", notePath}},
+		tagPushStep(next),
 	}
+}
+
+func tagPushStep(next string) step {
+	return step{name: "git", args: []string{"push", "origin", next}}
+}
+
+// releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。
+func releaseStep(next, notePath string) step {
+	return step{name: "gh", args: []string{"release", "create", next, "--title", next, "--notes-file", notePath}}
 }
 
 // branchSteps は、base からブランチを切って push し、デフォルトブランチに設定する手順を返します。
@@ -219,18 +246,15 @@ func notePath(v string) string { return releaseNoteDir + "/" + v + ".md" }
 
 // ---- 実行 -------------------------------------------------------------------
 
-// resolveNext は、最新タグを取得して次バージョン（現在, 次）を決めます。
+// resolveNext は、origin のタグから次バージョン（現在, 次）を決めます。手元にだけ在るタグは、push に失敗した
+// 版のことがあるので数えません。
 func resolveNext(r runner, bumpKind string) (version, version, error) {
-	if err := r.run(step{name: "git", args: []string{"fetch", "--tags", "origin"}}); err != nil {
-		return version{}, version{}, err
-	}
-
-	out, err := r.output("git", "tag")
+	refs, err := r.output("git", "ls-remote", "--tags", "--refs", "origin")
 	if err != nil {
 		return version{}, version{}, err
 	}
 
-	current, ok := latestVersion(out)
+	current, ok := latestVersion(remoteTagNames(refs))
 	if !ok {
 		return version{}, version{}, errNoTag
 	}
@@ -241,6 +265,48 @@ func resolveNext(r runner, bumpKind string) (version, version, error) {
 	}
 
 	return current, next, nil
+}
+
+// ensureCleanWorktree は、作業ツリーに未コミットの変更が在れば、それを見せて失敗します。
+func ensureCleanWorktree(r runner) error {
+	status, err := r.output("git", "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(status) != "" {
+		_ = r.run(step{name: "git", args: []string{"status", "--short"}})
+
+		return errDirtyWorktree
+	}
+
+	return nil
+}
+
+// remainingTagSteps は、next を公開するまでに残る手順を返します。手元にだけ在る next のタグが HEAD を指していれば、
+// 前に push で止まったものとして、push だけを返します。
+func remainingTagSteps(r runner, next, notePath string) ([]step, error) {
+	tagged, err := r.output("git", "for-each-ref", "--format=%(objectname) %(*objectname)", tagsPrefix+next)
+	if err != nil {
+		return nil, err
+	}
+
+	// 注釈付きのタグは、タグ自身と、それが指すコミットの 2 つを返す。
+	commits := strings.Fields(tagged)
+	if len(commits) == 0 {
+		return tagSteps(next, notePath), nil
+	}
+
+	head, err := r.output("git", "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+
+	if commits[len(commits)-1] != strings.TrimSpace(head) {
+		return nil, xerrors.Wrap(errTagElsewhere, "❌ タグ【 "+next+" 】")
+	}
+
+	return []step{tagPushStep(next)}, nil
 }
 
 // parseFlags は、サブコマンドのフラグを解釈します。ヘルプ要求は失敗ではないため、通常のエラーと
@@ -262,6 +328,10 @@ func runTag(r runner, args []string) error {
 	bumpKind := fs.String("bump", "", "patch / minor / major")
 
 	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+
+	if err := ensureCleanWorktree(r); err != nil {
 		return err
 	}
 
@@ -289,7 +359,19 @@ func runTag(r runner, args []string) error {
 		return xerrors.Wrap(errNoReleaseNote, "❌ "+note)
 	}
 
-	if err := r.runAll(tagSteps(next.String(), note)); err != nil {
+	steps, err := remainingTagSteps(r, next.String(), note)
+	if err != nil {
+		return err
+	}
+
+	if err := r.runAll(steps); err != nil {
+		return err
+	}
+
+	release := releaseStep(next.String(), note)
+	if err := r.run(release); err != nil {
+		log.Printf("❌ この版のタグは公開済みです。走らせ直さず、次のコマンドを実行してください\n%s", release)
+
 		return err
 	}
 
@@ -331,15 +413,8 @@ func runBranch(r runner, args []string) error {
 		return xerrors.Wrap(errBranchExists, "❌ ブランチ【 "+branch+" 】")
 	}
 
-	status, err := r.output("git", "status", "--porcelain")
-	if err != nil {
+	if err := ensureCleanWorktree(r); err != nil {
 		return err
-	}
-
-	if strings.TrimSpace(status) != "" {
-		_ = r.run(step{name: "git", args: []string{"status", "--short"}})
-
-		return errDirtyWorktree
 	}
 
 	if err := r.runAll(branchSteps(*base, branch)); err != nil {
