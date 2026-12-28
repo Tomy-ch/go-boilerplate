@@ -130,7 +130,7 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	return resp, err
 }
 
-// RecordInvalidResponse は、[Client.RecordInvalidResponse] の実装です。
+// RecordInvalidResponse は、呼び出し側が使えなかった応答を、理由 invalid_response の失敗として計上します。
 func (c *client) RecordInvalidResponse(ctx context.Context, downstream Downstream) {
 	c.metrics.RecordError(ctx, string(downstream), "invalid_response")
 }

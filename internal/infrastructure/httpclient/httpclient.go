@@ -27,7 +27,7 @@ type Client interface {
 	Do(ctx context.Context, req *Request) (*Response, error)
 
 	// RecordInvalidResponse は、Do がエラーなしで返した応答の本文を、呼び出し側が使えなかったことを計上します。
-	// downstream には、その Do に渡した Request と同じものを渡します。1 回の Do につき多くて 1 回呼びます。
+	// downstream には、その Do に渡した req の宛先を渡します。1 回の Do につき多くて 1 回呼びます。
 	RecordInvalidResponse(ctx context.Context, downstream Downstream)
 }
 
