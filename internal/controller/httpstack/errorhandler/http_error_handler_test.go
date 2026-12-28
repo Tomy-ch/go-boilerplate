@@ -465,10 +465,10 @@ func Test_handleHTTPError(t *testing.T) {
 			assert.Equal(t, []any{"firstName"}, got["details"])
 		})
 
-		t.Run("二重呼び出しでもレスポンスボディは1つだけ書かれる", func(t *testing.T) {
+		t.Run("二重呼び出しでもレスポンスボディもエラーログも1つだけ書かれる", func(t *testing.T) {
 			t.Parallel()
 
-			logger := logging.NewTestLogger(t)
+			logger, observed := logging.NewObservedTestLogger(t)
 
 			e := echo.New()
 			ctx := context.Background()
@@ -478,7 +478,6 @@ func Test_handleHTTPError(t *testing.T) {
 			c, end := testspan.StartTestSpanForEcho(t, c)
 			defer end()
 
-			// 2 回目は ctxhelper.GetErrorHandledFromEcho ガードで抑止されるため、ボディは二重に書かれない。
 			handleHTTPError(
 				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom"),
 			)
@@ -492,6 +491,7 @@ func Test_handleHTTPError(t *testing.T) {
 			var first map[string]any
 			require.NoError(t, dec.Decode(&first))
 			assert.False(t, dec.More())
+			assert.Equal(t, 1, observed.FilterMessage("errorhandler.server_error").Len())
 		})
 
 		t.Run("リカバリ済みパニックの場合、500レスポンスは書かれるがログ出力は抑止される", func(t *testing.T) {
@@ -522,7 +522,7 @@ func Test_handleHTTPError(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("書き込み失敗時もエラーログ出力と500セットが行われる", func(t *testing.T) {
+		t.Run("書き込み失敗時もqueryを秘匿したエラーログ出力と500セットが行われる", func(t *testing.T) {
 			t.Parallel()
 
 			logger, observed := logging.NewObservedTestLogger(t)
@@ -531,17 +531,27 @@ func Test_handleHTTPError(t *testing.T) {
 
 			e := echo.New()
 			ctx := context.Background()
-			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/h2", nil)
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/h2?ticket=raw-secret", nil)
 			c := e.NewContext(req, bw)
 			c, end := testspan.StartTestSpanForEcho(t, c)
 			defer end()
 
 			handleHTTPError(
-				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom2"),
+				c,
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.New([]string{"ticket"})),
+				logger,
+				lf,
+				obsCfg,
+				xerrors.New("boom2"),
 			)
 
 			assert.Equal(t, []int{http.StatusInternalServerError}, bw.wroteHeaders)
-			assert.Equal(t, 1, observed.FilterMessage("failed to write error response").Len())
+			entries := observed.FilterMessage("failed to write error response").All()
+			require.Len(t, entries, 1)
+			raw, err := json.Marshal(entries[0].ContextMap())
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "raw-secret")
+			assert.Equal(t, "/h2?ticket="+redaction.RedactedValue, entries[0].ContextMap()[logging.URIKey])
 		})
 
 		t.Run("書き込み失敗時にレスポンスへ辿れず未commit扱いの場合、JSON送出の422に続けてフォールバックの500が書かれる", func(t *testing.T) {
@@ -874,6 +884,7 @@ func Test_logHTTPError(t *testing.T) {
 
 			entries := observed.FilterMessage("errorhandler.server_error").All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "error", entries[0].Level.String())
 			assert.Equal(t, 0, observed.FilterMessage("errorhandler.client_error").Len())
 			assert.Equal(t, logging.EventTypeError, entries[0].ContextMap()[logging.EventTypeKey])
 		})
@@ -894,7 +905,9 @@ func Test_logHTTPError(t *testing.T) {
 
 			logHTTPError(c, redaction.Redactor{}, logger, lf, obsCfg, he)
 
-			assert.Equal(t, 1, observed.FilterMessage("errorhandler.server_error").Len())
+			entries := observed.FilterMessage("errorhandler.server_error").All()
+			require.Len(t, entries, 1)
+			assert.Equal(t, "error", entries[0].Level.String())
 			assert.Equal(t, 0, observed.FilterMessage("errorhandler.client_error").Len())
 		})
 
@@ -916,6 +929,7 @@ func Test_logHTTPError(t *testing.T) {
 
 			entries := observed.FilterMessage("errorhandler.client_error").All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "warn", entries[0].Level.String())
 			assert.Equal(t, 0, observed.FilterMessage("errorhandler.server_error").Len())
 			assert.Equal(t, logging.EventTypeError, entries[0].ContextMap()[logging.EventTypeKey])
 		})
