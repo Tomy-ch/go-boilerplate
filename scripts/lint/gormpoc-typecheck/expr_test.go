@@ -27,6 +27,8 @@ type pointed []string
 func (p *pointed) Value() (driver.Value, error) { return []string(*p), nil }
 type raw string
 type inlined string
+var shared inlined
+var holder struct{ value inlined }
 func (raw) Build() {}
 type items[T any] []T
 func (i items[T]) Value() (driver.Value, error) { return []T(i), nil }
@@ -196,6 +198,7 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("戻り値に名前のある Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), named(p))`), ""))
 		t.Run("英小文字の定数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? IN ('pending','in_doubt')", c.RawExpr())`), ""))
 		t.Run("引用符の間に直接書く値", declared(inlining(`"? = '"+string(v)+"'"`), ""))
+		t.Run("括弧で囲んだ、直接書く値", declared(inlining(`(("? = '" + (string((v)))) + "'")`), ""))
 		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
 		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
@@ -211,6 +214,8 @@ func Test_checker_exprDecl(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("引数でない変数の、直接書く値", declared(inlining(`"? = '"+string(shared)+"'"`), "expr"))
+		t.Run("構造体の項目の、直接書く値", declared(inlining(`"? = '"+string(holder.value)+"'"`), "expr"))
 		t.Run("引用符の外に直接書く値", declared(inlining(`"? = "+string(v)+" "`), "expr"))
 		t.Run("前にほかの文字のある、直接書く値", declared(inlining(`"? = 'a"+string(v)+"'"`), "expr"))
 		t.Run("後ろにほかの文字のある、直接書く値", declared(inlining(`"? = '"+string(v)+"a'"`), "expr"))
