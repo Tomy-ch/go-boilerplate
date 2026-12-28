@@ -223,7 +223,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 | auth 強制（ミドルウェア・priority 7） | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator 境界インタフェース | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
 | JWT 検証コア | `internal/infrastructure/auth/jwt/auth_jwt.go`（構築）、`verify.go`（検証） |
-| JWKS 解決（`kid` lookup・TTL キャッシュ・refresh cooldown） | `internal/infrastructure/auth/jwt/jwks.go`（解決・キャッシュ）、`jwks_refresh.go`（更新）、`jwks_fetch.go`（取得・解析） |
+| JWKS 解決（`kid` lookup・TTL キャッシュ・未知 `kid` の refresh cooldown・negative cache・鍵のローテーション） | `internal/infrastructure/auth/jwt/jwks.go`（解決・キャッシュ）、`jwks_refresh.go`（更新）、`jwks_fetch.go`（取得・解析） |
 | dev 限定スタブ（`Bearer debug:<subject>`、`ci` / `test` env） | `internal/infrastructure/auth/local/auth_local.go` |
 | identity 解決（`sub` → 内部 `userID`） | `internal/infrastructure/auth/` 配下のプロジェクト固有の `IdentityResolver`。基盤の既定は `internal/infrastructure/auth/identity/` の passthrough |
 | DI 配線（env 駆動の authenticator 選択・JWKS downstream profile） | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
