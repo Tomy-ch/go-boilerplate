@@ -2,6 +2,8 @@ package main
 
 import (
 	"go/ast"
+	"go/types"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,9 +15,7 @@ const exprHead = `package snippet
 import (
 	"context"
 	"database/sql/driver"
-	"gorm.io/gen/field"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 type list []string
 func (l list) Value() (driver.Value, error) { return []string(l), nil }
@@ -26,7 +26,7 @@ func (o other) Value() (string, error) { return "", nil }
 type pointed []string
 func (p *pointed) Value() (driver.Value, error) { return []string(*p), nil }
 type raw string
-func (r raw) Build(b clause.Builder) { b.WriteString(string(r)) }
+func (raw) Build() {}
 var _ context.Context
 var _ *gorm.DB
 const anySQL = "? = ANY(?)"
@@ -43,13 +43,49 @@ func returning(e string) string {
 	return "func F(c field.String, v string, a any, r raw, e clause.Expr, p []string) field.Expr { return " + e + " }"
 }
 
+// daoexprChecker は、daoexpr に decl を書いたパッケージを path で型検査し、調べ終えた checker を返します。
+func daoexprChecker(t *testing.T, path, decl string) *checker {
+	t.Helper()
+	head := exprHead
+	for name, imported := range map[string]string{"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field"} {
+		if strings.Contains(decl, name) {
+			head = strings.Replace(head, "import (", "import (\n"+strconv.Quote(imported), 1)
+		}
+	}
+	c, err := checkUnit(snippetAt(t, path, head+decl), "rdb", daoPaths, schema{})
+	require.NoError(t, err)
+	return c
+}
+
+// exprFunc は、c の関数 F の宣言と型を返します。
+func exprFunc(t *testing.T, c *checker) (*ast.FuncDecl, *types.Signature) {
+	t.Helper()
+	for _, d := range c.files[0].Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "F" {
+			def, ok := c.info.Defs[fn.Name].(*types.Func)
+			require.True(t, ok)
+			return fn, def.Signature()
+		}
+	}
+	require.FailNow(t, "F is not declared")
+	return nil, nil
+}
+
+// exprArgs は、returning の関数が NewUnsafeFieldRaw の SQL に渡す引数と、その関数の引数を返します。
+func exprArgs(t *testing.T, args string) (*checker, []ast.Expr, *types.Tuple) {
+	t.Helper()
+	c := daoexprChecker(t, "rdb"+exprDir, returning("field.NewUnsafeFieldRaw(anySQL, "+args+")"))
+	fn, sig := exprFunc(t, c)
+	call := c.exprBody(fn)
+	require.NotNil(t, call)
+	return c, call.Args[1:], sig.Params()
+}
+
 // declared は、daoexpr に関数 decl を書いたときの違反が、want だけかを確かめる試験を返します。
 func declared(decl, want string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		c, err := checkUnit(snippetAt(t, "rdb"+exprDir, exprHead+decl), "rdb", daoPaths, schema{})
-		require.NoError(t, err)
-		assert.Equal(t, want, strings.Join(c.rules(), ","))
+		assert.Equal(t, want, strings.Join(daoexprChecker(t, "rdb"+exprDir, decl).rules(), ","))
 	}
 }
 
@@ -94,10 +130,8 @@ _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Not(daoexpr.ILikeAny(o.Stat
 		})
 		t.Run("個数の決まらない引数の関数", func(t *testing.T) {
 			t.Parallel()
-			c, err := checkUnit(snippetAt(t, "rdb"+exprDir, exprHead+
-				`func F(v ...string) field.Expr { return field.NewUnsafeFieldRaw("TRUE") }
-func g() { F("a", "b") }`), "rdb", daoPaths, schema{})
-			require.NoError(t, err)
+			c := daoexprChecker(t, "rdb"+exprDir, `func F(v ...string) field.Expr { return field.NewUnsafeFieldRaw("TRUE") }
+func g() { F("a", "b") }`)
 			before := len(c.rules())
 			for e := range c.info.Types {
 				if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 2 {
@@ -130,9 +164,7 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
 		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
 			t.Parallel()
-			c, err := checkUnit(snippetAt(t, "rdb"+exprDir+" [rdb"+exprDir+".test]", exprHead+
-				`func F(c field.String) field.Expr { return field.NewUnsafeFieldRaw("? = 1", c.RawExpr()) }`), "rdb", daoPaths, schema{})
-			require.NoError(t, err)
+			c := daoexprChecker(t, "rdb"+exprDir+" [rdb"+exprDir+".test]", returning(`field.NewUnsafeFieldRaw("? = 1", c.RawExpr())`))
 			assert.Empty(t, c.rules())
 		})
 		t.Run("式を返さない関数", declared(`func F(v []string) int { return len(v) }`, ""))
@@ -188,5 +220,194 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("式のほかも返す関数", declared(`func F(c field.String) (field.Expr, error) { return c, nil }`, "expr"))
 		t.Run("関数の外の式", declared(`var x = field.NewUnsafeFieldRaw("1")`, "position"))
+	})
+}
+
+func Test_checker_isExpr(t *testing.T) {
+	t.Parallel()
+
+	c := &checker{expr: "rdb/daoexpr"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("daoexpr と、テストと一緒に型検査した daoexpr を認める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, c.isExpr(types.NewPackage("rdb/daoexpr", "daoexpr")))
+			assert.True(t, c.isExpr(types.NewPackage("rdb/daoexpr [rdb/daoexpr.test]", "daoexpr")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかのパッケージと、パッケージの無いものを認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, c.isExpr(types.NewPackage("other/daoexpr", "daoexpr")))
+			assert.False(t, c.isExpr(types.NewPackage("rdb/daoexpr/sub", "sub")))
+			assert.False(t, c.isExpr(nil))
+		})
+		t.Run("daoexpr の場所を決めていないとき、どれも認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, (&checker{}).isExpr(types.NewPackage("", "")))
+		})
+	})
+}
+
+func Test_resultOf(t *testing.T) {
+	t.Parallel()
+
+	returns := func(results ...types.Type) *types.Signature {
+		vars := make([]*types.Var, len(results))
+		for i, r := range results {
+			vars[i] = types.NewParam(0, nil, "", r)
+		}
+		return types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(vars...), false)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("戻り値が 1 つなら、その型を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, types.Typ[types.Int], resultOf(returns(types.Typ[types.Int])))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("戻り値が無いか 2 つなら、無効な型を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, types.Typ[types.Invalid], resultOf(returns()))
+			assert.Equal(t, types.Typ[types.Invalid], resultOf(returns(types.Typ[types.Int], types.Typ[types.Int])))
+		})
+	})
+}
+
+func Test_checker_exprBody(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, decl string) *ast.CallExpr {
+		t.Helper()
+		c := daoexprChecker(t, "rdb"+exprDir, decl)
+		fn, _ := exprFunc(t, c)
+		return c.exprBody(fn)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("NewUnsafeFieldRaw を返す 1 文なら、その呼び出しを返す", func(t *testing.T) {
+			t.Parallel()
+			got := body(t, returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v)`))
+			require.NotNil(t, got)
+			assert.Len(t, got.Args, 3)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 文なら nil を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, body(t, `func F() field.Expr { _ = 1; return field.NewUnsafeFieldRaw("1") }`))
+		})
+		t.Run("return でない 1 文なら nil を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, body(t, `func F() field.Expr { panic("x") }`))
+		})
+		t.Run("2 つの値を返すなら nil を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, body(t, `func F() (field.Expr, error) { return field.NewUnsafeFieldRaw("1"), nil }`))
+		})
+		t.Run("ほかの関数の呼び出しなら nil を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, body(t, returning(`c.Eq(v)`)))
+		})
+	})
+}
+
+func Test_checker_exprArg(t *testing.T) {
+	t.Parallel()
+
+	allowed := func(t *testing.T, args string) []bool {
+		t.Helper()
+		c, es, params := exprArgs(t, args)
+		return verdicts(es, func(e ast.Expr) bool { return c.exprArg(e, params) })
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数の列の RawExpr と、引数の値と、このパッケージの型に変えた値を許す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{true, true, true}, allowed(t, `c.RawExpr(), v, list(p)`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("RawExpr を通さない列と、開かれる並びと、引数でない値と、interface の値を断る", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{false, false, false, false}, allowed(t, `c, p, changing, a`))
+		})
+	})
+}
+
+func Test_checker_buildsSQL(t *testing.T) {
+	t.Parallel()
+
+	builds := func(t *testing.T, args string) []bool {
+		t.Helper()
+		c, es, _ := exprArgs(t, args)
+		return verdicts(es, c.buildsSQL)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQL を書き出す名前のメソッドの無い型では、偽を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{false, false}, builds(t, `v, list(p)`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SQL を書き出す名前のメソッドのある型では、真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{true, true}, builds(t, `r, e`))
+		})
+	})
+}
+
+func Test_spreads(t *testing.T) {
+	t.Parallel()
+
+	spread := func(t *testing.T, args string) []bool {
+		t.Helper()
+		c, es, _ := exprArgs(t, args)
+		return verdicts(es, func(e ast.Expr) bool { return spreads(c.typeOf(e)) })
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("並びでない値と、driver.Valuer の並びは、開かれない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{false, false, false}, spread(t, `v, list(p), named(p)`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ふつうの並びと、driver.Valuer でない並びは、開かれる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []bool{true, true, true}, spread(t, `p, other(p), pointed(p)`))
+		})
 	})
 }
