@@ -93,11 +93,6 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	return resp, err
 }
 
-// RecordInvalidResponse は、呼び出し側が使えなかった応答を、理由 invalid_response の失敗として計上します。
-func (c *client) RecordInvalidResponse(ctx context.Context, downstream Downstream) {
-	c.metrics.RecordError(ctx, string(downstream), "invalid_response")
-}
-
 // doWithRetry は、breaker / budget / backoff を伴う retry ループを回します。
 func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, deadline retryDeadline) (*Response, error) {
 	retrySafe := isRetrySafe(req)
@@ -166,27 +161,4 @@ func (c *client) sleepBeforeRetry(ctx context.Context, wait time.Duration) error
 		return err
 	}
 	return ctx.Err()
-}
-
-// recordOutcome は、呼び出し結果を metrics に計上します。
-func (c *client) recordOutcome(ctx context.Context, ds string, resp *Response, err error) {
-	var class string
-	if resp != nil {
-		class = statusClass(resp.StatusCode)
-		c.metrics.RecordRequest(ctx, ds, class)
-	}
-	if err == nil {
-		return
-	}
-
-	switch {
-	case resp != nil:
-		c.metrics.RecordError(ctx, ds, "http_"+class)
-	case xerrors.Is(err, errCircuitOpen):
-		c.metrics.RecordError(ctx, ds, "circuit_open")
-	case xerrors.Is(err, apperror.ErrCanceled):
-		c.metrics.RecordError(ctx, ds, "canceled")
-	default:
-		c.metrics.RecordError(ctx, ds, "transport")
-	}
 }
