@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -93,14 +92,6 @@ func collectUnwrappedOperations(marked map[string]string, wrapped map[string]str
 		violations = append(violations, fmt.Sprintf("%s（%s）", op, file))
 	}
 	return violations
-}
-
-// handlerRoot は、本テストファイルから見た internal/controller/handler の絶対パスを返します。
-func handlerRoot(t *testing.T) string {
-	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Join(filepath.Dir(thisFile), "..", "controller", "handler")
 }
 
 // collectMarkedParams は、`type <Op>Params struct {` ブロックが IdempotencyKey フィールドを

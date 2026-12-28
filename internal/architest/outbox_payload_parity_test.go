@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	pkgfs "go-boilerplate/pkg/fs"
-	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -431,18 +430,6 @@ func collectEventPackages(root string) ([]string, error) {
 	return out, nil
 }
 
-// isPlainGoFile は、生成物でもテストでもない Go ファイルかどうかを返します。
-func isPlainGoFile(path string) bool {
-	return strings.HasSuffix(path, ".go") &&
-		!strings.HasSuffix(path, "_test.go") &&
-		!strings.HasSuffix(path, ".gen.go")
-}
-
-// isNotExist は、対象が存在しないだけのエラーかどうかを返します。
-func isNotExist(err error) bool {
-	return xerrors.Is(err, fs.ErrNotExist)
-}
-
 // collectBuildPayloadNames は、ファイルを読んで payloadNamesFromLines へ渡します。
 func collectBuildPayloadNames(path string) ([]string, error) {
 	lines, err := readLines(path)
@@ -488,16 +475,6 @@ func lowerFirst(s string) string {
 	}
 
 	return strings.ToLower(s[:1]) + s[1:]
-}
-
-// readLines は、ファイルを行へ分割して返します。
-func readLines(path string) ([]string, error) {
-	src, err := pkgfs.OS{}.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	return strings.Split(string(src), "\n"), nil
 }
 
 // verifyEventPackage は、1 つの event パッケージについて宣言と実物を突き合わせます。
@@ -551,24 +528,6 @@ func collectDirPayloadNames(dir string) ([]string, error) {
 	sort.Strings(names)
 
 	return names, nil
-}
-
-// plainGoFiles は、ディレクトリ直下の生成物でもテストでもない Go ファイルをソートして返します。
-func plainGoFiles(dir string) ([]string, error) {
-	matches, err := pkgfs.OS{}.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		return nil, err
-	}
-
-	paths := []string{}
-	for _, m := range matches {
-		if isPlainGoFile(m) {
-			paths = append(paths, m)
-		}
-	}
-	sort.Strings(paths)
-
-	return paths, nil
 }
 
 // readParityDoc は、ディレクトリの対応宣言を読みます。宣言が無い場合は ok=false を返します。
@@ -789,16 +748,6 @@ func extractJSONTags(lines []string, name string) ([]string, bool) {
 	return nil, false
 }
 
-// relPath は、root からの相対パスをスラッシュ区切りで返します。
-func relPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return path
-	}
-
-	return filepath.ToSlash(rel)
-}
-
 func Test_payloadNamesFromLines(t *testing.T) {
 	t.Parallel()
 
@@ -1005,38 +954,6 @@ func Test_verifyFieldRule(t *testing.T) {
 			assert.Equal(t, []string{
 				"f: created: paidAt は運ぶ JSON 名か omit の理由のどちらかを書くこと",
 			}, verifyFieldRule("f", "created", "paidAt", rule, tags))
-		})
-	})
-}
-
-func Test_isPlainGoFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("通常の Go ファイルは走査する", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isPlainGoFile("internal/usecase/purchase/event/created.go"))
-		})
-
-		t.Run("テストファイルは走査しない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isPlainGoFile("internal/usecase/purchase/event/created_test.go"))
-		})
-
-		t.Run("生成物は走査しない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isPlainGoFile("internal/usecase/purchase/event/created.gen.go"))
-		})
-
-		t.Run("Go ファイルでないものは走査しない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isPlainGoFile("internal/usecase/purchase/event/payload_parity.yaml"))
 		})
 	})
 }
