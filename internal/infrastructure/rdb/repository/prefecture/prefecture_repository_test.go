@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/prefecture"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -354,6 +355,16 @@ func Test_repository_FindByIDs(t *testing.T) {
 				assert.Equal(t, expected, actual)
 			})
 		})
+
+		t.Run("ID一覧が空の場合、空の一覧を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, nil)
+				require.NoError(t, err)
+				assert.Empty(t, actual)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -392,6 +403,56 @@ func Test_repository_FindByIDs(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				require.NotErrorIs(t, err, prefecture.ErrInvalidCode)
 			})
+		})
+	})
+}
+
+func Test_rowsToPrefectures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の並びのままエンティティの一覧に変換する", func(t *testing.T) {
+			t.Parallel()
+
+			osakaID, err := uuid.New()
+			require.NoError(t, err)
+			tokyoID, err := uuid.New()
+			require.NoError(t, err)
+			osaka, err := prefecture.New(osakaID, "大阪府", 27)
+			require.NoError(t, err)
+			tokyo, err := prefecture.New(tokyoID, "東京都", 13)
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: osakaID, Name: "大阪府", Code: 27},
+				{ID: tokyoID, Name: "東京都", Code: 13},
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, prefecture.Prefectures{osaka, tokyo}, actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再構築できない行が混ざると、一覧を返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			validID, err := uuid.New()
+			require.NoError(t, err)
+			invalidID, err := uuid.New()
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: validID, Name: "東京都", Code: 13},
+				{ID: invalidID, Name: "範囲外", Code: 99},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, actual)
 		})
 	})
 }
