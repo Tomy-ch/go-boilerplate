@@ -207,7 +207,7 @@ fields:
 - name: LockShareByID
   signature: LockShareByID(ctx context.Context, id uuid.UUID) (*User, error)
   behavior: |
-    単一ユーザーを共有ロックして取得する。共有ロック同士は待たず、LockByID の排他ロックとだけ待ち合う。
+    単一ユーザーを共有ロックして取得する。共有ロック同士は待たず、LockByID の排他ロックとは待ち合う。
     退会済みのユーザーもそのまま返し、在籍しているかの判定は呼び出し側が IsActive で行う。
     不存在は apperror.ErrNotFound に正規化されたエラーを返す。
 ```
