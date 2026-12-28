@@ -12,7 +12,7 @@ import (
 )
 
 // Gorm は、ctx に tx があればその tx で、無ければ db の pool の接続で文を実行する *gorm.DB を返します。
-// 終わった tx の ctx を渡すと、文は pool へ戻らず sql.ErrTxDone になります。
+// 終わった tx の ctx を渡すと、文は pool へ戻らず失敗します。エラーは sql.ErrTxDone で、ctx も終わっていれば ctx のエラーです。
 func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB {
 	g := db.GormDB().WithContext(ctx)
 	if tx, ok := ctx.Value(txKey{}).(*sql.Tx); ok {
@@ -28,7 +28,7 @@ func openGorm(conn gorm.ConnPool) (*gorm.DB, error) {
 		SkipDefaultTransaction:   true,
 		DisableNestedTransaction: true,
 		DisableAutomaticPing:     true,
-		Logger:                   logger.Default.LogMode(logger.Silent),
+		Logger:                   logger.Discard,
 	})
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to open gorm")

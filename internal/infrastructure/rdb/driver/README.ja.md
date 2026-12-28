@@ -152,16 +152,19 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 
 - `tx.Manager.Do` の中では、いまの試行の `*sql.Tx` で文を実行します。橋渡しを使う sqlc の DAO と、同じ接続・同じトランザクションです。
   外では、文ごとに pool の接続を借り、文が終わると返します。
-- トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。pool の別の接続で実行し直すことはありません。
+- トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。`ctx` も終わっていれば、`ctx` のエラーになります。pool の別の接続で実行し直すことはありません。
 - DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
 - `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。共有の側には書き込まないで
   ください。
 - GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
-  `pgerror.NormalizeError` に渡してください。GORM 自身のロガーは、SQL を引数ごと書き出すので止めています。これらの文は、pool の
+  `pgerror.NormalizeError` に渡してください。GORM 自身のロガーは、SQL を引数ごと書き出すので捨てています。これらの文は、pool の
   クエリトレーサーがログに残します。
+- これらは既定の設定で、呼び出し側は GORM の API で外せます。`Begin`・`Transaction`・`Commit`・`Rollback`・`SavePoint`・`RollbackTo`・
+  `Connection`・`Session` は呼ばないでください。`tx.Manager` の知らないところでトランザクションを終わらせるか、別の接続で実行します。
 - 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。
 - `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
-- `driver.WithQueryName` は、`Gorm` に渡す context に付けても、後から `WithContext` に渡す context に付けても効きます。
+- 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
+  `WithContext(driver.WithQueryName(ctx, "..."))`、`Raw` と `Exec` では `Gorm` に渡す context です。
 
 ## Bridge（移行の間だけ）
 

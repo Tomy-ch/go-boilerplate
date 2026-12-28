@@ -465,6 +465,7 @@ func Test_dbDriver_GormDB(t *testing.T) {
 			t.Parallel()
 
 			db := newTestDriver(t)
+			require.NoError(t, db.GormDB().Exec("SELECT 1").Error)
 			require.NoError(t, db.Close())
 
 			require.Error(t, db.GormDB().Exec("SELECT 1").Error)

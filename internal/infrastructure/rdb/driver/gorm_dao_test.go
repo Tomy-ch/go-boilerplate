@@ -60,6 +60,7 @@ func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loade
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin, schema)) })
 	require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), admin, schema, txpoc.CoreTables))
+	restoreClaimConstraint(t, admin, schema)
 
 	db, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{Schema: schema, Tracer: tracer})
 	require.NoError(t, err)
@@ -69,6 +70,19 @@ func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loade
 		db: db,
 		m:  driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
 	}
+}
+
+// restoreClaimConstraint は、古い DAO の文が名前で指す一意制約を、写した表でも元と同じ名前に戻します。
+func restoreClaimConstraint(t *testing.T, admin driver.DatabaseDriver, schema string) {
+	t.Helper()
+
+	table := pgx.Identifier{schema, "idempotency_keys"}.Sanitize()
+	var copied string
+	require.NoError(t, admin.QueryRow(context.Background(),
+		"SELECT conname FROM pg_constraint WHERE contype = 'u' AND conrelid = $1::text::regclass", table).Scan(&copied))
+	_, err := admin.Exec(context.Background(), "ALTER TABLE "+table+
+		" RENAME CONSTRAINT "+pgx.Identifier{copied}.Sanitize()+" TO idempotency_keys_scope_key_unique")
+	require.NoError(t, err)
 }
 
 func (e daoEnv) claimWithOldDAO(ctx context.Context, key string) error {
@@ -192,6 +206,7 @@ func TestGormWithSQLC(t *testing.T) {
 					arrive := sync.OnceFunc(written.Done)
 					defer arrive()
 					errs[i] = env.m.Do(ctx, func(ctx context.Context) error {
+						held := driver.Gorm(ctx, env.db)
 						var err error
 						if _, ids[i], err = env.writeWithBoth(ctx, key); err != nil {
 							return err
@@ -203,7 +218,7 @@ func TestGormWithSQLC(t *testing.T) {
 							return ctx.Err()
 						}
 						var after txIdentity
-						if err := driver.Gorm(ctx, env.db).Raw(txIdentitySQL).Scan(&after).Error; err != nil {
+						if err := held.Raw(txIdentitySQL).Scan(&after).Error; err != nil {
 							return err
 						}
 						if after != ids[i] {
@@ -235,32 +250,44 @@ func TestGormWithSQLC(t *testing.T) {
 		t.Run("同じ文なら、ログの引数の数とメトリクスの query_name が pgx の API と同じになる", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.SlowQueryWarnThreshold = 0 })
 			recorder := mock_driver.NewMockQueryRecorder(gomock.NewController(t))
-			var names []string
+			var named int
 			recorder.EXPECT().Observe(gomock.Any(), gomock.Any()).AnyTimes().
-				Do(func(_ context.Context, attrs driver.QueryAttrs) { names = append(names, attrs.QueryName) })
+				Do(func(_ context.Context, attrs driver.QueryAttrs) {
+					if attrs.QueryName == "test.sum" {
+						named++
+					}
+				})
 			logger, observed := logging.NewObservedTestLogger(t)
 			env := newDAOEnv(t, driver.NewQueryTracer(config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
 				otelpgx.NewTracer(), recorder, logger, logging.NewTestLogFieldBuilder(t)),
 				func(in *config.Loader) { in.DBConnection.MaxConns = 1 })
-			observed.TakeAll()
-			names = nil
 
 			const sum = "SELECT $1::int + $2::int"
-			ctx := driver.WithQueryName(context.Background(), "test.sum")
 			var older, newer, renamed int
-			require.NoError(t, driver.New(ctx, env.db).QueryRow(ctx, sum, 1, 2).Scan(&older))
-			require.NoError(t, driver.Gorm(ctx, env.db).Raw(sum, 1, 2).Scan(&newer).Error)
-			require.NoError(t, driver.Gorm(context.Background(), env.db).WithContext(ctx).Raw(sum, 1, 2).Scan(&renamed).Error)
+			sumWithBoth := func(ctx context.Context) error {
+				named := driver.WithQueryName(ctx, "test.sum")
+				if err := driver.New(named, env.db).QueryRow(named, sum, 1, 2).Scan(&older); err != nil {
+					return err
+				}
+				if err := driver.Gorm(named, env.db).Raw(sum, 1, 2).Scan(&newer).Error; err != nil {
+					return err
+				}
+				return driver.Gorm(ctx, env.db).WithContext(named).Raw(sum, 1, 2).Scan(&renamed).Error
+			}
+			require.NoError(t, sumWithBoth(context.Background()))
+			require.NoError(t, env.m.Do(context.Background(), sumWithBoth))
 
 			assert.Equal(t, []int{3, 3, 3}, []int{older, newer, renamed})
-			assert.Equal(t, []string{"test.sum", "test.sum", "test.sum"}, names)
+			assert.Equal(t, 6, named)
 			var counts []any
 			for _, entry := range observed.FilterMessage("DB query completed").All() {
-				counts = append(counts, entry.ContextMap()[logging.QueryArgsCountKey])
+				if fields := entry.ContextMap(); fields[logging.RawQueryKey] == sum {
+					counts = append(counts, fields[logging.QueryArgsCountKey])
+				}
 			}
-			assert.Equal(t, []any{int64(2), int64(2), int64(2)}, counts)
+			assert.Equal(t, []any{int64(2), int64(2), int64(2), int64(2), int64(2), int64(2)}, counts)
 		})
 	})
 
@@ -311,7 +338,7 @@ func TestGormWithSQLC(t *testing.T) {
 			requireSameClass(t, apperror.ErrCanceled, env.claimWithOldDAO(ctx, "canceled"), env.emitWithNewDAO(ctx, "canceled"))
 		})
 
-		t.Run("文の途中で期限が切れると、どちらも ErrUnavailable になる", func(t *testing.T) {
+		t.Run("期限が切れると、どちらも ErrUnavailable になる", func(t *testing.T) {
 			t.Parallel()
 
 			env := newDAOEnv(t, nil)

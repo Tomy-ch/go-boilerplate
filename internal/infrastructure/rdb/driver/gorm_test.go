@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"testing"
-	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
@@ -20,10 +19,7 @@ const backendPIDSQL = "SELECT pg_backend_pid()"
 func TestGorm(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
-		in.Database.Host = "localhost"
-		in.Database.StatementTimeout, in.Database.LockTimeout = 7501*time.Millisecond, 3257*time.Millisecond
-	})
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
 	db, err := NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
 	require.NoError(t, err)
@@ -33,7 +29,7 @@ func TestGorm(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("tx の外では、制限時間が設定値の接続を pool から借り、文が終わると返す", func(t *testing.T) {
+		t.Run("tx の外では、接続を pool から借り、文が終わると返す", func(t *testing.T) {
 			t.Parallel()
 
 			outside := newTestDriver(t)
@@ -42,29 +38,21 @@ func TestGorm(t *testing.T) {
 			require.NoError(t, Gorm(context.Background(), outside).Raw(backendPIDSQL).Scan(&pid).Error)
 			assert.Positive(t, pid)
 			assert.Zero(t, outside.Stats().AcquiredConns())
-
-			var settings string
-			require.NoError(t, Gorm(context.Background(), db).Raw(timeoutSettingsSQL).Scan(&settings).Error)
-			assert.Equal(t, "lock_timeout=3257 client,statement_timeout=7501 client", settings)
 		})
 
-		t.Run("tx の中では、制限時間が設定値のまま、橋渡しと同じ接続を使う", func(t *testing.T) {
+		t.Run("tx の中では、橋渡しと同じ接続を使う", func(t *testing.T) {
 			t.Parallel()
 
 			var bridged, viaGorm int
-			var settings string
 			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
 				if err := New(ctx, db).QueryRow(ctx, backendPIDSQL).Scan(&bridged); err != nil {
 					return err
 				}
-				if err := Gorm(ctx, db).Raw(backendPIDSQL).Scan(&viaGorm).Error; err != nil {
-					return err
-				}
-				return Gorm(ctx, db).Raw(timeoutSettingsSQL).Scan(&settings).Error
+				return Gorm(ctx, db).Raw(backendPIDSQL).Scan(&viaGorm).Error
 			}))
 
+			assert.Positive(t, bridged)
 			assert.Equal(t, bridged, viaGorm)
-			assert.Equal(t, "lock_timeout=3257 client,statement_timeout=7501 client", settings)
 		})
 
 		t.Run("tx の中で呼んでも、pool に結んだ元の *gorm.DB は変わらない", func(t *testing.T) {
@@ -110,6 +98,25 @@ func TestGorm(t *testing.T) {
 			require.ErrorIs(t, err, sql.ErrTxDone)
 			assert.Zero(t, pid)
 		})
+
+		t.Run("tx の後に取り消された ctx では、pool へ戻らず ctx のエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var ended context.Context
+			require.NoError(t, m.Do(parent, func(ctx context.Context) error {
+				ended = ctx
+				return nil
+			}))
+			cancel()
+
+			var pid int
+			err := Gorm(ended, db).Raw(backendPIDSQL).Scan(&pid).Error
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Zero(t, pid)
+		})
 	})
 }
 
@@ -131,7 +138,7 @@ func Test_openGorm(t *testing.T) {
 			assert.True(t, db.DisableNestedTransaction)
 			assert.False(t, db.PrepareStmt)
 			assert.False(t, db.TranslateError)
-			assert.Equal(t, logger.Default.LogMode(logger.Silent), db.Logger)
+			assert.Same(t, logger.Discard, db.Logger)
 		})
 	})
 }

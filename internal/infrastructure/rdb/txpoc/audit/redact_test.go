@@ -2,6 +2,8 @@ package audit
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"net"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const canary = "auditpoc-canary"
@@ -31,12 +34,15 @@ func TestRedactError(t *testing.T) {
 			"サーバーの拒否": &pgconn.PgError{
 				Severity: "ERROR", Code: "22P02", Message: canary, Detail: canary, Hint: canary, Where: canary, ConstraintName: canary,
 			},
-			"再試行できる拒否": &pgconn.PgError{Severity: "ERROR", Code: "40001", Message: canary},
-			"行が無い":     xerrors.Wrap(pgx.ErrNoRows, canary),
-			"キャンセル":    xerrors.Wrap(context.Canceled, canary),
-			"期限切れ":     xerrors.Wrap(context.DeadlineExceeded, canary),
-			"接続の障害":    &net.OpError{Op: "read", Net: canary, Err: xerrors.New(canary)},
-			"分類の無いエラー": xerrors.New(canary),
+			"再試行できる拒否":           &pgconn.PgError{Severity: "ERROR", Code: "40001", Message: canary},
+			"行が無い":               xerrors.Wrap(pgx.ErrNoRows, canary),
+			"database/sql で行が無い": xerrors.Wrap(sql.ErrNoRows, canary),
+			"GORM で行が無い":         xerrors.Wrap(gorm.ErrRecordNotFound, canary),
+			"使えない接続":             xerrors.Wrap(driver.ErrBadConn, canary),
+			"キャンセル":              xerrors.Wrap(context.Canceled, canary),
+			"期限切れ":               xerrors.Wrap(context.DeadlineExceeded, canary),
+			"接続の障害":              &net.OpError{Op: "read", Net: canary, Err: xerrors.New(canary)},
+			"分類の無いエラー":           xerrors.New(canary),
 		} {
 			t.Run(name+"は、分類を保ったまま元の文を落とす", func(t *testing.T) {
 				t.Parallel()
@@ -44,6 +50,7 @@ func TestRedactError(t *testing.T) {
 				require.Error(t, got)
 				assert.NotContains(t, got.Error(), canary)
 				assert.Equal(t, pgerror.IsUnavailable(err), pgerror.IsUnavailable(got))
+				assert.Equal(t, pgerror.IsNoRows(err), pgerror.IsNoRows(got))
 				assert.Equal(t, pgerror.IsRetryableTxError(err), pgerror.IsRetryableTxError(got))
 				for _, sentinel := range []error{pgx.ErrNoRows, context.Canceled, context.DeadlineExceeded} {
 					assert.Equal(t, xerrors.Is(err, sentinel), xerrors.Is(got, sentinel), sentinel)

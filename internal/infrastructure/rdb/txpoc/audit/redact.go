@@ -2,12 +2,15 @@ package audit
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"net"
 
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 const (
@@ -35,7 +38,9 @@ func RedactError(err error) error {
 		return nil
 	}
 	var kept []error
-	for _, sentinel := range []error{pgx.ErrNoRows, context.Canceled, context.DeadlineExceeded} {
+	for _, sentinel := range []error{
+		pgx.ErrNoRows, sql.ErrNoRows, gorm.ErrRecordNotFound, context.Canceled, context.DeadlineExceeded, driver.ErrBadConn,
+	} {
 		if xerrors.Is(err, sentinel) {
 			kept = append(kept, sentinel)
 		}

@@ -152,15 +152,19 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 
 - Inside `tx.Manager.Do`, the statements run on the `*sql.Tx` of the current attempt, the same connection and transaction as the
   sqlc DAOs that use the bridge. Outside, each statement borrows a connection of the pool and returns it when it ends.
-- After the transaction has ended, a statement fails with `sql.ErrTxDone`. It never falls back to the pool.
+- After the transaction has ended, a statement fails with `sql.ErrTxDone`, or with the error of `ctx` if `ctx` has ended too. It
+  never falls back to the pool.
 - Call it in every DAO method, and do not keep the result. It is bound to the transaction and the context it was made with.
 - The pool has one `*gorm.DB`, shared by all requests. `Gorm` binds the transaction to a copy; do not write to the shared one.
 - GORM opens no transaction for a write, creates no savepoint, prepares no statement itself, and does not translate errors: pass
-  the error to `pgerror.NormalizeError`. Its own logger is silent, because it would write the SQL with its arguments; the query
+  the error to `pgerror.NormalizeError`. Its own logger is discarded, because it would write the SQL with its arguments; the query
   tracer of the pool logs these statements.
+- These are defaults, and GORM lets a caller go around them. Do not call `Begin`, `Transaction`, `Commit`, `Rollback`, `SavePoint`,
+  `RollbackTo`, `Connection` or `Session`: they end the transaction behind the back of `tx.Manager`, or run on another connection.
 - Read one row with `Take`. `Find` and `Scan` return no error when there is no row.
 - Do not use `Row` and `Rows`. Rows left open keep the connection, so the next statement in the transaction fails.
-- `driver.WithQueryName` works on the context given to `Gorm` and on one given to `WithContext` later.
+- The context given last is the one that counts, so name the query there: `WithContext(driver.WithQueryName(ctx, "..."))` for a
+  generated DAO, and the context given to `Gorm` for `Raw` and `Exec`.
 
 ## Bridge (migration only)
 
