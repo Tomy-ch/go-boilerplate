@@ -62,10 +62,15 @@ type (
 // interruptingTracer は、database/sql か橋渡しが ctx を確かめた後、pgx が送る前に確かめるより手前で、ctx に載せた関数を呼びます。
 type interruptingTracer struct{}
 
-// manualContext は、end に渡したエラーで終わる ctx です。
+// manualContext は、end に渡したエラーで終わる ctx です。期限切れで終わらせるときも、Deadline は期限なしを返します。
 type manualContext struct {
 	done chan struct{}
 	err  error
+}
+
+// interruptedErrors は、割り込まれた DAO が返したエラーと、それを受けて tx.Manager が返したエラーです。
+type interruptedErrors struct {
+	dao, tx error
 }
 
 type txIdentity struct {
@@ -100,9 +105,9 @@ func (c *manualContext) end(err error) {
 	close(c.done)
 }
 
-func (interruptingTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	if interrupt, ok := ctx.Value(interruptKey{}).(func(*pgx.Conn)); ok {
-		interrupt(conn)
+func (interruptingTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if interrupt, ok := ctx.Value(interruptKey{}).(func(string, *pgx.Conn)); ok {
+		interrupt(data.SQL, conn)
 	}
 	return ctx
 }
@@ -248,19 +253,27 @@ func (e daoEnv) cancelWhileSleeping(t *testing.T, run func(ctx context.Context, 
 	return <-done
 }
 
-func (e daoEnv) runInterrupted(t *testing.T, interrupt interruption, run func(ctx context.Context) error) error {
+func (e daoEnv) runInterrupted(t *testing.T, interrupt interruption, insert func(ctx context.Context) error) interruptedErrors {
 	t.Helper()
 
 	request := &manualContext{done: make(chan struct{})}
-	var got error
+	var (
+		got         interruptedErrors
+		interrupted []string
+	)
 	aliveAtSend := false
-	require.Error(t, e.m.Do(request, func(ctx context.Context) error {
-		got = run(context.WithValue(ctx, interruptKey{}, func(conn *pgx.Conn) {
-			aliveAtSend = ctx.Err() == nil
-			interrupt(request.end, conn)
+	got.tx = e.m.Do(request, func(ctx context.Context) error {
+		got.dao = insert(context.WithValue(ctx, interruptKey{}, func(sql string, conn *pgx.Conn) {
+			interrupted = append(interrupted, sql)
+			if len(interrupted) == 1 {
+				aliveAtSend = ctx.Err() == nil
+				interrupt(request.end, conn)
+			}
 		}))
-		return got
-	}))
+		return got.dao
+	})
+	require.Len(t, interrupted, 1)
+	require.Contains(t, interrupted[0], "INSERT INTO")
 	require.True(t, aliveAtSend)
 	return got
 }
@@ -515,8 +528,9 @@ func cancelsBeforeSendAlike(t *testing.T) {
 		return env.emitWithNewDAO(ctx, "canceled-before-send")
 	})
 
-	requireSameClass(t, apperror.ErrCanceled, older, newer)
-	require.ErrorIs(t, newer, sqldriver.ErrBadConn)
+	requireSameClass(t, apperror.ErrCanceled, older.dao, newer.dao)
+	requireSameClass(t, apperror.ErrCanceled, older.tx, newer.tx)
+	require.ErrorIs(t, newer.dao, sqldriver.ErrBadConn)
 	env.requireRows(t, "canceled-before-send", 0)
 }
 
@@ -532,10 +546,14 @@ func expiresBeforeSendAlike(t *testing.T) {
 		return env.emitWithNewDAO(ctx, "expired-before-send")
 	})
 
-	requireSameClass(t, apperror.ErrUnavailable, older, newer)
-	require.ErrorIs(t, newer, sqldriver.ErrBadConn)
-	require.ErrorIs(t, older, context.DeadlineExceeded)
-	require.ErrorIs(t, newer, context.DeadlineExceeded)
+	requireSameClass(t, apperror.ErrUnavailable, older.dao, newer.dao)
+	require.ErrorIs(t, newer.dao, sqldriver.ErrBadConn)
+	require.ErrorIs(t, older.dao, context.DeadlineExceeded)
+	require.ErrorIs(t, newer.dao, context.DeadlineExceeded)
+	require.ErrorIs(t, older.tx, apperror.ErrUnavailable)
+	require.ErrorIs(t, newer.tx, apperror.ErrUnavailable)
+	require.NotErrorIs(t, older.tx, apperror.ErrCanceled)
+	require.NotErrorIs(t, newer.tx, apperror.ErrCanceled)
 	env.requireRows(t, "expired-before-send", 0)
 }
 
@@ -543,14 +561,17 @@ func losesConnectionBeforeSend(t *testing.T) {
 	t.Parallel()
 
 	env := newDAOEnv(t, interruptingTracer{})
-	closeConn := func(_ func(error), conn *pgx.Conn) { assert.NoError(t, conn.Close(context.Background())) }
-	err := env.runInterrupted(t, closeConn, func(ctx context.Context) error {
+	closeConn := func(_ func(error), conn *pgx.Conn) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		assert.NoError(t, conn.Close(ctx))
+	}
+	lost := env.runInterrupted(t, closeConn, func(ctx context.Context) error {
 		return env.emitWithNewDAO(ctx, "lost-before-send")
 	})
 
-	require.ErrorIs(t, err, sqldriver.ErrBadConn)
-	normalized := pgerror.NormalizeError(err)
-	require.ErrorIs(t, normalized, apperror.ErrUnavailable)
-	require.NotErrorIs(t, normalized, apperror.ErrCanceled)
+	require.ErrorIs(t, lost.dao, sqldriver.ErrBadConn)
+	require.ErrorIs(t, lost.tx, apperror.ErrUnavailable)
+	require.NotErrorIs(t, lost.tx, apperror.ErrCanceled)
 	env.requireRows(t, "lost-before-send", 0)
 }
