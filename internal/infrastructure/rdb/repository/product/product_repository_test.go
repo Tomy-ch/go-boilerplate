@@ -959,6 +959,17 @@ func Test_repository_CountPublished(t *testing.T) {
 			assert.Zero(t, count)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
+
+		t.Run("コードの条件があっても、キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{CategoryCodes: []int16{categoryCodeElectronics}})
+			assert.Zero(t, count)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
 	})
 }
 
@@ -2779,6 +2790,30 @@ func Test_repository_CountAll(t *testing.T) {
 			})
 		})
 
+		t.Run("カテゴリか状態のコードの片方だけでも絞り込む", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				hit, otherCategory := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				firstStatus, secondStatus := newSearchProbe(probeIDs[2], probeKeyword+"-3"), newSearchProbe(probeIDs[3], probeKeyword+"-4")
+				otherCategory.categoryID = categoryBooks
+				firstStatus.statusID, secondStatus.statusID = statusOutOfStock, statusOutOfStock
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, firstStatus, secondStatus)
+
+				byCategory, err := repo.CountAll(ctx, domainproduct.SearchFilter{
+					Keyword: ptr.To(probeKeyword), CategoryCodes: []int16{categoryCodeBooks},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), byCategory)
+
+				byStatus, err := repo.CountAll(ctx, domainproduct.SearchFilter{
+					Keyword: ptr.To(probeKeyword), StatusCodes: []int16{statusCodeOutOfStock},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, int64(2), byStatus)
+			})
+		})
+
 		t.Run("カテゴリと状態のコードと廃番の、すべてに一致する未公開の商品だけを対象にする", func(t *testing.T) {
 			t.Parallel()
 
@@ -2815,6 +2850,17 @@ func Test_repository_CountAll(t *testing.T) {
 			cancel()
 
 			actual, err := repo.CountAll(ctx, domainproduct.SearchFilter{})
+			assert.Zero(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("コードの条件があっても、キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.CountAll(ctx, domainproduct.SearchFilter{CategoryCodes: []int16{categoryCodeElectronics}})
 			assert.Zero(t, actual)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})

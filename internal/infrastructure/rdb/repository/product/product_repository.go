@@ -75,6 +75,17 @@ func (r *repository) CountPublished(ctx context.Context, filter product.SearchFi
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
+	if len(filter.CategoryCodes) == 0 && len(filter.StatusCodes) == 0 {
+		count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_published")).
+			Where(q.Product.PublishedAt.IsNotNull()).
+			Where(productConditions(q, filter)...).
+			Count()
+		if err != nil {
+			return 0, pgerror.NormalizeError(err)
+		}
+		return count, nil
+	}
+
 	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_published")).
 		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
 		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
@@ -123,6 +134,16 @@ func (r *repository) CountAll(ctx context.Context, filter product.SearchFilter) 
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
+	if len(filter.CategoryCodes) == 0 && len(filter.StatusCodes) == 0 {
+		count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_all")).
+			Where(productConditions(q, filter)...).
+			Count()
+		if err != nil {
+			return 0, pgerror.NormalizeError(err)
+		}
+		return count, nil
+	}
+
 	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_all")).
 		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
 		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
