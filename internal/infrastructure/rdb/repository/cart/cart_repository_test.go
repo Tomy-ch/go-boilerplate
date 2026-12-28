@@ -11,6 +11,7 @@ import (
 	domaincart "go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -1557,9 +1558,9 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	// exists は、カートが残っているかを返します。
 	exists := func(ctx context.Context, t *testing.T, id uuid.UUID) bool {
 		t.Helper()
-		var count int
-		row := driver.New(ctx, testDB).QueryRow(ctx, "SELECT COUNT(*) FROM carts WHERE id = $1", id)
-		require.NoError(t, row.Scan(&count))
+		q := query.Use(driver.Gorm(ctx, testDB))
+		count, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.count_carts")).Where(q.Cart.ID.Eq(id)).Count()
+		require.NoError(t, err)
 		return count > 0
 	}
 
@@ -1627,20 +1628,22 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c7000000-0000-4000-8000-000000000001")
+				q := query.Use(driver.Gorm(ctx, testDB))
+				product, err := q.Product.WithContext(driver.WithQueryName(ctx, "test.take_product")).Order(q.Product.ID).Take()
+				require.NoError(t, err)
 				c, err := domaincart.NewForGuest(mustNewUUID(t), newTestToken(t, "di1"), baseTime)
 				require.NoError(t, err)
-				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: product.ID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
 
 				_, derr := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), 10)
 				require.NoError(t, derr)
 
-				var remaining int
-				row := drv.QueryRow(ctx, "SELECT COUNT(*) FROM cart_items WHERE cart_id = $1", c.ID())
-				require.NoError(t, row.Scan(&remaining))
-				assert.Equal(t, 0, remaining)
+				remaining, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "test.count_cart_items")).
+					Where(q.CartItem.CartID.Eq(c.ID())).
+					Count()
+				require.NoError(t, err)
+				assert.Zero(t, remaining)
 			})
 		})
 

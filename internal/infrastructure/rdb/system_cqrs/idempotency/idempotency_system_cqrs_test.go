@@ -11,6 +11,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
@@ -22,7 +23,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1255,11 +1255,16 @@ func assertDeletes(
 	require.NoError(t, err)
 	assert.Equal(t, want, deleted)
 
-	rows, err := driver.New(ctx, s.db).Query(ctx,
-		"SELECT scope FROM idempotency_keys WHERE expires_at <= $1 ORDER BY expires_at", cutoff)
+	q := query.Use(driver.Gorm(ctx, s.db))
+	rows, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.find_expired_keys")).
+		Where(q.IdempotencyKey.ExpiresAt.Lte(cutoff)).
+		Order(q.IdempotencyKey.ExpiresAt).
+		Find()
 	require.NoError(t, err)
-	scopes, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	scopes := make([]string, len(rows))
+	for i, row := range rows {
+		scopes[i] = row.Scope
+	}
 	assert.Equal(t, remaining, scopes)
 }
 

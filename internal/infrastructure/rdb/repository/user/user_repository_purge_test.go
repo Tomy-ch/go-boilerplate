@@ -7,11 +7,14 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
+	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -835,6 +838,34 @@ func Test_repository_purgeDependents(t *testing.T) {
 	})
 }
 
+// createUserRow は、ユーザーの行を足し、ID を返します。deletedAt=nil で未削除になります。
+func createUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, salt string, deletedAt *time.Time) uuid.UUID {
+	t.Helper()
+	id := uuidtestkit.NewTestFromSalt(t, salt)
+	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
+	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		Create(&model.User{
+			ID: id, FirstName: "Purge", LastName: "User", Email: salt + "@example.com", Phone: "0000000000",
+			PrefectureID: prefectureID, City: "City", Street: "Street", PostalCode: "000-0000", DeletedAt: deletedAt,
+		}))
+	return id
+}
+
+// createCartRow は、ユーザーのカートの行を足し、ID を返します。
+func createCartRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) uuid.UUID {
+	t.Helper()
+	id, err := uuid.New()
+	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(&model.Cart{ID: id, UserID: &userID, ExpiresAt: time.Now().Add(time.Hour)}))
+	return id
+}
+
 func Test_repository_purgeCarts(t *testing.T) {
 	t.Parallel()
 
@@ -849,23 +880,28 @@ func Test_repository_purgeCarts(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
-				target := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000041", &deletedAt)
-				active := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000042", nil)
-				other := insertPurgeUser(ctx, t, drv, "eeeeeeee-1111-4000-8000-000000000043", &deletedAt)
-				insertPurgeCart(ctx, t, drv, &target, "000000000041")
-				insertPurgeCart(ctx, t, drv, &active, "000000000042")
-				insertPurgeCart(ctx, t, drv, &other, "000000000043")
+				target := createUserRow(ctx, t, testDB, "purge-target", &deletedAt)
+				active := createUserRow(ctx, t, testDB, "purge-active", nil)
+				other := createUserRow(ctx, t, testDB, "purge-other", &deletedAt)
+				createCartRow(ctx, t, testDB, target)
+				activeCart := createCartRow(ctx, t, testDB, active)
+				otherCart := createCartRow(ctx, t, testDB, other)
 
 				got, err := repo.purgeCarts(ctx, []uuid.UUID{target, active})
 
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), got)
-				const count = "SELECT COUNT(*) FROM carts WHERE user_id = $1"
-				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, count, target))
-				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, count, active))
-				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, count, other))
+				q := query.Use(driver.Gorm(ctx, testDB))
+				left, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.find_carts")).
+					Where(q.Cart.UserID.In(target, active, other)).
+					Find()
+				require.NoError(t, err)
+				ids := make([]uuid.UUID, len(left))
+				for i, row := range left {
+					ids[i] = row.ID
+				}
+				assert.ElementsMatch(t, []uuid.UUID{activeCart, otherCart}, ids)
 			})
 		})
 	})
