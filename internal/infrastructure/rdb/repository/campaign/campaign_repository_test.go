@@ -910,6 +910,8 @@ func Test_repository_FindList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newTestCampaign(t, "LIST-NEG-LIMIT", nil)))
+
 				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: -1, Offset: 0})
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -921,6 +923,8 @@ func Test_repository_FindList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newTestCampaign(t, "LIST-NEG-OFFSET", nil)))
+
 				got, err := repo.FindList(ctx, domaincampaign.ListParams{Limit: 1, Offset: -1})
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
