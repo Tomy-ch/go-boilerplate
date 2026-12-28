@@ -189,6 +189,9 @@ query carrying an optional predicate. Branch on the presence of the cursor in Go
 matching query. Folding both into one query makes a single statement whose plan depends on its
 input.
 
+With the GORM Gen DAO, write one operation and add the cursor predicate only when there is a cursor. GORM then sends a
+different statement for each case.
+
 ## Rebuilding an aggregate that owns a subordinate collection
 
 An aggregate whose root owns a collection of subordinate entities is rebuilt from **two fixed

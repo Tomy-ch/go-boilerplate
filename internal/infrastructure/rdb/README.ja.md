@@ -180,7 +180,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 ## SQL ログ / トレース（pgx クエリトレーサー）
 
 SQL のログとトレースは、専用のラッパー層ではなく **pgx の接続レベル**（`ConnConfig.Tracer`）で
-`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.New(ctx, db)` で
+`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.New(ctx, db)`（DAO は `driver.Gorm(ctx, db)`）で
 driver を直接利用し、計装は透過的で、トランザクション内のクエリも対象になります。
 
 ```mermaid
@@ -375,7 +375,7 @@ Repository / QueryService / CommandService テストは
 各 Repository / QueryService テストが検証する観点:
 
 - SQL 実行経路 — メソッドが dispatch する各クエリ / 分岐
-- 全 sqlc 戻り値への `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
+- sqlc と DAO のすべての戻り値への `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
 - row → entity 変換（カラム → フィールド対応、NULL 処理）
 
 CommandService テストは加えて次を検証します:

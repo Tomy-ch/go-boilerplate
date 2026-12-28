@@ -188,7 +188,7 @@ See details below.
 
 SQL logging and tracing are wired at the **pgx connection level** (`ConnConfig.Tracer`) by
 `driver.NewQueryTracer`, not in a separate wrapper layer. Repository / QueryService talk to the
-driver directly via `driver.New(ctx, db)`; instrumentation is transparent and also covers
+driver directly via `driver.New(ctx, db)`, or `driver.Gorm(ctx, db)` for the DAO; instrumentation is transparent and also covers
 transaction-bound queries.
 
 ```mermaid
@@ -391,7 +391,7 @@ This is safely implemented using `testkit`.
 Each Repository / QueryService test verifies:
 
 - SQL execution paths — every query / branch the method dispatches
-- `pgerror.NormalizeError` application on every sqlc return (raw `pg` / connection errors → `apperror`)
+- `pgerror.NormalizeError` application on every sqlc and DAO return (raw `pg` / connection errors → `apperror`)
 - row → entity conversion (column → field mapping, NULL handling)
 
 A CommandService test additionally verifies:
