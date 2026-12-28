@@ -17,7 +17,7 @@ It provides the foundation for Tracing / Logging / Metrics through **request ide
 
 RequestID (Priority 1) → Observability (Priority 2) ensures **ID assignment occurs before trace start**.
 
-HTTPRedMetrics (Priority 6) runs after Observability so a trace context already exists. It sits **outside** OpenAPI validation (7), so a request that validation or authentication rejects is measured too, and the measured duration includes the time both take. It also sits **outside** Logging (9), so the duration includes the time Logging takes to write its lines: always `request received`, and also `request handled` when the response was sent before the handler returned. For an error that had sent nothing yet, HTTPRedMetrics records before `request handled` is written.
+HTTPRedMetrics (Priority 6) runs after Observability so a trace context already exists. It sits **outside** OpenAPI validation (7), so a request that validation or authentication rejects is measured too, and the measured duration includes the time both take. It also sits **outside** Logging (9), so for a request that reaches Logging the duration includes the time Logging takes to write its lines: always `request received`, and also `request handled` when the response was sent before the handler returned. For an error that had sent nothing yet, HTTPRedMetrics records before `request handled` is written.
 
 ## Notes
 

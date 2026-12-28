@@ -17,7 +17,7 @@ Tracing / Logging / Metrics の基盤となる **リクエスト識別子の生�
 
 RequestID（Priority 1）→ Observability（Priority 2）の順で、**ID 付与 → トレース開始**となるよう設計されています。
 
-HTTPRedMetrics（Priority 6）は Observability の後に動くため、トレースコンテキスト確立後に計測できます。OpenAPI の検証（7）より**外側**にあるため、検証や認証で断られたリクエストも計測され、計測した duration には検証と認証の時間が含まれます。Logging（9）よりも**外側**にあるため、duration には Logging が行を書く時間が含まれます。`request received` は常に含まれ、ハンドラが戻る前に送信済みの応答では `request handled` も含まれます。何も送らずにエラーになった場合は、`request handled` を書く前に HTTPRedMetrics が記録します。
+HTTPRedMetrics（Priority 6）は Observability の後に動くため、トレースコンテキスト確立後に計測できます。OpenAPI の検証（7）より**外側**にあるため、検証や認証で断られたリクエストも計測され、計測した duration には検証と認証の時間が含まれます。Logging（9）よりも**外側**にあるため、Logging まで届いたリクエストの duration には Logging が行を書く時間が含まれます。`request received` は常に含まれ、ハンドラが戻る前に送信済みの応答では `request handled` も含まれます。何も送らずにエラーになった場合は、`request handled` を書く前に HTTPRedMetrics が記録します。
 
 ## 注意点
 

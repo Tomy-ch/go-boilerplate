@@ -16,8 +16,9 @@ accepted
 The inbound HTTP middleware chain must execute in a specific, invariant order — request-ID
 injection must precede observability (so spans carry the ID), observability must precede
 recovery (so panics are traced), authentication must precede handlers, and so on. The current
-order is: uri-pre (1), requestID (1), observability (2), recovery (3), cors (4), security
-(5), httpredmetrics (6), openapi (7), forcejson (8), logging (9), cookie (10).
+order is: uri-pre (1), timeout-pre (2), bodyLimit-pre (3), requestID (1), observability (2),
+recovery (3), cors (4), security (5), httpredmetrics (6), openapi (7), forcejson (8), logging
+(9), cookie (10).
 
 The project uses [ADR-0040](0040-uber-fx-di.md) (Uber fx) for dependency injection. Each
 middleware lives in its own `*_di.go` file under `internal/di/server/extension/`, meaning
