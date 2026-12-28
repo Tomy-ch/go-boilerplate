@@ -31,6 +31,7 @@ import (
 	"go-boilerplate/internal/observability"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/xerrors"
 )
 
 func TestDatabaseModule_Composes(t *testing.T) {
@@ -196,7 +197,7 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			if err == nil {
 				_ = conn.Close()
 			}
-			return err != nil
+			return err != nil && !xerrors.Is(err, context.DeadlineExceeded)
 		}, 10*time.Second, 10*time.Millisecond)
 	}
 
@@ -291,10 +292,13 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 		})
 		txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
 		relay.Expect(txpoc.CommandCommit, d)
-		if d.Release != nil {
-			// 中継の Close は保留が解けるまで待つので、中継より後に登録して先に解く。
-			t.Cleanup(func() { close(d.Release) })
-		}
+		release := sync.OnceFunc(func() {
+			if d.Release != nil {
+				close(d.Release)
+			}
+		})
+		// 中継の Close は保留が解けるまで待つので、中継より後に登録して先に解く。
+		t.Cleanup(release)
 
 		attempts := 0
 		handler := timeout.Middleware(time.Minute)(func(c *echo.Context) error {
@@ -303,7 +307,15 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 				return nil
 			})
 		})
-		err = handler(echo.New().NewContext(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil), httptest.NewRecorder()))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
+		done := make(chan error, 1)
+		go func() { done <- handler(echo.New().NewContext(req, httptest.NewRecorder())) }()
+		select {
+		case err = <-done:
+		case <-time.After(30 * time.Second):
+			release()
+			t.Fatal("COMMIT の応答を待ち続けて戻らなかった")
+		}
 
 		require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		return response.NewHTTPErrorFromAppError(err).HTTPStatus, attempts

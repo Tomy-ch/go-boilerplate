@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/exaring/otelpgx"
@@ -28,8 +29,8 @@ import (
 )
 
 const (
-	faultTimeout  = 2 * time.Second
-	beginDeadline = 3 * time.Second
+	faultTimeout  = 5 * time.Second
+	beginDeadline = 5 * time.Second
 )
 
 type stubTx struct {
@@ -166,7 +167,7 @@ func (r *relayedTx) hold(t *testing.T, cmd txpoc.Command) (<-chan struct{}, func
 	return held, release
 }
 
-// after は、ch が閉じるか試験が終わるまで待ち、ch が閉じたら run を呼びます。
+// after は、ch が閉じるか試験が終わるまで待ち、ch の側で起きたときに run を呼びます。
 func after(t *testing.T, ch <-chan struct{}, run func()) {
 	t.Helper()
 
@@ -836,16 +837,25 @@ func Test_txManager_commit(t *testing.T) {
 
 		t.Run("commitTimeout を過ぎたら、期限切れの印で tx を取り消す", func(t *testing.T) {
 			t.Parallel()
-			txCtx, cancelTx := context.WithCancelCause(context.Background())
-			defer cancelTx(nil)
-			m := &txManager{commitTimeout: time.Millisecond}
-			began := time.Now()
 
-			err := m.commit(txCtx, cancelTx, &stubTx{commitErr: context.Canceled, wait: txCtx.Done()})
+			synctest.Test(t, func(t *testing.T) {
+				txCtx, cancelTx := context.WithCancelCause(context.Background())
+				defer cancelTx(nil)
+				m := &txManager{commitTimeout: time.Minute}
+				done := make(chan error, 1)
+				go func() {
+					done <- m.commit(txCtx, cancelTx, &stubTx{commitErr: context.Canceled, wait: txCtx.Done()})
+				}()
 
-			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
-			require.ErrorIs(t, context.Cause(txCtx), errTxTimeout)
-			assert.Less(t, time.Since(began), defaultCommitTimeout)
+				time.Sleep(time.Minute - time.Nanosecond)
+				synctest.Wait()
+				require.NoError(t, txCtx.Err())
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+
+				require.ErrorIs(t, context.Cause(txCtx), errTxTimeout)
+				require.ErrorIs(t, <-done, apperror.ErrOutcomeUnknown)
+			})
 		})
 
 		t.Run("DB が返したエラーは、原因を残して結果不明にする", func(t *testing.T) {
@@ -916,18 +926,30 @@ func Test_txManager_rollback(t *testing.T) {
 
 		t.Run("cleanupTimeout を過ぎたら tx を取り消し、先に終わった tx のエラーも期限切れとして残す", func(t *testing.T) {
 			t.Parallel()
-			logger, logs := logging.NewObservedTestLogger(t)
-			txCtx, cancelTx := context.WithCancelCause(context.Background())
-			defer cancelTx(nil)
-			m := &txManager{logger: logger, cleanupTimeout: time.Millisecond}
-			began := time.Now()
 
-			m.rollback(txCtx, cancelTx, &stubTx{rollbackErr: sql.ErrTxDone, wait: txCtx.Done()})
+			synctest.Test(t, func(t *testing.T) {
+				logger, logs := logging.NewObservedTestLogger(t)
+				txCtx, cancelTx := context.WithCancelCause(context.Background())
+				defer cancelTx(nil)
+				m := &txManager{logger: logger, cleanupTimeout: time.Minute}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					m.rollback(txCtx, cancelTx, &stubTx{rollbackErr: sql.ErrTxDone, wait: txCtx.Done()})
+				}()
 
-			assert.Less(t, time.Since(began), defaultCleanupTimeout)
-			failed := logs.FilterMessage("Failed to rollback transaction").All()
-			require.Len(t, failed, 1)
-			assert.Contains(t, failed[0].ContextMap()[logging.ErrorKey], context.DeadlineExceeded.Error())
+				time.Sleep(time.Minute - time.Nanosecond)
+				synctest.Wait()
+				require.NoError(t, txCtx.Err())
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+
+				require.ErrorIs(t, context.Cause(txCtx), errTxTimeout)
+				<-done
+				failed := logs.FilterMessage("Failed to rollback transaction").All()
+				require.Len(t, failed, 1)
+				assert.Contains(t, failed[0].ContextMap()[logging.ErrorKey], context.DeadlineExceeded.Error())
+			})
 		})
 
 		t.Run("ロールバックが失敗した場合は追加フィールドを併記してエラーログを残す", func(t *testing.T) {

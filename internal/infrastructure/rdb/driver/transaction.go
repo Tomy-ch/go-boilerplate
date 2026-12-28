@@ -129,7 +129,7 @@ func normalizeTxResult(err error) error {
 //
 // エラーは、SQLSTATE を残したまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
 // 参照できる必要があるためで、apperror への写像は呼出元 Do がリトライ後に 1 度だけ行います
-// （chain に PgError が残る理由は ADR-0035）。COMMIT のエラーだけは、commit が結果不明か期限切れに分けます。
+// （chain に PgError が残る理由は ADR-0035）。COMMIT のエラーの扱いは、commit が決めます。
 //
 // ctx の確認は、fn と bridge.End の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
 func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -216,6 +216,7 @@ func beginTx(ctx, txCtx context.Context, cancelTx context.CancelCauseFunc, conn 
 }
 
 // commit は、確定したかを判定できなければ、原因に apperror.ErrOutcomeUnknown を重ねて返します。
+// 送っていないと分かる期限切れは context.DeadlineExceeded に直し、ほかの確定していないエラーはそのまま返します。
 func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder) error {
 	timer := time.AfterFunc(t.commitTimeout, func() { cancelTx(errTxTimeout) })
 	defer timer.Stop()
