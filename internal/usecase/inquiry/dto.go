@@ -52,8 +52,6 @@ type OperatorHistoryParams struct {
 type ReplyParams struct {
 	// InquiryID は、対象の問い合わせです。
 	InquiryID uuid.UUID
-	// OperatorID は、回答者の内部ユーザー ID です。
-	OperatorID uuid.UUID
 	// Body は、本文です。
 	Body string
 }
