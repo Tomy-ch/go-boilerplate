@@ -22,6 +22,20 @@ const (
 	otherOutput  = "package query // generator does not produce this file\n"
 )
 
+type shuffledDialector struct{ gorm.Dialector }
+
+type shuffledMigrator struct{ gorm.Migrator }
+
+func (d shuffledDialector) Migrator(db *gorm.DB) gorm.Migrator {
+	return shuffledMigrator{Migrator: d.Dialector.Migrator(db)}
+}
+
+func (m shuffledMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
+	columns, err := m.Migrator.ColumnTypes(table)
+	slices.SortStableFunc(columns, func(a, b gorm.ColumnType) int { return strings.Compare(b.Name(), a.Name()) })
+	return columns, err
+}
+
 func testDBConfig(t *testing.T, edits ...func(*config.Loader)) *config.DatabaseConfig {
 	t.Helper()
 	edits = append([]func(*config.Loader){
@@ -247,20 +261,6 @@ func Test_closeDB(t *testing.T) {
 			require.ErrorContains(t, db.Exec("SELECT 1").Error, "database is closed")
 		})
 	})
-}
-
-type shuffledDialector struct{ gorm.Dialector }
-
-type shuffledMigrator struct{ gorm.Migrator }
-
-func (d shuffledDialector) Migrator(db *gorm.DB) gorm.Migrator {
-	return shuffledMigrator{Migrator: d.Dialector.Migrator(db)}
-}
-
-func (m shuffledMigrator) ColumnTypes(table any) ([]gorm.ColumnType, error) {
-	columns, err := m.Migrator.ColumnTypes(table)
-	slices.SortStableFunc(columns, func(a, b gorm.ColumnType) int { return strings.Compare(b.Name(), a.Name()) })
-	return columns, err
 }
 
 func Test_generate(t *testing.T) {
