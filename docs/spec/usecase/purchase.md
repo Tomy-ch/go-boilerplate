@@ -292,7 +292,7 @@ workflow:
 配置判断は ADR-0032 (lightweight-cqrs) + `docs/rules.md` § Repository / QueryService Rules で既に固定化されているため**新規 ADR は発行しない**。
 所有権は QS の `WHERE p.user_id = @user_id` で担保し、パスに他者識別子を持たないため所有権チェックは不要。書き込みを伴わないため tx は不要。
 
-ユースケースは `internal/usecase/purchase/purchase_usecase.go`（tx / outbox を持つ書き込み中心の集約）ではなく、
+ユースケースは `internal/usecase/purchase`（tx / outbox を持つ書き込み中心のパッケージ）ではなく、
 読み取り専用の別パッケージ `internal/usecase/purchase/summary` に置く（`product/ranking` と同じ集計 read の形。
 `purchase.PurchaseSummaryView` は一覧要素の DTO 名として既に使われており、集計 DTO と名前空間が衝突する点も理由）。
 
