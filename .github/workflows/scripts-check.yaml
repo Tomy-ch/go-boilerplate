@@ -39,6 +39,7 @@ on:
       - 'scripts/**/*.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
+      - '.codex/scripts/gh-pr-merge.sh'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
       - '.agents/closed-loop/send.sh'
@@ -106,9 +107,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 

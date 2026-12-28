@@ -689,3 +689,30 @@ func Test_client_pause(t *testing.T) {
 		})
 	})
 }
+
+func Test_client_queryPullRequest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した問い合わせと変数を送り、PR の部分だけを返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				var sent struct {
+					Query     string         `json:"query"`
+					Variables map[string]any `json:"variables"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					panic(err)
+				}
+				assert.Equal(t, "query-text", sent.Query)
+				assert.Equal(t, map[string]any{"owner": "owner", "name": "repo", "number": 7.0}, sent.Variables)
+				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"any":1}}}}`)
+			})
+			got, err := c.queryPullRequest(t.Context(), "query-text", "owner", "repo", testNumber)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"any":1}`, string(got))
+		})
+	})
+}

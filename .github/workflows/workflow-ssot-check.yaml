@@ -1,4 +1,4 @@
-name: Pin Actions Check
+name: Workflow SSOT Check
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
@@ -8,12 +8,16 @@ on:
       - '.github/workflows/*.yml'
       - '.github/actions/**'
       - '.github/actions-pin.toml'
+      - '.github/egress.toml'
+      - 'scripts/workflow/egress/**'
       - 'scripts/toolchain/pin-actions/**'
       - 'scripts/lib/ghfiles/**'
+      - 'scripts/lib/workflow/**'
       - 'scripts/lib/yamlblock/**'
       - 'go.mod'
       - 'go.sum'
       - 'pkg/xerrors/**'
+      - '.makefiles/github/egress.mk'
       - '.makefiles/github/pin.mk'
   workflow_dispatch:
 
@@ -25,9 +29,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pin-actions-check:
+  workflow-ssot-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
@@ -76,20 +80,63 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
       - name: Setup Go
+        id: setup
+        timeout-minutes: 3
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
+      - name: Check the egress steps match the SSOT
+        id: egress
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set +e
+
+          make egress-check 2>&1 | tee /tmp/egress.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Egress: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Egress: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment egress result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- egress-result -->'
+          status: ${{ steps.egress.outputs.status }}
+          title: "${{ steps.egress.outputs.title || '## ⚠️ Egress Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/egress.log
+          details-summary: 'egress log'
+
+      # Keep this check runnable after the egress check fails or times out.
       - name: Check actions are pinned
         id: pin
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 3
         shell: bash
         run: |
           set +e
@@ -111,6 +158,7 @@ jobs:
       - name: Comment pin-actions result on PR
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
+        timeout-minutes: 1
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -120,6 +168,18 @@ jobs:
           body-file: /tmp/pin-actions.log
           details-summary: 'pin-actions log'
 
-      - name: Fail if not pinned
-        if: always() && steps.pin.outputs.status != 'success'
-        run: exit 1
+      - name: Fail unless both checks passed
+        if: always()
+        shell: bash
+        env:
+          EGRESS: ${{ steps.egress.outputs.status || 'no result' }}
+          PIN_ACTIONS: ${{ steps.pin.outputs.status || 'no result' }}
+        run: |
+          {
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo "| egress | ${EGRESS} |"
+            echo "| pin-actions | ${PIN_ACTIONS} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "${EGRESS}" = success ] && [ "${PIN_ACTIONS}" = success ]

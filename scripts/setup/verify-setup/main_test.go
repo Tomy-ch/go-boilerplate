@@ -443,6 +443,78 @@ func Test_checkRetirable(t *testing.T) {
 	})
 }
 
+func Test_checkGate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("切り替えの行に印があれば通し、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			gate := enclosed(localizationMarker, "READ_RESULTS: \"false\"\n") + "run: gate\n"
+			write(t, root, gateFile, gate)
+
+			require.NoError(t, checkGate(root))
+			assert.Equal(t, gate, read(t, root, gateFile))
+		})
+
+		t.Run("このリポジトリの ci-gate を通し、印を外しても検査を待つ step が残る", func(t *testing.T) {
+			t.Parallel()
+
+			root := repository(t)
+			require.NoError(t, checkGate(root))
+
+			gate, err := markers.Strip(read(t, root, gateFile), localizationMarker)
+			require.NoError(t, err)
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks check\n")
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks gate\n")
+			assert.NotContains(t, gate.Content, "        if:")
+		})
+
+		t.Run("ci-gate が無ければ通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkGate(t.TempDir()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印だけが消えて切り替えの行が残っていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, gateFile, "READ_RESULTS: \"false\"\nrun: gate\n")
+
+			require.ErrorIs(t, checkGate(root), errGateSwitch)
+
+			_, err := checkRetirable(root)
+			require.ErrorIs(t, err, errGateSwitch)
+		})
+
+		t.Run("印の対応が崩れていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, gateFile, "# "+localizationMarker+":begin\nrun: gate\n")
+
+			require.Error(t, checkGate(root))
+		})
+
+		t.Run("ファイルとして読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(gateFile)), 0o750))
+
+			require.ErrorContains(t, checkGate(root), gateFile)
+		})
+	})
+}
+
 func Test_stripDeclarations(t *testing.T) {
 	t.Parallel()
 

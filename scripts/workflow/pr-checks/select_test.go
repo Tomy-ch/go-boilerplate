@@ -25,6 +25,8 @@ const (
 	brokenDeclare = `{"checks": [`
 )
 
+var mergeCommit = revisions{base: "HEAD^1", head: "HEAD^2", merged: "HEAD"}
+
 // fakeTree は、merge commit の中身を文字列で表した git の代わりです。空の宣言はファイルが無いことを表します。
 type fakeTree struct {
 	secondParent string
@@ -124,6 +126,38 @@ func Test_runGit(t *testing.T) {
 	})
 }
 
+func Test_selectFrom(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したコミットと木だけを読む", func(t *testing.T) {
+			t.Parallel()
+			var read []string
+			tree := fakeTree{files: []string{"main.go"}, base: declare(goOnly), merged: declare(goOnly), workflows: []string{"go.yaml"}}
+			git := func(ctx context.Context, args ...string) (string, error) {
+				read = append(read, strings.Join(args, " "))
+				renamed := make([]string, 0, len(args))
+				for _, arg := range args {
+					renamed = append(renamed, strings.NewReplacer("base-rev", "HEAD^1", "merged-rev", "HEAD").Replace(arg))
+				}
+				return tree.run(ctx, renamed...)
+			}
+			got, err := selectFrom(
+				t.Context(),
+				git,
+				revisions{base: "base-rev", head: "head-rev", merged: "merged-rev"},
+				destination{branch: mainLine},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"go.yaml"}, got.required)
+			assert.Contains(t, strings.Join(read, "\n"), "base-rev...head-rev")
+			assert.NotContains(t, strings.Join(read, "\n"), "HEAD")
+		})
+	})
+}
+
 func Test_changedFiles(t *testing.T) {
 	t.Parallel()
 
@@ -136,7 +170,7 @@ func Test_changedFiles(t *testing.T) {
 			git := func(ctx context.Context, args ...string) (string, error) {
 				return runGit(ctx, append([]string{"-C", dir}, args...)...)
 			}
-			paths, changed, err := changedFiles(t.Context(), git)
+			paths, changed, err := changedFiles(t.Context(), git, mergeCommit)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{"old.txt", "new.txt", "空白 を含む.go"}, paths)
 			assert.Equal(t, 2, changed)
@@ -144,7 +178,7 @@ func Test_changedFiles(t *testing.T) {
 
 		t.Run("変更が無ければ何も返さない", func(t *testing.T) {
 			t.Parallel()
-			paths, changed, err := changedFiles(t.Context(), fakeTree{}.run)
+			paths, changed, err := changedFiles(t.Context(), fakeTree{}.run, mergeCommit)
 			require.NoError(t, err)
 			assert.Empty(t, paths)
 			assert.Zero(t, changed)
@@ -157,20 +191,20 @@ func Test_changedFiles(t *testing.T) {
 		t.Run("名前の変更に移動先が無い", func(t *testing.T) {
 			t.Parallel()
 			git := func(context.Context, ...string) (string, error) { return "R100" + nul + "old.txt" + nul, nil }
-			_, _, err := changedFiles(t.Context(), git)
+			_, _, err := changedFiles(t.Context(), git, mergeCommit)
 			require.ErrorIs(t, err, errGit)
 		})
 
 		t.Run("差分を取れない", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := changedFiles(t.Context(), fakeTree{failOn: "diff"}.run)
+			_, _, err := changedFiles(t.Context(), fakeTree{failOn: "diff"}.run, mergeCommit)
 			require.ErrorIs(t, err, errFakeGit)
 		})
 
 		t.Run("状態だけでパスが無い", func(t *testing.T) {
 			t.Parallel()
 			git := func(context.Context, ...string) (string, error) { return "M" + nul, nil }
-			_, _, err := changedFiles(t.Context(), git)
+			_, _, err := changedFiles(t.Context(), git, mergeCommit)
 			require.ErrorIs(t, err, errGit)
 		})
 	})
