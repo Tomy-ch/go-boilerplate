@@ -3,7 +3,6 @@ package main
 import (
 	"go/constant"
 	"go/types"
-	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -27,15 +26,20 @@ type (
 	table struct {
 		name    string
 		db      string
+		row     *types.Named
 		model   *types.Struct
 		columns map[string]*column
 	}
 
-	// column は、table の 1 つの列です。db は、桁数などを除いた PostgreSQL の型の名前です。
+	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
+	// hasDefault は、DB に既定値があることを表します。製品を調べるときだけ入ります。
 	column struct {
-		table *table
-		db    string
-		model types.Type
+		table      *table
+		name       string
+		field      string
+		db         string
+		model      types.Type
+		hasDefault bool
 	}
 
 	// catalog は、生成された query のパッケージから読んだ、すべての表と列です。
@@ -84,21 +88,24 @@ func structOf(obj types.Object) *types.Struct {
 
 func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	t := &table{name: dao.Name(), columns: map[string]*column{}}
-	model, db := modelOf(query, dao)
+	row, db := modelOf(query, dao)
 	fields := structOf(dao)
-	if model == nil || model.NumFields() == 0 || fields == nil {
+	if row != nil {
+		t.row, t.model, t.db = row, structOf(row.Obj()), db
+	}
+	if t.model == nil || t.model.NumFields() == 0 || fields == nil {
 		return xerrors.Wrap(errNoModel, t.name)
 	}
 	vars := map[string]*types.Var{}
 	for f := range fields.Fields() {
-		if f.Exported() && f.Name() != allColumns {
+		if f.Exported() {
 			vars[f.Name()] = f
 		}
 	}
-	t.model, t.db = model, db
-	for i := range model.NumFields() {
-		f := model.Field(i)
-		name, db := gormTag(model.Tag(i))
+	delete(vars, allColumns)
+	for i := range t.model.NumFields() {
+		f := t.model.Field(i)
+		name, db := gormTag(t.model.Tag(i))
 		if name == "" || db == "" {
 			return xerrors.Wrap(errUntagged, t.name+"."+f.Name())
 		}
@@ -109,7 +116,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 		if !ok {
 			return xerrors.Wrap(errUnmatched, t.name+"."+f.Name())
 		}
-		col := &column{table: t, db: db, model: types.Unalias(f.Type())}
+		col := &column{table: t, name: name, field: f.Name(), db: db, model: types.Unalias(f.Type())}
 		t.columns[name], c.columns[v] = col, col
 	}
 	if len(vars) != len(t.columns) {
@@ -120,7 +127,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 }
 
 // modelOf は、生成された Create の引数から、dao のモデルと、DB の表の名前を求めます。
-func modelOf(query *types.Package, dao *types.Var) (*types.Struct, string) {
+func modelOf(query *types.Package, dao *types.Var) (*types.Named, string) {
 	named, ok := dao.Type().(*types.Named)
 	if !ok {
 		return nil, ""
@@ -143,23 +150,13 @@ func modelOf(query *types.Package, dao *types.Var) (*types.Struct, string) {
 	if !ok {
 		return nil, ""
 	}
-	return structOf(row.Obj()), constant.StringVal(name.Val())
+	return row, constant.StringVal(name.Val())
 }
 
 func gormTag(tag string) (string, string) {
-	_, rest, ok := strings.Cut(tag, `gorm:`)
-	if !ok {
-		return "", ""
-	}
-	quoted, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		return "", ""
-	}
-	value, err := strconv.Unquote(quoted)
-	if err != nil {
-		return "", ""
-	}
 	name, db := "", ""
+	_, value, _ := strings.Cut(" "+tag, ` gorm:"`)
+	value, _, _ = strings.Cut(value, `"`)
 	for setting := range strings.SplitSeq(value, ";") {
 		k, v, _ := strings.Cut(setting, ":")
 		switch k {

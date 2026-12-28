@@ -161,7 +161,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 
 |ワークフロー|ファイル|説明|
 |---|---|---|
-|Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析|
+|Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析と、生成された DAO を許した形だけで使っているかの検査|
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート。`scripts/` ツールのテストは Scripts Check で実行する|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|

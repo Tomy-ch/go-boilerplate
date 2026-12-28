@@ -151,7 +151,7 @@ func Test_catalog_add(t *testing.T) {
 			require.NoError(t, cat.add(pkg, productField(t, pkg)))
 			got := cat.tables[productField(t, pkg)]
 			assert.Equal(t, "Product", got.name)
-			assert.Equal(t, &column{table: got, db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
+			assert.Equal(t, &column{table: got, name: "id", field: "ID", db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
 		})
 	})
 
@@ -178,7 +178,7 @@ func Test_modelOf(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
 			model, table := modelOf(pkg, productField(t, pkg))
-			assert.Same(t, structOf(pkg.Scope().Lookup("M")), model)
+			assert.Same(t, pkg.Scope().Lookup("M").Type(), model)
 			assert.Equal(t, "ms", table)
 		})
 	})
@@ -215,7 +215,7 @@ func Test_gormTag(t *testing.T) {
 
 		t.Run("gorm のタグが無いか壊れていれば空を返す", func(t *testing.T) {
 			t.Parallel()
-			name, db := gormTag(`json:"id"`)
+			name, db := gormTag(`notgorm:"column:id;type:uuid"`)
 			assert.Empty(t, name+db)
 			name, db = gormTag(`gorm:column`)
 			assert.Empty(t, name+db)

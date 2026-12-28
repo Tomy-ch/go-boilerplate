@@ -1,4 +1,4 @@
-// Package main は、GORM Gen の DAO を使うテストのファイルが、許した書き方だけを使うかを型まで調べるツール。
+// Package main は、Go のコードが GORM Gen の DAO を許した形だけで使っているかを、型まで調べるツール。
 //
 //	-list:    `go list -race -export -deps -test -json <target>` の出力
 //	-imports: `go list -test -json ./...` の出力。省くと、ほかのパッケージからの import は調べない
@@ -6,8 +6,14 @@
 //	-query:   GORM Gen が生成した query のパッケージ
 //	-files:   調べるファイルの名前（カンマ区切り）
 //	-out:     結果の JSON の書き出し先
-//	-search:  条件の有無で形が変わる検索の書き方も許す。別名・Exists・Not は使えなくなる
-//	-also:    query を import してよい別のパッケージと、それを調べた結果の JSON（パッケージ=JSON のカンマ区切り）
+//
+// -all を付けると、-target などの代わりに次を使い、製品のコードをすべて調べる。
+//
+//	-list:        `go list -export -deps -test -json ./...` の出力
+//	-rdb:         DAO（dao/gen）と driver の親のパッケージ
+//	-schema:      pg_dump が書いた schema
+//	-skip:        調べないパッケージ。その下も含む（カンマ区切り）
+//	-allow-empty: DAO の操作が 1 つも無くてもよい
 //
 // 終了コードは、合格が 0、違反が 1、調べられなかったときが 2。
 package main
@@ -31,13 +37,12 @@ const (
 	reportPerm = 0o600
 )
 
-var errNotPassed = xerrors.New("the exempted package has not passed the check")
-
 type (
 	options struct {
 		list, imports, target, query, out string
-		files, also                       []string
-		search                            bool
+		rdb, schema                       string
+		files, skip                       []string
+		all, allowEmpty                   bool
 	}
 
 	// result は、書き出す結果です。ScopeError があるときは、違反が無くても合格ではありません。
@@ -45,6 +50,7 @@ type (
 		Target     string      `json:"target"`
 		Passed     bool        `json:"passed"`
 		Files      int         `json:"files"`
+		Operations int         `json:"operations,omitempty"`
 		ScopeError string      `json:"scopeError,omitempty"`
 		Violations []violation `json:"violations"`
 	}
@@ -73,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitScope
 	case !res.Passed:
 		return exitViolated
+	case opts.all:
+		_, _ = fmt.Fprintf(stdout, "DAO の書き方: 違反なし（%d ファイル、操作 %d）\n", res.Files, res.Operations)
 	}
 	return exitPassed
 }
@@ -86,13 +94,16 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.target, "target", "", "調べるファイルを含むパッケージ")
 	fs.StringVar(&o.query, "query", "", "生成された query のパッケージ")
 	fs.StringVar(&o.out, "out", "", "結果の JSON の書き出し先")
-	fs.BoolVar(&o.search, "search", false, "条件の有無で形が変わる検索の書き方も許す")
 	files := fs.String("files", "", "調べるファイルの名前（カンマ区切り）")
-	also := fs.String("also", "", "query を import してよい別のパッケージと、その結果の JSON")
+	fs.BoolVar(&o.all, "all", false, "製品のコードをすべて調べる")
+	fs.StringVar(&o.rdb, "rdb", "", "dao/gen と driver の親のパッケージ")
+	fs.StringVar(&o.schema, "schema", "", "pg_dump が書いた schema")
+	fs.BoolVar(&o.allowEmpty, "allow-empty", false, "DAO の操作が 1 つも無くてもよい")
+	skip := fs.String("skip", "", "調べないパッケージ（カンマ区切り）")
 	if err := fs.Parse(args); err != nil {
 		return options{}, xerrors.Wrap(err, "failed to parse flags")
 	}
-	o.files, o.also = splitList(*files), splitList(*also)
+	o.files, o.skip = splitList(*files), splitList(*skip)
 	return o, nil
 }
 
@@ -101,6 +112,17 @@ func splitList(s string) []string {
 }
 
 func inspect(o options) result {
+	if o.all {
+		pkgs, err := readList(o.list)
+		if err != nil {
+			return result{ScopeError: err.Error(), Violations: []violation{}}
+		}
+		res, err := checkProduct(pkgs, o)
+		if err != nil {
+			res.ScopeError = err.Error()
+		}
+		return res
+	}
 	violations, err := check(o)
 	if err != nil {
 		return result{Target: o.target, ScopeError: err.Error(), Violations: []violation{}}
@@ -118,11 +140,7 @@ func check(o options) ([]violation, error) {
 		if err != nil {
 			return nil, err
 		}
-		also, err := passedPackages(o.also)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkImports(all, o.query, append(also, o.target)...); err != nil {
+		if err := checkImports(all, o.query, o.target); err != nil {
 			return nil, err
 		}
 	}
@@ -130,28 +148,7 @@ func check(o options) ([]violation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return checkUnits(units, o.query, o.search, o.files)
-}
-
-// passedPackages は、「パッケージ=結果の JSON」の並びから、合格したパッケージを返します。合格の結果が無いものが 1 つでもあれば失敗します。
-func passedPackages(also []string) ([]string, error) {
-	pkgs := make([]string, 0, len(also)+1)
-	for _, a := range also {
-		pkg, path, _ := strings.Cut(a, "=")
-		b, err := os.ReadFile(path) //nolint:gosec // 引数で渡された検査の結果
-		if err != nil {
-			return nil, xerrors.Wrap(err, "failed to read result")
-		}
-		var res result
-		if err := json.Unmarshal(b, &res); err != nil {
-			return nil, xerrors.Wrap(err, "failed to parse result")
-		}
-		if res.Target != pkg || !res.Passed || res.Files == 0 {
-			return nil, xerrors.Wrap(errNotPassed, pkg)
-		}
-		pkgs = append(pkgs, pkg)
-	}
-	return pkgs, nil
+	return checkUnits(units, o.query, o.files)
 }
 
 func readList(path string) (map[string]listed, error) {
