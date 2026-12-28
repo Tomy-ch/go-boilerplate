@@ -186,6 +186,15 @@ func Test_readLock(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
 		})
+
+		t.Run("値の後ろの余計な文字は無視する", func(t *testing.T) {
+			t.Parallel()
+
+			lock, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+shaCheckout+"\" 余分\n"))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -206,6 +215,17 @@ func Test_readLock(t *testing.T) {
 			_, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+strings.Repeat("a", 39)+"\"\n"))
 
 			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
+		})
+
+		t.Run("キーが重複していれば、自分の直し方を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			line := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n"
+
+			_, err := readLock(writeLockFile(t, line+line))
+
+			require.ErrorIs(t, err, pinlock.ErrDuplicateKey)
 			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 	})

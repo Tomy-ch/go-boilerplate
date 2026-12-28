@@ -122,7 +122,8 @@ func TestRead(t *testing.T) {
 			_, err := read(t, "\"a\" = \"v1\"\n壊れた行\n")
 
 			require.ErrorIs(t, err, ErrInvalidLine)
-			require.ErrorContains(t, err, `2 行目: "壊れた行"（make resolve を実行するか該当行を削除してください）`)
+			require.EqualError(t, err,
+				`2 行目: "壊れた行"（make resolve を実行するか該当行を削除してください）: lockfile に解釈できない行があります`)
 		})
 
 		t.Run("読み飛ばした行も、行番号に数える", func(t *testing.T) {
@@ -167,7 +168,8 @@ func TestRead(t *testing.T) {
 			_, err := read(t, "\"a\" = \"v1\"\n\"a\" = \"v2\"\n")
 
 			require.ErrorIs(t, err, ErrDuplicateKey)
-			require.ErrorContains(t, err, `2 行目: "a"（make resolve を実行するか重複行を削除してください）`)
+			require.EqualError(t, err,
+				`2 行目: "a"（make resolve を実行するか重複行を削除してください）: lockfile にキーの重複があります`)
 		})
 
 		t.Run("ファイルが無ければ、無いと分かるエラーを返す", func(t *testing.T) {
@@ -178,12 +180,13 @@ func TestRead(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
-		t.Run("読み取れない長さの行が在れば失敗する", func(t *testing.T) {
+		t.Run("読み取れない長さの行が在れば、そこまでに読んだ対応を添えて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := read(t, "# "+strings.Repeat("x", bufio.MaxScanTokenSize)+"\n")
+			lock, err := read(t, "\"a\" = \"v1\"\n# "+strings.Repeat("x", bufio.MaxScanTokenSize)+"\n")
 
 			require.ErrorIs(t, err, bufio.ErrTooLong)
+			assert.Equal(t, map[string]string{"a": "v1"}, lock)
 		})
 	})
 }

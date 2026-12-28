@@ -927,6 +927,15 @@ func Test_readLock(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"alpine:3.24": digestAlpine}, lock)
 		})
+
+		t.Run("短い digest も、値の後ろの余計な文字も受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			lock, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \"sha256:a\" 余分\n"))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": "sha256:a"}, lock)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -947,6 +956,17 @@ func Test_readLock(t *testing.T) {
 			_, err := readLock(writeLockFile(t, "\"alpine:3.24\" = \"sha256:\"\n"))
 
 			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-images-resolve を実行するか")
+		})
+
+		t.Run("キーが重複していれば、自分の直し方を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			line := "\"alpine:3.24\" = \"" + digestAlpine + "\"\n"
+
+			_, err := readLock(writeLockFile(t, line+line))
+
+			require.ErrorIs(t, err, pinlock.ErrDuplicateKey)
 			require.ErrorContains(t, err, "make pin-images-resolve を実行するか")
 		})
 	})
