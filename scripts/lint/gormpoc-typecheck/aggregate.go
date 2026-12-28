@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/types"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -14,12 +15,18 @@ const (
 	ruleLeftJoin   = "left-join"
 )
 
-// aggregate は、e が 列.Count()・列.Distinct().Count()・列.Sum() なら真を返し、その列も返します。
+// sumSQL は、合計の部品の SQL に一致します。1 つめの組は、結果の型です。
+var sumSQL = regexp.MustCompile(`^COALESCE\(SUM\(\?(?: \* \?)?\), 0\)::(BIGINT|NUMERIC)$`)
+
+// aggregate は、e が 列.Count()・列.Distinct().Count()・列.Sum() か、合計の部品なら、その列と、結果を受け取る型を返します。違えば、型は nil です。
 // 合計は、結果の型が bigint に決まる smallint と integer の、NULL の無い列だけを許します。
-func (c *checker) aggregate(e ast.Expr) (*column, bool) {
+func (c *checker) aggregate(e ast.Expr) (*column, types.Type) {
+	if args := c.sumPart(e); len(args) > 0 {
+		return c.aggregatePart(e, args)
+	}
 	call, s := c.columnCall(e)
 	if call == nil || s.Sel.Name != countMethod && s.Sel.Name != "Sum" {
-		return nil, false
+		return nil, nil
 	}
 	base, sum := s.X, s.Sel.Name == "Sum"
 	if inner, d := c.columnCall(base); !sum && inner != nil && d.Sel.Name == distinctMethod {
@@ -36,7 +43,56 @@ func (c *checker) aggregate(e ast.Expr) (*column, bool) {
 			c.report(e.Pos(), ruleAggregate, "合計の型が bigint に決まらない列: "+col.db)
 		}
 	}
-	return col, true
+	return col, types.Typ[types.Int64]
+}
+
+// sumPart は、e が daoexpr の合計の部品の呼び出しなら、その引数を返します。
+func (c *checker) sumPart(e ast.Expr) []ast.Expr {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	fn := c.function(call)
+	if fn == nil || !c.isExpr(fn.Pkg()) || !isSum(resultOf(fn.Signature())) {
+		return nil
+	}
+	return call.Args
+}
+
+// aggregatePart は、合計の部品 e に渡した列を調べます。結果の型は、sumDecl で、1 つめの列の型に決めてあります。
+func (c *checker) aggregatePart(e ast.Expr, args []ast.Expr) (*column, types.Type) {
+	if c.op.outer != nil || c.op.inPart {
+		c.refuse(e, ruleAggregate)
+	}
+	c.op.aggregates = append(c.op.aggregates, e)
+	cols := make([]*column, len(args))
+	for i, a := range args {
+		cols[i] = c.wantColumn(a)
+	}
+	if cols[0] == nil {
+		return nil, types.Typ[types.Invalid]
+	}
+	return cols[0], deref(cols[0].model)
+}
+
+// isSum は、t が、合計の部品が返す field.Field かを返します。
+func isSum(t types.Type) bool {
+	return isNamed(t, fieldPath, "genericsField")
+}
+
+// sumDecl は、sig が合計の部品の形で、sql が、1 つめの列の型に合わせて NULL を 0 にする合計かを返します。
+func sumDecl(sig *types.Signature, sql string) bool {
+	if sig.Params().Len() == 0 {
+		return false
+	}
+	column, want := sig.Params().At(0).Type(), "NUMERIC"
+	if types.TypeString(types.Unalias(column), nil) == fieldPath+".Number[int64]" {
+		want = "BIGINT"
+	} else if !isNamed(column, fieldPath, "ValuerNumber") {
+		return false
+	}
+	m := sumSQL.FindStringSubmatch(sql)
+	return m != nil && m[1] == want
 }
 
 func isNullable(col *column) bool {
@@ -148,8 +204,8 @@ func (c *checker) fromLeft(e ast.Expr) bool {
 
 // received は、選んだ列 s を受け取る項目の型を返します。LeftJoin した表の列は、NULL を受け取れる型にします。
 func (c *checker) received(s selected) types.Type {
-	if s.counted {
-		return types.Typ[types.Int64]
+	if s.result != nil {
+		return s.result
 	}
 	if isNullable(s.col) || !c.fromLeft(s.at) {
 		return s.col.model

@@ -2,11 +2,14 @@ package daoexpr
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr/internal/sample"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -249,6 +252,97 @@ func TestValueOrNull(t *testing.T) {
 				update(ctx, t, nil)
 				assert.Equal(t, []sample.Row{{ID: 1, Name: "a"}}, sample.Rows(ctx, t, testDB))
 			})
+		})
+	})
+}
+
+func TestSumBigint(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	sum := func(t *testing.T, rows ...sample.Row) (int64, error) {
+		t.Helper()
+		var got int64
+		var err error
+		txm.WithinTx(func(ctx context.Context) {
+			sample.Create(ctx, t, testDB, append(rows, sample.Row{ID: 100, Name: "null"})...)
+			err = sample.Pick(ctx, t, testDB, SumBigint(sample.Amount), &got)
+		})
+		return got, err
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("NULLを除いて合計する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](3)}, sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](-1)})
+			require.NoError(t, err)
+			assert.Equal(t, int64(2), got)
+		})
+
+		t.Run("NULLの行だけなら、0を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := sum(t)
+			require.NoError(t, err)
+			assert.Zero(t, got)
+		})
+
+		t.Run("int64の最大の値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)})
+			require.NoError(t, err)
+			assert.Equal(t, int64(math.MaxInt64), got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("int64に収まらない合計は、エラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)}, sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](1)})
+			require.Error(t, err)
+		})
+	})
+}
+
+func TestSumProduct(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	price, err := decimal.Parse("1.005")
+	require.NoError(t, err)
+	sum := func(t *testing.T, rows ...sample.Row) string {
+		t.Helper()
+		var got decimal.Decimal
+		txm.WithinTx(func(ctx context.Context) {
+			sample.Create(ctx, t, testDB, append(rows, sample.Row{ID: 100, Name: "null"})...)
+			require.NoError(t, sample.Pick(ctx, t, testDB, SumProduct(sample.Price, sample.Quantity), &got))
+		})
+		return got.String()
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行ごとの積を、丸めずに合計する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "5.025", sum(t,
+				sample.Row{ID: 1, Name: "a", Price: &price, Quantity: ptr.To[int32](2)}, sample.Row{ID: 2, Name: "b", Price: &price, Quantity: ptr.To[int32](3)}))
+		})
+
+		t.Run("NULLの行だけなら、0を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "0", sum(t))
 		})
 	})
 }

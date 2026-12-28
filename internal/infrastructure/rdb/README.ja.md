@@ -182,8 +182,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   副問い合わせでは使わない。
 - 件数と合計は、`列.Count().As(名前)`・`列.Distinct().Count().As(名前)`・`列.Sum().As(名前)` を `Select` で選び、`Scan` で `int64` に
   読む。行の数は、主キーの件数で数える。`Sum` に使えるのは、`NULL` を入れられず、`LeftJoin` した表の物でもない `smallint` か `integer` の
-  列だけで、`Group` も要る（0 行の合計は `NULL` になる）。副問い合わせと条件の中では使わない。`Join` で行が重なると、件数と合計にも
-  重なって入る。検査では見つけない。
+  列だけで、`Group` も要る（0 行の合計は `NULL` になる）。
+  ほかの合計は、[daoexpr](#daoexpr) の `SumBigint` か `SumProduct` を、同じ決まりで `Select` に書く。
+  副問い合わせと条件の中では使わない。`Join` で行が重なると、件数と合計にも重なって入る。検査では見つけない。
 - これらか `Group` のある操作では、ほかに選ぶ列と並べる列は、その列か、その表の主キーを `Group` に書く。`Order` の列はその場に書き、
   部品の関数にしない。行はロックしない。
 - `LeftJoin` で結合した表の列は、ポインタの項目で受け取り、`Scan` で終える。その表の条件は `LeftJoin` の中に書く。`Where`・`Not`・後の
@@ -202,6 +203,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
 |`EqAny(column, values)`|`column = ANY(values)`。列の型は問わず、値はその型の一覧にする。一覧は 1 つの引数で送るので、長さに上限の無い一覧では `In` の代わりに使う（PostgreSQL の引数は 65,535 個まで）。空か nil なら、どの行にも当たらない|
 |`NotEqAll(column, values)`|`column <> ALL(values)`。一覧の送り方は `EqAny` と同じ。空なら、`NULL` の行も含めてすべての行に当たる。nil なら、どの行にも当たらない。値が 1 つでもあれば、列が `NULL` の行には当たらない|
+|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
+|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` で受け取る。行が無ければ 0|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
@@ -210,7 +213,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 `T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
-このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（代入なら `sample.Update`）の引数に関数をそのまま書いて、
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL

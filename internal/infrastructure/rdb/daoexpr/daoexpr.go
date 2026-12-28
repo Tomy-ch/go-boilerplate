@@ -4,6 +4,8 @@ package daoexpr
 import (
 	"database/sql/driver"
 
+	"go-boilerplate/pkg/decimal"
+
 	"gorm.io/gen/field"
 )
 
@@ -11,6 +13,9 @@ const (
 	ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
 	eqAnySQL    = "? = ANY(?)"
 	notEqAllSQL = "? <> ALL(?)"
+
+	sumBigintSQL  = "COALESCE(SUM(?), 0)::BIGINT"
+	sumProductSQL = "COALESCE(SUM(? * ?), 0)::NUMERIC"
 )
 
 // array は、並びを要素ごとに開かず、1 つの引数として渡します。
@@ -47,6 +52,16 @@ func NotEqAll[T any](column interface {
 }, values []T,
 ) field.Expr {
 	return field.NewUnsafeFieldRaw(notEqAllSQL, column.RawExpr(), array[T](values))
+}
+
+// SumBigint は、column の合計を返します。行が無ければ 0 です。int64 に収まらない合計は、PostgreSQL がエラーにします。
+func SumBigint(column field.Int64) field.Field {
+	return field.NewUnsafeFieldRaw(sumBigintSQL, column.RawExpr())
+}
+
+// SumProduct は、行ごとの amount と quantity の積を、丸めずに合計して返します。行が無ければ 0 です。
+func SumProduct(amount field.ValuerNumber[decimal.Decimal], quantity field.Int32) field.Field {
+	return field.NewUnsafeFieldRaw(sumProductSQL, amount.RawExpr(), quantity.RawExpr())
 }
 
 // ValueOrNull は、value が nil なら column を NULL に、そうでなければ value の指す値にする代入を返します。

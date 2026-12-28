@@ -226,7 +226,7 @@ func (c *checker) order(e ast.Expr) {
 		e = s.X
 	}
 	if c.product {
-		if _, ok := c.aggregate(e); ok {
+		if _, result := c.aggregate(e); result != nil {
 			return
 		}
 	}

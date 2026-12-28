@@ -194,7 +194,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
   `column.Sum().As(name)`, and end the query with `Scan` into an `int64`. Count the primary key to count rows. `Sum`
   takes a `smallint` or `integer` column that does not allow `NULL` and is not from a `LeftJoin`, and needs a `Group`,
-  since the sum of no rows is `NULL`. Do not use these in a subquery or in a condition. A `Join` that repeats a row
+  since the sum of no rows is `NULL`. For any other sum, `Select` `SumBigint` or `SumProduct` of
+  [daoexpr](#daoexpr), under the same rules. Do not use these in a subquery or in a condition. A `Join` that repeats a row
   repeats it in the result; the tool does not check this.
 - In a query with one of these or with `Group`, every other selected or ordered column is in `Group`, or its table's
   primary key is. Write the `Order` columns there, not in a part function, and do not lock rows.
@@ -215,15 +216,18 @@ Use it before you write fixed SQL.
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
 |`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
+|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64`. No rows give 0; a sum outside `int64` is an error|
+|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal`. No rows give 0|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`,
 or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, where `T` is a type parameter that also types the values. The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
-`_`, such as `'pending'`. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
+`_`, such as `'pending'`. A function for a sum returns `field.Field`, turns `NULL` into 0, and casts to `BIGINT` for a `field.Int64`
+column or to `NUMERIC` for a `field.ValuerNumber` one. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, or of `sample.Update` for an assignment; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, or of `sample.Update` for an assignment; test the query that uses it on the real table.
 
 ### Fixed SQL
 

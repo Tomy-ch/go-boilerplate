@@ -168,7 +168,7 @@ func Test_checker_exprDecl(t *testing.T) {
 		t.Run("戻り値に名前のある Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), named(p))`), ""))
 		t.Run("英小文字の定数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? IN ('pending','in_doubt')", c.RawExpr())`), ""))
 		t.Run("値をそのまま渡す", declared(`func F(c field.String, v string) field.Expr { return field.NewUnsafeFieldRaw("? = ?", c.RawExpr(), v) }`, ""))
-		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
+		t.Run("合計の部品", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::BIGINT", c.RawExpr()) }`, ""))
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
 		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
 			t.Parallel()
@@ -182,6 +182,7 @@ func Test_checker_exprDecl(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("NULL になり得る合計の部品", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)::BIGINT", c.RawExpr()) }`, "expr"))
 		t.Run("引数の SQL", declared(returning(`field.NewUnsafeFieldRaw(v, c.RawExpr())`), "expr"))
 		t.Run("変数の SQL", declared(returning(`field.NewUnsafeFieldRaw(changing, c.RawExpr(), v)`), "expr"))
 		t.Run("つないだ SQL", declared(returning(`field.NewUnsafeFieldRaw("? = "+v, c.RawExpr())`), "expr"))

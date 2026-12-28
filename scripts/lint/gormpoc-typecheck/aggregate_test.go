@@ -60,6 +60,100 @@ Group(q.IdempotencyKey.Scope).Scan(&rows)`, "aggregate"))
 	})
 }
 
+func Test_checker_sumPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Group の無い合計", produces(counted(countRow, `Select(daoexpr.SumBigint(q.Outbox.ID).As("n"))`), ""))
+		t.Run("合計での並び", produces(counted(statusRow, `Select(q.Outbox.Status, daoexpr.SumBigint(q.Outbox.ID).As("n")).
+Group(q.Outbox.Status).Order(daoexpr.SumBigint(q.Outbox.ID).Desc(), q.Outbox.Status)`), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件の部品", produces("_, "+outbox(`Select(daoexpr.EqAny(q.Outbox.ID, []int64{1}).As("n")).Find()`), "position"))
+		t.Run("形が同じ、ほかのパッケージの関数", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, productRules(t, "func sum(c field.Int64) field.Field { return field.Field{} }\n"+
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+counted(countRow, `Select(sum(q.Outbox.ID).As("n"))`)+"\n}\n"), "scan")
+		})
+		t.Run("操作の外", produces("_ = daoexpr.SumBigint(q.Outbox.ID)", "position"))
+	})
+}
+
+func Test_checker_aggregatePart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("NULL になり得る列は、値の型で受け取る", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o.ID")
+			_, col := c.columnOf(es[0])
+			require.NotNil(t, col)
+			col.model = types.NewPointer(types.Typ[types.Int64])
+			got, result := c.aggregatePart(es[0], es)
+			assert.Same(t, col, got)
+			assert.Equal(t, types.Typ[types.Int64], result)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の無い合計", produces(counted(countRow, `Select(daoexpr.SumBigint(q.Outbox.ID))`), "position,scan"))
+		t.Run("合計の型と違う項目", produces(counted("var rows []struct{ N int32 `gorm:\"column:n\"` }\n",
+			`Select(daoexpr.SumBigint(q.Outbox.ID).As("n"))`), "scan"))
+		t.Run("加工した列", produces(counted(countRow, `Select(daoexpr.SumBigint(q.Outbox.ID.Add(1)).As("n"))`), "position,scan"))
+		t.Run("文で使っていない表の列", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Order(daoexpr.SumBigint(q.RealtimeStreamSequence.LastSequence))`), "unjoined"))
+		t.Run("条件に書いた合計", produces("_, "+outbox(`Where(daoexpr.SumBigint(q.Outbox.ID).IsNull()).Find()`), "position"))
+		t.Run("Group の無い操作の、合計でない列", produces(counted(statusRow, `Select(q.Outbox.Status, daoexpr.SumBigint(q.Outbox.ID).As("n"))`), "aggregate"))
+		t.Run("副問い合わせの中の合計", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
+			`Select(daoexpr.SumBigint(q.RealtimeStreamSequence.LastSequence).As("n")).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Find()`), "aggregate"))
+	})
+}
+
+func Test_isSum(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("合計の部品の戻り値だけを、合計とみなす", func(t *testing.T) {
+			t.Parallel()
+			for result, want := range map[string]bool{"field.Field": true, "field.Expr": false, "field.Int64": false} {
+				_, sig := exprFunc(t, daoexprChecker(t, "rdb"+exprDir, "func F() (e "+result+") { return e }"))
+				assert.Equal(t, want, isSum(resultOf(sig)), result)
+			}
+		})
+	})
+}
+
+func Test_sumDecl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("掛けた列の合計", declared(`func F(c field.ValuerNumber[named], n field.Int32) field.Field {
+return field.NewUnsafeFieldRaw("COALESCE(SUM(? * ?), 0)::NUMERIC", c.RawExpr(), n.RawExpr()) }`, ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列の型と違う結果の型", declared(`func F(c field.Int64) field.Field {
+return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::NUMERIC", c.RawExpr()) }`, "expr"))
+		t.Run("結果の型の決まらない列", declared(`func F(c field.Int32) field.Field {
+return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::NUMERIC", c.RawExpr()) }`, "expr"))
+		t.Run("引数の無い部品", declared(`func F() field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(1), 0)::BIGINT") }`, "expr"))
+	})
+}
+
 func Test_checker_finishAggregate(t *testing.T) {
 	t.Parallel()
 
@@ -222,6 +316,11 @@ func Test_checker_received(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("合計の部品の結果を、部品の決めた型で受け取る", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t, "o.ID")
+			assert.Equal(t, types.Typ[types.String], c.received(selected{result: types.Typ[types.String]}))
+		})
 		t.Run("右の表の列を、NULL を受け取れる型で受け取る", produces(leftJoined("*string", selectStream+".Where(q.Outbox.ID.Eq(1))"), ""))
 		t.Run("右の表の、もともと NULL になり得る列", produces("var rows []struct{ LastError *string `gorm:\"column:last_error\"` }\n"+
 			`_ = q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).LeftJoin(q.Outbox, q.Outbox.OrderingKey.EqCol(q.RealtimeStreamSequence.StreamID)).

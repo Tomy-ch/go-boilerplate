@@ -25,8 +25,8 @@ type selected struct {
 	col   *column
 	name  string
 	named bool
-	// counted は、件数か合計であることを表します。
-	counted bool
+	// result は、件数か合計を受け取る型です。列のままなら nil です。
+	result types.Type
 }
 
 // selects は、Select の項目を読みます。別の名前を付けた列と、表の全部の列も許します。
@@ -45,8 +45,8 @@ func (c *checker) selects(e ast.Expr) {
 		}
 		return
 	}
-	col, counted := c.aggregate(s.X)
-	if !counted {
+	col, result := c.aggregate(s.X)
+	if result == nil {
 		col = c.wantColumn(s.X)
 	}
 	name, _ := c.text(call.Args[0])
@@ -55,7 +55,7 @@ func (c *checker) selects(e ast.Expr) {
 		return
 	}
 	if col != nil {
-		c.op.selected = append(c.op.selected, selected{at: e, table: col.table, col: col, name: name, named: true, counted: counted})
+		c.op.selected = append(c.op.selected, selected{at: e, table: col.table, col: col, name: name, named: true, result: result})
 	}
 }
 
