@@ -14,7 +14,7 @@ func Module() fx.Option {
 
 	return fx.Module("lifecycle.registrar",
 		fx.Provide(func(lc fx.Lifecycle, app config.ApplicationConfig, log logging.Logger) Registrar {
-			cleanup.timeout, cleanup.log = app.ShutdownTimeout(), log
+			cleanup.timeout, cleanup.log = min(maxConstructionCleanupTime, app.ShutdownTimeout()), log
 
 			return cleanupRegistrar{Registrar: NewLifecycleRegistrar(lc), cleanup: cleanup}
 		}),

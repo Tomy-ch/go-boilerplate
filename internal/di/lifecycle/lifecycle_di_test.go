@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,5 +79,48 @@ func TestModule(t *testing.T) {
 			require.NoError(t, app.Stop(t.Context()))
 			assert.Equal(t, 1, stopped)
 		})
+
+		t.Run("停止の猶予が 10 秒より長いと、片付けの期限は 10 秒になる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.InDelta(t, 10*time.Second, cleanupTimeLeft(t, 65*time.Second), float64(time.Second))
+		})
+
+		t.Run("停止の猶予が 10 秒より短いと、片付けの期限は停止の猶予になる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.InDelta(t, 5*time.Second, cleanupTimeLeft(t, 5*time.Second), float64(time.Second))
+		})
 	})
+}
+
+// cleanupTimeLeft は、停止の猶予が shutdown のときに、構築の失敗で呼ばれた停止関数へ残っている時間を返します。
+func cleanupTimeLeft(t *testing.T, shutdown time.Duration) time.Duration {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.App.ShutdownTimeout = shutdown })
+	errBuild := xerrors.New("build failed")
+	var left time.Duration
+
+	app := fx.New(
+		Module(),
+		fx.Supply(config.NewApplicationConfig(cfg)),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
+		fx.Invoke(
+			func(r Registrar) {
+				r.RegisterStop(func(ctx context.Context) error {
+					deadline, ok := ctx.Deadline()
+					assert.True(t, ok)
+					left = time.Until(deadline)
+
+					return nil
+				})
+			},
+			func() error { return errBuild },
+		),
+		fx.NopLogger,
+	)
+	require.ErrorIs(t, app.Err(), errBuild)
+
+	return left
 }

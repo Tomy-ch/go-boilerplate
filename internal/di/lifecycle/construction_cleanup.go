@@ -8,6 +8,9 @@ import (
 	"go-boilerplate/internal/logging"
 )
 
+// maxConstructionCleanupTime は、構築の失敗を返すまでの遅れの上限です。
+const maxConstructionCleanupTime = 10 * time.Second
+
 // constructionCleanup は、構築に失敗した app が登録済みの停止関数を呼ぶための fx.ErrorHandler です。
 type constructionCleanup struct {
 	log logging.Logger
