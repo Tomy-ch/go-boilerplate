@@ -134,6 +134,7 @@ func Test_gateway_Lookup(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`not-json`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("address")).Times(1)
 
 			gw := address.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			candidates, err := gw.Lookup(context.Background(), "1000001")
@@ -149,6 +150,7 @@ func Test_gateway_Lookup(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`{"status":400,"message":"パラメータが不正です。","results":null}`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("address")).Times(1)
 
 			gw := address.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			candidates, err := gw.Lookup(context.Background(), "1000001")
@@ -165,6 +167,7 @@ func Test_gateway_Lookup(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`{"status":500,"results":null}`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("address")).Times(1)
 
 			gw := address.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			candidates, err := gw.Lookup(context.Background(), "1000001")

@@ -60,6 +60,41 @@ func newClient(t *testing.T, registry httpclient.Registry) httpclient.Client {
 	)
 }
 
+func Test_client_RecordInvalidResponse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2xxの計上を変えずにinvalid_responseを加え、続く要求も通す", func(t *testing.T) {
+			t.Parallel()
+
+			srv, hits := countingServer(t, http.StatusOK)
+			obs := otelmetrics.NewObservedHTTPClientMetrics(t)
+			p := httpclient.DefaultProfile()
+			p.Breaker.MinRequests = 1
+			c := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"acct": p}),
+				obs.HTTPClientMetrics,
+			)
+
+			for range 2 {
+				_, err := c.Do(t.Context(), httpclient.NewRequest(httpclient.MethodGet(), "acct", srv.URL))
+				require.NoError(t, err)
+				c.RecordInvalidResponse(t.Context(), "acct")
+			}
+
+			assert.Equal(t, int32(2), hits.Load())
+			assert.Equal(t, []string{"2xx"}, obs.LabelValues(t, "httpclient.requests", "status_class"))
+			assert.Equal(t, []string{"invalid_response"}, obs.LabelValues(t, "httpclient.errors", "reason"))
+			assert.Equal(t, []string{"acct"}, obs.LabelValues(t, "httpclient.errors", "downstream"))
+		})
+	})
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 

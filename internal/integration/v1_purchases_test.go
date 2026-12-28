@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"sync"
 	"testing"
@@ -12,7 +13,12 @@ import (
 	v1purchases "go-boilerplate/internal/controller/handler/v1/purchases"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
+	"go-boilerplate/internal/infrastructure/httpclient"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/infrastructure/webapi/exchangerate"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
@@ -22,6 +28,7 @@ import (
 	mock_checkoutuc "go-boilerplate/internal/usecase/checkout/mock"
 	"go-boilerplate/internal/usecase/idempotency"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
+	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -432,6 +439,38 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var body gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
 			assert.Nil(t, body.ReferenceAmount)
+		})
+
+		t.Run("為替サービスが200で不正な本文を返しても購入は成立し、invalid_responseが計上される", func(t *testing.T) {
+			t.Parallel()
+
+			fx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"rate":0}`))
+			}))
+			t.Cleanup(fx.Close)
+			obs := metrics.NewObservedHTTPClientMetrics(t)
+			client := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t), clocktest.NewNoopSleeper(t), system.NewClock(),
+				httpclient.NewRegistry(nil), obs.HTTPClientMetrics,
+			)
+			tf := observability.NewNoopTracerFactory(t)
+			purchase := mock_purchaseuc.NewMockUsecase(gomock.NewController(t))
+			purchase.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).Return(purchaseViewFixture(t), nil).Times(1)
+			e := echo.New()
+			v1purchases.BindHandler(e, tf, nil, checkoutuc.New(
+				purchase, exchangerate.New(exchangerate.Endpoint(fx.URL), client, tf), idempotency.Deps{}, tf,
+			), idempotency.Deps{})
+
+			headers := availablePurchaseUser(t, e)
+			actual := StartServer(t, e).DoJSON(http.MethodPost, "/v1/purchases?displayCurrency=JPY", purchaseRequestBody(t), headers)
+			require.Equal(t, http.StatusCreated, actual.StatusCode)
+
+			var body gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
+			assert.Nil(t, body.ReferenceAmount)
+			assert.Equal(t, []string{"2xx"}, obs.LabelValues(t, "httpclient.requests", "status_class"))
+			assert.Equal(t, []string{"exchangerate"}, obs.LabelValues(t, "httpclient.errors", "downstream"))
+			assert.Equal(t, []string{"invalid_response"}, obs.LabelValues(t, "httpclient.errors", "reason"))
 		})
 	})
 
