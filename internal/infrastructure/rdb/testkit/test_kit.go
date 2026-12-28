@@ -25,13 +25,12 @@ const txAdvisoryLockKey = 8_246_913
 const (
 	// suiteAcquireTimeout は、直列化の取得に掛ける期限です。
 	suiteAcquireTimeout = 3 * time.Minute
-	// suiteReleaseTimeout は、直列化を解放するロールバックに掛ける期限です。
+	// suiteReleaseTimeout は、hold の解放関数がロールバックに掛ける期限です。
 	suiteReleaseTimeout = 10 * time.Second
 )
 
 var (
 	errRollbackForTest = xerrors.New("rollback for test")
-	// errSuiteAcquireTimeout は、直列化の取得が期限を過ぎたことを示すエラーです。
 	errSuiteAcquireTimeout = xerrors.New("テストの直列化の取得が時間切れになりました（トランザクションの開始か、advisory lock の待ち）")
 )
 
@@ -48,7 +47,6 @@ type TransactionRunner interface {
 	WithinTxE(fn func(ctx context.Context) error)
 }
 
-// testTxRunner はテスト用のトランザクションランナーを表します。
 type testTxRunner struct {
 	inner tx.Manager
 	db    driver.DatabaseDriver
@@ -56,13 +54,11 @@ type testTxRunner struct {
 	t     *testing.T
 }
 
-// suiteSerializer は、テストのトランザクションの直列化と、その取得と解放の期限を持ちます。
 type suiteSerializer struct {
 	acquireTimeout time.Duration
 	releaseTimeout time.Duration
 
-	// txLock は、テスト用のトランザクションマネージャーでトランザクションを開始する際のロックです。
-	// これにより、テストが並行して実行される場合でも、トランザクションの競合を防止します。
+	// txLock は、このプロセス内でテストのトランザクションを直列化するロックです。
 	txLock sync.Mutex
 	// timedOut は、最初に時間切れになった取得のエラーです。txLock を持つ間だけ読み書きします。
 	timedOut error
@@ -131,7 +127,6 @@ func (t *testTxRunner) WithinTxE(fn func(ctx context.Context) error) {
 	require.NoError(t.t, t.withinTx(fn))
 }
 
-// withinTx は、直列化を取って fn を実行し、最後にロールバックします。
 func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
 	if err := t.suite.lock(); err != nil {
 		return err
@@ -150,7 +145,6 @@ func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
 			<-txCtx.Done()
 			return context.Cause(txCtx)
 		}
-		// 再試行のたびに、トランザクションの開始から取り直すため。
 		defer deadline.timer.Reset(deadline.timeout)
 
 		if fnErr := fn(txCtx); fnErr != nil {
@@ -183,7 +177,6 @@ func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver) {
 	t.Cleanup(release)
 }
 
-// newSuiteSerializer は、取得と解放の期限を持つ直列化を生成します。
 func newSuiteSerializer(acquireTimeout, releaseTimeout time.Duration) *suiteSerializer {
 	return &suiteSerializer{acquireTimeout: acquireTimeout, releaseTimeout: releaseTimeout}
 }
@@ -236,7 +229,6 @@ func (s *suiteSerializer) lock() error {
 	return xerrors.Wrap(s.timedOut, "同じプロセスの先の取得が時間切れになったため、待たずに失敗させます")
 }
 
-// startDeadline は、取得の期限を始めます。
 func (s *suiteSerializer) startDeadline(parent context.Context) (context.Context, *acquireDeadline) {
 	ctx, cancel := context.WithCancelCause(parent)
 	timer := time.AfterFunc(s.acquireTimeout, func() {
@@ -258,7 +250,6 @@ func (s *suiteSerializer) acquireError(ctx context.Context, err error) error {
 	return cause
 }
 
-// stop は、期限を終えます。
 func (d *acquireDeadline) stop() {
 	d.timer.Stop()
 	d.cancel(nil)

@@ -96,7 +96,6 @@ func Test_testTxRunner_WithinTx(t *testing.T) {
 
 		t.Run("Doがロールバックsentinel以外のnilを返す場合、NoError検証まで到達すること", func(t *testing.T) {
 			t.Parallel()
-			// inner.Do が nil を返すと、rollback sentinel 判定を外れて require.NoError の検証経路に到達する。
 			ctrl := gomock.NewController(t)
 			manager := mock_tx.NewMockManager(ctrl)
 			manager.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil)
@@ -141,16 +140,12 @@ func Test_testTxRunner_WithinTxE(t *testing.T) {
 
 		t.Run("fnがdeadlockを返す場合、トランザクションごと再試行されること", func(t *testing.T) {
 			t.Parallel()
-			// 本 issue の主題。deadlock は pgerror.IsRetryableTxError がリトライ可能と宣言しており、
-			// エラーを返しさえすればトランザクションマネージャーが tx ごと再試行する。
-			// require で即死させるとこの経路へ到達しない（runtime.Goexit で戻り値が失われる）。
 			txm := &testTxRunner{inner: innerTxm, db: db, suite: suite, t: t}
 
 			attempts := 0
 			txm.WithinTxE(func(_ context.Context) error {
 				attempts++
 				if attempts < 2 {
-					// 40P01 = deadlock_detected（pgerror.IsRetryableTxError がリトライ可能と判定する）。
 					return &pgconn.PgError{Code: "40P01", Message: "deadlock detected"}
 				}
 				return nil
@@ -414,7 +409,6 @@ func Test_acquireDeadline_stop(t *testing.T) {
 func Test_testTxRunner_withinTx(t *testing.T) {
 	t.Parallel()
 
-	// newRunner は、直列化の文がすぐ成功する DB と、do を実行するトランザクションマネージャーで組みます。
 	newRunner := func(t *testing.T, do func(ctx context.Context, fn func(context.Context) error) error) *testTxRunner {
 		t.Helper()
 		ctrl := gomock.NewController(t)
