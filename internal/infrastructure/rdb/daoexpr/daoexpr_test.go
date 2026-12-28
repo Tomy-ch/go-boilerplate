@@ -158,30 +158,12 @@ func TestValueOrNull(t *testing.T) {
 
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
-	updated := func(t *testing.T, value *int32) *int32 {
+	before, err := uuid.New()
+	require.NoError(t, err)
+	update := func(ctx context.Context, t *testing.T, value *uuid.UUID) {
 		t.Helper()
-		var got *int32
-		txm.WithinTx(func(ctx context.Context) {
-			id, err := uuid.New()
-			require.NoError(t, err)
-			q := query.Use(driver.Gorm(ctx, testDB))
-			before := int32(200)
-			require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).
-				Create(&model.IdempotencyKey{
-					ID: id, Scope: id.String(), IdempotencyKey: "key", RequestMethod: "POST", RequestPath: "/",
-					RequestFingerprint: []byte{1}, Status: "claimed", ResponseStatus: &before, CreatedAt: time.Now(), ExpiresAt: time.Now(),
-				}))
-			_, err = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_value_or_null")).
-				Where(q.IdempotencyKey.ID.Eq(id)).
-				UpdateSimple(ValueOrNull(q.IdempotencyKey.ResponseStatus, value))
-			require.NoError(t, err)
-			row, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_take")).
-				Where(q.IdempotencyKey.ID.Eq(id)).
-				Take()
-			require.NoError(t, err)
-			got = row.ResponseStatus
-		})
-		return got
+		sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a", Ref: &before})
+		sample.Update(ctx, t, testDB, ValueOrNull(sample.Ref, value))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -190,21 +172,30 @@ func TestValueOrNull(t *testing.T) {
 		t.Run("nilでなければ、ゼロ値でも、指す値に更新する", func(t *testing.T) {
 			t.Parallel()
 
-			value := int32(0)
-			assert.Equal(t, &value, updated(t, &value))
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, &uuid.UUID{})
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a", Ref: &uuid.UUID{}}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 
 		t.Run("ゼロ値でない値も、指す値に更新する", func(t *testing.T) {
 			t.Parallel()
 
-			value := int32(201)
-			assert.Equal(t, &value, updated(t, &value))
+			value, err := uuid.New()
+			require.NoError(t, err)
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, &value)
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a", Ref: &value}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 
 		t.Run("nilなら、NULLに更新する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Nil(t, updated(t, nil))
+			txm.WithinTx(func(ctx context.Context) {
+				update(ctx, t, nil)
+				assert.Equal(t, []sample.Row{{ID: 1, Name: "a"}}, sample.Rows(ctx, t, testDB))
+			})
 		})
 	})
 }
