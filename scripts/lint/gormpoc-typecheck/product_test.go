@@ -50,12 +50,16 @@ func productOptions(t *testing.T) options {
 	return o
 }
 
-// productRules は、source を製品のファイルとして調べ、違反の規則を返します。
+// productRules は、source を製品のファイルとして調べ、違反の規則を返します。clause を使う source には、その import も足します。
 func productRules(t *testing.T, source string) string {
 	t.Helper()
 	columns, err := readSchema(schemaPath)
 	require.NoError(t, err)
-	c, err := checkUnit(snippetUnit(t, productHead+source), rdbPath, daoPaths, columns)
+	head := productHead
+	if strings.Contains(source, "clause.") {
+		head = strings.Replace(head, "import (", "import (\n\"gorm.io/gorm/clause\"", 1)
+	}
+	c, err := checkUnit(snippetUnit(t, head+source), rdbPath, daoPaths, columns)
 	require.NoError(t, err)
 	return strings.Join(c.rules(), ",")
 }
