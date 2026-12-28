@@ -15,7 +15,7 @@ const (
 	ruleName  = "query-name"
 )
 
-// guards は、f の if len(x) > 0 の中にある変数 x の位置を返します。中か、いつ動くか分からない所で x を書き換えるものと、
+// guards は、f の if len(x) > 0 の中にある変数 x の位置を返します。中で書き換える変数と、shared に当たる変数と、
 // 後で動くかもしれない関数リテラルの中の x は含めません。
 func (c *checker) guards(f *ast.File) []token.Pos {
 	var out []token.Pos

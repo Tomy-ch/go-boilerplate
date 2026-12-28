@@ -142,7 +142,7 @@ func (c *checker) searches(f *ast.File) bool {
 	return found
 }
 
-// models は、手で書いた表のモデル（TableName を持つ型）と、DB 以外の GORM の型と関数の使用を違反にします。
+// models は、手で書いた表のモデル（TableName を持つ型）と、gorm パッケージの DB 以外の型と関数の使用を違反にします。
 func (c *checker) models(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {

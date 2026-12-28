@@ -13,9 +13,9 @@ import (
 
 const schemaPath = "../../../database/gen/schema.gen.sql"
 
-// productHead は、製品の規則を試す断片の前に置く宣言です。
 var daoPaths = []string{rdbPath + systemQuery, rdbPath + appQuery}
 
+// productHead は、製品の規則を試す断片の前に置く宣言です。
 const productHead = `package snippet
 import (
 	"context"

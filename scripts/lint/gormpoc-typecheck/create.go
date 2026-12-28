@@ -10,7 +10,8 @@ import (
 
 const ruleDefault = "default"
 
-// literalRow は、ローカル変数 x の宣言で入れた複合リテラルを返します。代入し直すか、ほかの変数や並びにも入れていれば nil です。関数に渡した先は追いません。
+// literalRow は、ローカル変数 x の宣言で入れた複合リテラルを返します。x か x の指す先に代入し直すか、
+// x をほかの変数か複合リテラルにも入れていれば nil です。append を含め、関数に渡した先は追いません。
 func (c *checker) literalRow(x types.Object) *ast.CompositeLit {
 	var lit *ast.CompositeLit
 	shared := x.Parent() == c.pkg.Scope() || c.changes(c.file, x)

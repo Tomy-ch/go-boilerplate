@@ -34,7 +34,8 @@ func readSchema(path string) (schema, error) {
 	return parseSchema(string(b))
 }
 
-// parseSchema は、pg_dump が書いた定義を読みます。読めない行、同じ名前の表、閉じていない表があれば失敗します。
+// parseSchema は、pg_dump が書いた定義を読みます。表の中か既定値を付ける行を読めないとき、
+// 同じ名前の表か閉じていない表があるときは失敗します。ほかの行は読み飛ばします。
 func parseSchema(text string) (schema, error) {
 	out := schema{}
 	var columns map[string]bool
