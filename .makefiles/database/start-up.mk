@@ -6,23 +6,18 @@
 db-init:
 	@$(refuse_ignored_errors)$(if $(user_gave_db),echo "❌ db-init は local と test の両方を初期化するため、DB は指定できません。片方だけなら db-init-local / db-init-test を使ってください（環境に残っていれば unset DB）" >&2; exit 1)
 	@echo "🔄 DB初期化関連のコマンドを実行します..."
-	@$(MAKE) db-init-local
-	@$(MAKE) db-init-test
+	@$(call hold_slot); $(MAKE) db-init-local && $(MAKE) db-init-test
 	@echo "✅ DB初期化関連のコマンドが完了しました。"
 
 db-init-local:
 	@$(refuse_ignored_errors)echo "🔄 localDBを初期化します..."
-	@$(MAKE) db-local-migrate-down
-	@$(MAKE) db-local-migrate-up
-	@$(MAKE) db-local-seed
-	@$(MAKE) realtime-reset
+	@$(call hold_slot); \
+		$(MAKE) db-local-migrate-down && $(MAKE) db-local-migrate-up && $(MAKE) db-local-seed && $(MAKE) realtime-reset
 	@echo "✅ localDBの初期化が完了しました。"
 
 db-init-test:
 	@$(refuse_ignored_errors)echo "🔄 testDBを初期化します..."
-	@$(MAKE) db-test-migrate-down
-	@$(MAKE) db-test-migrate-up
-	@$(MAKE) db-test-seed
+	@$(call hold_slot); $(MAKE) db-test-migrate-down && $(MAKE) db-test-migrate-up && $(MAKE) db-test-seed
 	@echo "✅ testDBの初期化が完了しました。"
 
 ## ダーティなスキーマの再構築（db-init の migrate-down 非依存版）

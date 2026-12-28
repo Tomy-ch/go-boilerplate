@@ -22,6 +22,8 @@ const (
 	SchemaGenLockEnv = "GOBP_SCHEMA_GEN_LOCK_FD"
 
 	minInheritedFD = 64
+
+	schemaGenLock = "schema-generation lock"
 )
 
 var (
@@ -101,16 +103,7 @@ func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
 		return nil, false, err
 	}
 
-	err = tryFlock(f)
-	if err == nil {
-		return f, true, nil
-	}
-	_ = f.Close()
-	if xerrors.Is(err, syscall.EWOULDBLOCK) {
-		return nil, false, nil
-	}
-
-	return nil, false, xerrors.Wrap(err, "failed to acquire the schema-generation lock")
+	return lockOrClose(f, schemaGenLock)
 }
 
 // Verify は、fd が name のロックを持つことを確かめます。fd は閉じません。
@@ -236,21 +229,8 @@ func (l *SchemaGenLocks) open(name string) (*os.File, error) {
 	if !schemaGenDBPattern.MatchString(name) {
 		return nil, xerrors.Wrap(errNotSchemaGenDB, strconv.Quote(name))
 	}
-	if err := os.MkdirAll(l.dir, dirPerm); err != nil {
-		return nil, xerrors.Wrap(err, "failed to create the schema-generation lock dir")
-	}
-	root, err := os.OpenRoot(l.dir)
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to open the schema-generation lock dir")
-	}
-	defer func() { _ = root.Close() }()
 
-	f, err := root.OpenFile(name+".lock", os.O_CREATE|os.O_RDWR, filePerm)
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to open the schema-generation lock")
-	}
-
-	return f, nil
+	return openLockFile(l.dir, name, schemaGenLock)
 }
 
 // ownedDB は、この checkout の所有する生成用データベースの名前を返します。
@@ -267,6 +247,39 @@ func (g *SchemaGen) ownedDB(ctx context.Context) (string, error) {
 	}
 
 	return values.SchemaGenDB, nil
+}
+
+// openLockFile は、dir の下の name のロックのファイルを、無ければ作って開きます。what は、エラーに出すロックの呼び名です。
+func openLockFile(dir, name, what string) (*os.File, error) {
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
+		return nil, xerrors.Wrap(err, "failed to create the "+what+" dir")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to open the "+what+" dir")
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.OpenFile(name+".lock", os.O_CREATE|os.O_RDWR, filePerm)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "failed to open the "+what)
+	}
+
+	return f, nil
+}
+
+// lockOrClose は、f の排他ロックを待たずに取ります。取れなければ f を閉じ、ほかが持っていれば ok=false を返します。
+func lockOrClose(f *os.File, what string) (*os.File, bool, error) {
+	err := tryFlock(f)
+	if err == nil {
+		return f, true, nil
+	}
+	_ = f.Close()
+	if xerrors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, false, nil
+	}
+
+	return nil, false, xerrors.Wrap(err, "failed to acquire the "+what)
 }
 
 // tryFlock は、f のロックを待たずに取ります。ほかが持っていれば EWOULDBLOCK を返します。

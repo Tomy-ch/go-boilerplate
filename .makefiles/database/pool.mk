@@ -29,10 +29,22 @@ DB_TEST = $(if $(DB_NAME_TEST),$(DB_NAME_TEST),test)
 
 override sh_quote = '$(subst ','\'',$(1))'
 
-# $(1) がこの checkout の所有する DB 名でなければ、同じレシピ行の残りを実行させずに止める。
-# $(2) は require-owner へ足すフラグ。前提の require-db-owner は 1 回の make で 1 度しか走らず、
-# 並べた前のゴールがスロットを替えた後には効かないため、書き込みと同じ行の先頭に置く。
-override require_owned_db = go run ./cmd/ db-slot require-owner --db $(call sh_quote,$(1)) $(2) || exit 1
+# この checkout のスロットの使用中のロックを、同じレシピ行が終わるまで持つ。取れないか、所有する DB が無ければ、
+# 行の残りを実行させずに止める。$(1) は hold-slot へ足すフラグ。
+# ロックはシェルの開いた記述子に付くので、行が終われば、失敗でも外れる。番号が 9 なのは、sh の exec が 1 桁しか
+# 受け付けず、3 と 4 は make -j が使うため。1 つの行で 2 度呼ばない（開き直す間だけロックが外れる）。
+# 開けなければ記述子を閉じ、hold-slot に断らせる（git の無いコンテナでは --allow-no-git がロックを省く）。
+override hold_slot = slot_use=$$(sed -n 's/^SLOT=//p' .gobp-db-slot 2>/dev/null); \
+	case "$$slot_use" in ''|*[!0-9]*) slot_use=default ;; *) slot_use=wt$$slot_use ;; esac; \
+	slot_use="$$HOME/.cache/gobp-slot-use/$$slot_use.lock"; \
+	mkdir -p "$${slot_use%/*}" 2>/dev/null; \
+	if (: >>"$$slot_use") 2>/dev/null; then exec 9>>"$$slot_use"; else exec 9>&-; fi; \
+	go run ./cmd/ db-slot hold-slot --fd 9 $(1) || exit 1
+
+# $(1) がこの checkout の所有する DB 名でなければ、同じレシピ行の残りを実行させずに止める。$(2) は hold-slot へ足すフラグ。
+# 前提の require-db-owner は 1 回の make で 1 度しか走らず、並べた前のゴールがスロットを替えた後には効かないため、
+# 書き込みと同じ行の先頭に置く。
+override require_owned_db = $(call hold_slot,--db $(call sh_quote,$(1)) $(2))
 
 # 利用者がコマンド行か環境で渡した DB が $(1) と違えば（空も含む）止める。
 # 別名（db-local-* / db-test-*）は自分で DB を決めるので、渡された名前を黙って読み替えない。
@@ -59,12 +71,12 @@ slot-acquire:
 	@echo "🔄 取得したスロットのデータベースを作り直します..."
 	@# 取得した DB 名は、この make の起動時には無かったので、.gobp-db-slot を読み直して子の make へ渡す。
 	@# 1 回の make の中では db-reinit が 1 度しか実行されないため、DB ごとに make を分ける。
-	@set -a; . ./.gobp-db-slot; set +a; \
-		$(MAKE) db-reinit DB=$$DB_NAME_LOCAL && $(MAKE) db-reinit DB=$$DB_NAME_TEST
-	@# PostgreSQL の採番と DynamoDB EventLog は寿命を揃える必要があり、db-reinit と対で呼ぶ
+	@# PostgreSQL の採番と DynamoDB EventLog は寿命を揃える必要があり、db-reinit と対で realtime-reset を呼ぶ
 	@# （理由は docs/maintenance/db-worktree-pool.md「A slot's two stores are reset together」）。
-	@$(MAKE) realtime-reset
-	@go run ./cmd/ db-slot heartbeat
+	@$(call hold_slot); \
+		set -a; . ./.gobp-db-slot || exit 1; set +a; \
+		$(MAKE) db-reinit DB=$$DB_NAME_LOCAL && $(MAKE) db-reinit DB=$$DB_NAME_TEST \
+		&& $(MAKE) realtime-reset && go run ./cmd/ db-slot heartbeat
 	@echo "✅ DB スロットを取得しました。make go-test は自 worktree DB(wt<N>_test)、make dev-up（人間は make serve も可）は共有 DB の wt<N>_local を使います。"
 
 slot-free:

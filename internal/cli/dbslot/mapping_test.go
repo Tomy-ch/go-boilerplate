@@ -473,7 +473,16 @@ func TestPool_Status(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			reg := NewRegistry(t.TempDir(), "/w/a", "b", 30*time.Minute, 8, func() time.Time { return time.Unix(1000, 0) })
 			cfg := Config{Root: "/w/a", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
-			p := NewPool(reg, NewSchemaGenLocks(t.TempDir()), mock_dbslot.NewMockDBAdmin(ctrl), mock_dbslot.NewMockCompose(ctrl), cfg, &out, &out)
+			p := NewPool(
+				reg,
+				NewSchemaGenLocks(t.TempDir()),
+				NewSlotUseLocks(t.TempDir()),
+				mock_dbslot.NewMockDBAdmin(ctrl),
+				mock_dbslot.NewMockCompose(ctrl),
+				cfg,
+				&out,
+				&out,
+			)
 
 			require.NoError(t, p.Status())
 			s := out.String()
@@ -491,7 +500,16 @@ func TestPool_Status(t *testing.T) {
 			acquireFresh(t, reg, 1)
 			require.NoError(t, reg.WriteMeta(1))
 			cfg := Config{Root: "/w/self", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
-			p := NewPool(reg, NewSchemaGenLocks(t.TempDir()), mock_dbslot.NewMockDBAdmin(ctrl), mock_dbslot.NewMockCompose(ctrl), cfg, &out, &out)
+			p := NewPool(
+				reg,
+				NewSchemaGenLocks(t.TempDir()),
+				NewSlotUseLocks(t.TempDir()),
+				mock_dbslot.NewMockDBAdmin(ctrl),
+				mock_dbslot.NewMockCompose(ctrl),
+				cfg,
+				&out,
+				&out,
+			)
 
 			require.NoError(t, p.Status())
 			s := out.String()
@@ -510,7 +528,16 @@ func TestPool_Status(t *testing.T) {
 			acquireFresh(t, other, 1)
 			require.NoError(t, other.WriteMeta(1))
 			cfg := Config{Root: "/w/me", SharedProject: "gobp-shared", APIBasePort: 8080, MockAuthBase: 4000}
-			p := NewPool(reg, NewSchemaGenLocks(t.TempDir()), mock_dbslot.NewMockDBAdmin(ctrl), mock_dbslot.NewMockCompose(ctrl), cfg, &out, &out)
+			p := NewPool(
+				reg,
+				NewSchemaGenLocks(t.TempDir()),
+				NewSlotUseLocks(t.TempDir()),
+				mock_dbslot.NewMockDBAdmin(ctrl),
+				mock_dbslot.NewMockCompose(ctrl),
+				cfg,
+				&out,
+				&out,
+			)
 
 			require.NoError(t, p.Status())
 			assert.Contains(t, out.String(), "stale")
@@ -529,7 +556,16 @@ func newCapturingPool(t *testing.T, root string) (*Pool, *mock_dbslot.MockDBAdmi
 		APIBasePort: 8080, MockAuthBase: 4000, DlvBase: 2345, PprofBase: 6060,
 	}
 	var out bytes.Buffer
-	return NewPool(reg, NewSchemaGenLocks(t.TempDir()), admin, mock_dbslot.NewMockCompose(ctrl), cfg, &out, io.Discard), admin, &out
+	return NewPool(
+		reg,
+		NewSchemaGenLocks(t.TempDir()),
+		NewSlotUseLocks(t.TempDir()),
+		admin,
+		mock_dbslot.NewMockCompose(ctrl),
+		cfg,
+		&out,
+		io.Discard,
+	), admin, &out
 }
 
 func TestPool_finishAcquire(t *testing.T) {

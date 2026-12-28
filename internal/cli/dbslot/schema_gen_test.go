@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// schemaGenHelperEnv があると、テストの実行ファイルは、テストの代わりに SchemaGen を 1 度だけ動かします。
+	// schemaGenHelperEnv があると、テストの実行ファイルは、テストの代わりに、値の指す補助の処理を 1 度だけ動かします。
 	// exec に置き換わる側と、ロックを引き継ぐ側は、テストと別のプロセスでなければ確かめられないためです。
 	schemaGenHelperEnv = "DBSLOT_TEST_SCHEMA_GEN"
 
@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 	mode := os.Getenv(schemaGenHelperEnv)
 	if mode == "" {
 		os.Exit(m.Run())
+	}
+	if mode == helperShareSlot || mode == helperProbeSlot {
+		os.Exit(slotUseHelper(mode, os.Args[1:]))
 	}
 
 	dir, err := os.Getwd()
@@ -741,6 +744,65 @@ func TestSchemaGen_SwitchSlot(t *testing.T) {
 			})
 
 			require.ErrorContains(t, err, "failed to open the schema-generation lock")
+		})
+	})
+}
+
+func Test_openLockFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前が置き場所の外を指せば、開かずに、ロックの呼び名を添えてエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+
+			_, err := openLockFile(filepath.Join(dir, "locks"), "../outside", "some lock")
+
+			require.ErrorContains(t, err, "failed to open the some lock")
+			assert.NoFileExists(t, filepath.Join(dir, "outside.lock"))
+		})
+	})
+}
+
+func Test_lockOrClose(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかが持っていれば、開いたファイルを閉じて、取れなかったことを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			holdLock(t, NewSchemaGenLocks(dir), "gen_schema")
+			f, err := openLockFile(dir, "gen_schema", schemaGenLock)
+			require.NoError(t, err)
+
+			_, ok, err := lockOrClose(f, schemaGenLock)
+
+			require.NoError(t, err)
+			assert.False(t, ok)
+			require.ErrorIs(t, f.Close(), os.ErrClosed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックを試せなければ、ほかが持っているとはみなさずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			f, err := openLockFile(t.TempDir(), "gen_schema", schemaGenLock)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			_, ok, err := lockOrClose(f, "some lock")
+
+			require.ErrorContains(t, err, "failed to acquire the some lock")
+			assert.False(t, ok)
 		})
 	})
 }

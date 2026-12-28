@@ -59,6 +59,7 @@ type Config struct {
 type Pool struct {
 	reg   *Registry
 	gen   *SchemaGenLocks
+	use   *SlotUseLocks
 	admin DBAdmin
 	comp  Compose
 	cfg   Config
@@ -76,15 +77,26 @@ type leaseStep struct {
 
 // slotLease は、リースしたスロットです。
 type slotLease struct {
-	gen  *os.File // 生成用データベースのロック。台帳の書き換えが終わるまで持ち続ける
+	hold slotHold // 台帳の書き換えが終わるまで持ち続ける
 	verb string   // ログに出す取り方
 	slot int
 }
 
-// NewPool は Pool を生成します。
-func NewPool(reg *Registry, gen *SchemaGenLocks, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer) *Pool {
-	return &Pool{reg: reg, gen: gen, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw, stopTimeout: stopTimeout}
+// slotHold は、スロットを取るか手放す間、そのスロットを使う生成とターゲットを始めさせないロックです。
+type slotHold struct {
+	gen *os.File
+	use *os.File
 }
+
+// NewPool は Pool を生成します。
+func NewPool(
+	reg *Registry, gen *SchemaGenLocks, use *SlotUseLocks, admin DBAdmin, comp Compose, cfg Config, out, logw io.Writer,
+) *Pool {
+	return &Pool{reg: reg, gen: gen, use: use, admin: admin, comp: comp, cfg: cfg, out: out, logw: logw, stopTimeout: stopTimeout}
+}
+
+// Close は、両方のロックを放します。
+func (h slotHold) Close() error { return xerrors.Join(h.use.Close(), h.gen.Close()) }
 
 // Acquire は、スロットを取得または再利用し、共有 DB 上に自 worktree の DB を用意して .gobp-db-slot を書き出します。
 // PostgreSQL に別の台帳が記録されていれば、リースせずにエラーを返します。
@@ -115,14 +127,14 @@ func (p *Pool) Acquire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lease.gen.Close() }()
+	defer func() { _ = lease.hold.Close() }()
 
 	return p.finishAcquire(ctx, lease.slot, lease.verb)
 }
 
 // Release は、自 worktree が保持するスロットの serve コンテナを停止し、リースと .gobp-db-slot を消します（DB は warm 保持）。
 // 他の worktree が保持しているか、リースの記録も稼働中のコンテナも無ければ、.gobp-db-slot だけを消します。
-// 保持者を確かめられないとき、スロットで生成が動いているとき、記録の無いスロットでコンテナが稼働中のとき、停止に失敗したときは、
+// 保持者を確かめられないとき、スロットを生成かターゲットが使っているとき、記録の無いスロットでコンテナが稼働中のとき、停止に失敗したときは、
 // リースと .gobp-db-slot を残してエラーを返します。
 // removeImages なら、停止と同時に、そのスロットの app がビルドしたイメージも消します。
 func (p *Pool) Release(ctx context.Context, removeImages bool) error {
@@ -257,11 +269,11 @@ func (p *Pool) releaseRecorded(ctx context.Context, requested int, removeImages 
 	case HolderSelf:
 		return p.releaseOwned(ctx, slot, removeImages)
 	case HolderOther:
-		gen, err := p.holdSchemaGen(slot)
+		hold, err := p.holdSlot(slot)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = gen.Close() }()
+		defer func() { _ = hold.Close() }()
 
 		// app コンテナは現保持者のものなので、compose には触れない。
 		if err := p.removeSlotFile(); err != nil {
@@ -300,9 +312,9 @@ func (p *Pool) ensureLocalEnv() error {
 	return nil
 }
 
-// leaseSlot は、使うスロットを選んでリースします。Lock を保持して呼び、返す生成用データベースのロックは、呼び出し側が閉じます。
+// leaseSlot は、使うスロットを選んでリースします。Lock を保持して呼び、返す hold は、呼び出し側が閉じます。
 // 記録済みの自分のスロット、記録を失った自分のリース、空き、期限切れの順に選びます。
-// 自分のスロットで生成が動いていれば、別の番号は取らずにエラーを返します。
+// 自分のスロットを生成かターゲットが使っていれば、別の番号は取らずにエラーを返します。
 func (p *Pool) leaseSlot(ctx context.Context) (slotLease, error) {
 	if slot, ok, err := p.recordedSlot(); err == nil && ok && p.leasedToSelf(slot) {
 		return p.reuseSlot(slot)
@@ -327,12 +339,12 @@ func (p *Pool) leaseSlot(ctx context.Context) (slotLease, error) {
 		},
 	} {
 		for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
-			gen, taken, err := p.takeIdle(ctx, slot, step)
+			hold, taken, err := p.takeIdle(ctx, slot, step)
 			if err != nil {
 				return slotLease{}, err
 			}
 			if taken {
-				return slotLease{slot: slot, verb: step.verb, gen: gen}, nil
+				return slotLease{slot: slot, verb: step.verb, hold: hold}, nil
 			}
 		}
 	}
@@ -342,26 +354,37 @@ func (p *Pool) leaseSlot(ctx context.Context) (slotLease, error) {
 
 // reuseSlot は、自 worktree が保持する slot を、取り直しの対象として返します。
 func (p *Pool) reuseSlot(slot int) (slotLease, error) {
-	gen, err := p.holdSchemaGen(slot)
+	hold, err := p.holdSlot(slot)
 	if err != nil {
 		return slotLease{}, err
 	}
 
-	return slotLease{slot: slot, verb: "reuse", gen: gen}, nil
+	return slotLease{slot: slot, verb: "reuse", hold: hold}, nil
 }
 
-// holdSchemaGen は、slot の生成用データベースのロックを待たずに取ります。生成が動いていればエラーを返します。
+// holdSlot は、slot を使う生成とターゲットを始めさせないロックを、待たずに取ります。
+// 使っていれば errSchemaGenRunning か errSlotInUse を返します。
 // Lock を保持したまま待つと、ほかの checkout もスロットを扱えなくなるため、待ちません。
-func (p *Pool) holdSchemaGen(slot int) (*os.File, error) {
+func (p *Pool) holdSlot(slot int) (slotHold, error) {
 	gen, ok, err := p.gen.TryLock(schemaGenDB(slot))
 	if err != nil {
-		return nil, err
+		return slotHold{}, err
 	}
 	if !ok {
-		return nil, xerrors.Wrap(errSchemaGenRunning, fmt.Sprintf("slot %d", slot))
+		return slotHold{}, xerrors.Wrap(errSchemaGenRunning, fmt.Sprintf("slot %d", slot))
 	}
 
-	return gen, nil
+	use, ok, err := p.use.TryExclusive(slot)
+	if err == nil && !ok {
+		err = xerrors.Wrap(errSlotInUse, fmt.Sprintf("slot %d", slot))
+	}
+	if err != nil {
+		_ = gen.Close()
+
+		return slotHold{}, err
+	}
+
+	return slotHold{gen: gen, use: use}, nil
 }
 
 // unrecordedLease は、台帳にある自分のリースの番号を返します（無ければ ok=false）。
@@ -403,30 +426,30 @@ func (p *Pool) noFreeSlot() error {
 }
 
 // takeIdle は、step の対象で、かつ誰も使っていないスロットをリースします（取れたら true）。
-// 取れたときに返す生成用データベースのロックは、呼び出し側が閉じます。
-func (p *Pool) takeIdle(ctx context.Context, slot int, step leaseStep) (*os.File, bool, error) {
+// 取れたときに返す slotHold は、呼び出し側が閉じます。
+func (p *Pool) takeIdle(ctx context.Context, slot int, step leaseStep) (slotHold, bool, error) {
 	if !step.want(slot) {
-		return nil, false, nil
+		return slotHold{}, false, nil
 	}
 
-	gen, ok, err := p.gen.TryLock(schemaGenDB(slot))
+	hold, err := p.holdSlot(slot)
+	if xerrors.Is(err, errSchemaGenRunning) || xerrors.Is(err, errSlotInUse) {
+		p.logf("slot %d is not leasable: a schema generation or a database target is using it, skip", slot)
+
+		return slotHold{}, false, nil
+	}
 	if err != nil {
-		return nil, false, err
-	}
-	if !ok {
-		p.logf("slot %d is not leasable: a schema generation is using it, skip", slot)
-
-		return nil, false, nil
+		return slotHold{}, false, err
 	}
 
 	taken, err := p.takeUnused(ctx, slot, step)
 	if err != nil || !taken {
-		_ = gen.Close()
+		_ = hold.Close()
 
-		return nil, false, err
+		return slotHold{}, false, err
 	}
 
-	return gen, true, nil
+	return hold, true, nil
 }
 
 // takeUnused は、slot が実際に使われていなければリースします（取れたら true）。
@@ -478,11 +501,11 @@ func (p *Pool) stopApp(ctx context.Context, project string, removeImages bool) e
 }
 
 func (p *Pool) releaseOwned(ctx context.Context, slot int, removeImages bool) error {
-	gen, err := p.holdSchemaGen(slot)
+	hold, err := p.holdSlot(slot)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = gen.Close() }()
+	defer func() { _ = hold.Close() }()
 
 	if err := p.stopLeased(ctx, slot, removeImages); err != nil {
 		return xerrors.Wrap(err, fmt.Sprintf("failed to stop serve containers; slot %d is still leased", slot))
@@ -504,13 +527,13 @@ func (p *Pool) releaseOwned(ctx context.Context, slot int, removeImages bool) er
 
 // releaseUnrecorded は、リースの記録が無いスロットの .gobp-db-slot を片付けます。
 // 動いている app コンテナは誰のものか確かめられないため、停止せずエラーを返します。
-// リースの記録が無くても、生成のロックは確かめる。台帳の置き場所を替えると、生成中のスロットも記録が無いように見えるため。
+// リースの記録が無くても、使用中かは確かめる。台帳の置き場所を替えると、使用中のスロットも記録が無いように見えるため。
 func (p *Pool) releaseUnrecorded(ctx context.Context, slot int) error {
-	gen, err := p.holdSchemaGen(slot)
+	hold, err := p.holdSlot(slot)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = gen.Close() }()
+	defer func() { _ = hold.Close() }()
 
 	running, err := p.comp.RunningContainers(ctx, serveProject(slot))
 	if err != nil {

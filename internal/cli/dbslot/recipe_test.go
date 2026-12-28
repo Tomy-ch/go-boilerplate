@@ -39,6 +39,7 @@ type recipeResult struct {
 	dir    string // レシピを動かした checkout（リンクを解決した場所）
 	output string
 	calls  []string
+	uses   []slotUseRecord // withSlotUse を付けたときだけ、偽の go と docker の呼び出しごとに 1 つ
 	err    error
 }
 
@@ -142,7 +143,7 @@ func runRecipe(t *testing.T, world recipeWorld, args ...string) recipeResult {
 	realDir, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 
-	return recipeResult{dir: realDir, output: string(output), calls: calls[:len(calls)-1], err: runErr}
+	return recipeResult{dir: realDir, output: string(output), calls: calls[:len(calls)-1], uses: readSlotUses(t, state), err: runErr}
 }
 
 func writeRecipeFile(t *testing.T, path, content string) {
@@ -238,7 +239,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test]",
+				"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test]",
 			}, got.calls)
 		})
@@ -249,7 +250,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test]",
+				"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test][--steps][2]",
 			}, got.calls)
 		})
@@ -275,7 +276,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test", "OWNER_FLAGS=--allow-no-git")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test][--allow-no-git]")
 		})
 
 		t.Run("渡された省略を、CI の段数付きの down も確認へ伝える", func(t *testing.T) {
@@ -283,7 +284,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test", "OWNER_FLAGS=--allow-no-git")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test][--allow-no-git]")
 		})
 
 		t.Run("環境に残った省略は、CI の down が確認へ伝えない", func(t *testing.T) {
@@ -291,7 +292,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "OWNER_FLAGS=--allow-no-git"), "db-migrate-ci-down", "DB=test")
 			require.NoError(t, got.err, got.output)
-			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test]")
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][test]")
 		})
 
 		t.Run("コラテーションの修正は、DB を渡さなければ主 checkout の local だけに渡る", func(t *testing.T) {
@@ -944,7 +945,25 @@ func TestSlotRecipes_appProject(t *testing.T) {
 		t.Run("Realtime の名前が無い worktree は、インフラを起こす前に止まる", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runRecipe(t, noSlotWorld(), "-o", "require-db-owner", "realtime-reset"), noRealtimeMessage)
+			world := slotWorld(GitLinkedWorktree)
+			world.env.RealtimeTableSuffix = ""
+
+			requireStopped(t, runRecipe(t, world, "realtime-reset"), noRealtimeMessage)
+		})
+
+		t.Run("スロットの無い worktree では、前提の確認を省いても、インフラを起こす前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runRecipe(t, noSlotWorld(), "-o", "require-db-owner", "realtime-reset"), "realtime-reset]")
+		})
+
+		t.Run("インフラを起こせなければ、table を消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withMarkers(slotWorld(GitLinkedWorktree), "up-fails"), "realtime-reset")
+			require.Error(t, got.err)
+			assert.True(t, got.written("[dynamodb_local]"))
+			assert.False(t, got.written("realtime-reset"))
 		})
 
 		t.Run("インフラを起こす間に Realtime の名前を失ったら、table を消さずに止まる", func(t *testing.T) {
