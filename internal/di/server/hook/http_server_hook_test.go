@@ -2,8 +2,11 @@ package hook
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -20,6 +23,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// namedFunc は、関数の完全名から、クロージャの番号を除いた最も内側の関数名を取り出します。
+var namedFunc = regexp.MustCompile(`(\w+)(?:\.func\d+)*$`)
 
 func TestRegisterHTTPServerHooks(t *testing.T) {
 	t.Parallel()
@@ -53,10 +59,8 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 	_, srv := newTestHTTPServer(t, srvCfg)
 
 	mockLogger.EXPECT().Named(serveLifecycleLoggerName).Return(mockLogger)
-	mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger)
 	// 登録された stop を駆動すると HTTP shutdown まで進む。その経路のログは別テストが見る。
 	mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
-	mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger).AnyTimes()
 	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	drained := false
@@ -98,7 +102,6 @@ func Test_newStartServerFunc(t *testing.T) {
 			namedMock := mock_logging.NewMockLogger(ctrl)
 
 			mockLogger.EXPECT().Named("server.Start").Return(namedMock).AnyTimes()
-			namedMock.EXPECT().CallerSkip(serverCallerSkip).Return(namedMock).AnyTimes()
 			namedMock.EXPECT().
 				Info(gomock.Any(), "http started", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Times(1)
@@ -267,7 +270,6 @@ func Test_newStopServerFunc(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockLogger := mock_logging.NewMockLogger(ctrl)
 			mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger).AnyTimes()
 			mockLogger.EXPECT().Info(gomock.Any(), "http stopping", gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
 
 			cfg := config.MockConfigForTest(t)
@@ -287,12 +289,7 @@ func Test_newStopServerFunc(t *testing.T) {
 		t.Run("処理中接続が残りShutdownがタイムアウトするとErrorログを出しエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockLogger := mock_logging.NewMockLogger(ctrl)
-			mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().Info(gomock.Any(), "http stopping", gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
-			mockLogger.EXPECT().Error(gomock.Any(), "failed to shutdown http server", gomock.Any()).Times(1)
+			logger, emitted := newCallerLogger(t)
 
 			cfg := config.MockConfigForTest(t)
 			srvCfg := config.NewServerConfig(cfg)
@@ -335,8 +332,12 @@ func Test_newStopServerFunc(t *testing.T) {
 			// 既に期限の切れた context で Shutdown → 処理中接続が残り context error を返す
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
-			fn := newStopServerFunc(srv, mockLogger, osCfg)
+			fn := newStopServerFunc(srv, logger, osCfg)
 			require.Error(t, fn(ctx))
+			assert.Equal(t, []string{
+				"info server.Stop: http stopping (http_server_hook.go newStopServerFunc)",
+				"error server.Stop: failed to shutdown http server (http_server_hook.go newStopServerFunc)",
+			}, emitted())
 		})
 	})
 }
@@ -399,4 +400,24 @@ func freePort(t *testing.T) int {
 	require.True(t, ok)
 	require.NoError(t, ln.Close())
 	return tcpAddr.Port
+}
+
+// newCallerLogger は、Logger と、出たログを「レベル 名前: メッセージ (ファイル 関数)」の形で出た順に返す関数を返します。
+// ファイルと関数は caller が指す位置です。
+func newCallerLogger(t *testing.T) (logging.Logger, func() []string) {
+	t.Helper()
+	logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+
+	return logger, func() []string {
+		emitted := make([]string, 0, logs.Len())
+		for _, e := range logs.All() {
+			name := namedFunc.FindStringSubmatch(e.Caller.Function)
+			require.NotNil(t, name, e.Caller.Function)
+			emitted = append(emitted, fmt.Sprintf(
+				"%s %s: %s (%s %s)", e.Level, e.LoggerName, e.Message, filepath.Base(e.Caller.File), name[1],
+			))
+		}
+
+		return emitted
+	}
 }

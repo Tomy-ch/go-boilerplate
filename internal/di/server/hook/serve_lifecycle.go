@@ -99,7 +99,7 @@ func newServeLifecycle(in HTTPServerHooksIn) *serveLifecycle {
 	}
 
 	return &serveLifecycle{
-		log:          in.Log.Named(serveLifecycleLoggerName).CallerSkip(serverCallerSkip),
+		log:          in.Log.Named(serveLifecycleLoggerName),
 		startup:      in.Startup,
 		provisioners: in.Provisioners,
 		runners:      runners,
