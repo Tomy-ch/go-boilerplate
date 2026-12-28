@@ -71,9 +71,11 @@ Removing it later costs the same as removing it now, so adopting the standard co
 Start the application locally and confirm it works without issues.
 
 ```sh
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->
@@ -494,7 +496,7 @@ Use the automated command. It deletes the sample API (`user` / `product` / `orde
 
 ```bash
 # 0. Start the DB container
-docker compose up -d database
+make infra-start
 
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api
@@ -506,7 +508,7 @@ make setup-remove-sample-api
 
 Notes:
 
-- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
+- The migrations of the core tables, `idempotency_keys`, `outbox` and `realtime_stream_sequences`, are **kept**; every other migration goes with the sample it belongs to, `prefecture` included. The kept ones are renumbered from `000001` without gaps, because `migration-check` rejects a gap. A database that already ran the old numbers has to be rebuilt; the command rebuilds the local and test ones.
 - `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in `models.gen.go` or in the schema page (`docs/db-schema/index.html`).
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the published DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
@@ -533,34 +535,6 @@ comments exist so that decision is made once, by you, with the original intent s
 The business vocabulary has its own home. The term table in
 [`docs/spec/glossary.md`](../spec/glossary.md) is emptied by the same removal, and the rules for
 filling it back in stay on the page.
-
-<details>
-<summary>Manual procedure (reference — no longer required)</summary>
-
-1. Remove sample API definitions from [openapi.yaml](../../openapi/openapi.yaml)
-    - Remove Path definitions under `サンプルAPI用のパス` and delete the referenced YAML files.
-    - Remove Parameter definitions under `サンプルAPI用のパラメーター定義` and delete the referenced YAML files.
-    - Remove Schema definitions under `サンプルAPI用の型定義` and recursively delete the referenced YAML files.
-2. Remove sample API Controller and Usecase
-    1. Run `make gen-api` to regenerate code and remove sample API Controller code.
-    2. Delete Usecase files referenced by the sample API and their test files.
-        - Also delete mock files.
-    3. If there are files causing errors in [internal/integration](../../internal/integration/), delete those files as well.
-    4. Delete handler files and test files affected by the absence of generated sample API code.
-    5. If reference errors occur in the Infra layer (QueryService or CommandService interface errors), remove files used by the sample API and their test code from those interfaces.
-3. Remove sample API Infra code
-    1. Run `make db-test-migrate-down` and `make db-local-migrate-down` to reset the DB to a clean state.
-    2. Delete execution SQL in `dml`.
-        - Delete directories under [database/dml/repository](../../database/dml/repository).
-        - Delete directories under [database/dml/query_service](../../database/dml/query_service).
-        - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep the core ones (`000001`, `000002` and `000020`). Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
-    4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
-    5. Remove sample Infra code and its test code that now cause errors.
-4. Remove sample API domain code
-    - Delete code used by the sample API and its test code under [internal/domain/](../../internal/domain/). Since directories under this path contain only sample domain code, you may delete entire directories.
-
-</details>
 
 ## Phase 16: Decide your own ADR regime
 

@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -142,14 +143,23 @@ func (d *discoveryResolver) fetch(ctx context.Context) (string, error) {
 		return "", err
 	}
 
+	jwksURI, err := d.jwksURIFrom(resp.Body)
+	if err != nil {
+		d.client.RecordInvalidResponse(ctx, jwksDownstream)
+		return "", err
+	}
+	return jwksURI, nil
+}
+
+func (d *discoveryResolver) jwksURIFrom(body []byte) (string, error) {
 	var doc openidConfiguration
-	if err := json.Unmarshal(resp.Body, &doc); err != nil {
-		return "", xerrors.Join(errDiscoveryMalformed, err)
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", errDiscoveryMalformed
 	}
 
 	// issuer 厳密一致（OpenID Connect Discovery §4.3 MUST）。応答侵害時に別 issuer を信頼させない。
 	if doc.Issuer != d.issuer {
-		return "", xerrors.Wrap(errDiscoveryIssuerMismatch, doc.Issuer)
+		return "", xerrors.Wrap(errDiscoveryIssuerMismatch, otelhttpclient.RedactURL(doc.Issuer))
 	}
 	if strings.TrimSpace(doc.JWKSURI) == "" {
 		return "", errDiscoveryNoJWKSURI
@@ -169,12 +179,8 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 	if allowInsecure {
 		return nil
 	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return xerrors.Join(errDiscoveryInsecureURL, err)
-	}
-	if u.Scheme != "https" {
-		return xerrors.Wrap(errDiscoveryInsecureURL, rawURL)
+	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" {
+		return xerrors.Wrap(errDiscoveryInsecureURL, otelhttpclient.RedactURL(rawURL))
 	}
 	return nil
 }
@@ -183,14 +189,11 @@ func requireSecureURL(rawURL string, allowInsecure bool) error {
 func (d *discoveryResolver) requireSameOrigin(rawJWKS string) error {
 	iss, err := url.Parse(d.issuer)
 	if err != nil {
-		return xerrors.Join(errDiscoveryUntrustedJWKS, err)
+		return xerrors.Wrap(errDiscoveryUntrustedJWKS, otelhttpclient.RedactURL(d.issuer))
 	}
 	j, err := url.Parse(rawJWKS)
-	if err != nil {
-		return xerrors.Join(errDiscoveryUntrustedJWKS, err)
-	}
-	if iss.Scheme != j.Scheme || iss.Host != j.Host {
-		return xerrors.Wrap(errDiscoveryUntrustedJWKS, rawJWKS)
+	if err != nil || iss.Scheme != j.Scheme || iss.Host != j.Host {
+		return xerrors.Wrap(errDiscoveryUntrustedJWKS, otelhttpclient.RedactURL(rawJWKS))
 	}
 	return nil
 }

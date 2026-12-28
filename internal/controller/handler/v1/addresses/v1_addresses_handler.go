@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go-boilerplate/internal/controller/handler/v1/addresses/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	addressuc "go-boilerplate/internal/usecase/address"
 	"go-boilerplate/pkg/uuid"
@@ -18,25 +19,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     addressuc.Usecase
+	uc addressuc.Usecase
 }
 
 // BindHandler は、郵便番号住所補完エンドポイントのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc addressuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetAddresses は、郵便番号から住所候補を補完して返します。
 func (s *server) GetAddresses(
 	ctx context.Context, request gen.GetAddressesRequestObject,
 ) (gen.GetAddressesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	postalCode := strings.ReplaceAll(request.Params.PostalCode, "-", "")
 
 	result, err := s.uc.LookupByPostalCode(ctx, postalCode)

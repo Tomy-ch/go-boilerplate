@@ -15,7 +15,7 @@ import (
 )
 
 // NewSignInTLS は、サインイン専用の TLS リスナーを提供します。鍵を読めない場合やポートを確保できない場合は起動に失敗します。
-func NewSignInTLS(e *echo.Echo, cfg *config.LocalSignInConfig, srvCfg *config.ServerConfig, log logging.Logger) Provisioner {
+func NewSignInTLS(e *echo.Echo, cfg config.LocalSignInConfig, srvCfg config.ServerConfig, log logging.Logger) Provisioner {
 	srv := server.NewHTTPServer(e, srvCfg)
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !server.IsSignInPath(r.URL.EscapedPath()) {

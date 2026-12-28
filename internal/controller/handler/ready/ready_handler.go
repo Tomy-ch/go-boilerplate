@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/controller/handler/ready/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	healthcheckuc "go-boilerplate/internal/usecase/healthcheck"
 
@@ -15,24 +16,21 @@ import (
 )
 
 type server struct {
-	tracer        observability.LayerTracer
 	healthUsecase healthcheckuc.Usecase
 }
 
 // BindHandler は、レディネスチェックのハンドラーをEchoに登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, healthUsecase healthcheckuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer:        tf.Controller(),
 		healthUsecase: healthUsecase,
-	}, nil))
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 func (s *server) GetReady(
 	ctx context.Context, _ gen.GetReadyRequestObject,
 ) (gen.GetReadyResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	res, err := s.healthUsecase.CheckHealth(ctx)
 	if err != nil {
 		return nil, err

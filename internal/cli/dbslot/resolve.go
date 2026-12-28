@@ -465,7 +465,7 @@ func RenderValues(v Values) string {
 	fmt.Fprintf(&sb, "SCHEMA_GEN_DB     : %s\n", orDefault(v.SchemaGenDB, "（なし）"))
 	fmt.Fprintf(&sb, "APP_PROJECT       : %s\n", orDefault(v.AppProject, "（なし）"))
 	fmt.Fprintf(&sb, "AUTH_ISSUER       : %s\n", v.AuthIssuer)
-	fmt.Fprintf(&sb, "INFRA_NO_RECREATE : %s\n", orDefault(v.InfraNoRecreate, "（渡さない）"))
+	fmt.Fprintf(&sb, "INFRA_NO_RECREATE : %s\n", orDefault(v.InfraNoRecreate, "（起動のときに、ほかの checkout が使用中かを見て決めます）"))
 	fmt.Fprintf(&sb, "REALTIME_TABLE    : %s\n", orDefault(v.RealtimeTableSuffix, "（なし）"))
 	fmt.Fprintf(&sb, "REALTIME_QUEUE    : %s\n", orDefault(v.RealtimeQueuePrefix, "（なし）"))
 	fmt.Fprintf(&sb, "REALTIME_TOPIC    : %s\n", orDefault(v.RealtimeTopic, "（なし）"))

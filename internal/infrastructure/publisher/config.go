@@ -13,7 +13,7 @@ var ErrInvalidEndpoint = xerrors.Wrap(apperror.ErrInvalidArgument, "invalid outb
 
 // NewEndpoint は、config からメッセージ送信先エンドポイント URL を解決して返します。
 // 空・不正な URL は relay 起動時点で弾きます（理由は README.md の Choosing an implementation）。
-func NewEndpoint(epCfg *config.EndpointConfig) (Endpoint, error) {
+func NewEndpoint(epCfg config.EndpointConfig) (Endpoint, error) {
 	return parseEndpoint(epCfg.Outbox())
 }
 

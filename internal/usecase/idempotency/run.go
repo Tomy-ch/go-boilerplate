@@ -32,7 +32,7 @@ type Metrics interface {
 	IncMiss(ctx context.Context, operationID string)
 	// IncConflict は、処理中キーへの並行再送（409）を計上します。
 	IncConflict(ctx context.Context, operationID string)
-	// IncFingerprintMismatch は、同一キー別ボディの再利用（422）を計上します。
+	// IncFingerprintMismatch は、同じキーを別の要求に使ったこと（422）を計上します。
 	IncFingerprintMismatch(ctx context.Context, operationID string)
 	// IncClaimFailure は、ErrLockTimeout 以外の Claim 失敗を計上します。
 	IncClaimFailure(ctx context.Context, operationID string)
@@ -40,7 +40,7 @@ type Metrics interface {
 	IncCompleteFailure(ctx context.Context, operationID string)
 }
 
-// Deps は、Run が必要とする依存です。
+// Deps は、[Run] と [Replay] が必要とする依存です。
 type Deps struct {
 	Txm   tx.Manager
 	Store idempotencybndry.Store
@@ -127,6 +127,28 @@ func Run[T any](
 	return result, replayed, nil
 }
 
+// Replay は、ctx の Idempotency-Key が completed なら、トランザクションを開かずに保存済みの応答を返します。
+// completed で指紋が違えば 422 です。err が nil で replayed が false なら何も判定していないため、続けて [Run] を呼んでください。
+func Replay[T any](ctx context.Context, deps Deps) (T, bool, error) {
+	var zero T
+	req, ok := requestFromContext(ctx)
+	if !ok || req.Scope == "" {
+		return zero, false, nil
+	}
+
+	rec, err := deps.Store.Get(ctx, req.Scope, req.Key)
+	if err != nil {
+		return zero, false, err
+	}
+	if rec == nil || rec.Status != idempotencybndry.StatusCompleted {
+		return zero, false, nil
+	}
+	if err := ensureSameRequest(ctx, deps, req, rec); err != nil {
+		return zero, false, err
+	}
+	return restore[T](ctx, deps, req, rec)
+}
+
 // decideExisting は、既存キー（claim 衝突）に対して replay / 409 / 422 を判定します。
 func decideExisting[T any](
 	ctx context.Context, deps Deps, req Request,
@@ -142,9 +164,8 @@ func decideExisting[T any](
 		return zero, false, xerrors.Wrap(ErrKeyInProgress, "idempotency key state unavailable")
 	}
 
-	if !bytes.Equal(rec.Fingerprint, req.Fingerprint) {
-		deps.metrics().IncFingerprintMismatch(ctx, req.OperationID)
-		return zero, false, xerrors.Wrap(ErrKeyReused, "fingerprint mismatch")
+	if err := ensureSameRequest(ctx, deps, req, rec); err != nil {
+		return zero, false, err
 	}
 
 	if rec.Status != idempotencybndry.StatusCompleted {
@@ -152,9 +173,22 @@ func decideExisting[T any](
 		return zero, false, xerrors.Wrap(ErrKeyInProgress, "entry not completed")
 	}
 
-	// completed → 保存済み DTO を復元して replay。
+	return restore[T](ctx, deps, req, rec)
+}
+
+func ensureSameRequest(ctx context.Context, deps Deps, req Request, rec *idempotencybndry.Record) error {
+	if bytes.Equal(rec.Fingerprint, req.Fingerprint) {
+		return nil
+	}
+	deps.metrics().IncFingerprintMismatch(ctx, req.OperationID)
+	return xerrors.Wrap(ErrKeyReused, "fingerprint mismatch")
+}
+
+// restore は、completed のエントリから保存済みの応答を復元します。
+func restore[T any](ctx context.Context, deps Deps, req Request, rec *idempotencybndry.Record) (T, bool, error) {
 	var result T
 	if err := json.Unmarshal(rec.ResponsePayload, &result); err != nil {
+		var zero T
 		return zero, false, xerrors.Join(apperror.ErrInternal, xerrors.Wrap(err, "failed to decode stored idempotent response"))
 	}
 	deps.metrics().IncHit(ctx, req.OperationID)

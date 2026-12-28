@@ -25,7 +25,7 @@ const targetPath = "/v1/prefectures"
 func newServer(t *testing.T) (*server, *mock_prefecture.MockUsecase) {
 	t.Helper()
 	mockUC := mock_prefecture.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 func TestBindHandler(t *testing.T) {

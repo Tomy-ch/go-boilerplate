@@ -44,7 +44,7 @@ case "$docker_endpoint" in
 esac
 
 case "$operation" in
-  start) exec make serve INFRA_NO_RECREATE=--no-recreate ;;
+  start) exec make dev-up ;;
   stop) exec make ai-serve-stop ;;
   ps) exec docker ps --all --filter "label=com.docker.compose.project=$APP_PROJECT" ;;
   port) exec docker port "$APP_PROJECT-api_server-1" ;;

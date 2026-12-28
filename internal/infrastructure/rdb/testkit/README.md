@@ -84,6 +84,11 @@ example — which `WithinTx` (one transaction, always rolled back) cannot expres
 whole test, including the rows it seeds: protecting only part of it leaves a window where a seeded
 row is truncated away before the contention under test begins.
 
+Acquiring the serialization has a deadline, here and in `WithinTx`. It covers beginning the
+transaction and waiting for the lock, not the test body. When it passes, the test fails with an error
+that names the serialization, and later acquisitions in the same process fail at once, so a database
+that stops answering is reported instead of ending in the `go test` timeout.
+
 ### SendBackendPID / WaitUntilBlocked
 
 ```go
@@ -256,8 +261,10 @@ txLock sync.Mutex
 ```
 
 ```go
-txLock.Lock()
-defer txLock.Unlock()
+if err := t.suite.lock(); err != nil {
+    return err
+}
+defer t.suite.txLock.Unlock()
 ```
 
 This ensures:

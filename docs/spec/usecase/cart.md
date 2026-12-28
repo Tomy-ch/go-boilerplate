@@ -354,7 +354,8 @@ errors:
   業務操作の境界が追跡できなくなるため、カートから購入を作る経路は合成層
   [`internal/usecase/checkout`](../../../internal/usecase/checkout) が担う。checkout は cart Repository から
   明細を読み、purchase へ渡し、成立後に同一 tx でカートを空にして `cart.checkedOut.v1` を outbox へ発行する
-  （その Workflow は checkout 側の spec が持つ）。cart usecase は自分から購入を知らない。
+  （その Workflow は checkout 側の spec が持つ）。この接続は未実装で、採否は決まっていない。今の購入は明細を
+  直接受け取り、カートを変えない。cart usecase は自分から購入を知らない。
 - **カートは在庫を押さえない。** 売り越しの禁止は購入成立時に商品行を悲観ロックして行われる
   （[`docs/spec/domain/purchase.md`](../domain/purchase.md)）。本 usecase の再評価は拘束力を持たず、
   表示から購入までの間に在庫が尽きることは正常な結末として扱う。

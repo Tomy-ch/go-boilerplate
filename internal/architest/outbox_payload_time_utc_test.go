@@ -109,7 +109,7 @@ func collectFileTimeViolations(root, path string) ([]string, error) {
 		return nil, err
 	}
 
-	return timeViolationsInLines(relPath(root, path), lines), nil
+	return timeViolationsInLines(repoRelative(root, path), lines), nil
 }
 
 // timeViolationsInLines は、時刻を自分で整形している行を `<rel>:<行番号>: <行>` の形で返します。

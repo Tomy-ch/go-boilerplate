@@ -34,7 +34,7 @@ type Ensurer func(ctx context.Context, table string) error
 type TopicEnsurer func(ctx context.Context, name string) (arn string, err error)
 
 // TableNames は、config が指す 3 table の名前を作成順に返します。
-func TableNames(cfg *config.RealtimeConfig) []string {
+func TableNames(cfg config.RealtimeConfig) []string {
 	return []string{cfg.EventLogTable(), cfg.StreamTicketTable(), cfg.InstanceLeaseTable()}
 }
 
@@ -72,7 +72,7 @@ func RunTopic(ctx context.Context, topicARN string, ensure TopicEnsurer, logger 
 }
 
 // Run は、3 table を順に実在させます。1 つでも失敗したらその table 名を添えて止まります。
-func Run(ctx context.Context, cfg *config.RealtimeConfig, ensure Ensurer, logger logging.Logger) error {
+func Run(ctx context.Context, cfg config.RealtimeConfig, ensure Ensurer, logger logging.Logger) error {
 	for _, table := range TableNames(cfg) {
 		if err := ensure(ctx, table); err != nil {
 			return xerrors.Wrap(err, "realtime-init: "+table)

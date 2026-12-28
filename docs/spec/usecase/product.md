@@ -88,9 +88,13 @@ methods:
   description: 一覧と一致件数が共有する検索条件。cursor・並び順・可視範囲は持たない（可視範囲は取得メソッドの選択で表す）。
   fields:
     - name: CategoryID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。CategoryCodes と同時には指定できない
     - name: StatusID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。StatusCodes と同時には指定できない
+    - name: CategoryCodes
+      type: "[]int16"       # いずれかに一致する商品が対象。空は絞り込まない。存在しないコードは一致 0 件
+    - name: StatusCodes
+      type: "[]int16"       # 同上
     - name: Keyword
       type: "*string"
     - name: MinPrice
@@ -101,6 +105,8 @@ methods:
       type: "*int32"
     - name: MaxQuantity
       type: "*int32"
+    - name: Discontinued
+      type: "*bool"         # 廃番かどうか。nil は絞り込まない
 - name: ProductCountView
   description: 公開商品検索の一致件数。
   fields:
@@ -123,10 +129,16 @@ methods:
       type: "*int"
     - name: StatusID
       type: uuid.UUID
+    - name: StatusName
+      type: string
     - name: CategoryID
       type: uuid.UUID
+    - name: CategoryName
+      type: string
     - name: PublishedAt
       type: "*time.Time"     # 未公開は nil
+    - name: DiscontinuedAt
+      type: "*time.Time"     # 廃番でなければ nil
     - name: Images
       type: "[]ProductImageItemView"  # 表示順の昇順。画像未設定は空
     - name: Version
@@ -235,15 +247,17 @@ methods:
 tx_required: false
 steps:
   - Cursor が nil の場合は apperror.ErrInvalidArgument を返す
+  - CategoryID と CategoryCodes、または StatusID と StatusCodes が同時に指定された場合は apperror.ErrInvalidArgument を返す
   - MinPrice / MaxPrice を money.Price へ変換する。非数値・負値・40 文字超過は apperror.ErrInvalidArgument を返す
+  - 価格の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - MinQuantity / MaxQuantity が負値の場合は apperror.ErrInvalidArgument を返す
-  - 価格または在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
+  - 在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - authorizeUnpublishedRead で可視範囲の指定を検査する（IncludeUnpublished が false なら何も課さない）
   - IncludeUnpublished が false の場合は findPublishedPage、true の場合は findAllPage でページを取得する
   - findPublishedPage は decodeProductCursor で境界（publishedAt, id）へ復号し、ListParams を組み立てて product_repository.FindPublishedList を呼び、取得した各 Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - findAllPage は decodeAllProductCursor で境界（createdAt, id）へ復号し、AllListParams を組み立てて product_repository.FindAllList を呼ぶ（未公開を含むため IsPublished の検算は行わない）
   - 取得件数が Cursor.Limit() を超える場合は次ページありと判定し、末尾を切り詰める
-  - 各 Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - 各 Product を ProductView へ写像する
   - 次ページありの場合、切り詰め後の末尾行から取得した枝に対応するカーソル（encodeProductCursor / encodeAllProductCursor）で NextCursor を生成する
 calls:
   - authz.Authorize
@@ -251,6 +265,7 @@ calls:
   - product_repository.FindAllList
 errors:
   - Cursor が nil の場合は apperror.ErrInvalidArgument
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -274,6 +289,7 @@ calls:
   - product_repository.CountPublished
   - product_repository.CountAll
 errors:
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -288,7 +304,7 @@ steps:
   - authorizeUnpublishedRead で可視範囲の指定を検査する（商品を引く前に判定するため、拒否から存在有無は分からない）
   - IncludeUnpublished が false の場合は product_repository.FindPublishedByID で公開中の単一商品を取得し（未存在・非公開はいずれも NotFound）、取得した Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - IncludeUnpublished が true の場合は product_repository.FindByID で公開状態を問わず取得する（未存在は NotFound）
-  - Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - Product を ProductView へ写像する
 calls:
   - authz.Authorize
   - product_repository.FindPublishedByID
@@ -311,6 +327,7 @@ steps:
   - uuid.New で商品 ID を採番する
   - txm.Do 内で以下を実行する:
       - status_repository.FindByID / category_repository.FindByID で名称を解決する（未存在は整合性異常として ErrInternal=500）
+      - 画像ごとに、パスの UUIDv7 が持つ時刻から 23 時間を過ぎていないことを確認する（過ぎていれば 422）
       - product.New で商品エンティティを構築する（負在庫・名称長超過は 422）
       - product_repository.Create で登録する（DB の FK 制約は多層防御の保険。正典の 500 は上のマスタ確認）
   - 生成した Product を ProductView（Images / PublishedAt を含む）へ写像して返す
@@ -322,6 +339,7 @@ errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - status_id / category_id 不在は apperror.ErrInternal（500・整合性異常）
 ```
 
@@ -336,18 +354,21 @@ steps:
   - txm.Do 内で以下を実行する:
       - product_repository.FindByID で現在の商品を読み込む（未存在は 404。未公開商品も対象）
       - EnsureVersion で要求バージョンと現在バージョンの一致を確認する（不一致は 409。この時点で書き込みへ進まない）
+      - 指定された画像のうち、この商品がいま参照していないパスだけを、CreateProduct と同じ条件で確認する
       - statusId / categoryId のいずれかが指定された場合、status / category の参照をペアで再解決する（未指定側も現在の ID でマスタと突合し参照整合を再確認する）。両方とも未指定の場合のみ現在値を据え置き、マスタ問い合わせを行わない
       - 未指定は現在値、null 明示は nil へ解決した確定値で product.Update を呼ぶ（不変条件違反は 422）
       - product_repository.Update で読み込み時点のバージョンを条件に更新し、採番後のバージョンを受け取る（0 行は 409）。画像も確定値の集合へ併せて一致する
   - Product を ProductView へ写像し、Version を採番後の値で上書きして返す
 calls:
   - product_repository.FindByID
+  - clock.Now
   - status_repository.FindByID
   - category_repository.FindByID
   - product_repository.Update
 errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - 未存在は apperror.ErrNotFound（404）
   - バージョン不一致は product.ErrVersionConflict（apperror.ErrConflict → 409）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
@@ -429,11 +450,13 @@ errors:
 ```yaml
 tx_required: false   # DB は読み取りのみ。削除先はオブジェクトストレージで、2 相コミットできない
 steps:
-  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える
+  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える。grace が 24 時間より短ければ apperror.ErrInvalidArgument
   - clock.Now から grace を引いて打ち切り時刻 cutoff を決める
   - 列挙が尽きるまでページを反復
       - object_storage.List で prefix="products/" のオブジェクトを最大 batchSize 件取得する
-      - 接頭辞が products/ で、かつ ModifiedAt が cutoff より前のキーだけを候補に絞る（検査件数へ計上）
+      - 更新日時の分からないオブジェクトがある、続きがあるのに位置が無い、続きがあるかの項目が無いのに位置がある、
+        または一度使った位置が返ったら、そのページは照合も削除もせずに apperror.ErrUnavailable
+      - 接頭辞が products/ で、ModifiedAt と、キーの UUIDv7 が持つ時刻の両方が cutoff より前のキーだけを候補に絞る（検査件数へ計上）。UUIDv7 でないキーは ModifiedAt だけで決める
       - 候補が 0 件ならそのページは照合も削除も行わない
       - product_image_query_service.FilterExistingImagePaths で参照済みのパスを特定し、候補から除外する
         （論理削除された画像は現在の参照ではないため、差し替えで外れた画像はここで孤児になる）
@@ -451,8 +474,16 @@ errors:
 notes:
   - 参照照合が失敗したページでは、オブジェクトを 1 件も削除せずに中断する。
     「照合エラー = 未参照」と倒れるとバケット内の全画像を消すため、唯一の致命的な失敗モードにあたる。
+  - 更新日時の分からないオブジェクトは、猶予を過ぎたとみなさない。
   - 猶予期間が方式の核心。アップロード直後のオブジェクトは「商品作成フォーム記入中でまだ参照されていない」
     正常な状態と区別がつかないため、年齢述語なしでは正常なアップロードを削除してしまう。
+  - 商品が新しく参照できる画像は、キーの時刻から 23 時間以内のものに限る（CreateProduct / UpdateProduct）。
+    回収は同じ時刻から 24 時間を過ぎた画像だけを消すので、照合の後に、消す画像への参照が増えることはない。
+    成り立つのは、登録の判定から確定までの時間と、登録側と回収側の時計のずれを足して 1 時間に収まる間。
+    grace を 24 時間より短くできないのも、この差を保つため。
+  - 期限を過ぎた画像を使いたい時は、アップロードし直し、新しいパスで作成・更新する。
+    既に画像が無い商品も、同じ手順で直す。
+  - パスの画像が保存先にあることは確かめない。
   - 列挙が prefix を無視する実装に当たっても商品画像以外を消さないよう、候補を絞る際に接頭辞を再検査する。
 ```
 

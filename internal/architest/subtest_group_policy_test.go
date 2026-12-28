@@ -1,14 +1,10 @@
 package architest
 
 import (
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,20 +45,9 @@ func TestSubtestGroupPolicy(t *testing.T) {
 	scanned := 0
 
 	for _, root := range moduleSubdirs(t, "internal", "pkg") {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if d.IsDir() || !strings.HasSuffix(path, "_test.go") || filepath.Base(path) == subtestGroupSelfFile {
-				return nil
-			}
-			src, rerr := pkgfs.OS{}.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
+		err := walkFiles(root, testFilesExcept(subtestGroupSelfFile), func(path string, content []byte) {
 			scanned++
-			violations = append(violations, collectSubtestGroupViolations(path, strings.Split(string(src), "\n"))...)
-			return nil
+			violations = append(violations, collectSubtestGroupViolations(path, strings.Split(string(content), "\n"))...)
 		})
 		require.NoError(t, err)
 	}

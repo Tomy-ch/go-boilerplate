@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"reflect" //nolint:depguard // テスト専用。envspec.go のタグから env キー集合を導出するのに reflect が必須で、代替は env ファイルの写経になり検証にならない（本番コードは reflect を使わない）。
 	"slices"
@@ -58,6 +59,35 @@ func TestLoad(t *testing.T) {
 
 			require.NoError(t, Load())
 			assert.Equal(t, parseEmbeddedEnv(t)["APP_ENV"], embeddedAppEnv)
+		})
+	})
+}
+
+func Test_parseEnvFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キーと値へ解析する", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := parseEnvFile([]byte("FIRST=one\nSECOND=two\n"))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"FIRST": "one", "SECOND": "two"}, actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない行がある場合、ファイルの内容を含まないエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := parseEnvFile([]byte("INVALID LINE\nSECOND=following-line\n"))
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrFailedToParseEnvFile)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "following-line")
 		})
 	})
 }

@@ -232,6 +232,7 @@ Generates UUIDv7 and supports database integration (`sql.Scanner` / `driver.Valu
 |`NewTestFromSalt`|Generate deterministic UUID for testing|
 |`String`|Return string representation|
 |`IsNil`|Check if zero value|
+|`Time`|Return the generation time carried by a UUIDv7 (reports `false` for anything else)|
 |`Equal`|Compare UUIDs|
 |`EqualPtr`|Compare against a `*UUID` (nil-safe)|
 |`Bytes`|Return the raw `[16]byte`|

@@ -12,7 +12,7 @@
 
 ## NewSecurityCookie の方針（推奨）
 
-`NewSecurityCookie(p *config.SecureCookieConfig)` は、基本的に以下の思想で初期化します。
+`NewSecurityCookie(p config.SecureCookieConfig)` は、基本的に以下の思想で初期化します。
 
 - `applyToAll = true`（原則すべての `Set-Cookie` を対象にする）
 - `forceHTTPOnly = true`（原則 HttpOnly を付ける）

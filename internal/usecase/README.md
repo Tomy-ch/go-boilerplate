@@ -324,7 +324,7 @@ since that is the only place a reader can see what was left out.
 
 - Usecase should rely mostly on **standard library** (`context`, `time`, `errors`, `fmt` etc.).
 - ORM / SQL execution / HTTP clients / Echo / I/O frameworks must not be used.
-- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only background workers that need failure logging (e.g. the outbox relay's dead-message warning) use it. Prefer `metrics` / boundaries for everything else.
+- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only code that continues after a failure without returning the error to its caller uses it, because nothing else would report that failure (e.g. the outbox relay's dead-message warning, or a reference amount omitted when its rate is unavailable). Prefer `metrics` / boundaries for everything else.
 - DTOs and types should remain inside the project. sqlc types, driver types, and OpenAPI generated types should be isolated to other layers.
 - Tests should use minimal tools (`testify`, `mock`). Mocks are injected via interfaces.
 - If absolutely necessary, create a thin wrapper under `[pkg/](../../pkg/)`.
@@ -875,10 +875,14 @@ func New(
     }
 }
 
-func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page paging.Page) ([]UserView, error) {
+func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page *paging.Page) ([]UserView, error) {
     // Start and end the span
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
+
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
 
     var (
         us  user.Users

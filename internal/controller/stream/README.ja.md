@@ -52,6 +52,10 @@ event を書き続ける長寿命の stream で、1 つの返り値を持ちま�
 `hook.Drainer`。index は 2 つ持ちます — wakeup は stream を名指すので stream 単位、revocation は subject を名指すので
 subject 単位。どちらも feature の語ではありません。機構はどの subject が user でどれが operator かを学びません。
 
+`RevocationReconciler` は、consumer エンジンのために同じ index を読みます。ある時点で開いている接続を失効の記録と
+照合し、自分の ticket が失効に当たる接続を `STOP` で閉じます。subject × destination の組ではなく接続ごとに判定するのは、
+権利を得直した subject が、失効した接続と新しい接続を並べて持ち得るためです。
+
 commit された接続はそれぞれ、channel 以外は何も共有しない 2 つの goroutine を走らせます:
 
 | goroutine | 持つもの | すること |

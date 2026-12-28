@@ -2,7 +2,6 @@ package architest
 
 import (
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -304,13 +303,4 @@ func readRepoFile(t *testing.T, root, file string) string {
 	b, err := pkgfs.OS{}.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 	require.NoErrorf(t, err, "%s を読めない", file)
 	return string(b)
-}
-
-// moduleRoot は、本テストファイル位置（internal/architest）から辿ったモジュールルートを返します。
-func moduleRoot(t *testing.T) string {
-	t.Helper()
-
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }

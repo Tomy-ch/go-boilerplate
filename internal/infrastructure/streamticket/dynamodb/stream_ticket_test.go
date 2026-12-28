@@ -421,18 +421,79 @@ func Test_store_Invalidate(t *testing.T) {
 	})
 }
 
-func Test_store_revoked(t *testing.T) {
+func Test_store_RevokedUntil(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("記録が無ければ失効していない", func(t *testing.T) {
+		t.Run("失効の記録の上限を、1 ナノ秒も変えずに強い一貫性で返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newStore(t).revoked(t.Context(), ticket("h1", "alice", "stream-a"))
+			s := newStore(t)
+			until := issuedAt.Add(123456789 * time.Nanosecond)
+			require.NoError(t, s.Invalidate(t.Context(), revocation(until)))
+			var consistent []bool
+			reader := observed(s, onGet(func(in *dynamodb.GetItemInput) error {
+				consistent = append(consistent, aws.ToBool(in.ConsistentRead))
+
+				return nil
+			}))
+
+			got, ok, err := reader.RevokedUntil(t.Context(), "alice", "stream-a")
+
 			require.NoError(t, err)
-			assert.False(t, got)
+			assert.True(t, ok)
+			assert.Equal(t, until, got)
+			assert.Equal(t, []bool{true}, consistent)
+		})
+
+		t.Run("subject か destination が違う組の記録は返さない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			require.NoError(t, s.Invalidate(t.Context(), revocation(issuedAt)))
+
+			_, ok, err := s.RevokedUntil(t.Context(), "bob", "stream-a")
+			require.NoError(t, err)
+			assert.False(t, ok)
+			_, ok, err = s.RevokedUntil(t.Context(), "alice", "stream-b")
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録の形が崩れていれば、失効していないと答えず ErrUnavailable", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			item := toRevocationItem(revocation(issuedAt))
+			item[attrRevokedUntil] = &types.AttributeValueMemberS{Value: "broken"}
+			_, err := s.c.PutItem(t.Context(), &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: item})
+			require.NoError(t, err)
+
+			_, ok, err := s.RevokedUntil(t.Context(), "alice", "stream-a")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_store_readRevokedUntil(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録が無ければ ok=false", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok, err := newStore(t).readRevokedUntil(t.Context(), "alice", "stream-a")
+			require.NoError(t, err)
+			assert.False(t, ok)
 		})
 	})
 
@@ -443,7 +504,7 @@ func Test_store_revoked(t *testing.T) {
 			t.Parallel()
 
 			s := &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
-			_, err := s.revoked(t.Context(), ticket("h1", "alice", "stream-a"))
+			_, _, err := s.readRevokedUntil(t.Context(), "alice", "stream-a")
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 	})
@@ -544,6 +605,8 @@ func Test_fromItem(t *testing.T) {
 			item[attrIssuedAt] = &types.AttributeValueMemberS{Value: "yesterday"}
 			_, err := fromItem(item)
 			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), "issued_at is not a timestamp")
+			assert.NotContains(t, err.Error(), "yesterday")
 		})
 	})
 }

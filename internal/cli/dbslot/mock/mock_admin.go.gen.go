@@ -60,6 +60,21 @@ func (mr *MockDBAdminMockRecorder) ActiveConnections(ctx any, names ...any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ActiveConnections", reflect.TypeOf((*MockDBAdmin)(nil).ActiveConnections), varargs...)
 }
 
+// ConnectedDatabases mocks base method.
+func (m *MockDBAdmin) ConnectedDatabases(ctx context.Context) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ConnectedDatabases", ctx)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ConnectedDatabases indicates an expected call of ConnectedDatabases.
+func (mr *MockDBAdminMockRecorder) ConnectedDatabases(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConnectedDatabases", reflect.TypeOf((*MockDBAdmin)(nil).ConnectedDatabases), ctx)
+}
+
 // EnsureDatabase mocks base method.
 func (m *MockDBAdmin) EnsureDatabase(ctx context.Context, name string) error {
 	m.ctrl.T.Helper()
@@ -72,6 +87,51 @@ func (m *MockDBAdmin) EnsureDatabase(ctx context.Context, name string) error {
 func (mr *MockDBAdminMockRecorder) EnsureDatabase(ctx, name any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnsureDatabase", reflect.TypeOf((*MockDBAdmin)(nil).EnsureDatabase), ctx, name)
+}
+
+// RecordRegistry mocks base method.
+func (m *MockDBAdmin) RecordRegistry(ctx context.Context, dir string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordRegistry", ctx, dir)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RecordRegistry indicates an expected call of RecordRegistry.
+func (mr *MockDBAdminMockRecorder) RecordRegistry(ctx, dir any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordRegistry", reflect.TypeOf((*MockDBAdmin)(nil).RecordRegistry), ctx, dir)
+}
+
+// RecordedRegistry mocks base method.
+func (m *MockDBAdmin) RecordedRegistry(ctx context.Context) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordedRegistry", ctx)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RecordedRegistry indicates an expected call of RecordedRegistry.
+func (mr *MockDBAdminMockRecorder) RecordedRegistry(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordedRegistry", reflect.TypeOf((*MockDBAdmin)(nil).RecordedRegistry), ctx)
+}
+
+// ReplaceRegistry mocks base method.
+func (m *MockDBAdmin) ReplaceRegistry(ctx context.Context, from, to string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplaceRegistry", ctx, from, to)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReplaceRegistry indicates an expected call of ReplaceRegistry.
+func (mr *MockDBAdminMockRecorder) ReplaceRegistry(ctx, from, to any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplaceRegistry", reflect.TypeOf((*MockDBAdmin)(nil).ReplaceRegistry), ctx, from, to)
 }
 
 // SetupDatabase mocks base method.

@@ -14,8 +14,10 @@ import (
 )
 
 // JobModule は、バックグラウンドジョブ関連の依存関係を提供するfx.Moduleです。
-func JobModule() fx.Option {
+// grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
+func JobModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("job",
+		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
 		provideJobs(
 			idempotencygc.New,
 			outboxgc.New,

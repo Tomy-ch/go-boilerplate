@@ -417,15 +417,13 @@ func Test_workflow_inspect(t *testing.T) {
 
 		t.Run("規則を守る検査には違反を返さない", func(t *testing.T) {
 			t.Parallel()
-			body := "on:\n  pull_request:\n    branches:\n    paths:\n" + testConcurrency + "    uses: ./.github/actions/setup-mise\n"
-			assert.Empty(t, inspect(t, newCheck(t, self, "mise.toml"), body))
-			assert.Empty(t, inspect(t, newCheck(t, self, ".github/actions/setup-mise/**"), body))
+			body := "on:\n  pull_request:\n    branches:\n    paths:\n" + testConcurrency
+			assert.Empty(t, inspect(t, newCheck(t, self), body))
 		})
 
 		t.Run("paths の無い検査には、当たるべきパスを求めない", func(t *testing.T) {
 			t.Parallel()
-			body := "on:\n  pull_request:\n" + testConcurrency + "    uses: ./.github/actions/setup-mise\n"
-			assert.Empty(t, inspect(t, &prCheck{always: "x"}, body))
+			assert.Empty(t, inspect(t, &prCheck{always: "x"}, "on:\n  pull_request:\n"+testConcurrency))
 		})
 	})
 
@@ -462,21 +460,6 @@ func Test_workflow_inspect(t *testing.T) {
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errSelfUnwatched)
 			assert.Contains(t, problems[0].Error(), "a.yaml")
-		})
-
-		t.Run("setup-mise を使うのに mise の設定に当たらない paths を報告する", func(t *testing.T) {
-			t.Parallel()
-			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+testConcurrency+"    uses: ./.github/actions/setup-mise\n")
-			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errMiseUnwatched)
-			assert.Contains(t, problems[0].Error(), "a.yaml")
-		})
-
-		t.Run("キーを引用符で囲んだ setup-mise でも、mise の設定に当たらない paths を報告する", func(t *testing.T) {
-			t.Parallel()
-			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+testConcurrency+"      -  \"uses\": ./.github/actions/setup-mise\n")
-			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errMiseUnwatched)
 		})
 
 		t.Run("ref を比べるだけの group を報告する", func(t *testing.T) {

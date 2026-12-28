@@ -17,9 +17,6 @@ API は退会の commit の直後にも失効させますが、それはベス�
 2 つの処理は独立しています。片方が失敗しても、配送のたびに両方を試します。両方が成功するか broker が諦める
 まで、メッセージは再配送されます。
 
-退会イベントが未処理のまま残り得る時間より短い保持期間で、`user-purge` を走らせないでください。物理削除で
-ユーザーの subject が消え、この worker が失効させる対象が無くなります。
-
 そのため、この worker には `REALTIME_TOPIC` と Realtime の DynamoDB / SNS の設定が要り、topic が空なら起動に
 失敗します。必要な権限は [realtime-delivery](../../../../docs/design/realtime-delivery.ja.md) の「最小 IAM」に
 あります。
@@ -118,8 +115,8 @@ curl -X DELETE "http://localhost:${API_HOST_PORT:-8080}/v1/users/<userId>" \
 > キューは全 checkout で共有され、worktree 単位では分離できません
 > （[`docs/maintenance/db-worktree-pool.ja.md`](../../../../docs/maintenance/db-worktree-pool.ja.md) を参照）。
 > 2 つの worktree で同時にこの worker を動かすと、どちらがメッセージを取るかは決まりません。取った側は
-> 自分の DB でユーザーを引くため、退会した側の worktree では失効のやり直しが行われません。確かめている
-> worktree だけで worker を動かしてください。
+> 自分の Realtime の表と topic で失効させるため、退会した側の worktree では失効のやり直しが行われません。
+> 確かめている worktree だけで worker を動かしてください。
 
 ## 構成
 

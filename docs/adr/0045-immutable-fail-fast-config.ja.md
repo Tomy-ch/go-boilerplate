@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-27
+date: 2026-12-28
 deciders: [maintainers]
 tags: [config]
 ---
@@ -19,16 +19,16 @@ accepted
 
 ## 決定
 
-設定は、**アプリケーションの起動ごとにちょうど 1 回**、それを起動する `cmd/` のコマンドがロードする。コマンドは `config.SetUpConfig()` を呼ぶ。これは `config.Load()`（embedded な `env/.env` をプロセス環境変数へ読み込む）→ `config.New()`（parse + validate）を連結する。コマンドは、得られた `*Config` を引数で DI コンテナに渡す。コンテナはそこから SubConfig の値を作り、自分では設定をロードしない。ロードシーケンスは以下の通り:
+設定は、**アプリケーションの起動ごとにちょうど 1 回**、それを起動する `cmd/` のコマンドがロードする。コマンドは `config.SetUpConfig()` を呼ぶ。これは `config.Load()`（embedded な `env/.env` をプロセス環境変数へ読み込む）→ `config.New()`（parse + validate）を連結する。コマンドは、得られた `Config` を引数で DI コンテナに渡す。コンテナはそこから SubConfig の値を作り、自分では設定をロードしない。ロードシーケンスは以下の通り:
 
 ```text
 config.Load(): env/.env (embedded) → プロセス環境変数
-config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → *Config
+config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → Config
 ```
 
 マイグレーションやシードのように、アプリケーションを起動しない 1 回きりの道具は、設定を自分でロードし、この決まりの対象にしない。
 
-返される `*Config` 型は**不変**である。ゲッターメソッドのみを公開し、セッターメソッドは存在しない。コンポーネントは `*Config` オブジェクト全体ではなく、DI プロバイダー経由でスコープを絞った SubConfig 値（例: `*config.ServerConfig`、`*config.DatabaseConfig`）を受け取る。
+返される `Config` は**不変**であり、**値で渡す**。ゲッターメソッドのみを公開し、セッターメソッドは存在しない。コンポーネントは `Config` 全体ではなく、DI プロバイダー経由でスコープを絞った SubConfig 値（例: `config.ServerConfig`、`config.DatabaseConfig`）を受け取る。受け取った値に代入しても、変わるのは受け取った側の写しだけである。スライス・map・ポインタは `Config` を作るときに入力から切り離し、ゲッターは写しか、引いた結果だけを返す。
 
 `validateConfig()` は制約（ポート範囲、タイムアウトの順序、allowed-origins が非空であることなど）を適用し、`validateLocalSignIn()` は開発専用のサインインを確かめ、`parseCIDR()` は形の壊れた CIDR を拒む。いずれも、制約に違反した場合は即座にエラーを返す。アプリケーションは検証エラーや必須フィールドの欠落があれば、劣化または誤設定の状態で動作するのではなく、**起動に失敗する**。
 
@@ -38,7 +38,7 @@ config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignI
 
 ### ポジティブな影響
 
-- 任意の時点での有効な設定は起動ログから固定的かつ観察可能であり、ランタイムの変更がコンポーネントが参照する値を変えることはない。
+- 有効な設定はプロセスの生存期間を通じて固定され、ランタイムの変更がコンポーネントが参照する値を変えることはない。
 - 無効または不完全な設定は、リクエスト途中ではなく起動時に明確なエラーとして即座に表面化する。
 - SubConfig プロバイダーはコンポーネントが必要とするフィールドのみを公開し、その可視サーフェスを削減してテストのセットアップを簡潔にする。
 
@@ -61,6 +61,14 @@ config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignI
 ### DI コンテナの中で設定をロードする
 
 `SetUpConfig` をプロバイダーに登録し、コンテナより前に要る値（停止の猶予、ログレベル）はコマンドが別にロードする。却下: 起動のたびに解析と検証が 2 回走り、その間に環境変数が変わると、コマンドとコンテナが異なる値を持ちうる。コンテナの中だけでロードする形も、コマンドがコンテナを作る前にそれらの値を必要とするため成り立たない。
+
+### 確定した設定へのポインタを渡す
+
+`*Config` と、その SubConfig へのポインタを返す。却下: ゲッターしか無い型でも、ポインタ越しに構造体を丸ごと代入できる。DI コンテナは 1 つのポインタをすべてのコンシューマーで共有するため、1 か所の代入が全員の値を変える。
+
+### 読み取り専用の interface
+
+値の代わりに、サブシステムごとの interface を返す。却下: 同じだけ安全にできるが、サブシステムの数だけ interface が増え、設定を足すたびに 2 か所を直す必要がある。
 
 ## 補足
 

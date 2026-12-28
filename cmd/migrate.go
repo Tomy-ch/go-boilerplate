@@ -36,20 +36,20 @@ var (
 
 // newCLIConfig は、設定を読み込み、CLI オプションの DB 名上書きを反映した Config を生成します。
 // database が空でない場合は環境変数 DB_NAME を一時的に上書きしてから設定を構築します。
-func newCLIConfig(database string) (*config.Config, error) {
+func newCLIConfig(database string) (config.Config, error) {
 	if err := config.Load(); err != nil {
-		return nil, xerrors.Wrap(err, "failed to load config")
+		return config.Config{}, xerrors.Wrap(err, "failed to load config")
 	}
 	if database != "" {
 		restore, err := envutil.Override("DB_NAME", database)
 		if err != nil {
-			return nil, xerrors.Wrap(err, "failed to override DB_NAME env var")
+			return config.Config{}, xerrors.Wrap(err, "failed to override DB_NAME env var")
 		}
 		defer restore()
 	}
 	cfg, err := config.New()
 	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to build config")
+		return config.Config{}, xerrors.Wrap(err, "failed to build config")
 	}
 	return cfg, nil
 }

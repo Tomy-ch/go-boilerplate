@@ -15,19 +15,30 @@ import (
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 )
 
-var errQueryForTest = xerrors.New("query failed for test")
+const (
+	valueForTest      = "valuemark"
+	safeTextForTest   = "ERROR (SQLSTATE 22P02)"
+	safeStatusForTest = `status=Error:"` + safeTextForTest + `"`
+)
+
+var (
+	errQueryForTest       = xerrors.New("query failed for test")
+	errValueForTest error = &pgconn.PgError{Severity: "ERROR", Code: "22P02", Message: valueForTest, Detail: valueForTest}
+)
 
 type fakeQueryRecorder struct {
-	observed int
+	observed []QueryAttrs
 }
 
-func (f *fakeQueryRecorder) Observe(_ context.Context, _ QueryAttrs) {
-	f.observed++
+func (f *fakeQueryRecorder) Observe(_ context.Context, attrs QueryAttrs) {
+	f.observed = append(f.observed, attrs)
 }
 
 func newTestQueryTracer(t *testing.T) (*queryTracer, *mock_logging.MockLogger) {
@@ -141,6 +152,60 @@ func Test_queryTracer_TraceQueryEnd(t *testing.T) {
 			// parentSpanID 未設定（空）なので parent_span_id は出力されない。
 			assert.NotContains(t, ctxMap, logging.ParentSpanIDKey)
 		})
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+				qt.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+
+		t.Run("行なしは span の失敗にしない", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+				qt.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: pgx.ErrNoRows})
+			})
+
+			assert.NotContains(t, spans, "status=Error")
+			assert.NotContains(t, spans, "exception")
+		})
+
+		t.Run("成功のメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, nil, statusSuccess, "")
+		})
+
+		t.Run("pgx の行なしのメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, pgx.ErrNoRows, statusSuccess, "")
+		})
+
+		t.Run("database/sql の行なしのメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, sql.ErrNoRows, statusError, errorClassUnknown)
+		})
+
+		t.Run("取り消しのメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, context.Canceled, statusError, errorClassUnknown)
+		})
+
+		t.Run("期限切れのメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, context.DeadlineExceeded, statusError, errorClassTimeout)
+		})
+
+		t.Run("PostgreSQL のエラーのメトリクスは元のエラーの分類になる", func(t *testing.T) {
+			t.Parallel()
+			assertQueryMetrics(t, errValueForTest, statusError, errorClassUnknown)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -169,14 +234,14 @@ func Test_queryTracer_TraceQueryEnd(t *testing.T) {
 				sql:   "SELECT 1",
 				start: time.Now(),
 			})
-			qt.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: errQueryForTest})
+			qt.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: errValueForTest})
 
 			entries := observed.FilterMessage("DB query failed").All()
 			require.Len(t, entries, 1)
 
 			ctxMap := entries[0].ContextMap()
 			assert.NotEmpty(t, ctxMap)
-			assert.Contains(t, ctxMap, logging.InternalErrorKey)
+			assert.Equal(t, safeTextForTest, ctxMap[logging.InternalErrorKey])
 			assert.Contains(t, ctxMap, logging.LatencyKey)
 		})
 
@@ -192,6 +257,164 @@ func Test_queryTracer_TraceQueryEnd(t *testing.T) {
 				start: time.Now().Add(-time.Hour),
 			})
 			qt.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
+		})
+	})
+}
+
+// assertQueryMetrics は、failure で終わった問い合わせの otelpgx のメトリクスが、otelpgx に直接渡したときと同じで、
+// QueryRecorder の分類が status と errorClass になることを確かめます。
+func assertQueryMetrics(t *testing.T, failure error, status, errorClass string) {
+	t.Helper()
+
+	want, got := testkit.NewMetricRecorder(t), testkit.NewMetricRecorder(t)
+	plain := otelpgx.NewTracer(otelpgx.WithMeterProvider(want.MeterProvider()))
+	qt := newObservedQueryTracer(t, logging.NewTestLogger(t), otelpgx.WithMeterProvider(got.MeterProvider()))
+	recorder := &fakeQueryRecorder{}
+	qt.recorder = recorder
+	start, end := pgx.TraceQueryStartData{SQL: "SELECT 1"}, pgx.TraceQueryEndData{Err: failure}
+
+	plain.TraceQueryEnd(plain.TraceQueryStart(context.Background(), nil, start), nil, end)
+	qt.TraceQueryEnd(qt.TraceQueryStart(context.Background(), nil, start), nil, end)
+
+	assert.Equal(t, want.Render(t, "db.client.operation.duration"), got.Render(t, "db.client.operation.duration"))
+	require.Len(t, recorder.observed, 1)
+	assert.Equal(t, status, recorder.observed[0].Status)
+	assert.Equal(t, errorClass, recorder.observed[0].ErrorClass)
+}
+
+// recordFailure は、end が記録した span の描画を返します。end が始めた span がすべて終わっていることも確かめます。
+func recordFailure(t *testing.T, end func(ctx context.Context, qt *queryTracer)) string {
+	t.Helper()
+
+	spans := testkit.NewSpanRecorder(t)
+	qt := newObservedQueryTracer(t, logging.NewTestLogger(t), otelpgx.WithTracerProvider(spans.TracerProvider()))
+	ctx, endParent := spans.StartSpan(context.Background(), "request")
+	end(ctx, qt)
+	endParent()
+
+	rendered := spans.Render()
+	assert.NotContains(t, rendered, " unfinished")
+
+	return rendered
+}
+
+func Test_queryTracer_TracePrepareEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TracePrepareStart(ctx, nil, pgx.TracePrepareStartData{})
+				qt.TracePrepareEnd(ctx, nil, pgx.TracePrepareEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+	})
+}
+
+func Test_queryTracer_TraceConnectEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceConnectStart(ctx, pgx.TraceConnectStartData{})
+				qt.TraceConnectEnd(ctx, pgx.TraceConnectEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+	})
+}
+
+func Test_queryTracer_TraceBatchQuery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceBatchStart(ctx, nil, pgx.TraceBatchStartData{Batch: &pgx.Batch{}})
+				qt.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{Err: errValueForTest})
+				qt.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+	})
+}
+
+func Test_queryTracer_TraceBatchEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceBatchStart(ctx, nil, pgx.TraceBatchStartData{Batch: &pgx.Batch{}})
+				qt.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+	})
+}
+
+func Test_queryTracer_TraceCopyFromEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{})
+				qt.TraceCopyFromEnd(ctx, nil, pgx.TraceCopyFromEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
+		})
+	})
+}
+
+func Test_queryTracer_TraceAcquireEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のエラーの文を替えて span に記録する", func(t *testing.T) {
+			t.Parallel()
+
+			spans := recordFailure(t, func(ctx context.Context, qt *queryTracer) {
+				ctx = qt.TraceAcquireStart(ctx, nil, pgxpool.TraceAcquireStartData{})
+				qt.TraceAcquireEnd(ctx, nil, pgxpool.TraceAcquireEndData{Err: errValueForTest})
+			})
+
+			assert.Contains(t, spans, safeStatusForTest)
+			assert.NotContains(t, spans, valueForTest)
 		})
 	})
 }
@@ -373,7 +596,7 @@ func Test_queryTracer_recordQueryMetric(t *testing.T) {
 			qt := &queryTracer{recorder: rec}
 			qt.recordQueryMetric(context.Background(), "SELECT 1", time.Millisecond, nil)
 
-			assert.Equal(t, 1, rec.observed)
+			assert.Len(t, rec.observed, 1)
 		})
 
 		t.Run("recorderがnilの場合は何もしない", func(t *testing.T) {

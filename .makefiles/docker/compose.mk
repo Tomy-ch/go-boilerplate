@@ -49,8 +49,9 @@ override DB_SLOT_ENV = eval "$$(go run ./cmd/ db-slot env || echo 'exit 1')"
 # host の go test へ渡す値は GO_TEST_ENV が選ぶ。
 override DB_SLOT_ENV_EXPORTED = set -a; $(DB_SLOT_ENV); set +a
 
-# config-hash が checkout ごとに一致しない理由は docs/maintenance/db-worktree-pool.md
-# 「Re-creation of the infra layer」参照。渡すのは worktree のときだけで（判定は db-slot）、単一
-# checkout では空。この判定で拾えない構成は `make infra-up INFRA_NO_RECREATE=--no-recreate` と
-# 明示する（明示値は db-slot の判定へ落とさない）。
-INFRA_NO_RECREATE_SH = $(if $(filter undefined,$(origin INFRA_NO_RECREATE)),$${INFRA_NO_RECREATE},$(INFRA_NO_RECREATE))
+# 共有インフラの up と同じレシピ行で、先に RESOLVE_INFRA_FLAG を実行し、INFRA_NO_RECREATE_SH を up に渡す。
+# 判定と上書きの条件は .makefiles/README.md の INFRA_NO_RECREATE を参照。
+override infra_flag_on_command_line = $(filter command,$(firstword $(origin INFRA_NO_RECREATE)))
+override infra_flag_in_environment = $(filter --no-recreate,$(INFRA_NO_RECREATE))
+override RESOLVE_INFRA_FLAG = $(if $(infra_flag_on_command_line)$(infra_flag_in_environment),:,infra_flag="$$(GOBP_DB_SHARED_PROJECT="$(INFRA_PROJECT)" go run ./cmd/ db-slot infra-flag)" || exit 1)
+override INFRA_NO_RECREATE_SH = $(if $(infra_flag_on_command_line),$(INFRA_NO_RECREATE),$(or $(infra_flag_in_environment),$$infra_flag))

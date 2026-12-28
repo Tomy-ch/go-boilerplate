@@ -23,6 +23,6 @@ func authModule() fx.Option {
 
 // provideJWKSDownstreamProfile は、env に応じた SSRF ガード設定で JWKS/discovery 取得プロファイルを構築します。
 // private 網宛て接続の許可判定は allowPrivateNetworkForEnv に委ねます。
-func provideJWKSDownstreamProfile(appCfg *config.ApplicationConfig) httpclient.DownstreamProfile {
+func provideJWKSDownstreamProfile(appCfg config.ApplicationConfig) httpclient.DownstreamProfile {
 	return jwt.NewDownstreamProfile(allowPrivateNetworkForEnv(appCfg.Env()))
 }

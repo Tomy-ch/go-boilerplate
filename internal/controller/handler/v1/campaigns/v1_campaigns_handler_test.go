@@ -49,9 +49,8 @@ func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	uc := mock_campaignuc.NewMockUsecase(gomock.NewController(t))
 
 	return &server{
-		tracer: observability.NewMockControllerLayerTracer(t),
-		uc:     uc,
-		idem:   idempotency.Deps{},
+		uc:   uc,
+		idem: idempotency.Deps{},
 	}, uc
 }
 

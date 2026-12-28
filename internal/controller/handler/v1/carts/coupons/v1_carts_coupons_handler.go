@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/carts/coupons/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	"go-boilerplate/pkg/uuid"
@@ -19,25 +20,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     couponuc.Usecase
+	uc couponuc.Usecase
 }
 
 // BindHandler は、いまのカートに使えるクーポンのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc couponuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetCartsMeCoupons は、認証コンテキストの内部 UserID に該当するユーザーのカートに使えるクーポンを取得します。
 func (s *server) GetCartsMeCoupons(
 	ctx context.Context, _ gen.GetCartsMeCouponsRequestObject,
 ) (gen.GetCartsMeCouponsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

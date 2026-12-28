@@ -19,7 +19,6 @@ package architest
 // 定数の別名で作った meter 名がこれに当たり、人手のレビューが受け持つ。
 
 import (
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -326,22 +325,10 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 func realtimeMeterHolders(root string) ([]string, error) {
 	var holders []string
 
-	err := filepath.WalkDir(filepath.Join(root, "internal", "observability"), func(path string, d fs.DirEntry, werr error) error {
-		if werr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return werr
-		}
-
-		content, err := pkgfs.OS{}.ReadFile(path)
-		if err != nil {
-			return err
-		}
-
+	err := walkFiles(filepath.Join(root, "internal", "observability"), isScannableGoFile, func(path string, content []byte) {
 		if realtimeMeterRefRe.MatchString(withoutComments(string(content))) {
-			rel, _ := filepath.Rel(root, path)
-			holders = append(holders, filepath.ToSlash(rel))
+			holders = append(holders, repoRelative(root, path))
 		}
-
-		return nil
 	})
 
 	return holders, err

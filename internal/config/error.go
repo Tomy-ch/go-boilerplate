@@ -46,6 +46,16 @@ var (
 		errInvalidConfig,
 		"failed to load env file",
 	)
+	// ErrFailedToParseEnvFile は、埋め込み env ファイルの内容を解釈できないことを示すエラーです。
+	ErrFailedToParseEnvFile = xerrors.Wrap(
+		errInvalidConfig,
+		"failed to parse the embedded env file",
+	)
+	// ErrInvalidTimeZone は、OS_TZ が IANA タイムゾーン名でないことを示すエラーです。
+	ErrInvalidTimeZone = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid time zone, OS_TZ must be an IANA time zone name",
+	)
 	// ErrFailedToParseConfig は、環境変数のパースに失敗したことを示すエラーです。
 	ErrFailedToParseConfig = xerrors.Wrap(
 		errInvalidConfig,
@@ -110,6 +120,21 @@ var (
 		errInvalidConfig,
 		fmt.Sprintf("invalid database port range, must be between %d and %d", MinPort, MaxPort),
 	)
+	// ErrInvalidDBHost は、データベースのホストが、単独のホスト名でも IP アドレスでもないことを示すエラーです。
+	ErrInvalidDBHost = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database host, DB_HOST must be a host name or an IP address without brackets or a port",
+	)
+	// ErrInvalidDBUser は、データベースのユーザー名が空であることを示すエラーです。
+	ErrInvalidDBUser = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database user, DB_USER must not be empty",
+	)
+	// ErrInvalidDBName は、データベース名が空か、'/'・'@'・'=' のどれかを含むことを示すエラーです。
+	ErrInvalidDBName = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database name, DB_NAME must not be empty or contain '/', '@' or '='",
+	)
 	// ErrInvalidDBPingTimeout は、データベースの無効なPingタイムアウトに関するエラーを表します。
 	ErrInvalidDBPingTimeout = xerrors.Wrap(
 		errInvalidConfig,
@@ -120,6 +145,16 @@ var (
 		errInvalidConfig,
 		"invalid slow query warn threshold, must be greater than or equal to 0",
 	)
+	// ErrInvalidDBStatementTimeout は、StatementTimeout が負か、1ms 未満の端数を持つことを示すエラーです。
+	ErrInvalidDBStatementTimeout = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database statement timeout, must be 0 or a positive whole number of milliseconds",
+	)
+	// ErrInvalidDBLockTimeout は、LockTimeout が負か、1ms 未満の端数を持つことを示すエラーです。
+	ErrInvalidDBLockTimeout = xerrors.Wrap(
+		errInvalidConfig,
+		"invalid database lock timeout, must be 0 or a positive whole number of milliseconds",
+	)
 	// ErrInvalidExceedMaxConns は、MinConns が MaxConns を超えていることを示すエラーです。コネクションプールの最小接続数は最大接続数以下でなければなりません。
 	ErrInvalidExceedMaxConns = xerrors.Wrap(
 		errInvalidConfig,
@@ -128,7 +163,7 @@ var (
 	// ErrFailedToParseCIDR は、CIDRのパースに失敗したことを示すエラーです。
 	ErrFailedToParseCIDR = xerrors.Wrap(
 		errInvalidConfig,
-		"failed to parse CIDR",
+		"failed to parse CIDR, SECURITY_CIDR must be in CIDR notation",
 	)
 	// ErrEmbeddedEnvMismatch は、production モードなのに非本番の env がバイナリへ埋め込まれている（materialize-env 忘れ）ことを示すエラーです。
 	ErrEmbeddedEnvMismatch = xerrors.Wrap(

@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/detail/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/user"
 	"go-boilerplate/internal/usecase/withdrawal"
@@ -20,7 +21,6 @@ import (
 )
 
 type server struct {
-	tracer     observability.LayerTracer
 	uc         user.Usecase
 	withdrawal withdrawal.Usecase
 }
@@ -28,17 +28,15 @@ type server struct {
 // BindHandler は、ユーザー詳細のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc user.Usecase, wd withdrawal.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer:     tf.Controller(),
 		uc:         uc,
 		withdrawal: wd,
-	}, nil))
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetUsersDetail は、指定されたUUIDに該当するユーザーの詳細情報を取得します。
 func (s *server) GetUsersDetail(ctx context.Context, request gen.GetUsersDetailRequestObject) (gen.GetUsersDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -56,9 +54,6 @@ func (s *server) GetUsersDetail(ctx context.Context, request gen.GetUsersDetailR
 
 // GetUsersMe は、認証コンテキストの内部 UserID に該当するユーザー自身の詳細情報を取得します。
 func (s *server) GetUsersMe(ctx context.Context, _ gen.GetUsersMeRequestObject) (gen.GetUsersMeResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -78,9 +73,6 @@ func (s *server) GetUsersMe(ctx context.Context, _ gen.GetUsersMeRequestObject) 
 
 // PutUsersDetail は、指定されたUUIDに該当するユーザーのプロフィールを全て更新します。
 func (s *server) PutUsersDetail(ctx context.Context, request gen.PutUsersDetailRequestObject) (gen.PutUsersDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -110,9 +102,6 @@ func (s *server) PutUsersDetail(ctx context.Context, request gen.PutUsersDetailR
 
 // PatchUsersDetail は、指定されたUUIDに該当するユーザーの情報を部分的に更新します。
 func (s *server) PatchUsersDetail(ctx context.Context, request gen.PatchUsersDetailRequestObject) (gen.PatchUsersDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -142,9 +131,6 @@ func (s *server) PatchUsersDetail(ctx context.Context, request gen.PatchUsersDet
 
 // DeleteUsersDetail は、指定されたUUIDに該当するユーザーを退会させます。
 func (s *server) DeleteUsersDetail(ctx context.Context, request gen.DeleteUsersDetailRequestObject) (gen.DeleteUsersDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

@@ -95,7 +95,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hs_user")
 			view := summaryViewFixture(t)
@@ -126,7 +126,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			after := time.Date(2026, time.January, 21, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
@@ -164,7 +164,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			uc.EXPECT().GetPurchaseSummary(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			after := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
@@ -184,7 +184,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetUsersMePurchasesSummary(context.Background(), gen.GetUsersMePurchasesSummaryRequestObject{})
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -195,7 +195,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetPurchaseSummary(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(summaryuc.SummaryView{}, apperror.ErrInternal)

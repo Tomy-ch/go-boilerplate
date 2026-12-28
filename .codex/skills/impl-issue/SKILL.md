@@ -562,7 +562,7 @@ startup, GET and HEAD, trace lookup, app diagnostics, and shutdown. Pass the see
 request as shown below.
 
 ```bash
-make serve                                    # API on 8080+N, mock-auth on 2010+N
+make dev-up                                   # API on 8080+N, mock-auth on 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \

@@ -79,7 +79,7 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 				StreamCursor: 3,
 			}, nil)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			ctx := authnContext(t, uuidtestkit.NewTestFromSalt(t, "user"))
 
 			actual, err := s.GetInquiriesMeMessages(ctx, gen.GetInquiriesMeMessagesRequestObject{})
@@ -105,7 +105,7 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			userID := uuidtestkit.NewTestFromSalt(t, "user")
 
 			_, err := s.GetInquiriesMeMessages(authnContext(t, userID), gen.GetInquiriesMeMessagesRequestObject{
@@ -127,7 +127,7 @@ func Test_server_GetInquiriesMeMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetInquiriesMeMessages(context.Background(), gen.GetInquiriesMeMessagesRequestObject{})
 
@@ -156,7 +156,7 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.PostInquiriesMeMessages(authnContext(t, userID), gen.PostInquiriesMeMessagesRequestObject{
 				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
@@ -176,7 +176,7 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesMeMessages(context.Background(), gen.PostInquiriesMeMessagesRequestObject{
 				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
@@ -192,7 +192,7 @@ func Test_server_PostInquiriesMeMessages(t *testing.T) {
 			uc.EXPECT().AppendMessage(gomock.Any(), gomock.Any()).
 				Return(inquiryuc.MessageView{}, apperror.ErrConflict)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesMeMessages(
 				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),

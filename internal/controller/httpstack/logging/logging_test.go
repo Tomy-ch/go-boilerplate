@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/internal/controller/httpstack/redaction"
@@ -13,9 +14,34 @@ import (
 	"go-boilerplate/internal/logging"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type handledLog struct {
+	level  string
+	fields map[string]any
+}
+
+// 書き込み前の panic から復帰した後の応答を検証できるよう、Middleware は Recover の内側に置きます。
+func serveHandled(t *testing.T, handler echo.HandlerFunc) []handledLog {
+	t.Helper()
+
+	logger, observed := logging.NewObservedTestLogger(t)
+	e := echo.New()
+	e.Use(middleware.Recover(), Middleware(logger, logging.NewTestLogFieldBuilder(t), redaction.Redactor{}))
+	e.GET("/mw", handler)
+	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/mw", nil))
+
+	entries := observed.FilterMessage("request handled").All()
+	handled := make([]handledLog, 0, len(entries))
+	for _, entry := range entries {
+		handled = append(handled, handledLog{level: entry.Level.String(), fields: entry.ContextMap()})
+	}
+
+	return handled
+}
 
 func TestMiddleware(t *testing.T) {
 	t.Parallel()
@@ -57,12 +83,12 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, "info", handled.All()[0].Level.String())
 		})
 
-		t.Run("運用系APIではログが出力されない", func(t *testing.T) {
+		t.Run("運用系APIではログを出さず後段のエラーをそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			lf := logging.NewTestLogFieldBuilder(t)
 
-			next := func(c *echo.Context) error {
-				return c.String(http.StatusOK, "ok")
+			next := func(_ *echo.Context) error {
+				return echo.ErrServiceUnavailable
 			}
 
 			logger, observed := logging.NewObservedTestLogger(t)
@@ -75,7 +101,7 @@ func TestMiddleware(t *testing.T) {
 			c := e.NewContext(req, rec)
 
 			handler := Middleware(logger, lf, redaction.Redactor{})(next)
-			require.NoError(t, handler(c))
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 
 			assert.Zero(t, observed.Len())
 		})
@@ -104,7 +130,7 @@ func TestMiddleware(t *testing.T) {
 				"ticket 総当たりや容量枯渇はここにしか現れないので落とさないこと")
 		})
 
-		t.Run("204応答はAfterが発火せず応答ログが出ない", func(t *testing.T) {
+		t.Run("本文の無い204応答も応答ログを1件出す", func(t *testing.T) {
 			t.Parallel()
 			lf := logging.NewTestLogFieldBuilder(t)
 
@@ -124,9 +150,29 @@ func TestMiddleware(t *testing.T) {
 			handler := Middleware(logger, lf, redaction.Redactor{})(next)
 			require.NoError(t, handler(c))
 
-			assert.Zero(t, observed.FilterMessage("request handled").Len(),
-				"After フック方式に起因する既知の観測欠落を、暗黙にせずここで固定する")
+			handled := observed.FilterMessage("request handled")
+			require.Equal(t, 1, handled.Len())
+			assert.EqualValues(t, http.StatusNoContent, handled.All()[0].ContextMap()[logging.StatusKey])
 			assert.Equal(t, 1, observed.FilterMessage("request received").Len())
+		})
+
+		t.Run("複数回に分けて書いた応答は後段の終了までの時間で1件だけ出す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				handled := serveHandled(t, func(c *echo.Context) error {
+					for range 3 {
+						_, err := c.Response().Write([]byte("chunk"))
+						require.NoError(t, err)
+						time.Sleep(time.Second)
+					}
+					return nil
+				})
+
+				require.Len(t, handled, 1)
+				assert.EqualValues(t, http.StatusOK, handled[0].fields[logging.StatusKey])
+				assert.EqualValues(t, 3000, handled[0].fields[logging.LatencyKey])
+			})
 		})
 
 		t.Run("SSEとして確定した接続は応答ログを出さない", func(t *testing.T) {
@@ -186,6 +232,41 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, "error", handled.All()[0].Level.String())
 		})
 
+		t.Run("書いた後のエラーは後段の終了時に送ったステータスで1件だけ出す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				handled := serveHandled(t, func(c *echo.Context) error {
+					require.NoError(t, c.String(http.StatusOK, "partial"))
+					time.Sleep(time.Second)
+					return echo.ErrInternalServerError
+				})
+
+				require.Len(t, handled, 1)
+				assert.EqualValues(t, http.StatusOK, handled[0].fields[logging.StatusKey])
+				assert.EqualValues(t, 1000, handled[0].fields[logging.LatencyKey])
+			})
+		})
+
+		t.Run("書く前のエラーはエラー応答のステータスで1件だけ出す", func(t *testing.T) {
+			t.Parallel()
+
+			handled := serveHandled(t, func(*echo.Context) error { return echo.ErrNotFound })
+
+			require.Len(t, handled, 1)
+			assert.EqualValues(t, http.StatusNotFound, handled[0].fields[logging.StatusKey])
+		})
+
+		t.Run("書く前のpanicは復帰後の500で1件だけ出す", func(t *testing.T) {
+			t.Parallel()
+
+			handled := serveHandled(t, func(*echo.Context) error { panic("boom") })
+
+			require.Len(t, handled, 1)
+			assert.EqualValues(t, http.StatusInternalServerError, handled[0].fields[logging.StatusKey])
+			assert.Equal(t, "error", handled[0].level)
+		})
+
 		t.Run("レスポンスを取り出せない場合はログを出さず素通しする", func(t *testing.T) {
 			t.Parallel()
 			lf := logging.NewTestLogFieldBuilder(t)
@@ -200,9 +281,9 @@ func TestMiddleware(t *testing.T) {
 			called := false
 			handler := Middleware(logger, lf, redaction.Redactor{})(func(_ *echo.Context) error {
 				called = true
-				return nil
+				return echo.ErrServiceUnavailable
 			})
-			require.NoError(t, handler(c))
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 
 			assert.True(t, called, "ログを出せなくても後続ハンドラは実行される")
 			assert.Equal(t, 0, observed.Len())

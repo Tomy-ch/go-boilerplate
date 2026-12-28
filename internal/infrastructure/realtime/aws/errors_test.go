@@ -36,7 +36,8 @@ func Test_normalize(t *testing.T) {
 
 			err := normalize(xerrors.New("boom"), "op")
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.Contains(t, err.Error(), "boom")
+			assert.Contains(t, err.Error(), "op: ")
+			assert.NotContains(t, err.Error(), "boom")
 		})
 
 		t.Run("原因は chain に残る", func(t *testing.T) {

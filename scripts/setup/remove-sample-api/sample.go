@@ -40,6 +40,15 @@ type sampleDomain struct {
 	paths       []string
 }
 
+// snapshot は、検証の道具へ渡す撤去の記録。
+type snapshot struct {
+	RegisteredPaths []string      `json:"registeredPaths"`
+	Renumbered      []renumbering `json:"renumbered,omitempty"`
+	BaseCommit      string        `json:"baseCommit"`
+	MissingBefore   []string      `json:"missingBefore,omitempty"` // 撤去を始める前から無かったパス
+	AddedBefore     []string      `json:"addedBefore,omitempty"`   // 撤去を始める前にステージ済みだった、commit に無いパス
+}
+
 func registeredPaths() []string {
 	var paths []string
 
@@ -61,15 +70,15 @@ func isScanTarget(rel string) bool {
 	})
 }
 
-// writeSnapshot は、消したパスを書き残す。撤去の宣言はこの道具と一緒に消えるので、後の検証はこれだけを読む。
-func writeSnapshot(root string, paths []string) error {
+// writeSnapshot は、消したパスと、番号を詰めたマイグレーションと、撤去の前の Git の状態を書き残す。撤去の宣言はこの道具と一緒に消えるので、後の検証はこれだけを読む。
+func writeSnapshot(root string, record snapshot) error {
 	var content bytes.Buffer
 
 	encoder := json.NewEncoder(&content)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 
-	if err := encoder.Encode(map[string][]string{"registeredPaths": paths}); err != nil {
+	if err := encoder.Encode(record); err != nil {
 		return xerrors.Wrap(err, "撤去の記録を JSON にできません")
 	}
 

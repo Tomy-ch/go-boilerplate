@@ -1,15 +1,12 @@
 package architest
 
 import (
-	"io/fs"
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
@@ -424,18 +421,9 @@ func specPathSources(t *testing.T) map[string]string {
 
 	root := moduleRoot(t)
 	sources := map[string]string{}
-	err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(specPathsDir)),
-		func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
-				return walkErr
-			}
-			src, readErr := pkgfs.OS{}.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			sources[repoRelative(root, path)] = string(src)
-			return nil
-		})
+	err := walkFiles(filepath.Join(root, filepath.FromSlash(specPathsDir)), isYAMLFile, func(path string, content []byte) {
+		sources[repoRelative(root, path)] = string(content)
+	})
 	require.NoError(t, err)
 	return sources
 }

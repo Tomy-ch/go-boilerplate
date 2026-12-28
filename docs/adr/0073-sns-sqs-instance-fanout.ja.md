@@ -34,8 +34,9 @@ EventLog（[ADR-0072]）へ event を append する serve instance と、その 
   jitter 付き）が覆う。どちらにも inbox や dedup record は要らない。
 - 各 instance は **instance lease** を heartbeat し（30 秒 heartbeat、2 分 expiry）、crash した instance が
   残した queue と subscription を検出・回収できるようにする——5 分の safety margin の後、DynamoDB の
-  conditional update で取った cleanup 所有権の下で、unsubscribe → queue 削除 → lease 削除の順に。lease は
-  この回収のためだけに存在する（[ADR-0071] がその範囲と import allowlist を固定する）。
+  conditional update で取った cleanup 所有権の下で、queue 削除 → unsubscribe → lease 削除の順に。queue を
+  削除できなかった subscription は残す。queue の prefix を変えた後は、それが queue の名前の唯一の記録であり、
+  次の実行はそこから queue を見つける。lease はこの回収のためだけに存在する（[ADR-0071] がその範囲と import allowlist を固定する）。
 
 ```mermaid
 flowchart LR

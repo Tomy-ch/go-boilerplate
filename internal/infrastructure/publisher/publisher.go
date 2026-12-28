@@ -32,16 +32,16 @@ var ErrUnknownKind = xerrors.Wrap(apperror.ErrInvalidArgument, "unknown outbox p
 // 起動エラーにします（fail-closed）。
 // sample-api:replace-begin
 func New(
-	cfg *config.OutboxConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.OutboxConfig,
+	epCfg config.EndpointConfig,
 	client httpclient.Client,
 	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (boundary.Publisher, error) {
 	// sample-api:replace-with
 	// = func New(
-	// = 	cfg *config.OutboxConfig,
-	// = 	epCfg *config.EndpointConfig,
+	// = 	cfg config.OutboxConfig,
+	// = 	epCfg config.EndpointConfig,
 	// = 	client httpclient.Client,
 	// = 	tf observability.TracerFactory,
 	// = ) (boundary.Publisher, error) {

@@ -87,14 +87,14 @@ Here, the following are performed.
 
 IdP-specific dialects (Cognito `token_use`, Azure AD `scp`, opaque tokens, EC keys) are out of scope and documented as extension points. See `jwt/README.md` for details.
 
-## IdentityResolver / IdentityRegistrar / SubjectFinder Implementations
+## IdentityResolver / IdentityRegistrar Implementations
 
-Besides `Authenticator`, there are three identity boundaries. This directory holds only the default resolver; an implementation that reads or writes the database goes under `../rdb/`, the only place where the DAO can be used. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction; `SubjectFinder` reads it in reverse, from an internal user to the linked subjects.
+Besides `Authenticator`, there are two identity boundaries. This directory holds only the default resolver; an implementation that reads or writes the database goes under `../rdb/`, the only place where the DAO can be used. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction.
 
-- `identity` — the substrate default (`passthrough`) that leaves the internal UserID unresolved; wired when no user store is present. It implements the resolver only: with no user store there is nothing to register into or look up.
-- `../rdb/repository/useridentity` — reads (`resolver.go`, and `subject_finder.go` for the reverse lookup `SubjectFinder`) and writes (`registrar.go`) the `user_identities` table (sample; removed together with the user sample, after which DI falls back to `identity`). <!-- sample-api:line -->
+- `identity` — the substrate default (`passthrough`) that leaves the internal UserID unresolved; wired when no user store is present. It implements the resolver only: with no user store there is nothing to register into.
+- `../rdb/repository/useridentity` — reads (`resolver.go`) and writes (`registrar.go`) the `user_identities` table (sample; removed together with the user sample, after which DI falls back to `identity`). <!-- sample-api:line -->
 
-They are wired from different places because their callers differ. The resolver is used by the auth middleware and by the usecase that reports an identity's registration status. Only the server needs either of them, so the resolver is provided by the server-only `core.AuthnModule`; the registrar and the subject finder are used by usecases, so they are provided by `identityModule()` under `InfrastructureModule` and are therefore reachable from every application that builds those usecases. <!-- sample-api:line -->
+They are wired from different places because their callers differ. The resolver is used by the auth middleware and by the usecase that reports an identity's registration status. Only the server needs either of them, so the resolver is provided by the server-only `core.AuthnModule`; the registrar is used by usecases, so it is provided by `identityModule()` under `InfrastructureModule` and is therefore reachable from every application that builds those usecases. <!-- sample-api:line -->
 
 ## Registration to DI
 

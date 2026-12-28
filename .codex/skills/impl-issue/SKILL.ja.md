@@ -392,7 +392,7 @@ DB スロットを所有している worktree では、起動、GET と HEAD、�
 対象エンドポイントに合わせたリクエストを送る。
 
 ```bash
-make serve                                    # API は 8080+N、mock-auth は 2010+N
+make dev-up                                   # API は 8080+N、mock-auth は 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \

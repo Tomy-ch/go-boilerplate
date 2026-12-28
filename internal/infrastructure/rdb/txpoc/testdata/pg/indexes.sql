@@ -8,6 +8,8 @@ CREATE UNIQUE INDEX outbox_ordering_unique_idx ON outbox USING btree (ordering_k
 
 CREATE INDEX outbox_pending_claim_idx ON outbox USING btree (delivery_channel, id) WHERE (status = 'pending'::text);
 
+CREATE INDEX outbox_pending_oldest_idx ON outbox USING btree (delivery_channel, created_at) WHERE (status = 'pending'::text);
+
 CREATE INDEX outbox_published_gc_idx ON outbox USING btree (published_at) WHERE (status = 'published'::text);
 
 CREATE INDEX idempotency_keys_expires_at_idx ON idempotency_keys USING btree (expires_at);

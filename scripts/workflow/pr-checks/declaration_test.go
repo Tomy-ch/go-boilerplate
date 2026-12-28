@@ -41,6 +41,14 @@ func Test_parseDeclarations(t *testing.T) {
 			assert.Equal(t, "every # change matters", decls.checks["c.yaml"].always)
 		})
 
+		t.Run("pathsReason を書いても、起動の条件は変わらない", func(t *testing.T) {
+			t.Parallel()
+			withReason := `{"name": "a", "workflow": "a.yaml", "pathsReason": "理由", "paths": ["**.go"]}`
+			got, err := parseDeclarations(declare(withReason))
+			require.NoError(t, err)
+			assert.Equal(t, mustParse(t, `{"name": "a", "workflow": "a.yaml", "paths": ["**.go"]}`), got)
+		})
+
 		t.Run("値が null のキーは、書いていないのと同じに読む", func(t *testing.T) {
 			t.Parallel()
 			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null, "skipUnfilteredRun": null}`
@@ -190,6 +198,20 @@ func Test_declaredCheck_read(t *testing.T) {
 			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, SkipUnfilteredRun: &blank}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "skipUnfilteredRun")
+		})
+
+		t.Run("理由の無い pathsReason を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, PathsReason: &blank}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "pathsReason")
+		})
+
+		t.Run("paths の無い検査の pathsReason を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, PathsReason: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "pathsReason")
 		})
 
 		t.Run("空の paths と branches を弾く", func(t *testing.T) {

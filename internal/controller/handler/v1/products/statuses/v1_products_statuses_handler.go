@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/controller/handler/v1/products/statuses/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	statusuc "go-boilerplate/internal/usecase/product/status"
 
@@ -15,25 +16,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     statusuc.Usecase
+	uc statusuc.Usecase
 }
 
 // BindHandler は、商品ステータスマスタ一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc statusuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProductStatuses は、商品ステータスマスタの全件をマスタの表示順で返します。表示順の値は応答に含めません。
 func (s *server) GetProductStatuses(
 	ctx context.Context, _ gen.GetProductStatusesRequestObject,
 ) (gen.GetProductStatusesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	list, err := s.uc.ListStatuses(ctx)
 	if err != nil {
 		return nil, err

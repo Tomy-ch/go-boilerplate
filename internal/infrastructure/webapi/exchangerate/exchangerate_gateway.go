@@ -80,9 +80,11 @@ func (g *gateway) GetRate(ctx context.Context, base, quote string) (*boundary.Ra
 
 	var body rateResponse
 	if uerr := json.Unmarshal(resp.Body, &body); uerr != nil {
+		g.client.RecordInvalidResponse(ctx, downstream)
 		return nil, xerrors.Wrap(apperror.ErrUnavailable, "invalid exchangerate response: "+uerr.Error())
 	}
 	if body.Rate.Sign() <= 0 {
+		g.client.RecordInvalidResponse(ctx, downstream)
 		return nil, xerrors.Wrap(apperror.ErrUnavailable, "exchangerate response has non-positive rate")
 	}
 

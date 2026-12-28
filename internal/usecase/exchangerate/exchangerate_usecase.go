@@ -84,7 +84,10 @@ func (u *usecase) Convert(ctx context.Context, in ConvertInput) (*ConvertResult,
 
 	// degrade 方針は docs/spec/usecase/exchangerate.md を参照。
 	if in.DisplayCurrency != nil {
-		refRate, refErr := u.gateway.GetRate(ctx, in.Base, *in.DisplayCurrency)
+		refRate, refErr := rate, error(nil)
+		if *in.DisplayCurrency != in.Quote {
+			refRate, refErr = u.gateway.GetRate(ctx, in.Base, *in.DisplayCurrency)
+		}
 		switch {
 		case refErr != nil:
 			u.logging.Warn(ctx, "reference amount degraded: display rate unavailable", logging.Error(logging.ErrorKey, refErr))
