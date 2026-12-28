@@ -986,7 +986,7 @@ func Test_validateDatabaseConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("データベースのユーザー名が空の場合", func(t *testing.T) {
+		t.Run("データベースのユーザー名が空の場合、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := mockLoader(t)
 			cfg.Database.User = ""
