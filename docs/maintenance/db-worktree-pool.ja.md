@@ -47,8 +47,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 `DB_LOCAL` / `DB_TEST` を起動時に決めるため、`make slot-free db-local-reinit` では、どちらもスロットが
 替わったことに気づけない。`slot-*` とデータベースのターゲットは、`make` を分けて実行する。
 対象は、通常の開発用のターゲットと `db-migrate-ci-down`・`db-migrate-ci-down-%` である。
-`db-migrate-ci-up`・`db-seed-ci` と、直接の `go run ./cmd/` は、渡された名前をそのまま使う。CI は
-自分のデータベースを用意するからである。
+`db-migrate-ci-up`・`db-seed-ci`・`sql-fix-collation-ci` と、直接の `go run ./cmd/` は、渡された名前を
+そのまま使う。CI は自分のデータベースを用意するからである。
 
 知っておくべき帰結: worktree では `make slot-acquire` するまで `make go-test` が落ちる。それが狙いで、
 このガードが無かった頃は共有 `test` データベースに対して黙って走っていた。
@@ -117,11 +117,14 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
   たびに seed が消え、起動中の `make serve` の足元からテーブルが消える）。使い捨てデータベースも他と
   同じく所有者ごとに持ち、名前も `make` の変数ではなく保持中のリースから決まるため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
-  互いに作り直すことは無くなった。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
+  互いに作り直すことは無くなった。生成は、使い捨てデータベースごとに同時に 1 つだけ動く。同じ checkout の 2 つ目は、
+  1 つ目がファイルを書き終えるまで待ち、データベースの名前は全工程を通して 1 度だけ解決する。ロックは、
+  利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されず、保持するプロセスより長くは残らない。
+  生成が動いている間は、そのスロットを解放できず、別の worktree が取ることもできない。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
   して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して
   から lease と `.gobp-db-slot` を削除する。データベースは warm 保持で次に貸す。
-  次の 3 つの場合は 0 以外で終了し、やり直せる。誰がスロットを保持しているか判定できないとき（ロック・
+  次の 4 つの場合は 0 以外で終了し、やり直せる。スキーマ生成がそのスロットを使っているときは、何も変えない。誰がスロットを保持しているか判定できないとき（ロック・
   リース・スロットファイルを読めない、またはリースが無いのに app が動いている）は、コンテナ・リース・
   スロットファイルをそのまま残す。コンテナが止まらないときは、リースとスロットファイルを残すので、
   やり直しは停止から始まる。リースを解放できないか、スロットファイルを
@@ -189,7 +192,7 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 
 | 変数 | 既定 | 意味 |
 | --- | --- | --- |
-| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否） |
+| `GOBP_DB_POOL_DIR` | `~/.cache/gobp-db-pool` | リースレジストリの置き場所（symlink は拒否）。1 つの PostgreSQL が受け付けるレジストリは 1 つで、別のレジストリで記録されていれば slot-acquire は止まる。置き場所を変えるときは、すべてのスロットを解放してから、新しい値を設定して go run ./cmd/ db-slot move-registry を実行する。 |
 | `GOBP_DB_SHARED_PROJECT` | `gobp-shared` | 共有インフラの固定 compose プロジェクト名 |
 | `GOBP_API_POOL_BASE` | `8080` | `API_HOST_PORT` のベース（スロット N = ベース+N） |
 | `GOBP_MOCK_AUTH_POOL_BASE` | `2010` | `MOCK_AUTH_HOST_PORT` のベース |

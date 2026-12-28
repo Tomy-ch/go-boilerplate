@@ -62,6 +62,120 @@ func Test_DirtyError_Error(t *testing.T) {
 	})
 }
 
+func Test_ReadState(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変更が無ければ、HEAD だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, strings.TrimSpace(run(t, dir, "rev-parse", "HEAD")), got.Commit)
+			assert.Empty(t, got.Missing)
+			assert.Empty(t, got.Added)
+		})
+
+		t.Run("ステージの有無によらず、消したファイルを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			require.NoError(t, os.Remove(filepath.Join(dir, "kept.txt")))
+			run(t, dir, "rm", "--quiet", "target.txt")
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"kept.txt", "target.txt"}, got.Missing)
+		})
+
+		t.Run("ステージした改名は、元の名前を無いパス、先の名前を足したパスとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			run(t, dir, "mv", "target.txt", "索引 追加.txt")
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"target.txt"}, got.Missing)
+			assert.Equal(t, []string{"索引 追加.txt"}, got.Added)
+		})
+
+		t.Run("足したパスは、ステージ済みで作業ツリーに在るものだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			write(t, dir, "untracked.txt", "")
+			write(t, dir, "staged.txt", "")
+			write(t, dir, "gone.txt", "")
+			run(t, dir, "add", "staged.txt", "gone.txt")
+			require.NoError(t, os.Remove(filepath.Join(dir, "gone.txt")))
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"staged.txt"}, got.Added)
+		})
+
+		t.Run("同じ名前のフォルダに替わったファイルは、無いパスとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			require.NoError(t, os.Remove(filepath.Join(dir, "target.txt")))
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "target.txt"), 0o750))
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"target.txt"}, got.Missing)
+		})
+
+		t.Run("index から外しただけで、作業ツリーに在るファイルは返さない", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			run(t, dir, "rm", "--quiet", "--cached", "target.txt")
+
+			got, err := ReadState(t.Context(), dir)
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Missing)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("commit が 1 つも無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			run(t, dir, "init", "--quiet")
+
+			_, err := ReadState(t.Context(), dir)
+
+			require.ErrorContains(t, err, "git rev-parse に失敗しました")
+		})
+
+		t.Run("index を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("broken"), 0o600))
+
+			_, err := ReadState(t.Context(), dir)
+
+			require.ErrorContains(t, err, "git diff に失敗しました")
+		})
+	})
+}
+
 func Test_TrackedFiles(t *testing.T) {
 	t.Parallel()
 
@@ -285,6 +399,49 @@ func Test_git(t *testing.T) {
 		t.Run("git の出した理由を誤りに含める", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			_, err := git(t.Context(), newRepository(t), "rev-parse", "--verify", "missing")
 			require.ErrorContains(t, err, "fatal:")
+		})
+	})
+}
+
+func Test_changedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("絞り込みに合うパスだけを、空白や ASCII でない文字も変えずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			write(t, dir, "索引 追加.txt", "")
+			run(t, dir, "add", "-A")
+			require.NoError(t, os.Remove(filepath.Join(dir, "target.txt")))
+
+			got, err := changedPaths(t.Context(), dir, "--cached", "--diff-filter=A")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"索引 追加.txt"}, got)
+		})
+
+		t.Run("違いが無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := changedPaths(t.Context(), newRepository(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリの外では失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := changedPaths(t.Context(), t.TempDir())
+
+			require.Error(t, err)
 		})
 	})
 }

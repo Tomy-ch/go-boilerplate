@@ -4,4 +4,4 @@
 
 |スクリプト|説明|
 |---|---|
-|`repo-setup/`|boilerplate を自分のリポジトリとして初期化する際の git / gh 側の手順。`preflight` は `v0.0.0` タグがあるか、`ci-gate.yaml` が結果を読まずに成功する設定のままか、手元の `develop` / `staging` / `production` が `HEAD` と違うコミットを指していれば中止し、`bootstrap` はタグを作り直して develop / staging / production を用意しデフォルトブランチを移し、`prune-release-notes` は `v0.0.0.md` 以外のリリースノートを削除する。ラベル・ルールセット・ワークフローの有効化は全体の連鎖を持つ `setup-repository.mk` に残る。ここも Go なのは、タグの一括削除やデフォルトブランチの移動が、実物のリポジトリを壊さずには試せないためである。|
+|`repo-setup/`|boilerplate を自分のリポジトリとして初期化する際の git / gh 側の手順。`preflight` は、次のどれかなら中止する: `v0.0.0` タグがある、`ci-gate.yaml` が結果を読まずに成功する設定のまま、merge や rebase の途中、git のコミッターの情報が無い、手元の `develop` / `staging` / `production` が `HEAD` と違うコミットを指しているか作れない、別の worktree が `production` か今いるリリースブランチを使っている、`origin` のほかに remote がある、`gh` の操作の相手が `origin` 以外のリポジトリになる。`bootstrap` は、`origin` の push 先を読んでから同じ確認をもう一度行い、確認に当たるか、push 先を読めないか、push 先が `v0.0.0` か 3 本のブランチのどれかを拒む状態なら、何も変えずに止まる。その後、タグを作り直して develop / staging / production を用意しデフォルトブランチを移し、`prune-release-notes` は `v0.0.0.md` 以外のリリースノートを削除する。ラベル・ルールセット・ワークフローの有効化は全体の連鎖を持つ `setup-repository.mk` に残る。ここも Go なのは、タグの一括削除やデフォルトブランチの移動が、実物のリポジトリを壊さずには試せないためである。|

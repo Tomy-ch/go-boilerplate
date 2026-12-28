@@ -155,22 +155,6 @@ prose survives the sample removal. The concrete trigger lives here instead.
 What moves the boundary there is that project adding or dropping an authorization implementation,
 not a setup step.
 
-### Broker-SDK isolation is checked by running the sample removal
-
-[`internal/infrastructure/queue/sqs/README.md`](../../internal/infrastructure/queue/sqs/README.md)
-states the condition a created repository inherits: `github.com/aws/aws-sdk-go-v2/service/sqs` enters
-`go list -deps ./cmd/` only when wiring that selects the adapter is present. That is a claim about
-the link graph, and it holds however the repository is distributed.
-
-How the upstream *observes* it does not. Here the wiring that selects the adapter belongs to the
-removable sample set, so the condition is checked by running the sample removal and comparing the
-dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` runs.
-
-**This does not transfer.** A project built from the template has no sample set to remove and no
-pre-sample state to compare against. The condition survives; the removal was only how the upstream
-happened to watch it. Do not read the check as evidence that the invariant is about removal — it is
-about which wiring pulls the SDK in.
-
 ## Arguments that rest on there being no adopter yet
 
 The remaining deviations share one shape: the upstream stops somewhere, and the reason it stops

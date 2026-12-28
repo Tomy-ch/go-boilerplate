@@ -199,9 +199,10 @@ docker compose -p gobp-shared exec garage /garage -c /etc/garage.toml meta snaps
 
 The dev target of `api_server` runs `CMD ["air", "-c", ".air.toml"]`. [`.air.toml`](../../.air.toml)
 watches `.go` changes under `internal` / `cmd` / `pkg`, runs `go build` (`-gcflags='all=-N -l'`
-to keep debug info) → produces `tmp/main` → launches `serve` under **delve**
+to keep debug info) → produces `tmp/air/main` → launches `serve` under **delve**
 (`dlv --listen=:2345 --headless … exec --continue`). Saving a source file auto-rebuilds and
-restarts, and you can attach an IDE remote debugger to the published dlv port (`2345+N`).
+restarts, and you can attach an IDE remote debugger to the published dlv port (`2345+N`). Stopping the
+container deletes `tmp/air/`; everything else under `tmp/` stays.
 
 air keeps the container alive when the app inside it dies, so a container that exists says nothing
 about whether the API is up. That is what the `api_server` healthcheck is for: `make serve` waits on

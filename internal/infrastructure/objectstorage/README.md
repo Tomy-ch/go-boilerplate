@@ -63,7 +63,7 @@ own; failures surface through the normalized error.
 
 This adapter **is** in the default DI graph, so `aws-sdk-go-v2/service/s3` and the SDK core are
 linked into the shipped binary. [`queue/sqs`](../queue/sqs/README.md) is wired only from the
-removable sample set, so `service/sqs` leaves the binary once the sample is removed
+removable sample set, so nothing selects it once the sample is removed
 ([ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md)).
 
 The asymmetry is intentional: a worker has no broker until one is chosen, whereas the

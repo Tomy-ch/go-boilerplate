@@ -257,8 +257,10 @@ output:
       type: string / uuid.UUID
     - name: StatusID / StatusCode / StatusName   # 購入ステータスマスタで解決済み
       type: uuid.UUID / int / string
-    - name: SubtotalAmount / TaxAmount / ShippingFee / TotalAmount
+    - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int64                   # USD セント整数
+    - name: AppliedCoupon
+      type: "*AppliedCouponView"    # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailItemView"   # { ProductID, ProductName(products JOIN の現在名), Quantity, UnitPrice(価格スケール decimal) }
     - name: OrderedAt
@@ -292,7 +294,7 @@ workflow:
 配置判断は ADR-0032 (lightweight-cqrs) + `docs/rules.md` § Repository / QueryService Rules で既に固定化されているため**新規 ADR は発行しない**。
 所有権は QS の `WHERE p.user_id = @user_id` で担保し、パスに他者識別子を持たないため所有権チェックは不要。書き込みを伴わないため tx は不要。
 
-ユースケースは `internal/usecase/purchase/purchase_usecase.go`（tx / outbox を持つ書き込み中心の集約）ではなく、
+ユースケースは `internal/usecase/purchase`（tx / outbox を持つ書き込み中心のパッケージ）ではなく、
 読み取り専用の別パッケージ `internal/usecase/purchase/summary` に置く（`product/ranking` と同じ集計 read の形。
 `purchase.PurchaseSummaryView` は一覧要素の DTO 名として既に使われており、集計 DTO と名前空間が衝突する点も理由）。
 
@@ -368,7 +370,7 @@ input:
   struct: CancelPurchaseParams
   fields:
     - name: PurchaseCode         # キャンセル対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -432,7 +434,7 @@ input:
   struct: PayPurchaseParams
   fields:
     - name: PurchaseCode         # 支払い対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
     - name: UserID               # 認証済みの内部ユーザー ID（所有権検証）
       type: uuid.UUID
 
@@ -497,7 +499,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 発送対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: ShipPurchaseView
@@ -562,7 +564,7 @@ input:
     - name: authn                # 認証主体（認可の判定材料。usecase は role を検査せず Authorizer へ委譲）
       type: "*auth.Authn"
     - name: purchaseCode         # 配達完了対象の購入コード（公開識別子）
-      type: uuid.UUID
+      type: string
 
 output:
   struct: DeliverPurchaseView
@@ -628,7 +630,7 @@ output:
   fields:
     - name: Groups
       type: "[]DispatchGroupView"   # { UserID uuid.UUID; Purchases []ShippablePurchaseView }
-      # ShippablePurchaseView = { ID uuid.UUID; Code string; TotalAmount int(USD セント); OrderedAt time.Time }
+      # ShippablePurchaseView = { Code string; TotalAmount int(USD セント); OrderedAt time.Time }
 
 dependencies:
   - authz.Authorizer               # ActionPurchaseListShippable / 所有者なしリソース（admin のみ）
@@ -695,7 +697,8 @@ invariants:
   - 値引きが 0 になる確定は拒む。クーポンを消費して何も引かれない状態を作らないため
   - 課税の基礎は値引き後の額（docs/spec/domain/purchase.md の Cross-field Invariants）
 errors:
-  - 失効済み / 利用開始日時より前 / 使用済み / 保有していない（存在しない場合を含む）/ 値引きが 0:
+  - |
+    失効済み / 利用開始日時より前 / 使用済み / 保有していない（存在しない場合を含む）/ 値引きが 0:
       422 + `details: ["couponId"]`。次にすべきことがどれも同じ（別のクーポンを選ぶか外す）ため
       呼び出し側からは区別しない。存在の有無を漏らさない狙いも兼ねる。
       最低購入金額に満たない場合は Coupon.DiscountFor が 0 を返すため「値引きが 0」へ収束する

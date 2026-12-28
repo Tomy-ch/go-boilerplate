@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -30,8 +31,7 @@ func newDBSlotCommand() *cobra.Command {
 		Short: "worktree 並列開発用の DB スロットプールを操作します（acquire/release/stop/heartbeat/status）。",
 	}
 	cmd.AddCommand(
-		newDBSlotSubCommand("acquire", "空きスロットをリースし共有 DB に自 worktree の DB を用意します。",
-			func(ctx context.Context, p *dbslot.Pool) error { return p.Acquire(ctx) }),
+		newDBSlotAcquireCommand(),
 		newDBSlotReleaseCommand(),
 		newDBSlotStopCommand(),
 		newDBSlotSubCommand("heartbeat", "保持中スロットの heartbeat を更新します。",
@@ -42,8 +42,24 @@ func newDBSlotCommand() *cobra.Command {
 			os.Stdout, func(ctx context.Context, r *dbslot.Resolver) error { return r.PrintEnv(ctx) }),
 		newDBSlotRequireOwnerCommand(),
 		newDBSlotInfraFlagCommand(),
+		newDBSlotWithSchemaGenCommand(),
+		newDBSlotRequireSchemaGenCommand(),
+		newDBSlotSubCommand("move-registry", "共有 DB が受け付けるリースレジストリを、この checkout のものに替えます。",
+			func(ctx context.Context, p *dbslot.Pool) error { return p.MoveRegistry(ctx) }),
 	)
 	return cmd
+}
+
+func newDBSlotAcquireCommand() *cobra.Command {
+	return newDBSlotSubCommand("acquire", "空きスロットをリースし共有 DB に自 worktree の DB を用意します。",
+		func(ctx context.Context, p *dbslot.Pool) error {
+			gen, err := newSlotSchemaGen(ctx)
+			if err != nil {
+				return err
+			}
+
+			return gen.SwitchSlot(ctx, p.Acquire)
+		})
 }
 
 func newDBSlotReleaseCommand() *cobra.Command {
@@ -118,6 +134,38 @@ func newDBSlotInfraFlagCommand() *cobra.Command {
 	}
 }
 
+func newDBSlotWithSchemaGenCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "with-schema-gen -- <command> [args...]",
+		Short: "この checkout の生成用データベースを排他したまま、コマンドを実行します。",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			gen, err := newSlotSchemaGen(c.Context())
+			if err != nil {
+				return err
+			}
+
+			return gen.Run(c.Context(), args)
+		},
+	}
+}
+
+func newDBSlotRequireSchemaGenCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "require-schema-gen",
+		Short: "with-schema-gen の中で動いていることを検証します。",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			gen, err := newSlotSchemaGen(c.Context())
+			if err != nil {
+				return err
+			}
+
+			return gen.RequireLock(os.Getenv(dbslot.SchemaGenDBEnv), os.Getenv(dbslot.SchemaGenLockEnv))
+		},
+	}
+}
+
 // newDBSlotStatusCommand は、スロットの占有状況に続けて自 checkout の解決済みの値を表示します。
 func newDBSlotStatusCommand() *cobra.Command {
 	return &cobra.Command{
@@ -182,7 +230,36 @@ func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 		return nil, err
 	}
 
-	return dbslot.NewPool(newSlotRegistry(ctx, root), newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+	locks, err := newSlotSchemaGenLocks()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewPool(newSlotRegistry(ctx, root), locks, newSlotAdmin(), dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+}
+
+func newSlotSchemaGen(ctx context.Context) (*dbslot.SchemaGen, error) {
+	resolver, err := newSlotResolver(ctx, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := newSlotSchemaGenLocks()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewSchemaGen(resolver, locks, nil, os.Stderr), nil
+}
+
+// newSlotSchemaGenLocks は、生成用データベースのロックを、利用者ごとに 1 つの場所へ配線して生成します。
+// GOBP_DB_POOL_DIR を見ないのは、台帳を分けた checkout どうしも、同じデータベースを使うためです。
+func newSlotSchemaGenLocks() (*dbslot.SchemaGenLocks, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewSchemaGenLocks(filepath.Join(home, ".cache", "gobp-schema-gen")), nil
 }
 
 func newSlotInfraGuard(ctx context.Context) (*dbslot.InfraGuard, error) {
@@ -246,6 +323,8 @@ func slotConfig(root string) (dbslot.Config, error) {
 		DlvBase:       envInt("GOBP_DLV_POOL_BASE", defaultPoolDlvBasePort),
 		PprofBase:     envInt("GOBP_PPROF_POOL_BASE", defaultPoolPprofBasePort),
 		APPEnv:        os.Getenv("APP_ENV"),
+
+		DefaultRegistries: defaultPoolDirs(),
 	}
 
 	base, err := dbslot.LoadRealtimeBase()
@@ -262,12 +341,20 @@ func poolDir() string {
 	if v := os.Getenv("GOBP_DB_POOL_DIR"); v != "" {
 		return v
 	}
-	cache := os.Getenv("XDG_CACHE_HOME")
-	if cache == "" {
-		home, _ := os.UserHomeDir()
-		cache = home + "/.cache"
+
+	return defaultPoolDirs()[0]
+}
+
+// defaultPoolDirs は、GOBP_DB_POOL_DIR を設定しないときの置き場所を、いまの環境で使うものから順に返します。
+// XDG_CACHE_HOME の有無は端末ごとに違い得るので、使わない側も返します。
+func defaultPoolDirs() []string {
+	home, _ := os.UserHomeDir()
+	fallback := home + "/.cache/gobp-db-pool"
+	if cache := os.Getenv("XDG_CACHE_HOME"); cache != "" {
+		return []string{cache + "/gobp-db-pool", fallback}
 	}
-	return cache + "/gobp-db-pool"
+
+	return []string{fallback}
 }
 
 func envStr(key, def string) string {

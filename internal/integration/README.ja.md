@@ -4,7 +4,7 @@
 
 ユニットテストでは拾いきれない、Echo サーバを立ち上げて **実際の HTTP 通信経路** を通した検証を行います。
 
-このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 2 つです。1 つ目は認証境界で、
+このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。意図的な例外は 3 つです。1 つ目は認証境界で、
 `jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を動かします。
 JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は
 [`docs/design/auth.md`](../../docs/design/auth.ja.md) を参照してください。
@@ -12,6 +12,15 @@ JWKS 解決を手組み mock で置くと provider と黙って乖離するた�
 2 つ目の例外は realtime の stream のテストです。開いている接続が閉じるかどうかは、配信と失効のユースケースを
 一緒に動かさないと現れないため、保存先だけを差し替えて実物のユースケースを動かします。HTTP の接続について
 検証するのであれば、worker の配信から始めてもかまいません。
+
+3 つ目は、`v1_signins_test.go` にあるサインインの続きのテストです。続きが 1 回しか使えないことは、複数のリクエストを
+通さないと現れないため、provider と保存先だけを差し替えて、実物のサインインのユースケースを動かします。
+
+<!-- sample-api:begin -->
+購入のテストの 1 つも、下の「Usecase は mock する」から外れます。checkout が飲み込んだ失敗が外部 HTTP の計測に届くかどうかは、
+一緒に動かさないと現れないため、購入のユースケースはモックのまま、実物の checkout のユースケースと為替の gateway を、
+手元の HTTP サーバに向けて動かします。
+<!-- sample-api:end -->
 
 ## テスト戦略
 
@@ -68,7 +77,7 @@ flowchart TB
 
 ## なぜ Usecase を mock するのか
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は、realtime の stream のテストと、サインインの続きのテストです。このファイルの冒頭の説明を参照してください。
 
 理由は **レイヤ境界を守るため**です。
 
@@ -345,7 +354,7 @@ integration テストではいずれも使用しません。文書化された�
 
 ### 2 Usecase は mock する
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は、realtime の stream のテストと、サインインの続きのテストです。このファイルの冒頭の説明を参照してください。
 
 理由: `integration = HTTP boundary test` であるためです。
 

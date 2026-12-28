@@ -25,6 +25,10 @@ type Client interface {
 	// budget 枯渇 / ctx cancel）は (nil, apperror) を返します。
 	// 呼び出し側の分岐は raw status ではなく返り値の apperror sentinel で行います。
 	Do(ctx context.Context, req *Request) (*Response, error)
+
+	// RecordInvalidResponse は、Do がエラーなしで返した応答の本文を、呼び出し側が使えなかったことを計上します。
+	// downstream には、その Do に渡した req の宛先を渡します。1 回の Do につき多くて 1 回呼びます。
+	RecordInvalidResponse(ctx context.Context, downstream Downstream)
 }
 
 // Downstream は、breaker / metrics / profile / budget の共通キー（論理依存名）です。

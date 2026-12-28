@@ -9,7 +9,7 @@ import (
 )
 
 // bodyLimitPrePriority は、body limit ミドルウェアの Pre 適用順序です。
-// OpenAPI validator（Use=6）が requestBody を読む前に適用する必要があります。
+// OpenAPI validator が requestBody を読む前に適用する必要があります。
 const bodyLimitPrePriority = 3
 
 // BodyLimitModule は、リクエストボディ上限のミドルウェアを提供する fx モジュールを返します。

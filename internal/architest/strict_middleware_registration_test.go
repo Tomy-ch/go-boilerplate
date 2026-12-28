@@ -2,15 +2,11 @@ package architest
 
 import (
 	"fmt"
-	"io/fs"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,24 +82,8 @@ func TestStrictMiddlewareRegistration(t *testing.T) {
 
 	root := handlerRoot(t)
 	packages := map[string]*strictPackage{}
-	err := filepath.WalkDir(root, func(file string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
-			return nil
-		}
-		src, readErr := pkgfs.OS{}.ReadFile(file)
-		if readErr != nil {
-			return readErr
-		}
-		rel, relErr := filepath.Rel(root, file)
-		if relErr != nil {
-			return relErr
-		}
-		addStrictSource(packages, filepath.ToSlash(rel), string(src))
-
-		return nil
+	err := walkFiles(root, isScannableGoFile, func(file string, content []byte) {
+		addStrictSource(packages, repoRelative(root, file), string(content))
 	})
 	require.NoError(t, err)
 

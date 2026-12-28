@@ -116,6 +116,27 @@ func Test_describeUndeclared(t *testing.T) {
 	})
 }
 
+func Test_describeRenumbered(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元のパスと、新しい名前を並べる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "\n詰め直し: 1 ファイル\n  - m/3_a.sql -> 2_a.sql\n",
+				describeRenumbered("詰め直し", []renumbering{{From: "m/3_a.sql", To: "m/2_a.sql"}}))
+		})
+
+		t.Run("無ければ、何も出さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, describeRenumbered("詰め直し", nil))
+		})
+	})
+}
+
 func Test_describeDryRunEnd(t *testing.T) {
 	t.Parallel()
 

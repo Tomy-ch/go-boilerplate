@@ -143,8 +143,17 @@ func (d *discoveryResolver) fetch(ctx context.Context) (string, error) {
 		return "", err
 	}
 
+	jwksURI, err := d.jwksURIFrom(resp.Body)
+	if err != nil {
+		d.client.RecordInvalidResponse(ctx, jwksDownstream)
+		return "", err
+	}
+	return jwksURI, nil
+}
+
+func (d *discoveryResolver) jwksURIFrom(body []byte) (string, error) {
 	var doc openidConfiguration
-	if err := json.Unmarshal(resp.Body, &doc); err != nil {
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return "", errDiscoveryMalformed
 	}
 

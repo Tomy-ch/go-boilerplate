@@ -4,7 +4,7 @@ This directory is a place to organize **integration tests**.
 
 It starts an Echo server and verifies through the **actual HTTP communication path**, which cannot be fully covered by unit tests.
 
-These tests target the **HTTP boundary**: no DB, no SQL, no Repository. There are two deliberate
+These tests target the **HTTP boundary**: no DB, no SQL, no Repository. There are three deliberate
 exceptions. The first is the authentication boundary — `jwt_auth_test.go` and `jwks_rotation_test.go`
 drive the real `internal/infrastructure/auth/jwt` implementation, because a hand-rolled mock of JWKS
 resolution would drift in silence. See [`docs/design/auth.md`](../../docs/design/auth.md).
@@ -12,6 +12,17 @@ resolution would drift in silence. See [`docs/design/auth.md`](../../docs/design
 The realtime stream tests are the second exception: they run the real delivery and revocation usecases
 over substituted stores, because whether an open connection closes shows only when these run together.
 Such a test may start from a worker delivery, as long as it asserts on the HTTP connection.
+
+The third is the sign-in continuation test in `v1_signins_test.go`: it runs the real sign-in usecase
+over a substituted provider and store, because whether a continuation works only once shows only
+across several requests.
+
+<!-- sample-api:begin -->
+One purchase test also departs from *Mock Usecase* below: it runs the real checkout usecase and
+exchange-rate gateway against a local HTTP server, while the purchase usecase stays mocked, because
+whether a failure that checkout absorbs still reaches the outbound HTTP metrics shows only when these
+run together.
+<!-- sample-api:end -->
 
 ## Test Strategy
 
@@ -68,7 +79,7 @@ This policy provides the following benefits.
 
 ## Why Usecase is mocked
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The realtime stream tests and the sign-in continuation test are the exceptions — see the notes at the top of this file.
 
 The reason is **to preserve layer boundaries**.
 
@@ -353,7 +364,7 @@ two documented exceptions — see the notes at the top of this file.
 
 ### 2 Mock Usecase
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The realtime stream tests and the sign-in continuation test are the exceptions — see the notes at the top of this file.
 
 Reason: because `integration = HTTP boundary test`.
 
