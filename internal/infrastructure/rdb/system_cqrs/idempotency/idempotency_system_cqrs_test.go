@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,6 +73,24 @@ func newObservedStore(t *testing.T, edits ...func(*config.Loader)) *observedStor
 	o.store = &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}
 	o.txm = driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	return o
+}
+
+// newStoreWithoutTables は、表が 1 つも無い専用スキーマにつながる store を作ります。
+func newStoreWithoutTables(t *testing.T) *store {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	return &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+}
+
+// requireUndefinedTable は、表が無いという PostgreSQL のエラー（42P01）が、内部エラーに分類されていることを確かめます。
+func requireUndefinedTable(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorIs(t, err, apperror.ErrInternal)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42P01", pgErr.Code)
 }
 
 func newClaimParams(scope string, fingerprint []byte) idempotencybndry.ClaimParams {
@@ -367,6 +386,36 @@ func Test_store_Claim(t *testing.T) {
 			require.Error(t, err)
 			require.ErrorIs(t, claimErr, apperror.ErrCanceled)
 			assert.False(t, claimed)
+		})
+
+		t.Run("主キーの違反は、既存キーにせず、競合として返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			db := testkit.NewIsolatedSchema(t, "idempotency_keys").
+				Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+			isolated := &store{tracer: lt, db: db}
+			_, err := db.Exec(ctx, "ALTER TABLE idempotency_keys ALTER COLUMN id SET DEFAULT '00000000-0000-4000-8000-000000000001'")
+			require.NoError(t, err)
+			claimed, err := isolated.Claim(ctx, newClaimParams("test-scope-claim-first-id", newFingerprint(0xD1)))
+			require.NoError(t, err)
+			require.True(t, claimed)
+
+			claimed, err = isolated.Claim(ctx, newClaimParams("test-scope-claim-same-id", newFingerprint(0xD2)))
+			assert.False(t, claimed)
+			var pgErr *pgconn.PgError
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "23505", pgErr.Code)
+			assert.Equal(t, "idempotency_keys_id_primary", pgErr.ConstraintName)
+		})
+
+		t.Run("DB のエラーは、既存キーにせず、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			claimed, err := newStoreWithoutTables(t).Claim(t.Context(), newClaimParams("test-scope-claim-undefined-table", newFingerprint(0xD3)))
+			assert.False(t, claimed)
+			requireUndefinedTable(t, err)
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
@@ -786,6 +835,14 @@ func Test_store_Get(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("DB のエラーは、存在しない扱いにせず、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			rec, err := newStoreWithoutTables(t).Get(t.Context(), "test-scope-get-undefined-table", "key-1")
+			assert.Nil(t, rec)
+			requireUndefinedTable(t, err)
+		})
+
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -932,6 +989,14 @@ func Test_store_Complete(t *testing.T) {
 				})
 				require.ErrorIs(t, err, apperror.ErrInternal)
 			})
+		})
+
+		t.Run("DB のエラーは、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			requireUndefinedTable(t, newStoreWithoutTables(t).Complete(t.Context(), idempotencybndry.CompleteParams{
+				Scope: "test-scope-complete-undefined-table", Key: "key-1", ResponseStatus: 201, ResponsePayload: []byte("{}"),
+			}))
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
