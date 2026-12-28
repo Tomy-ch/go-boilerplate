@@ -163,7 +163,8 @@ the revocation records, once immediately and once more after 90 seconds; the lat
 after startup. It closes each connection whose ticket was issued at or before the recorded cutoff,
 attempting to send `STOP`. If a read fails, the instance retries the check without closing connections
 solely because their revocation status is unknown. Until a check completes, a connection revoked in
-that period can stay open.
+that period can stay open. A notification lost for any other reason, or after the later check, leaves
+the connection open until its maximum lifetime.
 
 ### 2.6 Degraded operation
 
