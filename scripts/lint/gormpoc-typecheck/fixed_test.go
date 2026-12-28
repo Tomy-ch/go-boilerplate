@@ -19,7 +19,7 @@ import (
 )
 var _ *gorm.DB
 var _ pgx.Tx
-const one, none, wrong = "SELECT $1", "SELECT 1", "SELECT ?"
+const one, none, wrong, empty = "SELECT $1", "SELECT 1", "SELECT ?", " "
 func pair() (string, int) { return one, 1 }
 func use(...any) {}
 func both(ctx context.Context, d driver.DatabaseDriver) (context.Context, driver.DatabaseDriver) { return ctx, d }
@@ -66,7 +66,7 @@ func Test_fixedText(t *testing.T) {
 
 		t.Run("書けない文字がある", func(t *testing.T) {
 			t.Parallel()
-			for _, sql := range []string{"a = ?", "a @> $1", "SELECT 1 -- a", "SELECT /* a */ 1", "SELECT $$a$$", `SELECT E'\''`} {
+			for _, sql := range []string{"a = ?", "a @> $1", "SELECT 1 -- a", "SELECT /* a */ 1", "SELECT $$a$$", "SELECT 1; SELECT 2", `SELECT E'\''`} {
 				assert.Contains(t, fixedText(sql, 0), "書けない文字", sql)
 			}
 		})
@@ -78,7 +78,7 @@ func Test_fixedText(t *testing.T) {
 			}
 		})
 
-		t.Run("番号を読めない", func(t *testing.T) {
+		t.Run("引用符が閉じていない", func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, fixedText("SELECT 'a", 0), "閉じていない")
 		})
@@ -104,7 +104,7 @@ func Test_placeholders(t *testing.T) {
 
 		t.Run("番号でない $ と、閉じない引用符は読めない", func(t *testing.T) {
 			t.Parallel()
-			for _, sql := range []string{"$tag$ $1 $tag$", "a$1", "$1$2", "$", `"a`, "$99999999999999999999"} {
+			for _, sql := range []string{"$tag$ $1 $tag$", "a$1", "$1$2", "$1AND", "$", `"a`, "$99999999999999999999"} {
 				_, ok := placeholders(sql)
 				assert.False(t, ok, sql)
 			}
@@ -167,7 +167,7 @@ func Test_receiver(t *testing.T) {
 func Test_checker_fixedSQL(t *testing.T) {
 	t.Parallel()
 
-	const dest, gorm = "&x の形の 1 つの変数", ruleGorm + ": "
+	const dest, gorm = "1 つの変数で受け取っていない", ruleGorm + ": "
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -191,6 +191,7 @@ func Test_checker_fixedSQL(t *testing.T) {
 
 		t.Run("名前を付けていない", finds("_ = driver.Gorm(ctx, d).Exec(none).Error", ruleName+": "))
 		t.Run("受け取る変数がポインタの値", finds("p := &x\n_ = g.Raw(none).Scan(p).Error", dest))
+		t.Run("受け取る変数が interface", finds("_ = g.Raw(none).Take(&v).Error", "interface でない"))
 		t.Run("Take に条件を渡す", finds("_ = g.Raw(none).Take(&x, 1).Error", dest))
 		t.Run("Raw の前に別のメソッドがある", finds("_ = g.Debug().Raw(none).Scan(&x).Error", gorm))
 		t.Run("Raw が無い", finds("_ = g.Scan(&x).Error", gorm))
@@ -213,6 +214,7 @@ func Test_checker_fixedStatement(t *testing.T) {
 		t.Run("SQL が関数の中の定数", finds("const s = none\n_ = g.Exec(s).Error", constant))
 		t.Run("SQL と引数を関数から渡す", finds("_ = g.Exec(pair()).Error", constant))
 		t.Run("引数の一覧を展開する", finds("_ = g.Exec(one, xs...).Error", "一覧の展開"))
+		t.Run("SQL が空", finds("_ = g.Raw(empty).Scan(&x).Error", "空で"))
 		t.Run("引数の数が合わない", finds("_ = g.Exec(one).Error", "引数の数 0"))
 		t.Run("書けない文字がある", finds("_ = g.Exec(wrong).Error", "書けない文字"))
 		t.Run("引数の型が分からない", finds("_ = g.Exec(one, v).Error", "interface"))
@@ -236,6 +238,8 @@ func Test_checker_fixedResult(t *testing.T) {
 
 		t.Run("変数の Error を読まない", finds("r := g.Exec(none)\nuse(r.RowsAffected)", unread))
 		t.Run("今ある変数に入れる", finds("var r *gorm.DB\nr = g.Exec(none)\n_ = r", unread))
+		t.Run("変数の Error に代入する", finds("r := g.Exec(none)\nr.Error = nil", "Error に代入"))
+		t.Run("その場の Error に代入する", finds("g.Exec(none).Error = nil", "Error に代入"))
 		t.Run("変数をほかへ渡す", finds("r := g.Exec(none)\nuse(r.Error, r)", other))
 		t.Run("変数から続けて操作する", finds("r := g.Exec(none)\nuse(r.Error, r.Statement)", ruleGorm+": "))
 	})

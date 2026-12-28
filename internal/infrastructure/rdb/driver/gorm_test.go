@@ -99,17 +99,23 @@ func TestGorm(t *testing.T) {
 			assert.Equal(t, []string{"a", "c"}, got)
 		})
 
-		t.Run("= ANY($1) に空の一覧か nil を渡すと、0 行になり、Scan は受け取る変数を変えない", func(t *testing.T) {
+		requireNoMatch := func(t *testing.T, ids []int64) {
+			t.Helper()
+
+			got := int64(7)
+			res := Gorm(context.Background(), db).Raw("SELECT 1::bigint WHERE 1 = ANY($1::bigint[])", ids).Scan(&got)
+
+			require.NoError(t, res.Error)
+			assert.Zero(t, res.RowsAffected)
+			assert.Equal(t, int64(7), got)
+		}
+		t.Run("= ANY($1) に空の一覧を渡すと、0 行になり、Scan は受け取る変数を変えない", func(t *testing.T) {
 			t.Parallel()
-
-			for _, ids := range [][]int64{{}, nil} {
-				got := int64(7)
-				res := Gorm(context.Background(), db).Raw("SELECT 1::bigint WHERE 1 = ANY($1::bigint[])", ids).Scan(&got)
-
-				require.NoError(t, res.Error)
-				assert.Zero(t, res.RowsAffected)
-				assert.Equal(t, int64(7), got)
-			}
+			requireNoMatch(t, []int64{})
+		})
+		t.Run("= ANY($1) に nil を渡すと、0 行になり、Scan は受け取る変数を変えない", func(t *testing.T) {
+			t.Parallel()
+			requireNoMatch(t, nil)
 		})
 
 		t.Run("同じ番号を何度使っても引数は 1 つで、nil は NULL になる", func(t *testing.T) {

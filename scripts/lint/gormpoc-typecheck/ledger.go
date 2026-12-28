@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"go/ast"
+	"go/types"
 	"io"
 	"io/fs"
 	"os"
@@ -136,7 +137,8 @@ func (u *unit) tests() []string {
 			continue
 		}
 		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") &&
+				len(fn.Type.Params.List) == 1 && types.ExprString(fn.Type.Params.List[0].Type) == "*testing.T" {
 				out = append(out, fn.Name.Name)
 			}
 		}

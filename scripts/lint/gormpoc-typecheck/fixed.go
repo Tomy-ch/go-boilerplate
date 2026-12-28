@@ -32,14 +32,17 @@ type fixedUse struct {
 
 // fixedText は、固定の SQL として送れない理由を返します。送れるなら空です。args は、渡す引数の数です。
 func fixedText(sql string, args int) string {
-	for _, part := range []string{"?", "@", "--", "/*", "$$", `\`} {
+	if strings.TrimSpace(sql) == "" {
+		return "固定の SQL が空で、GORM が別の SQL を作る"
+	}
+	for _, part := range []string{"?", "@", ";", "--", "/*", "$$", `\`} {
 		if strings.Contains(sql, part) {
 			return "固定の SQL に書けない文字がある: " + part
 		}
 	}
 	used, ok := placeholders(sql)
 	if !ok {
-		return "固定の SQL の引用符が閉じていないか、$ の後が番号でない"
+		return "固定の SQL の引用符が閉じていないか、$ の番号の前後に区切りが無い"
 	}
 	want := make([]int, args)
 	for i := range want {
@@ -67,7 +70,8 @@ func placeholders(sql string) ([]int, bool) {
 			digits := sql[i+1:]
 			digits = digits[:len(digits)-len(strings.TrimLeft(digits, "0123456789"))]
 			n, err := strconv.Atoi(digits)
-			if err != nil || isPlainName(string(before)) {
+			after := sql[i+1+len(digits):]
+			if err != nil || isPlainName(string(before)) || after != "" && isPlainName(after[:1]) {
 				return nil, false
 			}
 			used = append(used, n)
@@ -93,7 +97,8 @@ func (u *unit) fixedArg(e ast.Expr) string {
 	}
 	methods := types.NewMethodSet(types.NewPointer(inner))
 	for _, name := range rewriters {
-		if methods.Lookup(nil, name) != nil {
+		m := methods.Lookup(nil, name)
+		if m != nil && (strings.Contains(m.Type().String(), gormPath) || strings.Contains(m.Type().String(), pgxPath)) {
 			return "引数の型が、送る SQL を変えるメソッドを持つ: " + name
 		}
 	}
@@ -128,8 +133,9 @@ func (c *checker) fixedSQL(call *ast.CallExpr) bool {
 		c.report(root.Args[0].Pos(), ruleName, "driver.Gorm に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
 	}
 	if statement != call {
-		if to, ok := ast.Unparen(call.Args[0]).(*ast.UnaryExpr); !ok || to.Op != token.AND || len(call.Args) != 1 {
-			c.report(call.Args[0].Pos(), ruleFixed, "固定の SQL の結果を、&x の形の 1 つの変数で受け取っていない")
+		if to, ok := ast.Unparen(call.Args[0]).(*ast.UnaryExpr); !ok || to.Op != token.AND || len(call.Args) != 1 ||
+			types.IsInterface(c.typeOf(to.X)) {
+			c.report(call.Args[0].Pos(), ruleFixed, "固定の SQL の結果を、&x の形の、interface でない 1 つの変数で受け取っていない")
 		}
 		c.walkAll(call.Args)
 	}
@@ -167,8 +173,14 @@ func (c *checker) fixedStatement(call *ast.CallExpr) string {
 	return sql.Name()
 }
 
-// fixedResult は、s が固定の SQL の結果を新しい変数に入れる文かを返し、その変数を覚えます。
+// fixedResult は、s が固定の SQL の結果を新しい変数に入れる文かを返し、その変数を覚えます。結果の項目に代入する文は違反にします。
 func (c *checker) fixedResult(s *ast.AssignStmt) bool {
+	for _, l := range s.Lhs {
+		if field, ok := ast.Unparen(l).(*ast.SelectorExpr); ok && c.readsFixed(field) {
+			c.report(l.Pos(), ruleFixed, "固定の SQL の結果の "+field.Sel.Name+" に代入している")
+			return true
+		}
+	}
 	if s.Tok != token.DEFINE || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
 		return false
 	}

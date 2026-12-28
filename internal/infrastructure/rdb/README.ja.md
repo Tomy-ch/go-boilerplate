@@ -175,11 +175,13 @@ const countByScopeSQL = `SELECT count(*) FROM idempotency_keys WHERE scope = ANY
 err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db).Raw(countByScopeSQL, scopes).Scan(&n).Error
 ```
 
-- `Error` をその場で読むか、結果を新しい変数に入れて、その `Error` と `RowsAffected` だけを読む。
+- `Error` をその場で読むか、結果を `:=` で新しい変数に入れて、その `Error` と `RowsAffected` だけを読む。
 - `Scan` は、行が無くてもエラーを返さず、受け取る変数も変えない。区別が要るときは `RowsAffected` を見る。`Take` は
   `gorm.ErrRecordNotFound` を返すが、`LIMIT 1` は足さない。2 行以上になり得る文では、SQL の中で絞る。
-- SQL は、パッケージの文字列の定数にして、名前で渡す。引数の番号は `$1` から付け、同じ番号を何度使ってもよい。`?`・`@`・コメント・
-  `$$`・バックスラッシュは書けない。
+- `Take` で列を 1 つだけ受け取るときは、`int64` や `string` などの組み込みの型か構造体で受け、自分の型へは後で変換する。
+  `type ID int64` のような型では、GORM が行を読めずに失敗する。
+- SQL は、パッケージの文字列の定数にして、名前で渡す。引数の番号は `$1` から付け、同じ番号を何度使ってもよい。`?`・`@`・`;`・`--`・`/*`・
+  `$$`・バックスラッシュは、文字列の中でも書けない。要る値は引数で渡す。
 - 引数は `args...` で展開せず、1 つずつ渡す。型が interface のものと、GORM・pgx の型は渡せない。一覧は `= ANY($1)` のように 1 つの引数で渡す。
 - 文ごとに、コードの隣の `fixed_sql.yaml` に 1 行書く。台帳とコードが合わないとき、どこかの 2 つの行の名前が同じとき、試験が同じパッケージに
   無いときは、検査が失敗する。試験がその文を実行するかまでは見ないので、実際の DB で実行し、結果を確かめる試験を書く。試験のファイルの
@@ -388,9 +390,9 @@ PostgreSQL 固有エラーは`pgerror`でアプリケーション共通エラー
 
 ### 5. SQL 型安全
 
-SQL 実行はすべて`sqlc`を通して行います。
+GORM へ移したデータアクセスは、DAO か、台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。それ以外の SQL は、すべて `sqlc` を通して実行します。
 
-例外: `sqlc` で表現できない PostgreSQL のセッション設定コマンド（例: 行ロッククエリ前に発行する `SET LOCAL lock_timeout`）は直接 `Exec` で実行してよい。これらは `system_cqrs` に限定し、エラーは引き続き `pgerror.NormalizeError` を経由させます。
+`system_cqrs` を移すまでの例外: `sqlc` で表現できない PostgreSQL のセッション設定コマンド（例: 行ロッククエリ前に発行する `SET LOCAL lock_timeout`）は直接 `Exec` で実行してよい。これらは `system_cqrs` に限定し、エラーは引き続き `pgerror.NormalizeError` を経由させます。
 
 ### 6. 可観測性
 

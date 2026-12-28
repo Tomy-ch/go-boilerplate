@@ -16,7 +16,7 @@ on:
       - '.makefiles/go/golangci-lint.mk'
       - '.makefiles/go/dao-typecheck.mk'
       - 'database/gen/schema.gen.sql'
-      - 'internal/infrastructure/rdb/**/fixed_sql.yaml'
+      - '**/fixed_sql.yaml'
       - '.makefiles/load.mk'
       - 'mise.toml'
       - 'mise.tool.toml'

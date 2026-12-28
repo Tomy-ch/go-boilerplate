@@ -182,11 +182,13 @@ const countByScopeSQL = `SELECT count(*) FROM idempotency_keys WHERE scope = ANY
 err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db).Raw(countByScopeSQL, scopes).Scan(&n).Error
 ```
 
-- Read `Error` on the spot, or put the result in a new variable and read only its `Error` and `RowsAffected`.
+- Read `Error` on the spot, or put the result in a new variable with `:=` and read only its `Error` and `RowsAffected`.
 - `Scan` returns no error for no rows and leaves the variable as it was, so check `RowsAffected` when that matters. `Take` returns
   `gorm.ErrRecordNotFound`, but it does not add `LIMIT 1`: a statement that can return more rows must limit them itself.
+- To receive a single column with `Take`, use a built-in type such as `int64` or `string`, or a struct, and convert it to your own
+  type afterwards. GORM fails to read the row into a defined type such as `type ID int64`.
 - Pass the SQL as a string constant of the package, by its name. Number the arguments from `$1`; one number may appear many times.
-  `?`, `@`, comments, `$$` and backslashes are not allowed.
+  `?`, `@`, `;`, `--`, `/*`, `$$` and backslashes are not allowed, not even inside a string: pass such a value as an argument.
 - Pass each argument on its own, not as `args...`, with a type that is not an interface and does not come from GORM or pgx. A list is
   one argument: `= ANY($1)`.
 - List each statement in `fixed_sql.yaml` next to the code. The check fails when the list and the code differ, when two entries
@@ -406,9 +408,10 @@ PostgreSQL-specific errors are converted into application-wide errors by `pgerro
 
 ### 5. SQL Type Safety
 
-All SQL execution is performed through `sqlc`.
+A data access that has been moved to GORM uses the DAO, or [fixed SQL](#fixed-sql) that the check compares with its list. Every other SQL
+execution is performed through `sqlc`.
 
-Exception: PostgreSQL session-configuration commands that `sqlc` cannot model (e.g. `SET LOCAL lock_timeout` issued before a row-locking query) may be run via a direct `Exec`. These are confined to `system_cqrs` and their errors still flow through `pgerror.NormalizeError`.
+Exception until `system_cqrs` is moved: PostgreSQL session-configuration commands that `sqlc` cannot model (e.g. `SET LOCAL lock_timeout` issued before a row-locking query) may be run via a direct `Exec`. These are confined to `system_cqrs` and their errors still flow through `pgerror.NormalizeError`.
 
 ### 6. Observability
 

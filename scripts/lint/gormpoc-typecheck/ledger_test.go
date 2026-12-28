@@ -52,7 +52,8 @@ func Test_readLedger(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		refused := func(text string, want error) {
+		refused := func(t *testing.T, text string, want error) {
+			t.Helper()
 			_, err := readLedger(filepath.Join(ledgerDir(t, text), ledgerFile))
 			require.ErrorIs(t, err, want, text)
 		}
@@ -64,13 +65,13 @@ func Test_readLedger(t *testing.T) {
 		t.Run("1 つの空でない一覧でない", func(t *testing.T) {
 			t.Parallel()
 			for _, text := range []string{"", "[]\n", "a: b\n", ledgerRow + "---\n" + ledgerRow, ledgerRow + "  note: b\n", ledgerRow + "---\n: :\n"} {
-				refused(text, errLedgerDocument)
+				refused(t, text, errLedgerDocument)
 			}
 		})
 		t.Run("空の項目がある", func(t *testing.T) {
 			t.Parallel()
-			refused(strings.Replace(ledgerRow, "DAO で書けない", `" "`, 1), errLedgerBlank)
-			refused(strings.Replace(ledgerRow, "  owner: a\n", "", 1), errLedgerBlank)
+			refused(t, strings.Replace(ledgerRow, "DAO で書けない", `" "`, 1), errLedgerBlank)
+			refused(t, strings.Replace(ledgerRow, "  owner: a\n", "", 1), errLedgerBlank)
 		})
 	})
 }
@@ -113,8 +114,10 @@ func Test_ledgers_match(t *testing.T) {
 
 		t.Run("ほかのパッケージと名前が重なるか、試験が無ければ違反にする", func(t *testing.T) {
 			t.Parallel()
-			l := &ledgers{names: map[string]string{"a.one": "b"}}
-			got, err := l.match("a", ledgerDir(t, ledgerRow), []fixedUse{ledgerUse("a.one", "oneSQL", "repository.One")}, nil)
+			l, uses := &ledgers{names: map[string]string{}}, []fixedUse{ledgerUse("a.one", "oneSQL", "repository.One")}
+			_, err := l.match("b", ledgerDir(t, ledgerRow), uses, nil)
+			require.NoError(t, err)
+			got, err := l.match("a", ledgerDir(t, ledgerRow), uses, nil)
 			require.NoError(t, err)
 			assert.Equal(t, []violation{
 				{File: "a/" + ledgerFile, Line: 1, Rule: ruleLedger, Message: "同じ名前の SQL が、ほかにもある: a.one（b）"},
