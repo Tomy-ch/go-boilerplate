@@ -32,6 +32,9 @@ const raceBlockedGracePeriod = 300 * time.Millisecond
 // lockNotAvailable は、NOWAIT で行のロックを取れなかったときの PostgreSQL のエラーコードです。
 const lockNotAvailable = "55P03"
 
+// heldCartDeadline は、2 つの tx の両方に掛ける期限です。片方が失敗しても、もう片方を待ち続けないようにします。
+const heldCartDeadline = 30 * time.Second
+
 const (
 	tryUpdateLockSQL = "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT"
 	// tryKeyShareLockSQL は、FOR UPDATE とだけ競合します。弱いロックに変わったことを見分けるために使います。
@@ -166,50 +169,71 @@ func Test_lockSerializesConcurrentCartUpdates(t *testing.T) {
 	assert.True(t, (<-secondAcquiredAt).After(firstReleasedAt))
 }
 
-// Test_createOwnerIfAbsentBlocksOtherUpdates は、CreateOwnerIfAbsent が返した既存のカートの行を、
-// 作成した tx が確定するまで、別の tx が更新できないことを、実 DB の 2 トランザクションで検証します。
-func Test_createOwnerIfAbsentBlocksOtherUpdates(t *testing.T) {
-	t.Parallel()
+// newSingleAttemptTxManager は、失敗した tx をやり直さない tx の管理を作ります。
+func newSingleAttemptTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
+	t.Helper()
+	return driver.NewTransactionManager(
+		db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 })),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+}
+
+func requireExistingCartHeldUntilCommit(t *testing.T) {
+	t.Helper()
 
 	db := testkit.NewIsolatedSchema(t, "carts", "cart_items").
 		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
-	txm := newTxManager(t, db)
-	ctx := context.Background()
+	txm := newSingleAttemptTxManager(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), heldCartDeadline)
+	defer cancel()
 
 	ownerID := mustNewUUID(t)
 	existing := newOwnerCart(t, ownerID)
 	require.NoError(t, repo.Create(ctx, existing))
 
 	extended := baseTime.Add(72 * time.Hour)
-	waiterPID, waiterEnd := make(chan int, 1), make(chan struct{})
+	held, waiterPID, waiterEnd := make(chan struct{}), make(chan int, 1), make(chan struct{})
 	var waiterErr error
 	var updated int64
+	go func() {
+		defer close(waiterEnd)
+		select {
+		case <-held:
+		case <-ctx.Done():
+			waiterErr = ctx.Err()
+			return
+		}
+		waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
+			drv := driver.New(txCtx, db)
+			if err := testkit.SendBackendPID(txCtx, drv, waiterPID); err != nil {
+				return err
+			}
+			tag, err := drv.Exec(txCtx, "UPDATE carts SET expires_at = $2 WHERE user_id = $1", ownerID, extended)
+			updated = tag.RowsAffected()
+			return err
+		})
+	}()
 
-	require.NoError(t, txm.Do(ctx, func(txCtx context.Context) error {
-		got, err := repo.CreateOwnerIfAbsent(txCtx, newOwnerCart(t, ownerID))
-		if err != nil {
+	var got *domaincart.Cart
+	holderErr := txm.Do(ctx, func(txCtx context.Context) error {
+		var err error
+		if got, err = repo.CreateOwnerIfAbsent(txCtx, newOwnerCart(t, ownerID)); err != nil {
 			return err
 		}
-		assert.Equal(t, existing.ID(), got.ID())
-
-		go func() {
-			defer close(waiterEnd)
-			waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
-				drv := driver.New(txCtx, db)
-				if err := testkit.SendBackendPID(txCtx, drv, waiterPID); err != nil {
-					return err
-				}
-				tag, err := drv.Exec(txCtx, "UPDATE carts SET expires_at = $2 WHERE user_id = $1", ownerID, extended)
-				updated = tag.RowsAffected()
-				return err
-			})
-		}()
+		close(held)
 		return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, db), waiterPID, waiterEnd)
-	}))
-
+	})
+	if holderErr != nil {
+		cancel()
+	}
 	<-waiterEnd
+
+	require.NoError(t, holderErr)
 	require.NoError(t, waiterErr)
+	assert.Equal(t, existing.ID(), got.ID())
 	assert.Equal(t, int64(1), updated)
 	stored, err := repo.FindByOwnerID(ctx, ownerID)
 	require.NoError(t, err)

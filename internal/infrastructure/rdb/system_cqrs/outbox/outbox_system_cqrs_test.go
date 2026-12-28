@@ -1484,11 +1484,13 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 }
 
 // newIsolatedStore は、専用スキーマの outbox だけを使う store と、その tx の管理を作ります。
+// ロックを待つ文は、すぐに期限切れで失敗します。
 func newIsolatedStore(t *testing.T) (*store, tx.Manager) {
 	t.Helper()
 
 	db := testkit.NewIsolatedSchema(t, "outbox").
-		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {},
+			func(l *config.Loader) { l.Database.LockTimeout = 100 * time.Millisecond })
 	txm := driver.NewTransactionManager(
 		db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logging.NewTestLogger(t), system.NewSleeper(),
 	)
@@ -1504,14 +1506,17 @@ func insertStreams(ctx context.Context, t *testing.T, s *store) (outboxRow, outb
 	return head, insertRow(ctx, t, s, orderedEmitParams("stream-b", 1))
 }
 
-// claimWithoutWaiting は、realtime の行を claim し、その message_id を返します。ロックを待つと期限切れで失敗します。
-func claimWithoutWaiting(ctx context.Context, t *testing.T, s *store) []uuid.UUID {
+// claimInTx は、realtime の行を 1 つの tx で claim し、その message_id を返します。
+// 文が 1 つでも失敗した tx は続けられないので、ロックを待って期限切れになれば、必ず失敗します。
+func claimInTx(ctx context.Context, t *testing.T, s *store, txm tx.Manager) []uuid.UUID {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
-	require.NoError(t, err)
+	var claimed []outboxbndry.PendingMessage
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		claimed, err = s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+		return err
+	}))
 
 	ids := make([]uuid.UUID, len(claimed))
 	for i, m := range claimed {
@@ -1537,7 +1542,7 @@ func Test_store_ClaimPending_otherStreams(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, []outboxbndry.PendingMessage{head.pendingMessage()}, held)
 
-				assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t.Context(), t, s))
+				assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
 				return errRollbackForTest
 			})
 			require.ErrorIs(t, err, errRollbackForTest)
@@ -1546,33 +1551,33 @@ func Test_store_ClaimPending_otherStreams(t *testing.T) {
 		t.Run("先頭が dead なら、別の順序キーの行だけを取る", func(t *testing.T) {
 			t.Parallel()
 
-			s, _ := newIsolatedStore(t)
+			s, txm := newIsolatedStore(t)
 			head, other := insertStreams(t.Context(), t, s)
 			require.NoError(t, s.MarkDead(t.Context(), head.ID))
 
-			assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t.Context(), t, s))
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
 		})
 
 		t.Run("先頭が次の試行を待っていれば、別の順序キーの行だけを取る", func(t *testing.T) {
 			t.Parallel()
 
-			s, _ := newIsolatedStore(t)
+			s, txm := newIsolatedStore(t)
 			head, other := insertStreams(t.Context(), t, s)
 			require.NoError(t, s.MarkFailed(t.Context(), head.ID, "boom", time.Now().Add(time.Hour)))
 
-			assert.Equal(t, []uuid.UUID{other.MessageID}, claimWithoutWaiting(t.Context(), t, s))
+			assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
 		})
 
 		t.Run("順序キーの無い行は、前の行が次の試行を待っていても取る", func(t *testing.T) {
 			t.Parallel()
 
 			ctx := t.Context()
-			s, _ := newIsolatedStore(t)
+			s, txm := newIsolatedStore(t)
 			unordered := orderedEmitParams("", 0)
 			waiting, next := insertRow(ctx, t, s, unordered), insertRow(ctx, t, s, unordered)
 			require.NoError(t, s.MarkFailed(ctx, waiting.ID, "boom", time.Now().Add(time.Hour)))
 
-			assert.Equal(t, []uuid.UUID{next.MessageID}, claimWithoutWaiting(t.Context(), t, s))
+			assert.Equal(t, []uuid.UUID{next.MessageID}, claimInTx(t.Context(), t, s, txm))
 		})
 	})
 }

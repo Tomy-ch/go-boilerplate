@@ -120,15 +120,14 @@ func insertProductAt(
 	require.NoError(t, err)
 }
 
-// newRepositoryWithoutTables は、表が 1 つも無い専用スキーマにつながる repository を作ります。
-func newRepositoryWithoutTables(t *testing.T) *repository {
+// newIsolatedRepository は、tables だけがある専用スキーマにつながる repository を作ります。
+func newIsolatedRepository(t *testing.T, tables ...string) *repository {
 	t.Helper()
 
-	db := testkit.NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	db := testkit.NewIsolatedSchema(t, tables...).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
 	return &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
 }
 
-// requireUndefinedTable は、表が無いという PostgreSQL のエラー（42P01）が、内部エラーに分類されていることを確かめます。
 func requireUndefinedTable(t *testing.T, err error) {
 	t.Helper()
 
@@ -1134,7 +1133,7 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 		t.Run("DB のエラーは、NotFound ではなく、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newRepositoryWithoutTables(t).FindPublishedByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
+			got, err := newIsolatedRepository(t).FindPublishedByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
 			assert.Nil(t, got)
 			requireUndefinedTable(t, err)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
@@ -1533,7 +1532,7 @@ func Test_repository_FindByID(t *testing.T) {
 		t.Run("DB のエラーは、NotFound ではなく、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newRepositoryWithoutTables(t).FindByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
+			got, err := newIsolatedRepository(t).FindByID(t.Context(), uuidtestkit.NewTestFromSalt(t, "undefined_table"))
 			assert.Nil(t, got)
 			requireUndefinedTable(t, err)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
@@ -1810,23 +1809,24 @@ func Test_repository_Update(t *testing.T) {
 		t.Run("ID の行が無ければ ErrVersionConflict を返し、ほかの行を変えない", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
-				before := productRowJSON(ctx, t, drv, conflictID)
+			ctx := t.Context()
+			isolated := newIsolatedRepository(t, "products", "product_images")
+			insertProduct(
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+			)
+			before := productRowJSON(ctx, t, isolated.db, conflictID)
 
-				version, err := repo.Update(ctx, reconstructWithVersion(t, "update_missing_id", 1))
-				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
-				require.NotErrorIs(t, err, apperror.ErrNotFound)
-				assert.Equal(t, 0, version)
-				assert.Equal(t, before, productRowJSON(ctx, t, drv, conflictID))
-			})
+			version, err := isolated.Update(ctx, reconstructWithVersion(t, "update_missing_id", 1))
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+			assert.Equal(t, 0, version)
+			assert.Equal(t, before, productRowJSON(ctx, t, isolated.db, conflictID))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
-			version, err := newRepositoryWithoutTables(t).Update(t.Context(), reconstructWithVersion(t, "update_undefined_table", 1))
+			version, err := newIsolatedRepository(t).Update(t.Context(), reconstructWithVersion(t, "update_undefined_table", 1))
 			assert.Equal(t, 0, version)
 			requireUndefinedTable(t, err)
 			require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
@@ -2250,23 +2250,24 @@ func Test_repository_UpdateStock(t *testing.T) {
 		t.Run("ID の行が無ければ ErrVersionConflict を返し、ほかの行を変えない", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
-				before := productRowJSON(ctx, t, drv, conflictID)
+			ctx := t.Context()
+			isolated := newIsolatedRepository(t, "products", "product_images")
+			insertProduct(
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+			)
+			before := productRowJSON(ctx, t, isolated.db, conflictID)
 
-				version, err := repo.UpdateStock(ctx, reconstructWithVersion(t, "update_stock_missing_id", 1))
-				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
-				require.NotErrorIs(t, err, apperror.ErrNotFound)
-				assert.Equal(t, 0, version)
-				assert.Equal(t, before, productRowJSON(ctx, t, drv, conflictID))
-			})
+			version, err := isolated.UpdateStock(ctx, reconstructWithVersion(t, "update_stock_missing_id", 1))
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+			assert.Equal(t, 0, version)
+			assert.Equal(t, before, productRowJSON(ctx, t, isolated.db, conflictID))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
-			version, err := newRepositoryWithoutTables(t).UpdateStock(t.Context(), reconstructWithVersion(t, "update_stock_undefined_table", 1))
+			version, err := newIsolatedRepository(t).UpdateStock(t.Context(), reconstructWithVersion(t, "update_stock_undefined_table", 1))
 			assert.Equal(t, 0, version)
 			requireUndefinedTable(t, err)
 			require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)

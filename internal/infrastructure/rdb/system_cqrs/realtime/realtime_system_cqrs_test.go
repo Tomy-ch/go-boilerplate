@@ -45,7 +45,6 @@ func newAllocatorWithoutTables(t *testing.T) *allocator {
 	return &allocator{tracer: observability.NewMockInfraLayerTracer(t), db: db}
 }
 
-// requireUndefinedTable は、表が無いという PostgreSQL のエラー（42P01）が、内部エラーに分類されていることを確かめます。
 func requireUndefinedTable(t *testing.T, err error) {
 	t.Helper()
 
@@ -249,6 +248,9 @@ func Test_allocator_Current(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				_, err := a.Allocate(ctx, "stream-current-other")
+				require.NoError(t, err)
+
 				seq, ok, err := a.Current(ctx, "stream-current-unallocated")
 				require.NoError(t, err)
 				assert.False(t, ok)

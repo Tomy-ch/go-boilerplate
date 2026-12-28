@@ -2,11 +2,14 @@ package driver_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
@@ -16,38 +19,49 @@ import (
 	"go-boilerplate/internal/logging"
 )
 
-const (
-	bindsPerRow = 5
-	// maxRowsPerInsert は、1 つの文の引数の上限（65,535 個）をちょうど使い切る行数です。
-	maxRowsPerInsert = 65535 / bindsPerRow
-)
+// maxBinds は、1 つの文に結べる引数の上限です。
+const maxBinds = 65535
 
 type guardedOutbox struct {
 	db   driver.DatabaseDriver
 	sent []testkit.StatementRecord
+	logs *observer.ObservedLogs
 }
 
 func newGuardedOutbox(t *testing.T) *guardedOutbox {
 	t.Helper()
 
-	g := &guardedOutbox{}
+	logger, logs := logging.NewObservedTestLogger(t)
+	g := &guardedOutbox{logs: logs}
 	g.db = testkit.NewIsolatedSchema(t, "outbox", "idempotency_keys").
-		Open(t, logging.NewTestLogger(t), func(r testkit.StatementRecord) { g.sent = append(g.sent, r) })
+		Open(t, logger, func(r testkit.StatementRecord) { g.sent = append(g.sent, r) })
 	return g
 }
 
-func (g *guardedOutbox) insert(rows int) error {
+// insert は、行ごとに 5 つの列と extra を書く、1 つの文で rows 行を作ります。
+func (g *guardedOutbox) insert(rows int, extra ...field.Expr) error {
 	created := make([]*model.Outbox, rows)
 	for i := range created {
 		created[i] = &model.Outbox{
 			AggregateType: "Resource", AggregateID: "p-1", EventType: "resource.created.v1",
-			Payload: "{}", DeliveryChannel: "http",
+			Payload: "{}", Headers: "{}", Status: "pending", DeliveryChannel: "http",
 		}
 	}
 	o := query.Use(driver.Gorm(context.Background(), g.db)).Outbox
-	return o.WithContext(context.Background()).
-		Select(o.AggregateType, o.AggregateID, o.EventType, o.Payload, o.DeliveryChannel).
-		Create(created...)
+	columns := append([]field.Expr{o.AggregateType, o.AggregateID, o.EventType, o.Payload, o.DeliveryChannel}, extra...)
+	return o.WithContext(context.Background()).Select(columns...).Create(created...)
+}
+
+// insertBinds は、送った INSERT ごとの引数の数を返します。
+func (g *guardedOutbox) insertBinds() []any {
+	var binds []any
+	for _, entry := range g.logs.All() {
+		fields := entry.ContextMap()
+		if sql, _ := fields[logging.RawQueryKey].(string); strings.HasPrefix(sql, "INSERT") {
+			binds = append(binds, fields[logging.QueryArgsCountKey])
+		}
+	}
+	return binds
 }
 
 func (g *guardedOutbox) count(t *testing.T) int {
@@ -89,10 +103,12 @@ func TestGormDAOGuards(t *testing.T) {
 
 		t.Run("引数が上限ちょうどの一括の作成は、すべての行を作る", func(t *testing.T) {
 			t.Parallel()
+			const rows = maxBinds / 5
 			g := newGuardedOutbox(t)
 
-			require.NoError(t, g.insert(maxRowsPerInsert))
-			assert.Equal(t, maxRowsPerInsert, g.count(t))
+			require.NoError(t, g.insert(rows))
+			assert.Equal(t, []any{int64(maxBinds)}, g.insertBinds())
+			assert.Equal(t, rows, g.count(t))
 		})
 	})
 
@@ -135,11 +151,15 @@ func TestGormDAOGuards(t *testing.T) {
 			assert.Equal(t, "42P01", pgErr.Code)
 		})
 
-		t.Run("引数が上限を超える一括の作成は失敗し、1 行も作らない", func(t *testing.T) {
+		t.Run("引数が上限を 1 つ超える一括の作成は失敗し、1 行も作らない", func(t *testing.T) {
 			t.Parallel()
+			const rows = (maxBinds + 1) / 8
 			g := newGuardedOutbox(t)
+			o := query.Use(driver.Gorm(t.Context(), g.db)).Outbox
 
-			require.ErrorContains(t, g.insert(maxRowsPerInsert+1), "65535 parameters")
+			err := g.insert(rows, o.Headers, o.Status, o.Attempts)
+			require.ErrorContains(t, err, "65535 parameters")
+			assert.Equal(t, []any{int64(maxBinds + 1)}, g.insertBinds())
 			assert.Zero(t, g.count(t))
 		})
 	})
