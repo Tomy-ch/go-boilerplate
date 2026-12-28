@@ -5,8 +5,10 @@
 #   - No audit is disabled, with one exception: `self-repository`, whose entry says
 #     why and when to remove it. Every other entry below is either a documented false
 #     positive or an explicitly accepted baseline for a pre-existing finding.
-#   - `ignore` is file-scoped, so a NEW workflow hitting the same audit still
-#     fails CI. Remove an entry once its finding is actually fixed.
+#   - `ignore` is file-scoped, so a NEW workflow hitting the same audit is still
+#     reported. Only a high finding fails the gate (ZIZMOR_GATE_SEVERITY in
+#     .makefiles/security/zizmor.mk); a lower one is in the SARIF for code scanning.
+#     Remove an entry once its finding is actually fixed.
 
 rules:
   # The cooldown windows in .github/dependabot.yml are a deliberate, documented

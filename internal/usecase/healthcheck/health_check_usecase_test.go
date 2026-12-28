@@ -3,6 +3,7 @@ package healthcheck
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/internal/observability"
@@ -104,6 +105,35 @@ func Test_usecase_CheckHealth(t *testing.T) {
 			assert.Equal(t, []DependencyStatus{{Name: "realtime", Status: Ok}}, result.Dependencies)
 		})
 
+		t.Run("呼び出し元に期限が無くても、DB と probe には期限付きの ctx を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			var dbBounded, probeBounded bool
+			mockSysQuery := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
+			mockSysQuery.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
+				_, dbBounded = ctx.Deadline()
+
+				return query.DBHealth{Ready: true}, nil
+			}).Times(1)
+
+			u := &usecase{
+				tracer:       observability.NewMockUsecaseLayerTracer(t),
+				clock:        clocktest.NewMockClockOnce(t, time.Time{}),
+				dbSystemCqrs: mockSysQuery,
+				probes: []Probe{{Name: "realtime", Check: func(ctx context.Context) error {
+					_, probeBounded = ctx.Deadline()
+
+					return nil
+				}}},
+			}
+
+			_, err := u.CheckHealth(context.Background())
+
+			require.NoError(t, err)
+			assert.True(t, dbBounded)
+			assert.True(t, probeBounded)
+		})
+
 		t.Run("probe が落ちても DB が健全なら degraded を返しエラーにしない", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -125,8 +155,6 @@ func Test_usecase_CheckHealth(t *testing.T) {
 
 			result, err := u.CheckHealth(ctx)
 
-			// エラーにしないことが要点。ここで 503 を返すと Realtime だけの不調で instance が
-			// load balancer から外れ、通常の HTTP まで止まる。
 			require.NoError(t, err)
 			assert.Equal(t, Degraded, result.Status)
 			assert.Equal(t, []DependencyStatus{
@@ -157,11 +185,85 @@ func Test_usecase_CheckHealth(t *testing.T) {
 				tracer:       lt,
 				clock:        mockClock,
 				dbSystemCqrs: mockSysQuery,
+				probes: []Probe{{Name: "realtime", Check: func(context.Context) error {
+					t.Error("DB の確認に失敗したら probe を実行しないこと")
+					return nil
+				}}},
 			}
 
 			actualResult, actualErr := u.CheckHealth(ctx)
 			require.ErrorIs(t, actualErr, expectedErr)
 			assert.Nil(t, actualResult)
+		})
+	})
+}
+
+func Test_usecase_checkDB(t *testing.T) {
+	t.Parallel()
+
+	// waitDone は、渡された ctx が終わるまで応答しない DB を持つ usecase を返します。
+	waitDone := func(t *testing.T) *usecase {
+		t.Helper()
+
+		db := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
+		db.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
+			<-ctx.Done()
+
+			return query.DBHealth{}, ctx.Err()
+		}).Times(1)
+
+		return &usecase{dbSystemCqrs: db}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB には 1 秒の期限を付けた ctx を渡し、応答をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				want := query.DBHealth{Ready: true, Latency: time.Millisecond}
+				var remaining time.Duration
+				db := mock_query.NewMockDBSystemCqrs(gomock.NewController(t))
+				db.EXPECT().CheckDBHealth(gomock.Any()).DoAndReturn(func(ctx context.Context) (query.DBHealth, error) {
+					deadline, _ := ctx.Deadline()
+					remaining = time.Until(deadline)
+
+					return want, nil
+				}).Times(1)
+
+				got, err := (&usecase{dbSystemCqrs: db}).checkDB(t.Context())
+
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+				assert.Equal(t, time.Second, remaining)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限を超えて応答しない DB は、期限切れのエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				_, err := waitDone(t).checkDB(t.Context())
+
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			})
+		})
+
+		t.Run("呼び出し元の取り消しは、期限切れにならない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			_, err := waitDone(t).checkDB(ctx)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.NotErrorIs(t, err, context.DeadlineExceeded)
 		})
 	})
 }
@@ -218,9 +320,8 @@ func Test_usecase_checkProbe(t *testing.T) {
 			}})
 
 			require.NoError(t, err)
-			// 上限が外れると、応答しない依存が status ではなく応答時間の側から instance を落とす。
 			require.True(t, ok, "probe に渡る ctx へ期限が付いていること")
-			assert.LessOrEqual(t, time.Until(deadline), probeTimeout)
+			assert.LessOrEqual(t, time.Until(deadline), checkTimeout)
 		})
 	})
 

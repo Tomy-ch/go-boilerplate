@@ -88,7 +88,7 @@ advisory 自身の評価を第一とし、無ければ osv-scanner がグルー�
 | ロジックレベルのバグ | CodeQL | PR / protected push / 週次 | — |
 | シークレット（パターン） | gitleaks | 全 PR / 週次で履歴全体 | 同一ワークフロー |
 | シークレット（検証済み） | TruffleHog | 全 PR の差分 / 週次で履歴全体 | 同一ワークフロー |
-| ワークフロー定義 | zizmor | Actions 関連 PR / protected push / 週次 | 同一ワークフロー |
+| ワークフロー定義 | zizmor | Actions 関連 PR / protected push / 週次 | 同一ワークフロー（high） |
 | コンテナイメージ | Trivy image + SBOM | デプロイ先ブランチ宛 PR / 週次 | 同一ワークフロー |
 | リポジトリの姿勢 | OpenSSF Scorecard | 既定ブランチ / 週次 | — |
 | cooldown より新しい依存バージョン | Go cooldown + tool cooldown（[ADR-0095](0095-malicious-package-detection-via-cooldown.ja.md)。pnpm は依存解決の時点で自前の窓を課す） | `go.mod` / `mise.toml` / `python/*.in` の変更 / 週次 | 同一ワークフロー（direct な Go の require とツール宣言） |
@@ -275,7 +275,7 @@ Trivy は CVE とシークレットの両方を走査できるが、意味解析
 - ワークフロー一覧と完全なトリガーマトリクス:
   [`.github/workflows/README.md`](../../.github/workflows/README.md)
 - zizmor の監査例外は `.github/zizmor.yml` にある。`ignore` はファイル単位であり、同じ audit を
-  踏む新規ワークフローは意図どおり落ちる。
+  踏む新規ワークフローは引き続き報告され、指摘が `high` ならゲートで落ちる。
 - 追加したアクションが通るサプライチェーンの隔離期間とアクション pin:
   [ADR-0094](0094-sha-pinned-actions.ja.md)
 - これらのスキャンとは別の関心事であるリリースイメージの完全性:

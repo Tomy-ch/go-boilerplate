@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -22,22 +23,8 @@ import (
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("operator-jane", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // newTestMessageView は、応答へ写す元となるメッセージを作ります。
 func newTestMessageView(t *testing.T) inquiryuc.MessageView {
@@ -92,7 +79,7 @@ func Test_server_GetInquiriesDetailMessages(t *testing.T) {
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.GetInquiriesDetailMessages(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "admin")),
 				gen.GetInquiriesDetailMessagesRequestObject{InquiryId: inquiryID.ToPrimitive()},
 			)
 
@@ -217,7 +204,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesDetailMessages(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "admin")),
 				gen.PostInquiriesDetailMessagesRequestObject{
 					Body: &gen.InquiryMessagePostRequest{Body: "確認します"},
 				},
