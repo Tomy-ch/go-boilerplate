@@ -45,7 +45,6 @@ func returning(e string) string {
 	return "func F(c field.String, v string, a any, r raw, e clause.Expr, p []string) field.Expr { return " + e + " }"
 }
 
-// typed は、methods を持つ列と、型引数の型の並びを受け取る daoexpr の関数です。
 func typed(methods string) string {
 	return "func F[T any](c interface{ " + methods + " }, v []T) field.Expr { return field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), items[T](v)) }"
 }
@@ -300,6 +299,8 @@ func Test_isTypedColumn(t *testing.T) {
 			assert.False(t, accepts(t, "interface{ field.Expr; In(T) field.Expr }"))
 			assert.False(t, accepts(t, "interface{ field.Expr; Eq(string) field.Expr }"))
 			assert.False(t, accepts(t, "interface{ field.Expr; Eq() field.Expr }"))
+			assert.False(t, accepts(t, "interface{ field.Expr; Eq(T) int }"))
+			assert.False(t, accepts(t, "interface{ field.OrderExpr; Eq(T) field.Expr }"))
 			assert.False(t, accepts(t, "interface{ field.Expr; Eq(T) field.Expr; Neq(T) field.Expr }"))
 		})
 	})
@@ -308,7 +309,9 @@ func Test_isTypedColumn(t *testing.T) {
 func Test_checker_sampled(t *testing.T) {
 	t.Parallel()
 
-	found := func(condition string) string { return "_ = sample.Find(ctx, nil, nil, " + condition + ")" }
+	found := func(condition string) string {
+		return "_, " + outbox("Find()") + "\n_ = sample.Find(ctx, nil, nil, " + condition + ")"
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()

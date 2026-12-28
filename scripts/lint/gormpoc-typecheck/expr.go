@@ -79,7 +79,7 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	sig := def.Signature()
 	call := c.exprBody(fn)
 	if call == nil || sig.Recv() != nil || !sameElement(sig) || sig.Variadic() || sig.Results().Len() != 1 {
-		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でない")
+		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でないか、値の型を列の型引数に合わせていない")
 		return true
 	}
 	sql, _ := c.text(call.Args[0])
@@ -144,17 +144,18 @@ func sameElement(sig *types.Signature) bool {
 	})
 }
 
-// isTypedColumn は、t が、Eq で値の型を型引数に決めた列を受ける interface かを返します。
+// isTypedColumn は、t が、field.Expr を埋め込み、Eq(T) field.Expr だけを足した interface かを返します。T は型引数です。
 func isTypedColumn(t types.Type) bool {
 	i, ok := types.Unalias(t).(*types.Interface)
-	if !ok || i.NumExplicitMethods() != 1 || i.ExplicitMethod(0).Name() != "Eq" {
+	if !ok || i.NumEmbeddeds() != 1 || !isNamed(i.EmbeddedType(0), fieldPath, "Expr") ||
+		i.NumExplicitMethods() != 1 || i.ExplicitMethod(0).Name() != "Eq" {
 		return false
 	}
-	params := i.ExplicitMethod(0).Signature().Params()
-	if params.Len() != 1 {
+	eq := i.ExplicitMethod(0).Signature()
+	if eq.Params().Len() != 1 || !isNamed(resultOf(eq), fieldPath, "Expr") {
 		return false
 	}
-	_, ok = params.At(0).Type().(*types.TypeParam)
+	_, ok = eq.Params().At(0).Type().(*types.TypeParam)
 	return ok
 }
 

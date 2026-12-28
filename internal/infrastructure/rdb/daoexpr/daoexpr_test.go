@@ -100,7 +100,6 @@ func TestEqAny(t *testing.T) {
 		require.NoError(t, err)
 		refs[i] = ref
 	}
-	// matched は、参照が refs[0]・refs[1]・NULL の 3 行のうち、values のどれかと等しい行の ID を返します。
 	matched := func(t *testing.T, values []uuid.UUID) []int64 {
 		t.Helper()
 		var got []int64

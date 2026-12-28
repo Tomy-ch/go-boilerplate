@@ -154,7 +154,6 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 	return false
 }
 
-// distinct は、重複を除いて読む列を覚えます。
 func (c *checker) distinct(call *ast.CallExpr, name *ast.Ident) {
 	c.notEmpty(call, name)
 	if c.op.outer != nil || slices.Contains(c.op.steps, distinctMethod) {
@@ -164,6 +163,17 @@ func (c *checker) distinct(call *ast.CallExpr, name *ast.Ident) {
 		if col := c.wantColumn(a); col != nil {
 			c.op.selected = append(c.op.selected, selected{at: a, table: col.table, col: col, name: col.name})
 		}
+	}
+}
+
+// finishDistinct は、Distinct のある操作が、Join と Where だけを一緒に使い、Scan で終わるかを調べます。
+func (c *checker) finishDistinct(name *ast.Ident) {
+	if !slices.Contains(c.op.steps, distinctMethod) {
+		return
+	}
+	allowed := append([]string{distinctMethod}, countable...)
+	if name.Name != scanMethod || slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(allowed, s) }) {
+		c.report(name.Pos(), ruleDistinct, "Distinct を、Join と Where のほかと一緒に使っているか、Scan のほかで終えている")
 	}
 }
 

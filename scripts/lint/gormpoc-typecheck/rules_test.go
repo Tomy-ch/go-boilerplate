@@ -149,34 +149,53 @@ func scans(fields, columns string) string {
 	return "var r []*struct{\n" + fields + "\n}\n" + outbox("Select("+columns+").Scan(&r)")
 }
 
+// readID は、id だけを受け取る変数の宣言です。
+const readID = "var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"
+
 func Test_checker_distinct(t *testing.T) {
 	t.Parallel()
-
-	const row = "var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("選んだ列を受け取る", produces(row+outbox("Distinct(q.Outbox.ID).Where(q.Outbox.ID.Eq(1)).Scan(&r)"), ""))
+		t.Run("選んだ列を受け取る", produces(readID+outbox("Distinct(q.Outbox.ID).Where(q.Outbox.ID.Eq(1)).Scan(&r)"), ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("列が無い", produces("var r []struct{}\n"+outbox("Distinct().Scan(&r)"), ruleEmpty))
-		t.Run("前の Select", produces(row+outbox("Select(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
-		t.Run("後の Select", produces(row+outbox("Distinct(q.Outbox.Status).Select(q.Outbox.ID).Scan(&r)"), ruleDistinct))
-		t.Run("2 回目の Distinct", produces(row+outbox("Distinct(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
-		t.Run("選んでいない列の並べ替え", produces(row+outbox("Distinct(q.Outbox.ID).Order(q.Outbox.Status).Scan(&r)"), ruleDistinct))
-		t.Run("行のロック", produces(row+outbox(`Distinct(q.Outbox.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Scan(&r)`), ruleDistinct))
-		t.Run("受け取る項目と違う列", produces(row+outbox("Distinct(q.Outbox.Status).Scan(&r)"), ruleScan))
-		t.Run("別の名前を付けた列", produces(row+outbox(`Distinct(q.Outbox.ID.As("id")).Scan(&r)`), "position,scan"))
+		t.Run("前の Select", produces(readID+outbox("Select(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
+		t.Run("2 回目の Distinct", produces(readID+outbox("Distinct(q.Outbox.ID).Distinct().Scan(&r)"), "empty,distinct"))
+		t.Run("受け取る項目と違う列", produces(readID+outbox("Distinct(q.Outbox.Status).Scan(&r)"), ruleScan))
+		t.Run("別の名前を付けた列", produces(readID+outbox(`Distinct(q.Outbox.ID.As("id")).Scan(&r)`), "position,scan"))
 		t.Run("結合していない表の列", produces("var r []struct{\nN string `gorm:\"column:stream_id\"`\n}\n"+
 			outbox("Distinct(q.RealtimeStreamSequence.StreamID).Scan(&r)"), ruleUnjoined))
-		t.Run("Scan のほかで終える", produces("_, "+outbox("Distinct(q.Outbox.ID).Find()"), ruleDistinct))
 		t.Run("副問い合わせの中", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Distinct(q.RealtimeStreamSequence.StreamID))).Find()",
 		), ruleDistinct))
+	})
+}
+
+func Test_checker_finishDistinct(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("結合して絞り、Scan で終える", produces(readID+outbox(
+			"Distinct(q.Outbox.ID).Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))."+
+				"Where(q.Outbox.ID.Eq(1)).Scan(&r)",
+		), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("後の Select", produces(readID+outbox("Distinct(q.Outbox.Status).Select(q.Outbox.ID).Scan(&r)"), ruleDistinct))
+		t.Run("選んでいない列の並べ替え", produces(readID+outbox("Distinct(q.Outbox.ID).Order(q.Outbox.Status).Scan(&r)"), ruleDistinct))
+		t.Run("行のロック", produces(readID+outbox(`Distinct(q.Outbox.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Scan(&r)`), ruleDistinct))
+		t.Run("Scan のほかで終える", produces("_, "+outbox("Distinct(q.Outbox.ID).Find()"), ruleDistinct))
 	})
 }
 
