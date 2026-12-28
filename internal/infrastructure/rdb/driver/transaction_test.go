@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net"
 	"runtime"
 	"strconv"
@@ -737,6 +738,39 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
+		t.Run("ログの文は決まった項目だけになり、返すエラーは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			fnErr := newDetailedPgError()
+
+			err := r.m.doOnce(context.Background(), func(context.Context) error { return fnErr })
+
+			assert.Same(t, fnErr, err)
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			requireFixedText(t, failed[0], logging.OriginalErrorKey)
+			r.requireConnReturned(t)
+		})
+
+		t.Run("ログの文は決まった項目だけになり、再送出する値は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			r := newRelayedTx(t)
+			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			value := newDetailedPgError()
+
+			assert.PanicsWithValue(t, value, func() {
+				_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
+			})
+
+			failed := r.logged()
+			require.Len(t, failed, 1)
+			requireFixedText(t, failed[0], "panic")
+			r.requireConnReturned(t)
+		})
+
 		t.Run("終わった tx の ctx からは SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
@@ -875,6 +909,19 @@ func Test_beginTx(t *testing.T) {
 			require.ErrorIs(t, context.Cause(txCtx), errTxTimeout)
 		})
 	})
+}
+
+// newDetailedPgError は、SQLSTATE のほかに説明の文を持つ、PostgreSQL のエラーを作ります。
+func newDetailedPgError() *pgconn.PgError {
+	return &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "valuemark", Detail: "valuemark"}
+}
+
+// requireFixedText は、key の文が newDetailedPgError の決まった項目だけになり、ほかの項目にも説明の文が無いことを確かめます。
+func requireFixedText(t *testing.T, fields map[string]any, key string) {
+	t.Helper()
+
+	require.Equal(t, "ERROR (SQLSTATE 23505)", fields[key])
+	require.NotContains(t, fmt.Sprintf("%+v", fields), "valuemark")
 }
 
 func Test_txManager_commit(t *testing.T) {
@@ -1060,6 +1107,19 @@ func Test_txManager_rollback(t *testing.T) {
 			})
 		})
 
+		t.Run("ログの文は決まった項目だけになる", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			m := &txManager{logger: logger, cleanupTimeout: time.Minute}
+
+			m.rollback(context.Background(), func(error) {}, &stubTx{rollbackErr: newDetailedPgError()})
+
+			entries := observed.FilterMessage("Failed to rollback transaction").All()
+			require.Len(t, entries, 1)
+			requireFixedText(t, entries[0].ContextMap(), logging.ErrorKey)
+		})
+
 		t.Run("ロールバックが失敗した場合は追加フィールドを併記してエラーログを残す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1076,6 +1136,46 @@ func Test_txManager_rollback(t *testing.T) {
 			ctxMap := entries[0].ContextMap()
 			assert.Contains(t, ctxMap, string(logging.ErrorKey))
 			assert.Equal(t, "commit", ctxMap["phase"])
+		})
+	})
+}
+
+func Test_panicField(t *testing.T) {
+	t.Parallel()
+
+	logged := func(t *testing.T, p any) map[string]any {
+		t.Helper()
+
+		logger, observed := logging.NewObservedTestLogger(t)
+		logger.Error(context.Background(), "panicked", panicField(p))
+		require.Len(t, observed.All(), 1)
+		return observed.All()[0].ContextMap()
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラーの文は、決まった項目だけになる", func(t *testing.T) {
+			t.Parallel()
+			requireFixedText(t, logged(t, newDetailedPgError()), "panic")
+		})
+
+		t.Run("実行時エラーの文は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			var p any
+			func() {
+				defer func() { p = recover() }()
+				var m map[string]int
+				m["a"] = 1
+			}()
+
+			assert.Equal(t, "assignment to entry in nil map", logged(t, p)["panic"])
+		})
+
+		t.Run("エラーでない値は変えない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "boom", logged(t, "boom")["panic"])
 		})
 	})
 }
