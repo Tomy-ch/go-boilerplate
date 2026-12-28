@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +25,8 @@ import (
 )
 
 const raceTestTimeout = time.Minute
+
+var errRollbackWaiterTx = xerrors.New("rollback waiter tx")
 
 // createRaceUser は、検証用のユーザーを作り、テストの終わりに消します。
 // 先に testkit.HoldSuiteSerialization を呼んでおきます。並列のサブテストでは、親ではなくサブテストの t を渡します。
@@ -214,34 +217,41 @@ func Test_updateDoesNotRestoreUserWithdrawnWhileWaiting(t *testing.T) {
 			stale, err := repo.FindByID(ctx, id)
 			require.NoError(t, err)
 
+			readRow := func(txCtx context.Context, row *string) error {
+				return driver.New(txCtx, testDB).QueryRow(txCtx, "SELECT to_jsonb(u)::text FROM users AS u WHERE id = $1", id).Scan(row)
+			}
+
 			var (
-				firstName                      string
-				deleted                        bool
+				withdrawn, afterEdit           string
 				withdrawAttempts, editAttempts int
 				updateErr                      error
 			)
-			withdrawalErr, readErr := runWhileHolderHolds(ctx, t, testDB,
+			withdrawalErr, waiterErr := runWhileHolderHolds(ctx, t, testDB,
 				func(txCtx context.Context) error {
 					withdrawAttempts++
-					return withdraw(txCtx, repo, leaving)
+					if err := withdraw(txCtx, repo, leaving); err != nil {
+						return err
+					}
+					return readRow(txCtx, &withdrawn)
 				},
 				func(context.Context) error { return nil },
 				func(txCtx context.Context) error {
 					editAttempts++
 					updateErr = updateProfile(txCtx, repo, stale, func(p *user.Profile) { p.FirstName = "Stale" })
 					// 書いてからエラーを返しても見つけられるよう、同じ tx の中で読む。
-					return driver.New(txCtx, testDB).
-						QueryRow(txCtx, "SELECT first_name, deleted_at IS NOT NULL FROM users WHERE id = $1", id).Scan(&firstName, &deleted)
+					if err := readRow(txCtx, &afterEdit); err != nil {
+						return err
+					}
+					return errRollbackWaiterTx
 				},
 			)
 
 			require.NoError(t, withdrawalErr)
 			require.ErrorIs(t, updateErr, apperror.ErrNotFound)
-			require.NoError(t, readErr)
+			require.ErrorIs(t, waiterErr, errRollbackWaiterTx)
 			assert.Equal(t, 1, withdrawAttempts)
 			assert.Equal(t, 1, editAttempts)
-			assert.Equal(t, "Race", firstName)
-			assert.True(t, deleted)
+			assert.JSONEq(t, withdrawn, afterEdit)
 		})
 	})
 }

@@ -1998,6 +1998,7 @@ func Test_repository_Update(t *testing.T) {
 				var pgErr *pgconn.PgError
 				require.ErrorAs(t, err, &pgErr)
 				assert.Equal(t, "product_images_product_id_display_sort_unique", pgErr.ConstraintName)
+				require.NotErrorIs(t, err, domainproduct.ErrVersionConflict)
 				assert.Equal(t, 0, version)
 			})
 		})

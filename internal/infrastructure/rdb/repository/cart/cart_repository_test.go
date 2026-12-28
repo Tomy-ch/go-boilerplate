@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1322,7 +1323,12 @@ func Test_repository_Update(t *testing.T) {
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: guest.ExpiresAt()})
 				require.NoError(t, err)
 
-				require.ErrorIs(t, repo.Update(ctx, owned), apperror.ErrConflict)
+				err = repo.Update(ctx, owned)
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "carts_user_id_unique", pgErr.ConstraintName)
 			})
 		})
 

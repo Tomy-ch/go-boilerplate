@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -245,6 +246,9 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				_, cerr := repo.CreateIfAbsent(ctx, candidate)
 
 				require.ErrorIs(t, cerr, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, cerr, &pgErr)
+				assert.Equal(t, "inquiries_id_primary", pgErr.ConstraintName)
 			})
 		})
 
