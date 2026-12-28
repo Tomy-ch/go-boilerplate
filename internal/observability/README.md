@@ -70,7 +70,7 @@ compression adds a typed `OBS_*` setting.
 
 When an export fails, the SDK writes the error to stderr as plain text. For HTTP, the text can carry
 the destination host and path and the Collector's response body. The startup check keeps credentials
-and queries out of that URL.
+and queries out of the configured URL.
 
 ## Architecture
 
