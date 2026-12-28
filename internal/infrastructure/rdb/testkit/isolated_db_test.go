@@ -225,25 +225,61 @@ func Test_createIsolatedSchema(t *testing.T) {
 	})
 }
 
+func Test_dropIsolatedSchema(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いスキーマを渡しても、エラーにならない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, dropIsolatedSchema(context.Background(), NewTestDB(t), "txpoc_drop_missing"))
+		})
+	})
+}
+
 func Test_copyTable(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ種類の制約が 2 つあっても、列の組が同じものの名前へ戻す", func(t *testing.T) {
+		t.Run("付け直された名前と入れ替わる制約があっても、列の組が同じものの名前へ戻す", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			tx := beginForTest(t)
 			execForTest(ctx, t, tx, "CREATE SCHEMA txpoc_copy_table")
 			execForTest(ctx, t, tx, `CREATE TABLE public.testkit_copy_source (
-				a INT, b INT, CONSTRAINT first_name UNIQUE (b, a), CONSTRAINT second_name UNIQUE (a))`)
+				a INT, b INT, CONSTRAINT testkit_copy_source_b_key UNIQUE (a),
+				CONSTRAINT testkit_copy_source_a_key UNIQUE (b), CONSTRAINT both_columns UNIQUE (b, a))`)
 
 			require.NoError(t, copyTable(ctx, tx, "txpoc_copy_table", "testkit_copy_source"))
 
-			assert.Equal(t, []string{"first_name: UNIQUE (b, a)", "second_name: UNIQUE (a)"}, queryStrings(ctx, t, tx,
+			assert.Equal(t, []string{
+				"both_columns: UNIQUE (b, a)", "testkit_copy_source_a_key: UNIQUE (b)", "testkit_copy_source_b_key: UNIQUE (a)",
+			}, queryStrings(ctx, t, tx,
 				`SELECT conname || ': ' || pg_get_constraintdef(oid) FROM pg_constraint
 				WHERE conrelid = 'txpoc_copy_table.testkit_copy_source'::regclass ORDER BY conname`))
+		})
+	})
+}
+
+func Test_renameConstraint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制約の名前を変える", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			tx := beginForTest(t)
+			execForTest(ctx, t, tx, "CREATE TABLE public.testkit_rename (a INT CONSTRAINT before_name UNIQUE)")
+
+			require.NoError(t, renameConstraint(ctx, tx, "public.testkit_rename", "before_name", "after_name"))
+
+			assert.Equal(t, []string{"after_name"}, constraintNames(ctx, t, tx, "public", "testkit_rename"))
 		})
 	})
 }

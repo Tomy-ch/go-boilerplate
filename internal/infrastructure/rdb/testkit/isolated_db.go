@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ import (
 
 const (
 	isolatedSchemaPrefix  = "txpoc_"
-	isolatedSchemaTimeout = 30 * time.Second
+	isolatedSchemaTimeout = 2 * time.Minute
 	searchPathCheckSQL    = "SELECT current_schemas(false)"
 )
 
@@ -95,8 +96,7 @@ func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), isolatedSchemaTimeout)
 		defer cancel()
-		_, err := db.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{name}.Sanitize()+" CASCADE")
-		require.NoError(t, err)
+		require.NoError(t, dropIsolatedSchema(ctx, db, name))
 	})
 	require.NoError(t, createIsolatedSchema(ctx, db, name, tables))
 
@@ -177,6 +177,23 @@ func createIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name st
 	return tx.Commit(ctx)
 }
 
+// dropIsolatedSchema は、作成と同じロックを取り、まだ終わっていない作成の commit を待ってから消します。
+func dropIsolatedSchema(ctx context.Context, db driver.DatabaseDriver, name string) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	if err := lockSuiteSerialization(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{name}.Sanitize()+" CASCADE"); err != nil {
+		return xerrors.Wrap(err, "failed to drop schema")
+	}
+	return tx.Commit(ctx)
+}
+
 // copyTable は、LIKE が付け直す主キー・一意・排他の制約の名前を、元の名前へ戻します。
 func copyTable(ctx context.Context, tx pgx.Tx, schema, table string) error {
 	original := pgx.Identifier{"public", table}.Sanitize()
@@ -193,14 +210,24 @@ func copyTable(ctx context.Context, tx pgx.Tx, schema, table string) error {
 	if err != nil {
 		return err
 	}
-	for _, r := range renames {
-		if _, err := tx.Exec(ctx, "ALTER TABLE "+copied+
-			" RENAME CONSTRAINT "+pgx.Identifier{r.Copied}.Sanitize()+
-			" TO "+pgx.Identifier{r.Original}.Sanitize()); err != nil {
+	// 付け直された名前と元の名前が入れ替わっていることがあるので、いったん別の名前にする。
+	for i, r := range renames {
+		if err := renameConstraint(ctx, tx, copied, r.Copied, "renaming_"+strconv.Itoa(i)); err != nil {
+			return err
+		}
+	}
+	for i, r := range renames {
+		if err := renameConstraint(ctx, tx, copied, "renaming_"+strconv.Itoa(i), r.Original); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func renameConstraint(ctx context.Context, tx pgx.Tx, table, from, to string) error {
+	_, err := tx.Exec(ctx, "ALTER TABLE "+table+
+		" RENAME CONSTRAINT "+pgx.Identifier{from}.Sanitize()+" TO "+pgx.Identifier{to}.Sanitize())
+	return err
 }
 
 func copyForeignKeys(ctx context.Context, tx pgx.Tx, schema string, tables []string) error {
