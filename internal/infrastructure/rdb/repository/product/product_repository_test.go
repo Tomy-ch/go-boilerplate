@@ -495,6 +495,107 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				assert.Equal(t, mustParse(t, matchID), page[0].ID())
 			})
 		})
+
+		t.Run("昇順で、日時が同じ商品を1件ずつ最後のページまで重複も漏れもなく返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
+					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
+					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
+					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+
+				params := domainproduct.ListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
+					Limit:        1,
+					Ascending:    true,
+				}
+				for _, want := range []string{probeIDs[0], probeIDs[1], probeIDs[2]} {
+					page, err := repo.FindPublishedList(ctx, params)
+					require.NoError(t, err)
+					require.Len(t, page, 1)
+					assert.Equal(t, mustParse(t, want), page[0].ID())
+					params.AfterPublishedAt, params.AfterID = page[0].PublishedAt(), ptr.To(page[0].ID())
+				}
+
+				last, err := repo.FindPublishedList(ctx, params)
+				require.NoError(t, err)
+				assert.Empty(t, last)
+			})
+		})
+
+		t.Run("降順で、日時が同じ商品を1件ずつ最後のページまで重複も漏れもなく返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
+					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
+					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
+					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+
+				params := domainproduct.ListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
+					Limit:        1,
+					Ascending:    false,
+				}
+				for _, want := range []string{probeIDs[2], probeIDs[1], probeIDs[0]} {
+					page, err := repo.FindPublishedList(ctx, params)
+					require.NoError(t, err)
+					require.Len(t, page, 1)
+					assert.Equal(t, mustParse(t, want), page[0].ID())
+					params.AfterPublishedAt, params.AfterID = page[0].PublishedAt(), ptr.To(page[0].ID())
+				}
+
+				last, err := repo.FindPublishedList(ctx, params)
+				require.NoError(t, err)
+				assert.Empty(t, last)
+			})
+		})
+
+		t.Run("limitが0の場合、0件を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), newSearchProbe(probeIDs[0], probeKeyword))
+
+				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{Limit: 0})
+				require.NoError(t, err)
+				assert.Empty(t, actual)
+			})
+		})
+
+		t.Run("商品ごとに、自分の状態とカテゴリの名前と画像を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
+				insertSearchProbes(ctx, t, drv, first, second)
+				for i, id := range []string{first.id, second.id} {
+					_, err := drv.Exec(ctx,
+						"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
+						probeIDs[i+2], id, id+".png")
+					require.NoError(t, err)
+				}
+
+				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)}, Limit: 10, Ascending: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, actual, 2)
+				for i, want := range []searchProbe{first, second} {
+					var status, category string
+					require.NoError(t, drv.QueryRow(ctx,
+						"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
+							"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
+					assert.Equal(t, status, actual[i].Status().Name())
+					assert.Equal(t, category, actual[i].Category().Name())
+					require.Len(t, actual[i].Images(), 1)
+					assert.Equal(t, want.id+".png", actual[i].Images()[0].ImagePath())
+				}
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -528,6 +629,17 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				require.NotErrorIs(t, err, money.ErrNegativePrice)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{Limit: 1})
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -2299,32 +2411,6 @@ func Test_repository_FindByIDs(t *testing.T) {
 	)
 }
 
-func Test_nilIfEmpty(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("値を持つスライスはそのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, []int16{1, 2}, nilIfEmpty([]int16{1, 2}))
-		})
-
-		t.Run("非nilの空スライスはnilへ揃える", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, nilIfEmpty([]int16{}))
-		})
-
-		t.Run("nilはnilのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, nilIfEmpty[int16](nil))
-		})
-	})
-}
-
 func Test_repository_FindAllList(t *testing.T) {
 	t.Parallel()
 
@@ -2443,6 +2529,132 @@ func Test_repository_FindAllList(t *testing.T) {
 				assert.Equal(t, mustParse(t, mid), actual[0].ID())
 			})
 		})
+
+		t.Run("昇順で、日時が同じ商品を1件ずつ最後のページまで重複も漏れもなく返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
+					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
+					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
+					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+
+				params := domainproduct.AllListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
+					Limit:        1,
+					Ascending:    true,
+				}
+				for _, want := range []string{probeIDs[0], probeIDs[1], probeIDs[2]} {
+					page, err := repo.FindAllList(ctx, params)
+					require.NoError(t, err)
+					require.Len(t, page, 1)
+					assert.Equal(t, mustParse(t, want), page[0].ID())
+					params.AfterCreatedAt, params.AfterID = ptr.To(page[0].CreatedAt()), ptr.To(page[0].ID())
+				}
+
+				last, err := repo.FindAllList(ctx, params)
+				require.NoError(t, err)
+				assert.Empty(t, last)
+			})
+		})
+
+		t.Run("降順で、日時が同じ商品を1件ずつ最後のページまで重複も漏れもなく返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB),
+					newSearchProbe(probeIDs[1], probeKeyword+"-2"),
+					newSearchProbe(probeIDs[0], probeKeyword+"-1"),
+					newSearchProbe(probeIDs[2], probeKeyword+"-3"))
+
+				params := domainproduct.AllListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)},
+					Limit:        1,
+					Ascending:    false,
+				}
+				for _, want := range []string{probeIDs[2], probeIDs[1], probeIDs[0]} {
+					page, err := repo.FindAllList(ctx, params)
+					require.NoError(t, err)
+					require.Len(t, page, 1)
+					assert.Equal(t, mustParse(t, want), page[0].ID())
+					params.AfterCreatedAt, params.AfterID = ptr.To(page[0].CreatedAt()), ptr.To(page[0].ID())
+				}
+
+				last, err := repo.FindAllList(ctx, params)
+				require.NoError(t, err)
+				assert.Empty(t, last)
+			})
+		})
+
+		t.Run("limitが0の場合、0件を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertSearchProbes(ctx, t, driver.New(ctx, testDB), newSearchProbe(probeIDs[0], probeKeyword))
+
+				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{Limit: 0})
+				require.NoError(t, err)
+				assert.Empty(t, actual)
+			})
+		})
+
+		t.Run("商品ごとに、自分の状態とカテゴリの名前と画像を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
+				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
+				insertSearchProbes(ctx, t, drv, first, second)
+				for i, id := range []string{first.id, second.id} {
+					_, err := drv.Exec(ctx,
+						"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
+						probeIDs[i+2], id, id+".png")
+					require.NoError(t, err)
+				}
+
+				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{
+					SearchFilter: domainproduct.SearchFilter{Keyword: ptr.To(probeKeyword)}, Limit: 10, Ascending: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, actual, 2)
+				for i, want := range []searchProbe{first, second} {
+					var status, category string
+					require.NoError(t, drv.QueryRow(ctx,
+						"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
+							"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
+					assert.Equal(t, status, actual[i].Status().Name())
+					assert.Equal(t, category, actual[i].Category().Name())
+					require.Len(t, actual[i].Images(), 1)
+					assert.Equal(t, want.id+".png", actual[i].Images()[0].ImagePath())
+				}
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("limitが負数の場合、ErrInternalへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{Limit: -1})
+				assert.Nil(t, actual)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{Limit: 1})
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
 	})
 }
 
@@ -2501,6 +2713,21 @@ func Test_repository_CountAll(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, int64(0), actual)
 			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.CountAll(ctx, domainproduct.SearchFilter{})
+			assert.Zero(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }

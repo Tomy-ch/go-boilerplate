@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/domain/product"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
@@ -39,246 +40,96 @@ func New(
 	}
 }
 
-// FindPublishedList は、(published_at, id) の keyset で取得します。
 func (r *repository) FindPublishedList(ctx context.Context, params product.ListParams) (product.Products, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	hasAfter := params.AfterPublishedAt != nil && params.AfterID != nil
-
-	toRow := func(p gen.Products, statusName, categoryName string) productRow {
-		return productRow{p: p, statusName: statusName, categoryName: categoryName}
+	if err := checkLimit(ctx, params.Limit); err != nil {
+		return nil, err
 	}
 
-	switch {
-	case params.Ascending && hasAfter:
-		rows, err := db.ListPublishedProductsAscAfter(ctx, &gen.ListPublishedProductsAscAfterParams{
-			CategoryID:       params.CategoryID,
-			StatusID:         params.StatusID,
-			CategoryCodes:    nilIfEmpty(params.CategoryCodes),
-			StatusCodes:      nilIfEmpty(params.StatusCodes),
-			Keyword:          params.Keyword,
-			MinPrice:         ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:         ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:      params.MinQuantity,
-			MaxQuantity:      params.MaxQuantity,
-			Discontinued:     params.Discontinued,
-			AfterPublishedAt: params.AfterPublishedAt,
-			AfterID:          *params.AfterID,
-			LimitParam:       params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListPublishedProductsAscAfterRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	case params.Ascending:
-		rows, err := db.ListPublishedProductsAscFirst(ctx, &gen.ListPublishedProductsAscFirstParams{
-			CategoryID:    params.CategoryID,
-			StatusID:      params.StatusID,
-			CategoryCodes: nilIfEmpty(params.CategoryCodes),
-			StatusCodes:   nilIfEmpty(params.StatusCodes),
-			Keyword:       params.Keyword,
-			MinPrice:      ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:      ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:   params.MinQuantity,
-			MaxQuantity:   params.MaxQuantity,
-			Discontinued:  params.Discontinued,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListPublishedProductsAscFirstRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	case hasAfter:
-		rows, err := db.ListPublishedProductsDescAfter(ctx, &gen.ListPublishedProductsDescAfterParams{
-			CategoryID:       params.CategoryID,
-			StatusID:         params.StatusID,
-			CategoryCodes:    nilIfEmpty(params.CategoryCodes),
-			StatusCodes:      nilIfEmpty(params.StatusCodes),
-			Keyword:          params.Keyword,
-			MinPrice:         ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:         ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:      params.MinQuantity,
-			MaxQuantity:      params.MaxQuantity,
-			Discontinued:     params.Discontinued,
-			AfterPublishedAt: params.AfterPublishedAt,
-			AfterID:          *params.AfterID,
-			LimitParam:       params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListPublishedProductsDescAfterRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	default:
-		rows, err := db.ListPublishedProductsDescFirst(ctx, &gen.ListPublishedProductsDescFirstParams{
-			CategoryID:    params.CategoryID,
-			StatusID:      params.StatusID,
-			CategoryCodes: nilIfEmpty(params.CategoryCodes),
-			StatusCodes:   nilIfEmpty(params.StatusCodes),
-			Keyword:       params.Keyword,
-			MinPrice:      ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:      ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:   params.MinQuantity,
-			MaxQuantity:   params.MaxQuantity,
-			Discontinued:  params.Discontinued,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListPublishedProductsDescFirstRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
+	q := query.Use(driver.Gorm(ctx, r.db))
+	page := searchPage{ascending: params.Ascending, afterAt: params.AfterPublishedAt, afterID: params.AfterID}
+	var rows []searchedProduct
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_list")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.PublishedAt.IsNotNull()).
+		Where(productConditions(q, params.SearchFilter)...).
+		Where(categoryCodeConditions(q, params.CategoryCodes)...).
+		Where(statusCodeConditions(q, params.StatusCodes)...).
+		Where(afterPublished(q, page)...).
+		Order(publishedOrder(q, page.ascending)...).
+		Limit(int(params.Limit)).
+		Scan(&rows)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
 	}
+
+	return r.buildProducts(ctx, toProductRows(rows, searchedProduct.toRow))
 }
 
 func (r *repository) CountPublished(ctx context.Context, filter product.SearchFilter) (int64, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	count, err := db.CountPublishedProductsByFilter(ctx, &gen.CountPublishedProductsByFilterParams{
-		CategoryID:    filter.CategoryID,
-		StatusID:      filter.StatusID,
-		CategoryCodes: nilIfEmpty(filter.CategoryCodes),
-		StatusCodes:   nilIfEmpty(filter.StatusCodes),
-		MinPrice:      ptr.Map(filter.MinPrice, money.Price.Decimal),
-		MaxPrice:      ptr.Map(filter.MaxPrice, money.Price.Decimal),
-		MinQuantity:   filter.MinQuantity,
-		MaxQuantity:   filter.MaxQuantity,
-		Discontinued:  filter.Discontinued,
-		Keyword:       filter.Keyword,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_published")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Product.PublishedAt.IsNotNull()).
+		Where(productConditions(q, filter)...).
+		Where(categoryCodeConditions(q, filter.CategoryCodes)...).
+		Where(statusCodeConditions(q, filter.StatusCodes)...).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
 	return count, nil
 }
 
-// FindAllList は、(created_at, id) の keyset で取得します。
 func (r *repository) FindAllList(ctx context.Context, params product.AllListParams) (product.Products, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	hasAfter := params.AfterCreatedAt != nil && params.AfterID != nil
-
-	toRow := func(p gen.Products, statusName, categoryName string) productRow {
-		return productRow{p: p, statusName: statusName, categoryName: categoryName}
+	if err := checkLimit(ctx, params.Limit); err != nil {
+		return nil, err
 	}
 
-	switch {
-	case params.Ascending && hasAfter:
-		rows, err := db.ListAllProductsAscAfter(ctx, &gen.ListAllProductsAscAfterParams{
-			CategoryID:     params.CategoryID,
-			StatusID:       params.StatusID,
-			CategoryCodes:  nilIfEmpty(params.CategoryCodes),
-			StatusCodes:    nilIfEmpty(params.StatusCodes),
-			Keyword:        params.Keyword,
-			MinPrice:       ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:       ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:    params.MinQuantity,
-			MaxQuantity:    params.MaxQuantity,
-			Discontinued:   params.Discontinued,
-			AfterCreatedAt: *params.AfterCreatedAt,
-			AfterID:        *params.AfterID,
-			LimitParam:     params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListAllProductsAscAfterRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	case params.Ascending:
-		rows, err := db.ListAllProductsAscFirst(ctx, &gen.ListAllProductsAscFirstParams{
-			CategoryID:    params.CategoryID,
-			StatusID:      params.StatusID,
-			CategoryCodes: nilIfEmpty(params.CategoryCodes),
-			StatusCodes:   nilIfEmpty(params.StatusCodes),
-			Keyword:       params.Keyword,
-			MinPrice:      ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:      ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:   params.MinQuantity,
-			MaxQuantity:   params.MaxQuantity,
-			Discontinued:  params.Discontinued,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListAllProductsAscFirstRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	case hasAfter:
-		rows, err := db.ListAllProductsDescAfter(ctx, &gen.ListAllProductsDescAfterParams{
-			CategoryID:     params.CategoryID,
-			StatusID:       params.StatusID,
-			CategoryCodes:  nilIfEmpty(params.CategoryCodes),
-			StatusCodes:    nilIfEmpty(params.StatusCodes),
-			Keyword:        params.Keyword,
-			MinPrice:       ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:       ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:    params.MinQuantity,
-			MaxQuantity:    params.MaxQuantity,
-			Discontinued:   params.Discontinued,
-			AfterCreatedAt: *params.AfterCreatedAt,
-			AfterID:        *params.AfterID,
-			LimitParam:     params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListAllProductsDescAfterRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
-	default:
-		rows, err := db.ListAllProductsDescFirst(ctx, &gen.ListAllProductsDescFirstParams{
-			CategoryID:    params.CategoryID,
-			StatusID:      params.StatusID,
-			CategoryCodes: nilIfEmpty(params.CategoryCodes),
-			StatusCodes:   nilIfEmpty(params.StatusCodes),
-			Keyword:       params.Keyword,
-			MinPrice:      ptr.Map(params.MinPrice, money.Price.Decimal),
-			MaxPrice:      ptr.Map(params.MaxPrice, money.Price.Decimal),
-			MinQuantity:   params.MinQuantity,
-			MaxQuantity:   params.MaxQuantity,
-			Discontinued:  params.Discontinued,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return r.buildProducts(ctx, toProductRows(rows, func(row *gen.ListAllProductsDescFirstRow) productRow {
-			return toRow(row.Products, row.StatusName, row.CategoryName)
-		}))
+	q := query.Use(driver.Gorm(ctx, r.db))
+	page := searchPage{ascending: params.Ascending, afterAt: params.AfterCreatedAt, afterID: params.AfterID}
+	var rows []searchedProduct
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_list")).
+		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(productConditions(q, params.SearchFilter)...).
+		Where(categoryCodeConditions(q, params.CategoryCodes)...).
+		Where(statusCodeConditions(q, params.StatusCodes)...).
+		Where(afterCreated(q, page)...).
+		Order(createdOrder(q, page.ascending)...).
+		Limit(int(params.Limit)).
+		Scan(&rows)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
 	}
+
+	return r.buildProducts(ctx, toProductRows(rows, searchedProduct.toRow))
 }
 
 func (r *repository) CountAll(ctx context.Context, filter product.SearchFilter) (int64, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	count, err := db.CountAllProductsByFilter(ctx, &gen.CountAllProductsByFilterParams{
-		CategoryID:    filter.CategoryID,
-		StatusID:      filter.StatusID,
-		CategoryCodes: nilIfEmpty(filter.CategoryCodes),
-		StatusCodes:   nilIfEmpty(filter.StatusCodes),
-		MinPrice:      ptr.Map(filter.MinPrice, money.Price.Decimal),
-		MaxPrice:      ptr.Map(filter.MaxPrice, money.Price.Decimal),
-		MinQuantity:   filter.MinQuantity,
-		MaxQuantity:   filter.MaxQuantity,
-		Discontinued:  filter.Discontinued,
-		Keyword:       filter.Keyword,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_all")).
+		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(productConditions(q, filter)...).
+		Where(categoryCodeConditions(q, filter.CategoryCodes)...).
+		Where(statusCodeConditions(q, filter.StatusCodes)...).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
@@ -620,7 +471,7 @@ func (r *repository) buildProduct(ctx context.Context, row productRow) (*product
 	return products[0], nil
 }
 
-// rowToProduct は、sqlc が返す商品行（マスタ JOIN 込み）と画像をドメインエンティティへ変換します。
+// rowToProduct は、商品行（マスタ JOIN 込み）と画像をドメインエンティティへ変換します。
 func rowToProduct(row productRow, images []product.Image) (*product.Product, error) {
 	price, err := money.NewPrice(row.p.Price)
 	if err != nil {
@@ -660,16 +511,4 @@ func toProductRows[T any](rows []T, extract func(T) productRow) []productRow {
 		converted[i] = extract(row)
 	}
 	return converted
-}
-
-// nilIfEmpty は、空のスライスを未指定へ正規化します。
-// pgx は nil スライスを SQL の NULL、非 nil の空スライスを空配列リテラルとして送るため、
-// 空のまま渡すと SQL 側の「NULL なら絞り込まない」判定が外れ、絞り込みなしのつもりの条件が
-// 「どの値にも一致しない」へ反転します。SearchFilter は公開型で誰でも組み立てられるので、
-// SQL へ渡す直前のここで揃えます。
-func nilIfEmpty[T any](values []T) []T {
-	if len(values) == 0 {
-		return nil
-	}
-	return values
 }
