@@ -270,3 +270,21 @@ jobs:
             || { echo "::error::Expected the worker to delegate the first delivery and a redelivery to the broker"; exit 1; }
           awk '/permanent failure, routed to dead-letter/ { found = 1 } END { exit found }' "$worker_log" \
             || { echo "::error::Worker reported an app-side dead-letter success"; exit 1; }
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
+          fi
