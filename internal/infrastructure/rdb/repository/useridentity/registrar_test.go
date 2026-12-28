@@ -131,6 +131,24 @@ func Test_registrar_Register(t *testing.T) {
 			})
 		})
 
+		t.Run("同じ利用者とissuerに別のsubjectを結び付けるとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				issuer := "https://registrar-test.example.com/second-subject"
+				userID, err := uuid.Parse(johnUserID)
+				require.NoError(t, err)
+				require.NoError(t, reg.Register(ctx, userID, issuer, "user-registrar-subject-1"))
+
+				err = reg.Register(ctx, userID, issuer, "user-registrar-subject-2")
+
+				require.ErrorIs(t, err, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "user_identities_user_id_issuer_unique", pgErr.ConstraintName)
+			})
+		})
+
 		t.Run("結び付けに失敗したとき、同じトランザクションで先に登録した利用者も呼び出し元が戻せる", func(t *testing.T) {
 			t.Parallel()
 

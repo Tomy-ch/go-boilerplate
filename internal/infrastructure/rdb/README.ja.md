@@ -180,6 +180,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 ### daoexpr
 
 `daoexpr/` は、GORM Gen に無い PostgreSQL の式を、列と値の型を決めた関数で提供します。
+固定の SQL を書く前に、こちらを使います。
 
 |関数|SQL|
 |---|---|
@@ -221,6 +222,8 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 - 文と、それを送る関数の組ごとに、コードの隣の `fixed_sql.yaml` に 1 行書く。台帳とコードが合わないとき、どこかの 2 つの行の名前が同じとき、試験が同じパッケージに
   無いときは、検査が失敗する。試験がその文を実行するかまでは見ないので、実際の DB で実行し、結果を確かめる試験を書く。試験のファイルの
   SQL は台帳に書かない。
+- 台帳のすべての文を、マイグレーション済みの DB で、実行せずに PREPARE する試験がある。無い表や列、合わない型があるとき、返す列が受ける構造体と
+  合わないときに失敗する。引数の Go の型と、返る行は確かめないので、文ごとの試験は引き続き要る。
 
 ```yaml
 - name: idempotency.count_by_scope # WithQueryName に渡す名前

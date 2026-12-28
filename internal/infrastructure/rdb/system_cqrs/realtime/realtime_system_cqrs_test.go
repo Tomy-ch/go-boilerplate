@@ -19,6 +19,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +35,23 @@ func newTestAllocator(t *testing.T) (*allocator, testkit.TransactionRunner) {
 	lt := observability.NewMockInfraLayerTracer(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	return &allocator{tracer: lt, db: testDB}, txm
+}
+
+// newAllocatorWithoutTables は、表が 1 つも無い専用スキーマにつながる allocator を作ります。
+func newAllocatorWithoutTables(t *testing.T) *allocator {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	return &allocator{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+}
+
+func requireUndefinedTable(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorIs(t, err, apperror.ErrInternal)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42P01", pgErr.Code)
 }
 
 // canceledContext は、キャンセル済みの context を返すテストヘルパーです。
@@ -230,6 +248,9 @@ func Test_allocator_Current(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				_, err := a.Allocate(ctx, "stream-current-other")
+				require.NoError(t, err)
+
 				seq, ok, err := a.Current(ctx, "stream-current-unallocated")
 				require.NoError(t, err)
 				assert.False(t, ok)
@@ -250,6 +271,15 @@ func Test_allocator_Current(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("DB のエラーは、未採番にせず、内部エラーとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			seq, ok, err := newAllocatorWithoutTables(t).Current(t.Context(), "stream-current-undefined-table")
+			assert.False(t, ok)
+			assert.Zero(t, seq)
+			requireUndefinedTable(t, err)
+		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
 			t.Parallel()

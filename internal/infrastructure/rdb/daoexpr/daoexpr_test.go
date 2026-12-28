@@ -2,6 +2,7 @@ package daoexpr
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -43,7 +45,7 @@ func TestILikeAny(t *testing.T) {
 			scope, err := uuid.New()
 			require.NoError(t, err)
 			q := query.Use(driver.Gorm(ctx, testDB))
-			for _, key := range []string{"Alpha", "beta", `50%_\off`, "50xy-off"} {
+			for _, key := range []string{"Alpha", "beta", `50%_\off`, `50x_\off`, `50%x\off`, `50%_xoff`} {
 				id, err := uuid.New()
 				require.NoError(t, err)
 				require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_create")).
@@ -90,6 +92,28 @@ func TestILikeAny(t *testing.T) {
 
 			assert.Empty(t, matched(t, []string{}))
 			assert.Empty(t, matched(t, nil))
+		})
+
+		t.Run("パターンが1個・3個・100個のどれでも、1つの引数で送る", func(t *testing.T) {
+			t.Parallel()
+
+			counter := pgcount.Start(t)
+			countedDB := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, counter.Route)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			binds := func(count int) []int {
+				q := query.Use(driver.Gorm(ctx, countedDB))
+				counter.Reset()
+				_, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "daoexpr.test_binds")).
+					Where(ILikeAny(q.IdempotencyKey.IdempotencyKey, slices.Repeat([]string{"zzz"}, count))).
+					Find()
+				require.NoError(t, err)
+				return counter.Snapshot().Binds
+			}
+
+			assert.Equal(t, []int{1}, binds(1))
+			assert.Equal(t, []int{1}, binds(3))
+			assert.Equal(t, []int{1}, binds(100))
 		})
 	})
 }

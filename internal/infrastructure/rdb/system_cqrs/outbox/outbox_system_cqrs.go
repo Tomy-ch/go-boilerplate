@@ -89,10 +89,24 @@ FROM (
 WHERE heads.status = 'dead'`
 )
 
-type store struct {
-	db     driver.DatabaseDriver
-	tracer observability.LayerTracer
-}
+type (
+	store struct {
+		db     driver.DatabaseDriver
+		tracer observability.LayerTracer
+	}
+
+	pendingRow struct {
+		ID            int64     `gorm:"column:id"`
+		MessageID     uuid.UUID `gorm:"column:message_id"`
+		AggregateType string    `gorm:"column:aggregate_type"`
+		AggregateID   string    `gorm:"column:aggregate_id"`
+		EventType     string    `gorm:"column:event_type"`
+		Payload       string    `gorm:"column:payload"`
+		Headers       string    `gorm:"column:headers"`
+		Attempts      int32     `gorm:"column:attempts"`
+		CreatedAt     time.Time `gorm:"column:created_at"`
+	}
+)
 
 // New は、outbox.Store の RDB 実装を生成して返します。
 func New(
@@ -158,7 +172,7 @@ func (s *store) ClaimPending(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var rows []*model.Outbox
+	var rows []*pendingRow
 	err := driver.Gorm(driver.WithQueryName(ctx, "ClaimPendingOutbox"), s.db).
 		Raw(claimPendingSQL, channel.String(), limit).
 		Scan(&rows).Error
