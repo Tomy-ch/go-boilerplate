@@ -228,19 +228,19 @@ row.<Entity>.ID // そのまま Domain constructor に渡せる
 
 UUID の生成・比較・補助処理は `pkg/uuid` のラッパーを利用します。
 
-## sqlc helper
+## LIKE helper
 
 LIKE検索などの補助処理は
 
-`internal/infrastructure/rdb/sqlc`
+`internal/infrastructure/rdb/like`
 
 の helper を使用します。
 
 例
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 削除状態の制御は SQL 内で行わず、Go 側で分岐して専用クエリを呼び分けます。
@@ -264,7 +264,7 @@ LIKE 検索は Repository で実装して問題ありません。
 
 - 単一フィールドの単純検索であること
 - ドメインロジックを含まないこと
-- sqlc helper を利用すること
+- LIKE helper を利用すること
 - 集約の永続化責務の範囲に収まること
 
 次のようなケースは QueryService に分離します。
