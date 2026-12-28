@@ -36,6 +36,7 @@ type (
 		decl  *ast.FuncDecl
 		order bool
 		used  []usage
+		inner []usage
 	}
 
 	// usage は、SQL での表の名前と、それを書いた場所です。行のロックに書いた名前だけのものは、table が nil です。
@@ -65,6 +66,9 @@ type (
 		loose      bool // Where に、空になり得る部品の関数を展開した
 		inPart     bool
 		partOrder  bool
+		locked     bool
+		lateral    []string
+		open       []ast.Expr // 部品の関数の条件が空なら、行を絞らない、In と Exists の副問い合わせ
 	}
 )
 
@@ -160,7 +164,7 @@ func (c *checker) readPart(p *part) {
 	for _, s := range body[1:last] {
 		c.partStmt(s, out, p.order)
 	}
-	p.used = c.op.used
+	p.used, p.inner = c.op.used, c.op.inner
 }
 
 func (c *checker) refusePart(s ast.Stmt) {
@@ -288,6 +292,10 @@ func (c *checker) expand(arg ast.Expr) {
 		u.at = call.Pos()
 		c.op.use(u)
 	}
+	for _, u := range p.inner {
+		u.at = call.Pos()
+		c.op.inner = append(c.op.inner, u)
+	}
 }
 
 func (c *checker) isQuery(e ast.Expr) bool {
@@ -311,8 +319,13 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishAggregate(name)
 	c.finishLeftJoin(name)
 	reads := slices.Contains(readers, name.Name)
-	if c.product && !reads && slices.Contains(c.op.steps, "Join") {
-		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join がある")
+	if !reads {
+		for _, e := range c.op.open {
+			c.report(e.Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせに、空になり得る部品の関数を使っている")
+		}
+	}
+	if c.product && !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
+		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join か JoinLateral がある")
 	}
 	if c.product || reads {
 		c.closeOperation()
@@ -329,6 +342,7 @@ func (c *checker) closeOperation() {
 	}
 	if outer := c.op.outer; outer != nil {
 		outer.inner = slices.Concat(outer.inner, c.op.inner, c.op.tables)
+		outer.open = append(outer.open, c.op.open...)
 	}
 }
 

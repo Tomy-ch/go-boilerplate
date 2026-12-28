@@ -3,6 +3,8 @@ package sample
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -13,6 +15,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -51,6 +54,27 @@ type Row struct {
 	Price    *decimal.Decimal `gorm:"column:price"`
 	Quantity *int32           `gorm:"column:quantity"`
 }
+
+// Join は、rows の行を as の別名で結合する句を返す関数です。
+type Join = func(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias() string }) clause.Expression
+
+// written は、句が書いた SQL を溜めます。引数は ? で書きます。
+type written struct{ strings.Builder }
+
+// WriteQuoted は、名前を引用符で囲んで書きます。
+func (w *written) WriteQuoted(field any) {
+	name := fmt.Sprint(field)
+	if t, ok := field.(clause.Table); ok {
+		name = t.Name
+	}
+	_, _ = w.WriteString(`"` + name + `"`)
+}
+
+// AddVar は、値の代わりに ? を書きます。
+func (w *written) AddVar(clause.Writer, ...any) { _, _ = w.WriteString("?") }
+
+// AddError は、err をそのまま返します。
+func (*written) AddError(err error) error { return err }
 
 // TableName は、見本の表の名前を返します。
 func (*Row) TableName() string { return tableName }
@@ -91,6 +115,51 @@ func Update(ctx context.Context, t *testing.T, db driver.DatabaseDriver, assignm
 	filtered := do(ctx, t, db, Name.IsNotNull())
 	_, err := filtered.UpdateSimple(assignment)
 	require.NoError(t, err)
+}
+
+// Next は、join で「ID が次に大きい行」を 1 つ結合して読み、元の行と次の行の ID の組を、元の ID の小さい順に返します。
+func Next(ctx context.Context, t *testing.T, db driver.DatabaseDriver, join Join) [][2]int64 {
+	t.Helper()
+	named := func(alias string) (*gen.DO, field.Int64) {
+		var base gen.DO
+		base.UseDB(driver.Gorm(driver.WithQueryName(ctx, "sample.query"), db))
+		base.UseModel(&Row{})
+		as, ok := base.As(alias).(*gen.DO)
+		require.True(t, ok)
+		return as, field.NewInt64(alias, "id")
+	}
+	later, laterID := named("later")
+	next, nextID := named("next")
+	id := field.NewInt64(tableName, "id")
+	rows, ok := later.Select(field.NewAsterisk("later")).Where(laterID.GtCol(id)).Order(laterID).Limit(1).(*gen.DO)
+	require.True(t, ok)
+	var pairs []struct{ ID, NextID int64 }
+	require.NoError(t, do(ctx, t, db, Name.IsNotNull()).Clauses(join(rows, next)).Select(id, nextID.As("next_id")).Order(id).Scan(&pairs))
+	got := make([][2]int64, len(pairs))
+	for i, p := range pairs {
+		got[i] = [2]int64{p.ID, p.NextID}
+	}
+	return got
+}
+
+// JoinSQL は、結合が 1 つある同じ FROM に joins を別々に足し、できた FROM の中身をそれぞれ返します。
+func JoinSQL(joins ...clause.Expression) []string {
+	before := append(make([]clause.Join, 0, len(joins)+1), clause.Join{Type: clause.CrossJoin, Table: clause.Table{Name: "before"}})
+	statements := make([]*gorm.Statement, len(joins))
+	for i, join := range joins {
+		statements[i] = &gorm.Statement{Clauses: map[string]clause.Clause{}}
+		statements[i].AddClause(clause.From{Tables: []clause.Table{{Name: tableName}}, Joins: before})
+		if added, ok := join.(clause.Interface); ok {
+			statements[i].AddClause(added)
+		}
+	}
+	got := make([]string, len(joins))
+	for i, s := range statements {
+		var w written
+		s.Clauses["FROM"].Expression.Build(&w)
+		got[i] = w.String()
+	}
+	return got
 }
 
 // Bind は、condition で読む文を送らずに組み立て、その引数を返します。

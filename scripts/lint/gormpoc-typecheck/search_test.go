@@ -474,6 +474,13 @@ func Test_checker_expand(t *testing.T) {
 		t.Parallel()
 
 		t.Run("部品の関数が使う表を結合していない", joinedParts("", ruleUnjoined))
+		t.Run("部品の関数の副問い合わせが、使う側と同じ名前の表を使う", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, ruleAlias, productRules(t, "func p(q *query.Query, ctx context.Context) []gen.Condition {\nvar out []gen.Condition\n"+
+				"out = append(out, gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))))\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
+				outbox("Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID)).Where(p(q, ctx)...).Find()")+"\n}\n"))
+		})
 		t.Run("その場に書いた並び", expands("[]gen.Condition{nil}", "position"))
 		t.Run("関数の値の戻り値", expands("other(q, 1)", "position"))
 		t.Run("入口を作り直して渡す", expands("parts(query.Use(nil), 1)", "position"))

@@ -124,7 +124,7 @@ func (c *checker) finishAggregate(name *ast.Ident) {
 	if len(c.op.aggregates) == 0 && len(c.op.groups) == 0 {
 		return
 	}
-	if name.Name != scanMethod || c.op.partOrder || slices.Contains(c.op.steps, "Clauses") {
+	if name.Name != scanMethod || c.op.partOrder || c.op.locked {
 		c.report(name.Pos(), ruleAggregate, "集計を、Scan のほかで終えているか、部品の関数で並べているか、行のロックと一緒に使っている")
 	}
 	for _, e := range c.op.sums {
@@ -158,7 +158,7 @@ func (c *checker) isGrouped(e ast.Expr) bool {
 		if key == col {
 			return true
 		}
-		if key.isKey {
+		if key.isKey && !slices.Contains(c.op.lateral, by.name) {
 			keys[key] = struct{}{}
 		}
 	}
@@ -216,7 +216,7 @@ func (c *checker) finishLeftJoin(name *ast.Ident) {
 	if len(c.op.left) == 0 {
 		return
 	}
-	if name.Name != scanMethod || slices.Contains(c.op.steps, "Clauses") {
+	if name.Name != scanMethod || c.op.locked {
 		c.report(name.Pos(), ruleLeftJoin, "LeftJoin のある操作を、Scan のほかで終えているか、行のロックと一緒に使っている")
 	}
 	for _, u := range c.op.used {

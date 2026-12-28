@@ -159,14 +159,15 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   表の名前だけを、引用符の無い定数で書く。`Omit` と `UpdateSimple` で値を入れる列は、その操作の表のものだけにする。
 - 1 つの問い合わせの中でも、副問い合わせとその外側の間でも、同じ表の名前を 2 回使わない。名前は、別名があれば別名、無ければ
   DB の表の名前になる。内側の表にも同じ列があると、PostgreSQL はエラーを出さずに内側を読む。別名は、英字・数字・`_` で 63 文字
-  まで。検索のあるファイルでは、表に別名を付けない。
+  まで。
 - 列を `NULL` にするのは、`NULL` を入れられる列だけにする。いつも `NULL` なら `Null()`、値が nil のことがあるなら `daoexpr.ValueOrNull` を
   使う。代入は、`UpdateSimple` の呼び出しの中に 1 つずつ書く。ほかの表の値を入れるときは、DB の型が同じ列を 1 つだけ選び、条件をその場に
   書いた `Where` のある副問い合わせを、`Columns(列).Set(...)` に渡す。行が無ければ `NULL` を入れることになり、
   `NOT NULL` の列では失敗する。2 行以上あっても失敗する。
 - 列を副問い合わせの結果と比べるときは、DB の型が同じ列を 1 つだけ選び、条件をその場に書いた `Where` のある副問い合わせを、
   `Columns(列).In(...)` に渡す。外側の表の列を使えるのは、`Where` と `Join` の条件の中だけにする。選ぶ列は、`NULL` を入れられない列にする。副問い合わせには `Order`・行のロックと、`Order` があれば `Limit` も書けるので、
-  1 つの `Delete` で、順にロックしてから消すことも、件数を限って消すこともできる。部品の関数は展開しない。外側と同じ表を使うなら、内側に別名を付ける。
+  1 つの `Delete` で、順にロックしてから消すことも、件数を限って消すこともできる。条件を作る関数は、外側が読み取りのときだけ、副問い合わせに展開できる。
+  条件が 1 つも無いと全部の行を選ぶため。`gen.Exists` でも同じ。並びは関数で作らない。外側と同じ表を使うなら、内側に別名を付ける。
 - `UpdateSimple` の表には別名を付けない。GORM Gen が `SET` にも別名を書き、PostgreSQL がエラーにする。検査では見つけない。
 - `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにし、ほかから書き換えられないローカル変数で渡す。
   関数リテラルの中で使うときは、その中に `if` を書き、外の一覧はどこでも代入し直さない。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
@@ -189,6 +190,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   部品の関数にしない。行はロックしない。`Group` の結果は、並びで受け取る。
 - `LeftJoin` で結合した表の列は、ポインタの項目で受け取り、`Scan` で終える。その表の条件は `LeftJoin` の中に書く。`Where`・`Not`・後の
   `Join` にその表の列を書くと、相手の無い行が消え得るので、検査が断る。副問い合わせと、行のロックとは使わない。
+- 外側の行ごとに 1 行（子の先頭など）を結合するときは、`daoexpr.JoinLateral(rows, alias)` を `Clauses` に渡す。`rows` は、`alias` と
+  同じ表の `ALL` だけを選び、`Limit` があれば `Order` も書き、関数は展開しない。条件で使えるのは、それより前に結合した表だけで、
+  `LeftJoin` した表は使えない。行は `alias` を通して読む。後の結合でも同じ。行のロックとは使わず、書き込みの前にも使わない。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -205,6 +209,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`NotEqAll(column, values)`|`column <> ALL(values)`。一覧の送り方は `EqAny` と同じ。空なら、`NULL` の行も含めてすべての行に当たる。nil なら、どの行にも当たらない。値が 1 つでもあれば、列が `NULL` の行には当たらない|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` で受け取る。行が無ければ 0|
+|`JoinLateral(rows, alias)`|`Clauses` の中の `INNER JOIN LATERAL (rows) AS alias ON TRUE`。`rows` が何も返さない行は消える|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
@@ -213,8 +218,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 `T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
 合計の関数は `field.Field` を返します。合計に使える SQL と列の型は、道具の中に並べてあります。
+句を返す関数は、このパッケージの型を返します。その型と、中に書ける文字列、呼べる GORM のメソッドも、道具の中に並べてあります。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
-このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`）の引数に関数をそのまま書いて、
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`、結合なら `sample.Next`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL
