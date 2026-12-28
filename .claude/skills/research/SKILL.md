@@ -84,7 +84,7 @@ If an ADR or spec already decides this, that is the answer. Report it, note whet
 still holds, and stop. Re-opening a settled decision is a human's call — `AGENTS.md` is explicit that
 a precedent is not an authorization.
 
-**Look for that decision by concern, not by keyword.** There are 110 records under `docs/adr/`, and
+**Look for that decision by concern, not by keyword.** The records under `docs/adr/` are many, and
 `AGENTS.md` states plainly that searching the index for your feature's words is not enough, because a
 document is named for the concern it owns. Read the entries in `docs/adr/README.md` and
 `docs/design/README.md` and pick by what each one governs. A decision missed this way does not
@@ -117,7 +117,7 @@ that the two solve the same shape of problem. When the graph is absent or not bu
 so, because a structural sweep you could not run is part of what makes "no precedent" a weaker claim.
 
 That asymmetry sets the burden of proof. "I found one" is verifiable by inspection, so it needs no
-frontier. "There is none" is a claim about 150 packages you did not open, so say which layers were
+frontier. "There is none" is a claim about every package you did not open, so say which layers were
 enumerated — and if the sweep was partial, present the options as *provisional pending that check*
 rather than asserting the branch is real.
 
