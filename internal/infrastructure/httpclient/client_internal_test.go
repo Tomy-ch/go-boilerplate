@@ -34,6 +34,11 @@ type errReader struct{}
 // stallingBodyTransport は、本文の読み取りが ctx の終わりまで戻らない 200 の応答を返します。
 type stallingBodyTransport struct{ onRead func() }
 
+// unexpectedResponseTransport は、想定外の応答を返し、要求・本文の読み取り・Close の回数を数えます。
+type unexpectedResponseTransport struct{ requests, reads, closes atomic.Int32 }
+
+type unexpectedBody struct{ transport *unexpectedResponseTransport }
+
 type readerFunc func([]byte) (int, error)
 
 func (errReader) Read([]byte) (int, error) { return 0, errRead }
@@ -46,6 +51,26 @@ func (rt stallingBodyTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return 0, context.Cause(ctx)
 	})
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body), Request: req}, nil
+}
+
+func (rt *unexpectedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.requests.Add(1)
+	return &http.Response{
+		StatusCode: statusSuccessMin - 1,
+		Body:       unexpectedBody{transport: rt},
+		Request:    req,
+	}, nil
+}
+
+func (b unexpectedBody) Read([]byte) (int, error) {
+	b.transport.reads.Add(1)
+	time.Sleep(time.Minute)
+	return 0, io.EOF
+}
+
+func (b unexpectedBody) Close() error {
+	b.transport.closes.Add(1)
+	return nil
 }
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
@@ -514,6 +539,27 @@ func Test_client_attempt(t *testing.T) {
 			})
 		})
 
+		t.Run("想定外の応答でも、制限時間の中で失敗として返り、接続を残さない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				profile := DefaultProfile()
+				start := time.Now()
+				transport := &unexpectedResponseTransport{}
+				c := newTestClient(t)
+				c.httpClient.Transport = transport
+
+				resp, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
+
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+				assert.Nil(t, resp)
+				assert.Equal(t, attemptFailed, outcome)
+				assert.LessOrEqual(t, time.Since(start), profile.PerAttemptTimeout)
+				assert.Zero(t, transport.reads.Load())
+				assert.Equal(t, int32(1), transport.closes.Load())
+			})
+		})
+
 		t.Run("エラーステータスは Response を保ったまま対応するアプリエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -874,6 +920,35 @@ func Test_client_doWithRetry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.NotNil(t, resp)
 			assert.Equal(t, int32(1), hits.Load())
+		})
+
+		t.Run("想定外の応答は再試行し、試行ごとに breaker の失敗に数える", func(t *testing.T) {
+			t.Parallel()
+
+			transport := &unexpectedResponseTransport{}
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), retryingProfile())
+			c.httpClient.Transport = transport
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), breakerDS, "http://downstream.test"))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, int32(3), transport.requests.Load())
+			assert.Equal(t, int32(3), transport.closes.Load())
+			assert.Equal(t, []bool{true, true, true}, br.window.failed)
+		})
+
+		t.Run("再試行できない要求は、想定外の応答でも送り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			transport := &unexpectedResponseTransport{}
+			c, br := newBreakerClient(t, otelhttpclient.NewNoopHTTPClientTransport(t), retryingProfile())
+			c.httpClient.Transport = transport
+
+			_, err := c.Do(context.Background(), NewRequest(MethodPost(), breakerDS, "http://downstream.test"))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, int32(1), transport.requests.Load())
+			assert.Equal(t, []bool{true}, br.window.failed)
 		})
 
 		t.Run("PerAttemptTimeout の超過は breaker の失敗に数える", func(t *testing.T) {
