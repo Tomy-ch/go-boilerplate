@@ -118,13 +118,23 @@ func (c *checker) filledList(call *ast.CallExpr) {
 
 // queryName は、製品の操作の ctx に、計装で使う固定の名前を付けているかを調べます。
 func (c *checker) queryName(args []ast.Expr) {
-	call, ok := ast.Unparen(args[0]).(*ast.CallExpr)
-	if ok && len(call.Args) == nameArgs && isIn(c.function(call), c.driver) && c.function(call).Name() == "WithQueryName" {
-		if name, _ := c.text(call.Args[1]); name != "" {
-			return
-		}
-	}
-	if c.product && c.op.outer == nil {
+	if c.product && c.op.outer == nil && c.nameOf(args[0]) == "" {
 		c.report(args[0].Pos(), ruleName, "WithContext に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
 	}
+}
+
+// nameOf は、e が driver.WithQueryName で固定の名前を付けた ctx なら、その名前を返します。
+func (c *checker) nameOf(e ast.Expr) string {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !c.isDriver(call, "WithQueryName") {
+		return ""
+	}
+	name, _ := c.text(call.Args[1])
+	return name
+}
+
+// isDriver は、call が、driver の関数 name を 2 つの引数で呼ぶなら真を返します。
+func (c *checker) isDriver(call *ast.CallExpr, name string) bool {
+	fn := c.function(call)
+	return len(call.Args) == nameArgs && isIn(fn, c.driver) && fn.Name() == name
 }

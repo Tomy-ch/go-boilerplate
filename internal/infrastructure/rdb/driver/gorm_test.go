@@ -99,6 +99,57 @@ func TestGorm(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a", "c"}, got)
 		})
+
+		requireNoMatch := func(t *testing.T, ids []int64) {
+			t.Helper()
+
+			got := int64(7)
+			res := Gorm(context.Background(), db).Raw("SELECT 1::bigint WHERE 1 = ANY($1::bigint[])", ids).Scan(&got)
+
+			require.NoError(t, res.Error)
+			assert.Zero(t, res.RowsAffected)
+			assert.Equal(t, int64(7), got)
+		}
+		t.Run("= ANY($1) に空の一覧を渡すと、0 行になり、Scan は受け取る変数を変えない", func(t *testing.T) {
+			t.Parallel()
+			requireNoMatch(t, []int64{})
+		})
+		t.Run("= ANY($1) に nil を渡すと、0 行になり、Scan は受け取る変数を変えない", func(t *testing.T) {
+			t.Parallel()
+			requireNoMatch(t, nil)
+		})
+
+		t.Run("同じ番号を繰り返しても引数は番号ごとに 1 つで、型のある nil は NULL になる", func(t *testing.T) {
+			t.Parallel()
+
+			const sql = "SELECT $1::text IS NULL AND $2::text = 'a' AND $1::text IS NOT DISTINCT FROM NULL"
+			var missing *string
+			var got bool
+			require.NoError(t, Gorm(context.Background(), db).Raw(sql, missing, "a").Take(&got).Error)
+			assert.True(t, got)
+		})
+
+		t.Run("RETURNING の 1 行を Take で受け取り、0 行なら gorm.ErrRecordNotFound になる", func(t *testing.T) {
+			t.Parallel()
+
+			var got int64
+			var missed error
+			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
+				g := Gorm(ctx, db)
+				if err := g.Exec("CREATE TEMP TABLE fixed_sql_returning (id bigint) ON COMMIT DROP").Error; err != nil {
+					return err
+				}
+				if err := g.Raw("INSERT INTO fixed_sql_returning VALUES ($1) RETURNING id", 3).Take(&got).Error; err != nil {
+					return err
+				}
+				var none int64
+				missed = g.Raw("UPDATE fixed_sql_returning SET id = 4 WHERE id = $1 RETURNING id", 9).Take(&none).Error
+				return nil
+			}))
+
+			assert.Equal(t, int64(3), got)
+			require.ErrorIs(t, missed, gorm.ErrRecordNotFound)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
