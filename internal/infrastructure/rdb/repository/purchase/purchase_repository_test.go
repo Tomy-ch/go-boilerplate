@@ -494,7 +494,7 @@ func Test_repository_LockByCode(t *testing.T) {
 			insertCommittedPurchase(t, testDB, mustParse(t, "ea000000-0000-4000-8000-000000000003"), row, detail)
 
 			firstTx, secondTx := newTxManager(t, testDB), newTxManager(t, testDB)
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			firstLocked, secondPID := make(chan struct{}), make(chan int, 1)
 			secondErr, secondDone := make(chan error, 1), make(chan struct{})
 			var got purchaseSnapshot
@@ -619,7 +619,7 @@ func Test_repository_LockByCode(t *testing.T) {
 			assert.True(t, pgerror.IsLockNotAvailable(err))
 		})
 
-		t.Run("購入の行のロック待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
+		t.Run("購入の行のロックを取れないと、ErrUnavailableを返す", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)

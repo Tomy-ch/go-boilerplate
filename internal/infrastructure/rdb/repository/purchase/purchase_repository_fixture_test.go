@@ -279,16 +279,20 @@ func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUI
 	t.Helper()
 	require.NoError(t, newTxManager(t, db).Do(context.Background(), func(ctx context.Context) error {
 		insertStoredPurchase(ctx, t, driver.New(ctx, db), id, p, details...)
+		// 挿入の前に登録すると、ID が重なって失敗したときに、元からある行を消してしまう。
+		// 確定の後に登録すると、確定の応答だけが失われたときに、行が残る。
+		t.Cleanup(func() { deletePurchase(t, db, id) })
 		return nil
 	}))
-	// 確定した後に登録する。先に登録すると、ID が重なって挿入に失敗したときに、元からある行を消してしまう。
-	t.Cleanup(func() {
-		ctx := context.Background()
-		_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM purchase_details WHERE purchase_id = $1", id)
-		require.NoError(t, err)
-		_, err = driver.New(ctx, db).Exec(ctx, "DELETE FROM purchases WHERE id = $1", id)
-		require.NoError(t, err)
-	})
+}
+
+func deletePurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM purchase_details WHERE purchase_id = $1", id)
+	require.NoError(t, err)
+	_, err = driver.New(ctx, db).Exec(ctx, "DELETE FROM purchases WHERE id = $1", id)
+	require.NoError(t, err)
 }
 
 // callWhileLocked は、lockSQL のロックを別の tx が持っている間に、fn を短いロック待ちの tx で動かし、fn のエラーを返します。
