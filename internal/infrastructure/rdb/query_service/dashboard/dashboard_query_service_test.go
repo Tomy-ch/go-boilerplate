@@ -378,6 +378,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 				got, err := svc.CountPurchasesByStatus(ctx, todayWindow(t))
 				require.NoError(t, err)
 
+				assert.NotNil(t, got)
 				assert.Empty(t, got)
 			})
 		})
@@ -455,6 +456,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 				got, err := svc.CountPurchasesByStatus(ctx, todayWindow(t))
 				require.NoError(t, err)
 
+				assert.NotNil(t, got)
 				assert.Empty(t, got)
 			})
 		})

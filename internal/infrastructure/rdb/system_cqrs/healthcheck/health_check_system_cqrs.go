@@ -7,10 +7,11 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/healthcheck/query"
 )
+
+const healthCheckSQL = `SELECT 1 AS health_check`
 
 type systemQuery struct {
 	db     driver.DatabaseDriver
@@ -35,8 +36,8 @@ func (s *systemQuery) CheckDBHealth(ctx context.Context) (query.DBHealth, error)
 	defer endSpan()
 
 	start := time.Now()
-	db := gen.New(driver.New(ctx, s.db))
-	_, err := db.GetDBHealthCheck(ctx)
+	var healthCheck int32
+	err := driver.Gorm(driver.WithQueryName(ctx, "GetDBHealthCheck"), s.db).Raw(healthCheckSQL).Take(&healthCheck).Error
 	if err != nil {
 		return query.DBHealth{}, pgerror.NormalizeError(err)
 	}
