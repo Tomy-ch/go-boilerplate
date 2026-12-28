@@ -375,7 +375,7 @@ func TestTxPoCPoolEdges(t *testing.T) {
 				return err
 			})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, sqldriver.ErrBadConn)
 			assert.Empty(t, sent)
 			assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
 			recordEvidence(t, "P-05", map[string]any{"targetStatementRelayCount": len(sent), "attempt": env.mgr.Counters().Attempts})
