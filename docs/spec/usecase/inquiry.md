@@ -74,8 +74,6 @@ input:
     fields:
       - name: UserID
         type: uuid.UUID
-      - name: Subject
-        type: string
   - struct: ListInquiriesParams
     fields:
       - name: Cursor          # keyset cursor（updatedAt, id）と取得件数。nil は不正な入力。先頭ページは境界を持たない Cursor で表す
@@ -151,7 +149,6 @@ output:
 - name: outbox.EmitUsecase                # 2 行 emit（realtime channel、ordering_key / ordering_sequence 付き）
 - name: realtime.TicketIssuer             # internal/usecase/realtime（機構の usecase）。subject × destination × scope × expiry に bind した ticket を発行し boundary/realtime.StreamTicketStore へ保存する
 - name: realtime.AccessRevoker            # internal/usecase/realtime。ticket を無効にし、開いている接続を閉じるよう伝える（RevocationUsecase）
-- name: auth.SubjectFinder                # boundary/auth。内部ユーザーから subject を引く（RevocationUsecase）
 - name: authz.Authorizer                  # 運営操作の admin ロール判定
 - name: observability.TracerFactory
 - name: pkg/uuid                          # id の UUIDv7 採番
@@ -217,7 +214,7 @@ output:
     - "inquiryRepo.FindActiveByUserID(UserID)。無ければ ErrNotFound（購読する問い合わせが無い）"
     - "userRepo.FindByID(UserID)。退会していれば ErrNotFound（問い合わせを見つけた後に確かめる）"
     - "cursor = seqAlloc.Current(inquiry.ID)（未採番なら 0）"
-    - "ticket = ticketIssuer.Issue(subject=Subject, destination=inquiry.ID, scope=inquiry:read, initialCursor=cursor)。初期位置は発行時点の会話 stream の現在位置"
+    - "ticket = ticketIssuer.Issue(subject=UserID, destination=inquiry.ID, scope=inquiry:read, initialCursor=cursor)。初期位置は発行時点の会話 stream の現在位置"
     - TicketView（生値・StreamID・ExpiresAt）へ写像して返す。生値は log / trace に出さない
   calls:
     - inquiry.Repository.FindActiveByUserID
@@ -291,8 +288,9 @@ output:
   tx_required: false
   steps:
     - "authz.Authorize(authn, admin)"
+    - "userID = authn.UserID。内部ユーザーが未解決なら ErrUserIDUnresolved（ticket を発行しない）"
     - "cursor = seqAlloc.Current(feedID)（未採番なら 0）"
-    - "ticket = ticketIssuer.Issue(subject=authn.Subject, destination=feedID, scope=inquiry-feed:read, initialCursor=cursor)。初期位置は発行時点の feed の現在位置"
+    - "ticket = ticketIssuer.Issue(subject=userID, destination=feedID, scope=inquiry-feed:read, initialCursor=cursor)。初期位置は発行時点の feed の現在位置"
     - TicketView へ写像して返す
   calls:
     - authz.Authorizer.Authorize
@@ -309,11 +307,9 @@ output:
 - method: RevokeStreamAccess
   tx_required: false
   steps:
-    - "subjects.FindSubjectsByUserID(userID)。失敗したら、失効を試みずに返す"
     - "repo.FindActiveByUserID(userID)。ErrNotFound なら feed だけを対象にする。それ以外の失敗でも feed は失効させる"
-    - "subject × stream の組ごとに realtime.AccessRevoker.Revoke。1 件の失敗で止めず、失敗をまとめて返す"
+    - "stream ごとに realtime.AccessRevoker.Revoke（subject=userID）。1 件の失敗で止めず、失敗をまとめて返す"
   calls:
-    - auth.SubjectFinder.FindSubjectsByUserID
     - inquiry.Repository.FindActiveByUserID
     - realtime.AccessRevoker.Revoke
   errors:
@@ -356,8 +352,8 @@ output:
 - **認可の場所。** 利用者は `UserID` で自分の問い合わせに閉じ（構造的に他者の問い合わせへ到達しない）、運営は `authz` で
   admin ロールを判定する。ticket 発行時に認可した subject × destination を Realtime Delivery が保持し、Streamer は認可を
   行わない（[ADR-0074 (query-ticket-stream-authentication)]）。
-- **失効の呼び出し。** 利用者が退会したら、その利用者の全 subject について、会話 stream と feed の購読の権利を
-  `RevokeStreamAccess` で失効させる。いつ呼ぶかは `docs/spec/usecase/user.md` の `DeleteUser` に書く。feed を含めるのは、
+- **失効の呼び出し。** 利用者が退会したら、発行のときと同じ内部ユーザー ID を subject にして、会話 stream と feed の
+  購読の権利を `RevokeStreamAccess` で失効させる。いつ呼ぶかは `docs/spec/usecase/user.md` の `DeleteUser` に書く。feed を含めるのは、
   運営の利用者も退会するため。購読していない利用者の失効は何も起こさない。運営の admin ロールを
   剥奪する書き込み経路は現時点で存在しない（`internal/usecase/user/role` は読み取りのみ）ため呼び出し元も存在しない。
   剥奪経路を追加する変更は、同時に feed stream について失効 seam を呼ぶ義務を負う。
