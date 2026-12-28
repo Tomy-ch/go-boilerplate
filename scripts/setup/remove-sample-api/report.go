@@ -2,18 +2,27 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
+	"go-boilerplate/scripts/setup/lib/gitcommit"
 	"go-boilerplate/scripts/setup/lib/markertree"
 )
 
-const buildHint = "make gen-api gen-query fix lint"
+const (
+	buildHint   = "make db-local-reinit db-test-reinit gen-api gen-query go-fix go-lint"
+	restoreHint = "撤去の途中で止まりました。Git で撤去の前へ戻してから、やり直してください。" +
+		"戻した後も、番号を詰めた名前のファイルが database/migrations に未追跡で残っていれば、上の一覧で元の名前を確かめてください。" +
+		"元のファイルが Git で戻っていれば残ったほうを消し、戻っていなければ、それが唯一の中身なので元の名前へ直してください"
+)
 
 type removal struct {
 	deleted    []string
 	stripped   []markertree.File
 	undeclared []string
+	renumbered []renumbering
+	before     gitcommit.State // 撤去を始める前の状態
 }
 
 func describeStart(root string, dryRun bool) string {
@@ -26,14 +35,15 @@ func describeStart(root string, dryRun bool) string {
 }
 
 func describeRemoval(result removal, dryRun bool) string {
-	labels := []string{"削除完了", "マーカー除去完了", "宣言の除去完了"}
+	labels := []string{"削除完了", "マーカー除去完了", "宣言の除去完了", "番号の詰め直し完了"}
 	if dryRun {
-		labels = []string{"【Dry Run】削除対象", "【Dry Run】マーカー除去対象", "【Dry Run】宣言の除去対象"}
+		labels = []string{"【Dry Run】削除対象", "【Dry Run】マーカー除去対象", "【Dry Run】宣言の除去対象", "【Dry Run】番号の詰め直し対象"}
 	}
 
 	return describeDeleted(labels[0], result.deleted) +
 		describeStripped(labels[1], result.stripped) +
-		describeUndeclared(labels[2], result, dryRun)
+		describeUndeclared(labels[2], result, dryRun) +
+		describeRenumbered(labels[3], result.renumbered)
 }
 
 func describeDeleted(label string, deleted []string) string {
@@ -83,6 +93,19 @@ func describeUndeclared(label string, result removal, dryRun bool) string {
 	})
 	if len(items) == 0 {
 		return ""
+	}
+
+	return fmt.Sprintf("\n%s: %d ファイル\n", label, len(items)) + bullets(items)
+}
+
+func describeRenumbered(label string, renumbered []renumbering) string {
+	if len(renumbered) == 0 {
+		return ""
+	}
+
+	items := make([]string, 0, len(renumbered))
+	for _, item := range renumbered {
+		items = append(items, item.From+" -> "+path.Base(item.To))
 	}
 
 	return fmt.Sprintf("\n%s: %d ファイル\n", label, len(items)) + bullets(items)

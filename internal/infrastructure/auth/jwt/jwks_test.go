@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -154,6 +155,50 @@ func staticURL(u string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return u, nil }
 }
 
+// newJWKSClientDoing は、do の結果を返し、呼び出しの回数を記録します。do は 1 から始まる呼び出しの番号を受け取ります。
+func newJWKSClientDoing(
+	t *testing.T, do func(ctx context.Context, call int) (*httpclient.Response, error),
+) *countingJWKSClient {
+	t.Helper()
+	c := &countingJWKSClient{MockClient: mock_httpclient.NewMockClient(gomock.NewController(t))}
+	c.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ *httpclient.Request) (*httpclient.Response, error) {
+			c.mu.Lock()
+			c.calls++
+			call := c.calls
+			c.mu.Unlock()
+			return do(ctx, call)
+		},
+	).AnyTimes()
+	return c
+}
+
+// newBlockedJWKSClient は、release を閉じるか ctx が終わるまで取得を足止めします。
+func newBlockedJWKSClient(t *testing.T, pub *rsa.PublicKey, release <-chan struct{}) *countingJWKSClient {
+	t.Helper()
+	body := jwksPublicJSON(t, pub)
+	return newJWKSClientDoing(t, func(ctx context.Context, _ int) (*httpclient.Response, error) {
+		select {
+		case <-ctx.Done():
+			return nil, xerrors.Wrap(apperror.ErrCanceled, "canceled")
+		case <-release:
+			return &httpclient.Response{StatusCode: 200, Body: body}, nil
+		}
+	})
+}
+
+// newJWKSClientFailingAfterFirst は、1 回目だけ成功し、2 回目からは errBoom を返します。
+func newJWKSClientFailingAfterFirst(t *testing.T, pub *rsa.PublicKey) *countingJWKSClient {
+	t.Helper()
+	body := jwksPublicJSON(t, pub)
+	return newJWKSClientDoing(t, func(_ context.Context, call int) (*httpclient.Response, error) {
+		if call > 1 {
+			return nil, errBoom
+		}
+		return &httpclient.Response{StatusCode: 200, Body: body}, nil
+	})
+}
+
 func Test_jwksResolver_ResolveKey(t *testing.T) {
 	t.Parallel()
 
@@ -223,6 +268,77 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 			kB, err := r.ResolveKey(context.Background(), "kid-2")
 			require.NoError(t, err)
 			assert.Equal(t, &keyB.PublicKey, kB)
+		})
+
+		t.Run("同じ kid の鍵が差し替わった場合、TTL 経過後は新しい鍵を返す", func(t *testing.T) {
+			t.Parallel()
+			oldKey := newRSAKey(t)
+			newKey := newRSAKey(t)
+			clk := newFakeClock(fixedNow)
+			client := jwksClientReturning(t, jwksPublicJSON(t, &oldKey.PublicKey), jwksPublicJSON(t, &newKey.PublicKey))
+			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			got, err := r.ResolveKey(t.Context(), testKID)
+			require.NoError(t, err)
+			assert.Equal(t, &oldKey.PublicKey, got)
+
+			clk.advance(time.Hour)
+			got, err = r.ResolveKey(t.Context(), testKID)
+			require.NoError(t, err)
+			assert.Equal(t, &newKey.PublicKey, got)
+		})
+
+		t.Run("鮮度内の再取得が失敗しても、取得済みの kid は解決できる", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			clk := newFakeClock(fixedNow)
+			client := newJWKSClientFailingAfterFirst(t, &key.PublicKey)
+			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			_, err := r.ResolveKey(t.Context(), testKID)
+			require.NoError(t, err)
+
+			clk.advance(jwksRefreshCooldown)
+			_, err = r.ResolveKey(t.Context(), "unknown-kid")
+			require.ErrorIs(t, err, errBoom)
+
+			got, err := r.ResolveKey(t.Context(), testKID)
+			require.NoError(t, err)
+			assert.Equal(t, &key.PublicKey, got)
+			assert.Equal(t, 2, client.count())
+		})
+
+		t.Run("先行する取得を待った呼び出し元も、追加の取得なしで鍵を受け取る", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				client := newBlockedJWKSClient(t, &key.PublicKey, release)
+				r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, newFakeClock(fixedNow), nil)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				leading := goRefresh(r, ctx)
+				synctest.Wait()
+				assert.Equal(t, 1, client.count())
+
+				var got crypto.PublicKey
+				waited := make(chan error, 1)
+				go func() {
+					resolved, err := r.ResolveKey(ctx, testKID)
+					got = resolved
+					waited <- err
+				}()
+				synctest.Wait()
+				assert.Empty(t, waited, "先行する取得が終わるまで待つ")
+
+				close(release)
+				synctest.Wait()
+				require.Len(t, leading, 1)
+				require.NoError(t, (<-leading).err)
+				require.Len(t, waited, 1)
+				require.NoError(t, <-waited)
+				assert.Equal(t, &key.PublicKey, got)
+				assert.Equal(t, 1, client.count())
+			})
 		})
 	})
 
@@ -315,6 +431,26 @@ func Test_jwksResolver_ResolveKey(t *testing.T) {
 			_, err = r.ResolveKey(context.Background(), "unknown-kid")
 			require.NotErrorIs(t, err, ErrJWTAuthenticatorInvalidToken)
 			require.ErrorIs(t, err, errJWKSNoMatchingKID)
+		})
+
+		t.Run("TTL 経過後の再取得が失敗した場合、古い鍵を返さず原因を返す", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			clk := newFakeClock(fixedNow)
+			client := newJWKSClientFailingAfterFirst(t, &key.PublicKey)
+			r := newJWKSResolver(client, staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			_, err := r.ResolveKey(t.Context(), testKID)
+			require.NoError(t, err)
+
+			clk.advance(time.Hour)
+			got, err := r.ResolveKey(t.Context(), testKID)
+			require.ErrorIs(t, err, errBoom)
+			assert.Nil(t, got)
+
+			got, err = r.ResolveKey(t.Context(), testKID)
+			require.ErrorIs(t, err, errBoom)
+			assert.Nil(t, got, "失敗した再取得で鮮度は延びない")
+			assert.Equal(t, 2, client.count())
 		})
 	})
 }
@@ -631,6 +767,18 @@ func Test_jwksResolver_lookup(t *testing.T) {
 			r.fetchedAt = fixedNow
 
 			assert.Nil(t, r.lookup("unknown-kid"))
+		})
+
+		t.Run("TTL ちょうどで鮮度切れになり nil を返す", func(t *testing.T) {
+			t.Parallel()
+			key := newRSAKey(t)
+			clk := newFakeClock(fixedNow)
+			r := newJWKSResolver(stubJWKSClient(t, nil), staticURL(jwksTestURL), time.Hour, nil, 0, clk, nil)
+			r.keys = map[string]crypto.PublicKey{testKID: &key.PublicKey}
+			r.fetchedAt = fixedNow
+			clk.advance(time.Hour)
+
+			assert.Nil(t, r.lookup(testKID))
 		})
 	})
 }

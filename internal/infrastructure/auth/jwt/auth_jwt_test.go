@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/infrastructure/httpclient"
-
 	jwtlib "github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/httpclient"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/clock/testkit"
 )
@@ -403,6 +402,28 @@ func Test_authenticator_Drain(t *testing.T) {
 			require.NoError(t, d.Drain(context.Background()))
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ctx がキャンセル済みでも鍵解決の Drain を呼び、キャンセルを返す", func(t *testing.T) {
+			t.Parallel()
+			resolver := &drainRecorder{}
+			a, err := NewWithKeyResolver(Params{
+				Issuer:   testIssuer,
+				Audience: testAudience,
+				Clock:    testkit.NewMockClock(t, fixedNow),
+			}, resolver)
+			require.NoError(t, err)
+			d, ok := a.(Drainer)
+			require.True(t, ok)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, d.Drain(ctx), context.Canceled)
+			assert.True(t, resolver.drained)
+		})
+	})
 }
 
 // ResolveKey は、テストでは使わないため常にエラーを返します。
@@ -410,10 +431,10 @@ func (r *drainRecorder) ResolveKey(context.Context, string) (crypto.PublicKey, e
 	return nil, errBoom
 }
 
-// Drain は、呼ばれたことを記録します。
-func (r *drainRecorder) Drain(context.Context) error {
+// Drain は、呼ばれたことを記録し、受け取った ctx の Err を返します。
+func (r *drainRecorder) Drain(ctx context.Context) error {
 	r.drained = true
-	return nil
+	return ctx.Err()
 }
 
 // signTokenWithTestKID は testKID を kid ヘッダに付けて RS256 で署名したトークン文字列を返します。
@@ -458,7 +479,7 @@ func TestNewJWKS(t *testing.T) {
 			assert.Equal(t, testSubject, authn.Subject())
 		})
 
-		t.Run("JWKSParams の AllowedAlgs / UnknownKidCooldown が resolver へ反映される", func(t *testing.T) {
+		t.Run("JWKSParams の AllowedAlgs / CacheTTL / UnknownKidCooldown が resolver へ反映される", func(t *testing.T) {
 			t.Parallel()
 			a, err := NewJWKS(JWKSParams{
 				Issuer:             testIssuer,
@@ -466,6 +487,7 @@ func TestNewJWKS(t *testing.T) {
 				AllowedAlgs:        []string{"PS256"},
 				Clock:              testkit.NewMockClock(t, fixedNow),
 				JWKSURL:            "https://idp.example.test/keys.json",
+				CacheTTL:           10 * time.Minute,
 				UnknownKidCooldown: 30 * time.Second,
 			}, stubJWKSClient(t, nil))
 			require.NoError(t, err)
@@ -475,6 +497,7 @@ func TestNewJWKS(t *testing.T) {
 			r, ok := authn.keyResolver.(*jwksResolver)
 			require.True(t, ok)
 			assert.Equal(t, []string{"PS256"}, r.allowedAlgs)
+			assert.Equal(t, 10*time.Minute, r.cacheTTL)
 			assert.Equal(t, 30*time.Second, r.cooldown)
 		})
 

@@ -118,10 +118,105 @@ func Test_run(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(root, selfDir))
 			assert.FileExists(t, filepath.Join(root, "internal/app.go"))
 		})
+
+		t.Run("撤去の結果を commit した後でも通る", func(t *testing.T) {
+			t.Parallel()
+
+			root := renumberedTree(t)
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "removal")
+
+			require.NoError(t, run(t.Context(), root, output, nil, io.Discard))
+		})
+
+		t.Run("撤去の前から無かったパスは、件数を出して通す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeRecord(t, root, `,"missingBefore":["internal/app.go"]`)
+			require.NoError(t, os.Remove(filepath.Join(root, "internal/app.go")))
+			var out bytes.Buffer
+
+			require.NoError(t, run(t.Context(), root, output, nil, &out))
+
+			assert.Contains(t, out.String(), "撤去を始める前から無かった 1 件のパス")
+		})
+
+		t.Run("index から外しただけのファイルは、削除とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			git(t, root, "rm", "-q", "--cached", "internal/app.go")
+
+			require.NoError(t, run(t.Context(), root, output, nil, io.Discard))
+		})
+
+		t.Run("番号を詰めたファイルの元の名前は、登録外の削除とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, run(t.Context(), renumberedTree(t), output, nil, io.Discard))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("番号を詰めたファイルの中身が違えば、記録と自分を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := renumberedTree(t)
+			writeFile(t, root, "database/migrations/000001_索引 追加.up.sql", "changed")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{
+				"番号を詰めたファイルが無いか、中身が違います: database/migrations/000002_索引 追加.up.sql -> database/migrations/000001_索引 追加.up.sql",
+			}, incomplete.failures)
+			assert.FileExists(t, filepath.Join(root, snapshotFile))
+			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
+		})
+
+		t.Run("登録外の削除を commit した後でも見つける", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "internal/app.go")))
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "removal")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go", ownDeletionNote}, incomplete.failures)
+		})
+
+		t.Run("撤去の前にステージ済みだったファイルの消失を、commit した後でも見つける", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeRecord(t, root, `,"addedBefore":["internal/new.go"]`)
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "removal")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{"登録外の削除を検出: internal/new.go", ownDeletionNote}, incomplete.failures)
+		})
+
+		t.Run("同じ名前のフォルダに替わったファイルも、削除とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "internal/app.go")))
+			writeFile(t, root, "internal/app.go/a.txt", "")
+			var incomplete *incompleteError
+
+			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
+
+			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go", ownDeletionNote}, incomplete.failures)
+		})
 
 		t.Run("過不足があれば、記録と自分を残す", func(t *testing.T) {
 			t.Parallel()
@@ -132,7 +227,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorAs(t, run(t.Context(), root, output, nil, io.Discard), &incomplete)
 
-			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go"}, incomplete.failures)
+			assert.Equal(t, []string{"登録外の削除を検出: internal/app.go", ownDeletionNote}, incomplete.failures)
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
 			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
 		})
@@ -198,7 +293,7 @@ func Test_collect(t *testing.T) {
 			assert.Equal(t, []string{"internal/domain/user"}, got.registered)
 			assert.False(t, got.exists("internal/domain/user"))
 			assert.True(t, got.exists("internal/app.go"))
-			assert.Contains(t, got.gitStatus, " D internal/domain/user/user.go\n")
+			assert.Equal(t, []string{"internal/domain/user/user.go"}, got.deleted)
 			assert.Contains(t, got.makeHelp, "make serve")
 			assert.Equal(t, "cmd/job.go:2:// UserCount\n", got.dangling)
 			assert.Equal(t, []string{"openapi/components/schemas/Health.yaml"}, got.components)
@@ -282,7 +377,7 @@ func Test_collect(t *testing.T) {
 
 			_, err := collect(t.Context(), root, output)
 
-			require.ErrorContains(t, err, "git status --porcelain に失敗しました")
+			require.ErrorContains(t, err, "git merge-base --is-ancestor")
 		})
 
 		t.Run("git の状態を取れなければ、残留を探さずに失敗する", func(t *testing.T) {
@@ -318,7 +413,7 @@ func Test_collect(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, exec.ErrNotFound)
-			assert.Equal(t, []string{"git", "bash"}, started)
+			assert.Equal(t, []string{"git", "git", "bash"}, started)
 		})
 
 		t.Run("仕様を読めなければ失敗する", func(t *testing.T) {
@@ -335,6 +430,170 @@ func Test_collect(t *testing.T) {
 	})
 }
 
+func Test_pathExists(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在るパスだけを真とし、リンク先の無いリンクも在るとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "a", "")
+			require.NoError(t, os.Symlink("missing", filepath.Join(root, "link")))
+
+			assert.True(t, pathExists(root, "a"))
+			assert.True(t, pathExists(root, "link"))
+			assert.False(t, pathExists(root, "b"))
+			assert.False(t, pathExists(root, "a/b"))
+		})
+	})
+}
+
+func Test_isFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("フォルダ以外で在るパスだけを真とする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "dir/a", "")
+			require.NoError(t, os.Symlink("dir", filepath.Join(root, "link")))
+
+			assert.True(t, isFile(root, "dir/a"))
+			assert.True(t, isFile(root, "link"))
+			assert.False(t, isFile(root, "dir"))
+			assert.False(t, isFile(root, "missing"))
+		})
+
+		t.Run("有無を確かめられないパスは、在るとする", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			writeFile(t, root, "dir/a", "")
+			lock(t, filepath.Join(root, "dir"), 0o000)
+
+			assert.True(t, isFile(root, "dir/a"))
+		})
+	})
+}
+
+func Test_readDeletions(t *testing.T) {
+	t.Parallel()
+
+	head := func(t *testing.T, root string) string {
+		t.Helper()
+
+		base, err := output(t.Context(), root, "git", "rev-parse", "HEAD")
+		require.NoError(t, err)
+
+		return strings.TrimSpace(base)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		want := []string{"internal/app.go", "internal/domain/user/user.go"}
+
+		t.Run("commit していない削除を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "internal/app.go")))
+
+			got, err := readDeletions(t.Context(), root, output, head(t, root))
+
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+
+		t.Run("ステージした削除を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			git(t, root, "rm", "-q", "internal/app.go")
+
+			got, err := readDeletions(t.Context(), root, output, head(t, root))
+
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+
+		t.Run("別々に commit した削除を、まとめて返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			base := head(t, root)
+			git(t, root, "commit", "-q", "-m", "removal", "--", "internal/domain")
+			git(t, root, "rm", "-q", "internal/app.go")
+			git(t, root, "commit", "-q", "-m", "mistake", "--", "internal/app.go")
+
+			got, err := readDeletions(t.Context(), root, output, base)
+
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+
+		t.Run("中身の同じファイルへ移っていても、元の名前を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			git(t, root, "mv", "internal/app.go", "internal/索引 追加.go")
+
+			got, err := readDeletions(t.Context(), root, output, head(t, root))
+
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録した commit が無ければ、浅い clone の可能性を示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readDeletions(t.Context(), removedTree(t), output, strings.Repeat("0", 40))
+
+			require.ErrorContains(t, err, "浅い clone の可能性があります")
+		})
+
+		t.Run("記録した commit が、いまの HEAD の祖先でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			base := head(t, root)
+			git(t, root, "commit", "-q", "--amend", "-m", "rewritten")
+
+			_, err := readDeletions(t.Context(), root, output, base)
+
+			require.ErrorContains(t, err, "いまの履歴に確かめられません")
+		})
+
+		t.Run("差分を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readDeletions(t.Context(), t.TempDir(), func(_ context.Context, _, _ string, args ...string) (string, error) {
+				if args[0] == "diff" {
+					return "", exec.ErrNotFound
+				}
+
+				return "", nil
+			}, strings.Repeat("0", 40))
+
+			require.ErrorIs(t, err, exec.ErrNotFound)
+		})
+	})
+}
+
 func Test_readSnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -347,7 +606,8 @@ func Test_readSnapshot(t *testing.T) {
 			got, err := readSnapshot(removedTree(t))
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"internal/domain/user"}, got)
+			assert.Equal(t, []string{"internal/domain/user"}, got.RegisteredPaths)
+			assert.Regexp(t, commitHash, got.BaseCommit)
 		})
 	})
 
@@ -371,6 +631,74 @@ func Test_readSnapshot(t *testing.T) {
 			_, err := readSnapshot(root)
 
 			require.ErrorContains(t, err, "を読めません")
+		})
+	})
+}
+
+func Test_digest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("中身の SHA-256 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "a.sql", "hello")
+
+			assert.Equal(t, sha256Hello, digest(root, "a.sql"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めなければ、空文字を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, digest(t.TempDir(), "a.sql"))
+		})
+	})
+}
+
+func Test_listMigrations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場に在る名前を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listMigrations(renumberedTree(t))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"000001_索引 追加.down.sql", "000001_索引 追加.up.sql"}, got)
+		})
+
+		t.Run("置き場が無ければ、空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listMigrations(t.TempDir())
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場がディレクトリでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, migrationsDir, "")
+
+			_, err := listMigrations(root)
+
+			require.ErrorContains(t, err, migrationsDir+" を読めません")
 		})
 	})
 }

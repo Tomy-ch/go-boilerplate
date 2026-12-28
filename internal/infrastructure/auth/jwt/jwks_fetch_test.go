@@ -2,6 +2,7 @@ package jwt
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -263,6 +264,24 @@ func Test_parseJWKSKeys(t *testing.T) {
 			keys, err := parseJWKSKeys(raw, testAllowedAlgs)
 			require.NoError(t, err)
 			assert.Contains(t, keys, testKID)
+		})
+
+		t.Run("暗号化用途の鍵と kid が重なっても、署名用途の鍵は採用される", func(t *testing.T) {
+			t.Parallel()
+			encKey := newRSAKey(t)
+			sigKey := newRSAKey(t)
+			set := jose.JSONWebKeySet{
+				Keys: []jose.JSONWebKey{
+					{Key: &encKey.PublicKey, KeyID: testKID, Use: "enc"},
+					{Key: &sigKey.PublicKey, KeyID: testKID, Use: "sig", Algorithm: "RS256"},
+				},
+			}
+			raw, err := json.Marshal(set)
+			require.NoError(t, err)
+
+			keys, err := parseJWKSKeys(raw, testAllowedAlgs)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]crypto.PublicKey{testKID: &sigKey.PublicKey}, keys)
 		})
 	})
 
