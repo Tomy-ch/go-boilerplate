@@ -1,0 +1,104 @@
+// Package cartfixture は、カートの行を用意するテスト用の関数を提供します。
+package cartfixture
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/uuid"
+
+	"github.com/stretchr/testify/require"
+)
+
+const defaultLifetime = 24 * time.Hour
+
+type (
+	// Cart は、用意するカートの項目です。省いた項目の値は InsertCart を参照してください。
+	Cart struct {
+		ID           uuid.UUID
+		UserID       *uuid.UUID
+		SessionToken *string
+		ExpiresAt    time.Time
+	}
+
+	// CartItem は、用意するカート明細の項目です。省いた項目の値は InsertCartItem を参照してください。
+	CartItem struct {
+		ID        uuid.UUID
+		CartID    uuid.UUID
+		ProductID uuid.UUID
+		Quantity  int32
+		AddedAt   time.Time
+	}
+)
+
+// InsertCart は、明細の無いカートを 1 件挿入し、その ID を返します。
+// 省いた ID は新しい UUID、ExpiresAt は 1 日後になります。
+// UserID と SessionToken の両方を省くと、ID から作ったトークンを持つゲストのカートになります。
+func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) uuid.UUID {
+	t.Helper()
+
+	c.ID = orNew(t, c.ID)
+	if c.UserID == nil && c.SessionToken == nil {
+		c.SessionToken = new("session-" + c.ID.String())
+	}
+	if c.ExpiresAt.IsZero() {
+		c.ExpiresAt = time.Now().Add(defaultLifetime)
+	}
+
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(&model.Cart{
+			ID:           c.ID,
+			UserID:       c.UserID,
+			SessionToken: c.SessionToken,
+			ExpiresAt:    c.ExpiresAt,
+		}))
+
+	return c.ID
+}
+
+// InsertCartItem は、カート明細を 1 件挿入し、その ID を返します。CartID と ProductID は省けません。
+// 省いた ID は新しい UUID、Quantity は 1、AddedAt は DB の既定値になります。
+func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, i CartItem) uuid.UUID {
+	t.Helper()
+
+	i.ID = orNew(t, i.ID)
+	if i.Quantity == 0 {
+		i.Quantity = 1
+	}
+
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart_item")).
+		Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+		Create(&model.CartItem{
+			ID:        i.ID,
+			CartID:    i.CartID,
+			ProductID: i.ProductID,
+			Quantity:  i.Quantity,
+		}))
+
+	if !i.AddedAt.IsZero() {
+		_, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.set_added_at")).
+			Where(q.CartItem.ID.Eq(i.ID)).
+			UpdateSimple(q.CartItem.AddedAt.Value(i.AddedAt))
+		require.NoError(t, err)
+	}
+
+	return i.ID
+}
+
+func orNew(t *testing.T, id uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	if !id.IsNil() {
+		return id
+	}
+	id, err := uuid.New()
+	require.NoError(t, err)
+	return id
+}
