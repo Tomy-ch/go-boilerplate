@@ -210,6 +210,9 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 - List each statement once per function that sends it, in `fixed_sql.yaml` next to the code. The check fails when the list and the code differ, when two entries
   anywhere share a name, and when the test is not in the package. It does not see whether the test runs the statement, so write one
   that runs it on a real database and checks the result. SQL in test files is not listed.
+- A test prepares every statement in these lists against the migrated database, without running it. It fails on a missing table or
+  column, on types that do not fit, and when the columns do not match the struct that receives them. It does not check the Go types of
+  the arguments or the rows, so the test of each statement is still needed.
 
 ```yaml
 - name: idempotency.count_by_scope # the name given to WithQueryName
