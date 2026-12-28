@@ -56,6 +56,7 @@
   receiving end was created — at startup too. A re-provision during a check is taken up when that check
   ends, and the 90 s count from there. A check that fails is retried `ErrorBackoff` after it
   ended ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
+  Each attempt is counted in `realtime.revocation_check.executions`, unless server shutdown interrupts it.
 - **Coalescing** is per batch: wakeups for the same stream collapse to the highest sequence, because
   each one only says "re-read after your cursor". Coalescing *across* batches is the registry's, not the
   engine's.

@@ -18,7 +18,7 @@
 |`NewWorkerMetrics`|`/worker`|`received` / `processed` / `failed` / `retried` / `dlq` / poll・extend errors（counter）, latency（histogram）, in-flight（up-down）|worker engine（broker 非依存）|
 |`NewIdempotencyMetrics`|`/idempotency`|`requests` / `failures` / `expired_cleanup` / `expired_cleanup_failure`（counter）。ラベルは `operation_id` / `result` / `phase` / `job` に限定|冪等性サブシステム|
 |`NewHTTPClientMetrics`|`/httpclient`|RED（`requests` / `errors`, latency histogram）+ `retries`, in-flight, `breaker_state` gauge|外向き HTTP client substrate|
-|`NewRealtimeMetrics`|`/realtime`|接続（active / accepted / reconnects / rejected / closed / duration）、replay と catch-up（executions / events / depth / failures / in-flight / admission timeouts / lag）、配送（latency、EventLog の appends と lag、wakeup publish failures、recovery）、cleanup（lease heartbeat failures / executions / instances）。label は `reason` / `trigger` / `result` / `outcome` に限る|Realtime Delivery（serve・relay・cleanup ジョブが meter を共有し、提供は各 process の DI module）|
+|`NewRealtimeMetrics`|`/realtime`|接続（active / accepted / reconnects / rejected / closed / duration）、replay と catch-up（executions / events / depth / failures / in-flight / admission timeouts / lag）、配送（latency、EventLog の appends と lag、wakeup publish failures、recovery、失効の照合）、cleanup（lease heartbeat failures / executions / instances）。label は `reason` / `trigger` / `result` / `outcome` に限る|Realtime Delivery（serve・relay・cleanup ジョブが meter を共有し、提供は各 process の DI module）|
 
 `RealtimeResultOK` / `RealtimeResultError` / `RealtimeResultConflict` は、realtime の meter の `result` ラベルの値です。
 
