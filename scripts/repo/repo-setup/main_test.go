@@ -931,6 +931,15 @@ func Test_inspectTarget(t *testing.T) {
 			require.ErrorIs(t, inspectTarget(), errTargetMarked)
 		})
 
+		t.Run("gh の既定が origin 自身の名前で書かれていても止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "origin/example-api")
+
+			require.ErrorIs(t, inspectTarget(), errTargetMarked)
+		})
+
 		t.Run("gh の既定が 2 回書かれ、後の値が別のリポジトリの名前なら止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -974,6 +983,15 @@ func Test_inspectOriginURLs(t *testing.T) {
 			t.Chdir(dir)
 			addRemotes(t, dir, "origin")
 			git(t, dir, "remote", "set-url", "--push", "origin", "git@example.com:origin/example-api.git")
+
+			require.NoError(t, inspectOriginURLs())
+		})
+
+		t.Run("読み取りと push でホストの名前だけが違えば通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "git@work-alias:origin/example-api.git")
 
 			require.NoError(t, inspectOriginURLs())
 		})

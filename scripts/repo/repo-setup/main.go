@@ -69,9 +69,11 @@ var (
 		"git remote remove <名前> で消してから、もう一度実行してください。" +
 		"消した remote は、終わった後で足し直せます。消す前に git remote -v で URL を控えてください")
 	errTargetMarked = xerrors.New("❌ gh の既定が、origin と違うリポジトリになっています。" +
-		"git config --unset-all remote.origin.gh-resolved で外してから、もう一度実行してください")
+		"git config --unset-all remote.origin.gh-resolved で外してから、もう一度実行してください。" +
+		"外しても止まるときは、git config --show-origin --get-all remote.origin.gh-resolved で、書かれている場所を確かめてください")
 	errOriginSplit = xerrors.New("❌ origin の読み取り先と push 先が、違うリポジトリです。" +
-		"git remote -v で確かめ、git remote set-url でそろえてから、もう一度実行してください")
+		"git remote -v で確かめ、読み取り先は git remote set-url origin <URL>、" +
+		"push 先は git remote set-url --push origin <URL> でそろえてから、もう一度実行してください")
 	errOriginUnreadable = xerrors.New("❌ origin の push 先を読めません。何も変えずに止めました。git ls-remote origin で原因を確かめてください")
 	errOriginBlocksPush = xerrors.New("が origin に在り、push が通ると確かめられません。何も変えずに止めました。" +
 		"浅い clone なら git fetch --unshallow で履歴を取ってください。" +
@@ -324,7 +326,7 @@ func inspectWorktree() error {
 	return nil
 }
 
-// inspectTarget は、gh が、git の push 先と違うリポジトリを変える状態なら失敗する。
+// inspectTarget は、gh の相手が origin のほかになり得る設定が在れば失敗する。
 // gh は、相手を指定しないと、remote の名前、ホスト、既定の印、読み取り先の URL から選ぶ。
 func inspectTarget() error {
 	if os.Getenv("GH_REPO") != "" {
