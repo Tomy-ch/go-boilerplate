@@ -1036,6 +1036,10 @@ func Test_store_ReplayDead(t *testing.T) {
 				for _, row := range []*model.Outbox{httpDead, realtimeDead} {
 					require.NoError(t, s.MarkFailed(ctx, row.ID, "boom", time.Now().Add(time.Hour)))
 					require.NoError(t, s.MarkDead(ctx, row.ID))
+					dead := readRow(ctx, t, s, row.MessageID)
+					require.Equal(t, statusDead, dead.Status)
+					require.Equal(t, int32(1), dead.Attempts)
+					require.NotNil(t, dead.LastError)
 				}
 				published := insertPublished(ctx, t, s, time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC))
 				publishedBefore := readRow(ctx, t, s, published)
