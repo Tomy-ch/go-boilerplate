@@ -18,6 +18,7 @@ on:
       - '.github/actions/setup-mise/**'
       - 'mise.toml'
       - 'mise.tool.toml'
+      - '.github/actions/upsert-pr-comment/action.yaml'
       - '.github/workflows/scripts-check.yaml'
       - '.github/workflows/**'
       - '.github/settings/checks.json'
@@ -150,14 +151,14 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
-      # These two tests read every workflow, and go-test.yaml does not start on a change to workflows
-      # alone. The count is checked because -run passes when no test matches.
+      # These two tests read every workflow, and go-test.yaml does not start when only other workflows
+      # change. The log is checked because -run passes when no test matches, and a skip passes too.
       - name: Run the timezone tests that read the workflows
         run: |
           set -o pipefail
           go test ./internal/architest -count=1 -v \
             -run '^(TestTimezoneMechanismValuesMatch|TestPostgresProvisionersDeclareTimeZone)$' | tee /tmp/timezone-tests.log
-          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2
+          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2 && ! grep -q -e '--- SKIP' /tmp/timezone-tests.log
 
       - name: Run Go tool tests
         env:

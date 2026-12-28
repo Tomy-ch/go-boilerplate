@@ -41,6 +41,14 @@ func Test_parseDeclarations(t *testing.T) {
 			assert.Equal(t, "every # change matters", decls.checks["c.yaml"].always)
 		})
 
+		t.Run("pathsReason を書いても、起動の条件は変わらない", func(t *testing.T) {
+			t.Parallel()
+			withReason := `{"name": "a", "workflow": "a.yaml", "pathsReason": "理由", "paths": ["**.go"]}`
+			got, err := parseDeclarations(declare(withReason))
+			require.NoError(t, err)
+			assert.Equal(t, mustParse(t, `{"name": "a", "workflow": "a.yaml", "paths": ["**.go"]}`), got)
+		})
+
 		t.Run("値が null のキーは、書いていないのと同じに読む", func(t *testing.T) {
 			t.Parallel()
 			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null, "skipUnfilteredRun": null}`
@@ -146,7 +154,7 @@ func Test_declaredCheck_read(t *testing.T) {
 		t.Run("キーごとの欄へ載せる", func(t *testing.T) {
 			t.Parallel()
 			got, err := declaredCheck{
-				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, PathsReason: &reason, Branches: []string{"b"}, Removable: &reason,
+				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
 				AbsentPaths: map[string]string{"a": reason}, SkippableJobs: map[string]string{"scan": reason},
 				SkipUnfilteredRun: &skipReason,
 			}.read()
