@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	conflictingHeader  = "x-from-env"
+	conflictingHeader  = "X-From-Env"
 	conflictingTimeout = "1"
 	responseDelay      = 50 * time.Millisecond
 	handshakeLimit     = 10 * time.Second
@@ -35,6 +35,15 @@ type exportRequest struct {
 	encoding     string
 	grpcEncoding string
 	header       string
+}
+
+// handshakeServer の clientHello と err は、done が閉じた後に読みます。
+type handshakeServer struct {
+	endpoint    string
+	caFile      string
+	done        chan struct{}
+	clientHello bool
+	err         error
 }
 
 // newExportServer は、環境変数の期限より遅く成功を返す受信口です。
@@ -68,15 +77,6 @@ func newExportServer(t *testing.T) (*httptest.Server, <-chan exportRequest) {
 	t.Cleanup(server.Close)
 
 	return server, received
-}
-
-// handshakeServer の clientHello と err は、done が閉じた後に読みます。
-type handshakeServer struct {
-	endpoint    string
-	caFile      string
-	done        chan struct{}
-	clientHello bool
-	err         error
 }
 
 // newHandshakeServer は、最初の 1 接続の TLS のハンドシェイクの結果だけを残す受信口です。
@@ -165,11 +165,11 @@ func exportSpan(ctx context.Context, t *testing.T, protocol, endpoint string) er
 	t.Helper()
 
 	obsCfg, epCfg := newExportCfg(t, protocol, endpoint)
-	exp, err := newSpanExporter(t.Context(), obsCfg, epCfg)
+	exp, err := newSpanExporter(ctx, obsCfg, epCfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.WithoutCancel(ctx)) })
 
-	_, span := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample())).Tracer("test").Start(t.Context(), "op")
+	_, span := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample())).Tracer("test").Start(ctx, "op")
 	span.End()
 	ended, ok := span.(sdktrace.ReadOnlySpan)
 	require.True(t, ok)
@@ -177,13 +177,13 @@ func exportSpan(ctx context.Context, t *testing.T, protocol, endpoint string) er
 	return exp.ExportSpans(ctx, []sdktrace.ReadOnlySpan{ended})
 }
 
-func newTestMetricExporter(t *testing.T, protocol, endpoint string) sdkmetric.Exporter {
+func newTestMetricExporter(ctx context.Context, t *testing.T, protocol, endpoint string) sdkmetric.Exporter {
 	t.Helper()
 
 	obsCfg, epCfg := newExportCfg(t, protocol, endpoint)
-	exp, err := newMetricExporter(t.Context(), obsCfg, epCfg)
+	exp, err := newMetricExporter(ctx, obsCfg, epCfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.WithoutCancel(ctx)) })
 
 	return exp
 }
@@ -191,7 +191,7 @@ func newTestMetricExporter(t *testing.T, protocol, endpoint string) sdkmetric.Ex
 func exportMetrics(ctx context.Context, t *testing.T, protocol, endpoint string) error {
 	t.Helper()
 
-	return newTestMetricExporter(t, protocol, endpoint).
+	return newTestMetricExporter(ctx, t, protocol, endpoint).
 		Export(ctx, &metricdata.ResourceMetrics{Resource: newTestResource(t)})
 }
 
@@ -199,9 +199,9 @@ func exportLog(ctx context.Context, t *testing.T, protocol, endpoint string) err
 	t.Helper()
 
 	obsCfg, epCfg := newExportCfg(t, protocol, endpoint)
-	exp, err := newLogExporter(t.Context(), obsCfg, epCfg)
+	exp, err := newLogExporter(ctx, obsCfg, epCfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.WithoutCancel(ctx)) })
 
 	return exp.Export(ctx, make([]sdklog.Record, 1))
 }
@@ -329,7 +329,7 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta")
 			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION", "base2_exponential_bucket_histogram")
 
-			exp := newTestMetricExporter(t, protocolHTTP, "http://localhost:4318")
+			exp := newTestMetricExporter(t.Context(), t, protocolHTTP, "http://localhost:4318")
 
 			assert.Equal(t, metricdata.CumulativeTemporality, exp.Temporality(sdkmetric.InstrumentKindCounter))
 			assert.IsType(t, sdkmetric.AggregationExplicitBucketHistogram{}, exp.Aggregation(sdkmetric.InstrumentKindHistogram))
@@ -339,7 +339,7 @@ func TestOTLPExportersIgnoreEnv(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta")
 			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION", "base2_exponential_bucket_histogram")
 
-			exp := newTestMetricExporter(t, protocolGRPC, "http://localhost:4317")
+			exp := newTestMetricExporter(t.Context(), t, protocolGRPC, "http://localhost:4317")
 
 			assert.Equal(t, metricdata.CumulativeTemporality, exp.Temporality(sdkmetric.InstrumentKindCounter))
 			assert.IsType(t, sdkmetric.AggregationExplicitBucketHistogram{}, exp.Aggregation(sdkmetric.InstrumentKindHistogram))
