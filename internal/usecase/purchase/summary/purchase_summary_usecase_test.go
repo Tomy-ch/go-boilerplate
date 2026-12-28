@@ -255,7 +255,7 @@ func Test_usecase_GetPurchaseSummary(t *testing.T) {
 			assert.Equal(t, SummaryView{}, actual)
 		})
 
-		t.Run("支払金額の合計がint64に収まらない場合、ゼロ値とErrInternalを返す", func(t *testing.T) {
+		t.Run("支払金額の合計がint64に収まらない場合、明細を読まずゼロ値とErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -266,7 +266,7 @@ func Test_usecase_GetPurchaseSummary(t *testing.T) {
 				{Count: 1, TotalAmount: math.MaxInt64},
 				{Count: 1, TotalAmount: 1},
 			}, nil)
-			qs.EXPECT().SumItemsByUserID(gomock.Any(), userID, gomock.Any()).Return(dec(t, "4.50"), nil)
+			qs.EXPECT().SumItemsByUserID(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			actual, err := newUsecase(t, qs).GetPurchaseSummary(t.Context(), newAuthn(t, userID), GetSummaryParams{})
 			require.ErrorIs(t, err, apperror.ErrInternal)
@@ -402,6 +402,18 @@ func Test_toSummaryView(t *testing.T) {
 				{Count: 1, TotalAmount: math.MaxInt64 / 2},
 				{Count: 1, TotalAmount: math.MaxInt64 / 2},
 				{Count: 1, TotalAmount: 2},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Equal(t, SummaryView{}, actual)
+		})
+
+		t.Run("保存された金額が負で総額がint64の下限を下回っても、ゼロ値とErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := toSummaryView([]query.PurchaseStatusSummaryReadModel{
+				{Count: 1, TotalAmount: math.MinInt64},
+				{Count: 1, TotalAmount: -1},
 			})
 
 			require.ErrorIs(t, err, apperror.ErrInternal)

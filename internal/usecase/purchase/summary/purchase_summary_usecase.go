@@ -6,7 +6,6 @@ package summary
 import (
 	"context"
 	"fmt"
-	"math"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
@@ -128,15 +127,16 @@ func (u *usecase) GetPurchaseSummary(
 		return SummaryView{}, err
 	}
 
+	view, err := toSummaryView(statuses)
+	if err != nil {
+		return SummaryView{}, err
+	}
+
 	itemsTotal, groups, err := u.summarizeItems(ctx, userID, params.Window, params.GroupBy)
 	if err != nil {
 		return SummaryView{}, err
 	}
 
-	view, err := toSummaryView(statuses)
-	if err != nil {
-		return SummaryView{}, err
-	}
 	view.ItemsTotal = itemsTotal
 	view.Groups = groups
 	return view, nil
@@ -184,11 +184,13 @@ func validateGroupBy(groupBy []GroupKind) error {
 func toSummaryView(results []query.PurchaseStatusSummaryReadModel) (SummaryView, error) {
 	view := SummaryView{StatusBreakdown: make([]StatusCountView, len(results))}
 	for i, r := range results {
-		if r.TotalAmount > math.MaxInt64-view.TotalAmount {
+		total := view.TotalAmount + r.TotalAmount
+		// 和の増減が加えた値の符号と食い違うのは、int64 の範囲を超えて折り返したときだけ。
+		if (total > view.TotalAmount) != (r.TotalAmount > 0) {
 			return SummaryView{}, xerrors.Wrap(apperror.ErrInternal, "purchase summary total amount exceeds int64")
 		}
 		view.TotalCount += r.Count
-		view.TotalAmount += r.TotalAmount
+		view.TotalAmount = total
 		view.StatusBreakdown[i] = StatusCountView{
 			StatusID:    r.StatusID,
 			StatusCode:  r.StatusCode,
