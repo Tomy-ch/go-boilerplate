@@ -4,7 +4,15 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/internal/observability/testkit"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,6 +59,38 @@ func Test_buildRequest(t *testing.T) {
 // ガードは Do の最初の文で registry / network に触れる前に返るため、ゼロ値 client で足ります。
 func Test_client_Do(t *testing.T) {
 	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再試行して成功した呼び出しは、要求と再試行を 1 件ずつ計上し、失敗を計上しない", func(t *testing.T) {
+			t.Parallel()
+
+			const ds Downstream = "acct"
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if hits.Add(1) == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := otelmetrics.NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+			clk := clocktestkit.NewStepClock(time.Now(), 0)
+			c := New(otelhttpclient.NewNoopHTTPClientTransport(t), clk, clk, NewRegistry(nil), hm)
+
+			resp, err := c.Do(t.Context(), NewRequest(MethodGet(), ds, srv.URL))
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, int32(2), hits.Load())
+			rendered := rec.Render(t)
+			assert.Regexp(t, ` httpclient\.requests .*\n  \{downstream=STRING:"acct" status_class=STRING:"2xx"\} value=1\n(?:\S|$)`, rendered)
+			assert.Regexp(t, ` httpclient\.retries .*\n  \{downstream=STRING:"acct"\} value=1\n(?:\S|$)`, rendered)
+			assert.NotContains(t, rendered, "httpclient.errors")
+		})
+	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
