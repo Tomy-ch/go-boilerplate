@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -188,10 +189,15 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			withinHeldTx(t, testDB, func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				literalID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000011", nil)
-				otherID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000012", nil)
-				_, err := drv.Exec(ctx, "UPDATE users SET street = CASE WHEN id = $1 THEN $2 ELSE $3 END WHERE id IN ($1, $4)",
-					literalID, `escape\%_end`, `escape\x_end`, otherID)
-				require.NoError(t, err)
+				percentID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000012", nil)
+				underscoreID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000013", nil)
+				setStreet := func(id uuid.UUID, street string) {
+					_, err := drv.Exec(ctx, "UPDATE users SET street = $2 WHERE id = $1", id, street)
+					require.NoError(t, err)
+				}
+				setStreet(literalID, `escape\%_end`)
+				setStreet(percentID, `escape\x_end`)
+				setStreet(underscoreID, `escape\%xend`)
 
 				actual, err := repo.SearchByKeyword(ctx, []string{`escape\%_`}, nil, 10, 0)
 				require.NoError(t, err)
@@ -304,7 +310,7 @@ func Test_repository_CountByKeyword(t *testing.T) {
 			assert.Equal(t, int64(1), deleted)
 		})
 
-		t.Run("同じトランザクションの確定前の追加と退会を件数に反映する", func(t *testing.T) {
+		t.Run("同じトランザクションの確定前の在籍中と退会済みの行を件数に反映する", func(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {

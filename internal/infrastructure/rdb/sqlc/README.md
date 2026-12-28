@@ -4,7 +4,7 @@ This directory holds the Go code generated from SQL by [sqlc](https://docs.sqlc.
 
 ## Role
 
-DB access that has not yet moved to the GORM DAO flows through sqlc-generated, type-safe query code rather than hand-written SQL strings, so a query whose shape no longer matches the schema fails at generation / compile time instead of at runtime. This directory is the single home for that generated code (`gen/`), which gives one regeneration point whenever SQL or schema changes.
+DB access that has not yet moved to GORM flows through sqlc-generated, type-safe query code rather than hand-written SQL strings, so a query whose shape no longer matches the schema fails at generation / compile time instead of at runtime. This directory is the single home for that generated code (`gen/`), which gives one regeneration point whenever SQL or schema changes.
 
 ## About Generated Code
 

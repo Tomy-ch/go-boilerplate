@@ -174,12 +174,11 @@ func Test_repository_FindFeed(t *testing.T) {
 				assert.Equal(t, mustParse(tieHigh), firstPage[0].ID())
 				assert.Equal(t, mustParse(mid), firstPage[1].ID())
 
-				afterCursor := user.NewFeedCursor(base, mustParse(tieHigh))
-				secondPage, err := repo.FindFeed(ctx, &afterCursor, 2)
+				afterCursor := user.NewFeedCursor(firstPage[1].CreatedAt(), firstPage[1].ID())
+				secondPage, err := repo.FindFeed(ctx, &afterCursor, 1)
 				require.NoError(t, err)
-				require.Len(t, secondPage, 2)
-				assert.Equal(t, mustParse(mid), secondPage[0].ID())
-				assert.Equal(t, mustParse(old), secondPage[1].ID())
+				require.Len(t, secondPage, 1)
+				assert.Equal(t, mustParse(old), secondPage[0].ID())
 			})
 		})
 

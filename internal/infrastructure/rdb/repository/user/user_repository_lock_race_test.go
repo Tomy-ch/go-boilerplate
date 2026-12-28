@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -424,6 +425,15 @@ func runWhileHolding(ctx context.Context, t *testing.T, testDB driver.DatabaseDr
 	return contenderErr
 }
 
+func assertPgError(t *testing.T, err error, code, constraint string) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, code, pgErr.Code)
+	assert.Equal(t, constraint, pgErr.ConstraintName)
+}
+
 func Test_lockStrength(t *testing.T) {
 	t.Parallel()
 
@@ -449,9 +459,9 @@ func Test_lockStrength(t *testing.T) {
 
 		t.Run("同じユーザーの共有ロックは、先行のトランザクションが終わる前に取れる", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-share-share", "race.share@example.com")
 
 			require.NoError(t, runWhileHolding(ctx, t, testDB, lockShare(id), lockShare(id)))
@@ -459,9 +469,9 @@ func Test_lockStrength(t *testing.T) {
 
 		t.Run("従属するカートを消す文は、ユーザーの行をロックしない", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-cart-delete", "race.cart@example.com")
 			db := driver.New(ctx, testDB)
 			t.Cleanup(func() {
@@ -495,22 +505,28 @@ func Test_lockStrength(t *testing.T) {
 
 		t.Run("排他ロックの待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-exclusive-timeout", "race.exclusive.timeout@example.com")
 
-			require.ErrorIs(t, runWhileHolding(ctx, t, testDB, lockExclusive(id), lockExclusive(id)), apperror.ErrUnavailable)
+			err := runWhileHolding(ctx, t, testDB, lockExclusive(id), lockExclusive(id))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assertPgError(t, err, "55P03", "")
 		})
 
 		t.Run("共有ロックの待ちが時間切れになると、ErrUnavailableを返す", func(t *testing.T) {
 			t.Parallel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
-			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-share-timeout", "race.share.timeout@example.com")
 
-			require.ErrorIs(t, runWhileHolding(ctx, t, testDB, lockExclusive(id), lockShare(id)), apperror.ErrUnavailable)
+			err := runWhileHolding(ctx, t, testDB, lockExclusive(id), lockShare(id))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assertPgError(t, err, "55P03", "")
 		})
 	})
 }

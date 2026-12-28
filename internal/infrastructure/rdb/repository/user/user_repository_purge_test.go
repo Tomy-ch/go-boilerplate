@@ -522,7 +522,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 
 				_, err = repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-				require.ErrorContains(t, err, "inquiries_user_id_foreign")
+				assertPgError(t, err, "23503", "inquiries_user_id_foreign")
 
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_purge")
 				require.NoError(t, err)
@@ -582,7 +582,7 @@ func Test_repository_purgeDependents(t *testing.T) {
 			err = repo.purgeDependents(ctx, []uuid.UUID{targetID})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			require.ErrorContains(t, err, constraint)
+			assertPgError(t, err, "23503", constraint)
 		})
 	}
 
@@ -652,7 +652,8 @@ func Test_repository_purgeDependents(t *testing.T) {
 
 			assertBlockedBy(
 				t,
-				"CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID, CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))",
+				"CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID, "+
+					"CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))",
 				"INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1",
 				"purge_test_role_fk",
 				"eeeeeeee-2222-4000-8000-000000000034",

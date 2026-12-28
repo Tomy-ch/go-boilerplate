@@ -597,7 +597,7 @@ func Test_repository_CountByActive(t *testing.T) {
 			})
 		})
 
-		t.Run("同じトランザクションの確定前の追加と退会を件数に反映する", func(t *testing.T) {
+		t.Run("同じトランザクションの確定前の在籍中と退会済みの行を件数に反映する", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
