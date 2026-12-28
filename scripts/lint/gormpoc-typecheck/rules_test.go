@@ -30,6 +30,7 @@ func Test_checker_literalRow(t *testing.T) {
 		t.Run("ほかの変数にも入れた変数", creates("x := &"+row+"\ny := x\n*y = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("並びにも入れた変数", creates("x := &"+row+"\nbox := []*model.Outbox{x}\n*box[0] = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("鍵にも入れた変数", creates("x := &"+row+"\nm := map[*model.Outbox]bool{x: true}\n_ = m\n"+outbox("Create(x)"), ruleDefault))
+		t.Run("アドレスを通して替えた変数", creates("x := &"+row+"\n*(&x) = &model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 		t.Run("後から中身を替えた変数", creates("x := &"+row+"\n*x = model.Outbox{}\n"+outbox("Create(x)"), ruleDefault))
 	})
 }
@@ -176,6 +177,10 @@ func Test_checker_guards(t *testing.T) {
 		t.Parallel()
 
 		t.Run("空でないと確かめた一覧", excluding("len(ids) > 0", "", ""))
+		t.Run("関数リテラルが読むだけの一覧", produces("ids = append(ids, 1)\n_ = func() { _ = ids }\nif len(ids) > 0 {\n_, "+
+			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}", ""))
+		t.Run("関数リテラルが引数で受け取る一覧", produces("go func(ids []int64) {\nif len(ids) > 0 {\n_, "+
+			outbox("Where(q.Outbox.ID.NotIn(ids...)).Find()")+"\n}\n}(ids)\nids = nil", ""))
 	})
 }
 

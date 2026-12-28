@@ -143,7 +143,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Pass `WithContext` a context named on the spot with `driver.WithQueryName` and a constant name. A subquery needs no name.
 - Before `Create`, either set every column that has a database default in the literal of the row, or leave it out with one
   `Omit`. A row held in a variable keeps the literal it was declared with: do not reassign it or put it in another
-  variable or a slice. For a slice of rows, leave the columns out with `Omit`.
+  variable or a composite literal. For a slice of rows, leave the columns out with `Omit`.
 - Give `Join` a condition.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With

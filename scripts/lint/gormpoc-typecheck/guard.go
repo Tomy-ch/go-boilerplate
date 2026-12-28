@@ -25,7 +25,7 @@ func (c *checker) guards(f *ast.File) []token.Pos {
 			return true
 		}
 		for _, x := range c.filled(s.Cond) {
-			if c.changes(s.Body, x) || c.shared(f, x) {
+			if c.changes(s.Body, x) || c.shared(f, x, s.Pos()) {
 				continue
 			}
 			ast.Inspect(s.Body, func(n ast.Node) bool {
@@ -66,26 +66,18 @@ func (c *checker) filled(cond ast.Expr) []types.Object {
 	return nil
 }
 
-// shared は、x がパッケージの変数か、x のアドレスを取るか、x を外から使う関数リテラルがあって x に代入し直しているなら真を返します。
-func (c *checker) shared(f *ast.File, x types.Object) bool {
+// shared は、at の所から見て、x がいつ書き換わるか分からなければ真を返します。x がパッケージの変数か、x のアドレスを取るか、
+// x を外から使う関数リテラルの中で代入しているか、at がその中にあって x に代入し直しているときです。
+func (c *checker) shared(f *ast.File, x types.Object, at token.Pos) bool {
 	found := x.Parent() == c.pkg.Scope()
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.UnaryExpr:
 			found = found || n.Op == token.AND && c.isVariable(n.X, x)
 		case *ast.FuncLit:
-			found = found || (x.Pos() < n.Pos() || n.End() < x.Pos()) && c.mentions(n, x) && c.changes(f, x)
+			outside := x.Pos() < n.Pos() || n.End() < x.Pos()
+			found = found || outside && (c.changes(n, x) || n.Pos() < at && at < n.End() && c.changes(f, x))
 		}
-		return !found
-	})
-	return found
-}
-
-func (c *checker) mentions(n ast.Node, x types.Object) bool {
-	found := false
-	ast.Inspect(n, func(n ast.Node) bool {
-		e, ok := n.(ast.Expr)
-		found = found || ok && c.isVariable(e, x)
 		return !found
 	})
 	return found
@@ -104,7 +96,7 @@ func (c *checker) changes(n ast.Node, x types.Object) bool {
 		}
 		for _, e := range written {
 			if star, ok := ast.Unparen(e).(*ast.StarExpr); ok {
-				e = star.X
+				e = pointee(star.X)
 			}
 			found = found || c.isVariable(e, x)
 		}

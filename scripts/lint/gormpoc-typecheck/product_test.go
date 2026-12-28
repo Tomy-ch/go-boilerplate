@@ -285,6 +285,7 @@ func Test_parseSchema(t *testing.T) {
 			got, err := parseSchema("CREATE TABLE public.t (\n    a integer DEFAULT 1 NOT NULL,\n    b text NOT NULL,\n" +
 				"    c text GENERATED ALWAYS AS ((b || ' DEFAULT '::text)) STORED,\n    CONSTRAINT k CHECK ((b <> ' DEFAULT '::text))\n);\n" +
 				"ALTER TABLE ONLY public.t ALTER COLUMN b SET DEFAULT ' ADD GENERATED ';\nALTER TABLE t ALTER COLUMN c SET STATISTICS 1;\n" +
+				"ALTER TABLE t ADD CONSTRAINT l CHECK ((b <> ' ALTER COLUMN a SET DEFAULT x'::text));\n" +
 				"COMMENT ON COLUMN t.b IS 'use SET DEFAULT here';")
 			require.NoError(t, err)
 			assert.Equal(t, schema{"t": {"a": true, "b": true, "c": false}}, got)
@@ -306,7 +307,8 @@ func Test_parseSchema(t *testing.T) {
 		t.Run("閉じていない表", unread("CREATE TABLE t (\n    a integer", "EOF"))
 		t.Run("読めない列", unread("CREATE TABLE t (\n    \"A b\" text", `"A b" text`))
 		t.Run("読んでいない列の既定値", unread("ALTER TABLE t ALTER COLUMN z SET DEFAULT 1;", "COLUMN z"))
-		t.Run("2 行に分かれた既定値", unread("ALTER TABLE t ALTER COLUMN a\nSET DEFAULT 1;", "COLUMN a"))
+		t.Run("列の後で改行した既定値", unread("ALTER TABLE t ALTER COLUMN a\nSET DEFAULT 1;", "COLUMN a"))
+		t.Run("値の前で改行した既定値", unread("ALTER TABLE t ALTER COLUMN a SET DEFAULT\n1;", "COLUMN a"))
 		t.Run("読めない既定値", unread("ALTER TABLE t ALTER COLUMN \"a\" SET DEFAULT 1;", `COLUMN "a"`))
 	})
 }

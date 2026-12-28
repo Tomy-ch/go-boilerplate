@@ -77,7 +77,7 @@ func Test_run(t *testing.T) {
 			o.skip = append(o.skip, fixtureRoot+"product/bad")
 			var stdout, stderr bytes.Buffer
 			assert.Equal(t, 0, run(append(arguments(o), productArguments(o)...), &stdout, &stderr))
-			assert.Equal(t, "DAO の書き方: 違反なし（3 ファイル、操作 5）\n", stdout.String())
+			assert.Equal(t, "DAO の書き方: 違反なし（3 ファイル、操作 4）\n", stdout.String())
 		})
 	})
 

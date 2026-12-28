@@ -19,7 +19,7 @@ var (
 
 	schemaTable   = regexp.MustCompile(`^CREATE TABLE (?:\w+\.)?(\w+) \($`)
 	schemaColumn  = regexp.MustCompile(`^(\w+) [a-z]`)
-	schemaAlter   = regexp.MustCompile(`^(?:ALTER TABLE .*)?\s*ALTER COLUMN (?:"[^"]+"|\w+)(?: SET)?(?: DEFAULT .*)?$`)
+	schemaAlter   = regexp.MustCompile(`^(?:ALTER TABLE (?:ONLY )?(?:"[^"]+"|[\w.])+)?\s*ALTER COLUMN (?:"[^"]+"|\w+)(?: SET)?(?: DEFAULT\b.*)?$`)
 	schemaDefault = regexp.MustCompile(`^ALTER TABLE (?:ONLY )?(?:\w+\.)?(\w+) ALTER COLUMN (\w+) SET DEFAULT `)
 )
 
