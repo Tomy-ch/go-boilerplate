@@ -97,7 +97,7 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 
 	// リースを保持しているスロットの値だけを、その番号から導く
 	// （.gobp-db-slot の他フィールドを読まない理由は README.md「Resolved values」）。
-	slot, held, err := r.heldSlot()
+	slot, held, err := r.ownedSlot()
 	if err != nil {
 		return Values{}, err
 	}

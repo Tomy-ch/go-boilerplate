@@ -154,9 +154,9 @@ func (r *Resolver) makeDatabases() (string, string, error) {
 	return slot["DB_NAME_LOCAL"], slot["DB_NAME_TEST"], nil
 }
 
-// heldSlot は、.gobp-db-slot のスロット番号と、自 worktree がそのリースを保持しているかを返します。
+// ownedSlot は、.gobp-db-slot のスロット番号と、自 worktree がそのリースを保持しているかを返します。
 // DB_NAME_LOCAL が無い、SLOT を整数として読めない、リースの判定点が無い場合は、保持なしとします。
-func (r *Resolver) heldSlot() (int, bool, error) {
+func (r *Resolver) ownedSlot() (int, bool, error) {
 	slot, err := readSlotFile(filepath.Join(r.cfg.Root, slotFileName))
 	if err != nil {
 		return 0, false, err

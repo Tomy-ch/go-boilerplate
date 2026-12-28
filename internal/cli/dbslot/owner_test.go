@@ -433,7 +433,7 @@ func TestResolver_makeDatabases(t *testing.T) {
 	})
 }
 
-func TestResolver_heldSlot(t *testing.T) {
+func TestResolver_ownedSlot(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -446,7 +446,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			slot, held, err := r.heldSlot()
+			slot, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.True(t, held)
@@ -461,7 +461,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, nil }})
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -472,7 +472,7 @@ func TestResolver_heldSlot(t *testing.T) {
 
 			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: ".git\n.git\n"})
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -485,7 +485,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			writeSlot(t, root, "SLOT=abc\nDB_NAME_LOCAL=wt3_local\nDB_NAME_TEST=wt3_test\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -498,7 +498,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			writeSlot(t, root, "SLOT=3\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -512,7 +512,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
 				&LeaseProbe{OwnedBySelf: func(slot int) (bool, error) { return slot == 1, nil }})
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -525,7 +525,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			writeSlot(t, root, slotFileContent)
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"}, nil)
 
-			_, held, err := r.heldSlot()
+			_, held, err := r.ownedSlot()
 			require.NoError(t, err)
 
 			assert.False(t, held)
@@ -543,7 +543,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
 				&LeaseProbe{OwnedBySelf: func(int) (bool, error) { return false, errBoom }})
 
-			_, _, err := r.heldSlot()
+			_, _, err := r.ownedSlot()
 
 			require.ErrorIs(t, err, errBoom)
 		})
@@ -555,7 +555,7 @@ func TestResolver_heldSlot(t *testing.T) {
 			require.NoError(t, os.Mkdir(filepath.Join(root, slotFileName), dirPerm))
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
 
-			_, _, err := r.heldSlot()
+			_, _, err := r.ownedSlot()
 
 			require.ErrorContains(t, err, "failed to read .gobp-db-slot")
 		})
