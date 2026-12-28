@@ -133,6 +133,19 @@ QueryService は検索用途に特化します。
   置き換わらないようにするためです。採番の列だけは別で、ゼロなら列が外れ、DB が値を決めます。
 - `created_at` と `updated_at` を、GORM は埋めません。
 
+DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO を import できるのは `internal/infrastructure/rdb/` の
+下だけで、こちらは golangci-lint が検査します。DAO を使うコードは、検査が許す形に加えて、次の規則に従います。
+
+- `WithContext` には、`driver.WithQueryName` と定数の名前でその場で名付けた ctx を渡す。副問い合わせには要らない。
+- `Create` の前に、DB に既定値のある列を、行のリテラルにすべて書くか、1 つの `Omit` で外す。
+- `Join` には条件を付ける。
+- `NotIn` に一覧を渡すのは、`if len(list) > 0` の中だけにする。一覧が空か nil だと、GORM Gen は `IS NOT NULL` を書き、
+  値のある全行に当たる。
+- 結合した列を読むときは、`Select` で選び（必要なら定数の `As` で名付け）、同じ列と型だけを持つ構造体へ `Scan` する。
+  `ALL` を受け取るには、生成されたモデルを埋め込む。
+- トランザクションは `driver` に任せる。
+- 表のモデルには、生成された型だけを使う。
+
 ## driver
 
 `driver` は **DB 接続とトランザクション管理を提供する最下位レイヤー**です。
