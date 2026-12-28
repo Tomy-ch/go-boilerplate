@@ -145,12 +145,13 @@ func Test_registrar_Register(t *testing.T) {
 
 				_, err = drv.Exec(ctx, "SAVEPOINT before_registration")
 				require.NoError(t, err)
-				_, err = drv.Exec(ctx,
+				tag, err := drv.Exec(ctx,
 					"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
 						"SELECT $1, '花子', '登録', 'registrar.rollback@example.com', '000-0000', id, '市区町村', '1-1', '000-0000' "+
 						"FROM prefectures LIMIT 1",
 					newUserID)
 				require.NoError(t, err)
+				require.Equal(t, int64(1), tag.RowsAffected())
 				require.ErrorIs(t, reg.Register(ctx, newUserID, issuer, subject), apperror.ErrConflict)
 				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_registration")
 				require.NoError(t, err)

@@ -362,7 +362,27 @@ func Test_repository_FindByIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				actual, err := repo.FindByIDs(ctx, nil)
 				require.NoError(t, err)
+				assert.NotNil(t, actual)
 				assert.Empty(t, actual)
+			})
+		})
+
+		t.Run("重複したIDと存在しないIDが混ざると、存在する都道府県を1件ずつ表示順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+			osakaID, err := uuid.Parse("d647fc85-ff46-4530-88cb-198f4a68a9d7")
+			require.NoError(t, err)
+			unknownID, err := uuid.New()
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, []uuid.UUID{osakaID, unknownID, tokyoID, osakaID})
+				require.NoError(t, err)
+				require.Len(t, actual, 2)
+				assert.Equal(t, tokyoID, actual[0].ID())
+				assert.Equal(t, osakaID, actual[1].ID())
 			})
 		})
 	})

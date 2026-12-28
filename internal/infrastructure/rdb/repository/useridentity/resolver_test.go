@@ -130,6 +130,16 @@ func Test_resolver_Resolve(t *testing.T) {
 			})
 		})
 
+		t.Run("subject の大文字と小文字だけが違う場合は ErrIdentityNotFound を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				resolved, err := repo.Resolve(ctx, newAuthn(t, config.ResolvedAuthIssuer(t), "USER-JOHN-DOE"))
+				assert.Nil(t, resolved)
+				require.ErrorIs(t, err, authbd.ErrIdentityNotFound)
+			})
+		})
+
 		t.Run("解決したユーザーIDがゼロ値の場合は ErrUserIDZero を返す", func(t *testing.T) {
 			t.Parallel()
 
