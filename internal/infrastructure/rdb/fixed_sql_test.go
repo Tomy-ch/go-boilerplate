@@ -64,6 +64,7 @@ type (
 		root   string
 		fset   *token.FileSet
 		loaded map[string]*types.Package
+		failed []string
 	}
 )
 
@@ -99,6 +100,7 @@ func loadFixedSQL(t *testing.T, root string) ([]fixedSQL, []string) {
 			statements = append(statements, statement)
 		}
 	}
+	problems = append(problems, packages.failed...)
 	if len(statements) == 0 {
 		problems = append(problems, "固定の SQL を 1 件も読めなかった")
 	}
@@ -134,8 +136,11 @@ func (s *sources) Import(importPath string) (*types.Package, error) {
 		return pkg, nil
 	}
 	if dir, ok := strings.CutPrefix(importPath, modulePrefix); ok {
+		// 読み終わるまで空のパッケージを置く。ビルドから外れたファイルの import で循環しても、再帰が止まる。
+		s.loaded[importPath] = types.NewPackage(importPath, path.Base(importPath))
 		src, err := s.read(dir, true)
 		if err != nil {
+			s.failed = append(s.failed, dir+": 読めない: "+err.Error())
 			return nil, err
 		}
 		s.loaded[importPath] = src.pkg
@@ -246,7 +251,15 @@ func methodCall(call *ast.CallExpr) (ast.Expr, string) {
 // passes は、root が driver.Gorm(...) で、call が最初の引数に sql の定数を渡していれば真を返します。
 func (s *source) passes(call *ast.CallExpr, root ast.Expr, sql types.Object) bool {
 	gorm, ok := root.(*ast.CallExpr)
-	if !ok || types.ExprString(gorm.Fun) != "driver.Gorm" || len(call.Args) == 0 {
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	from, ok := ast.Unparen(gorm.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := s.info.Uses[from.Sel].(*types.Func)
+	if !ok || fn.FullName() != modulePrefix+rdbRoot+"/driver.Gorm" {
 		return false
 	}
 	name, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
@@ -270,7 +283,7 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 		break
 	}
 	// 空のパッケージで代えた外部のモジュールの型（time.Time など）は nil か invalid になる。中身が分からないので、1 つの値としてだけ許す。
-	if to == nil || types.NewMethodSet(types.NewPointer(to)).Lookup(nil, "Scan") != nil {
+	if to == nil {
 		return received{single: true}, ""
 	}
 	switch t := to.Underlying().(type) {
@@ -278,6 +291,9 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 		return received{single: true}, ""
 	case *types.Struct:
 		columns, problem := structColumns(t)
+		if len(columns) == 0 && types.NewMethodSet(types.NewPointer(to)).Lookup(nil, "Scan") != nil {
+			return received{single: true}, ""
+		}
 		return received{columns: columns}, problem
 	}
 	return received{}, "受ける型が、構造体でも 1 つの値でもない: " + to.String()
@@ -288,9 +304,9 @@ func structColumns(s *types.Struct) ([]string, string) {
 	for i := range s.NumFields() {
 		field := s.Field(i)
 		if !field.Exported() {
-			return nil, "受ける構造体の " + field.Name() + " が非公開で、GORM が読み込まない"
+			continue
 		}
-		if inner, ok := field.Type().Underlying().(*types.Struct); ok && field.Embedded() {
+		if inner, ok := field.Type().Underlying().(*types.Struct); ok && field.Embedded() && s.Tag(i) == "" {
 			embedded, problem := structColumns(inner)
 			if problem != "" {
 				return nil, problem
@@ -312,8 +328,8 @@ func readableColumn(tag string) string {
 	options, _, _ := strings.Cut(rest, `"`)
 	column := ""
 	for option := range strings.SplitSeq(options, ";") {
-		switch strings.ToLower(strings.ReplaceAll(option, " ", "")) {
-		case "-", "-:all", "->:false":
+		// 「-」で始まる指定のうち、読み込みを必ず残すのは「->」だけ。
+		if option = strings.TrimSpace(option); strings.HasPrefix(option, "-") && option != "->" {
 			return ""
 		}
 		if name, ok := strings.CutPrefix(option, "column:"); ok {
@@ -591,11 +607,19 @@ func writeSample(t *testing.T, ledger, code string) string {
 	t.Helper()
 
 	root := t.TempDir()
-	dir := filepath.Join(root, rdbRoot, "sample")
-	require.NoError(t, pkgfs.OS{}.MkdirAll(dir, 0o750))
-	require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, ledgerFile), []byte(ledger), 0o600))
-	require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "sample.go"), []byte(code), 0o600))
+	writeSource(t, root, rdbRoot+"/driver/gorm.go", "package driver\n\nfunc Gorm(ctx, db any) *gorm.DB { return nil }\n")
+	writeSource(t, root, rdbRoot+"/sample/"+ledgerFile, ledger)
+	writeSource(t, root, rdbRoot+"/sample/sample.go",
+		strings.Replace(code, "package sample\n", "package sample\n\nimport \"go-boilerplate/internal/infrastructure/rdb/driver\"\n", 1))
 	return root
+}
+
+func writeSource(t *testing.T, root, name, body string) {
+	t.Helper()
+
+	file := filepath.Join(root, filepath.FromSlash(name))
+	require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Dir(file), 0o750))
+	require.NoError(t, pkgfs.OS{}.WriteFile(file, []byte(body), 0o600))
 }
 
 func Test_loadFixedSQL(t *testing.T) {
@@ -623,6 +647,8 @@ type row struct {
 	Base
 
 	Total int64 `+"`json:\"t\" gorm:\"column:total;->\"`"+`
+
+	hidden string `+"`gorm:\"column:hidden\"`"+`
 }
 
 const table = "samples"
@@ -688,6 +714,33 @@ func (s store) Find() error {
 			assert.Empty(t, problems)
 			require.Len(t, statements, 1)
 			assert.Equal(t, received{single: true}, statements[0].want)
+		})
+
+		t.Run("Scan を持っていても、column のタグがあれば列を読む", func(t *testing.T) {
+			t.Parallel()
+
+			statements, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
+
+type store struct{}
+
+type row struct {
+	ID     int64  `+"`gorm:\"column:id\"`"+`
+	Status string `+"`gorm:\"column:status\"`"+`
+}
+
+func (r *row) Scan(src any) error { return nil }
+
+const findSQL = "SELECT id FROM samples"
+
+func (s store) Find() error {
+	var r row
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&r).Error
+}
+`))
+
+			assert.Empty(t, problems)
+			require.Len(t, statements, 1)
+			assert.Equal(t, received{columns: []string{"id", "status"}}, statements[0].want)
 		})
 
 		t.Run("台帳の複数の行を、書いた順に全部読む", func(t *testing.T) {
@@ -825,11 +878,16 @@ func Delete() error { return driver.Gorm(nil, nil).Exec(deleteSQL).Error }
 
 type store struct{}
 
+func (s store) Gorm(ctx, db any) store { return s }
+
 const findSQL = "DELETE FROM samples"
 
 func (s store) Find() error {
+	{
+		var driver store
+		_ = driver.Gorm(nil, nil).Exec(findSQL).Error
+	}
 	_ = other.Exec(findSQL)
-	_ = other.Gorm(nil, nil).Exec(findSQL).Error
 	const findSQL = "DELETE FROM others"
 	return driver.Gorm(nil, nil).Exec(findSQL).Error
 }
@@ -854,10 +912,9 @@ func (s store) Find() error {
 	return driver.Gorm(nil, nil).Raw(findSQL).Take(&row).Error
 }
 `)
-			dir := filepath.Join(root, "internal", "boundary")
-			require.NoError(t, pkgfs.OS{}.MkdirAll(dir, 0o750))
-			require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "boundary.go"),
-				[]byte("package boundary\n\ntype Message struct{ Total int64 }\n"), 0o600))
+			writeSource(t, root, "internal/boundary/boundary.go", "package boundary\n\ntype Message struct{ Total int64 }\n")
+			writeSource(t, root, "internal/boundary/excluded.go",
+				"//go:build never\n\npackage boundary\n\nimport _ \"go-boilerplate/internal/infrastructure/rdb/sample\"\n")
 
 			statements, problems := loadFixedSQL(t, root)
 
@@ -866,26 +923,52 @@ func (s store) Find() error {
 				rdbRoot+"/sample: sample.find: 受ける構造体の Total に、gorm の column のタグが無いか、読み込みを止めるタグがある")
 		})
 
-		t.Run("受ける構造体の埋め込みが非公開なら、理由を返す", func(t *testing.T) {
+		t.Run("受ける構造体の埋め込みに gorm のタグがあれば、理由を返す", func(t *testing.T) {
 			t.Parallel()
 
 			_, problems := loadFixedSQL(t, writeSample(t, ledger, `package sample
 
 type store struct{}
 
-type base struct {
+type Base struct {
 	Total int64 `+"`gorm:\"column:total\"`"+`
 }
 
 const findSQL = "SELECT total FROM samples"
 
 func (s store) Find() error {
-	var row struct{ base }
+	var row struct {
+		Base `+"`gorm:\"->:false\"`"+`
+	}
 	return driver.Gorm(nil, nil).Raw(findSQL).Take(&row).Error
 }
 `))
 
-			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の base が非公開で、GORM が読み込まない")
+			assert.Contains(t, problems, rdbRoot+"/sample: sample.find: 受ける構造体の Base に、gorm の column のタグが無いか、読み込みを止めるタグがある")
+		})
+
+		t.Run("import した rdb の外のパッケージを読めなければ、理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := writeSample(t, ledger, `package sample
+
+import "go-boilerplate/internal/boundary"
+
+type store struct{}
+
+const findSQL = "SELECT total FROM samples"
+
+func (s store) Find() error {
+	var row boundary.Message
+	return driver.Gorm(nil, nil).Raw(findSQL).Take(&row).Error
+}
+`)
+			writeSource(t, root, "internal/boundary/boundary.go", "package boundary\n\ntype Message struct{\n")
+
+			_, problems := loadFixedSQL(t, root)
+
+			require.Len(t, problems, 1)
+			assert.Contains(t, problems[0], "internal/boundary: 読めない: ")
 		})
 
 		t.Run("受ける構造体に読み込みを止めるタグがあれば、理由を返す", func(t *testing.T) {
