@@ -67,6 +67,8 @@ func Test_checker_sumPart(t *testing.T) {
 		t.Parallel()
 
 		t.Run("Group の無い合計", produces(counted(countRow, `Select(daoexpr.SumBigint(q.Outbox.ID).As("n"))`), ""))
+		t.Run("Group の無い合計を、構造体 1 つで受け取る", produces("var row struct{ N int64 `gorm:\"column:n\"` }\n"+
+			outbox(`Select(daoexpr.SumBigint(q.Outbox.ID).As("n")).Scan(&row)`), ""))
 		t.Run("合計での並び", produces(counted(statusRow, `Select(q.Outbox.Status, daoexpr.SumBigint(q.Outbox.ID).As("n")).
 Group(q.Outbox.Status).Order(daoexpr.SumBigint(q.Outbox.ID).Desc(), q.Outbox.Status)`), ""))
 	})
@@ -133,7 +135,6 @@ func Test_isSum(t *testing.T) {
 	})
 }
 
-// multiplied は、列 amount と quantity の積を合計する部品です。
 func multiplied(amount, quantity, args string) string {
 	return "func F(c " + amount + ", n " + quantity + ") field.Field {\n" +
 		`return field.NewUnsafeFieldRaw("COALESCE(SUM(? * ?), 0)::NUMERIC", ` + args + ") }"

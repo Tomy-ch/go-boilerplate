@@ -180,10 +180,10 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
 - 重複を除いて読むときは、`Select` の代わりに 1 つの `Distinct` に列を書き、`Scan` で終える。ほかには `Join` と `Where` だけを使い、
   副問い合わせでは使わない。
-- 件数と合計は、`列.Count().As(名前)`・`列.Distinct().Count().As(名前)`・`列.Sum().As(名前)` を `Select` で選び、`Scan` で `int64` に
-  読む。行の数は、主キーの件数で数える。`Sum` に使えるのは、`NULL` を入れられず、`LeftJoin` した表の物でもない `smallint` か `integer` の
+- 件数と合計は、`列.Count().As(名前)`・`列.Distinct().Count().As(名前)`・`列.Sum().As(名前)` を `Select` で選び、`Scan` で、
+  その名前の `int64` の項目を持つ構造体に読む。行の数は、主キーの件数で数える。`Sum` に使えるのは、`NULL` を入れられず、`LeftJoin` した表の物でもない `smallint` か `integer` の
   列だけで、`Group` も要る（0 行の合計は `NULL` になる）。
-  ほかの合計は、[daoexpr](#daoexpr) の `SumBigint` か `SumProduct` を `Select` に書く。`NULL` の代わりに 0 を返すので、`Group` は要らない。
+  ほかの合計は、[daoexpr](#daoexpr) の `SumBigint` か `SumProduct` に、同じように名前を付ける。`NULL` の代わりに 0 を返すので、`Group` は要らない。
   副問い合わせと条件の中では使わない。`Join` で行が重なると、件数と合計にも重なって入る。検査では見つけない。
 - これらか `Group` のある操作では、ほかに選ぶ列と並べる列は、その列か、その表の主キーを `Group` に書く。`Order` の列はその場に書き、
   部品の関数にしない。行はロックしない。`Group` の結果は、並びで受け取る。

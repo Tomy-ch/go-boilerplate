@@ -192,11 +192,12 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
 - To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
-  `column.Sum().As(name)`, and end the query with `Scan` into an `int64`. Count the primary key to count rows. `Sum`
-  takes a `smallint` or `integer` column that does not allow `NULL` and is not from a `LeftJoin`, and needs a `Group`,
-  since the sum of no rows is `NULL`. For any other sum, `Select` `SumBigint` or `SumProduct` of [daoexpr](#daoexpr),
-  which give 0 in place of `NULL` and so need no `Group`. Do not use these in a subquery or in a condition. A `Join`
-  that repeats a row repeats it in the result; the tool does not check this.
+  `column.Sum().As(name)`, and end the query with `Scan` into a struct whose field for that name is an `int64`. Count
+  the primary key to count rows. `Sum` takes a `smallint` or `integer` column that does not allow `NULL` and is not
+  from a `LeftJoin`, and needs a `Group`, since the sum of no rows is `NULL`. For any other sum, name `SumBigint` or
+  `SumProduct` of [daoexpr](#daoexpr) in the same way, which give 0 in place of `NULL` and so need no `Group`. Do not
+  use these in a subquery or in a condition. A `Join` that repeats a row repeats it in the result; the tool does not
+  check this.
 - In a query with one of these or with `Group`, every other selected or ordered column is in `Group`, or its table's
   primary key is. Write the `Order` columns there, not in a part function, and do not lock rows. Scan a `Group` into a
   slice.

@@ -79,7 +79,6 @@ func isSum(t types.Type) bool {
 	return isNamed(t, fieldPath, "genericsField")
 }
 
-// sumDecl は、sig と、NewUnsafeFieldRaw に渡す sql・args が、sums のどれかと同じで、引数の列を順に 1 回ずつ使うかを返します。
 func (c *checker) sumDecl(sig *types.Signature, sql string, args []ast.Expr) bool {
 	want, ok := sums[sql]
 	if !ok || sig.Params().Len() != len(want) || len(args) != len(want) {
