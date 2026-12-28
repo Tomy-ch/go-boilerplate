@@ -65,7 +65,7 @@ Repository is the layer that **implements the Domain persistence abstraction (Re
 
 The responsibilities of this layer are limited to the following three:
 
-1. Executing queries using sqlc
+1. Executing queries using sqlc or the GORM Gen DAO
 2. Converting DB Row → Domain entities
 3. Normalizing DB errors
 
@@ -188,6 +188,9 @@ no cursor predicate, and one for "after the cursor", taking the ordering-key tup
 query carrying an optional predicate. Branch on the presence of the cursor in Go and call the
 matching query. Folding both into one query makes a single statement whose plan depends on its
 input.
+
+With the GORM Gen DAO, write one operation and add the cursor predicate only when there is a cursor. GORM then sends a
+different statement for each case.
 
 ## Rebuilding an aggregate that owns a subordinate collection
 
