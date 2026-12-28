@@ -38,6 +38,8 @@ methods:
 - name: UserSearchResult
   description: 検索結果 1 件分の DTO。User エンティティから写像し、都道府県名を解決して埋める。
   fields:
+    - name: ID
+      type: uuid.UUID
     - name: FirstName
       type: string
     - name: LastName

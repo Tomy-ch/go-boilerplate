@@ -55,6 +55,8 @@ methods:
 - name: UserView
   description: ユーザー取得結果の出力 DTO。
   fields:
+    - name: ID
+      type: uuid.UUID
     - name: FirstName
       type: string
     - name: LastName
@@ -99,8 +101,10 @@ methods:
 - name: CreateParamsDTO
   description: ユーザー作成に必要なパラメータ。UpdateProfileParams を埋め込む。
   fields:
-    - name: UserID
-      type: uuid.UUID
+    - name: Issuer
+      type: string                # 認証したトークンの発行者
+    - name: Subject
+      type: string                # 認証したトークンの主体。内部ユーザー ID は受け取らず、usecase が採番する
     - name: UpdateProfileParams
       type: UpdateProfileParams   # embedded
 # 詳細系エンドポイント向け（追記分）

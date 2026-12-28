@@ -888,10 +888,14 @@ func New(
     }
 }
 
-func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page paging.Page) ([]UserView, error) {
+func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page *paging.Page) ([]UserView, error) {
     // Spanの開始・終了呼び出して設定
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
+
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
 
     var (
         us  user.Users
