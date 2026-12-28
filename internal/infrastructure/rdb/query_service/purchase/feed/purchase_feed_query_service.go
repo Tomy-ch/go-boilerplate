@@ -7,30 +7,29 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/purchase/query"
 	"go-boilerplate/pkg/uuid"
 )
 
-// feedRow は、購入履歴フィードの行を表す中間表現です。sqlc は先頭ページと keyset 境界のクエリごとに
-// 別の行型を生成しますが列は同一のため、変換を 1 つに揃えるためにここで受け直します。
-type feedRow struct {
-	ID            uuid.UUID
-	Code          string
-	TotalAmount   int64
-	OrderedAt     time.Time
-	StatusID      uuid.UUID
-	StatusCode    int16
-	StatusName    string
-	FirstItemName string
-	ItemCount     int64
-}
+type (
+	service struct {
+		db     driver.DatabaseDriver
+		tracer observability.LayerTracer
+	}
 
-type service struct {
-	db     driver.DatabaseDriver
-	tracer observability.LayerTracer
-}
+	feedRow struct {
+		ID            uuid.UUID `gorm:"column:id"`
+		Code          string    `gorm:"column:code"`
+		TotalAmount   int64     `gorm:"column:total_amount"`
+		OrderedAt     time.Time `gorm:"column:ordered_at"`
+		StatusID      uuid.UUID `gorm:"column:status_id"`
+		StatusCode    int16     `gorm:"column:status_code"`
+		StatusName    string    `gorm:"column:status_name"`
+		FirstItemName string    `gorm:"column:first_item_name"`
+		ItemCount     int64     `gorm:"column:item_count"`
+	}
+)
 
 // New は、購入履歴一覧クエリサービスの RDB 実装を生成して返します。
 func New(
@@ -51,48 +50,28 @@ func (s *service) FindFeedByUserID(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
+	var rows []feedRow
 	if params.AfterOrderedAt == nil || params.AfterID == nil {
-		rows, err := db.ListPurchasesFeedFirst(ctx, &gen.ListPurchasesFeedFirstParams{
-			UserID:        userID,
-			OrderedAfter:  params.Window.After(),
-			OrderedBefore: params.Window.Before(),
-			StatusCodes:   params.StatusCodes,
-			ProductID:     params.ProductID,
-			LimitParam:    params.Limit,
-		})
+		err := driver.Gorm(driver.WithQueryName(ctx, "purchase_feed.find_first_by_user_id"), s.db).
+			Raw(findFirstByUserIDSQL, userID, params.Window.After(), params.Window.Before(), params.StatusCodes, params.ProductID, params.Limit).
+			Scan(&rows).Error
 		if err != nil {
 			return nil, pgerror.NormalizeError(err)
 		}
-		return toFeedReadModels(rows, func(row *gen.ListPurchasesFeedFirstRow) feedRow {
-			return feedRow{
-				ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-				StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-				FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-			}
-		}), nil
+		return toFeedReadModels(rows), nil
 	}
 
-	rows, err := db.ListPurchasesFeedAfter(ctx, &gen.ListPurchasesFeedAfterParams{
-		UserID:         userID,
-		AfterOrderedAt: *params.AfterOrderedAt,
-		AfterID:        *params.AfterID,
-		OrderedAfter:   params.Window.After(),
-		OrderedBefore:  params.Window.Before(),
-		StatusCodes:    params.StatusCodes,
-		ProductID:      params.ProductID,
-		LimitParam:     params.Limit,
-	})
+	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_feed.find_after_by_user_id"), s.db).
+		Raw(
+			findAfterByUserIDSQL,
+			userID, *params.AfterOrderedAt, *params.AfterID,
+			params.Window.After(), params.Window.Before(), params.StatusCodes, params.ProductID, params.Limit,
+		).
+		Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return toFeedReadModels(rows, func(row *gen.ListPurchasesFeedAfterRow) feedRow {
-		return feedRow{
-			ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-			StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-			FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-		}
-	}), nil
+	return toFeedReadModels(rows), nil
 }
 
 // FindFeedAll は、所有者の条件を持たない点だけが FindFeedByUserID と異なります。
@@ -103,52 +82,34 @@ func (s *service) FindFeedAll(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
+	var rows []feedRow
 	if params.AfterOrderedAt == nil || params.AfterID == nil {
-		rows, err := db.ListAllPurchasesFeedFirst(ctx, &gen.ListAllPurchasesFeedFirstParams{
-			OrderedAfter:  params.Window.After(),
-			OrderedBefore: params.Window.Before(),
-			StatusCodes:   params.StatusCodes,
-			ProductID:     params.ProductID,
-			LimitParam:    params.Limit,
-		})
+		err := driver.Gorm(driver.WithQueryName(ctx, "purchase_feed.find_first_all"), s.db).
+			Raw(findFirstAllSQL, params.Window.After(), params.Window.Before(), params.StatusCodes, params.ProductID, params.Limit).
+			Scan(&rows).Error
 		if err != nil {
 			return nil, pgerror.NormalizeError(err)
 		}
-		return toFeedReadModels(rows, func(row *gen.ListAllPurchasesFeedFirstRow) feedRow {
-			return feedRow{
-				ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-				StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-				FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-			}
-		}), nil
+		return toFeedReadModels(rows), nil
 	}
 
-	rows, err := db.ListAllPurchasesFeedAfter(ctx, &gen.ListAllPurchasesFeedAfterParams{
-		AfterOrderedAt: *params.AfterOrderedAt,
-		AfterID:        *params.AfterID,
-		OrderedAfter:   params.Window.After(),
-		OrderedBefore:  params.Window.Before(),
-		StatusCodes:    params.StatusCodes,
-		ProductID:      params.ProductID,
-		LimitParam:     params.Limit,
-	})
+	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_feed.find_after_all"), s.db).
+		Raw(
+			findAfterAllSQL,
+			*params.AfterOrderedAt, *params.AfterID,
+			params.Window.After(), params.Window.Before(), params.StatusCodes, params.ProductID, params.Limit,
+		).
+		Scan(&rows).Error
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return toFeedReadModels(rows, func(row *gen.ListAllPurchasesFeedAfterRow) feedRow {
-		return feedRow{
-			ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-			StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-			FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-		}
-	}), nil
+	return toFeedReadModels(rows), nil
 }
 
-func toFeedReadModels[T any](rows []T, toRow func(T) feedRow) []query.PurchaseFeedReadModel {
+func toFeedReadModels(rows []feedRow) []query.PurchaseFeedReadModel {
 	items := make([]query.PurchaseFeedReadModel, len(rows))
 	for i, row := range rows {
-		items[i] = toFeedReadModel(toRow(row))
+		items[i] = toFeedReadModel(row)
 	}
 	return items
 }

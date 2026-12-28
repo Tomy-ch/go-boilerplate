@@ -481,6 +481,131 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 				assert.Empty(t, got)
 			})
 		})
+
+		t.Run("商品の指定は同じ商品の明細が複数あっても購入を1件として返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+				wanted := "ffffffff-3333-4000-8000-000000000009"
+				insertFeedProduct(ctx, t, drv, wanted, "絞り込む商品")
+				detailSeq += 4
+				insertPurchaseDetail(ctx, t, drv, tieHigh, wanted, detailSeq)
+				insertPurchaseDetail(ctx, t, drv, tieHigh, wanted, detailSeq-1)
+				insertPurchaseDetail(ctx, t, drv, old, wanted, detailSeq-2)
+				insertPurchaseDetail(ctx, t, drv, old, wanted, detailSeq-3)
+				productID := mustParse(wanted)
+
+				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, ProductID: &productID})
+				require.NoError(t, err)
+				require.Len(t, first, 2)
+				assert.Equal(t, mustParse(tieHigh), first[0].ID)
+				assert.Equal(t, 3, first[0].ItemCount)
+				assert.Equal(t, mustParse(old), first[1].ID)
+
+				next, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
+					Limit: 10, ProductID: &productID, AfterOrderedAt: &first[0].OrderedAt, AfterID: &first[0].ID,
+				})
+				require.NoError(t, err)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(old), next[0].ID)
+			})
+		})
+
+		t.Run("空のステータス一覧は0件になりnilは絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
+
+				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, StatusCodes: []int16{}})
+				require.NoError(t, err)
+				assert.Empty(t, first)
+
+				orderedAt, id := base, mustParse(tieHigh)
+				next, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
+					Limit: 10, StatusCodes: []int16{}, AfterOrderedAt: &orderedAt, AfterID: &id,
+				})
+				require.NoError(t, err)
+				assert.Empty(t, next)
+
+				unfiltered, err := svc.FindFeedByUserID(
+					ctx,
+					mustParse(owner),
+					query.ListFeedParams{Limit: 10, AfterOrderedAt: &orderedAt, AfterID: &id},
+				)
+				require.NoError(t, err)
+				require.Len(t, unfiltered, 1)
+				assert.Equal(t, mustParse(mid), unfiltered[0].ID)
+			})
+		})
+
+		t.Run("続きのページでもステータスの指定に一致する購入だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+
+				orderedAt, id := base, mustParse(tieHigh)
+				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
+					Limit: 10, StatusCodes: []int16{statusCompletedCode}, AfterOrderedAt: &orderedAt, AfterID: &id,
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(old), got[0].ID)
+			})
+		})
+
+		t.Run("上限が0なら先頭も続きも空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+
+				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 0})
+				require.NoError(t, err)
+				assert.Empty(t, first)
+
+				orderedAt, id := base, mustParse(tieHigh)
+				next, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 0, AfterOrderedAt: &orderedAt, AfterID: &id})
+				require.NoError(t, err)
+				assert.Empty(t, next)
+			})
+		})
+
+		t.Run("keyset境界が片方だけ指定された場合は先頭ページとして扱う", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, owner)
+				insertPurchase(ctx, t, drv, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+
+				orderedAt, id := base, mustParse(tieHigh)
+				onlyTime, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, AfterOrderedAt: &orderedAt})
+				require.NoError(t, err)
+				assert.Len(t, onlyTime, 2)
+
+				onlyID, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, AfterID: &id})
+				require.NoError(t, err)
+				assert.Len(t, onlyID, 2)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -684,6 +809,107 @@ func Test_service_FindFeedAll(t *testing.T) {
 				assert.Equal(t, 1, got[0].ItemCount)
 			})
 		})
+
+		t.Run("商品の指定は同じ商品の明細が複数あっても購入を1件として返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+				wanted := "ffffffff-3333-4000-8000-000000000009"
+				insertFeedProduct(ctx, t, drv, wanted, "絞り込む商品")
+				detailSeq += 4
+				insertPurchaseDetail(ctx, t, drv, newer, wanted, detailSeq)
+				insertPurchaseDetail(ctx, t, drv, newer, wanted, detailSeq-1)
+				insertPurchaseDetail(ctx, t, drv, oldest, wanted, detailSeq-2)
+				insertPurchaseDetail(ctx, t, drv, oldest, wanted, detailSeq-3)
+				productID := mustParse(wanted)
+
+				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, ProductID: &productID, Window: isolate(t)})
+				require.NoError(t, err)
+				require.Len(t, first, 2)
+				assert.Equal(t, mustParse(newer), first[0].ID)
+				assert.Equal(t, 3, first[0].ItemCount)
+				assert.Equal(t, mustParse(oldest), first[1].ID)
+
+				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, ProductID: &productID, AfterOrderedAt: &first[0].OrderedAt, AfterID: &first[0].ID, Window: isolate(t),
+				})
+				require.NoError(t, err)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(oldest), next[0].ID)
+			})
+		})
+
+		t.Run("空のステータス一覧は0件になりnilは絞り込まない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userA, statusUnprocessedID, 200, base.Add(-time.Hour))
+
+				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, StatusCodes: []int16{}, Window: isolate(t)})
+				require.NoError(t, err)
+				assert.Empty(t, first)
+
+				orderedAt, id := base, mustParse(newer)
+				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, StatusCodes: []int16{}, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t),
+				})
+				require.NoError(t, err)
+				assert.Empty(t, next)
+
+				unfiltered, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t)})
+				require.NoError(t, err)
+				require.Len(t, unfiltered, 1)
+				assert.Equal(t, mustParse(older), unfiltered[0].ID)
+			})
+		})
+
+		t.Run("続きのページでもステータスの指定に一致する購入だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userA, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, drv, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+
+				orderedAt, id := base, mustParse(newer)
+				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{
+					Limit: 10, StatusCodes: []int16{statusCompletedCode}, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t),
+				})
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, mustParse(oldest), got[0].ID)
+			})
+		})
+
+		t.Run("上限が0なら先頭も続きも空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				insertFeedUser(ctx, t, drv, userA)
+				insertPurchase(ctx, t, drv, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, drv, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+
+				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 0, Window: isolate(t)})
+				require.NoError(t, err)
+				assert.Empty(t, first)
+
+				orderedAt, id := base, mustParse(newer)
+				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 0, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t)})
+				require.NoError(t, err)
+				assert.Empty(t, next)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -791,23 +1017,23 @@ func Test_toFeedReadModels(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行の並びを保ったまま変換関数を各行へ適用する", func(t *testing.T) {
+		t.Run("行の並びを保って読み取りモデルへ写す", func(t *testing.T) {
 			t.Parallel()
 
 			orderedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
-			rows := []string{"feed-code-1", "feed-code-2"}
+			row := feedRow{
+				Code:          "feed-code-1",
+				TotalAmount:   176500,
+				OrderedAt:     orderedAt,
+				StatusCode:    statusUnprocessedCode,
+				StatusName:    statusUnprocessedName,
+				FirstItemName: defaultProductName,
+				ItemCount:     1,
+			}
+			second := row
+			second.Code = "feed-code-2"
 
-			got := toFeedReadModels(rows, func(code string) feedRow {
-				return feedRow{
-					Code:          code,
-					TotalAmount:   176500,
-					OrderedAt:     orderedAt,
-					StatusCode:    statusUnprocessedCode,
-					StatusName:    statusUnprocessedName,
-					FirstItemName: defaultProductName,
-					ItemCount:     1,
-				}
-			})
+			got := toFeedReadModels([]feedRow{row, second})
 
 			require.Len(t, got, 2)
 			assert.Equal(t, "feed-code-1", got[0].Code)
@@ -819,9 +1045,7 @@ func Test_toFeedReadModels(t *testing.T) {
 		t.Run("行が空の場合は空スライスを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got := toFeedReadModels(nil, func(string) feedRow { return feedRow{} })
-
-			assert.Empty(t, got)
+			assert.Empty(t, toFeedReadModels(nil))
 		})
 	})
 }

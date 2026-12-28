@@ -9,7 +9,6 @@ import (
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -233,6 +232,65 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				assert.True(t, canceledAt.Equal(*got.CanceledAt))
 			})
 		})
+
+		t.Run("全ての列をそれぞれの項目へ写す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				userA := mustParse(t, seedUserA)
+				target := mustParse(t, seedCategory)
+				couponID := mustParse(t, "e6000000-0000-4000-8000-0000000000c1")
+				_, err := drv.Exec(
+					ctx,
+					"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, scope_target_id, expires_at, issued_at) "+
+						"VALUES ($1,$2,1,7.5,2,$3,NOW() + INTERVAL '30 days',NOW())",
+					couponID, userA, target,
+				)
+				require.NoError(t, err)
+				orderedAt := time.Date(2026, time.July, 1, 1, 0, 0, 0, time.UTC)
+				paidAt := orderedAt.Add(time.Hour)
+				canceledAt := orderedAt.Add(2 * time.Hour)
+				purchaseID := mustParse(t, "e6000000-0000-4000-8000-000000000001")
+				_, err = drv.Exec(
+					ctx,
+					"INSERT INTO purchases (id, code, user_id, status_id, coupon_id, subtotal_amount, discount_amount, tax_amount, "+
+						"shipping_fee, total_amount, ordered_at, paid_at, canceled_at) "+
+						"VALUES ($1,'qs-code-all',$2,$3,$4,1001,102,203,304,1406,$5,$6,$7)",
+					purchaseID, userA, mustParse(t, seedCanceledSID), couponID, orderedAt, paidAt, canceledAt,
+				)
+				require.NoError(t, err)
+
+				got, err := svc.FindDetailByUserAndCode(ctx, userA, "qs-code-all")
+
+				require.NoError(t, err)
+				assert.Equal(t, purchaseID, got.ID)
+				assert.Equal(t, "qs-code-all", got.Code)
+				assert.Equal(t, userA, got.UserID)
+				assert.Equal(t, mustParse(t, seedCanceledSID), got.StatusID)
+				assert.Equal(t, domainpurchase.StatusCanceled.Code(), got.StatusCode)
+				assert.Equal(t, "キャンセル", got.StatusName)
+				assert.Equal(t, int64(1001), got.SubtotalAmount)
+				assert.Equal(t, int64(102), got.DiscountAmount)
+				assert.Equal(t, int64(203), got.TaxAmount)
+				assert.Equal(t, int64(304), got.ShippingFee)
+				assert.Equal(t, int64(1406), got.TotalAmount)
+				assert.True(t, orderedAt.Equal(got.OrderedAt))
+				require.NotNil(t, got.PaidAt)
+				assert.True(t, paidAt.Equal(*got.PaidAt))
+				require.NotNil(t, got.CanceledAt)
+				assert.True(t, canceledAt.Equal(*got.CanceledAt))
+				require.NotNil(t, got.AppliedCoupon)
+				assert.Equal(t, couponID, got.AppliedCoupon.ID)
+				assert.Equal(t, 1, got.AppliedCoupon.DiscountKind)
+				assert.Equal(t, "7.5", got.AppliedCoupon.DiscountValue.String())
+				assert.Equal(t, 2, got.AppliedCoupon.ScopeKind)
+				require.NotNil(t, got.AppliedCoupon.ScopeTargetID)
+				assert.Equal(t, target, *got.AppliedCoupon.ScopeTargetID)
+				assert.NotNil(t, got.Items)
+				assert.Empty(t, got.Items)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -295,7 +353,7 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 		t.Run("明細行を商品名込みの読み取りモデルへ写像する", func(t *testing.T) {
 			t.Parallel()
 
-			rows := []*gen.ListPurchaseDetailItemsForUserRow{
+			rows := []purchaseDetailItemRow{
 				{ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p1"), ProductName: "商品A", Quantity: 2, UnitPrice: decimaltestkit.MustParse(t, "800")},
 				{ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p2"), ProductName: "商品B", Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "1500")},
 			}
@@ -317,7 +375,7 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 		t.Run("単価が負の行はErrInternalへ正規化する", func(t *testing.T) {
 			t.Parallel()
 
-			rows := []*gen.ListPurchaseDetailItemsForUserRow{
+			rows := []purchaseDetailItemRow{
 				{ProductID: uuidtestkit.NewTestFromSalt(t, "ti_neg"), ProductName: "商品N", Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "-1")},
 			}
 
@@ -341,7 +399,7 @@ func Test_toAppliedCoupon(t *testing.T) {
 			value := decimaltestkit.MustParse(t, "0.10")
 			kind, scopeKind := int16(2), int16(2)
 
-			got := toAppliedCoupon(&gen.GetPurchaseDetailForUserRow{
+			got := toAppliedCoupon(&purchaseDetailRow{
 				CouponID:            &couponID,
 				CouponDiscountKind:  &kind,
 				CouponDiscountValue: &value,
@@ -361,7 +419,7 @@ func Test_toAppliedCoupon(t *testing.T) {
 		t.Run("クーポンを適用していない購入はnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Nil(t, toAppliedCoupon(&gen.GetPurchaseDetailForUserRow{}))
+			assert.Nil(t, toAppliedCoupon(&purchaseDetailRow{}))
 		})
 	})
 }
