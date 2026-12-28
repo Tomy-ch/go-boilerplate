@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gen/field"
 	"gorm.io/gorm"
 
@@ -25,14 +24,24 @@ const maxBinds = 65535
 type guardedOutbox struct {
 	db   driver.DatabaseDriver
 	sent []testkit.StatementRecord
-	logs *observer.ObservedLogs
+	// insertBinds は、送った INSERT ごとの引数の数を返します。
+	insertBinds func() []any
 }
 
 func newGuardedOutbox(t *testing.T) *guardedOutbox {
 	t.Helper()
 
 	logger, logs := logging.NewObservedTestLogger(t)
-	g := &guardedOutbox{logs: logs}
+	g := &guardedOutbox{insertBinds: func() []any {
+		var binds []any
+		for _, entry := range logs.All() {
+			fields := entry.ContextMap()
+			if sql, _ := fields[logging.RawQueryKey].(string); strings.HasPrefix(sql, "INSERT") {
+				binds = append(binds, fields[logging.QueryArgsCountKey])
+			}
+		}
+		return binds
+	}}
 	g.db = testkit.NewIsolatedSchema(t, "outbox", "idempotency_keys").
 		Open(t, logger, func(r testkit.StatementRecord) { g.sent = append(g.sent, r) })
 	return g
@@ -50,18 +59,6 @@ func (g *guardedOutbox) insert(rows int, extra ...field.Expr) error {
 	o := query.Use(driver.Gorm(context.Background(), g.db)).Outbox
 	columns := append([]field.Expr{o.AggregateType, o.AggregateID, o.EventType, o.Payload, o.DeliveryChannel}, extra...)
 	return o.WithContext(context.Background()).Select(columns...).Create(created...)
-}
-
-// insertBinds は、送った INSERT ごとの引数の数を返します。
-func (g *guardedOutbox) insertBinds() []any {
-	var binds []any
-	for _, entry := range g.logs.All() {
-		fields := entry.ContextMap()
-		if sql, _ := fields[logging.RawQueryKey].(string); strings.HasPrefix(sql, "INSERT") {
-			binds = append(binds, fields[logging.QueryArgsCountKey])
-		}
-	}
-	return binds
 }
 
 func (g *guardedOutbox) count(t *testing.T) int {

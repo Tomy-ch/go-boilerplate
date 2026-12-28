@@ -1537,12 +1537,13 @@ func Test_store_ClaimPending_otherStreams(t *testing.T) {
 			s, txm := newIsolatedStore(t)
 			head, other := insertStreams(t.Context(), t, s)
 
-			err := txm.Do(t.Context(), func(ctx context.Context) error {
+			outside := t.Context()
+			err := txm.Do(outside, func(ctx context.Context) error {
 				held, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 1)
 				require.NoError(t, err)
 				require.Equal(t, []outboxbndry.PendingMessage{head.pendingMessage()}, held)
 
-				assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(t.Context(), t, s, txm))
+				assert.Equal(t, []uuid.UUID{other.MessageID}, claimInTx(outside, t, s, txm))
 				return errRollbackForTest
 			})
 			require.ErrorIs(t, err, errRollbackForTest)

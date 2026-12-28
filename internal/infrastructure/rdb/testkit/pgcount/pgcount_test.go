@@ -267,7 +267,7 @@ func TestCounter_stop(t *testing.T) {
 		t.Run("開いたままの接続があっても、すべて閉じて終わる", func(t *testing.T) {
 			t.Parallel()
 			c := unstarted(t, "127.0.0.1:0")
-			c.wg.Go(func() { c.accept(t.Context()) })
+			c.wg.Go(c.accept)
 			client := dial(t, c)
 			require.Eventually(t, func() bool {
 				c.mu.Lock()
@@ -292,7 +292,7 @@ func TestCounter_accept(t *testing.T) {
 			c := unstarted(t, "127.0.0.1:0")
 			require.NoError(t, c.listener.Close())
 
-			c.accept(t.Context())
+			c.accept()
 			assert.Empty(t, c.conns)
 		})
 	})

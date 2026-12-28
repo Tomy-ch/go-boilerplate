@@ -94,12 +94,8 @@ func Start(t *testing.T) *Counter {
 		port:     port,
 		listener: listener,
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	c.wg.Go(func() { c.accept(ctx) })
-	t.Cleanup(func() {
-		cancel()
-		c.stop()
-	})
+	c.wg.Go(c.accept)
+	t.Cleanup(c.stop)
 	return c
 }
 
@@ -133,7 +129,10 @@ func (c *Counter) stop() {
 	c.wg.Wait()
 }
 
-func (c *Counter) accept(ctx context.Context) {
+// accept は、待ち受けが閉じるまで接続を中継します。閉じると、PostgreSQL への接続の途中でも取り消します。
+func (c *Counter) accept() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	for {
 		client, err := c.listener.Accept()
 		if err != nil {
