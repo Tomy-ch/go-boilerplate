@@ -75,6 +75,8 @@ type (
 		guarded    []token.Pos
 		op         *operation
 		operations int
+		fixed      []fixedUse
+		results    map[types.Object]bool
 		violations []violation
 	}
 )
@@ -225,26 +227,35 @@ func (c *checker) walk(n ast.Node) {
 		case *ast.FuncDecl:
 			return c.parts[c.info.Defs[n.Name]] == nil
 		case *ast.AssignStmt:
-			return !c.entry(n)
+			return !c.entry(n) && !c.fixedResult(n)
 		case *ast.CallExpr:
-			if c.isChain(n) {
-				if c.op != nil && c.op.inPart {
-					c.operations++
-					c.report(n.Pos(), rulePart, "部品の関数の中に DAO の操作がある")
-					return false
-				}
-				outer := c.op
-				c.op = &operation{}
-				if _, finished := c.chain(n); !finished {
-					c.report(n.Pos(), ruleUnfinish, "操作を終わりのメソッドまで続けて書いていない")
-				}
-				c.op = outer
+			if c.isChain(n) || c.fixedSQL(n) {
+				c.operation(n)
 				return false
 			}
 		}
 		e, ok := n.(ast.Expr)
 		return !ok || c.plain(e)
 	})
+}
+
+// operation は、結果を読む式の外にある操作 call を調べます。固定の SQL は、呼ぶ前に調べてあります。
+func (c *checker) operation(call *ast.CallExpr) {
+	if !c.isChain(call) {
+		c.report(call.Pos(), ruleFixed, "固定の SQL の結果の Error を読んでいない")
+		return
+	}
+	if c.op != nil && c.op.inPart {
+		c.operations++
+		c.report(call.Pos(), rulePart, "部品の関数の中に DAO の操作がある")
+		return
+	}
+	outer := c.op
+	c.op = &operation{}
+	if _, finished := c.chain(call); !finished {
+		c.report(call.Pos(), ruleUnfinish, "操作を終わりのメソッドまで続けて書いていない")
+	}
+	c.op = outer
 }
 
 // plain は、DAO の操作でない式を調べ、中へ進んでよいかを返します。
@@ -257,9 +268,16 @@ func (c *checker) plain(e ast.Expr) bool {
 		c.report(e.Pos(), rulePosition, "部品の関数を、許した位置の外で使っている: "+types.ExprString(e))
 		return false
 	}
+	if c.results[c.object(e)] {
+		c.report(e.Pos(), ruleFixed, "固定の SQL の結果から、Error と RowsAffected のほかを使っている")
+		return false
+	}
 	s, ok := e.(*ast.SelectorExpr)
 	if !ok {
 		return true
+	}
+	if c.readsFixed(s) {
+		return false
 	}
 	if n, ok := deref(c.typeOf(s.X)).(*types.Named); ok && isGormDB(n) {
 		c.report(s.Sel.Pos(), ruleGorm, "*gorm.DB を DAO を通さずに使っている: "+s.Sel.Name)

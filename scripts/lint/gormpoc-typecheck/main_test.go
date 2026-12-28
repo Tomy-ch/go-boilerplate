@@ -77,7 +77,7 @@ func Test_run(t *testing.T) {
 			o.skip = append(o.skip, fixtureRoot+"product/bad")
 			var stdout, stderr bytes.Buffer
 			assert.Equal(t, 0, run(append(arguments(o), productArguments(o)...), &stdout, &stderr))
-			assert.Equal(t, "DAO の書き方: 違反なし（3 ファイル、操作 4）\n", stdout.String())
+			assert.Equal(t, "DAO の書き方: 違反なし（4 ファイル、操作 8）\n", stdout.String())
 		})
 	})
 
@@ -90,7 +90,7 @@ func Test_run(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			assert.Equal(t, 1, run(arguments(o), &stdout, &stderr))
 			first, _, _ := strings.Cut(stdout.String(), "\n")
-			assert.Equal(t, "bad.go:21: position: DAO の値を、許した位置の外で使っている: field.Expr", first)
+			assert.Equal(t, "bad.go:18: position: DAO の値を、許した位置の外で使っている: field.Expr", first)
 			res := readResult(t, o.out)
 			assert.False(t, res.Passed)
 			assert.Len(t, res.Violations, strings.Count(stdout.String(), "\n"))
