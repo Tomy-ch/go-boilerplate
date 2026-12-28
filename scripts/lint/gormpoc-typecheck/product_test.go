@@ -129,8 +129,10 @@ func Test_checkProduct(t *testing.T) {
 			o.skip = append(o.skip, "none")
 		}, errNoSkip))
 		t.Run("読めないパッケージがある", refuses(func(pkgs map[string]listed, _ *options) {
-			delete(pkgs, "context")
-		}, errNoExport))
+			bad := pkgs[fixtureRoot+"product/bad"]
+			bad.CgoFiles = []string{"c.go"}
+			pkgs[fixtureRoot+"product/bad"] = bad
+		}, errCgo))
 	})
 }
 

@@ -151,7 +151,7 @@ func Test_catalog_add(t *testing.T) {
 			require.NoError(t, cat.add(pkg, productField(t, pkg)))
 			got := cat.tables[productField(t, pkg)]
 			assert.Equal(t, "Product", got.name)
-			assert.Equal(t, &column{table: got, db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
+			assert.Equal(t, &column{table: got, name: "id", field: "ID", db: "numeric", model: types.Typ[types.Int]}, got.columns["id"])
 		})
 	})
 
