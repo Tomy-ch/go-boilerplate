@@ -2,6 +2,7 @@ package coupon
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,36 +28,56 @@ const seedPrefecture = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 
 var errRollbackForTest = xerrors.New("rollback for test")
 
-// issueCounts は、users 人への一括発行を 1 つの tx で行い、その往復と引数の数を返します。
-// 文の準備を数えないよう、同じ接続で 1 度発行して取り消してから測ります。
-func issueCounts(t *testing.T, users int) pgcount.Counts {
+// requireBulkIssue は、users 人への一括発行を、取り消す tx と確定する tx で 1 度ずつ行います。
+// 往復は、同じ接続で文の準備が済んだ 2 度目だけを数えます。
+func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcount.Counts) {
 	t.Helper()
 
+	var (
+		sent []string
+		pids []uint32
+	)
+	observe := func(r testkit.StatementRecord) {
+		sent = append(sent, r.Operation+" "+r.Name)
+		pids = append(pids, r.PID)
+	}
 	counter := pgcount.Start(t)
-	e := newIsolatedCoupons(t, users, counter.Route, func(l *config.Loader) {
+	e := newIsolatedCoupons(t, users, observe, counter.Route, func(l *config.Loader) {
 		l.DBConnection.MaxConns, l.DBConnection.MinConns = 1, 1
 	})
 	svc := &commandService{db: e.db, tracer: observability.NewMockInfraLayerTracer(t)}
+	params := newBulkIssueParams(t)
+	scope, err := domaincoupon.NewProductScope(uuidtestkit.NewTestFromSalt(t, "bulk_issue_product"))
+	require.NoError(t, err)
+	params.Scope = scope
 	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
 	defer cancel()
 	issue := func(result error) error {
-		return e.txm.Do(ctx, func(ctx context.Context) error {
-			got, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
+		return e.txm.Do(ctx, func(txCtx context.Context) error {
+			got, err := svc.IssuePromotionalCoupons(txCtx, params)
 			require.NoError(t, err)
 			assert.Equal(t, command.IssuePromotionalCouponsResult{
 				RecipientCount: int64(users), IssuedCouponCount: int64(users),
 			}, got)
+			assert.Zero(t, e.countCoupons(ctx, t, e.outside))
 			return result
 		})
 	}
 
 	require.ErrorIs(t, issue(errRollbackForTest), errRollbackForTest)
+	assert.Equal(t, slices.Concat([]string{"begin unknown"}, statements, []string{"rollback unknown"}), sent)
+	sent = nil
 	counter.Reset()
 	require.NoError(t, issue(nil))
-	counts := counter.Snapshot()
+	gotCounts := counter.Snapshot()
 
+	assert.Equal(t, slices.Concat([]string{"begin unknown"}, statements, []string{"commit unknown"}), sent)
+	assert.Len(t, slices.Compact(pids), 1)
+	assert.Equal(t, counts, gotCounts)
+	var recipients int
+	require.NoError(t, e.outside.QueryRow(ctx, "SELECT COUNT(DISTINCT user_id) FROM coupons").Scan(&recipients))
+	assert.Equal(t, users, recipients)
 	assert.Equal(t, users, e.countCoupons(ctx, t, e.outside))
-	return counts
 }
 
 // insertUser は、受給者となるユーザーを挿入します。
@@ -253,24 +274,28 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("受給者が1人なら、開始・取得・登録・確定の4往復で、登録の引数は11個になる", func(t *testing.T) {
+		t.Run("受給者が1人なら、取得と登録を1文ずつ送り、開始と確定を含む4往復で全員へ1枚ずつ発行する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, 1))
+			requireBulkIssue(t, 1, []string{"select coupon.find_bulk_issue_recipients", "insert coupon.insert_all"},
+				pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}})
 		})
 
-		t.Run("受給者が3人でも、往復と引数の数は1人のときと同じになる", func(t *testing.T) {
+		t.Run("受給者が3人でも、1人のときと同じ文・往復・引数の数で全員へ1枚ずつ発行する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, 3))
+			requireBulkIssue(t, 3, []string{"select coupon.find_bulk_issue_recipients", "insert coupon.insert_all"},
+				pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}})
 		})
 
-		t.Run("受給者が8,192人でも、往復と引数の数は1人のときと同じになる", func(t *testing.T) {
+		t.Run("受給者が10,000人でも、1人のときと同じ文・往復・引数の数で全員へ1枚ずつ発行する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}}, issueCounts(t, manyUsers))
+			requireBulkIssue(t, manyUsers, []string{"select coupon.find_bulk_issue_recipients", "insert coupon.insert_all"},
+				pgcount.Counts{RoundTrips: 4, Binds: []int{0, 11}})
 		})
 
-		t.Run("受給者が0人なら、登録の文を送らず、開始・取得・確定の3往復で終わる", func(t *testing.T) {
+		t.Run("受給者が0人なら、取得の1文だけを送り、開始と確定を含む3往復で終わる", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, pgcount.Counts{RoundTrips: 3, Binds: []int{0}}, issueCounts(t, 0))
+			requireBulkIssue(t, 0, []string{"select coupon.find_bulk_issue_recipients"},
+				pgcount.Counts{RoundTrips: 3, Binds: []int{0}})
 		})
 
 		t.Run("受給者が 0 人の場合は挿入せず件数 0 を返す", func(t *testing.T) {

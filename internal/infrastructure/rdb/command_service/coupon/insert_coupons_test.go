@@ -13,12 +13,10 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/tx"
-	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,7 +26,7 @@ const (
 	seedBobUserID   = "090f5b51-37ac-4413-b326-1709ae4661f4"
 	seedCategoryID  = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 
-	manyUsers        = 8192
+	manyUsers        = 10_000
 	isolatedDeadline = 30 * time.Second
 )
 
@@ -46,7 +44,6 @@ type couponRow struct {
 	IssuedAt          time.Time
 }
 
-// isolatedCoupons は、専用スキーマの users と coupons です。
 type isolatedCoupons struct {
 	db  driver.DatabaseDriver
 	txm tx.Manager
@@ -55,13 +52,16 @@ type isolatedCoupons struct {
 	userIDs []uuid.UUID
 }
 
-func newIsolatedCoupons(t *testing.T, users int, edits ...func(*config.Loader)) isolatedCoupons {
+func ignoreStatements(testkit.StatementRecord) {}
+
+func newIsolatedCoupons(
+	t *testing.T, users int, observe func(testkit.StatementRecord), edits ...func(*config.Loader),
+) isolatedCoupons {
 	t.Helper()
 
 	schema := testkit.NewIsolatedSchema(t, "users", "coupons")
 	logger := logging.NewTestLogger(t)
-	ignore := func(testkit.StatementRecord) {}
-	e := isolatedCoupons{db: schema.Open(t, logger, ignore, edits...), outside: schema.Open(t, logger, ignore)}
+	e := isolatedCoupons{db: schema.Open(t, logger, observe, edits...), outside: schema.Open(t, logger, ignoreStatements)}
 	e.txm = driver.NewTransactionManager(
 		e.db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logger, system.NewSleeper(),
 	)
@@ -70,7 +70,9 @@ func newIsolatedCoupons(t *testing.T, users int, edits ...func(*config.Loader)) 
 		require.NoError(t, err)
 		e.userIDs = append(e.userIDs, id)
 	}
-	_, err := e.outside.Exec(t.Context(), "INSERT INTO users "+
+	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
+	defer cancel()
+	_, err := e.outside.Exec(ctx, "INSERT INTO users "+
 		"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
 		"SELECT id, 'Bulk', 'Recipient', 'bulk-' || id || '@example.com', '0000000000', $2, 'City', 'Street', '000-0000' "+
 		"FROM UNNEST($1::uuid[]) AS u (id)", e.userIDs, seedPrefecture)
@@ -87,23 +89,24 @@ func (e isolatedCoupons) countCoupons(ctx context.Context, t *testing.T, db driv
 	return count
 }
 
-// requireInsertedPerUser は、前からの 1 枚がある表に、すべて違う users 人へ 1 枚ずつ登録し、
-// 確定の前後の見え方と、クーポンと利用者の組を確かめます。
+func (e isolatedCoupons) couponJSON(ctx context.Context, t *testing.T, id uuid.UUID) string {
+	t.Helper()
+	var row string
+	require.NoError(t, e.outside.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", id).Scan(&row))
+
+	return row
+}
+
 func requireInsertedPerUser(t *testing.T, users int) {
 	t.Helper()
 
-	e := newIsolatedCoupons(t, users)
+	e := newIsolatedCoupons(t, users, ignoreStatements)
 	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
 	defer cancel()
 	existing := newCoupon(t, flatAttributes(t, e.userIDs[0]))
 	_, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{existing})
 	require.NoError(t, err)
-	readExisting := func() string {
-		var row string
-		require.NoError(t, e.outside.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", existing.ID()).Scan(&row))
-		return row
-	}
-	before := readExisting()
+	before := e.couponJSON(ctx, t, existing.ID())
 
 	coupons, ids := make(domaincoupon.Coupons, users), make([]uuid.UUID, users)
 	for i, userID := range e.userIDs {
@@ -125,7 +128,7 @@ func requireInsertedPerUser(t *testing.T, users int) {
 	).Scan(&paired))
 	assert.Equal(t, users, paired)
 	assert.Equal(t, users+1, e.countCoupons(ctx, t, e.outside))
-	assert.Equal(t, before, readExisting())
+	assert.Equal(t, before, e.couponJSON(ctx, t, existing.ID()))
 }
 
 func parseID(t *testing.T, s string) uuid.UUID {
@@ -291,7 +294,7 @@ func TestInsertCoupons(t *testing.T) {
 			requireInsertedPerUser(t, 3)
 		})
 
-		t.Run("8,192人へ1枚ずつ登録し、組を保ち、確定するまで外から見えず、前からの行を変えない", func(t *testing.T) {
+		t.Run("10,000人へ1枚ずつ登録し、組を保ち、確定するまで外から見えず、前からの行を変えない", func(t *testing.T) {
 			t.Parallel()
 			requireInsertedPerUser(t, manyUsers)
 		})
@@ -329,30 +332,24 @@ func TestInsertCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("固定のSQLは、受給者の配列だけが短いと、余りを落とさずに失敗し、1行も入れない", func(t *testing.T) {
+		t.Run("既にあるIDのクーポンを渡すとErrConflictを返し、前からの行を変えない", func(t *testing.T) {
 			t.Parallel()
 
-			const n = 3
-			e := newIsolatedCoupons(t, n)
-			ids := make([]uuid.UUID, n)
-			discounts := make([]decimal.Decimal, n)
-			times := make([]time.Time, n)
-			for i := range n {
-				c := newCoupon(t, flatAttributes(t, e.userIDs[i]))
-				ids[i], discounts[i], times[i] = c.ID(), c.Discount().Value(), c.IssuedAt()
-			}
+			e := newIsolatedCoupons(t, 2, ignoreStatements)
+			ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
+			defer cancel()
+			existing := newCoupon(t, flatAttributes(t, e.userIDs[0]))
+			_, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{existing})
+			require.NoError(t, err)
+			before := e.couponJSON(ctx, t, existing.ID())
+			again, err := domaincoupon.New(existing.ID(), flatAttributes(t, e.userIDs[1]))
+			require.NoError(t, err)
 
-			result := driver.Gorm(t.Context(), e.db).Exec(
-				insertCouponsSQL,
-				ids, e.userIDs[:n-1], make([]int16, n), discounts, make([]*int64, n), make([]int16, n),
-				make([]*uuid.UUID, n), make([]*int64, n), make([]*time.Time, n), times, times,
-			)
+			_, err = InsertCoupons(ctx, e.db, domaincoupon.Coupons{again})
 
-			var pgErr *pgconn.PgError
-			require.ErrorAs(t, result.Error, &pgErr)
-			assert.Equal(t, "23502", pgErr.Code)
-			assert.Equal(t, "user_id", pgErr.ColumnName)
-			assert.Zero(t, e.countCoupons(t.Context(), t, e.outside))
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			assert.Equal(t, before, e.couponJSON(ctx, t, existing.ID()))
+			assert.Equal(t, 1, e.countCoupons(ctx, t, e.outside))
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {
