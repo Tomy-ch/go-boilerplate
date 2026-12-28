@@ -301,6 +301,29 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
+		t.Run("上限つきの定率の値引きは、上限も保存する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				productID := uuidtestkit.NewTestFromSalt(t, "cs_capped_product")
+				insertDiscontinuedProduct(ctx, t, drv, productID)
+				recipients := insertRecipientsWithItem(ctx, t, drv, productID, 1)
+				params := newIssueParams(t, productID)
+				capped, err := params.Discount.WithMaxAmount(500)
+				require.NoError(t, err)
+				params.Discount = capped
+
+				_, err = svc.IssueDiscontinuationCoupons(ctx, params)
+
+				require.NoError(t, err)
+				var maxAmount *int64
+				require.NoError(t, drv.QueryRow(ctx,
+					"SELECT discount_max_amount FROM coupons WHERE user_id = $1", recipients[0]).Scan(&maxAmount))
+				assert.Equal(t, capped.MaxAmount(), maxAmount)
+			})
+		})
+
 		t.Run("対象が0人のときは、受給者の取得だけを送る", func(t *testing.T) {
 			t.Parallel()
 
