@@ -147,6 +147,7 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			clockModule(),
 			DatabaseModule(),
 			fx.Provide(func() config.Config { return cfg }),
+			fx.Provide(config.NewApplicationConfig),
 			fx.Provide(config.NewDatabaseConfig),
 			fx.Provide(config.NewObservabilityConfig),
 			fx.Provide(config.NewOperatingSystemConfig),
