@@ -457,6 +457,7 @@ is used to receive via interface.
 
 - Repository constructor must be defined as `New`
 - Return value must be interface (Domain definition)
+- Exception: `useridentity` implements the authentication interfaces of the Usecase boundary (`internal/usecase/boundary/auth`), because its SQL belongs to the `repository` DML category and the DAO can be used only under `rdb/` <!-- sample-api:line -->
 - Do not new dependencies inside Repository
 - Add DI registration to `internal/di/module/persistence.go` (`persistenceModule`)
 

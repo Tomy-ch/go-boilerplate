@@ -19,7 +19,14 @@ import (
 const dmlRoot = "../../../../database/dml"
 
 // realShape は、schema の表の、列・制約・索引の定義を並べます。外部キーと、全文検索の索引は除きます。
+// 索引の定義は、表で絞り込んでから読みます。先に読むと、並行して消されるほかのスキーマの索引に届いて失敗します。
 const realShape = `
+WITH target_indexes AS MATERIALIZED (
+    SELECT i.indexrelid, c.relnamespace
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indrelid
+    WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2)
+)
 SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
        || ' notnull=' || a.attnotnull || ' identity=' || a.attidentity::text || ' generated=' || a.attgenerated::text
        || ' default=' || COALESCE(pg_get_expr(d.adbin, d.adrelid), '')
@@ -33,10 +40,9 @@ FROM pg_constraint k
 JOIN pg_class c ON c.oid = k.conrelid
 WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND k.contype <> 'f'
 UNION ALL
-SELECT replace(pg_get_indexdef(i.indexrelid), c.relnamespace::regnamespace::text || '.', '')
-FROM pg_index i
-JOIN pg_class c ON c.oid = i.indrelid
-WHERE c.relnamespace = to_regnamespace($1) AND c.relname = ANY($2) AND pg_get_indexdef(i.indexrelid) NOT LIKE '%gin\_trgm\_ops%'
+SELECT replace(pg_get_indexdef(indexrelid), relnamespace::regnamespace::text || '.', '')
+FROM target_indexes
+WHERE pg_get_indexdef(indexrelid) NOT LIKE '%gin\_trgm\_ops%'
 ORDER BY 1`
 
 func sqlTree(t *testing.T, root string) fstest.MapFS {

@@ -304,7 +304,7 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 | JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` |
 | JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` |
 | Dev-only stub (`Bearer debug:<subject>`, `ci` / `test` env) | `internal/infrastructure/auth/local/auth_local.go` |
-| Identity resolution (`sub` → internal `userID`) | the project's `IdentityResolver` under `internal/infrastructure/auth/`; the substrate default is the passthrough in `internal/infrastructure/auth/identity/` |
+| Identity resolution (`sub` → internal `userID`) | the project's `IdentityResolver`, under `internal/infrastructure/rdb/` when it reads the database, because the GORM DAO can be used only there; the substrate default is the passthrough in `internal/infrastructure/auth/identity/` |
 | DI wiring (env-driven authenticator selection, JWKS downstream profile) | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
 | Real-JWT execution context for scanning (`dast` env: JWKS-backed authenticator against the mock provider over http) | `env/.env.dast`, `.github/workflows/zap-api-scan.yaml` |
 | Config (`AUTH_*`) | `internal/config/envspec.go`, `internal/config/model.go` |

@@ -3,9 +3,10 @@ package useridentity
 import (
 	"context"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/pkg/uuid"
@@ -29,7 +30,7 @@ func NewRegistrar(
 }
 
 // Register は、issuer と subject の組を 1 行として書きます。同じ組が既にある場合は
-// 一意制約違反が、在籍しない利用者への結び付けは外部キー違反が、それぞれ正規化されて返ります。
+// 一意制約違反が、users に行の無い利用者への結び付けは外部キー違反が、それぞれ正規化されて返ります。
 func (r *registrar) Register(ctx context.Context, userID uuid.UUID, issuer, subject string) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -39,15 +40,8 @@ func (r *registrar) Register(ctx context.Context, userID uuid.UUID, issuer, subj
 		return xerrors.Wrap(err, "failed to generate user identity id")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err = db.CreateUserIdentity(ctx, &gen.CreateUserIdentityParams{
-		ID:      id,
-		UserID:  userID,
-		Issuer:  issuer,
-		Subject: subject,
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.create")).
+		Omit(q.UserIdentity.CreatedAt, q.UserIdentity.UpdatedAt).
+		Create(&model.UserIdentity{ID: id, UserID: userID, Issuer: issuer, Subject: subject}))
 }

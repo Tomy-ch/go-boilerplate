@@ -225,7 +225,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 | JWT 検証コア | `internal/infrastructure/auth/jwt/auth_jwt.go` |
 | JWKS 解決（`kid` lookup・TTL キャッシュ・refresh cooldown） | `internal/infrastructure/auth/jwt/jwks.go` |
 | dev 限定スタブ（`Bearer debug:<subject>`、`ci` / `test` env） | `internal/infrastructure/auth/local/auth_local.go` |
-| identity 解決（`sub` → 内部 `userID`） | `internal/infrastructure/auth/` 配下のプロジェクト固有の `IdentityResolver`。基盤の既定は `internal/infrastructure/auth/identity/` の passthrough |
+| identity 解決（`sub` → 内部 `userID`） | プロジェクト固有の `IdentityResolver`。DB を読むなら `internal/infrastructure/rdb/` の下に置く（GORM の DAO を使えるのがそこだけのため）。基盤の既定は `internal/infrastructure/auth/identity/` の passthrough |
 | DI 配線（env 駆動の authenticator 選択・JWKS downstream profile） | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
 | スキャン用の実 JWT 実行文脈（`dast` env: mock provider へ http で JWKS backed authenticator を配線） | `env/.env.dast`, `.github/workflows/zap-api-scan.yaml` |
 | config（`AUTH_*`） | `internal/config/envspec.go`, `internal/config/model.go` |
