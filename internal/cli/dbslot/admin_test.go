@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -258,6 +259,21 @@ func TestPgxAdmin_dsn(t *testing.T) {
 			a := NewPgxAdmin("::1", 5433, "admin", "secret", "postgres")
 
 			assert.Equal(t, "postgres://admin:secret@[::1]:5433/postgres?sslmode=disable", a.dsn("postgres"))
+		})
+
+		t.Run("予約文字を含むユーザー名・パスワード・DB 名が、読み戻しても変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			a := NewPgxAdmin("db.invalid", 5433, "dummy:user@x", "dummy@:/?#%41 x", "postgres")
+
+			parsed, err := pgconn.ParseConfig(a.dsn("/dummy?db #x"))
+			require.NoError(t, err)
+
+			assert.Equal(t, "db.invalid", parsed.Host)
+			assert.Equal(t, uint16(5433), parsed.Port)
+			assert.Equal(t, "dummy:user@x", parsed.User)
+			assert.Equal(t, "dummy@:/?#%41 x", parsed.Password)
+			assert.Equal(t, "/dummy?db #x", parsed.Database)
 		})
 	})
 }
