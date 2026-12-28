@@ -40,7 +40,7 @@
 
 `make pr-checks-check` は次のものも落とします。
 
-- workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
+- workflow 自身のファイルに当たらない `paths`、または workflow 自身かその呼び出し先が `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `paths` のうち実在しないもの。`absentPaths` に理由があれば通す。記号の無い path はファイルを指し、パターンは実在するディレクトリから始まらなければならない
 - pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる
 - ほかの event でだけ走る job。通知のように別の job を待っていれば通す。理由を書いても通らない
