@@ -155,7 +155,7 @@ func NewJWKS(params JWKSParams, client httpclient.Client) (authbd.Authenticator,
 	return NewWithKeyResolver(params.Params, resolver)
 }
 
-// buildJWKSURLProvider は、JWKS URL の供給関数を返します（静的指定か OIDC discovery かは NewJWKS の doc を参照）。
+// buildJWKSURLProvider は、JWKS URL の供給関数を返します（静的指定か OIDC discovery かは README の Constructors を参照）。
 func buildJWKSURLProvider(params JWKSParams, client httpclient.Client) (func(context.Context) (string, error), error) {
 	if url := strings.TrimSpace(params.JWKSURL); url != "" {
 		// override は same-origin を免除するが、https は環境ゲート（AllowInsecureURL）で構築時に強制する。

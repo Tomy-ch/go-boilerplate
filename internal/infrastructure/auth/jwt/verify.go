@@ -47,7 +47,7 @@ func (a *authenticator) Authenticate(ctx context.Context, cred *authbd.Credentia
 		return nil, xerrors.Wrap(ErrJWTAuthenticatorInvalidToken, "subject missing")
 	}
 
-	// issuer は parser が iss クレームを params.Issuer と一致検証済みのため、その期待値を採用する。
+	// iss は parser が設定値と照合済みのため、クレームからではなく設定値（前後の空白を除いたもの）を採用する。
 	return authbd.New(subject, a.issuer, extractScopes(claims), map[string]any(claims))
 }
 
@@ -79,7 +79,7 @@ func (a *authenticator) verifyType(token *jwtlib.Token) error {
 }
 
 // extractScopes は OAuth2 標準 scope クレーム（スペース区切り文字列）を []string に分割します。
-// scope クレームが無い場合、文字列型でない場合、または空の場合は nil を返します。
+// scope クレームが無い場合と文字列型でない場合は nil を、空か空白だけの場合は空のスライスを返します。
 func extractScopes(claims jwtlib.MapClaims) []string {
 	raw, ok := claims[scopeClaim].(string)
 	if !ok {

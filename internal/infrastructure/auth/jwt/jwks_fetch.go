@@ -54,7 +54,7 @@ func NewDownstreamProfile(allowPrivateNetwork bool) httpclient.DownstreamProfile
 }
 
 // RequiredDownstream は、JWKS 取得に用いる Downstream を返します。
-// required_downstreams へ供給することで、起動失敗になることを保証します。
+// required_downstreams へ供給することで、対応する profile が未登録のときに起動が失敗します。
 func RequiredDownstream() httpclient.Downstream {
 	return jwksDownstream
 }
@@ -82,9 +82,8 @@ func (r *jwksResolver) fetch(ctx context.Context) (map[string]crypto.PublicKey, 
 }
 
 // parseJWKSKeys は、JWKS(JSON) を kid→公開鍵のマップへパースします。
-// 署名用途（use=sig）の KeyID 付き RSA 公開鍵のみ採用し、JWK が alg を宣言している場合は
-// allowedAlgs（許可署名アルゴリズム）に含まれるものだけ採用します（RFC 7517 §4.4）。
-// 1 件も無ければエラーを返します。
+// kid 付きの RSA 公開鍵のうち、use が未指定か sig で、alg が未指定か allowedAlgs に含まれるものを採用します。
+// 採用できる鍵が 1 件も無い場合と、採用する鍵の kid が重複する場合はエラーを返します。
 func parseJWKSKeys(data []byte, allowedAlgs []string) (map[string]crypto.PublicKey, error) {
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(data, &set); err != nil {
