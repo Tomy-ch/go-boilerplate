@@ -65,7 +65,7 @@ Repository is the layer that **implements the Domain persistence abstraction (Re
 
 The responsibilities of this layer are limited to the following three:
 
-1. Executing queries using sqlc
+1. Executing queries using sqlc or the GORM Gen DAO
 2. Converting DB Row → Domain entities
 3. Normalizing DB errors
 

@@ -375,7 +375,7 @@ Repository / QueryService / CommandService テストは
 各 Repository / QueryService テストが検証する観点:
 
 - SQL 実行経路 — メソッドが dispatch する各クエリ / 分岐
-- sqlc と DAO のすべての戻り値への `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
+- sqlc と DAO が返すすべてのエラーへの `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
 - row → entity 変換（カラム → フィールド対応、NULL 処理）
 
 CommandService テストは加えて次を検証します:

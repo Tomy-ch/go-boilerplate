@@ -391,7 +391,7 @@ This is safely implemented using `testkit`.
 Each Repository / QueryService test verifies:
 
 - SQL execution paths — every query / branch the method dispatches
-- `pgerror.NormalizeError` application on every sqlc and DAO return (raw `pg` / connection errors → `apperror`)
+- `pgerror.NormalizeError` application on every error that sqlc or the DAO returns (raw `pg` / connection errors → `apperror`)
 - row → entity conversion (column → field mapping, NULL handling)
 
 A CommandService test additionally verifies:

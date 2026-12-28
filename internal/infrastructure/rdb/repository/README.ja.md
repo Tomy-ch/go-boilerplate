@@ -64,7 +64,7 @@ Repository は **Domain の永続化抽象（Repository Interface）を Infrastr
 
 この層の責務は次の 3 つに限定されます。
 
-1. sqlc を利用したクエリ実行
+1. sqlc か GORM Gen の DAO を利用したクエリ実行
 2. DB Row → Domain エンティティ変換
 3. DB エラーの正規化
 
