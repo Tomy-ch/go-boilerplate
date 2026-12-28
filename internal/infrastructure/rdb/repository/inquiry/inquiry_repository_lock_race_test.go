@@ -15,12 +15,15 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const raceTestTimeout = time.Minute
+
+var errRollbackHolderTx = xerrors.New("rollback holder tx")
 
 func newRaceTxManager(t *testing.T, testDB driver.DatabaseDriver) tx.Manager {
 	t.Helper()
@@ -308,6 +311,47 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			stored, err := repo.FindByID(ctx, first.ID())
 			require.NoError(t, err)
 			assert.True(t, ahead.Equal(stored.UpdatedAt()), "更新日時が %s から %s へ変わった", ahead, stored.UpdatedAt())
+		})
+	})
+}
+
+func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先の作成が取り消されると、待っていた作成が自分の問い合わせを1件だけ登録する", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			userID := takeUserWithoutInquiry(ctx, t, testDB)
+			first := newRaceCandidate(ctx, t, testDB, userID)
+			second := newRaceCandidate(ctx, t, testDB, userID)
+
+			var created *domaininquiry.Inquiry
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					_, cerr := repo.CreateIfAbsent(txCtx, first)
+					return cerr
+				},
+				func(context.Context) error { return errRollbackHolderTx },
+				func(txCtx context.Context) error {
+					var cerr error
+					created, cerr = repo.CreateIfAbsent(txCtx, second)
+					return cerr
+				},
+			)
+			require.ErrorIs(t, firstErr, errRollbackHolderTx)
+			require.NoError(t, secondErr)
+
+			assert.Equal(t, second.ID(), created.ID())
+			var stored []string
+			require.NoError(t, driver.New(ctx, testDB).
+				QueryRow(ctx, "SELECT ARRAY_AGG(id::text) FROM inquiries WHERE user_id = $1", userID).Scan(&stored))
+			assert.Equal(t, []string{second.ID().String()}, stored)
 		})
 	})
 }

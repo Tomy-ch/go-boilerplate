@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,6 +57,17 @@ func createInquiry(ctx context.Context, t *testing.T, repo *repository, testDB d
 	require.NoError(t, cerr)
 	require.Equal(t, i.ID(), created.ID(), "利用者は、既に問い合わせを持っています")
 	return created
+}
+
+func inquiryRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+	t.Helper()
+
+	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+	require.NoError(t, err)
+	var row string
+	require.NoError(t, db.QueryRow(ctx,
+		"SELECT (to_jsonb(i) - COALESCE($2::text[], '{}'))::text FROM inquiries AS i WHERE id = $1", id, except).Scan(&row))
+	return row
 }
 
 // updateUpdatedAt は、更新日時だけを差し替えて永続化します。
@@ -144,19 +156,29 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 			})
 		})
 
-		t.Run("作成日時と更新日時はDBの既定値が入り、登録した行をそのまま返す", func(t *testing.T) {
+		t.Run("IDと利用者を書き、作成日時と更新日時はDBの既定値が入り、登録した行をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				i := createInquiry(ctx, t, repo, testDB, 1)
-
-				var now time.Time
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, "SELECT NOW()").Scan(&now))
-				assert.True(t, now.Equal(i.CreatedAt()))
-				assert.True(t, now.Equal(i.UpdatedAt()))
-				got, err := repo.FindByID(ctx, i.ID())
+				drv := driver.New(ctx, testDB)
+				id, userID := mustNewUUID(t), takeSeedUser(ctx, t, testDB, 1)
+				candidate, err := domaininquiry.New(id, domaininquiry.Attributes{UserID: userID})
 				require.NoError(t, err)
-				assert.Equal(t, got, i)
+
+				created, err := repo.CreateIfAbsent(ctx, candidate)
+
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"id": "`+id.String()+`", "user_id": "`+userID.String()+`"}`,
+					inquiryRowJSON(ctx, t, drv, id, "created_at", "updated_at"))
+				var now, createdAt, updatedAt time.Time
+				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW(), created_at, updated_at FROM inquiries WHERE id = $1", id).
+					Scan(&now, &createdAt, &updatedAt))
+				assert.True(t, now.Equal(createdAt))
+				assert.True(t, now.Equal(updatedAt))
+				assert.Equal(t, id, created.ID())
+				assert.Equal(t, userID, created.UserID())
+				assert.True(t, now.Equal(created.CreatedAt()))
+				assert.True(t, now.Equal(created.UpdatedAt()))
 			})
 		})
 
@@ -179,7 +201,7 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 			})
 		})
 
-		t.Run("同じ利用者の問い合わせが既にあれば既存のものを返す", func(t *testing.T) {
+		t.Run("同じ利用者の問い合わせが既にあれば、行を変えずに既存のものを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -189,13 +211,21 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				)
 				require.NoError(t, err)
 
-				updateUpdatedAt(ctx, t, repo, first, first.CreatedAt().Add(time.Hour))
+				drv := driver.New(ctx, testDB)
+				_, err = drv.Exec(ctx,
+					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", first.ID())
+				require.NoError(t, err)
 				want, ferr := repo.FindByID(ctx, first.ID())
 				require.NoError(t, ferr)
+				before := inquiryRowJSON(ctx, t, drv, first.ID())
 
 				got, cerr := repo.CreateIfAbsent(ctx, candidate)
 
 				require.NoError(t, cerr)
+				assert.JSONEq(t, before, inquiryRowJSON(ctx, t, drv, first.ID()))
+				var count int
+				require.NoError(t, drv.QueryRow(ctx, "SELECT COUNT(*) FROM inquiries WHERE user_id = $1", first.UserID()).Scan(&count))
+				assert.Equal(t, 1, count)
 				assert.Equal(t, first.ID(), got.ID())
 				assert.Equal(t, want, got)
 			})
@@ -204,6 +234,23 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("別の利用者の問い合わせのIDと重なるとErrConflictを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				existing := createInquiry(ctx, t, repo, testDB, 3)
+				candidate, err := domaininquiry.New(existing.ID(), domaininquiry.Attributes{UserID: takeSeedUser(ctx, t, testDB, 3)})
+				require.NoError(t, err)
+
+				_, cerr := repo.CreateIfAbsent(ctx, candidate)
+
+				require.ErrorIs(t, cerr, apperror.ErrConflict)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, cerr, &pgErr)
+				assert.Equal(t, "inquiries_id_primary", pgErr.ConstraintName)
+			})
+		})
 
 		t.Run("存在しない利用者はErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
@@ -380,34 +427,45 @@ func Test_repository_Update(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("更新日時を指定した時刻へ進める", func(t *testing.T) {
+		t.Run("更新日時だけを指定した時刻へ進める", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
 				i := createInquiry(ctx, t, repo, testDB, 5)
-				stored, err := repo.FindByID(ctx, i.ID())
+				_, err := drv.Exec(ctx,
+					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", i.ID())
 				require.NoError(t, err)
-				now := stored.UpdatedAt().Add(time.Hour).Truncate(time.Microsecond)
 
-				updateUpdatedAt(ctx, t, repo, i, now)
-
-				got, err := repo.FindByID(ctx, i.ID())
+				// 利用者は書かない列なので、行と違う利用者を渡して確かめる。
+				updated, err := domaininquiry.Reconstruct(i.ID(), domaininquiry.Attributes{
+					UserID:    takeSeedUser(ctx, t, testDB, 5),
+					UpdatedAt: time.Date(2022, time.March, 4, 5, 6, 7, 123456000, time.UTC),
+				})
 				require.NoError(t, err)
-				assert.True(t, now.Equal(got.UpdatedAt()), "期待 %s / 実際 %s", now, got.UpdatedAt())
+
+				require.NoError(t, repo.Update(ctx, updated))
+
+				assert.JSONEq(t, `{
+					"id": "`+i.ID().String()+`",
+					"user_id": "`+i.UserID().String()+`",
+					"created_at": "2020-01-02T03:04:05+00:00",
+					"updated_at": "2022-03-04T05:06:07.123456+00:00"
+				}`, inquiryRowJSON(ctx, t, drv, i.ID()))
 			})
 		})
 
-		t.Run("ほかの問い合わせの更新日時は変えない", func(t *testing.T) {
+		t.Run("ほかの問い合わせの行は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
 				target, other := createInquiry(ctx, t, repo, testDB, 0), createInquiry(ctx, t, repo, testDB, 1)
+				before := inquiryRowJSON(ctx, t, drv, other.ID())
 
 				updateUpdatedAt(ctx, t, repo, target, target.UpdatedAt().Add(time.Hour))
 
-				got, err := repo.FindByID(ctx, other.ID())
-				require.NoError(t, err)
-				assert.True(t, other.UpdatedAt().Equal(got.UpdatedAt()))
+				assert.JSONEq(t, before, inquiryRowJSON(ctx, t, drv, other.ID()))
 			})
 		})
 
