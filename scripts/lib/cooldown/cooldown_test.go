@@ -70,7 +70,7 @@ func TestAppendOutput(t *testing.T) {
 
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			assert.Zero(t, info.Mode().Perm()&0o077)
+			assert.Zero(t, info.Mode().Perm()&0o177)
 		})
 
 		// 上書きすると同じジョブの先行ステップが書いた出力を消してしまう。
@@ -93,7 +93,7 @@ func TestAppendOutput(t *testing.T) {
 			t.Parallel()
 			err := AppendOutput(filepath.Join(t.TempDir(), "absent-dir", "out"), 1, 1, 1)
 			require.ErrorIs(t, err, fs.ErrNotExist)
-			assert.ErrorContains(t, err, "open GITHUB_OUTPUT")
+			require.ErrorContains(t, err, "open GITHUB_OUTPUT")
 		})
 	})
 }
