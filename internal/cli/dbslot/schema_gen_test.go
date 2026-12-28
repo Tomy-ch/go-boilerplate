@@ -260,7 +260,7 @@ func TestSchemaGenLocks_Lock(t *testing.T) {
 			defer func() { _ = f.Close() }()
 
 			assert.Equal(t, 1, waited)
-			requireLocked(t, locks, "gen_schema")
+			require.NoError(t, locks.Verify("gen_schema", int(f.Fd())))
 		})
 	})
 
@@ -511,8 +511,11 @@ func TestSchemaGen_Run(t *testing.T) {
 
 				return len(p), nil
 			})
-			gen := NewSchemaGen(resolver, locks, func(string, []string, []string) error {
+			gen := NewSchemaGen(resolver, locks, func(_ string, _, env []string) error {
 				order = append(order, "started")
+				fd, err := strconv.Atoi(envValue(t, env, SchemaGenLockEnv))
+				assert.NoError(t, err)
+				assert.NoError(t, locks.Verify("gen_schema", fd))
 
 				return nil
 			}, logw)
