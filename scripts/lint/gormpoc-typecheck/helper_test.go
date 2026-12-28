@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -99,9 +100,13 @@ func newSnippetImporter() (*snippetImporter, error) {
 	if err != nil {
 		return nil, err
 	}
+	exprs, err := goList("-export", rdbPath+exprDir)
+	if err != nil {
+		return nil, err
+	}
 	fset := token.NewFileSet()
 	return &snippetImporter{fset: fset, imp: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		return os.Open(pkgs[path].Export)
+		return os.Open(cmp.Or(pkgs[path].Export, exprs[path].Export))
 	})}, nil
 }
 
@@ -114,6 +119,12 @@ func fixtureList(t *testing.T) map[string]listed {
 
 func snippetUnit(t *testing.T, source string) *unit {
 	t.Helper()
+	return snippetAt(t, "snippet", source)
+}
+
+// snippetAt は、source を、path のパッケージのファイルとして型検査します。
+func snippetAt(t *testing.T, path, source string) *unit {
+	t.Helper()
 	s, err := snippets()
 	require.NoError(t, err)
 	s.mu.Lock()
@@ -125,7 +136,7 @@ func snippetUnit(t *testing.T, source string) *unit {
 		Defs: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}}
 	conf := types.Config{Importer: s.imp}
-	u.pkg, err = conf.Check("snippet", s.fset, u.files, u.info)
+	u.pkg, err = conf.Check(path, s.fset, u.files, u.info)
 	require.NoError(t, err)
 	return u
 }

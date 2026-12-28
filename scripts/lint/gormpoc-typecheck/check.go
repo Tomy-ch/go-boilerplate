@@ -66,6 +66,7 @@ type (
 
 		dao        []string
 		driver     string
+		expr       string
 		search     bool
 		product    bool
 		queries    map[types.Object]bool
@@ -225,7 +226,7 @@ func (c *checker) walk(n ast.Node) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
-			return c.parts[c.info.Defs[n.Name]] == nil
+			return c.parts[c.info.Defs[n.Name]] == nil && !c.exprDecl(n)
 		case *ast.AssignStmt:
 			return !c.entry(n) && !c.fixedResult(n)
 		case *ast.CallExpr:

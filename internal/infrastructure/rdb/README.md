@@ -40,7 +40,7 @@ The following exist as supporting components.
 |---|---|
 |sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
-|daoexpr|Conditions the DAO lacks, as functions with typed columns and values|
+|daoexpr|PostgreSQL expressions that the DAO does not have|
 |like|Escaping and patterns for LIKE / ILIKE searches|
 |pgerror|PostgreSQL error → application error conversion|
 |metrics|Connection pool + query duration/error statistics as Prometheus metrics|
@@ -54,7 +54,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `daoexpr/` for conditions the DAO lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -169,8 +169,12 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
-- Reject a negative value before passing it to `Limit`. GORM leaves `LIMIT` out for one, and the query returns every row.
-  The tool does not check this.
+- Reject a negative value before passing it to `Limit` or `Offset`. GORM leaves the clause out for one, so a negative limit
+  returns every row. The tool does not check this.
+- Use `Offset` once, in a query that ends with `Find` or `Scan` and has both `Order` and `Limit`, never in a subquery. An order
+  built by a function must have at least one column; the tool does not check this.
+- For a condition the DAO does not have, call a function of [`daoexpr`](#daoexpr) where the condition goes, and pass it the generated
+  column itself.
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
@@ -178,14 +182,20 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
 
-### Conditions the DAO lacks
+### daoexpr
 
-`daoexpr` writes such a condition once, as a function that takes a typed column and typed values, never SQL text.
+`daoexpr/` holds PostgreSQL expressions that GORM Gen does not have, as functions with typed columns and values.
 Use it before you write fixed SQL.
 
-|Function|Condition|
+|Function|SQL|
 |---|---|
-|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`, with the patterns sent as one argument. No row matches an empty list|
+|`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
+
+Add a function together with the first query that uses it. A function that returns an expression is one statement: it returns
+`field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
+takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
+The tool finds a name in the SQL only when a table qualifies it. GORM opens a plain slice into one argument per element, so
+convert a list to the package's `array` type.
 
 ### Fixed SQL
 
