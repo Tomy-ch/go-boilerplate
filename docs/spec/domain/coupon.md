@@ -100,6 +100,13 @@ fields:
     渡された時点でまだ使えないかを返す。利用開始日時ちょうどは使える側に含める
     （失効が期限ちょうどを含めるのと向きが逆になる。区間を [usableFrom, expiresAt) として閉じるため）。
     利用開始日時を持たないクーポンは常に false。時刻はドメインの外から渡す。
+- name: IsRedeemable
+  signature: IsRedeemable(now time.Time) bool
+  behavior: |
+    渡された時点で引き換えられるかを返す。未使用で、渡された時点が有効期限より前で、
+    利用開始日時があればその日時以降（ちょうどを含む）のときに true。
+    Redeem と同じ判定を使い、状態は変えない。値引き額は見ない（0 になるかは DiscountFor が決める）。
+    時刻はドメインの外から渡す。
 - name: SatisfiesMinPurchase
   signature: SatisfiesMinPurchase(subtotalCents int64) bool
   behavior: |
