@@ -350,6 +350,11 @@ func docReplacements() []replacement {
 		),
 		forFile(".claude/skills/repo-truth/SKILL.ja.md", anyLanguage,
 			swap(
+				"Markdown の多くは\n"+
+					"`AGENTS.md` が読むことを禁じている `*.ja.md` 対訳であり、`docs/portal/**` /",
+				"`docs/portal/**` /",
+			),
+			swap(
 				"`repo-ops` §0 が定めていて、このスキルが緩めてはならないことが 2 つある:\n"+
 					"\n"+
 					"- **`*.ja.md` を決して読まない。** ヒットすること自体は*位置特定*として有用だが —— その話題が文書化されている\n"+
@@ -383,6 +388,10 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".codex/skills/repo-truth/SKILL.ja.md", anyLanguage,
+			swap(
+				"一方、権威として扱ってはならない `*.ja.md` の対訳と生成コピーもあります。",
+				"一方、権威として扱ってはならない生成コピーもあります。",
+			),
 			swap(
 				"- `*.ja.md` や生成文書を権威として読み、引用しません。",
 				"- 生成文書を権威として読み、引用しません。",
@@ -560,6 +569,14 @@ func docReplacements() []replacement {
 		),
 		forFile(".claude/skills/repo-ops/SKILL.ja.md", anyLanguage,
 			excludeGlob,
+			swap(
+				"このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。",
+				"`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれることがある。",
+			),
+			swap(
+				"手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。",
+				"手元で生成すると検索に当たるので明示的な glob が要る。",
+			),
 		),
 		forFile(".claude/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
@@ -594,6 +611,14 @@ func docReplacements() []replacement {
 		),
 		forFile(".codex/skills/repo-ops/SKILL.ja.md", anyLanguage,
 			excludeGlob,
+			swap(
+				"このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。",
+				"`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれることがある。",
+			),
+			swap(
+				"手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。",
+				"手元で生成すると検索に当たるので明示的な glob が要る。",
+			),
 		),
 		forFile(".codex/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
