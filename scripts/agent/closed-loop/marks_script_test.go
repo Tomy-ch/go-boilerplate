@@ -207,6 +207,26 @@ func Test_marksScript(t *testing.T) {
 			assert.Regexp(t, `^\d+\n$`, c.read(work, "closedAt"))
 		})
 
+		t.Run("窓の中に何も書けず消せもしなければ、終了をcheckoutに残す", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("特権実行では権限を落としても書けるため、窓に入れない状態を作れない")
+			}
+
+			c := newClone(t)
+			c.marks(c.dir, codexSession(t, "startup"), "--hook", "session-start", "codex")
+
+			window := filepath.Join(c.loop(), "marks", c.marks(c.dir, codexSession(t, ""), "--window"))
+			require.NoError(t, os.Rename(window, filepath.Join(c.root, "aside")))
+			require.NoError(t, os.Mkdir(window, 0))
+			c.marks(c.dir, codexSession(t, ""), "--hook", "session-end", "codex")
+
+			left := names(t, c.staged())
+			require.Len(t, left, 1)
+			assert.Contains(t, left[0], ".closedAt.")
+		})
+
 		t.Run("フックの終了を窓に書けなければcheckoutに残し、書けるようになってから同じ窓へ移す", func(t *testing.T) {
 			t.Parallel()
 			assertClosesLater(t, "--hook", "session-end", "codex")
@@ -229,6 +249,7 @@ func Test_marksScript(t *testing.T) {
 
 			after := c.marks(c.dir, codexSession(t, ""), "--window")
 			require.NotEqual(t, before, after)
+			require.Len(t, names(t, c.staged()), 1)
 
 			unblock()
 			c.marks(c.dir, session{}, "--collect")
@@ -508,7 +529,7 @@ func (c *clone) read(window, name string) string {
 func (c *clone) blockClosing(window string) func() {
 	c.t.Helper()
 
-	blocker := filepath.Join(c.loop(), "marks", window, ".closedAt")
+	blocker := filepath.Join(c.loop(), "marks", window, "closedAt")
 	require.NoError(c.t, os.Mkdir(blocker, 0o700))
 
 	return func() { require.NoError(c.t, os.Remove(blocker)) }

@@ -220,7 +220,8 @@ close_window() {
   [ -f "${dir}/closedAt" ] && return 0
   # A failed close is tried again, so the branch is recorded only once the end can be written. The
   # end goes in last, because a reader takes a closed window as complete.
-  printf '%s\n' "$1" 2>/dev/null >"${dir}/.closedAt" || return 1
+  # `mv` would move it into a directory of that name and succeed.
+  if [ -d "${dir}/closedAt" ] || ! printf '%s\n' "$1" 2>/dev/null >"${dir}/.closedAt"; then return 1; fi
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
@@ -409,7 +410,8 @@ file_staged_mark() {
     closedAt)
       # A later window can have opened in the same second, so the time alone may find the wrong one.
       case "${staged_window}" in
-        '' | *[!a-zA-Z0-9-]*) [ "${id}" = "${current}" ] || id="" ;;
+        '') [ "${id}" = "${current}" ] || id="" ;;
+        *[!a-zA-Z0-9-]*) id="" ;;
         *) id=${staged_window} ;;
       esac
       [ -z "${id}" ] || close_window "${staged_at}" "${id}" || unfiled=1
