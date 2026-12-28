@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -15,6 +16,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
+	"gorm.io/gen"
 	"gorm.io/gen/field"
 	"gorm.io/gorm/clause"
 )
@@ -25,59 +27,7 @@ const (
 	statusDead      = "dead"
 )
 
-const (
-	claimPendingSQL = `SELECT
-    o.id,
-    o.message_id,
-    o.aggregate_type,
-    o.aggregate_id,
-    o.event_type,
-    o.payload,
-    o.headers,
-    o.attempts,
-    o.created_at
-FROM outbox AS o
-WHERE o.status = 'pending'
-    AND o.delivery_channel = $1
-    AND o.next_attempt_at <= NOW()
-    AND NOT EXISTS (
-        SELECT earlier.id
-        FROM outbox AS earlier
-        WHERE earlier.ordering_key = o.ordering_key
-            AND earlier.ordering_sequence < o.ordering_sequence
-            AND earlier.status <> 'published'
-    )
-ORDER BY o.id
-LIMIT $2
-FOR UPDATE OF o SKIP LOCKED`
-
-	replayDeadSQL = `UPDATE outbox
-SET
-    status = 'pending',
-    attempts = 0,
-    last_error = NULL,
-    next_attempt_at = NOW()
-WHERE status = 'dead'
-    AND ($1::UUID IS NULL OR message_id = $1::UUID)`
-
-	deletePublishedSQL = `DELETE FROM outbox
-WHERE id IN (
-        SELECT o.id
-        FROM outbox AS o
-        WHERE o.status = 'published'
-            AND o.published_at < $1
-        ORDER BY o.published_at
-        LIMIT $2
-    )`
-
-	oldestPendingSQL = `SELECT created_at
-FROM outbox
-WHERE status = 'pending'
-    AND delivery_channel = $1
-ORDER BY created_at
-LIMIT 1`
-
-	countBlockedStreamsSQL = `SELECT COUNT(*)
+const countBlockedStreamsSQL = `SELECT COUNT(*)
 FROM (
     SELECT DISTINCT ON (ordering_key) status
     FROM outbox
@@ -87,26 +37,11 @@ FROM (
     ORDER BY ordering_key, ordering_sequence
 ) AS heads
 WHERE heads.status = 'dead'`
-)
 
-type (
-	store struct {
-		db     driver.DatabaseDriver
-		tracer observability.LayerTracer
-	}
-
-	pendingRow struct {
-		ID            int64     `gorm:"column:id"`
-		MessageID     uuid.UUID `gorm:"column:message_id"`
-		AggregateType string    `gorm:"column:aggregate_type"`
-		AggregateID   string    `gorm:"column:aggregate_id"`
-		EventType     string    `gorm:"column:event_type"`
-		Payload       string    `gorm:"column:payload"`
-		Headers       string    `gorm:"column:headers"`
-		Attempts      int32     `gorm:"column:attempts"`
-		CreatedAt     time.Time `gorm:"column:created_at"`
-	}
-)
+type store struct {
+	db     driver.DatabaseDriver
+	tracer observability.LayerTracer
+}
 
 // New は、outbox.Store の RDB 実装を生成して返します。
 func New(
@@ -172,10 +107,30 @@ func (s *store) ClaimPending(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var rows []*pendingRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "ClaimPendingOutbox"), s.db).
-		Raw(claimPendingSQL, channel.String(), limit).
-		Scan(&rows).Error
+	if err := checkLimit(ctx, limit); err != nil {
+		return nil, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, s.db))
+	o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
+	rows, err := o.WithContext(driver.WithQueryName(ctx, "ClaimPendingOutbox")).
+		Select(o.ID, o.MessageID, o.EventType, o.Payload, o.Headers, o.Attempts, o.CreatedAt).
+		Where(
+			daoexpr.EqConst(o.Status, "pending"),
+			o.DeliveryChannel.Eq(channel.String()),
+			o.NextAttemptAt.LteCol(field.NewTime("", "").Now()),
+		).
+		Not(gen.Exists(earlier.WithContext(ctx).
+			Select(earlier.ID).
+			Where(
+				earlier.OrderingKey.EqCol(o.OrderingKey),
+				earlier.OrderingSequence.LtCol(o.OrderingSequence),
+				daoexpr.NotEqConst(earlier.Status, "published"),
+			))).
+		Order(o.ID).
+		Limit(int(limit)).
+		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}, Options: "SKIP LOCKED"}).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -255,9 +210,32 @@ func (s *store) ReplayDead(ctx context.Context, messageID *uuid.UUID) (int64, er
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	res := driver.Gorm(driver.WithQueryName(ctx, "ReplayDeadOutbox"), s.db).Exec(replayDeadSQL, messageID)
-	if res.Error != nil {
-		return 0, pgerror.NormalizeError(res.Error)
+	q := query.Use(driver.Gorm(ctx, s.db))
+	if messageID == nil {
+		res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "ReplayDeadOutbox")).
+			Where(daoexpr.EqConst(q.Outbox.Status, "dead")).
+			UpdateSimple(
+				q.Outbox.Status.Value(statusPending),
+				q.Outbox.Attempts.Value(0),
+				q.Outbox.LastError.Null(),
+				q.Outbox.NextAttemptAt.SetCol(field.NewTime("", "").Now()),
+			)
+		if err != nil {
+			return 0, pgerror.NormalizeError(err)
+		}
+		return res.RowsAffected, nil
+	}
+
+	res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "ReplayDeadOutbox")).
+		Where(daoexpr.EqConst(q.Outbox.Status, "dead"), q.Outbox.MessageID.Eq(*messageID)).
+		UpdateSimple(
+			q.Outbox.Status.Value(statusPending),
+			q.Outbox.Attempts.Value(0),
+			q.Outbox.LastError.Null(),
+			q.Outbox.NextAttemptAt.SetCol(field.NewTime("", "").Now()),
+		)
+	if err != nil {
+		return 0, pgerror.NormalizeError(err)
 	}
 	return res.RowsAffected, nil
 }
@@ -268,9 +246,21 @@ func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	res := driver.Gorm(driver.WithQueryName(ctx, "DeletePublishedOutbox"), s.db).Exec(deletePublishedSQL, cutoff, limit)
-	if res.Error != nil {
-		return 0, pgerror.NormalizeError(res.Error)
+	if err := checkLimit(ctx, limit); err != nil {
+		return 0, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, s.db))
+	o := q.Outbox.As("o")
+	res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "DeletePublishedOutbox")).
+		Where(q.Outbox.Columns(q.Outbox.ID).In(o.WithContext(ctx).
+			Select(o.ID).
+			Where(daoexpr.EqConst(o.Status, "published"), o.PublishedAt.Lt(cutoff)).
+			Order(o.PublishedAt).
+			Limit(int(limit)))).
+		Delete()
+	if err != nil {
+		return 0, pgerror.NormalizeError(err)
 	}
 	return res.RowsAffected, nil
 }
@@ -284,17 +274,20 @@ func (s *store) OldestPendingCreatedAt(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var createdAt time.Time
-	err := driver.Gorm(driver.WithQueryName(ctx, "OldestPendingOutbox"), s.db).
-		Raw(oldestPendingSQL, channel.String()).
-		Take(&createdAt).Error
+	q := query.Use(driver.Gorm(ctx, s.db))
+	rows, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "OldestPendingOutbox")).
+		Select(q.Outbox.CreatedAt).
+		Where(daoexpr.EqConst(q.Outbox.Status, "pending"), q.Outbox.DeliveryChannel.Eq(channel.String())).
+		Order(q.Outbox.CreatedAt).
+		Limit(1).
+		Find()
 	if err != nil {
-		if pgerror.IsNoRows(err) {
-			return time.Time{}, false, nil
-		}
 		return time.Time{}, false, pgerror.NormalizeError(err)
 	}
-	return createdAt, true, nil
+	if len(rows) == 0 {
+		return time.Time{}, false, nil
+	}
+	return rows[0].CreatedAt, true, nil
 }
 
 // CountBlockedStreams は、channel の未 publish 行を ordering_key ごとに ordering_sequence 最小の 1 行
@@ -311,4 +304,15 @@ func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Cha
 		return 0, pgerror.NormalizeError(err)
 	}
 	return count, nil
+}
+
+// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かずに、条件に合う行をすべて対象にします。
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }
