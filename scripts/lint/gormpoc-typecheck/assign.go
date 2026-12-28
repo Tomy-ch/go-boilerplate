@@ -6,7 +6,10 @@ import (
 	"slices"
 )
 
-const nullSetter = "ValueOrNull"
+const (
+	nullSetter = "ValueOrNull"
+	ruleLimit  = "limit"
+)
 
 // assigned は、更新する列 e を返します。t の列でないか、DB が値を決める列なら、違反にして nil を返します。t が nil なら、表は照合しません。
 // SET の左辺には表の名前が出ないので、t の列が右辺にも出る代入だけ、結合した表との照合に残します。
@@ -63,7 +66,8 @@ func (c *checker) setSubquery(e ast.Expr, t *table) bool {
 		c.refuse(s, rulePosition)
 		return true
 	}
-	c.oneValue(sub, c.assigned(column, t, false))
+	col := c.assigned(column, t, false)
+	c.oneValue(sub, c.subquery(sub), col)
 	return true
 }
 
@@ -82,7 +86,11 @@ func (c *checker) inSubquery(e ast.Expr) bool {
 	if col != nil && c.tableRef(s.X) != col.table {
 		c.report(s.Pos(), ruleTable, col.table.name+" の列を、別の表の Columns に渡している")
 	}
-	if from := c.oneValue(sub, col); from != nil {
+	inner := c.subquery(sub)
+	if inner != nil && slices.Contains(inner.steps, "Limit") && !slices.Contains(inner.steps, "Order") {
+		c.report(sub.Pos(), ruleLimit, "In の副問い合わせに、Order の無い Limit がある")
+	}
+	if from := c.oneValue(sub, inner, col); from != nil {
 		if _, null := types.Unalias(from.model).(*types.Pointer); null {
 			c.report(sub.Pos(), ruleNil, "In の副問い合わせが、NULL になり得る "+from.name+" を選んでいる")
 		}
@@ -111,9 +119,8 @@ func (c *checker) columnsCall(e ast.Expr, method string) (*ast.SelectorExpr, ast
 	return s, columns.Args[0], call.Args[0]
 }
 
-// oneValue は、副問い合わせ e が、行を絞り、col と同じ型の列を 1 つだけ選ぶかを調べ、選んだ列を返します。
-func (c *checker) oneValue(e ast.Expr, col *column) *column {
-	sub := c.subquery(e)
+// oneValue は、sub として読んだ副問い合わせ e が、行を絞り、その中の表から col と同じ型の列を 1 つだけ選ぶかを調べ、選んだ列を返します。
+func (c *checker) oneValue(e ast.Expr, sub *operation, col *column) *column {
 	if col == nil || sub == nil {
 		return nil
 	}
@@ -124,7 +131,10 @@ func (c *checker) oneValue(e ast.Expr, col *column) *column {
 		c.report(e.Pos(), ruleScan, "値にする副問い合わせが、Select で列を 1 つだけ選んでいない")
 		return nil
 	}
-	from := sub.selected[0].col
+	from, at := sub.selected[0].col, sub.selected[0].at
+	if slices.ContainsFunc(c.op.used, func(u usage) bool { return at.Pos() <= u.at && u.at < at.End() }) {
+		c.report(at.Pos(), ruleTable, "値にする副問い合わせが、外側の表の列を選んでいる")
+	}
 	if from.db != col.db {
 		c.report(e.Pos(), ruleColType, col.db+" の列に "+from.db)
 	}

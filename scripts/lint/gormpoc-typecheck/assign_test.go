@@ -118,6 +118,7 @@ func Test_checker_setSubquery(t *testing.T) {
 			"2 列を選ぶ副問い合わせ",
 			produces(set("q.Outbox.Status", selecting("q.RealtimeStreamSequence.StreamID, q.RealtimeStreamSequence.LastSequence")), "scan"),
 		)
+		t.Run("更新する表の列を選ぶ副問い合わせ", produces(set("q.Outbox.Status", selecting("q.Outbox.Status")), "table"))
 		t.Run("ALL を選ぶ副問い合わせ", produces(set("q.Outbox.Status", selecting("q.RealtimeStreamSequence.ALL")), "scan"))
 		t.Run("Go の型は同じで、DB の型が違う列", produces(set("q.Outbox.Payload", matched), "col-type"))
 		t.Run("型の違う列", produces(set("q.Outbox.CreatedAt", matched), "col-type"))
@@ -141,6 +142,7 @@ func Test_checker_inSubquery(t *testing.T) {
 		t.Parallel()
 
 		t.Run("同じ表の別名から、件数を限って選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Order(o.CreatedAt).Limit(3)"), ""))
+		t.Run("条件で外側の列を使う副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", from+".Where(o.EventType.EqCol(q.Outbox.EventType))"), ""))
 		t.Run("選んだ行をロックする副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
 			old+`.Order(o.ID).Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "o"}})`), ""))
 	})
@@ -151,6 +153,10 @@ func Test_checker_inSubquery(t *testing.T) {
 		t.Run("2 列", produces(in("q.Outbox.Columns(q.Outbox.ID, q.Outbox.Status)", old), "position"))
 		t.Run("別の表の Columns", produces(in("q.RealtimeStreamSequence.Columns(q.Outbox.ID)", old), "table"))
 		t.Run("Where の無い副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", from), "empty"))
+		t.Run("外側の列を選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)", "o.WithContext(ctx).Select(q.Outbox.ID).Where(o.ID.Eq(1))"), "table"))
+		t.Run("外側の列を別の名前で選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.ID)",
+			`o.WithContext(ctx).Select(q.Outbox.ID.As("id")).Where(o.ID.Eq(1))`), "table"))
+		t.Run("Order の無い Limit", produces(in("q.Outbox.Columns(q.Outbox.ID)", old+".Limit(3)"), "limit"))
 		t.Run("型の違う列", produces(in("q.Outbox.Columns(q.Outbox.Status)", old), "col-type"))
 		t.Run("NULL になり得る列を選ぶ副問い合わせ", produces(in("q.Outbox.Columns(q.Outbox.Status)",
 			"o.WithContext(ctx).Select(o.LastError).Where(o.ID.Eq(1))"), "nil"))

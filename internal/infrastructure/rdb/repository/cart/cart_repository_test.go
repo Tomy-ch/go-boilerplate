@@ -1636,27 +1636,18 @@ func Test_repository_DeleteExpired(t *testing.T) {
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: product.ID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
 
+				countItems := func() int64 {
+					count, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "test.count_cart_items")).
+						Where(q.CartItem.CartID.Eq(c.ID())).
+						Count()
+					require.NoError(t, err)
+					return count
+				}
+				require.Equal(t, int64(1), countItems())
+
 				_, derr := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), 10)
 				require.NoError(t, derr)
-
-				remaining, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "test.count_cart_items")).
-					Where(q.CartItem.CartID.Eq(c.ID())).
-					Count()
-				require.NoError(t, err)
-				assert.Zero(t, remaining)
-			})
-		})
-
-		t.Run("上限が負数なら、期限切れのカートを1件も消さずにErrInternalを返す", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				id := insertCartExpiringAt(ctx, t, "ng1", baseTime)
-
-				_, err := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), -1)
-
-				require.ErrorIs(t, err, apperror.ErrInternal)
-				assert.True(t, exists(ctx, t, id))
+				assert.Zero(t, countItems())
 			})
 		})
 
@@ -1715,17 +1706,17 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("上限が負の場合はErrInternalを返す", func(t *testing.T) {
+		t.Run("上限が負の場合は、期限切れのカートを残してErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 対象の行が無いと、実行計画によっては上限が評価されない。
-				insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
+				id := insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
 
 				deleted, err := repo.DeleteExpired(ctx, baseTime, -1)
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Equal(t, 0, deleted)
+				assert.True(t, exists(ctx, t, id))
 			})
 		})
 	})
