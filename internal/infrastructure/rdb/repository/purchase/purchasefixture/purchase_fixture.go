@@ -53,24 +53,13 @@ type (
 )
 
 // InsertPurchase は、購入を 1 件挿入し、その ID を返します。
-// 省いた ID は新しい UUID、Code は ID から作った値、UserID と StatusID は seed の利用者と「未処理」になります。
+// 省いた ID は新しい UUID、空の Code は ID から作った値、UserID と StatusID は seed の利用者と「未処理」になります。
 // 省いた OrderedAt・CreatedAt・UpdatedAt は DB の既定値になります。CreatedAt だけを渡すと、UpdatedAt も同じ値になります。
+// 渡した日時は挿入の後の別の文で書くので、日時を渡すときは、ctx のトランザクションの中で呼んでください。
 func InsertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Purchase) uuid.UUID {
 	t.Helper()
 
-	p.ID = orNew(t, p.ID)
-	if p.Code == "" {
-		p.Code = "code-" + p.ID.String()
-	}
-	if p.UserID.IsNil() {
-		p.UserID = parse(t, seedUserID)
-	}
-	if p.StatusID.IsNil() {
-		p.StatusID = parse(t, seedUnprocessedStatusID)
-	}
-	if p.UpdatedAt.IsZero() {
-		p.UpdatedAt = p.CreatedAt
-	}
+	p = completePurchase(t, p)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.insert_purchase")).
@@ -115,14 +104,11 @@ func InsertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 }
 
 // InsertPurchaseDetail は、購入明細を 1 件挿入し、その ID を返します。PurchaseID と ProductID は省けません。
-// 省いた ID は新しい UUID、Quantity は 1、UnitPrice は 0 になります。
+// 省いた ID は新しい UUID、0 の Quantity は 1、省いた UnitPrice は 0 になります。
 func InsertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseDriver, d PurchaseDetail) uuid.UUID {
 	t.Helper()
 
-	d.ID = orNew(t, d.ID)
-	if d.Quantity == 0 {
-		d.Quantity = 1
-	}
+	d = completePurchaseDetail(t, d)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.insert_purchase_detail")).
@@ -136,6 +122,37 @@ func InsertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseD
 		}))
 
 	return d.ID
+}
+
+func completePurchase(t *testing.T, p Purchase) Purchase {
+	t.Helper()
+
+	p.ID = orNew(t, p.ID)
+	if p.Code == "" {
+		p.Code = "code-" + p.ID.String()
+	}
+	if p.UserID.IsNil() {
+		p.UserID = parse(t, seedUserID)
+	}
+	if p.StatusID.IsNil() {
+		p.StatusID = parse(t, seedUnprocessedStatusID)
+	}
+	if p.UpdatedAt.IsZero() {
+		p.UpdatedAt = p.CreatedAt
+	}
+
+	return p
+}
+
+func completePurchaseDetail(t *testing.T, d PurchaseDetail) PurchaseDetail {
+	t.Helper()
+
+	d.ID = orNew(t, d.ID)
+	if d.Quantity == 0 {
+		d.Quantity = 1
+	}
+
+	return d
 }
 
 func orNew(t *testing.T, id uuid.UUID) uuid.UUID {

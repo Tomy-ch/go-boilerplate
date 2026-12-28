@@ -162,6 +162,8 @@ func TestInsertCartItem(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				before := time.Now()
+
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					CartID:    InsertCart(ctx, t, testDB, Cart{}),
 					ProductID: seededProductID(ctx, t, testDB),
@@ -170,9 +172,70 @@ func TestInsertCartItem(t *testing.T) {
 				assert.False(t, got.IsNil())
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
-				assert.False(t, row.AddedAt.IsZero())
+				assert.WithinRange(t, row.AddedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
 				assert.Equal(t, row.CreatedAt, row.AddedAt)
 			})
+		})
+	})
+}
+
+func Test_completeCart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した項目は変えず、利用者のカートにトークンを足さない", func(t *testing.T) {
+			t.Parallel()
+
+			want := Cart{
+				ID:        mustParse(t, cartID),
+				UserID:    new(mustParse(t, seedUserID)),
+				ExpiresAt: time.Date(2099, time.May, 1, 0, 0, 0, 0, time.UTC),
+			}
+
+			assert.Equal(t, want, completeCart(t, want))
+		})
+
+		t.Run("所有者もトークンも無ければ、ID から作ったトークンと、24 時間後の期限を入れる", func(t *testing.T) {
+			t.Parallel()
+
+			before := time.Now()
+
+			got := completeCart(t, Cart{ID: mustParse(t, cartID)})
+
+			assert.Nil(t, got.UserID)
+			assert.Equal(t, new("session-"+cartID), got.SessionToken)
+			assert.WithinRange(t, got.ExpiresAt, before.Add(24*time.Hour), time.Now().Add(24*time.Hour))
+		})
+	})
+}
+
+func Test_completeCartItem(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した項目は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			want := CartItem{
+				ID:       mustParse(t, itemID),
+				CartID:   mustParse(t, cartID),
+				Quantity: 7,
+				AddedAt:  time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
+			}
+
+			assert.Equal(t, want, completeCartItem(t, want))
+		})
+
+		t.Run("省いた数量は 1 にし、追加日時はゼロのままにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := completeCartItem(t, CartItem{ID: mustParse(t, itemID)})
+
+			assert.Equal(t, CartItem{ID: mustParse(t, itemID), Quantity: 1}, got)
 		})
 	})
 }

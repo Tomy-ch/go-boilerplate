@@ -36,18 +36,12 @@ type (
 )
 
 // InsertCart は、明細の無いカートを 1 件挿入し、その ID を返します。
-// 省いた ID は新しい UUID、ExpiresAt は 1 日後になります。
+// 省いた ID は新しい UUID、ExpiresAt は呼び出した時刻の 24 時間後になります。
 // UserID と SessionToken の両方を省くと、ID から作ったトークンを持つゲストのカートになります。
 func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) uuid.UUID {
 	t.Helper()
 
-	c.ID = orNew(t, c.ID)
-	if c.UserID == nil && c.SessionToken == nil {
-		c.SessionToken = new("session-" + c.ID.String())
-	}
-	if c.ExpiresAt.IsZero() {
-		c.ExpiresAt = time.Now().Add(defaultLifetime)
-	}
+	c = completeCart(t, c)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart")).
@@ -63,14 +57,12 @@ func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c C
 }
 
 // InsertCartItem は、カート明細を 1 件挿入し、その ID を返します。CartID と ProductID は省けません。
-// 省いた ID は新しい UUID、Quantity は 1、AddedAt は DB の既定値になります。
+// 省いた ID は新しい UUID、0 の Quantity は 1、省いた AddedAt は DB の既定値になります。
+// 渡した AddedAt は挿入の後の別の文で書くので、渡すときは、ctx のトランザクションの中で呼んでください。
 func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, i CartItem) uuid.UUID {
 	t.Helper()
 
-	i.ID = orNew(t, i.ID)
-	if i.Quantity == 0 {
-		i.Quantity = 1
-	}
+	i = completeCartItem(t, i)
 
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart_item")).
@@ -90,6 +82,31 @@ func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	}
 
 	return i.ID
+}
+
+func completeCart(t *testing.T, c Cart) Cart {
+	t.Helper()
+
+	c.ID = orNew(t, c.ID)
+	if c.UserID == nil && c.SessionToken == nil {
+		c.SessionToken = new("session-" + c.ID.String())
+	}
+	if c.ExpiresAt.IsZero() {
+		c.ExpiresAt = time.Now().Add(defaultLifetime)
+	}
+
+	return c
+}
+
+func completeCartItem(t *testing.T, i CartItem) CartItem {
+	t.Helper()
+
+	i.ID = orNew(t, i.ID)
+	if i.Quantity == 0 {
+		i.Quantity = 1
+	}
+
+	return i
 }
 
 func orNew(t *testing.T, id uuid.UUID) uuid.UUID {

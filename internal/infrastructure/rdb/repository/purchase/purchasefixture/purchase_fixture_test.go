@@ -138,10 +138,13 @@ func TestInsertPurchase(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
+				before := time.Now()
+
 				got := InsertPurchase(ctx, t, testDB, Purchase{})
 
+				assert.False(t, got.IsNil())
 				row := takePurchase(ctx, t, testDB, got)
-				assert.False(t, row.OrderedAt.IsZero())
+				assert.WithinRange(t, row.OrderedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
 				assert.Equal(t, row.OrderedAt, row.CreatedAt)
 				assert.Equal(t, row.OrderedAt, row.UpdatedAt)
 				assert.Equal(t, &model.Purchase{
@@ -161,12 +164,13 @@ func TestInsertPurchase(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				createdAt := time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC)
+				before := time.Now()
 
 				row := takePurchase(ctx, t, testDB, InsertPurchase(ctx, t, testDB, Purchase{CreatedAt: createdAt}))
 
 				assert.Equal(t, createdAt, row.CreatedAt)
 				assert.Equal(t, createdAt, row.UpdatedAt)
-				assert.True(t, row.OrderedAt.After(createdAt))
+				assert.WithinRange(t, row.OrderedAt, before.Add(-time.Minute), time.Now().Add(time.Minute))
 			})
 		})
 	})
@@ -222,6 +226,67 @@ func TestInsertPurchaseDetail(t *testing.T) {
 				assert.False(t, row.CreatedAt.IsZero())
 				assert.Equal(t, row.CreatedAt, row.UpdatedAt)
 			})
+		})
+	})
+}
+
+func Test_completePurchase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した項目は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			want := Purchase{
+				ID:        parse(t, purchaseID),
+				Code:      "fixture-code",
+				UserID:    parse(t, otherUserID),
+				StatusID:  parse(t, canceledStatus),
+				OrderedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
+				CreatedAt: time.Date(2026, time.May, 6, 0, 0, 0, 0, time.UTC),
+				UpdatedAt: time.Date(2026, time.May, 7, 0, 0, 0, 0, time.UTC),
+			}
+
+			assert.Equal(t, want, completePurchase(t, want))
+		})
+
+		t.Run("省いた識別子とコードを埋め、金額と日時はゼロのままにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := completePurchase(t, Purchase{ID: parse(t, purchaseID)})
+
+			assert.Equal(t, Purchase{
+				ID:       parse(t, purchaseID),
+				Code:     generatedPrefix + purchaseID,
+				UserID:   parse(t, "550e8400-e29b-41d4-a716-446655440000"),
+				StatusID: parse(t, "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"),
+			}, got)
+		})
+	})
+}
+
+func Test_completePurchaseDetail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した項目は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			want := PurchaseDetail{ID: parse(t, detailID), PurchaseID: parse(t, purchaseID), Quantity: 7, UnitPrice: decimal.FromInt(3)}
+
+			assert.Equal(t, want, completePurchaseDetail(t, want))
+		})
+
+		t.Run("省いた数量は 1 にし、単価は 0 のままにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := completePurchaseDetail(t, PurchaseDetail{ID: parse(t, detailID)})
+
+			assert.Equal(t, PurchaseDetail{ID: parse(t, detailID), Quantity: 1}, got)
 		})
 	})
 }

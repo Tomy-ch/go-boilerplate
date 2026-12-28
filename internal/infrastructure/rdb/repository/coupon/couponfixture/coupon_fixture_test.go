@@ -107,3 +107,56 @@ func TestInsertCoupon(t *testing.T) {
 		})
 	})
 }
+
+func Test_complete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した項目は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			want := Coupon{
+				ID:            mustParse(t, couponID),
+				UserID:        mustParse(t, otherUserID),
+				DiscountKind:  2,
+				DiscountValue: decimal.FromInt(5),
+				ScopeKind:     3,
+				ScopeTargetID: new(mustParse(t, targetID)),
+				IssuedAt:      time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
+				ExpiresAt:     time.Date(2026, time.May, 2, 0, 0, 0, 0, time.UTC),
+				UsedAt:        new(time.Date(2026, time.May, 3, 0, 0, 0, 0, time.UTC)),
+			}
+
+			assert.Equal(t, want, complete(t, want))
+		})
+
+		t.Run("発行日時だけを渡すと、期限はその 720 時間後になり、ほかの項目も埋まる", func(t *testing.T) {
+			t.Parallel()
+
+			got := complete(t, Coupon{ID: mustParse(t, couponID), IssuedAt: time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)})
+
+			assert.Equal(t, Coupon{
+				ID:            mustParse(t, couponID),
+				UserID:        mustParse(t, "550e8400-e29b-41d4-a716-446655440000"),
+				DiscountKind:  1,
+				DiscountValue: decimal.FromInt(1),
+				ScopeKind:     1,
+				IssuedAt:      time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC),
+				ExpiresAt:     time.Date(2026, time.May, 31, 0, 0, 0, 0, time.UTC),
+			}, got)
+		})
+
+		t.Run("発行日時を省くと、呼び出した時刻になる", func(t *testing.T) {
+			t.Parallel()
+
+			before := time.Now()
+
+			got := complete(t, Coupon{})
+
+			assert.False(t, got.ID.IsNil())
+			assert.WithinRange(t, got.IssuedAt, before, time.Now())
+		})
+	})
+}

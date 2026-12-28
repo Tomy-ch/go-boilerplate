@@ -37,8 +37,32 @@ type Coupon struct {
 
 // InsertCoupon は、クーポンを 1 件挿入し、その ID を返します。
 // 省いた ID は新しい UUID、UserID は seed の利用者、値引きは定額で 1、適用範囲は全体になります。
-// 省いた IssuedAt は現在の日時、ExpiresAt は IssuedAt の 30 日後になります。
+// 値引きの種別と値、適用範囲の 0 は、省いたものとして扱います。
+// 省いた IssuedAt は呼び出した時刻、ExpiresAt は IssuedAt の 720 時間後になります。
 func InsertCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Coupon) uuid.UUID {
+	t.Helper()
+
+	c = complete(t, c)
+
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "couponfixture.insert_coupon")).
+		Omit(q.Coupon.CreatedAt, q.Coupon.UpdatedAt).
+		Create(&model.Coupon{
+			ID:            c.ID,
+			UserID:        c.UserID,
+			DiscountKind:  c.DiscountKind,
+			DiscountValue: c.DiscountValue,
+			ScopeKind:     c.ScopeKind,
+			ScopeTargetID: c.ScopeTargetID,
+			IssuedAt:      c.IssuedAt,
+			ExpiresAt:     c.ExpiresAt,
+			UsedAt:        c.UsedAt,
+		}))
+
+	return c.ID
+}
+
+func complete(t *testing.T, c Coupon) Coupon {
 	t.Helper()
 
 	if c.ID.IsNil() {
@@ -67,20 +91,5 @@ func InsertCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c
 		c.ExpiresAt = c.IssuedAt.Add(defaultLifetime)
 	}
 
-	q := query.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "couponfixture.insert_coupon")).
-		Omit(q.Coupon.CreatedAt, q.Coupon.UpdatedAt).
-		Create(&model.Coupon{
-			ID:            c.ID,
-			UserID:        c.UserID,
-			DiscountKind:  c.DiscountKind,
-			DiscountValue: c.DiscountValue,
-			ScopeKind:     c.ScopeKind,
-			ScopeTargetID: c.ScopeTargetID,
-			IssuedAt:      c.IssuedAt,
-			ExpiresAt:     c.ExpiresAt,
-			UsedAt:        c.UsedAt,
-		}))
-
-	return c.ID
+	return c
 }
