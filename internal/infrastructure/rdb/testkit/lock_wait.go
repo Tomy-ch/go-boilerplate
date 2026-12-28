@@ -32,6 +32,7 @@ func SendBackendPID(ctx context.Context, db driver.DatabaseDriver, pid chan<- in
 }
 
 // WaitUntilBlocked は、waiterPID で受け取った接続が、ctx のトランザクションのロックを待つまで待機します。
+// 待つ間に別の PID が届くと、その接続を確かめます。
 // waiterEnd は、待つ側の終了時に閉じられるチャネルです。待たずに終わった場合と、期限までに
 // 待ち始めなかった場合はエラーを返します。
 func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <-chan int, waiterEnd <-chan struct{}) error {

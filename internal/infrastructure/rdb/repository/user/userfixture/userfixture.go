@@ -18,7 +18,7 @@ import (
 
 const seedPrefectureID = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
 
-// User は、作る利用者の列の値です。ゼロ値の項目は、DB の制約を満たす値で埋めます。
+// User は、作る利用者の列の値です。ゼロ値の項目は、建物名と退会日時を除いて、DB の制約を満たす値で埋めます。
 type User struct {
 	ID           uuid.UUID
 	FirstName    string
@@ -35,7 +35,7 @@ type User struct {
 	UpdatedAt    time.Time
 }
 
-// InsertUser は、ctx のトランザクションで利用者を 1 行入れ、ID を返します。
+// InsertUser は、利用者を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
 func InsertUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u User) uuid.UUID {
 	t.Helper()
 
@@ -61,7 +61,6 @@ func InsertUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u U
 	return u.ID
 }
 
-// complete は、ゼロ値の項目を埋めます。作成日時と更新日時は、それぞれトランザクションの時刻です。
 func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, u User) User {
 	t.Helper()
 

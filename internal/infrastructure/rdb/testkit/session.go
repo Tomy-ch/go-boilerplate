@@ -36,7 +36,7 @@ func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) err
 	return tx.Exec("SELECT set_config($1, $2, true)", s.Name, s.Value).Error
 }
 
-// TruncateCascade は、table と、外部キーで table を参照する表を空にします。
+// TruncateCascade は、table と、外部キーの参照をたどって届くすべての表を空にします。
 // ほかのトランザクションとデッドロックし得るので、WithinTxE の中で呼び、エラーを返して再試行させてください。
 func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error {
 	tx, err := transaction(ctx, db)
@@ -66,7 +66,7 @@ func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, err
 }
 
 // TransactionTime は、ctx のトランザクションの開始の時刻を返します。
-// 同じトランザクションの中で、DB の既定値 now() が入れる値と一致します。
+// 同じトランザクションの中で、DB の既定値 now() が入れる値と一致します。トランザクションが無ければ、いまの時刻です。
 func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error) {
 	var now time.Time
 	err := driver.Gorm(ctx, db).Raw("SELECT now()").Scan(&now).Error
@@ -74,7 +74,7 @@ func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, 
 	return now, err
 }
 
-// ColumnNames は、table の列の名前を、定義の順に返します。
+// ColumnNames は、table の列の名前を、定義の順に返します。同じ名前の表が複数あれば、文が使う表の列です。
 func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error) {
 	var names []string
 	err := driver.Gorm(ctx, db).Raw(
@@ -85,8 +85,6 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 	return names, err
 }
 
-// transaction は、ctx のトランザクションで文を送る GORM の DB を返します。
-// トランザクションが無いとエラーを返し、テストの変更が確定して残ることを防ぎます。
 func transaction(ctx context.Context, db driver.DatabaseDriver) (*gorm.DB, error) {
 	g := driver.Gorm(ctx, db)
 	if _, ok := g.Statement.ConnPool.(*sql.Tx); !ok {

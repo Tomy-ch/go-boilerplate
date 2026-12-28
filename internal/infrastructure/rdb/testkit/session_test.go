@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"database/sql"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,9 +148,13 @@ func TestTruncateCascade(t *testing.T) {
 		t.Run("トランザクションの外の場合、表を空にせずにエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			err := TruncateCascade(t.Context(), db, "no_such_table_for_testkit")
+			var queries atomic.Int64
+			observed := NewObservedTestDB(t, func(ObservedQuery) { queries.Add(1) })
+
+			err := TruncateCascade(t.Context(), observed, "no_such_table_for_testkit")
 
 			require.ErrorIs(t, err, errOutsideTransaction)
+			assert.Zero(t, queries.Load(), "断る前に文を送っている")
 		})
 	})
 }

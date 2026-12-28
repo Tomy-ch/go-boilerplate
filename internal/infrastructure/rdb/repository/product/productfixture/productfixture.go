@@ -22,8 +22,8 @@ const (
 	seedCategoryID      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 )
 
-// Product は、作る商品の列の値です。ゼロ値の項目は、DB の制約を満たす値で埋めます。
-// 価格と在庫は 0 も正しい値なので、埋めずに 0 を入れます。
+// Product は、作る商品の列の値です。ゼロ値を既定値に替えるのは、ID・名前・状態・区分・作成日時・更新日時だけです。
+// 価格と在庫は 0 も正しい値なので、そのまま入れます。
 type Product struct {
 	ID                    uuid.UUID
 	Name                  string
@@ -39,7 +39,7 @@ type Product struct {
 	UpdatedAt             time.Time
 }
 
-// InsertProduct は、ctx のトランザクションで商品を 1 行入れ、ID を返します。
+// InsertProduct は、商品を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
 func InsertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Product) uuid.UUID {
 	t.Helper()
 
@@ -65,7 +65,6 @@ func InsertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	return p.ID
 }
 
-// complete は、ゼロ値の項目を埋めます。作成日時と更新日時は、それぞれトランザクションの時刻です。
 func complete(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Product) Product {
 	t.Helper()
 

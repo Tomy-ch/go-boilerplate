@@ -41,6 +41,16 @@ func TestInsertProduct(t *testing.T) {
 		return row
 	}
 
+	deleteOnCleanup := func(t *testing.T, ids *[]uuid.UUID) {
+		t.Helper()
+		t.Cleanup(func() {
+			ctx := context.Background()
+			q := query.Use(driver.Gorm(ctx, testDB))
+			_, err := q.Product.WithContext(driver.WithQueryName(ctx, "productfixture_test.delete_left")).Where(q.Product.ID.In(*ids...)).Delete()
+			assert.NoError(t, err)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -50,6 +60,7 @@ func TestInsertProduct(t *testing.T) {
 			price, err := decimal.Parse("12.345")
 			require.NoError(t, err)
 			createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 6000, time.UTC)
+			deleteOnCleanup(t, &[]uuid.UUID{mustParse(t, productID)})
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				id := InsertProduct(ctx, t, testDB, Product{
 					ID: mustParse(t, productID), Name: "Name", Description: new("Description"), Price: price,
@@ -83,15 +94,17 @@ func TestInsertProduct(t *testing.T) {
 		t.Run("項目を省くと、公開していない、価格と在庫が0の商品を、トランザクションの時刻で作る", func(t *testing.T) {
 			t.Parallel()
 
-			var first, second uuid.UUID
+			var ids []uuid.UUID
+			deleteOnCleanup(t, &ids)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 
-				first, second = InsertProduct(ctx, t, testDB, Product{}), InsertProduct(ctx, t, testDB, Product{})
+				ids = append(ids, InsertProduct(ctx, t, testDB, Product{}))
+				ids = append(ids, InsertProduct(ctx, t, testDB, Product{}))
 
-				require.NotEqual(t, first, second)
-				got := readProduct(ctx, t, first)
+				require.NotEqual(t, ids[0], ids[1])
+				got := readProduct(ctx, t, ids[0])
 				assert.True(t, got.Price.IsZero())
 				assert.Zero(t, got.Quantity)
 				assert.Equal(t, "093170fb-83a2-4864-a2b3-53236eaf3597", got.StatusID.String())
@@ -104,7 +117,7 @@ func TestInsertProduct(t *testing.T) {
 
 			q := query.Use(driver.Gorm(t.Context(), testDB))
 			left, err := q.Product.WithContext(driver.WithQueryName(t.Context(), "productfixture_test.count_left")).
-				Where(q.Product.ID.In(first, second)).Count()
+				Where(q.Product.ID.In(ids...)).Count()
 			require.NoError(t, err)
 			assert.Zero(t, left, "渡したトランザクションの外で行を確定させている")
 		})

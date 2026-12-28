@@ -19,7 +19,6 @@ import (
 
 const lockWaitTestTimeout = time.Minute
 
-// openTx は、開いたままのトランザクションの ctx と、それをロールバックして終わりを待つ関数を返します。
 func openTx(ctx context.Context, t *testing.T, db driver.DatabaseDriver) (context.Context, func()) {
 	t.Helper()
 
@@ -62,7 +61,7 @@ func backendPID(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int
 	return pid
 }
 
-// contendAdvisoryLock は、holder に key のロックを取らせ、start が閉じたら waiter に同じロックを待たせます。
+// contendAdvisoryLock は、holder に key のロックを取らせ、start が閉じるか holder の ctx が終わると、waiter に同じロックを取らせます。
 // 返すチャネルは waiter が待ち終えると閉じます。後始末では holder をロールバックし、
 // waiter が待ち終えるまで待ちます。
 func contendAdvisoryLock(
@@ -96,18 +95,18 @@ func closedChan() <-chan struct{} {
 	return ch
 }
 
-// openPolledTx は、開いたままのトランザクションの DB と ctx と、それをロールバックする関数を返します。
-// arm を呼んだ後は、その DB で最初の文が終わったときに afterQuery を 1 回だけ呼びます。
+// openPolledTx は、開いたままのトランザクションを専用の DB に作ります。
+// 準備の文を送り終えてから arm を呼ぶと、その後の文が終わるたびに、何番目の文かを onQuery に渡します。
 func openPolledTx(
-	ctx context.Context, t *testing.T, afterQuery func(),
+	ctx context.Context, t *testing.T, onQuery func(n int64),
 ) (driver.DatabaseDriver, context.Context, func(), func()) {
 	t.Helper()
 
 	var armed atomic.Bool
-	once := sync.OnceFunc(afterQuery)
+	var queries atomic.Int64
 	db := NewObservedTestDB(t, func(ObservedQuery) {
 		if armed.Load() {
-			once()
+			onQuery(queries.Add(1))
 		}
 	})
 	txCtx, rollback := openTx(ctx, t, db)
@@ -157,10 +156,17 @@ func TestSendBackendPID(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			const settle = 100 * time.Millisecond
-			observed := NewObservedTestDB(t, func(ObservedQuery) { time.AfterFunc(settle, cancel) })
-			pid := make(chan int)
-			rescue := time.AfterFunc(lockWaitDeadline, func() { <-pid })
-			defer rescue.Stop()
+			pid, returned := make(chan int), make(chan struct{})
+			defer close(returned)
+			observed := NewObservedTestDB(t, func(ObservedQuery) {
+				time.AfterFunc(settle, cancel)
+				time.AfterFunc(lockWaitDeadline, func() {
+					select {
+					case <-pid:
+					case <-returned:
+					}
+				})
+			})
 
 			require.ErrorIs(t, SendBackendPID(ctx, observed, pid), context.Canceled)
 		})
@@ -186,7 +192,11 @@ func TestWaitUntilBlocked(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), lockWaitTestTimeout)
 			defer cancel()
 			polled := make(chan struct{})
-			holderDB, holder, rollbackHolder, arm := openPolledTx(ctx, t, func() { close(polled) })
+			holderDB, holder, rollbackHolder, arm := openPolledTx(ctx, t, func(n int64) {
+				if n == 1 {
+					close(polled)
+				}
+			})
 			waiter, _ := openTx(ctx, t, db)
 			waiterPID := make(chan int, 1)
 			waiterPID <- backendPID(waiter, t, db)
@@ -204,13 +214,20 @@ func TestWaitUntilBlocked(t *testing.T) {
 			waiter, _ := openTx(ctx, t, db)
 			idle, _ := openTx(ctx, t, db)
 			replacementPID := backendPID(waiter, t, db)
-			waiterPID := make(chan int, 1)
+			waiterPID := make(chan int, 2)
 			waiterPID <- backendPID(idle, t, db)
-			holderDB, holder, rollbackHolder, arm := openPolledTx(ctx, t, func() { waiterPID <- replacementPID })
+			var polls atomic.Int64
+			holderDB, holder, rollbackHolder, arm := openPolledTx(ctx, t, func(n int64) {
+				polls.Store(n)
+				if n == 1 {
+					waiterPID <- replacementPID
+				}
+			})
 			waiterEnd := contendAdvisoryLock(holder, waiter, t, db, rollbackHolder, switchedKey, closedChan())
 			arm()
 
 			require.NoError(t, WaitUntilBlocked(holder, holderDB, waiterPID, waiterEnd))
+			assert.GreaterOrEqual(t, polls.Load(), int64(2), "後から届いた PID を照会していない")
 		})
 	})
 

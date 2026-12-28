@@ -40,6 +40,16 @@ func TestInsertUser(t *testing.T) {
 		return row
 	}
 
+	deleteOnCleanup := func(t *testing.T, ids *[]uuid.UUID) {
+		t.Helper()
+		t.Cleanup(func() {
+			ctx := context.Background()
+			q := query.Use(driver.Gorm(ctx, testDB))
+			_, err := q.User.WithContext(driver.WithQueryName(ctx, "userfixture_test.delete_left")).Where(q.User.ID.In(*ids...)).Delete()
+			assert.NoError(t, err)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -47,6 +57,7 @@ func TestInsertUser(t *testing.T) {
 			t.Parallel()
 
 			createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 6000, time.UTC)
+			deleteOnCleanup(t, &[]uuid.UUID{mustParse(t, userID)})
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				id := InsertUser(ctx, t, testDB, User{
 					ID: mustParse(t, userID), FirstName: "First", LastName: "Last", Email: "mail@example.com", Phone: "0312345678",
@@ -78,15 +89,17 @@ func TestInsertUser(t *testing.T) {
 		t.Run("項目を省くと、退会していない別々の利用者を、トランザクションの時刻で作る", func(t *testing.T) {
 			t.Parallel()
 
-			var first, second uuid.UUID
+			var ids []uuid.UUID
+			deleteOnCleanup(t, &ids)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 
-				first, second = InsertUser(ctx, t, testDB, User{}), InsertUser(ctx, t, testDB, User{})
+				ids = append(ids, InsertUser(ctx, t, testDB, User{}))
+				ids = append(ids, InsertUser(ctx, t, testDB, User{}))
 
-				require.NotEqual(t, first, second)
-				got := readUser(ctx, t, first)
+				require.NotEqual(t, ids[0], ids[1])
+				got := readUser(ctx, t, ids[0])
 				assert.Nil(t, got.DeletedAt)
 				assert.Equal(t, "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344", got.PrefectureID.String())
 				assert.True(t, now.Equal(got.CreatedAt))
@@ -95,7 +108,7 @@ func TestInsertUser(t *testing.T) {
 
 			q := query.Use(driver.Gorm(t.Context(), testDB))
 			left, err := q.User.WithContext(driver.WithQueryName(t.Context(), "userfixture_test.count_left")).
-				Where(q.User.ID.In(first, second)).Count()
+				Where(q.User.ID.In(ids...)).Count()
 			require.NoError(t, err)
 			assert.Zero(t, left, "渡したトランザクションの外で行を確定させている")
 		})
