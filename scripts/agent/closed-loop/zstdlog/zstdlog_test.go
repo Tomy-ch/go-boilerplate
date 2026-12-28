@@ -6,12 +6,28 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// failingOnce は、最初の読み取りだけ失敗します。
+type failingOnce struct {
+	io.Reader
+
+	failed bool
+}
+
+func (r *failingOnce) Read(p []byte) (int, error) {
+	if !r.failed {
+		r.failed = true
+
+		return 0, fs.ErrPermission
+	}
+
+	return r.Reader.Read(p)
+}
 
 func TestExpand(t *testing.T) {
 	t.Parallel()
@@ -49,7 +65,7 @@ func TestExpand(t *testing.T) {
 		t.Run("最初の読み取りに失敗すれば、続きを読まずにその失敗を返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := Expand(io.MultiReader(iotest.ErrReader(fs.ErrPermission), strings.NewReader(compressed(t, "記録"))))
+			_, err := Expand(&failingOnce{Reader: strings.NewReader(compressed(t, "記録"))})
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})

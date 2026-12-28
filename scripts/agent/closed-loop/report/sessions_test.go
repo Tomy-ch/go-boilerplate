@@ -144,11 +144,23 @@ func TestReadSessions(t *testing.T) {
 			claude, codex := t.TempDir(), t.TempDir()
 			writeLog(t, claude, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
 			writeLog(t, codex, "broken.jsonl.zst", "圧縮されていない中身")
+
+			got := ReadSessions(&claude, &codex, testPeriod, declared)
+
+			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, got.Inputs.Codex)
+			assert.Nil(t, got.UncalledSkills)
+		})
+
+		t.Run("Codexの圧縮ファイルが空なら、欠けに数えて未使用を決めない", func(t *testing.T) {
+			t.Parallel()
+
+			claude, codex := t.TempDir(), t.TempDir()
+			writeLog(t, claude, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
 			require.NoError(t, os.WriteFile(filepath.Join(codex, "empty.jsonl.zst"), nil, 0o600))
 
 			got := ReadSessions(&claude, &codex, testPeriod, declared)
 
-			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 2}, got.Inputs.Codex)
+			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, got.Inputs.Codex)
 			assert.Nil(t, got.UncalledSkills)
 		})
 
