@@ -187,11 +187,7 @@ func (c *Campaign) IsSuspended() bool { return c.suspendedAt != nil }
 //
 // 開始日時ちょうどは認める側に、終了日時ちょうどは認めない側に含めます（有効期限の判定と同じ向きです）。
 // 停止済み、または総枚数上限に達している場合も認めません。
-func (c *Campaign) IsDistributing(now time.Time) bool {
-	return !c.IsSuspended() &&
-		!now.Before(c.startsAt) && now.Before(c.endsAt) &&
-		c.issuedCount < c.totalLimit
-}
+func (c *Campaign) IsDistributing(now time.Time) bool { return c.checkDistributing(now) == nil }
 
 // Claim は、受け取りを 1 件受け付け、発行済み枚数を 1 増やし、受け取りの事実を返します。
 //
@@ -209,14 +205,8 @@ func (c *Campaign) Claim(params ClaimParams) (*Claim, error) {
 	if params.ClaimedByUser < 0 {
 		return nil, xerrors.Wrap(ErrInvalidClaimedByUser, "claimedByUser must not be negative")
 	}
-	if c.IsSuspended() {
-		return nil, ErrSuspended
-	}
-	if params.ClaimedAt.Before(c.startsAt) || !params.ClaimedAt.Before(c.endsAt) {
-		return nil, ErrNotDistributing
-	}
-	if c.issuedCount >= c.totalLimit {
-		return nil, ErrTotalLimitReached
+	if err := c.checkDistributing(params.ClaimedAt); err != nil {
+		return nil, err
 	}
 	if params.ClaimedByUser >= c.perUserLimit {
 		return nil, ErrPerUserLimitReached
@@ -246,6 +236,20 @@ func (c *Campaign) Suspend(now time.Time) error {
 	}
 
 	c.suspendedAt = &now
+
+	return nil
+}
+
+func (c *Campaign) checkDistributing(now time.Time) error {
+	if c.IsSuspended() {
+		return ErrSuspended
+	}
+	if now.Before(c.startsAt) || !now.Before(c.endsAt) {
+		return ErrNotDistributing
+	}
+	if c.issuedCount >= c.totalLimit {
+		return ErrTotalLimitReached
+	}
 
 	return nil
 }

@@ -894,3 +894,61 @@ func Test_newCampaign(t *testing.T) {
 		})
 	})
 }
+
+func TestCampaign_checkDistributing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("配布期間の開始ちょうどならエラーにせず発行済み枚数を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+
+			require.NoError(t, c.checkDistributing(testStartsAt))
+			assert.Zero(t, c.IssuedCount())
+		})
+
+		t.Run("配布期間の終了直前ならエラーにならない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, newTestCampaign(t).checkDistributing(testEndsAt.Add(-time.Nanosecond)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("停止済みの場合はErrSuspendedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCampaign(t)
+			require.NoError(t, c.Suspend(testStartsAt))
+
+			require.ErrorIs(t, c.checkDistributing(testStartsAt), ErrSuspended)
+		})
+
+		t.Run("配布期間の開始より前の場合はErrNotDistributingを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newTestCampaign(t).checkDistributing(testStartsAt.Add(-time.Nanosecond)), ErrNotDistributing)
+		})
+
+		t.Run("配布期間の終了ちょうどの場合はErrNotDistributingを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newTestCampaign(t).checkDistributing(testEndsAt), ErrNotDistributing)
+		})
+
+		t.Run("総枚数上限に達している場合はErrTotalLimitReachedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			attrs := validCampaignArgs(t)
+			c, err := Reconstruct(newTestUUID(t), attrs, attrs.TotalLimit, nil)
+			require.NoError(t, err)
+
+			require.ErrorIs(t, c.checkDistributing(testStartsAt), ErrTotalLimitReached)
+		})
+	})
+}

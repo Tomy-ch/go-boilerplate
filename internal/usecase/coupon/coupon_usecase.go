@@ -182,7 +182,7 @@ func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn)
 
 	views := make([]CartCouponView, 0, len(coupons))
 	for _, c := range coupons {
-		if c.IsUsed() || c.IsExpired(now) || c.IsNotYetUsable(now) {
+		if !c.IsRedeemable(now) {
 			continue
 		}
 
