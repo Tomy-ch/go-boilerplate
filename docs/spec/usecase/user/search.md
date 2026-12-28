@@ -92,7 +92,8 @@ steps:
   - filter / page が nil の場合は apperror.ErrInvalidArgument を返す
   - tools/search.ParseSearchTokens で filter.Keyword を 1 回だけトークン分割し、一覧と総件数に同じ結果と active 条件を渡す
   - user_repository.SearchByKeyword でページング（limit/offset）に基づき一覧を取得する
-  - 各ユーザーの prefectureID を集め、prefecture_repository.FindByIDs で都道府県をまとめて解決し、UserSearchResult へ写像する（子 span で計測）
+  - 各ユーザーの prefectureID を集め、prefecture_repository.FindByIDs で都道府県をまとめて解決する（子 span で計測）
+  - 各ユーザーを UserSearchResult へ写像し、都道府県名を埋める
   - user_repository.CountByKeyword で総件数を取得し、UserSearchListView{Items, Total} を組み立てて返す
 calls:
   - authorizer.Authorize
