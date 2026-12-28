@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +24,45 @@ const seedPurgeCategoryID = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 
 const seedGeneralRoleID = "a1b2c3d4-0000-4000-8000-000000000002"
 
+const (
+	// purgeDeleted は、参照する行を PurgeByIDs が先に消す扱いです。
+	purgeDeleted purgeHandling = iota + 1
+	// purgeExcluded は、参照する行を持つユーザーを usecase が対象から外す扱いです。
+	purgeExcluded
+	// purgeCascaded は、参照する行を ON DELETE CASCADE が消す扱いです。
+	purgeCascaded
+)
+
 // purgeCutoff は、物理削除候補の判定に用いる打ち切り時刻です。seed の論理削除済みユーザー
 // （deleted_at は 2025 年）を候補に含めないよう、それより十分過去に置いています。
 var purgeCutoff = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// purgeHandlings は、物理削除が消す行を参照する外部キーと、その扱いです。扱いが purgeDeleted なら
+// PurgeByIDs が、purgeExcluded なら PurgeUsecase が、実際にそうしていることを確かめてから足します。
+var purgeHandlings = map[string]purgeHandling{
+	"campaign_claims_coupon_id_foreign":          purgeDeleted,
+	"campaign_claims_user_id_foreign":            purgeDeleted,
+	"cart_items_cart_id_foreign":                 purgeCascaded,
+	"carts_user_id_foreign":                      purgeDeleted,
+	"coupons_user_id_foreign":                    purgeDeleted,
+	"inquiries_user_id_foreign":                  purgeExcluded,
+	"inquiry_messages_author_subject_id_foreign": purgeExcluded,
+	"purchases_coupon_id_foreign":                purgeExcluded,
+	"purchases_user_id_foreign":                  purgeExcluded,
+	"user_identities_user_id_foreign":            purgeDeleted,
+	"user_roles_user_id_foreign":                 purgeDeleted,
+}
+
+// purgeHandling は、参照する側の行を物理削除がどう扱うかです。
+type purgeHandling int
+
+// purgeForeignKey は、スキーマにある外部キーです。
+type purgeForeignKey struct {
+	Name     string
+	Child    string
+	Parent   string
+	Cascades bool
+}
 
 // insertPurgeUser は、deletedAt を明示したユーザーを挿入するヘルパーです。deletedAt=nil で未削除になります。
 func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DBTX, id string, deletedAt *time.Time) uuid.UUID {
@@ -263,6 +301,104 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 	})
 }
 
+// listForeignKeys は、スキーマにあるすべての外部キーを返します。
+func listForeignKeys(ctx context.Context, t *testing.T, db driver.DBTX) []purgeForeignKey {
+	t.Helper()
+	rows, err := db.Query(ctx,
+		"SELECT conname::text, conrelid::regclass::text, confrelid::regclass::text, confdeltype = 'c' "+
+			"FROM pg_constraint WHERE contype = 'f' ORDER BY conname",
+	)
+	require.NoError(t, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowToStructByPos[purgeForeignKey])
+	require.NoError(t, err)
+	return keys
+}
+
+// purgeForeignKeyProblems は、users から物理削除が消す表をたどり、handlings と合わない外部キーを返します。
+func purgeForeignKeyProblems(keys []purgeForeignKey, handlings map[string]purgeHandling) []string {
+	var problems []string
+	used := map[string]bool{}
+	seen := map[string]bool{"users": true}
+	for queue := []string{"users"}; len(queue) > 0; queue = queue[1:] {
+		for _, key := range keys {
+			if key.Parent != queue[0] {
+				continue
+			}
+			used[key.Name] = true
+			label := key.Name + "（" + key.Child + " → " + key.Parent + "）"
+			handling, ok := handlings[key.Name]
+			switch {
+			case !ok:
+				problems = append(problems, label+": 物理削除での扱いが決まっていない")
+			case handling == purgeCascaded && !key.Cascades:
+				problems = append(problems, label+": ON DELETE CASCADE ではない")
+			case handling != purgeExcluded && !seen[key.Child]:
+				seen[key.Child] = true
+				queue = append(queue, key.Child)
+			}
+		}
+	}
+	for name := range handlings {
+		if !used[name] {
+			problems = append(problems, name+": 物理削除が消す表を参照する外部キーに無い")
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+func Test_purgeForeignKeyProblems(t *testing.T) {
+	t.Parallel()
+
+	keys := []purgeForeignKey{
+		{Name: "orders_user", Child: "orders", Parent: "users"},
+		{Name: "tickets_user", Child: "tickets", Parent: "users"},
+		{Name: "ticket_logs_ticket", Child: "ticket_logs", Parent: "tickets", Cascades: true},
+		{Name: "order_items_order", Child: "order_items", Parent: "orders"},
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消す表への外部キーがすべて分類されていれば、対象から外す表の先は問わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, purgeForeignKeyProblems(keys, map[string]purgeHandling{
+				"orders_user": purgeExcluded, "tickets_user": purgeDeleted, "ticket_logs_ticket": purgeCascaded,
+			}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("分類の無い外部キーを、users からも、一緒に消す表からもたどって返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"orders_user（orders → users）: 物理削除での扱いが決まっていない",
+				"ticket_logs_ticket（ticket_logs → tickets）: 物理削除での扱いが決まっていない",
+			}, purgeForeignKeyProblems(keys, map[string]purgeHandling{"tickets_user": purgeDeleted}))
+		})
+
+		t.Run("連鎖して消えると分類した外部キーに CASCADE が無ければ返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"tickets_user（tickets → users）: ON DELETE CASCADE ではない"},
+				purgeForeignKeyProblems(keys, map[string]purgeHandling{
+					"orders_user": purgeExcluded, "tickets_user": purgeCascaded,
+				}))
+		})
+
+		t.Run("もう無い外部キーの分類を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"dropped: 物理削除が消す表を参照する外部キーに無い"},
+				purgeForeignKeyProblems(nil, map[string]purgeHandling{"dropped": purgeDeleted}))
+		})
+	})
+}
+
 func Test_repository_PurgeByIDs(t *testing.T) {
 	t.Parallel()
 
@@ -380,6 +516,16 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, cartID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, cartID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countUsers, aliveID))
+			})
+		})
+
+		t.Run("消す行を参照する外部キーは、すべて物理削除での扱いが決まっている", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				keys := listForeignKeys(ctx, t, driver.New(ctx, testDB))
+				assert.Empty(t, purgeForeignKeyProblems(keys, purgeHandlings),
+					"PurgeByIDs か PurgeUsecase を直し、purgeHandlings に扱いを足す")
 			})
 		})
 
