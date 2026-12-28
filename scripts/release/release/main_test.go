@@ -120,7 +120,7 @@ func isolateGit(t *testing.T) {
 	names, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	require.NoError(t, err)
 
-	for _, name := range strings.FieldsSeq(string(names)) {
+	for name := range strings.FieldsSeq(string(names)) {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
