@@ -617,7 +617,7 @@ func (idx *handlerTreeIndex) generatedWithoutBindHandler() []string {
 	return out
 }
 
-// scanHandlerTree は、ハンドラツリー配下の Go ソースを走査して索引を返します。
+// scanHandlerTree は、ハンドラツリー配下の全ファイルを読んで索引を返します。索引に入れる物は addFile が選びます。
 func scanHandlerTree(t *testing.T) handlerTreeIndex {
 	t.Helper()
 

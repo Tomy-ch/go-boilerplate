@@ -95,7 +95,7 @@ func walkFiles(dir string, want func(path string) bool, fn func(path string, con
 	})
 }
 
-// walkProductionGoFiles は、dir 配下の production code（テスト・.gen.go・mock を除く .go）を fn へ渡す。
+// walkProductionGoFiles は、mock と node_modules のディレクトリを飛ばし、isPlainGoFile に当たるファイルを fn へ渡す。
 // dir が無ければ何もしない（まだ実装されていない package を許すため）。
 func walkProductionGoFiles(dir string, fn func(path string, content []byte)) error {
 	matches, err := pkgfs.OS{}.Glob(dir)
@@ -352,8 +352,6 @@ func Test_walkProductionGoFiles(t *testing.T) {
 	})
 }
 
-// Test_isScannableGoFile は、走査対象の絞り込みを固定する。テストファイルを除外し損なうと、
-// route_spec_parity_test.go に埋め込んだ合成フィクスチャが実在のルート登録として索引に混入する。
 func Test_isScannableGoFile(t *testing.T) {
 	t.Parallel()
 
