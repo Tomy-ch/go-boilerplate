@@ -6,10 +6,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/product"
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	sqlc "go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
@@ -17,23 +15,10 @@ import (
 	"gorm.io/gen/field"
 )
 
-type (
-	searchedProduct struct {
-		model.Product
-
-		StatusName   string `gorm:"column:status_name"`
-		CategoryName string `gorm:"column:category_name"`
-	}
-
-	searchPage struct {
-		ascending bool
-		afterAt   *time.Time
-		afterID   *uuid.UUID
-	}
-)
-
-func (p searchedProduct) toRow() productRow {
-	return productRow{p: sqlc.Products(p.Product), statusName: p.StatusName, categoryName: p.CategoryName}
+type searchPage struct {
+	ascending bool
+	afterAt   *time.Time
+	afterID   *uuid.UUID
 }
 
 func checkLimit(ctx context.Context, limit int32) error {

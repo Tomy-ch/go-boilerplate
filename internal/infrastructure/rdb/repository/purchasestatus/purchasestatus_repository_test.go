@@ -119,6 +119,27 @@ func Test_repository_FindAll(t *testing.T) {
 				return nil
 			})
 		})
+
+		t.Run("並びは足した順でなくsortKeyで決まる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id, err := uuid.Parse("00000000-0000-0000-0000-0000000000fb")
+				require.NoError(t, err)
+				drv := driver.New(ctx, testDB)
+				_, err = drv.Exec(ctx, "UPDATE purchase_statuses SET sort_key = sort_key + 100")
+				require.NoError(t, err)
+				_, err = drv.Exec(ctx,
+					"INSERT INTO purchase_statuses (id, name, code, sort_key) VALUES ($1,$2,$3,$4)", id, "テスト並び検証ステータス", 98, 1,
+				)
+				require.NoError(t, err)
+
+				actual, err := repo.FindAll(ctx)
+				require.NoError(t, err)
+				require.Len(t, actual, 10)
+				assert.Equal(t, id, actual[0].ID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
