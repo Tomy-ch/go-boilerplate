@@ -220,7 +220,7 @@ This allows transparent switching between `Tx` and `DB`.
 
 ## DSN Helpers (config.go)
 
-Utilities for building DB connection DSNs. Reserved characters in the settings are escaped, and an IPv6 host is put in brackets; `internal/config` rejects a `DB_HOST` that is not a single host name or IP address.
+Utilities for building DB connection DSNs. Each setting is escaped as its part of the URL requires, and an IPv6 host is put in brackets; `internal/config` rejects a `DB_HOST` that is not a single host name or IP address.
 
 |Function|Description|
 |---|---|
