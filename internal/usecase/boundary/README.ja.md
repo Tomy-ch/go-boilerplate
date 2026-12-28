@@ -51,7 +51,7 @@ Domain Repository は「Aggregate をどう保存するか」を抽象化する�
 |`realtime`|`SequenceAllocator`, `EventLogStore`, `StreamTicketStore`, `InstanceLeaseStore`, `SecretGenerator`, `RevocationNotifier`|Realtime Delivery の seam。feature 中立な封筒 `DeliveryEvent` と、replay store / ticket store / instance lease / ticket 生値 / 失効通知の各境界（詳細は package README）|`internal/infrastructure/{eventlog,streamticket,instancelease}/dynamodb/`、`internal/infrastructure/realtimesecret/`、SNS fan-out の publisher（Phase 7）|
 |`token`|`Generator`|推測できない不透明なトークン文字列を生成する|`internal/infrastructure/token/`<!-- sample-api:line -->|
 |`tx`|`Manager`|トランザクション境界の管理|`internal/infrastructure/rdb/driver/`|
-|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|broker 非依存の worker seam（pull-ack）|`internal/infrastructure/queue/sqs/`|
+|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|broker 非依存の worker seam（pull-ack）|`internal/infrastructure/queue/`|
 
 ## 各パッケージの詳細
 
