@@ -30,6 +30,66 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// purchaserBaseTime は、購入者ユーザーの作成・更新日時の基準です。
+var purchaserBaseTime = time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
+
+// activePurchaser は、在籍している購入者のユーザーエンティティを生成するテストヘルパーです。
+func activePurchaser(t *testing.T, id uuid.UUID) *domainuser.User {
+	t.Helper()
+	u, err := domainuser.New(id, domainuser.Attributes{
+		FirstName:    "John",
+		LastName:     "Doe",
+		Email:        "john.doe@example.com",
+		Phone:        "1234567890",
+		PrefectureID: uuidtestkit.NewTestFromSalt(t, "purchaser_prefecture"),
+		City:         "Shibuya",
+		Street:       "1-2-3",
+		PostalCode:   "150-0001",
+		CreatedAt:    purchaserBaseTime,
+		UpdatedAt:    purchaserBaseTime,
+	})
+	require.NoError(t, err)
+	return u
+}
+
+// withdrawnPurchaser は、退会済みの購入者のユーザーエンティティを生成するテストヘルパーです。
+func withdrawnPurchaser(t *testing.T, id uuid.UUID) *domainuser.User {
+	t.Helper()
+	u := activePurchaser(t, id)
+	require.NoError(t, u.MarkAsDeleted(purchaserBaseTime.Add(time.Hour)))
+	return u
+}
+
+// rereadPurchase は、repo.FindByID が返す再構築済みの購入を生成するテストヘルパーです。
+func rereadPurchase(t *testing.T) *domainpurchase.Purchase {
+	t.Helper()
+	details := []domainpurchase.PurchaseDetail{
+		domainpurchase.NewPurchaseDetail(uuidtestkit.NewTestFromSalt(t, "reread_detail"), domainpurchase.PurchaseDetailAttributes{
+			ProductID: uuidtestkit.NewTestFromSalt(t, "reread_product"),
+			Quantity:  2,
+			UnitPrice: mustPrice(t, "800"),
+		}),
+	}
+	p, err := domainpurchase.Reconstruct(uuidtestkit.NewTestFromSalt(t, "reread_id"), domainpurchase.Attributes{
+		Code:           "reread-code",
+		UserID:         uuidtestkit.NewTestFromSalt(t, "reread_user"),
+		StatusID:       uuidtestkit.NewTestFromSalt(t, "reread_status"),
+		StatusCode:     domainpurchase.StatusUnprocessed.Code(),
+		SubtotalAmount: 160000,
+		TaxAmount:      16000,
+		ShippingFee:    500,
+		TotalAmount:    176500,
+		Details:        details,
+		OrderedAt:      time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
+		PaidAt:         nil,
+		CanceledAt:     nil,
+		ShippedAt:      nil,
+		DeliveredAt:    nil,
+	})
+	require.NoError(t, err)
+	return p
+}
+
 func Test_usecase_CreatePurchase(t *testing.T) {
 	t.Parallel()
 
@@ -669,7 +729,6 @@ func Test_usecase_createPurchaseInTx(t *testing.T) {
 }
 
 // assertPayloadOrderedAt は、outbox payload の注文日時が期待どおりであることを確かめます。
-// 生成直後の集約から組まれていればゼロ値になるため、これが読み直し後であることの証拠になります。
 func assertPayloadOrderedAt(t *testing.T, payload []byte, want time.Time) {
 	t.Helper()
 

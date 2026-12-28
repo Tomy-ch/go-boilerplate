@@ -12,7 +12,6 @@ import (
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	"go-boilerplate/internal/usecase/outbox"
 	"go-boilerplate/internal/usecase/purchase/event"
-	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -46,15 +45,6 @@ type PurchaseView struct {
 	TotalAmount    int
 	Details        []PurchaseDetailView
 	OrderedAt      time.Time
-}
-
-// AppliedCouponView は、購入に適用したクーポンのユースケース出力 DTO です。
-type AppliedCouponView struct {
-	ID            uuid.UUID
-	DiscountKind  string
-	DiscountValue decimal.Decimal
-	ScopeKind     string
-	ScopeTargetID *uuid.UUID
 }
 
 // purchaseDraft は、購入作成のトランザクションへ持ち込む採番済みの入力です。

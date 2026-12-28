@@ -40,7 +40,7 @@ func (u *usecase) ShipPurchase(
 	if authn == nil {
 		return ShipPurchaseView{}, apperror.ErrUnauthenticated
 	}
-	// 管理者専用・所有者不問の根拠は ShipPurchase の doc コメントを参照。
+	// 管理者専用・所有者不問の根拠は docs/spec/usecase/purchase.md § PATCH 発送 を参照。
 	if err := u.authorizer.Authorize(
 		ctx, authn, authz.ActionPurchaseShip, authz.NewResource("purchase", nil),
 	); err != nil {

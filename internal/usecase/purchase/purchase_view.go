@@ -13,6 +13,15 @@ type PurchaseDetailView struct {
 	UnitPrice decimal.Decimal
 }
 
+// AppliedCouponView は、購入に適用したクーポンのユースケース出力 DTO です。
+type AppliedCouponView struct {
+	ID            uuid.UUID
+	DiscountKind  string
+	DiscountValue decimal.Decimal
+	ScopeKind     string
+	ScopeTargetID *uuid.UUID
+}
+
 func toPurchaseDetailViews(details []purchase.PurchaseDetail) []PurchaseDetailView {
 	views := make([]PurchaseDetailView, len(details))
 	for i, d := range details {
