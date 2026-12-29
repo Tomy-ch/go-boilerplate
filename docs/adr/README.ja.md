@@ -85,7 +85,7 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0038](0038-two-scale-quantity-model.ja.md) | 量を 2 つのスケールで保持する — 精度は正確な十進、決済は最小単位の整数 | accepted |
 | [0039](0039-domain-lexicon.ja.md) | 集約横断の値オブジェクトはキュレートされたドメイン語彙集に置く | accepted |
 | [0040](0040-uber-fx-di.ja.md) | 依存性注入とライフサイクル管理に Uber Fx を採用する | accepted |
-| [0041](0041-fx-neutral-di-abstraction.ja.md) | ニュートラルな DI 抽象（Registrar / Shutdowner）の背後に fx を封じ込める | accepted |
+| [0041](0041-fx-neutral-di-abstraction.ja.md) | ニュートラルな DI 抽象（Registrar）の背後に fx を封じ込める | accepted |
 | [0042](0042-env-gated-wiring.ja.md) | DI を通じて環境ごとに実装を切り替える（環境ゲート結線） | accepted |
 | [0043](0043-subsystem-typed-config-loaders.ja.md) | サブシステムスコープの envPrefix 型付き設定ローダー | accepted |
 | [0044](0044-config-default-vs-required-governance.ja.md) | ガバナンス: コードデフォルト（不変）対ファイル必須（可変） | accepted |

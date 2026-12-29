@@ -96,7 +96,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0038](0038-two-scale-quantity-model.md) | Hold a quantity in two scales — exact decimal for precision, integer minor unit for settlement | accepted |
 | [0039](0039-domain-lexicon.md) | Cross-aggregate value objects live in a curated domain lexicon (`internal/domain/lexicon`) | accepted |
 | [0040](0040-uber-fx-di.md) | Adopt Uber Fx for dependency injection and lifecycle | accepted |
-| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar / Shutdowner) | accepted |
+| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar) | accepted |
 | [0042](0042-env-gated-wiring.md) | Swap implementations per environment via DI (env-gated wiring) | accepted |
 | [0043](0043-subsystem-typed-config-loaders.md) | Subsystem-scoped envPrefix typed config loaders | accepted |
 | [0044](0044-config-default-vs-required-governance.md) | Governance: default-in-code (immutable) vs required-in-file (variable) | accepted |

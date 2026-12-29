@@ -318,8 +318,6 @@ di:
     dst: docs/portal/guides/di-server-hook.md
   - src: internal/di/lifecycle/README.md
     dst: docs/portal/guides/di-lifecycle.md
-  - src: internal/di/shutdowner/README.md
-    dst: docs/portal/guides/di-shutdowner.md
 # doc-pair:begin
   # Japanese
   - src: internal/di/README.ja.md
@@ -338,8 +336,6 @@ di:
     dst: docs/portal/guides/ja/di-server-hook.ja.md
   - src: internal/di/lifecycle/README.ja.md
     dst: docs/portal/guides/ja/di-lifecycle.ja.md
-  - src: internal/di/shutdowner/README.ja.md
-    dst: docs/portal/guides/ja/di-shutdowner.ja.md
 # doc-pair:end
 
 context-helper:
