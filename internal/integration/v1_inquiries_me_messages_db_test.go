@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -96,6 +97,21 @@ type postingTrace struct {
 	emits, completes atomic.Int32
 	failEmitAt       atomic.Int32
 	failComplete     atomic.Bool
+	hold             atomic.Pointer[heldPost]
+}
+
+// heldPost は、先の投稿の COMMIT の前に、後の投稿がそのロックを待つことを確かめるための通知です。
+type heldPost struct {
+	saved     chan struct{}
+	saveOnce  sync.Once
+	waiterPID chan int
+	waiterEnd chan struct{}
+}
+
+type postResult struct {
+	status int
+	body   string
+	err    error
 }
 
 type postedRows struct {
@@ -184,6 +200,11 @@ func (r *postingTrace) newStore(
 				return false, err
 			}
 			r.addAttempt(id)
+			if h := r.hold.Load(); h != nil && h.isSaved() {
+				if err := rdbtestkit.SendBackendPID(driver.WithQueryName(ctx, testQueryPrefix+"pid"), db, h.waiterPID); err != nil {
+					return false, err
+				}
+			}
 			return inner.Claim(ctx, p)
 		},
 	)
@@ -194,10 +215,29 @@ func (r *postingTrace) newStore(
 			if r.failComplete.Load() {
 				return xerrors.New(injectedFault)
 			}
-			return inner.Complete(ctx, p)
+			if err := inner.Complete(ctx, p); err != nil {
+				return err
+			}
+			h := r.hold.Load()
+			if h == nil {
+				return nil
+			}
+			h.saveOnce.Do(func() { close(h.saved) })
+			return rdbtestkit.WaitUntilBlocked(
+				driver.WithQueryName(ctx, testQueryPrefix+"wait_until_blocked"), db, h.waiterPID, h.waiterEnd,
+			)
 		},
 	)
 	return m
+}
+
+func (h *heldPost) isSaved() bool {
+	select {
+	case <-h.saved:
+		return true
+	default:
+		return false
+	}
 }
 
 func newPostingEnv(t *testing.T) *postingEnv {
@@ -250,6 +290,44 @@ func (e *postingEnv) post(t *testing.T) (int, string) {
 	raw, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
 	return res.StatusCode, string(raw)
+}
+
+// postOverlapping は、同じキーで重ねた、先の投稿と後の投稿の結果を、その順に返します。
+func (e *postingEnv) postOverlapping(t *testing.T) (postResult, postResult) {
+	t.Helper()
+	h := &heldPost{saved: make(chan struct{}), waiterPID: make(chan int, 1), waiterEnd: make(chan struct{})}
+	e.trace.hold.Store(h)
+	defer e.trace.hold.Store(nil)
+
+	body, err := json.Marshal(map[string]string{"body": e.body})
+	require.NoError(t, err)
+	first := make(chan postResult, 1)
+	go func() { first <- e.send(t.Context(), body) }()
+	select {
+	case <-h.saved:
+	case res := <-first:
+		require.FailNow(t, "結果を保存する前に、先の投稿が終わった", "%+v", res)
+	}
+	second := e.send(t.Context(), body)
+	close(h.waiterEnd)
+	return <-first, second
+}
+
+// send は、別の goroutine からも呼べるように、失敗をエラーで返します。
+func (e *postingEnv) send(ctx context.Context, body []byte) postResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.server.baseURL+meInquiryMessagesPath, bytes.NewReader(body))
+	if err != nil {
+		return postResult{err: err}
+	}
+	req.Header = e.headers.Clone()
+	req.Header.Set("Content-Type", "application/json")
+	res, err := e.server.client.Do(req)
+	if err != nil {
+		return postResult{err: err}
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	return postResult{status: res.StatusCode, body: string(raw), err: err}
 }
 
 func (e *postingEnv) queryRow(t *testing.T, dest []any, sql string, args ...any) {
@@ -547,6 +625,25 @@ func TestV1InquiriesMeMessagesDB_Integration(t *testing.T) {
 			assert.Equal(t, before, env.snapshot(t))
 			assert.Equal(t, int32(2), env.trace.emits.Load())
 			env.requireAttempts(t, "committed", "committed")
+			env.assertNoSecrets(t)
+		})
+
+		t.Run("同じキーの投稿が重なると、後の投稿は先の確定を待って同じ201を返し、行は1回分だけになる", func(t *testing.T) {
+			t.Parallel()
+			env := newPostingEnv(t)
+
+			first, second := env.postOverlapping(t)
+
+			require.NoError(t, first.err)
+			require.NoError(t, second.err)
+			require.Equal(t, http.StatusCreated, first.status, first.body)
+			require.Equal(t, http.StatusCreated, second.status, second.body)
+			assert.JSONEq(t, first.body, second.body)
+			env.assertPosted(t, first.body, 1, 1)
+			env.requireAttempts(t, "committed", "committed")
+			env.assertWrittenBy(t, env.trace.attemptIDs()[0])
+			assert.Equal(t, int32(2), env.trace.emits.Load())
+			assert.Equal(t, int32(1), env.trace.completes.Load())
 			env.assertNoSecrets(t)
 		})
 
