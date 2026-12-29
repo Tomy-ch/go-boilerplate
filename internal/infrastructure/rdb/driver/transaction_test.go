@@ -929,7 +929,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("ログの文は決まった項目だけになり、再送出する値は変わらない", func(t *testing.T) {
+		t.Run("ログの文は panic の値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
@@ -942,7 +942,8 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			failed := r.logged()
 			require.Len(t, failed, 1)
-			requireFixedText(t, failed[0], "panic")
+			require.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
+			assert.Equal(t, "panic: *pgconn.PgError", failed[0][logging.PanicKey])
 			r.requireConnReturned(t)
 		})
 
@@ -1353,45 +1354,6 @@ func Test_txManager_rollback(t *testing.T) {
 			ctxMap := entries[0].ContextMap()
 			assert.Contains(t, ctxMap, string(logging.ErrorKey))
 			assert.Equal(t, "commit", ctxMap["phase"])
-		})
-	})
-}
-
-func Test_panicField(t *testing.T) {
-	t.Parallel()
-
-	logged := func(t *testing.T, p any) map[string]any {
-		t.Helper()
-
-		logger, observed := logging.NewObservedTestLogger(t)
-		logger.Error(context.Background(), "panicked", panicField(p))
-		require.Len(t, observed.All(), 1)
-		return observed.All()[0].ContextMap()
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("エラーの文は、決まった項目だけになる", func(t *testing.T) {
-			t.Parallel()
-			requireFixedText(t, logged(t, newDetailedPgError()), "panic")
-		})
-
-		t.Run("実行時エラーの文は変えない", func(t *testing.T) {
-			t.Parallel()
-
-			var p any
-			func(divisor int) {
-				defer func() { p = recover() }()
-				_ = 1 / divisor
-			}(0)
-
-			assert.Equal(t, "runtime error: integer divide by zero", logged(t, p)["panic"])
-		})
-
-		t.Run("エラーでない値は変えない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "boom", logged(t, "boom")["panic"])
 		})
 	})
 }

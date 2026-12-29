@@ -3,13 +3,13 @@ package driver
 import (
 	"context"
 	"database/sql"
-	"runtime"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/backoff"
@@ -154,7 +154,7 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 			return
 		}
 		if p := recover(); p != nil {
-			t.rollback(txCtx, cancelTx, sqlTx, panicField(p))
+			t.rollback(txCtx, cancelTx, sqlTx, logging.String(logging.PanicKey, observability.PanicText(p)))
 			panic(p)
 		}
 		// fn が runtime.Goexit（testify の FailNow 等）で中断した場合の後始末。
@@ -242,17 +242,6 @@ func (t *txManager) rollback(
 			txCtx, "Failed to rollback transaction", logFields...,
 		)
 	}
-}
-
-// panicField は、panic の値のログの項目を作ります。値がエラーなら、実行時エラーを除き、文を pgerror.SafeError の文に替えます。
-func panicField(p any) *logging.Field {
-	if _, ok := p.(runtime.Error); ok {
-		return logging.Any("panic", p)
-	}
-	if err, ok := p.(error); ok {
-		return logging.Any("panic", pgerror.SafeError(err))
-	}
-	return logging.Any("panic", p)
 }
 
 func withTx(ctx context.Context, tx *sql.Tx) context.Context {
