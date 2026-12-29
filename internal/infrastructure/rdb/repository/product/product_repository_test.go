@@ -878,7 +878,8 @@ func Test_repository_CountPublished(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				var required int
-				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_required_masters"), testDB).Raw(requiredMastersSQL).Scan(&required).Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_required_masters"), testDB).
+					Raw(requiredMastersSQL).Scan(&required).Error)
 				assert.Equal(t, 2, required)
 			})
 		})

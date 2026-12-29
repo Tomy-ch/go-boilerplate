@@ -38,28 +38,6 @@ const (
 	purgeCascaded
 )
 
-// purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
-var purgeCutoff = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-// purgeHandlings は、物理削除が消す行を参照する外部キーと、その扱いです。扱いが purgeDeleted なら
-// PurgeByIDs が、purgeExcluded なら PurgeUsecase が、実際にそうしていることを確かめてから足します。
-var purgeHandlings = map[purgeForeignKeyID]purgeHandling{
-	{"campaign_claims", "campaign_claims_coupon_id_foreign"}:           purgeDeleted,
-	{"campaign_claims", "campaign_claims_user_id_foreign"}:             purgeDeleted,
-	{"cart_items", "cart_items_cart_id_foreign"}:                       purgeCascaded,
-	{"carts", "carts_user_id_foreign"}:                                 purgeDeleted,
-	{"coupons", "coupons_user_id_foreign"}:                             purgeDeleted,
-	{"inquiries", "inquiries_user_id_foreign"}:                         purgeExcluded,
-	{"inquiry_messages", "inquiry_messages_author_subject_id_foreign"}: purgeExcluded,
-	{"purchases", "purchases_coupon_id_foreign"}:                       purgeExcluded,
-	{"purchases", "purchases_user_id_foreign"}:                         purgeExcluded,
-	{"user_identities", "user_identities_user_id_foreign"}:             purgeDeleted,
-	{"user_roles", "user_roles_user_id_foreign"}:                       purgeDeleted,
-}
-
-// purgeHandling は、参照する側の行を物理削除がどう扱うかです。
-type purgeHandling int
-
 const (
 	listForeignKeysSQL = `SELECT conrelid::regclass::text AS child, conname::text AS name, confrelid::regclass::text AS parent,
 		confdeltype = 'c' AS cascades FROM pg_constraint WHERE contype = 'f' ORDER BY 1, 2`
@@ -88,6 +66,28 @@ const (
 		INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1 RETURNING 1
 	) SELECT count(*) FROM inserted`
 )
+
+// purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
+var purgeCutoff = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// purgeHandlings は、物理削除が消す行を参照する外部キーと、その扱いです。扱いが purgeDeleted なら
+// PurgeByIDs が、purgeExcluded なら PurgeUsecase が、実際にそうしていることを確かめてから足します。
+var purgeHandlings = map[purgeForeignKeyID]purgeHandling{
+	{"campaign_claims", "campaign_claims_coupon_id_foreign"}:           purgeDeleted,
+	{"campaign_claims", "campaign_claims_user_id_foreign"}:             purgeDeleted,
+	{"cart_items", "cart_items_cart_id_foreign"}:                       purgeCascaded,
+	{"carts", "carts_user_id_foreign"}:                                 purgeDeleted,
+	{"coupons", "coupons_user_id_foreign"}:                             purgeDeleted,
+	{"inquiries", "inquiries_user_id_foreign"}:                         purgeExcluded,
+	{"inquiry_messages", "inquiry_messages_author_subject_id_foreign"}: purgeExcluded,
+	{"purchases", "purchases_coupon_id_foreign"}:                       purgeExcluded,
+	{"purchases", "purchases_user_id_foreign"}:                         purgeExcluded,
+	{"user_identities", "user_identities_user_id_foreign"}:             purgeDeleted,
+	{"user_roles", "user_roles_user_id_foreign"}:                       purgeDeleted,
+}
+
+// purgeHandling は、参照する側の行を物理削除がどう扱うかです。
+type purgeHandling int
 
 // purgeForeignKeyID は、外部キーを持つ表と制約の名前です。制約の名前は、表ごとにしか一意ではありません。
 type purgeForeignKeyID struct {
@@ -441,7 +441,7 @@ func listForeignKeys(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	keys := make([]purgeForeignKey, len(rows))
 	for i, r := range rows {
 		keys[i] = purgeForeignKey{
-			purgeForeignKeyID: purgeForeignKeyID{Child: r.Child, Name: r.Name}, Parent: r.Parent, Cascades: r.Cascades,
+			Child: r.Child, Name: r.Name, Parent: r.Parent, Cascades: r.Cascades,
 		}
 	}
 	return keys

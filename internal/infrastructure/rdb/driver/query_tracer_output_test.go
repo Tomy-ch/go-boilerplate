@@ -239,7 +239,6 @@ func TestQueryTracerOutput(t *testing.T) {
 				"1.6 begin", "1.7 SELECT generate_series(1, 2)", "1.8 rollback",
 			}, logged)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {

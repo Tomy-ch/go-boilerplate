@@ -98,6 +98,9 @@ type expiringContext struct{ done chan struct{} }
 // endedContext は、終わったのに AfterFunc へまだ伝わっていない時点の要求の ctx です。
 type endedContext struct{}
 
+// closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
+type closedConnError struct{}
+
 func (endedContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 func (endedContext) Done() <-chan struct{}       { return nil }
 func (endedContext) Err() error                  { return context.DeadlineExceeded }
@@ -310,9 +313,6 @@ func requirePgCode(t *testing.T, err error, code string) {
 	require.ErrorAs(t, err, &pgErr)
 	assert.Equal(t, code, pgErr.Code)
 }
-
-// closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
-type closedConnError struct{}
 
 func (closedConnError) Error() string     { return pgconn.ErrConnClosed.Error() }
 func (closedConnError) Unwrap() error     { return pgconn.ErrConnClosed }
