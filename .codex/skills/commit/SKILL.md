@@ -40,7 +40,7 @@ For `--dry-run`, provide the proposal only.
 For each approved group:
 
 1. Stage only the listed paths. Never use `git add .`, `git add -A`, or `git commit -a`.
-2. Commit with `git commit --no-verify` and a Japanese message headed `<Prefix>: <title>`. Include the required `Co-Authored-By` footer for Codex. If the change applies a documented review finding, add its `Refs:` footer.
+2. Commit with `git commit --no-verify` and a Japanese message headed `<Prefix>: <title>`. If the change applies a documented review finding, add its `Refs:` footer. Follow the [Codex attribution format](https://github.com/openai/codex/blob/main/codex-rs/ext/git-attribution/src/world_state.rs): leave one blank line before the footer block, preserve other trailers, and end the message with `Co-authored-by: Codex <noreply@openai.com>` exactly once.
 3. Do not amend, force-push, disable signing, or use destructive reset commands.
 
 Before running `git add` for each group, record the current HEAD as `GROUP_HEAD` and record the staged paths, modes, and object IDs with `git diff --cached --raw --no-abbrev`. If either `git add` or `git commit` fails, pause the group and follow [Inspect a failure](#inspect-a-failure).
