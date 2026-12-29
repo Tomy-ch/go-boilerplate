@@ -34,6 +34,14 @@ const heldCartDeadline = 30 * time.Second
 // errRollbackRaceTx は、ロックを取れた後続役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
+// deleteExpiredRace は、期限の延長と競合させた DeleteExpired の結果です。
+type deleteExpiredRace struct {
+	extended       *domaincart.Cart
+	deleted        int
+	remaining      domaincart.Carts
+	remainingItems int64
+}
+
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 	t.Helper()
 	return driver.NewTransactionManager(
@@ -241,14 +249,6 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 	stored, err := repo.FindByOwnerID(ctx, ownerID)
 	require.NoError(t, err)
 	assert.True(t, extended.Equal(stored.ExpiresAt()))
-}
-
-// deleteExpiredRace は、期限の延長と競合させた DeleteExpired の結果です。
-type deleteExpiredRace struct {
-	extended       *domaincart.Cart
-	deleted        int
-	remaining      domaincart.Carts
-	remainingItems int64
 }
 
 // raceDeleteExpiredWithExtension は、明細を 1 つ持つ会員のカートの期限を、DeleteExpired の基準の時刻

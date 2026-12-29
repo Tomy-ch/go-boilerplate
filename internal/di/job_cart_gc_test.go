@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/cli/stopgrace"
 	config "go-boilerplate/internal/config"
 	domaincart "go-boilerplate/internal/domain/cart"
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/repository/cart"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -37,35 +37,12 @@ func TestNewJobCore_RunsCartGC(t *testing.T) {
 	repo := cart.New(reader, observability.NewNoopTracerFactory(t))
 
 	now := time.Now()
-	create := func(salt string, c *domaincart.Cart, err error) uuid.UUID {
-		require.NoError(t, err)
-		require.NoError(t, c.SetItem(domaincart.SetItemAttributes{
-			ItemID:    uuidtestkit.NewTestFromSalt(t, salt+"_item"),
-			ProductID: uuidtestkit.NewTestFromSalt(t, salt+"_product"),
-			Quantity:  1,
-		}, now))
-		require.NoError(t, repo.Create(ctx, c))
-		return c.ID()
-	}
-	owner := func(salt string, expiresAt time.Time) uuid.UUID {
-		userID := uuidtestkit.NewTestFromSalt(t, salt+"_user")
-		c, err := domaincart.NewForOwner(
-			uuidtestkit.NewTestFromSalt(t, salt), domaincart.Attributes{OwnerID: &userID, ExpiresAt: expiresAt},
-		)
-		return create(salt, c, err)
-	}
-	guest := func(salt, rawToken string, expiresAt time.Time) uuid.UUID {
-		token, err := domaincart.NewSessionToken(rawToken)
-		require.NoError(t, err)
-		c, err := domaincart.NewForGuest(uuidtestkit.NewTestFromSalt(t, salt), token, expiresAt)
-		return create(salt, c, err)
-	}
-	owner("cart_gc_owner_expired", now.Add(-time.Hour))
-	guest("cart_gc_guest_expired", strings.Repeat("e", 43), now.Add(-time.Hour))
-	alive := []uuid.UUID{
-		owner("cart_gc_owner_alive", now.Add(time.Hour)),
-		guest("cart_gc_guest_alive", strings.Repeat("a", 43), now.Add(time.Hour)),
-	}
+	ownerExpired, ownerAlive := uuidtestkit.NewTestFromSalt(t, "owner_expired"), uuidtestkit.NewTestFromSalt(t, "owner_alive")
+	guestExpired, guestAlive := newSessionTokenForGC(t, "e"), newSessionTokenForGC(t, "a")
+	createOwnerCartForGC(t, repo, ownerExpired, now.Add(-time.Hour))
+	createOwnerCartForGC(t, repo, ownerAlive, now.Add(time.Hour))
+	createGuestCartForGC(t, repo, guestExpired, now.Add(-time.Hour))
+	createGuestCartForGC(t, repo, guestAlive, now.Add(time.Hour))
 
 	var deletes atomic.Int32
 	isolated := schema.Open(t, logging.NewTestLogger(t), func(r testkit.StatementRecord) {
@@ -105,11 +82,67 @@ func TestNewJobCore_RunsCartGC(t *testing.T) {
 	require.NoError(t, jobErr)
 
 	assert.Equal(t, int32(3), deletes.Load())
-	q := query.Use(driver.Gorm(ctx, reader))
-	var carts, itemCarts []uuid.UUID
-	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cart_gc_test.list_carts")).Pluck(q.Cart.ID, &carts))
-	require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_gc_test.list_cart_items")).
-		Pluck(q.CartItem.CartID, &itemCarts))
-	assert.ElementsMatch(t, alive, carts)
-	assert.ElementsMatch(t, alive, itemCarts)
+	requireOwnerCartForGC(t, repo, ownerExpired, false)
+	requireOwnerCartForGC(t, repo, ownerAlive, true)
+	requireGuestCartForGC(t, repo, guestExpired, false)
+	requireGuestCartForGC(t, repo, guestAlive, true)
+}
+
+func newSessionTokenForGC(t *testing.T, char string) domaincart.SessionToken {
+	t.Helper()
+	token, err := domaincart.NewSessionToken(strings.Repeat(char, 43))
+	require.NoError(t, err)
+	return token
+}
+
+func requireOwnerCartForGC(t *testing.T, repo domaincart.Repository, ownerID uuid.UUID, remains bool) {
+	t.Helper()
+	c, err := repo.FindByOwnerID(t.Context(), ownerID)
+	requireCartForGC(t, c, err, remains)
+}
+
+func requireGuestCartForGC(t *testing.T, repo domaincart.Repository, token domaincart.SessionToken, remains bool) {
+	t.Helper()
+	c, err := repo.FindBySessionToken(t.Context(), token)
+	requireCartForGC(t, c, err, remains)
+}
+
+func requireCartForGC(t *testing.T, c *domaincart.Cart, err error, remains bool) {
+	t.Helper()
+	if !remains {
+		require.ErrorIs(t, err, apperror.ErrNotFound)
+		return
+	}
+	require.NoError(t, err)
+	assert.Len(t, c.Items(), 1)
+}
+
+func createOwnerCartForGC(t *testing.T, repo domaincart.Repository, ownerID uuid.UUID, expiresAt time.Time) {
+	t.Helper()
+	id, err := uuid.New()
+	require.NoError(t, err)
+	c, err := domaincart.NewForOwner(id, domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: expiresAt})
+	require.NoError(t, err)
+	createCartWithItemForGC(t, repo, c)
+}
+
+func createGuestCartForGC(t *testing.T, repo domaincart.Repository, token domaincart.SessionToken, expiresAt time.Time) {
+	t.Helper()
+	id, err := uuid.New()
+	require.NoError(t, err)
+	c, err := domaincart.NewForGuest(id, token, expiresAt)
+	require.NoError(t, err)
+	createCartWithItemForGC(t, repo, c)
+}
+
+func createCartWithItemForGC(t *testing.T, repo domaincart.Repository, c *domaincart.Cart) {
+	t.Helper()
+	itemID, err := uuid.New()
+	require.NoError(t, err)
+	productID, err := uuid.New()
+	require.NoError(t, err)
+	require.NoError(t, c.SetItem(
+		domaincart.SetItemAttributes{ItemID: itemID, ProductID: productID, Quantity: 1}, time.Now(),
+	))
+	require.NoError(t, repo.Create(t.Context(), c))
 }

@@ -334,7 +334,8 @@ func Test_collect(t *testing.T) {
 			t.Parallel()
 
 			root := removedTree(t)
-			writeFile(t, root, "internal/names.go", "usercount\nuserpurge\nproductimagegc\ncartgc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
+			writeFile(t, root, "internal/names.go",
+				"usercount\nuserpurge\nproductimagegc\ncartgc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
 
 			got, err := collect(t.Context(), root, output)
 
