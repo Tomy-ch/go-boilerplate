@@ -30,13 +30,6 @@ func outerRow(sub string) string {
 		".Where(o.EventType.EqCol(outer.EventType)).Limit(1), first)).Select(first.EventType).Scan(&rows)"
 }
 
-func selects(body, want string) func(*testing.T) {
-	return func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, want, productRules(t, partOfID+partCaller+"o := q.Outbox.As(\"o\")\n_, _ = "+body+"\n}\n"))
-	}
-}
-
 func Test_checker_lateral(t *testing.T) {
 	t.Parallel()
 
