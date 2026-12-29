@@ -12,6 +12,7 @@ import (
 	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
 	mock_user "go-boilerplate/internal/domain/user/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/auth"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
@@ -117,6 +118,15 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, expected, actual)
 		})
 	})
+}
+
+func newTestAuthn(t *testing.T) *auth.Authn {
+	t.Helper()
+	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
+	require.NoError(t, err)
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
 }
 
 // newRedemptionCoupon は、引き換えのテストで使う未使用のクーポンを組み立てます。

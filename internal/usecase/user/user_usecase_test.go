@@ -562,8 +562,8 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			}
 
 			actual, err := uc.ListUsersWithTotal(ctx, authn, nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -862,8 +862,8 @@ func Test_usecase_ListUsersFeed(t *testing.T) {
 			}
 
 			actual, err := uc.ListUsersFeed(ctx, authn, cursor)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }

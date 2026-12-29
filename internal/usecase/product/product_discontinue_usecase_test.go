@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/internal/usecase/product/query"
 	mock_query "go-boilerplate/internal/usecase/product/query/mock"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -216,14 +217,17 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 		t.Run("認可に失敗した場合、時刻も取得せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newDiscontinueTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
-				Return(authz.ErrForbidden)
+				Authorize(gomock.Any(), authn, authz.ActionProductDiscontinue, authz.NewResource("product", nil)).
+				Return(denied)
 
-			_, err := u.DiscontinueProduct(t.Context(), &auth.Authn{}, newUpdateTarget(t, 1).ID(), params)
+			actual, err := u.DiscontinueProduct(t.Context(), authn, newUpdateTarget(t, 1).ID(), params)
 
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("商品行のロックに失敗した場合、後続を呼ばずエラーを伝播する", func(t *testing.T) {
@@ -387,15 +391,18 @@ func Test_usecase_GetDiscontinueImpact(t *testing.T) {
 		t.Run("認可が拒否された場合、商品を引かずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newDiscontinueTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
-				Return(authz.ErrForbidden)
+				Authorize(gomock.Any(), authn, authz.ActionProductDiscontinue, authz.NewResource("product", nil)).
+				Return(denied)
 			// 商品も見積もりも引かないことを、EXPECT を置かないことで表す。
 
-			_, err := u.GetDiscontinueImpact(t.Context(), &auth.Authn{}, newUpdateTarget(t, 1).ID())
+			actual, err := u.GetDiscontinueImpact(t.Context(), authn, newUpdateTarget(t, 1).ID())
 
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("見積もりの取得に失敗した場合、エラーをそのまま伝播する", func(t *testing.T) {
