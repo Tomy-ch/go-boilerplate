@@ -98,7 +98,7 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 			if err := r.createUser(txCtx, r.second); err != nil {
 				return err
 			}
-			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, r.db), secondPID); err != nil {
+			if err := testkit.SendBackendPID(txCtx, r.db, secondPID); err != nil {
 				return err
 			}
 			return r.registrar.Register(txCtx, r.second, r.issuer, r.subject)
@@ -113,7 +113,7 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 			return err
 		}
 		signalRegistered()
-		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, r.db), secondPID, secondEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, r.db, secondPID, secondEnd); err != nil {
 			return err
 		}
 		return outcome

@@ -174,7 +174,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 		defer close(secondDone)
 		<-lockHeld
 		secondErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); pidErr != nil {
+			if pidErr := testkit.SendBackendPID(txCtx, testDB, secondPID); pidErr != nil {
 				return pidErr
 			}
 			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
@@ -196,7 +196,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 			}
 			signalLockHeld()
 
-			if waitErr := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondDone); waitErr != nil {
+			if waitErr := testkit.WaitUntilBlocked(txCtx, testDB, secondPID, secondDone); waitErr != nil {
 				return waitErr
 			}
 
@@ -261,7 +261,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		defer close(waiterEnd)
 		<-lockHeld
 		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); pidErr != nil {
+			if pidErr := testkit.SendBackendPID(txCtx, testDB, waiterPID); pidErr != nil {
 				return pidErr
 			}
 
@@ -290,7 +290,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 			}
 			signalLockHeld()
 
-			return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd)
+			return testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd)
 		})
 	}()
 
@@ -365,7 +365,7 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 				defer close(secondEnd)
 				<-updated
 				secondErr = txManager.Do(ctx, func(txCtx context.Context) error {
-					if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); err != nil {
+					if err := testkit.SendBackendPID(txCtx, testDB, secondPID); err != nil {
 						return err
 					}
 					_, updateErr = repo.Update(txCtx, second)
@@ -384,7 +384,7 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 					return err
 				}
 				signalUpdated()
-				return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondEnd)
+				return testkit.WaitUntilBlocked(txCtx, testDB, secondPID, secondEnd)
 			})
 			signalUpdated()
 			<-secondEnd
