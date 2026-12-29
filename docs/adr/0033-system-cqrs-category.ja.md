@@ -31,7 +31,7 @@ accepted
 
 ## 決定
 
-`internal/infrastructure/rdb/system_cqrs/`はシステム運用クエリ（ヘルス検証・べき等性強制・outbox配信・リアルタイム配信の連番の割り当て）のための**第4のデータアクセスカテゴリ**である。ヘルス検証はクエリを送らず、`driver`を通してデータベースへpingする。実装は`persistenceModule`内の専用`system_cqrs`サブモジュール（`internal/di/module/persistence.go`）に登録される。
+`internal/infrastructure/rdb/system_cqrs/`はシステム運用クエリ（ヘルス検証・べき等性強制・outbox配信・リアルタイム配信の連番の割り当て）のための**第4のデータアクセスカテゴリ**である。ヘルス検証は自分のクエリを持たず、`driver`を通してデータベースへpingする。実装は`persistenceModule`内の専用`system_cqrs`サブモジュール（`internal/di/module/persistence.go`）に登録される。
 
 `system_cqrs`カテゴリは[ADR-0032](0032-lightweight-cqrs.ja.md)で説明したCQRSの読み込み/書き込み分割の明示的な外側に位置する。アプリケーションのビジネスロジックではなくインフラの関心事に対応する。
 

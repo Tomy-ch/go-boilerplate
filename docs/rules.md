@@ -512,8 +512,8 @@ AI agents must follow:
 - Respect layer boundaries
 - Follow OpenAPI-first development
 - Treat SQL migrations as the contract for the schema, and a fixed SQL constant with its
-  `fixed_sql.yaml` entry as the contract for a statement the DAO cannot express, or would change in a
-  way that matters
+  `fixed_sql.yaml` entry as the contract for a statement that neither the DAO nor `daoexpr` can
+  express, or that they would change in a way that matters
 - Do not edit generated code
 
 Before generating code, AI agents must refer to the following documents.

@@ -36,7 +36,7 @@ explicit.
 
 `internal/infrastructure/rdb/system_cqrs/` is a **fourth data-access category** for system
 operational queries (health verification, idempotency enforcement, outbox delivery, realtime
-sequence allocation). Health verification sends no query: it pings the database through `driver`.
+sequence allocation). Health verification has no query of its own: it pings the database through `driver`.
 The implementations are registered under a dedicated `system_cqrs` sub-module in
 `persistenceModule` (`internal/di/module/persistence.go`).
 

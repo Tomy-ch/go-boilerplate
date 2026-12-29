@@ -395,8 +395,9 @@ Two absences are deliberate rather than pending: there is no in-application rate
 spec ([ADR-0016 (spec-driven-request-validation)](../adr/0016-spec-driven-request-validation.md)). SQL injection is handled
 structurally instead of by review — application queries send values that are known only at run time as bind
 parameters, through the generated DAO or fixed SQL constants. A condition that must match a partial
-index may hold a value in its SQL, but only through `daoexpr.EqConst` or `daoexpr.NotEqConst`: a
-constant of lowercase letters and `_`, for a column the checker lists.
+index may hold a value in its SQL, but only a constant: one written in a fixed SQL constant or in the SQL
+of a `daoexpr` function, or one passed to `daoexpr.EqConst` or `daoexpr.NotEqConst`, which accept only
+lowercase letters and `_`, for a column the checker lists.
 `make go-dao-typecheck-ci` rejects other forms where the DAO is used, and `depguard` keeps GORM
 inside `internal/infrastructure/rdb/` ([ADR-0027 (gorm-gen-dao)](../adr/0027-gorm-gen-dao.md)).
 `gosec` runs in the authoritative

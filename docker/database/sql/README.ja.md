@@ -37,7 +37,7 @@ timezone はここでは意図的に設定しません。`database` サービス
 ## ここに置かないもの
 
 - **DDL（テーブル定義、スキーマ変更）** → `database/migrations/`
-- **クエリ（データ操作）** → `internal/infrastructure/rdb/`。生成した DAO を使って Go で書き、DAO で書けないものと、DAO にすると大事な点が変わるものは固定の SQL で書く
+- **クエリ（データ操作）** → `internal/infrastructure/rdb/`。生成した DAO を使って Go で書き、DAO でも `daoexpr` でも書けないものと、それらで書くと大事な点が変わるものは固定の SQL で書く
 - **シードデータ（テスト / 開発用初期データ）** → `database/seed/`
 
 ## ルール

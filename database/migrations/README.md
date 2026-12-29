@@ -121,6 +121,6 @@ The `migration-check.yaml` workflow automatically verifies:
 ## Notes
 
 - Only place DDL (table definitions, schema changes) in this directory
-- Queries (data manipulation) belong in `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where the DAO cannot express them, or would change them in a way that matters
+- Queries (data manipulation) belong in `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where neither the DAO nor `daoexpr` can express them, or where they would change them in a way that matters
 - Seed data belongs in `database/seed/`
 - Initialization SQL (DB creation, extension setup) belongs in `docker/database/sql/`

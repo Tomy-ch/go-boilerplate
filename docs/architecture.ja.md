@@ -75,7 +75,8 @@ DAO でも `daoexpr` でも書けない文と、それらで書くと大事な�
 
 - スキーマを、実行される DDL のままレビューできる
 - 文を繰り返さずに検索条件を組み立てられる
-- DAO のクエリでは、列名の変更や Go の型の誤りがコンパイルエラーになる
+- DAO のクエリでは、列名の変更がコンパイルエラーになり、データベースの型が異なる列どうしの比較のように、
+  コンパイルを通るものは検査が拒否する
 
 根拠: [ADR-0026 (sql-schema-generated-queries)](adr/0026-sql-schema-generated-queries.ja.md)、
 [ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.ja.md)。

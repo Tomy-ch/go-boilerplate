@@ -76,7 +76,8 @@ Benefits:
 
 - The schema is reviewed as the DDL that runs
 - Search conditions are composed without repeating the statement
-- In DAO queries, a renamed column or a value of the wrong Go type fails to compile
+- In DAO queries, a renamed column fails to compile, and the checker rejects what still compiles, such as
+  comparing columns of different database types
 
 Rationale: [ADR-0026 (sql-schema-generated-queries)](adr/0026-sql-schema-generated-queries.md),
 [ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.md).

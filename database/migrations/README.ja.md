@@ -118,6 +118,6 @@ id UUID, name VARCHAR(100), code SMALLINT, sort_key SMALLINT, created_at TIMESTA
 ## 注意点
 
 - このディレクトリには DDL（テーブル定義・スキーマ変更）のみ配置する
-- クエリ（データ操作）は `internal/infrastructure/rdb/` に置く。生成した DAO を使って Go で書き、DAO で書けないものと、DAO にすると大事な点が変わるものは固定の SQL で書く
+- クエリ（データ操作）は `internal/infrastructure/rdb/` に置く。生成した DAO を使って Go で書き、DAO でも `daoexpr` でも書けないものと、それらで書くと大事な点が変わるものは固定の SQL で書く
 - シードデータは `database/seed/` に配置する
 - 初期化用 SQL（DB 作成・拡張有効化）は `docker/database/sql/` に配置する

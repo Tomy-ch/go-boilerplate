@@ -46,7 +46,7 @@ flowchart TB
 ### Notes for Database Changes
 
 - SQL migrations are the **contract for the schema**
-- A fixed SQL constant and its `fixed_sql.yaml` entry are the **contract for a statement the DAO cannot express, or would change in a way that matters**
+- A fixed SQL constant and its `fixed_sql.yaml` entry are the **contract for a statement that neither the DAO nor `daoexpr` can express, or that they would change in a way that matters**
 - The generated models and DAO **must not be edited manually**
 
 ## Business Logic Change Flow

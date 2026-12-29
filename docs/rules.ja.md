@@ -83,6 +83,8 @@ Usecase → Boundary(interface) → Infrastructure
 
 ## 生成コードルール
 
+> 根拠: [ADR-0014 (oapi-codegen-strict-server)](adr/0014-oapi-codegen-strict-server.ja.md)、[ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.ja.md)、[ADR-0028 (dao-from-migrated-database)](adr/0028-dao-from-migrated-database.ja.md)。ドリフトは [ADR-0092 (generated-artifact-drift-gate)](adr/0092-generated-artifact-drift-gate.ja.md) のゲートが検出する。
+
 一部のファイルは **自動生成されるコード** です。
 
 これらのファイルは **手動で編集してはいけません**。
@@ -469,8 +471,8 @@ AI エージェントは以下を守る必要があります。
 
 - レイヤ境界を守る
 - OpenAPI-first 開発を遵守する
-- SQL マイグレーションをスキーマの契約として扱い、固定の SQL の定数とその `fixed_sql.yaml` の項目を、DAO で書けない文と、
-  DAO にすると大事な点が変わる文の契約として扱う
+- SQL マイグレーションをスキーマの契約として扱い、固定の SQL の定数とその `fixed_sql.yaml` の項目を、DAO でも `daoexpr` でも書けない文と、
+  それらで書くと大事な点が変わる文の契約として扱う
 - 生成コードを編集しない
 
 コード生成を行う前に、AI エージェントは以下のドキュメントを参照してください。
