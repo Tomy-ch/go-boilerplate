@@ -22,12 +22,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// 既存 seed の FK 対象（products の status_id / category_id）。
-const (
-	seedStatusInStock = "093170fb-83a2-4864-a2b3-53236eaf3597"
-	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
-)
-
 // insertProductWithImage は、画像を持つ商品を挿入するヘルパーです。imagePath=nil で画像なしになります。
 // deletedAt に値を渡すと、その画像は論理削除済みとして挿入されます。
 func insertProductWithImage(

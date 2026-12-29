@@ -13,6 +13,8 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/cart/cartfixture"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -59,36 +61,6 @@ func insertDiscontinueUser(ctx context.Context, t *testing.T, db driver.Database
 		Create(row))
 }
 
-// insertDiscontinueCart は、対象商品の明細を 1 件持つカートを挿入します。owner が nil ならゲストのカートです。
-func insertDiscontinueCart(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID, owner *uuid.UUID,
-) {
-	t.Helper()
-	insertCart(ctx, t, db, cartID, owner)
-	require.NoError(t, insertCartItem(ctx, db, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID))
-}
-
-// insertCart は、明細の無い、期限の来ていないカートを挿入します。owner が nil ならゲストのカートです。
-func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, owner *uuid.UUID) {
-	t.Helper()
-	row := &model.Cart{ID: cartID, UserID: owner, ExpiresAt: time.Now().Add(24 * time.Hour)}
-	// carts は所有者を user_id か session_token のどちらか一方だけ持つ（carts_owner_exclusive）。
-	if owner == nil {
-		row.SessionToken = ptr.To("session-" + cartID.String())
-	}
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_cart")).
-		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
-		Create(row))
-}
-
-func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
-		Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
-		Create(&model.CartItem{ID: id, CartID: cartID, ProductID: productID, Quantity: 1})
-}
-
 func parseID(t *testing.T, s string) uuid.UUID {
 	t.Helper()
 	id, err := uuid.Parse(s)
@@ -120,16 +92,6 @@ func newInterleavingDB(t *testing.T, tracer *interleavingTracer) driver.Database
 	return db
 }
 
-func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.set_cart_expiry")).
-		Where(q.Cart.ID.Eq(cartID)).
-		UpdateSimple(q.Cart.ExpiresAt.Value(expiresAt))
-	require.NoError(t, err)
-	require.Equal(t, int64(1), result.RowsAffected)
-}
-
 // deleteCommittedRows は、コミット済みの検証用の行を、参照する側から順に消します。カートの明細は、カートと一緒に消えます。
 // 本体の期限が切れていても消せるよう、期限は独立に取ります。
 func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DatabaseDriver, productID, userID, cartID uuid.UUID) {
@@ -147,18 +109,6 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DatabaseDr
 		Where(q.Product.ID.Eq(productID)).
 		Delete()
 	require.NoError(t, xerrors.Join(cartErr, userErr, productErr))
-}
-
-// insertImpactProduct は、廃番対象となる商品を挿入します。
-func insertImpactProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_product")).
-		Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
-		Create(&model.Product{
-			ID: id, Name: "廃番対象-" + id.String(), Price: decimaltestkit.MustParse(t, "100"), Quantity: 10,
-			StatusID: parseID(t, seedStatusInStock), CategoryID: parseID(t, seedCategory),
-		}))
 }
 
 // insertImpactPurchase は、対象商品の明細を持つ購入を 1 件挿入します。
@@ -222,7 +172,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_untouched_product")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -238,8 +188,10 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_guest_product")
-				insertImpactProduct(ctx, t, testDB, productID)
-				insertDiscontinueCart(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "impact_guest_cart"), productID, nil)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: uuidtestkit.NewTestFromSalt(t, "impact_guest_cart"),
+				}, productID)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -255,11 +207,11 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_deleted_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_deleted_user")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, true)
-				insertDiscontinueCart(
-					ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "impact_deleted_cart"), productID, &userID,
-				)
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: uuidtestkit.NewTestFromSalt(t, "impact_deleted_cart"), UserID: &userID,
+				}, productID)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -275,11 +227,11 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_active_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_active_user")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
-				insertDiscontinueCart(
-					ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "impact_active_cart"), productID, &userID,
-				)
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: uuidtestkit.NewTestFromSalt(t, "impact_active_cart"), UserID: &userID,
+				}, productID)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -295,7 +247,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_inprogress_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_inprogress_user")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
 				insertImpactPurchase(
 					ctx, t, testDB,
@@ -316,7 +268,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_user")
 				purchaseID := uuidtestkit.NewTestFromSalt(t, "impact_twodetails_purchase")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
 				insertImpactPurchase(ctx, t, testDB, purchaseID, productID, userID, seedShippedStatusID)
 				insertImpactDetail(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "impact_twodetails_second"), purchaseID, productID)
@@ -336,7 +288,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_user")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
 				for _, statusID := range []string{seedCompletedStatusID, seedCanceledStatusID, seedDeliveredStatusID} {
 					purchaseID := uuidtestkit.NewTestFromSalt(t, "impact_terminal_"+statusID)
@@ -356,9 +308,11 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				target := uuidtestkit.NewTestFromSalt(t, "impact_target_product")
 				other := uuidtestkit.NewTestFromSalt(t, "impact_other_product")
-				insertImpactProduct(ctx, t, testDB, target)
-				insertImpactProduct(ctx, t, testDB, other)
-				insertDiscontinueCart(ctx, t, testDB, uuidtestkit.NewTestFromSalt(t, "impact_other_cart"), other, nil)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: target})
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: other})
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: uuidtestkit.NewTestFromSalt(t, "impact_other_cart"),
+				}, other)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, target, now)
 
@@ -374,10 +328,11 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_expired_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_expired_user")
 				cartID := uuidtestkit.NewTestFromSalt(t, "impact_expired_cart")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
-				insertDiscontinueCart(ctx, t, testDB, cartID, productID, &userID)
-				setCartExpiry(ctx, t, testDB, cartID, now.Add(-time.Microsecond))
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: cartID, UserID: &userID, ExpiresAt: now.Add(-time.Microsecond),
+				}, productID)
 
 				before, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 				require.NoError(t, err)
@@ -402,10 +357,11 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 				productID := uuidtestkit.NewTestFromSalt(t, "impact_edge_product")
 				userID := uuidtestkit.NewTestFromSalt(t, "impact_edge_user")
 				cartID := uuidtestkit.NewTestFromSalt(t, "impact_edge_cart")
-				insertImpactProduct(ctx, t, testDB, productID)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 				insertDiscontinueUser(ctx, t, testDB, userID, false)
-				insertDiscontinueCart(ctx, t, testDB, cartID, productID, &userID)
-				setCartExpiry(ctx, t, testDB, cartID, now)
+				cartfixture.InsertCartWithItem(ctx, t, testDB, cartfixture.Cart{
+					ID: cartID, UserID: &userID, ExpiresAt: now,
+				}, productID)
 
 				got, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
 
@@ -428,9 +384,9 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			t.Cleanup(func() {
 				deleteCommittedRows(ctx, t, testDB, productID, userID, cartID)
 			})
-			insertImpactProduct(ctx, t, testDB, productID)
+			productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{ID: productID})
 			insertDiscontinueUser(ctx, t, testDB, userID, false)
-			insertCart(ctx, t, testDB, cartID, &userID)
+			cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: cartID, UserID: &userID})
 
 			itemID := uuidtestkit.NewTestFromSalt(t, "impact_race_item")
 			added := false
@@ -438,7 +394,9 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			// 問い合わせの途中で試験を止めると、使用中の接続が返らず DB を閉じられないので、エラーは後で確かめる。
 			addItem := sync.OnceFunc(func() {
 				added = true
-				addErr = insertCartItem(ctx, testDB, itemID, cartID, productID)
+				addErr = cartfixture.CreateCartItem(ctx, testDB, cartfixture.CartItem{
+					ID: itemID, CartID: cartID, ProductID: productID, Quantity: 1, AddedAt: now.Add(time.Microsecond),
+				})
 			})
 			addItemAfterCartQuery := func(executed []string) {
 				if slices.ContainsFunc(executed, func(sql string) bool { return strings.Contains(sql, "cart_items") }) {

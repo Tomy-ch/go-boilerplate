@@ -1668,6 +1668,48 @@ func Test_store_CountBlockedStreams(t *testing.T) {
 				assert.Equal(t, int64(2), count)
 			})
 		})
+		t.Run("別のストリームに小さい ordering_sequence の未 publish の行があっても、止まったストリームを数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-count-other-alive", 1))
+				dead := insertRow(ctx, t, s, orderedEmitParams("stream-count-later-dead", 2))
+				require.NoError(t, s.MarkDead(ctx, dead.ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), count)
+			})
+		})
+		t.Run("http を指定すると、http の行だけで先頭を決めて数える", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-count-http", 1))
+				params := orderedEmitParams("stream-count-http", 2)
+				params.Channel = outboxbndry.ChannelHTTP
+				require.NoError(t, s.MarkDead(ctx, insertRow(ctx, t, s, params).ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelHTTP)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), count)
+			})
+		})
+		t.Run("直前の行が published でも、その前に pending があれば数えない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertRow(ctx, t, s, orderedEmitParams("stream-count-gap", 1))
+				published := insertRow(ctx, t, s, orderedEmitParams("stream-count-gap", 2))
+				dead := insertRow(ctx, t, s, orderedEmitParams("stream-count-gap", 3))
+				require.NoError(t, s.MarkPublished(ctx, published.ID))
+				require.NoError(t, s.MarkDead(ctx, dead.ID))
+
+				count, err := s.CountBlockedStreams(ctx, outboxbndry.ChannelRealtime)
+				require.NoError(t, err)
+				assert.Equal(t, int64(0), count)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

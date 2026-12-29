@@ -113,6 +113,13 @@ func Test_checkUnits(t *testing.T) {
 			_, err := checkUnits(fixtureUnits(t, "outside"), queryPath, []string{"dao.go"})
 			require.ErrorIs(t, err, errOutside)
 		})
+
+		t.Run("対象の外の、DAO を import しないファイルが DAO の値を使っていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkUnits(fixtureUnits(t, "implicit"), queryPath, []string{"dao.go"})
+			require.ErrorIs(t, err, errOutside)
+			require.ErrorContains(t, err, "other.go")
+		})
 	})
 }
 
@@ -129,6 +136,15 @@ func Test_usesQuery(t *testing.T) {
 				assert.True(t, usesQuery(u, f, queryPath))
 				assert.False(t, usesQuery(u, f, "no/such"))
 			}
+		})
+
+		t.Run("DAO を import しないファイルも、DAO の値を使っていれば真にする", func(t *testing.T) {
+			t.Parallel()
+			u := fixtureUnits(t, "implicit")[0]
+			require.Len(t, u.files, 2)
+			other := u.files[1]
+			require.Empty(t, other.Imports)
+			assert.True(t, usesQuery(u, other, queryPath))
 		})
 	})
 }

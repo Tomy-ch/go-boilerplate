@@ -157,12 +157,14 @@ same time, `observe` is called from several goroutines: synchronize it, and do n
 
 ```go
 func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Name() string
 func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
 ```
 
 For a test that must commit. `NewIsolatedSchema` creates a schema with empty copies of the listed `public` tables and drops
 it when the test ends, so committed rows never reach the shared tables. `Open` returns a `DatabaseDriver` with its own
-connections that see only that schema; call it again for a separate connection that checks the committed rows.
+connections that see only that schema; call it again for a separate connection that checks the committed rows. `Name` returns
+the schema's name, for a test that adds its own table or builds its connection with `driver.NewMeasuredDB`.
 
 - Constraints keep their names. Foreign keys are copied only between the listed tables, so a reference to a table outside the
   list is not checked. Triggers are not copied.

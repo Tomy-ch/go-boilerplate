@@ -2,7 +2,6 @@ package driver_test
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"slices"
@@ -25,7 +24,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/logging"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/tx"
@@ -121,14 +120,7 @@ func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loade
 	cfg := config.MockConfigForTest(t, edits...)
 	dbCfg, osCfg := config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg)
 	connCfg := config.NewDBConnectionConfig(cfg)
-	admin, err := driver.NewDB(dbCfg, osCfg, connCfg)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, admin.Close()) })
-
-	schema, err := txpoc.NewSchemaName(rand.Reader)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin, schema)) })
-	require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), admin, schema, txpoc.CoreTables))
+	schema := testkit.NewIsolatedSchema(t, "idempotency_keys", "outbox").Name()
 
 	db, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{Schema: schema, ApplicationName: schema, Tracer: tracer})
 	require.NoError(t, err)

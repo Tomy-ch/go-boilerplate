@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -401,7 +402,6 @@ func (c *tapConn) setForwarding() {
 	c.tap.forwarding++
 }
 
-// settleForwarding は、送れたデータを転送として残し、待たせていた応答の終わりを処理します。
 func (c *tapConn) settleForwarding(sent bool) {
 	c.tap.mu.Lock()
 	defer c.tap.mu.Unlock()
@@ -578,11 +578,11 @@ func (c *tapConn) start(op tapOp) {
 		return
 	}
 	switch classifySQL(op.sql) {
-	case CommandBegin, CommandCommit, CommandRollback:
+	case pgrelay.CommandBegin, pgrelay.CommandCommit, pgrelay.CommandRollback:
 		if !strings.Contains(strings.TrimRight(op.sql, "; \t\r\n"), ";") {
 			return
 		}
-	case CommandOther, CommandSavepoint, CommandExecute:
+	case pgrelay.CommandOther, pgrelay.CommandSavepoint, pgrelay.CommandExecute:
 	}
 	c.emit(tapKindSent, op, func(e *pgverify.Event) { e.BindCount = &op.binds })
 }
@@ -616,7 +616,7 @@ func (c *tapConn) finish(tag string) {
 		verb = fields[0]
 	}
 	switch {
-	case classifySQL(op.sql) == CommandSavepoint:
+	case classifySQL(op.sql) == pgrelay.CommandSavepoint:
 		c.emit(tapKindResult, op, nil)
 	case verb == "BEGIN":
 		c.tap.txSeq++

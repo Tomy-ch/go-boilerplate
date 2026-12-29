@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/types"
 	"io/fs"
 	"maps"
@@ -38,6 +39,8 @@ var (
 )
 `
 
+const bodyHead = "func f(ctx context.Context, db *gorm.DB, ids []int64, name string, t time.Time) {\nq := query.Use(db)\n"
+
 var daoPaths = []string{rdbPath + systemQuery, rdbPath + appQuery}
 
 // productOptions は、product の見本だけを、製品として調べる引数の値です。
@@ -46,14 +49,14 @@ func productOptions(t *testing.T) options {
 	o := fixtureOptions(t, "good")
 	o.all, o.rdb, o.schema = true, rdbPath, schemaPath
 	o.skip = []string{
-		rdbPath + "/dao/gen", rdbPath + "/driver", rdbPath + "/gormpoc", rdbPath + "/pgerror",
-		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside",
+		rdbPath + "/dao/gen", rdbPath + "/driver", rdbPath + "/pgerror",
+		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside", fixtureRoot + "implicit", fixtureRoot + "dao",
 	}
 	return o
 }
 
-// productRules は、source を製品のファイルとして調べ、違反の規則を返します。
-func productRules(t *testing.T, source string) string {
+// productChecker は、source を製品のファイルとして調べた checker と、source の前に置いた行の数を返します。
+func productChecker(t *testing.T, source string) (*checker, int) {
 	t.Helper()
 	columns, err := readSchema(schemaPath)
 	require.NoError(t, err)
@@ -65,6 +68,13 @@ func productRules(t *testing.T, source string) string {
 	}
 	c, err := checkUnit(snippetUnit(t, head+source), rdbPath, daoPaths, columns)
 	require.NoError(t, err)
+	return c, strings.Count(head, "\n")
+}
+
+// productRules は、source を製品のファイルとして調べ、違反の規則を返します。
+func productRules(t *testing.T, source string) string {
+	t.Helper()
+	c, _ := productChecker(t, source)
 	return strings.Join(c.rules(), ",")
 }
 
@@ -72,8 +82,29 @@ func productRules(t *testing.T, source string) string {
 func produces(body, want string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, want, productRules(t, "func f(ctx context.Context, db *gorm.DB, ids []int64, name string, t time.Time) {\n"+
-			"q := query.Use(db)\n"+body+"\n}\n"))
+		assert.Equal(t, want, productRules(t, bodyHead+body+"\n}\n"))
+	}
+}
+
+// producesAt は、q を使う文 body に残る違反が、want に並べた「body の行:規則」だけかを確かめる試験を返します。
+func producesAt(body string, want ...string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		c, head := productChecker(t, bodyHead+body+"\n}\n")
+		got := make([]string, 0, len(c.violations))
+		for _, v := range c.violations {
+			got = append(got, fmt.Sprintf("%d:%s", v.Line-head-strings.Count(bodyHead, "\n"), v.Rule))
+		}
+		assert.Equal(t, want, got)
+	}
+}
+
+func misses(body string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		c, _ := productChecker(t, bodyHead+body+"\n}\n")
+		assert.Empty(t, c.violations)
+		assert.Equal(t, 1, c.operations)
 	}
 }
 
@@ -88,6 +119,11 @@ func producesPart(body, want string) func(*testing.T) {
 // outbox は、名前を付けた ctx で始まる Outbox の操作です。
 func outbox(rest string) string {
 	return `_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).` + rest
+}
+
+func onConflictSet(values string) string {
+	return outbox("Clauses(clause.OnConflict{Columns: []clause.Column{{Name: \"id\"}}, DoUpdates: clause.Assignments(map[string]any{" +
+		values + "})}).Create(&" + row + ")")
 }
 
 func refuses(change func(map[string]listed, *options), want error) func(*testing.T) {
@@ -189,8 +225,31 @@ func Test_productPackages(t *testing.T) {
 func Test_checkUnit(t *testing.T) {
 	t.Parallel()
 
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("常に真になる条件は、見逃す", misses("_, "+outbox("Where(q.Outbox.ID.IsNotNull()).Delete()")))
+		t.Run("型の同じ別の列との比較は、見逃す", misses("_, "+outbox("Where(q.Outbox.Status.EqCol(q.Outbox.EventType)).Take()")))
+		t.Run("更新する列の書き忘れは、見逃す", misses("_, "+outbox(`Where(q.Outbox.Attempts.Eq(1)).UpdateSimple(q.Outbox.Status.Value("x"))`)))
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("Update に別の型の値を渡す", produces("_, "+outbox(`Where(q.Outbox.ID.Eq(1)).Update(q.Outbox.Attempts, "x")`), "method"))
+		t.Run("メソッドを変数に入れて呼ぶ", producesAt("eq := q.Outbox.Status.Eq\n_, "+outbox(`Where(eq("x")).Take()`), "1:position", "2:position"))
+		t.Run(
+			"列を変数に入れて比べる",
+			producesAt("status := q.Outbox.Status\n_, "+outbox("Where(status.EqCol(q.Outbox.EventType)).Take()"), "1:position", "2:position"),
+		)
+		t.Run("列を補助の関数に渡す", producesAt("filter := func(c field.String) gen.Condition { return c.Eq(\"x\") }\n_, "+
+			outbox("Where(filter(q.Outbox.Status)).Take()"), "1:position", "1:position", "1:position", "2:position"))
+		t.Run("独自のインターフェースに入れて呼ぶ", produces("type taker interface{ Take() (*model.Outbox, error) }\n"+
+			"var x taker = q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\"))\n_, _ = x.Take()", "unfinished"))
+		t.Run("DO を別の表のものに差し替える", producesAt("do := q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\"))\n"+
+			"do.DO = q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, \"f\")).DO\n_, _ = do.Take()", "1:unfinished", "2:position", "2:position", "3:position"))
+		t.Run("別の表の列の値を、衝突したときの更新に使う", produces(onConflictSet(`"id": q.RealtimeStreamSequence.StreamID`), "table"))
+		t.Run("NULL を許す列に、衝突したときの更新で型の無い nil を入れる", produces(onConflictSet(`"last_error": nil`), "nil"))
 
 		t.Run("DAO の表が schema に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()

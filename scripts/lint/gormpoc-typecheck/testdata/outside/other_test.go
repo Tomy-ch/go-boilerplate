@@ -1,7 +1,7 @@
 package outside
 
 import (
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
 
 	"gorm.io/gorm"
 )

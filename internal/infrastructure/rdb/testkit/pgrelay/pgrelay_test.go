@@ -1,4 +1,4 @@
-package txpoc
+package pgrelay
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,6 +111,15 @@ func dialRelay(t *testing.T, r *Relay) net.Conn {
 	return c
 }
 
+func requireClosed(t *testing.T, c net.Conn) {
+	t.Helper()
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err := c.Read(make([]byte, 1))
+	require.Error(t, err)
+	var netErr net.Error
+	assert.False(t, xerrors.As(err, &netErr) && netErr.Timeout(), "閉じられないまま、読み取りの期限が切れた")
+}
+
 func readN(t *testing.T, c net.Conn, n int) []byte {
 	t.Helper()
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -198,8 +209,9 @@ func TestRelay_SetForwardCancelRequests(t *testing.T) {
 			_, err := c.Write(startupMessage(cancelRequestCode, make([]byte, 8)))
 			require.NoError(t, err)
 
-			assert.Eventually(t, func() bool { return r.Counts().CancelRequests == 1 }, 5*time.Second, 10*time.Millisecond)
-			assert.Empty(t, u.accepted)
+			requireClosed(t, c)
+			assert.Equal(t, 1, r.Counts().CancelRequests)
+			assert.Len(t, r.conns, 1)
 		})
 	})
 }
@@ -253,9 +265,32 @@ func TestRelay_Close(t *testing.T) {
 
 			require.NoError(t, r.Close())
 
-			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
-			_, err = c.Read(make([]byte, 1))
-			require.Error(t, err)
+			requireClosed(t, c)
+		})
+
+		t.Run("応答を止めたままでも、Release を待たずに閉じる", func(t *testing.T) {
+			t.Parallel()
+			u := startFakeUpstream(t)
+			r := startTestRelay(t, u)
+			d := &Directive{Action: ActionHoldResponse, Held: make(chan struct{}), Release: make(chan struct{})}
+			r.Expect(CommandCommit, d)
+			c := connectThroughRelay(t, r)
+			_, err := c.Write(queryMessage("commit"))
+			require.NoError(t, err)
+			<-d.Held
+
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				_ = r.Close()
+			}()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				close(d.Release)
+				t.Fatal("止めた応答を待ったまま、閉じ終わらなかった")
+			}
+			requireClosed(t, c)
 		})
 	})
 }
@@ -390,9 +425,7 @@ func TestRelay_serve(t *testing.T) {
 			_, err := c.Write(head)
 			require.NoError(t, err)
 
-			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
-			_, err = c.Read(make([]byte, 1))
-			require.Error(t, err)
+			requireClosed(t, c)
 			assert.Empty(t, u.accepted)
 		})
 	})
@@ -447,10 +480,23 @@ func newTestPump(t *testing.T) (*pump, net.Conn, net.Conn) {
 		}
 	})
 	p := &pump{
-		relay:  &Relay{directives: map[Command][]*Directive{}},
+		relay:  &Relay{directives: map[Command][]*Directive{}, done: make(chan struct{})},
 		connID: 1, client: relayClient, server: relayServer, hold: make(chan *Directive, 1),
 	}
 	return p, clientSide, serverSide
+}
+
+func forwardWithin(t *testing.T, p *pump, msg []byte) bool {
+	t.Helper()
+	result := make(chan bool, 1)
+	go func() { result <- p.forward(clientFrame{typ: msg[0], msg: msg}, make(chan struct{})) }()
+	select {
+	case ok := <-result:
+		return ok
+	case <-time.After(5 * time.Second):
+		t.Fatal("中継が閉じ始めても終わらなかった")
+		return false
+	}
 }
 
 func Test_pump_clientToServer(t *testing.T) {
@@ -468,6 +514,18 @@ func Test_pump_clientToServer(t *testing.T) {
 			go func() { _, _ = client.Write(msg) }()
 			assert.Equal(t, msg, readN(t, server, len(msg)))
 			assert.Equal(t, 1, p.relay.Counts().Begin)
+		})
+
+		t.Run("クライアントが Sync を送らずに切れても、受け取り終えたメッセージは転送する", func(t *testing.T) {
+			t.Parallel()
+			p, client, server := newTestPump(t)
+			go p.clientToServer()
+			msg := frontendMessage('B', []byte{0})
+
+			_, err := client.Write(msg)
+			require.NoError(t, err)
+			require.NoError(t, client.Close())
+			assert.Equal(t, msg, readN(t, server, len(msg)))
 		})
 
 		t.Run("HoldRequest は解放されるまで転送しない", func(t *testing.T) {
@@ -551,6 +609,46 @@ func Test_pump_forward(t *testing.T) {
 			assert.Equal(t, msg, readN(t, server, len(msg)))
 			assert.True(t, <-ok)
 		})
+
+		t.Run("拡張問合せのメッセージは、Sync までまとめて 1 回で書く", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			var want []byte
+			for _, typ := range []byte{'B', 'D', 'E'} {
+				msg := frontendMessage(typ, []byte{0})
+				want = append(want, msg...)
+				require.True(t, forwardWithin(t, p, msg))
+			}
+			syncMsg := frontendMessage('S', nil)
+			want = append(want, syncMsg...)
+			go p.forward(clientFrame{typ: 'S', msg: syncMsg}, make(chan struct{}))
+
+			require.NoError(t, server.SetReadDeadline(time.Now().Add(5*time.Second)))
+			buf := make([]byte, 2*len(want))
+			n, err := server.Read(buf)
+			require.NoError(t, err)
+			assert.Equal(t, want, buf[:n])
+		})
+
+		t.Run("指示のある文に来たら、溜めたメッセージを先に書き、その文は止める", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			release := make(chan struct{})
+			p.relay.Expect(CommandExecute, &Directive{Action: ActionHoldRequest, Release: release})
+			bind, execute := frontendMessage('B', []byte{0}), frontendMessage('E', []byte{0})
+			require.True(t, forwardWithin(t, p, bind))
+			go p.forward(clientFrame{typ: 'E', msg: execute}, make(chan struct{}))
+
+			assert.Equal(t, bind, readN(t, server, len(bind)))
+			require.NoError(t, server.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+			_, err := server.Read(make([]byte, 1))
+			var netErr net.Error
+			require.ErrorAs(t, err, &netErr)
+			assert.True(t, netErr.Timeout(), "止めた文が、解放の前に届いた")
+
+			close(release)
+			assert.Equal(t, execute, readN(t, server, len(execute)))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -572,11 +670,93 @@ func Test_pump_forward(t *testing.T) {
 			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("rollback")}, gone))
 		})
 
+		t.Run("止めている文は、中継が閉じ始めたら、クライアントが切れる前でも送らずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.relay.Expect(CommandCommit, &Directive{Action: ActionHoldRequest, Release: make(chan struct{})})
+			close(p.relay.done)
+
+			assert.False(t, forwardWithin(t, p, queryMessage("commit")))
+		})
+
+		t.Run("応答を止める指示の空きを待っている文は、中継が閉じ始めたら、送らずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.hold <- &Directive{}
+			p.relay.Expect(CommandCommit, &Directive{Action: ActionHoldResponse, Release: make(chan struct{})})
+			close(p.relay.done)
+
+			assert.False(t, forwardWithin(t, p, queryMessage("commit")))
+		})
+
 		t.Run("上流に書けなければ終える", func(t *testing.T) {
 			t.Parallel()
 			p, _, server := newTestPump(t)
 			require.NoError(t, server.Close())
 			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("select 1")}, make(chan struct{})))
+		})
+
+		t.Run("溜めたメッセージを書けなくても、指示のある文を受け取ったことは知らせて終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			reached := make(chan struct{})
+			p.relay.Expect(CommandExecute, &Directive{Action: ActionForward, Reached: reached})
+			require.True(t, forwardWithin(t, p, frontendMessage('B', []byte{0})))
+			require.NoError(t, server.Close())
+
+			assert.False(t, forwardWithin(t, p, frontendMessage('E', []byte{0})))
+			select {
+			case <-reached:
+			default:
+				t.Fatal("受け取ったことを知らせなかった")
+			}
+		})
+	})
+}
+
+func Test_pump_flush(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("溜めたメッセージが無ければ、何も書かずに続ける", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			require.NoError(t, server.Close())
+
+			assert.True(t, p.flush())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上流に書けなければ終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			p.batch = []byte("x")
+			require.NoError(t, server.Close())
+
+			assert.False(t, p.flush())
+		})
+	})
+}
+
+func Test_continuesBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("後に Sync か Flush が続くメッセージだけを溜める", func(t *testing.T) {
+			t.Parallel()
+			for _, typ := range []byte("PBDEC") {
+				assert.True(t, continuesBatch(typ), string(typ))
+			}
+			for _, typ := range []byte("SHQXdcfp") {
+				assert.False(t, continuesBatch(typ), string(typ))
+			}
 		})
 	})
 }
@@ -604,6 +784,30 @@ func Test_pump_serverToClient(t *testing.T) {
 			require.NoError(t, client.SetReadDeadline(time.Time{}))
 			assert.Equal(t, "Z", string(readN(t, client, 1)))
 			<-d.Delivered
+		})
+
+		t.Run("Delivered は、応答をクライアントが読み終えるまで知らせない", func(t *testing.T) {
+			t.Parallel()
+			p, client, server := newTestPump(t)
+			d := &Directive{Action: ActionHoldResponse, Release: make(chan struct{}), Delivered: make(chan struct{})}
+			close(d.Release)
+			p.hold <- d
+			go p.serverToClient()
+			_, err := server.Write([]byte("ok"))
+			require.NoError(t, err)
+
+			readN(t, client, 1)
+			select {
+			case <-d.Delivered:
+				t.Fatal("応答を渡し終える前に知らせた")
+			default:
+			}
+			readN(t, client, 1)
+			select {
+			case <-d.Delivered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("応答を渡し終えても知らせなかった")
+			}
 		})
 	})
 }

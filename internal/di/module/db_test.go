@@ -25,7 +25,7 @@ import (
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/metrics"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
@@ -75,7 +75,6 @@ func TestDatabaseModule_Composes(t *testing.T) {
 func TestDatabaseModule(t *testing.T) {
 	t.Parallel()
 
-	// DatabaseModule は config / logging / pgx tracer を外から受け取る。
 	dbDeps := func(t *testing.T) []fx.Option {
 		t.Helper()
 
@@ -112,7 +111,6 @@ func TestDatabaseModule(t *testing.T) {
 				collector *metrics.PoolStatsCollector
 			)
 
-			// tx.Manager は clock.Sleeper を要求するため、clock substrate も併せて配線する。
 			opts := append(dbDeps(t), clockModule(), DatabaseModule(), fx.Populate(&db, &txm, &collector))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
@@ -298,11 +296,11 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 
 	// commit は、COMMIT に d を差し込んだ tx を、timeout ミドルウェアを付けた handler の中で 1 回動かし、
 	// HTTP のステータスと fn の回数を返します。
-	commit := func(t *testing.T, d *txpoc.Directive) (int, int) {
+	commit := func(t *testing.T, d *pgrelay.Directive) (int, int) {
 		t.Helper()
 
 		direct := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" }))
-		relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+		relay, err := pgrelay.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = relay.Close() })
 		host, port, err := net.SplitHostPort(relay.Addr())
@@ -327,7 +325,7 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 			}
 		})
 		txm := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
-		relay.Expect(txpoc.CommandCommit, d)
+		relay.Expect(pgrelay.CommandCommit, d)
 		release := sync.OnceFunc(func() {
 			if d.Release != nil {
 				close(d.Release)
@@ -363,7 +361,7 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 		t.Run("COMMIT の途中で接続が切れたら、再試行せず HTTP 500 になる", func(t *testing.T) {
 			t.Parallel()
 
-			status, attempts := commit(t, &txpoc.Directive{Action: txpoc.ActionDrop})
+			status, attempts := commit(t, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 
 			assert.Equal(t, http.StatusInternalServerError, status)
 			assert.Equal(t, 1, attempts)
@@ -374,8 +372,8 @@ func TestDatabaseModule_CommitOutcomeUnknown(t *testing.T) {
 
 			held := make(chan struct{})
 
-			status, attempts := commit(t, &txpoc.Directive{
-				Action: txpoc.ActionHoldResponse, Held: held, Release: make(chan struct{}),
+			status, attempts := commit(t, &pgrelay.Directive{
+				Action: pgrelay.ActionHoldResponse, Held: held, Release: make(chan struct{}),
 			})
 
 			assert.Equal(t, http.StatusInternalServerError, status)

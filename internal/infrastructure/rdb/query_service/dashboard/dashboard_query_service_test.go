@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/tools/timewindow"
@@ -55,22 +56,6 @@ func newService(t *testing.T, db driver.DatabaseDriver) *service {
 		db:     db,
 		tracer: observability.NewMockInfraLayerTracer(t),
 	}
-}
-
-// clearSeededPurchases は、呼び出したトランザクション内で購入と購入明細を空にします。
-// 売上集計は購入テーブル全体を期間で切って集計するため、seed が投入する購入履歴が期間に入ると
-// 金額と件数の期待値が崩れます。削除はロールバックされるので、コミット済みの seed は失われません。
-func clearSeededPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "test.clear_purchase_details")).
-		Where(q.PurchaseDetail.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
-	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "test.clear_purchases")).
-		Where(q.Purchase.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
 }
 
 // insertPurchase は、集計対象となる購入を注文日時・合計金額・ステータス・キャンセル日時（nil 可）指定で挿入します。
@@ -136,7 +121,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b1000000-0000-4000-8000-000000000001"),
 					fixedNow, 1500, seedUnprocessedSID, nil)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b1000000-0000-4000-8000-000000000002"),
@@ -154,7 +139,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				canceledAt := fixedNow
 				insertPurchase(ctx, t, testDB, mustParse(t, "b2000000-0000-4000-8000-000000000001"),
 					fixedNow, 1000, seedUnprocessedSID, nil)
@@ -173,7 +158,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				startOfToday := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b3000000-0000-4000-8000-000000000001"),
 					startOfToday, 100, seedUnprocessedSID, nil)
@@ -194,7 +179,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				from := time.Date(2026, time.June, 1, 0, 0, 0, 0, testLoc)
 				to := time.Date(2026, time.June, 3, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b4000000-0000-4000-8000-000000000001"),
@@ -219,7 +204,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				boundary := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b5000000-0000-4000-8000-000000000001"),
 					boundary, 100, seedUnprocessedSID, nil)
@@ -240,7 +225,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				boundary := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b6000000-0000-4000-8000-000000000001"),
 					boundary.Add(-time.Nanosecond), 100, seedUnprocessedSID, nil)
@@ -262,7 +247,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				base := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b7000000-0000-4000-8000-000000000001"),
 					base.AddDate(-1, 0, 0), 100, seedUnprocessedSID, nil)
@@ -281,7 +266,7 @@ func Test_service_SummarizeSales(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.SummarizeSales(ctx, todayWindow(t))
 				require.NoError(t, err)
@@ -319,7 +304,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				// 表示順は 未処理(1) < 完了(5) のため、挿入順と逆になる。
 				insertPurchase(ctx, t, testDB, mustParse(t, "c1000000-0000-4000-8000-000000000001"),
 					fixedNow, 100, seedCompletedSID, nil)
@@ -347,7 +332,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				canceledAt := fixedNow
 				insertPurchase(ctx, t, testDB, mustParse(t, "c2000000-0000-4000-8000-000000000001"),
 					fixedNow, 100, seedCanceledSID, &canceledAt)
@@ -367,7 +352,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				insertPurchase(ctx, t, testDB, mustParse(t, "c3000000-0000-4000-8000-000000000001"),
 					fixedNow.AddDate(0, 0, -1), 100, seedUnprocessedSID, nil)
 
@@ -383,7 +368,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				boundary := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b8000000-0000-4000-8000-000000000001"),
 					boundary, 100, seedUnprocessedSID, nil)
@@ -404,7 +389,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				boundary := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "b9000000-0000-4000-8000-000000000001"),
 					boundary.Add(-time.Nanosecond), 100, seedUnprocessedSID, nil)
@@ -425,7 +410,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				base := time.Date(2026, time.July, 15, 0, 0, 0, 0, testLoc)
 				insertPurchase(ctx, t, testDB, mustParse(t, "ba000000-0000-4000-8000-000000000001"),
 					base.AddDate(-1, 0, 0), 100, seedUnprocessedSID, nil)
@@ -444,7 +429,7 @@ func Test_service_CountPurchasesByStatus(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.CountPurchasesByStatus(ctx, todayWindow(t))
 				require.NoError(t, err)

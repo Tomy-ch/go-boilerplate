@@ -38,20 +38,6 @@ var shippableProductIDs = []string{
 	"5266f905-1af4-477a-bc7c-e69729e22a2b",
 }
 
-// clearSeededPurchases は、seed の支払い済み購入が FindShippable の結果に混ざらないよう、
-// ロールバックされる試験トランザクション内で購入と明細を削除します。
-func clearSeededPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
-	t.Helper()
-	q := query.Use(driver.Gorm(ctx, db))
-	// GORM は条件の無い削除を断るので、全部の行に当たる条件を付ける。
-	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_test.clear_details")).
-		Where(q.PurchaseDetail.ID.IsNotNull()).Delete()
-	require.NoError(t, err)
-	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_test.clear_purchases")).
-		Where(q.Purchase.ID.IsNotNull()).Delete()
-	require.NoError(t, err)
-}
-
 // insertShippablePurchase は、明細 1 件を伴う購入を挿入します。集約の再構築は明細が空だと失敗するため、
 // また支払い済みは paid_at を必須とするため、両方をここで満たします。
 func insertShippablePurchase(
@@ -118,7 +104,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, testDB, older, buyer, statusPaidID, base.Add(time.Hour), "eeeeeeee-3333-4000-8000-000000000041")
 				insertShippablePurchase(ctx, t, testDB, newer, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000042")
@@ -135,7 +121,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				unassignStatusCode(ctx, t, testDB, purchase.StatusPaid)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				_, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_test.assign_status_code")).
@@ -160,7 +146,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				detail, broken := newStoredDetails(t, "f")
 				later := newStoredPurchase(t, "limit-broken")
 				later.OrderedAt = later.OrderedAt.Add(time.Minute)
@@ -186,7 +172,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
 
 			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
-				clearSeededPurchases(ctx, t, observed)
+				purchasefixture.ClearPurchases(ctx, t, observed)
 				userfixture.InsertUser(ctx, t, observed, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, observed, older, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000051")
 				insertShippablePurchase(ctx, t, observed, newer, buyer, statusPaidID, base, "eeeeeeee-3333-4000-8000-000000000052")
@@ -210,7 +196,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				couponID := mustParse("ec000000-0000-4000-8000-000000000003")
 				couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{ID: couponID})
 				withCoupon := newStoredPurchase(t, "routes-coupon")
@@ -251,7 +237,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				first, _ := newStoredDetails(t, "8")
 				insertStoredPurchase(ctx, t, testDB, mustParse(older), newStoredPurchase(t, "limit-zero"), first)
 
@@ -266,7 +252,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, testDB, newer, buyer, statusPaidID, base.Add(time.Hour),
 					"eeeeeeee-3333-4000-8000-000000000021")
@@ -293,7 +279,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, testDB, older, buyer, statusPaidID, base,
 					"eeeeeeee-3333-4000-8000-000000000011")
@@ -312,7 +298,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, testDB, newer, buyer, statusPaidID, base,
 					"eeeeeeee-3333-4000-8000-000000000021")
@@ -331,7 +317,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				insertShippablePurchase(ctx, t, testDB, shipped, buyer, statusShippedID, base,
 					"eeeeeeee-3333-4000-8000-000000000031")
@@ -351,7 +337,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				broken, sound := newStoredDetails(t, "0")
 				insertStoredPurchase(ctx, t, testDB, mustParse(older), newStoredPurchase(t, "shippable-negative"), broken, sound)
 				makeUnitPriceNegative(ctx, t, testDB, broken.ID)
@@ -421,7 +407,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(buyer)})
 				// 支払い済み status は paidAt を必須とする。paid_at を欠く行は Reconstruct の
 				// 不変条件に違反する破損行で、再構築の失敗が ErrInternal へ写像される。
