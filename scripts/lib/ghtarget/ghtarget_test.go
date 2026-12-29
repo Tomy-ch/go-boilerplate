@@ -278,6 +278,15 @@ func TestInspect(t *testing.T) {
 			require.ErrorIs(t, Inspect(output), ErrMarked)
 		})
 
+		t.Run("gh の既定が base でも、後ろに空白が在れば止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "--add", "remote.origin.gh-resolved", "base ")
+
+			require.ErrorIs(t, Inspect(output), ErrMarked)
+		})
+
 		t.Run("gh の既定が別のリポジトリの名前で、その後に値の無い印が在っても止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -383,6 +392,15 @@ func Test_inspectOriginURLs(t *testing.T) {
 			require.NoError(t, inspectOriginURLs(output))
 		})
 
+		t.Run("読み取り先と push 先が、同じ書き方の手元のパスなら通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "remote", "add", "origin", "../api.git")
+			git(t, dir, "remote", "set-url", "--push", "origin", "../api.git")
+
+			require.NoError(t, inspectOriginURLs(output))
+		})
+
 		t.Run("所有者と名前の大文字と小文字だけが違えば通す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -431,14 +449,13 @@ func Test_inspectOriginURLs(t *testing.T) {
 			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
 		})
 
-		t.Run("作業ツリーの根を読めなければ、その失敗を返して止める", func(t *testing.T) {
+		t.Run("手元のパスの後ろの空白だけが違っても止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
-			git(t, dir, "remote", "add", "origin", "../example-api.git")
+			git(t, dir, "remote", "add", "origin", "/srv/team/api.git")
+			git(t, dir, "remote", "set-url", "--push", "origin", "/srv/team/api.git ")
 
-			failing, _ := failingAt("git rev-parse --show-toplevel")
-
-			require.ErrorIs(t, inspectOriginURLs(failing), errFakeCommand)
+			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
 		})
 
 		t.Run("push 先の最初の 1 つだけが別のリポジトリでも止める", func(t *testing.T) {
@@ -493,138 +510,76 @@ func Test_inspectOriginURLs(t *testing.T) {
 func Test_sameRepository(t *testing.T) {
 	t.Parallel()
 
-	same := func(t *testing.T, a, b string) bool {
-		t.Helper()
-
-		got, err := sameRepository(output, a, b)
-		require.NoError(t, err)
-
-		return got
-	}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("ssh と https の書き方だけが違えば、同じと見る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, same(t, "https://example.com/team/api.git", "git@example.com:team/api.git"))
+			assert.True(t, sameRepository("https://example.com/team/api.git", "git@example.com:team/api.git"))
 		})
 
-		t.Run("file の URL とパスが同じ場所を指せば、同じと見る", func(t *testing.T) {
+		t.Run("ホストの無い書き方は、文字が全部同じときだけ同じと見る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, same(t, "file:///srv/team/api.git", "/srv/team/api.git"))
+			assert.True(t, sameRepository("/srv/team/api.git", "/srv/team/api.git"))
+			assert.False(t, sameRepository("/srv/team/api.git", "file:///srv/team/api.git"))
+			assert.False(t, sameRepository("/srv/team/api.git", "/srv/team/api"))
+			assert.False(t, sameRepository("/srv/a/../team/api.git", "/srv/team/api.git"))
 		})
 
-		t.Run("片方だけが手元のパスなら、違うと見る", func(t *testing.T) {
+		t.Run("片方だけにホストが在れば、末尾の所有者と名前が同じでも違うと見る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, same(t, "/srv/team/api.git", "https://example.com/team/api.git"))
-			assert.False(t, same(t, "git@example.com:team/api.git", "file:///srv/team/api.git"))
+			assert.False(t, sameRepository("https://example.com/team/api.git", "/srv/team/api.git"))
+			assert.False(t, sameRepository("file:///srv/team/api.git", "git@example.com:team/api.git"))
 		})
 
-		t.Run("手元のパスでは、大文字と小文字を区別する", func(t *testing.T) {
+		t.Run("見分けられない書き方は、末尾の所有者と名前が同じでも違うと見る", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, same(t, "/missing/team/api.git", "/missing/Team/api.git"))
+			assert.False(t, sameRepository("https://example.com/team/api.git", "ext::work team/api.git"))
 		})
 	})
 }
 
-func Test_localPath(t *testing.T) {
+func Test_hasHost(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("パスは、相対でも、後ろにコロンを含んでも、手元のパスと見る", func(t *testing.T) {
+		t.Run("ホストを持つ URL と、ホストとパスをコロンでつなぐ形なら真", func(t *testing.T) {
 			t.Parallel()
 
-			got, local := localPath("/srv/api.git")
-			assert.True(t, local)
-			assert.Equal(t, "/srv/api.git", got)
-
-			got, local = localPath("../api.git")
-			assert.True(t, local)
-			assert.Equal(t, "../api.git", got)
-
-			got, local = localPath("api")
-			assert.True(t, local)
-			assert.Equal(t, "api", got)
-
-			got, local = localPath("./a:b")
-			assert.True(t, local)
-			assert.Equal(t, "./a:b", got)
+			assert.True(t, hasHost("https://example.com/a/b"))
+			assert.True(t, hasHost("http://example.com/a/b"))
+			assert.True(t, hasHost("ssh://git@example.com/a/b"))
+			assert.True(t, hasHost("git://example.com/a/b"))
+			assert.True(t, hasHost("git+ssh://example.com/a/b"))
+			assert.True(t, hasHost("ssh+git://example.com/a/b"))
+			assert.True(t, hasHost("git@example.com:a/b"))
+			assert.True(t, hasHost("work:a/b"))
 		})
 
-		t.Run("file の URL は、書き換えられた文字を戻したパスにする", func(t *testing.T) {
+		t.Run("手元のパスなら、コロンを含んでも偽", func(t *testing.T) {
 			t.Parallel()
 
-			got, local := localPath("file:///srv/my%20team/api.git")
-			assert.True(t, local)
-			assert.Equal(t, "//srv/my team/api.git", got)
+			assert.False(t, hasHost("/srv/a/b"))
+			assert.False(t, hasHost("../a/b"))
+			assert.False(t, hasHost("b"))
+			assert.False(t, hasHost("./a:b"))
+			assert.False(t, hasHost("file:///srv/a/b"))
+			assert.False(t, hasHost(""))
 		})
 
-		t.Run("ほかの URL と scp の形は、手元のパスと見ない", func(t *testing.T) {
+		t.Run("接続を別のコマンドに任せる形や、知らない方式なら偽", func(t *testing.T) {
 			t.Parallel()
 
-			_, local := localPath("https://example.com/a/b")
-			assert.False(t, local)
-
-			_, local = localPath("ssh://git@example.com/a/b")
-			assert.False(t, local)
-
-			_, local = localPath("git@example.com:a/b")
-			assert.False(t, local)
-
-			_, local = localPath("work:a/b")
-			assert.False(t, local)
-		})
-	})
-}
-
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
-func Test_samePlace(t *testing.T) {
-	t.Run("正常系", func(t *testing.T) {
-		t.Run("相対パスは、下の階層で走らせても、作業ツリーの根から読む", func(t *testing.T) {
-			dir := initRepo(t)
-			require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub", "api.git"), 0o750))
-			require.NoError(t, os.Mkdir(filepath.Join(dir, "api.git"), 0o750))
-			t.Chdir(filepath.Join(dir, "sub"))
-
-			got, err := samePlace(output, "api.git", filepath.Join(dir, "api.git"))
-			require.NoError(t, err)
-			assert.True(t, got)
-
-			got, err = samePlace(output, "api.git", filepath.Join(dir, "sub", "api.git"))
-			require.NoError(t, err)
-			assert.False(t, got)
-		})
-
-		t.Run("別の名前のリンクでも、同じ場所を指せば同じと見る", func(t *testing.T) {
-			dir := t.TempDir()
-			require.NoError(t, os.Mkdir(filepath.Join(dir, "api.git"), 0o750))
-			require.NoError(t, os.Symlink(filepath.Join(dir, "api.git"), filepath.Join(dir, "link")))
-
-			got, err := samePlace(output, filepath.Join(dir, "link"), filepath.Join(dir, "api.git"))
-			require.NoError(t, err)
-			assert.True(t, got)
-		})
-
-		t.Run("場所が無くても、書き方をそろえて同じなら同じと見る", func(t *testing.T) {
-			got, err := samePlace(output, "/missing/api.git/", "/missing/./api.git")
-			require.NoError(t, err)
-			assert.True(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Run("作業ツリーの根を読めなければ失敗する", func(t *testing.T) {
-			failing, _ := failingAt("git rev-parse --show-toplevel")
-
-			_, err := samePlace(failing, "api.git", "/srv/api.git")
-			require.ErrorIs(t, err, errFakeCommand)
+			assert.False(t, hasHost("ext::work a/b"))
+			assert.False(t, hasHost("https::https://example.com/a/b"))
+			assert.False(t, hasHost("HTTPS://example.com/a/b"))
+			assert.False(t, hasHost(":a/b"))
 		})
 	})
 }

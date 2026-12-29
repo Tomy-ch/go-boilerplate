@@ -2,9 +2,7 @@
 package ghtarget
 
 import (
-	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -53,7 +51,6 @@ func InspectSettings(output Output) error {
 		return err
 	}
 
-	// 値が何でも、git は URL に関わらず別のコマンドに接続を任せる。
 	if len(helpers) > 0 {
 		return ErrDelegated
 	}
@@ -62,7 +59,7 @@ func InspectSettings(output Output) error {
 }
 
 // Inspect は、gh の相手か origin の push 先が、origin の読み取り先と違うリポジトリになり得る設定が在れば失敗します。
-// リポジトリは「所有者/名前」で見比べ、ホストの違いは見ません。手元のパスは、場所の全体で見比べます。
+// リポジトリは「所有者/名前」で見比べ、ホストの違いは見ません。ホストの無い書き方は、文字が全部同じときだけ同じと見ます。
 func Inspect(output Output) error {
 	// gh は、相手を指定しないと、remote の名前、ホスト、既定の印、読み取り先の URL から選ぶ。
 	if os.Getenv("GH_REPO") != "" {
@@ -90,7 +87,7 @@ func Inspect(output Output) error {
 
 	// 値の無い印を gh は読み飛ばすので、最後の 1 つだけでは、gh の選ぶ印は分からない。
 	for _, mark := range marks {
-		if chosen := strings.TrimSpace(mark); chosen != "" && chosen != "base" {
+		if mark != "" && mark != "base" {
 			return ErrMarked
 		}
 	}
@@ -127,15 +124,10 @@ func inspectOriginURLs(output Output) error {
 		return err
 	}
 
-	target := strings.TrimSpace(fetchURL)
+	target := strings.TrimSuffix(fetchURL, "\n")
 
-	for _, destination := range parseLines(pushURLs) {
-		same, err := sameRepository(output, target, destination)
-		if err != nil {
-			return err
-		}
-
-		if !same {
+	for destination := range strings.SplitSeq(strings.TrimSuffix(pushURLs, "\n"), "\n") {
+		if !sameRepository(target, destination) {
 			return ErrOriginSplit
 		}
 	}
@@ -147,63 +139,24 @@ func originURLs(output Output, options ...string) (string, error) {
 	return output("git", slices.Concat([]string{"remote", "get-url"}, options, []string{"origin"})...)
 }
 
-func sameRepository(output Output, a, b string) (bool, error) {
-	pathA, localA := localPath(a)
-	pathB, localB := localPath(b)
-
-	switch {
-	case localA != localB:
-		return false, nil
-	case localA:
-		return samePlace(output, pathA, pathB)
-	default:
-		return strings.EqualFold(repositoryOf(a), repositoryOf(b)), nil
+func sameRepository(a, b string) bool {
+	if hasHost(a) && hasHost(b) {
+		return strings.EqualFold(repositoryOf(a), repositoryOf(b))
 	}
+
+	return a == b
 }
 
-// localPath は、remote の URL が手元のパスを指すなら、そのパスと true を返す。
-func localPath(address string) (string, bool) {
-	if path, found := strings.CutPrefix(address, "file://"); found {
-		if decoded, err := url.PathUnescape(path); err == nil {
-			path = decoded
-		}
-
-		return "/" + path, true
+// hasHost は、remote の URL が、ホストに在るリポジトリを指すと分かる書き方かを返す。
+func hasHost(address string) bool {
+	if scheme, _, found := strings.Cut(address, "://"); found {
+		return slices.Contains([]string{"https", "http", "ssh", "git", "git+ssh", "ssh+git"}, scheme)
 	}
 
-	// git は、最初のコロンより前にスラッシュが在れば、手元のパスとして読む。
-	head, _, found := strings.Cut(address, ":")
+	// git は、最初のコロンより前にスラッシュが在れば手元のパスとして読み、コロンが 2 つ続けば別のコマンドに接続を任せる。
+	host, path, found := strings.Cut(address, ":")
 
-	return address, !found || strings.Contains(head, "/")
-}
-
-func samePlace(output Output, a, b string) (bool, error) {
-	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
-		// git は、相対パスを作業ツリーの根から読む。
-		root, err := output("git", "rev-parse", "--show-toplevel")
-		if err != nil {
-			return false, err
-		}
-
-		root = strings.TrimSuffix(root, "\n")
-
-		if !filepath.IsAbs(a) {
-			a = filepath.Join(root, a)
-		}
-
-		if !filepath.IsAbs(b) {
-			b = filepath.Join(root, b)
-		}
-	}
-
-	if filepath.Clean(a) == filepath.Clean(b) {
-		return true, nil
-	}
-
-	infoA, errA := os.Stat(a)
-	infoB, errB := os.Stat(b)
-
-	return errA == nil && errB == nil && os.SameFile(infoA, infoB), nil
+	return found && host != "" && !strings.Contains(host, "/") && !strings.HasPrefix(path, ":")
 }
 
 // repositoryOf は、remote の URL の「所有者/名前」を返す。同じリポジトリでも、ホストの書き方は接続の方式で変わる。
