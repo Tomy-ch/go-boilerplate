@@ -70,12 +70,12 @@ reads to know what that payload promised.
 - `TestRawSQLIsConfinedInTests` reads the table names from `database/migrations`, and reports any string literal in a
   test where one of them follows `FROM`, `USING`, `JOIN`, `INTO`, `UPDATE` or `COPY`. That leaves out what a DAO
   cannot express — DDL, `SET`, `TRUNCATE`, `LOCK TABLE`, `SELECT NOW()`, system tables, tables that a test creates —
-  without listing it. A `SELECT` that reads a system column such as `xmin` or `ctid` is left out as well, when the
-  column and the table are in the same literal. This holds for the whole statement, so the ordinary reads in it are
-  not reported either; `SELECT INTO` is reported. Tests that stay on raw SQL are excluded by location, and an excluded
-  location that no longer holds such SQL fails the check. SQL whose table name is put together at run time is not
-  seen, and neither is a constant of a production package that a test sends by name; the check of `fixed_sql.yaml`
-  owns the fixed SQL that production sends.
+  without listing it. A `SELECT` statement that reads a system column such as `xmin` or `ctid` is left out as a whole,
+  together with the ordinary reads in it, unless it is a `SELECT INTO`. The column and the table have to be in the
+  same statement of the same literal. Tests that stay on raw SQL are excluded by location, and an excluded location
+  that no longer holds such SQL fails the check. SQL whose table name is put together at run time is not seen, and
+  neither is a constant of a production package that a test sends by name; the check of `fixed_sql.yaml` owns the
+  fixed SQL that production sends.
 - Helpers that several checks share for walking the tree and selecting files live in `walk_test.go`. The
   starting directories, the selection and the handling of an empty result stay in each check, because they
   differ on purpose. A check that outgrows one file keeps its contract test in `<contract>_test.go` and moves
