@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
 )
 
 const raceTestTimeout = time.Minute
@@ -46,16 +48,17 @@ func beginRace(t *testing.T, testDB driver.DatabaseDriver) context.Context {
 	return ctx
 }
 
-// takeUserWithoutInquiry は、問い合わせを持たない seed 済みの利用者を選びます。
+// takeUserWithoutInquiry は、問い合わせを持たない利用者を選びます。
 func takeUserWithoutInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
 	t.Helper()
 
-	var id uuid.UUID
-	err := driver.New(ctx, testDB).QueryRow(ctx,
-		"SELECT u.id FROM users AS u WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) ORDER BY u.id LIMIT 1",
-	).Scan(&id)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_take_user_without_inquiry")).
+		Not(gen.Exists(q.Inquiry.WithContext(ctx).Where(q.Inquiry.UserID.EqCol(q.User.ID)))).
+		Order(q.User.ID).
+		Take()
 	require.NoError(t, err)
-	return id
+	return row.ID
 }
 
 // newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりにその ID の行を消します。
@@ -68,14 +71,14 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
-		_, cleanupErr := driver.New(cleanupCtx, testDB).
-			Exec(cleanupCtx, "DELETE FROM inquiries WHERE id = $1", candidate.ID())
+		q := query.Use(driver.Gorm(cleanupCtx, testDB))
+		_, cleanupErr := q.Inquiry.WithContext(driver.WithQueryName(cleanupCtx, "inquiry.test_delete_candidate")).
+			Where(q.Inquiry.ID.Eq(candidate.ID())).Delete()
 		require.NoError(t, cleanupErr)
 	})
 	return candidate
 }
 
-// createRaceInquiry は、検証用の問い合わせを確定させます。
 func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 
@@ -137,7 +140,7 @@ func runWhileHolderHolds(
 		<-lockHeld
 		waiterErr = waiterTx.Do(ctx, func(txCtx context.Context) error {
 			waiterAttempts++
-			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); err != nil {
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
 				return err
 			}
 			return waiter(txCtx)
@@ -150,7 +153,7 @@ func runWhileHolderHolds(
 			return err
 		}
 		signalLockHeld()
-		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
 			return err
 		}
 		return write(txCtx)
@@ -348,10 +351,12 @@ func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
 			require.NoError(t, secondErr)
 
 			assert.Equal(t, second.ID(), created.ID())
-			var stored []string
-			require.NoError(t, driver.New(ctx, testDB).
-				QueryRow(ctx, "SELECT ARRAY_AGG(id::text) FROM inquiries WHERE user_id = $1", userID).Scan(&stored))
-			assert.Equal(t, []string{second.ID().String()}, stored)
+			q := query.Use(driver.Gorm(ctx, testDB))
+			stored, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_by_user")).
+				Where(q.Inquiry.UserID.Eq(userID)).Find()
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			assert.Equal(t, second.ID(), stored[0].ID)
 		})
 	})
 }

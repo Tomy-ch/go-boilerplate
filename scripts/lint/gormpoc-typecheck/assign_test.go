@@ -172,16 +172,25 @@ func Test_checker_ownColumns(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("条件で外側の列を使う副問い合わせ", produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", allOutbox+".Where(o.EventType.EqCol(q.Outbox.EventType))"), ""))
+		t.Run(
+			"条件で外側の列を使う副問い合わせ",
+			produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", allOutbox+".Where(o.EventType.EqCol(q.Outbox.EventType))"), ""),
+		)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("外側の列を選ぶ副問い合わせ", produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", "o.WithContext(ctx).Select(q.Outbox.ID).Where(o.ID.Eq(1))"), "table"))
+		t.Run(
+			"外側の列を選ぶ副問い合わせ",
+			produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", "o.WithContext(ctx).Select(q.Outbox.ID).Where(o.ID.Eq(1))"), "table"),
+		)
 		t.Run("外側の列を別の名前で選ぶ副問い合わせ", produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)",
 			`o.WithContext(ctx).Select(q.Outbox.ID.As("id")).Where(o.ID.Eq(1))`), "table"))
-		t.Run("外側の列で並べる副問い合わせ", produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", oldOutbox+".Order(q.Outbox.CreatedAt.Desc()).Limit(3)"), "table"))
+		t.Run(
+			"外側の列で並べる副問い合わせ",
+			produces(deletingIn("q.Outbox.Columns(q.Outbox.ID)", oldOutbox+".Order(q.Outbox.CreatedAt.Desc()).Limit(3)"), "table"),
+		)
 		t.Run("部品の関数で並べる副問い合わせ", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "limit", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nreturn out\n}\n"+

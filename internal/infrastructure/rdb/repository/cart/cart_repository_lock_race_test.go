@@ -208,7 +208,7 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 		}
 		waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
 			drv := driver.New(txCtx, db)
-			if err := testkit.SendBackendPID(txCtx, drv, waiterPID); err != nil {
+			if err := testkit.SendBackendPID(txCtx, db, waiterPID); err != nil {
 				return err
 			}
 			tag, err := drv.Exec(txCtx, "UPDATE carts SET expires_at = $2 WHERE user_id = $1", ownerID, extended)
@@ -228,7 +228,7 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 			return err
 		}
 		close(held)
-		return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, db), waiterPID, waiterEnd)
+		return testkit.WaitUntilBlocked(txCtx, db, waiterPID, waiterEnd)
 	})
 	require.NoError(t, holderErr)
 	<-waiterEnd

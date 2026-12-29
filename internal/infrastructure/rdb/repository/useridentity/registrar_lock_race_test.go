@@ -8,6 +8,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -49,11 +51,12 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cancel()
-		db := driver.New(ctx, testDB)
-		_, err := db.Exec(ctx, "DELETE FROM user_identities WHERE user_id = ANY($1) OR (issuer = $2 AND subject = $3)",
-			[]uuid.UUID{r.first, r.second}, r.issuer, r.subject)
+		q := query.Use(driver.Gorm(ctx, testDB))
+		_, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_identities")).
+			Where(q.UserIdentity.UserID.In(r.first, r.second)).Delete()
 		require.NoError(t, err)
-		_, err = db.Exec(ctx, "DELETE FROM users WHERE id = ANY($1)", []uuid.UUID{r.first, r.second})
+		_, err = q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_users")).
+			Where(q.User.ID.In(r.first, r.second)).Delete()
 		require.NoError(t, err)
 	})
 
@@ -62,11 +65,19 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 
 // createUser は、メールアドレスを利用者ごとに変えます。同じにすると、外部 ID より先に users の一意制約で待つためです。
 func (r identityRace) createUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := driver.New(ctx, r.db).Exec(ctx,
-		"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-			"SELECT $1, '花子', '登録', $2, '000-0000', p.id, '市区町村', '1-1', '000-0000' FROM prefectures AS p ORDER BY p.id LIMIT 1",
-		userID, userID.String()+"@example.com")
-	return err
+	q := query.Use(driver.Gorm(ctx, r.db))
+	prefecture, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "user_identity.test_take_prefecture")).
+		Order(q.Prefecture.ID).Take()
+	if err != nil {
+		return err
+	}
+
+	return q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_insert_user")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		Create(&model.User{
+			ID: userID, FirstName: "花子", LastName: "登録", Email: userID.String() + "@example.com", Phone: "000-0000",
+			PrefectureID: prefecture.ID, City: "市区町村", Street: "1-1", PostalCode: "000-0000",
+		})
 }
 
 // run は、後続の登録が先行の tx を待っているのを確かめてから、先行の tx を outcome の結果で終わらせます。
@@ -98,7 +109,7 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 			if err := r.createUser(txCtx, r.second); err != nil {
 				return err
 			}
-			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, r.db), secondPID); err != nil {
+			if err := testkit.SendBackendPID(txCtx, r.db, secondPID); err != nil {
 				return err
 			}
 			return r.registrar.Register(txCtx, r.second, r.issuer, r.subject)
@@ -113,7 +124,7 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 			return err
 		}
 		signalRegistered()
-		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, r.db), secondPID, secondEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, r.db, secondPID, secondEnd); err != nil {
 			return err
 		}
 		return outcome
@@ -127,17 +138,19 @@ func (r identityRace) run(ctx context.Context, t *testing.T, outcome error) (err
 func (r identityRace) assertOnlyRegistered(ctx context.Context, t *testing.T, want uuid.UUID) {
 	t.Helper()
 
-	db := driver.New(ctx, r.db)
-	both := []uuid.UUID{r.first, r.second}
-	var linked, users []string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT COALESCE(ARRAY_AGG(CONCAT_WS(' ', user_id, issuer, subject)), '{}') FROM user_identities WHERE user_id = ANY($1)", both,
-	).Scan(&linked))
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT COALESCE(ARRAY_AGG(id::text), '{}') FROM users WHERE id = ANY($1)", both,
-	).Scan(&users))
-	assert.Equal(t, []string{want.String() + " " + r.issuer + " " + r.subject}, linked)
-	assert.Equal(t, []string{want.String()}, users)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	linked, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_find_identities")).
+		Where(q.UserIdentity.UserID.In(r.first, r.second)).Find()
+	require.NoError(t, err)
+	users, err := q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_find_users")).
+		Where(q.User.ID.In(r.first, r.second)).Find()
+	require.NoError(t, err)
+	require.Len(t, linked, 1)
+	assert.Equal(t, want, linked[0].UserID)
+	assert.Equal(t, r.issuer, linked[0].Issuer)
+	assert.Equal(t, r.subject, linked[0].Subject)
+	require.Len(t, users, 1)
+	assert.Equal(t, want, users[0].ID)
 }
 
 func Test_registerSerializesSameIdentity(t *testing.T) {
