@@ -175,7 +175,7 @@ func Test_fxEventLogger_LogEvent(t *testing.T) {
 			} {
 				l.LogEvent(event)
 
-				assert.Equal(t, 0, logs.Len(), "%T", event)
+				assert.Empty(t, logs.TakeAll(), "%T", event)
 			}
 		})
 	})
