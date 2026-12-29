@@ -12,7 +12,7 @@ This architecture combines the following approaches.
 
 - Pragmatic Onion Architecture
 - OpenAPI-first development
-- SQL-first data access
+- SQL-defined schema with generated, typed data access
 - Dependency Injection
 - Structural safety guaranteed by CI
 
@@ -62,17 +62,25 @@ Key ideas:
 
 This rule ensures **core domain stability**.
 
-### SQL-first Data Access
+### SQL-defined Schema, Generated Data Access
 
-Data access is designed to be **SQL-centric rather than ORM-based**.
+**The schema is defined only by SQL migrations.** Models and a typed DAO are generated from the
+migrated database with GORM Gen, and queries are written in Go with that DAO. A checker in this
+repository limits which GORM forms may be used.
 
-SQL queries are explicitly defined and converted into type-safe Go code by `sqlc`.
+A statement that neither the DAO nor `daoexpr` can express, or that they would change in a way that
+matters, is written as fixed SQL and listed. The database tests check that it fits the migrated schema
+and that it returns the right result.
 
 Benefits:
 
-- Full control over queries
-- Compile-time type safety
-- Clear performance characteristics
+- The schema is reviewed as the DDL that runs
+- Search conditions are composed without repeating the statement
+- In DAO queries, a renamed column fails to compile, and the checker rejects what still compiles, such as
+  comparing columns of different database types
+
+Rationale: [ADR-0026 (sql-schema-generated-queries)](adr/0026-sql-schema-generated-queries.md),
+[ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.md).
 
 ### Structural Safety
 
@@ -219,7 +227,7 @@ Code generation is an important element of this architecture.
 It is used in the following components.
 
 - OpenAPI server interface (`oapi-codegen`)
-- SQL query binding (`sqlc`)
+- Database models and DAO (GORM Gen)
 
 Rules:
 
@@ -239,7 +247,7 @@ internal/
 Application code
 
 database/
-SQL queries and migrations
+Migrations, seed data, operational SQL and the schema dump
 
 openapi/
 API contracts

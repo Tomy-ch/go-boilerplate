@@ -29,10 +29,10 @@ publisher が失敗を恒久的と分類したときにこれを呼びます
 ## なぜ抽象化するのか
 
 - emit / relay / GC ロジックを、実データベースなしでテスト可能にする
-- Usecase と relay engine が、sqlc や `FOR UPDATE SKIP LOCKED` SQL の詳細ではなく永続化 port に依存するようにする
+- Usecase と relay engine が、`FOR UPDATE SKIP LOCKED` SQL の詳細ではなく永続化 port に依存するようにする
 - テストでモック差し替えにより決定論的な挙動を実現
 - 業務 tx 内の `Insert`（usecase）と claim/mark/replay/SLI 呼び出し（relay engine）で 1 つの契約を共有する
 
 ## 実装
 
-`internal/infrastructure/rdb/system_cqrs/outbox/` に sqlc 生成クエリを用いた RDB 具体実装が配置されています。
+`internal/infrastructure/rdb/system_cqrs/outbox/` に RDB の具体実装が配置されています。

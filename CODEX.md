@@ -124,11 +124,9 @@ authoritative unless this file states a Codex-specific execution detail.
 
 ## Generated SQL artifacts
 
-- Generate DML and sqlc artifacts from the assigned Git worktree, never from the primary checkout.
-  From the worktree root, run `make merge-dml-ci work-dir=.` followed by `make sqlc-generate-ci`.
-  Passing `work-dir=.` is required: the CI target otherwise defaults to `/app`, which exists in
-  the tool-runner container but not on the host and makes the merge command fail before it can
-  read `database/dml`.
+- Generate the schema dump and the DAO from the assigned Git worktree, never from the primary checkout.
+  With the shared database running and a slot held (`make slot-acquire`), run `make gen-query` from the
+  worktree root: it builds a throwaway database from the worktree's migrations and generates both from it.
 
 <!-- boilerplate-only:end -->
 

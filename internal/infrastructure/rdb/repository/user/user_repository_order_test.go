@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -33,32 +34,9 @@ func tiedUserID(t *testing.T, n int) uuid.UUID {
 	return id
 }
 
-func insertTiedUser(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, createdAt time.Time, deletedAt *time.Time) {
-	t.Helper()
-
-	_, err := db.Exec(ctx,
-		"INSERT INTO users "+
-			"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code, created_at, updated_at, deleted_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-		id,
-		tiedUserFirstName,
-		"User",
-		"tied-"+id.String()+"@example.com",
-		"0000000000",
-		"a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
-		"City",
-		"Street",
-		"000-0000",
-		createdAt,
-		createdAt,
-		deletedAt,
-	)
-	require.NoError(t, err)
-}
-
 // insertTiedUsers は、登録日時が同じユーザーを挿入し、期待する並びを返します。
 // 並びの指定が欠けたときに期待と食い違うよう、ID の小さい順に挿入し、登録日時の古い行に大きい ID を割り当てます。
-func insertTiedUsers(ctx context.Context, t *testing.T, db driver.DBTX) tiedUserIDs {
+func insertTiedUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver) tiedUserIDs {
 	t.Helper()
 
 	tied := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -73,7 +51,11 @@ func insertTiedUsers(ctx context.Context, t *testing.T, db driver.DBTX) tiedUser
 		if n%2 == 0 {
 			deletedAt = &createdAt
 		}
-		insertTiedUser(ctx, t, db, tiedUserID(t, n), createdAt, deletedAt)
+		id := tiedUserID(t, n)
+		userfixture.InsertUser(ctx, t, db, userfixture.User{
+			ID: id, FirstName: tiedUserFirstName, Email: "tied-" + id.String() + "@example.com",
+			DeletedAt: deletedAt, CreatedAt: createdAt, UpdatedAt: createdAt,
+		})
 	}
 
 	ids := func(ns ...int) []uuid.UUID {
@@ -121,7 +103,7 @@ func Test_repository_SearchByKeyword_tiedCreatedAt(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).all
+				want := insertTiedUsers(ctx, t, testDB).all
 
 				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, nil, limit, offset)
@@ -135,7 +117,7 @@ func Test_repository_SearchByKeyword_tiedCreatedAt(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).active
+				want := insertTiedUsers(ctx, t, testDB).active
 
 				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, new(true), limit, offset)
@@ -149,7 +131,7 @@ func Test_repository_SearchByKeyword_tiedCreatedAt(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).deleted
+				want := insertTiedUsers(ctx, t, testDB).deleted
 
 				actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 					return repo.SearchByKeyword(ctx, []string{tiedUserFirstName}, new(false), limit, offset)

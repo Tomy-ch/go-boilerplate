@@ -32,7 +32,7 @@ func Test_applyDBTimeouts(t *testing.T) {
 			assert.Equal(t, "10000", cfg.ConnConfig.RuntimeParams["lock_timeout"])
 		})
 
-		t.Run("0以下は設定されない_Postgres既定の無制限のまま", func(t *testing.T) {
+		t.Run("0以下は送らず_データベースやロールの既定に任せる", func(t *testing.T) {
 			t.Parallel()
 
 			cfg := newPoolCfg(t)

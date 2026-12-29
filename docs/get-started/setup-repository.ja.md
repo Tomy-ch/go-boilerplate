@@ -161,7 +161,6 @@ make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
 make gen-api
-make gen-sqlc
 make tidy-lib
 
 # 置換が当たったことを検証し、通ったら初期化ツールを撤去する。
@@ -497,7 +496,7 @@ make setup-remove-sample-api
 補足:
 
 - core の表 `idempotency_keys`・`outbox`・`realtime_stream_sequences` のマイグレーションは**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。`migration-check` は番号の抜けを通さないので、残したものは `000001` から抜けの無い番号に付け直します。古い番号を適用済みのデータベースは作り直しが必要で、local と test はこのコマンドが作り直します。
-- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは `models.gen.go` にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは model と DAO（`internal/infrastructure/rdb/dao/gen/`）にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 

@@ -60,7 +60,7 @@
 実行中も保護されるもの。
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
 - pin 更新と無関係なファイル全般。`with:` 入力・ステップ処理・`scripts/toolchain/pin-actions` は変更しない。更新に入力変更が必要なら、提示して停止する。
 
 ## ターゲット選択規則（このスキルの中核）

@@ -94,7 +94,7 @@ make ai-pin-images-apply PIN_IMAGES_ONLY='a:1,b:2'
 実行中も保護されるもの：
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物）
+- 生成ファイル（`**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物）
 - digest pin と無関係な全ファイル。`FROM` / compose `image:` の **tag**、`RUN`/`COPY` 手順やその他の compose キー、`scripts/toolchain/pin-images`（ツール本体——既に両方のファイル種を走査する。拡張は pin 実行ではなく別個の開発タスク）を変更しないこと——tag bump が必要なら明示して止まる。
 
 ## 実行手順

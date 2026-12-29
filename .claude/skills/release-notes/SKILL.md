@@ -67,7 +67,7 @@ The following remain protected even during skill execution:
 
 - `AGENTS.md` / `CLAUDE.md`
 - Existing release notes under `.github/release/` (this skill never modifies or overwrites an existing file — if `.github/release/<NEW_VERSION>.md` already exists, stop and ask the user)
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 - Everything outside `.github/release/`
 
 ## Execution Steps

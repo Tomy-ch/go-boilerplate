@@ -5,13 +5,19 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/campaign"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
 type repository struct {
@@ -36,17 +42,40 @@ func (r *repository) Create(ctx context.Context, c *campaign.Campaign) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	params, err := campaignToCreateParams(c)
+	totalLimit, err := safecast.IntToInt32(c.TotalLimit())
+	if err != nil {
+		return err
+	}
+	perUserLimit, err := safecast.IntToInt32(c.PerUserLimit())
+	if err != nil {
+		return err
+	}
+	issuedCount, err := safecast.IntToInt32(c.IssuedCount())
 	if err != nil {
 		return err
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err = db.CreateCampaign(ctx, params); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-
-	return nil
+	t := c.Template()
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.create")).
+		Omit(q.Campaign.SuspendedAt, q.Campaign.CreatedAt, q.Campaign.UpdatedAt).
+		Create(&model.Campaign{
+			ID:                      c.ID(),
+			Code:                    c.Code().Value(),
+			DiscountKind:            t.DiscountKindName(),
+			DiscountValue:           t.DiscountValue(),
+			DiscountMaxAmount:       t.DiscountMaxAmount(),
+			ScopeKind:               t.ScopeKindName(),
+			ScopeTargetID:           t.ScopeTargetID(),
+			CouponMinPurchaseAmount: t.MinPurchaseAmount(),
+			CouponUsableFrom:        t.UsableFrom(),
+			CouponExpiresAt:         t.ExpiresAt(),
+			StartsAt:                c.StartsAt(),
+			EndsAt:                  c.EndsAt(),
+			TotalLimit:              totalLimit,
+			PerUserLimit:            perUserLimit,
+			IssuedCount:             issuedCount,
+		}))
 }
 
 // FindList は、配布期間の開始が新しい順で取得します。
@@ -54,25 +83,40 @@ func (r *repository) FindList(ctx context.Context, params campaign.ListParams) (
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.SelectCampaigns(ctx, &gen.SelectCampaignsParams{
-		Limit:  params.Limit,
-		Offset: params.Offset,
-	})
+	if err := checkPage(ctx, params); err != nil {
+		return nil, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.find_list")).
+		Order(q.Campaign.StartsAt.Desc(), q.Campaign.ID.Desc()).
+		Limit(int(params.Limit)).
+		Offset(int(params.Offset)).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	cs := make(campaign.Campaigns, 0, len(rows))
-	for _, row := range rows {
-		c, cerr := rowToCampaign(row.Campaigns)
+	cs := make(campaign.Campaigns, len(rows))
+	for i, row := range rows {
+		c, cerr := rowToCampaign(row)
 		if cerr != nil {
 			return nil, cerr
 		}
-		cs = append(cs, c)
+		cs[i] = c
 	}
 
 	return cs, nil
+}
+
+func checkPage(ctx context.Context, params campaign.ListParams) error {
+	if params.Limit >= 0 && params.Offset >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit and offset must not be negative")
 }
 
 // CountAll は、キャンペーンの総件数を返します。
@@ -80,8 +124,8 @@ func (r *repository) CountAll(ctx context.Context) (int, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	total, err := db.CountCampaigns(ctx)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	total, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.count_all")).Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
@@ -94,13 +138,16 @@ func (r *repository) LockByCode(ctx context.Context, code campaign.Code) (*campa
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.LockCampaignByCode(ctx, code.Value())
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.lock_by_code")).
+		Where(q.Campaign.Code.Eq(code.Value())).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToCampaign(row.Campaigns)
+	return rowToCampaign(row)
 }
 
 // LockByID は、ID で行ロックを取り、集約を再構築します。
@@ -108,13 +155,16 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*campaign.Camp
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.LockCampaignByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.lock_by_id")).
+		Where(q.Campaign.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToCampaign(row.Campaigns)
+	return rowToCampaign(row)
 }
 
 // CountClaims は、指定利用者がそのキャンペーンから既に受け取った枚数を返します。
@@ -122,14 +172,10 @@ func (r *repository) CountClaims(ctx context.Context, params campaign.ClaimCount
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	count, err := db.CountCampaignClaimsByCampaignIDAndUserID(
-		ctx,
-		&gen.CountCampaignClaimsByCampaignIDAndUserIDParams{
-			CampaignID: params.CampaignID,
-			UserID:     params.UserID,
-		},
-	)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "campaign.count_claims")).
+		Where(q.CampaignClaim.CampaignID.Eq(params.CampaignID), q.CampaignClaim.UserID.Eq(params.UserID)).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
@@ -139,31 +185,31 @@ func (r *repository) CountClaims(ctx context.Context, params campaign.ClaimCount
 
 // RecordClaim は、発行済み枚数の加算と受け取り記録の挿入を 1 つのトランザクションの中で行います。
 // 加算は issued_count < total_limit を条件とし、0 行を ErrIssuedConcurrently へ写します。
-// 0 行を NotFound へ正規化しないのは、行が無いのではなく上限が埋まったことを表すためです。
+// 0 行を NotFound へ正規化しない理由は docs/spec/domain/campaign.md の Repository Methods > RecordClaim を参照。
 func (r *repository) RecordClaim(ctx context.Context, claim *campaign.Claim) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	affected, err := db.UpdateCampaignIssuedCount(ctx, claim.CampaignID())
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.increment_issued_count")).
+		Where(q.Campaign.ID.Eq(claim.CampaignID()), q.Campaign.IssuedCount.LtCol(q.Campaign.TotalLimit)).
+		UpdateSimple(q.Campaign.IssuedCount.Add(1), q.Campaign.UpdatedAt.SetCol(field.NewTime("", "").Now()))
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
-	if affected == 0 {
+	if result.RowsAffected == 0 {
 		return campaign.ErrIssuedConcurrently
 	}
 
-	if err = db.CreateCampaignClaim(ctx, &gen.CreateCampaignClaimParams{
-		ID:         claim.ID(),
-		CampaignID: claim.CampaignID(),
-		UserID:     claim.UserID(),
-		CouponID:   claim.CouponID(),
-		ClaimedAt:  claim.ClaimedAt(),
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-
-	return nil
+	return pgerror.NormalizeError(q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "campaign.create_claim")).
+		Omit(q.CampaignClaim.CreatedAt, q.CampaignClaim.UpdatedAt).
+		Create(&model.CampaignClaim{
+			ID:         claim.ID(),
+			CampaignID: claim.CampaignID(),
+			UserID:     claim.UserID(),
+			CouponID:   claim.CouponID(),
+			ClaimedAt:  claim.ClaimedAt(),
+		}))
 }
 
 // UpdateSuspended は、suspended_at IS NULL を条件に更新し、0 行を ErrAlreadySuspended へ写します。
@@ -171,59 +217,22 @@ func (r *repository) UpdateSuspended(ctx context.Context, id uuid.UUID, suspende
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	affected, err := db.UpdateCampaignSuspended(ctx, &gen.UpdateCampaignSuspendedParams{
-		ID:          id,
-		SuspendedAt: &suspendedAt,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "campaign.update_suspended")).
+		Where(q.Campaign.ID.Eq(id), q.Campaign.SuspendedAt.IsNull()).
+		UpdateSimple(q.Campaign.SuspendedAt.Value(suspendedAt), q.Campaign.UpdatedAt.SetCol(field.NewTime("", "").Now()))
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
-	if affected == 0 {
+	if result.RowsAffected == 0 {
 		return campaign.ErrAlreadySuspended
 	}
 
 	return nil
 }
 
-// campaignToCreateParams は、集約を挿入パラメータへ写します。
-func campaignToCreateParams(c *campaign.Campaign) (*gen.CreateCampaignParams, error) {
-	t := c.Template()
-
-	totalLimit, err := safecast.IntToInt32(c.TotalLimit())
-	if err != nil {
-		return nil, err
-	}
-	perUserLimit, err := safecast.IntToInt32(c.PerUserLimit())
-	if err != nil {
-		return nil, err
-	}
-	issuedCount, err := safecast.IntToInt32(c.IssuedCount())
-	if err != nil {
-		return nil, err
-	}
-
-	return &gen.CreateCampaignParams{
-		ID:                      c.ID(),
-		Code:                    c.Code().Value(),
-		DiscountKind:            t.DiscountKindName(),
-		DiscountValue:           t.DiscountValue(),
-		DiscountMaxAmount:       t.DiscountMaxAmount(),
-		ScopeKind:               t.ScopeKindName(),
-		ScopeTargetID:           t.ScopeTargetID(),
-		CouponMinPurchaseAmount: t.MinPurchaseAmount(),
-		CouponUsableFrom:        t.UsableFrom(),
-		CouponExpiresAt:         t.ExpiresAt(),
-		StartsAt:                c.StartsAt(),
-		EndsAt:                  c.EndsAt(),
-		TotalLimit:              totalLimit,
-		PerUserLimit:            perUserLimit,
-		IssuedCount:             issuedCount,
-	}, nil
-}
-
 // rowToCampaign は、永続化された行からキャンペーンを再構築します。
-func rowToCampaign(row gen.Campaigns) (*campaign.Campaign, error) {
+func rowToCampaign(row *model.Campaign) (*campaign.Campaign, error) {
 	code, err := campaign.NewCode(row.Code)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)

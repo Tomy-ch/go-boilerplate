@@ -6,6 +6,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/product/category"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -77,8 +79,8 @@ func Test_repository_FindAll(t *testing.T) {
 			// エラーは返して再試行に委ねる（WithinTxE の doc 参照）。
 			txm.WithinTxE(func(ctx context.Context) error {
 				// product_categories を参照する依存行（products など）ごと空にする（tx はロールバックされる）。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE product_categories CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "product_categories"); err != nil {
+					return err
 				}
 
 				actual, err := repo.FindAll(ctx)
@@ -113,11 +115,10 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 
 				// sort_key=0 は表示順の有効範囲(1..32767)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO product_categories (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効カテゴリ", 99, 0,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product_category.test_insert_invalid")).
+					Omit(q.ProductCategory.CreatedAt, q.ProductCategory.UpdatedAt).
+					Create(&model.ProductCategory{ID: invalidID, Name: "テスト無効カテゴリ", Code: 99, SortKey: 0}))
 
 				actual, err := repo.FindAll(ctx)
 				assert.Nil(t, actual)
@@ -187,11 +188,20 @@ func Test_repository_FindByID(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
+				// seed では code と sort_key が同じ値なので、取り違えを見分けられるように変える。
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product_category.test_set_sort_key")).
+					Where(q.ProductCategory.ID.Eq(electronicsID)).
+					UpdateSimple(q.ProductCategory.SortKey.Value(98))
+				require.NoError(t, err)
+
 				actual, err := repo.FindByID(ctx, electronicsID)
 				require.NoError(t, err)
 				require.NotNil(t, actual)
 				assert.Equal(t, electronicsID, actual.ID())
 				assert.Equal(t, "電子機器", actual.Name())
+				assert.Equal(t, 1, actual.Code())
+				assert.Equal(t, 98, actual.SortKey())
 			})
 		})
 	})
@@ -209,6 +219,19 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledを返し、NotFoundにしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			actual, err := repo.FindByID(ctx, uuidtestkit.NewTestFromSalt(t, "category_canceled"))
+
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
 		})
 	})
 }

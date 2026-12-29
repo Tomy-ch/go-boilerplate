@@ -161,7 +161,6 @@ make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
 make gen-api
-make gen-sqlc
 make tidy-lib
 
 # Verify the replacements landed, then remove the localization tooling.
@@ -513,7 +512,7 @@ make setup-remove-sample-api
 Notes:
 
 - The migrations of the core tables, `idempotency_keys`, `outbox` and `realtime_stream_sequences`, are **kept**; every other migration goes with the sample it belongs to, `prefecture` included. The kept ones are renumbered from `000001` without gaps, because `migration-check` rejects a gap. A database that already ran the old numbers has to be rebuilt; the command rebuilds the local and test ones.
-- `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in `models.gen.go` or in the schema page (`docs/db-schema/index.html`).
+- `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in the models and the DAO (`internal/infrastructure/rdb/dao/gen/`) or in the schema page (`docs/db-schema/index.html`).
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the published DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 

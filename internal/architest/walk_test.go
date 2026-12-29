@@ -45,7 +45,7 @@ func handlerRoot(t *testing.T) string {
 // isGeneratedGo は、生成物（ファイル名 or `// Code generated ... DO NOT EDIT.` ヘッダ）を判定する。
 func isGeneratedGo(path string, lines []string) bool {
 	base := filepath.Base(path)
-	if strings.HasSuffix(base, ".gen.go") || strings.HasSuffix(base, ".sql.go") ||
+	if strings.HasSuffix(base, ".gen.go") ||
 		strings.HasSuffix(base, "_mock.go") || strings.HasSuffix(base, ".pb.go") {
 		return true
 	}
@@ -182,12 +182,6 @@ func Test_isGeneratedGo(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, isGeneratedGo(filepath.Join("internal", "p", "a.gen.go"), plain))
-		})
-
-		t.Run("sql.go 接尾辞を生成物と判定する", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isGeneratedGo(filepath.Join("internal", "p", "a.sql.go"), plain))
 		})
 
 		t.Run("_mock.go 接尾辞を生成物と判定する", func(t *testing.T) {

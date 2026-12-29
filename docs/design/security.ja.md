@@ -188,7 +188,7 @@ Python のツールは、`mise.toml` が全ツールのバージョンを持つ�
 
 **逃げ道は名前付きで狭く、grep できる。** `ContextWithAllowPrivateNetwork`、エラースキーマを詳細露出へ opt-in させる `details` プロパティ、宣言された認証例外としての `/metrics`（[ADR-0020](../adr/0020-metrics-endpoint-auth-exception.ja.md)）は、いずれも検索して列挙できる具体的な seam です。汎用フラグは 1 つもありません。汎用フラグは「全員が立てるもの」になるからです。
 
-2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、クエリは sqlc 生成のためパラメータ化されます（[ADR-0027](../adr/0027-sqlc-type-safe-sql.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0088](../adr/0088-layered-golangci-config.ja.md)）。
+2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、アプリケーションのクエリは、実行時にしか決まらない値を、生成した DAO か固定の SQL の定数を通して、バインドパラメータとして送ります。部分インデックスに合わせる必要がある条件は SQL に値を持つことがありますが、定数に限ります。固定の SQL の定数か `daoexpr` の関数の SQL に書いたものか、`daoexpr.EqConst` か `daoexpr.NotEqConst` に渡すものです。この 2 つの関数が受け取るのは英小文字と `_` だけの値で、列は検査の一覧に載ったものに限ります。DAO を使う場所では、ほかの書き方を `make go-dao-typecheck-ci` が拒否し、`depguard` が GORM を `internal/infrastructure/rdb/` の中に留めます（[ADR-0027](../adr/0027-gorm-gen-dao.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0088](../adr/0088-layered-golangci-config.ja.md)）。
 
 再発見ではなくコピーする価値のある具体を 1 つ。Go の `netip.Addr.IsPrivate` は RFC1918 と ULA を覆いますが **CGNAT（`100.64.0.0/10`）を含みません**。そのためガードは自前の prefix チェックを持っています。標準ライブラリだけで dial ガードを再実装すると、この穴をそのまま引き継ぎます。
 

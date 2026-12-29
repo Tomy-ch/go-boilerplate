@@ -207,7 +207,7 @@ fields:
   こと（計算は Cross-field Invariants）。文字数の業務要件が立てばこの spec で改める。
 - **エラー写像。** `ErrEmptyBody` / `ErrBodyTooLong` / `ErrInvalidAuthorKind` → 422、`apperror.ErrNotFound` → 404、
   `apperror.ErrConflict`（同じ問い合わせの中での sequence の重複。採番と同一 tx で呼ぶ限り到達しない防御）→ 409、運営の操作を admin 以外が行う → 403（usecase 側の認可）。利用者の操作は自分の問い合わせだけを引くので、他者の問い合わせには届かない。
-- **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration / DML /
+- **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration /
   usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/manifest.go` への登録は Phase 9（feature adapter と最小 API）で
   実施済み。Realtime Delivery 本体は
   残る（親 issue「sample 削除後の残存」）。

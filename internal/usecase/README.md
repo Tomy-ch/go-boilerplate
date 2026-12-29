@@ -325,7 +325,7 @@ since that is the only place a reader can see what was left out.
 - Usecase should rely mostly on **standard library** (`context`, `time`, `errors`, `fmt` etc.).
 - ORM / SQL execution / HTTP clients / Echo / I/O frameworks must not be used.
 - Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only code that continues after a failure without returning the error to its caller uses it, because nothing else would report that failure (e.g. the outbox relay's dead-message warning, or a reference amount omitted when its rate is unavailable). Prefer `metrics` / boundaries for everything else.
-- DTOs and types should remain inside the project. sqlc types, driver types, and OpenAPI generated types should be isolated to other layers.
+- DTOs and types should remain inside the project. GORM Gen models, DAO types, driver types, and OpenAPI generated types should be isolated to other layers.
 - Tests should use minimal tools (`testify`, `mock`). Mocks are injected via interfaces.
 - If absolutely necessary, create a thin wrapper under `[pkg/](../../pkg/)`.
 
@@ -474,7 +474,7 @@ Forbidden types in parameters or return values:
 
 - `http.*`
 - `*echo.Context`
-- `sqlc` generated types
+- GORM Gen models and DAO types
 - `sql.Null*`
 - DB column names
 - OpenAPI generated types
@@ -726,7 +726,7 @@ to observe depends on the part of the wire contract the operation owns.
 
 - Return Domain entities directly
 - Accept / return `http.Status` or `*echo.Context`
-- Use `sqlc` generated types
+- Use GORM Gen models or DAO types
 - Return OpenAPI generated types
 - Treat empty list as error
 - Call other Usecases directly

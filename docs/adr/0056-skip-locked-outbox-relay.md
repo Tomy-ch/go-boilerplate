@@ -27,17 +27,19 @@ row's lock is held until the surrounding transaction commits or rolls back, so a
 relay instance that runs `ClaimPending` concurrently will skip the locked row rather than
 blocking on it.
 
-The SQL is:
+The part of the statement that carries this decision is:
 
 ```sql
-SELECT id, message_id, aggregate_type, aggregate_id,
-       event_type, payload, headers, attempts
-FROM outbox
-WHERE status = 'pending'
-ORDER BY id
-LIMIT $1
-FOR UPDATE SKIP LOCKED;
+SELECT ...
+FROM outbox AS o
+WHERE o.status = 'pending'
+ORDER BY o.id
+LIMIT ...
+FOR UPDATE OF o SKIP LOCKED
 ```
+
+The full statement also filters by delivery channel, takes only rows whose `next_attempt_at` has
+passed, and leaves out a row while an earlier one with the same ordering key is unpublished.
 
 ## Consequences
 
@@ -78,5 +80,5 @@ delivery path.
 ## Notes
 
 - Multi-instance safety invariant: `docs/design/outbox.md` (§ "Design invariants").
-- SQL source: `database/dml/system_cqrs/outbox/claim_pending_outbox.sql`.
+- Implementation: `ClaimPending` in `internal/infrastructure/rdb/system_cqrs/outbox/`.
 - Related ADRs: [ADR-0054](0054-transactional-outbox.md), [ADR-0055](0055-at-least-once-outbox-poll.md).

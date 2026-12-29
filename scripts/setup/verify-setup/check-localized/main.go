@@ -221,7 +221,7 @@ func keepsUpstreamName(rel string) bool {
 
 	return strings.HasPrefix(rel, "docs/") ||
 		slices.Contains([]string{".codex/scripts/gh-pr-merge.sh", ".codex/rules/github.rules"}, rel) ||
-		slices.ContainsFunc([]string{".gen.go", ".sql.go", "_mock.go", "/openapi.gen.yaml"}, generated) ||
+		slices.ContainsFunc([]string{".gen.go", "_mock.go", "/openapi.gen.yaml"}, generated) ||
 		strings.HasPrefix(base, "mock_") && strings.HasSuffix(base, ".go")
 }
 

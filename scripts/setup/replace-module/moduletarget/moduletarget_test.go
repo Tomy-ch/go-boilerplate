@@ -87,6 +87,14 @@ func Test_Is(t *testing.T) {
 			assert.True(t, Is("scripts/setup-notes.md"))
 			assert.True(t, Is("openapi/my-openapi.gen.yaml"))
 		})
+
+		t.Run("生成物のうち GORM の DAO だけは対象にする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Is("internal/infrastructure/rdb/dao/gen/system/query/outbox.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/other/gen/models.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/dao/genx/outbox.gen.go"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -103,7 +111,6 @@ func Test_Is(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, Is("internal/gen/server.gen.go"))
-			assert.False(t, Is("internal/gen/user.gen.sql.go"))
 			assert.False(t, Is("openapi/openapi.gen.yaml"))
 			assert.False(t, Is("internal/domain/user/user_repository_mock.go"))
 		})
@@ -139,7 +146,7 @@ func Test_isGenerated(t *testing.T) {
 			t.Parallel()
 
 			for _, rel := range []string{
-				"internal/gen/server.gen.go", "internal/gen/user.gen.sql.go", "openapi/openapi.gen.yaml",
+				"internal/gen/server.gen.go", "openapi/openapi.gen.yaml",
 				"internal/usecase/user/mock_user.go", "internal/domain/user/user_repository_mock.go",
 			} {
 				assert.True(t, isGenerated(rel), rel)
@@ -149,6 +156,12 @@ func Test_isGenerated(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("GORM の DAO は、作り直す生成物として扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isGenerated("internal/infrastructure/rdb/dao/gen/system/model/outbox.gen.go"))
+		})
 
 		t.Run("名前の似た手書きのファイルを、生成物とみなさない", func(t *testing.T) {
 			t.Parallel()

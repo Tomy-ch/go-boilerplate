@@ -371,8 +371,8 @@ boundaries are distributed, and **absent** means there is not yet a place for it
 | Item | Purpose | Layers affected | Today |
 | --- | --- | --- | --- |
 | Saga | Handle a cross-boundary business transaction by compensation | `internal/domain/**` (state machine), `internal/usecase/**` (coordinator), `database/migrations` | Absent |
-| CQRS Read Model | Answer structurally the joins that distribution takes away | `internal/usecase/boundary/**`, `internal/infrastructure/rdb`, `database/dml/query_service` | Partial (lightweight CQRS exists; there is no maintained projection / read model) |
-| Database Boundary | Allow a staged move to database-per-module | `database/migrations`, `database/dml/**`, `sqlc.yaml`, `internal/infrastructure/rdb` | Absent (one schema, one owner today) |
+| CQRS Read Model | Answer structurally the joins that distribution takes away | `internal/usecase/boundary/**`, `internal/infrastructure/rdb` | Partial (lightweight CQRS exists; there is no maintained projection / read model) |
+| Database Boundary | Allow a staged move to database-per-module | `database/migrations`, `internal/infrastructure/rdb`, `internal/infrastructure/rdb/dao/gen` | Absent (one schema, one owner today) |
 | Circuit Breaker | Give up early on a dependency that is down | `pkg/**` (beside `retry` / `backoff`), `internal/observability` (outbound transport), `internal/infrastructure/webapi/**` | Absent (timeout / retry / backoff exist) |
 | Service Discovery | Resolve where a service is, without binding to one runtime | A new boundary, `internal/infrastructure/**`, `internal/config` | Absent |
 | Service Authentication | Prove who the caller is across a boundary | `internal/usecase/boundary/auth` and `authz`, `internal/infrastructure/auth`, `internal/controller/httpstack` | Partial (end-user authn / authz exist; the service's own identity does not) |

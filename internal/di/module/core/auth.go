@@ -10,7 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/httpclient"
 
 	// sample-api:replace-begin
-	"go-boilerplate/internal/infrastructure/auth/useridentity"
+	"go-boilerplate/internal/infrastructure/rdb/repository/useridentity"
 	// sample-api:replace-with
 	// = "go-boilerplate/internal/infrastructure/auth/identity"
 	// sample-api:replace-end

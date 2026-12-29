@@ -1,0 +1,18 @@
+- name: good.timeout
+  sql: timeoutSQL
+  function: Store.Count
+  owner: good
+  purpose: 接続の設定を変える文
+  test: TestStore_Count
+- name: good.count
+  sql: countSQL
+  function: Store.Count
+  owner: good
+  purpose: 条件の形を試す
+  test: TestStore_Count
+- name: good.last
+  sql: lastSQL
+  function: Store.Count
+  owner: good
+  purpose: Take で受け取る形を試す
+  test: TestStore_Count

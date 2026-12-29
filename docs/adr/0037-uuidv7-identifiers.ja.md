@@ -26,25 +26,9 @@ UUIDv7（RFC 9562）は最上位ビットにミリ秒精度の Unix タイムス
 
 すべてのエンティティ主キーに **UUIDv7** を使用し、`github.com/google/uuid.NewV7()` をラップした `pkg/uuid.New()` で生成する。
 
-`sqlc.yaml` の型オーバーライドにより、PostgreSQL の `uuid` 列型を NULL 可・不可の両方で `pkg/uuid.UUID` にマッピングする。
+DAO の生成器（`internal/infrastructure/rdb/dao/generator/`）が、PostgreSQL の `uuid` 列型を `pkg/uuid.UUID` に、NULL 可の列ではそのポインタに対応付ける。
 
-```yaml
-overrides:
-  - db_type: uuid
-    go_type:
-      import: go-boilerplate/pkg/uuid
-      package: uuid
-      type: UUID
-  - db_type: uuid
-    nullable: true
-    go_type:
-      import: go-boilerplate/pkg/uuid
-      package: uuid
-      type: UUID
-      pointer: true
-```
-
-これにより、コードベース全体でフィールドごとの UUID 変換が不要になる。sqlc が生成するコードが `pkg/uuid.UUID` を直接使用するため、QueryService および Repository の実装は中間変換ステップなしに生成された行フィールドをドメインコンストラクタに渡せる。
+これにより、コードベース全体でフィールドごとの UUID 変換が不要になる。生成した model が `pkg/uuid.UUID` を直接使用するため、QueryService および Repository の実装は中間変換ステップなしにそのフィールドをドメインコンストラクタに渡せる。
 
 ## 影響
 
@@ -53,7 +37,7 @@ overrides:
 - 時刻順の挿入により、UUIDv4 と比較して B-tree ページ分割と断片化が減少し、大規模での書き込みスループットとインデックスのコンパクトさが向上する。
 - ID はデータベースへのラウンドトリップなしにドメイン層で生成でき、ドメインの自己完結性が保たれる。
 - 中央のシーケンスジェネレータが不要で、UUIDv7 の生成はプロセスやホストごとに独立して行える。
-- sqlc の型オーバーライドにより、QueryService と Repository 全体での UUID 変換が不要になり、繰り返される変換工程と変換バグの機会が取り除かれる。
+- 生成器の型の対応付けにより、QueryService と Repository 全体で、フィールドごとの UUID 変換が不要になり、繰り返される変換工程と変換バグの機会が取り除かれる。
 - ID はミリ秒単位で単調増加するため、近似的な挿入順ソートが自動的に得られる。
 
 ### ネガティブな影響
@@ -83,5 +67,5 @@ UUIDv7 と同様に時刻順かつ辞書順ソート可能である。別のラ�
 ## 補足
 
 - 出典: [`pkg/uuid/README.md`](../../pkg/uuid/README.ja.md) — `github.com/google/uuid` をラップし UUIDv7 を生成する。
-- 出典: [`sqlc.yaml`](../../sqlc.yaml) — `uuid` 型を `pkg/uuid.UUID` にオーバーライド。
-- 関連: [ADR-0027](0027-sqlc-type-safe-sql.ja.md)（sqlc の型オーバーライドがこの UUID 型を生成コードに組み込む仕組み）。
+- 出典: `internal/infrastructure/rdb/dao/generator/` — `uuid` 列を `pkg/uuid.UUID` に対応付ける。
+- 関連: [ADR-0027](0027-gorm-gen-dao.ja.md)（`uuid` 列は、本リポジトリの型で生成される）。

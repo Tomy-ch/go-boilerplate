@@ -127,7 +127,7 @@ That is the point — before this guard it quietly ran against the shared `test`
   been freed; the volume is shared by every worktree. See `env/README.md` (Changing the Timezone).
 - **schema safety**: after acquiring, acquire rebuilds `wt<N>_local` / `wt<N>_test` to the current
   branch's schema via drop → migrate → seed. Inheriting a slot another branch used is therefore safe.
-- **schema-generation isolation**: `dump-schema` and `gen-db-schema` (behind `make gen-query`) read
+- **schema-generation isolation**: `dump-schema`, `gen-db-schema` and `gen-dao` (behind `make gen-query`) read
   neither the shared `local` nor your own working database. They drop a throwaway database (`SCHEMA_GEN_DB` —
   `gen_schema_wt<N>` when a slot is held, `gen_schema` for the main checkout), create it again from
   *this* branch's migrations, and read that. Deterministic output needs an unconditional
@@ -140,8 +140,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   its files, and resolves the database name only once for all of its steps. The lock is an flock on a
   per-user file whose location does not depend on `GOBP_DB_POOL_DIR`, so it does not outlive the
   processes that hold it. While a generation runs, its slot cannot be released, and no other worktree
-  can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
-  `gen-db-schema-pages-ci` directly, so it never takes this path.
+  can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci`,
+  `gen-dao-ci` and `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **in-use lock**: every target that checks the ownership of a database inside its recipe, and
   `make realtime-reset`, holds a shared lock on the slot from that check until the work ends. `db-init`
   and `db-reinit` hold it across all of their steps, and `slot-acquire` holds it across every step after

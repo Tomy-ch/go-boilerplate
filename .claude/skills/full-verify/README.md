@@ -111,7 +111,7 @@ tmux attach -t full-verify   # check progress
 - `file`: **one leaf file = one unit**. Reads one file at a time and emits `mod_<id>.md`. Suited to
   large repositories where tokens are the bottleneck (even if stopped midway, `_progress.md` shows
   the remaining amount, and re-submission continues only the incomplete part). Generated artifacts
-  (`*.gen.*` / `*.sql.go` / `*_mock.go`) are always excluded. Use `--include-tests` to target tests
+  (`*.gen.*` / `*_mock.go`) are always excluded. Use `--include-tests` to target tests
   too. A unit with zero findings gets a single line `問題なし` in `mod_<id>.md`, which is itself a
   completion marker.
 
