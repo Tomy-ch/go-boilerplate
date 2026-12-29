@@ -31,15 +31,11 @@ These are easy to conflate. The circuit breaker is applied to the **intake side*
 
 ## Invariants (acceptance criteria)
 
-The engine is **completed against the in-memory fake** (`internal/usecase/boundary/worker/testkit`, the `Fake` test double); all engine tests are green without a real broker. Test names map to invariant IDs A1–A7 / B1–B4 / C1 (engine) plus D1–D3 (O11Y). Key ones:
+The engine is **completed against the in-memory fake** (`internal/usecase/boundary/worker/testkit`, the `Fake` test double); all engine tests are green without a real broker.
 
-- A1/A2: `Ack` only after success; `NackWithBackoff` (per-message exponential + jitter) on Retryable.
-- A5: After a Permanent failure, acknowledge only after the configured `FailureHandler` succeeds. With no handler, leave the message unacknowledged for broker redrive. Fatal stops the engine.
-- A6: a single message's panic is recovered and does not take down the engine.
-- B1/B2/B3: concurrency cap / in-flight cap / `PartitionKey` serialization.
-- B4: circuit breaker (Open pauses intake; Half-open recovers when every probe succeeds — see [worker.md](../../../docs/design/worker.md) §2.2).
-- SIGTERM/SIGINT stops intake, attempts a zero-delay `Nack` for messages not started yet (after the poll loop and any earlier message with the same key), and lets running handlers finish and settle until `DrainTimeout`. No settle call is started after that; unsettled messages may be redelivered.
-- D1–D3: traceparent continuation / engine-owned metrics / structured logs.
+Each invariant, its ID and where it is implemented: [Worker invariants](../../../docs/design/worker.md#5-worker-invariants).
+
+SIGTERM/SIGINT stops intake, attempts a zero-delay `Nack` for messages not started yet (after the poll loop and any earlier message with the same key), and lets running handlers finish and settle until `DrainTimeout`. No settle call is started after that; unsettled messages may be redelivered.
 
 ## Files
 
@@ -47,7 +43,7 @@ The engine is **completed against the in-memory fake** (`internal/usecase/bounda
 - `process.go` — dispatch and handling of one message. `extend.go` — visibility extension while a message is held. `result.go` — `Ack` / `Nack` / dead-letter routing from the handling result.
 - `circuit.go` — 3-state breaker (cooldown via `pkg/backoff`). `classify.go` — error → category. `settings.go` — engine-core `Settings`. `dispatch.go` — `PartitionKey` keyed serialization. `state.go` — `worker.State` impl. `errors.go` — registry sentinels. `telemetry.go` — O11Y (traceparent continuation / structured-log fields; the engine-owned metrics themselves live in `otelmetrics.WorkerMetrics`).
 
-A broker adapter may be wired as part of the **removable sample set**. Broker-SDK isolation is measured as **coupling** rather than as linkage — a concrete broker is named only by its adapter package and the wiring that selects it — see E3 in [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md).
+A broker adapter may be wired as part of the **removable sample set**. Broker-SDK isolation is measured as **coupling** rather than as linkage — a concrete broker is named only by its adapter package and the wiring that selects it — see [E3](../../../docs/design/worker.md#5-worker-invariants) and [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md).
 
 <!-- sample-api:begin -->
 [`withdrawalarchive/`](withdrawalarchive/README.md) is the bundled sample worker — the worked example of everything `docs/design/worker.md` §4 asks an integrator to supply. It consumes the withdrawal event the outbox emits, and is removed with the rest of the sample set.

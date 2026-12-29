@@ -8,7 +8,9 @@ worker シーム（`internal/usecase/boundary/worker`）に対する AWS SQS の
 これは、シームが（in-memory の fake 以外の）2 つ目の実装でも成立することを示す**参照実装**であり、
 この抽象が fake 都合の形になっていない（fake-shaped でない）ことを証明します。
 
-## 配線と依存隔離（E3）
+## 配線と依存隔離
+
+具体的なブローカーの知識を、このパッケージと配線に閉じ込めるための決まりです（worker の守りごと [E3](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。
 
 このパッケージを配線すると `aws-sdk-go-v2/service/sqs` がバイナリにリンクされます。`serve` /
 `worker` / `outbox-relay` は**単一**バイナリのサブコマンドであり、キューを消費する役割だけに
@@ -97,7 +99,7 @@ message id を metric label に入れません。
 アプリレベルの dead-letter 経路は `worker.FailureHandler`（ここでの `NewDeadLetter` ハンドラ。DLQ へ
 `SendMessage` する）です。あるいは、**IaC** で設定した SQS の **redrive policy**
 （`maxReceiveCount` → DLQ）に委ねることもできます。そのモードでは `NewDeadLetter` を配線せず、
-アプリは `ReceiveCount` の監視のみを行います（worker invariant A7 参照）。redrive policy は
+アプリは `ReceiveCount` を監視し、閾値に達したら警告するだけです（worker の守りごと [A7](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。redrive policy は
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
