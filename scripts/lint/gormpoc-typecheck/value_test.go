@@ -34,6 +34,13 @@ func Test_checker_valueFrom(t *testing.T) {
 			produces(inserting("Select(q.RealtimeStreamSequence.StreamID)", "Select(q.RealtimeStreamSequence.LastSequence)"), "col-type"),
 		)
 		t.Run("すべての列を選ぶ", produces(inserting("Select(q.RealtimeStreamSequence.StreamID)", "Select(q.RealtimeStreamSequence.ALL)"), "scan"))
+		t.Run("値を選ぶ問い合わせを、その列を使わない Exists で絞る", produces(
+			inserting(
+				streamID,
+				strings.Replace(streamID, "Where(", "Where(gen.Exists(q.Outbox.WithContext(ctx).Select(q.Outbox.ID).Where(q.Outbox.ID.Eq(1))), ", 1),
+			),
+			"value-from",
+		))
 		t.Run("副問い合わせに書く", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))."+
 				"Clauses(daoexpr.ValueFrom(q.RealtimeStreamSequence.StreamID, "+streamID+")))).Find()",
