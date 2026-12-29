@@ -637,7 +637,11 @@ func newPurchaseForCoupon(t *testing.T) (*domainpurchase.Purchase, error) {
 			Quantity:  1,
 		}},
 		[]domainpurchase.LockedProduct{
-			domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{Price: mustPrice(t, "100"), Quantity: 10, Published: true}),
+			domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{
+				Price:     mustPrice(t, "100"),
+				Quantity:  10,
+				Published: true,
+			}),
 		},
 	)
 }
@@ -894,7 +898,11 @@ func Test_usecase_emitCreated(t *testing.T) {
 				"emit-zero-code",
 				uuidtestkit.NewTestFromSalt(t, "emit_zero_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "emit_zero_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{Price: mustPrice(t, "800"), Quantity: 20, Published: true})},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, nerr)
 			require.True(t, entity.OrderedAt().IsZero())
