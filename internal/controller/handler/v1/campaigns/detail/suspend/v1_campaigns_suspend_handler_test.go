@@ -157,9 +157,25 @@ func Test_toCampaignResponse(t *testing.T) {
 			assert.Equal(t, "WELCOME-2026", got.Code)
 			assert.Equal(t, gen.Rate, got.Discount.Kind)
 			assert.Equal(t, gen.All, got.Scope.Kind)
+			assert.Nil(t, got.Scope.TargetId)
 			assert.Equal(t, int32(42), got.IssuedCount)
 			require.NotNil(t, got.SuspendedAt)
 			assert.Equal(t, testSuspendedAt, *got.SuspendedAt)
+		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "suspend_scope_target")
+			view := newSuspendedView(t, uuidtestkit.NewTestFromSalt(t, "campaign"))
+			view.ScopeKind = "category"
+			view.ScopeTargetID = &targetID
+
+			got, err := toCampaignResponse(view)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.Scope.TargetId)
+			assert.Equal(t, targetID.ToPrimitive(), *got.Scope.TargetId)
 		})
 	})
 }

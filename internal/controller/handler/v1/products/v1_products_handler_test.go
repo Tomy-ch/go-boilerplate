@@ -261,6 +261,7 @@ func Test_server_GetProducts(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, captured.Ascending)
 			assert.Nil(t, captured.CategoryID)
+			assert.Nil(t, captured.StatusID)
 		})
 	})
 

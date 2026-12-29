@@ -141,7 +141,7 @@ func Test_server_GetPurchases(t *testing.T) {
 			assert.Equal(t, before, *captured.Before())
 		})
 
-		t.Run("statusCodesとincludeOtherUsersをユースケースへ渡す", func(t *testing.T) {
+		t.Run("絞り込みの条件をユースケースへ渡す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -159,19 +159,23 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			statusCodes := []int32{7, 8}
 			includeOtherUsers := true
+			productID := uuidtestkit.NewTestFromSalt(t, "get_product")
+			primitive := productID.ToPrimitive()
 			_, err := s.GetPurchases(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "get_admin")),
 				gen.GetPurchasesRequestObject{
-					Params: gen.GetPurchasesParams{StatusCodes: &statusCodes, IncludeOtherUsers: &includeOtherUsers},
+					Params: gen.GetPurchasesParams{StatusCodes: &statusCodes, IncludeOtherUsers: &includeOtherUsers, ProductId: &primitive},
 				},
 			)
 			require.NoError(t, err)
 
 			assert.Equal(t, []int16{7, 8}, captured.StatusCodes)
 			assert.True(t, captured.IncludeOtherUsers)
+			require.NotNil(t, captured.ProductID)
+			assert.Equal(t, productID, *captured.ProductID)
 		})
 
-		t.Run("statusCodesとincludeOtherUsersの未指定は絞り込みなし・自分の購入のみになる", func(t *testing.T) {
+		t.Run("条件の未指定は絞り込みなし・自分の購入のみになる", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -195,6 +199,7 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			assert.Nil(t, captured.StatusCodes)
 			assert.False(t, captured.IncludeOtherUsers)
+			assert.Nil(t, captured.ProductID)
 		})
 
 		t.Run("内部UserIDが未解決でもハンドラは認証主体をそのままユースケースへ渡す", func(t *testing.T) {

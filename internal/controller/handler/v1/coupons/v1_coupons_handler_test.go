@@ -209,6 +209,21 @@ func Test_toIssueCouponParams(t *testing.T) {
 			assert.Nil(t, got.ScopeTargetID)
 			assert.Equal(t, testExpiresAt, got.ExpiresAt)
 		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "params_scope_target")
+			primitive := targetID.ToPrimitive()
+			body := newRequestBody(t)
+			body.Scope = gen.CouponScopeInput{Kind: gen.CouponScopeInputKindProduct, TargetId: &primitive}
+
+			got, err := toIssueCouponParams(body)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.ScopeTargetID)
+			assert.Equal(t, targetID, *got.ScopeTargetID)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

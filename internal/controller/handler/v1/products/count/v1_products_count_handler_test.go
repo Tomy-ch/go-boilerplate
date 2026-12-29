@@ -93,6 +93,8 @@ func Test_server_GetProductsCount(t *testing.T) {
 				func(_ context.Context, _ *auth.Authn, params productuc.CountProductsParams) (productuc.ProductCountView, error) {
 					assert.Equal(t, []int16{1, 2}, params.CategoryCodes)
 					assert.Equal(t, []int16{7}, params.StatusCodes)
+					assert.Nil(t, params.CategoryID)
+					assert.Nil(t, params.StatusID)
 					return productuc.ProductCountView{Count: 3}, nil
 				},
 			)

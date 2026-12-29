@@ -93,6 +93,7 @@ func Test_server_PostPurchases(t *testing.T) {
 					assert.Equal(t, productID, params.Details[0].ProductID)
 					assert.Equal(t, 2, params.Details[0].Quantity)
 					assert.Nil(t, params.DisplayCurrency)
+					assert.Nil(t, params.CouponID)
 					return view, nil
 				})
 
@@ -152,6 +153,32 @@ func Test_server_PostPurchases(t *testing.T) {
 			require.True(t, ok)
 			require.NotNil(t, r.ReferenceAmount)
 			assert.Equal(t, int64(26475), r.ReferenceAmount.Amount)
+		})
+
+		t.Run("couponId指定時はUsecaseへ渡す", func(t *testing.T) {
+			t.Parallel()
+
+			checkout := mock_checkoutuc.NewMockUsecase(gomock.NewController(t))
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
+
+			userID := uuidtestkit.NewTestFromSalt(t, "h_user_coupon")
+			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_coupon")
+			couponID := uuidtestkit.NewTestFromSalt(t, "h_coupon")
+			primitive := couponID.ToPrimitive()
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					require.NotNil(t, params.CouponID)
+					assert.Equal(t, couponID, *params.CouponID)
+					return checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}, nil
+				})
+
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
+				Body: &gen.PurchasesPostRequest{
+					Details:  []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
+					CouponId: &primitive,
+				},
+			})
+			require.NoError(t, err)
 		})
 
 		t.Run("Usecaseへ渡す実行関数は、Idempotency-Keyのclaimと201の保存で処理を挟む", func(t *testing.T) {

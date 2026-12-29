@@ -207,6 +207,16 @@ func Test_toCouponResponse(t *testing.T) {
 			require.NotNil(t, got.UsedAt)
 			assert.Equal(t, usedAt, *got.UsedAt)
 		})
+
+		t.Run("適用範囲の対象が無ければ対象IDはnilになる", func(t *testing.T) {
+			t.Parallel()
+
+			view := newCouponView(t, "all_scope")
+			view.ScopeKind = "all"
+			view.ScopeTargetID = nil
+
+			assert.Nil(t, toCouponResponse(view).Scope.TargetId)
+		})
 	})
 }
 
