@@ -37,14 +37,5 @@ func JobModule(grace hook.StopGrace) fx.Option {
 
 // provideJobs は、ジョブのコンストラクタをfxのオプションとして提供します。
 func provideJobs(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"jobs"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("jobs", constructors...)
 }

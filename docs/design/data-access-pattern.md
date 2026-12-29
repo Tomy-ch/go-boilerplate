@@ -8,7 +8,7 @@ operation, which construct does it belong to, and why.
 The decisions are recorded in the ADRs —
 [ADR-0032 (lightweight-cqrs)](../adr/0032-lightweight-cqrs.md) (the constructs, their structure, the
 CommandService eligibility and derivation rules),
-[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.md) (the fourth category
+[ADR-0033 (system-cqrs-category)](../adr/0033-system-cqrs-category.md) (the fourth category
 outside the split), and
 [ADR-0034 (commandservice-atomicity-criterion)](../adr/0034-commandservice-atomicity-criterion.md)
 (the cross-aggregate decision procedure). Those record *what was decided and what was rejected*; this
@@ -44,10 +44,10 @@ calls — see §5, which is a branch of its own.
 
 **`system_cqrs` sits outside this table entirely.** Health verification, idempotency enforcement and
 outbox delivery are infrastructure-operational queries: not driven by a user-facing use case, with no
-aggregate owner and no usecase interface. They are not a harder case of the read/write question — they
+aggregate owner. They are not a harder case of the read/write question — they
 are not in the question. Placing them in `repository/` would break its 1:1 correspondence with domain
-aggregates. See [ADR-0033](../adr/0033-system-cqrs-dml-category.md); DML lives in
-`database/dml/system_cqrs/` and implementations in `internal/infrastructure/rdb/system_cqrs/`.
+aggregates. See [ADR-0033](../adr/0033-system-cqrs-category.md); implementations live in
+`internal/infrastructure/rdb/system_cqrs/`.
 
 ## 3. Read side: when is decomposition forbidden
 
@@ -276,12 +276,12 @@ Each of these has been mistaken for the criterion at least once. None decides an
 
 ## 8. Where each construct lives
 
-| construct | interface | implementation | DML |
-| --- | --- | --- | --- |
-| Repository | domain — `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` | `database/dml/repository/` |
-| QueryService | usecase — `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` | `database/dml/query_service/` |
-| CommandService | usecase — `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` | `database/dml/command_service/` |
-| system_cqrs | — (no usecase interface) | `internal/infrastructure/rdb/system_cqrs/` | `database/dml/system_cqrs/` |
+| construct | interface | implementation |
+| --- | --- | --- |
+| Repository | domain — `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` |
+| QueryService | usecase — `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` |
+| CommandService | usecase — `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` |
+| system_cqrs | usecase — `internal/usecase/boundary/`, or the `query/` of the usecase that needs it | `internal/infrastructure/rdb/system_cqrs/` |
 
 Both Service interfaces live in the usecase layer rather than the domain, because the read model and the
 atomic write shape are usecase concerns, not aggregate invariants — so the domain layer keeps exactly one

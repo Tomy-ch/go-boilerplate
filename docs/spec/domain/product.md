@@ -251,7 +251,8 @@ fields:
     未存在は NotFound を返す。同一商品を対象とする他の書き込み（購入の在庫減算・在庫の増減）は、
     先行トランザクションの commit まで待たされるため、取得〜更新の read-modify-write が直列化される
     （ADR-0036 (ordered-pessimistic-row-locks): 購入と在庫補充は同じ行を同じロック規律で扱う）。
-    結合する固定参照マスタ（ステータス / カテゴリ）はロック対象に含めない。
+    固定参照マスタ（ステータス / カテゴリ）はロック対象に含めず、商品の行をロックした後の別の文で結合する。
+    ロックを待つ間に商品のステータスやカテゴリが変わっても、変わった後の商品を返す。
 
 - name: LockByIDs
   signature: LockByIDs(ctx context.Context, ids []uuid.UUID) (Products, error)
@@ -261,7 +262,8 @@ fields:
     デッドロックしないためである（ADR-0036 (ordered-pessimistic-row-locks): ロック順序を単一の全域順序に固定する規律）。
     不存在の ID はロックできず結果に現れないため、要素数は ids より少なくなり得る（不存在の検証は
     呼び出し側の責務であり、ここでは NotFound を返さない）。
-    結合する固定参照マスタ（ステータス / カテゴリ）はロック対象に含めない。
+    固定参照マスタ（ステータス / カテゴリ）はロック対象に含めず、商品の行をロックした後の別の文で結合する。
+    ロックを待つ間に商品のステータスやカテゴリが変わっても、変わった後の商品を返す。
 
 - name: Create
   signature: Create(ctx context.Context, p *Product) error

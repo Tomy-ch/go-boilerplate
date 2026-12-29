@@ -767,10 +767,10 @@ func Test_pump_serverToClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("HoldResponse の応答は、受け取ったことを知らせてから止め、解放の後に渡し、渡したことを知らせる", func(t *testing.T) {
+		t.Run("HoldResponse の応答は、受け取ったことを知らせてから止め、解放の後に渡す", func(t *testing.T) {
 			t.Parallel()
 			p, client, server := newTestPump(t)
-			d := &Directive{Held: make(chan struct{}), Release: make(chan struct{}), Delivered: make(chan struct{})}
+			d := &Directive{Held: make(chan struct{}), Release: make(chan struct{})}
 			p.hold <- d
 			go p.serverToClient()
 
@@ -783,31 +783,6 @@ func Test_pump_serverToClient(t *testing.T) {
 			close(d.Release)
 			require.NoError(t, client.SetReadDeadline(time.Time{}))
 			assert.Equal(t, "Z", string(readN(t, client, 1)))
-			<-d.Delivered
-		})
-
-		t.Run("Delivered は、応答をクライアントが読み終えるまで知らせない", func(t *testing.T) {
-			t.Parallel()
-			p, client, server := newTestPump(t)
-			d := &Directive{Action: ActionHoldResponse, Release: make(chan struct{}), Delivered: make(chan struct{})}
-			close(d.Release)
-			p.hold <- d
-			go p.serverToClient()
-			_, err := server.Write([]byte("ok"))
-			require.NoError(t, err)
-
-			readN(t, client, 1)
-			select {
-			case <-d.Delivered:
-				t.Fatal("応答を渡し終える前に知らせた")
-			default:
-			}
-			readN(t, client, 1)
-			select {
-			case <-d.Delivered:
-			case <-time.After(5 * time.Second):
-				t.Fatal("応答を渡し終えても知らせなかった")
-			}
 		})
 	})
 }

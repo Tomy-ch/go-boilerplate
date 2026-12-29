@@ -15,6 +15,7 @@ import (
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	mock_couponuc "go-boilerplate/internal/usecase/coupon/mock"
 	"go-boilerplate/internal/usecase/idempotency"
+	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -205,7 +206,20 @@ func Test_toIssuePromotionalCouponsParams(t *testing.T) {
 			assert.Equal(t, "0.15", got.DiscountValue.String())
 			assert.Equal(t, "all", got.ScopeKind)
 			assert.Nil(t, got.ScopeTargetID)
+			assert.Nil(t, got.MaxAmount)
 			assert.Equal(t, testExpiresAt, got.ExpiresAt)
+		})
+
+		t.Run("値引きの上限があれば上限も写す", func(t *testing.T) {
+			t.Parallel()
+
+			body := newRequestBody()
+			body.Discount.MaxAmount = ptr.To(int64(2000))
+
+			got, err := toIssuePromotionalCouponsParams(body)
+
+			require.NoError(t, err)
+			assert.Equal(t, ptr.To(int64(2000)), got.MaxAmount)
 		})
 
 		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {

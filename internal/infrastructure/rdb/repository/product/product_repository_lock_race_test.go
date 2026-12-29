@@ -16,10 +16,12 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -357,6 +359,303 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	require.Len(t, locked, 1)
 	require.NotNil(t, locked[0].DiscontinuedAt())
 	assert.True(t, discontinuedAt.Equal(*locked[0].DiscontinuedAt()))
+}
+
+func newRaceTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
+	t.Helper()
+
+	return driver.NewTransactionManager(
+		db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+}
+
+func deleteRaceProductsAfterTest(t *testing.T, db driver.DatabaseDriver, ids ...uuid.UUID) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cancel()
+		q := query.Use(driver.Gorm(ctx, db))
+		_, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_delete_race_product")).
+			Where(q.Product.ID.In(ids...)).Delete()
+		require.NoError(t, err)
+	})
+}
+
+// lockWhileMasterChanges は、商品の状態とカテゴリを替えたトランザクションの確定を、別のトランザクションの lock に待たせ、
+// lock の結果を返します。替えた後の版は 2 です。
+func lockWhileMasterChanges(
+	t *testing.T, db driver.DatabaseDriver, id uuid.UUID, statusID, categoryID string,
+	lock func(ctx context.Context) (domainproduct.Products, error),
+) (domainproduct.Products, error) {
+	t.Helper()
+
+	testkit.HoldSuiteSerialization(t, db)
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	txManager := newRaceTxManager(t, db)
+	deleteRaceProductsAfterTest(t, db, id)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: id, Name: probeKeyword + "-MASTER-RACE", Price: decimal.FromInt(1999), Quantity: 10,
+		StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+	})
+	newStatusID, newCategoryID := mustParse(t, statusID), mustParse(t, categoryID)
+
+	var (
+		changed   = make(chan struct{})
+		waiterPID = make(chan int, 1)
+		waiterEnd = make(chan struct{})
+
+		locked    domainproduct.Products
+		waiterErr error
+	)
+	signalChanged := sync.OnceFunc(func() { close(changed) })
+	go func() {
+		defer close(waiterEnd)
+		<-changed
+		waiterErr = txManager.Do(ctx, func(txCtx context.Context) error {
+			if err := testkit.SendBackendPID(txCtx, db, waiterPID); err != nil {
+				return err
+			}
+			var err error
+			locked, err = lock(txCtx)
+
+			return err
+		})
+	}()
+	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
+		q := query.Use(driver.Gorm(txCtx, db))
+		if _, err := q.Product.WithContext(driver.WithQueryName(txCtx, "product.test_change_race_master")).
+			Where(q.Product.ID.Eq(id)).
+			UpdateSimple(
+				q.Product.StatusID.Value(newStatusID), q.Product.CategoryID.Value(newCategoryID), q.Product.LockVersion.Add(1),
+			); err != nil {
+			return err
+		}
+		signalChanged()
+
+		return testkit.WaitUntilBlocked(txCtx, db, waiterPID, waiterEnd)
+	})
+	signalChanged()
+	<-waiterEnd
+	require.NoError(t, holderErr)
+
+	return locked, waiterErr
+}
+
+func requireLockedMaster(t *testing.T, locked domainproduct.Products, id uuid.UUID, statusID, status, categoryID, category string) {
+	t.Helper()
+
+	require.Len(t, locked, 1)
+	assert.Equal(t, id, locked[0].ID())
+	assert.Equal(t, 2, locked[0].Version())
+	assert.Equal(t, mustParse(t, statusID), locked[0].Status().ID())
+	assert.Equal(t, status, locked[0].Status().Name())
+	assert.Equal(t, mustParse(t, categoryID), locked[0].Category().ID())
+	assert.Equal(t, category, locked[0].Category().Name())
+}
+
+func Test_lockByIDReturnsMasterCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	lockByID := func(id uuid.UUID) func(context.Context) (domainproduct.Products, error) {
+		return func(ctx context.Context) (domainproduct.Products, error) {
+			entity, err := repo.LockByID(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+
+			return domainproduct.Products{entity}, nil
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待つ間に状態が変わると、変わった後の商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := mustParse(t, "cccccccc-0000-4000-8008-000000000001")
+			locked, err := lockWhileMasterChanges(t, testDB, id, statusOutOfStock, categoryElectronics, lockByID(id))
+			require.NoError(t, err)
+			requireLockedMaster(t, locked, id, statusOutOfStock, "在庫切れ", categoryElectronics, "電子機器")
+		})
+
+		t.Run("待つ間にカテゴリが変わると、変わった後の商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := mustParse(t, "cccccccc-0000-4000-8008-000000000002")
+			locked, err := lockWhileMasterChanges(t, testDB, id, statusInStock, categoryBooks, lockByID(id))
+			require.NoError(t, err)
+			requireLockedMaster(t, locked, id, statusInStock, "在庫あり", categoryBooks, "書籍")
+		})
+	})
+}
+
+func Test_lockByIDsReturnsMasterCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	lockByIDs := func(id uuid.UUID) func(context.Context) (domainproduct.Products, error) {
+		return func(ctx context.Context) (domainproduct.Products, error) {
+			return repo.LockByIDs(ctx, []uuid.UUID{id})
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待つ間に状態が変わると、変わった後の商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := mustParse(t, "cccccccc-0000-4000-8009-000000000001")
+			locked, err := lockWhileMasterChanges(t, testDB, id, statusOutOfStock, categoryElectronics, lockByIDs(id))
+			require.NoError(t, err)
+			requireLockedMaster(t, locked, id, statusOutOfStock, "在庫切れ", categoryElectronics, "電子機器")
+		})
+
+		t.Run("待つ間にカテゴリが変わると、変わった後の商品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := mustParse(t, "cccccccc-0000-4000-8009-000000000002")
+			locked, err := lockWhileMasterChanges(t, testDB, id, statusInStock, categoryBooks, lockByIDs(id))
+			require.NoError(t, err)
+			requireLockedMaster(t, locked, id, statusInStock, "在庫あり", categoryBooks, "書籍")
+		})
+	})
+}
+
+func Test_lockByIDsLocksSmallerIDFirst(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	testkit.HoldSuiteSerialization(t, testDB)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txManager := newRaceTxManager(t, testDB)
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	lowID := mustParse(t, "cccccccc-0000-4000-800a-000000000001")
+	highID := mustParse(t, "cccccccc-0000-4000-800a-000000000002")
+	deleteRaceProductsAfterTest(t, testDB, lowID, highID)
+	// 大きい ID を先に入れ、表に並ぶ順のままロックしても通らないようにする。
+	for _, id := range []uuid.UUID{highID, lowID} {
+		productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+			ID: id, Name: probeKeyword + "-LOCKS-ORDER", Price: decimal.FromInt(1999), Quantity: 10,
+		})
+	}
+
+	var (
+		highHeld  = make(chan struct{})
+		waiterPID = make(chan int, 1)
+		waiterEnd = make(chan struct{})
+
+		waiterErr, lowErr error
+	)
+	signalHighHeld := sync.OnceFunc(func() { close(highHeld) })
+	go func() {
+		defer close(waiterEnd)
+		<-highHeld
+		waiterErr = txManager.Do(ctx, func(txCtx context.Context) error {
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
+				return err
+			}
+			_, err := repo.LockByIDs(txCtx, []uuid.UUID{highID, lowID})
+
+			return err
+		})
+	}()
+	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
+		if _, err := repo.LockByID(txCtx, highID); err != nil {
+			return err
+		}
+		signalHighHeld()
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
+			return err
+		}
+		lowErr = testkit.TryKeyShareLock(ctx, testDB, "products", lowID)
+
+		return nil
+	})
+	signalHighHeld()
+	<-waiterEnd
+
+	require.NoError(t, holderErr)
+	require.NoError(t, waiterErr)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, lowErr, &pgErr)
+	assert.Equal(t, "55P03", pgErr.Code)
+}
+
+func Test_lockByIDsExcludesProductCreatedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	testkit.HoldSuiteSerialization(t, testDB)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txManager := newRaceTxManager(t, testDB)
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	existingID := mustParse(t, "cccccccc-0000-4000-800b-000000000001")
+	createdID := mustParse(t, "cccccccc-0000-4000-800b-000000000002")
+	deleteRaceProductsAfterTest(t, testDB, existingID, createdID)
+	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+		ID: existingID, Name: probeKeyword + "-LOCKS-EXISTING", Price: decimal.FromInt(1999), Quantity: 10,
+	})
+
+	var (
+		existingHeld = make(chan struct{})
+		waiterPID    = make(chan int, 1)
+		waiterEnd    = make(chan struct{})
+
+		locked    domainproduct.Products
+		waiterErr error
+	)
+	signalExistingHeld := sync.OnceFunc(func() { close(existingHeld) })
+	go func() {
+		defer close(waiterEnd)
+		<-existingHeld
+		waiterErr = txManager.Do(ctx, func(txCtx context.Context) error {
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
+				return err
+			}
+			var err error
+			locked, err = repo.LockByIDs(txCtx, []uuid.UUID{existingID, createdID})
+
+			return err
+		})
+	}()
+	// 途中で止まっても、待つ側が終わってから商品の削除に進む。
+	t.Cleanup(func() {
+		signalExistingHeld()
+		<-waiterEnd
+	})
+	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
+		if _, err := repo.LockByID(txCtx, existingID); err != nil {
+			return err
+		}
+		signalExistingHeld()
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
+			return err
+		}
+		productfixture.InsertProduct(txCtx, t, testDB, productfixture.Product{
+			ID: createdID, Name: probeKeyword + "-LOCKS-CREATED", Price: decimal.FromInt(1999), Quantity: 10,
+		})
+
+		return nil
+	})
+	signalExistingHeld()
+	<-waiterEnd
+
+	require.NoError(t, holderErr)
+	require.NoError(t, waiterErr)
+	require.Len(t, locked, 1)
+	assert.Equal(t, existingID, locked[0].ID())
 }
 
 func findProductRows(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) (productRows, error) {

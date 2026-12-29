@@ -6,7 +6,7 @@ consumes it, revokes the user's access to the inquiry streams, and writes a with
 storage. Both steps are one call to `withdrawal.Usecase.CompleteWithdrawal`.
 
 It is part of the removable sample set — `make setup-remove-sample-api` deletes this package and the
-wiring that exists only for it, leaving `provideWorkers()` empty again.
+wiring that exists only for it, leaving `WorkerModule()` with no worker registered.
 
 ## Why it revokes on every delivery
 
@@ -126,6 +126,6 @@ same bytes. To see the DLQ path, send a body that is not valid JSON with an `eve
 | `withdrawal_archive_worker.go` | `worker.Worker` — bundles name / consumer / handler / failure handler |
 | `withdrawal_archive_handler.go` | `worker.Handler` — selection, decoding, error classification |
 
-The broker adapters themselves are built in `internal/di/module/withdrawalarchive.go`, not here: the
+The broker adapters themselves are built and registered in `internal/di/module/withdrawalarchive.go`, not here: the
 controller layer must not import infrastructure, so this package never learns which broker it is
 consuming from.

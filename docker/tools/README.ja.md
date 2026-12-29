@@ -22,7 +22,6 @@ Go 用のコード生成・lint・セキュリティ・ドキュメント生成�
 |---|---|
 |`oapi-codegen`|OpenAPI 仕様から Go サーバー / 型を生成|
 |`mockgen`|Go interface からモックを生成|
-|`sqlc`|SQL から型安全な Go コードを生成|
 |`migrate`|データベースマイグレーション CLI|
 |`trivy`|脆弱性・設定ミスのスキャナー|
 |`actionlint`|GitHub Actions ワークフローの Lint|
@@ -55,7 +54,7 @@ SQL リンティングツール：
 
 |ツール|用途|
 |---|---|
-|`sqlfluff`|migration / DML / seed ファイル用の SQL リンター|
+|`sqlfluff`|migration / seed ファイル用の SQL リンター|
 
 他の 2 つのステージと違い、ツール本体は `mise.toml` 由来ではありません。mise が入れるのは `uv` だけで、
 `sqlfluff` はその `uv` が [`python/sqlfluff.txt`](../../python/sqlfluff.txt) から `--require-hashes` 付きで
@@ -102,7 +101,7 @@ python_tool_runner: # target: python_tools, profile: generate
 ```bash
 make gen        # すべてのコード生成を実行
 make gen-api    # OpenAPI バンドル + Go コード生成
-make gen-query  # sqlc コード生成
+make gen-query  # スキーマダンプ、スキーマのページ、DAO の生成
 ```
 
 ## ツールを追加する場合

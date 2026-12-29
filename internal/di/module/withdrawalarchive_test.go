@@ -4,18 +4,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/worker/withdrawalarchive"
+	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/internal/infrastructure/queue/sqs"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
+	workerbd "go-boilerplate/internal/usecase/boundary/worker"
+	"go-boilerplate/internal/usecase/withdrawal"
 	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 )
 
@@ -66,6 +74,55 @@ func newWithdrawalArchiveQueueForTest(t *testing.T) withdrawalArchiveQueue {
 	)
 	require.NoError(t, err)
 	return queue
+}
+
+// withdrawalArchiveRunDeps は、[WorkerModule] の constructor を実際に走らせて value group を集めるための依存です。
+// ObservabilityModule は global の registry へ触り、並列テストと競合するため、計装は test 用の実体で差し込みます。
+func withdrawalArchiveRunDeps(t *testing.T) fx.Option {
+	t.Helper()
+
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.ConsumerQueue.URL = testConsumerQueueURL
+		in.ConsumerQueue.Region = "us-east-1"
+		in.ConsumerQueue.AccessKeyID = "dummy-key"
+		in.ConsumerQueue.SecretAccessKey = "dummy-secret"
+	})
+
+	return fx.Options(
+		lifecycle.Module(),
+		WorkerModule(stopgrace.New(time.Minute)),
+		fx.Provide(func() config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
+		fx.Provide(func() config.ConsumerQueueConfig { return config.NewConsumerQueueConfig(cfg) }),
+		fx.Provide(func() config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
+		fx.Provide(func() config.WorkerConfig { return config.NewWorkerConfig(cfg) }),
+		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
+		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
+		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
+		fx.Provide(func() prometheus.Registerer { return prometheus.NewRegistry() }),
+		fx.Provide(func() withdrawal.Usecase { return mock_withdrawal.NewMockUsecase(gomock.NewController(t)) }),
+		fx.Replace(otelmetrics.NewNoopWorkerMetrics(t)),
+	)
+}
+
+func Test_withdrawalArchiveRegistration(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("WorkerModule に退会証跡 worker と、その滞留量の収集対象が 1 件ずつ載る", func(t *testing.T) {
+			t.Parallel()
+
+			deps := withdrawalArchiveRunDeps(t)
+			workers := collectGroup[workerbd.Worker](t, `group:"workers"`, deps)
+			targets := collectGroup[queuemetrics.Target](t, `group:"worker.queue_stats_targets"`, deps)
+
+			require.Len(t, workers, 1)
+			require.Len(t, targets, 1)
+			assert.Equal(t, withdrawalarchive.Name, workers[0].Name())
+			assert.Equal(t, withdrawalarchive.Name, targets[0].WorkerName)
+		})
+	})
 }
 
 func Test_provideWithdrawalArchiveQueue(t *testing.T) {

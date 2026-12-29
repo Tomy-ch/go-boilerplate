@@ -25,9 +25,9 @@ deletes the entire User feature, so you can return to zero and rebuild it yourse
 
 ## What you will build
 
-The full-stack User sample: an aggregate with invariants, a repository + read-optimized
-query service, an application service, four HTTP endpoints, a CLI job, and the HTTP-boundary
-integration tests — plus the OpenAPI and SQL **contracts** they are generated from.
+The full-stack User sample: an aggregate with invariants, a repository that also serves the
+keyword search, an application service, four HTTP endpoints, a CLI job, and the HTTP-boundary
+integration tests — plus the OpenAPI and migration **contracts** that code is generated from.
 
 ## The constitution: lean A
 
@@ -37,7 +37,7 @@ This repository follows a **lean A** spec policy. Only two layers are spec-drive
 |---|---|
 |domain|`docs/spec/domain/<package path>.md`|
 |usecase|`docs/spec/usecase/<package path>.md`|
-|infrastructure|**derived** from the domain Repository interface + sqlc gen (no spec file)|
+|infrastructure|**derived** from the domain Repository interface + the generated DAO (no spec file)|
 |controller|**derived** from the OpenAPI-generated `ServerInterface` + usecase interface (no spec file)|
 
 So you write specs for the *inner* two layers and let the *outer* two layers follow from
@@ -50,9 +50,9 @@ something to consume:
 
 ```text
 spec (domain + usecase)
-   └─ contracts:  OpenAPI  +  DB migration  +  DML SQL
+   └─ contracts:  OpenAPI  +  DB migration
         └─ generate:  make gen-api   make gen-query
-             └─ domain  →  infrastructure  →  usecase  →  controller
+             └─ domain  →  infrastructure (queries in Go)  →  usecase  →  controller
                   └─ DI wiring  →  integration tests  →  verify
 ```
 
@@ -96,7 +96,7 @@ make setup-remove-sample-api
 `internal/domain/user`, `internal/usecase/user`, the infra package under
 `repository/user`, `internal/controller/handler/v1/users`,
 `internal/controller/job/usercount`, the three `internal/integration/v1_users*_test.go`
-files, the User OpenAPI paths/components, the User DML + migrations + seed, and
+files, the User OpenAPI paths/components, the User migrations + seed, and
 `docs/spec/{domain,usecase}/user.md`.
 
 > **Caveat:** the script also removes the `product` / `order` DB stubs (they share the
@@ -169,17 +169,12 @@ endpoint that has no contract. Each `operationId` (`GetUsers`, `PostUsers`, `Get
   `updated_at` / `deleted_at` for soft delete).
 - `database/migrations/000017_add_users_table_search_text_column.up.sql` / `.down.sql` — a
   `GENERATED ALWAYS` `search_text` column + a GIN trigram index for keyword search.
-- `database/dml/repository/user/*.sql` — the aggregate's CRUD queries
-  (`insert_user`, `select_user_by_id`, `select_users`, `update_user`, `count_user`) and its
-  keyword search (`select_users_by_keyword`, `count_users_by_keyword`). User keeps both on the
-  Repository rather than splitting a QueryService — the read side returns entities, not a
-  separate projection.
 - `database/seed/000001_users.sql` — sample rows (including a soft-deleted one).
 
 **Why:** **migrations are append-only** — never edit an existing migration; add a new
-numbered `NNNNNN_name.up.sql` / `.down.sql` pair. The DML files are the input to sqlc; they
-are split by responsibility (repository = aggregate persistence, query_service =
-read/projection) because that split is mirrored all the way up the stack.
+numbered `NNNNNN_name.up.sql` / `.down.sql` pair. The models and the DAO are generated from a
+database built by these migrations. You write no query here: queries are Go code in Step 5, and you
+change them there, without regenerating.
 
 **Verify:** apply the migrations to your dev/test DBs:
 
@@ -197,18 +192,19 @@ make db-test-migrate-up
 
 ```bash
 make gen-api     # bundles OpenAPI → openapi.gen.yaml, runs oapi-codegen + mockgen
-make gen-query   # dumps schema → merges DML → sqlc generate → fmt
+make gen-query   # migrations → schema dump, schema page, models + DAO → fmt
 ```
 
 **What appears (generated — do not edit):**
 
 - `internal/controller/handler/v1/users/gen/server.gen.go` + `type.gen.go` (and the same
   under `detail/gen`, `search/gen`) — the `ServerInterface` and request/response types.
-- `internal/infrastructure/rdb/sqlc/gen/user_repository.gen.sql.go` — type-safe query methods.
+- `internal/infrastructure/rdb/dao/gen/app/model/users.gen.go` and `query/users.gen.go` — the model of
+  a row and the typed DAO of the `users` table.
 - `*_mock.go` for any interface carrying a `//go:generate mockgen` directive (added in the
   next steps; re-run `make gen-api` after you declare them).
 
-**Why:** `**/*.gen.go`, `*.sql.go`, `*_mock.go`, and `openapi.gen.yaml` are generated and
+**Why:** `**/*.gen.go`, `*_mock.go`, and `openapi.gen.yaml` are generated and
 **protected**. You change behavior by changing the *contract* and regenerating, never by
 editing the output.
 
@@ -271,45 +267,48 @@ go test ./internal/domain/user/...
 
 ## Step 5 — Infrastructure layer
 
-**Goal:** implement the domain Repository interface (and the usecase's QueryService
-interface) by wrapping the sqlc-generated functions. **No spec file** — this layer is derived
-from the interface + sqlc gen.
+**Goal:** implement the domain Repository interface by writing queries with the generated DAO.
+**No spec file** — this layer is derived from the interface + the generated DAO.
 
 **Files:**
 
 - `internal/infrastructure/rdb/repository/user/user_repository.go` — implements the domain
-  `user.Repository` (Create / FindByID / Update / active listing / count).
+  `user.Repository` (Create / FindByID / Update / active listing / keyword search / count). User keeps
+  the keyword search on the Repository rather than splitting a QueryService — the read side returns
+  entities, not a separate projection.
 - `*_test.go` — integration tests against a **real DB** with transaction rollback (via the
   rdb `testkit`).
 
 **The conventions that make it correct** (`internal/infrastructure/rdb/README.md`,
 `pgerror/README.md`):
 
-- **Every sqlc return is normalized through `pgerror.NormalizeError`** so PostgreSQL
-  SQLSTATEs become `apperror` values (`pgx.ErrNoRows → ErrNotFound`, unique violation →
+- **Every error the DAO returns is normalized through `pgerror`** (`NormalizeError`, or `NormalizeExecResult` for an update) so PostgreSQL
+  SQLSTATEs become `apperror` values (`gorm.ErrRecordNotFound → ErrNotFound`, unique violation →
   `ErrConflict`). Outer layers never see driver-specific errors.
 - **Each method opens a tracer span** (`r.tracer.Start(ctx)` / `defer endSpan()`).
-- **sqlc types never leak.** Rows are converted to domain entities (repository) or DTOs
+- **Generated models never leak.** Rows are converted to domain entities (repository) or DTOs
   (query service) before returning. The query service may skip the domain and project
   straight to a DTO.
 
-The repository method shape — span, sqlc call, normalize, convert:
+The repository method shape — span, DAO operation, normalize, convert:
 
 ```go
 // shape only — see user_repository.go for the real body
 func (r *repository) Create(ctx context.Context, u *user.User) error {
  ctx, endSpan := r.tracer.Start(ctx)
  defer endSpan()
- db := gen.New(driver.New(ctx, r.db))
- if err := db.CreateUser(ctx, toCreateParams(u)); err != nil {
-  return pgerror.NormalizeError(err)
- }
- return nil
+ q := query.Use(driver.Gorm(ctx, r.db))
+ return pgerror.NormalizeError(q.User.WithContext(driver.WithQueryName(ctx, "user.create")).
+  Omit(q.User.DeletedAt).
+  Create(&model.User{
+   ID: u.ID(), FirstName: u.FirstName(), /* … every other column … */
+   CreatedAt: u.CreatedAt(), UpdatedAt: u.UpdatedAt(), // columns with a DB default: set or Omit
+  }))
 }
 ```
 
 Register the implementations with `fx.Provide` in
-`internal/di/module/infrastructure.go` (a `sample-api` marker block — Step 8).
+`internal/di/module/persistence.go` (a `sample-api` marker block — Step 8).
 
 **Verify:** needs the test DB migrated (Step 2b):
 
@@ -327,8 +326,8 @@ boundaries, and return DTOs. No business *rules* are invented here — this laye
 **Files (in `internal/usecase/user/`):**
 
 - `user_usecase.go` — the `Usecase` interface + `usecase` struct + `New` constructor.
-- `search/user_search_usecase.go` + `search/query/…` — the keyword-search service and its
-  QueryService interface.
+- `search/user_search_usecase.go` — the keyword-search service. It reads through the domain
+  `user.Repository`.
 - `mock/…gen.go` — generated mocks for the usecase interfaces (for controller/integration
   tests).
 - `*_test.go` — table-driven, domain repositories mocked.
@@ -423,7 +422,7 @@ blocks keeps the feature self-contained and removable.
 - `internal/di/module/controller.go` — `fx.Invoke(users.BindHandler, detail.BindHandler,
   search.BindHandler)`.
 - `internal/di/module/usecase.go` — `fx.Provide` the usecase constructors.
-- `internal/di/module/infrastructure.go` — `fx.Provide` the repository + query service.
+- `internal/di/module/persistence.go` — `fx.Provide` the repository.
 - `internal/di/module/job.go` — register the `usercount` job.
 
 ```go
@@ -479,7 +478,7 @@ cannot be lost, nor emitted for a withdrawal that rolled back. From there:
 |①|business `Handler` — decode, classify, call the usecase|`internal/controller/worker/withdrawalarchive/withdrawal_archive_handler.go`|
 |②|`Consumer` / `FailureHandler` adapter|`internal/infrastructure/queue/sqs` (constructed in DI, not here)|
 |③|`Worker` — bundles name / consumer / handler / failure handler|`internal/controller/worker/withdrawalarchive/withdrawal_archive_worker.go`|
-|④|registration|`internal/di/module/worker.go`, inside `sample-api` markers|
+|④|registration|`withdrawalArchiveRegistration()` in `internal/di/module/withdrawalarchive.go`, called from `worker.go` on a `sample-api` marker line|
 |⑤|broker client + adapter config|`internal/di/module/withdrawalarchive.go`|
 |⑥|env|`CONSUMER_QUEUE_*` in `env/.env`|
 
@@ -531,7 +530,7 @@ the Definition of Done, not an optional polish.
 |---|---|---|---|---|
 |0|reset|`make setup-remove-sample-api`|The manifest is the feature's table of contents|tree compiles without User|
 |1|spec|`docs/spec/{domain,usecase}/user.md`|lean A: only the inner two layers are spec-driven|`/verify-spec user`|
-|2|contracts|`openapi/**`, `database/migrations/**`, `database/dml/**`|OpenAPI-first + append-only migrations|`make db-*-migrate-up`|
+|2|contracts|`openapi/**`, `database/migrations/**`|OpenAPI-first + append-only migrations|`make db-*-migrate-up`|
 |3|generate|`make gen-api` / `make gen-query`|Change the contract, never the generated output|files appear under `gen/`|
 |4|domain|`internal/domain/user/**`|Unexported fields + `ptr.Copy` + sentinel errors + purity|`go test ./internal/domain/user/...`|
 |5|infra|`internal/infrastructure/rdb/repository/user/**`|`pgerror.NormalizeError` + tracer span + no type leak|`go test ./…/user/...` (DB)|

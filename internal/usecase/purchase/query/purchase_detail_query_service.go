@@ -48,8 +48,10 @@ type AppliedCouponReadModel struct {
 	ID            uuid.UUID
 	DiscountKind  int
 	DiscountValue decimal.Decimal
-	ScopeKind     int
-	ScopeTargetID *uuid.UUID
+	// DiscountMaxAmount は、1 回に引ける額の上限（USD セント）です。上限が無い場合は nil です。
+	DiscountMaxAmount *int64
+	ScopeKind         int
+	ScopeTargetID     *uuid.UUID
 }
 
 // PurchaseDetailItem は、購入明細 1 件の読み取りモデルです。ProductName は購入時点ではなく現在の商品名、

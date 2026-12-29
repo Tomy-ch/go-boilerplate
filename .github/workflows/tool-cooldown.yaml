@@ -156,3 +156,13 @@ jobs:
 
           cat tool-cooldown-summary.md >> "${GITHUB_STEP_SUMMARY}"
           exit "${status}"
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: tool-cooldown
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.tool-cooldown.result) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: tool-cooldown
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
