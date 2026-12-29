@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"go-boilerplate/scripts/setup/lib/markers"
@@ -28,6 +29,28 @@ func Test_registeredPaths(t *testing.T) {
 				require.GreaterOrEqual(t, len(got), len(domain.paths), domain.name)
 				assert.Equal(t, domain.paths, got[:len(domain.paths)], domain.name)
 				got = got[len(domain.paths):]
+			}
+
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func Test_residueWords(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべてのドメインの、残留を探す語を、宣言の順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := residueWords()
+
+			for _, domain := range sampleDomains {
+				require.GreaterOrEqual(t, len(got), len(domain.residues), domain.name)
+				assert.True(t, slices.Equal(domain.residues, got[:len(domain.residues)]), domain.name)
+				got = got[len(domain.residues):]
 			}
 
 			assert.Empty(t, got)
@@ -167,11 +190,11 @@ func Test_writeSnapshot(t *testing.T) {
 			root := newTree(t, map[string]string{snapshotFile: "古い記録がここに長く残っている"})
 			moved := []renumbering{{From: "a", To: "b"}}
 
-			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}))
+			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"b", "a<b"}, Residues: []string{"w"}, Renumbered: moved}))
 
 			var got snapshot
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &got))
-			assert.Equal(t, snapshot{RegisteredPaths: []string{"b", "a<b"}, Renumbered: moved}, got)
+			assert.Equal(t, snapshot{RegisteredPaths: []string{"b", "a<b"}, Residues: []string{"w"}, Renumbered: moved}, got)
 			assert.Contains(t, read(t, root, snapshotFile), `"from": "a"`)
 		})
 
@@ -182,10 +205,10 @@ func Test_writeSnapshot(t *testing.T) {
 			outside := newTree(t, map[string]string{"keep.json": "残す"})
 			require.NoError(t, os.Symlink(filepath.Join(outside, "keep.json"), filepath.Join(root, snapshotFile)))
 
-			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"a"}}))
+			require.NoError(t, writeSnapshot(root, snapshot{RegisteredPaths: []string{"a"}, Residues: []string{"w"}}))
 
 			assert.Equal(t, "残す", read(t, outside, "keep.json"))
-			assert.JSONEq(t, `{"registeredPaths":["a"],"baseCommit":""}`, read(t, root, snapshotFile))
+			assert.JSONEq(t, `{"registeredPaths":["a"],"residues":["w"],"baseCommit":""}`, read(t, root, snapshotFile))
 		})
 	})
 

@@ -34,7 +34,7 @@ func git(t *testing.T, root string, args ...string) {
 		"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
 	cmd.Args = append(cmd.Args, args...)
 	cmd.Dir = root
-	cmd.Env = withoutGitVariables(os.Environ())
+	cmd.Env = withoutInherited(os.Environ())
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 }
@@ -45,7 +45,8 @@ func writeRecord(t *testing.T, root, more string) {
 
 	head, err := output(t.Context(), root, "git", "rev-parse", "HEAD")
 	require.NoError(t, err)
-	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"baseCommit":"`+strings.TrimSpace(head)+`"`+more+`}`)
+	writeFile(t, root, snapshotFile, `{"registeredPaths":["internal/domain/user"],"residues":["usercount","usecase/product"],`+
+		`"baseCommit":"`+strings.TrimSpace(head)+`"`+more+`}`)
 }
 
 // removedTree は、サンプルを消した直後の、過不足の無いリポジトリを返す。

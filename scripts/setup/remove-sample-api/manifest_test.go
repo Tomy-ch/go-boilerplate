@@ -8,9 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/markers"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func hasResidue(line string) bool {
+	return slices.ContainsFunc(residueWords(), func(word string) bool {
+		return strings.Contains(strings.ToLower(line), strings.ToLower(word))
+	})
+}
 
 func Test_sampleDomains(t *testing.T) {
 	t.Parallel()
@@ -25,6 +34,42 @@ func Test_sampleDomains(t *testing.T) {
 				assert.NotEmpty(t, domain.name)
 				assert.NotEmpty(t, domain.description, domain.name)
 				assert.NotEmpty(t, domain.paths, domain.name)
+			}
+		})
+
+		t.Run("Go のソースを消すドメインが、残留を探す語を持つ", func(t *testing.T) {
+			t.Parallel()
+
+			for _, domain := range sampleDomains {
+				removesSource := slices.ContainsFunc(domain.paths, func(rel string) bool {
+					return strings.HasPrefix(rel, "internal/") || strings.HasPrefix(rel, "cmd/")
+				})
+
+				assert.Equal(t, removesSource, len(domain.residues) > 0, domain.name)
+			}
+		})
+
+		t.Run("撤去の後に残り得る行の例に、残留を探す語が当たる", func(t *testing.T) {
+			t.Parallel()
+
+			for _, line := range []string{
+				`"example/internal/usecase/cart"`,
+				`"example/internal/controller/job/cartgc"`,
+				`"example/internal/domain/campaign"`,
+				`"example/internal/controller/handler/v1/users/me/coupons"`,
+				`"example/internal/usecase/purchase"`,
+				`"example/internal/usecase/product/status"`,
+				`"example/internal/infrastructure/rdb/query_service/product"`,
+				`"example/internal/infrastructure/rdb/command_service/product"`,
+				`"example/internal/infrastructure/webapi/address"`,
+				`"example/internal/usecase/boundary/exchangerate"`,
+				`"example/internal/controller/job/userpurge"`,
+				`table: "user_roles"`,
+				`CampaignUsecase campaign.Usecase`,
+				`provide(NewCouponRepository)`,
+				`cfg, err := newQueueConfig(outbox)`,
+			} {
+				assert.True(t, hasResidue(line), line)
 			}
 		})
 
@@ -65,6 +110,44 @@ func Test_sampleDomains(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("残留を探す語が、汎用のコードの行に当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, line := range []string{
+				`// production code のアドレス（address）`,
+				`ORDER BY created_at`,
+				`product := a * b`,
+				`UserID uuid.UUID`,
+				`ConsumerQueueConfig{env: cfg.ConsumerQueue}`,
+				`"example/internal/usecase/tools/money"`,
+				`token.NewFileSet()`,
+			} {
+				assert.False(t, hasResidue(line), line)
+			}
+		})
+
+		t.Run("撤去の後に残る Go のソースに、残留を探す語が無い", func(t *testing.T) {
+			t.Parallel()
+
+			root := repository(t)
+			sources, err := files.List(root, func(rel string) bool {
+				return rel != "." && rel != "internal" && rel != "cmd" && !strings.HasPrefix(rel, "internal/") && !strings.HasPrefix(rel, "cmd/")
+			}, func(rel string) bool {
+				return strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go") && isScanTarget(rel)
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, sources)
+
+			for _, rel := range sources {
+				kept, err := markers.Strip(read(t, root, rel), marker)
+				require.NoError(t, err, rel)
+
+				for line := range strings.Lines(kept.Content) {
+					assert.False(t, hasResidue(line), "%s: %s", rel, line)
+				}
+			}
+		})
 
 		t.Run("ルートの外とルート自身を指すパスを持たない", func(t *testing.T) {
 			t.Parallel()

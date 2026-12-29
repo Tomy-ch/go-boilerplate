@@ -15,10 +15,6 @@ import (
 const (
 	sampleMakeTarget = "setup-remove-sample-api"
 
-	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
-	danglingPattern = "usercount|userpurge|productimagegc|cartgc|withdrawalarchive|user_roles|prefecture|inquiry"
-	danglingExclude = `_test\.go|\.gen\.go`
-
 	ownDeletionNote = "（登録外の削除には、撤去の後に自分で消したファイルも含まれ得ます）"
 
 	blank = `\s\v\p{Zs}\x{2028}\x{2029}\x{FEFF}`
@@ -27,6 +23,7 @@ const (
 var (
 	errBaseCommit = xerrors.New("撤去の記録に、撤去の前の commit がありません")
 	errRenumbered = xerrors.New("撤去の記録の renumbered に、欠けた項目があります")
+	errResidues   = xerrors.New("撤去の記録の residues が空か、空の語を含みます")
 	errSnapshot   = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
 
 	commitHash    = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
@@ -53,6 +50,7 @@ type deletions struct {
 // record は、撤去の道具が残した記録。
 type record struct {
 	RegisteredPaths []string      `json:"registeredPaths"`
+	Residues        []string      `json:"residues"`
 	Renumbered      []renumbering `json:"renumbered"`
 	BaseCommit      string        `json:"baseCommit"`
 	MissingBefore   []string      `json:"missingBefore"`
@@ -74,7 +72,7 @@ type evidence struct {
 	deleted    []string
 	missing    []string // 撤去を始める前から無かったパス
 	makeHelp   string
-	dangling   string
+	dangling   []string
 	components []string
 	reachable  map[string]bool
 }
@@ -91,7 +89,7 @@ func findFailures(found evidence) []string {
 	)
 }
 
-// parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
+// parseSnapshot は、撤去の記録を読み取る。空の一覧を通すと、何も照合せずに合格してしまう。
 func parseSnapshot(content []byte) (record, error) {
 	var snapshot record
 	if err := json.Unmarshal(content, &snapshot); err != nil {
@@ -100,6 +98,10 @@ func parseSnapshot(content []byte) (record, error) {
 
 	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
 		return record{}, errSnapshot
+	}
+
+	if len(snapshot.Residues) == 0 || slices.ContainsFunc(snapshot.Residues, func(word string) bool { return strings.TrimSpace(word) == "" }) {
+		return record{}, errResidues
 	}
 
 	if slices.ContainsFunc(snapshot.Renumbered, func(item renumbering) bool { return item.From == "" || item.To == "" || item.SHA256 == "" }) {
@@ -205,12 +207,34 @@ func findLeftoverMakeTarget(help string) []string {
 	return nil
 }
 
-func findDanglingReferences(dangling string) []string {
-	if hits := strings.TrimSpace(dangling); hits != "" {
-		return []string{"残留サンプル参照:\n" + hits}
+func findDanglingReferences(dangling []string) []string {
+	if len(dangling) == 0 {
+		return nil
 	}
 
-	return nil
+	return []string{"残留サンプル参照:\n" + strings.Join(dangling, "\n")}
+}
+
+// isSearched は、rel が残留を探す Go のソースかを返す。CI は撤去した後にすべてを作り直すわけではないので、生成物とテストは除く。
+func isSearched(rel string) bool {
+	return strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go")
+}
+
+func matchResidues(rel, content string, residues []string) []string {
+	var hits []string
+
+	number := 0
+
+	for line := range strings.Lines(content) {
+		number++
+
+		folded := strings.ToLower(line)
+		if slices.ContainsFunc(residues, func(word string) bool { return strings.Contains(folded, strings.ToLower(word)) }) {
+			hits = append(hits, fmt.Sprintf("%s:%d:%s", rel, number, strings.TrimRight(line, "\r\n")))
+		}
+	}
+
+	return hits
 }
 
 func findOrphans(components []string, reachable map[string]bool) []string {

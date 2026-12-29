@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,7 +47,7 @@ func Test_findFailures(t *testing.T) {
 				deleted: []string{"internal/domain/order/order.go"}, makeHelp: "make setup-remove-sample-api\n",
 				renumbered: []renumbering{{From: "m/2", To: "m/1", SHA256: "x"}}, digest: func(string) string { return "" },
 				migrations: []string{"1_a.up.sql"},
-				dangling:   "a.go:1:usercount\n", components: []string{"openapi/components/schemas/A.yaml"},
+				dangling:   []string{"a.go:1:usercount"}, components: []string{"openapi/components/schemas/A.yaml"},
 			}))
 		})
 	})
@@ -61,16 +62,14 @@ func Test_parseSnapshot(t *testing.T) {
 		t.Run("消したはずのパスを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := parseSnapshot(
-				[]byte(`{"registeredPaths":["a","b"],"baseCommit":"0123456789012345678901234567890123456789","missingBefore":["c"]}`),
-			)
+			base := "0123456789012345678901234567890123456789"
+
+			got, err := parseSnapshot([]byte(`{"registeredPaths":["a","b"],"residues":["w"],"baseCommit":"` + base + `","missingBefore":["c"]}`))
 
 			require.NoError(t, err)
-			assert.Equal(
-				t,
-				record{RegisteredPaths: []string{"a", "b"}, BaseCommit: "0123456789012345678901234567890123456789", MissingBefore: []string{"c"}},
-				got,
-			)
+			assert.Equal(t, record{
+				RegisteredPaths: []string{"a", "b"}, Residues: []string{"w"}, BaseCommit: base, MissingBefore: []string{"c"},
+			}, got)
 		})
 	})
 
@@ -101,11 +100,21 @@ func Test_parseSnapshot(t *testing.T) {
 			require.ErrorIs(t, err, errSnapshot)
 		})
 
+		t.Run("残留を探す語の一覧が無いか、空か、空白だけの語を含めば、照合せずに通さない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, more := range []string{``, `,"residues":[]`, `,"residues":null`, `,"residues":["a",""]`, `,"residues":["a"," \t"]`} {
+				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"]` + more + `}`))
+
+				require.ErrorIs(t, err, errResidues, more)
+			}
+		})
+
 		t.Run("番号を詰めた記録に欠けた項目があれば、照合せずに通さない", func(t *testing.T) {
 			t.Parallel()
 
 			for _, item := range []string{`{"to":"b","sha256":"c"}`, `{"from":"a","sha256":"c"}`, `{"from":"a","to":"b"}`} {
-				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"renumbered":[` + item + `]}`))
+				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"residues":["w"],"renumbered":[` + item + `]}`))
 
 				require.ErrorIs(t, err, errRenumbered, item)
 			}
@@ -115,7 +124,7 @@ func Test_parseSnapshot(t *testing.T) {
 			t.Parallel()
 
 			for _, base := range []string{"", "HEAD", "0123456", "--all"} {
-				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"baseCommit":"` + base + `"}`))
+				_, err := parseSnapshot([]byte(`{"registeredPaths":["a"],"residues":["w"],"baseCommit":"` + base + `"}`))
 
 				require.ErrorIs(t, err, errBaseCommit, base)
 			}
@@ -321,20 +330,95 @@ func Test_findDanglingReferences(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("空白だけなら、参照は無い", func(t *testing.T) {
+		t.Run("当たった行が無ければ、参照は無い", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, findDanglingReferences("\n  \n"))
+			assert.Empty(t, findDanglingReferences(nil))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("見つかった行を添える", func(t *testing.T) {
+		t.Run("当たった行を、1 つの失敗にまとめて並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"残留サンプル参照:\na.go:1: usercount"}, findDanglingReferences("a.go:1: usercount\n"))
+			assert.Equal(t, []string{"残留サンプル参照:\na.go:1:x\nb.go:2:y"}, findDanglingReferences([]string{"a.go:1:x", "b.go:2:y"}))
+		})
+	})
+}
+
+func Test_isSearched(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Go のソースから、テストと生成物を除く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isSearched("internal/a.go"))
+			assert.True(t, isSearched("internal/a_test.go/b.go"))
+			assert.False(t, isSearched("internal/a_test.go"))
+			assert.False(t, isSearched("internal/a.gen.go"))
+			assert.False(t, isSearched("internal/README.md"))
+		})
+	})
+}
+
+func Test_matchResidues(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("大文字と小文字を区別せず、当たった行を、場所と本文で返す", func(t *testing.T) {
+			t.Parallel()
+
+			content := "package a\r\n// UserCount\r\nimport \"x/usecase/Product\""
+
+			assert.Equal(t, []string{"a.go:2:// UserCount", `a.go:3:import "x/usecase/Product"`},
+				matchResidues("a.go", content, []string{"userCOUNT", "usecase/product"}))
+		})
+
+		t.Run("1 行に複数の語が当たっても、1 回だけ返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a.go:1:cart coupon"}, matchResidues("a.go", "cart coupon\n", []string{"cart", "coupon"}))
+		})
+
+		t.Run("語ごとに、当たった行を返す", func(t *testing.T) {
+			t.Parallel()
+
+			content := "x/usecase/cart\nx/domain/campaign\nx/repository/coupon\n"
+
+			assert.Equal(t, []string{"a.go:1:x/usecase/cart", "a.go:2:x/domain/campaign", "a.go:3:x/repository/coupon"},
+				matchResidues("a.go", content, []string{"cart", "campaign", "coupon"}))
+		})
+
+		t.Run("本文に除外の対象の名前を含む行も返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a.go:1:// usercount_test.go と usercount.gen.go"},
+				matchResidues("a.go", "// usercount_test.go と usercount.gen.go\n", []string{"usercount"}))
+		})
+
+		t.Run("長い行の終わりに在る語も見つける", func(t *testing.T) {
+			t.Parallel()
+
+			line := strings.Repeat("x", 1<<20) + "usercount"
+
+			assert.Equal(t, []string{"a.go:1:" + line}, matchResidues("a.go", line, []string{"usercount"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パスの形の語は、同じ単語だけの行に当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, matchResidues("a.go", "// production の product と order と address\n", []string{"usecase/product", "usecase/address"}))
 		})
 	})
 }

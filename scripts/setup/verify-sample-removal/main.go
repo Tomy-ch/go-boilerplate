@@ -30,17 +30,20 @@ const (
 	componentsDir     = "openapi/components"
 	migrationsDir     = "database/migrations"
 	unreadable        = " を読めません"
+	retiredSuffix     = ".retired"
 )
 
 var (
-	errArguments   = xerrors.New("引数は受け取りません")
-	errNoSnapshot  = xerrors.New("撤去の記録が見つかりません（remove-sample-api 未実行の可能性）")
-	yamlFile       = regexp.MustCompile(`\.ya?ml$`)
-	danglingSearch = `grep -rniE '` + danglingPattern + `' internal/ cmd/ --include='*.go' | grep -vE '` + danglingExclude + `' || true`
-	// git のフックが渡す、対象のリポジトリを替える変数。
-	gitLocationVariables = []string{
+	errArguments  = xerrors.New("引数は受け取りません")
+	errNoSnapshot = xerrors.New("撤去の記録が見つかりません（remove-sample-api 未実行の可能性）")
+	yamlFile      = regexp.MustCompile(`\.ya?ml$`)
+	errEmptyHelp  = xerrors.New("make help の出力が空です")
+	searchedDirs  = []string{"internal", "cmd"}
+	// 親の git のフックと make が渡す、対象のリポジトリか make の動きを替える変数。
+	inheritedVariables = []string{
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
 		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+		"MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL",
 	}
 )
 
@@ -129,7 +132,12 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
-	dangling, err := start(ctx, root, "bash", "-c", danglingSearch)
+	dangling, err := searchResidues(root, snapshot.Residues)
+	if err != nil {
+		return evidence{}, err
+	}
+
+	help, err := readMakeHelp(ctx, root, start)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -158,7 +166,7 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		// index から外しただけで、作業ツリーに在るファイルも出る。
 		deleted:    slices.DeleteFunc(slices.Concat(deleted, snapshot.AddedBefore), func(rel string) bool { return isFile(root, rel) }),
 		missing:    snapshot.MissingBefore,
-		makeHelp:   readMakeHelp(ctx, root, start),
+		makeHelp:   help,
 		dangling:   dangling,
 		components: components,
 		reachable:  reachable,
@@ -232,11 +240,47 @@ func listMigrations(root string) ([]string, error) {
 	return names, xerrors.Wrap(err, migrationsDir+unreadable)
 }
 
-// readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。
-func readMakeHelp(ctx context.Context, root string, start command) string {
-	help, _ := start(ctx, root, "make", "help")
+func readMakeHelp(ctx context.Context, root string, start command) (string, error) {
+	help, err := start(ctx, root, "make", "help")
+	if err != nil {
+		return "", err
+	}
 
-	return help
+	if strings.TrimSpace(help) == "" {
+		return "", errEmptyHelp
+	}
+
+	return help, nil
+}
+
+func searchResidues(root string, residues []string) ([]string, error) {
+	var hits []string
+
+	for _, dir := range searchedDirs {
+		err := fs.WalkDir(os.DirFS(root), dir, func(rel string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			if !entry.Type().IsRegular() || !isSearched(rel) {
+				return nil
+			}
+
+			content, err := fs.ReadFile(os.DirFS(root), rel)
+			if err != nil {
+				return err
+			}
+
+			hits = append(hits, matchResidues(rel, string(content), residues)...)
+
+			return nil
+		})
+		if err != nil {
+			return nil, xerrors.Wrap(err, "残留を探せません")
+		}
+	}
+
+	return hits, nil
 }
 
 func output(ctx context.Context, root, name string, args ...string) (string, error) {
@@ -244,7 +288,7 @@ func output(ctx context.Context, root, name string, args ...string) (string, err
 
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 引数はこのファイルの固定の文字列だけ
 	cmd.Dir = root
-	cmd.Env = withoutGitVariables(os.Environ())
+	cmd.Env = withoutInherited(os.Environ())
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -255,12 +299,12 @@ func output(ctx context.Context, root, name string, args ...string) (string, err
 	return stdout.String(), nil
 }
 
-// withoutGitVariables は、git のフックが渡す、別のリポジトリを見させる変数を外す。git の設定を渡す変数は残す。
-func withoutGitVariables(environ []string) []string {
+// withoutInherited は、親が渡す、別のリポジトリを見させる変数と、make の動きを替える変数を外す。git の設定を渡す変数は残す。
+func withoutInherited(environ []string) []string {
 	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 
-		return slices.Contains(gitLocationVariables, name)
+		return slices.Contains(inheritedVariables, name)
 	})
 }
 
@@ -302,11 +346,19 @@ func readRefs(root, rel string) ([]string, error) {
 }
 
 func selfDestruct(root string) error {
-	for _, rel := range []string{snapshotFile, selfDir} {
-		if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
-			return xerrors.Wrap(err, rel+" を消せません")
-		}
+	tool := filepath.Join(root, filepath.FromSlash(selfDir))
+	retired := tool + retiredSuffix
+
+	// 道具を消せなかったときに検証を走らせ直せるよう、記録は最後に消す。
+	if err := os.Rename(tool, retired); err != nil {
+		return xerrors.Wrap(err, selfDir+" を消せません")
 	}
 
-	return nil
+	if err := os.RemoveAll(retired); err != nil {
+		return xerrors.Wrap(xerrors.Join(err, os.Rename(retired, tool)), selfDir+" を消せません（Git で戻すと、検証を走らせ直せます）")
+	}
+
+	err := os.Remove(filepath.Join(root, filepath.FromSlash(snapshotFile)))
+
+	return xerrors.Wrap(err, snapshotFile+" を消せません（検証は通ったので、手で消してください）")
 }

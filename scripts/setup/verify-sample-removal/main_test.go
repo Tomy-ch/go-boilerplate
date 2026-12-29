@@ -232,6 +232,27 @@ func Test_run(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
 		})
 
+		t.Run("残留も make help の失敗も、直せば検証だけを走らせ直せる", func(t *testing.T) {
+			t.Parallel()
+
+			for rel, contents := range map[string][2]string{
+				"internal/left.go": {"package internal // usercount\n", "package internal\n"},
+				"makefile":         {"help:\n\t@echo 'make serve'\n\t@exit 1\n", "help:\n\t@echo 'make serve'\n"},
+			} {
+				root := removedTree(t)
+				writeFile(t, root, rel, contents[0])
+
+				require.Error(t, run(t.Context(), root, output, nil, io.Discard), rel)
+				assert.FileExists(t, filepath.Join(root, snapshotFile))
+				assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
+
+				writeFile(t, root, rel, contents[1])
+
+				require.NoError(t, run(t.Context(), root, output, nil, io.Discard), rel)
+				assert.NoFileExists(t, filepath.Join(root, snapshotFile))
+			}
+		})
+
 		t.Run("引数を渡されたら、何も消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -240,6 +261,31 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run(t.Context(), root, output, []string{"--dry-run"}, io.Discard), errArguments)
 
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
+		})
+
+		t.Run("後片付けの途中で失敗しても、道具を Git で戻せば走らせ直せる", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := removedTree(t)
+			locked := filepath.Join(root, selfDir, "locked")
+			writeFile(t, locked, "a.go", "")
+			tool, err := os.OpenRoot(filepath.Join(root, selfDir))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tool.Close()) })
+			require.NoError(t, tool.Chmod("locked", 0o500))
+
+			require.ErrorIs(t, run(t.Context(), root, output, nil, io.Discard), os.ErrPermission)
+			require.NoError(t, tool.Chmod("locked", 0o700))
+			git(t, root, "restore", selfDir)
+			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
+
+			require.NoError(t, run(t.Context(), root, output, nil, io.Discard))
+			assert.NoDirExists(t, filepath.Join(root, selfDir))
+			assert.NoFileExists(t, filepath.Join(root, snapshotFile))
 		})
 
 		t.Run("後片付けに失敗したら、成功の文を出さない", func(t *testing.T) {
@@ -295,7 +341,7 @@ func Test_collect(t *testing.T) {
 			assert.True(t, got.exists("internal/app.go"))
 			assert.Equal(t, []string{"internal/domain/user/user.go"}, got.deleted)
 			assert.Contains(t, got.makeHelp, "make serve")
-			assert.Equal(t, "cmd/job.go:2:// UserCount\n", got.dangling)
+			assert.Equal(t, []string{"cmd/job.go:2:// UserCount"}, got.dangling)
 			assert.Equal(t, []string{"openapi/components/schemas/Health.yaml"}, got.components)
 			assert.True(t, got.reachable["openapi/components/schemas/Health.yaml"])
 		})
@@ -310,59 +356,6 @@ func Test_collect(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.False(t, got.exists("internal/domain/user"))
-		})
-
-		t.Run("有無を確かめられないパスは、残っているとする", func(t *testing.T) {
-			t.Parallel()
-
-			if os.Geteuid() == 0 {
-				t.Skip("root は権限を無視するため、失敗を作れない")
-			}
-
-			root := removedTree(t)
-			locked := filepath.Join(root, "internal/domain")
-			require.NoError(t, os.Mkdir(locked, 0o750))
-			lock(t, locked, 0o000)
-
-			got, err := collect(t.Context(), root, output)
-
-			require.NoError(t, err)
-			assert.True(t, got.exists("internal/domain/user"))
-		})
-
-		t.Run("撤去したサンプルの名前を、1 つずつ残留として拾う", func(t *testing.T) {
-			t.Parallel()
-
-			root := removedTree(t)
-			writeFile(t, root, "internal/names.go", "usercount\nuserpurge\nproductimagegc\ncartgc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
-
-			got, err := collect(t.Context(), root, output)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{
-				"internal/names.go:1:usercount",
-				"internal/names.go:2:userpurge",
-				"internal/names.go:3:productimagegc",
-				"internal/names.go:4:cartgc",
-				"internal/names.go:5:withdrawalarchive",
-				"internal/names.go:6:user_roles",
-				"internal/names.go:7:prefecture",
-				"internal/names.go:8:inquiry",
-			}, strings.Split(strings.TrimSuffix(got.dangling, "\n"), "\n"))
-		})
-
-		t.Run("生成物と、Go でないファイルと、走査の外は拾わない", func(t *testing.T) {
-			t.Parallel()
-
-			root := removedTree(t)
-			writeFile(t, root, "internal/a.gen.go", "// usercount\n")
-			writeFile(t, root, "internal/README.md", "usercount\n")
-			writeFile(t, root, "pkg/a.go", "// usercount\n")
-
-			got, err := collect(t.Context(), root, output)
-
-			require.NoError(t, err)
-			assert.Empty(t, got.dangling)
 		})
 	})
 
@@ -399,22 +392,33 @@ func Test_collect(t *testing.T) {
 			assert.Equal(t, []string{"git"}, started)
 		})
 
-		t.Run("残留の検索を始められなければ失敗する", func(t *testing.T) {
+		t.Run("残留を探せなければ、make を動かさずに失敗する", func(t *testing.T) {
 			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.RemoveAll(filepath.Join(root, "cmd")))
 
 			var started []string
 
-			_, err := collect(t.Context(), removedTree(t), func(_ context.Context, _, name string, _ ...string) (string, error) {
+			_, err := collect(t.Context(), root, func(_ context.Context, _, name string, _ ...string) (string, error) {
 				started = append(started, name)
-				if name == "bash" {
-					return "", exec.ErrNotFound
-				}
 
 				return "", nil
 			})
 
-			require.ErrorIs(t, err, exec.ErrNotFound)
-			assert.Equal(t, []string{"git", "git", "bash"}, started)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.Equal(t, []string{"git", "git"}, started)
+		})
+
+		t.Run("make help が失敗したら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "makefile", "help:\n\t@echo 'make serve'\n\t@exit 1\n")
+
+			_, err := collect(t.Context(), root, output)
+
+			require.ErrorContains(t, err, "make help に失敗しました")
 		})
 
 		t.Run("仕様を読めなければ失敗する", func(t *testing.T) {
@@ -448,6 +452,20 @@ func Test_pathExists(t *testing.T) {
 			assert.True(t, pathExists(root, "link"))
 			assert.False(t, pathExists(root, "b"))
 			assert.False(t, pathExists(root, "a/b"))
+		})
+
+		t.Run("有無を確かめられないパスは、在るとする", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			writeFile(t, root, "locked/a", "")
+			lock(t, filepath.Join(root, "locked"), 0o000)
+
+			assert.True(t, pathExists(root, "locked/b"))
 		})
 	})
 }
@@ -704,29 +722,6 @@ func Test_listMigrations(t *testing.T) {
 	})
 }
 
-func Test_readMakeHelp(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("標準出力を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Contains(t, readMakeHelp(t.Context(), removedTree(t), output), "make serve")
-		})
-
-		t.Run("途中で失敗しても、そこまでの標準出力を返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeFile(t, root, "makefile", "help:\n\t@echo 'make serve'\n\t@exit 1\n")
-
-			assert.Contains(t, readMakeHelp(t.Context(), root, output), "make serve")
-		})
-	})
-}
-
 func Test_output(t *testing.T) {
 	t.Parallel()
 
@@ -761,19 +756,21 @@ func Test_output(t *testing.T) {
 	})
 }
 
-func Test_withoutGitVariables(t *testing.T) {
+func Test_withoutInherited(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("別のリポジトリを見させる変数だけを外す", func(t *testing.T) {
+		t.Run("別のリポジトリを見させる変数と、make の動きを替える変数だけを外す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(
 				t,
 				[]string{"PATH=/bin", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1"},
-				withoutGitVariables([]string{"GIT_DIR=/x", "PATH=/bin", "GIT_INDEX_FILE=y", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1"}),
+				withoutInherited([]string{
+					"GIT_DIR=/x", "PATH=/bin", "MAKEFLAGS=n", "GIT_INDEX_FILE=y", "MAKELEVEL=1", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1",
+				}),
 			)
 		})
 	})
@@ -899,6 +896,123 @@ func Test_readRefs(t *testing.T) {
 	})
 }
 
+func Test_readMakeHelp(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("標準出力を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readMakeHelp(t.Context(), removedTree(t), output)
+
+			require.NoError(t, err)
+			assert.Contains(t, got, "make serve")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0 以外で終わったら、途中までの出力があっても失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "makefile", "help:\n\t@echo 'make serve'\n\t@exit 1\n")
+
+			got, err := readMakeHelp(t.Context(), root, output)
+
+			var exit *exec.ExitError
+
+			require.ErrorAs(t, err, &exit)
+			assert.Empty(t, got)
+		})
+
+		t.Run("0 で終わっても、出力が空白だけなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "makefile", "help:\n\t@echo ' '\n")
+
+			_, err := readMakeHelp(t.Context(), root, output)
+
+			require.ErrorIs(t, err, errEmptyHelp)
+		})
+	})
+}
+
+func Test_searchResidues(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("internal と cmd の Go のソースから、残留を集める", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/a/a.go", "package a\n\n// usercount\n")
+			writeFile(t, root, "cmd/b.go", "// usercount\n")
+
+			got, err := searchResidues(root, []string{"usercount"})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"internal/a/a.go:3:// usercount", "cmd/b.go:1:// usercount"}, got)
+		})
+
+		t.Run("生成物と、テストと、Go でないファイルと、リンクと、走査の外は拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/a.gen.go", "// usercount\n")
+			writeFile(t, root, "internal/a_test.go", "// usercount\n")
+			writeFile(t, root, "internal/README.md", "usercount\n")
+			writeFile(t, root, "pkg/a.go", "// usercount\n")
+			require.NoError(t, os.Symlink("../pkg/a.go", filepath.Join(root, "internal/link.go")))
+
+			got, err := searchResidues(root, []string{"usercount"})
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("探す置き場が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := searchResidues(t.TempDir(), []string{"usercount"})
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "残留を探せません")
+		})
+
+		t.Run("読めないファイルか階層があれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			file := removedTree(t)
+			require.NoError(t, os.Chmod(filepath.Join(file, "internal/app.go"), 0))
+
+			_, err := searchResidues(file, []string{"usercount"})
+			require.ErrorIs(t, err, os.ErrPermission)
+
+			dir := removedTree(t)
+			writeFile(t, dir, "internal/a/a.go", "package a\n")
+			lock(t, filepath.Join(dir, "internal/a"), 0o000)
+
+			_, err = searchResidues(dir, []string{"usercount"})
+			require.ErrorIs(t, err, os.ErrPermission)
+		})
+	})
+}
+
 func Test_selfDestruct(t *testing.T) {
 	t.Parallel()
 
@@ -915,6 +1029,7 @@ func Test_selfDestruct(t *testing.T) {
 
 			assert.NoFileExists(t, filepath.Join(root, snapshotFile))
 			assert.NoDirExists(t, filepath.Join(root, selfDir))
+			assert.NoDirExists(t, filepath.Join(root, selfDir+retiredSuffix))
 			assert.DirExists(t, filepath.Join(root, "scripts/setup"))
 		})
 	})
@@ -922,7 +1037,7 @@ func Test_selfDestruct(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("消せなければ失敗し、記録と道具を残す", func(t *testing.T) {
+		t.Run("道具を動かせなければ、記録と道具をそのまま残す", func(t *testing.T) {
 			t.Parallel()
 
 			if os.Geteuid() == 0 {
@@ -930,15 +1045,51 @@ func Test_selfDestruct(t *testing.T) {
 			}
 
 			root := removedTree(t)
-			locked := filepath.Join(root, "scripts/setup")
-			lock(t, locked, 0o500)
+			lock(t, filepath.Join(root, "scripts/setup"), 0o500)
 
 			err := selfDestruct(root)
 
 			require.ErrorIs(t, err, os.ErrPermission)
-			require.ErrorContains(t, err, snapshotFile+" を消せません")
+			require.ErrorContains(t, err, selfDir+" を消せません")
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
 			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
+		})
+
+		t.Run("道具の中身を消せなければ、記録を残し、道具を元の名前へ戻す", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := removedTree(t)
+			tool, err := os.OpenRoot(filepath.Join(root, selfDir))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tool.Close()) })
+
+			require.NoError(t, tool.Mkdir("locked", 0o700))
+			require.NoError(t, tool.WriteFile("locked/a.go", nil, 0o600))
+			require.NoError(t, tool.Chmod("locked", 0o500))
+			t.Cleanup(func() { require.NoError(t, tool.Chmod("locked", 0o700)) })
+
+			err = selfDestruct(root)
+
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.ErrorContains(t, err, "Git で戻すと、検証を走らせ直せます")
+			assert.FileExists(t, filepath.Join(root, snapshotFile))
+			assert.DirExists(t, filepath.Join(root, selfDir))
+			assert.NoDirExists(t, filepath.Join(root, selfDir+retiredSuffix))
+		})
+
+		t.Run("記録だけを消せなければ、手で消すように示す", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, snapshotFile)))
+			writeFile(t, root, snapshotFile+"/a", "")
+
+			require.ErrorContains(t, selfDestruct(root), snapshotFile+" を消せません（検証は通ったので、手で消してください）")
+			assert.NoDirExists(t, filepath.Join(root, selfDir))
 		})
 	})
 }
