@@ -3,6 +3,7 @@ package di
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,7 +67,12 @@ func TestNewJobCore_RunsCartGC(t *testing.T) {
 		guest("cart_gc_guest_alive", strings.Repeat("a", 43), now.Add(time.Hour)),
 	}
 
-	isolated := schema.Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	var deletes atomic.Int32
+	isolated := schema.Open(t, logging.NewTestLogger(t), func(r testkit.StatementRecord) {
+		if r.Name == "cart.delete_expired" {
+			deletes.Add(1)
+		}
+	})
 	grace := stopgrace.New(10 * time.Second)
 	var (
 		injected driver.DatabaseDriver
@@ -98,6 +104,7 @@ func TestNewJobCore_RunsCartGC(t *testing.T) {
 	require.NoError(t, stop(stopCtx))
 	require.NoError(t, jobErr)
 
+	assert.Equal(t, int32(3), deletes.Load())
 	q := query.Use(driver.Gorm(ctx, reader))
 	var carts, itemCarts []uuid.UUID
 	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cart_gc_test.list_carts")).Pluck(q.Cart.ID, &carts))

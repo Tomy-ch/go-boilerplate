@@ -46,6 +46,6 @@ Only `--batch-size=N` is accepted:
 
 - Idempotent by design: re-running only deletes carts that are already expired, so retries are safe. There is no exclusive locking — concurrency is the scheduler's concern ([ADR-0109 (scheduled-job-concurrency-delegated)](../../../../docs/adr/0109-scheduled-job-concurrency-delegated.md)).
 - **A cart that is being updated is waited for, and is kept if the update moves its expiry to or past the time the run started from.** Such a cart leaves its batch short, so the run can end with expired carts remaining; the next run reclaims them.
-- A batch that exceeds the lock timeout, or that is chosen as a deadlock victim, fails the run without a retry. That batch is rolled back, and the next run reclaims it.
+- A batch that exceeds the lock timeout, or that is chosen as a deadlock victim, fails the run without a retry. That batch is rolled back, and its carts stay eligible for the next run.
 - When the connection is lost or the run is canceled before a batch's response arrives, that batch may have been deleted without being included in the reported count.
 - The sweep procedure is specified in [docs/spec/usecase/cart.md](../../../../docs/spec/usecase/cart.md) (`PurgeExpired`).

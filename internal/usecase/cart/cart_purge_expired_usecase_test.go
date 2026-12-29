@@ -109,9 +109,9 @@ func Test_usecase_PurgeExpired(t *testing.T) {
 		t.Run("途中で失敗したら再試行せず、確定した件数とエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			total, err := newPurge(t, 2, apperror.ErrInternal, 2, 2).PurgeExpired(t.Context(), 2)
+			total, err := newPurge(t, 2, apperror.ErrUnavailable, 2, 2).PurgeExpired(t.Context(), 2)
 
-			require.ErrorIs(t, err, apperror.ErrInternal)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, 4, total)
 		})
 

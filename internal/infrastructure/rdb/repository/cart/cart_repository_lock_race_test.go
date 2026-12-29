@@ -251,8 +251,8 @@ type deleteExpiredRace struct {
 	remainingItems int64
 }
 
-// raceDeleteExpiredWithExtension は、明細を 1 つ持つ会員のカートの期限を延ばす tx が確定していない間に、
-// DeleteExpired を始めます。延ばす tx は、DeleteExpired がその行を待ち始めてから、extendErr が nil なら
+// raceDeleteExpiredWithExtension は、明細を 1 つ持つ会員のカートの期限を、DeleteExpired の基準の時刻
+// ちょうどまで延ばす tx が確定していない間に、DeleteExpired を始めます。延ばす tx は、DeleteExpired がその行を待ち始めてから、extendErr が nil なら
 // 確定し、nil でなければロールバックします。others は、競合させずに置くカートです。
 func raceDeleteExpiredWithExtension(
 	t *testing.T, extendErr error, limit int32, others ...*domaincart.Cart,
@@ -274,6 +274,7 @@ func raceDeleteExpiredWithExtension(
 		require.NoError(t, repo.Create(ctx, c))
 	}
 
+	now := baseTime.Add(48 * time.Hour)
 	held, waiterPID, waiterEnd := make(chan struct{}), make(chan int, 1), make(chan struct{})
 	var deleted int
 	var waiterErr error
@@ -290,7 +291,7 @@ func raceDeleteExpiredWithExtension(
 				return err
 			}
 			var err error
-			deleted, err = repo.DeleteExpired(txCtx, baseTime.Add(48*time.Hour), limit)
+			deleted, err = repo.DeleteExpired(txCtx, now, limit)
 			return err
 		})
 	}()
@@ -304,7 +305,7 @@ func raceDeleteExpiredWithExtension(
 		if err != nil {
 			return err
 		}
-		locked.Touch(baseTime.Add(72*time.Hour), 0)
+		locked.Touch(now, 0)
 		if err = repo.Update(txCtx, locked); err != nil {
 			return err
 		}

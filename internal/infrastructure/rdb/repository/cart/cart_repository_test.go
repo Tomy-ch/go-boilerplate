@@ -1740,6 +1740,18 @@ func Test_repository_DeleteExpired(t *testing.T) {
 				assert.True(t, exists(ctx, t, id))
 			})
 		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			deleted, err := repo.DeleteExpired(ctx, baseTime, 10)
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, 0, deleted)
+		})
 	})
 }
 

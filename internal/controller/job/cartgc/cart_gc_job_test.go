@@ -1,9 +1,9 @@
 package cartgc
 
 import (
+	"context"
 	"testing"
 
-	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	mock_cart "go-boilerplate/internal/usecase/cart/mock"
@@ -75,15 +75,18 @@ func Test_jobImpl_Execute(t *testing.T) {
 			require.EqualError(t, job.Execute(t.Context(), []string{"--bad"}), "--bad: unknown flag")
 		})
 
-		t.Run("掃除が失敗したら、確定した件数をログへ出力してからエラーを返す", func(t *testing.T) {
+		t.Run("掃除の途中で取り消されたら、確定した件数をログへ出力してからエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			uc := mock_cart.NewMockUsecase(gomock.NewController(t))
-			uc.EXPECT().PurgeExpired(gomock.Any(), int32(0)).Return(5, apperror.ErrInternal)
+			uc.EXPECT().PurgeExpired(gomock.Any(), int32(0)).
+				DoAndReturn(func(ctx context.Context, _ int32) (int, error) { return 5, ctx.Err() })
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tracer, usecase: uc}
-			require.ErrorIs(t, job.Execute(t.Context(), nil), apperror.ErrInternal)
+			require.ErrorIs(t, job.Execute(ctx, nil), context.Canceled)
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
