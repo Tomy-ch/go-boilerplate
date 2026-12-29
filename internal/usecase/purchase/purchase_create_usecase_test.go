@@ -203,7 +203,9 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 					return nil
 				})
-			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(rereadPurchase(t), nil)
+			reread := rereadPurchase(t)
+			require.NoError(t, reread.ApplyCoupon(c.ID(), 1000))
+			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(reread, nil)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
 
@@ -219,6 +221,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, c.UsedAt())
 			assert.Equal(t, requestedAt, *c.UsedAt())
+			assert.Equal(t, 1000, view.DiscountAmount)
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, c.ID(), view.AppliedCoupon.ID)
 			assert.Equal(t, ptr.To(int64(1_000_000)), view.AppliedCoupon.DiscountMaxAmount)
