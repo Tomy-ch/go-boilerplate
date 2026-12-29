@@ -25,6 +25,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,13 +169,16 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			c := newRedemptionCoupon(t, "cp_deadline_coupon", userID, domaincoupon.NewAllScope())
 			requestedAt := c.ExpiresAt().Add(-time.Microsecond)
 
+			// やり直しの対象になる失敗（直列化の失敗やデッドロック）の代わり。
+			errRetryableTx := xerrors.New("retryable transaction failure for test")
 			current := requestedAt
 			clk := mock_clock.NewMockClock(ctrl)
 			clk.EXPECT().Now().DoAndReturn(func() time.Time { return current }).AnyTimes()
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-					require.ErrorIs(t, fn(ctx), apperror.ErrUnavailable)
+					current = c.ExpiresAt()
+					require.ErrorIs(t, fn(ctx), errRetryableTx)
 
 					return fn(ctx)
 				})
@@ -182,12 +186,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			userLock.EXPECT().LockShareByID(gomock.Any(), userID).Return(activePurchaser(t, userID), nil).Times(2)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
 			gomock.InOrder(
-				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).
-					DoAndReturn(func(context.Context, uuid.UUID) (*domaincoupon.Coupon, error) {
-						current = c.ExpiresAt()
-
-						return nil, apperror.ErrUnavailable
-					}),
+				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(nil, errRetryableTx),
 				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil),
 			)
 			couponRepo.EXPECT().UpdateUsed(gomock.Any(), c.ID(), requestedAt).Return(nil)

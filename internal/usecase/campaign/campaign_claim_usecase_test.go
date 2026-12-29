@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,11 @@ func expectClaimFlow(t *testing.T, deps *testDeps, target *domaincampaign.Campai
 	deps.campaignRepo.EXPECT().CountClaims(gomock.Any(), gomock.Any()).Return(claimed, nil)
 }
 
-// expectClaimRetriedAcross は、requestedAt に始めた受け取りが、行ロックを待つ間に resumedAt を迎えて失敗し、
-// トランザクションが 1 回やり直される流れを揃えます。
+// errRetryableTx は、トランザクションのやり直しの対象になる失敗（直列化の失敗やデッドロック）の代わりです。
+var errRetryableTx = xerrors.New("retryable transaction failure for test")
+
+// expectClaimRetriedAcross は、requestedAt に始めた受け取りが、トランザクションに入ると resumedAt を迎えていて、
+// 行ロックで失敗して 1 回やり直される流れを揃えます。
 func expectClaimRetriedAcross(
 	t *testing.T, deps *testDeps, target *domaincampaign.Campaign, requestedAt, resumedAt time.Time,
 ) {
@@ -39,17 +43,13 @@ func expectClaimRetriedAcross(
 	deps.clock.EXPECT().Now().DoAndReturn(func() time.Time { return current }).AnyTimes()
 	deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-			require.ErrorIs(t, fn(ctx), apperror.ErrUnavailable)
+			current = resumedAt
+			require.ErrorIs(t, fn(ctx), errRetryableTx)
 
 			return fn(ctx)
 		})
 	gomock.InOrder(
-		deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).
-			DoAndReturn(func(context.Context, domaincampaign.Code) (*domaincampaign.Campaign, error) {
-				current = resumedAt
-
-				return nil, apperror.ErrUnavailable
-			}),
+		deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).Return(nil, errRetryableTx),
 		deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).Return(target, nil),
 	)
 	deps.campaignRepo.EXPECT().CountClaims(gomock.Any(), gomock.Any()).Return(0, nil)
