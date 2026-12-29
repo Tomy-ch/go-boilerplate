@@ -48,7 +48,7 @@ Do NOT use it for:
 `AGENTS.md` normally treats `.claude/**` as out of scope. **Invoking this skill is the explicit user
 instruction that relaxes that** — but only for `.claude/skills/**`, and only for the duration of this
 run. The hard-protected paths from `AGENTS.md` stay protected even here: never touch `AGENTS.md`,
-generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`), generated `docs/`
+generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`), generated `docs/`
 content, or anything under `permissions.deny`.
 
 ## Step 0 — Ensure and load the official methodology (do this first)

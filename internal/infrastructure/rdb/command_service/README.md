@@ -2,11 +2,10 @@
 
 ## Why this directory exists even when it is empty
 
-The data-access directories mirror the DML categories under `database/dml/` one for one, because a
-category that exists in SQL and not in Go is a category nobody decided on
-([`../README.md`](../README.md) § Directory Structure). The pairing is what decides the directory,
-not whether an implementation happens to sit in it, so it holds only this guide until the first
-CommandService is written.
+The data-access directories are a closed set of four, one for each construct in
+[data-access-pattern](../../../../docs/design/data-access-pattern.md#2-the-four-constructs)
+([`../README.md`](../README.md) § Directory Structure). The design decides the directory, not whether an
+implementation happens to sit in it, so it stays even when it holds only this guide.
 
 ## What belongs here
 
@@ -61,12 +60,12 @@ func New(
 ## Transaction
 
 A CommandService **never opens a transaction.** It executes on the one supplied through `ctx`,
-which `driver.New(ctx, db)` picks up, because the Usecase owns the boundary and nests the write
+which `driver.Gorm(ctx, db)` picks up, because the Usecase owns the boundary and nests the write
 under `idempotency.Run`. Opening one here would put a second boundary inside the first, and the
 outer rollback would no longer cover this write.
 
 ```go
-db := gen.New(driver.New(ctx, c.db))
+q := query.Use(driver.Gorm(ctx, c.db))
 ```
 
 ## Outbox
@@ -77,7 +76,7 @@ workflow that decides for itself whether an event is warranted.
 
 ## Errors and observability
 
-Every sqlc error is normalized with `pgerror.NormalizeError`, and the method opens an
+Every database error is normalized with `pgerror.NormalizeError`, and the method opens an
 infrastructure-layer span through the injected `TracerFactory`, both exactly as Repository and
 QueryService do. See [`../pgerror/README.md`](../pgerror/README.md) and [`../README.md`](../README.md)
 § Observability.

@@ -14,7 +14,6 @@ docs/openapi/
 
 # 生成コード。
 **/*.gen.go
-**/*.sql.go
 **/*_mock.go
 **/gen/
 openapi/openapi.gen.yaml

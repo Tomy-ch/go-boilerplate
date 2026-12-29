@@ -24,21 +24,21 @@ You are **detection only**. Never edit / write anything. Never call `AskUserQues
 - `internal/infrastructure/README.md` — infra layer rules
 - `internal/infrastructure/rdb/README.md` — RDB conventions
 - `internal/infrastructure/rdb/pgerror/README.md` — error normalization conventions
-- `internal/infrastructure/**/*.go` — implementation (exclude `*.gen.go`, `*.sql.go`, `_mock.go`, `*_test.go`). Infra READMEs carry **no full reference snippet** — sibling Repository code is the de facto reference; infer the prevailing pattern from existing repositories when judging (A).
+- `internal/infrastructure/**/*.go` — implementation (exclude `*.gen.go`, `_mock.go`, `*_test.go`). Infra READMEs carry **no full reference snippet** — sibling Repository code is the de facto reference; infer the prevailing pattern from existing repositories when judging (A).
 - Skill bodies: `.claude/agents/arch-auditor-infra.md` (arch-check の infra worker 本体), `.claude/skills/scaffold-infra-db/SKILL.md`
 
 Resolve scope (if `files` not supplied):
 
 ```sh
-git diff --name-only "origin/${BASE}...HEAD" -- 'internal/infrastructure/**/*.go' | grep -vE '\.gen\.go$|\.sql\.go$|_mock\.go$|_test\.go$'
-git ls-files 'internal/infrastructure/**/*.go' | grep -vE '\.gen\.go$|\.sql\.go$|_mock\.go$|_test\.go$'
+git diff --name-only "origin/${BASE}...HEAD" -- 'internal/infrastructure/**/*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\.go$'
+git ls-files 'internal/infrastructure/**/*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\.go$'
 ```
 
 Empty scope → say so and return cleanly.
 
 ## Detection (run only the selected categories)
 
-**(A) README → Code drift** — for each principle stated in the READMEs (all sqlc errors via `pgerror.NormalizeError`, tracer span per method, Repository = data orchestration only 等), scan in-scope code; surface when ≥1 file violates `(principle + README line, violating files, reasoning)`. Where the README is principle-only, use the dominant sibling-Repository pattern as the baseline.
+**(A) README → Code drift** — for each principle stated in the READMEs (all database errors via `pgerror.NormalizeError`, tracer span per method, Repository = data orchestration only 等), scan in-scope code; surface when ≥1 file violates `(principle + README line, violating files, reasoning)`. Where the README is principle-only, use the dominant sibling-Repository pattern as the baseline.
 
 **(B) Code → README undocumented pattern** — pattern recurring in **3+ files** not documented in the READMEs (e.g. a uniform multi-query JOIN idiom, a shared row→entity mapper convention). Below 3 files → do not surface. Report pattern, file count + representative files, reasoning.
 
@@ -52,7 +52,7 @@ Return findings directly. Each finding carries reasoning **and** candidate optio
 drift-detector-infra 結果（scope: <scope>, 種別: <A/B/C>）
 
 [A] README → Code drift  N 件
-  rule: "全 sqlc エラーは pgerror.NormalizeError 経由" (internal/infrastructure/rdb/pgerror/README.md L<n>)
+  rule: "全 DB エラーは pgerror.NormalizeError 経由" (internal/infrastructure/rdb/pgerror/README.md L<n>)
   violating files: <...>
   reasoning: README が要求するが当該 Repository が raw error を返している
   options: 1) コード修正 2) README 緩和 3) 例外扱い

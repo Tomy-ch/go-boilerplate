@@ -15,7 +15,7 @@ type Store interface {
 ## なぜ抽象化するのか
 
 - replay / 競合判定ロジックを、実データベースなしでテスト可能にする
-- Usecase が sqlc や SQL の詳細ではなく永続化 port に依存するようにする
+- Usecase が GORM や SQL の詳細ではなく永続化 port に依存するようにする
 - テストでモック差し替えにより決定論的な挙動を実現
 - 並行時の失敗を境界 sentinel（`ErrLockTimeout`、usecase 側で 409 へマップ）として表明する
 

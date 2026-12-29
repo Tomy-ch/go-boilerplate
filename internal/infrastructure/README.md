@@ -92,12 +92,13 @@ The following must not be done in the Infrastructure layer.
 
 ## Implementation Rules
 
-- Use sqlc for SQL execution
+- Write queries with the generated DAO. Write fixed SQL only when the DAO and `daoexpr` cannot express
+  the statement, or would change what it must keep, such as the index it uses ([Fixed SQL](rdb/README.md#fixed-sql))
 - Split Repository vs QueryService by what the read targets, not by whether it is a "search":
   the aggregate's system-of-record state (full aggregate reconstructable) stays in Repository, a
   derived projection / read model goes to QueryService. See
   [ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)
-- Acquire the DBTX via `driver.New(ctx, db)` (logging / tracing is applied at the driver connection level)
+- Start every query from `driver.Gorm(ctx, db)` (logging / tracing is applied at the driver connection level)
 - Always propagate context
 - Always normalize external errors
 
@@ -189,7 +190,7 @@ flowchart TB
 |`objectstorage/`|Object storage adapter (impl of `boundary.Storage`; endpoint / credential swap connects to Garage / MinIO / production S3)|Usecase boundary|[README](objectstorage/README.md)|
 |`publisher/`|Transactional outbox publish destination (HTTP impl of `boundary.Publisher`)|Usecase boundary|[README](publisher/README.md)|
 |`queue/`|Message queue worker seam impl (AWS SQS impl of `worker.Consumer` / `FailureHandler`)|Usecase boundary (worker seam)|[README](queue/sqs/README.md)|
-|`rdb/`|RDB subsystem (Repository / QueryService / driver / sqlc, etc.)|Domain / Usecase|[README](rdb/README.md)|
+|`rdb/`|RDB subsystem (Repository / QueryService / driver / DAO, etc.)|Domain / Usecase|[README](rdb/README.md)|
 |`system/`|System-dependent operations (time retrieval, etc.)|Usecase boundary|[README](system/README.md)|
 |`token/`|Opaque token generation from the OS randomness source (impl of `boundary/token.Generator`)|Usecase boundary|[README](token/README.md)<!-- sample-api:line -->|
 |`webapi/`|External web API gateways (impl of `boundary.Gateway`)|Usecase boundary|[README](webapi/README.md)|

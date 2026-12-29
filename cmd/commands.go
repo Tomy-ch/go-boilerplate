@@ -10,7 +10,6 @@ func registerCommands(rootCmd *cobra.Command) {
 		newDBSeedCommand(),
 		newFixCollationCommand(),
 		newDumpSchemaCommand(),
-		newMergeDMLCommand(),
 		newJobCommand(runJobCommand),
 		newWorkerCommand(runWorkerCommand),
 		newOutboxRelayCommand(),

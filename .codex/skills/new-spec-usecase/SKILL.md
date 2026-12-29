@@ -20,7 +20,7 @@ Do NOT use this skill for:
 - Editing an existing usecase spec — open in the editor directly.
 - Generating Go code from spec — that's `scaffold-usecase`.
 - Validating spec consistency — that's `verify-spec`.
-- Creating both layer specs (domain + usecase) in one go — use the integrator `new-spec`. lean A only requires these two specs; controller / infra are derived from OpenAPI gen + sqlc gen, no spec file.
+- Creating both layer specs (domain + usecase) in one go — use the integrator `new-spec`. lean A only requires these two specs; controller / infra are derived from OpenAPI gen + the generated DAO, no spec file.
 
 ## What This Skill Reads / Writes
 
@@ -87,7 +87,7 @@ If approved, `mkdir -p` the file's parent directory (`docs/spec/usecase/<pkgpath
 ```text
 docs/spec/usecase/<pkgpath>.md を作成しました。次は editor で TODO を埋めてください。
 domain spec も必要なら new-spec-domain または統合 new-spec を使ってください
-（lean A 構成: controller / infra spec は不要、OpenAPI gen + sqlc gen から導出されます）。
+（lean A 構成: controller / infra spec は不要、OpenAPI gen + 生成した DAO から導出されます）。
 ```
 
 ## AI Modification Scope

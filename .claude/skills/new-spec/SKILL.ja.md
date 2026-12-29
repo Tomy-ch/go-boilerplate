@@ -19,7 +19,7 @@
 
 ## なぜ 2 spec か（lean A）
 
-controller / infra layer は spec 駆動ではなく、OpenAPI gen と sqlc gen から scaffold 時に導出される。規約自体は `arch-check` で強制される。詳細は `.claude/scaffold-spec/lifecycle.md` を参照。
+controller / infra layer は spec 駆動ではなく、OpenAPI gen と生成した DAO から scaffold 時に導出される。規約自体は `arch-check` で強制される。詳細は `.claude/scaffold-spec/lifecycle.md` を参照。
 
 ## 読み書き範囲
 
@@ -104,7 +104,7 @@ new-spec 完了（feature: <feature>）。
   - editor で TODO を埋める
   - 2 spec 揃ったら verify-spec で format / 派生元 / cross-layer 参照を検証
   - 検証通過後に scaffold-endpoint で実装一括生成
-    (controller / infra は OpenAPI / sqlc gen から自動導出される)
+    (controller / infra は OpenAPI / 生成した DAO から自動導出される)
 ```
 
 マーク:

@@ -136,7 +136,7 @@ Do not flag or side-note any of the following:
 
 - One-line `// Name は、〜です。` field comments; this repository deliberately preserves their visual
   uniformity.
-- Generated files and mocks (`*.gen.go`, `*.sql.go`, `*_mock.go`).
+- Generated files and mocks (`*.gen.go`, `*_mock.go`).
 - Functional/directive comments: `go:generate`, `nolint`, `go:build`, `go:embed`, generated-code
   markers, shebangs, and SQL/YAML tool directives.
 - Unresolved TODO/FIXME markers.
