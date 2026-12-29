@@ -9,7 +9,7 @@ It builds the Echo instance and the `http.Server` that serves it with the timeou
 - Echo instance creation (`NewAppServer`)
 - HTTP server creation (`NewHTTPServer`) -- serves the Echo instance and applies the timeouts from `ServerConfig`
 - Build HTTP request log input (`BuildHTTPRequestLogInput`) -- the shared construction point for error / recovery log paths
-- Provide Echo context parameter extraction utilities (`ExtractPathParams` / `ExtractQueryParams`) Echo response access (`ResponseOf`), and a once-per-request recording point (`RecordOnCompletion`)
+- Provide Echo context parameter extraction (`ExtractPathParams`), Echo response access (`ResponseOf`), and a once-per-request recording point (`RecordOnCompletion`)
 
 This package **does not define middleware directly**. Middleware application is handled by `internal/controller/httpstack` and `internal/di/server/extension`. Registering the server's start / shutdown with the DI lifecycle (`lifecycle.Registrar`) is handled by `internal/di/server/hook`, not this package.
 
@@ -19,7 +19,7 @@ The package holds two kinds of subject, tested differently.
 
 ### Echo context utilities
 
-`BuildHTTPRequestLogInput` / `ExtractPathParams` / `ExtractQueryParams` / `ResponseOf` are driven against a real context (`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`) — there is nothing to mock:
+`BuildHTTPRequestLogInput` / `ExtractPathParams` / `extractQueryParams` / `ResponseOf` are driven against a real context (`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`) — there is nothing to mock:
 
 - **Empty vs populated** — no path values / no query yields a **non-nil empty** map, not nil (callers range over it unconditionally); populated input is extracted in full, including a repeated query key keeping every value.
 - **Field mapping** — `BuildHTTPRequestLogInput` copies each request attribute into the matching log-input field for the given event type. Assert per field; `EventAt` is clock-derived, so assert it is non-zero rather than pinning a literal.
