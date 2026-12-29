@@ -328,9 +328,6 @@ func Test_checker_scan(t *testing.T) {
 		t.Run("何も選ばない", produces(scans("", ""), ruleEmpty))
 		t.Run("アドレスでない受け取る先", produces("var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
 		t.Run("Select が無い", produces("var r []struct{}\n"+outbox("Scan(&r)"), ruleScan))
-		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
-		t.Run("別の名前を付けた列を Find で受け取る", produces("_, "+outbox(`Select(q.Outbox.ID.As("other")).Find()`), ruleScan))
-		t.Run("別の名前を付けた列を Take で受け取る", produces("_, "+outbox(`Select(q.Outbox.ID.As("other")).Take()`), ruleScan))
 		t.Run("受け取る項目が足りない", produces(scans("", "q.Outbox.ID"), ruleScan))
 	})
 }

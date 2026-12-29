@@ -561,11 +561,6 @@ _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(q.Outbox.ALL).Or
 WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull()).Create(&model.RealtimeStreamSequence{StreamID: "a", LastSequence: 1})`, ruleMethod))
 		t.Run("Order の無い Offset", searched(check, "p."+named+".Limit(1).Offset(1).Find()", "offset"))
 		t.Run("Limit の無い Offset", searched(check, "p."+named+".Order(p.ID).Offset(1).Find()", "offset"))
-		t.Run("副問い合わせの Offset", produces(
-			`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Offset(1))).Find()`,
-			ruleOffset,
-		))
-		t.Run("2 回目の Offset", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Offset(2).Find()", "offset"))
 		t.Run("Offset の後の Take", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
 		t.Run("Offset の後の Delete", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
 		t.Run("Offset の後の Count", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Count()", "count offset"))

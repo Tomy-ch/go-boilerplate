@@ -141,6 +141,32 @@ func Test_checker_step(t *testing.T) {
 	})
 }
 
+func Test_checker_offset(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("副問い合わせの Offset", produces(
+			`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Offset(1))).Find()`,
+			ruleOffset,
+		))
+		t.Run("2 回目の Offset", produces("_, "+outbox("Order(q.Outbox.ID).Limit(1).Offset(1).Offset(2).Find()"), ruleOffset))
+	})
+}
+
+func Test_checker_refuseNamed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
+		t.Run("別の名前を付けた列を Find で受け取る", produces("_, "+outbox(`Select(q.Outbox.ID.As("other")).Find()`), ruleScan))
+		t.Run("別の名前を付けた列を Take で受け取る", produces("_, "+outbox(`Select(q.Outbox.ID.As("other")).Take()`), ruleScan))
+	})
+}
+
 func Test_checker_notEmpty(t *testing.T) {
 	t.Parallel()
 

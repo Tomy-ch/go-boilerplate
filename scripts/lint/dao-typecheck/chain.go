@@ -108,19 +108,10 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		c.notEmpty(call, name)
 		c.walkAll(call.Args)
 	case "Offset":
-		if slices.Contains(c.op.steps, name.Name) {
-			c.report(name.Pos(), ruleOffset, "Offset を 2 回書いている")
-		}
-		if c.op.outer != nil {
-			c.report(name.Pos(), ruleOffset, "Offset を副問い合わせに書いている")
-		}
+		c.offset(name)
 		c.walkAll(call.Args)
 	case "Find", "Take":
-		for _, s := range c.op.selected {
-			if s.named {
-				c.refuse(s.at, ruleScan)
-			}
-		}
+		c.refuseNamed()
 		c.walkAll(call.Args)
 	case "Delete", "Limit":
 		c.walkAll(call.Args)
@@ -128,6 +119,24 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		return false
 	}
 	return true
+}
+
+func (c *checker) offset(name *ast.Ident) {
+	if slices.Contains(c.op.steps, name.Name) {
+		c.report(name.Pos(), ruleOffset, "Offset を 2 回書いている")
+	}
+	if c.op.outer != nil {
+		c.report(name.Pos(), ruleOffset, "Offset を副問い合わせに書いている")
+	}
+}
+
+// refuseNamed は、モデルの項目では受け取れない、別の名前を付けた列と表の全部の列を違反にします。
+func (c *checker) refuseNamed() {
+	for _, s := range c.op.selected {
+		if s.named {
+			c.refuse(s.at, ruleScan)
+		}
+	}
 }
 
 // selectStep は、列の選択と除外、重複の除外、集計の単位、左の結合、受け取る先を指定するメソッドを調べます。ほかのメソッドなら偽を返します。
