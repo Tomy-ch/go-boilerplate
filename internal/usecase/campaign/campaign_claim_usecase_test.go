@@ -18,6 +18,9 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// errRetryableTx は、トランザクションのやり直しの対象になる失敗（直列化の失敗やデッドロック）の代わりです。
+var errRetryableTx = xerrors.New("retryable transaction failure for test")
+
 // expectClaimFlow は、受け取りが成立するまでの依存の呼び出しを揃えます。
 // claimed は、その利用者が既に受け取っている枚数です。
 func expectClaimFlow(t *testing.T, deps *testDeps, target *domaincampaign.Campaign, claimed int) {
@@ -28,9 +31,6 @@ func expectClaimFlow(t *testing.T, deps *testDeps, target *domaincampaign.Campai
 	deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).Return(target, nil)
 	deps.campaignRepo.EXPECT().CountClaims(gomock.Any(), gomock.Any()).Return(claimed, nil)
 }
-
-// errRetryableTx は、トランザクションのやり直しの対象になる失敗（直列化の失敗やデッドロック）の代わりです。
-var errRetryableTx = xerrors.New("retryable transaction failure for test")
 
 // expectClaimRetriedAcross は、requestedAt に始めた受け取りが、トランザクションに入ると resumedAt を迎えていて、
 // 行ロックで失敗して 1 回やり直される流れを揃えます。
