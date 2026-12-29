@@ -127,7 +127,7 @@ jobs:
       # but localhost and the error it raises. No environment file carries a localhost the
       # rule could be right about, and a new one would still be local-development wiring.
       #
-      # DS176209 (a TODO or FIXME was left behind) reports a state this repository leaves on
+      # DS176209 (a suspicious comment was left behind) reports a state this repository leaves on
       # purpose: such a comment hands work to a human. Only the early local lint passes report
       # it, through `godox` in .golangci-fast.yaml and .golangci-min.yaml, and it never blocks
       # a merge (ADR-0088). DevSkim also matches the keyword lists that configure godox there.
