@@ -3,11 +3,32 @@ package ghtarget
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
+
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var errFakeCommand = xerrors.New("fake command failed")
+
+// failingAt は、呼ばれたコマンドを記録し、call だけを失敗させる Output を返します。
+func failingAt(call string) (Output, *[]string) {
+	calls := make([]string, 0)
+
+	return func(name string, args ...string) (string, error) {
+		current := strings.Join(append([]string{name}, args...), " ")
+		calls = append(calls, current)
+
+		if current == call {
+			return "", errFakeCommand
+		}
+
+		return output(name, args...)
+	}, &calls
+}
 
 func output(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).Output() //nolint:gosec,noctx // 試験の中で決めた git の読み取りだけを走らせる
@@ -165,6 +186,27 @@ func TestInspect(t *testing.T) {
 
 			require.Error(t, Inspect(output))
 		})
+
+		t.Run("remote の一覧を読めなければ、その失敗を返して先へ進まない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			failing, calls := failingAt("git remote")
+
+			require.ErrorIs(t, Inspect(failing), errFakeCommand)
+			assert.Equal(t, []string{"git remote"}, *calls)
+		})
+
+		t.Run("gh の既定を読めなければ、その失敗を返して止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			failing, _ := failingAt("git config --default  --get remote.origin.gh-resolved")
+
+			require.ErrorIs(t, Inspect(failing), errFakeCommand)
+		})
 	})
 }
 
@@ -195,6 +237,25 @@ func Test_inspectOriginURLs(t *testing.T) {
 
 			require.NoError(t, inspectOriginURLs(output))
 		})
+
+		t.Run("push 先が複数在っても、全部が同じリポジトリなら通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/origin/example-api.git")
+			git(t, dir, "remote", "set-url", "--push", "--add", "origin", "git@example.com:origin/example-api.git")
+
+			require.NoError(t, inspectOriginURLs(output))
+		})
+
+		t.Run("所有者と名前の大文字と小文字だけが違えば通す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/Origin/Example-API.git")
+
+			require.NoError(t, inspectOriginURLs(output))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -217,6 +278,35 @@ func Test_inspectOriginURLs(t *testing.T) {
 			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
 		})
 
+		t.Run("push 先の最初の 1 つだけが別のリポジトリでも止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/origin/mirror.git")
+			git(t, dir, "remote", "set-url", "--push", "--add", "origin", "https://example.com/origin/example-api.git")
+
+			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
+		})
+
+		t.Run("git の設定が push 先だけを別のリポジトリへ書き換えるなら止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "config", "url.https://example.com/fork/.pushInsteadOf", "https://example.com/origin/")
+
+			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
+		})
+
+		t.Run("push 先を読めなければ、その失敗を返して止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			failing, _ := failingAt("git remote get-url --push --all origin")
+
+			require.ErrorIs(t, inspectOriginURLs(failing), errFakeCommand)
+		})
+
 		t.Run("origin が無ければ止まる", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -233,6 +323,17 @@ func Test_originURLs(t *testing.T) {
 			t.Chdir(dir)
 			addRemotes(t, dir, "origin")
 			git(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/fork/example-api.git")
+
+			got, err := originURLs(output)
+			require.NoError(t, err)
+			assert.Equal(t, "https://example.com/origin/example-api.git\n", got)
+		})
+
+		t.Run("読み取り先が複数在れば、最初の 1 つだけを返す", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+			git(t, dir, "remote", "set-url", "--add", "origin", "https://example.com/b/two.git")
 
 			got, err := originURLs(output)
 			require.NoError(t, err)

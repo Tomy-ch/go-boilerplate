@@ -12,14 +12,14 @@ import (
 const ownerAndName = 2
 
 var (
-	// ErrOverridden は、環境変数 GH_REPO が在ることを表す。
+	// ErrOverridden は、環境変数 GH_REPO の値が空でないことを表す。
 	ErrOverridden = xerrors.New("❌ 環境変数 GH_REPO が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"GH_REPO を外してから、もう一度実行してください")
-	// ErrOtherRemotes は、origin のほかに remote が在ることを表す。
+	// ErrOtherRemotes は、origin でない remote が在ることを表す。
 	ErrOtherRemotes = xerrors.New("が在ると、gh が origin と違うリポジトリを変えることがあります。" +
 		"git remote remove <名前> で消してから、もう一度実行してください。" +
 		"消した remote は、終わった後で足し直せます。消す前に git remote -v で URL を控えてください")
-	// ErrMarked は、gh の既定の印が origin でないことを表す。
+	// ErrMarked は、remote.origin.gh-resolved の値が、空でも base でもないことを表す。
 	ErrMarked = xerrors.New("❌ gh の既定が、origin と違うリポジトリになっています。" +
 		"git config --unset-all remote.origin.gh-resolved で外してから、もう一度実行してください。" +
 		"外しても止まるときは、git config --show-origin --get-all remote.origin.gh-resolved で、書かれている場所を確かめてください")
@@ -33,7 +33,7 @@ var (
 type Output func(name string, args ...string) (string, error)
 
 // Inspect は、gh の相手か origin の push 先が、origin の読み取り先と違うリポジトリになり得る設定が在れば失敗します。
-// リポジトリは「所有者/名前」で見比べ、ホストの違いは見ません。output は、コマンドを走らせて標準出力を返す関数です。
+// リポジトリは「所有者/名前」で見比べ、ホストの違いは見ません。
 func Inspect(output Output) error {
 	// gh は、相手を指定しないと、remote の名前、ホスト、既定の印、読み取り先の URL から選ぶ。
 	if os.Getenv("GH_REPO") != "" {
@@ -100,7 +100,6 @@ func repositoryOf(address string) string {
 	return strings.Join(parts[max(0, len(parts)-ownerAndName):], "/")
 }
 
-// parseLines は、コマンド出力を空行を除いた行の並びへ変換します。
 func parseLines(out string) []string {
 	lines := make([]string, 0)
 

@@ -1490,6 +1490,15 @@ func Test_runTag(t *testing.T) {
 			assert.Empty(t, f.calls)
 		})
 
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("remote の一覧を読めなければ、その失敗を返して先へ進まない", func(t *testing.T) {
+			f := taggableRunner()
+			f.failOn = remotesCall
+
+			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), errFakeCommand)
+			assert.Equal(t, []string{remotesCall}, f.calls)
+		})
+
 		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
 			dir, origin := staleClone(t)
 			t.Chdir(dir)
@@ -1832,6 +1841,16 @@ func Test_runBranch(t *testing.T) {
 
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), ghtarget.ErrOverridden)
 			assert.Empty(t, f.calls)
+		})
+
+		t.Run("remote の一覧を読めなければ、その失敗を返して先へ進まない", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = remotesCall
+
+			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errFakeCommand)
+			assert.Equal(t, []string{remotesCall}, f.calls)
 		})
 
 		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
