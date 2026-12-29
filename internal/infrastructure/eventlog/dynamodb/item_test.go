@@ -145,6 +145,101 @@ func Test_fromItem(t *testing.T) {
 			assert.Contains(t, err.Error(), "occurred_at is not a timestamp")
 			assert.NotContains(t, err.Error(), "yesterday")
 		})
+
+		t.Run("event_id が無ければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			delete(item, attrEventID)
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrEventID)
+		})
+
+		t.Run("event_id が空なら ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			item[attrEventID] = &types.AttributeValueMemberS{Value: ""}
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrEventID)
+		})
+
+		t.Run("event_id が文字列でなければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			item[attrEventID] = &types.AttributeValueMemberN{Value: "1"}
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrEventID)
+		})
+
+		t.Run("event_type が無ければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			delete(item, attrType)
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrType)
+		})
+
+		t.Run("event_type が空なら ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			item[attrType] = &types.AttributeValueMemberS{Value: ""}
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrType)
+		})
+
+		t.Run("event_type が文字列でなければ ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			item := toItem(event("s", 1, "evt-1"))
+			item[attrType] = &types.AttributeValueMemberN{Value: "1"}
+			_, err := fromItem(item)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Contains(t, err.Error(), attrType)
+		})
+	})
+}
+
+func Test_requiredStringAttr(t *testing.T) {
+	t.Parallel()
+
+	item := map[string]types.AttributeValue{
+		"text":   &types.AttributeValueMemberS{Value: "v"},
+		"empty":  &types.AttributeValueMemberS{Value: ""},
+		"number": &types.AttributeValueMemberN{Value: "1"},
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空でない文字列を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := requiredStringAttr(item, "text")
+			require.NoError(t, err)
+			assert.Equal(t, "v", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無い・空・文字列でない属性は ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, name := range []string{"missing", "empty", "number"} {
+				_, err := requiredStringAttr(item, name)
+				require.ErrorIs(t, err, apperror.ErrInternal, name)
+			}
+		})
 	})
 }
 
