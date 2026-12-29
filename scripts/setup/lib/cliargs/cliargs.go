@@ -47,7 +47,9 @@ func New(name string, output io.Writer) (*flag.FlagSet, *bool) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(output)
 
-	return flags, flags.Bool("dry-run", false, "実際には書き込まず、変更内容のみ表示する")
+	dryRun := flags.Bool("dry-run", false, "実際には書き込まず、変更内容のみ表示する")
+
+	return flags, dryRun
 }
 
 // Parse は、args を flags で読み、count 個の位置引数を返す。フラグは位置引数の後ろにも置ける。

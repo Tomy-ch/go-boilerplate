@@ -37,12 +37,12 @@ func (lt LayerTracer) Start(
 	ctx context.Context,
 	opts ...trace.SpanStartOption,
 ) (context.Context, func()) {
-	if lt.funcName == "" {
-		full := getCallerFullName()
-		lt.funcName = fnmeta.ExtractFunctionName(full)
+	funcName := lt.funcName
+	if funcName == "" {
+		funcName = fnmeta.ExtractFunctionName(getCallerFullName())
 	}
 
-	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, lt.funcName), opts...)
+	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, funcName), opts...)
 }
 
 // StartNamed は、funcName を関数の名前として span を開始します。それ以外は Start と同じです。
@@ -61,16 +61,16 @@ func (lt LayerTracer) StartWithLink(
 	carrier map[string]string,
 	opts ...trace.SpanStartOption,
 ) (context.Context, func()) {
-	if lt.funcName == "" {
-		full := getCallerFullName()
-		lt.funcName = fnmeta.ExtractFunctionName(full)
+	funcName := lt.funcName
+	if funcName == "" {
+		funcName = fnmeta.ExtractFunctionName(getCallerFullName())
 	}
 
 	if link, ok := linkFromCarrier(carrier); ok {
 		opts = append(opts, trace.WithLinks(link))
 	}
 
-	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, lt.funcName), opts...)
+	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, funcName), opts...)
 }
 
 // linkFromCarrier は、carrier の trace context を span link に変えます。

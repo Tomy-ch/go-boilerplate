@@ -68,7 +68,8 @@ func parseDeclarations(data string) (*declarations, error) {
 		decls.names = append(decls.names, declared.Workflow)
 		decls.checks[declared.Workflow] = check
 	}
-	return decls, decls.validate()
+	err := decls.validate()
+	return decls, err
 }
 
 func (d declaredCheck) read() (*prCheck, error) {
