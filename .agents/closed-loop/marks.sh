@@ -498,10 +498,10 @@ last_staged_name() {
 }
 
 worker_task() {
-  [ -n "${session_id}" ] && writable && acquire_lock || {
+  if [ -z "${session_id}" ] || ! writable || ! acquire_lock; then
     echo "worker のセッションまたは打刻の書き込み先を確認できません。" >&2
     return 1
-  }
+  fi
   collect_staged
   id=$(current_window_unsafe) || id=""
   if [ "$1" = "--worker-start" ]; then

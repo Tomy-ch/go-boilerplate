@@ -49,23 +49,6 @@ type WorkerTotals struct {
 	Interrupts int `json:"interrupts"`
 }
 
-// CountWorkers は、Period 内に閉じた worker の観測を集計して Workers を置き換えます。
-func (r *Report) CountWorkers(observations map[string]issue.Observation) {
-	r.Workers = &WorkerTotals{}
-	for _, observation := range observations {
-		if observation.ClosedAt == nil || !r.Period.Contains(*observation.ClosedAt) {
-			continue
-		}
-		r.Workers.Windows++
-		if observation.ToolCalls != nil {
-			r.Workers.Measured++
-		}
-		r.Workers.ToolCalls += orZero(observation.ToolCalls)
-		r.Workers.Failures += orZero(observation.ToolFailures)
-		r.Workers.Interrupts += orZero(observation.Interrupts)
-	}
-}
-
 // Cluster は、同じ分類の Issue をまとめた検討課題です。
 type Cluster struct {
 	Key       string `json:"key"`
@@ -105,6 +88,23 @@ type feedback struct {
 	createdAt   int64
 	improvement string
 	pull        *PullRequest
+}
+
+// CountWorkers は、Period 内に閉じた worker の観測を集計して Workers を置き換えます。
+func (r *Report) CountWorkers(observations map[string]issue.Observation) {
+	r.Workers = &WorkerTotals{}
+	for _, observation := range observations {
+		if observation.ClosedAt == nil || !r.Period.Contains(*observation.ClosedAt) {
+			continue
+		}
+		r.Workers.Windows++
+		if observation.ToolCalls != nil {
+			r.Workers.Measured++
+		}
+		r.Workers.ToolCalls += orZero(observation.ToolCalls)
+		r.Workers.Failures += orZero(observation.ToolFailures)
+		r.Workers.Interrupts += orZero(observation.Interrupts)
+	}
 }
 
 // Summarize は、期間の観測から検討課題を並べ、期間の終わりまでの閉じ方と測り直しを添えます。

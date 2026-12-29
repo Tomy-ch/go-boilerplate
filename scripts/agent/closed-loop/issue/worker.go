@@ -44,8 +44,8 @@ func WorkerSink(gh func(...string) (string, error), slug string) (int, map[strin
 
 func workerSinkNumber(output string) (int, error) {
 	var pages [][]struct {
-		Number      int
-		Body        string
+		Number      int             `json:"number"`
+		Body        string          `json:"body"`
 		PullRequest json.RawMessage `json:"pull_request"` //nolint:tagliatelle // GitHub の API の名前
 	}
 	if err := json.Unmarshal([]byte(output), &pages); err != nil {
@@ -71,7 +71,7 @@ func workerSinkNumber(output string) (int, error) {
 
 func workerComments(output string) (map[string]Observation, error) {
 	var comments [][]struct {
-		Body              string
+		Body              string `json:"body"`
 		AuthorAssociation string `json:"author_association"` //nolint:tagliatelle // GitHub の API の名前
 	}
 	if err := json.Unmarshal([]byte(output), &comments); err != nil {
