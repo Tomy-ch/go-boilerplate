@@ -6,10 +6,13 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
+	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +25,17 @@ const (
 	// zeroUserSubject は、ゼロ値 UUID のユーザーへ紐づく identity の subject。
 	zeroUserSubject = "user-zero-uuid"
 )
+
+func insertIdentity(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID, issuer, subject string) {
+	t.Helper()
+
+	id, err := uuid.New()
+	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_insert_identity")).
+		Omit(q.UserIdentity.CreatedAt, q.UserIdentity.UpdatedAt).
+		Create(&model.UserIdentity{ID: id, UserID: userID, Issuer: issuer, Subject: subject}))
+}
 
 // seed が投入する JWT identity の issuer は環境の AUTH_ISSUER で、worktree の DB スロットでポートがずれる。
 // テスト用 DB を seed するのも値を渡すのも make のため、DB を使う本テストは make go-test / make go-test-cached
@@ -101,11 +115,9 @@ func Test_resolver_Resolve(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				issuer := "https://resolver-test.example.com/mixed-case"
-				_, err := driver.New(ctx, testDB).Exec(ctx, `
-					INSERT INTO user_identities (id, user_id, issuer, subject)
-					VALUES ('3f2a1c4e-0000-4000-8000-0000000000fe', $1, $2, 'User-Mixed-Case')`,
-					johnUserID, issuer)
+				johnID, err := uuid.Parse(johnUserID)
 				require.NoError(t, err)
+				insertIdentity(ctx, t, testDB, johnID, issuer, "User-Mixed-Case")
 
 				resolved, err := repo.Resolve(ctx, newAuthn(t, issuer, "User-Mixed-Case"))
 				require.NoError(t, err)
@@ -165,18 +177,16 @@ func Test_resolver_Resolve(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// users.id はゼロ値 UUID を禁じていないため、seed には置けない不正データを
 				// ロールバックされるトランザクション内で直接投入して経路を作る。
-				db := driver.New(ctx, testDB)
-				_, err := db.Exec(ctx, `
-					INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code)
-					VALUES ('00000000-0000-0000-0000-000000000000', 'Zero', 'User', 'zero.user@example.com', '000-0000',
-					        (SELECT id FROM prefectures LIMIT 1), '市区町村', '1-1', '000-0000')`)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				prefecture, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "user_identity.test_take_prefecture")).Take()
 				require.NoError(t, err)
-
-				_, err = db.Exec(ctx, `
-					INSERT INTO user_identities (id, user_id, issuer, subject)
-					VALUES ('3f2a1c4e-0000-4000-8000-0000000000ff', '00000000-0000-0000-0000-000000000000', $1, $2)`,
-					testIssuerMock, zeroUserSubject)
-				require.NoError(t, err)
+				require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_insert_user")).
+					Omit(q.User.CreatedAt, q.User.UpdatedAt).
+					Create(&model.User{
+						ID: uuid.UUID{}, FirstName: "Zero", LastName: "User", Email: "zero.user@example.com", Phone: "000-0000",
+						PrefectureID: prefecture.ID, City: "市区町村", Street: "1-1", PostalCode: "000-0000",
+					}))
+				insertIdentity(ctx, t, testDB, uuid.UUID{}, testIssuerMock, zeroUserSubject)
 
 				resolved, err := repo.Resolve(ctx, newAuthn(t, testIssuerMock, zeroUserSubject))
 				assert.Nil(t, resolved)
