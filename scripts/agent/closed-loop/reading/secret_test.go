@@ -213,6 +213,17 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret(`{'pwd':'`+`a!cdefg'}`))
 		})
 
+		t.Run("passとpwdの引数に渡した値は、記号を含めて、8文字から見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret("cmd --pass "+"a!cdefgh"))
+			assert.False(t, LooksSecret("cmd --pass "+"a!cdefg"))
+			assert.True(t, LooksSecret("cmd --db-PWD "+"a!cdefgh"))
+			assert.False(t, LooksSecret("cmd --db-PWD "+"a!cdefg"))
+			assert.True(t, LooksSecret(`["--db_pass", "`+`a!cdefgh"]`))
+			assert.False(t, LooksSecret(`["--db_pass", "`+`a!cdefg"]`))
+		})
+
 		t.Run("引用符の中に逃がしの記号があって値を読み取れない引数も拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -229,6 +240,8 @@ func TestLooksSecret(t *testing.T) {
 			assert.True(t, LooksSecret("--secret id=npmrc,src=.npmrc"))
 			assert.True(t, LooksSecret("token: <your-token-here>"))
 			assert.True(t, LooksSecret("password=************"))
+			assert.True(t, LooksSecret("{password: false,enabled: true}"))
+			assert.True(t, LooksSecret("--pwd /work/src/app で実行した"))
 			assert.True(t, LooksSecret(`["docker", "run", "-u", "www-data:www-data"]`))
 			assert.True(t, LooksSecret(`"-u", "注: 使わない引数"`))
 		})
@@ -308,6 +321,9 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("cwd=/work/src/app で実行した"))
 			assert.False(t, LooksSecret("bypass=authentication"))
 			assert.False(t, LooksSecret("tmpwd=/work/src/app"))
+			assert.False(t, LooksSecret("--bypass authentication"))
+			assert.False(t, LooksSecret("--pass-with-no-tests packages/sample"))
+			assert.False(t, LooksSecret("item--pass authentication"))
 			assert.False(t, LooksSecret(`{"cwd": "/work/src/app"}`))
 		})
 	})

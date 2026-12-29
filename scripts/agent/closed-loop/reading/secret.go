@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	passed     = `["']?[,` + spaces + `]+`
 	assigned   = `["']?[` + spaces + `]*[:=][` + spaces + `]*`
 	credential = `[^` + spaces + `:@/]+`
 	// maxArgument は、引用符の無い 1 つの引数として読むバイト数です。
@@ -18,8 +19,11 @@ const (
 	minPass = 8
 )
 
-var keyName = `(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("credential") + `|` +
-	foldASCII("password") + `|` + foldASCII("passwd") + `|` + foldASCII("api") + `[_-]?` + foldASCII("key") + `)`
+var (
+	keyName = `(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("credential") + `|` +
+		foldASCII("password") + `|` + foldASCII("passwd") + `|` + foldASCII("api") + `[_-]?` + foldASCII("key") + `)`
+	passName = `(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)`
+)
 
 // secretPatterns は、秘密情報らしき形です（docs/design/security.md「Secrets」）。
 var secretPatterns = []*regexp.Regexp{
@@ -33,11 +37,11 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://` + credential + `:` + credential + `@`),
 	regexp.MustCompile(keyName + assigned + keyValue(minKey)),
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+` + keyValue(minKey)),
+	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + passed + keyValue(minKey)),
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
 		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
-	regexp.MustCompile(`(?:^|["'` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
-		assigned + keyValue(minPass)),
+	regexp.MustCompile(`(?:^|["'` + spaces + `_\-.])` + passName + assigned + keyValue(minPass)),
+	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--(?:[A-Za-z0-9_-]*[_-])?` + passName + passed + keyValue(minPass)),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
 }
 
