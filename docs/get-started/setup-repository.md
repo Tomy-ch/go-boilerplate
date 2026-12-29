@@ -304,14 +304,12 @@ in a directory nothing protects.
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are listed
 ```
 
-The fallback needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull
-requests**, which is off by default in a new personal repository.
-
-Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`, so the
-pull request still opens, and its checks wait for approval. To run them, review the changes, then
-select **Approve workflows to run** in the merge box of the pull request. Each later update by the
-workflow needs approval again. Registering the app does not start runs that are already waiting:
-approve those once.
+Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`. The
+fallback needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull
+requests**, which is off by default in a new personal repository. With it on, the pull request still
+opens, and its checks wait for approval. To run them, review the changes, then select **Approve workflows to
+run** in the merge box of the pull request. Each later update by the workflow needs approval again.
+Registering the app does not start runs that are already waiting: approve those once.
 
 ### Decide whether documents may be sent to the model provider
 

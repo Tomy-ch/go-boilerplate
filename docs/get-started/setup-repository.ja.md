@@ -298,11 +298,9 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
-このフォールバックには **Settings → Actions → General → Allow GitHub Actions to create and approve pull
-requests** が要る。個人の新しいリポジトリでは既定で無効になっている。
-
-App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
-request は開き、check は承認を待つ。動かすには、変更を確認してから、pull request のマージ欄で
+App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックする。このフォールバックには
+**Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** が要り、個人の
+新しいリポジトリでは既定で無効になっている。有効なら pull request は開き、check は承認を待つ。動かすには、変更を確認してから、pull request のマージ欄で
 **Approve workflows to run** を選ぶ。その後も、workflow が更新するたびに承認が要る。App を登録しても、
 すでに待っている run は始まらないので、それは 1 回承認する。
 
