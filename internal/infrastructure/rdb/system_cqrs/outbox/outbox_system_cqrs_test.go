@@ -1875,7 +1875,10 @@ func TestRelayOrder(t *testing.T) {
 			ctx := t.Context()
 			s, txm := newIsolatedStore(t)
 			head := insertRow(ctx, t, s, orderedEmitParams("stream-relay", 1))
-			next := insertRow(ctx, t, s, orderedEmitParams("stream-relay", 2))
+			nextParams := orderedEmitParams("stream-relay", 2)
+			nextParams.Payload = []byte(`{"order":2}`)
+			next := insertRow(ctx, t, s, nextParams)
+			payloads := map[uuid.UUID]string{head.MessageID: head.Payload, next.MessageID: next.Payload}
 			later := txNow(ctx, t, s).Add(time.Hour)
 
 			var sent, claimedWhileSending []uuid.UUID
@@ -1883,7 +1886,7 @@ func TestRelayOrder(t *testing.T) {
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
 				func(_ context.Context, m publisher.Message) error {
 					sent = append(sent, m.MessageID)
-					assert.JSONEq(t, head.Payload, string(m.Payload))
+					assert.JSONEq(t, payloads[m.MessageID], string(m.Payload))
 					claimedWhileSending = append(claimedWhileSending, claimInTx(ctx, t, s, txm)...)
 					if len(sent) == 1 {
 						return xerrors.New("temporarily unavailable")
