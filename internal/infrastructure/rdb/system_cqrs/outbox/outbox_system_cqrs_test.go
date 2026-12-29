@@ -159,13 +159,6 @@ func remaining(ctx context.Context, t *testing.T, s *store, messageIDs []uuid.UU
 	return left
 }
 
-func execSQL(ctx context.Context, t *testing.T, s *store, sql string, args ...any) {
-	t.Helper()
-
-	_, err := driver.New(ctx, s.db).Exec(ctx, sql, args...)
-	require.NoError(t, err)
-}
-
 // assertUnchangedBy は、status の行に mark を当てても、エラーにならず、どの列も変わらないことを確かめます。
 func assertUnchangedBy(ctx context.Context, t *testing.T, s *store, status string, mark func(id int64) error) {
 	t.Helper()
@@ -340,9 +333,13 @@ func Test_store_Insert(t *testing.T) {
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
 				// 同じ名前の一時テーブルが先に見つかるので、共有のテーブルには触れない。
-				execSQL(ctx, t, s, "CREATE TEMP TABLE outbox (LIKE public.outbox INCLUDING ALL) ON COMMIT DROP")
-				execSQL(ctx, t, s, `CREATE FUNCTION pg_temp.skip_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`)
-				execSQL(ctx, t, s, "CREATE TRIGGER skip_row BEFORE INSERT ON pg_temp.outbox FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_row()")
+				d := driver.New(ctx, s.db)
+				_, err := d.Exec(ctx, "CREATE TEMP TABLE outbox (LIKE public.outbox INCLUDING ALL) ON COMMIT DROP")
+				require.NoError(t, err)
+				_, err = d.Exec(ctx, `CREATE FUNCTION pg_temp.skip_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`)
+				require.NoError(t, err)
+				_, err = d.Exec(ctx, "CREATE TRIGGER skip_row BEFORE INSERT ON pg_temp.outbox FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_row()")
+				require.NoError(t, err)
 
 				id, err := s.Insert(ctx, emitParams())
 				require.ErrorIs(t, err, apperror.ErrInternal)
