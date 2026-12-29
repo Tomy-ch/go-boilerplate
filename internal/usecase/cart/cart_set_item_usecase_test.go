@@ -110,9 +110,13 @@ func Test_usecase_SetItem(t *testing.T) {
 			const resentSessionToken = "resent-session-token-for-tests-000000000000"
 
 			ctrl := gomock.NewController(t)
-			var saved []*cart.Cart
+			var created, saved []*cart.Cart
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+			cartRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
+					created = append(created, c)
+					return nil
+				}).Times(2)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
 					saved = append(saved, c)
@@ -141,12 +145,19 @@ func Test_usecase_SetItem(t *testing.T) {
 
 			require.NotNil(t, first.SessionToken)
 			require.NotNil(t, resent.SessionToken)
-			require.Len(t, saved, 2)
-			assert.NotEqual(t, saved[0].ID(), saved[1].ID())
 			assert.Equal(t, issuedSessionToken, *first.SessionToken)
-			assert.Equal(t, issuedSessionToken, saved[0].SessionToken().Value())
 			assert.Equal(t, resentSessionToken, *resent.SessionToken)
-			assert.Equal(t, resentSessionToken, saved[1].SessionToken().Value())
+
+			require.Len(t, created, 2)
+			assert.NotEqual(t, created[0].ID(), created[1].ID())
+			require.NotNil(t, created[0].SessionToken())
+			require.NotNil(t, created[1].SessionToken())
+			assert.Equal(t, issuedSessionToken, created[0].SessionToken().Value())
+			assert.Equal(t, resentSessionToken, created[1].SessionToken().Value())
+
+			require.Len(t, saved, 2)
+			assert.Equal(t, created[0].ID(), saved[0].ID())
+			assert.Equal(t, created[1].ID(), saved[1].ID())
 		})
 
 		t.Run("作成が競合しても勝った側のカートへ設定する", func(t *testing.T) {

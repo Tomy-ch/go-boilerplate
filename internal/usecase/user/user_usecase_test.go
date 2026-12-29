@@ -461,6 +461,7 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 
 			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
 			require.NoError(t, err)
+			require.NotNil(t, actual)
 			assert.Len(t, actual.Items, 1)
 			assert.Equal(t, int64(0), actual.Total)
 		})

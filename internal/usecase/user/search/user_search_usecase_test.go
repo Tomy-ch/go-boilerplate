@@ -163,6 +163,7 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 
 			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
 			require.NoError(t, err)
+			require.NotNil(t, actual)
 			assert.Len(t, actual.Items, 1)
 			assert.Equal(t, int64(0), actual.Total)
 		})
