@@ -35,28 +35,38 @@ func TestRawSQLIsConfinedInTests(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, tables, "migrations の表が 0 件（読み取りを疑う）")
 
-	used := map[string]bool{}
-	var violations []string
+	found := map[string][]string{}
 	err = walkFiles(filepath.Join(root, "internal"), isGoFile, func(path string, content []byte) {
 		if !isTestSource(path, content) {
 			return
 		}
 		rel := repoRelative(root, path)
-		found := collectRawSQL(content, rel, tables)
-		if subject := rawSQLSubject(rel); subject != "" {
-			used[subject] = used[subject] || len(found) > 0
-			return
-		}
-		violations = append(violations, found...)
+		found[rel] = collectRawSQL(content, rel, tables)
 	}, "testdata", dependencyTreeDir)
 	require.NoError(t, err)
 
-	sort.Strings(violations)
+	violations, unused := confineRawSQL(found)
 	assert.Empty(t, violations,
 		"テストが表を生の SQL で読み書きしている。internal/infrastructure/rdb/dao/gen の DAO で書くこと。")
-	for _, subject := range rawSQLSubjects {
-		assert.True(t, used[subject], "%s に生の SQL が無い。rawSQLSubjects から外すこと。", subject)
+	assert.Empty(t, unused, "除いた場所に生の SQL が無い。rawSQLSubjects から外すこと。")
+}
+
+func confineRawSQL(foundByFile map[string][]string) (violations, unused []string) {
+	used := map[string]bool{}
+	for file, found := range foundByFile {
+		if subject := rawSQLSubject(file); subject != "" {
+			used[subject] = used[subject] || len(found) > 0
+			continue
+		}
+		violations = append(violations, found...)
 	}
+	sort.Strings(violations)
+	for _, subject := range rawSQLSubjects {
+		if !used[subject] {
+			unused = append(unused, subject)
+		}
+	}
+	return violations, unused
 }
 
 func isUpMigration(path string) bool { return strings.HasSuffix(path, ".up.sql") }
@@ -108,6 +118,69 @@ func Test_isTestSource(t *testing.T) {
 
 			assert.False(t, isTestSource("a.go", goSource("package a", `import "context"`)))
 			assert.False(t, isTestSource("a.go", goSource("package a", `const kind = "testing"`)))
+		})
+	})
+}
+
+func Test_confineRawSQL(t *testing.T) {
+	t.Parallel()
+
+	foundInSubjects := func() map[string][]string {
+		found := map[string][]string{}
+		for _, subject := range rawSQLSubjects {
+			file := subject
+			if strings.HasSuffix(subject, "/") {
+				found[subject+"clean_test.go"] = nil
+				file = subject + "a_test.go"
+			}
+			found[file] = []string{file + ":1"}
+		}
+		return found
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("除く場所の外の文を、並べて返す", func(t *testing.T) {
+			t.Parallel()
+
+			found := foundInSubjects()
+			found["internal/infrastructure/rdb/b_test.go"] = []string{"b:2", "b:1"}
+			found["internal/infrastructure/rdb/a_test.go"] = []string{"a:1"}
+
+			violations, unused := confineRawSQL(found)
+
+			assert.Equal(t, []string{"a:1", "b:1", "b:2"}, violations)
+			assert.Empty(t, unused)
+		})
+
+		t.Run("生の SQL が無くなった場所と、ファイルごと消えた場所を返す", func(t *testing.T) {
+			t.Parallel()
+
+			const cleaned = "internal/infrastructure/rdb/fixed_sql_test.go"
+			const removed = "internal/infrastructure/rdb/testkit/"
+			found := foundInSubjects()
+			found[cleaned] = nil
+			delete(found, removed+"a_test.go")
+			delete(found, removed+"clean_test.go")
+
+			violations, unused := confineRawSQL(found)
+
+			assert.Empty(t, violations)
+			assert.Equal(t, []string{cleaned, removed}, unused)
+		})
+	})
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("除く場所のどれにも生の SQL が在れば、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			violations, unused := confineRawSQL(foundInSubjects())
+
+			assert.Empty(t, violations)
+			assert.Empty(t, unused)
 		})
 	})
 }
