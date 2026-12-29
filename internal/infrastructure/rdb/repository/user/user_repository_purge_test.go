@@ -637,7 +637,14 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				survivorID := insertPurgeUser(ctx, t, testDB, survivor, &deletedAt)
 				insertPurgeUserDependents(ctx, t, testDB, survivorID, "eeeeeeee-2222-4000-8000-000000000014")
 
-				got, err := repo.PurgeByIDs(ctx, slices.Repeat([]uuid.UUID{targetID}, 65536))
+				ids := []uuid.UUID{targetID}
+				for len(ids) < 65536 {
+					id, err := uuid.New()
+					require.NoError(t, err)
+					ids = append(ids, id)
+				}
+
+				got, err := repo.PurgeByIDs(ctx, ids)
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(1), got)
