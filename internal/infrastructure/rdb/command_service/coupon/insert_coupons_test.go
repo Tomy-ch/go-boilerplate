@@ -95,7 +95,7 @@ func newIsolatedCoupons(
 	return e
 }
 
-// countCoupons は、クーポンの枚数を返します。ctx に db のトランザクションがあれば、その中から数えます。
+// countCoupons は、クーポンの枚数を返します。ctx にトランザクションがあれば、db に関わらず、その中で数えます。
 func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int {
 	t.Helper()
 
