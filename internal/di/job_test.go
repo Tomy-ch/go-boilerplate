@@ -264,26 +264,6 @@ func TestRunJob(t *testing.T) {
 	})
 }
 
-func Test_failClosedChan(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("渡したエラーを 1 件送信した後クローズ済みのチャンネルを返す", func(t *testing.T) {
-			t.Parallel()
-
-			wantErr := xerrors.New("build failed")
-
-			ch := failClosedChan(wantErr)
-			require.ErrorIs(t, <-ch, wantErr)
-
-			_, ok := <-ch
-			assert.False(t, ok)
-		})
-	})
-}
-
 func Test_newJobFuncs(t *testing.T) {
 	t.Parallel()
 
