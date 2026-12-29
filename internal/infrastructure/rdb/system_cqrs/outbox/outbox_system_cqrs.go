@@ -27,17 +27,6 @@ const (
 	statusDead      = "dead"
 )
 
-const countBlockedStreamsSQL = `SELECT COUNT(*)
-FROM (
-    SELECT DISTINCT ON (ordering_key) status
-    FROM outbox
-    WHERE delivery_channel = $1
-        AND ordering_key IS NOT NULL
-        AND status <> 'published'
-    ORDER BY ordering_key, ordering_sequence
-) AS heads
-WHERE heads.status = 'dead'`
-
 type store struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
@@ -290,20 +279,37 @@ func (s *store) OldestPendingCreatedAt(
 	return rows[0].CreatedAt, true, nil
 }
 
-// CountBlockedStreams は、channel の未 publish 行を ordering_key ごとに ordering_sequence 最小の 1 行
-// （DISTINCT ON）に絞り、その status が dead の ordering_key を数えます。
+// CountBlockedStreams は、channel の ordering_key のうち、未 publish の行で ordering_sequence が最小のものが
+// dead である ordering_key を数えます。
 func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Channel) (int64, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var count int64
-	err := driver.Gorm(driver.WithQueryName(ctx, "CountBlockedStreamsOutbox"), s.db).
-		Raw(countBlockedStreamsSQL, channel.String()).
-		Take(&count).Error
+	q := query.Use(driver.Gorm(ctx, s.db))
+	o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
+	var row struct {
+		Blocked int64 `gorm:"column:blocked"`
+	}
+	err := o.WithContext(driver.WithQueryName(ctx, "CountBlockedStreamsOutbox")).
+		Select(o.ID.Count().As("blocked")).
+		Where(
+			daoexpr.EqConst(o.Status, "dead"),
+			o.DeliveryChannel.Eq(channel.String()),
+			o.OrderingKey.IsNotNull(),
+		).
+		Not(gen.Exists(earlier.WithContext(ctx).
+			Select(earlier.ID).
+			Where(
+				earlier.DeliveryChannel.Eq(channel.String()),
+				earlier.OrderingKey.EqCol(o.OrderingKey),
+				earlier.OrderingSequence.LtCol(o.OrderingSequence),
+				daoexpr.NotEqConst(earlier.Status, "published"),
+			))).
+		Scan(&row)
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
-	return count, nil
+	return row.Blocked, nil
 }
 
 // checkLimit は、負の件数を断ります。GORM は負の件数で LIMIT を省くため、DAO に渡す前に調べます。

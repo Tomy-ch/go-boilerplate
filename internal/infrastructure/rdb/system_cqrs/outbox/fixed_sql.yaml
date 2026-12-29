@@ -1,6 +1,0 @@
-- name: CountBlockedStreamsOutbox
-  sql: countBlockedStreamsSQL
-  function: store.CountBlockedStreams
-  owner: outbox
-  purpose: DISTINCT ON の副問い合わせを FROM に使う
-  test: Test_store_CountBlockedStreams
