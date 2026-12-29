@@ -117,8 +117,8 @@ func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string
 ```
 
 Operations that a test needs and the generated DAO cannot express. None of them accepts SQL: read and write rows through the
-DAO. `SetLocal`, `TruncateCascade` and `Savepoint` need a transaction in `ctx` and return an error without one, so a wrong
-`ctx` cannot empty a shared table for good. `TransactionTime` and `ColumnNames` use the transaction if there is one.
+DAO. `SetLocal`, `TruncateCascade` and `Savepoint` need a transaction in `ctx` and return an error without one, so a
+`ctx` without a transaction cannot empty a shared table for good. `TransactionTime` and `ColumnNames` use the transaction if there is one.
 
 - `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
 - `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
@@ -130,8 +130,9 @@ DAO. `SetLocal`, `TruncateCascade` and `Savepoint` need a transaction in `ctx` a
 - `TryKeyShareLock` tries to lock one row `FOR KEY SHARE` without waiting, to check that another transaction holds it
   `FOR UPDATE`. That is the only lock it conflicts with, so it notices when the lock becomes `FOR NO KEY UPDATE`, which `FOR SHARE` would
   not. Pass a `ctx` outside that transaction; a `ctx` with a transaction is an error. In that transaction, do nothing else to the
-  row: a `DELETE` or a change of its key takes the same lock. Success does not mean that the row is unlocked; to check that, lock
-  it `FOR UPDATE NOWAIT` through the DAO.
+  row: a `DELETE` or a change of its key takes the same lock. Only the row lock is not waited for: a table lock, such as that of a
+  `TRUNCATE`, is, and its `lock_timeout` returns the same `55P03`. Success does not mean that the row is unlocked; to check
+  that, lock it `FOR UPDATE NOWAIT` through the DAO, also with a `ctx` outside that transaction.
 
 Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
 constant with a comment that says why the DAO cannot express it.

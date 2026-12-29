@@ -401,7 +401,7 @@ func TestTryKeyShareLock(t *testing.T) {
 			require.ErrorIs(t, TryKeyShareLock(ctx, db, table, id), errInsideTransaction)
 		})
 
-		t.Run("終わったトランザクションのctxの場合、別の接続で試さずにエラーを返す", func(t *testing.T) {
+		t.Run("終わったトランザクションのctxの場合も、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			require.ErrorIs(t, TryKeyShareLock(endedTx(t, db), db, table, insertRow(t)), errInsideTransaction)
