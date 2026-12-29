@@ -630,6 +630,11 @@ func Test_lockByIDsExcludesProductCreatedWhileWaiting(t *testing.T) {
 			return err
 		})
 	}()
+	// 途中で止まっても、待つ側が終わってから商品の削除に進む。
+	t.Cleanup(func() {
+		signalExistingHeld()
+		<-waiterEnd
+	})
 	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
 		if _, err := repo.LockByID(txCtx, existingID); err != nil {
 			return err
