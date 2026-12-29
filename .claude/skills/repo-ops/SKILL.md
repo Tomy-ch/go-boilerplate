@@ -229,8 +229,8 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 Integration tests (`internal/integration`, `internal/infrastructure/rdb/**`) do not migrate anything;
 they expect a migrated + seeded database. After switching to a branch with different migrations,
 rebuild first — `make slot-acquire` does it for slot databases, `make db-test-reinit` for the shared
-`test`. Prefer `db-local-reinit` / `db-test-reinit` over `db-init`: `db-init` runs `migrate-down` first and cannot recover a
-dirty schema whose `.down.sql` no longer exists.
+`test`. Prefer `db-local-reinit` / `db-test-reinit` over `db-init`: `db-init` runs `migrate-down`
+first and cannot recover a dirty schema whose `.down.sql` no longer exists.
 
 ## 6. pre-push `secret-scan` flags a secret you did not add
 
