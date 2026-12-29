@@ -16,7 +16,7 @@ var (
 )
 
 // SetLocalLockTimeout は、db のトランザクションが終わるまで、ロックを待つ時間の上限を d にします。
-// d は 1 ミリ秒以上で、ミリ秒より細かい端数を持てません。トランザクションの外では、文を送らずにエラーを返します。
+// d は 1 から 2147483647 までの整数のミリ秒です。トランザクションの外では、文を送らずにエラーを返します。
 func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error {
 	ms := d.Milliseconds()
 	if ms < 1 || ms > math.MaxInt32 || d%time.Millisecond != 0 {

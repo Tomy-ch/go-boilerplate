@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
-	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -303,7 +302,10 @@ func Test_store_Claim(t *testing.T) {
 
 			ctx := t.Context()
 			isolated, txm := newIsolatedStore(t, "idempotency_keys")
-			_, err := isolated.db.Exec(ctx, "ALTER TABLE idempotency_keys ADD CHECK (current_setting('lock_timeout') = '3s')")
+			initial, err := readLockTimeout(ctx, isolated.db)
+			require.NoError(t, err)
+			require.NotEqual(t, "3s", initial)
+			_, err = isolated.db.Exec(ctx, "ALTER TABLE idempotency_keys ADD CHECK (current_setting('lock_timeout') = '3s')")
 			require.NoError(t, err)
 
 			claimed, err := claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-timeout", newFingerprint(0xB6)))
@@ -457,6 +459,16 @@ func Test_store_Claim(t *testing.T) {
 			assert.Equal(t, []string{"test-scope-claim-first-id"}, scopes)
 		})
 
+		t.Run("トランザクションの外では、行を作らずに内部エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			o := newObservedStore(t)
+			claimed, err := o.Claim(t.Context(), newClaimParams("test-scope-claim-outside", newFingerprint(0xD4)))
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.False(t, claimed)
+			assert.Empty(t, o.queries)
+		})
+
 		t.Run("DB のエラーは、既存キーにせず、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -605,7 +617,6 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store, testDB driver.Databa
 
 	<-subjectDone
 	require.NoError(t, bizPhaseErr)
-	require.False(t, pgerror.IsLockNotAvailable(bizPhaseErr))
 	require.ErrorIs(t, subjectTxErr, errSubjectRollback)
 	require.ErrorIs(t, <-holderDone, errHolderRollback)
 }
