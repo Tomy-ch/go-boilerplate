@@ -8,7 +8,7 @@
 
 ## Overview
 
-購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。クーポンの指定があれば値引きを適用する。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-dml-category)] の system_cqrs 区分）。
+購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。クーポンの指定があれば値引きを適用する。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-category)] の system_cqrs 区分）。
 
 ## Interface
 
@@ -667,7 +667,7 @@ workflow:
   `purchases (user_id, ordered_at DESC, id DESC)`（migration 000012）の先頭列で解決できるため、集計専用のインデックス追加は不要。
 
 [ADR-0032 (lightweight-cqrs)]: ../../adr/0032-lightweight-cqrs.md
-[ADR-0033 (system-cqrs-dml-category)]: ../../adr/0033-system-cqrs-dml-category.md
+[ADR-0033 (system-cqrs-category)]: ../../adr/0033-system-cqrs-category.md
 [ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md
 [ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
 [ADR-0038 (two-scale-quantity-model)]: ../../adr/0038-two-scale-quantity-model.md

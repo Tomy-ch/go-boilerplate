@@ -28,6 +28,8 @@ accepted
 明示的かつ個別に正当化された例外として扱う
 （[ADR-0082](0082-bridge-instrumentation-exceptions.ja.md) 参照）。
 
+ADR-0082 の外の例外を 1 つ認める: GORM Gen とその生成した DAO が持ち込む依存で、理由は [ADR-0027](0027-gorm-gen-dao.ja.md#ライブラリ選定方針の例外) にある。
+
 ## 影響
 
 ### ポジティブな影響

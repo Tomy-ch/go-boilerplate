@@ -75,7 +75,7 @@ schema:
 ### `code` は int16 の範囲で表す
 
 `type: integer` / `format: int32` / `minimum: 1` / `maximum: 32767`。OpenAPI に int16 が無いため範囲は
-境界値で表し、Go 側は `pkg/safecast` で絞り込みます。`SMALLINT` 列・sqlc が生成する `int16`・
+境界値で表し、Go 側は `pkg/safecast` で絞り込みます。`SMALLINT` 列・生成した model の `int16`・
 ドメインの `minCode` / `maxCode` と一致します。
 
 ## 使い方
