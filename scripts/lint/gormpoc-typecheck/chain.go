@@ -269,7 +269,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) || c.product && !c.op.inPart && c.inSubquery(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || (c.product || !c.search) && c.exists(e) || c.product && !c.op.inPart && c.inSubquery(e) {
 		return
 	}
 	call, s := c.columnCall(e)
@@ -307,7 +307,12 @@ func (c *checker) exists(e ast.Expr) bool {
 	if fn := c.function(call); !isIn(fn, genPath) || fn.Name() != "Exists" {
 		return false
 	}
-	c.subquery(call.Args[0])
+	from := len(c.op.used)
+	sub := c.subquery(call.Args[0])
+	c.keepOpen(call.Args[0], sub)
+	if sub != nil && c.product && !slices.ContainsFunc(c.op.used[from:], func(u usage) bool { return !u.output }) {
+		c.op.open = append(c.op.open, call.Args[0])
+	}
 	return true
 }
 
@@ -322,6 +327,9 @@ func (c *checker) subquery(e ast.Expr) *operation {
 	inner := &operation{outer: outer, inPart: outer.inPart}
 	c.op = inner
 	c.chain(call)
+	if c.product {
+		c.finishAlias(e.Pos(), "")
+	}
 	c.closeOperation()
 	c.op = outer
 	return inner
