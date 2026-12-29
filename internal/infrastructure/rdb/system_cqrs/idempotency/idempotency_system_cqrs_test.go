@@ -20,8 +20,11 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	idempotencyuc "go-boilerplate/internal/usecase/idempotency"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1314,6 +1317,67 @@ func assertDeletes(
 		scopes[i] = row.Scope
 	}
 	assert.Equal(t, remaining, scopes)
+}
+
+func TestSweepExpired(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("途中で失敗しても、消した分は消えたまま残り、次の掃除が残りを消す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			s, txm := newIsolatedStore(t, "idempotency_keys")
+			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+			require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+				insertExpiring(ctx, t, s, "oldest", now.Add(-3*time.Hour))
+				insertExpiring(ctx, t, s, "older", now.Add(-2*time.Hour))
+				insertExpiring(ctx, t, s, "old", now.Add(-time.Hour))
+				insertExpiring(ctx, t, s, "alive", now.Add(time.Hour))
+				return nil
+			}))
+			calls := 0
+			interrupted := mock_idempotency.NewMockStore(gomock.NewController(t))
+			interrupted.EXPECT().DeleteExpired(gomock.Any(), now, int32(1)).AnyTimes().DoAndReturn(
+				func(ctx context.Context, cutoff time.Time, limit int32) (int64, error) {
+					ctx, cancel := context.WithCancel(ctx)
+					defer cancel()
+					if calls++; calls == 2 {
+						cancel()
+					}
+					return s.DeleteExpired(ctx, cutoff, limit)
+				},
+			)
+			gc := idempotencyuc.NewGC(interrupted, clocktestkit.NewMockClock(t, now), nil)
+
+			total, err := gc.SweepExpired(ctx, 1)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, int64(1), total)
+			assert.Equal(t, []string{"older", "old", "alive"}, keyScopes(ctx, t, s))
+
+			total, err = gc.SweepExpired(ctx, 1)
+			require.NoError(t, err)
+			assert.Equal(t, int64(2), total)
+			assert.Equal(t, []string{"alive"}, keyScopes(ctx, t, s))
+		})
+	})
+}
+
+func keyScopes(ctx context.Context, t *testing.T, s *store) []string {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, s.db))
+	rows, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.find_keys")).
+		Order(q.IdempotencyKey.ExpiresAt).
+		Find()
+	require.NoError(t, err)
+	scopes := make([]string, len(rows))
+	for i, row := range rows {
+		scopes[i] = row.Scope
+	}
+	return scopes
 }
 
 func Test_checkLimit(t *testing.T) {
