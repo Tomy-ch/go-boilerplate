@@ -48,22 +48,26 @@ func newID(t *testing.T) uuid.UUID {
 	return id
 }
 
-// requireUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
-func requireUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// newRequireUncommitted は、ほかの接続から行が見えないことを確かめる関数を返します。見えた行は、共有の DB に残さないよう消します。
+// 確かめは、試験のトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireUncommitted(db driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	q := query.Use(driver.Gorm(t.Context(), db))
-	res, err := q.Coupon.WithContext(driver.WithQueryName(t.Context(), "couponfixture.test_delete_committed_coupon")).
-		Where(q.Coupon.ID.Eq(id)).
-		Delete()
-	require.NoError(t, err)
-	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+		q := query.Use(driver.Gorm(t.Context(), db))
+		res, err := q.Coupon.WithContext(driver.WithQueryName(t.Context(), "couponfixture.test_delete_committed_coupon")).
+			Where(q.Coupon.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+	}
 }
 
 func TestInsertCoupon(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireUncommitted := newRequireUncommitted(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -89,7 +93,7 @@ func TestInsertCoupon(t *testing.T) {
 					UsedAt:        new(time.Date(2026, time.May, 3, 0, 0, 0, 0, time.UTC)),
 				})
 
-				requireUncommitted(t, testDB, got)
+				requireUncommitted(t, got)
 				assert.Equal(t, wantID, got)
 				row := takeCoupon(ctx, t, testDB, got)
 				assert.Equal(t, otherUserID, row.UserID.String())
@@ -113,7 +117,7 @@ func TestInsertCoupon(t *testing.T) {
 
 				got := InsertCoupon(ctx, t, testDB, Coupon{})
 
-				requireUncommitted(t, testDB, got)
+				requireUncommitted(t, got)
 				assert.False(t, got.IsNil())
 				row := takeCoupon(ctx, t, testDB, got)
 				assert.Equal(t, "550e8400-e29b-41d4-a716-446655440000", row.UserID.String())

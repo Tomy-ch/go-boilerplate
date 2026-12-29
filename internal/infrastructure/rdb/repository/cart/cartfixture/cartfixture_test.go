@@ -73,34 +73,41 @@ func newID(t *testing.T) uuid.UUID {
 	return id
 }
 
-// requireCartUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
-func requireCartUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// newRequireCartUncommitted は、ほかの接続から行が見えないことを確かめる関数を返します。見えた行は、共有の DB に残さないよう消します。
+// 確かめは、試験のトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireCartUncommitted(db driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	q := query.Use(driver.Gorm(t.Context(), db))
-	res, err := q.Cart.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_cart")).
-		Where(q.Cart.ID.Eq(id)).
-		Delete()
-	require.NoError(t, err)
-	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+		q := query.Use(driver.Gorm(t.Context(), db))
+		res, err := q.Cart.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_cart")).
+			Where(q.Cart.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+	}
 }
 
-// requireItemUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
-func requireItemUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// newRequireItemUncommitted は、ほかの接続から行が見えないことを確かめる関数を返します。見えた行は、共有の DB に残さないよう消します。
+// 確かめは、試験のトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireItemUncommitted(db driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	q := query.Use(driver.Gorm(t.Context(), db))
-	res, err := q.CartItem.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_item")).
-		Where(q.CartItem.ID.Eq(id)).
-		Delete()
-	require.NoError(t, err)
-	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+		q := query.Use(driver.Gorm(t.Context(), db))
+		res, err := q.CartItem.WithContext(driver.WithQueryName(t.Context(), "cartfixture.test_delete_committed_item")).
+			Where(q.CartItem.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+	}
 }
 
 func TestInsertCart(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireCartUncommitted := newRequireCartUncommitted(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -119,7 +126,7 @@ func TestInsertCart(t *testing.T) {
 					ExpiresAt: time.Date(2099, time.May, 1, 0, 0, 0, 0, time.UTC),
 				})
 
-				requireCartUncommitted(t, testDB, got)
+				requireCartUncommitted(t, got)
 				assert.Equal(t, wantID, got)
 				row := takeCart(ctx, t, testDB, got)
 				assert.Equal(t, &userID, row.UserID)
@@ -136,7 +143,7 @@ func TestInsertCart(t *testing.T) {
 
 				got := InsertCart(ctx, t, testDB, Cart{SessionToken: &token})
 
-				requireCartUncommitted(t, testDB, got)
+				requireCartUncommitted(t, got)
 				row := takeCart(ctx, t, testDB, got)
 				assert.Nil(t, row.UserID)
 				assert.Equal(t, &token, row.SessionToken)
@@ -152,7 +159,7 @@ func TestInsertCart(t *testing.T) {
 
 				got := InsertCart(ctx, t, testDB, Cart{})
 
-				requireCartUncommitted(t, testDB, got)
+				requireCartUncommitted(t, got)
 				assert.False(t, got.IsNil())
 				row := takeCart(ctx, t, testDB, got)
 				assert.Nil(t, row.UserID)
@@ -169,6 +176,8 @@ func TestInsertCartItem(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireItemUncommitted := newRequireItemUncommitted(testDB)
+	requireCartUncommitted := newRequireCartUncommitted(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -184,7 +193,7 @@ func TestInsertCartItem(t *testing.T) {
 				require.NoError(t, err)
 				addedAt := now.Add(-time.Hour)
 				wantCartID := InsertCart(ctx, t, testDB, Cart{})
-				requireCartUncommitted(t, testDB, wantCartID)
+				requireCartUncommitted(t, wantCartID)
 
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					ID:        wantID,
@@ -194,7 +203,7 @@ func TestInsertCartItem(t *testing.T) {
 					AddedAt:   addedAt,
 				})
 
-				requireItemUncommitted(t, testDB, got)
+				requireItemUncommitted(t, got)
 				assert.Equal(t, wantID, got)
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, wantCartID, row.CartID)
@@ -213,14 +222,14 @@ func TestInsertCartItem(t *testing.T) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 				newCartID := InsertCart(ctx, t, testDB, Cart{})
-				requireCartUncommitted(t, testDB, newCartID)
+				requireCartUncommitted(t, newCartID)
 
 				got := InsertCartItem(ctx, t, testDB, CartItem{
 					CartID:    newCartID,
 					ProductID: seededProductID(ctx, t, testDB),
 				})
 
-				requireItemUncommitted(t, testDB, got)
+				requireItemUncommitted(t, got)
 				assert.False(t, got.IsNil())
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)

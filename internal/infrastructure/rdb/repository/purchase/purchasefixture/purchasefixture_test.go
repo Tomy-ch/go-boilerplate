@@ -84,34 +84,41 @@ func newID(t *testing.T) uuid.UUID {
 	return id
 }
 
-// requirePurchaseUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
-func requirePurchaseUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// newRequirePurchaseUncommitted は、ほかの接続から行が見えないことを確かめる関数を返します。見えた行は、共有の DB に残さないよう消します。
+// 確かめは、試験のトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequirePurchaseUncommitted(db driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	q := query.Use(driver.Gorm(t.Context(), db))
-	res, err := q.Purchase.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_purchase")).
-		Where(q.Purchase.ID.Eq(id)).
-		Delete()
-	require.NoError(t, err)
-	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+		q := query.Use(driver.Gorm(t.Context(), db))
+		res, err := q.Purchase.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_purchase")).
+			Where(q.Purchase.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+	}
 }
 
-// requireDetailUncommitted は、ほかの接続から行が見えないことを確かめます。見えた行は、共有の DB に残さないよう消します。
-func requireDetailUncommitted(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// newRequireDetailUncommitted は、ほかの接続から行が見えないことを確かめる関数を返します。見えた行は、共有の DB に残さないよう消します。
+// 確かめは、試験のトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireDetailUncommitted(db driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	q := query.Use(driver.Gorm(t.Context(), db))
-	res, err := q.PurchaseDetail.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_detail")).
-		Where(q.PurchaseDetail.ID.Eq(id)).
-		Delete()
-	require.NoError(t, err)
-	require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+		q := query.Use(driver.Gorm(t.Context(), db))
+		res, err := q.PurchaseDetail.WithContext(driver.WithQueryName(t.Context(), "purchasefixture.test_delete_committed_detail")).
+			Where(q.PurchaseDetail.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
+		require.Zero(t, res.RowsAffected, "渡したトランザクションの外で行を確定させている")
+	}
 }
 
 func TestInsertPurchase(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requirePurchaseUncommitted := newRequirePurchaseUncommitted(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -145,7 +152,7 @@ func TestInsertPurchase(t *testing.T) {
 					UpdatedAt:      time.Date(2026, time.May, 7, 0, 0, 0, 0, time.UTC),
 				})
 
-				requirePurchaseUncommitted(t, testDB, got)
+				requirePurchaseUncommitted(t, got)
 				assert.Equal(t, wantID, got)
 				assert.Equal(t, &model.Purchase{
 					ID:             wantID,
@@ -175,7 +182,7 @@ func TestInsertPurchase(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				got := InsertPurchase(ctx, t, testDB, Purchase{})
 
-				requirePurchaseUncommitted(t, testDB, got)
+				requirePurchaseUncommitted(t, got)
 				assert.False(t, got.IsNil())
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
@@ -198,6 +205,8 @@ func TestInsertPurchaseDetail(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireDetailUncommitted := newRequireDetailUncommitted(testDB)
+	requirePurchaseUncommitted := newRequirePurchaseUncommitted(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -212,7 +221,7 @@ func TestInsertPurchaseDetail(t *testing.T) {
 				unitPrice, err := decimal.Parse("12.345")
 				require.NoError(t, err)
 				wantPurchaseID := InsertPurchase(ctx, t, testDB, Purchase{})
-				requirePurchaseUncommitted(t, testDB, wantPurchaseID)
+				requirePurchaseUncommitted(t, wantPurchaseID)
 
 				got := InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
 					ID:         wantID,
@@ -222,7 +231,7 @@ func TestInsertPurchaseDetail(t *testing.T) {
 					UnitPrice:  unitPrice,
 				})
 
-				requireDetailUncommitted(t, testDB, got)
+				requireDetailUncommitted(t, got)
 				assert.Equal(t, wantID, got)
 				row := takeDetail(ctx, t, testDB, got)
 				assert.Equal(t, wantPurchaseID, row.PurchaseID)
@@ -239,14 +248,14 @@ func TestInsertPurchaseDetail(t *testing.T) {
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 				newPurchaseID := InsertPurchase(ctx, t, testDB, Purchase{})
-				requirePurchaseUncommitted(t, testDB, newPurchaseID)
+				requirePurchaseUncommitted(t, newPurchaseID)
 
 				got := InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
 					PurchaseID: newPurchaseID,
 					ProductID:  seededProductID(ctx, t, testDB),
 				})
 
-				requireDetailUncommitted(t, testDB, got)
+				requireDetailUncommitted(t, got)
 				assert.False(t, got.IsNil())
 				row := takeDetail(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
