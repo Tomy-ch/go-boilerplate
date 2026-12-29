@@ -12,13 +12,16 @@ import (
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
@@ -48,6 +51,27 @@ const (
 	// probeProductPrice は、insertProductAt が挿入する商品の価格。価格での絞り込みを検証する
 	// テストが同じ値をフィルタへ渡すため、固定値にしている。
 	probeProductPrice = 1000
+
+	rowLockedTablesSQL = `SELECT c.relname::text
+		FROM pg_locks AS l
+		INNER JOIN pg_class AS c ON c.oid = l.relation
+		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'
+		ORDER BY c.relname`
+	readMasterTablesSQL = `SELECT COUNT(DISTINCT relation)
+		FROM pg_locks
+		WHERE pid = pg_backend_pid()
+			AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`
+	requiredMastersSQL = `SELECT COUNT(*)
+		FROM pg_attribute AS a
+		INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
+		WHERE a.attrelid = 'products'::regclass
+			AND a.attnotnull
+			AND c.contype = 'f'
+			AND c.convalidated
+			AND (a.attname, c.confrelid) IN (
+				('status_id', 'product_statuses'::regclass),
+				('category_id', 'product_categories'::regclass)
+			)`
 )
 
 // testCreatedAt は、テスト用の商品の登録日時です。公開日時と取り違えを検出できるよう異なる値にします。
@@ -56,77 +80,138 @@ var testCreatedAt = time.Date(2025, time.December, 31, 23, 59, 58, 0, time.UTC)
 // batchProductFetch は、ID 集合から商品をまとめて取得する Repository メソッドの形です。
 type batchProductFetch func(ctx context.Context, ids []uuid.UUID) (domainproduct.Products, error)
 
-// insertProduct は、keyset 検証用に published_at / id を明示した商品を挿入するヘルパーです。
 func insertProduct(
-	ctx context.Context, t *testing.T, db driver.DBTX,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	id, name string, description *string, price int, statusID, categoryID string, publishedAt *time.Time,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-		id, name, description, price, 10, nil, statusID, categoryID, publishedAt,
-	)
-	require.NoError(t, err)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: mustParse(t, id), Name: name, Description: description, Price: decimal.FromInt(int64(price)), Quantity: 10,
+		StatusID: mustParse(t, statusID), CategoryID: mustParse(t, categoryID), PublishedAt: publishedAt,
+	})
 }
 
-// seededProductID は、seed の商品の ID を返します。
 // tx の中で挿入した商品では、外部キーの確認も状態とカテゴリの行をロックするので、ロックの検証に使えません。
-func seededProductID(ctx context.Context, t *testing.T, db driver.DBTX) uuid.UUID {
+func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver) uuid.UUID {
 	t.Helper()
-	var id uuid.UUID
-	require.NoError(t, db.QueryRow(ctx, "SELECT id FROM products ORDER BY id LIMIT 1").Scan(&id))
-	return id
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_take_seeded")).Order(q.Product.ID).Take()
+	require.NoError(t, err)
+	return row.ID
 }
 
-// rowLockedTables は、この tx が行をロックする文（SELECT ... FOR UPDATE など）で読んだ表の名前を返します。
-func rowLockedTables(ctx context.Context, t *testing.T, db driver.DBTX) []string {
+// rowLockedTables は、この接続が RowShareLock を持つ表の名前を返します。
+func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []string {
 	t.Helper()
-	var tables []string
-	require.NoError(t, db.QueryRow(ctx, `
-		SELECT COALESCE(ARRAY_AGG(c.relname::text ORDER BY c.relname), '{}')
-		FROM pg_locks AS l
-		INNER JOIN pg_class AS c ON c.oid = l.relation
-		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'`).Scan(&tables))
+	tables := []string{}
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_row_locked_tables"), db).Raw(rowLockedTablesSQL).Scan(&tables).Error)
 	return tables
 }
 
-// productRowJSON は、商品の行を、除く列を外した JSON で返します。
-func productRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id string, except ...string) string {
+func takeProductRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Product {
 	t.Helper()
-	var row string
-	require.NoError(
-		t,
-		db.QueryRow(ctx, "SELECT (to_jsonb(p) - COALESCE($2::text[], '{}'))::text FROM products AS p WHERE id = $1", id, except).Scan(&row),
-	)
-	return row
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_take")).Where(q.Product.ID.Eq(id)).Take()
+	require.NoError(t, err)
+
+	row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
+	if row.PublishedAt != nil {
+		row.PublishedAt = new(row.PublishedAt.UTC())
+	}
+	if row.DiscontinuedAt != nil {
+		row.DiscontinuedAt = new(row.DiscontinuedAt.UTC())
+	}
+
+	return *row
 }
 
-func allProductsJSON(ctx context.Context, t *testing.T, db driver.DBTX) string {
+func findAllProductRows(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []*model.Product {
 	t.Helper()
-	var rows string
-	require.NoError(t, db.QueryRow(ctx, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM products AS p").Scan(&rows))
+	q := query.Use(driver.Gorm(ctx, db))
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_find_all")).Order(q.Product.ID).Find()
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
 	return rows
 }
 
-func assertPublication(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, wantPublishedAt, wantDiscontinuedAt *time.Time) {
+func setVersion(ctx context.Context, t *testing.T, db driver.DatabaseDriver, version int32, ids ...uuid.UUID) {
 	t.Helper()
-	var matched bool
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT published_at IS NOT DISTINCT FROM $2::timestamptz AND discontinued_at IS NOT DISTINCT FROM $3::timestamptz "+
-			"FROM products WHERE id = $1", id, wantPublishedAt, wantDiscontinuedAt).Scan(&matched))
-	assert.True(t, matched, "公開日時か廃番日時が、期待と違います")
+	q := query.Use(driver.Gorm(ctx, db))
+	result, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_set_version")).
+		Where(q.Product.ID.In(ids...)).
+		UpdateSimple(q.Product.LockVersion.Value(version))
+	require.NoError(t, err)
+	require.Equal(t, int64(len(ids)), result.RowsAffected)
 }
 
-func assertZeroStock(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+func setQuantity(ctx context.Context, t *testing.T, db driver.DatabaseDriver, quantity int32, ids ...string) {
 	t.Helper()
-	var quantity int
-	var threshold *int
-	require.NoError(t, db.QueryRow(ctx, "SELECT quantity, stock_warning_threshold FROM products WHERE id = $1", id).
-		Scan(&quantity, &threshold))
-	assert.Equal(t, 0, quantity)
-	assert.Equal(t, ptr.To(0), threshold)
+	parsed := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		parsed[i] = mustParse(t, id)
+	}
+	q := query.Use(driver.Gorm(ctx, db))
+	result, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_set_quantity")).
+		Where(q.Product.ID.In(parsed...)).
+		UpdateSimple(q.Product.Quantity.Value(quantity))
+	require.NoError(t, err)
+	require.Equal(t, int64(len(ids)), result.RowsAffected)
+}
+
+func deleteProduct(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_delete")).Where(q.Product.ID.Eq(id)).Delete()
+	return err
+}
+
+func requireTransactionTime(ctx context.Context, t *testing.T, db driver.DatabaseDriver) time.Time {
+	t.Helper()
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
+	return now.UTC()
+}
+
+func assertDistinctRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, version int32) {
+	t.Helper()
+	columns, err := testkit.ColumnNames(ctx, db, model.TableNameProduct)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"id", "name", "description", "price", "quantity", "stock_warning_threshold", "status_id", "category_id",
+		"published_at", "discontinued_at", "lock_version", "created_at", "updated_at",
+	}, columns)
+
+	got := takeProductRow(ctx, t, db, id)
+	assert.Equal(t, "2500.75", got.Price.String())
+	assert.Equal(t, model.Product{
+		ID:                    id,
+		Name:                  "列の確認の商品",
+		Description:           ptr.To("列の確認の説明"),
+		Price:                 got.Price,
+		Quantity:              7,
+		StockWarningThreshold: ptr.To(int32(3)),
+		StatusID:              mustParse(t, statusOutOfStock),
+		CategoryID:            mustParse(t, categoryBooks),
+		PublishedAt:           ptr.To(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
+		LockVersion:           version,
+		CreatedAt:             testCreatedAt,
+		UpdatedAt:             got.UpdatedAt,
+	}, got)
+}
+
+func assertPublication(
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, wantPublishedAt, wantDiscontinuedAt *time.Time,
+) {
+	t.Helper()
+	row := takeProductRow(ctx, t, db, id)
+	assert.Equal(t, wantPublishedAt, row.PublishedAt)
+	assert.Equal(t, wantDiscontinuedAt, row.DiscontinuedAt)
+}
+
+func assertZeroStock(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+	row := takeProductRow(ctx, t, db, id)
+	assert.Equal(t, int32(0), row.Quantity)
+	assert.Equal(t, ptr.To(int32(0)), row.StockWarningThreshold)
 }
 
 // distinctAttributes は、列の取り違えを見分けられるよう、項目ごとに違う値を持つ公開中の商品の属性を返します。
@@ -152,28 +237,18 @@ func distinctAttributes(t *testing.T) domainproduct.Attributes {
 	}
 }
 
-// setUTC は、JSON で読む日時を UTC に揃えます。
-func setUTC(ctx context.Context, t *testing.T, db driver.DBTX) {
-	t.Helper()
-	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
-	require.NoError(t, err)
-}
-
 // insertProductAt は、登録日時を明示して商品を挿入します。
 // 未公開込みの一覧は登録日時で並ぶため、DEFAULT now() 任せでは順序を検証できません。
 func insertProductAt(
-	ctx context.Context, t *testing.T, db driver.DBTX,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	id, name string, publishedAt *time.Time, createdAt time.Time,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, "+
-			"published_at, created_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-		id, name, nil, probeProductPrice, 10, nil, statusInStock, categoryElectronics, publishedAt, createdAt,
-	)
-	require.NoError(t, err)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: mustParse(t, id), Name: name, Price: decimal.FromInt(probeProductPrice), Quantity: 10,
+		StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+		PublishedAt: publishedAt, CreatedAt: createdAt,
+	})
 }
 
 // newIsolatedRepository は、tables だけがある専用スキーマにつながる repository を作ります。
@@ -207,28 +282,31 @@ func mustPriceFilter(t *testing.T) money.Price {
 	return price
 }
 
-// insertProbeImages は、商品ごとに、その ID を名前に持つ画像を 1 枚ずつ挿入します。
-func insertProbeImages(ctx context.Context, t *testing.T, db driver.DBTX, probes ...searchProbe) {
+func insertProbeImages(ctx context.Context, t *testing.T, db driver.DatabaseDriver, probes ...searchProbe) {
 	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
 	for i, p := range probes {
-		_, err := db.Exec(ctx,
-			"INSERT INTO product_images (id, product_id, image_path, display_sort) VALUES ($1,$2,$3,1)",
-			probeIDs[len(probeIDs)-1-i], p.id, p.id+".png")
-		require.NoError(t, err)
+		require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_probe_image")).
+			Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+			Create(&model.ProductImage{
+				ID: mustParse(t, probeIDs[len(probeIDs)-1-i]), ProductID: mustParse(t, p.id), ImagePath: p.id + ".png", DisplaySort: 1,
+			}))
 	}
 }
 
-// assertOwnMastersAndImage は、actual が、want の状態とカテゴリの名前と、insertProbeImages の画像を持つことを検証します。
 func assertOwnMastersAndImage(
-	ctx context.Context, t *testing.T, db driver.DBTX, want searchProbe, actual *domainproduct.Product,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, want searchProbe, actual *domainproduct.Product,
 ) {
 	t.Helper()
-	var status, category string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT s.name, c.name FROM product_statuses AS s CROSS JOIN product_categories AS c "+
-			"WHERE s.id = $1 AND c.id = $2", want.statusID, want.categoryID).Scan(&status, &category))
-	assert.Equal(t, status, actual.Status().Name())
-	assert.Equal(t, category, actual.Category().Name())
+	q := query.Use(driver.Gorm(ctx, db))
+	status, err := q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_take_status")).
+		Where(q.ProductStatus.ID.Eq(mustParse(t, want.statusID))).Take()
+	require.NoError(t, err)
+	category, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_take_category")).
+		Where(q.ProductCategory.ID.Eq(mustParse(t, want.categoryID))).Take()
+	require.NoError(t, err)
+	assert.Equal(t, status.Name, actual.Status().Name())
+	assert.Equal(t, category.Name, actual.Category().Name())
 	require.Len(t, actual.Images(), 1)
 	assert.Equal(t, want.id+".png", actual.Images()[0].ImagePath())
 }
@@ -236,7 +314,7 @@ func assertOwnMastersAndImage(
 // assertCountJoins は、count が、コードの条件があるときだけ、状態とカテゴリの表を読むことを検証します。
 // 読んだ表のロックは tx の終わりまで残るので、それを数えます。
 func assertCountJoins(
-	ctx context.Context, t *testing.T, db driver.DBTX,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	count func(context.Context, domainproduct.SearchFilter) (int64, error),
 ) {
 	t.Helper()
@@ -244,11 +322,7 @@ func assertCountJoins(
 		_, err := count(ctx, filter)
 		require.NoError(t, err)
 		var tables int
-		require.NoError(t, db.QueryRow(ctx, `
-			SELECT COUNT(DISTINCT relation)
-			FROM pg_locks
-			WHERE pid = pg_backend_pid()
-				AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`).Scan(&tables))
+		require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_read_master_tables"), db).Raw(readMasterTablesSQL).Scan(&tables).Error)
 		return tables
 	}
 
@@ -295,13 +369,13 @@ func Test_repository_FindPublishedList(t *testing.T) {
 	null := "eeeeeeee-0000-4000-8000-000000000005" // published_at=NULL
 
 	// insertProbeSet は、tie ペア + 2 件 + 未公開(NULL) を probeKeyword 付きで挿入します。
-	insertProbeSet := func(ctx context.Context, t *testing.T, drv driver.DBTX) {
+	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-A", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-		insertProduct(ctx, t, drv, tieLow, probeKeyword+"-B", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-		insertProduct(ctx, t, drv, mid, probeKeyword+"-C", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-time.Hour)))
-		insertProduct(ctx, t, drv, old, probeKeyword+"-D", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-2*time.Hour)))
-		insertProduct(ctx, t, drv, null, probeKeyword+"-NULL", nil, 1000, statusInStock, categoryElectronics, nil)
+		insertProduct(ctx, t, db, tieHigh, probeKeyword+"-A", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+		insertProduct(ctx, t, db, tieLow, probeKeyword+"-B", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+		insertProduct(ctx, t, db, mid, probeKeyword+"-C", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-time.Hour)))
+		insertProduct(ctx, t, db, old, probeKeyword+"-D", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-2*time.Hour)))
+		insertProduct(ctx, t, db, null, probeKeyword+"-NULL", nil, 1000, statusInStock, categoryElectronics, nil)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -311,8 +385,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 				price := mustPriceFilter(t)
 				quantity := int32(10)
 
@@ -366,8 +439,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 				price := mustPriceFilter(t)
 				quantity := int32(10)
 
@@ -408,10 +480,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				bookID := "eeeeeeee-0000-4000-8000-0000000000b1"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-E", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, bookID, probeKeyword+"-BOOK", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-E", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-BOOK", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
 
 				categoryID := mustParse(t, categoryBooks)
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
@@ -429,12 +500,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				bookID := "eeeeeeee-0000-4000-8000-0000000000b2"
 				clothesID := "eeeeeeee-0000-4000-8000-0000000000b3"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-CE", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, bookID, probeKeyword+"-CB", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
-				insertProduct(ctx, t, drv, clothesID, probeKeyword+"-CC", nil, 1000, statusInStock, categoryClothes, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CE", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-CB", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
+				insertProduct(ctx, t, testDB, clothesID, probeKeyword+"-CC", nil, 1000, statusInStock, categoryClothes, ptr.To(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:       ptr.To(probeKeyword),
@@ -454,8 +524,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-CZ", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CZ", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
 
 				// 非 nil の空スライスは「未指定」であり「どのコードにも一致しない」ではない。
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
@@ -474,8 +543,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-CN", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CN", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:       ptr.To(probeKeyword),
@@ -492,10 +560,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				outID := "eeeeeeee-0000-4000-8000-0000000000c2"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-SI", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, outID, probeKeyword+"-SO", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SI", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SO", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:     ptr.To(probeKeyword),
@@ -515,10 +582,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				outID := "eeeeeeee-0000-4000-8000-0000000000c3"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-SX", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, outID, probeKeyword+"-SY", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SX", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SY", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:     ptr.To(probeKeyword),
@@ -536,10 +602,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				bookID := "eeeeeeee-0000-4000-8000-0000000000c4"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-AA", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, bookID, probeKeyword+"-AB", nil, 1000, statusInStock, categoryBooks, ptr.To(base.Add(time.Hour)))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-AA", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-AB", nil, 1000, statusInStock, categoryBooks, ptr.To(base.Add(time.Hour)))
 
 				filter := domainproduct.SearchFilter{
 					Keyword:       ptr.To(probeKeyword),
@@ -570,10 +635,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				outID := "eeeeeeee-0000-4000-8000-0000000000c1"
-				insertProduct(ctx, t, drv, tieHigh, probeKeyword+"-F", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, outID, probeKeyword+"-OUT", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-F", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-OUT", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
 
 				statusID := mustParse(t, statusOutOfStock)
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
@@ -591,16 +655,15 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				nameHit := "eeeeeeee-0000-4000-8000-0000000000d1"
 				descHit := "eeeeeeee-0000-4000-8000-0000000000d2"
 				// name に一致。
-				insertProduct(ctx, t, drv, nameHit, probeKeyword+"-NAME", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, nameHit, probeKeyword+"-NAME", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
 				// description に一致（name は非一致）。
 				insertProduct(
 					ctx,
 					t,
-					drv,
+					testDB,
 					descHit,
 					"無関係な商品名",
 					ptr.To("これは "+probeKeyword+" を含む説明"),
@@ -624,34 +687,25 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				lowID := "eeeeeeee-0000-4000-8000-0000000000f1"
 				matchID := "eeeeeeee-0000-4000-8000-0000000000f2"
 				highID := "eeeeeeee-0000-4000-8000-0000000000f3"
 				priceInQuantityOutID := "eeeeeeee-0000-4000-8000-0000000000f4"
 				priceOutQuantityInID := "eeeeeeee-0000-4000-8000-0000000000f5"
-				insertProduct(ctx, t, drv, lowID, probeKeyword+"-RANGE-LOW", nil, 999, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, matchID, probeKeyword+"-RANGE-MATCH", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, highID, probeKeyword+"-RANGE-HIGH", nil, 1001, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, lowID, probeKeyword+"-RANGE-LOW", nil, 999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, matchID, probeKeyword+"-RANGE-MATCH", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, highID, probeKeyword+"-RANGE-HIGH", nil, 1001, statusInStock, categoryElectronics, ptr.To(base))
 				insertProduct(
-					ctx, t, drv, priceInQuantityOutID, probeKeyword+"-RANGE-QUANTITY-OUT", nil,
+					ctx, t, testDB, priceInQuantityOutID, probeKeyword+"-RANGE-QUANTITY-OUT", nil,
 					1000, statusInStock, categoryElectronics, ptr.To(base),
 				)
 				insertProduct(
-					ctx, t, drv, priceOutQuantityInID, probeKeyword+"-RANGE-PRICE-OUT", nil,
+					ctx, t, testDB, priceOutQuantityInID, probeKeyword+"-RANGE-PRICE-OUT", nil,
 					1001, statusInStock, categoryElectronics, ptr.To(base),
 				)
-				_, err := drv.Exec(
-					ctx,
-					"UPDATE products SET quantity = CASE id WHEN $1 THEN 9 WHEN $2 THEN 10 ELSE 11 END "+
-						"WHERE id = ANY($3::uuid[])",
-					lowID,
-					matchID,
-					[]string{lowID, matchID, highID, priceInQuantityOutID, priceOutQuantityInID},
-				)
-				require.NoError(t, err)
-				_, err = drv.Exec(ctx, "UPDATE products SET quantity = 10 WHERE id = $1", priceOutQuantityInID)
-				require.NoError(t, err)
+				setQuantity(ctx, t, testDB, 9, lowID)
+				setQuantity(ctx, t, testDB, 10, matchID, priceOutQuantityInID)
+				setQuantity(ctx, t, testDB, 11, highID, priceInQuantityOutID)
 
 				price := mustPriceFilter(t)
 				quantity := int32(10)
@@ -678,7 +732,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 登録日時だけを ID と違う順にして、登録日時でページを送る誤りを見つけられるようにします。
 				low.createdAt, high.createdAt = searchBase.Add(time.Hour), searchBase.Add(2*time.Hour)
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
+				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.ListParams{
 					Keyword:   ptr.To(probeKeyword),
@@ -706,7 +760,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 登録日時だけを ID と違う順にして、登録日時でページを送る誤りを見つけられるようにします。
 				low.createdAt, high.createdAt = searchBase.Add(time.Hour), searchBase.Add(2*time.Hour)
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
+				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.ListParams{
 					Keyword:   ptr.To(probeKeyword),
@@ -730,7 +784,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), newSearchProbe(probeIDs[0], probeKeyword))
+				insertSearchProbes(ctx, t, testDB, newSearchProbe(probeIDs[0], probeKeyword))
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{Limit: 0})
 				require.NoError(t, err)
@@ -743,20 +797,19 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
 				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
-				insertSearchProbes(ctx, t, drv, first, second)
-				insertProbeImages(ctx, t, drv, first, second)
+				insertSearchProbes(ctx, t, testDB, first, second)
+				insertProbeImages(ctx, t, testDB, first, second)
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
-				assertOwnMastersAndImage(ctx, t, drv, first, actual[0])
-				assertOwnMastersAndImage(ctx, t, drv, second, actual[1])
+				assertOwnMastersAndImage(ctx, t, testDB, first, actual[0])
+				assertOwnMastersAndImage(ctx, t, testDB, second, actual[1])
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
 				assert.Equal(t, ptr.To("説明"), actual[1].Description())
@@ -782,10 +835,9 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				invalidID := "eeeeeeee-0000-4000-8000-0000000000e1"
 				// price=-1 はドメイン不変条件違反(再構築エラー)を誘発する。
-				insertProduct(ctx, t, drv, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:   ptr.To(probeKeyword),
@@ -826,18 +878,8 @@ func Test_repository_CountPublished(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				var required int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `
-					SELECT COUNT(*)
-					FROM pg_attribute AS a
-					INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
-					WHERE a.attrelid = 'products'::regclass
-						AND a.attnotnull
-						AND c.contype = 'f'
-						AND c.convalidated
-						AND (a.attname, c.confrelid) IN (
-							('status_id', 'product_statuses'::regclass),
-							('category_id', 'product_categories'::regclass)
-						)`).Scan(&required))
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_required_masters"), testDB).
+					Raw(requiredMastersSQL).Scan(&required).Error)
 				assert.Equal(t, 2, required)
 			})
 		})
@@ -846,19 +888,18 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 1, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBE721"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000001",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000001",
 					keyword+"-match", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000002",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000002",
 					keyword+"-price-out", nil, 2000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000003",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000003",
 					keyword+"-unpublished", nil, 1000, statusInStock, categoryElectronics, nil,
 				)
 
@@ -878,15 +919,14 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBECAT"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000a",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000a",
 					keyword+"-electronics", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000b",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000b",
 					keyword+"-books", nil, 1000, statusInStock, categoryBooks, &publishedAt,
 				)
 
@@ -902,23 +942,22 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBECODES"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001a",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000001a",
 					keyword+"-electronics", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001b",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000001b",
 					keyword+"-books", nil, 1000, statusInStock, categoryBooks, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001c",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000001c",
 					keyword+"-clothes", nil, 1000, statusInStock, categoryClothes, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000001d",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000001d",
 					keyword+"-unpublished", nil, 1000, statusInStock, categoryElectronics, nil,
 				)
 
@@ -934,19 +973,18 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBESTATUS"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000002a",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000002a",
 					keyword+"-in", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000002b",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000002b",
 					keyword+"-out", nil, 1000, statusOutOfStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000002c",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000002c",
 					keyword+"-unpublished", nil, 1000, statusOutOfStock, categoryElectronics, nil,
 				)
 
@@ -962,15 +1000,14 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 3, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBESTATUS"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000c",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000c",
 					keyword+"-in-stock", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000d",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000d",
 					keyword+"-out-of-stock", nil, 1000, statusOutOfStock, categoryElectronics, &publishedAt,
 				)
 
@@ -986,20 +1023,19 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 4, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBEKEYWORD"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000e",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000e",
 					keyword+"-in-name", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-00000000000f",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000f",
 					"unrelated-name", ptr.To("説明に"+keyword+"を含む"),
 					1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000010",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000010",
 					"unrelated-other", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 
@@ -1013,7 +1049,6 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 5, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBERANGE"
 				lowID := "dddddddd-0000-4000-8000-000000000011"
@@ -1022,27 +1057,24 @@ func Test_repository_CountPublished(t *testing.T) {
 				quantityLowID := "dddddddd-0000-4000-8000-000000000018"
 				quantityOutID := "dddddddd-0000-4000-8000-000000000014"
 				insertProduct(
-					ctx, t, drv, lowID, keyword+"-low", nil, 999, statusInStock, categoryElectronics, &publishedAt,
+					ctx, t, testDB, lowID, keyword+"-low", nil, 999, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, matchID, keyword+"-match", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
+					ctx, t, testDB, matchID, keyword+"-match", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, highID, keyword+"-high", nil, 1001, statusInStock, categoryElectronics, &publishedAt,
+					ctx, t, testDB, highID, keyword+"-high", nil, 1001, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, quantityOutID,
+					ctx, t, testDB, quantityOutID,
 					keyword+"-quantity-high", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, quantityLowID,
+					ctx, t, testDB, quantityLowID,
 					keyword+"-quantity-low", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
-				_, err := drv.Exec(
-					ctx, "UPDATE products SET quantity = CASE id WHEN $1 THEN 11 ELSE 9 END WHERE id = ANY($2::uuid[])",
-					quantityOutID, []string{quantityOutID, quantityLowID},
-				)
-				require.NoError(t, err)
+				setQuantity(ctx, t, testDB, 11, quantityOutID)
+				setQuantity(ctx, t, testDB, 9, quantityLowID)
 
 				price := mustPriceFilter(t)
 				quantity := int32(10)
@@ -1071,19 +1103,18 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				publishedAt := time.Date(2099, time.February, 6, 0, 0, 0, 0, time.UTC)
 				keyword := "COUNTPROBEPARITY"
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000015",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000015",
 					keyword+"-match", nil, 1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000016",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000016",
 					keyword+"-other-category", nil, 1000, statusInStock, categoryBooks, &publishedAt,
 				)
 				insertProduct(
-					ctx, t, drv, "dddddddd-0000-4000-8000-000000000017",
+					ctx, t, testDB, "dddddddd-0000-4000-8000-000000000017",
 					keyword+"-unpublished", nil, 1000, statusInStock, categoryElectronics, nil,
 				)
 
@@ -1106,7 +1137,7 @@ func Test_repository_CountPublished(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				assertCountJoins(ctx, t, driver.New(ctx, testDB), repo.CountPublished)
+				assertCountJoins(ctx, t, testDB, repo.CountPublished)
 			})
 		})
 	})
@@ -1158,8 +1189,7 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, publishedID, probeKeyword+"-PUB", ptr.To("説明"), 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, publishedID, probeKeyword+"-PUB", ptr.To("説明"), 1999, statusInStock, categoryElectronics, ptr.To(base))
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, publishedID))
 				require.NoError(t, err)
@@ -1221,9 +1251,8 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				// published_at が NULL の行は公開述語に合致しないため、未存在と同じ NotFound が返る（存在秘匿）。
-				insertProduct(ctx, t, drv, unpublishedID, probeKeyword+"-UNPUB", nil, 1999, statusInStock, categoryElectronics, nil)
+				insertProduct(ctx, t, testDB, unpublishedID, probeKeyword+"-UNPUB", nil, 1999, statusInStock, categoryElectronics, nil)
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, unpublishedID))
 				assert.Nil(t, got)
@@ -1235,10 +1264,9 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				invalidID := "ffffffff-0000-4000-8000-000000000003"
 				// price=-1 はドメイン不変条件違反(再構築エラー)を誘発する。公開述語を通すため published_at は設定する。
-				insertProduct(ctx, t, drv, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, invalidID))
 				assert.Nil(t, got)
@@ -1445,8 +1473,6 @@ func Test_repository_Create(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				setUTC(ctx, t, drv)
 				const (
 					id       = "bbbbbbbb-0000-4000-8000-000000000011"
 					firstID  = "bbbbbbbb-0000-4000-8000-000000000012"
@@ -1462,43 +1488,23 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, entity))
 
-				assert.JSONEq(t, `{
-					"id": "bbbbbbbb-0000-4000-8000-000000000011",
-					"name": "列の確認の商品",
-					"description": "列の確認の説明",
-					"price": 2500.75,
-					"quantity": 7,
-					"stock_warning_threshold": 3,
-					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
-					"category_id": "b39be992-fe5a-4b4c-9f98-e695f0f5101e",
-					"published_at": "2099-06-01T02:03:04.123456+00:00",
-					"discontinued_at": null,
-					"lock_version": 1,
-					"created_at": "2025-12-31T23:59:58+00:00"
-				}`, productRowJSON(ctx, t, drv, id, "updated_at"))
-				var images string
-				var stamped bool
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT JSONB_AGG(to_jsonb(i) - '{created_at,updated_at}'::text[] ORDER BY i.display_sort)::text, "+
-						"BOOL_AND(i.created_at = NOW() AND i.updated_at = NOW()) FROM product_images AS i WHERE i.product_id = $1", id,
-				).Scan(&images, &stamped))
-				assert.JSONEq(t, `[
-					{
-						"id": "bbbbbbbb-0000-4000-8000-000000000012",
-						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
-						"image_path": "products/first.png",
-						"display_sort": 3,
-						"deleted_at": null
+				assertDistinctRow(ctx, t, testDB, mustParse(t, id), 1)
+				imageColumns, err := testkit.ColumnNames(ctx, testDB, model.TableNameProductImage)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{
+					"id", "product_id", "image_path", "display_sort", "deleted_at", "created_at", "updated_at",
+				}, imageColumns)
+				now := requireTransactionTime(ctx, t, testDB)
+				assert.Equal(t, map[uuid.UUID]model.ProductImage{
+					mustParse(t, firstID): {
+						ID: mustParse(t, firstID), ProductID: mustParse(t, id), ImagePath: "products/first.png", DisplaySort: 3,
+						CreatedAt: now, UpdatedAt: now,
 					},
-					{
-						"id": "bbbbbbbb-0000-4000-8000-000000000013",
-						"product_id": "bbbbbbbb-0000-4000-8000-000000000011",
-						"image_path": "products/second.png",
-						"display_sort": 7,
-						"deleted_at": null
-					}
-				]`, images)
-				assert.True(t, stamped)
+					mustParse(t, secondID): {
+						ID: mustParse(t, secondID), ProductID: mustParse(t, id), ImagePath: "products/second.png", DisplaySort: 7,
+						CreatedAt: now, UpdatedAt: now,
+					},
+				}, findImageRows(ctx, t, testDB, mustParse(t, id)))
 			})
 		})
 
@@ -1514,7 +1520,7 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, entity))
 
-				assertZeroStock(ctx, t, driver.New(ctx, testDB), id)
+				assertZeroStock(ctx, t, testDB, id)
 			})
 		})
 
@@ -1532,7 +1538,7 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, entity))
 
-				assertPublication(ctx, t, driver.New(ctx, testDB), id, nil, &discontinuedAt)
+				assertPublication(ctx, t, testDB, id, nil, &discontinuedAt)
 			})
 		})
 
@@ -1543,15 +1549,10 @@ func Test_repository_Create(t *testing.T) {
 				id := uuidtestkit.NewTestFromSalt(t, "create_defaults_id")
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, nil)))
 
-				var version int
-				var createdAt time.Time
-				var updatedNow bool
-				require.NoError(t, driver.New(ctx, testDB).
-					QueryRow(ctx, "SELECT lock_version, created_at, updated_at = NOW() FROM products WHERE id = $1", id).
-					Scan(&version, &createdAt, &updatedNow))
-				assert.Equal(t, 1, version)
-				assert.True(t, testCreatedAt.Equal(createdAt))
-				assert.True(t, updatedNow)
+				row := takeProductRow(ctx, t, testDB, id)
+				assert.Equal(t, int32(1), row.LockVersion)
+				assert.Equal(t, testCreatedAt, row.CreatedAt)
+				assert.Equal(t, requireTransactionTime(ctx, t, testDB), row.UpdatedAt)
 			})
 		})
 
@@ -1578,20 +1579,8 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, repo.Create(ctx, entity))
 
 				// 公開述語(published_at IS NOT NULL)で除外されるため FindPublishedByID では読み戻せない。
-				// 実際に NULL 列として書き込まれたことを生 SQL で直接検証する。
-				var publishedAt *time.Time
-				err = driver.New(ctx, testDB).
-					QueryRow(ctx, "SELECT published_at FROM products WHERE id = $1", id).
-					Scan(&publishedAt)
-				require.NoError(t, err)
-				assert.Nil(t, publishedAt)
-
-				var imageCount int
-				err = driver.New(ctx, testDB).
-					QueryRow(ctx, "SELECT COUNT(*) FROM product_images WHERE product_id = $1", id).
-					Scan(&imageCount)
-				require.NoError(t, err)
-				assert.Equal(t, 0, imageCount)
+				assert.Nil(t, takeProductRow(ctx, t, testDB, id).PublishedAt)
+				assert.Empty(t, findImageRows(ctx, t, testDB, id))
 			})
 		})
 	})
@@ -1647,8 +1636,7 @@ func Test_repository_FindByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, unpublishedID, probeKeyword+"-UNPUB-ANY", nil, 1999, statusInStock, categoryElectronics, nil)
+				insertProduct(ctx, t, testDB, unpublishedID, probeKeyword+"-UNPUB-ANY", nil, 1999, statusInStock, categoryElectronics, nil)
 
 				got, err := repo.FindByID(ctx, mustParse(t, unpublishedID))
 				require.NoError(t, err)
@@ -1663,11 +1651,9 @@ func Test_repository_FindByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, versionedID, probeKeyword+"-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 				// 初期値(1)との区別が付くよう、DB 側のバージョンだけを進めた行を用意する。
-				_, err := drv.Exec(ctx, "UPDATE products SET lock_version = 3 WHERE id = $1", mustParse(t, versionedID))
-				require.NoError(t, err)
+				setVersion(ctx, t, testDB, 3, mustParse(t, versionedID))
 
 				got, err := repo.FindByID(ctx, mustParse(t, versionedID))
 				require.NoError(t, err)
@@ -1733,11 +1719,11 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, updatedID, probeKeyword+"-UPD", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
-				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $2 WHERE id = $3",
-					testCreatedAt, testCreatedAt.Add(time.Hour), updatedID)
-				require.NoError(t, err)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+					ID: mustParse(t, updatedID), Name: probeKeyword + "-UPD", Price: decimal.FromInt(1999), Quantity: 10,
+					StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: &base,
+					CreatedAt: testCreatedAt, UpdatedAt: testCreatedAt.Add(time.Hour),
+				})
 
 				entity, err := repo.FindByID(ctx, mustParse(t, updatedID))
 				require.NoError(t, err)
@@ -1780,9 +1766,7 @@ func Test_repository_Update(t *testing.T) {
 				assert.True(t, publishedAt.Equal(*got.PublishedAt()))
 				assert.Equal(t, 2, got.Version())
 				assert.True(t, testCreatedAt.Equal(got.CreatedAt()))
-				var updatedNow bool
-				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", updatedID).Scan(&updatedNow))
-				assert.True(t, updatedNow)
+				assert.Equal(t, requireTransactionTime(ctx, t, testDB), takeProductRow(ctx, t, testDB, mustParse(t, updatedID)).UpdatedAt)
 			})
 		})
 
@@ -1842,19 +1826,19 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				setUTC(ctx, t, drv)
 				const (
 					id      = "bbbbbbbb-0000-4000-8000-000000000021"
 					otherID = "bbbbbbbb-0000-4000-8000-000000000022"
 				)
 				for _, productID := range []string{id, otherID} {
-					insertProduct(ctx, t, drv, productID, probeKeyword+"-COLUMNS", nil, 1999, statusInStock, categoryElectronics, nil)
+					productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+						ID: mustParse(t, productID), Name: probeKeyword + "-COLUMNS", Price: decimal.FromInt(1999), Quantity: 10,
+						StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+						CreatedAt: testCreatedAt, UpdatedAt: testCreatedAt,
+					})
 				}
-				_, err := drv.Exec(ctx, "UPDATE products SET created_at = $1, updated_at = $1, lock_version = 4 WHERE id = ANY($2::uuid[])",
-					testCreatedAt, []string{id, otherID})
-				require.NoError(t, err)
-				otherBefore := productRowJSON(ctx, t, drv, otherID, "")
+				setVersion(ctx, t, testDB, 4, mustParse(t, id), mustParse(t, otherID))
+				otherBefore := takeProductRow(ctx, t, testDB, mustParse(t, otherID))
 				// 上書きを見つけられるよう、行と違う登録日時を渡す。
 				entity, err := domainproduct.Reconstruct(mustParse(t, id), distinctAttributes(t), 4, testCreatedAt.Add(time.Hour))
 				require.NoError(t, err)
@@ -1863,21 +1847,8 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, 5, version)
-				assert.JSONEq(t, `{
-					"id": "bbbbbbbb-0000-4000-8000-000000000021",
-					"name": "列の確認の商品",
-					"description": "列の確認の説明",
-					"price": 2500.75,
-					"quantity": 7,
-					"stock_warning_threshold": 3,
-					"status_id": "f33654fe-1041-498d-be18-3a1384c10df4",
-					"category_id": "b39be992-fe5a-4b4c-9f98-e695f0f5101e",
-					"published_at": "2099-06-01T02:03:04.123456+00:00",
-					"discontinued_at": null,
-					"lock_version": 5,
-					"created_at": "2025-12-31T23:59:58+00:00"
-				}`, productRowJSON(ctx, t, drv, id, "updated_at"))
-				assert.JSONEq(t, otherBefore, productRowJSON(ctx, t, drv, otherID, ""))
+				assertDistinctRow(ctx, t, testDB, mustParse(t, id), 5)
+				assert.Equal(t, otherBefore, takeProductRow(ctx, t, testDB, mustParse(t, otherID)))
 			})
 		})
 
@@ -1885,11 +1856,11 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id := uuidtestkit.NewTestFromSalt(t, "update_zero_id")
-				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-ZERO", nil, 1999, statusInStock, categoryElectronics, nil)
-				_, err := drv.Exec(ctx, "UPDATE products SET quantity = 8, stock_warning_threshold = 5 WHERE id = $1", id)
-				require.NoError(t, err)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+					ID: id, Name: probeKeyword + "-ZERO", Price: decimal.FromInt(1999), Quantity: 8, StockWarningThreshold: ptr.To(int32(5)),
+					StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+				})
 				attrs := distinctAttributes(t)
 				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
 				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
@@ -1898,7 +1869,7 @@ func Test_repository_Update(t *testing.T) {
 				_, err = repo.Update(ctx, entity)
 
 				require.NoError(t, err)
-				assertZeroStock(ctx, t, drv, id)
+				assertZeroStock(ctx, t, testDB, id)
 			})
 		})
 
@@ -1906,9 +1877,8 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id := uuidtestkit.NewTestFromSalt(t, "update_discontinued_id")
-				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-DISC", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, id.String(), probeKeyword+"-DISC", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 				attrs := distinctAttributes(t)
 				attrs.PublishedAt = nil
 				discontinuedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
@@ -1919,7 +1889,7 @@ func Test_repository_Update(t *testing.T) {
 				_, err = repo.Update(ctx, entity)
 
 				require.NoError(t, err)
-				assertPublication(ctx, t, drv, id, nil, &discontinuedAt)
+				assertPublication(ctx, t, testDB, id, nil, &discontinuedAt)
 			})
 		})
 
@@ -1927,11 +1897,11 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id := uuidtestkit.NewTestFromSalt(t, "update_clear_discontinued_id")
-				insertProduct(ctx, t, drv, id.String(), probeKeyword+"-UNDISC", nil, 1999, statusInStock, categoryElectronics, nil)
-				_, err := drv.Exec(ctx, "UPDATE products SET discontinued_at = $2 WHERE id = $1", id, base)
-				require.NoError(t, err)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+					ID: id, Name: probeKeyword + "-UNDISC", Price: decimal.FromInt(1999), Quantity: 10,
+					StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), DiscontinuedAt: &base,
+				})
 				attrs := distinctAttributes(t)
 				publishedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
 				attrs.PublishedAt = &publishedAt
@@ -1942,7 +1912,7 @@ func Test_repository_Update(t *testing.T) {
 				_, err = repo.Update(ctx, entity)
 
 				require.NoError(t, err)
-				assertPublication(ctx, t, drv, id, &publishedAt, nil)
+				assertPublication(ctx, t, testDB, id, &publishedAt, nil)
 			})
 		})
 
@@ -1995,9 +1965,7 @@ func Test_repository_Update(t *testing.T) {
 				stale, err := repo.FindByID(ctx, id)
 				require.NoError(t, err)
 
-				drv := driver.New(ctx, testDB)
-				_, err = drv.Exec(ctx, "UPDATE products SET lock_version = lock_version + 1 WHERE id = $1", id)
-				require.NoError(t, err)
+				setVersion(ctx, t, testDB, 2, id)
 
 				require.NoError(t, stale.Update(domainproduct.Attributes{
 					Name:     stale.Name(),
@@ -2013,7 +1981,7 @@ func Test_repository_Update(t *testing.T) {
 				_, err = repo.Update(ctx, stale)
 				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 
-				live, deleted := countProductImages(ctx, t, drv, id)
+				live, deleted := countProductImages(ctx, t, testDB, id)
 				assert.Equal(t, 1, live)
 				assert.Equal(t, 0, deleted)
 
@@ -2036,11 +2004,12 @@ func Test_repository_Update(t *testing.T) {
 
 				require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 				assert.Equal(t, 0, version)
-				var created bool
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT EXISTS (SELECT 1 FROM products WHERE id = $1) OR EXISTS (SELECT 1 FROM product_images WHERE product_id = $1)",
-					entity.ID()).Scan(&created))
-				assert.False(t, created)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				products, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_count_created")).
+					Where(q.Product.ID.Eq(entity.ID())).Count()
+				require.NoError(t, err)
+				assert.Zero(t, products)
+				assert.Empty(t, findImageRows(ctx, t, testDB, entity.ID()))
 			})
 		})
 
@@ -2075,17 +2044,16 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, conflictID, probeKeyword+"-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 
 				stale, err := repo.FindByID(ctx, mustParse(t, conflictID))
 				require.NoError(t, err)
 
 				// 読み込み後に他トランザクションが更新し、DB 側のバージョンだけが進んだ状態を再現する。
-				_, err = drv.Exec(ctx,
-					"UPDATE products SET name = $2, lock_version = lock_version + 1 WHERE id = $1",
-					mustParse(t, conflictID), probeKeyword+"-BY-OTHER",
-				)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err = q.Product.WithContext(driver.WithQueryName(ctx, "product.test_update_by_other")).
+					Where(q.Product.ID.Eq(mustParse(t, conflictID))).
+					UpdateSimple(q.Product.Name.Value(probeKeyword+"-BY-OTHER"), q.Product.LockVersion.Add(1))
 				require.NoError(t, err)
 
 				require.NoError(t, stale.Update(domainproduct.Attributes{
@@ -2120,13 +2088,13 @@ func Test_repository_Update(t *testing.T) {
 			insertProduct(
 				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
 			)
-			before := allProductsJSON(ctx, t, isolated.db)
+			before := findAllProductRows(ctx, t, isolated.db)
 
 			version, err := isolated.Update(ctx, reconstructWithVersion(t, "update_missing_id", 1))
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
 			assert.Equal(t, 0, version)
-			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
+			assert.Equal(t, before, findAllProductRows(ctx, t, isolated.db))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
@@ -2220,8 +2188,7 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, unpublishedID, probeKeyword+"-LOCK-UNPUB", nil, 1999, statusInStock, categoryElectronics, nil)
+				insertProduct(ctx, t, testDB, unpublishedID, probeKeyword+"-LOCK-UNPUB", nil, 1999, statusInStock, categoryElectronics, nil)
 
 				got, err := repo.LockByID(ctx, mustParse(t, unpublishedID))
 				require.NoError(t, err)
@@ -2238,12 +2205,11 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				id := seededProductID(ctx, t, drv)
+				id := seededProductID(ctx, t, testDB)
 
 				_, err := repo.LockByID(ctx, id)
 				require.NoError(t, err)
-				assert.Equal(t, []string{"products"}, rowLockedTables(ctx, t, drv))
+				assert.Equal(t, []string{"products"}, rowLockedTables(ctx, t, testDB))
 			})
 		})
 
@@ -2251,11 +2217,9 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, versionedID, probeKeyword+"-LOCK-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-LOCK-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 				// 初期値(1)との区別が付くよう、DB 側のバージョンだけを進めた行を用意する。
-				_, err := drv.Exec(ctx, "UPDATE products SET lock_version = 4 WHERE id = $1", mustParse(t, versionedID))
-				require.NoError(t, err)
+				setVersion(ctx, t, testDB, 4, mustParse(t, versionedID))
 
 				got, err := repo.LockByID(ctx, mustParse(t, versionedID))
 				require.NoError(t, err)
@@ -2292,9 +2256,6 @@ func Test_repository_LockByID(t *testing.T) {
 	})
 }
 
-// assertBatchProductFetchContract は、ID 集合でまとめて取得するメソッドが共通して満たす契約を検証します。
-// LockByIDs と FindByIDs は行を排他ロックするかどうかだけが異なり、返す内容の契約は同一のため、
-// 表明を 1 箇所へ集めて片方だけが緩む状態を作らないようにします。
 // lockedTables は、fetch が行をロックするときに現れるべき表の名前です。
 func assertBatchProductFetchContract(
 	t *testing.T, testDB driver.DatabaseDriver, txm testkit.TransactionRunner,
@@ -2313,10 +2274,9 @@ func assertBatchProductFetchContract(
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				// 挿入順を id 降順にし、戻り値が挿入順ではなく id 昇順であることを検証する。
-				insertProduct(ctx, t, drv, highID, probeKeyword+"-"+nameTag+"-PUB", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, drv, lowID, probeKeyword+"-"+nameTag+"-UNPUB", nil, 2999, statusInStock, categoryElectronics, nil)
+				insertProduct(ctx, t, testDB, highID, probeKeyword+"-"+nameTag+"-PUB", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, lowID, probeKeyword+"-"+nameTag+"-UNPUB", nil, 2999, statusInStock, categoryElectronics, nil)
 
 				got, err := fetch(ctx, []uuid.UUID{mustParse(t, highID), mustParse(t, lowID)})
 				require.NoError(t, err)
@@ -2333,11 +2293,9 @@ func assertBatchProductFetchContract(
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-
-				_, err := fetch(ctx, []uuid.UUID{seededProductID(ctx, t, drv)})
+				_, err := fetch(ctx, []uuid.UUID{seededProductID(ctx, t, testDB)})
 				require.NoError(t, err)
-				assert.Equal(t, lockedTables, rowLockedTables(ctx, t, drv))
+				assert.Equal(t, lockedTables, rowLockedTables(ctx, t, testDB))
 			})
 		})
 
@@ -2345,9 +2303,11 @@ func assertBatchProductFetchContract(
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				existing := idPrefix + "000000000003"
-				insertProduct(ctx, t, drv, existing, probeKeyword+"-"+nameTag+"-PARTIAL", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(
+					ctx, t, testDB, existing, probeKeyword+"-"+nameTag+"-PARTIAL", nil,
+					1999, statusInStock, categoryElectronics, ptr.To(base),
+				)
 
 				ids := []uuid.UUID{mustParse(t, existing), uuidtestkit.NewTestFromSalt(t, nameTag+"_missing")}
 				got, err := fetch(ctx, ids)
@@ -2371,16 +2331,12 @@ func assertBatchProductFetchContract(
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				subcentID := idPrefix + "0000000000aa"
 				// price=19.995（サブセント）を NUMERIC 列へ直接挿入し、価格スケールの往復を検証する。
-				_, err := drv.Exec(ctx,
-					"INSERT INTO products "+
-						"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-						"VALUES ($1,$2,$3,$4::numeric,$5,$6,$7,$8,$9)",
-					subcentID, probeKeyword+"-"+nameTag+"-SUBCENT", nil, "19.995", 10, nil, statusInStock, categoryElectronics, base,
-				)
-				require.NoError(t, err)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+					ID: mustParse(t, subcentID), Name: probeKeyword + "-" + nameTag + "-SUBCENT", Price: decimaltestkit.MustParse(t, "19.995"),
+					Quantity: 10, StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: &base,
+				})
 
 				got, err := fetch(ctx, []uuid.UUID{mustParse(t, subcentID)})
 				require.NoError(t, err)
@@ -2397,18 +2353,14 @@ func assertBatchProductFetchContract(
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				negativeID := idPrefix + "0000000000bb"
 				// NUMERIC 列は負値を格納できるが、money.Price は非負不変条件を持つ。
-				_, err := drv.Exec(ctx,
-					"INSERT INTO products "+
-						"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-						"VALUES ($1,$2,$3,$4::numeric,$5,$6,$7,$8,$9)",
-					negativeID, probeKeyword+"-"+nameTag+"-NEG", nil, "-1", 10, nil, statusInStock, categoryElectronics, base,
-				)
-				require.NoError(t, err)
+				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+					ID: mustParse(t, negativeID), Name: probeKeyword + "-" + nameTag + "-NEG", Price: decimaltestkit.MustParse(t, "-1"),
+					Quantity: 10, StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: &base,
+				})
 
-				_, err = fetch(ctx, []uuid.UUID{mustParse(t, negativeID)})
+				_, err := fetch(ctx, []uuid.UUID{mustParse(t, negativeID)})
 				require.ErrorIs(t, err, apperror.ErrInternal)
 			})
 		})
@@ -2459,8 +2411,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, adjustedID, probeKeyword+"-STOCK", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, adjustedID, probeKeyword+"-STOCK", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 
 				entity, err := repo.LockByID(ctx, mustParse(t, adjustedID))
 				require.NoError(t, err)
@@ -2483,11 +2434,10 @@ func Test_repository_UpdateStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				insertProduct(
 					ctx,
 					t,
-					drv,
+					testDB,
 					untouchedID,
 					probeKeyword+"-STOCK-KEEP",
 					ptr.To("据え置きの説明"),
@@ -2502,20 +2452,23 @@ func Test_repository_UpdateStock(t *testing.T) {
 				require.NoError(t, entity.AdjustStock(1))
 
 				// 公開中かつ廃番の行はエンティティへ復元できないので、読んだ後に、NULL にできる列をすべて埋める。
-				_, err = drv.Exec(ctx,
-					"UPDATE products SET created_at = $1, updated_at = $2, discontinued_at = $2, stock_warning_threshold = 7 WHERE id = $3",
-					testCreatedAt, testCreatedAt.Add(time.Hour), untouchedID)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err = q.Product.WithContext(driver.WithQueryName(ctx, "product.test_fill_nullable")).
+					Where(q.Product.ID.Eq(mustParse(t, untouchedID))).
+					UpdateSimple(
+						q.Product.CreatedAt.Value(testCreatedAt), q.Product.UpdatedAt.Value(testCreatedAt.Add(time.Hour)),
+						q.Product.DiscontinuedAt.Value(testCreatedAt.Add(time.Hour)), q.Product.StockWarningThreshold.Value(7),
+					)
 				require.NoError(t, err)
-				before := productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at")
+				want := takeProductRow(ctx, t, testDB, mustParse(t, untouchedID))
 
 				_, err = repo.UpdateStock(ctx, entity)
 				require.NoError(t, err)
 
-				var updatedNow bool
-				require.NoError(t, drv.QueryRow(ctx, "SELECT updated_at = NOW() FROM products WHERE id = $1", untouchedID).Scan(&updatedNow))
-				assert.True(t, updatedNow)
-
-				assert.JSONEq(t, before, productRowJSON(ctx, t, drv, untouchedID, "quantity", "lock_version", "updated_at"))
+				got := takeProductRow(ctx, t, testDB, mustParse(t, untouchedID))
+				assert.Equal(t, requireTransactionTime(ctx, t, testDB), got.UpdatedAt)
+				want.Quantity, want.LockVersion, want.UpdatedAt = got.Quantity, got.LockVersion, got.UpdatedAt
+				assert.Equal(t, want, got)
 			})
 		})
 	})
@@ -2527,18 +2480,17 @@ func Test_repository_UpdateStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProduct(ctx, t, drv, conflictID, probeKeyword+"-STOCK-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-STOCK-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
 
 				stale, err := repo.FindByID(ctx, mustParse(t, conflictID))
 				require.NoError(t, err)
 				require.NoError(t, stale.AdjustStock(3))
 
 				// 取得後に他トランザクションが更新し、DB 側のバージョンだけが進んだ状態を再現する。
-				_, err = drv.Exec(ctx,
-					"UPDATE products SET quantity = quantity + 100, lock_version = lock_version + 1 WHERE id = $1",
-					mustParse(t, conflictID),
-				)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err = q.Product.WithContext(driver.WithQueryName(ctx, "product.test_adjust_by_other")).
+					Where(q.Product.ID.Eq(mustParse(t, conflictID))).
+					UpdateSimple(q.Product.Quantity.Add(100), q.Product.LockVersion.Add(1))
 				require.NoError(t, err)
 
 				version, err := repo.UpdateStock(ctx, stale)
@@ -2561,13 +2513,13 @@ func Test_repository_UpdateStock(t *testing.T) {
 			insertProduct(
 				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
 			)
-			before := allProductsJSON(ctx, t, isolated.db)
+			before := findAllProductRows(ctx, t, isolated.db)
 
 			version, err := isolated.UpdateStock(ctx, reconstructWithVersion(t, "update_stock_missing_id", 1))
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
 			assert.Equal(t, 0, version)
-			assert.Equal(t, before, allProductsJSON(ctx, t, isolated.db))
+			assert.Equal(t, before, findAllProductRows(ctx, t, isolated.db))
 		})
 
 		t.Run("DB のエラーは、競合ではなく、内部エラーとして返す", func(t *testing.T) {
@@ -2637,16 +2589,14 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 
 	t.Cleanup(func() {
 		_ = txm.Do(context.Background(), func(ctx context.Context) error {
-			_, err := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM products WHERE id = $1", productID)
-			return err
+			return deleteProduct(ctx, testDB, productID)
 		})
 	})
 
 	// 両 tx から見える commit 済みの在庫 10・バージョン 1 の行を用意する。
 	require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
-		_, err := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM products WHERE id = $1", productID)
-		require.NoError(t, err)
-		insertProduct(ctx, t, driver.New(ctx, testDB), productID.String(), "STOCKCONCURRENT592",
+		require.NoError(t, deleteProduct(ctx, testDB, productID))
+		insertProduct(ctx, t, testDB, productID.String(), "STOCKCONCURRENT592",
 			nil, 1999, statusInStock, categoryElectronics, nil)
 		return nil
 	}))
@@ -2683,7 +2633,7 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	}
 
 	timeoutErr := txm.Do(context.Background(), func(ctx context.Context) error {
-		if _, err := driver.New(ctx, testDB).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
+		if err := testkit.SetLocal(ctx, testDB, testkit.LocalSetting{Name: "lock_timeout", Value: "50ms"}); err != nil {
 			return err
 		}
 		_, err := repo.LockByID(ctx, productID)
@@ -2725,6 +2675,7 @@ func Test_repository_Count(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
+	price := decimal.FromInt(100)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -2733,15 +2684,22 @@ func Test_repository_Count(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				before, err := repo.Count(ctx)
 				require.NoError(t, err)
 
-				publishedAt := time.Now()
-				insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000001", "集計対象の公開商品",
-					nil, 100, statusInStock, categoryElectronics, &publishedAt)
-				insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000002", "集計対象の非公開商品",
-					nil, 100, statusInStock, categoryElectronics, nil)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_products")).
+					Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
+					Create(
+						&model.Product{
+							ID: mustParse(t, "e1000000-0000-4000-8000-000000000001"), Name: "集計対象の公開商品", Price: price,
+							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: ptr.To(time.Now()),
+						},
+						&model.Product{
+							ID: mustParse(t, "e1000000-0000-4000-8000-000000000002"), Name: "集計対象の非公開商品", Price: price,
+							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+						},
+					))
 
 				after, err := repo.Count(ctx)
 				require.NoError(t, err)
@@ -2755,8 +2713,8 @@ func Test_repository_Count(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTxE(func(ctx context.Context) error {
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE products CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "products"); err != nil {
+					return err
 				}
 
 				got, err := repo.Count(ctx)
@@ -2784,31 +2742,24 @@ func Test_repository_Count(t *testing.T) {
 	})
 }
 
-// insertStockProduct は、在庫数・在庫警告閾値・公開日時を明示した商品を挿入するヘルパーです。
 func insertStockProduct(
-	ctx context.Context, t *testing.T, db driver.DBTX,
-	id, name string, quantity int, threshold *int, publishedAt *time.Time,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
+	id, name string, quantity int32, threshold *int32, publishedAt *time.Time,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,NULL,$3,$4,$5,$6,$7,$8)",
-		id, name, 1000, quantity, threshold, statusInStock, categoryElectronics, publishedAt,
-	)
-	require.NoError(t, err)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: mustParse(t, id), Name: name, Price: decimal.FromInt(1000), Quantity: quantity, StockWarningThreshold: threshold,
+		StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: publishedAt,
+	})
 }
 
 // insertNegativePriceLowStockProduct は、在庫僅少の条件を満たしつつ価格が負数の行を挿入するヘルパーです。
-func insertNegativePriceLowStockProduct(ctx context.Context, t *testing.T, db driver.DBTX, id string) {
+func insertNegativePriceLowStockProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,NULL,$3,$4,$5,$6,$7,NULL)",
-		id, "在庫僅少-価格不正", -1, 0, 100, statusInStock, categoryElectronics,
-	)
-	require.NoError(t, err)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: mustParse(t, id), Name: "在庫僅少-価格不正", Price: decimal.FromInt(-1), StockWarningThreshold: ptr.To(int32(100)),
+		StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+	})
 }
 
 func Test_repository_FindAllLowStock(t *testing.T) {
@@ -2833,15 +2784,15 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 
 	publishedAt := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	insertProbeSet := func(ctx context.Context, t *testing.T, drv driver.DBTX) {
+	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertStockProduct(ctx, t, drv, below, "在庫僅少-閾値未満", 50, ptr.To(100), &publishedAt)
-		insertStockProduct(ctx, t, drv, unpublished, "在庫僅少-未公開", 55, ptr.To(100), nil)
-		insertStockProduct(ctx, t, drv, tieLow, "在庫僅少-同数A", 60, ptr.To(100), &publishedAt)
-		insertStockProduct(ctx, t, drv, tieHigh, "在庫僅少-同数B", 60, ptr.To(100), &publishedAt)
-		insertStockProduct(ctx, t, drv, equal, "在庫僅少-閾値ちょうど", 100, ptr.To(100), &publishedAt)
-		insertStockProduct(ctx, t, drv, above, "在庫十分-閾値超過", 101, ptr.To(100), &publishedAt)
-		insertStockProduct(ctx, t, drv, noThreshold, "閾値未設定-在庫ゼロ", 0, nil, &publishedAt)
+		insertStockProduct(ctx, t, db, below, "在庫僅少-閾値未満", 50, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, unpublished, "在庫僅少-未公開", 55, ptr.To(int32(100)), nil)
+		insertStockProduct(ctx, t, db, tieLow, "在庫僅少-同数A", 60, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, tieHigh, "在庫僅少-同数B", 60, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, equal, "在庫僅少-閾値ちょうど", 100, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, above, "在庫十分-閾値超過", 101, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, noThreshold, "閾値未設定-在庫ゼロ", 0, nil, &publishedAt)
 	}
 
 	// probeIDs は、取得結果から probe 行だけを挿入順ではなく取得順で抜き出します。
@@ -2879,8 +2830,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				actual, err := repo.FindAllLowStock(ctx, probeLimit)
 				require.NoError(t, err)
@@ -2899,8 +2849,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				actual, err := repo.FindAllLowStock(ctx, probeLimit)
 				require.NoError(t, err)
@@ -2915,8 +2864,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				actual, err := repo.FindAllLowStock(ctx, probeLimit)
 				require.NoError(t, err)
@@ -2935,7 +2883,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProbeSet(ctx, t, driver.New(ctx, testDB))
+				insertProbeSet(ctx, t, testDB)
 
 				actual, err := repo.FindAllLowStock(ctx, 0)
 				require.NoError(t, err)
@@ -2947,8 +2895,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				actual, err := repo.FindAllLowStock(ctx, 3)
 				require.NoError(t, err)
@@ -2980,7 +2927,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 				assert.Nil(t, got)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 
-				_, err = driver.New(ctx, testDB).Exec(ctx, "SELECT 1")
+				_, err = testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
 			})
 		})
@@ -2989,8 +2936,7 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertNegativePriceLowStockProduct(ctx, t, drv, "ffffffff-0000-4000-8000-0000000000e1")
+				insertNegativePriceLowStockProduct(ctx, t, testDB, "ffffffff-0000-4000-8000-0000000000e1")
 
 				actual, err := repo.FindAllLowStock(ctx, probeLimit)
 				assert.Nil(t, actual)
@@ -3050,12 +2996,12 @@ func Test_repository_FindAllList(t *testing.T) {
 	oldest := "eeeeeeee-1111-4000-8000-000000000004" // base-2h
 	allKeyword := "findalllist-probe"
 
-	insertProbeSet := func(ctx context.Context, t *testing.T, drv driver.DBTX) {
+	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertProductAt(ctx, t, drv, tieHigh, allKeyword+"-A", ptr.To(base), base)
-		insertProductAt(ctx, t, drv, tieLow, allKeyword+"-B", nil, base)
-		insertProductAt(ctx, t, drv, mid, allKeyword+"-C", nil, base.Add(-time.Hour))
-		insertProductAt(ctx, t, drv, oldest, allKeyword+"-D", ptr.To(base), base.Add(-2*time.Hour))
+		insertProductAt(ctx, t, db, tieHigh, allKeyword+"-A", ptr.To(base), base)
+		insertProductAt(ctx, t, db, tieLow, allKeyword+"-B", nil, base)
+		insertProductAt(ctx, t, db, mid, allKeyword+"-C", nil, base.Add(-time.Hour))
+		insertProductAt(ctx, t, db, oldest, allKeyword+"-D", ptr.To(base), base.Add(-2*time.Hour))
 	}
 
 	probeFilter := func(t *testing.T) domainproduct.SearchFilter {
@@ -3078,8 +3024,7 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				// 先頭ページ(limit=2): 登録日時降順・id降順で tieHigh, tieLow。
 				firstPage, err := repo.FindAllList(ctx, domainproduct.AllListParams{
@@ -3115,8 +3060,7 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				asc, err := repo.FindAllList(ctx, domainproduct.AllListParams{
 					SearchFilter: probeFilter(t),
@@ -3136,8 +3080,7 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProbeSet(ctx, t, drv)
+				insertProbeSet(ctx, t, testDB)
 
 				filter := probeFilter(t)
 				filter.Keyword = ptr.To(allKeyword + "-C")
@@ -3160,7 +3103,7 @@ func Test_repository_FindAllList(t *testing.T) {
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
 				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
+				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.AllListParams{
 					Keyword:   ptr.To(probeKeyword),
@@ -3188,7 +3131,7 @@ func Test_repository_FindAllList(t *testing.T) {
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
 				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), middle, low, high)
+				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.AllListParams{
 					Keyword:   ptr.To(probeKeyword),
@@ -3212,7 +3155,7 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), newSearchProbe(probeIDs[0], probeKeyword))
+				insertSearchProbes(ctx, t, testDB, newSearchProbe(probeIDs[0], probeKeyword))
 
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{Limit: 0})
 				require.NoError(t, err)
@@ -3225,22 +3168,21 @@ func Test_repository_FindAllList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
 				discontinuedAt := searchBase.Add(time.Hour)
 				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
 				second.publishedAt, second.discontinuedAt = nil, &discontinuedAt
-				insertSearchProbes(ctx, t, drv, first, second)
-				insertProbeImages(ctx, t, drv, first, second)
+				insertSearchProbes(ctx, t, testDB, first, second)
+				insertProbeImages(ctx, t, testDB, first, second)
 
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{
 					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
-				assertOwnMastersAndImage(ctx, t, drv, first, actual[0])
-				assertOwnMastersAndImage(ctx, t, drv, second, actual[1])
+				assertOwnMastersAndImage(ctx, t, testDB, first, actual[0])
+				assertOwnMastersAndImage(ctx, t, testDB, second, actual[1])
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
 				assert.Nil(t, actual[0].DiscontinuedAt())
@@ -3263,7 +3205,7 @@ func Test_repository_FindAllList(t *testing.T) {
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
 				draft := newSearchProbe(probeIDs[4], probeKeyword+"-5")
 				draft.publishedAt = nil
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live, draft)
+				insertSearchProbes(ctx, t, testDB, hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
 					Keyword:       ptr.To(probeKeyword),
@@ -3324,10 +3266,9 @@ func Test_repository_CountAll(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProductAt(ctx, t, drv, "eeeeeeee-2222-4000-8000-000000000001",
+				insertProductAt(ctx, t, testDB, "eeeeeeee-2222-4000-8000-000000000001",
 					countKeyword+"-A", ptr.To(base), base)
-				insertProductAt(ctx, t, drv, "eeeeeeee-2222-4000-8000-000000000002",
+				insertProductAt(ctx, t, testDB, "eeeeeeee-2222-4000-8000-000000000002",
 					countKeyword+"-B", nil, base)
 
 				price := mustPriceFilter(t)
@@ -3370,7 +3311,7 @@ func Test_repository_CountAll(t *testing.T) {
 				firstStatus, secondStatus := newSearchProbe(probeIDs[2], probeKeyword+"-3"), newSearchProbe(probeIDs[3], probeKeyword+"-4")
 				otherCategory.categoryID = categoryBooks
 				firstStatus.statusID, secondStatus.statusID = statusOutOfStock, statusOutOfStock
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, firstStatus, secondStatus)
+				insertSearchProbes(ctx, t, testDB, hit, otherCategory, firstStatus, secondStatus)
 
 				byCategory, err := repo.CountAll(ctx, domainproduct.SearchFilter{
 					Keyword: ptr.To(probeKeyword), CategoryCodes: []int16{categoryCodeBooks},
@@ -3397,7 +3338,7 @@ func Test_repository_CountAll(t *testing.T) {
 				otherCategory.categoryID, otherStatus.statusID = categoryBooks, statusOutOfStock
 				draft := newSearchProbe(probeIDs[4], probeKeyword+"-5")
 				draft.publishedAt = nil
-				insertSearchProbes(ctx, t, driver.New(ctx, testDB), hit, otherCategory, otherStatus, live, draft)
+				insertSearchProbes(ctx, t, testDB, hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
 					Keyword:       ptr.To(probeKeyword),
@@ -3415,7 +3356,7 @@ func Test_repository_CountAll(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				assertCountJoins(ctx, t, driver.New(ctx, testDB), repo.CountAll)
+				assertCountJoins(ctx, t, testDB, repo.CountAll)
 			})
 		})
 	})

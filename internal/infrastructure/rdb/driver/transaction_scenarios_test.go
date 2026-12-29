@@ -74,19 +74,36 @@ type borrow func(ctx context.Context) (*sql.Conn, error)
 
 type openDB func(edits ...func(*config.Loader)) driver.DatabaseDriver
 
-// lockingSide は、最初の試行だけ、相手が自分の行をロックしたという通知を待ってから、相手の行をロックします。
+// lockingSide は、最初の試行では、相手が自分の行をロックしたという通知を待ってから、相手の行をロックします。
+// やり直しでは、相手が両方の行をロックしたという通知を待ってから始めます。待たないと、取り消しで空いた行を
+// 相手より先にロックし直し、もう一度デッドロックになることがあります。
 type lockingSide struct {
 	own, peer, written string
 	locked             chan struct{}
 	peerLocked         <-chan struct{}
+	lockedBoth         chan struct{}
+	peerLockedBoth     <-chan struct{}
 	attempts           atomic.Int32
 	deadlocks          atomic.Int32
 }
+
+// interruptingArg は、文の引数に変換されるときに interrupt を実行します。
+type interruptingArg struct{ interrupt func() }
+
+// failingArg は、文の引数に変換できない値です。
+type failingArg struct{}
 
 type backendTx struct {
 	PID int32
 	XID string
 }
+
+func (a interruptingArg) Value() (sqldriver.Value, error) {
+	a.interrupt()
+	return "", nil
+}
+
+func (failingArg) Value() (sqldriver.Value, error) { return nil, errScenario }
 
 func newTxScenario(t *testing.T, open openDB, edits ...func(*config.Loader)) *txScenario {
 	t.Helper()
@@ -379,6 +396,11 @@ func requirePolled(t *testing.T, check func(ctx context.Context) (bool, error)) 
 
 func (l *lockingSide) run(ctx context.Context, s *txScenario) error {
 	first := l.attempts.Add(1) == 1
+	if !first {
+		if err := await(ctx, l.peerLockedBoth); err != nil {
+			return err
+		}
+	}
 	if err := s.exec(ctx, insertOutboxSQL, l.written); err != nil {
 		return err
 	}
@@ -394,6 +416,9 @@ func (l *lockingSide) run(ctx context.Context, s *txScenario) error {
 	err := s.lockKey(ctx, l.peer)
 	if sqlState(err) == "40P01" {
 		l.deadlocks.Add(1)
+	}
+	if err == nil {
+		close(l.lockedBoth)
 	}
 	return err
 }
@@ -597,8 +622,13 @@ func deadlockVictimRetries(t *testing.T) {
 	}))
 	before := s.relay.Counts()
 	aLocked, bLocked := make(chan struct{}), make(chan struct{})
-	left := &lockingSide{own: "a", peer: "b", written: "left", locked: aLocked, peerLocked: bLocked}
-	right := &lockingSide{own: "b", peer: "a", written: "right", locked: bLocked, peerLocked: aLocked}
+	leftBoth, rightBoth := make(chan struct{}), make(chan struct{})
+	left := &lockingSide{
+		own: "a", peer: "b", written: "left", locked: aLocked, peerLocked: bLocked, lockedBoth: leftBoth, peerLockedBoth: rightBoth,
+	}
+	right := &lockingSide{
+		own: "b", peer: "a", written: "right", locked: bLocked, peerLocked: aLocked, lockedBoth: rightBoth, peerLockedBoth: leftBoth,
+	}
 	run := func(side *lockingSide) <-chan error {
 		return s.start(func() error {
 			err := m.Do(ctx, func(ctx context.Context) error { return side.run(ctx, s) })
@@ -811,23 +841,141 @@ func swallowedFailure(t *testing.T) {
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
-	var swallowed error
+	var swallowed, next error
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
 		attempts++
 		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
 			return err
 		}
 		swallowed = s.raise(ctx, "23505")
+		next = s.exec(ctx, "SELECT 1")
 		return nil
 	})
 
 	assert.Equal(t, "23505", sqlState(swallowed))
+	assert.Equal(t, "25P02", sqlState(next))
 	require.ErrorIs(t, err, pgx.ErrTxCommitRollback)
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, 1, attempts)
 	assert.Zero(t, slept.Load())
 	assert.Equal(t, 1, s.relay.Counts().Commit)
 	assert.Zero(t, s.outboxRows(t, "a"))
+}
+
+func recoveredPanicCommits(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	ctx, _ := scenarioContext(t)
+
+	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
+			return err
+		}
+		assert.PanicsWithValue(t, "boom", func() {
+			_ = s.exec(ctx, "SELECT ?::text", interruptingArg{func() { panic("boom") }})
+		})
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, s.relay.Counts().Commit)
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
+func continuesAfterConversionError(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	ctx, _ := scenarioContext(t)
+
+	var (
+		rejected, converted error
+		text                string
+		before, after       backendTx
+	)
+	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		var err error
+		if before, err = s.identify(ctx); err != nil {
+			return err
+		}
+		rejected = s.exec(ctx, "SELECT ?::text", failingArg{})
+		var n int
+		converted = driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&n).Error
+		if err := driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&text).Error; err != nil {
+			return err
+		}
+		if after, err = s.identify(ctx); err != nil {
+			return err
+		}
+		return s.exec(ctx, insertOutboxSQL, "a")
+	})
+
+	require.ErrorIs(t, rejected, errScenario)
+	require.Error(t, converted)
+	require.NotErrorIs(t, converted, errScenario)
+	assert.Empty(t, sqlState(converted))
+	require.NoError(t, err)
+	assert.Equal(t, "x", text)
+	assert.Equal(t, before, after)
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
+// requireRolledBackAfterInterrupt は、行を書いた後の文の引数の変換を interrupt で抜けると、その行が残らず、
+// 1 本しかない接続で次の tx が動くことを確かめます。want は、Do から出てくる panic の値です。
+func requireRolledBackAfterInterrupt(t *testing.T, interrupt func(), want any) {
+	t.Helper()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"), singleConnection)
+	ctx, _ := scenarioContext(t)
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
+
+	var (
+		written     error
+		interrupted bool
+		recovered   any
+	)
+	_ = s.finish(t, s.start(func() error {
+		defer func() { recovered = recover() }()
+		return m.Do(ctx, func(ctx context.Context) error {
+			written = s.exec(ctx, insertOutboxSQL, "a")
+			return s.exec(ctx, "SELECT ?::text", interruptingArg{func() {
+				interrupted = true
+				interrupt()
+			}})
+		})
+	}))
+
+	require.NoError(t, written)
+	require.True(t, interrupted)
+	assert.Equal(t, want, recovered)
+	assert.Zero(t, s.relay.Counts().Commit)
+	assert.Equal(t, 1, s.relay.Counts().Rollback)
+	assert.Zero(t, s.outboxRows(t, "a"))
+	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
+}
+
+// requireFailedWhileReading は、2 行目を作る式 second が失敗すると、受け取れた行だけで成功にせず、SQLSTATE が code のエラーを返し、
+// 1 本しかない接続で次の tx が動くことを確かめます。
+func requireFailedWhileReading(t *testing.T, second, code string) {
+	t.Helper()
+
+	s := newTxScenario(t, onSharedSchema(t), singleConnection)
+	ctx, _ := scenarioContext(t)
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
+
+	// 1 行目を大きくして、失敗する前にサーバーから送らせる。
+	var rows []struct{ G int }
+	err := s.do(ctx, t, m, func(ctx context.Context) error {
+		return driver.Gorm(ctx, s.db).Raw(`SELECT g, repeat('x', 100000) AS filler,
+			CASE WHEN g = 2 THEN ` + second + ` END AS failed
+			FROM generate_series(1, 3) AS g`).Scan(&rows).Error
+	})
+
+	assert.Equal(t, code, sqlState(err))
+	assert.NotEmpty(t, rows)
+	assert.Zero(t, s.relay.Counts().Commit)
+	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
 }
 
 func requireNotCommittedAfterRequestEnd(t *testing.T, cause, want error) {

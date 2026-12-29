@@ -2,10 +2,13 @@ package inquiry
 
 import (
 	"context"
+	"math"
+	"slices"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -13,13 +16,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen/field"
 )
 
 func withdrawUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
-	tag, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = $1", id)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	result, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_withdraw_user")).
+		Where(q.User.ID.Eq(id)).
+		UpdateSimple(q.User.DeletedAt.SetCol(field.NewTime("", "").Now()))
 	require.NoError(t, err)
-	require.Equal(t, int64(1), tag.RowsAffected())
+	require.Equal(t, int64(1), result.RowsAffected)
 }
 
 func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
@@ -110,16 +117,58 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			})
 		})
 
-		t.Run("対象が空なら空を返す", func(t *testing.T) {
+		t.Run("対象がnilなら、nilでない空を返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				createInquiry(ctx, t, repo, testDB, 0)
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
 
 				got, err := repo.FindUserIDsWithInquiries(ctx, nil)
 				require.NoError(t, err)
 
-				assert.Empty(t, got)
+				assert.Equal(t, []uuid.UUID{}, got)
+			})
+		})
+
+		t.Run("対象が空なら、nilでない空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{}, got)
+			})
+		})
+
+		t.Run("1つの文で読む", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
+
+			_, err := observedRepo.FindUserIDsWithInquiries(t.Context(), []uuid.UUID{mustNewUUID(t)})
+			require.NoError(t, err)
+
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "inquiry.find_user_ids_with_inquiries", Status: "success"}}, queries)
+		})
+
+		t.Run("対象が、1つの文で送れる引数の数より多くても読める", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				ids := slices.Repeat([]uuid.UUID{mustNewUUID(t)}, math.MaxUint16)
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, append(ids, i.UserID()))
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{i.UserID()}, got)
 			})
 		})
 	})

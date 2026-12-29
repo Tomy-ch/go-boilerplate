@@ -220,21 +220,6 @@ func (r *repository) ListMessages(
 	return messages, nil
 }
 
-// FindUserIDsWithInquiries は、候補のうち問い合わせを開始したか、メッセージを送ったユーザーの ID を返します。
-func (r *repository) FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
-	ctx, endSpan := r.tracer.Start(ctx)
-	defer endSpan()
-
-	ids := []uuid.UUID{}
-	err := driver.Gorm(driver.WithQueryName(ctx, "inquiry.find_user_ids_with_inquiries"), r.db).
-		Raw(findUserIDsWithInquiriesSQL, userIDs).
-		Scan(&ids).Error
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return ids, nil
-}
-
 // checkLimit は、負の件数と int32 に収まらない件数を断ります。GORM は、負の件数では LIMIT を書かずに全件を返します。
 func checkLimit(ctx context.Context, limit int) error {
 	if _, err := safecast.IntToInt32(limit); err != nil {

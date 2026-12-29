@@ -34,6 +34,8 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+const selectOneSQL = "SELECT 1"
+
 func TestDatabaseModule_Composes(t *testing.T) {
 	t.Parallel()
 
@@ -184,8 +186,7 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			done <- txm.Do(context.Background(), func(ctx context.Context) error {
 				close(holding)
 				<-gate
-				_, err := driver.New(ctx, db).Exec(ctx, "SELECT 1")
-				return err
+				return driver.Gorm(driver.WithQueryName(ctx, "test.select_one"), db).Exec(selectOneSQL).Error
 			})
 		}()
 		select {

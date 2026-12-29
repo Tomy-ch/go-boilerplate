@@ -1,6 +1,0 @@
-- name: purchase.create
-  sql: createPurchaseSQL
-  function: repository.Create
-  owner: purchase
-  purpose: 状態の ID を、業務のコードから同じ文の中で引いて入れる。DAO は値の位置に副問い合わせを書けない
-  test: Test_repository_Create

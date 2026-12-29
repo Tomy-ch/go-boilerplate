@@ -160,7 +160,7 @@ func beginSchemaChange(ctx context.Context, db driver.DatabaseDriver) (pgx.Tx, e
 	if err != nil {
 		return nil, err
 	}
-	if err := lockSuiteSerialization(ctx, tx); err != nil {
+	if err := lockSuiteSerialization(ctx, execOf(tx)); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return nil, err
 	}

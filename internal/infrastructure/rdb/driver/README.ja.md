@@ -1,6 +1,6 @@
 # driver
 
-概要: **RDB（PostgreSQL / pgx）接続のための基盤ドライバレイヤー。接続管理・トランザクション境界・sqlc 実行アダプタを提供します。**
+概要: **RDB（PostgreSQL / pgx）接続のための基盤ドライバレイヤー。接続管理・トランザクション境界・トランザクションに従う `*gorm.DB` を提供します。**
 
 このパッケージは **Infrastructure 層の最下位に位置する DB アクセス基盤**です。
 
@@ -21,19 +21,11 @@ Driver は **RDB 接続の最下層アダプタ**です。
 
 - `pgxpool.Pool` をラップした **DatabaseDriver 抽象化**
 - **トランザクション管理 (`tx.Manager`)**
-- **pgx ベースの DBTX インターフェース提供（sqlc 互換）**
+- **context のトランザクションに従う `*gorm.DB` の提供（`Gorm`）**
 - **接続プール設定**
 - **DB 起動時の疎通確認 (fail fast)**
 
-これにより Repository 層は
-
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["トランザクション（Bridge 経由）"]
-```
-
-のどちらでも同じクエリコードを実行できます。
+これにより Repository 層は、トランザクションの中でも外でも同じクエリコードを実行できます。
 
 ## DB 初期化
 
@@ -104,7 +96,8 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 
 ## DBTX
 
-`DBTX` は **sqlc が要求する最小インターフェース**です。
+`DBTX` は、pgx で SQL を実行するための最小のインターフェースです。`DatabaseDriver` は pool の上でこれを実装するので、その文が `ctx` の
+トランザクションに入ることはありません。DAO は、代わりに `Gorm(ctx, db)` を使います。
 
 ```go
  type DBTX interface {
@@ -114,43 +107,15 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
  }
 ```
 
-このインターフェースにより sqlc は
-
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["トランザクション（Bridge 経由）"]
-```
-
-のどちらでも同じクエリコードを実行できます。
-
-## トランザクション透過レイヤ
-
-`connection.go` の `New()` は **トランザクション透過アダプタ**です。
-
-```go
-func New(ctx context.Context, db DatabaseDriver) DBTX
-```
-
-挙動:
-
-```mermaid
-flowchart TB
-    HasTx["context に Bridge がある"] --> ReturnBridge["Bridge を返す（移行の間だけ）"]
-    NoTx["Bridge がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
-```
-
-これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
-
 ## GORM
 
-`gorm.go` の `Gorm()` は、sqlc にとっての `New()` に当たります。GORM の DAO に、`ctx` のトランザクションに従う接続を渡します。
+`gorm.go` の `Gorm()` は、DAO に、`ctx` のトランザクションに従う接続を渡します。
 
 ```go
 func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 ```
 
-- `tx.Manager.Do` の中では、いまの試行の `*sql.Tx` で文を実行します。橋渡しを使う sqlc の DAO と、同じ接続・同じトランザクションです。
+- `tx.Manager.Do` の中では、いまの試行の `*sql.Tx` で文を実行します。どの文も、同じ接続・同じトランザクションです。
   外では、文ごとに pool の接続を借り、文が終わると返します。
 - トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。`ctx` も終わっていれば、`ctx` のエラーになります。pool の別の接続で実行し直すことはありません。
 - DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
@@ -175,35 +140,19 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
   付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。
 
-## Bridge（移行の間だけ）
-
-`Bridge` は、`*sql.Conn` で開いたトランザクションの中で、sqlc が生成した DAO を動かすための橋渡しです。GORM の DAO と同じ接続・同じ
-トランザクションになります。DAO を GORM へ移している間だけのもので、sqlc の DAO が無くなったら消します。新しいものをこの上に作らないで
-ください。トランザクションマネージャが、試行ごとに 1 つ作ります。
+### ロックを待つ時間の上限
 
 ```go
-b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
-err := func() error {
-    defer b.End() // waits for running calls, as COMMIT and ROLLBACK do
-    return fn(driver.WithBridge(ctx, b))
-}()
-// COMMIT / ROLLBACK
+func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error
+func ResetLocalLockTimeout(db *gorm.DB) error
 ```
 
-- トランザクションが終わっているとき、接続を返した後、同じ接続に開いたままの行があるときは、SQL を送らずにエラーを返します。pool の
-  別の接続で実行し直すことはありません。
-- 橋渡しは 1 つのトランザクションに 1 つだけ作り、goroutine の間でも同じものを使います。呼び出しは 1 つずつ実行し、`End` は実行中の
-  呼び出しを待ちます。順番を待っている呼び出しは断ります。`COMMIT` と `ROLLBACK` も同じ文の終わりを待ちます。
-  `fn` が戻ったときに実行中の文があれば、その文が終わるまでトランザクションは開いたままです。待たないと、`fn` が戻った後に終わる書き込みが、確定に入ることがあります。
-- `Query` と `QueryRow` は、全部の行を読んでから返します。結果は全部メモリに載ります。
-- 結果が 0 行だった `*sql.Rows` は、開いていても「開いたままの行」に数えません。`Columns()` を読む前に別の文を実行すると、`Columns()` は後の
-  文の列を返します。pgx が列の説明の置き場を使い回すためで、橋渡しを使わない `*sql.Tx` だけでも起きます。先に行を閉じるか、列を
-  読んでください。
-- `Rows.Conn()` は nil を返します。
-- 行の変換は、文が終わった後に行います。そのため、変換のエラーは、SQL の trace にもクエリのメトリクスにも
-  残らず、pgx の文と列の説明のキャッシュも無効にしません。
-- **文を実行している間、橋渡しは自分のロックと接続のロックを持っています。** 引数の `driver.Valuer` やクエリトレーサーから、同じトランザクションを使うか
-  `End` を呼ぶと、待ち続けて戻りません。
+- `SetLocalLockTimeout` は、文がロックを待つ時間の上限を、トランザクションが終わるまで変えます。`ResetLocalLockTimeout` は、それより前に、
+  接続を開いたときの値へ戻します。`DB_LOCK_TIMEOUT` の値で、0 ならサーバーの既定値です。
+- `Gorm` の結果を渡します。トランザクションの外では設定が効かないので、どちらも文を送らずにエラーを返します。
+- `d` は 1 から 2147483647 までの整数のミリ秒です。0 は、PostgreSQL では上限なしの意味になるので断ります。
+- `SET` は引数を受け取れないので、数は `set_config` の引数で送ります。3 番目の引数の `true` は、`SET LOCAL` と同じ意味です。
+  接続の設定を変える文はこのパッケージにだけ置き、設定の名前を受け取る関数ではなく、設定ごとの関数を足してください。
 
 ## トランザクション管理
 
@@ -227,6 +176,9 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 - トランザクションは `*sql.Tx` です。試行ごとに借りた 1 本の接続で開き、試行の終わりに接続を返します。
 - 1 つのトランザクションは、同時に 1 つの goroutine からだけ使ってください。次の文の前に行を閉じ、`fn` が戻る前にすべての文を
   終えてください。
+- `fn` の中で panic を回収しないでください。panic が `fn` の外へ出れば、`Do` はロールバックします。`fn` が回収して nil を返すと、`Do` は
+  `COMMIT` を送るので、panic の前の書き込みが確定することがあります。問い合わせが行を返す前に panic したときは、`COMMIT` も `ROLLBACK` も
+  待ち続けます（「GORM」を参照）。
 
 これにより **ネストトランザクションを安全に扱うことができます。**
 
@@ -296,15 +248,15 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 トランザクションは`context.Context`に格納されます。そのため`ctx`を必ず下位レイヤに伝搬してください。
 
-### Repository は driver.New() を使用する
+### Repository は driver.Gorm() を使用する
 
 Repository 層では
 
 ```go
-driver.New(ctx, db)
+driver.Gorm(ctx, db)
 ```
 
-を利用して `DBTX` を取得します。GORM を使う DAO は、代わりに `driver.Gorm(ctx, db)` を呼びます。
+を使用します。
 
 これにより`Tx`と`DB`を透過的に切り替えることができます。
 

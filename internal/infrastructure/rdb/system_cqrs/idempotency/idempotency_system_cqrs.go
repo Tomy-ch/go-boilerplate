@@ -19,21 +19,7 @@ import (
 )
 
 // claimLockTimeout は、claim 時に並行リクエストを待つロックタイムアウト上限です。
-const claimLockTimeout = "3s"
-
-const (
-	setClaimLockTimeoutSQL   = "SET LOCAL lock_timeout = '" + claimLockTimeout + "'"
-	resetClaimLockTimeoutSQL = "SET LOCAL lock_timeout TO DEFAULT"
-
-	deleteExpiredSQL = `DELETE FROM idempotency_keys
-WHERE id IN (
-        SELECT ik.id
-        FROM idempotency_keys AS ik
-        WHERE ik.expires_at < $1
-        ORDER BY ik.expires_at
-        LIMIT $2
-    )`
-)
+const claimLockTimeout = 3 * time.Second
 
 type store struct {
 	db     driver.DatabaseDriver
@@ -59,7 +45,7 @@ func (s *store) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	err := driver.Gorm(driver.WithQueryName(ctx, "SetClaimLockTimeout"), s.db).Exec(setClaimLockTimeoutSQL).Error
+	err := driver.SetLocalLockTimeout(driver.Gorm(driver.WithQueryName(ctx, "SetClaimLockTimeout"), s.db), claimLockTimeout)
 	if err != nil {
 		return false, pgerror.NormalizeError(err)
 	}
@@ -89,7 +75,7 @@ func (s *store) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool
 	}
 
 	// claim が失敗したときは戻さず、呼び出し側の rollback に任せる（PostgreSQL が拒んだ tx は後続の文を受け付けない）。
-	err = driver.Gorm(driver.WithQueryName(ctx, "ResetClaimLockTimeout"), s.db).Exec(resetClaimLockTimeoutSQL).Error
+	err = driver.ResetLocalLockTimeout(driver.Gorm(driver.WithQueryName(ctx, "ResetClaimLockTimeout"), s.db))
 	if err != nil {
 		return false, pgerror.NormalizeError(err)
 	}
@@ -164,9 +150,32 @@ func (s *store) DeleteExpired(ctx context.Context, cutoff time.Time, limit int32
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	res := driver.Gorm(driver.WithQueryName(ctx, "DeleteExpiredIdempotencyKeys"), s.db).Exec(deleteExpiredSQL, cutoff, limit)
-	if res.Error != nil {
-		return 0, pgerror.NormalizeError(res.Error)
+	if err := checkLimit(ctx, limit); err != nil {
+		return 0, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, s.db))
+	k := q.IdempotencyKey.As("ik")
+	res, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "DeleteExpiredIdempotencyKeys")).
+		Where(q.IdempotencyKey.Columns(q.IdempotencyKey.ID).In(k.WithContext(ctx).
+			Select(k.ID).
+			Where(k.ExpiresAt.Lt(cutoff)).
+			Order(k.ExpiresAt).
+			Limit(int(limit)))).
+		Delete()
+	if err != nil {
+		return 0, pgerror.NormalizeError(err)
 	}
 	return res.RowsAffected, nil
+}
+
+// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かないため、期限切れの行をすべて消します。
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }

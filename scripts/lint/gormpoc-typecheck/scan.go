@@ -25,6 +25,8 @@ type selected struct {
 	col   *column
 	name  string
 	named bool
+	// result は、件数か合計を受け取る型です。列のままなら nil です。
+	result types.Type
 }
 
 // selects は、Select の項目を読みます。別の名前を付けた列と、表の全部の列も許します。
@@ -43,14 +45,17 @@ func (c *checker) selects(e ast.Expr) {
 		}
 		return
 	}
-	col := c.wantColumn(s.X)
+	col, result := c.aggregate(s.X)
+	if result == nil {
+		col = c.wantColumn(s.X)
+	}
 	name, _ := c.text(call.Args[0])
 	if !isPlainName(name) {
 		c.report(call.Args[0].Pos(), ruleScan, "列の別の名前が、英字・数字・_ の 63 文字までの固定の文字列でない")
 		return
 	}
 	if col != nil {
-		c.op.selected = append(c.op.selected, selected{at: e, table: col.table, col: col, name: name, named: true})
+		c.op.selected = append(c.op.selected, selected{at: e, table: col.table, col: col, name: name, named: true, result: result})
 	}
 }
 
@@ -70,6 +75,9 @@ func (c *checker) scan(dest ast.Expr) {
 	if !slices.Contains(c.op.steps, "Select") && !slices.Contains(c.op.steps, distinctMethod) {
 		c.report(dest.Pos(), ruleScan, "Scan の前に Select も Distinct も無い")
 	}
+	if _, many := deref(c.typeOf(dest)).Underlying().(*types.Slice); !many && (len(c.op.groups) > 0 || c.op.union != nil) {
+		c.report(dest.Pos(), ruleScan, "Group か Union の結果を、並びでない変数に受けて、2 行目から先を捨てている")
+	}
 	c.walk(dest)
 	if name := repeated(c.op.selected); name != "" {
 		c.report(dest.Pos(), ruleScan, "同じ名前の列を 2 つ選んでいる: "+name)
@@ -77,12 +85,7 @@ func (c *checker) scan(dest ast.Expr) {
 	rest := slices.Clone(c.op.selected)
 	for i := range row.NumFields() {
 		field := row.Field(i)
-		at := slices.IndexFunc(rest, func(s selected) bool {
-			if s.col == nil {
-				return field.Embedded() && field.Exported() && row.Tag(i) == "" && types.Identical(field.Type(), s.table.row)
-			}
-			return !field.Embedded() && field.Exported() && row.Tag(i) == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), s.col.model)
-		})
+		at := slices.IndexFunc(rest, func(s selected) bool { return c.fits(field, row.Tag(i), s) })
 		if at < 0 {
 			c.report(dest.Pos(), ruleScan, "選んだ列に、名前と型の合うものが無い: "+field.Name())
 			return
@@ -92,6 +95,13 @@ func (c *checker) scan(dest ast.Expr) {
 	if len(rest) > 0 {
 		c.report(rest[0].at.Pos(), ruleScan, "受け取る項目が無い: "+types.ExprString(rest[0].at))
 	}
+}
+
+func (c *checker) fits(field *types.Var, tag string, s selected) bool {
+	if s.col == nil {
+		return field.Embedded() && field.Exported() && tag == "" && !c.fromLeft(s.at) && types.Identical(field.Type(), s.table.row)
+	}
+	return !field.Embedded() && field.Exported() && tag == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), c.received(s))
 }
 
 // repeated は、2 回以上現れる列の名前を返します。無ければ空です。

@@ -77,6 +77,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		}
 	}
 	if name.Name == "Where" || name.Name == "Not" {
+		c.op.filters = append(c.op.filters, call.Args...)
 		c.notEmpty(call, name)
 	}
 	if c.search {
@@ -96,7 +97,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	case "Where", "Not":
 		each(c.condition)
 	case "Join":
-		c.join(call.Args)
+		c.join(call.Args, true)
 	case "Clauses":
 		each(func(e ast.Expr) { c.clause(e, t) })
 	case "Returning":
@@ -138,6 +139,12 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 		return true
 	case distinctMethod:
 		c.distinct(call, name)
+		return true
+	case "Group":
+		c.group(call, name)
+		return true
+	case leftJoinMethod:
+		c.leftJoin(call, name)
 		return true
 	case "Omit":
 		c.omits(call.Args, t)
@@ -214,13 +221,20 @@ func (c *checker) wantColumn(e ast.Expr) *column {
 }
 
 func (c *checker) order(e ast.Expr) {
+	c.op.ordered = append(c.op.ordered, e)
 	if call, s := c.columnCall(e); call != nil && (s.Sel.Name == "Desc" || s.Sel.Name == "Asc") {
 		e = s.X
+	}
+	if c.product {
+		if _, result := c.aggregate(e); result != nil {
+			return
+		}
 	}
 	c.wantColumn(e)
 }
 
-func (c *checker) join(args []ast.Expr) {
+// join は、結合する表と条件を調べます。inner は、条件に合わない左の行が消える結合であることを表します。
+func (c *checker) join(args []ast.Expr, inner bool) {
 	t := c.tableRef(args[0])
 	if t == nil {
 		c.refuse(args[0], rulePosition)
@@ -232,6 +246,11 @@ func (c *checker) join(args []ast.Expr) {
 	from := len(c.op.used)
 	for _, on := range args[1:] {
 		c.condition(on)
+	}
+	for _, u := range c.op.used[from:] {
+		if inner && slices.Contains(c.op.left, u.name) {
+			c.report(u.at, ruleLeftJoin, "LeftJoin した表の列で Join すると、右に行の無い左の行が消える: "+u.name)
+		}
 	}
 	c.checkJoined(from)
 }
@@ -250,7 +269,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || !c.search && c.exists(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || (c.product || !c.search) && c.exists(e) || c.product && !c.op.inPart && c.inSubquery(e) {
 		return
 	}
 	call, s := c.columnCall(e)
@@ -288,7 +307,12 @@ func (c *checker) exists(e ast.Expr) bool {
 	if fn := c.function(call); !isIn(fn, genPath) || fn.Name() != "Exists" {
 		return false
 	}
-	c.subquery(call.Args[0])
+	from := len(c.op.used)
+	sub := c.subquery(call.Args[0])
+	c.keepOpen(call.Args[0], sub)
+	if sub != nil && c.product && !slices.ContainsFunc(c.op.used[from:], func(u usage) bool { return !u.output }) {
+		c.op.open = append(c.op.open, call.Args[0])
+	}
 	return true
 }
 
@@ -303,6 +327,9 @@ func (c *checker) subquery(e ast.Expr) *operation {
 	inner := &operation{outer: outer, inPart: outer.inPart}
 	c.op = inner
 	c.chain(call)
+	if c.product {
+		c.finishAlias(e.Pos(), "")
+	}
 	c.closeOperation()
 	c.op = outer
 	return inner

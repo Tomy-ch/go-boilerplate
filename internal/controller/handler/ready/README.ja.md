@@ -53,7 +53,7 @@ func BindHandler(
 | --- | --- |
 | `Status` | usecase のステータス（`ok` / `degraded` / `unhealthy`） |
 | `ApplicationTime` | チェック時点の `clock.Now()` |
-| `DbLatencyMs` | DB ヘルスチェックの往復レイテンシ（ミリ秒） |
+| `DbLatencyMs` | DB のヘルスチェックにかかった時間。接続を待つ時間も含む（ミリ秒） |
 | `DbRespondedAt` | DB が最後に正常応答した時刻 |
 | `Dependencies` | usecase が probe した縮退しうる依存の一覧。1 つも結線されていなければ項目ごと現れない |
 

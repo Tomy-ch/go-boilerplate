@@ -143,7 +143,6 @@ func checkUnit(u *unit, rdb string, dao []string, columns schema) (*checker, err
 	return c, nil
 }
 
-// searches は、f が部品の関数を宣言するか使うとき、または Count を使うときに真を返します。真のファイルでは、別名・Exists・Not を使えません。
 func (c *checker) searches(f *ast.File) bool {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -167,6 +166,7 @@ func (c *checker) models(f *ast.File) {
 			if fn, ok := c.info.Defs[n.Name].(*types.Func); ok && n.Name.Name == "TableName" && namesTable(fn.Signature()) {
 				c.report(n.Pos(), ruleModel, "表の名前を持つ型を、手で書いている")
 			}
+			return c.clausePartOf(n) == nil
 		case *ast.Ident:
 			obj := c.info.Uses[n]
 			fn, isFunc := obj.(*types.Func)

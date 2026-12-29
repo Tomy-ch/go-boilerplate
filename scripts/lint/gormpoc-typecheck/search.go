@@ -36,13 +36,16 @@ type (
 		decl  *ast.FuncDecl
 		order bool
 		used  []usage
+		inner []usage
 	}
 
 	// usage は、SQL での表の名前と、それを書いた場所です。行のロックに書いた名前だけのものは、table が nil です。
+	// output は、中の副問い合わせが、行を絞らない所（Select か Order）だけで使ったことを表します。
 	usage struct {
-		at    token.Pos
-		table *table
-		name  string
+		at     token.Pos
+		table  *table
+		name   string
+		output bool
 	}
 
 	// operation は、1 つの問い合わせを読む間の状態です。副問い合わせなら、outer がその外側です。
@@ -53,12 +56,32 @@ type (
 		used     []usage
 		steps    []string
 		selected []selected
-		omitted  []*column
-		hasPart  bool
-		loose    bool // Where に、空になり得る部品の関数を展開した
-		inPart   bool
+		ordered  []ast.Expr
+		filters  []ast.Expr
+
+		aggregates []ast.Expr
+		sums       []ast.Expr
+		groups     []ast.Expr
+		left       []string
+		omitted    []*column
+		hasPart    bool
+		loose      bool // Where に、空になり得る部品の関数を展開した
+		inPart     bool
+		partOrder  bool
+		locked     bool
+		lateral    []string
+		clauses    int
+		union      *united
+		valued     *valueSource
+		byColumn   bool
+		nested     bool       // 中の副問い合わせに、部品の関数か行のロックがある
+		open       []ast.Expr // 書き込みで断る副問い合わせ。入れ子の中のものも含む
 	}
 )
+
+func within(at token.Pos, e ast.Expr) bool {
+	return e.Pos() <= at && at < e.End()
+}
 
 func (o *operation) use(u usage) {
 	if !slices.Contains(o.used, u) {
@@ -68,7 +91,13 @@ func (o *operation) use(u usage) {
 
 // forget は、e の中の列を、結合した表との照合から外します。SQL に表の名前が出ない列と、別の違反にする列に使います。
 func (o *operation) forget(e ast.Expr) {
-	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return e.Pos() <= u.at && u.at < e.End() })
+	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return within(u.at, e) })
+}
+
+// outputs は、at が Select か Order の中かを返します。
+func (o *operation) outputs(at token.Pos) bool {
+	return slices.ContainsFunc(o.selected, func(s selected) bool { return within(at, s.at) }) ||
+		slices.ContainsFunc(o.ordered, func(e ast.Expr) bool { return within(at, e) })
 }
 
 func (o *operation) has(u usage) bool {
@@ -148,7 +177,7 @@ func (c *checker) readPart(p *part) {
 	for _, s := range body[1:last] {
 		c.partStmt(s, out, p.order)
 	}
-	p.used = c.op.used
+	p.used, p.inner = c.op.used, c.op.inner
 }
 
 func (c *checker) refusePart(s ast.Stmt) {
@@ -252,6 +281,10 @@ func (c *checker) searchStep(call *ast.CallExpr, name string) (bool, bool) {
 	case (name == "Where" || name == "Order") && call.Ellipsis.IsValid():
 		c.expand(call.Args[0])
 		c.op.loose = c.op.loose || name == "Where"
+		if name == "Order" {
+			c.op.partOrder = true
+			c.op.ordered = append(c.op.ordered, call.Args[0])
+		}
 		return true, true
 	}
 	return false, false
@@ -275,6 +308,10 @@ func (c *checker) expand(arg ast.Expr) {
 		u.at = call.Pos()
 		c.op.use(u)
 	}
+	for _, u := range p.inner {
+		u.at = call.Pos()
+		c.op.inner = append(c.op.inner, u)
+	}
 }
 
 func (c *checker) isQuery(e ast.Expr) bool {
@@ -290,17 +327,40 @@ func (c *checker) finish(name *ast.Ident) {
 	if name.Name == countMethod && slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(countable, s) }) {
 		c.report(name.Pos(), ruleCount, "Count の前に、件数を変え得るメソッドがある")
 	}
-	if slices.Contains(c.op.steps, "Offset") && (name.Name != "Find" && name.Name != scanMethod ||
+	if slices.Contains(c.op.steps, "Offset") && (!slices.Contains([]string{"Find", scanMethod}, name.Name) ||
 		!slices.Contains(c.op.steps, "Order") || !slices.Contains(c.op.steps, "Limit")) {
 		c.report(name.Pos(), ruleOffset, "Offset を、Order と Limit のある Find か Scan のほかで使っている")
 	}
 	c.finishDistinct(name)
+	c.finishAggregate(name)
+	c.finishLeftJoin(name)
+	c.finishUnion(name)
+	c.finishValueFrom(name)
+	c.finishByColumn(name)
+	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
-	if c.product && !reads && slices.Contains(c.op.steps, "Join") {
-		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join がある")
+	if !reads && len(c.op.open) > 0 {
+		c.report(c.op.open[0].Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
+	}
+	if c.product && !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
+		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join か JoinLateral がある")
 	}
 	if c.product || reads {
 		c.closeOperation()
+	}
+}
+
+// finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
+func (c *checker) finishAlias(at token.Pos, name string) {
+	if !c.product || len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
+		return
+	}
+	if name == "UpdateSimple" {
+		c.report(at, ruleAlias, "UpdateSimple で更新する表に、別名を付けている")
+	}
+	chosen := func(s string) bool { return s == "Select" || s == distinctMethod }
+	if len(c.op.tables) > 1 && name != countMethod && !slices.ContainsFunc(c.op.steps, chosen) {
+		c.report(at, ruleAlias, "別名を付けた表に結合して Select を書かないと、別名でなく表の名前で列を読んで失敗する")
 	}
 }
 
@@ -314,6 +374,8 @@ func (c *checker) closeOperation() {
 	}
 	if outer := c.op.outer; outer != nil {
 		outer.inner = slices.Concat(outer.inner, c.op.inner, c.op.tables)
+		outer.open = append(outer.open, c.op.open...)
+		outer.nested = outer.nested || c.op.nested || c.op.hasPart || c.op.locked
 	}
 }
 
@@ -324,6 +386,7 @@ func (c *checker) checkJoined(from int) {
 		switch {
 		case c.op.has(u):
 		case c.op.outer != nil && u.table != nil:
+			u.output = u.output || c.op.outputs(u.at)
 			c.op.outer.use(u)
 		default:
 			c.report(u.at, ruleUnjoined, "結合していない表を使っている: "+u.name)

@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -180,7 +181,7 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {
-				want := insertFilledUser(ctx, t, driver.New(ctx, testDB))
+				want := insertFilledUser(ctx, t, testDB)
 				actual, err := repo.SearchByKeyword(ctx, []string{"FilledBuilding"}, nil, 10, 0)
 				require.NoError(t, err)
 				require.Len(t, actual, 1)
@@ -192,12 +193,14 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				literalID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000011", nil)
-				percentID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000012", nil)
-				underscoreID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000013", nil)
+				literalID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000011", nil)
+				percentID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000012", nil)
+				underscoreID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000013", nil)
+				q := query.Use(driver.Gorm(ctx, testDB))
 				setStreet := func(id uuid.UUID, street string) {
-					_, err := drv.Exec(ctx, "UPDATE users SET street = $2 WHERE id = $1", id, street)
+					_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_street")).
+						Where(q.User.ID.Eq(id)).
+						UpdateSimple(q.User.Street.Value(street))
 					require.NoError(t, err)
 				}
 				setStreet(literalID, `escape\%_end`)
@@ -327,10 +330,9 @@ func Test_repository_CountByKeyword(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000021", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000022", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000023", new(time.Now()))
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000021", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000022", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000023", new(time.Now()))
 				keywords := []string{"purge-eeeeeeee-8888-4000-8000-00000000002"}
 
 				all, err := repo.CountByKeyword(ctx, keywords, nil)

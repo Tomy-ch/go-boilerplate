@@ -38,7 +38,15 @@ func isClause(t types.Type, name string) bool {
 
 // clause は、表 t の操作へ渡す句を調べます。
 func (c *checker) clause(e ast.Expr, t *table) {
+	c.op.clauses++
+	if c.lateral(e) || c.union(e) || c.valueFrom(e, t) || c.byColumn(e) {
+		return
+	}
 	if f, ok := c.literal(e, "Locking"); ok {
+		c.op.locked = true
+		if len(c.op.lateral) > 0 {
+			c.report(e.Pos(), ruleClause, "JoinLateral を、行のロックと一緒に使っている")
+		}
 		c.locking(e, f)
 		return
 	}

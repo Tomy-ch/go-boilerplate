@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
@@ -29,16 +30,51 @@ const (
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
 
-func userRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+// findUserRow は、利用者の行を、日時を UTC にそろえて返します。
+func findUserRow(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) (model.User, error) {
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_take_row")).Where(q.User.ID.Eq(id)).Take()
+	if err != nil {
+		return model.User{}, err
+	}
+	row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
+	if row.DeletedAt != nil {
+		row.DeletedAt = new(row.DeletedAt.UTC())
+	}
+
+	return *row, nil
+}
+
+// takeUserRow は、DB が値を決める search_text を空にして返します。
+func takeUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.User {
 	t.Helper()
 
-	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+	row, err := findUserRow(ctx, db, id)
 	require.NoError(t, err)
-	var row string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT (to_jsonb(u) - 'search_text' - COALESCE($2::text[], '{}'))::text FROM users AS u WHERE id = $1", id, except).Scan(&row))
+	row.SearchText = nil
 
 	return row
+}
+
+func clearLastName(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	result, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_clear_last_name")).
+		Where(q.User.ID.Eq(id)).
+		UpdateSimple(q.User.LastName.Value(""))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), result.RowsAffected)
+}
+
+// insertInvalidUser は、苗字が空の利用者を入れます。deletedAt が nil なら在籍中です。
+func insertInvalidUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, deletedAt *time.Time) {
+	t.Helper()
+
+	id, err := uuid.Parse("07e5b6d3-0000-4000-8000-000000000000")
+	require.NoError(t, err)
+	userfixture.InsertUser(ctx, t, db, userfixture.User{ID: id, DeletedAt: deletedAt})
+	clearLastName(ctx, t, db, id)
 }
 
 func TestNew(t *testing.T) {
@@ -54,8 +90,8 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
-// insertFilledUser は、すべての列に別々の値を持つ退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
-func insertFilledUser(ctx context.Context, t *testing.T, db driver.DBTX) *user.User {
+// insertFilledUser は、退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
+func insertFilledUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver) *user.User {
 	t.Helper()
 
 	id, err := uuid.Parse("eeeeeeee-8888-4000-8000-000000000031")
@@ -69,14 +105,11 @@ func insertFilledUser(ctx context.Context, t *testing.T, db driver.DBTX) *user.U
 		PostalCode: "123-4567", CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour), DeletedAt: new(createdAt.Add(2 * time.Hour)),
 	})
 	require.NoError(t, err)
-	_, err = db.Exec(ctx,
-		"INSERT INTO users "+
-			"(id, first_name, last_name, email, phone, prefecture_id, city, street, building, postal_code, created_at, updated_at, deleted_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-		want.ID(), want.FirstName(), want.LastName(), want.Email(), want.Phone(), want.PrefectureID(), want.City(),
-		want.Street(), want.Building(), want.PostalCode(), want.CreatedAt(), want.UpdatedAt(), want.DeletedAt(),
-	)
-	require.NoError(t, err)
+	userfixture.InsertUser(ctx, t, db, userfixture.User{
+		ID: want.ID(), FirstName: want.FirstName(), LastName: want.LastName(), Email: want.Email(), Phone: want.Phone(),
+		PrefectureID: want.PrefectureID(), City: want.City(), Street: want.Street(), Building: want.Building(),
+		PostalCode: want.PostalCode(), DeletedAt: want.DeletedAt(), CreatedAt: want.CreatedAt(), UpdatedAt: want.UpdatedAt(),
+	})
 	return want
 }
 
@@ -103,7 +136,6 @@ func Test_repository_FindByActive(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	db := testkit.NewTestDB(t)
 	lt := observability.NewMockInfraLayerTracer(t)
 
 	txm := testkit.NewTestTransactionRunner(t)
@@ -202,7 +234,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).all
+					want := insertTiedUsers(ctx, t, testDB).all
 
 					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 						return repo.FindByActive(ctx, nil, limit, offset)
@@ -238,7 +270,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).active
+					want := insertTiedUsers(ctx, t, testDB).active
 
 					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 						return repo.FindByActive(ctx, new(true), limit, offset)
@@ -293,7 +325,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					want := insertTiedUsers(ctx, t, driver.New(ctx, testDB)).deleted
+					want := insertTiedUsers(ctx, t, testDB).deleted
 
 					actual := collectPagedUserIDs(t, len(want), func(limit, offset int32) (user.Users, error) {
 						return repo.FindByActive(ctx, new(false), limit, offset)
@@ -307,7 +339,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					want := insertFilledUser(ctx, t, driver.New(ctx, db))
+					want := insertFilledUser(ctx, t, testDB)
 					actual, err := repo.FindByActive(ctx, new(false), 1, 0)
 					require.NoError(t, err)
 					require.Len(t, actual, 1)
@@ -397,22 +429,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					drv := driver.New(ctx, db)
-					_, execErr := drv.Exec(ctx,
-						"INSERT INTO users "+
-							"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-							"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-						"07e5b6d3-0000-4000-8000-000000000000",
-						"Tx",
-						"",
-						"tx-insert@example.com",
-						"0000000000",
-						"a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
-						"City",
-						"Street",
-						"000-0000",
-					)
-					require.NoError(t, execErr)
+					insertInvalidUser(ctx, t, testDB, nil)
 
 					res, actualErr := repo.FindByActive(ctx, nil, 100, 0)
 					require.Nil(t, res)
@@ -424,22 +441,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					drv := driver.New(ctx, db)
-					_, execErr := drv.Exec(ctx,
-						"INSERT INTO users "+
-							"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-							"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-						"07e5b6d3-0000-4000-8000-000000000000",
-						"Tx",
-						"",
-						"tx-insert@example.com",
-						"0000000000",
-						"a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
-						"City",
-						"Street",
-						"000-0000",
-					)
-					require.NoError(t, execErr)
+					insertInvalidUser(ctx, t, testDB, nil)
 
 					res, actualErr := repo.FindByActive(ctx, new(true), 100, 0)
 					require.Nil(t, res)
@@ -451,23 +453,7 @@ func Test_repository_FindByActive(t *testing.T) {
 				t.Parallel()
 
 				txm.WithinTx(func(ctx context.Context) {
-					drv := driver.New(ctx, db)
-					_, execErr := drv.Exec(ctx,
-						"INSERT INTO users "+
-							"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code, deleted_at) "+
-							"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-						"07e5b6d3-0000-4000-8000-000000000000",
-						"Tx",
-						"",
-						"tx-insert@example.com",
-						"0000000000",
-						"a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
-						"City",
-						"Street",
-						"000-0000",
-						"2024-01-01T00:00:00Z",
-					)
-					require.NoError(t, execErr)
+					insertInvalidUser(ctx, t, testDB, new(time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)))
 
 					res, actualErr := repo.FindByActive(ctx, new(false), 100, 0)
 					require.Nil(t, res)
@@ -518,21 +504,27 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, userEntity))
 
-				assert.JSONEq(t, `{
-					"id": "123e4567-e89b-12d3-a456-426614174000",
-					"first_name": "Alice",
-					"last_name": "Smith",
-					"email": "alice.smith@example.com",
-					"phone": "5555555555",
-					"prefecture_id": "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344",
-					"city": "新宿区",
-					"street": "5-5-5",
-					"building": "Building X",
-					"postal_code": "160-0022",
-					"deleted_at": null,
-					"created_at": "2020-01-02T03:04:05.123456+00:00",
-					"updated_at": "2021-02-03T04:05:06+00:00"
-				}`, userRowJSON(ctx, t, driver.New(ctx, testDB), userID))
+				assert.Equal(t, model.User{
+					ID:           userID,
+					FirstName:    "Alice",
+					LastName:     "Smith",
+					Email:        "alice.smith@example.com",
+					Phone:        "5555555555",
+					PrefectureID: prefectureID,
+					City:         "新宿区",
+					Street:       "5-5-5",
+					Building:     new("Building X"),
+					PostalCode:   "160-0022",
+					CreatedAt:    time.Date(2020, time.January, 2, 3, 4, 5, 123456000, time.UTC),
+					UpdatedAt:    time.Date(2021, time.February, 3, 4, 5, 6, 0, time.UTC),
+				}, takeUserRow(ctx, t, testDB, userID))
+				// NULL を許す列が増えても構造体の比較は通るので、列の一覧も固定する。
+				columns, err := testkit.ColumnNames(ctx, testDB, model.TableNameUser)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{
+					"id", "first_name", "last_name", "email", "phone", "prefecture_id", "city", "street", "building",
+					"postal_code", "deleted_at", "created_at", "updated_at", "search_text",
+				}, columns)
 			})
 		})
 
@@ -664,10 +656,9 @@ func Test_repository_CountByActive(t *testing.T) {
 		t.Run("同じトランザクションの確定前の在籍中と退会済みの行を件数に反映する", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000001", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000002", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000003", new(time.Now()))
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000001", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000002", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000003", new(time.Now()))
 
 				active, err := repo.CountByActive(ctx, new(true))
 				require.NoError(t, err)
@@ -872,15 +863,18 @@ func Test_checkPage(t *testing.T) {
 }
 
 // insertConditionProbes は、在籍中・退会済み・在籍中の 3 人を ID の小さい順に、同じ登録日時で入れ、その ID を返します。
-func insertConditionProbes(ctx context.Context, t *testing.T, drv driver.DBTX) []uuid.UUID {
+func insertConditionProbes(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []uuid.UUID {
 	t.Helper()
 
 	probes := []uuid.UUID{
-		insertPurgeUser(ctx, t, drv, conditionProbeSmall, nil),
-		insertPurgeUser(ctx, t, drv, conditionProbeMiddle, &conditionProbeAt),
-		insertPurgeUser(ctx, t, drv, conditionProbeLarge, nil),
+		insertPurgeUser(ctx, t, db, conditionProbeSmall, nil),
+		insertPurgeUser(ctx, t, db, conditionProbeMiddle, &conditionProbeAt),
+		insertPurgeUser(ctx, t, db, conditionProbeLarge, nil),
 	}
-	_, err := drv.Exec(ctx, "UPDATE users SET created_at = $1 WHERE id = ANY($2)", conditionProbeAt, probes)
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_created_at")).
+		Where(q.User.ID.In(probes...)).
+		UpdateSimple(q.User.CreatedAt.Value(conditionProbeAt))
 	require.NoError(t, err)
 	return probes
 }
@@ -902,7 +896,7 @@ func Test_activeConditions(t *testing.T) {
 		t.Helper()
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
-			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			probes := insertConditionProbes(ctx, t, testDB)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
 				Where(q.User.ID.In(probes...)).
@@ -947,8 +941,8 @@ func Test_keywordConditions(t *testing.T) {
 		t.Helper()
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
-			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
-			insertPurgeUser(ctx, t, driver.New(ctx, testDB), conditionOutsider, nil)
+			probes := insertConditionProbes(ctx, t, testDB)
+			insertPurgeUser(ctx, t, testDB, conditionOutsider, nil)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
 				Where(q.User.ID.In(probes...)).
@@ -1000,7 +994,7 @@ func Test_feedAfter(t *testing.T) {
 		t.Helper()
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
-			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			probes := insertConditionProbes(ctx, t, testDB)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
 				Where(q.User.ID.In(probes...)).
@@ -1060,7 +1054,7 @@ func Test_idAfter(t *testing.T) {
 		t.Helper()
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
-			probes := insertConditionProbes(ctx, t, driver.New(ctx, testDB))
+			probes := insertConditionProbes(ctx, t, testDB)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
 				Where(q.User.ID.In(probes...)).

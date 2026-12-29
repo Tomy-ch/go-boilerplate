@@ -8,16 +8,24 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -29,9 +37,8 @@ const (
 	lockNotAvailable = "55P03"
 	bystanderID      = "ee000000-0000-4000-8000-0000000000dd"
 
-	tryPurchaseLockSQL = "SELECT id FROM purchases WHERE id = $1 FOR UPDATE NOWAIT"
-	lockDetailsSQL     = "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"
-	tryDetailLockSQL   = "SELECT id FROM purchase_details WHERE id = $1 FOR UPDATE NOWAIT"
+	// 表のロックは DAO で書けない。
+	lockDetailsSQL = "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"
 )
 
 // errRollbackTx は、成功した tx をロールバックさせるための番兵です。
@@ -106,69 +113,125 @@ func newStoredPurchase(t *testing.T, code string) storedPurchase {
 	}
 }
 
-func insertStoredPurchase(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, p storedPurchase, details ...storedDetail) {
+func insertStoredPurchase(
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, p storedPurchase, details ...storedDetail,
+) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO purchases (id, code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount, "+
-			"ordered_at, paid_at, canceled_at, shipped_at, delivered_at, created_at, updated_at, coupon_id, discount_amount) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
-		id, p.Code, p.UserID, p.StatusID, p.SubtotalAmount, p.TaxAmount, p.ShippingFee, p.TotalAmount,
-		p.OrderedAt, p.PaidAt, p.CanceledAt, p.ShippedAt, p.DeliveredAt, p.CreatedAt, p.UpdatedAt, p.CouponID, p.DiscountAmount,
-	)
-	require.NoError(t, err)
+	purchasefixture.InsertPurchase(ctx, t, db, purchasefixture.Purchase{
+		ID:             id,
+		Code:           p.Code,
+		UserID:         p.UserID,
+		StatusID:       p.StatusID,
+		SubtotalAmount: p.SubtotalAmount,
+		TaxAmount:      p.TaxAmount,
+		ShippingFee:    p.ShippingFee,
+		TotalAmount:    p.TotalAmount,
+		DiscountAmount: p.DiscountAmount,
+		CouponID:       p.CouponID,
+		OrderedAt:      p.OrderedAt,
+		PaidAt:         p.PaidAt,
+		CanceledAt:     p.CanceledAt,
+		ShippedAt:      p.ShippedAt,
+		DeliveredAt:    p.DeliveredAt,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
+	})
 	for _, d := range details {
-		_, err = db.Exec(ctx,
-			"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,$4,$5::numeric)",
-			d.ID, id, d.ProductID, d.Quantity, d.UnitPrice,
-		)
+		quantity, err := safecast.IntToInt32(d.Quantity)
 		require.NoError(t, err)
+		purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+			ID:         d.ID,
+			PurchaseID: id,
+			ProductID:  d.ProductID,
+			Quantity:   quantity,
+			UnitPrice:  decimaltestkit.MustParse(t, d.UnitPrice),
+		})
 	}
 }
 
-func readStoredPurchase(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) storedPurchase {
+func readStoredPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) storedPurchase {
 	t.Helper()
-	var p storedPurchase
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount, ordered_at, paid_at, "+
-			"canceled_at, shipped_at, delivered_at, created_at, updated_at, coupon_id, discount_amount FROM purchases WHERE id = $1", id,
-	).Scan(
-		&p.Code, &p.UserID, &p.StatusID, &p.SubtotalAmount, &p.TaxAmount, &p.ShippingFee, &p.TotalAmount, &p.OrderedAt, &p.PaidAt,
-		&p.CanceledAt, &p.ShippedAt, &p.DeliveredAt, &p.CreatedAt, &p.UpdatedAt, &p.CouponID, &p.DiscountAmount,
-	))
-	p.OrderedAt, p.CreatedAt, p.UpdatedAt = p.OrderedAt.UTC(), p.CreatedAt.UTC(), p.UpdatedAt.UTC()
-	p.PaidAt, p.CanceledAt = utcPtr(p.PaidAt), utcPtr(p.CanceledAt)
-	p.ShippedAt, p.DeliveredAt = utcPtr(p.ShippedAt), utcPtr(p.DeliveredAt)
-	return p
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_test.read_purchase")).Where(q.Purchase.ID.Eq(id)).Take()
+	require.NoError(t, err)
+	return storedPurchase{
+		Code:           row.Code,
+		UserID:         row.UserID,
+		StatusID:       row.StatusID,
+		SubtotalAmount: row.SubtotalAmount,
+		TaxAmount:      row.TaxAmount,
+		ShippingFee:    row.ShippingFee,
+		TotalAmount:    row.TotalAmount,
+		OrderedAt:      row.OrderedAt.UTC(),
+		PaidAt:         utcPtr(row.PaidAt),
+		CanceledAt:     utcPtr(row.CanceledAt),
+		ShippedAt:      utcPtr(row.ShippedAt),
+		DeliveredAt:    utcPtr(row.DeliveredAt),
+		CreatedAt:      row.CreatedAt.UTC(),
+		UpdatedAt:      row.UpdatedAt.UTC(),
+		CouponID:       row.CouponID,
+		DiscountAmount: row.DiscountAmount,
+	}
 }
 
-func readDBNow(ctx context.Context, t *testing.T, db driver.DBTX) time.Time {
+func readDBNow(ctx context.Context, t *testing.T, db driver.DatabaseDriver) time.Time {
 	t.Helper()
-	var now time.Time
-	require.NoError(t, db.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
 	return now.UTC()
 }
 
-func countRows(ctx context.Context, t *testing.T, db driver.DBTX, countSQL string, id uuid.UUID) int {
+func readProductQuantity(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) int {
 	t.Helper()
-	var n int
-	require.NoError(t, db.QueryRow(ctx, countSQL, id).Scan(&n))
-	return n
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "purchase_test.read_product")).Where(q.Product.ID.Eq(id)).Take()
+	require.NoError(t, err)
+	return int(row.Quantity)
 }
 
-func insertCoupon(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+func readDetails(ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID uuid.UUID) []*model.PurchaseDetail {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) VALUES ($1,$2,1,1,1,NOW(),NOW())",
-		id, mustParse(t, seedUserID),
-	)
+	q := query.Use(driver.Gorm(ctx, db))
+	rows, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_test.read_details")).
+		Where(q.PurchaseDetail.PurchaseID.Eq(purchaseID)).Find()
 	require.NoError(t, err)
+	return rows
 }
 
 // unassignStatusCode は、code を購入ステータスマスタから引けなくします。呼び出した tx のロールバックで戻ります。
-func unassignStatusCode(ctx context.Context, t *testing.T, db driver.DBTX, code int) {
+func unassignStatusCode(ctx context.Context, t *testing.T, db driver.DatabaseDriver, status domainpurchase.Status) {
 	t.Helper()
-	_, err := db.Exec(ctx, "UPDATE purchase_statuses SET code = $1 WHERE code = $2", unassignedStatusCode, code)
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_test.unassign_status_code")).
+		Where(q.PurchaseStatus.Code.Eq(statusCodeOf(t, status))).
+		UpdateSimple(q.PurchaseStatus.Code.Value(unassignedStatusCode))
 	require.NoError(t, err)
+}
+
+func statusCodeOf(t *testing.T, status domainpurchase.Status) int16 {
+	t.Helper()
+	code, err := safecast.IntToInt16(status.Code())
+	require.NoError(t, err)
+	return code
+}
+
+func insertUnknownStatus(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string) {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_test.insert_status")).
+		Omit(q.PurchaseStatus.CreatedAt, q.PurchaseStatus.UpdatedAt).
+		Create(&model.PurchaseStatus{ID: mustParse(t, id), Code: unknownStatusCode, Name: "未知", SortKey: 99}))
+}
+
+// makeUnitPriceNegative は、明細の単価を、ドメインが受け付けない負の値に変えます。
+func makeUnitPriceNegative(ctx context.Context, t *testing.T, db driver.DatabaseDriver, detailID uuid.UUID) {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
+	res, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_test.make_unit_price_negative")).
+		Where(q.PurchaseDetail.ID.Eq(detailID)).
+		UpdateSimple(q.PurchaseDetail.UnitPrice.Value(decimal.FromInt(-1)))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, res.RowsAffected)
 }
 
 func newDomainDetail(t *testing.T, d storedDetail) domainpurchase.PurchaseDetail {
@@ -242,10 +305,10 @@ func newTransitioned(
 }
 
 // newFullStoredPurchase は、更新が触らない列まで見分けられるよう、NULL にできる列も全部埋めた購入を挿入して返します。
-func newFullStoredPurchase(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) storedPurchase {
+func newFullStoredPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) storedPurchase {
 	t.Helper()
 	couponID := mustParse(t, "ec000000-0000-4000-8000-0000000000ff")
-	insertCoupon(ctx, t, db, couponID)
+	couponfixture.InsertCoupon(ctx, t, db, couponfixture.Coupon{ID: couponID})
 	p := newStoredPurchase(t, "full-"+id.String()[:8])
 	p.StatusID = mustParse(t, seedUnprocessedSID)
 	p.CanceledAt, p.ShippedAt = ptr.To(p.OrderedAt.Add(2*time.Hour)), ptr.To(p.OrderedAt.Add(3*time.Hour))
@@ -286,7 +349,7 @@ func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUI
 		}
 	})
 	require.NoError(t, newTxManager(t, db).Do(context.Background(), func(ctx context.Context) error {
-		insertStoredPurchase(ctx, t, driver.New(ctx, db), id, p, details...)
+		insertStoredPurchase(ctx, t, db, id, p, details...)
 		inserted = true
 		return nil
 	}))
@@ -294,25 +357,27 @@ func insertCommittedPurchase(t *testing.T, db driver.DatabaseDriver, id uuid.UUI
 
 func deletePurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
-	_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM purchase_details WHERE purchase_id = $1", id)
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_test.delete_details")).
+		Where(q.PurchaseDetail.PurchaseID.Eq(id)).Delete()
 	require.NoError(t, err)
-	_, err = driver.New(ctx, db).Exec(ctx, "DELETE FROM purchases WHERE id = $1", id)
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_test.delete_purchase")).Where(q.Purchase.ID.Eq(id)).Delete()
 	require.NoError(t, err)
 }
 
-// callWhileLocked は、lockSQL のロックを別の tx が持っている間に、fn を短いロック待ちの tx で動かし、fn のエラーを返します。
+// callWhileLocked は、lock が取るロックを別の tx が持っている間に、fn を短いロック待ちの tx で動かし、fn のエラーを返します。
 // tx の結果でなく fn のエラーを返すのは、Repository が分類を付けなくても、tx の側が同じ分類を付けるためです。
-func callWhileLocked(t *testing.T, db driver.DatabaseDriver, lockSQL string, fn func(ctx context.Context) error) error {
+func callWhileLocked(t *testing.T, db driver.DatabaseDriver, lock, fn func(ctx context.Context) error) error {
 	t.Helper()
 	txm, parent := newTxManager(t, db), t.Context()
 	var got error
 	require.NoError(t, txm.Do(parent, func(holder context.Context) error {
-		if _, err := driver.New(holder, db).Exec(holder, lockSQL); err != nil {
+		if err := lock(holder); err != nil {
 			return err
 		}
 		// holder を渡すと、ロックしている tx の中で動いて待たないため、親の ctx から始める。
 		require.ErrorIs(t, txm.Do(parent, func(ctx context.Context) error {
-			if _, err := driver.New(ctx, db).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
+			if err := testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "lock_timeout", Value: "50ms"}); err != nil {
 				return err
 			}
 			got = fn(ctx)
@@ -324,33 +389,16 @@ func callWhileLocked(t *testing.T, db driver.DatabaseDriver, lockSQL string, fn 
 }
 
 // insertBystander は、更新の対象でない購入を挿入し、挿入した値を返します。
-func insertBystander(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) storedPurchase {
+func insertBystander(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) storedPurchase {
 	t.Helper()
 	p := newStoredPurchase(t, "bystander")
 	insertStoredPurchase(ctx, t, db, id, p)
 	return p
 }
 
-func readBackendPID(ctx context.Context, db driver.DBTX) (int, error) {
-	var pid int
-	err := db.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid)
-	return pid, err
-}
-
-// waitUntilBlocking は、ctx の tx が持つロックを、pid の接続が待ち始めるまで待ちます。
-// 一定の時間だけ待つ形では、相手の開始が遅れたときに、競合が起きないまま試験が通ります。
-func waitUntilBlocking(ctx context.Context, t *testing.T, db driver.DBTX, pid int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var blocking bool
-		require.NoError(t, db.QueryRow(ctx, "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid).Scan(&blocking))
-		if blocking {
-			return
-		}
-		require.True(t, time.Now().Before(deadline), "後続の接続がロックを待たない")
-		time.Sleep(10 * time.Millisecond)
-	}
+// lockDetails は、ctx の tx が終わるまで、ほかの tx が明細の表を読むのを待たせます。
+func lockDetails(ctx context.Context, db driver.DatabaseDriver) error {
+	return driver.Gorm(driver.WithQueryName(ctx, "purchase_test.lock_details"), db).Exec(lockDetailsSQL).Error
 }
 
 // lockAfterShipped は、先の tx が購入をロックして発送済みに変え、確定するまでの間に、後の tx に LockByCode を呼ばせ、
@@ -371,11 +419,9 @@ func lockAfterShipped(t *testing.T, db driver.DatabaseDriver, repo *repository, 
 			return
 		}
 		secondErr <- secondTx.Do(ctx, func(txCtx context.Context) error {
-			pid, err := readBackendPID(txCtx, driver.New(txCtx, db))
-			if err != nil {
+			if err := testkit.SendBackendPID(txCtx, db, secondPID); err != nil {
 				return err
 			}
-			secondPID <- pid
 			locked, err := repo.LockByCode(txCtx, code)
 			if err != nil {
 				return err
@@ -390,25 +436,27 @@ func lockAfterShipped(t *testing.T, db driver.DatabaseDriver, repo *repository, 
 		<-secondDone
 	})
 
-	require.NoError(t, firstTx.Do(ctx, func(txCtx context.Context) error {
+	firstErr := firstTx.Do(ctx, func(txCtx context.Context) error {
 		locked, err := repo.LockByCode(txCtx, code)
 		if err != nil {
 			return err
 		}
 		close(firstLocked)
-		select {
-		case pid := <-secondPID:
-			waitUntilBlocking(txCtx, t, driver.New(txCtx, db), pid)
-		case err = <-secondErr:
-			return xerrors.Wrap(err, "second tx finished before locking")
+		if err = testkit.WaitUntilBlocked(txCtx, db, secondPID, secondDone); err != nil {
+			return err
 		}
 		if _, err = locked.Ship(shippedAt); err != nil {
 			return err
 		}
 		return repo.UpdateShipped(txCtx, locked)
-	}))
+	})
+	if firstErr != nil {
+		cancel()
+	}
+	secondResult := <-secondErr
+	require.NoError(t, firstErr, "後の tx のエラー: %v", secondResult)
 
-	require.ErrorIs(t, <-secondErr, errRollbackTx)
+	require.ErrorIs(t, secondResult, errRollbackTx)
 	return got
 }
 
@@ -429,9 +477,33 @@ func reconstructWithStatusCode(p *domainpurchase.Purchase, statusCode int) error
 	return err
 }
 
-// tryLock は、ctx の tx の外の接続で、行ロックを待たずに取ります。
-// driver.New を通すと ctx の tx の接続を使い、自分のロックとは競合しないため、db へ直接送ります。
-func tryLock(ctx context.Context, db driver.DatabaseDriver, lockSQL string, id uuid.UUID) error {
-	var got uuid.UUID
-	return db.QueryRow(ctx, lockSQL, id).Scan(&got)
+// ほかの tx のロックを確かめるときは、その tx の外の ctx を渡します。tx の中の ctx では、自分のロックと競合しません。
+func tryLockPurchase(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_test.lock_purchase")).
+		Select(q.Purchase.ID).
+		Where(q.Purchase.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+		Take()
+	return err
+}
+
+func tryLockDetail(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_test.lock_detail")).
+		Select(q.PurchaseDetail.ID).
+		Where(q.PurchaseDetail.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+		Take()
+	return err
+}
+
+func tryLockStatus(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_test.lock_status")).
+		Select(q.PurchaseStatus.ID).
+		Where(q.PurchaseStatus.ID.Eq(id)).
+		Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+		Take()
+	return err
 }

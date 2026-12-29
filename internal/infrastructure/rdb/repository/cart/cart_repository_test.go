@@ -11,7 +11,10 @@ import (
 	domaincart "go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/cart/cartfixture"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
@@ -24,39 +27,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 既存 seed の FK 対象。
-const (
-	seedStatusInStock = "093170fb-83a2-4864-a2b3-53236eaf3597"
-	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
-	seedUserID        = "550e8400-e29b-41d4-a716-446655440000"
-)
+// seedUserID は、既存 seed の FK 対象です。
+const seedUserID = "550e8400-e29b-41d4-a716-446655440000"
 
 // baseTime は、テストで用いる基準時刻です。
 // carts.created_at は DB が NOW() を刻むため、集約の不変条件（有効期限は作成日時より後）を
 // 満たすには基準を現在より後に置く必要があります。各ケースはこの値からの相対で時刻を組み立てます。
 // マイクロ秒へ丸めるのは、保存された値と往復後の値を等価比較できるようにするためです。
 var baseTime = time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
-
-type (
-	// cartColumns は、carts の 1 行を、Repository を通さずに読んだ値です。
-	cartColumns struct {
-		userID       *uuid.UUID
-		sessionToken *string
-		expiresAt    time.Time
-		createdAt    time.Time
-		updatedAt    time.Time
-	}
-
-	// cartItemColumns は、cart_items の 1 行を、Repository を通さずに読んだ値です。
-	cartItemColumns struct {
-		id            uuid.UUID
-		quantity      int
-		lastSeenPrice *string
-		addedAt       time.Time
-		createdAt     time.Time
-		updatedAt     time.Time
-	}
-)
 
 func mustParse(t *testing.T, s string) uuid.UUID {
 	t.Helper()
@@ -82,17 +60,11 @@ func newTestToken(t *testing.T, suffix string) domaincart.SessionToken {
 }
 
 // insertProduct は、明細の FK を満たす商品を挿入し、その ID を返します。
-func insertProduct(ctx context.Context, t *testing.T, db driver.DBTX, seed string) uuid.UUID {
+func insertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, seed string) uuid.UUID {
 	t.Helper()
-	productID := mustParse(t, seed)
-	_, err := db.Exec(
-		ctx,
-		"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())",
-		productID, "cart-repo-test-"+seed, nil, 1000, 20, nil, seedStatusInStock, seedCategory,
-	)
-	require.NoError(t, err)
-	return productID
+	return productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: mustParse(t, seed), Name: "cart-repo-test-" + seed, Price: decimal.FromInt(1000), Quantity: 20,
+	})
 }
 
 // canceledContext は、キャンセル済みのコンテキストを返します。
@@ -103,30 +75,49 @@ func canceledContext(t *testing.T) context.Context {
 	return ctx
 }
 
-func readDBNow(ctx context.Context, t *testing.T, db driver.DBTX) time.Time {
+func readDBNow(ctx context.Context, t *testing.T, db driver.DatabaseDriver) time.Time {
 	t.Helper()
-	var now time.Time
-	require.NoError(t, db.QueryRow(ctx, "SELECT NOW()").Scan(&now))
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
 	return now
 }
 
-func readCart(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) cartColumns {
+func readCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) *model.Cart {
 	t.Helper()
-	var got cartColumns
-	require.NoError(t, db.QueryRow(ctx, "SELECT user_id, session_token, expires_at, created_at, updated_at FROM carts WHERE id = $1", id).
-		Scan(&got.userID, &got.sessionToken, &got.expiresAt, &got.createdAt, &got.updatedAt))
-	return got
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.read_cart")).Where(q.Cart.ID.Eq(id)).Take()
+	require.NoError(t, err)
+	return row
 }
 
-func readCartItem(ctx context.Context, t *testing.T, db driver.DBTX, cartID, productID uuid.UUID) cartItemColumns {
+func readCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID) *model.CartItem {
 	t.Helper()
-	var got cartItemColumns
-	require.NoError(t, db.QueryRow(
-		ctx,
-		"SELECT id, quantity, last_seen_price::TEXT, added_at, created_at, updated_at FROM cart_items WHERE cart_id = $1 AND product_id = $2",
-		cartID, productID,
-	).Scan(&got.id, &got.quantity, &got.lastSeenPrice, &got.addedAt, &got.createdAt, &got.updatedAt))
-	return got
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.read_cart_item")).
+		Where(q.CartItem.CartID.Eq(cartID), q.CartItem.ProductID.Eq(productID)).Take()
+	require.NoError(t, err)
+	return row
+}
+
+// insertBrokenCart は、ドメインが受け付けない値のゲストカートを、Repository を通さずに挿入し、その ID を返します。
+func insertBrokenCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, sessionToken string, expiresAt time.Time) uuid.UUID {
+	t.Helper()
+	id := mustNewUUID(t)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.insert_broken_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(&model.Cart{ID: id, SessionToken: &sessionToken, ExpiresAt: expiresAt}))
+	return id
+}
+
+func backdateCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, at time.Time) {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
+	res, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.backdate_cart")).
+		Where(q.Cart.ID.Eq(id)).
+		UpdateSimple(q.Cart.CreatedAt.Value(at), q.Cart.UpdatedAt.Value(at))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, res.RowsAffected)
 }
 
 // newGuestCart は、明細を持たないゲストカートを組み立てます（永続化はしません）。
@@ -181,7 +172,7 @@ func Test_repository_Create(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c1000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c1000000-0000-4000-8000-000000000001")
 				c := newGuestCart(t, "cr1")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 3}, baseTime))
 
@@ -219,7 +210,7 @@ func Test_repository_Create(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c1000000-0000-4000-8000-000000000002")
+				productID := insertProduct(ctx, t, testDB, "c1000000-0000-4000-8000-000000000002")
 				c := newGuestCart(t, "cr2")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
 				price, err := money.NewPrice(decimal.FromInt(1234))
@@ -239,8 +230,7 @@ func Test_repository_Create(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c1000000-0000-4000-8000-000000000003")
+				productID := insertProduct(ctx, t, testDB, "c1000000-0000-4000-8000-000000000003")
 				c := newGuestCart(t, "cr3")
 				itemID := mustNewUUID(t)
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: itemID, ProductID: productID, Quantity: 4}, baseTime))
@@ -250,23 +240,23 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, c))
 
-				now := readDBNow(ctx, t, drv)
-				gotCart := readCart(ctx, t, drv, c.ID())
-				assert.Nil(t, gotCart.userID)
-				require.NotNil(t, gotCart.sessionToken)
-				assert.Equal(t, c.SessionToken().Value(), *gotCart.sessionToken)
-				assert.True(t, c.ExpiresAt().Equal(gotCart.expiresAt))
-				assert.True(t, now.Equal(gotCart.createdAt))
-				assert.True(t, now.Equal(gotCart.updatedAt))
+				now := readDBNow(ctx, t, testDB)
+				gotCart := readCart(ctx, t, testDB, c.ID())
+				assert.Nil(t, gotCart.UserID)
+				require.NotNil(t, gotCart.SessionToken)
+				assert.Equal(t, c.SessionToken().Value(), *gotCart.SessionToken)
+				assert.True(t, c.ExpiresAt().Equal(gotCart.ExpiresAt))
+				assert.True(t, now.Equal(gotCart.CreatedAt))
+				assert.True(t, now.Equal(gotCart.UpdatedAt))
 
-				gotItem := readCartItem(ctx, t, drv, c.ID(), productID)
-				assert.Equal(t, itemID, gotItem.id)
-				assert.Equal(t, 4, gotItem.quantity)
-				require.NotNil(t, gotItem.lastSeenPrice)
-				assert.Equal(t, "1234", *gotItem.lastSeenPrice)
-				assert.True(t, baseTime.Equal(gotItem.addedAt))
-				assert.True(t, now.Equal(gotItem.createdAt))
-				assert.True(t, now.Equal(gotItem.updatedAt))
+				gotItem := readCartItem(ctx, t, testDB, c.ID(), productID)
+				assert.Equal(t, itemID, gotItem.ID)
+				assert.Equal(t, int32(4), gotItem.Quantity)
+				require.NotNil(t, gotItem.LastSeenPrice)
+				assert.Equal(t, decimaltestkit.MustParse(t, "1234"), *gotItem.LastSeenPrice)
+				assert.True(t, baseTime.Equal(gotItem.AddedAt))
+				assert.True(t, now.Equal(gotItem.CreatedAt))
+				assert.True(t, now.Equal(gotItem.UpdatedAt))
 			})
 		})
 
@@ -280,11 +270,10 @@ func Test_repository_Create(t *testing.T) {
 			observedRepo := New(observed, observability.NewNoopTracerFactory(t))
 
 			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
-				drv := driver.New(ctx, observed)
 				const maxItems = 50
 				full := newGuestCart(t, "cr5")
 				for i := range maxItems {
-					productID := insertProduct(ctx, t, drv, fmt.Sprintf("c1000000-0000-4000-8000-%012d", 500+i))
+					productID := insertProduct(ctx, t, observed, fmt.Sprintf("c1000000-0000-4000-8000-%012d", 500+i))
 					item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: i + 1}
 					require.NoError(t, full.SetItem(item, baseTime.Add(time.Duration(i)*time.Second)))
 				}
@@ -403,9 +392,8 @@ func Test_repository_FindBySessionToken(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				older := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000001")
-				newer := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000002")
+				older := insertProduct(ctx, t, testDB, "c2000000-0000-4000-8000-000000000001")
+				newer := insertProduct(ctx, t, testDB, "c2000000-0000-4000-8000-000000000002")
 				c := newGuestCart(t, "ord")
 				require.NoError(
 					t,
@@ -457,19 +445,15 @@ func Test_repository_FindBySessionToken(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				high := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000011")
-				low := insertProduct(ctx, t, drv, "c2000000-0000-4000-8000-000000000012")
+				high := insertProduct(ctx, t, testDB, "c2000000-0000-4000-8000-000000000011")
+				low := insertProduct(ctx, t, testDB, "c2000000-0000-4000-8000-000000000012")
 				target := newGuestCart(t, "tie")
 				highID := mustParse(t, "c9000000-0000-4000-8000-0000000000fe")
 				require.NoError(t, target.SetItem(domaincart.SetItemAttributes{ItemID: highID, ProductID: high, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, target))
-				_, err := drv.Exec(
-					ctx,
-					"INSERT INTO cart_items (id, cart_id, product_id, quantity, added_at) VALUES ($1,$2,$3,$4,$5)",
-					mustParse(t, "c9000000-0000-4000-8000-000000000002"), target.ID(), low, 1, baseTime,
-				)
-				require.NoError(t, err)
+				cartfixture.InsertCartItem(ctx, t, testDB, cartfixture.CartItem{
+					ID: mustParse(t, "c9000000-0000-4000-8000-000000000002"), CartID: target.ID(), ProductID: low, Quantity: 1, AddedAt: baseTime,
+				})
 
 				got, err := repo.FindBySessionToken(ctx, *target.SessionToken())
 
@@ -527,7 +511,7 @@ func Test_repository_FindByOwnerID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c3000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c3000000-0000-4000-8000-000000000001")
 				ownerID := mustParse(t, seedUserID)
 				c, err := domaincart.NewForOwner(mustNewUUID(t), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: baseTime.Add(24 * time.Hour)})
 				require.NoError(t, err)
@@ -606,7 +590,7 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c4000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c4000000-0000-4000-8000-000000000001")
 				c := newGuestCart(t, "lck")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
@@ -643,14 +627,15 @@ func Test_repository_LockByID(t *testing.T) {
 			createCommittedCart(t, repo, target)
 			createCommittedCart(t, repo, other)
 
-			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+			outside := t.Context()
+			require.NoError(t, newTxManager(t, testDB).Do(outside, func(ctx context.Context) error {
 				_, err := repo.LockByID(ctx, target.ID())
 				require.NoError(t, err)
-				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, target.ID())
-				require.NoError(t, tryLockCart(ctx, testDB, tryUpdateLockSQL, other.ID()))
+				requireLockNotAvailable(t, testkit.TryKeyShareLock(outside, testDB, "carts", target.ID()))
+				require.NoError(t, tryLockCart(outside, testDB, other.ID()))
 				return nil
 			}))
-			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, target.ID()))
+			require.NoError(t, tryLockCart(outside, testDB, target.ID()))
 		})
 	})
 
@@ -670,14 +655,8 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				id := mustNewUUID(t)
 				// 規定長に満たないトークンは値オブジェクトの不変条件に違反する。
-				_, err := driver.New(ctx, testDB).Exec(
-					ctx,
-					"INSERT INTO carts (id, session_token, expires_at) VALUES ($1,$2,$3)",
-					id, "too-short", baseTime.Add(24*time.Hour),
-				)
-				require.NoError(t, err)
+				id := insertBrokenCart(ctx, t, testDB, "too-short", baseTime.Add(24*time.Hour))
 
 				_, lerr := repo.LockByID(ctx, id)
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
@@ -688,14 +667,8 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				id := mustNewUUID(t)
 				// created_at は DB が NOW() を刻むため、過去の有効期限は集約の不変条件に違反する。
-				_, err := driver.New(ctx, testDB).Exec(
-					ctx,
-					"INSERT INTO carts (id, session_token, expires_at) VALUES ($1,$2,$3)",
-					id, newTestToken(t, "brk").Value(), time.Now().UTC().Add(-time.Hour),
-				)
-				require.NoError(t, err)
+				id := insertBrokenCart(ctx, t, testDB, newTestToken(t, "brk").Value(), time.Now().UTC().Add(-time.Hour))
 
 				_, lerr := repo.LockByID(ctx, id)
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
@@ -706,17 +679,14 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c4000000-0000-4000-8000-000000000002")
+				productID := insertProduct(ctx, t, testDB, "c4000000-0000-4000-8000-000000000002")
 				c := newGuestCart(t, "qty")
 				require.NoError(t, repo.Create(ctx, c))
 				// 数量の上限はドメインだけが持ち、DB の CHECK は下限しか見ていない。
-				_, err := drv.Exec(
-					ctx,
-					"INSERT INTO cart_items (id, cart_id, product_id, quantity) VALUES ($1,$2,$3,$4)",
-					mustNewUUID(t), c.ID(), productID, 1000,
-				)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.insert_broken_cart_item")).
+					Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+					Create(&model.CartItem{ID: mustNewUUID(t), CartID: c.ID(), ProductID: productID, Quantity: 1000}))
 
 				_, lerr := repo.LockByID(ctx, c.ID())
 				require.ErrorIs(t, lerr, apperror.ErrInternal)
@@ -746,7 +716,7 @@ func Test_repository_LockByIDs(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c4000000-0000-4000-8000-000000000011")
+				productID := insertProduct(ctx, t, testDB, "c4000000-0000-4000-8000-000000000011")
 				a := newGuestCart(t, "lks1")
 				require.NoError(t, a.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, a))
@@ -851,16 +821,17 @@ func Test_repository_LockByIDs(t *testing.T) {
 			createCommittedCart(t, repo, second)
 			createCommittedCart(t, repo, other)
 
-			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+			outside := t.Context()
+			require.NoError(t, newTxManager(t, testDB).Do(outside, func(ctx context.Context) error {
 				_, err := repo.LockByIDs(ctx, []uuid.UUID{first.ID(), second.ID()})
 				require.NoError(t, err)
-				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, first.ID())
-				assertCartLocked(ctx, t, testDB, tryKeyShareLockSQL, second.ID())
-				require.NoError(t, tryLockCart(ctx, testDB, tryUpdateLockSQL, other.ID()))
+				requireLockNotAvailable(t, testkit.TryKeyShareLock(outside, testDB, "carts", first.ID()))
+				requireLockNotAvailable(t, testkit.TryKeyShareLock(outside, testDB, "carts", second.ID()))
+				require.NoError(t, tryLockCart(outside, testDB, other.ID()))
 				return nil
 			}))
-			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, first.ID()))
-			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, second.ID()))
+			require.NoError(t, tryLockCart(outside, testDB, first.ID()))
+			require.NoError(t, tryLockCart(outside, testDB, second.ID()))
 		})
 	})
 
@@ -874,13 +845,7 @@ func Test_repository_LockByIDs(t *testing.T) {
 				ok := newGuestCart(t, "lkerr")
 				require.NoError(t, repo.Create(ctx, ok))
 
-				broken := mustNewUUID(t)
-				_, err := driver.New(ctx, testDB).Exec(
-					ctx,
-					"INSERT INTO carts (id, session_token, expires_at) VALUES ($1,$2,$3)",
-					broken, "too-short", baseTime.Add(24*time.Hour),
-				)
-				require.NoError(t, err)
+				broken := insertBrokenCart(ctx, t, testDB, "too-short", baseTime.Add(24*time.Hour))
 
 				got, lerr := repo.LockByIDs(ctx, []uuid.UUID{ok.ID(), broken})
 
@@ -950,7 +915,7 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c8000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c8000000-0000-4000-8000-000000000001")
 				ownerID := mustParse(t, seedUserID)
 				existing := newOwnerCart(t, ownerID)
 				require.NoError(t, existing.SetItem(domaincart.SetItemAttributes{
@@ -969,18 +934,18 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				ownerID := mustParse(t, seedUserID)
 				existing := newOwnerCart(t, ownerID)
 				require.NoError(t, repo.Create(ctx, existing))
 				expiresAt := baseTime.Add(-10 * time.Hour)
 				createdAt := baseTime.Add(-30 * time.Hour)
 				updatedAt := baseTime.Add(-20 * time.Hour)
-				_, err := drv.Exec(
-					ctx, "UPDATE carts SET expires_at = $2, created_at = $3, updated_at = $4 WHERE id = $1",
-					existing.ID(), expiresAt, createdAt, updatedAt,
-				)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				res, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.rewrite_cart_times")).
+					Where(q.Cart.ID.Eq(existing.ID())).
+					UpdateSimple(q.Cart.ExpiresAt.Value(expiresAt), q.Cart.CreatedAt.Value(createdAt), q.Cart.UpdatedAt.Value(updatedAt))
 				require.NoError(t, err)
+				require.EqualValues(t, 1, res.RowsAffected)
 
 				got, err := repo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
 
@@ -999,17 +964,16 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				target := newOwnerCart(t, mustParse(t, seedUserID))
 
 				_, err := repo.CreateOwnerIfAbsent(ctx, target)
 				require.NoError(t, err)
 
-				now := readDBNow(ctx, t, drv)
-				got := readCart(ctx, t, drv, target.ID())
-				assert.True(t, target.ExpiresAt().Equal(got.expiresAt))
-				assert.True(t, now.Equal(got.createdAt))
-				assert.True(t, now.Equal(got.updatedAt))
+				now := readDBNow(ctx, t, testDB)
+				got := readCart(ctx, t, testDB, target.ID())
+				assert.True(t, target.ExpiresAt().Equal(got.ExpiresAt))
+				assert.True(t, now.Equal(got.CreatedAt))
+				assert.True(t, now.Equal(got.UpdatedAt))
 			})
 		})
 
@@ -1022,14 +986,15 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			existing := newOwnerCart(t, ownerID)
 			createCommittedCart(t, repo, existing)
 
-			require.NoError(t, newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+			outside := t.Context()
+			require.NoError(t, newTxManager(t, testDB).Do(outside, func(ctx context.Context) error {
 				got, err := repo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
 				require.NoError(t, err)
 				assert.Equal(t, existing.ID(), got.ID())
-				assertCartLocked(ctx, t, testDB, tryUpdateLockSQL, existing.ID())
+				requireLockNotAvailable(t, tryLockCart(outside, testDB, existing.ID()))
 				return nil
 			}))
-			require.NoError(t, tryLockCart(t.Context(), testDB, tryUpdateLockSQL, existing.ID()))
+			require.NoError(t, tryLockCart(outside, testDB, existing.ID()))
 		})
 	})
 
@@ -1063,7 +1028,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "ca000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "ca000000-0000-4000-8000-000000000001")
 				ownerID := mustParse(t, seedUserID)
 				itemID := mustNewUUID(t)
 
@@ -1093,9 +1058,8 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				shared := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000003")
-				staleOnly := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000004")
+				shared := insertProduct(ctx, t, testDB, "ca000000-0000-4000-8000-000000000003")
+				staleOnly := insertProduct(ctx, t, testDB, "ca000000-0000-4000-8000-000000000004")
 				ownerID := mustParse(t, seedUserID)
 				stalePrice, err := money.NewPrice(decimal.FromInt(100))
 				require.NoError(t, err)
@@ -1138,7 +1102,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c5000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000001")
 				c := newGuestCart(t, "up1")
 				itemID := mustNewUUID(t)
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: itemID, ProductID: productID, Quantity: 1}, baseTime))
@@ -1163,9 +1127,8 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				kept := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000002")
-				removed := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000003")
+				kept := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000002")
+				removed := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000003")
 				c := newGuestCart(t, "up2")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: kept, Quantity: 1}, baseTime))
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: removed, Quantity: 1}, baseTime))
@@ -1185,7 +1148,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "c5000000-0000-4000-8000-000000000004")
+				productID := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000004")
 				c := newGuestCart(t, "up3")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
@@ -1220,13 +1183,11 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				ownerID := mustParse(t, seedUserID)
 				guest := newGuestCart(t, "up6")
 				require.NoError(t, repo.Create(ctx, guest))
 				past := baseTime.Add(-48 * time.Hour)
-				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", guest.ID(), past)
-				require.NoError(t, err)
+				backdateCart(ctx, t, testDB, guest.ID(), past)
 				expiresAt := baseTime.Add(72 * time.Hour)
 				// 作成日時は書かない列なので、行と違う値を渡して確かめる。
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{
@@ -1236,13 +1197,13 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, owned))
 
-				got := readCart(ctx, t, drv, guest.ID())
-				require.NotNil(t, got.userID)
-				assert.Equal(t, ownerID, *got.userID)
-				assert.Nil(t, got.sessionToken)
-				assert.True(t, expiresAt.Equal(got.expiresAt))
-				assert.True(t, past.Equal(got.createdAt))
-				assert.True(t, readDBNow(ctx, t, drv).Equal(got.updatedAt))
+				got := readCart(ctx, t, testDB, guest.ID())
+				require.NotNil(t, got.UserID)
+				assert.Equal(t, ownerID, *got.UserID)
+				assert.Nil(t, got.SessionToken)
+				assert.True(t, expiresAt.Equal(got.ExpiresAt))
+				assert.True(t, past.Equal(got.CreatedAt))
+				assert.True(t, readDBNow(ctx, t, testDB).Equal(got.UpdatedAt))
 			})
 		})
 
@@ -1250,7 +1211,6 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				ownerID := mustParse(t, seedUserID)
 				guest := newGuestCart(t, "up12")
 				owned, err := domaincart.Reconstruct(guest.ID(), domaincart.Attributes{OwnerID: &ownerID, ExpiresAt: guest.ExpiresAt()})
@@ -1259,10 +1219,10 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, guest))
 
-				got := readCart(ctx, t, drv, guest.ID())
-				assert.Nil(t, got.userID)
-				require.NotNil(t, got.sessionToken)
-				assert.Equal(t, guest.SessionToken().Value(), *got.sessionToken)
+				got := readCart(ctx, t, testDB, guest.ID())
+				assert.Nil(t, got.UserID)
+				require.NotNil(t, got.SessionToken)
+				assert.Equal(t, guest.SessionToken().Value(), *got.SessionToken)
 			})
 		})
 
@@ -1270,8 +1230,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000007")
+				productID := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000007")
 				c := newGuestCart(t, "up7")
 				itemID := mustNewUUID(t)
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: itemID, ProductID: productID, Quantity: 1}, baseTime))
@@ -1280,8 +1239,12 @@ func Test_repository_Update(t *testing.T) {
 				c.MarkSeen(map[uuid.UUID]money.Price{productID: price})
 				require.NoError(t, repo.Create(ctx, c))
 				past := baseTime.Add(-48 * time.Hour)
-				_, err = drv.Exec(ctx, "UPDATE cart_items SET created_at = $2, updated_at = $2 WHERE cart_id = $1", c.ID(), past)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				res, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.backdate_cart_items")).
+					Where(q.CartItem.CartID.Eq(c.ID())).
+					UpdateSimple(q.CartItem.CreatedAt.Value(past), q.CartItem.UpdatedAt.Value(past))
 				require.NoError(t, err)
+				require.EqualValues(t, 1, res.RowsAffected)
 
 				// 集約は同じ商品の ID と追加日時を保つので、書き換えないことは、違う値を渡して確かめる。
 				replaced, err := domaincart.Reconstruct(c.ID(), domaincart.Attributes{
@@ -1295,13 +1258,13 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, replaced))
 
-				got := readCartItem(ctx, t, drv, c.ID(), productID)
-				assert.Equal(t, 9, got.quantity)
-				assert.Nil(t, got.lastSeenPrice)
-				assert.True(t, readDBNow(ctx, t, drv).Equal(got.updatedAt))
-				assert.Equal(t, itemID, got.id)
-				assert.True(t, baseTime.Equal(got.addedAt))
-				assert.True(t, past.Equal(got.createdAt))
+				got := readCartItem(ctx, t, testDB, c.ID(), productID)
+				assert.Equal(t, int32(9), got.Quantity)
+				assert.Nil(t, got.LastSeenPrice)
+				assert.True(t, readDBNow(ctx, t, testDB).Equal(got.UpdatedAt))
+				assert.Equal(t, itemID, got.ID)
+				assert.True(t, baseTime.Equal(got.AddedAt))
+				assert.True(t, past.Equal(got.CreatedAt))
 			})
 		})
 
@@ -1309,20 +1272,18 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				other := newGuestCart(t, "upo1")
 				require.NoError(t, repo.Create(ctx, other))
 				past := baseTime.Add(-48 * time.Hour)
-				_, err := drv.Exec(ctx, "UPDATE carts SET created_at = $2, updated_at = $2 WHERE id = $1", other.ID(), past)
-				require.NoError(t, err)
-				before := readCart(ctx, t, drv, other.ID())
+				backdateCart(ctx, t, testDB, other.ID(), past)
+				before := readCart(ctx, t, testDB, other.ID())
 				target := newGuestCart(t, "upo2")
 				require.NoError(t, repo.Create(ctx, target))
 				target.Touch(baseTime.Add(72*time.Hour), 0)
 
 				require.NoError(t, repo.Update(ctx, target))
 
-				assert.Equal(t, before, readCart(ctx, t, drv, other.ID()))
+				assert.Equal(t, before, readCart(ctx, t, testDB, other.ID()))
 			})
 		})
 
@@ -1330,9 +1291,8 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				kept := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000008")
-				removed := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000009")
+				kept := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000008")
+				removed := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000009")
 				other := newGuestCart(t, "up8")
 				require.NoError(t, other.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: removed, Quantity: 2}, baseTime))
 				require.NoError(t, repo.Create(ctx, other))
@@ -1344,11 +1304,11 @@ func Test_repository_Update(t *testing.T) {
 				// 残す明細がある場合と無い場合は、別の文で消す。
 				require.NoError(t, c.RemoveItem(removed))
 				require.NoError(t, repo.Update(ctx, c))
-				assert.Equal(t, 2, readCartItem(ctx, t, drv, other.ID(), removed).quantity)
+				assert.Equal(t, int32(2), readCartItem(ctx, t, testDB, other.ID(), removed).Quantity)
 
 				c.Clear()
 				require.NoError(t, repo.Update(ctx, c))
-				assert.Equal(t, 2, readCartItem(ctx, t, drv, other.ID(), removed).quantity)
+				assert.Equal(t, int32(2), readCartItem(ctx, t, testDB, other.ID(), removed).Quantity)
 			})
 		})
 
@@ -1356,8 +1316,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c5000000-0000-4000-8000-000000000021")
+				productID := insertProduct(ctx, t, testDB, "c5000000-0000-4000-8000-000000000021")
 				target := newGuestCart(t, "upn")
 				require.NoError(t, repo.Create(ctx, target))
 				itemID := mustNewUUID(t)
@@ -1368,15 +1327,15 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, target))
 
-				now := readDBNow(ctx, t, drv)
-				got := readCartItem(ctx, t, drv, target.ID(), productID)
-				assert.Equal(t, itemID, got.id)
-				assert.Equal(t, 6, got.quantity)
-				require.NotNil(t, got.lastSeenPrice)
-				assert.Equal(t, "700", *got.lastSeenPrice)
-				assert.True(t, baseTime.Equal(got.addedAt))
-				assert.True(t, now.Equal(got.createdAt))
-				assert.True(t, now.Equal(got.updatedAt))
+				now := readDBNow(ctx, t, testDB)
+				got := readCartItem(ctx, t, testDB, target.ID(), productID)
+				assert.Equal(t, itemID, got.ID)
+				assert.Equal(t, int32(6), got.Quantity)
+				require.NotNil(t, got.LastSeenPrice)
+				assert.Equal(t, decimaltestkit.MustParse(t, "700"), *got.LastSeenPrice)
+				assert.True(t, baseTime.Equal(got.AddedAt))
+				assert.True(t, now.Equal(got.CreatedAt))
+				assert.True(t, now.Equal(got.UpdatedAt))
 			})
 		})
 	})
@@ -1436,7 +1395,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, driver.New(ctx, testDB), "ca000000-0000-4000-8000-000000000002")
+				productID := insertProduct(ctx, t, testDB, "ca000000-0000-4000-8000-000000000002")
 				ownerID := mustParse(t, seedUserID)
 				itemID := mustNewUUID(t)
 
@@ -1500,8 +1459,7 @@ func Test_repository_Delete(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c6000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c6000000-0000-4000-8000-000000000001")
 				c := newGuestCart(t, "del")
 				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
@@ -1511,10 +1469,12 @@ func Test_repository_Delete(t *testing.T) {
 				_, err := repo.FindBySessionToken(ctx, *c.SessionToken())
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 
-				var remaining int
-				row := drv.QueryRow(ctx, "SELECT COUNT(*) FROM cart_items WHERE cart_id = $1", c.ID())
-				require.NoError(t, row.Scan(&remaining))
-				assert.Equal(t, 0, remaining)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				remaining, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.count_cart_items")).
+					Where(q.CartItem.CartID.Eq(c.ID())).
+					Count()
+				require.NoError(t, err)
+				assert.Zero(t, remaining)
 			})
 		})
 
@@ -1557,9 +1517,9 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	// exists は、カートが残っているかを返します。
 	exists := func(ctx context.Context, t *testing.T, id uuid.UUID) bool {
 		t.Helper()
-		var count int
-		row := driver.New(ctx, testDB).QueryRow(ctx, "SELECT COUNT(*) FROM carts WHERE id = $1", id)
-		require.NoError(t, row.Scan(&count))
+		q := query.Use(driver.Gorm(ctx, testDB))
+		count, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.count_carts")).Where(q.Cart.ID.Eq(id)).Count()
+		require.NoError(t, err)
 		return count > 0
 	}
 
@@ -1627,20 +1587,26 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c7000000-0000-4000-8000-000000000001")
+				q := query.Use(driver.Gorm(ctx, testDB))
+				product, err := q.Product.WithContext(driver.WithQueryName(ctx, "test.take_product")).Order(q.Product.ID).Take()
+				require.NoError(t, err)
 				c, err := domaincart.NewForGuest(mustNewUUID(t), newTestToken(t, "di1"), baseTime)
 				require.NoError(t, err)
-				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: product.ID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
+
+				countItems := func() int64 {
+					count, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "test.count_cart_items")).
+						Where(q.CartItem.CartID.Eq(c.ID())).
+						Count()
+					require.NoError(t, err)
+					return count
+				}
+				require.Equal(t, int64(1), countItems())
 
 				_, derr := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), 10)
 				require.NoError(t, derr)
-
-				var remaining int
-				row := drv.QueryRow(ctx, "SELECT COUNT(*) FROM cart_items WHERE cart_id = $1", c.ID())
-				require.NoError(t, row.Scan(&remaining))
-				assert.Equal(t, 0, remaining)
+				assert.Zero(t, countItems())
 			})
 		})
 
@@ -1699,17 +1665,17 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("上限が負の場合はErrInternalを返す", func(t *testing.T) {
+		t.Run("上限が負の場合は、期限切れのカートを残してErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 対象の行が無いと、実行計画によっては上限が評価されない。
-				insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
+				id := insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
 
 				deleted, err := repo.DeleteExpired(ctx, baseTime, -1)
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Equal(t, 0, deleted)
+				assert.True(t, exists(ctx, t, id))
 			})
 		})
 	})
@@ -1729,9 +1695,8 @@ func Test_repository_insertItems(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				pricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000001")
-				unpricedID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000002")
+				pricedID := insertProduct(ctx, t, testDB, "c9000000-0000-4000-8000-000000000001")
+				unpricedID := insertProduct(ctx, t, testDB, "c9000000-0000-4000-8000-000000000002")
 				price, err := money.NewPrice(decimaltestkit.MustParse(t, "1500.25"))
 				require.NoError(t, err)
 				guest := newGuestCart(t, "ii1")
@@ -1749,20 +1714,20 @@ func Test_repository_insertItems(t *testing.T) {
 
 				require.NoError(t, repo.insertItems(ctx, target))
 
-				now := readDBNow(ctx, t, drv)
-				gotPriced := readCartItem(ctx, t, drv, target.ID(), pricedID)
-				assert.Equal(t, priced.ID(), gotPriced.id)
-				assert.Equal(t, 2, gotPriced.quantity)
-				require.NotNil(t, gotPriced.lastSeenPrice)
-				assert.Equal(t, "1500.25", *gotPriced.lastSeenPrice)
-				assert.True(t, baseTime.Equal(gotPriced.addedAt))
-				assert.True(t, now.Equal(gotPriced.createdAt))
-				assert.True(t, now.Equal(gotPriced.updatedAt))
-				gotUnpriced := readCartItem(ctx, t, drv, target.ID(), unpricedID)
-				assert.Equal(t, unpriced.ID(), gotUnpriced.id)
-				assert.Equal(t, 3, gotUnpriced.quantity)
-				assert.Nil(t, gotUnpriced.lastSeenPrice)
-				assert.True(t, baseTime.Add(time.Minute).Equal(gotUnpriced.addedAt))
+				now := readDBNow(ctx, t, testDB)
+				gotPriced := readCartItem(ctx, t, testDB, target.ID(), pricedID)
+				assert.Equal(t, priced.ID(), gotPriced.ID)
+				assert.Equal(t, int32(2), gotPriced.Quantity)
+				require.NotNil(t, gotPriced.LastSeenPrice)
+				assert.Equal(t, decimaltestkit.MustParse(t, "1500.25"), *gotPriced.LastSeenPrice)
+				assert.True(t, baseTime.Equal(gotPriced.AddedAt))
+				assert.True(t, now.Equal(gotPriced.CreatedAt))
+				assert.True(t, now.Equal(gotPriced.UpdatedAt))
+				gotUnpriced := readCartItem(ctx, t, testDB, target.ID(), unpricedID)
+				assert.Equal(t, unpriced.ID(), gotUnpriced.ID)
+				assert.Equal(t, int32(3), gotUnpriced.Quantity)
+				assert.Nil(t, gotUnpriced.LastSeenPrice)
+				assert.True(t, baseTime.Add(time.Minute).Equal(gotUnpriced.AddedAt))
 			})
 		})
 
@@ -1780,8 +1745,7 @@ func Test_repository_insertItems(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000004")
+				productID := insertProduct(ctx, t, testDB, "c9000000-0000-4000-8000-000000000004")
 				item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
 				holder := newGuestCart(t, "ii4")
 				require.NoError(t, holder.SetItem(item, baseTime))
@@ -1798,8 +1762,7 @@ func Test_repository_insertItems(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c9000000-0000-4000-8000-000000000003")
+				productID := insertProduct(ctx, t, testDB, "c9000000-0000-4000-8000-000000000003")
 				orphan := newGuestCart(t, "ii3")
 				item := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
 				require.NoError(t, orphan.SetItem(item, baseTime))
@@ -1824,8 +1787,7 @@ func Test_repository_reconstruct(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c8000000-0000-4000-8000-000000000001")
+				productID := insertProduct(ctx, t, testDB, "c8000000-0000-4000-8000-000000000001")
 
 				withItems := newGuestCart(t, "rc1")
 				require.NoError(
@@ -2027,6 +1989,40 @@ func Test_lastSeenPriceValue(t *testing.T) {
 
 			require.NotNil(t, got)
 			assert.Equal(t, "500", got.String())
+		})
+	})
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
 		})
 	})
 }
