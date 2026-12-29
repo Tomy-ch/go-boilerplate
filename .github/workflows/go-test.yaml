@@ -154,7 +154,18 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # Read only: go-test-cache-warm.yaml saves the entry on the base branch. README.md, Cache safety.
+      - name: Restore the compiled tests
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Setup DB
         uses: ./.github/actions/setup-postgres
