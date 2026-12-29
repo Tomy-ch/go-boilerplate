@@ -9,6 +9,7 @@ import (
 	mock_cart "go-boilerplate/internal/domain/cart/mock"
 	mock_product "go-boilerplate/internal/domain/product/mock"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,15 +84,22 @@ func Test_usecase_PurgeExpired(t *testing.T) {
 			assert.Equal(t, 5, total)
 		})
 
-		t.Run("batchSizeが0以下なら既定値を使う", func(t *testing.T) {
+		t.Run("batchSizeが0なら既定値を使う", func(t *testing.T) {
 			t.Parallel()
 
-			for _, batchSize := range []int32{0, -1} {
-				total, err := newPurge(t, DefaultPurgeBatchSize, nil, 1).PurgeExpired(t.Context(), batchSize)
+			total, err := newPurge(t, DefaultPurgeBatchSize, nil, 1).PurgeExpired(t.Context(), 0)
 
-				require.NoError(t, err)
-				assert.Equal(t, 1, total)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, 1, total)
+		})
+
+		t.Run("batchSizeが負なら既定値を使う", func(t *testing.T) {
+			t.Parallel()
+
+			total, err := newPurge(t, DefaultPurgeBatchSize, nil, 1).PurgeExpired(t.Context(), -1)
+
+			require.NoError(t, err)
+			assert.Equal(t, 1, total)
 		})
 	})
 
@@ -110,7 +118,25 @@ func Test_usecase_PurgeExpired(t *testing.T) {
 		t.Run("途中で取り消されたら、確定した件数と取り消しのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			total, err := newPurge(t, 2, context.Canceled, 2).PurgeExpired(t.Context(), 2)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctrl := gomock.NewController(t)
+			cartRepo := mock_cart.NewMockRepository(ctrl)
+			gomock.InOrder(
+				cartRepo.EXPECT().DeleteExpired(gomock.Any(), now, int32(2)).
+					DoAndReturn(func(context.Context, time.Time, int32) (int, error) {
+						cancel()
+						return 2, nil
+					}),
+				cartRepo.EXPECT().DeleteExpired(gomock.Any(), now, int32(2)).
+					DoAndReturn(func(ctx context.Context, _ time.Time, _ int32) (int, error) {
+						return 0, ctx.Err()
+					}),
+			)
+			u := newTestUsecase(t, cartRepo, mock_product.NewMockRepository(ctrl))
+			u.clock = clocktestkit.NewMockClock(t, now)
+
+			total, err := u.PurgeExpired(ctx, 2)
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Equal(t, 2, total)
