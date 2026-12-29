@@ -17,10 +17,11 @@ var rawSQLSubjects = []string{
 	"internal/infrastructure/rdb/fixed_sql_test.go",
 	"internal/infrastructure/rdb/testkit/",
 	"internal/infrastructure/rdb/txpoc/",
+	"internal/integration/v1_inquiries_me_messages_db_test.go", // sample-api:line
 }
 
 // TestRawSQLIsConfinedInTests は、テストが migrations の作る表を生の SQL で読み書きしないことを機械検証する。
-// 生の SQL そのものを確かめるテスト（rawSQLSubjects）は除き、除く必要の無くなった場所が残っていれば失敗する。
+// 生の SQL のまま残すテスト（rawSQLSubjects）は除き、除く必要の無くなった場所が残っていれば失敗する。
 func TestRawSQLIsConfinedInTests(t *testing.T) {
 	t.Parallel()
 

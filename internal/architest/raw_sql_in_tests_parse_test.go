@@ -2,6 +2,7 @@ package architest
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,9 @@ var (
 	tableAccessRe = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|INTO|UPDATE|COPY)\b`)
 	sqlNoiseRe    = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\$\$.*?\$\$`)
 	sqlTokenRe    = regexp.MustCompile(`"[^"]*"|\w+|[^\s\w]`)
+	systemColumns = map[string]bool{
+		"xmin": true, "xmax": true, "cmin": true, "cmax": true, "ctid": true, "tableoid": true,
+	}
 )
 
 func collectMigrationTables(sql string) []string {
@@ -46,15 +50,25 @@ func accessedTable(text string, tables map[string]bool) string {
 	if !tableAccessRe.MatchString(text) {
 		return ""
 	}
-	tokens := sqlTokenRe.FindAllString(sqlNoiseRe.ReplaceAllString(text, " "), -1)
-	for i := range tokens {
-		for _, table := range tablesAfter(tokens[i:]) {
-			if tables[table] {
-				return table
+	for statement := range strings.SplitSeq(sqlNoiseRe.ReplaceAllString(text, " "), ";") {
+		tokens := sqlTokenRe.FindAllString(statement, -1)
+		if selectsSystemColumn(tokens) {
+			continue
+		}
+		for i := range tokens {
+			for _, table := range tablesAfter(tokens[i:]) {
+				if tables[table] {
+					return table
+				}
 			}
 		}
 	}
 	return ""
+}
+
+func selectsSystemColumn(tokens []string) bool {
+	return len(tokens) > 0 && strings.EqualFold(tokens[0], "SELECT") &&
+		slices.ContainsFunc(tokens, func(token string) bool { return systemColumns[identifier(token)] })
 }
 
 func tablesAfter(tokens []string) []string {
@@ -324,6 +338,36 @@ func Test_accessedTable(t *testing.T) {
 
 			assert.Equal(t, "samples", accessedTable(" FROM samples WHERE id = $1", tables))
 		})
+
+		t.Run("システムの列を条件に含む更新が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "samples", accessedTable("UPDATE samples SET name = $1 WHERE xmin = $2", tables))
+		})
+
+		t.Run("システムの列を返す CTE の中の削除が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "samples", accessedTable("WITH gone AS (DELETE FROM samples RETURNING ctid) SELECT ctid FROM gone", tables))
+		})
+
+		t.Run("システムの列を読む文の次の文が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "samples", accessedTable("SELECT xmin FROM labels; DELETE FROM samples", tables))
+		})
+
+		t.Run("システムの列の名前を文字列だけに含む文が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "samples", accessedTable("SELECT id FROM samples WHERE name = 'xmin'", tables))
+		})
+
+		t.Run("名前の一部がシステムの列と同じ列を読む文が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "samples", accessedTable("SELECT xmin_copy FROM samples", tables))
+		})
 	})
 
 	t.Run("正常系", func(t *testing.T) {
@@ -335,7 +379,7 @@ func Test_accessedTable(t *testing.T) {
 			assert.Empty(t, accessedTable("", tables))
 		})
 
-		t.Run("表の名前が続かない FROMでは何も返さない", func(t *testing.T) {
+		t.Run("表の名前が続かない FROM では何も返さない", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, accessedTable("SELECT id FROM ", tables))
@@ -399,6 +443,48 @@ func Test_accessedTable(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, accessedTable("SELECT 1 FROM pg_locks WHERE relation = 'samples'::regclass", tables))
+		})
+
+		t.Run("行を書いたトランザクションを読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT s.xmin::text FROM samples AS s", tables))
+		})
+
+		t.Run("行を消したトランザクションを読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT xmax FROM samples", tables))
+		})
+
+		t.Run("行を入れた文の番号を読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("select count(DISTINCT CMIN::text) from samples", tables))
+		})
+
+		t.Run("行を消した文の番号を読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT cmax FROM samples", tables))
+		})
+
+		t.Run("行の位置を読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT ctid FROM samples", tables))
+		})
+
+		t.Run("行の在る表を読む文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT tableoid::regclass FROM samples", tables))
+		})
+
+		t.Run("システムの列を条件に含むサブクエリの文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("SELECT (SELECT count(*) FROM samples WHERE xmin = pg_current_xact_id()::xid)", tables))
 		})
 
 		t.Run("試験が作った表へ書く文では何も返さない", func(t *testing.T) {
