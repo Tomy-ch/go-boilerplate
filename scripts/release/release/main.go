@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/ghtarget"
 )
 
 const (
@@ -509,6 +510,10 @@ func runTag(r runner, args []string) error {
 		return err
 	}
 
+	if err := ghtarget.Inspect(r.output); err != nil {
+		return err
+	}
+
 	if err := ensureCleanWorktree(r); err != nil {
 		return err
 	}
@@ -564,6 +569,10 @@ func runBranch(r runner, args []string) error {
 	base := fs.String("base", "production", "分岐元ブランチ")
 
 	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+
+	if err := ghtarget.Inspect(r.output); err != nil {
 		return err
 	}
 

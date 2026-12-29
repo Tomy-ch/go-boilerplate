@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/ghtarget"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 
 const (
 	tagListCall       = "git ls-remote --tags --refs origin"
+	remotesCall       = "git remote"
 	statusCall        = "git status --porcelain --untracked-files=normal"
 	localTagCall      = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
 	headCall          = "git rev-parse HEAD"
@@ -41,6 +43,15 @@ const (
 )
 
 var errFakeCommand = xerrors.New("fake command failed")
+
+// TestMain は、走らせる環境に在る GH_REPO を外します。並列の試験は t.Setenv を使えません。
+func TestMain(m *testing.M) {
+	if err := os.Unsetenv("GH_REPO"); err != nil {
+		log.Fatal(err)
+	}
+
+	os.Exit(m.Run())
+}
 
 // fakeRunner は、git / gh を起動せず、呼び出しの順を控えて、設定した出力や失敗を返す実行器。
 // 公開の操作の試験方針は scripts/README.md の Test Strategy を参照。
@@ -1375,6 +1386,7 @@ func Test_runTag(t *testing.T) {
 
 			require.NoError(t, runTag(f.runner(), []string{"-bump", "patch"}))
 			assert.Equal(t, []string{
+				remotesCall,
 				statusCall,
 				tagListCall,
 				fetchCall,
@@ -1469,6 +1481,43 @@ func Test_runTag(t *testing.T) {
 
 	//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("環境変数 GH_REPO が在れば、手順を 1 つも実行しない", func(t *testing.T) {
+			t.Setenv("GH_REPO", "example-org/other")
+
+			f := taggableRunner()
+
+			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), ghtarget.ErrOverridden)
+			assert.Empty(t, f.calls)
+		})
+
+		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "remote", "add", "upstream", newRepo(t))
+
+			before := gitOutputIn(t, dir, "for-each-ref")
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.ErrorIs(t, runTag(r, []string{"-bump", "patch"}), ghtarget.ErrOtherRemotes)
+			assert.Empty(t, *ran)
+			assert.Equal(t, before, gitOutputIn(t, dir, "for-each-ref"))
+			assert.Equal(t, "v1.2.3\n", gitOutputIn(t, origin, "tag"))
+		})
+
+		t.Run("push 先が origin の読み取り先と違うリポジトリなら、どちらにもタグを公開せずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			fork := newRepo(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "remote", "set-url", "--push", "origin", fork)
+
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.ErrorIs(t, runTag(r, []string{"-bump", "patch"}), ghtarget.ErrOriginSplit)
+			assert.Empty(t, *ran)
+			assert.Equal(t, "v1.2.3\n", gitOutputIn(t, origin, "tag"))
+			assert.Empty(t, gitOutputIn(t, fork, "tag"))
+		})
+
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("解釈できないフラグでは手順を 1 つも実行しない", func(t *testing.T) {
 			writeNote(t)
@@ -1539,7 +1588,7 @@ func Test_runTag(t *testing.T) {
 			f.outputs[statusCall] = " M main.go\n"
 
 			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), errDirtyWorktree)
-			assert.Equal(t, []string{statusCall, "git status --short --untracked-files=normal"}, f.calls)
+			assert.Equal(t, []string{remotesCall, statusCall, "git status --short --untracked-files=normal"}, f.calls)
 		})
 
 		t.Run("未追跡のファイルを見せない設定でも、未追跡のファイルが在れば中止する", func(t *testing.T) {
@@ -1639,6 +1688,7 @@ func Test_runBranch(t *testing.T) {
 
 			require.NoError(t, runBranch(f.runner(), []string{"-bump", "minor"}))
 			assert.Equal(t, []string{
+				remotesCall,
 				tagListCall,
 				fetchCall,
 				tipCall,
@@ -1698,6 +1748,7 @@ func Test_runBranch(t *testing.T) {
 
 			require.NoError(t, runBranch(f.runner(), []string{"-bump", "patch", "-prefix", "hotfix", "-base", "staging"}))
 			assert.Equal(t, []string{
+				remotesCall,
 				tagListCall,
 				"git fetch --no-tags --refmap= origin +refs/heads/staging:refs/remotes/origin/staging",
 				"git rev-parse refs/remotes/origin/staging",
@@ -1774,6 +1825,43 @@ func Test_runBranch(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("環境変数 GH_REPO が在れば、手順を 1 つも実行しない", func(t *testing.T) {
+			t.Setenv("GH_REPO", "example-org/other")
+
+			f := branchableRunner()
+
+			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), ghtarget.ErrOverridden)
+			assert.Empty(t, f.calls)
+		})
+
+		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "remote", "add", "upstream", newRepo(t))
+
+			before := gitOutputIn(t, dir, "for-each-ref")
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.ErrorIs(t, runBranch(r, []string{"-bump", "minor"}), ghtarget.ErrOtherRemotes)
+			assert.Empty(t, *ran)
+			assert.Equal(t, before, gitOutputIn(t, dir, "for-each-ref"))
+			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
+		})
+
+		t.Run("push 先が origin の読み取り先と違うリポジトリなら、どちらにもブランチを公開せずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			fork := newRepo(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "remote", "set-url", "--push", "origin", fork)
+
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.ErrorIs(t, runBranch(r, []string{"-bump", "minor"}), ghtarget.ErrOriginSplit)
+			assert.Empty(t, *ran)
+			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
+			assert.Empty(t, gitOutputIn(t, fork, "branch", "--list", "release/*"))
+		})
+
 		t.Run("解釈できないフラグでは手順を 1 つも実行しない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1875,7 +1963,7 @@ func Test_runBranch(t *testing.T) {
 			f.failOn = remoteBranchCall
 
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errFakeCommand)
-			assert.Equal(t, []string{tagListCall, fetchCall, tipCall, remoteBranchCall}, f.calls)
+			assert.Equal(t, []string{remotesCall, tagListCall, fetchCall, tipCall, remoteBranchCall}, f.calls)
 		})
 
 		t.Run("デフォルトブランチだけを移せなければ、残りのコマンドを 1 行で案内して失敗する", func(t *testing.T) {
