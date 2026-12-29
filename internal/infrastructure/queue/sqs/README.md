@@ -103,7 +103,7 @@ message id into metric labels.
 The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` handler here, which
 `SendMessage`s to a DLQ). Alternatively, rely on the SQS **redrive policy**
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
-the app only monitor `ReceiveCount` and warn when it reaches the threshold (worker invariant [A7](../../../../docs/design/worker.md#5-worker-invariants)). Redrive policy is infrastructure
+the app only monitor `ReceiveCount` and warn at or above the threshold (worker invariant [A7](../../../../docs/design/worker.md#5-worker-invariants)). Redrive policy is infrastructure
 configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
 Configure one even when `NewDeadLetter` is wired: the body, the forwarded attributes and the added
 `failure_reason` count toward the message size limit together. When they exceed it, the DLQ refuses the

@@ -82,7 +82,7 @@ stateDiagram-v2
 
 ### 2.3 メッセージ処理（`run.process` / `run.handleResult`）
 
-成功時だけの `Ack`（[A1](#5-worker-の守りごと)）、遅延をつけた再配送（[A2](#5-worker-の守りごと)）、永久失敗と致命的な失敗（[A5](#5-worker-の守りごと)）、panic の回復（[A6](#5-worker-の守りごと)）を扱う。
+`Ack` してよい条件（[A1](#5-worker-の守りごと)）、遅延をつけた再配送（[A2](#5-worker-の守りごと)）、永久失敗と致命的な失敗（[A5](#5-worker-の守りごと)）、panic の回復（[A6](#5-worker-の守りごと)）を扱う。
 
 ```mermaid
 stateDiagram-v2
@@ -266,21 +266,21 @@ engine とその境界が守ること。各番号の正本はこの表とし、�
 
 | 番号 | 守ること | 実体 |
 | --- | --- | --- |
-| **A1** | `Handle` が成功したときだけ `Ack` する。ほかに `Ack` するのは、永久失敗を退避できたとき（A5）だけ。 | [`result.go`](../../internal/controller/worker/result.go) |
-| **A2** | やり直せる失敗は、遅延をつけて再配送へ戻す。遅延の上限は `ReceiveCount` とともに延び、実際の遅延はその範囲でランダムに散らす。 | [`result.go`](../../internal/controller/worker/result.go) |
-| **A3** | メッセージを保持する間、`Ack` / `Nack` の直前まで `ExtendInterval` ごとに可視性を延長する。0 以下で無効。 | [`extend.go`](../../internal/controller/worker/extend.go) |
-| **A5** | 永久失敗は、`FailureHandler` が成功してから `Ack` する。`FailureHandler` が無ければ `Ack` せず、ブローカーの redrive に任せる。致命的な失敗では、`Ack` せずに engine を止める。 | [`result.go`](../../internal/controller/worker/result.go) |
+| **A1** | `Handle` が成功したときだけ `Ack` する。ほかに `Ack` するのは、永久失敗を退避できたとき（[A5](#5-worker-の守りごと)）だけ。 | [`result.go`](../../internal/controller/worker/result.go) |
+| **A2** | やり直せる失敗は、ランダムな遅延をつけて再配送へ戻す。遅延の上限は `ReceiveCount` とともに、`NackBackoffMax` まで延びる。 | [`result.go`](../../internal/controller/worker/result.go) |
+| **A3** | メッセージを保持する間、`ExtendInterval` ごとに可視性の延長を試みる。0 以下で無効。止まる条件は [2.3](#23-メッセージ処理runprocess--runhandleresult) を参照。 | [`extend.go`](../../internal/controller/worker/extend.go) |
+| **A5** | 永久失敗は、`FailureHandler` が成功してからだけ `Ack` する。`FailureHandler` が無ければ `Ack` せず、ブローカーの redrive の設定に任せる。致命的な失敗では、`Ack` せずに engine を止める。 | [`result.go`](../../internal/controller/worker/result.go)、[`process.go`](../../internal/controller/worker/process.go) |
 | **A6** | `Handle` の panic は回復し、やり直せる失敗として扱う。1 件のメッセージで engine を止めない。 | [`process.go`](../../internal/controller/worker/process.go) |
-| **A7** | `ReceiveCount` が `ReceiveCountWarnThreshold` に達したら警告する。0 以下で無効。engine は警告だけを行い、再配送を終わらせるのは dead-letter の経路。 | [`process.go`](../../internal/controller/worker/process.go) |
+| **A7** | `ReceiveCount` が `ReceiveCountWarnThreshold` 以上なら、`Handle` の前に警告する。0 以下で無効。警告しても、メッセージの退避はしない。 | [`process.go`](../../internal/controller/worker/process.go) |
 | **B1** | 同時に動く `Handle` は、`Concurrency` 件まで。 | [`process.go`](../../internal/controller/worker/process.go) |
-| **B2** | 受信から処理の終わりまで保持するメッセージは、`MaxInFlight` 件まで。poll loop は、空きより多く受信しない。 | [`run.go`](../../internal/controller/worker/run.go) |
+| **B2** | 受信から処理の終わりまで保持するメッセージは、`MaxInFlight` 件まで。poll loop は、空きより多くを求めない。 | [`run.go`](../../internal/controller/worker/run.go) |
 | **B3** | 空でない同じ `PartitionKey` のメッセージは、受け取った順に 1 件ずつ処理する。 | [`dispatch.go`](../../internal/controller/worker/dispatch.go) |
-| **B4** | 失敗が続いたら受信を止め、試行の結果で再開を決める。失敗の閾値が 0 以下で無効。[2.2](#22-サーキットブレーカcircuitgo) を参照。 | [`circuit.go`](../../internal/controller/worker/circuit.go) |
-| **C1** | 停止するとき、保持しているメッセージを `DrainTimeout` まで待ってから戻る。 | [`run.go`](../../internal/controller/worker/run.go) |
-| **C2** | readiness が真になるのは、`Run` の実行中で、poll loop が `ProgressStaleAfter` 以内に進んだときだけ。 | [`runner.go`](../../internal/controller/worker/runner.go) |
-| **D1** | `Message.Attributes` の `traceparent` から trace を継続する。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **B4** | 失敗が続いたら受信を止め、試行の結果で再開を決める。失敗の閾値が 0 以下で無効。[2.2](#22-サーキットブレーカcircuitgo) を参照。 | [`circuit.go`](../../internal/controller/worker/circuit.go)、[`run.go`](../../internal/controller/worker/run.go) |
+| **C1** | 停止するとき、poll loop が終わってから、保持しているメッセージがすべて終わるか `DrainTimeout` が過ぎるまで待つ。 | [`run.go`](../../internal/controller/worker/run.go) |
+| **C2** | readiness が真になるのは、`Run` の実行中で、poll loop が最後に進んでからの時間が `ProgressStaleAfter` 未満のときだけ。 | [`runner.go`](../../internal/controller/worker/runner.go) |
+| **D1** | `Message.Attributes` に有効な `traceparent` があれば、その trace を継続する。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **D2** | engine が自分のメトリクスを持ち、どれもブローカーに依存しない。 | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
-| **D3** | メッセージをどう処理したかのログには、worker の名前・メッセージ ID・受信回数を付ける。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **D3** | メッセージの処理結果のログには、worker の名前・メッセージ ID・受信回数を付ける。`Ack` / `Nack` / `Fail` の呼び出し自体のエラーログには、エラーだけを付ける。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **E1** | engine は infrastructure を import しない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
 | **E2** | engine は、in-memory の fake だけで green になる。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
 | **E3** | 具体的なブローカーの知識は、その adapter のパッケージと、それを選ぶ配線だけに閉じ込める。core の `*.go` も core のドキュメントも、ブローカー adapter を名指さない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |

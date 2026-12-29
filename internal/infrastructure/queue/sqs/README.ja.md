@@ -99,7 +99,7 @@ message id を metric label に入れません。
 アプリレベルの dead-letter 経路は `worker.FailureHandler`（ここでの `NewDeadLetter` ハンドラ。DLQ へ
 `SendMessage` する）です。あるいは、**IaC** で設定した SQS の **redrive policy**
 （`maxReceiveCount` → DLQ）に委ねることもできます。そのモードでは `NewDeadLetter` を配線せず、
-アプリは `ReceiveCount` を監視し、閾値に達したら警告するだけです（worker の守りごと [A7](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。redrive policy は
+アプリは `ReceiveCount` を監視し、閾値以上なら警告するだけです（worker の守りごと [A7](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。redrive policy は
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
