@@ -108,18 +108,20 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			t.Parallel()
 
 			relayed, relay := newRelayedQuery(t)
-			reached, _ := holdPing(t, relay)
+			reached, _ := holdNextOther(t, relay)
+			before := len(relay.Events())
 
 			requireTimedOut(t, relayed)
 			requireClosed(t, reached)
-			assert.NotEmpty(t, pingConns(relay))
+			assert.Len(t, pingConns(relay, before), 1)
 		})
 
 		t.Run("返事を待つ間に取り消されればErrCanceledへ正規化され、次は新しい接続で成功する", func(t *testing.T) {
 			t.Parallel()
 
 			relayed, relay := newRelayedQuery(t)
-			reached, release := holdPing(t, relay)
+			reached, release := holdNextOther(t, relay)
+			before := len(relay.Events())
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			// ctx を無視する実装でも、試験が止まり続けないようにする。
@@ -136,15 +138,18 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Equal(t, query.DBHealth{}, res)
 
-			canceled := pingConns(relay)
-			require.NotEmpty(t, canceled)
+			canceled := pingConns(relay, before)
+			require.Len(t, canceled, 1)
+			before = len(relay.Events())
 
 			// 止めたままだと、取り消した接続が閉じるのを、次の確認が待つ。
 			release()
 			res, err = relayed.CheckDBHealth(t.Context())
 			require.NoError(t, err)
 			assert.True(t, res.Ready)
-			assert.NotContains(t, canceled, pingConns(relay)[len(canceled)])
+			again := pingConns(relay, before)
+			require.Len(t, again, 1)
+			assert.NotEqual(t, canceled, again)
 		})
 
 		t.Run("poolに空きが無ければ、期限でErrUnavailableへ正規化される", func(t *testing.T) {
@@ -154,6 +159,8 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			conn, err := busy.db.Conn(t.Context())
 			require.NoError(t, err)
 			defer func() { _ = conn.Close() }()
+			// ctx を無視する実装でも、試験が止まり続けないようにする。
+			defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop()
 			canceled := busy.db.Stats().CanceledAcquireCount()
 
 			requireTimedOut(t, busy)
@@ -185,8 +192,8 @@ func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
 	return &systemQuery{tracer: observability.NewMockInfraLayerTracer(t), db: db}, relay
 }
 
-// holdPing は、relay を通る次の文を止め、届いたら閉じるチャネルと、止めた文を流す関数を返します。
-func holdPing(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
+// holdNextOther は、届いたら閉じるチャネルと、止めた文を流す関数を返します。
+func holdNextOther(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
 	t.Helper()
 
 	reached, held := make(chan struct{}), make(chan struct{})
@@ -196,10 +203,10 @@ func holdPing(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
 	return reached, release
 }
 
-// pingConns は、relay を通った Ping の接続の番号を、届いた順に返します。
-func pingConns(relay *txpoc.Relay) []int {
+// pingConns は、relay を通った from 番目から後の文のうち、Ping の接続の番号を返します。
+func pingConns(relay *txpoc.Relay, from int) []int {
 	var conns []int
-	for _, e := range relay.Events() {
+	for _, e := range relay.Events()[from:] {
 		if e.SQL == "-- ping" {
 			conns = append(conns, e.Conn)
 		}
