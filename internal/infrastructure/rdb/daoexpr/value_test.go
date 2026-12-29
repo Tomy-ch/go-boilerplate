@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr/internal/sample"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 
-	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +74,7 @@ func TestValueFrom(t *testing.T) {
 					sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"a"}), sample.Row{ID: 3, Name: "b"}),
 					&pgErr,
 				)
-				assert.Equal(t, pgerrcode.CardinalityViolation, pgErr.Code)
+				assert.Equal(t, "21000", pgErr.Code)
 			})
 		})
 	})
