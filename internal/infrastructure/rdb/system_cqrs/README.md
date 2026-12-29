@@ -103,7 +103,7 @@ adding a trigger that skips writes, or row-level security, to `realtime_stream_s
 
 ## Structure
 
-One directory per operational concern, named after the same concern in `database/dml/system_cqrs/`.
+One directory per operational concern, named after the concern.
 
 ## Design Policy
 

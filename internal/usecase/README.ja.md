@@ -339,7 +339,7 @@ WITH 句
 - Usecaseは原則 標準ライブラリのみ（context, time, errors, fmt など）。
 - ORM・SQL実行・HTTPクライアント・EchoなどI/O系は一切持ち込まない。
 - 横断的例外: `internal/logging.Logger` は `internal/apperror` と同様、専用 boundary を介さずコンストラクタ DI で直接注入してよい。純粋な mock 可能インターフェースであり、失敗しても呼び出し元へエラーを返さずに続けるコードに限って使用する。ほかにその失敗を知らせるものが無いためである（例: outbox relay の dead-message 警告、レートを取れないときに省く参考額）。それ以外は `metrics`/boundary を優先する。
-- 型定義やDTOもプロジェクト内型で閉じる。sqlc生成型/driver型やOpenAPI生成型は上位/下位の層に隔離。
+- 型定義やDTOもプロジェクト内型で閉じる。GORM Gen のモデル/DAO の型/driver型やOpenAPI生成型は上位/下位の層に隔離。
 - テストも`testify`/`mock`程度に留め、モックはinterfaceベースで注入。
 - どうしても必要な場合は、[pkg/](../../pkg/)で薄いラッパーを作成する。
 
@@ -476,7 +476,7 @@ detail を参照）。
 
 - `http.*`
 - `*echo.Context`
-- `sqlc` 生成型
+- GORM Gen のモデルと DAO の型
 - `sql.Null*`
 - DB のカラム名
 - OpenAPI 生成型
@@ -735,7 +735,7 @@ Usecase
 
 - DomainのEntityを直接返す
 - `http.Status` や `*echo.Context` を引数に取る/返す
-- `sqlc`生成型や`sql.Null*`を引数/戻り値に使う
+- GORM Gen のモデルや DAO の型、`sql.Null*`を引数/戻り値に使う
 - `openapi/gen`の型を直接返す（DTOに詰め替えるのはControllerの責務）
 - Listで0件をエラー化（`apperror.ErrNotFound`(404)は単体取得のみ）
 - 別のUsecaseを直接呼んで複雑化（必要なら`Orchestrator`を定義）
