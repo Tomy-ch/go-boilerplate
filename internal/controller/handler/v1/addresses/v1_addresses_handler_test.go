@@ -168,29 +168,3 @@ func Test_toAddressCandidates(t *testing.T) {
 		})
 	})
 }
-
-func Test_toNullableUUID(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("非nilのIDをプリミティブ型へ変換する", func(t *testing.T) {
-			t.Parallel()
-
-			id, err := uuid.New()
-			require.NoError(t, err)
-
-			actual := toNullableUUID(id.ToPtr())
-
-			require.NotNil(t, actual)
-			assert.Equal(t, id.ToPrimitive(), *actual)
-		})
-
-		t.Run("nilならnilを返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toNullableUUID(nil))
-		})
-	})
-}

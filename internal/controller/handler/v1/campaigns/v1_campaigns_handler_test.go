@@ -214,7 +214,7 @@ func Test_toDefineCampaignParams(t *testing.T) {
 			body.Discount.MaxAmount = &maxAmount
 			body.Scope = gen.CouponScopeInput{
 				Kind:     gen.CouponScopeInputKindCategory,
-				TargetId: toPrimitivePtr(&targetID),
+				TargetId: new(targetID.ToPrimitive()),
 			}
 			body.MinPurchaseAmount = &minPurchase
 			body.UsableFrom = &usableFrom
@@ -344,55 +344,4 @@ func TestBindHandler(t *testing.T) {
 
 	testassert.AssertEchoRouterPath(t, "/v1/campaigns", e.Router().Routes())
 	testassert.AssertEchoRouterMethods(t, []string{http.MethodPost, http.MethodGet}, e.Router().Routes())
-}
-
-func Test_fromPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, fromPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合はドメイン語彙の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "from_primitive_ptr")
-			primitive := id.ToPrimitive()
-
-			got := fromPrimitivePtr(&primitive)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id, *got)
-		})
-	})
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
 }

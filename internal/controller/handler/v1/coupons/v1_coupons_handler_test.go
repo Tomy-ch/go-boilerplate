@@ -242,57 +242,6 @@ func Test_toIssueCouponParams(t *testing.T) {
 	})
 }
 
-func Test_fromPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, fromPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合はドメイン語彙の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "from_primitive_ptr")
-			primitive := id.ToPrimitive()
-
-			got := fromPrimitivePtr(&primitive)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id, *got)
-		})
-	})
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
-}
-
 func Test_toCouponResponse(t *testing.T) {
 	t.Parallel()
 

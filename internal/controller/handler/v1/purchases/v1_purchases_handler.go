@@ -81,7 +81,7 @@ func (s *server) GetPurchases(ctx context.Context, request gen.GetPurchasesReque
 		Cursor:            cursor,
 		Window:            window,
 		StatusCodes:       statusCodes,
-		ProductID:         conv.UUIDPtr(request.Params.ProductId),
+		ProductID:         ptr.Map(request.Params.ProductId, conv.UUID),
 		IncludeOtherUsers: ptr.Deref(request.Params.IncludeOtherUsers, false),
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 		UserID:          userID,
 		Details:         details,
 		DisplayCurrency: displayCurrency,
-		CouponID:        conv.UUIDPtr(request.Body.CouponId),
+		CouponID:        ptr.Map(request.Body.CouponId, conv.UUID),
 	}, func(ctx context.Context, fn func(context.Context) (checkoutuc.PurchaseView, error)) (checkoutuc.PurchaseView, error) {
 		res, _, rerr := idempotency.Run(ctx, s.idem, http.StatusCreated, fn)
 		return res, rerr
