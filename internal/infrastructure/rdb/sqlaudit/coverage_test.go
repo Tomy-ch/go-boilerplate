@@ -91,7 +91,8 @@ func TestSpec_checkConditions(t *testing.T) {
 
 		t.Run("在りもしないケースを挙げるなら ErrInvalidSpec を返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, specWithTables([]Condition{audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"none"}}}, nil).checkConditions(), ErrInvalidSpec)
+			stray := Condition{ID: "C-2", Status: ConditionCovered, Audit: []string{"none"}}
+			require.ErrorIs(t, specWithTables([]Condition{audited, stray}, nil).checkConditions(), ErrInvalidSpec)
 		})
 
 		t.Run("ケースが挙げた条件が表に無いなら ErrInvalidSpec を返す", func(t *testing.T) {
@@ -101,7 +102,8 @@ func TestSpec_checkConditions(t *testing.T) {
 
 		t.Run("ケースが挙げた条件に監査の印が無いなら ErrInvalidSpec を返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, specWithTables([]Condition{{ID: "C-1", Status: ConditionCovered, Tests: []TestRef{{File: "f"}}}}, nil).checkConditions(), ErrInvalidSpec)
+			tested := Condition{ID: "C-1", Status: ConditionCovered, Tests: []TestRef{{File: "f"}}}
+			require.ErrorIs(t, specWithTables([]Condition{tested}, nil).checkConditions(), ErrInvalidSpec)
 		})
 	})
 }
@@ -138,7 +140,8 @@ func TestSpec_checkQueryNames(t *testing.T) {
 
 		t.Run("別の理由にも同じ名前があるなら ErrInvalidSpec を返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Reason: "r", Names: []string{"a"}}, {Reason: "s", Names: []string{"a"}}}).checkQueryNames(), ErrInvalidSpec)
+			excluded := []ExcludedQueries{{Reason: "r", Names: []string{"a"}}, {Reason: "s", Names: []string{"a"}}}
+			require.ErrorIs(t, specWithTables(nil, excluded).checkQueryNames(), ErrInvalidSpec)
 		})
 
 		t.Run("流す名前が対象外にもあるなら ErrInvalidSpec を返す", func(t *testing.T) {
