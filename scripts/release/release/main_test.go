@@ -22,7 +22,7 @@ const (
 	statusCall       = "git status --porcelain --untracked-files=normal"
 	localTagCall     = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
 	headCall         = "git rev-parse HEAD"
-	fetchCall        = "git fetch --no-tags origin +refs/heads/production:refs/remotes/origin/production"
+	fetchCall        = "git fetch --no-tags --refmap= origin +refs/heads/production:refs/remotes/origin/production"
 	aheadCall        = "git for-each-ref --no-merged=refs/remotes/origin/production refs/heads/production"
 	switchCall       = "git switch -C production refs/remotes/origin/production"
 	resetCall        = "git reset --hard refs/remotes/origin/production"
@@ -32,12 +32,12 @@ const (
 	annotateTagCall   = "git tag -a v1.2.4 -F .github/release/v1.2.4.md"
 	tagPushCall       = "git push --no-follow-tags origin refs/tags/v1.2.4:refs/tags/v1.2.4"
 	releaseCreateCall = "gh release create v1.2.4 --verify-tag --title v1.2.4 --notes-file .github/release/v1.2.4.md"
-	branchCreateCall  = "git switch -c release/v1.3.0 refs/remotes/origin/production"
-	branchPushCall    = "git push --no-follow-tags origin refs/heads/release/v1.3.0:refs/heads/release/v1.3.0"
+	branchCreateCall  = "git switch -c release/v1.3.0 tip"
+	branchPushCall    = "git push --no-follow-tags origin tip:refs/heads/release/v1.3.0"
 	defaultBranchCall = "gh repo edit --default-branch release/v1.3.0"
 	branchSwitchCall  = "git switch release/v1.3.0"
 	remoteBranchCall  = "git ls-remote --heads origin refs/heads/release/v1.3.0"
-	localBranchCall   = "git for-each-ref --format=%(objectname) refs/heads/release/v1.3.0"
+	localBranchCall   = "git for-each-ref --format=%(objectname)%09%(refname) refs/heads/release/v1.3.0"
 	tipCall           = "git rev-parse refs/remotes/origin/production"
 )
 
@@ -131,6 +131,7 @@ func isolateGit(t *testing.T) {
 
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
 }
 
@@ -447,20 +448,34 @@ func Test_fetchTipStep(t *testing.T) {
 		t.Run("取得元と置き場所の両方を名指しして、渡したブランチだけを取得する", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, fetchCall, fetchTipStep("production").String())
+			assert.Equal(t, "git fetch --no-tags --refmap= origin +refs/heads/staging:refs/remotes/origin/staging",
+				fetchTipStep("staging").String())
 		})
 	})
 }
 
-func Test_pushStep(t *testing.T) {
+func Test_tagPushStep(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("渡した ref だけを origin の同じ名前へ push する", func(t *testing.T) {
+		t.Run("渡したタグだけを origin へ push する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tagPushCall, pushStep("refs/tags/v1.2.4").String())
-			assert.Equal(t, branchPushCall, pushStep("refs/heads/release/v1.3.0").String())
+			assert.Equal(t, tagPushCall, tagPushStep("v1.2.4").String())
+		})
+	})
+}
+
+func Test_branchPushStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したコミットを、宛先のブランチを省略しない名前で指して push する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, branchPushCall, branchPushStep("tip", "release/v1.3.0").String())
 		})
 	})
 }
@@ -503,9 +518,9 @@ func Test_createBranchStep(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取得済みの origin の分岐元を、省略しない名前で指して切る", func(t *testing.T) {
+		t.Run("渡したコミットから切る", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, branchCreateCall, createBranchStep("production", "release/v1.3.0").String())
+			assert.Equal(t, branchCreateCall, createBranchStep("tip", "release/v1.3.0").String())
 		})
 	})
 }
@@ -758,7 +773,17 @@ func Test_ensureBranch(t *testing.T) {
 
 			f := branchableRunner()
 
-			require.NoError(t, ensureBranch(f.runner(), "production", "release/v1.3.0", "tip"))
+			require.NoError(t, ensureBranch(f.runner(), "tip", "release/v1.3.0"))
+			assert.Equal(t, []string{localBranchCall, branchCreateCall}, f.calls)
+		})
+
+		t.Run("手元に在るのが下の階層のブランチだけなら、無いとして切る", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.outputs[localBranchCall] = "tip\trefs/heads/release/v1.3.0/topic\n"
+
+			require.NoError(t, ensureBranch(f.runner(), "tip", "release/v1.3.0"))
 			assert.Equal(t, []string{localBranchCall, branchCreateCall}, f.calls)
 		})
 
@@ -766,9 +791,9 @@ func Test_ensureBranch(t *testing.T) {
 			t.Parallel()
 
 			f := branchableRunner()
-			f.outputs[localBranchCall] = "tip\n"
+			f.outputs[localBranchCall] = "tip\trefs/heads/release/v1.3.0\n"
 
-			require.NoError(t, ensureBranch(f.runner(), "production", "release/v1.3.0", "tip"))
+			require.NoError(t, ensureBranch(f.runner(), "tip", "release/v1.3.0"))
 			assert.Equal(t, []string{localBranchCall, branchSwitchCall}, f.calls)
 		})
 	})
@@ -780,9 +805,9 @@ func Test_ensureBranch(t *testing.T) {
 			t.Parallel()
 
 			f := branchableRunner()
-			f.outputs[localBranchCall] = "other\n"
+			f.outputs[localBranchCall] = "other\trefs/heads/release/v1.3.0\n"
 
-			err := ensureBranch(f.runner(), "production", "release/v1.3.0", "tip")
+			err := ensureBranch(f.runner(), "tip", "release/v1.3.0")
 
 			require.ErrorIs(t, err, errBranchElsewhere)
 			require.ErrorContains(t, err, "release/v1.3.0")
@@ -795,7 +820,7 @@ func Test_ensureBranch(t *testing.T) {
 			f := branchableRunner()
 			f.failOn = localBranchCall
 
-			require.ErrorIs(t, ensureBranch(f.runner(), "production", "release/v1.3.0", "tip"), errFakeCommand)
+			require.ErrorIs(t, ensureBranch(f.runner(), "tip", "release/v1.3.0"), errFakeCommand)
 			assert.Equal(t, []string{localBranchCall}, f.calls)
 		})
 	})
@@ -816,7 +841,7 @@ func Test_publishBranch(t *testing.T) {
 
 			require.NoError(t, publish(f))
 			assert.Equal(t, []string{
-				remoteBranchCall, fetchCall, tipCall, statusCall, localBranchCall, branchCreateCall, branchPushCall,
+				fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchCreateCall, remoteBranchCall, branchPushCall,
 			}, f.calls)
 		})
 
@@ -824,11 +849,11 @@ func Test_publishBranch(t *testing.T) {
 			t.Parallel()
 
 			f := branchableRunner()
-			f.outputs[localBranchCall] = "tip\n"
+			f.outputs[localBranchCall] = "tip\trefs/heads/release/v1.3.0\n"
 
 			require.NoError(t, publish(f))
 			assert.Equal(t, []string{
-				remoteBranchCall, fetchCall, tipCall, statusCall, localBranchCall, branchSwitchCall, branchPushCall,
+				fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchSwitchCall, remoteBranchCall, branchPushCall,
 			}, f.calls)
 		})
 
@@ -839,7 +864,7 @@ func Test_publishBranch(t *testing.T) {
 			f.outputs[remoteBranchCall] = "tip\trefs/heads/release/v1.3.0\n"
 
 			require.NoError(t, publish(f))
-			assert.Equal(t, []string{remoteBranchCall, fetchCall, tipCall}, f.calls)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall}, f.calls)
 		})
 	})
 
@@ -856,26 +881,113 @@ func Test_publishBranch(t *testing.T) {
 
 			require.ErrorIs(t, err, errBranchExists)
 			require.ErrorContains(t, err, "release/v1.3.0")
-			assert.Equal(t, []string{remoteBranchCall, fetchCall, tipCall}, f.calls)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall}, f.calls)
 		})
 
-		for name, tt := range map[string]struct{ failOn, next string }{
-			"origin のブランチを確かめられなければ、取得もせずに失敗する": {failOn: remoteBranchCall, next: fetchCall},
-			"分岐元を取得できなければ、先端を読まずに失敗する":          {failOn: fetchCall, next: tipCall},
-			"分岐元の先端を読めなければ、作業ツリーを見ずに失敗する":       {failOn: tipCall, next: statusCall},
-			"作業ツリーの状態を取得できなければ、手元のブランチを見ずに失敗する": {failOn: statusCall, next: localBranchCall},
-			"ブランチを切れなければ、push せずに失敗する":          {failOn: branchCreateCall, next: branchPushCall},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
+		t.Run("分岐元を取得できなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
 
-				f := branchableRunner()
-				f.failOn = tt.failOn
+			f := branchableRunner()
+			f.failOn = fetchCall
 
-				require.ErrorIs(t, publish(f), errFakeCommand)
-				assert.NotContains(t, f.calls, tt.next)
-			})
-		}
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall}, f.calls)
+		})
+
+		t.Run("分岐元の先端を読めなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = tipCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall}, f.calls)
+		})
+
+		t.Run("origin のブランチを確かめられなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = remoteBranchCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall}, f.calls)
+		})
+
+		t.Run("作業ツリーの状態を取得できなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = statusCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall, statusCall}, f.calls)
+		})
+
+		t.Run("手元のブランチを読めなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = localBranchCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall}, f.calls)
+		})
+
+		t.Run("ブランチを切れなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.failOn = branchCreateCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchCreateCall}, f.calls)
+		})
+
+		t.Run("手元のブランチへ切り替えられなければ、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			f.outputs[localBranchCall] = "tip\trefs/heads/release/v1.3.0\n"
+			f.failOn = branchSwitchCall
+
+			require.ErrorIs(t, publish(f), errFakeCommand)
+			assert.Equal(t, []string{fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchSwitchCall}, f.calls)
+		})
+
+		t.Run("切り替えている間に origin に別のコミットの同名ブランチができれば、push しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			r := f.runner()
+			r.run = func(s step) error {
+				if s.String() == branchCreateCall {
+					f.outputs[remoteBranchCall] = "other\trefs/heads/release/v1.3.0\n"
+				}
+
+				return f.run(s)
+			}
+
+			require.ErrorIs(t, publishBranch(r, "production", "release/v1.3.0"), errBranchExists)
+			assert.NotContains(t, f.calls, branchPushCall)
+		})
+
+		t.Run("push の直前に origin を読めなければ、push しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			r := f.runner()
+			r.run = func(s step) error {
+				if s.String() == branchCreateCall {
+					f.failOn = remoteBranchCall
+				}
+
+				return f.run(s)
+			}
+
+			require.ErrorIs(t, publishBranch(r, "production", "release/v1.3.0"), errFakeCommand)
+			assert.NotContains(t, f.calls, branchPushCall)
+		})
 
 		t.Run("push できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -1494,12 +1606,13 @@ func Test_runBranch(t *testing.T) {
 			require.NoError(t, runBranch(f.runner(), []string{"-bump", "minor"}))
 			assert.Equal(t, []string{
 				tagListCall,
-				remoteBranchCall,
 				fetchCall,
 				tipCall,
+				remoteBranchCall,
 				statusCall,
 				localBranchCall,
 				branchCreateCall,
+				remoteBranchCall,
 				branchPushCall,
 				defaultBranchCall,
 			}, f.calls)
@@ -1509,13 +1622,14 @@ func Test_runBranch(t *testing.T) {
 			dir, origin := staleClone(t)
 			t.Chdir(dir)
 
-			require.ErrorIs(t, runBranch(withoutPublishing(t, branchPushCall), []string{"-bump", "minor"}), errFakeCommand)
+			pushTip := branchPushStep(strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "production")), "release/v1.3.0").String()
+			require.ErrorIs(t, runBranch(withoutPublishing(t, pushTip), []string{"-bump", "minor"}), errFakeCommand)
 			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
 
 			r, ran := recorded(withoutPublishing(t, ""))
 
 			require.NoError(t, runBranch(r, []string{"-bump", "minor"}))
-			assert.Equal(t, []string{fetchCall, branchSwitchCall, branchPushCall, defaultBranchCall}, *ran)
+			assert.Equal(t, []string{fetchCall, branchSwitchCall, pushTip, defaultBranchCall}, *ran)
 			assert.Equal(t, gitOutputIn(t, origin, "rev-parse", "production"), gitOutputIn(t, origin, "rev-parse", "release/v1.3.0"))
 		})
 
@@ -1542,14 +1656,38 @@ func Test_runBranch(t *testing.T) {
 			assert.Equal(t, gitOutputIn(t, origin, "rev-parse", "production"), gitOutputIn(t, origin, "rev-parse", "refs/heads/release/v1.3.0"))
 		})
 
-		t.Run("接頭辞と分岐元はフラグで差し替えられる", func(t *testing.T) {
+		t.Run("接頭辞と分岐元はフラグで差し替えられ、すべての手順がその分岐元とブランチを指す", func(t *testing.T) {
 			t.Parallel()
 
 			f := taggableRunner()
+			f.outputs["git rev-parse refs/remotes/origin/staging"] = "staging-tip\n"
 
 			require.NoError(t, runBranch(f.runner(), []string{"-bump", "patch", "-prefix", "hotfix", "-base", "staging"}))
-			assert.Contains(t, f.calls, "git switch -c hotfix/v1.2.4 refs/remotes/origin/staging")
-			assert.Contains(t, f.calls, "gh repo edit --default-branch hotfix/v1.2.4")
+			assert.Equal(t, []string{
+				tagListCall,
+				"git fetch --no-tags --refmap= origin +refs/heads/staging:refs/remotes/origin/staging",
+				"git rev-parse refs/remotes/origin/staging",
+				"git ls-remote --heads origin refs/heads/hotfix/v1.2.4",
+				statusCall,
+				"git for-each-ref --format=%(objectname)%09%(refname) refs/heads/hotfix/v1.2.4",
+				"git switch -c hotfix/v1.2.4 staging-tip",
+				"git ls-remote --heads origin refs/heads/hotfix/v1.2.4",
+				"git push --no-follow-tags origin staging-tip:refs/heads/hotfix/v1.2.4",
+				"gh repo edit --default-branch hotfix/v1.2.4",
+			}, f.calls)
+		})
+
+		t.Run("取得の設定が手元の同名ブランチを宛先にしていても、書き換えずに見比べて止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "branch", "release/v1.3.0")
+			gitIn(t, dir, "config", "remote.origin.fetch", "+refs/heads/production:refs/heads/release/v1.3.0")
+
+			before := gitOutputIn(t, dir, "rev-parse", "release/v1.3.0")
+
+			require.ErrorIs(t, runBranch(withoutPublishing(t, ""), []string{"-bump", "minor"}), errBranchElsewhere)
+			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "release/v1.3.0"))
+			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
 		})
 	})
 
@@ -1605,15 +1743,31 @@ func Test_runBranch(t *testing.T) {
 			dir, origin := staleClone(t)
 			t.Chdir(dir)
 
-			require.ErrorIs(t, runBranch(withoutPublishing(t, branchPushCall), []string{"-bump", "minor"}), errFakeCommand)
+			pushTip := branchPushStep(strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "production")), "release/v1.3.0").String()
+			require.ErrorIs(t, runBranch(withoutPublishing(t, pushTip), []string{"-bump", "minor"}), errFakeCommand)
 
 			logged := captureLog(t)
 			before := gitOutputIn(t, dir, "rev-parse", "release/v1.3.0")
 			gitIn(t, origin, "commit", "-q", "--allow-empty", "-m", "newer")
 
 			require.ErrorIs(t, runBranch(withoutPublishing(t, ""), []string{"-bump", "minor"}), errBranchElsewhere)
-			assert.Contains(t, logged(), "\ngit branch -d release/v1.3.0\n")
+			assert.Contains(t, logged(), "\ngit branch -m release/v1.3.0 release/v1.3.0-old\n")
 			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "release/v1.3.0"))
+			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
+		})
+
+		t.Run("別の worktree が手元の同名ブランチを使っていれば、公開せずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "fetch", "-q", "origin")
+			gitIn(t, dir, "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "-q", "-b", "release/v1.3.0",
+				filepath.Join(t.TempDir(), "held"), "origin/production")
+
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.Error(t, runBranch(r, []string{"-bump", "minor"}))
+			assert.Equal(t, []string{fetchCall, branchSwitchCall}, *ran)
+			assert.Equal(t, "work\n", gitOutputIn(t, dir, "branch", "--show-current"))
 			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
 		})
 
@@ -1624,7 +1778,7 @@ func Test_runBranch(t *testing.T) {
 			f.failOn = remoteBranchCall
 
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errFakeCommand)
-			assert.Equal(t, []string{tagListCall, remoteBranchCall}, f.calls)
+			assert.Equal(t, []string{tagListCall, fetchCall, tipCall, remoteBranchCall}, f.calls)
 		})
 
 		t.Run("デフォルトブランチだけを移せなければ、残りのコマンドを 1 行で案内して失敗する", func(t *testing.T) {
@@ -1646,6 +1800,8 @@ func Test_runBranch(t *testing.T) {
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errDirtyWorktree)
 			assert.Contains(t, f.calls, "git status --short --untracked-files=normal")
 			assert.NotContains(t, f.calls, branchCreateCall)
+			assert.NotContains(t, f.calls, branchPushCall)
+			assert.NotContains(t, f.calls, defaultBranchCall)
 		})
 
 		t.Run("ブランチを push できなければデフォルトブランチを移さない", func(t *testing.T) {
