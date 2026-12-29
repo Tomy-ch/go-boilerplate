@@ -745,7 +745,7 @@ func Test_usecase_buildView(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("小計は提示価格を書き換える前の判定で決まる", func(t *testing.T) {
+		t.Run("値上がりは提示価格を書き換える前の明細で判定し、小計には現在の価格で入れる", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -760,10 +760,8 @@ func Test_usecase_buildView(t *testing.T) {
 			actual, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
 			require.NoError(t, err)
 
-			// 提示価格を先に書き換えると値上がりが消え、この明細が小計へ入ってしまう。
 			assert.Equal(t, []ItemIssue{ItemIssuePriceIncreased}, actual.Items[0].Issues)
-			assert.Zero(t, actual.SubtotalAmount)
-			// 書き換えと延長は判定の後に行われる。
+			assert.Equal(t, int64(2500), actual.SubtotalAmount)
 			assert.Equal(t, newPrice(t, "12.50"), *c.Items()[0].LastSeenPrice())
 			assert.Equal(t, now.Add(cartTTL), c.ExpiresAt())
 		})
@@ -788,7 +786,7 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Nil(t, actual.SessionToken)
 		})
 
-		t.Run("問題のある明細は小計に入れず、商品を引けた明細だけ提示価格を更新する", func(t *testing.T) {
+		t.Run("値下がりした明細は小計に入れ、商品を引けない明細は入れず、商品を引けた明細だけ提示価格を更新する", func(t *testing.T) {
 			t.Parallel()
 
 			cheaperID := uuidtestkit.NewTestFromSalt(t, "build_view_cheaper_product")
@@ -813,7 +811,7 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Empty(t, actual.Items[0].Issues)
 			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[1].Issues)
 			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[2].Issues)
-			assert.Equal(t, int64(3000), actual.SubtotalAmount)
+			assert.Equal(t, int64(3900), actual.SubtotalAmount)
 			assert.Equal(t, ptr.To(newPrice(t, "9.00")), c.Items()[1].LastSeenPrice())
 			assert.Equal(t, &seen, c.Items()[2].LastSeenPrice())
 		})

@@ -197,12 +197,8 @@ func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn)
 	return views, nil
 }
 
-// buildLines は、カートの明細のうち購入できるものだけをクーポンの対象明細へ写します。
+// buildLines は、商品を引けて購入を妨げる issue が立っていない明細を、現在の価格でクーポンの対象明細へ写します。
 // カートを持たない場合と期限切れの場合は、いずれも空を返します。
-//
-// Repository は期限切れのカートも返し、期限の判定は Cart.IsExpired が持ちます
-// （internal/domain/cart/cart_repository.go）。期限切れのカートは、カート表示（internal/usecase/cart）と
-// 同じく「表示するカートが無い」に畳みます。
 func (u *usecase) buildLines(
 	ctx context.Context, userID uuid.UUID, now time.Time,
 ) ([]coupon.Line, error) {
@@ -249,7 +245,7 @@ func (u *usecase) buildLines(
 			Published:    p.IsPublished(),
 			Discontinued: p.IsDiscontinued(),
 		})
-		if len(item.Evaluate(&snapshot).Issues()) > 0 {
+		if item.Evaluate(&snapshot).BlocksPurchase() {
 			continue
 		}
 

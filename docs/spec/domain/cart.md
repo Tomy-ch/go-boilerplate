@@ -189,13 +189,13 @@ fields:
 - name: Cart.Subtotal
   signature: Subtotal(snapshots map[uuid.UUID]ProductSnapshot) (int64, error)
   behavior: |
-    自分の明細のうち購入可能なものだけを合算し、決済スケール（USD セント）の整数へ落とす。
+    自分の明細のうち購入を妨げる issue の無いものだけを合算し、決済スケール（USD セント）の整数へ落とす。
     丸めは合算の後に一度だけ行い、明細ごとの丸め誤差が積み上がらないようにする。snapshots に
-    含まれない明細と、突き合わせで issue が立った明細は入らない。幅に収まらない場合は
+    含まれない明細と、突き合わせで購入を妨げる issue が立った明細（Evaluation.BlocksPurchase）は
+    入らない。価格が変わっただけの明細は、現在の価格で入る。幅に収まらない場合は
     ErrSubtotalOutOfRange（422）。
     自分の明細集合から決まる問いなので、集約ルート自身が答える（同 § One thing or a set）。
-    **提示価格を書き換える前に呼ぶこと。** MarkSeen の後では値上がりが常に「差が無い」になり、
-    除外されるはずの明細が入る。
+    結果は提示価格に依らないため、MarkSeen の前後どちらで呼んでも同じ値になる。
 ```
 
 ## Value Objects
@@ -233,11 +233,16 @@ fields:
       returns: "[]Issue"
     - name: AvailableQuantity
       returns: "*int"
+    - name: BlocksPurchase
+      returns: bool          # 購入を妨げる issue が立っているか。価格の変化（priceIncreased / priceDecreased）は妨げない
 ```
 
 `Evaluate` は必ず非 nil の `issues` を返す。`Evaluation` のゼロ値は「まだ突き合わせていない」を
-表し、「問題が無い」ではない。合算へ入れるかの判定（パッケージ内の `hasNoIssue`）はこれを区別し、
-判らないものを問題無しへ倒さない。
+表し、「問題が無い」ではない。`BlocksPurchase` はこれを区別し、判らないものを「妨げない」へ倒さない。
+ゼロ値も、種別として知らない issue も、購入を妨げるものとして扱う。
+
+価格の変化が購入を妨げないのは、請求額が確定時の商品の価格で決まり、提示した価格に拘束されないため。
+この 2 つは利用者に気づかせるための issue で、小計とクーポンの対象明細はどちらもこの判定に従う。
 
 ```yaml
 enum: Issue                  # 明細を商品の観測値と突き合わせた結果

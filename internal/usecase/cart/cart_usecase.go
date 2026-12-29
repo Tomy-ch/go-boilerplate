@@ -272,7 +272,7 @@ func (u *usecase) findProducts(
 // buildView は、明細を再評価して出力 DTO を組み立て、あわせてカートの状態を進めます。
 // 提示した価格の記録と有効期限の延長までを含むため、呼び出し側は戻り値を返す前にカートを保存します。
 //
-// 判定も合算も提示価格を書き換える前に済ませます（docs/spec/domain/cart.md の Cart.Subtotal）。
+// 明細の判定には、提示価格を書き換える前の明細を使います。小計が求まらない場合はカートの状態を進めません。
 //
 // SessionToken は埋めません。トークンを新しく発行したかどうかを知るのはカートを解決した側だけです。
 func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (CartView, error) {
