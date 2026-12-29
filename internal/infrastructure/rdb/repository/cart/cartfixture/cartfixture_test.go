@@ -172,6 +172,42 @@ func TestInsertCart(t *testing.T) {
 	})
 }
 
+func TestInsertCartWithItem(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	requireCartUncommitted := newRequireCartUncommitted(testDB)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したカートに、渡した商品の明細が 1 件だけ付く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				userID := userfixture.InsertUser(ctx, t, testDB, userfixture.User{})
+				productID := seededProductID(ctx, t, testDB)
+				wantID := newID(t)
+
+				got := InsertCartWithItem(ctx, t, testDB, Cart{ID: wantID, UserID: &userID}, productID)
+
+				requireCartUncommitted(t, got)
+				assert.Equal(t, wantID, got)
+				assert.Equal(t, &userID, takeCart(ctx, t, testDB, got).UserID)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				items, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.test_find_items")).
+					Where(q.CartItem.CartID.Eq(got)).
+					Find()
+				require.NoError(t, err)
+				require.Len(t, items, 1)
+				assert.Equal(t, productID, items[0].ProductID)
+				assert.Equal(t, int32(1), items[0].Quantity)
+			})
+		})
+	})
+}
+
 func TestInsertCartItem(t *testing.T) {
 	t.Parallel()
 

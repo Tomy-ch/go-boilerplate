@@ -267,6 +267,75 @@ func TestInsertPurchaseDetail(t *testing.T) {
 	})
 }
 
+func countPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int64 {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	count, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_purchases")).Count()
+	require.NoError(t, err)
+	return count
+}
+
+func countDetails(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int64 {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	count, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_details")).Count()
+	require.NoError(t, err)
+	return count
+}
+
+func TestClearPurchases(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したトランザクションの中だけで、購入と明細をすべて消す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				InsertPurchaseDetail(ctx, t, testDB, PurchaseDetail{
+					PurchaseID: InsertPurchase(ctx, t, testDB, Purchase{}),
+					ProductID:  seededProductID(ctx, t, testDB),
+				})
+
+				ClearPurchases(ctx, t, testDB)
+
+				assert.Zero(t, countPurchases(ctx, t, testDB))
+				assert.Zero(t, countDetails(ctx, t, testDB))
+			})
+			assert.NotZero(t, countPurchases(t.Context(), t, testDB), "渡したトランザクションの外で購入を消している")
+			assert.NotZero(t, countDetails(t.Context(), t, testDB), "渡したトランザクションの外で明細を消している")
+		})
+	})
+}
+
+func Test_clearPurchases(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("トランザクションが無ければ、文を送らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			err := clearPurchases(ctx, testDB)
+
+			require.Error(t, err)
+			require.NotErrorIs(t, err, context.Canceled)
+		})
+	})
+}
+
 func Test_completePurchase(t *testing.T) {
 	t.Parallel()
 

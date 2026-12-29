@@ -107,6 +107,34 @@ func InsertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseD
 	return d.ID
 }
 
+// ClearPurchases は、seed の分も含めて、購入と購入明細をすべて消します。
+// 消した行がほかの試験から見えないよう、巻き戻すトランザクションの ctx を渡してください。トランザクションが無ければ、何も消さずに試験を失敗させます。
+func ClearPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
+	t.Helper()
+
+	require.NoError(t, clearPurchases(ctx, db))
+}
+
+func clearPurchases(ctx context.Context, db driver.DatabaseDriver) error {
+	// Savepoint は、トランザクションが無ければ、文を送らずにエラーを返す。
+	if _, err := testkit.Savepoint(ctx, db); err != nil {
+		return err
+	}
+
+	q := query.Use(driver.Gorm(ctx, db))
+	// GORM は条件の無い削除を断るので、全部の行に当たる条件を付ける。
+	if _, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.clear_purchase_details")).
+		Where(q.PurchaseDetail.ID.IsNotNull()).
+		Delete(); err != nil {
+		return err
+	}
+	_, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.clear_purchases")).
+		Where(q.Purchase.ID.IsNotNull()).
+		Delete()
+
+	return err
+}
+
 func completePurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p Purchase) Purchase {
 	t.Helper()
 

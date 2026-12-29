@@ -18,10 +18,10 @@ var sensitiveRedirectHeaders = []string{
 	"X-Amz-S3session-Token",
 	"X-Amz-Server-Side-Encryption-Customer-Algorithm",
 	"X-Amz-Server-Side-Encryption-Customer-Key",
-	"X-Amz-Server-Side-Encryption-Customer-Key-Md5",
+	"X-Amz-Server-Side-Encryption-Customer-Key-Md5", // ヘッダの名前で、ハッシュの計算ではない // DevSkim: ignore DS126858
 	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Algorithm",
 	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key",
-	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key-Md5",
+	"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key-Md5", // ヘッダの名前で、ハッシュの計算ではない // DevSkim: ignore DS126858
 	"X-Amz-Sso_bearer_token",
 }
 

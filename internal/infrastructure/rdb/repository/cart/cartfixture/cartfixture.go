@@ -57,6 +57,18 @@ func InsertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c C
 	return c.ID
 }
 
+// InsertCartWithItem は、productID の明細を 1 件持つカートを入れ、カートの ID を返します。
+// 省いた項目の値は、カートは InsertCart、明細は InsertCartItem と同じです。
+// ctx にトランザクションが無ければ、カートと明細は別々に確定します。
+func InsertCartWithItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart, productID uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	cartID := InsertCart(ctx, t, db, c)
+	InsertCartItem(ctx, t, db, CartItem{CartID: cartID, ProductID: productID})
+
+	return cartID
+}
+
 // InsertCartItem は、カート明細を 1 行入れ、ID を返します。ctx にトランザクションが無ければ、その場で確定します。
 // CartID と ProductID は省けません。0 の Quantity は 1、省いた AddedAt はトランザクションの時刻になります。
 func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, i CartItem) uuid.UUID {
