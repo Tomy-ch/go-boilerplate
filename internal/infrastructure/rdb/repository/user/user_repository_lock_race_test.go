@@ -12,7 +12,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/repository/cart/cartfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -409,9 +408,14 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 			UpdateSimple(q.User.DeletedAt.Value(time.Now()))
 		require.NoError(t, err)
 		// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
-		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: middleCartID, UserID: &firstID})
-		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: smallestCartID, UserID: &secondID})
-		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: largestCartID, UserID: &thirdID})
+		expiresAt := time.Now().Add(30 * 24 * time.Hour)
+		require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_insert_race_carts")).
+			Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+			Create(
+				&model.Cart{ID: middleCartID, UserID: &firstID, ExpiresAt: expiresAt},
+				&model.Cart{ID: smallestCartID, UserID: &secondID, ExpiresAt: expiresAt},
+				&model.Cart{ID: largestCartID, UserID: &thirdID, ExpiresAt: expiresAt},
+			))
 
 		var purged int64
 		holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,

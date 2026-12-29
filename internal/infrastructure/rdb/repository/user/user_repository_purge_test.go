@@ -16,12 +16,16 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// seedPurgeCategoryID は、クーポンの適用範囲が指す既存 seed の商品カテゴリです。
+const seedPurgeCategoryID = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 
 // seedGeneralRoleID は、既存 seed の一般ロール ID です（user_roles の FK を満たすために使います）。
 const seedGeneralRoleID = "a1b2c3d4-0000-4000-8000-000000000002"
@@ -78,7 +82,7 @@ func parseUUID(t *testing.T, s string) uuid.UUID {
 	return id
 }
 
-// insertPurgeUser は、deletedAt を明示したユーザーを挿入するヘルパーです。deletedAt=nil で未削除になります。
+// insertPurgeUser は、deletedAt が nil のとき未削除のユーザーを挿入します。
 func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string, deletedAt *time.Time) uuid.UUID {
 	t.Helper()
 
@@ -87,7 +91,6 @@ func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	})
 }
 
-// insertPurgeUserDependents は、ユーザーに従属する行を用意し、カートの ID を返します。
 func insertPurgeUserDependents(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID, identityID string,
 ) uuid.UUID {
@@ -105,7 +108,8 @@ func insertPurgeUserDependents(
 
 	suffix := identityID[len(identityID)-12:]
 	couponID := couponfixture.InsertCoupon(ctx, t, db, couponfixture.Coupon{
-		ID: parseUUID(t, "eeeeeeee-3333-4000-8000-"+suffix), UserID: userID,
+		ID: parseUUID(t, "eeeeeeee-3333-4000-8000-"+suffix), UserID: userID, DiscountKind: 2,
+		DiscountValue: decimaltestkit.MustParse(t, "0.10"), ScopeKind: 2, ScopeTargetID: new(parseUUID(t, seedPurgeCategoryID)),
 	})
 	campaign, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "user.test_take_campaign")).Order(q.Campaign.ID).Take()
 	require.NoError(t, err, "seed 済みのキャンペーンがありません")
@@ -125,8 +129,10 @@ func insertPurgeUserDependents(
 func insertPurgeCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, ownerID *uuid.UUID, suffix string) uuid.UUID {
 	t.Helper()
 
+	now, err := testkit.TransactionTime(ctx, db)
+	require.NoError(t, err)
 	cartID := cartfixture.InsertCart(ctx, t, db, cartfixture.Cart{
-		ID: parseUUID(t, "eeeeeeee-4444-4000-8000-"+suffix), UserID: ownerID,
+		ID: parseUUID(t, "eeeeeeee-4444-4000-8000-"+suffix), UserID: ownerID, ExpiresAt: now.Add(30 * 24 * time.Hour),
 	})
 	q := query.Use(driver.Gorm(ctx, db))
 	product, err := q.Product.WithContext(driver.WithQueryName(ctx, "user.test_take_product")).Order(q.Product.ID).Take()
@@ -138,88 +144,88 @@ func insertPurgeCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return cartID
 }
 
-func countUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) int {
+func countUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_find_users")).Where(q.User.ID.Eq(id)).Find()
+	count, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_count_users")).Where(q.User.ID.Eq(id)).Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countIdentities(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int {
+func countIdentities(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user.test_find_identities")).
+	count, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user.test_count_identities")).
 		Where(q.UserIdentity.UserID.Eq(userID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countRoles(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int {
+func countRoles(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.UserRole.WithContext(driver.WithQueryName(ctx, "user.test_find_user_roles")).
+	count, err := q.UserRole.WithContext(driver.WithQueryName(ctx, "user.test_count_user_roles")).
 		Where(q.UserRole.UserID.Eq(userID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int {
+func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.test_find_coupons")).
+	count, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.test_count_coupons")).
 		Where(q.Coupon.UserID.Eq(userID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countClaims(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int {
+func countClaims(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_find_campaign_claims")).
+	count, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_count_campaign_claims")).
 		Where(q.CampaignClaim.UserID.Eq(userID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countCarts(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) int {
+func countCarts(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_find_carts")).Where(q.Cart.ID.Eq(id)).Find()
+	count, err := q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_count_carts")).Where(q.Cart.ID.Eq(id)).Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countCartsOfUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int {
+func countCartsOfUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_find_carts_of_user")).
+	count, err := q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_count_carts_of_user")).
 		Where(q.Cart.UserID.Eq(userID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
-func countCartItems(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID) int {
+func countCartItems(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "user.test_find_cart_items")).
+	count, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "user.test_count_cart_items")).
 		Where(q.CartItem.CartID.Eq(cartID)).
-		Find()
+		Count()
 	require.NoError(t, err)
-	return len(rows)
+	return count
 }
 
 func Test_repository_FindDeletedBefore(t *testing.T) {
@@ -543,13 +549,13 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(1), got)
-				assert.Equal(t, 0, countIdentities(ctx, t, testDB, targetID))
-				assert.Equal(t, 0, countRoles(ctx, t, testDB, targetID))
-				assert.Equal(t, 0, countCoupons(ctx, t, testDB, targetID))
-				assert.Equal(t, 0, countClaims(ctx, t, testDB, targetID))
-				assert.Equal(t, 0, countCarts(ctx, t, testDB, cartID))
-				assert.Equal(t, 0, countCartItems(ctx, t, testDB, cartID))
-				assert.Equal(t, 0, countUsers(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countIdentities(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countRoles(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countCoupons(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countClaims(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countCarts(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(0), countCartItems(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(0), countUsers(ctx, t, testDB, targetID))
 			})
 		})
 
@@ -566,10 +572,10 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(2), got)
-				assert.Equal(t, 0, countCarts(ctx, t, testDB, firstCartID))
-				assert.Equal(t, 0, countCarts(ctx, t, testDB, secondCartID))
-				assert.Equal(t, 0, countCartItems(ctx, t, testDB, firstCartID))
-				assert.Equal(t, 0, countCartItems(ctx, t, testDB, secondCartID))
+				assert.Equal(t, int64(0), countCarts(ctx, t, testDB, firstCartID))
+				assert.Equal(t, int64(0), countCarts(ctx, t, testDB, secondCartID))
+				assert.Equal(t, int64(0), countCartItems(ctx, t, testDB, firstCartID))
+				assert.Equal(t, int64(0), countCartItems(ctx, t, testDB, secondCartID))
 			})
 		})
 
@@ -586,14 +592,14 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(1), got)
-				assert.Equal(t, 0, countUsers(ctx, t, testDB, targetID))
-				assert.Equal(t, 0, countCarts(ctx, t, testDB, targetCartID))
-				assert.Equal(t, 1, countUsers(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countIdentities(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countRoles(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countCoupons(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countClaims(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, aliveCartID))
+				assert.Equal(t, int64(0), countUsers(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countCarts(ctx, t, testDB, targetCartID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countIdentities(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countRoles(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countCoupons(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countClaims(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, aliveCartID))
 			})
 		})
 
@@ -610,15 +616,15 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				_, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 				require.NoError(t, err)
 
-				assert.Equal(t, 1, countIdentities(ctx, t, testDB, survivorID))
-				assert.Equal(t, 1, countRoles(ctx, t, testDB, survivorID))
-				assert.Equal(t, 1, countCoupons(ctx, t, testDB, survivorID))
-				assert.Equal(t, 1, countClaims(ctx, t, testDB, survivorID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countCartItems(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, guestCartID))
-				assert.Equal(t, 1, countCartItems(ctx, t, testDB, guestCartID))
-				assert.Equal(t, 1, countUsers(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countIdentities(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countRoles(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countCoupons(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countClaims(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countCartItems(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, guestCartID))
+				assert.Equal(t, int64(1), countCartItems(ctx, t, testDB, guestCartID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, survivorID))
 			})
 		})
 
@@ -633,13 +639,13 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(0), got)
-				assert.Equal(t, 1, countIdentities(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countRoles(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countCoupons(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countClaims(ctx, t, testDB, aliveID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countCartItems(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countUsers(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countIdentities(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countRoles(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countCoupons(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countClaims(ctx, t, testDB, aliveID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countCartItems(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, aliveID))
 			})
 		})
 
@@ -664,9 +670,9 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, int64(0), got)
-				assert.Equal(t, 1, countUsers(ctx, t, testDB, survivorID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countCartItems(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countCartItems(ctx, t, testDB, cartID))
 			})
 		})
 	})
@@ -727,12 +733,12 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assertPgError(t, err, "23503", "inquiries_user_id_foreign")
 
 				require.NoError(t, rollback())
-				assert.Equal(t, 1, countIdentities(ctx, t, testDB, targetID))
-				assert.Equal(t, 1, countRoles(ctx, t, testDB, targetID))
-				assert.Equal(t, 1, countClaims(ctx, t, testDB, targetID))
-				assert.Equal(t, 1, countCoupons(ctx, t, testDB, targetID))
-				assert.Equal(t, 1, countCarts(ctx, t, testDB, cartID))
-				assert.Equal(t, 1, countCartItems(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countIdentities(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(1), countRoles(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(1), countClaims(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(1), countCoupons(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(1), countCarts(ctx, t, testDB, cartID))
+				assert.Equal(t, int64(1), countCartItems(ctx, t, testDB, cartID))
 			})
 		})
 
@@ -760,7 +766,7 @@ func Test_repository_purgeDependents(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 
 	const targetUser = "eeeeeeee-1111-4000-8000-000000000021"
-	countAllLinks := func(ctx context.Context, t *testing.T, userID uuid.UUID) int {
+	countAllLinks := func(ctx context.Context, t *testing.T, userID uuid.UUID) int64 {
 		t.Helper()
 
 		return countClaims(ctx, t, testDB, userID) + countCoupons(ctx, t, testDB, userID) +
@@ -797,12 +803,12 @@ func Test_repository_purgeDependents(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				targetID := insertPurgeUser(ctx, t, testDB, targetUser, &deletedAt)
 				insertPurgeUserDependents(ctx, t, testDB, targetID, "eeeeeeee-2222-4000-8000-000000000021")
-				require.Equal(t, 5, countAllLinks(ctx, t, targetID))
+				require.Equal(t, int64(5), countAllLinks(ctx, t, targetID))
 
 				require.NoError(t, repo.purgeDependents(ctx, []uuid.UUID{targetID}))
 
-				assert.Equal(t, 0, countAllLinks(ctx, t, targetID))
-				assert.Equal(t, 1, countUsers(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countAllLinks(ctx, t, targetID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, targetID))
 			})
 		})
 	})

@@ -45,7 +45,7 @@ func findUserRow(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) (m
 	return *row, nil
 }
 
-// takeUserRow は、findUserRow の行から、DB が値を決める search_text を空にして返します。
+// takeUserRow は、DB が値を決める search_text を空にして返します。
 func takeUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.User {
 	t.Helper()
 
