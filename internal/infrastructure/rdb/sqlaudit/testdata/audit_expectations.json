@@ -97,8 +97,10 @@
     "productsCountJoined": "SELECT count(*) FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"published_at\" IS NOT NULL AND \"product_categories\".\"code\" = $1",
     "imagesOfOne": "SELECT * FROM \"product_images\" WHERE \"product_images\".\"product_id\" = $1 AND \"product_images\".\"deleted_at\" IS NULL ORDER BY \"product_images\".\"product_id\",\"product_images\".\"display_sort\"",
     "imagesOfTwo": "SELECT * FROM \"product_images\" WHERE \"product_images\".\"product_id\" IN ($1,$2) AND \"product_images\".\"deleted_at\" IS NULL ORDER BY \"product_images\".\"product_id\",\"product_images\".\"display_sort\"",
-    "productLock": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"id\" = $1 FOR UPDATE OF \"products\"",
-    "productsLock": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"id\" = ANY($1) ORDER BY \"products\".\"id\" FOR UPDATE OF \"products\"",
+    "productLock": "SELECT \"id\" FROM \"products\" WHERE \"products\".\"id\" = $1 FOR UPDATE",
+    "productByID": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"id\" = $1",
+    "productsLock": "SELECT \"id\" FROM \"products\" WHERE \"products\".\"id\" = ANY($1) ORDER BY \"products\".\"id\" FOR UPDATE",
+    "productsByIDs": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"id\" = ANY($1) ORDER BY \"products\".\"id\"",
     "couponRecipients": "SELECT \"users\".\"id\" FROM \"users\" WHERE \"users\".\"deleted_at\" IS NULL",
     "couponsInsert": "INSERT INTO \"coupons\" (\"id\",\"user_id\",\"discount_kind\",\"discount_value\",\"scope_kind\",\"scope_target_id\",\"expires_at\",\"issued_at\",\"min_purchase_amount\",\"discount_max_amount\",\"usable_from\") SELECT \"id\",\"user_id\",\"discount_kind\",\"discount_value\",\"scope_kind\",\"scope_target_id\",\"expires_at\",\"issued_at\",\"min_purchase_amount\",\"discount_max_amount\",\"usable_from\" FROM UNNEST($1::uuid[],$2::uuid[],$3::smallint[],$4::numeric[],$5::smallint[],$6::uuid[],$7::timestamptz[],$8::timestamptz[],$9::bigint[],$10::bigint[],$11::timestamptz[]) AS i (\"id\",\"user_id\",\"discount_kind\",\"discount_value\",\"scope_kind\",\"scope_target_id\",\"expires_at\",\"issued_at\",\"min_purchase_amount\",\"discount_max_amount\",\"usable_from\")",
     "purchaseCreate": "INSERT INTO \"purchases\" (\"id\",\"code\",\"user_id\",\"status_id\",\"subtotal_amount\",\"tax_amount\",\"shipping_fee\",\"total_amount\",\"coupon_id\",\"discount_amount\") VALUES ($1,$2,$3,(SELECT \"purchase_statuses\".\"id\" FROM \"purchase_statuses\" WHERE \"purchase_statuses\".\"code\" = $4),$5,$6,$7,$8,$9,$10)",
@@ -597,13 +599,15 @@
       "subCases": [{"id": "one", "decision": "committed", "facts": {"received": 1}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "productLock", "queryName": "product.lock_by_id", "parentName": "infrastructure.product.LockByID", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
-        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "imagesOfOne", "queryName": "product.find_images", "parentName": "infrastructure.product.LockByID", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
-        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "productByID", "queryName": "product.find_by_id", "parentName": "infrastructure.product.FindByID", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "imagesOfOne", "queryName": "product.find_images", "parentName": "infrastructure.product.FindByID", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 5, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}, {"id": "many", "decision": "committed", "facts": {"received": 2}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "productsLock", "queryName": "product.lock_by_ids", "parentName": "infrastructure.product.LockByIDs", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
-        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "imagesOfTwo", "queryName": "product.find_images", "parentName": "infrastructure.product.LockByIDs", "bind": 2, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
-        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "productsByIDs", "queryName": "product.find_by_ids", "parentName": "infrastructure.product.FindByIDs", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "imagesOfTwo", "queryName": "product.find_images", "parentName": "infrastructure.product.FindByIDs", "bind": 2, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 5, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}]
     },
     {
@@ -774,8 +778,6 @@
         "product.create_images_if_absent",
         "product.find_all_list",
         "product.find_all_low_stock",
-        "product.find_by_id",
-        "product.find_by_ids",
         "product.find_published_by_id",
         "product.remove_images",
         "product.update",
@@ -852,6 +854,10 @@
     {
       "id": "Q08",
       "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx の既定の方式が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。配る相手を読む文の初めの 1 回に、準備を足す"
+    },
+    {
+      "id": "Q10",
+      "reason": "製品の変更（#2395）。商品の行だけをロックし、状態とカテゴリは、その後の別の文で結合して読む。待つ間に状態やカテゴリが変わると、商品が在るのに 0 行になっていたため"
     }
   ]
 }
