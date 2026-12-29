@@ -929,22 +929,14 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("ログの文は panic の値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
+		t.Run("panic の値がエラーなら、ログの文は値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
 			t.Parallel()
+			requirePanicTypeLogged(t, newDetailedPgError(), "panic: *pgconn.PgError")
+		})
 
-			r := newRelayedTx(t)
-			r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
-			value := newDetailedPgError()
-
-			assert.PanicsWithValue(t, value, func() {
-				_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
-			})
-
-			failed := r.logged()
-			require.Len(t, failed, 1)
-			require.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
-			assert.Equal(t, "panic: *pgconn.PgError", failed[0][logging.PanicKey])
-			r.requireConnReturned(t)
+		t.Run("panic の値が文字列なら、ログの文は値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
+			t.Parallel()
+			requirePanicTypeLogged(t, "valuemark", "panic: string")
 		})
 
 		t.Run("終わった tx の ctx からは SQL を送らない", func(t *testing.T) {
@@ -1095,6 +1087,23 @@ func requireFixedText(t *testing.T, fields map[string]any, key string) {
 
 	require.Zero(t, strings.Count(fmt.Sprintf("%+v", fields), "valuemark"), "説明の文がログに出た")
 	require.Equal(t, "ERROR (SQLSTATE 23505)", fields[key])
+}
+
+func requirePanicTypeLogged(t *testing.T, value any, text string) {
+	t.Helper()
+
+	r := newRelayedTx(t)
+	r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
+
+	assert.PanicsWithValue(t, value, func() {
+		_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
+	})
+
+	failed := r.logged()
+	require.Len(t, failed, 1)
+	require.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
+	assert.Equal(t, text, failed[0][logging.PanicKey])
+	r.requireConnReturned(t)
 }
 
 func Test_txManager_commit(t *testing.T) {
