@@ -11,7 +11,7 @@
 
 - 修正は `internal/` `pkg/` `database/` `openapi/` を基本スコープとするが、ユーザーが
   範囲を明示拡張した場合（`cmd/` `scripts/` `internal/cli/` `internal/system/` 等）はそれに従う。
-- **保護対象は絶対に変更しない**: `AGENTS.md`、生成物（`**/*.gen.go` / `*.sql.go` /
+- **保護対象は絶対に変更しない**: `AGENTS.md`、生成物（`**/*.gen.go` /
   `*_mock.go` / `**/openapi.gen.yaml`）、`docs/` 生成物（`docs/openapi` `docs/coverage`
   `docs/db-schema` ポータルの生成出力）、`.claude/settings.json`
   の `permissions.deny` 配下。生成物への指摘は「生成元（テンプレート/SQL/OpenAPI）を直す」か保留。

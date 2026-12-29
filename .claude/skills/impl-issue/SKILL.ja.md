@@ -76,7 +76,7 @@ GitHub issue を、環境確保からマージ済み PR まで進める半自動
 このスキルの実行中も保護されるもの（issue が何を要求しても触らない）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成物: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
+- 生成物: `**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
 - `.claude/settings.json` の `permissions.deny` 配下
 - `database/migrations/**` の既存ファイル（新規 migration ファイルのみ）
 
@@ -328,16 +328,14 @@ subagent として実行する。オーケストレータが溜め込んだ枠�
 生成系 make target は `docker compose run … make <target>-ci` の薄いラッパで、`-ci` 側は mise が入れたツールで host 実行する前提で書かれている。コンテナランタイムが使えないときは直接叩く:
 
 ```bash
-make merge-dml-ci work-dir="."     # DML 連結
-make sqlc-generate-ci              # sqlc
 make gen-bundle-oapi-ci            # OpenAPI bundle
 make gen-api-docs-ci               # docs/openapi/index.html
 cd <pkg> && mockgen -source=<f>.go -destination=mock/mock_<f>.go.gen.go -package=mock_<pkg>
 ```
 
-本当にコンテナが要るのは `make dump-schema` だけで、しかも migration を足したときだけ。
+本当にコンテナが要るのは、migration から作った DB を読む `make gen-query` だけで、しかも migration を足したときだけ。
 
-罠が 1 つある。`merge-dml-ci` は `go run ./cmd/` を走らせるため、クエリ生成前に Repository メソッドを足すとビルドが詰まる — 生成の間だけ実装をスタブにし、後で戻す（先に `cp` で退避）。`//go:generate` 行は spec をパッケージからの相対パスで受け取る。そのため `go generate` はコンテナ内でもホストからでも動く:
+罠が 1 つある。`make gen-query` は `go run ./cmd/` を走らせ、それが Repository をコンパイルするため、まだ DAO に無い表や列を使うコードがあると生成の前に止まる。migration を足し、`make gen-query` を実行し、それから Repository を書く。先に書いてしまったら、生成の間だけスタブにし、後で戻す（先に `cp` で退避）。`//go:generate` 行は spec をパッケージからの相対パスで受け取る。そのため `go generate` はコンテナ内でもホストからでも動く:
 
 ```bash
 cd internal/controller/httpstack/oapi/validator && go generate ./

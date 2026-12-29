@@ -34,15 +34,15 @@ duplicate registry definitions, or synchronize an unrequested branch.
 
 ## Why this exists
 
-Generated output does not have a correct merge side. Files such as `*.gen.go`, `*.sql.go`,
-`*_mock.go`, `openapi.gen.yaml`, `database/gen/*.gen.sql`, generated documentation, pin lockfiles,
+Generated output does not have a correct merge side. Files such as `*.gen.go`,
+`*_mock.go`, `openapi.gen.yaml`, `database/gen/schema.gen.sql`, generated documentation, pin lockfiles,
 and version projections all have a source or resolver. Picking a side can remove conflict markers
 while producing content that its source can no longer reproduce. A later `gen-*-artifacts-check` can
 then fail on an unrelated change.
 
-The skill is deliberately named for the **merge**, not the conflict. `database/gen/*.gen.sql`
-concatenates DML inputs. Two branches can each add a different DML file, merge without a textual
-conflict, and still leave the concatenation stale. The same risk exists for every committed
+The skill is deliberately named for the **merge**, not the conflict. The schema dump
+and the DAO are generated from the whole migration set. Two branches can each add a migration, merge
+without a textual conflict, and still leave both stale. The same risk exists for every committed
 derivation, so zero conflicted paths never skips regeneration.
 
 ## Arguments
@@ -84,8 +84,8 @@ git diff --name-only --diff-filter=U
 
 | Class | Paths | Mechanical resolution |
 | --- | --- | --- |
-| Generated Go / API | `**/*.gen.go`, `**/*.sql.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Remove the conflicted artifact and run the owning `make gen-api` or `make gen-query` generator |
-| DML concatenation | `database/gen/*.gen.sql` | From the assigned worktree run `make merge-dml-ci work-dir=.` then `make sqlc-generate-ci`; do this even without a conflict |
+| Generated Go / API | `**/*.gen.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Remove the conflicted artifact and run the owning `make gen-api` or `make gen-query` generator |
+| Generated DB artifacts | `database/gen/schema.gen.sql`, `internal/infrastructure/rdb/dao/gen/**`, `docs/db-schema/**` | From the assigned worktree run `make gen-query`, with the shared database running and a slot held (`make slot-acquire`); when either side changed a migration or the generator, do this even without a conflict |
 | Generated docs | `docs/openapi/**` | The release-push workflow regenerates the OpenAPI HTML. |
 | Untracked generated docs | Pages artifacts and local previews | Pages builds the DB report and portal outputs. Godoc and coverage HTML are local outputs. Do not merge these outputs into the branch. |
 | Pin lockfile | `.github/actions-pin.toml`, `docker/images-pin.toml` | Rerun `make pin-actions-resolve` plus `make pin-actions-apply`, or `make pin-images-resolve` plus `make pin-images-apply`; never reconcile lockfile lines manually |
@@ -108,10 +108,15 @@ repository policy disagree, report the mismatch and follow the higher-authority 
 ## Step 3 — Apply mechanical classes in dependency order
 
 Resolve authored sources before their projections: `mise.toml` before `sync-versions`, migrations
-before DML concatenation, DML before sqlc generation, and the OpenAPI source before API generation.
+before `gen-query`, and the OpenAPI source before API generation.
 
 For a generated class, remove the artifact-level conflict and rebuild the entire artifact from its
-resolved source. Do not merge generated lines or choose ours/theirs. For pin lockfiles, rerun the
+resolved source. Do not merge generated lines or choose ours/theirs. The DAO needs one step first:
+`make gen-query` compiles the Repositories before it generates, so it cannot start from a conflicted or
+half-deleted DAO. Put one side's whole set there with
+`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen`, then run it; the result replaces
+the directory. Code that uses a column only the other side has is stubbed for the duration of the
+generation, then restored. For pin lockfiles, rerun the
 resolver: a hand-combined tag-to-SHA cache can assert a mapping that never existed upstream.
 
 For `--class`, leave every excluded class untouched and list it in the result. An excluded unresolved
@@ -120,11 +125,11 @@ class counts as remaining work in Step 6.
 ## Step 4 — Rebuild derivations even after a clean merge
 
 Run the applicable reconstruction on every invocation, including when Step 2 returns no paths, and
-state explicitly which commands ran. In a Codex-assigned worktree, use the CI-safe SQL commands:
+state explicitly which commands ran. Run `make gen-query` only when one of its outputs
+conflicted, or a migration or the generator changed:
 
 ```bash
-make merge-dml-ci work-dir=.
-make sqlc-generate-ci
+make gen-query
 make gen-api
 make sync-versions
 ```
@@ -260,7 +265,7 @@ contract.
 - [ ] Generated artifacts were reconstructed from sources; pin data came from resolvers.
 - [ ] Append-only registries were unioned and duplicate keys were returned undecided.
 - [ ] English canonical content preceded translation synchronization.
-- [ ] DML, sqlc, API, and version derivations were considered even with zero conflicts.
+- [ ] Schema dump, DAO, API, and version derivations were considered even with zero conflicts.
 - [ ] Commands run, failures, and CI-deferred gates were reported accurately.
 - [ ] The run ended in exactly one Step 6 state.
 - [ ] Remaining work kept its markers and produced no commit or commit offer.

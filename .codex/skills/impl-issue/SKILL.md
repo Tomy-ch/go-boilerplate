@@ -122,7 +122,7 @@ The relaxation is bounded, and the bound is the plan:
 Hard-protected even during this skill (never touch, regardless of what the issue asks):
 
 - `AGENTS.md` / `CLAUDE.md`
-- Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
+- Generated files: `**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
   under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, and portal build outputs). Regenerating through a `make` target is fine;
   hand-editing is not.
 - Anything under `permissions.deny` in the agent's own permission configuration
@@ -452,18 +452,17 @@ The generation make targets wrap `docker compose run … make <target>-ci`, and 
 the host with mise-installed tools. When the container runtime is unavailable, call them directly:
 
 ```bash
-make merge-dml-ci work-dir="."     # DML concatenation
-make sqlc-generate-ci              # sqlc
 make gen-bundle-oapi-ci            # OpenAPI bundle
 make gen-api-docs-ci               # docs/openapi/index.html
 cd <pkg> && mockgen -source=<f>.go -destination=mock/mock_<f>.go.gen.go -package=mock_<pkg>
 ```
 
-Only `make dump-schema` truly needs the container, and only when a migration was added.
+Only `make gen-query` truly needs the container, because it reads a database built from the migrations, and only
+when a migration was added.
 
-One trap. `merge-dml-ci` runs `go run ./cmd/`, so adding a Repository method before its query exists
-deadlocks the build — stub the implementation for the duration of generation, then restore it (`cp`
-the file first). The `//go:generate` lines take the spec by a path relative to their package, so
+One trap. `make gen-query` runs `go run ./cmd/`, which compiles the Repositories, so code that uses a table or a column
+before its DAO exists stops the generation. Add the migration, run `make gen-query`, then write the Repository. If the code
+is already there, stub it for the duration of the generation, then restore it (`cp` the file first). The `//go:generate` lines take the spec by a path relative to their package, so
 `go generate` works from the host as well as inside the container:
 
 ```bash

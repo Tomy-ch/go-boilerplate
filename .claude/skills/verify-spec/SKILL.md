@@ -33,7 +33,7 @@ Validation is delegated to two **read-only worker subagents** under `.claude/age
 | `spec-validator-domain` | `docs/spec/domain/<pkgpath>.md` | format + path ↔ `package:` + entity ↔ SQL soft + internal consistency |
 | `spec-validator-usecase` | `docs/spec/usecase/<pkgpath>.md` | format + path ↔ `package:` + cross-spec to the domain specs it depends on + 命名規約 + Workflow consistency |
 
-lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + sqlc gen から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
+lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + 生成した DAO から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
 
 The validators are the per-spec validation workers and are **strictly read-only** (no auto-fix, no writes). The two validators read independently — `spec-validator-usecase` opens the domain specs it needs itself, resolving them from its own `## Dependencies` — so there is **no write dependency** between them and they can run in parallel.
 

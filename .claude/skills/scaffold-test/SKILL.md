@@ -22,7 +22,7 @@ Do NOT use this skill for:
 - **HTTP-boundary integration tests** under `internal/integration/` — use `scaffold-integration-test` instead. This skill produces same-package unit tests.
 - Rewriting an entire existing test file — this skill writes new tests; for incremental edits, edit by hand.
 - Generating implementation code (writes test files only; never edits the subject under test).
-- Writing tests against generated files (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Writing tests against generated files (`*.gen.go`, `*_mock.go`).
 
 ## What This Skill Reads / Writes
 
@@ -54,7 +54,7 @@ Do NOT use this skill for:
 **Never touches**:
 
 - The subject source file (`<subject>.go`).
-- Generated artifacts (`**/*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Generated artifacts (`**/*.gen.go`, `*_mock.go`).
 - Mocks under `*/mock/` directories (consumed as-is).
 - Other packages' test files.
 
@@ -263,7 +263,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ❌ Table-driven `for`-loop tests (forbidden — always write sequential `t.Run` siblings, one per case).
 - ❌ Custom hand-written mocks (use `<package>/mock/*_mock.go`).
 - ❌ Editing the subject source file.
-- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`).
 - ❌ `assert.ErrorIs` / `assert.NoError` (testifylint `require-error` rule).
 - ❌ Skipping `t.Parallel()` without a documented `-race` reason.
 - ❌ Skipping `t.Run` for any subcase.

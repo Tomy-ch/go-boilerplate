@@ -24,7 +24,7 @@
 | 症状 | 修正がある場所 |
 | --- | --- |
 | `docker compose ps` が空 / "port 5432 already allocated" / サービスが見つからない | §1 |
-| `schema.gen.sql` や sqlc 出力がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
+| `schema.gen.sql` や DAO がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
 | `make gen-query` が DB に届かない / 複数 checkout が互いを壊す | §3 |
 | `git add` / `restore` が生成ディレクトリで permission denied | §4 |
 | `make slot-acquire` 後にテスト・マイグレーションが別 DB を見る | §5 |
@@ -126,22 +126,22 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgre
 
 ## 2. DB 生成物のドリフト → `gen-db-artifacts-check` が落ちる
 
-`database/gen/schema.gen.sql` と sqlc 出力（`internal/infrastructure/rdb/sqlc/gen/*.gen.sql.go`・`database/gen/*.gen.sql`）は `make gen-query` が生成する。`database/migrations/**`・`database/dml/**`・`docker/database/**` に触れば内容が変わるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
+`database/gen/schema.gen.sql` と DAO（`internal/infrastructure/rdb/dao/gen/**`）は `make gen-query` が生成する。`database/migrations/**`・`docker/database/**` に触れば内容が変わりうるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
 
 ```bash
 make infra-start
-make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
-git add database/gen internal/infrastructure/rdb/sqlc/gen
+make gen-query                     # dump-schema → gen-db-schema → gen-dao → fmt
+git add database/gen docs/db-schema internal/infrastructure/rdb/dao/gen
 ```
 
-原則: **スキーマ / DML に影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（sqlc バージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
+原則: **スキーマに影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（GORM Gen のバージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
 
-## 3. `make gen-query` — インフラ起動が前提、かつ `gen_schema` は共有
+## 3. `make gen-query` — インフラ起動と、この checkout が所有する DB が前提
 
-`dump-schema` はもう自分の `local` データベースをダンプしない。専用の **`gen_schema`** データベース（`.makefiles/database/gen.mk` の `SCHEMA_GEN_DB`）を用意してテーブルを削除し、*このブランチの* migration で migrate-up してからダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
+`dump-schema` はもう自分の `local` データベースをダンプしない。専用の使い捨てデータベース（`gen_schema`。スロットを持つ間は `gen_schema_wt<N>`）を削除し、*このブランチの* migration から作り直してダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
 
 - 実体は `docker compose exec database` 経由で共有 Postgres を叩くので、インフラ起動は依然必須（§1）。落ちていれば接続エラーで死ぬ。
-- **`gen_schema` は唯一の共有インスタンス上の単一データベース名**。複数 checkout が同時に `make gen-query` を走らせると同じデータベースを作り直し、互いの出力を壊す。スキーマ生成は 1 checkout ずつ行うこと。（この制約は現在 `gen.mk` のコメントにしか無く、`docs/` には載っていない。）
+- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が同時に生成してもよい（`docs/maintenance/db-worktree-pool.md`）。
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 
@@ -404,13 +404,13 @@ backend ごとに決めており、影響範囲からではありません。定
 
 見た目には clean なマージでも完了とは限らない理由が 2 つあり、是正手順は `resolve-merge` が所管する。
 
-**マーカーの大半は編集してはいけないファイルに現れる。** `*.gen.go`、`*.sql.go`、`*_mock.go`、
-`openapi.gen.yaml`、`database/gen/*.gen.sql`、生成された `docs/` ツリー、pin lockfile には、それぞれ
+**マーカーの大半は編集してはいけないファイルに現れる。** `*.gen.go`、`*_mock.go`、
+`openapi.gen.yaml`、`database/gen/schema.gen.sql`、生成された `docs/` ツリー、pin lockfile には、それぞれ
 generator または resolver がある。片側を選ぶとマーカーは消えてレビューも通るが、元から再現できない
 生成物が残り、後の `gen-*-artifacts-check` が他人の PR で落ちる。
 
-**マーカーが無いマージも finished とは限らない。** `database/gen/*.gen.sql` は DML ファイルの連結物
-なので、2 ブランチが別々の入力を足した場合、テキスト衝突が 0 件でも派生出力は古くなりうる。
+**マーカーが無いマージも finished とは限らない。** スキーマのダンプと DAO は migration の全体から
+作るので、2 ブランチが別々の migration を足した場合、テキスト衝突が 0 件でも両方が古くなりうる。
 処理は `resolve-merge` へ渡す。ベースには PR の `baseRefName` を使い、rebase ではなく merge し、
 hotfix 中はベースを明示的に渡す。
 
@@ -419,7 +419,7 @@ hotfix 中はベースを明示的に渡す。
 
 `scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
-サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
+サンプルドメインにファイルを足したら（handler / usecase / domain / repository / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 
 ```bash
 DRY_RUN=1 make setup-remove-sample-api
@@ -432,5 +432,5 @@ DRY_RUN=1 make setup-remove-sample-api
 - ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）。`make infra-down` など全 checkout に影響する共有インフラ操作は、人間に任せる（§1）。
 - ✅ 素の `docker compose` より `make` を優先する。素の compose が避けられないときは `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` を明示する（§1）。
 - ✅ ホストの `sudo` より docker の `--user root … chown` による復旧を優先する。
-- ❌ 生成物（`*.gen.go`・`*.sql.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
-- ❌ スキーマ / DML に影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。
+- ❌ 生成物（`*.gen.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
+- ❌ スキーマに影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。
