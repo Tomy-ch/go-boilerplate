@@ -576,6 +576,24 @@ flowchart TB
 - DB 状態が汚れない
 - テストの独立性が保たれる
 
+### テストに必要な行
+
+テストが前提にする行は、SQL の文字列ではなく、生成した DAO で作ります。2 つ以上のパッケージのテストが同じ表の行を作る場合は、
+関数を `repository/<aggregate>/<aggregate>fixture` に置きます。
+
+```go
+id := <aggregate>fixture.Insert<Aggregate>(ctx, t, testDB, <aggregate>fixture.<Aggregate>{Name: "the value this test is about"})
+```
+
+- 渡すのは、そのテストが確かめたい項目だけです。残りの項目は、関数が制約を満たす値で埋めます。`created_at` と `updated_at` には、
+  トランザクションの時刻を入れます。
+- 金額のように 0 も正しい値の項目は、0 のまま入れます。
+- 関数ごとに、すべての列に違う値を渡し、できた行を決まった値と比べるテストを置きます。Repository も同じ生成モデルを使うので、
+  このテストが無いと、関数が 2 つの列を取り違えても気づけません。
+- わざと不正にした行は、そのテストの主題です。そのテストの中で、DAO を使って作ります。
+
+設定の変更やセーブポイントのように DAO で書けないものは、[testkit](../testkit/README.md) を使います。
+
 ### 並列実行
 
 Repository テストでは `t.Parallel()` を使用してテスト自体は並列実行できます。

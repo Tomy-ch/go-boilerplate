@@ -357,7 +357,7 @@ func allocateWhileHeld(t *testing.T, streamID realtimebndry.StreamID, outcome er
 	waiter := func() {
 		defer close(ended)
 		waiterErr = txm.Do(base, func(ctx context.Context) error {
-			if err := testkit.SendBackendPID(ctx, driver.New(ctx, a.db), pid); err != nil {
+			if err := testkit.SendBackendPID(ctx, a.db, pid); err != nil {
 				return err
 			}
 			var err error
@@ -377,7 +377,7 @@ func allocateWhileHeld(t *testing.T, streamID realtimebndry.StreamID, outcome er
 		}
 		started = true
 		go waiter()
-		if err := testkit.WaitUntilBlocked(ctx, driver.New(ctx, a.db), pid, ended); err != nil {
+		if err := testkit.WaitUntilBlocked(ctx, a.db, pid, ended); err != nil {
 			return err
 		}
 		return outcome

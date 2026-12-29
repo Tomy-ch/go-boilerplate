@@ -10,11 +10,11 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
-	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -838,22 +838,6 @@ func Test_repository_purgeDependents(t *testing.T) {
 	})
 }
 
-// createUserRow は、ユーザーの行を足し、ID を返します。deletedAt=nil で未削除になります。
-func createUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, salt string, deletedAt *time.Time) uuid.UUID {
-	t.Helper()
-	id := uuidtestkit.NewTestFromSalt(t, salt)
-	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
-	require.NoError(t, err)
-	q := query.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
-		Omit(q.User.CreatedAt, q.User.UpdatedAt).
-		Create(&model.User{
-			ID: id, FirstName: "Purge", LastName: "User", Email: salt + "@example.com", Phone: "0000000000",
-			PrefectureID: prefectureID, City: "City", Street: "Street", PostalCode: "000-0000", DeletedAt: deletedAt,
-		}))
-	return id
-}
-
 // createCartRow は、ユーザーのカートの行を足し、ID を返します。
 func createCartRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) uuid.UUID {
 	t.Helper()
@@ -881,9 +865,9 @@ func Test_repository_purgeCarts(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
-				target := createUserRow(ctx, t, testDB, "purge-target", &deletedAt)
-				active := createUserRow(ctx, t, testDB, "purge-active", nil)
-				other := createUserRow(ctx, t, testDB, "purge-other", &deletedAt)
+				target := userfixture.InsertUser(ctx, t, testDB, userfixture.User{DeletedAt: &deletedAt})
+				active := userfixture.InsertUser(ctx, t, testDB, userfixture.User{})
+				other := userfixture.InsertUser(ctx, t, testDB, userfixture.User{DeletedAt: &deletedAt})
 				createCartRow(ctx, t, testDB, target)
 				activeCart := createCartRow(ctx, t, testDB, active)
 				otherCart := createCartRow(ctx, t, testDB, other)
