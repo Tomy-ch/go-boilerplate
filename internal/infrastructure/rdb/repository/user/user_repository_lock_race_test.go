@@ -408,7 +408,9 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 			UpdateSimple(q.User.DeletedAt.Value(time.Now()))
 		require.NoError(t, err)
 		// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
-		expiresAt := time.Now().Add(30 * 24 * time.Hour)
+		now, err := testkit.TransactionTime(ctx, testDB)
+		require.NoError(t, err)
+		expiresAt := now.Add(30 * 24 * time.Hour)
 		require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_insert_race_carts")).
 			Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
 			Create(
