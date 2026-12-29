@@ -77,6 +77,14 @@ func produces(body, want string) func(*testing.T) {
 	}
 }
 
+// selects は、部品の関数 p のあるファイルで、別名 o の操作 body に残る違反の規則が want だけかを確かめる試験を返します。
+func selects(body, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, want, productRules(t, partOfID+partCaller+"o := q.Outbox.As(\"o\")\n_, _ = "+body+"\n}\n"))
+	}
+}
+
 // outbox は、名前を付けた ctx で始まる Outbox の操作です。
 func outbox(rest string) string {
 	return `_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).` + rest
