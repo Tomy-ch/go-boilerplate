@@ -504,6 +504,7 @@ func Test_txManager_Do(t *testing.T) {
 			requireNotCommittedAfterRequestEnd(t, context.DeadlineExceeded, apperror.ErrUnavailable)
 		})
 		t.Run("実行中の文は、要求が取り消されるとサーバーでも止まる", runningStatementCanceled)
+		t.Run("実行中の文は、取り消しの要求がサーバーへ届かなくても、呼び出し側へ取り消しを返す", cancelRequestNeverArrives)
 		t.Run("COMMIT が届く前にサーバーが接続を終わらせたら、再試行せず結果不明を返す", terminatedBeforeCommit)
 		t.Run("ROLLBACK が届かなければ、期限で fn のエラーを返し、接続を切って tx とロックを終わらせる", rollbackNeverArrives)
 		t.Run("切れた接続に続けて送った文は、サーバーへ送られず、別の接続でもやり直されない", statementAfterBadConn)

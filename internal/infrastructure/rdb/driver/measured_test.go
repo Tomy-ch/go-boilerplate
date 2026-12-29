@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
@@ -117,13 +118,16 @@ func TestNewMeasuredDB(t *testing.T) {
 			assert.Equal(t, schema+"_app", appName)
 		})
 
-		t.Run("設定したタイムゾーンは、接続の直後と database/sql のトランザクションの中で効く", func(t *testing.T) {
+		t.Run("設定したタイムゾーンと期限は、接続の直後と database/sql のトランザクションの中で効く", func(t *testing.T) {
 			t.Parallel()
 
 			const timeZone = "Pacific/Kiritimati"
 			schema := randomSchemaName(t)
 			createSchema(t, schema)
-			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) { in.OS.Timezone = timeZone })
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) {
+				in.OS.Timezone = timeZone
+				in.Database.StatementTimeout, in.Database.LockTimeout = 7501*time.Millisecond, 3257*time.Millisecond
+			})
 
 			db, err := NewMeasuredDB(dbCfg, osCfg, dbConnCfg, MeasurementOptions{Schema: schema})
 			require.NoError(t, err)
@@ -143,6 +147,10 @@ func TestNewMeasuredDB(t *testing.T) {
 			defer func() { require.NoError(t, tx.Rollback()) }()
 			require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW TimeZone").Scan(&setting))
 			assert.Equal(t, timeZone, setting)
+
+			var timeouts string
+			require.NoError(t, tx.QueryRowContext(t.Context(), timeoutSettingsSQL).Scan(&timeouts))
+			assert.Equal(t, "lock_timeout=3257 client,statement_timeout=7501 client", timeouts)
 		})
 
 		t.Run("StatementLog を渡すと実行した文の記録が接続に届く", func(t *testing.T) {

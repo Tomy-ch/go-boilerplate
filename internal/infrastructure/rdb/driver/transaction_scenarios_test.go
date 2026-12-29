@@ -46,7 +46,8 @@ const (
 	insertKeySQL = `INSERT INTO idempotency_keys
 		(scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)
 		VALUES ('test', ?, 'POST', '/', '\x00', 'claimed', now() + interval '1 hour')`
-	lockKeySQL = "SELECT idempotency_key FROM idempotency_keys WHERE scope = 'test' AND idempotency_key = ? FOR UPDATE"
+	sleepingBackendSQL = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')"
+	lockKeySQL         = "SELECT idempotency_key FROM idempotency_keys WHERE scope = 'test' AND idempotency_key = ? FOR UPDATE"
 )
 
 var (
@@ -1009,10 +1010,27 @@ func requireNotCommittedAfterRequestEnd(t *testing.T, cause, want error) {
 func runningStatementCanceled(t *testing.T) {
 	t.Parallel()
 
+	s, pid := cancelRunningStatement(t, true)
+
+	s.requireEventually(t, "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')", pid)
+}
+
+func cancelRequestNeverArrives(t *testing.T) {
+	t.Parallel()
+
+	s, pid := cancelRunningStatement(t, false)
+
+	s.requireEventually(t, sleepingBackendSQL, pid)
+}
+
+func cancelRunningStatement(t *testing.T, forward bool) (*txScenario, int32) {
+	t.Helper()
+
 	s := newTxScenario(t, onSharedSchema(t), func(in *config.Loader) {
 		// 文がサーバーの期限で終わると、取り消しが届いたかを見分けられない。
 		in.Database.StatementTimeout = time.Hour
 	})
+	s.relay.SetForwardCancelRequests(forward)
 	sleeper, slept := newCountingSleeper(t)
 	m := s.manager(t, sleeper)
 	ctx, cancel := scenarioContext(t)
@@ -1029,7 +1047,7 @@ func runningStatementCanceled(t *testing.T) {
 	})
 	b := receive(ctx, t, started)
 	t.Cleanup(func() {
-		if !t.Failed() {
+		if forward && !t.Failed() {
 			return
 		}
 		// 取り消しが届かなかったときに、眠ったままの文を共有の DB に残さない。
@@ -1038,8 +1056,7 @@ func runningStatementCanceled(t *testing.T) {
 		_, _ = s.observe(ctx,
 			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep'", b.PID)
 	})
-	const sleeping = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep')"
-	s.requireEventually(t, sleeping, b.PID)
+	s.requireEventually(t, sleepingBackendSQL, b.PID)
 
 	cancel()
 	err := s.finish(t, done)
@@ -1047,7 +1064,7 @@ func runningStatementCanceled(t *testing.T) {
 	require.ErrorIs(t, err, apperror.ErrCanceled)
 	assert.Zero(t, slept.Load())
 	requirePolled(t, func(context.Context) (bool, error) { return s.relay.Counts().CancelRequests >= 1, nil })
-	s.requireEventually(t, "SELECT NOT ("+sleeping[len("SELECT "):]+")", b.PID)
+	return s, b.PID
 }
 
 func terminatedBeforeCommit(t *testing.T) {
