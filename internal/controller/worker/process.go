@@ -103,20 +103,26 @@ func msSince(start time.Time) float64 {
 func (r *run) safeHandle(ctx context.Context, m worker.Message) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			r.e.log.Named("worker.recover").Error(
-				ctx,
-				"panic recovered in handler",
-				append(
-					msgFields(r.name, m),
-					logging.String(logging.PanicKey, observability.PanicText(rec)),
-					logging.Strings(logging.InternalStackTraceKey, logging.SplitStackLines(string(debug.Stack()))),
-				)...,
-			)
-			err = xerrors.Wrap(apperror.ErrRetryable, "panic recovered in handler")
+			err = r.recovered(ctx, m, rec, "panic recovered in handler")
 		}
 	}()
 
 	return r.handler.Handle(ctx, m)
+}
+
+// recovered は、回収した panic を msg の文でログへ残し、retryable な error へ変えます。
+// panic の値は秘匿情報を含み得るため、ログにも error にも載せません。
+func (r *run) recovered(ctx context.Context, m worker.Message, rec any, msg string) error {
+	r.e.log.Named("worker.recover").Error(
+		ctx,
+		msg,
+		append(
+			msgFields(r.name, m),
+			logging.String(logging.PanicKey, observability.PanicText(rec)),
+			logging.Strings(logging.InternalStackTraceKey, logging.SplitStackLines(string(debug.Stack()))),
+		)...,
+	)
+	return xerrors.Wrap(apperror.ErrRetryable, msg)
 }
 
 // warnIfPoison は、再配送回数が閾値以上のとき warn します（A7。打ち切りは docs/design/worker.md §4 の DLQ）。

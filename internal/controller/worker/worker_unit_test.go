@@ -1047,6 +1047,7 @@ func Test_run_loop(t *testing.T) {
 		t.Run("drainの期限の後に起きたFatalは、記録だけして何も伝えない", runLoopRecordsFatalAfterDeadline)
 		t.Run("退避先の無いPermanentは、処理が終わったら延長を止める", runLoopStopsExtendingWithoutFailureHandler)
 		t.Run("退避に失敗したメッセージは、延長を止める", runLoopStopsExtendingWhenDeadLetterFails)
+		t.Run("FailureHandler の panic では確定させず、枠と延長を残さずに次のメッセージを処理する", runLoopSurvivesFailureHandlerPanic)
 		t.Run("AckもNackもしない経路でも、通信中のExtendが戻るまでin-flightを空けない", runLoopHoldsInFlightUntilExtendReturns)
 		t.Run("処理中も待機中も、drainの期限で延長を止める", runLoopStopsExtendingAtDeadline)
 	})
@@ -1920,19 +1921,117 @@ func Test_run_safeHandle(t *testing.T) {
 			assert.NotContains(t, gotErr.Error(), "secret boom")
 			entries := observed.FilterMessage("panic recovered in handler").All()
 			require.Len(t, entries, 1)
-			fields := entries[0].ContextMap()
-			logged, err := json.Marshal(fields)
-			require.NoError(t, err)
-			assert.NotContains(t, string(logged), "secret boom")
-			assert.Equal(t, "panic: string", fields[logging.PanicKey])
-			stack, ok := fields[logging.InternalStackTraceKey].([]any)
-			require.True(t, ok)
-			assert.Contains(t, fmt.Sprint(stack...), "panicInHandler")
+			assertPanicFields(t, entries[0].ContextMap(), "panicInHandler")
 		})
 	})
 }
 
 func panicInHandler() error { panic("secret boom") }
+
+// assertPanicFields は、fields が panic の値を含まず、型と、frame を含むスタックを持つことを確かめます。
+func assertPanicFields(t *testing.T, fields map[string]any, frame string) {
+	t.Helper()
+	logged, err := json.Marshal(fields)
+	require.NoError(t, err)
+	assert.NotContains(t, string(logged), "secret boom")
+	assert.Equal(t, "panic: string", fields[logging.PanicKey])
+	assert.Equal(t, "a", fields[logging.MessageIDKey])
+	stack, ok := fields[logging.InternalStackTraceKey].([]any)
+	require.True(t, ok)
+	assert.Contains(t, fmt.Sprint(stack...), frame)
+}
+
+func Test_run_recovered(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した文でログと retryable な error を作り、panic の値はどちらにも出さない", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			w := testWorker{name: "w", cons: testkit.NewFake()}
+			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
+			require.NoError(t, err)
+			r := newRun(eng, w)
+
+			gotErr := r.recovered(context.Background(), bw.Message{ID: "a", ReceiveCount: 2}, "secret boom", "panic recovered in somewhere")
+
+			require.ErrorIs(t, gotErr, apperror.ErrRetryable)
+			require.ErrorContains(t, gotErr, "panic recovered in somewhere")
+			assert.NotContains(t, gotErr.Error(), "secret boom")
+			entries := observed.FilterMessage("panic recovered in somewhere").All()
+			require.Len(t, entries, 1)
+			assert.Equal(t, "worker.recover", entries[0].LoggerName)
+			fields := entries[0].ContextMap()
+			assertPanicFields(t, fields, "Test_run_recovered")
+			assert.Equal(t, "w", fields[logging.WorkerNameKey])
+			assert.Equal(t, "a", fields[logging.MessageIDKey])
+			assert.EqualValues(t, 2, fields[logging.ReceiveCountKey])
+		})
+	})
+}
+
+func Test_run_safeFail(t *testing.T) {
+	t.Parallel()
+
+	message, cause := bw.Message{ID: "a"}, xerrors.Wrap(apperror.ErrPermanent, "bad message")
+
+	newFailingRun := func(t *testing.T, logger logging.Logger, fail func() error) *run {
+		t.Helper()
+		fh := mock_worker.NewMockFailureHandler(gomock.NewController(t))
+		fh.EXPECT().Fail(gomock.Any(), message, cause).DoAndReturn(
+			func(context.Context, bw.Message, error) error { return fail() },
+		)
+		w := testWorker{name: "w", cons: testkit.NewFake(), failure: fh}
+		eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
+		require.NoError(t, err)
+		return newRun(eng, w)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("退避に成功した場合は nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newFailingRun(t, logging.NewTestLogger(t), func() error { return nil })
+
+			require.NoError(t, r.safeFail(context.Background(), message, cause))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("FailureHandler のエラーはそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			boom := xerrors.New("failure boom")
+			r := newFailingRun(t, logging.NewTestLogger(t), func() error { return boom })
+
+			require.ErrorIs(t, r.safeFail(context.Background(), message, cause), boom)
+		})
+
+		t.Run("FailureHandler が panic した場合は error を返し、panic の値を伝播もログもせず、型とスタックを残す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			r := newFailingRun(t, logger, panicInFailureHandler)
+
+			gotErr := r.safeFail(context.Background(), message, cause)
+
+			require.ErrorIs(t, gotErr, apperror.ErrRetryable)
+			assert.NotContains(t, gotErr.Error(), "secret boom")
+			entries := observed.FilterMessage("panic recovered in failure handler").All()
+			require.Len(t, entries, 1)
+			assertPanicFields(t, entries[0].ContextMap(), "panicInFailureHandler")
+		})
+	})
+}
+
+func panicInFailureHandler() error { panic("secret boom") }
 
 func Test_run_startHeartbeat(t *testing.T) {
 	t.Parallel()

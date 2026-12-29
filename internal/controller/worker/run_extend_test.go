@@ -312,6 +312,34 @@ func runLoopStopsExtendingWhenDeadLetterFails(t *testing.T) {
 	})
 }
 
+func runLoopSurvivesFailureHandlerPanic(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) {
+			extendEvery10s(set)
+			singleSlot(set)
+		}, "a", "b")
+		h.onFail = func() error { panic("secret boom") }
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+
+		after(15 * time.Second)
+		h.finish("a", apperror.ErrPermanent)
+		inflight, conc := len(h.r.inflight), len(h.r.conc)
+		after(30 * time.Second)
+		h.receive(bw.Message{ID: "b"})
+		h.finish("b", nil)
+		h.stop()
+		require.NoError(t, h.wait())
+
+		assert.Zero(t, inflight)
+		assert.Zero(t, conc)
+		assert.Equal(t, []string{"fail:a", "ack:b"}, h.settled())
+		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("a"))
+	})
+}
+
 func runLoopHoldsInFlightUntilExtendReturns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
