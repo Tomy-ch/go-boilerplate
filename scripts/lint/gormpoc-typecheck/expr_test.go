@@ -569,7 +569,8 @@ _, _ = o.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(o.Sta
 		t.Run("文字列でない DB の型の列", produces(where(`daoexpr.ILikeAny(q.Outbox.Headers, []string{name})`), "col-type"))
 		t.Run("ほかの列と、SQL に直接書く定数", produces(where(`daoexpr.EqConst(q.Outbox.EventType, "pending")`), "expr"))
 		t.Run("ほかの表の status と、SQL に直接書く定数", produces(
-			`_, _ = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(q.IdempotencyKey.Status, "pending")).Find()`, "expr",
+			`_, _ = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "f")).Where(daoexpr.EqConst(q.IdempotencyKey.Status, "pending")).Find()`,
+			"expr",
 		))
 	})
 }
