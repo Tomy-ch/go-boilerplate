@@ -19,6 +19,7 @@ import (
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -46,11 +47,12 @@ func lockedProducts(t *testing.T, id uuid.UUID, quantity int) domainproduct.Prod
 	category, err := domainproduct.NewCategoryRef(uuidtestkit.NewTestFromSalt(t, "locked_category"), "電子機器")
 	require.NoError(t, err)
 	p, err := domainproduct.New(id, domainproduct.Attributes{
-		Name:     "ロック対象商品",
-		Price:    mustPrice(t, "800"),
-		Quantity: quantity,
-		Status:   status,
-		Category: category,
+		Name:        "ロック対象商品",
+		Price:       mustPrice(t, "800"),
+		Quantity:    quantity,
+		Status:      status,
+		Category:    category,
+		PublishedAt: ptr.To(testCreatedAt.Add(time.Minute)),
 	}, testCreatedAt)
 	require.NoError(t, err)
 	return domainproduct.Products{p}

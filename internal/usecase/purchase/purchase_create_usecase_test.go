@@ -3,12 +3,14 @@ package purchase
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	mock_coupon "go-boilerplate/internal/domain/coupon/mock"
+	domainproduct "go-boilerplate/internal/domain/product"
 	mock_product "go-boilerplate/internal/domain/product/mock"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
@@ -239,6 +241,51 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				Details:  validParams.Details,
 			})
 			require.ErrorIs(t, err, domainpurchase.ErrProductDiscontinued)
+		})
+
+		t.Run("ロックした商品が非公開の場合、在庫・購入を更新せず存在しない商品と同じエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			products := lockedProducts(t, productA, 20)
+			p := products[0]
+			require.NoError(t, p.Update(domainproduct.Attributes{
+				Name: p.Name(), Price: p.Price(), Quantity: p.Quantity(), Status: p.Status(), Category: p.Category(),
+			}))
+			productRepo := mock_product.NewMockRepository(ctrl)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productA}).Return(products, nil)
+
+			u := newUsecase(
+				t,
+				activeUserLock(ctrl),
+				mock_purchase.NewMockRepository(ctrl),
+				productRepo,
+				mock_outbox.NewMockEmitUsecase(ctrl),
+			)
+
+			_, err := u.CreatePurchase(context.Background(), validParams)
+			require.ErrorIs(t, err, domainpurchase.ErrProductNotFound)
+		})
+
+		t.Run("明細が51件の場合、トランザクションを始めずErrTooManyDetailsを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			u := newUsecase(
+				t,
+				mock_user.NewMockLockRepository(ctrl),
+				mock_purchase.NewMockRepository(ctrl),
+				mock_product.NewMockRepository(ctrl),
+				mock_outbox.NewMockEmitUsecase(ctrl),
+			)
+			u.txm = mock_tx.NewMockManager(ctrl)
+			details := make([]DetailParam, 51)
+			for i := range details {
+				details[i] = DetailParam{ProductID: uuidtestkit.NewTestFromSalt(t, fmt.Sprintf("cp_many_%d", i)), Quantity: 1}
+			}
+
+			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{UserID: validParams.UserID, Details: details})
+			require.ErrorIs(t, err, domainpurchase.ErrTooManyDetails)
 		})
 
 		t.Run("商品IDが重複する場合、トランザクションを始めずErrDuplicateProductIDを返す", func(t *testing.T) {
@@ -533,7 +580,7 @@ func newPurchaseForCoupon(t *testing.T) (*domainpurchase.Purchase, error) {
 			Quantity:  1,
 		}},
 		[]domainpurchase.LockedProduct{
-			domainpurchase.NewLockedProduct(productID, mustPrice(t, "100"), 10, false),
+			domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{Price: mustPrice(t, "100"), Quantity: 10, Published: true}),
 		},
 	)
 }
@@ -780,8 +827,6 @@ func Test_usecase_emitCreated(t *testing.T) {
 		t.Run("注文日時を持たない集約は組み立てで弾き、outboxへ積まない", func(t *testing.T) {
 			t.Parallel()
 
-			// emit に EXPECT を張らないことで、payload の組み立てに失敗したら
-			// outbox 行を作らずに戻ることを担保する。
 			ctrl := gomock.NewController(t)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 
@@ -792,7 +837,7 @@ func Test_usecase_emitCreated(t *testing.T) {
 				"emit-zero-code",
 				uuidtestkit.NewTestFromSalt(t, "emit_zero_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "emit_zero_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{Price: mustPrice(t, "800"), Quantity: 20, Published: true})},
 			)
 			require.NoError(t, nerr)
 			require.True(t, entity.OrderedAt().IsZero())
