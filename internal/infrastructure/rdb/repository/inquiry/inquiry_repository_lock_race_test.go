@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
 )
 
 const raceTestTimeout = time.Minute
@@ -47,6 +48,19 @@ func beginRace(t *testing.T, testDB driver.DatabaseDriver) context.Context {
 	return ctx
 }
 
+// takeUserWithoutInquiry は、問い合わせを持たない利用者を選びます。
+func takeUserWithoutInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, testDB))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_take_user_without_inquiry")).
+		Not(gen.Exists(q.Inquiry.WithContext(ctx).Where(q.Inquiry.UserID.EqCol(q.User.ID)))).
+		Order(q.User.ID).
+		Take()
+	require.NoError(t, err)
+	return row.ID
+}
+
 // newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりにその ID の行を消します。
 // 先に beginRace を呼んでおきます。
 func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, userID uuid.UUID) *domaininquiry.Inquiry {
@@ -68,7 +82,7 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 
-	candidate := newRaceCandidate(ctx, t, testDB, takeSeedUser(ctx, t, testDB, 0))
+	candidate := newRaceCandidate(ctx, t, testDB, takeUserWithoutInquiry(ctx, t, testDB))
 	created, err := repo.CreateIfAbsent(ctx, candidate)
 	require.NoError(t, err)
 	require.Equal(t, candidate.ID(), created.ID())
@@ -269,7 +283,7 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 		t.Run("最初の投稿が競合した場合、後の作成は待たされ、先に確定した更新日時から後退しない", func(t *testing.T) {
 			t.Parallel()
 			ctx := beginRace(t, testDB)
-			userID := takeSeedUser(ctx, t, testDB, 0)
+			userID := takeUserWithoutInquiry(ctx, t, testDB)
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
@@ -316,7 +330,7 @@ func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
 		t.Run("先の作成が取り消されると、待っていた作成が自分の問い合わせを1件だけ登録する", func(t *testing.T) {
 			t.Parallel()
 			ctx := beginRace(t, testDB)
-			userID := takeSeedUser(ctx, t, testDB, 0)
+			userID := takeUserWithoutInquiry(ctx, t, testDB)
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
