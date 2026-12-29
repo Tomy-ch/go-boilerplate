@@ -22,7 +22,6 @@ const connectionLockTimeout = "3257ms"
 
 var errLockTimeoutRollback = xerrors.New("rollback for test")
 
-// newLockTimeoutDB は、lock_timeout が connectionLockTimeout の接続を 1 本だけ持つ DB と、その tx の管理を返します。
 func newLockTimeoutDB(t *testing.T) (DatabaseDriver, tx.Manager) {
 	t.Helper()
 
@@ -54,20 +53,15 @@ func TestSetLocalLockTimeout(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, end := range map[string]error{"確定": nil, "取り消し": errLockTimeoutRollback} {
-			t.Run("tx の中だけで効き、"+name+"の後の同じ接続に残らない", func(t *testing.T) {
-				t.Parallel()
+		t.Run("tx の中だけで効き、確定の後の同じ接続に残らない", func(t *testing.T) {
+			t.Parallel()
+			requireLocalLockTimeout(t, nil)
+		})
 
-				db, m := newLockTimeoutDB(t)
-				err := m.Do(t.Context(), func(ctx context.Context) error {
-					require.NoError(t, SetLocalLockTimeout(Gorm(ctx, db), 1234*time.Millisecond))
-					assert.Equal(t, "1234ms", showLockTimeout(ctx, t, db))
-					return end
-				})
-				require.ErrorIs(t, err, end)
-				assert.Equal(t, connectionLockTimeout, showLockTimeout(t.Context(), t, db))
-			})
-		}
+		t.Run("tx の中だけで効き、取り消しの後の同じ接続に残らない", func(t *testing.T) {
+			t.Parallel()
+			requireLocalLockTimeout(t, errLockTimeoutRollback)
+		})
 
 		t.Run("いちばん短い時間といちばん長い時間を設定できる", func(t *testing.T) {
 			t.Parallel()
@@ -86,24 +80,50 @@ func TestSetLocalLockTimeout(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, d := range map[string]time.Duration{
-			"待つ時間に上限が無くなる 0":       0,
-			"負の時間":                 -time.Second,
-			"ミリ秒より細かい時間":           1500 * time.Microsecond,
-			"PostgreSQL の上限を超える時間": (math.MaxInt32 + 1) * time.Millisecond,
-		} {
-			t.Run(name+"は、設定を変えずにエラーにする", func(t *testing.T) {
-				t.Parallel()
+		t.Run("待つ時間に上限が無くなる 0は、設定を変えずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			requireRefusedLockTimeout(t, 0)
+		})
 
-				db, m := newLockTimeoutDB(t)
-				require.NoError(t, m.Do(t.Context(), func(ctx context.Context) error {
-					require.ErrorIs(t, SetLocalLockTimeout(Gorm(ctx, db), d), errLockTimeoutRange)
-					assert.Equal(t, connectionLockTimeout, showLockTimeout(ctx, t, db))
-					return nil
-				}))
-			})
-		}
+		t.Run("負の時間は、設定を変えずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			requireRefusedLockTimeout(t, -time.Second)
+		})
+
+		t.Run("ミリ秒より細かい時間は、設定を変えずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			requireRefusedLockTimeout(t, 1500*time.Microsecond)
+		})
+
+		t.Run("PostgreSQL の上限を超える時間は、設定を変えずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			requireRefusedLockTimeout(t, (math.MaxInt32+1)*time.Millisecond)
+		})
 	})
+}
+
+func requireLocalLockTimeout(t *testing.T, end error) {
+	t.Helper()
+
+	db, m := newLockTimeoutDB(t)
+	err := m.Do(t.Context(), func(ctx context.Context) error {
+		require.NoError(t, SetLocalLockTimeout(Gorm(ctx, db), 1234*time.Millisecond))
+		assert.Equal(t, "1234ms", showLockTimeout(ctx, t, db))
+		return end
+	})
+	require.ErrorIs(t, err, end)
+	assert.Equal(t, connectionLockTimeout, showLockTimeout(t.Context(), t, db))
+}
+
+func requireRefusedLockTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+
+	db, m := newLockTimeoutDB(t)
+	require.NoError(t, m.Do(t.Context(), func(ctx context.Context) error {
+		require.ErrorIs(t, SetLocalLockTimeout(Gorm(ctx, db), d), errLockTimeoutRange)
+		assert.Equal(t, connectionLockTimeout, showLockTimeout(ctx, t, db))
+		return nil
+	}))
 }
 
 func TestResetLocalLockTimeout(t *testing.T) {
@@ -112,16 +132,18 @@ func TestResetLocalLockTimeout(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ tx の中で、接続を開いたときの値に戻す", func(t *testing.T) {
+		t.Run("tx の中では接続を開いたときの値に戻し、接続そのものの設定は変えない", func(t *testing.T) {
 			t.Parallel()
 
 			db, m := newLockTimeoutDB(t)
+			require.NoError(t, Gorm(t.Context(), db).Exec("SET lock_timeout = '5s'").Error)
 			require.NoError(t, m.Do(t.Context(), func(ctx context.Context) error {
 				require.NoError(t, SetLocalLockTimeout(Gorm(ctx, db), time.Second))
 				require.NoError(t, ResetLocalLockTimeout(Gorm(ctx, db)))
 				assert.Equal(t, connectionLockTimeout, showLockTimeout(ctx, t, db))
 				return nil
 			}))
+			assert.Equal(t, "5s", showLockTimeout(t.Context(), t, db))
 		})
 	})
 }
@@ -132,34 +154,36 @@ func Test_execLockTimeout(t *testing.T) {
 	db, m := newLockTimeoutDB(t)
 	ctx := t.Context()
 	ended := endedTxContext(ctx, t, m)
-	calls := map[string]func(*gorm.DB) error{
-		"設定": func(g *gorm.DB) error { return SetLocalLockTimeout(g, time.Second) },
-		"復元": ResetLocalLockTimeout,
-	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	set := func(g *gorm.DB) error { return SetLocalLockTimeout(g, time.Second) }
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, call := range calls {
-			t.Run("tx の外での"+name+"は、エラーになる", func(t *testing.T) {
-				t.Parallel()
+		t.Run("tx の外での設定は、エラーになる", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, set(Gorm(ctx, db)), errLockTimeoutOutsideTx)
+		})
 
-				require.ErrorIs(t, call(Gorm(ctx, db)), errLockTimeoutOutsideTx)
-			})
+		t.Run("tx の外での復元は、エラーになる", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, ResetLocalLockTimeout(Gorm(ctx, db)), errLockTimeoutOutsideTx)
+		})
 
-			t.Run("終わった tx での"+name+"は、エラーになる", func(t *testing.T) {
-				t.Parallel()
+		t.Run("終わった tx での設定は、エラーになる", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, set(Gorm(ended, db)), sql.ErrTxDone)
+		})
 
-				require.ErrorIs(t, call(Gorm(ended, db)), sql.ErrTxDone)
-			})
+		t.Run("終わった tx での復元は、エラーになる", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, ResetLocalLockTimeout(Gorm(ended, db)), sql.ErrTxDone)
+		})
 
-			t.Run("ctx が取り消された後の"+name+"は、取り消しのエラーをそのまま返す", func(t *testing.T) {
-				t.Parallel()
-
-				canceled, cancel := context.WithCancel(ended)
-				cancel()
-				assert.Equal(t, context.Canceled, call(Gorm(canceled, db)))
-			})
-		}
+		t.Run("ctx が取り消された後は、tx の外でも、取り消しのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, set(Gorm(canceled, db)), context.Canceled)
+		})
 	})
 }

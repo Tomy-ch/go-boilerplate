@@ -8,7 +8,6 @@ import (
 
 const ruleByColumn = "by-column"
 
-// columnTypes は、daoexpr.InsertByColumn が配列にして送れる列の型です。
 var columnTypes = []string{"uuid", "smallint", "bigint", "numeric", "timestamp with time zone"}
 
 func (c *checker) byColumn(e ast.Expr) bool {
@@ -32,14 +31,28 @@ func (c *checker) sentByColumn(name *ast.Ident, t *table) {
 	if !c.op.byColumn {
 		return
 	}
-	var unknown []string
-	for column, col := range t.columns {
-		if !slices.Contains(columnTypes, col.db) && !slices.Contains(c.op.omitted, col) {
-			unknown = append(unknown, column)
-		}
-	}
+	sent, unknown := t.sent(c.op.omitted)
 	if len(unknown) > 0 {
-		slices.Sort(unknown)
 		c.report(name.Pos(), ruleByColumn, "InsertByColumn で送れない型の列を、外していない: "+strings.Join(unknown, ", "))
 	}
+	if sent == 0 {
+		c.report(name.Pos(), ruleByColumn, "InsertByColumn で送る列が 1 つも無い")
+	}
+}
+
+// sent は、omitted のほかに GORM が登録する列の数と、そのうち配列にして送れない型の列の名前を返します。
+func (t *table) sent(omitted []*column) (int, []string) {
+	var sent int
+	var unknown []string
+	for name, col := range t.columns {
+		if col.readOnly || slices.Contains(omitted, col) {
+			continue
+		}
+		sent++
+		if !slices.Contains(columnTypes, col.db) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	return sent, unknown
 }
