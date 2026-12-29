@@ -70,8 +70,11 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.String && !slices.Contains(known.texts, constant.StringVal(v)) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品に書けない文字列")
 		}
+		if lit, ok := e.(*ast.CompositeLit); ok && isNamed(c.typeOf(lit), clausePath, "Expr") && !c.fixedText(lit) {
+			c.report(e.Pos(), ruleExpr, "句を返す部品の clause.Expr の SQL が、決めた文字列でない")
+		}
 		call, ok := e.(*ast.CallExpr)
-		if !ok || c.info.Types[call.Fun].IsBuiltin() || c.info.Types[call.Fun].IsType() {
+		if !ok || c.info.Types[call.Fun].IsBuiltin() || c.info.Types[call.Fun].IsType() && c.isPart(c.typeOf(call.Fun)) {
 			return true
 		}
 		if !c.clauseCall(call, known.calls) {
@@ -80,6 +83,19 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		return true
 	})
 	return true
+}
+
+func (c *checker) isPart(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() == c.pkg && clauseParts[n.Obj().Name()] != nil
+}
+
+// fixedText は、clause.Expr の lit に項目の名前を付けて書いてあり、SQL が定数かを返します。
+func (c *checker) fixedText(lit *ast.CompositeLit) bool {
+	return !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+		kv, ok := e.(*ast.KeyValueExpr)
+		return !ok || types.ExprString(kv.Key) == "SQL" && c.info.Types[kv.Value].Value == nil
+	})
 }
 
 // clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数か、GORM が組んだ SQL だけを渡せます。

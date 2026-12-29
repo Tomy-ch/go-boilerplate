@@ -153,9 +153,6 @@ func Test_checker_isBuiltSQL(t *testing.T) {
 		t.Parallel()
 
 		t.Run("GORM が組んだ SQL を書く", declared(build+"u.rows.Statement.SQL.String()) }", ""))
-		t.Run("同じ形の部品に型を変えて渡す", declared(
-			"type subquery struct{ rows *gorm.DB }\n"+unionType+"func (u union) Build(b clause.Builder) { b.AddVar(b, subquery(u)) }", "",
-		))
 		t.Run("決めた文字列を書く", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION \") }", ""))
 	})
 
@@ -166,5 +163,42 @@ func Test_checker_isBuiltSQL(t *testing.T) {
 		t.Run("GORM の文のほかの項目を書く", declared(build+"u.rows.Statement.Table) }", "expr"))
 		t.Run("GORM の文でない型の SQL を書く", declared("type held struct{ SQL strings.Builder }\n"+build+"(&held{}).SQL.String()) }", "expr"))
 		t.Run("ほかの部品にだけ許したメソッドを呼ぶ", declared(unionType+"func (u union) Build(b clause.Builder) { b.WriteQuoted(u.rows) }", "expr"))
+	})
+}
+
+func Test_checker_isPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ形の部品に型を変えて渡す", declared(
+			"type subquery struct{ rows *gorm.DB }\n"+unionType+"func (u union) Build(b clause.Builder) { b.AddVar(b, subquery(u)) }", "",
+		))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかの型に変える", declared(unionType+"func (u union) Build(b clause.Builder) { b.AddVar(b, string([]byte{1})) }", "expr"))
+	})
+}
+
+func Test_checker_fixedText(t *testing.T) {
+	t.Parallel()
+
+	const add = unionType + "func (u union) Build(b clause.Builder) { b.AddVar(b, clause.Expr{"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めた文字列の式", declared(add+"SQL: \"UNION\", Vars: []any{u.rows}}) }", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めていない SQL の式", declared(add+"SQL: u.rows.Statement.Table}) }", "expr"))
+		t.Run("項目の名前を付けない式", declared(add+"\"UNION\", nil, false}) }", "expr"))
 	})
 }

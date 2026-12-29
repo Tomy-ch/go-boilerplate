@@ -18,32 +18,42 @@ func (c *checker) valueFrom(e ast.Expr, t *table) bool {
 	if call == nil {
 		return false
 	}
+	if c.op.outer != nil {
+		c.report(e.Pos(), ruleValueFrom, "ValueFrom を、副問い合わせに書いている")
+	}
 	v := &valueSource{col: c.assigned(call.Args[0], t, false), sub: c.detached(call.Args[1], ruleValueFrom)}
 	c.oneValue(call.Args[1], v.sub, v.col)
 	c.op.valued = v
 	return true
 }
 
-// finishValueFrom は、ValueFrom のある操作が、その列を書いていない 1 行の Create で終わるかを調べます。
 func (c *checker) finishValueFrom(name *ast.Ident) {
 	v := c.op.valued
 	if v == nil || v.sub == nil || v.col == nil {
 		return
 	}
-	if name.Name != "Create" || c.op.clauses != 1 || !v.sub.plain(0) {
-		c.report(name.Pos(), ruleValueFrom, "ValueFrom を、Create のほかか、ほかの句と一緒に使っているか、値を選ぶ問い合わせが、1 回の Select と Where だけでない")
+	if !c.op.insertsWith(name) || !v.sub.plain(0) {
+		c.report(name.Pos(), ruleValueFrom, "ValueFrom を、Create のほかか、Omit のほかのメソッドか句と一緒に使っているか、値を選ぶ問い合わせが、1 回の Select と Where だけでない")
 	}
 }
 
-// createdFrom は、ValueFrom のある Create が、リテラルの分かる 1 行だけを登録し、値を選ぶ列を書きも外しもしないかを調べます。
+// insertsWith は、o が、句 1 つと Omit だけを付けて、Create の name で終わるかを返します。
+func (o *operation) insertsWith(name *ast.Ident) bool {
+	return name.Name == "Create" && o.clauses == 1 && !slices.ContainsFunc(o.steps, func(s string) bool { return s != "Clauses" && s != "Omit" })
+}
+
+// createdFrom は、ValueFrom の Create を調べます。変数の行は、後から列に代入しても分からないので断ります。
 func (c *checker) createdFrom(call *ast.CallExpr, t *table) {
 	v := c.op.valued
 	if v == nil || v.col == nil || len(call.Args) == 0 {
 		return
 	}
-	lit := c.rowLiteral(call.Args[0])
-	if len(call.Args) > 1 || call.Ellipsis.IsValid() || lit == nil ||
-		slices.Contains(c.writtenFields(lit, t), v.col.field) || slices.Contains(c.op.omitted, v.col) {
-		c.report(call.Args[0].Pos(), ruleValueFrom, "ValueFrom の Create に、1 行のリテラルのほかを渡しているか、"+v.col.name+" を書いているか外している")
+	lit, ok := pointee(call.Args[0]).(*ast.CompositeLit)
+	if ok && len(call.Args) == 1 && !slices.Contains(c.op.omitted, v.col) {
+		written := c.writtenFields(lit, t)
+		if len(written) == len(lit.Elts) && !slices.Contains(written, v.col.field) {
+			return
+		}
 	}
+	c.report(call.Args[0].Pos(), ruleValueFrom, "ValueFrom の Create に、その場に項目の名前を付けて書いた 1 行のほかを渡しているか、"+v.col.name+" を書いているか外している")
 }

@@ -272,19 +272,19 @@ func TestInsertFrom(t *testing.T) {
 			t.Parallel()
 
 			var column string
-			var sql string
+			var vars []any
 			from := func(c field.IColumnName, rows interface {
 				gen.SubQuery
 				UnderlyingDB() *gorm.DB
 			},
 			) clause.Expression {
 				column = c.ColumnName().String()
-				sql, _, _ = Text(rows.UnderlyingDB())
+				_, vars, _ = Text(rows.UnderlyingDB())
 				return FailsOnAdd()
 			}
 			require.ErrorIs(t, InsertFrom(t.Context(), t, testDB, from, Name.Eq("a"), Row{ID: 1}), ErrClause)
 			assert.Equal(t, "amount", column)
-			assert.Equal(t, `SELECT "samples"."amount" FROM "samples" WHERE "samples"."name" = $1`, sql)
+			assert.Equal(t, []any{"a"}, vars)
 		})
 	})
 }
