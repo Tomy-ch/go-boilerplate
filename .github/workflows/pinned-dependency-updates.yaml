@@ -283,3 +283,13 @@ jobs:
             Actions と Docker の承認済み更新をまとめました。
             参照と台帳の一致、固定値、14 日の cooldown を PR の作成前に検証済みです。
             変更に対応するリポジトリの CI をこの PR で実行します。
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: [test, prepare]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(fromJSON('["failure", "cancelled"]'), needs.test.result) || contains(fromJSON('["failure", "cancelled"]'), needs.prepare.result)) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.test.result) && 'test' || 'prepare' }}
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

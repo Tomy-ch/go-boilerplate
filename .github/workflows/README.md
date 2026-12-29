@@ -320,7 +320,7 @@ SonarQube Cloud runs only for pull requests and fetches findings for the PR bein
 
 #### Notification triggers
 
-Every scanner with a weekly schedule calls `notify.yaml` when its job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
+Every workflow with a schedule calls `notify.yaml` when a scheduled job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
 
 Failure is not the only thing worth pushing. A report-only scanner leaves its job green on a finding, so failure mode can never fire for one; those call `notify.yaml` in detection mode instead, which names the actor, ref, commit and the findings themselves. Both modes skip delivery and leave the run green when no webhook secret is configured, so a created repository is never failed by a notification it cannot send.
 
@@ -768,7 +768,7 @@ The action installs the caller's optional `tools` input after the binary passes 
 
 **The daily Go Cooldown run leaves the entry that `setup-go` shares.** The key follows `go.mod` and the runner image, and a successful job with `setup-go` caching on tries to save when it could restore no entry for its key. Without one on the base or the default branch, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use. The scheduled run saves that one entry on the default branch.
 
-- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing, and no notification is wired to it. After the fix, start Go Cooldown by hand on the default branch.
+- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing. After the fix, start Go Cooldown by hand on the default branch.
 - **A base branch with another `go.mod`.** The schedule runs on the default branch only. Start Go Cooldown by hand on that base after its `go.mod` changes.
 - **What it costs.** The entry holds only what that job downloads and compiles. Other jobs download the missing modules, and a later run of the same pull request compiles again what its own entry would have held.
 - **Manual runs of Sample Removal Check neither restore nor save a `setup-go` cache.** Theirs would be about 800 MB, and one on a working branch would serve hardly any run but the later ones on that branch. <!-- sample-api:line -->
