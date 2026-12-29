@@ -1249,7 +1249,7 @@ func Test_txManager_commit(t *testing.T) {
 			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 		})
 
-		t.Run("FATAL の serialization_failure も、結果不明にせず再試行する", func(t *testing.T) {
+		t.Run("FATAL の serialization_failure も、結果不明にせず、再試行の対象として返す", func(t *testing.T) {
 			t.Parallel()
 			conflict := &pgconn.PgError{Severity: "FATAL", Code: "40001"}
 			err := commit(conflict)
@@ -1258,7 +1258,7 @@ func Test_txManager_commit(t *testing.T) {
 			assert.True(t, isRetryableAttempt(err))
 		})
 
-		t.Run("FATAL の deadlock_detected も、結果不明にせず再試行する", func(t *testing.T) {
+		t.Run("FATAL の deadlock_detected も、結果不明にせず、再試行の対象として返す", func(t *testing.T) {
 			t.Parallel()
 			conflict := &pgconn.PgError{Severity: "FATAL", Code: "40P01"}
 			err := commit(conflict)
