@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/model"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
 
 	"gorm.io/gen"
 	"gorm.io/gen/field"

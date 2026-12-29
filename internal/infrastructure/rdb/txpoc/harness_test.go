@@ -13,13 +13,17 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/metrics"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
-	"go-boilerplate/internal/usecase/boundary/clock"
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	otestkit "go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,10 +34,10 @@ const (
 )
 
 const (
-	commandBegin    = txpoc.CommandBegin
-	commandCommit   = txpoc.CommandCommit
-	commandRollback = txpoc.CommandRollback
-	actionDrop      = txpoc.ActionDrop
+	commandBegin    = pgrelay.CommandBegin
+	commandCommit   = pgrelay.CommandCommit
+	commandRollback = pgrelay.CommandRollback
+	actionDrop      = pgrelay.ActionDrop
 )
 
 var (
@@ -43,7 +47,7 @@ var (
 	errNoTx   = xerrors.New("no tx in context")
 )
 
-var tracedByProduction = flag.Bool("txpoc.production-tracer", false, "attach the production tracer to connections that have none")
+var tracedByProduction = flag.Bool("txpoc.production-tracer", false, "attach the production tracer to the measured connections")
 
 type sleeper struct{}
 
@@ -53,18 +57,12 @@ type envOptions struct {
 	cleanupTimeout time.Duration
 	txOptions      *sql.TxOptions
 	maxConns       int32
-	tracer         pgx.QueryTracer
-	untraced       bool
-	statementLog   pgconn.NoticeHandler
-	quiet          bool
-	sleeper        clock.Sleeper
 }
 
 type pocEnv struct {
-	quiet    bool
 	admin    driver.DatabaseDriver
 	schema   string
-	relay    *txpoc.Relay
+	relay    *pgrelay.Relay
 	measured driver.DatabaseDriver
 	sqlDB    *sql.DB
 	mgr      *txpoc.Manager
@@ -102,12 +100,15 @@ func admin(t *testing.T) driver.DatabaseDriver {
 	return adminDB
 }
 
-func defaultTracer(t *testing.T, opts envOptions, production bool) pgx.QueryTracer {
+func newProductionTracer(t *testing.T) pgx.QueryTracer {
 	t.Helper()
-	if opts.tracer != nil || opts.untraced || !production {
-		return opts.tracer
-	}
-	return newProductionTracer(t, &queryNames{})
+	spans, meters := otestkit.NewSpanRecorder(t), otestkit.NewMetricRecorder(t)
+	cfg := config.MockConfigForTest(t)
+	return driver.NewQueryTracer(
+		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
+		observability.NewPgxTracer(spans.TracerProvider(), meters.MeterProvider()),
+		metrics.NewQueryRecorder(prometheus.NewRegistry()), logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t),
+	)
 }
 
 func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
@@ -127,17 +128,17 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 		}
 	})
 
-	relay, err := txpoc.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
+	relay, err := pgrelay.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)
 
-	opts.tracer = defaultTracer(t, opts, *tracedByProduction)
-	if opts.quiet && opts.statementLog == nil {
-		opts.statementLog = func(*pgconn.PgConn, *pgconn.Notice) {}
+	var tracer pgx.QueryTracer
+	if *tracedByProduction {
+		tracer = newProductionTracer(t)
 	}
 
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
 		Schema: schema, ApplicationName: schema, RelayAddr: relay.Addr(),
-		Tracer: opts.tracer, StatementLog: opts.statementLog,
+		Tracer: tracer,
 	})
 	require.NoError(t, err)
 
@@ -159,20 +160,17 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 	if opts.cleanupTimeout == 0 {
 		opts.cleanupTimeout = testCleanupTimeout
 	}
-	if opts.sleeper == nil {
-		opts.sleeper = sleeper{}
-	}
 
 	mgr := txpoc.NewManager(sqlDB, txpoc.Options{
 		MaxAttempts:    opts.maxAttempts,
 		Backoff:        backoff.Exponential{Initial: 5 * time.Millisecond, Max: 50 * time.Millisecond, Multiplier: 2},
-		Sleeper:        opts.sleeper,
+		Sleeper:        sleeper{},
 		CommitTimeout:  opts.commitTimeout,
 		CleanupTimeout: opts.cleanupTimeout,
 		BeginTxOptions: opts.txOptions,
 	})
 
-	return &pocEnv{quiet: opts.quiet, admin: admin(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, mgr: mgr}
+	return &pocEnv{admin: admin(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, mgr: mgr}
 }
 
 func (e *pocEnv) table(name string) string {
@@ -271,9 +269,9 @@ func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-func newDirective() *txpoc.Directive {
-	return &txpoc.Directive{
-		Action:    txpoc.ActionHoldResponse,
+func newDirective() *pgrelay.Directive {
+	return &pgrelay.Directive{
+		Action:    pgrelay.ActionHoldResponse,
 		Reached:   make(chan struct{}),
 		Held:      make(chan struct{}),
 		Release:   make(chan struct{}),

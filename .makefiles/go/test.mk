@@ -4,6 +4,7 @@
 .PHONY: go-test-arch ## アーキテクチャテストだけを実行（DB 不要・約 1 秒）
 .PHONY: gen-test-repo ## テストの実行とテストレポートの生成
 .PHONY: go-test-cover-ci ## CI用のカバレッジ付きテスト実行
+.PHONY: go-test-apperror-ci ## CI用: カバレッジの対象から外れる internal/apperror のテストを実行
 .PHONY: cover-gate ## 総カバレッジが閾値以上か検証（CIゲート）
 .PHONY: go-test-scripts ## CI用の scripts 配下ツールのテスト実行（キャッシュ無効）
 .PHONY: cover-scripts ## scripts 配下ツールの総カバレッジを計測し、下限を割っていれば失敗する
@@ -44,6 +45,10 @@ go-test: require-db-owner
 go-test-cached: require-db-owner
 	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -cover $$GO_TEST_P_FLAG
+
+# GO_TEST_EXCLUDE が外す apperror のテストは、ほかのターゲットでは走らない。
+go-test-apperror-ci:
+	go test -race -count=1 ./internal/apperror/...
 
 # go-lint-fast と対の、手元の答えが要るときに使う軽い組。DB を要さず約 1 秒で終わる。
 # depguard が持てない検査（集約間 import の隔離など）はここが受け持つ。

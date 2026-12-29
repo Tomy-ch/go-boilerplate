@@ -3,8 +3,8 @@ package outside
 import (
 	"context"
 
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/model"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
 
 	"gorm.io/gorm"
 )

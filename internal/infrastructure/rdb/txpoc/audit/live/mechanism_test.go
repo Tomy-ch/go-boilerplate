@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -187,13 +186,13 @@ func taggedContext() context.Context {
 	return context.WithValue(context.Background(), mechKey{}, true)
 }
 
-func newMechEnv(t *testing.T) (*pocEnv, *mechRecorder) {
+func newMechEnv(t *testing.T) (*liveEnv, *mechRecorder) {
 	t.Helper()
 	rec := &mechRecorder{}
-	return newPocEnv(t, envOptions{maxConns: 1, tracer: rec, statementLog: rec.onNotice, quiet: true}), rec
+	return newLiveEnv(t, envOptions{maxConns: 1, tracer: rec, statementLog: rec.onNotice, quiet: true}), rec
 }
 
-func (e *pocEnv) withPgxConn(ctx context.Context, fn func(*pgx.Conn) error) error {
+func (e *liveEnv) withPgxConn(ctx context.Context, fn func(*pgx.Conn) error) error {
 	conn, err := e.sqlDB.Conn(ctx)
 	if err != nil {
 		return err
@@ -243,11 +242,11 @@ func mechGorm(t *testing.T) {
 	rec.reset()
 
 	require.NoError(t, env.mgr.Do(taggedContext(), func(ctx context.Context) error {
-		db, err := gormTx(ctx)
+		db, err := env.gormTx(ctx)
 		if err != nil {
 			return err
 		}
-		if err := query.Use(db).Outbox.WithContext(ctx).Create(newOutboxModel(key, "http")); err != nil {
+		if err := env.insertOutboxByGORM(ctx, key); err != nil {
 			return err
 		}
 		rows, err := db.Raw("SELECT aggregate_id FROM outbox WHERE aggregate_id = ?", key).Rows()
@@ -343,7 +342,7 @@ func mechConnect(t *testing.T) {
 
 	untraced := 0
 	for _, e := range connected {
-		if e.kind == mechStatement && e.sql == pingSQL {
+		if e.kind == mechStatement && e.sql == "-- ping" {
 			untraced++
 		}
 	}
@@ -458,8 +457,7 @@ func mechCanceled(t *testing.T) {
 		done <- err
 	}()
 	require.Eventually(t, func() bool {
-		_, sleeping := env.sleepingBackend(t)
-		return sleeping
+		return env.sleepingBackend(t)
 	}, 10*time.Second, 20*time.Millisecond)
 	cancel()
 
@@ -522,11 +520,11 @@ func mechMarker(t *testing.T) {
 	recordEvidence(t, "M-11", map[string]any{"statements": len(statements)})
 }
 
-func newOtelEnv(t *testing.T) (*pocEnv, *testkit.SpanRecorder, *testkit.MetricRecorder) {
+func newOtelEnv(t *testing.T) (*liveEnv, *testkit.SpanRecorder, *testkit.MetricRecorder) {
 	t.Helper()
 	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
 	tracer := observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider())
-	return newPocEnv(t, envOptions{maxConns: 1, tracer: tracer}), spans, metrics
+	return newLiveEnv(t, envOptions{maxConns: 1, tracer: tracer}), spans, metrics
 }
 
 func sumOf(t *testing.T, pattern *regexp.Regexp, text string) int {

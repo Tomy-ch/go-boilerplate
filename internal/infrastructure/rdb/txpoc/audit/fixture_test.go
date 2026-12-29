@@ -22,7 +22,7 @@ func loadFixture(t *testing.T) Spec {
 
 func loadExpectations(t *testing.T) Spec {
 	t.Helper()
-	b, err := pkgfs.OS{}.ReadFile("../testdata/audit_expectations.json")
+	b, err := pkgfs.OS{}.ReadFile("testdata/audit_expectations.json")
 	require.NoError(t, err)
 	spec, err := LoadSpec(b)
 	require.NoError(t, err)

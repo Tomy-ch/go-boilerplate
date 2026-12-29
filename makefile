@@ -47,6 +47,7 @@ include .makefiles/github/workflows.mk
 include .makefiles/go/fmt.mk
 include .makefiles/go/gen.mk
 include .makefiles/go/gormpoc.mk
+include .makefiles/go/auditpoc.mk
 include .makefiles/go/golangci-lint.mk
 include .makefiles/go/dao-typecheck.mk
 include .makefiles/go/installer.mk
