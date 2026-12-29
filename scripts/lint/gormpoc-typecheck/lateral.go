@@ -65,6 +65,9 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 // clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数だけを渡せます。
 func (c *checker) clauseCall(call *ast.CallExpr) bool {
 	called := c.function(call)
+	if isIn(called, "slices") && called.Name() == "Clip" {
+		return true
+	}
 	if called == nil || called.Signature().Recv() == nil || !slices.Contains(clauseCalls, called.Name()) {
 		return false
 	}

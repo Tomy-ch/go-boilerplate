@@ -40,10 +40,12 @@ type (
 	}
 
 	// usage は、SQL での表の名前と、それを書いた場所です。行のロックに書いた名前だけのものは、table が nil です。
+	// output は、中の副問い合わせが、行を絞らない所（Select か Order）だけで使ったことを表します。
 	usage struct {
-		at    token.Pos
-		table *table
-		name  string
+		at     token.Pos
+		table  *table
+		name   string
+		output bool
 	}
 
 	// operation は、1 つの問い合わせを読む間の状態です。副問い合わせなら、outer がその外側です。
@@ -90,12 +92,10 @@ func (o *operation) forget(e ast.Expr) {
 	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return within(u.at, e) })
 }
 
-// narrowedBy は、外側の列 outer のどれかを、行を絞る所（Select と Order のほか）で使っていれば真を返します。
-func (o *operation) narrowedBy(outer []usage) bool {
-	return slices.ContainsFunc(outer, func(u usage) bool {
-		return !slices.ContainsFunc(o.selected, func(s selected) bool { return within(u.at, s.at) }) &&
-			!slices.ContainsFunc(o.ordered, func(e ast.Expr) bool { return within(u.at, e) })
-	})
+// outputs は、at が Select か Order の中かを返します。
+func (o *operation) outputs(at token.Pos) bool {
+	return slices.ContainsFunc(o.selected, func(s selected) bool { return within(at, s.at) }) ||
+		slices.ContainsFunc(o.ordered, func(e ast.Expr) bool { return within(at, e) })
 }
 
 func (o *operation) has(u usage) bool {
@@ -279,7 +279,10 @@ func (c *checker) searchStep(call *ast.CallExpr, name string) (bool, bool) {
 	case (name == "Where" || name == "Order") && call.Ellipsis.IsValid():
 		c.expand(call.Args[0])
 		c.op.loose = c.op.loose || name == "Where"
-		c.op.partOrder = c.op.partOrder || name == "Order"
+		if name == "Order" {
+			c.op.partOrder = true
+			c.op.ordered = append(c.op.ordered, call.Args[0])
+		}
 		return true, true
 	}
 	return false, false
@@ -381,6 +384,7 @@ func (c *checker) checkJoined(from int) {
 		switch {
 		case c.op.has(u):
 		case c.op.outer != nil && u.table != nil:
+			u.output = u.output || c.op.outputs(u.at)
 			c.op.outer.use(u)
 		default:
 			c.report(u.at, ruleUnjoined, "結合していない表を使っている: "+u.name)
