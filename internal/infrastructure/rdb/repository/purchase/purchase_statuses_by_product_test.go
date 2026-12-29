@@ -3,7 +3,6 @@ package purchase
 import (
 	"context"
 	"testing"
-	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -43,8 +42,6 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	orderedAt := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -58,8 +55,8 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 				insertProductRow(ctx, t, testDB, target, 10)
 				insertProductRow(ctx, t, testDB, other, 10)
 				shipped, completed := "fe000000-0000-4000-8000-000000000006", "fe000000-0000-4000-8000-000000000007"
-				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200)
 				insertPurchaseDetailRow(ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000006"), mustParse(t, shipped), target)
 				insertPurchaseDetailRow(ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000007"), mustParse(t, completed), other)
 
@@ -81,8 +78,8 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 
 				shipped := "fe000000-0000-4000-8000-000000000001"
 				completed := "fe000000-0000-4000-8000-000000000002"
-				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200)
 				insertPurchaseDetailRow(
 					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000001"), mustParse(t, shipped), productID,
 				)
@@ -112,8 +109,8 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 
 				first := "fe000000-0000-4000-8000-000000000003"
 				second := "fe000000-0000-4000-8000-000000000004"
-				insertPurchaseWithStatus(ctx, t, testDB, first, userID, seedShippedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, second, userID, seedShippedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, first, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, second, userID, seedShippedSID, 200)
 				insertPurchaseDetailRow(
 					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000003"), mustParse(t, first), productID,
 				)
@@ -154,7 +151,7 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 				insertProductRow(ctx, t, testDB, other, 10)
 
 				purchaseID := "fe000000-0000-4000-8000-000000000005"
-				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, seedShippedSID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, seedShippedSID, 100)
 				insertPurchaseDetailRow(
 					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000005"), mustParse(t, purchaseID), other,
 				)
@@ -195,7 +192,7 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 				insertUnknownStatus(ctx, t, testDB, unknownStatusID)
 
 				purchaseID := "fe000000-0000-4000-8000-00000000000e"
-				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, unknownStatusID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, unknownStatusID, 100)
 				insertPurchaseDetailRow(
 					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-00000000000e"), mustParse(t, purchaseID), productID,
 				)
