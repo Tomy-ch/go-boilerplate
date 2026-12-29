@@ -59,7 +59,6 @@ var testCreatedAt = time.Date(2025, time.December, 31, 23, 59, 58, 0, time.UTC)
 // batchProductFetch は、ID 集合から商品をまとめて取得する Repository メソッドの形です。
 type batchProductFetch func(ctx context.Context, ids []uuid.UUID) (domainproduct.Products, error)
 
-// insertProduct は、keyset 検証用に published_at / id を明示した商品を挿入するヘルパーです。
 func insertProduct(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	id, name string, description *string, price int, statusID, categoryID string, publishedAt *time.Time,
@@ -71,7 +70,6 @@ func insertProduct(
 	})
 }
 
-// seededProductID は、seed の商品の ID を返します。
 // tx の中で挿入した商品では、外部キーの確認も状態とカテゴリの行をロックするので、ロックの検証に使えません。
 func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver) uuid.UUID {
 	t.Helper()
@@ -81,7 +79,7 @@ func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return row.ID
 }
 
-// rowLockedTables は、この tx が行をロックする文（SELECT ... FOR UPDATE など）で読んだ表の名前を返します。
+// rowLockedTables は、この接続が RowShareLock を持つ表の名前を返します。
 func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []string {
 	t.Helper()
 	var tables []string
@@ -93,7 +91,7 @@ func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return tables
 }
 
-// takeProductRow は、商品の行を返します。日時は UTC にそろえます。
+// takeProductRow は、日時を UTC にそろえて返します。
 func takeProductRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Product {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -157,7 +155,7 @@ func requireTransactionTime(ctx context.Context, t *testing.T, db driver.Databas
 	return now.UTC()
 }
 
-// assertDistinctRow は、行の全部の列が、distinctAttributes の値と、渡した版と、testCreatedAt になったことを検証します。
+// assertDistinctRow は、更新日時の値を除く全部の列を検証します。
 func assertDistinctRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, version int32) {
 	t.Helper()
 	columns, err := testkit.ColumnNames(ctx, db, model.TableNameProduct)
@@ -269,7 +267,6 @@ func mustPriceFilter(t *testing.T) money.Price {
 	return price
 }
 
-// insertProbeImages は、商品ごとに、その ID を名前に持つ画像を 1 枚ずつ挿入します。
 func insertProbeImages(ctx context.Context, t *testing.T, db driver.DatabaseDriver, probes ...searchProbe) {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -282,7 +279,6 @@ func insertProbeImages(ctx context.Context, t *testing.T, db driver.DatabaseDriv
 	}
 }
 
-// assertOwnMastersAndImage は、actual が、want の状態とカテゴリの名前と、insertProbeImages の画像を持つことを検証します。
 func assertOwnMastersAndImage(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, want searchProbe, actual *domainproduct.Product,
 ) {
@@ -1582,7 +1578,6 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, repo.Create(ctx, entity))
 
 				// 公開述語(published_at IS NOT NULL)で除外されるため FindPublishedByID では読み戻せない。
-				// 実際に NULL 列として書き込まれたことを、行を直接読んで検証する。
 				assert.Nil(t, takeProductRow(ctx, t, testDB, id).PublishedAt)
 				assert.Empty(t, findImageRows(ctx, t, testDB, id))
 			})
@@ -2260,9 +2255,6 @@ func Test_repository_LockByID(t *testing.T) {
 	})
 }
 
-// assertBatchProductFetchContract は、ID 集合でまとめて取得するメソッドが共通して満たす契約を検証します。
-// LockByIDs と FindByIDs は行を排他ロックするかどうかだけが異なり、返す内容の契約は同一のため、
-// 表明を 1 箇所へ集めて片方だけが緩む状態を作らないようにします。
 // lockedTables は、fetch が行をロックするときに現れるべき表の名前です。
 func assertBatchProductFetchContract(
 	t *testing.T, testDB driver.DatabaseDriver, txm testkit.TransactionRunner,
@@ -2749,7 +2741,6 @@ func Test_repository_Count(t *testing.T) {
 	})
 }
 
-// insertStockProduct は、在庫数・在庫警告閾値・公開日時を明示した商品を挿入するヘルパーです。
 func insertStockProduct(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 	id, name string, quantity int32, threshold *int32, publishedAt *time.Time,

@@ -40,8 +40,7 @@ const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
 
-// insertRecipientUser は、クーポンの受給者となる確定済みユーザーを挿入します。
-// deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
+// insertRecipientUser は、確定済みユーザーを挿入します。deleted が true のときは退会済みとして挿入します。
 func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
 	row := &model.User{

@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -42,9 +41,6 @@ type productRows struct {
 	images  []model.ProductImage
 }
 
-// Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
-// 検証します。設計上の理由は docs/spec/usecase/cart.md の「在庫をロックしない」を参照してください。
-//
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 // 保持役へ実際にロックを取らせる必要から、検証用商品は後始末で物理削除します。
 func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
@@ -56,14 +52,12 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
+	txManager := driver.NewTransactionManager(
+		testDB,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
@@ -100,7 +94,7 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 		defer close(holderEnd)
 		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 		defer signalLockHeld()
-		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		holderErr = txManager.Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByID(txCtx, targetUUID); lockErr != nil {
 				return lockErr
 			}
@@ -132,9 +126,6 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	assert.Len(t, read, 1)
 }
 
-// Test_lockByIDsSerializesConcurrentUpdates は、LockByIDs が同一商品への並行取得を直列化することを
-// 実 DB の 2 トランザクションで検証します。
-//
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	t.Parallel()
@@ -145,14 +136,12 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
+	txManager := driver.NewTransactionManager(
+		testDB,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
@@ -185,7 +174,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	go func() {
 		defer close(secondDone)
 		<-lockHeld
-		secondErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		secondErr = txManager.Do(ctx, func(txCtx context.Context) error {
 			if pidErr := testkit.SendBackendPID(txCtx, testDB, secondPID); pidErr != nil {
 				return pidErr
 			}
@@ -202,7 +191,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 		defer close(holderEnd)
 		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 		defer signalLockHeld()
-		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		holderErr = txManager.Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
 				return lockErr
 			}
@@ -232,14 +221,12 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
+	txManager := driver.NewTransactionManager(
+		testDB,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
@@ -274,7 +261,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	go func() {
 		defer close(waiterEnd)
 		<-lockHeld
-		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		waiterErr = txManager.Do(ctx, func(txCtx context.Context) error {
 			if pidErr := testkit.SendBackendPID(txCtx, testDB, waiterPID); pidErr != nil {
 				return pidErr
 			}
@@ -291,7 +278,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		defer close(holderEnd)
 		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 		defer signalLockHeld()
-		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		holderErr = txManager.Do(ctx, func(txCtx context.Context) error {
 			entity, lockErr := repo.LockByID(txCtx, targetUUID)
 			if lockErr != nil {
 				return lockErr

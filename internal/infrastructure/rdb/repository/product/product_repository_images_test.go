@@ -68,7 +68,6 @@ func productsRow(t *testing.T, id uuid.UUID) model.Product {
 	}
 }
 
-// countProductImages は、商品に紐づく画像の行数を生存・論理削除の別に数えます。
 func countProductImages(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) (int, int) {
 	t.Helper()
 
