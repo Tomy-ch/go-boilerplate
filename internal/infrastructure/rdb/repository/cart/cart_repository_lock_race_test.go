@@ -320,8 +320,12 @@ func raceDeleteExpiredWithExtension(
 	require.NoError(t, waiterErr)
 
 	q := query.Use(driver.Gorm(ctx, db))
-	var ids []uuid.UUID
-	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.list_cart_ids")).Pluck(q.Cart.ID, &ids))
+	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.list_carts")).Find()
+	require.NoError(t, err)
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
 	remaining, err := repo.LockByIDs(ctx, ids)
 	require.NoError(t, err)
 	remainingItems, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.count_cart_items")).Count()
