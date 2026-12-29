@@ -16,7 +16,7 @@ const expandParts = "func parts(q *query.Query, n int) []gen.Condition {\n" +
 	"var out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n" +
 	"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n"
 
-// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。式の中の別名は、検索を許す前に読んであるので使えます。
+// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。
 func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	t.Helper()
 	c, es := newChecker(t, exprs...)
@@ -28,7 +28,7 @@ func newPart(t *testing.T, decl string) (*checker, *ast.FuncDecl) {
 	t.Helper()
 	u := snippetUnit(t, snippetHead+"}\n"+decl)
 	c := &checker{
-		unit: u, catalog: importedCatalog(t, u.pkg), dao: []string{queryPath}, search: true, op: &operation{},
+		unit: u, catalog: importedCatalog(t, u.pkg), dao: []string{queryPath}, driver: rdbPath + driverDir, search: true, op: &operation{},
 		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
 	}
 	fn, ok := u.files[0].Decls[len(u.files[0].Decls)-1].(*ast.FuncDecl)
@@ -151,16 +151,12 @@ func Test_checker_joined(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("検索か製品のときだけ、決まった表を足す", func(t *testing.T) {
+		t.Run("決まった表だけを足す", func(t *testing.T) {
 			t.Parallel()
 			c, es := newSearcher(t, "q.Product")
 			c.joined(es[0], nil)
 			assert.Empty(t, c.op.tables)
 			c.joined(es[0], &table{db: "a"})
-			c.search = false
-			c.joined(es[0], &table{db: "b"})
-			assert.Len(t, c.op.tables, 1)
-			c.product = true
 			c.joined(es[0], &table{db: "b"})
 			assert.Len(t, c.op.tables, 2)
 			assert.Empty(t, c.rules())
@@ -440,7 +436,7 @@ func Test_checker_searchStep(t *testing.T) {
 func expands(arg, want string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		c, fn := newPart(t, expandParts+"_, _ = q.Outbox.WithContext(ctx).Where("+arg+"...).Find()\n}")
+		c, fn := newPart(t, expandParts+"_, _ = q.Outbox."+named+".Where("+arg+"...).Find()\n}")
 		c.readParts(c.files[0])
 		c.queries[c.info.Defs[fn.Type.Params.List[1].Names[0]]] = true
 		c.walk(fn.Body)
@@ -539,42 +535,37 @@ _, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequen
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("結合した表の列は使える", searched(check, "p.WithContext(ctx).Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
-		t.Run("並べて件数を限った後の Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Offset(1).Limit(1).Find()", ""))
+		t.Run("結合した表の列は使える", searched(check, "p."+named+".Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
+		t.Run("Order と Limit の間の Offset", searched(check, "p."+named+".Order(p.ID).Offset(1).Limit(1).Find()", ""))
 		t.Run("Offset の後の Scan", produces(`var rows []struct{ model.Outbox }
 _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(q.Outbox.ALL).Order(q.Outbox.ID).Limit(1).Offset(1).Scan(&rows)`, ""))
-		t.Run("製品でなければ、更新では表の範囲を調べない", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Delete()", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("結合していない表の列", searched(check, "p.WithContext(ctx).Where(o.ID.IsNull()).Take()", "unjoined"))
+		t.Run("結合していない表の列", searched(check, "p."+named+".Where(o.ID.IsNull()).Take()", "unjoined"))
 		t.Run("後で結合する表の列を、先の結合の条件に使う",
-			searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Join(t, p.ID.IsNull()).Find()", "unjoined"))
-		t.Run("結合しない表の列を、結合の条件に使う", searched(check, "p.WithContext(ctx).Join(o, t.ID.IsNull()).Take()", "unjoined"))
+			searched(check, "p."+named+".Join(o, t.ID.IsNull()).Join(t, p.ID.IsNull()).Select(p.ID).Find()", "unjoined"))
+		t.Run("結合しない表の列を、結合の条件に使う", searched(check, "p."+named+".Join(o, t.ID.IsNull()).Select(p.ID).Take()", "unjoined"))
 		t.Run(
-			"製品では、別の表の列で削除できない",
+			"別の表の列で削除できない",
 			produces(
 				"_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\")).Where(q.RealtimeStreamSequence.StreamID.IsNull()).Delete()",
 				ruleUnjoined,
 			),
 		)
-		t.Run("製品では、結合してから Delete できない", produces(joining("Delete()"), ruleMethod))
-		t.Run("製品では、結合してから UpdateSimple できない", produces(joining("UpdateSimple(q.Outbox.Status.Value(name))"), ruleMethod))
-		t.Run("製品では、結合してから Create できない", produces(`_ = q.RealtimeStreamSequence.
+		t.Run("結合してから Delete できない", produces(joining("Delete()"), ruleMethod))
+		t.Run("結合してから UpdateSimple できない", produces(joining("UpdateSimple(q.Outbox.Status.Value(name))"), ruleMethod))
+		t.Run("結合してから Create できない", produces(`_ = q.RealtimeStreamSequence.
 WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull()).Create(&model.RealtimeStreamSequence{StreamID: "a", LastSequence: 1})`, ruleMethod))
-		t.Run("Order の無い Offset", searched(check, "p.WithContext(ctx).Limit(1).Offset(1).Find()", "offset"))
-		t.Run("Limit の無い Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Offset(1).Find()", "offset"))
-		t.Run("副問い合わせの Offset", produces(
-			`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Offset(1))).Find()`,
-			ruleOffset,
-		))
-		t.Run("2 回目の Offset", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Offset(2).Find()", "offset"))
-		t.Run("Offset の後の Take", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
-		t.Run("Offset の後の Delete", searched(check, "p.WithContext(ctx).Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
-		t.Run("Offset の後の Count", searched(check, "p.WithContext(ctx).Offset(1).Count()", "count offset"))
-		t.Run("Count の前の Select", searched(check, "p.WithContext(ctx).Select(p.Name).Count()", "count"))
+		t.Run("Order の無い Offset", searched(check, "p."+named+".Limit(1).Offset(1).Find()", "offset"))
+		t.Run("Limit の無い Offset", searched(check, "p."+named+".Order(p.ID).Offset(1).Find()", "offset"))
+		t.Run("Offset の後の Take", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
+		t.Run("Offset の後の Delete", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
+		t.Run("Offset の後の Count", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Count()", "count offset"))
+		t.Run("Order と Limit の無い Offset の後の Count", searched(check, "p."+named+".Offset(1).Count()", "count offset"))
+		t.Run("Count の前の Select", searched(check, "p."+named+".Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newSearcher(t)

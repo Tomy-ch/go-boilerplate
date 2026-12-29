@@ -27,6 +27,8 @@ const (
 	queryPath   = "go-boilerplate/scripts/lint/dao-typecheck/testdata/dao/pg/query"
 )
 
+const named = `WithContext(rdb.WithQueryName(ctx, "f"))`
+
 // snippetHead は、断片の前に置く宣言です。o と p は、別の表の別名です。
 const snippetHead = `package snippet
 import (
@@ -38,6 +40,7 @@ import (
 	legacy "go-boilerplate/scripts/lint/dao-typecheck/testdata/dao/query"
 	"go-boilerplate/scripts/lint/dao-typecheck/testdata/dao/pg/model"
 	"go-boilerplate/scripts/lint/dao-typecheck/testdata/dao/pg/query"
+	rdb "go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/pkg/uuid"
 	"gorm.io/gen"
 	"gorm.io/gen/field"
@@ -46,6 +49,7 @@ import (
 )
 var (
 	_ driver.Valuer
+	_ = rdb.WithQueryName
 	_ = fmt.Sprint
 	_ = math.Pi
 	_ time.Time
@@ -165,7 +169,7 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 		unit:    u,
 		file:    u.files[0],
 		catalog: importedCatalog(t, u.pkg),
-		dao:     []string{queryPath},
+		dao:     []string{queryPath}, driver: rdbPath + driverDir,
 		queries: map[types.Object]bool{},
 		aliases: map[types.Object]alias{},
 		op:      &operation{},

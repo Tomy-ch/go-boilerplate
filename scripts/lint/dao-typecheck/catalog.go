@@ -32,7 +32,7 @@ type (
 	}
 
 	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
-	// hasDefault は、DB に既定値があることを表します。製品を調べるときだけ入ります。readOnly は、DB が値を決め、書けないことを表します。
+	// hasDefault は、DB に既定値があることを表します。readOnly は、DB が値を決め、書けないことを表します。
 	column struct {
 		table      *table
 		name       string

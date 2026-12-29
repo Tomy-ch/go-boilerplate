@@ -214,7 +214,7 @@ func Test_checker_walk(t *testing.T) {
 
 		t.Run("操作の中の値まで調べ、正しければ何も残さない", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(t, "o.WithContext(ctx).Create(row)", "func() { x := query.Use(db); x.Outbox.WithContext(ctx).Delete() }")
+			c, es := newChecker(t, "o."+named+".Create(&model.Outbox{})", "func() { x := query.Use(db); x.Outbox."+named+".Delete() }")
 			c.walkAll(es)
 			assert.Empty(t, c.rules())
 			assert.Equal(t, 2, c.operations)
@@ -224,9 +224,16 @@ func Test_checker_walk(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("作る行の中に隠した列を違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o."+named+".Create(&model.Outbox{Status: fmt.Sprint(o.ID)})")
+			c.walkAll(es)
+			assert.Equal(t, []string{rulePosition}, c.rules())
+		})
+
 		t.Run("終わらない操作と、操作の外の値を違反にする", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(t, "o.WithContext(ctx)", "[]any{o}", "fmt.Sprint(p.ID, o.ID)")
+			c, es := newChecker(t, "o."+named, "[]any{o}", "fmt.Sprint(p.ID, o.ID)")
 			c.walkAll(es)
 			assert.Equal(t, []string{ruleUnfinish, rulePosition, rulePosition, rulePosition}, c.rules())
 		})

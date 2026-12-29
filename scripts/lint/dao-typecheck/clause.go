@@ -77,7 +77,7 @@ func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
 			v = f["Name"]
 		}
 		name, ok := c.text(v)
-		if !ok || c.product && key == "Table" && name != "" && !isPlainName(name) {
+		if !ok || key == "Table" && name != "" && !isPlainName(name) {
 			c.refuse(e, ruleClause)
 			return
 		}
@@ -85,7 +85,7 @@ func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
 			lock = usage{at: v.Pos(), name: name}
 		}
 	}
-	if c.product && lock.name != "" {
+	if lock.name != "" {
 		c.op.use(lock)
 	}
 }

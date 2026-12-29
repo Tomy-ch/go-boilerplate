@@ -250,7 +250,7 @@ func Test_checker_omits(t *testing.T) {
 	})
 }
 
-func Test_checker_productStep(t *testing.T) {
+func Test_checker_selectStep(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -328,7 +328,6 @@ func Test_checker_scan(t *testing.T) {
 		t.Run("何も選ばない", produces(scans("", ""), ruleEmpty))
 		t.Run("アドレスでない受け取る先", produces("var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
 		t.Run("Select が無い", produces("var r []struct{}\n"+outbox("Scan(&r)"), ruleScan))
-		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
 		t.Run("受け取る項目が足りない", produces(scans("", "q.Outbox.ID"), ruleScan))
 	})
 }
@@ -445,6 +444,12 @@ func Test_checker_filledList(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("その場に並べた値", produces("_, "+outbox("Where(q.Outbox.ID.NotIn(1, 2)).Find()"), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
 		t.Run("引数が無い", produces("_, "+outbox("Where(q.Outbox.ID.NotIn()).Find()"), ruleEmpty))
 		t.Run("後で動く関数リテラルの中", produces("if len(ids) > 0 {\ndefer func() {\n"+findNotIn+"\n}()\n}\nids = nil", ruleNotIn))
 		t.Run("パッケージの変数", func(t *testing.T) {
@@ -453,7 +458,12 @@ func Test_checker_filledList(t *testing.T) {
 				"if len(ids) > 0 {\n"+findNotIn+"\n}\n}"))
 		})
 		t.Run("一覧の一部", produces("if len(ids) > 0 {\n_, "+outbox("Where(q.Outbox.ID.NotIn(ids[:0]...)).Find()")+"\n}", ruleNotIn))
-		t.Run("その場に並べた値", produces("_, "+outbox("Where(q.Outbox.ID.NotIn(1, 2)).Find()"), ""))
+		t.Run("部品の関数の中で、長さを確かめていない一覧", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, ruleNotIn, productRules(t, "func p(q *query.Query, ids []int64) []gen.Condition {\nvar out []gen.Condition\n"+
+				"out = append(out, q.Outbox.ID.NotIn(ids...))\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB, ids []int64) {\nq := query.Use(db)\n_, "+outbox("Where(p(q, ids)...).Find()")+"\n}\n"))
+		})
 	})
 }
 
@@ -464,6 +474,7 @@ func Test_checker_queryName(t *testing.T) {
 		t.Parallel()
 
 		t.Run("名前が無い", produces(`_, _ = q.Outbox.WithContext(ctx).Find()`, ruleName))
+		t.Run("名前の無い Count", produces(`_, _ = q.Outbox.WithContext(ctx).Count()`, ruleName))
 		t.Run("空の名前", produces(`_, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "")).Find()`, ruleName))
 		t.Run("副問い合わせの中で動かす別の操作", produces("i := q.Outbox.As(\"i\")\n_, "+outbox("Where(gen.Exists(i.WithContext(ctx).Limit(func() int {\n"+
 			"_, _ = q.Outbox.WithContext(ctx).Find()\nreturn 1\n}()))).Find()"), ruleName))

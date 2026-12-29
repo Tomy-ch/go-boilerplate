@@ -111,11 +111,11 @@ func (c *checker) usageOf(e ast.Expr, t *table) usage {
 
 // joined は、操作の中で列を使ってよい表に、e の指す t を足します。
 func (c *checker) joined(e ast.Expr, t *table) {
-	if t == nil || !c.search && !c.product {
+	if t == nil {
 		return
 	}
 	u := c.usageOf(e, t)
-	if c.product && c.op.has(usage{name: u.name}) {
+	if c.op.has(usage{name: u.name}) {
 		c.report(u.at, ruleAlias, "1 つの操作の中で、同じ名前の表を 2 回使っている: "+u.name)
 	}
 	c.op.tables = append(c.op.tables, u)
@@ -342,17 +342,15 @@ func (c *checker) finish(name *ast.Ident) {
 	if !reads && len(c.op.open) > 0 {
 		c.report(c.op.open[0].Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
 	}
-	if c.product && !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
+	if !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
 		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join か JoinLateral がある")
 	}
-	if c.product || reads {
-		c.closeOperation()
-	}
+	c.closeOperation()
 }
 
 // finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
 func (c *checker) finishAlias(at token.Pos, name string) {
-	if !c.product || len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
+	if len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
 		return
 	}
 	if name == "UpdateSimple" {
