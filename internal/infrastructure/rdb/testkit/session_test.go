@@ -11,10 +11,12 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func scanOne[T any](ctx context.Context, t *testing.T, db driver.DatabaseDriver, query string) T {
@@ -303,6 +305,96 @@ func TestColumnNames(t *testing.T) {
 			_, err := ColumnNames(t.Context(), db, "no_such_table_for_testkit")
 
 			assertPgCode(t, err, "42P01")
+		})
+	})
+}
+
+func TestTryKeyShareLock(t *testing.T) {
+	t.Parallel()
+
+	const table = `Key "Share"`
+	db := NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(StatementRecord) {})
+	require.NoError(t, driver.Gorm(t.Context(), db).Exec(`CREATE TABLE "Key ""Share""" (id uuid PRIMARY KEY)`).Error)
+	insertRow := func(t *testing.T) uuid.UUID {
+		t.Helper()
+		id, err := uuid.New()
+		require.NoError(t, err)
+		require.NoError(t, driver.Gorm(t.Context(), db).Exec(`INSERT INTO "Key ""Share""" VALUES ($1)`, id).Error)
+
+		return id
+	}
+	hold := func(t *testing.T, lockSQL string, id uuid.UUID) context.Context {
+		t.Helper()
+		ctx, _ := openTx(t.Context(), t, db)
+		require.NoError(t, driver.Gorm(ctx, db).Exec(lockSQL, id).Error)
+
+		return ctx
+	}
+	// NOWAIT が外れても固まらないよう、期限を付ける。
+	try := func(t *testing.T, table string, id uuid.UUID) error {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		return TryKeyShareLock(ctx, db, table, id)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用が要る名前の表でも、ほかの行だけがロックされていれば、対象の行のロックを取れる", func(t *testing.T) {
+			t.Parallel()
+
+			target, other := insertRow(t), insertRow(t)
+			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, other)
+
+			require.NoError(t, try(t, table, target))
+		})
+
+		t.Run("FOR NO KEY UPDATE でロックされた行のロックは取れる", func(t *testing.T) {
+			t.Parallel()
+
+			id := insertRow(t)
+			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR NO KEY UPDATE`, id)
+
+			require.NoError(t, try(t, table, id))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("FOR UPDATE でロックされた行の場合、待たずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := insertRow(t)
+			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, id)
+
+			assertPgCode(t, try(t, table, id), "55P03")
+		})
+
+		t.Run("行が無い場合、取れたことにせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			missing, err := uuid.New()
+			require.NoError(t, err)
+
+			require.ErrorIs(t, try(t, table, missing), gorm.ErrRecordNotFound)
+		})
+
+		t.Run("表の名前に続けて書いた文は、名前の一部として扱う", func(t *testing.T) {
+			t.Parallel()
+
+			assertPgCode(t, try(t, `Key "Share" --`, insertRow(t)), "42P01")
+		})
+
+		t.Run("ロックを持つトランザクションのctxの場合、取れたことにせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id := insertRow(t)
+			ctx := hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, id)
+
+			require.ErrorIs(t, TryKeyShareLock(ctx, db, table, id), errInsideTransaction)
 		})
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ import (
 
 var (
 	errOutsideTransaction = xerrors.New("ctx にトランザクションがありません")
+	errInsideTransaction  = xerrors.New("ctx にトランザクションがあります")
 
 	savepoints atomic.Int64
 )
@@ -84,6 +86,21 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 	).Scan(&names).Error
 
 	return names, err
+}
+
+// TryKeyShareLock は、table の id の行に FOR KEY SHARE のロックを、待たずに取ります。取ったロックは、すぐに放します。
+// ほかのトランザクションが FOR UPDATE で押さえていれば、PostgreSQL の lock_not_available（55P03）のエラーを返します。
+// ctx にトランザクションがあると、自分のロックとは競合しないので、エラーを返します。
+func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error {
+	if _, err := transaction(ctx, db); err == nil {
+		return errInsideTransaction
+	}
+
+	var locked uuid.UUID
+
+	return driver.Gorm(ctx, db).Raw(
+		"SELECT id FROM "+pgx.Identifier{table}.Sanitize()+" WHERE id = $1 FOR KEY SHARE NOWAIT", id,
+	).Take(&locked).Error
 }
 
 func transaction(ctx context.Context, db driver.DatabaseDriver) (*gorm.DB, error) {

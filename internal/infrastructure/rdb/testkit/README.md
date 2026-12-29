@@ -105,7 +105,7 @@ It returns an error when the waiter finishes without blocking, or does not start
 Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
 full deadline.
 
-### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames
+### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames / TryKeyShareLock
 
 ```go
 func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
@@ -113,11 +113,12 @@ func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string
 func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
 func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
 func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error)
+func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
 ```
 
-Operations that a test needs and the generated DAO cannot express. Each one runs in the transaction of `ctx`, and none of them
-accepts SQL: read and write rows through the DAO. Without a transaction in `ctx`, `SetLocal`, `TruncateCascade` and `Savepoint`
-return an error, so a wrong `ctx` cannot empty a shared table for good.
+Operations that a test needs and the generated DAO cannot express. All but `TryKeyShareLock` run in the transaction of `ctx`,
+and none of them accepts SQL: read and write rows through the DAO. Without a transaction in `ctx`, `SetLocal`,
+`TruncateCascade` and `Savepoint` return an error, so a wrong `ctx` cannot empty a shared table for good.
 
 - `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
 - `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
@@ -126,6 +127,9 @@ return an error, so a wrong `ctx` cannot empty a shared table for good.
 - `ColumnNames` returns the columns of a table in the order of their definition. It takes a name without a
   schema and resolves it through `search_path`, so a temporary table hides a table of the same name. It returns an error when
   no table is found.
+- `TryKeyShareLock` tries to lock one row `FOR KEY SHARE` without waiting, to check that another transaction holds it
+  `FOR UPDATE`. That is the only lock it conflicts with, so it notices when the lock becomes `FOR NO KEY UPDATE`, which `FOR SHARE` would
+  not. Pass a `ctx` outside that transaction; a `ctx` with a transaction is an error.
 
 Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
 constant with a comment that says why the DAO cannot express it.
