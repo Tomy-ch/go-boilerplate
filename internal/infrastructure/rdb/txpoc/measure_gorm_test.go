@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/model"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/xerrors"
 
@@ -160,7 +161,7 @@ func measureGormB10(t *testing.T) {
 	require.NoError(t, env.mgr.Do(context.Background(), noop))
 	connsBefore := env.measured.Stats().NewConnsCount()
 	eventsBefore := len(env.relay.Events())
-	var untilFn []txpoc.RelayEvent
+	var untilFn []pgrelay.RelayEvent
 	var connsAfter int64
 
 	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
@@ -170,7 +171,7 @@ func measureGormB10(t *testing.T) {
 		return err
 	}))
 
-	begin := slices.IndexFunc(untilFn, func(e txpoc.RelayEvent) bool { return e.Command == commandBegin })
+	begin := slices.IndexFunc(untilFn, func(e pgrelay.RelayEvent) bool { return e.Command == commandBegin })
 	require.GreaterOrEqual(t, begin, 0)
 	afterBegin := untilFn[begin+1:]
 	pings := 0
@@ -269,7 +270,7 @@ func measureGormN02(t *testing.T) {
 	recordEvidence(t, "N-02", map[string]any{"outsideManagerBegin": c.Begin, "savepoint": c.Savepoint})
 }
 
-func createWithDefaultTransaction(t *testing.T, env *pocEnv, pool gorm.ConnPool) txpoc.RelayCounts {
+func createWithDefaultTransaction(t *testing.T, env *pocEnv, pool gorm.ConnPool) pgrelay.RelayCounts {
 	t.Helper()
 	key := uniqueKey(t)
 	cfg := txpoc.GormConfig()

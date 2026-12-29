@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	auditExpectations = "testdata/audit_expectations.json"
+	auditExpectations = "../testdata/audit_expectations.json"
 	mainSection       = "main"
 	observerKinds     = 3
 
@@ -66,7 +66,7 @@ type productionTracer struct {
 }
 
 type auditEnv struct {
-	*pocEnv
+	*liveEnv
 
 	caseID    string
 	spec      audit.Spec
@@ -74,23 +74,6 @@ type auditEnv struct {
 	spans     *testkit.SpanRecorder
 	names     *queryNames
 	tracer    productionTracer
-}
-
-func TestAuditPoCHarness(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("本番の tracer は、指定があり、ほかの tracer も「付けない」の指定も無い接続にだけ付く", func(t *testing.T) {
-			t.Parallel()
-			own := &mechRecorder{}
-			assert.IsType(t, productionTracer{}, defaultTracer(t, envOptions{}, true))
-			assert.Nil(t, defaultTracer(t, envOptions{}, false))
-			assert.Nil(t, defaultTracer(t, envOptions{untraced: true}, true))
-			assert.Same(t, own, defaultTracer(t, envOptions{tracer: own}, true))
-		})
-	})
 }
 
 func (q *queryNames) Observe(ctx context.Context, attrs driver.QueryAttrs) {
@@ -194,14 +177,11 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 		opts.tracer, opts.statementLog = collector, collector.OnNotice
 	case observation.tracer:
 		opts.tracer = inner
-	default:
-		opts.untraced = true
 	}
-	opts.sleeper = audit.AttemptSleeper{Inner: sleeper{}}
-	env := newPocEnv(t, opts)
+	env := newLiveEnv(t, opts)
 	attached = attachedObservers(collector.Health(), spans)
 	return &auditEnv{
-		pocEnv: env, caseID: caseID, spec: caseSpec(t, spec, caseID), collector: collector,
+		liveEnv: env, caseID: caseID, spec: caseSpec(t, spec, caseID), collector: collector,
 		spans: spans, names: names, tracer: inner,
 	}
 }

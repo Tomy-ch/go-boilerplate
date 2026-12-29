@@ -246,6 +246,14 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
+      - name: Test the packages left out of coverage
+        if: always()
+        run: make go-test-apperror-ci
+
+      - name: Coverage gate of the DAO check
+        if: always()
+        run: make go-dao-typecheck-cover-ci
+
       # The raw `-json` stream and the raw evidence stay on the runner.
       - name: Run tx ownership PoC tests
         id: txpoc-test
@@ -320,7 +328,7 @@ jobs:
           GORMPOC_DB_NAME_TEST: ${{ env.DB }}
         run: |
           set +e
-          make gormpoc-typecheck-ci gormpoc-typecheck-cover-ci
+          make gormpoc-typecheck-ci
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -374,7 +382,7 @@ jobs:
         run: |
           failed=0
           if [ "${TYPECHECK_CODE-}" != "0" ]; then
-            echo "PostgreSQL feature PoC DAO: not type-checked, or the checker is below its coverage threshold (exit '${TYPECHECK_CODE-}')"
+            echo "PostgreSQL feature PoC DAO: not type-checked (exit '${TYPECHECK_CODE-}')"
             failed=1
           fi
           if [ "${TEST_CODE-}" != "0" ]; then
@@ -394,7 +402,7 @@ jobs:
       # Both `go test` streams stay on the runner: a failure message can carry a statement or its values.
       - name: Run SQL audit PoC tests
         id: auditpoc-test
-        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        if: always() && steps.cover-test.outputs.exit_code != ''
         shell: bash
         run: |
           set +e
@@ -447,6 +455,17 @@ jobs:
           fi
           exit 0
 
+      - name: Fail if the tx ownership PoC rerun failed
+        if: always()
+        shell: bash
+        env:
+          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
+        run: |
+          if [ "${TRACED_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
+            exit 1
+          fi
+
       # The tests send these markers only over connections that keep statements out of the server log.
       # The readiness line proves the log was readable, so an empty log cannot pass.
       - name: Check the database log for the audit PoC marker
@@ -456,7 +475,6 @@ jobs:
           TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
           VERIFY_CODE: ${{ steps.auditpoc-verify.outputs.exit_code }}
           UPLOAD_OUTCOME: ${{ steps.auditpoc-upload.outcome }}
-          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
           DB_CONTAINER: ${{ job.services.database.id }}
         run: |
           set -euo pipefail
@@ -470,10 +488,6 @@ jobs:
           fi
           if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
             echo "SQL audit PoC records: not stored (outcome '${UPLOAD_OUTCOME-}')"
-            exit 1
-          fi
-          if [ "${TRACED_CODE-}" != "0" ]; then
-            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
             exit 1
           fi
           log="$RUNNER_TEMP/database.log"

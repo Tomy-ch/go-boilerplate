@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -6,8 +6,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
@@ -51,11 +50,11 @@ func auditGormCommit(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		db, err := gormTx(ctx)
+		db, err := env.gormTx(ctx)
 		if err != nil {
 			return err
 		}
-		if err := query.Use(db).Outbox.WithContext(ctx).Create(newOutboxModel(key, "http")); err != nil {
+		if err := env.insertOutboxByGORM(ctx, key); err != nil {
 			return err
 		}
 		var got []string
@@ -76,21 +75,21 @@ func auditRetry(t *testing.T) {
 	env := newAuditEnv(t, "A09", envOptions{})
 	key := uniqueKey(t)
 	ctx, sec := env.section(context.Background(), t, mainSection)
-	injected := 0
+	attempts := 0
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertOutboxInTx(ctx, key); err != nil {
+		attempts++
+		if err := env.insertOutboxInTx(ctx, key); err != nil {
 			return err
 		}
-		if injected == 0 {
-			injected++
-			return raise(ctx, txOf(t, ctx), "40001")
+		if attempts == 1 {
+			return raise(ctx, env.txOf(t, ctx), "40001")
 		}
 		return nil
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), env.mgr.Counters().Attempts)
+	assert.Equal(t, 2, attempts)
 	env.shutdown(t)
 	env.verify(t, sec.Record(decisionOf(err), env.outbox(t, key), nil))
 }
@@ -101,7 +100,7 @@ func auditSlow(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	start := time.Now()
-	err := env.mgr.Do(ctx, func(ctx context.Context) error { return execInTx(ctx, "SELECT pg_sleep(0.3)") })
+	err := env.mgr.Do(ctx, func(ctx context.Context) error { return env.execInTx(ctx, "SELECT pg_sleep(0.3)") })
 
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, time.Since(start), 300*time.Millisecond)
@@ -109,8 +108,8 @@ func auditSlow(t *testing.T) {
 	env.verify(t, sec.Record(decisionOf(err), nil, nil))
 }
 
-func lockOutboxRow(ctx context.Context, key string) error {
-	tx, err := ctxTx(ctx)
+func (e *auditEnv) lockOutboxRow(ctx context.Context, key string) error {
+	tx, err := e.ctxTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -133,7 +132,7 @@ func auditLockWait(t *testing.T) {
 	blockerDone, waiterDone := make(chan error, 1), make(chan error, 1)
 	go func() {
 		blockerDone <- env.mgr.Do(blockerCtx, func(ctx context.Context) error {
-			if err := lockOutboxRow(ctx, key); err != nil {
+			if err := env.lockOutboxRow(ctx, key); err != nil {
 				return err
 			}
 			blocker.SetRowsReturned(1)
@@ -150,7 +149,7 @@ func auditLockWait(t *testing.T) {
 	blockerPID := env.connectedPID(t)
 	go func() {
 		waiterDone <- env.mgr.Do(waiterCtx, func(ctx context.Context) error {
-			if err := lockOutboxRow(ctx, key); err != nil {
+			if err := env.lockOutboxRow(ctx, key); err != nil {
 				return err
 			}
 			waiter.SetRowsReturned(1)
@@ -181,7 +180,7 @@ func auditNotSent(t *testing.T) {
 	warmCtx, _ := env.section(context.Background(), t, "warmup")
 	ctx, sec := env.section(context.Background(), t, mainSection)
 	var sendErr error
-	var sent []txpoc.RelayEvent
+	var sent []pgrelay.RelayEvent
 
 	require.NoError(t, env.withPgxConn(warmCtx, func(c *pgx.Conn) error {
 		if _, err := c.Exec(warmCtx, auditIntParam, int64(1)); err != nil {
@@ -197,7 +196,7 @@ func auditNotSent(t *testing.T) {
 	require.Error(t, sendErr)
 	executes, probed := 0, false
 	for _, e := range sent {
-		if e.Command == txpoc.CommandExecute {
+		if e.Command == pgrelay.CommandExecute {
 			executes++
 		}
 		probed = probed || e.SQL == auditNotSentProbe
@@ -217,7 +216,7 @@ func auditRejected(t *testing.T, caseID, sql string, arg any) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		_, err := txOf(t, ctx).ExecContext(ctx, sql, arg)
+		_, err := env.txOf(t, ctx).ExecContext(ctx, sql, arg)
 		return err
 	})
 
@@ -243,10 +242,10 @@ func auditUniqueViolation(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertIdempotencyKey(ctx, txOf(t, ctx), key); err != nil {
+		if err := insertIdempotencyKey(ctx, env.txOf(t, ctx), key); err != nil {
 			return err
 		}
-		return insertIdempotencyKey(ctx, txOf(t, ctx), key)
+		return insertIdempotencyKey(ctx, env.txOf(t, ctx), key)
 	})
 
 	require.ErrorIs(t, err, apperror.ErrConflict)
@@ -262,7 +261,7 @@ func auditBusinessError(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertOutboxInTx(ctx, key); err != nil {
+		if err := env.insertOutboxInTx(ctx, key); err != nil {
 			return err
 		}
 		return errBusiness

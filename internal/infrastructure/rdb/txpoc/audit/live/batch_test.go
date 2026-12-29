@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
