@@ -478,7 +478,7 @@ cannot be lost, nor emitted for a withdrawal that rolled back. From there:
 |①|business `Handler` — decode, classify, call the usecase|`internal/controller/worker/withdrawalarchive/withdrawal_archive_handler.go`|
 |②|`Consumer` / `FailureHandler` adapter|`internal/infrastructure/queue/sqs` (constructed in DI, not here)|
 |③|`Worker` — bundles name / consumer / handler / failure handler|`internal/controller/worker/withdrawalarchive/withdrawal_archive_worker.go`|
-|④|registration|`internal/di/module/worker.go`, inside `sample-api` markers|
+|④|registration|`withdrawalArchiveRegistration()` in `internal/di/module/withdrawalarchive.go`, called from `worker.go` on a `sample-api` marker line|
 |⑤|broker client + adapter config|`internal/di/module/withdrawalarchive.go`|
 |⑥|env|`CONSUMER_QUEUE_*` in `env/.env`|
 

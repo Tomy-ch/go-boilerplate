@@ -10,7 +10,7 @@ name: Tool Version Report
 
 on:
   schedule:
-    - cron: '15 5 * * 1'
+    - cron: '45 5 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -164,3 +164,13 @@ jobs:
             } else {
               await github.rest.issues.create({ owner, repo, title, body });
             }
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: report
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.report.result) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: report
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

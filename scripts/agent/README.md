@@ -30,6 +30,18 @@ A test whose subject is a shell script or a configuration file, not a Go tool, s
 
 ### Manual feedback consolidation
 
+Closed Loop Weekly also prepares integration issues on its scheduled runs. It collects open,
+classified Feedback Issues with an improvement and no existing integration reference. The model
+job has read-only repository access. A separate publisher validates the proposed evidence and
+classifications against the current Feedback Issues and creates the integration issues. The original
+Feedback Issues remain open for a maintainer to review and close.
+
+A partial publication can resume by re-running the failed publication job with the original proposal.
+The markers on created issues identify writes that already succeeded and reserve that proposal's
+source issues. Subsequent runs can process unrelated feedback. Close a source as a duplicate after
+review and confirmation of its integration links. Manual workflow dispatch creates integration issues only when
+`create_drafts` is selected. The report still runs when the model credential is absent.
+
 From the repository root, run `go run ./scripts/agent/closed-loop weekly --consolidate`. This is the mode that
 creates `feedback-integration` issues, posts destination links, and closes source issues as duplicates.
 Each integration issue gets at least one classification its sources carry. Observations without a

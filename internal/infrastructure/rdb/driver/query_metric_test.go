@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -176,6 +177,47 @@ func Test_classifyErrorClass(t *testing.T) {
 		t.Run("接続例外08xxxはconnection", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "08006"}))
+		})
+
+		t.Run("管理者による停止(57P01)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P01"}))
+		})
+
+		t.Run("サーバの異常終了(57P02)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P02"}))
+		})
+
+		t.Run("起動中・停止中(57P03)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P03"}))
+		})
+
+		t.Run("接続数の上限(53300)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "53300"}))
+		})
+
+		t.Run("サーバが閉じた接続の読み取り(io.ErrUnexpectedEOF)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(io.ErrUnexpectedEOF))
+		})
+
+		t.Run("閉じた接続の利用(pgconn.ErrConnClosed)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(pgconn.ErrConnClosed))
+		})
+
+		t.Run("接続ロールの権限不足(42501)はunknown", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassUnknown, classifyErrorClass(&pgconn.PgError{Code: "42501"}))
+		})
+
+		t.Run("期限切れと重なった切断はtimeout", func(t *testing.T) {
+			t.Parallel()
+			err := xerrors.Join(context.DeadlineExceeded, io.ErrUnexpectedEOF)
+			assert.Equal(t, errorClassTimeout, classifyErrorClass(err))
 		})
 
 		t.Run("serialization_failure(40001)はretryable", func(t *testing.T) {
