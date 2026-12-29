@@ -445,11 +445,12 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
 | `make go-test-cover-ci` | カバレッジ付きでテストを実行します。 | CI 用ターゲットで、`coverage.out` を出力します。 |
 | `make go-test-apperror-ci` | `internal/apperror` のテストを実行します。カバレッジの対象から外れていて、ほかのターゲットでは走りません。 | CI 用ターゲットです。`go-test.yaml` が実行します。 |
+| `make go-test-warm-ci` | `go-test-cover-ci` がコンパイルする物を、テストを走らせずにコンパイルします。 | ビルドキャッシュのための CI 用ターゲットです（[`go-test-cache-warm.yaml`](../.github/workflows/README.ja.md#キャッシュの安全性)）。DB は要りません。リンク済みのテストのバイナリは Go がキャッシュしないため、リンクは毎回やり直します。 |
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
 | `make go-test-sqlaudit-ci` | SQL の監査（`internal/infrastructure/rdb/sqlaudit/live` の `^TestSQLAudit`）を実行し、ライブラリの動きの実測を `SQLAUDIT_RAW_DIR`（既定 `tmp/sqlaudit/raw`）へ、監査する区間ごとの記録を、走らせた commit を添えて `SQLAUDIT_RECORDS_DIR`（既定 `tmp/sqlaudit/records`）へ書きます。 | CI 用ターゲットです（`.makefiles/go/sqlaudit.mk`）。`go test` の標準出力と標準エラーは、どちらも画面に出さず、生のフォルダの隣のファイルへ書きます。`go-test` と同じく、この checkout が持つテスト用のデータベースを使うので、手元で監査を走らせるときもこれを使います。 |
 | `make sqlaudit-records-verify-ci` | 秘匿のケースが入れた値がどれかの出力ファイルに残っていれば失敗します。次に、記録を `sqlaudit/testdata/audit_expectations.json` と照合し、すべて一致し、どれも checkout した commit で書かれたときだけ `SQLAUDIT_VERIFIED`（既定 `tmp/sqlaudit/verified.json`）を書きます。出力には、その commit と木、親、workflow の run を添えます。commit していない変更は見分けないので、手元の結果はその commit の証明にはなりません。食い違いは理由と場所だけを出し、観測した値は出しません。 | CI 用ターゲットで、`go-test-sqlaudit-ci` の後に実行します。 |
 | `make go-test-scripts` | CI 用に `scripts/` 配下ツールのテストを実行します。 | `scripts/` は上記のカバレッジ対象から除外されているため、専用の実行経路が必要です。`cover-gate` の対象には入りません。`actions-shellcheck` のテストは host の `shellcheck`（`install-tools` が導入）を必要とし、無ければ自分で skip します。CI は `REQUIRE_SHELLCHECK` を立てて、その skip を失敗に変えます。 |
-| `make go-test-fails` | `go test` のログから、成功しか報告していない行 — `ok` 行 / `[no test files]` 行 / 単独の `coverage:` 行 — をすべて落として表示します。絶対パスはリポジトリ相対へ縮め、`gh run view --log` が各行へ付ける `<job>/<step>/<timestamp>` 接頭辞も剥がします（1 行が短くなるうえ、接頭辞に潰されていた行頭アンカーが復活します）。`LOG=` でログを指定でき（既定は `make ai-go-test` が残す `tmp/ai-logs/go-test.txt`）、`LOG=-` は標準入力を読むため、`gh run view --log-failed \| make go-test-fails LOG=-` で CI のログにも同じ絞り込みを当てられます。 | `coverage:` 行こそがこのターゲットの存在理由です。`go-test-cover-ci` と `gen-test-repo` は対象パッケージ全部を `-coverpkg` に渡すため、`go test` はカバレッジを報告するたびにそのリスト全体を複製します。結果として 1 回の失敗 run が数 MB を出力し、そのなかで失敗は数十バイトしかありません。捨てても失うものはありません — `cover-gate` が読むのは標準出力ではなく `coverage.out` です。許可リストではなく拒否リストなので、落とすのは「通った」としか言っていない行だけであり、想定外の panic / ビルドエラー / race レポートはそのまま通ります。元のログもディスクに残ります。ログを読むだけで、何も実行しません。 |
+| `make go-test-fails` | `go test` のログから、成功しか報告していない行 — `ok` 行 / `[no test files]` 行 / 単独の `coverage:` 行 — をすべて落として表示します。絶対パスはリポジトリ相対へ縮め、`gh run view --log` が各行へ付ける `<job>/<step>/<timestamp>` 接頭辞も剥がします（1 行が短くなるうえ、接頭辞に潰されていた行頭アンカーが復活します）。`LOG=` でログを指定でき（既定は `make ai-go-test` が残す `tmp/ai-logs/go-test.txt`）、`LOG=-` は標準入力を読むため、`gh run view --log-failed \| make go-test-fails LOG=-` で CI のログにも同じ絞り込みを当てられます。 | `coverage:` 行こそがこのターゲットの存在理由です。`go-test-cover-ci` と `gen-test-repo` は対象パッケージ全部を `-coverpkg` に渡すため、`go test` はカバレッジを報告するたびにそのリスト全体を複製します。結果として 1 回の失敗 run が数 MB を出力し、そのなかで失敗は数十バイトしかありません。`::group::` で折りたたんでも代わりにはなりません。折りたたむのはブラウザの表示だけで、`gh run view` が取得するログには全バイトが残ります。捨てても失うものはありません — `cover-gate` が読むのは標準出力ではなく `coverage.out` です。許可リストではなく拒否リストなので、落とすのは「通った」としか言っていない行だけであり、想定外の panic / ビルドエラー / race レポートはそのまま通ります。元のログもディスクに残ります。ログを読むだけで、何も実行しません。 |
 | `make cover-scripts` | `scripts/` 配下ツールの総カバレッジを計測し、`SCRIPTS_COVERAGE_THRESHOLD` を下回ったら失敗します。 | `make cover-gate` とは分けています。ツールは専用のプロファイルとしきい値を持つので、片方の総計がもう片方の低下を隠しません。`shellcheck` が PATH に必要です。無いとそのテストが skip され、総計が下がります。プロファイルは実行後に削除されます。 |
 | `make build-scripts` | `scripts/` 配下のツールを `scripts/bin/` へビルドします。 | `-o scripts/bin/` を固定しているのは、リポジトリ直下で `go build ./scripts/<tool>` を叩くとパッケージ名の実行ファイルが数十 MB のまま追跡対象外でルートに落ちるためです。出力先は gitignore 済みです。 |
 
@@ -671,7 +672,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make setup-remove-boilerplate-identity` | ボイラープレートである間だけ成り立つ記述を削除します。 | リポジトリを走査して `boilerplate-only` マーカーをすべて解決し、ボイラープレート限定の規約ドキュメントを削除したうえで、ツール自身も撤去します。`DRY_RUN=1` でプレビューできます。 <!-- boilerplate-only:line --> |
 | `make setup-remove-sample-api` | サンプルAPI(`user`/`product`/`order`)を一括削除します。 | 削除後、`db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint` を実行し、撤去を検証します。DB 再構築はローカルとテストの DB の `public` スキーマのテーブルをすべて削除し、`tidy-lib` によりサンプルAPIだけが使っていた直接依存が go.mod から落ちます。**DB コンテナ(`database`)の起動が必要**です。`DRY_RUN=1` で変更せずプレビューできます（`0` を含む空でない値はすべてプレビュー扱いになるため、実行時は変数自体を付けません）。 <!-- sample-api:line --> |
 | `make setup-remove-doc-language` | ドキュメント / スキルの対訳ペアを `LANG_CHOICE` で解決します。`en` / `ja` はその 1 言語へ畳み、`both` は対訳を残してマーカーだけを解決します。 | ツールランナーを経由せずホストで実行します（撤去を 1 コミットに畳むためホストの git が要る）。他のすべての撤去より**先**に実行してください。各撤去ツールは正本と対訳の対で宣言を持ち、畳みが解決した時点で自分の対の宣言を刈ります。逆に `make setup-verify` はこのツールが文字列を宣言している workflow を削除するため、その後に 1 つの言語へ畳もうとすると中止します。`DRY_RUN=1` でプレビューできます（作業ツリーが汚れていても動作し、実行時はクリーンが必要）。 <!-- lang-choice:line --> |
-| `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | `SETUP_DRY_RUN_FLAG` を渡すと、書き込まずに撤去内容だけを報告します。 |
+| `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | `DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |
 
 ### ベースブランチ解決関連
 
@@ -683,7 +684,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make hotfix-patch` | `production` から hotfix ブランチを作成し、GitHub のデフォルトブランチに設定します。 | 現在の最新タグを基準に patch を 1 つ進めます。`scripts/release/release branch` を実行し、`origin` に同名ブランチが既にある場合や作業ツリーが汚れている場合は中止します。 |
+| `make hotfix-patch` | `production` から hotfix ブランチを作成し、GitHub のデフォルトブランチに設定します。 | 現在の最新タグを基準に patch を 1 つ進めます。`scripts/release/release branch` を実行し、途中で失敗した後は続きから再開し、`origin` のブランチが別のコミットを指している場合や作業ツリーが汚れている場合は中止します。 |
 | `make branch-patch` | `production` から patch リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に patch バージョンを進めます。`scripts/release/release branch` を実行します。 |
 | `make branch-minor` | `production` から minor リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に minor バージョンを進めます。`scripts/release/release branch` を実行します。 |
 | `make branch-major` | `production` から major リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に major バージョンを進めます。`scripts/release/release branch` を実行します。 |

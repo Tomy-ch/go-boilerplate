@@ -31,22 +31,19 @@
 
 ## 不変条件（受け入れ基準）
 
-engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。テスト名は不変条件 ID A1–A7 / B1–B4 / C1（engine）＋ D1–D3（O11Y）にマップ。主なもの：
+engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。
 
-- A1/A2：成功時のみ `Ack`、Retryable で `NackWithBackoff`（per-message 指数 + jitter）。
-- A5：Permanent は設定した `FailureHandler` が成功してから Ack する。未設定なら Ack せずブローカーの redrive に委ねる。Fatal はエンジンを停止する。
-- A6：1 メッセージの panic を recover し engine を巻き込まない。
-- B1/B2/B3：同時数上限 / in-flight 上限 / `PartitionKey` 直列化。
-- B4：サーキットブレーカ（Open で intake 停止、Half-open で試行の全件が成功すると回復。[worker.ja.md](../../../docs/design/worker.ja.md) §2.2 を参照）。
-- SIGTERM/SIGINT で受信を止め、未着手のものは（poll loop と同じ key の先行が終わった後に）遅延なしの `Nack` を試みる。処理中の Handle は `DrainTimeout` まで続けて確定させる。その後は新しい確定の呼び出しを始めず、確定していないものは再配送され得る。
-- D1–D3：traceparent 継続 / engine 所有 metric / 構造化ログ。
+各不変条件の番号・内容・実体は、[Worker の守りごと](../../../docs/design/worker.ja.md#5-worker-の守りごと) を参照。
+
+SIGTERM/SIGINT で受信を止め、未着手のものは（poll loop と同じ key の先行が終わった後に）遅延なしの `Nack` を試みる。処理中の Handle は `DrainTimeout` まで続けて確定させる。その後は新しい確定の呼び出しを始めず、確定していないものは再配送され得る。
 
 ## ファイル
 
-- `runner.go`（`Engine`：registry / `Run` / `Healthy`）、`run.go`（1 Run 単位の poll loop / dispatch / drain）。
+- `runner.go`（`Engine`：registry / `Run` / `Healthy`）、`run.go`（1 Run 単位の poll loop / drain）。
+- `process.go`（1 メッセージの dispatch と処理）、`extend.go`（保持中のメッセージの可視性延長）、`result.go`（処理結果に応じた `Ack` / `Nack` / dead-letter への退避）。
 - `circuit.go`（3 状態ブレーカ、cooldown は `pkg/backoff`）、`classify.go`（error→分類）、`settings.go`（engine-core `Settings`）、`dispatch.go`（`PartitionKey` 直列化）、`state.go`（`worker.State` 実装）、`errors.go`（registry sentinel）、`telemetry.go`（O11Y。traceparent 継続／構造化ログのフィールド生成。engine 所有の metric 実体は `otelmetrics.WorkerMetrics`）。
 
-broker の adapter は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — E3（[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）を参照。
+broker の adapter は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — [E3](../../../docs/design/worker.ja.md#5-worker-の守りごと) と [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
 
 <!-- sample-api:begin -->
 [`withdrawalarchive/`](withdrawalarchive/README.ja.md) が同梱のサンプル worker であり、`docs/design/worker.md` §4 が integrator に求めるもの一式の実例にあたる。outbox が emit する退会イベントを消費し、サンプル一式と一緒に削除される。

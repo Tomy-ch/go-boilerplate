@@ -74,13 +74,13 @@ prefix_rule(
     pattern = ["sh", ".codex/scripts/gh-pr-merge.sh"],
     decision = "allow",
     justification = "GBP の PR を GitHub の通常の保護ルールに従ってマージする",
-    match = ["sh .codex/scripts/gh-pr-merge.sh 1776"],
+    match = ["sh .codex/scripts/gh-pr-merge.sh 1776 0123456789abcdef0123456789abcdef01234567"],
     not_match = ["gh pr merge 1776 --admin"],
 )
 prefix_rule(
     pattern = ["gh", "pr", "merge"],
     decision = "forbidden",
-    justification = "通常の PR マージには sh .codex/scripts/gh-pr-merge.sh <PR 番号> を使う",
+    justification = "通常の PR マージには sh .codex/scripts/gh-pr-merge.sh <PR 番号> <承認済み head SHA> を使う",
 )
 prefix_rule(
     pattern = ["gh", ["cache", "gist", "gpg-key", "issue", "project", "release", "repo", "ruleset", "run", "secret", "ssh-key", "variable"], "delete"],

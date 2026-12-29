@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/items/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -29,19 +30,6 @@ import (
 
 // testSessionToken は、ヘッダで受け取るゲストセッショントークンのサンプル値。
 const testSessionToken = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE"
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // newPutRequest は、数量を指定した設定リクエストを組み立てるテストヘルパーです。
 func newPutRequest(productID uuid.UUID, quantity int32) gen.PutCartsMeItemRequestObject {
@@ -90,7 +78,7 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 					return cartuc.CartView{Items: []cartuc.CartItemView{}, SubtotalAmount: 2500}, nil
 				})
 
-			resp, err := s.PutCartsMeItem(authnContext(t, userID), newPutRequest(productID, 3))
+			resp, err := s.PutCartsMeItem(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), newPutRequest(productID, 3))
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.PutCartsMeItem200JSONResponse)
@@ -211,7 +199,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 					return nil
 				})
 
-			resp, err := s.DeleteCartsMeItem(authnContext(t, userID), newDeleteRequest())
+			resp, err := s.DeleteCartsMeItem(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), newDeleteRequest())
 			require.NoError(t, err)
 
 			assert.IsType(t, gen.DeleteCartsMeItem204Response{}, resp)
@@ -291,7 +279,7 @@ func Test_toSubject(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "items_sub_user")
 
-			actual, err := toSubject(authnContext(t, userID), nil)
+			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), nil)
 			require.NoError(t, err)
 
 			require.NotNil(t, actual.UserID)
@@ -304,7 +292,7 @@ func Test_toSubject(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "items_sub_both")
 
-			actual, err := toSubject(authnContext(t, userID), ptr.To(testSessionToken))
+			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), ptr.To(testSessionToken))
 			require.NoError(t, err)
 
 			// 両方を詰めると、どちらのカートへ入れるのかがユースケース側で決められなくなる。

@@ -25,6 +25,7 @@ const (
 	betaWorkflow  = ".github/workflows/beta.yaml"
 	keptWorkflow  = ".github/workflows/kept.yaml"
 	guide         = "docs/guide.md"
+	toolFile      = "tools/remover.txt"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -74,7 +75,8 @@ func newRepository(t *testing.T) string {
 	write(t, root, pinFile, "\"owner/alpha@v1\" = \"aaa\"\n\"shared/tool@v2\" = \"bbb\"\n\"owner/beta@v3\" = \"ccc\"\n\"pair/tool@v4\" = \"ddd\"\n")
 	write(t, root, ".github/egress.toml", "[job.\"alpha.yaml:scan\"]\nallow = [\"a\"]\n\n[job.\"kept.yaml:run\"]\nallow = [\"k\"]\n")
 	write(t, root, ".github/settings/checks.json", `{"checks": [{"workflow": "alpha.yaml"}, {"workflow": "kept.yaml"}]}`)
-	write(t, root, guide, "# G\n\nalpha の行\n\nscans: alpha, beta\n")
+	write(t, root, guide, "# G\n\nalpha の行\n\nbeta の行\n\nscans: alpha, beta\n")
+	write(t, root, toolFile, "道具\n")
 
 	git(t, root, "init", "--quiet", "--initial-branch=main")
 	git(t, root, "config", "user.name", "test")
@@ -90,22 +92,21 @@ func newRepository(t *testing.T) string {
 func products() []scanner {
 	return []scanner{
 		{
-			label:          "Alpha",
-			commitSubject:  "CI: Alpha を撤去する",
-			presenceMarker: alphaWorkflow,
-			paths:          []string{alphaWorkflow, "alpha.properties"},
-			pinKeys:        []string{"owner/alpha@v1", "shared/tool@v2"},
-			workflowEdits:  []edits{{file: keptWorkflow, blocks: []string{"  - Alpha\n"}}},
-			docEdits:       []edits{{file: guide, blocks: []string{"alpha の行\n\n"}, fragments: []string{"alpha, "}}},
+			label:         "Alpha",
+			commitSubject: "CI: Alpha を撤去する",
+			paths:         []string{alphaWorkflow, "alpha.properties"},
+			pinKeys:       []string{"owner/alpha@v1", "shared/tool@v2"},
+			workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"  - Alpha\n"}}},
+			docEdits:      []edits{{file: guide, blocks: []string{"alpha の行\n\n"}, fragments: []string{"alpha, "}}},
 		},
 		{
-			label:          "Beta",
-			commitSubject:  "CI: Beta を撤去する",
-			presenceMarker: betaWorkflow,
-			paths:          []string{betaWorkflow},
-			pinKeys:        []string{"owner/beta@v3", "pair/tool@v4"},
-			workflowEdits:  []edits{{file: keptWorkflow, blocks: []string{"  - Beta\n"}}},
-			docEdits:       []edits{{file: guide, fragments: []string{"scans: beta"}}},
+			label:         "Beta",
+			commitSubject: "CI: Beta を撤去する",
+			paths:         []string{betaWorkflow},
+			toolPaths:     []string{toolFile},
+			pinKeys:       []string{"owner/beta@v3", "pair/tool@v4"},
+			workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"  - Beta\n"}}},
+			docEdits:      []edits{{file: guide, blocks: []string{"beta の行\n\n"}, fragments: []string{"scans: beta"}}},
 		},
 	}
 }
@@ -134,7 +135,7 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(t.Context(), filepath.Join(root, "sub"), []string{"--dry-run"}, &stdout, &stderr))
 			assert.Equal(t,
 				"\n▶ SonarQube Cloud\n  - 撤去済みのため変更はありません\n\n▶ CodeQL\n  - 撤去済みのため変更はありません\n"+
-					"\nドライラン: 書き込みもコミットもしていません。\n"+
+					"\n撤去する物はありませんでした。\n"+
 					"SONAR_TOKEN を登録済みの場合は、併せて削除してください（スクリプトからは操作できません）。\n",
 				stdout.String())
 			assert.Empty(t, stderr.String())
@@ -189,6 +190,7 @@ func Test_remover_removeAll(t *testing.T) {
 			assert.Equal(t, []string{"Chore: 初期化", "CI: Alpha を撤去する", "CI: Beta を撤去する", docsCommitSubject}, subjects(t, root))
 			assert.Empty(t, git(t, root, "status", "--porcelain"))
 			assert.NoFileExists(t, filepath.Join(root, "alpha.properties"))
+			assert.NoFileExists(t, filepath.Join(root, filepath.FromSlash(toolFile)))
 			assert.Equal(t, "watch:\nsteps:\n  - uses: shared/tool@bbb # v2\n", read(t, root, keptWorkflow))
 			assert.Equal(t, "\"shared/tool@v2\" = \"bbb\"\n", read(t, root, pinFile))
 			assert.Equal(t, "[job.\"kept.yaml:run\"]\nallow = [\"k\"]\n", read(t, root, ".github/egress.toml"))
@@ -230,6 +232,78 @@ func Test_remover_removeAll(t *testing.T) {
 			require.NoError(t, second.removeAll(t.Context(), products()))
 			assert.Len(t, subjects(t, root), 4)
 			assert.NotContains(t, output.String(), "▶ ドキュメント")
+			assert.NotContains(t, output.String(), "撤去完了")
+			assert.Contains(t, output.String(), "\n撤去する物はありませんでした。\n")
+		})
+
+		t.Run("製品のコミットだけを戻しても、文書に触れずに撤去し直す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			first, _ := newRemover(root, false)
+			require.NoError(t, first.removeAll(t.Context(), products()))
+
+			removed := git(t, root, "rev-parse", "HEAD^{tree}")
+
+			git(t, root, "revert", "--no-edit", "HEAD~1")
+			require.FileExists(t, filepath.Join(root, filepath.FromSlash(betaWorkflow)))
+			require.FileExists(t, filepath.Join(root, filepath.FromSlash(toolFile)))
+
+			second, output := newRemover(root, false)
+
+			require.NoError(t, second.removeAll(t.Context(), products()))
+			assert.Equal(t, removed, git(t, root, "rev-parse", "HEAD^{tree}"))
+			assert.Equal(t, "CI: Beta を撤去する", git(t, root, "log", "-1", "--format=%s"))
+			assert.Contains(t, output.String(), "▶ ドキュメント\n  - 撤去済みのため変更はありません\n")
+			assert.Contains(t, output.String(), "\n撤去完了: ")
+		})
+
+		t.Run("ワークフローだけを先に消した木では、残りを撤去する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			git(t, root, "rm", "--quiet", alphaWorkflow)
+			git(t, root, "commit", "--quiet", "-m", "CI: 手で消す")
+
+			target, output := newRemover(root, false)
+
+			require.NoError(t, target.removeAll(t.Context(), products()))
+			assert.NoFileExists(t, filepath.Join(root, "alpha.properties"))
+			assert.Equal(t, "# G\n\n\n", read(t, root, guide))
+			assert.Len(t, subjects(t, root), 5)
+			assert.Contains(t, output.String(), "\n撤去完了: ")
+		})
+
+		t.Run("製品のフォルダが空になって残っていても、ほかの残りを撤去する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "alpha-config"), 0o750))
+
+			declared := products()
+			declared[0].paths = append(declared[0].paths, "alpha-config")
+
+			target, output := newRemover(root, false)
+
+			require.NoError(t, target.removeAll(t.Context(), declared))
+			assert.Len(t, subjects(t, root), 4)
+			assert.Contains(t, output.String(), "\n撤去完了: ")
+		})
+
+		t.Run("製品のファイルが無ければ、道具が残っていても何もしない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			git(t, root, "rm", "--quiet", alphaWorkflow, "alpha.properties", betaWorkflow)
+			git(t, root, "commit", "--quiet", "-m", "CI: 手で消す")
+
+			target, output := newRemover(root, false)
+
+			require.NoError(t, target.removeAll(t.Context(), products()))
+			assert.Len(t, subjects(t, root), 2)
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(toolFile)))
+			assert.Contains(t, output.String(), "\n撤去する物はありませんでした。\n")
+			assert.NotContains(t, output.String(), "撤去完了")
 		})
 
 		t.Run("先に 1 つを撤去してあれば、残りの製品だけを撤去する", func(t *testing.T) {
@@ -282,7 +356,7 @@ func Test_remover_removeAll(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, "alpha.properties"))
 		})
 
-		t.Run("製品の撤去に失敗したら、文書に進まない", func(t *testing.T) {
+		t.Run("後の製品の行が当たらなければ、前の製品も消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
@@ -291,11 +365,44 @@ func Test_remover_removeAll(t *testing.T) {
 			declared[1].workflowEdits[0].blocks = []string{"無い行\n"}
 
 			require.ErrorIs(t, target.removeAll(t.Context(), declared), errMissingDeclaration)
+			assert.Empty(t, output.String())
+			assert.Len(t, subjects(t, root), 1)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
+		t.Run("道具と一緒に消す製品だけが残る木でも、検査の宣言を読めなければ何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			first, _ := newRemover(root, false)
+			require.NoError(t, first.removeAll(t.Context(), products()[:1]))
+
+			write(t, root, ".github/settings/checks.json", "{")
+			git(t, root, "commit", "--quiet", "-am", "CI: 壊す")
+
+			head := git(t, root, "rev-parse", "HEAD")
+			target, _ := newRemover(root, false)
+
+			require.ErrorContains(t, target.removeAll(t.Context(), products()), ".github/settings/checks.json を書き換えられません")
+			assert.Equal(t, head, git(t, root, "rev-parse", "HEAD"))
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(toolFile)))
+		})
+
+		t.Run("製品の撤去に失敗したら、文書に進まない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, output := newRemover(root, false)
+			declared := products()
+			declared[1].toolPaths = []string{"../outside"}
+
+			require.ErrorIs(t, target.removeAll(t.Context(), declared), files.ErrOutsideRoot)
 			assert.NotContains(t, output.String(), "▶ ドキュメント")
 			assert.Len(t, subjects(t, root), 2)
 		})
 
-		t.Run("文書の宣言が本文に無ければ失敗する", func(t *testing.T) {
+		t.Run("文書の宣言が一部だけ本文に無ければ、何も消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
@@ -304,8 +411,9 @@ func Test_remover_removeAll(t *testing.T) {
 			declared[1].docEdits[0].fragments = []string{"無い語句"}
 
 			require.ErrorIs(t, target.removeAll(t.Context(), declared), errMissingDeclaration)
-			assert.NotContains(t, output.String(), "撤去完了")
-			assert.Contains(t, read(t, root, guide), "alpha の行")
+			assert.Empty(t, output.String())
+			assert.Len(t, subjects(t, root), 1)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
 		})
 	})
 }
@@ -381,31 +489,47 @@ func Test_remover_remove(t *testing.T) {
 			assert.JSONEq(t, `{"alpha.properties": 1}`, read(t, root, markerbaseline.File))
 		})
 
-		t.Run("目印のファイルが無ければ、残りのパスにも触れない", func(t *testing.T) {
+		t.Run("製品のファイルが 1 つも無ければ、撤去済みとみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(betaWorkflow))))
+
+			target, _ := newRemover(root, false)
+
+			done, err := target.remove(t.Context(), products()[1])
+
+			require.NoError(t, err)
+			assert.False(t, done)
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(toolFile)))
+			assert.Contains(t, read(t, root, keptWorkflow), "  - Beta\n")
+		})
+
+		t.Run("製品のファイルが一部だけ在れば、手で消してある宣言を飛ばして撤去する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
 			require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(alphaWorkflow))))
+			write(t, root, keptWorkflow, "watch:\n  - Beta\n")
 
-			target, _ := newRemover(root, false)
+			target, _ := newRemover(root, true)
 
 			done, err := target.remove(t.Context(), products()[0])
 
 			require.NoError(t, err)
-			assert.False(t, done)
-			assert.FileExists(t, filepath.Join(root, "alpha.properties"))
+			assert.True(t, done)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("目印の有無を確かめられなければ失敗する", func(t *testing.T) {
+		t.Run("製品のファイルの有無を確かめられなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			target, _ := newRemover(newRepository(t), false)
 
-			_, err := target.remove(t.Context(), scanner{presenceMarker: "alpha.properties/child"})
+			_, err := target.remove(t.Context(), scanner{paths: []string{"alpha.properties/child"}})
 
 			require.ErrorContains(t, err, "alpha.properties/child の有無を確かめられません")
 		})
@@ -462,9 +586,317 @@ func Test_remover_remove(t *testing.T) {
 
 			target, _ := newRemover(newRepository(t), false)
 
-			_, err := target.remove(t.Context(), scanner{presenceMarker: alphaWorkflow, paths: []string{"../outside"}})
+			_, err := target.remove(t.Context(), scanner{paths: []string{alphaWorkflow, "../outside"}})
 
 			require.ErrorIs(t, err, files.ErrOutsideRoot)
+		})
+	})
+}
+
+func Test_remover_countPresent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在るファイルと、中身の在るフォルダだけを数える", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			require.NoError(t, os.Mkdir(filepath.Join(root, "empty"), 0o750))
+
+			target, _ := newRemover(root, false)
+
+			count, err := target.countPresent([]string{alphaWorkflow, "docs", "absent.txt", "empty"})
+
+			require.NoError(t, err)
+			assert.Equal(t, 2, count)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			_, err := target.countPresent([]string{guide + "/child"})
+
+			require.ErrorContains(t, err, "の有無を確かめられません")
+		})
+	})
+}
+
+func Test_remover_isEmptyDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルが 1 つも無いフォルダだけを、空とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "empty", "nested"), 0o750))
+			write(t, root, "full/nested/a.txt", "")
+
+			target, _ := newRemover(root, false)
+
+			empty, err := target.isEmptyDir("empty")
+			require.NoError(t, err)
+			assert.True(t, empty)
+
+			empty, err = target.isEmptyDir("full")
+			require.NoError(t, err)
+			assert.False(t, empty)
+
+			empty, err = target.isEmptyDir("full/nested/a.txt")
+			require.NoError(t, err)
+			assert.False(t, empty)
+
+			empty, err = target.isEmptyDir("absent")
+			require.NoError(t, err)
+			assert.False(t, empty)
+
+			require.NoError(t, os.Mkdir(filepath.Join(root, "linked"), 0o750))
+			require.NoError(t, os.Symlink("../empty", filepath.Join(root, "linked", "link")))
+
+			empty, err = target.isEmptyDir("linked")
+			require.NoError(t, err)
+			assert.False(t, empty)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			_, err := target.isEmptyDir(guide + "/child")
+
+			require.ErrorContains(t, err, "の有無を確かめられません")
+		})
+	})
+}
+
+func Test_remover_removable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空のフォルダだけを除き、リポジトリの外を指すものは残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			require.NoError(t, os.Mkdir(filepath.Join(root, "empty"), 0o750))
+
+			target, _ := newRemover(root, false)
+
+			kept, err := target.removable([]string{alphaWorkflow, "empty", "../outside"})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{alphaWorkflow, "../outside"}, kept)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			_, err := target.removable([]string{guide + "/child"})
+
+			require.ErrorContains(t, err, "の有無を確かめられません")
+		})
+	})
+}
+
+func Test_remover_applyEdits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変わったファイルだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+
+			changed, err := target.applyEdits([]edits{
+				{file: keptWorkflow, blocks: []string{"  - Alpha\n"}},
+				{file: guide, blocks: []string{"無い行\n"}},
+			}, edits.applyUnlessRemoved, false)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{keptWorkflow}, changed)
+			assert.NotContains(t, read(t, root, keptWorkflow), "  - Alpha\n")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言を当てられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			_, err := target.applyEdits([]edits{{file: guide, blocks: []string{"無い行\n"}}}, edits.apply, false)
+
+			require.ErrorIs(t, err, errMissingDeclaration)
+		})
+	})
+}
+
+func Test_remover_checkTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言がすべて当たれば、何も書かずに通す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+
+			require.NoError(t, target.checkTargets(products()))
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
+		t.Run("撤去済みの製品の宣言は見ない", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+			declared := products()
+			declared[1].paths = []string{"absent.yaml"}
+			declared[1].docEdits[0].fragments = []string{"無い語句"}
+
+			require.NoError(t, target.checkTargets(declared))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言が一部だけ本文に無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+			declared := products()
+			declared[1].docEdits[0].fragments = []string{"無い語句"}
+
+			require.ErrorIs(t, target.checkTargets(declared), errMissingDeclaration)
+		})
+
+		t.Run("製品のファイルの有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			require.ErrorContains(t, target.checkTargets([]scanner{{paths: []string{guide + "/child"}}}), "の有無を確かめられません")
+		})
+	})
+}
+
+func Test_remover_updateDocs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("前の製品を取り除いた後の本文に、次の製品の宣言を当てて書く", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+
+			changed, err := target.updateDocs(products(), false)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{guide}, changed)
+			assert.Equal(t, "# G\n\n\n", read(t, root, guide))
+		})
+
+		t.Run("記述がすべて消えていれば、変わった文書は無い", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, guide, "# G\n")
+
+			target, _ := newRemover(root, false)
+
+			changed, err := target.updateDocs(products(), false)
+
+			require.NoError(t, err)
+			assert.Empty(t, changed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言が一部だけ本文に無ければ、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+
+			_, err := target.updateDocs(products()[1:], false)
+
+			require.ErrorIs(t, err, errMissingDeclaration)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+	})
+}
+
+func Test_remover_readDocs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在る文書だけを、宣言した順に 1 回ずつ返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "b.md", "b")
+			write(t, root, "a.md", "a")
+
+			target, _ := newRemover(root, false)
+
+			order, docs, err := target.readDocs([]scanner{
+				{docEdits: []edits{{file: "b.md"}, {file: "absent.md"}}},
+				{docEdits: []edits{{file: "a.md"}, {file: "b.md"}}},
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"b.md", "a.md"}, order)
+			assert.Equal(t, map[string]string{"a.md": "a", "b.md": "b"}, docs)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めない文書が在れば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			_, _, err := target.readDocs([]scanner{{docEdits: []edits{{file: "docs"}}}})
+
+			require.ErrorContains(t, err, "docs を読めません")
 		})
 	})
 }
@@ -572,7 +1004,7 @@ func Test_remover_checkEdits(t *testing.T) {
 			root := newRepository(t)
 			target, _ := newRemover(root, false)
 
-			require.NoError(t, target.checkEdits(products()[0]))
+			require.NoError(t, target.checkEdits(products()[0], edits.apply))
 			assert.Empty(t, git(t, root, "status", "--porcelain"))
 		})
 	})
@@ -586,7 +1018,56 @@ func Test_remover_checkEdits(t *testing.T) {
 			target, _ := newRemover(newRepository(t), false)
 
 			require.ErrorIs(t,
-				target.checkEdits(scanner{workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"無い行\n"}}}}), errMissingDeclaration)
+				target.checkEdits(scanner{workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"無い行\n"}}}}, edits.apply),
+				errMissingDeclaration)
+		})
+	})
+}
+
+func Test_remover_checkPinFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書ける lockfile か、lockfile の無い木なら通す", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+			require.NoError(t, target.checkPinFile())
+
+			target, _ = newRemover(t.TempDir(), false)
+			require.NoError(t, target.checkPinFile())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("lockfile の場所がフォルダなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(pinFile)), 0o750))
+
+			target, _ := newRemover(root, false)
+
+			require.Error(t, target.checkPinFile())
+		})
+
+		t.Run("書けない lockfile なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は書き込みの権限に縛られないので、失敗を作れない")
+			}
+
+			root := newRepository(t)
+			require.NoError(t, os.Chmod(filepath.Join(root, filepath.FromSlash(pinFile)), 0o400))
+
+			target, _ := newRemover(root, false)
+
+			require.ErrorIs(t, target.checkPinFile(), fs.ErrPermission)
 		})
 	})
 }
@@ -634,14 +1115,14 @@ func Test_remover_edit(t *testing.T) {
 
 			target, _ := newRemover(newRepository(t), true)
 
-			changed, err := target.edit(scanner{pinKeys: []string{"owner/beta@v3"}})
+			changed, err := target.edit(scanner{pinKeys: []string{"owner/beta@v3"}}, edits.apply)
 
 			require.NoError(t, err)
 			assert.Empty(t, changed)
 
 			target.gone = []string{betaWorkflow}
 
-			changed, err = target.edit(scanner{pinKeys: []string{"owner/beta@v3"}})
+			changed, err = target.edit(scanner{pinKeys: []string{"owner/beta@v3"}}, edits.apply)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{pinFile}, changed)
@@ -659,7 +1140,7 @@ func Test_remover_edit(t *testing.T) {
 
 			target, _ := newRemover(root, false)
 
-			_, err := target.edit(products()[0])
+			_, err := target.edit(products()[0], edits.apply)
 
 			require.ErrorContains(t, err, ".github/settings/checks.json を書き換えられません")
 		})
@@ -673,7 +1154,7 @@ func Test_remover_edit(t *testing.T) {
 
 			target, _ := newRemover(root, false)
 
-			_, err := target.edit(scanner{})
+			_, err := target.edit(scanner{}, edits.apply)
 
 			require.ErrorContains(t, err, pinFile+" を読めません")
 		})
@@ -690,7 +1171,7 @@ func Test_remover_edit(t *testing.T) {
 
 			target, _ := newRemover(root, false)
 
-			_, err := target.edit(scanner{pinKeys: []string{"owner/beta@v3"}})
+			_, err := target.edit(scanner{pinKeys: []string{"owner/beta@v3"}}, edits.apply)
 
 			require.ErrorContains(t, err, betaWorkflow+" を読めません")
 			assert.Contains(t, read(t, root, pinFile), "owner/beta@v3")

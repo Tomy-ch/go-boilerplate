@@ -44,8 +44,8 @@ func (s *server) GetProductsCount(
 	}
 
 	view, err := s.uc.CountProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.CountProductsParams{
-		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
-		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryID:         ptr.Map(request.Params.CategoryId, conv.UUID),
+		StatusID:           ptr.Map(request.Params.StatusId, conv.UUID),
 		CategoryCodes:      categoryCodes,
 		StatusCodes:        statusCodes,
 		Keyword:            request.Params.Keyword,

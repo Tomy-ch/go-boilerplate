@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/scripts/agent/closed-loop/event"
 	"go-boilerplate/scripts/agent/closed-loop/report"
 	"go-boilerplate/scripts/agent/closed-loop/window"
+	"go-boilerplate/scripts/agent/closed-loop/zstdlog"
 )
 
 const logSuffix = ".jsonl"
@@ -191,9 +192,9 @@ func codexFiles(home, file string) ([]string, error) {
 	case inside(active, file):
 		moved := filepath.Join(archived, filepath.Base(file))
 
-		return []string{file, file + compressedSuffix, moved, moved + compressedSuffix}, nil
+		return []string{file, file + zstdlog.Suffix, moved, moved + zstdlog.Suffix}, nil
 	case inside(archived, file):
-		return []string{file, file + compressedSuffix}, nil
+		return []string{file, file + zstdlog.Suffix}, nil
 	default:
 		return nil, errUnidentified
 	}

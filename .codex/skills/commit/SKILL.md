@@ -28,7 +28,7 @@ Use exactly one prefix per commit:
 
 `Feat:`, `Fix:`, `Refactor:`, `Perf:`, `Docs:`, `Test:`, `Build:`, `CI:`, `Chore:`, `Style:`, or `Revert:`.
 
-Create one commit per semantic change. Tests can accompany the implementation they validate; documentation is otherwise independent; unrelated formatting is a separate `Style:` commit. Propose the result in Japanese, with every file and a short rationale. State that each commit uses `--no-verify`, then that the complete pre-commit gate runs once after the final commit.
+Create one commit per semantic change. Tests can accompany the implementation they validate; documentation is otherwise independent; unrelated formatting is a separate `Style:` commit. Propose the result in Japanese, with every file and a short rationale. State that the `commit-msg` hook checks each commit message and that the formatter gate runs after the final commit.
 
 When asking for approval, show numbered choices in the user-facing response. Put the recommended
 grouping first as `1. (推奨) ...`; make a numeric reply sufficient even if no choice UI appears.
@@ -40,7 +40,7 @@ For `--dry-run`, provide the proposal only.
 For each approved group:
 
 1. Stage only the listed paths. Never use `git add .`, `git add -A`, or `git commit -a`.
-2. Commit with `git commit --no-verify` and a Japanese message headed `<Prefix>: <title>`. Include the required `Co-Authored-By` footer for Codex. If the change applies a documented review finding, add its `Refs:` footer.
+2. Commit with `git commit` and a Japanese message headed `<Prefix>: <title>`. Keep the `commit-msg` hook enabled so each message runs through commitlint. If the change applies a documented review finding, add its `Refs:` footer. Follow the [Codex attribution format](https://github.com/openai/codex/blob/main/codex-rs/ext/git-attribution/src/world_state.rs): leave one blank line before the footer block, preserve other trailers, and end the message with `Co-authored-by: Codex <noreply@openai.com>` exactly once.
 3. Do not amend, force-push, disable signing, or use destructive reset commands.
 
 Before running `git add` for each group, record the current HEAD as `GROUP_HEAD` and record the staged paths, modes, and object IDs with `git diff --cached --raw --no-abbrev`. If either `git add` or `git commit` fails, pause the group and follow [Inspect a failure](#inspect-a-failure).
@@ -63,12 +63,10 @@ If staging succeeds, inspect the staged diff against the approved group and resu
 
 ## Verify and hand off
 
-After every commit succeeds, run `lefthook run pre-commit --force` when available, then `make gate-fix`.
-
-The hook sizes itself: `.makefiles/load.mk` decides from the number of open worktrees whether heavy Go gates run at full speed, throttled, or are deferred to CI. `make load-status` reports the current band; `repo-ops` section 19 explains it. Do not work around that decision by invoking `make go-lint` or `make go-test` directly to "really" verify: with several worktrees open, a full local lint costs minutes of saturated host to rediscover what CI re-runs identically. Report what the band did and let the push carry the rest.
+After the final commit, `make gate-fix` follows the formatter load policy in `.makefiles/load.mk`. Report the resolved band and leave CI-delegated checks to CI.
 
 1. Run `make -s load-status` and note the resolved band, so the later summary can state which verification actually happened: locally under `full` / `low`, or deferred to CI under `ci-first`.
-2. Record HEAD before verification. Run `lefthook run pre-commit --force` when available. Run `make gate-fix` only if the hook succeeded or was unavailable.
+2. Record HEAD before verification and run `make gate-fix`.
 3. If verification fails, follow [Inspect a failure](#inspect-a-failure) and stop.
 4. If the final formatter changes files, show the diff and ask whether to create a follow-up commit.
 5. Do not push automatically. For an existing PR branch, report that the commits are local, ask exactly 「変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？」, and stop for the user's answer. Never force-push, rebase, or push directly to a protected branch.

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	mock_dbslot "go-boilerplate/internal/cli/dbslot/mock"
-	"go-boilerplate/internal/config"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	mock_dbslot "go-boilerplate/internal/cli/dbslot/mock"
+	"go-boilerplate/internal/config"
 )
 
 func TestNewRegistry(t *testing.T) {
@@ -219,76 +219,6 @@ func TestPool_ensureLocalEnv(t *testing.T) {
 				p, _, _ := newMockPool(t, t.TempDir(), env)
 				assert.Error(t, p.ensureLocalEnv())
 			}
-		})
-	})
-}
-
-func TestPool_recordedSlot(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run(".gobp-db-slot の SLOT を返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(root, ".gobp-db-slot"), []byte("SLOT=3\nDB_NAME_TEST=wt3_test\n"), 0o600))
-			p, _, _ := newMockPool(t, root, "")
-
-			slot, ok, err := p.recordedSlot()
-			require.NoError(t, err)
-			assert.True(t, ok)
-			assert.Equal(t, 3, slot)
-		})
-
-		t.Run(".gobp-db-slot が無ければ false", func(t *testing.T) {
-			t.Parallel()
-
-			p, _, _ := newMockPool(t, t.TempDir(), "")
-			_, ok, err := p.recordedSlot()
-			require.NoError(t, err)
-			assert.False(t, ok)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("番号の無い空のファイルは、未取得とせずエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeSlot(t, root, "")
-			p, _, _ := newMockPool(t, root, "")
-
-			_, _, err := p.recordedSlot()
-
-			require.ErrorIs(t, err, errSlotFileBroken)
-		})
-
-		t.Run("番号が数値でなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeSlot(t, root, "SLOT=abc\n")
-			p, _, _ := newMockPool(t, root, "")
-
-			_, _, err := p.recordedSlot()
-
-			require.ErrorIs(t, err, errSlotFileBroken)
-		})
-
-		t.Run("ファイルを読み取れなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			require.NoError(t, os.Mkdir(filepath.Join(root, slotFileName), dirPerm))
-			p, _, _ := newMockPool(t, root, "")
-
-			_, _, err := p.recordedSlot()
-
-			require.ErrorContains(t, err, "failed to read .gobp-db-slot")
 		})
 	})
 }
@@ -672,109 +602,6 @@ func TestPool_ensureSlotDBs(t *testing.T) {
 			admin.EXPECT().SetupDatabase(gomock.Any(), "wt2_local").Return(errBoom)
 
 			require.ErrorIs(t, pool.ensureSlotDBs(context.Background(), 2), errBoom)
-		})
-	})
-}
-
-func TestPool_writeSlotFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("DB 名とホスト公開ポートをスロット番号で相対化して書き出す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			pool, _, _ := newCapturingPool(t, root)
-
-			require.NoError(t, pool.writeSlotFile(5))
-
-			path := filepath.Join(root, ".gobp-db-slot")
-			b, err := os.ReadFile(path) //nolint:gosec // テスト内の固定パス
-			require.NoError(t, err)
-			content := string(b)
-			assert.Contains(t, content, "SLOT=5")
-			assert.Contains(t, content, "DB_NAME_LOCAL=wt5_local")
-			assert.Contains(t, content, "DB_NAME_TEST=wt5_test")
-			assert.Contains(t, content, "API_HOST_PORT=8085")
-			assert.Contains(t, content, "MOCK_AUTH_HOST_PORT=4005")
-			assert.Contains(t, content, "DLV_HOST_PORT=2350")
-			assert.Contains(t, content, "PPROF_HOST_PORT=6065")
-			assert.Contains(t, content, "COMPOSE_PROJECT_NAME=gobp-shared")
-			assert.Contains(t, content, "SERVE_PROJECT=gobp-wt-5")
-
-			fi, err := os.Stat(path)
-			require.NoError(t, err)
-			assert.Equal(t, os.FileMode(filePerm), fi.Mode().Perm())
-		})
-
-		t.Run("更新は置き換えで行い、開いている読み手には古い内容を見せたままにする", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, _ := newCapturingPool(t, t.TempDir())
-			require.NoError(t, pool.writeSlotFile(5))
-			reader, err := os.Open(pool.slotFilePath())
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = reader.Close() })
-			before, err := os.Stat(pool.slotFilePath())
-			require.NoError(t, err)
-
-			require.NoError(t, pool.writeSlotFile(6))
-
-			opened, err := reader.Stat()
-			require.NoError(t, err)
-			assert.True(t, os.SameFile(before, opened))
-			after, err := os.Stat(pool.slotFilePath())
-			require.NoError(t, err)
-			assert.False(t, os.SameFile(before, after))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("出力先ディレクトリが存在しない場合はエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, _ := newCapturingPool(t, filepath.Join(t.TempDir(), "missing"))
-
-			require.Error(t, pool.writeSlotFile(1))
-		})
-	})
-}
-
-func TestPool_printSlotFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("スロットファイルの内容をそのまま標準出力へ書き出す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			pool, _, out := newCapturingPool(t, root)
-			require.NoError(t, pool.writeSlotFile(1))
-
-			require.NoError(t, pool.printSlotFile())
-
-			b, err := os.ReadFile(filepath.Join(root, ".gobp-db-slot")) //nolint:gosec // テスト内の固定パス
-			require.NoError(t, err)
-			assert.Equal(t, string(b), out.String())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("スロットファイルが無い場合はエラーを返し何も出力しない", func(t *testing.T) {
-			t.Parallel()
-
-			pool, _, out := newCapturingPool(t, t.TempDir())
-
-			require.Error(t, pool.printSlotFile())
-			assert.Empty(t, out.String())
 		})
 	})
 }

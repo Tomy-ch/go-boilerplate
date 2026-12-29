@@ -76,7 +76,7 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestNewHTTPErrorHandler(t *testing.T) {
+func Test_newHTTPErrorHandler(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestNewHTTPErrorHandler(t *testing.T) {
 			z := logging.NewTestLogger(t)
 			obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
 			lf := logging.NewTestLogFieldBuilder(t)
-			handler := NewHTTPErrorHandler(NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), z, lf, obsCfg)
+			handler := newHTTPErrorHandler(NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), z, lf, obsCfg)
 
 			e := echo.New()
 			ctx := context.Background()

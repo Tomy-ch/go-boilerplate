@@ -23,7 +23,7 @@ downtime. Two retry mechanisms are available independently:
 Enabling both simultaneously causes double-retry amplification: a row that exhausts its
 transport retries still stays `pending` and receives the full retry budget again on every
 subsequent poll. This can inflate the `attempts` counter far faster than intended and
-obscure whether a problem is transient or permanent. The design doc calls this constraint D10.
+obscure whether a problem is transient or permanent.
 
 ## Decision
 
@@ -31,7 +31,7 @@ Use **poll-loop retry** as the sole at-least-once mechanism. When `Publish` fail
 does **not** roll back the transaction; `attempts` is incremented and `last_error` is updated.
 Unless the failure is permanent ([ADR-0058](0058-outbox-dead-on-permanent-error.md)), the row
 stays `pending`, and the first poll after its backoff reclaims and retries it. Transport-level
-retry is disabled: `MaxAttempts = 1` in `NewDownstreamProfile` (D10).
+retry is disabled: `MaxAttempts = 1` in `NewDownstreamProfile`.
 
 ## Consequences
 
@@ -67,7 +67,7 @@ claimed). Deferred in favour of the simpler poll-loop approach.
 
 ## Notes
 
-- At-least-once and D10 are described in `docs/design/outbox.md` (§ "Design invariants",
+- At-least-once and the disabled transport retry are described in `docs/design/outbox.md` (§ "Design invariants",
   Glossary entry "retry-by-poll").
 - Transport retry is disabled in `internal/infrastructure/publisher/http_publisher.go`
   (`NewDownstreamProfile`, `MaxAttempts = 1`).

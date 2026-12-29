@@ -15,10 +15,9 @@ import (
 	"go-boilerplate/internal/observability"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	"go-boilerplate/internal/usecase/idempotency"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/labstack/echo/v5"
 )
@@ -97,7 +96,7 @@ func toCampaignResponse(v campaignuc.CampaignView) (gen.CampaignResponse, error)
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: toPrimitivePtr(v.ScopeTargetID),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 		MinPurchaseAmount: v.MinPurchaseAmount,
 		UsableFrom:        v.UsableFrom,
@@ -109,14 +108,4 @@ func toCampaignResponse(v campaignuc.CampaignView) (gen.CampaignResponse, error)
 		IssuedCount:       issuedCount,
 		SuspendedAt:       v.SuspendedAt,
 	}, nil
-}
-
-// toPrimitivePtr は、任意の UUID を OpenAPI 生成型のポインタへ写します。nil はそのまま nil です。
-func toPrimitivePtr(id *uuid.UUID) *openapi_types.UUID {
-	if id == nil {
-		return nil
-	}
-	p := id.ToPrimitive()
-
-	return &p
 }

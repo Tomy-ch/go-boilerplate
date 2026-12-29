@@ -31,62 +31,6 @@ func Test_jobImpl_Name(t *testing.T) {
 	assert.Equal(t, jobName, job.Name())
 }
 
-func Test_parseBatchSize(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("フラグ無しは0(usecase既定値)を返す", func(t *testing.T) {
-			t.Parallel()
-			got, err := parseBatchSize(nil)
-			require.NoError(t, err)
-			assert.Equal(t, int32(0), got)
-		})
-
-		t.Run("--batch-size=N を解釈する", func(t *testing.T) {
-			t.Parallel()
-			got, err := parseBatchSize([]string{"--batch-size=500"})
-			require.NoError(t, err)
-			assert.Equal(t, int32(500), got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("未知のフラグはエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseBatchSize([]string{"--unknown"})
-			require.ErrorIs(t, err, errUnknownFlag)
-		})
-
-		t.Run("重複指定はエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseBatchSize([]string{"--batch-size=1", "--batch-size=2"})
-			require.ErrorIs(t, err, errDuplicateFlag)
-		})
-
-		t.Run("0以下はエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseBatchSize([]string{"--batch-size=0"})
-			require.ErrorIs(t, err, errInvalidBatchSize)
-		})
-
-		t.Run("非数値はエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseBatchSize([]string{"--batch-size=abc"})
-			require.ErrorIs(t, err, errInvalidBatchSize)
-		})
-
-		t.Run("負数はエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseBatchSize([]string{"--batch-size=-1"})
-			require.ErrorIs(t, err, errInvalidBatchSize)
-		})
-	})
-}
-
 func Test_jobImpl_Execute(t *testing.T) {
 	t.Parallel()
 
@@ -143,7 +87,17 @@ func Test_jobImpl_Execute(t *testing.T) {
 			gc := mock_outbox.NewMockGCUsecase(ctrl)
 
 			job := &jobImpl{logging: log, tracer: tf.Controller(), gc: gc}
-			require.Error(t, job.Execute(t.Context(), []string{"--bad"}))
+			require.EqualError(t, job.Execute(t.Context(), []string{"--bad"}), "--bad: unknown flag")
+		})
+
+		t.Run("フラグの重複は掃除せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			gc := mock_outbox.NewMockGCUsecase(ctrl)
+
+			job := &jobImpl{logging: log, tracer: tf.Controller(), gc: gc}
+			err := job.Execute(t.Context(), []string{"--batch-size=1", "--batch-size=2"})
+			require.EqualError(t, err, "--batch-size=: duplicate flag")
 		})
 
 		t.Run("掃除の失敗はエラーを伝播する", func(t *testing.T) {

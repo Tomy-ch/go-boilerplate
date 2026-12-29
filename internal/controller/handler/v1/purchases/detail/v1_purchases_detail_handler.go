@@ -12,11 +12,12 @@ import (
 	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type server struct {
@@ -38,12 +39,6 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 		return nil
 	}
 
-	var targetID *openapi_types.UUID
-	if v.ScopeTargetID != nil {
-		p := v.ScopeTargetID.ToPrimitive()
-		targetID = &p
-	}
-
 	return &gen.AppliedCouponResponse{
 		Id: v.ID.ToPrimitive(),
 		Discount: gen.CouponDiscount{
@@ -52,7 +47,7 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: targetID,
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 	}
 }

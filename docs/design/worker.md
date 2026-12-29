@@ -1,6 +1,6 @@
 # Worker Subsystem Design Reference
 
-This document consolidates the worker scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. For the overview see the README; for the adoption rationale see the worker ADRs ([ADR-0050 (broker-agnostic-worker-scaffold)](../adr/0050-broker-agnostic-worker-scaffold.md) onward).
+This document consolidates the worker scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, invariants, and glossary** into a single reference, derived from a close reading of the implementation. For the overview see the README; for the adoption rationale see the worker ADRs ([ADR-0050 (broker-agnostic-worker-scaffold)](../adr/0050-broker-agnostic-worker-scaffold.md) onward).
 
 ---
 
@@ -39,7 +39,7 @@ stateDiagram-v2
     Stopped --> [*]: Run returns its result (nil / Fatal / unknown)
 
     note right of Running
-      poll loop updates markProgress (basis for C2 readiness)
+      poll loop updates markProgress (basis for readiness)
       an unknown name returns ErrUnknownWorker immediately → Stopped
     end note
     note right of Draining
@@ -49,7 +49,9 @@ stateDiagram-v2
     end note
 ```
 
-### 2.2 circuit breaker (`circuit.go`, B4)
+### 2.2 circuit breaker (`circuit.go`)
+
+This is how intake pauses on continued failure ([B4](#5-worker-invariants)).
 
 ```mermaid
 stateDiagram-v2
@@ -78,7 +80,9 @@ stateDiagram-v2
   - When the error opens the circuit, this wait is skipped and only the cooldown applies.
   - ctx done (stop or Fatal) ends the wait immediately. Progress is marked on every iteration, so the wait alone does not turn readiness stale unless `ProgressStaleAfter` is about 1s or less.
 
-### 2.3 message processing (`run.process` / `run.handleResult`, A1/A2/A5/A6)
+### 2.3 message processing (`run.process` / `run.handleResult`)
+
+This covers when `Ack` is allowed ([A1](#5-worker-invariants)), delayed redelivery ([A2](#5-worker-invariants)), permanent and fatal failures ([A5](#5-worker-invariants)), and panic recovery ([A6](#5-worker-invariants)).
 
 ```mermaid
 stateDiagram-v2
@@ -86,11 +90,11 @@ stateDiagram-v2
     Received --> Returned: engine stopping before Handle starts → Nack (eligible for redelivery at once)
     Received --> AwaitRedelivery: DrainTimeout elapsed first, or the Nack failed
     Received --> Handling: acquire concurrency semaphore → Handle
-    Handling --> Acked: success(nil) → Ack (A1) / circuit.onSuccess
-    Handling --> Nacked: Retryable / recovered panic → NackWithBackoff (A2/A6) / circuit.onFailure
+    Handling --> Acked: success(nil) → Ack / circuit.onSuccess
+    Handling --> Nacked: Retryable / recovered panic in Handle → NackWithBackoff / circuit.onFailure
     Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent without FailureHandler / circuit.onSuccess
-    Handling --> AwaitRedelivery: FailureHandler failure / circuit.onFailure
+    Handling --> AwaitRedelivery: FailureHandler failure or recovered panic / circuit.onFailure
     Handling --> AwaitRedelivery: DrainTimeout elapsed before settling (also between a successful Fail and its Ack)
     Handling --> EngineStop: Fatal → triggerFatal (engine stops, this message not Acked)
     Acked --> [*]
@@ -137,9 +141,9 @@ flowchart TD
         DIC["module/config.go: NewWorkerConfig"]
     end
     subgraph ctrlL["internal/controller/worker  = engine"]
-        ENG["runner.go/run.go: Engine, poll, dispatch, drain, Healthy"]
+        ENG["runner.go/run.go: Engine, Healthy, poll, drain<br/>process.go: dispatch, handle<br/>extend.go: visibility extension<br/>result.go: Ack / Nack / dead-letter"]
         CIR["circuit.go / classify.go / settings.go / dispatch.go / state.go / errors.go"]
-        OBS["metrics.go / telemetry.go (D2/D1/D3)"]
+        OBS["telemetry.go: trace continuation, log fields"]
     end
     subgraph seamL["internal/usecase/boundary/worker  = seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]
@@ -200,7 +204,7 @@ sequenceDiagram
     E->>H: Handle(ctx, m)  // span continued
     alt success(nil)
         E->>C: Ack (= DeleteMessage)
-    else Retryable / panic
+    else Retryable / panic in Handle
         E->>C: NackWithBackoff (= visibility d, redeliver)
     else Permanent with FailureHandler
         E->>F: Fail (= DLQ SendMessage)
@@ -251,11 +255,38 @@ flowchart LR
 > A worked example of all six ships as part of the removable sample set: `internal/controller/worker/withdrawalarchive` consumes the withdrawal event the outbox emits and archives it to object storage. `make setup-remove-sample-api` removes it and leaves `provideWorkers()` empty again.
 <!-- sample-api:end -->
 
-> A wired broker adapter links its SDK into the binary, and `serve` / `worker` / `outbox-relay` share one binary, so linkage cannot be scoped to the role that consumes a queue. Isolation is therefore defined over **coupling**: a concrete broker is named only by its adapter package and the wiring that selects it (E3, [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)).
+> A wired broker adapter links its SDK into the binary, and `serve` / `worker` / `outbox-relay` share one binary, so linkage cannot be scoped to the role that consumes a queue. Isolation is therefore defined over **coupling**: a concrete broker is named only by its adapter package and the wiring that selects it ([E3](#5-worker-invariants), the isolation of a concrete broker; [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)).
 
 ---
 
-## 5. Glossary
+## 5. Worker invariants
+
+What the engine and its boundaries must keep true. This table is the source for each ID. Code comments and other documents refer to an invariant by its ID.
+
+| ID | What must hold | Where |
+| --- | --- | --- |
+| **A1** | `Ack` only after `Handle` succeeds. The one other `Ack` follows a permanent failure that was dead-lettered ([A5](#5-worker-invariants)). | [`result.go`](../../internal/controller/worker/result.go) |
+| **A2** | A retryable failure is returned for redelivery, and the engine asks the broker for a random delay. The upper bound of the requested delay grows with `ReceiveCount`, up to `NackBackoffMax`. | [`result.go`](../../internal/controller/worker/result.go) |
+| **A3** | While a message is held, the engine tries to extend its visibility every `ExtendInterval`. An interval of 0 or less turns this off. When it stops: [2.3](#23-message-processing-runprocess--runhandleresult). | [`extend.go`](../../internal/controller/worker/extend.go) |
+| **A5** | A permanent failure is Acked only after the `FailureHandler` succeeds. Without a `FailureHandler` it is not Acked, and is left to the broker's redrive setting. A fatal failure stops the engine without an `Ack`. | [`result.go`](../../internal/controller/worker/result.go), [`process.go`](../../internal/controller/worker/process.go) |
+| **A6** | A panic in `Handle` or in the `FailureHandler` is recovered, so it does not take down the engine. A panic in `Handle` is treated as a retryable failure. A panic in the `FailureHandler` is treated as a failed dead-letter: the message is not Acked and is left for redelivery. | [`process.go`](../../internal/controller/worker/process.go), [`result.go`](../../internal/controller/worker/result.go) |
+| **A7** | A warning is logged before `Handle` when `ReceiveCount` is `ReceiveCountWarnThreshold` or more. A threshold of 0 or less turns this off. The warning does not dead-letter the message. | [`process.go`](../../internal/controller/worker/process.go) |
+| **B1** | At most `Concurrency` calls to `Handle` run at the same time. | [`process.go`](../../internal/controller/worker/process.go) |
+| **B2** | At most `MaxInFlight` messages are held between receipt and the end of processing. The poll loop asks for no more than the free slots. | [`run.go`](../../internal/controller/worker/run.go) |
+| **B3** | Messages with the same non-empty `PartitionKey` are processed one at a time, in the order received. | [`dispatch.go`](../../internal/controller/worker/dispatch.go) |
+| **B4** | Continued failure pauses intake, and probes decide when it resumes. A failure threshold of 0 or less turns this off. See [2.2](#22-circuit-breaker-circuitgo). | [`circuit.go`](../../internal/controller/worker/circuit.go), [`run.go`](../../internal/controller/worker/run.go) |
+| **C1** | On stop, once the poll loop has ended, the engine waits until every held message is done or `DrainTimeout` has passed. | [`run.go`](../../internal/controller/worker/run.go) |
+| **C2** | Readiness is true only while `Run` is active and less than `ProgressStaleAfter` has passed since `Run` started or the poll loop last made progress, whichever is later. | [`runner.go`](../../internal/controller/worker/runner.go) |
+| **D1** | When `Message.Attributes` carries a valid `traceparent`, its trace is continued. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **D2** | The engine owns its metrics, and none of them depends on a broker. | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
+| **D3** | Logs about the outcome of a message carry the worker name, the message ID and the receive count. The error logs of the `Ack` / `Nack` / `Fail` calls themselves do not carry these three. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **E1** | The engine does not import infrastructure. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
+| **E2** | The engine is green on the in-memory fake alone. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
+| **E3** | Knowledge of a concrete broker is confined to its adapter package and the wiring that selects it. No core `*.go` and no core document names a broker adapter. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
+
+---
+
+## 6. Glossary
 
 | Term | Meaning |
 | --- | --- |
@@ -263,15 +294,15 @@ flowchart LR
 | **port** | The interfaces that make up the seam: `Consumer` / `Handler` / `FailureHandler` / `Worker` / `State`. |
 | **Message** | The broker-agnostic message envelope (`ID`/`Body`/`Attributes`/`ReceiveCount`/`PartitionKey`). |
 | **PartitionKey** | The normalization key that serializes the same key (empty = parallel). The adapter fills it from a broker value (e.g. SQS MessageGroupId). |
-| **ReceiveCount** | Redelivery count. Used for poison detection (A7). |
+| **ReceiveCount** | Redelivery count. Used to warn about a message that keeps being redelivered ([A7](#5-worker-invariants)). |
 | **reserved key (`_receipt_handle`)** | A `_`-prefixed key that isolates broker-specific handle/lease in `Attributes`. The engine passes it through without interpreting it. |
 | **`event_type` attribute** | The `Attributes` key under which an adapter surfaces the event kind, so a `Handler` can decide whether a message is its own before decoding the body. Permanent seam vocabulary, not sample-specific: one queue carrying several kinds is a property of the pull-ack model, not of the bundled example, so it survives `make setup-remove-sample-api` like the rest of the seam. |
 | **engine** | The driving adapter that runs the selected worker via pull-ack (`controller/worker.Engine`). |
 | **poll loop** | The single goroutine that drives `Receive`. It has a two-stage gate (circuit and prefetch). |
 | **dispatch** | Routes received messages to processing units. Empty key = parallel, non-empty = per-key serialized. |
-| **in-flight / prefetch (`MaxInFlight`)** | The cap on received-but-unsettled (pre Ack/Nack) messages. Do not Receive more than can be handled (B2). |
-| **concurrency (`Concurrency`)** | The cap on concurrent `Handle` executions (B1). |
-| **circuit breaker** | The 3-state machine (Closed/Open/HalfOpen) that stops intake on continued downstream failure (B4). |
+| **in-flight / prefetch (`MaxInFlight`)** | The cap on received-but-unsettled (pre Ack/Nack) messages. Do not Receive more than can be handled ([B2](#5-worker-invariants), the in-flight cap). |
+| **concurrency (`Concurrency`)** | The cap on concurrent `Handle` executions ([B1](#5-worker-invariants)). |
+| **circuit breaker** | The 3-state machine (Closed/Open/HalfOpen) that stops intake on continued downstream failure ([B4](#5-worker-invariants)). |
 | **cooldown** | How long it stays Open. Grows per trip via the exponential backoff in `pkg/backoff`. |
 | **Ack / Nack / Extend** | Confirm-and-delete / return for redelivery / extend lease (visibility). Methods of the Consumer port. |
 | **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to an app or broker dead-letter path / stop the engine. |
@@ -281,5 +312,4 @@ flowchart LR
 | **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. The address is bound before the engine starts: if it cannot be bound, the worker fails at startup and does not start receiving. |
 | **Settings** | The engine-core behavior settings (an engine-local struct). Mapped from `config.WorkerConfig` via DI. |
 | **WorkerConfig** | The engine-core settings (broker-agnostic, `WORKER_*` with `default` tags). Broker-specific settings live in the adapter `Config`. |
-| **traceparent / continuation** | W3C trace context. `Extract`ed from `Message.Attributes` to continue the span (D1). |
-| **E1/E2/E3** | engine does not import infra / engine is green on the fake alone / knowledge of a concrete broker is confined to its adapter package and the wiring that selects it — no core `*.go` and no core document names a broker adapter ([ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)). |
+| **traceparent / continuation** | W3C trace context. `Extract`ed from `Message.Attributes` to continue the span ([D1](#5-worker-invariants), trace continuation). |

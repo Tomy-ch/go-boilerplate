@@ -52,7 +52,7 @@ func QueryParamsForLog(c *echo.Context, red redaction.Redactor) map[string][]str
 	if IsSignInPath(c.Request().URL.Path) {
 		return nil
 	}
-	return red.QueryParams(ExtractQueryParams(c))
+	return red.QueryParams(extractQueryParams(c))
 }
 
 // ExtractPathParams は、Echoコンテキストからパスパラメータを抽出します。
@@ -65,8 +65,8 @@ func ExtractPathParams(c *echo.Context) map[string]string {
 	return m
 }
 
-// ExtractQueryParams は、Echoコンテキストからクエリパラメータを抽出します。
-func ExtractQueryParams(c *echo.Context) map[string][]string {
+// extractQueryParams は、Echoコンテキストからクエリパラメータを抽出します。
+func extractQueryParams(c *echo.Context) map[string][]string {
 	// URL.Query() は呼び出し毎に新規 map を返すため、防御的コピーは不要。
 	return c.Request().URL.Query()
 }

@@ -169,15 +169,16 @@ output:
     - coupon.Repository.FindByUserID
     - cart.Repository.FindByOwnerID
     - product.Repository.FindByIDs
-    - cart.CartItem.Evaluate      # 購入できる明細だけを対象にする
+    - cart.CartItem.Evaluate      # 購入できる明細だけを対象にする（Evaluation.BlocksPurchase）
+    - coupon.Coupon.IsRedeemable  # 引き換えられるか（Redeem と同じ判定）
     - coupon.Coupon.DiscountFor   # 値引き額の算出（丸めはここ 1 箇所）
   behavior: |
     認証主体のカートに対して使えるクーポンと、それぞれの値引き額を返す。
-    使用済み・失効済みと、値引きが 0 になるクーポンは並べない。
+    使用済み・失効済み・利用開始前と、値引きが 0 になるクーポンは並べない。
 
-    対象にするのはいま購入できる明細だけ。カートの再評価が issue を立てた明細は購入へ進めないため、
-    値引きの対象にもしない。クーポンを 1 枚も持たない場合はカートを引かずに空を返す。
-    カートを持たない場合も空を返す。
+    対象にするのはいま購入できる明細だけ。カートの再評価で購入を妨げる issue が立った明細は、
+    値引きの対象にもしない。価格が変わっただけの明細は購入できるので、現在の価格で対象に入れる。
+    クーポンを 1 枚も持たない場合はカートを引かずに空を返す。カートを持たない場合も空を返す。
   invariants:
     - 値引き額は購入確定と同じ規則（Coupon.DiscountFor）で決まる
     - ロックを取らないため、返した値は返した瞬間から古くなる

@@ -4,9 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -33,8 +30,6 @@ var (
 	errNoOwner = xerrors.New("the lease record names no owner")
 
 	errLeaseUnreadable = xerrors.New("the lease record does not tell its owner and heartbeat")
-	// errSlotFileBroken は、.gobp-db-slot からスロット番号を読み取れない場合のエラーです。
-	errSlotFileBroken = xerrors.New(".gobp-db-slot carries no readable slot number")
 	// errUnleasedServeRunning は、リースの記録が無いスロットで app コンテナが動いている場合のエラーです。
 	errUnleasedServeRunning = xerrors.New("containers are running for a slot with no lease on record; not stopping them")
 )
@@ -90,8 +85,8 @@ type slotLease struct {
 
 // slotHold は、スロットを取るか手放す間、そのスロットを使う生成とターゲットを始めさせないロックです。
 type slotHold struct {
-	gen *os.File
-	use *os.File
+	gen *heldLock
+	use *heldLock
 }
 
 // NewPool は Pool を生成します。
@@ -306,8 +301,6 @@ func (p *Pool) beat(slot int) error {
 func (p *Pool) logf(format string, a ...any) {
 	_, _ = fmt.Fprintf(p.logw, "[db-slot] "+format+"\n", a...)
 }
-
-func (p *Pool) slotFilePath() string { return filepath.Join(p.cfg.Root, slotFileName) }
 
 // ensureLocalEnv は、deploy 系 env（dev/stg/prd）での実行を拒否します
 // （理由は README.md「Env guard」。APP_ENV 未設定はローカル開発とみなし許可）。
@@ -558,14 +551,6 @@ func (p *Pool) releaseUnrecorded(ctx context.Context, slot int) error {
 	return nil
 }
 
-func (p *Pool) removeSlotFile() error {
-	if err := os.Remove(p.slotFilePath()); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-		return xerrors.Wrap(err, "failed to delete "+slotFileName)
-	}
-
-	return nil
-}
-
 // slotInUse は、リースの状態にかかわらず、スロットが実際に使われているかを返します
 // （稼働と接続の両方を見る理由は README.md「In-use detection」）。
 func (p *Pool) slotInUse(ctx context.Context, slot int) (bool, error) {
@@ -616,52 +601,6 @@ func (p *Pool) ensureSlotDBs(ctx context.Context, slot int) error {
 		}
 	}
 	return nil
-}
-
-// writeSlotFile は、.gobp-db-slot（make が -include で読む KEY=VALUE）を書き出します。
-func (p *Pool) writeSlotFile(slot int) error {
-	content := fmt.Sprintf(
-		"SLOT=%d\nDB_NAME_LOCAL=%s\nDB_NAME_TEST=%s\n"+
-			"API_HOST_PORT=%d\nMOCK_AUTH_HOST_PORT=%d\nDLV_HOST_PORT=%d\nPPROF_HOST_PORT=%d\n"+
-			"COMPOSE_PROJECT_NAME=%s\nSERVE_PROJECT=%s\n",
-		slot, dbLocal(slot), dbTest(slot),
-		p.cfg.APIBasePort+slot, p.cfg.MockAuthBase+slot, p.cfg.DlvBase+slot, p.cfg.PprofBase+slot,
-		p.cfg.SharedProject, serveProject(slot),
-	)
-	if err := replaceFile(p.slotFilePath(), []byte(content)); err != nil {
-		return xerrors.Wrap(err, "failed to write .gobp-db-slot")
-	}
-	return nil
-}
-
-func (p *Pool) printSlotFile() error {
-	b, err := os.ReadFile(p.slotFilePath())
-	if err != nil {
-		return xerrors.Wrap(err, "failed to read .gobp-db-slot")
-	}
-	_, _ = p.out.Write(b)
-	return nil
-}
-
-// recordedSlot は、.gobp-db-slot に記録されたスロット番号を返します（ファイルが無ければ ok=false）。
-// 所有権は確かめません（README.md「Slot file」）。
-func (p *Pool) recordedSlot() (int, bool, error) {
-	values, err := readSlotFile(p.slotFilePath())
-	if err != nil {
-		return 0, false, err
-	}
-	if len(values) == 0 {
-		if _, err := os.Lstat(p.slotFilePath()); xerrors.Is(err, fs.ErrNotExist) {
-			return 0, false, nil
-		}
-	}
-
-	slot, ok := slotNumber(values)
-	if !ok {
-		return 0, false, xerrors.Wrap(errSlotFileBroken, p.slotFilePath())
-	}
-
-	return slot, true, nil
 }
 
 func dbLocal(slot int) string      { return fmt.Sprintf("wt%d_local", slot) }

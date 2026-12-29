@@ -3,6 +3,7 @@ package recovery
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
@@ -59,7 +61,7 @@ func TestMiddleware(t *testing.T) {
 			assert.False(t, recovered)
 		})
 
-		t.Run("パニックがリカバーされ可読スタックがログに残る", func(t *testing.T) {
+		t.Run("パニックがリカバーされ、値を含まない文と可読スタックがログに残る", func(t *testing.T) {
 			t.Parallel()
 
 			cfg := config.MockConfigForTest(t)
@@ -80,9 +82,10 @@ func TestMiddleware(t *testing.T) {
 
 			assert.Equal(t, logging.EventTypePanic, cm[logging.EventTypeKey])
 
-			errStr, ok := cm[logging.InternalErrorKey].(string)
-			require.True(t, ok)
-			assert.Contains(t, errStr, "boom-panic")
+			assert.Equal(t, "panic: *errors.errorString", cm[logging.InternalErrorKey])
+			logged, err := json.Marshal(cm)
+			require.NoError(t, err)
+			assert.NotContains(t, string(logged), "boom-panic")
 
 			// 実ランタイムスタックが行配列で出力されること（Grafana 表示用に []string 化済み）。
 			// zap observer は []any として保持するため、要素ごとに string にアサートする。
@@ -127,7 +130,7 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, 0, observed.FilterMessage("errorhandler.server_error").Len())
 		})
 
-		t.Run("エラーハンドラへはスタックを含まない元のパニックエラーが渡る", func(t *testing.T) {
+		t.Run("エラーハンドラへは、値とスタックを含まず、元のエラーと判定できるエラーが渡る", func(t *testing.T) {
 			t.Parallel()
 
 			cfg := config.MockConfigForTest(t)
@@ -135,7 +138,7 @@ func TestMiddleware(t *testing.T) {
 			lf := logging.NewTestLogFieldBuilder(t)
 			obsLogger, _ := logging.NewObservedTestLogger(t)
 
-			panicked := xerrors.New("boom-panic")
+			panicked := &namedError{text: "boom-panic"}
 
 			e := echo.New()
 			var got error
@@ -147,6 +150,12 @@ func TestMiddleware(t *testing.T) {
 			e.ServeHTTP(httptest.NewRecorder(), req)
 
 			require.ErrorIs(t, got, panicked)
+			var named *namedError
+			require.ErrorAs(t, got, &named)
+			assert.Same(t, panicked, named)
+			assert.Equal(t, "panic: *recovery.namedError", got.Error())
+			assert.Equal(t, "*recovery.namedError", observability.ErrorType(got))
+			assert.NotContains(t, fmt.Sprintf("%+v", got), "boom-panic")
 			var pse *middleware.PanicStackError
 			assert.False(t, xerrors.As(got, &pse), "スタックを抱えたままのエラーは伝播しない")
 		})

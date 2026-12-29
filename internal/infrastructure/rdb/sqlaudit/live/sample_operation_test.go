@@ -386,7 +386,11 @@ func auditPurchaseCreate(t *testing.T) {
 		for i := range details {
 			productID := newID(t)
 			inputs[i] = purchase.DetailInput{ID: newID(t), ProductID: productID, Quantity: 1}
-			locked[i] = purchase.NewLockedProduct(productID, newPrice(t, 800), 10, false)
+			locked[i] = purchase.NewLockedProduct(productID, purchase.LockedProductAttributes{
+				Price:     newPrice(t, 800),
+				Quantity:  10,
+				Published: true,
+			})
 		}
 		p, err := purchase.New(newID(t), uniqueKey(t), newID(t), inputs, locked)
 		require.NoError(t, err)

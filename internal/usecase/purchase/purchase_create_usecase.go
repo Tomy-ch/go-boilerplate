@@ -87,6 +87,10 @@ func (u *usecase) CreatePurchase(ctx context.Context, params CreatePurchaseParam
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
 
+	if cerr := purchase.EnsureDetailCount(len(params.Details)); cerr != nil {
+		return PurchaseView{}, cerr
+	}
+
 	draft, err := newPurchaseDraft(params.Details)
 	if err != nil {
 		return PurchaseView{}, err
@@ -195,8 +199,7 @@ func toPurchaseView(p *purchase.Purchase, applied *coupon.Coupon) PurchaseView {
 // createPurchaseInTx は、購入作成のトランザクション本体です。
 //
 // ロック順序（ユーザー行 → クーポン行 → 商品行、id 昇順）は docs/spec/usecase/purchase.md の
-// § クーポンの適用（CreatePurchase）を参照。書き込み後は Repository 経由で再検証します
-// （internal/usecase/README.md の Verifying infrastructure against the domain）。
+// § クーポンの適用（CreatePurchase）を参照。
 func (u *usecase) createPurchaseInTx(
 	ctx context.Context, params CreatePurchaseParams, draft *purchaseDraft, now time.Time,
 ) (*purchase.Purchase, *coupon.Coupon, error) {
@@ -215,7 +218,12 @@ func (u *usecase) createPurchaseInTx(
 	}
 	locked := make([]purchase.LockedProduct, len(products))
 	for i, p := range products {
-		locked[i] = purchase.NewLockedProduct(p.ID(), p.Price(), p.Quantity(), p.IsDiscontinued())
+		locked[i] = purchase.NewLockedProduct(p.ID(), purchase.LockedProductAttributes{
+			Price:        p.Price(),
+			Quantity:     p.Quantity(),
+			Discontinued: p.IsDiscontinued(),
+			Published:    p.IsPublished(),
+		})
 	}
 
 	entity, nerr := purchase.New(draft.purchaseID, draft.code, params.UserID, draft.inputs, locked)
@@ -226,7 +234,6 @@ func (u *usecase) createPurchaseInTx(
 		return nil, nil, aerr
 	}
 
-	// 充足（在庫超過が無いこと）は直前の purchase.New が locked と突き合わせて検証済み。
 	if serr := u.applyStockDelta(ctx, products, entity.Details(), -1); serr != nil {
 		return nil, nil, serr
 	}

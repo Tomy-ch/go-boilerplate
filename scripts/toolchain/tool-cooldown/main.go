@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/cooldown"
 )
 
 const (
@@ -55,9 +57,8 @@ const (
 	miseTimeout  = 30 * time.Second
 	gitTimeout   = 30 * time.Second
 	fetchWorkers = 4 // GitHub API のレート制限に配慮して go-cooldown より絞る
-	minFenceLen  = 3 // CommonMark のフェンス下限
 	hoursPerDay  = 24
-	summaryPerm  = 0o644
+	summaryPerm  = 0o600
 	outputPerm   = 0o600
 
 	githubAPI   = "https://api.github.com/repos/"
@@ -253,7 +254,7 @@ func run(args []string, client *http.Client, now time.Time) error {
 		}
 	}
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
-		if writeErr := appendOutput(out, len(findings), len(resolved), blocking); writeErr != nil {
+		if writeErr := cooldown.AppendOutput(out, len(findings), len(resolved), blocking); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write GITHUB_OUTPUT")
 		}
 	}
@@ -883,7 +884,7 @@ func goModuleInfo(ctx context.Context, client *http.Client, path, version string
 		//nolint:tagliatelle // module proxy の応答フィールド名
 		Time time.Time `json:"Time"`
 	}
-	url := goProxyBase + escapeModulePath(path) + "/@v/v" + version + ".info"
+	url := goProxyBase + cooldown.EscapeModulePath(path) + "/@v/v" + version + ".info"
 	if err := getJSON(ctx, client, url, &body); err != nil {
 		return time.Time{}, err
 	}
@@ -891,21 +892,6 @@ func goModuleInfo(ctx context.Context, client *http.Client, path, version string
 		return time.Time{}, xerrors.Wrap(errNoPublishTime, url)
 	}
 	return body.Time, nil
-}
-
-// escapeModulePath は module path を proxy のパス表記へ変換する。proxy は大文字を `!` + 小文字で
-// 受けるため、未エスケープのまま問い合わせると 404 になり「存在しないバージョン」に化ける。
-func escapeModulePath(path string) string {
-	var b strings.Builder
-	for _, r := range path {
-		if r >= 'A' && r <= 'Z' {
-			b.WriteByte('!')
-			b.WriteRune(r + ('a' - 'A'))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func npmPackageAt(ctx context.Context, client *http.Client, pkg, version string) (time.Time, error) {
@@ -993,7 +979,7 @@ func validateBypasses(bypasses map[string]bypass, declared []tool, today time.Ti
 	invalid := map[string]struct{}{}
 	var violations []violation
 
-	for _, key := range sortedKeys(bypasses) {
+	for _, key := range slices.Sorted(maps.Keys(bypasses)) {
 		b := bypasses[key]
 		switch {
 		case b.expires.Before(today):
@@ -1019,15 +1005,6 @@ func validateBypasses(bypasses map[string]bypass, declared []tool, today time.Ti
 		}
 	}
 	return violations, invalid
-}
-
-func sortedKeys(m map[string]bypass) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // classify は finding を「バイパス済み」「gate を落とすもの」「報告に留めるもの」へ振り分ける。
@@ -1117,30 +1094,6 @@ func logViolation(file, msg string, github bool) {
 	}
 }
 
-// fenceFor は text を包むのに足りるフェンスを返す。長さは text 中の最長バッククォート連 + 1。
-func fenceFor(text string) string {
-	longest, run := 0, 0
-	for _, r := range text {
-		if r == '`' {
-			run++
-			if run > longest {
-				longest = run
-			}
-			continue
-		}
-		run = 0
-	}
-	return strings.Repeat("`", max(minFenceLen, longest+1))
-}
-
-// fenced は見出しと、フェンスで包んだ本体を書く。値は mise.toml 由来で pull request が中身を
-// 決めるため、見出しだけをテンプレート側に残して値はフェンスへ入れる。
-func fenced(b *strings.Builder, heading string, lines []string) {
-	body := strings.Join(lines, "\n")
-	fence := fenceFor(body)
-	fmt.Fprintf(b, "## %s (%d)\n\n%stext\n%s\n%s\n\n", heading, len(lines), fence, body, fence)
-}
-
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。
 func summary(
 	sub string, findings []finding, unresolved, skipped []tool,
@@ -1158,7 +1111,7 @@ func summary(
 		for _, v := range policyViolations {
 			lines = append(lines, v.msg)
 		}
-		fenced(&b, "宣言側の違反", lines)
+		cooldown.WriteFenced(&b, "宣言側の違反", lines)
 	}
 	if len(blocked) > 0 {
 		lines := make([]string, 0, len(blocked))
@@ -1166,32 +1119,21 @@ func summary(
 			lines = append(lines, fmt.Sprintf("- %s（%s）— 公開 %d 日 / 窓 %d 日（%s）",
 				f.tool.id(), f.tool.backend, f.ageDays, f.window, f.published.Format(time.DateOnly)))
 		}
-		fenced(&b, "cooldown 未達", lines)
+		cooldown.WriteFenced(&b, "cooldown 未達", lines)
 	}
 	if len(reported) > 0 {
 		lines := make([]string, 0, len(reported))
 		for _, f := range reported {
 			lines = append(lines, fmt.Sprintf("- %s（%s）— 公開 %d 日 / 窓 %d 日", f.tool.id(), f.tool.backend, f.ageDays, f.window))
 		}
-		fenced(&b, "参考: 窓内だがブロックしないもの", lines)
+		cooldown.WriteFenced(&b, "参考: 窓内だがブロックしないもの", lines)
 	}
 	if len(unresolved) > 0 {
 		lines := make([]string, 0, len(unresolved))
 		for _, t := range unresolved {
 			lines = append(lines, fmt.Sprintf("- %s（%s）", t.id(), t.backend))
 		}
-		fenced(&b, "公開時刻を取得できなかったもの", lines)
+		cooldown.WriteFenced(&b, "公開時刻を取得できなかったもの", lines)
 	}
 	return b.String()
-}
-
-// appendOutput は後続ステップ用に件数を GITHUB_OUTPUT へ書く。
-func appendOutput(path string, findings, audited, blocking int) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, outputPerm) //nolint:gosec // path は GITHUB_OUTPUT（ランナー提供）
-	if err != nil {
-		return xerrors.Wrap(err, "open GITHUB_OUTPUT")
-	}
-	defer func() { _ = f.Close() }()
-	_, err = fmt.Fprintf(f, "findings=%d\naudited=%d\nblocking=%d\n", findings, audited, blocking)
-	return err
 }

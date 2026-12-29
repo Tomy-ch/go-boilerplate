@@ -268,24 +268,6 @@ func Test_parseGoMod(t *testing.T) {
 	})
 }
 
-func Test_escapePath(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("大文字を ! + 小文字へ変換する", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "github.com/!burnt!sushi/toml", escapePath("github.com/BurntSushi/toml"))
-		})
-
-		t.Run("小文字だけのパスは変えない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "golang.org/x/sys", escapePath("golang.org/x/sys"))
-		})
-	})
-}
-
 func Test_diffAdded(t *testing.T) {
 	t.Parallel()
 
@@ -466,6 +448,29 @@ func Test_validateBypasses(t *testing.T) {
 			assert.Contains(t, invalid, "github.com/x/y@v1.2.3")
 		})
 
+		t.Run("複数の違反はキーの辞書順に並べる", func(t *testing.T) {
+			t.Parallel()
+			violations, _ := validateBypasses(map[string]bypass{
+				"github.com/x/d@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/b@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/e@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/a@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"github.com/x/c@v1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+			}, current, today)
+
+			want := []string{
+				"github.com/x/a@v1.0.0",
+				"github.com/x/b@v1.0.0",
+				"github.com/x/c@v1.0.0",
+				"github.com/x/d@v1.0.0",
+				"github.com/x/e@v1.0.0",
+			}
+			require.Len(t, violations, len(want))
+			for i, key := range want {
+				assert.Contains(t, violations[i], " "+key+" ")
+			}
+		})
+
 		t.Run("go.mod に無いエントリは違反にする", func(t *testing.T) {
 			t.Parallel()
 			violations, _ := validateBypasses(map[string]bypass{
@@ -589,47 +594,6 @@ func Test_summary(t *testing.T) {
 	})
 }
 
-func Test_appendOutput(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("件数を key=value で追記する", func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, appendOutput(path, 2, 111, 1))
-
-			body, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
-			require.NoError(t, err)
-			assert.Equal(t, "findings=2\naudited=111\nblocking=1\n", string(body))
-		})
-
-		// 上書きすると同じジョブの先行ステップが書いた出力を消してしまう。
-		t.Run("既にある内容へ追記する", func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, os.WriteFile(path, []byte("existing=1\n"), 0o600))
-			require.NoError(t, appendOutput(path, 0, 3, 0))
-
-			body, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
-			require.NoError(t, err)
-			assert.Equal(t, "existing=1\nfindings=0\naudited=3\nblocking=0\n", string(body))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("開けないパスはどの出力に失敗したかを含むエラーにする", func(t *testing.T) {
-			t.Parallel()
-			err := appendOutput(filepath.Join(t.TempDir(), "absent-dir", "out"), 1, 1, 1)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "open GITHUB_OUTPUT")
-		})
-	})
-}
-
 func Test_requirement_key(t *testing.T) {
 	t.Parallel()
 
@@ -653,26 +617,6 @@ func Test_requirement_key(t *testing.T) {
 			direct := requirement{module: "github.com/x/y", version: "v1.2.3"}
 			indirect := requirement{module: "github.com/x/y", version: "v1.2.3", indirect: true}
 			assert.Equal(t, direct.key(), indirect.key())
-		})
-	})
-}
-
-func Test_sortedKeys(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		// バイパスの違反報告はこの順で並ぶため、map の反復順が漏れると報告順が実行ごとに変わる。
-		t.Run("キーを辞書順で返す", func(t *testing.T) {
-			t.Parallel()
-			got := sortedKeys(map[string]bypass{"c@v1": {}, "a@v1": {}, "b@v1": {}})
-			assert.Equal(t, []string{"a@v1", "b@v1", "c@v1"}, got)
-		})
-
-		t.Run("空のマップには空を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, sortedKeys(map[string]bypass{}))
 		})
 	})
 }
@@ -701,57 +645,6 @@ func Test_hasBypass(t *testing.T) {
 			t.Parallel()
 			invalid := map[string]struct{}{"github.com/x/y@v1.2.3": {}}
 			assert.False(t, hasBypass(bypasses, invalid, req))
-		})
-	})
-}
-
-func Test_fenceFor(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("バッククォートを含まなければ CommonMark の下限 3 を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "```", fenceFor("普通の理由"))
-		})
-
-		// 値と同じ長さのフェンスを返すと、値の側がフェンスを閉じて Markdown を脱出できる。
-		t.Run("3 連バッククォートを含む値には 4 連を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "````", fenceFor("``` を含む理由"))
-		})
-
-		t.Run("最長の連より 1 つ長い長さを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "``````", fenceFor("a `````"))
-		})
-
-		t.Run("連が途切れれば長さは数え直す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "```", fenceFor("`a`b`c`"))
-		})
-	})
-}
-
-func Test_fenced(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("見出しに件数を添えて本文をフェンスで包む", func(t *testing.T) {
-			t.Parallel()
-			var b strings.Builder
-			fenced(&b, "cooldown 未達", []string{"- a@v1", "- b@v2"})
-			assert.Equal(t, "## cooldown 未達 (2)\n\n```text\n- a@v1\n- b@v2\n```\n\n", b.String())
-		})
-
-		t.Run("本文が閉じられない長さのフェンスを使う", func(t *testing.T) {
-			t.Parallel()
-			var b strings.Builder
-			fenced(&b, "見出し", []string{"``` を含む行"})
-			assert.Contains(t, b.String(), "````text\n``` を含む行\n````")
 		})
 	})
 }

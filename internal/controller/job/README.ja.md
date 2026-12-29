@@ -140,6 +140,8 @@ u.logging.Named(jobName).Info(
 
 単純なジョブは `args` を直接解析して構いません。
 
+受け付けるフラグが `--batch-size=N` だけのジョブは、解析を書き直さず `ParseBatchSize`（`flags.go`）を呼びます。
+
 複雑なジョブでは `flag` または `pflag` の利用を推奨します。
 
 ```mermaid

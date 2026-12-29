@@ -14,6 +14,7 @@ get:
       description: 換算元の通貨コード
       schema:
         type: string
+        maxLength: 3
         example: USD
     - name: quote
       in: query
@@ -21,6 +22,7 @@ get:
       description: 換算先の通貨コード
       schema:
         type: string
+        maxLength: 3
         example: JPY
     - name: original
       in: query

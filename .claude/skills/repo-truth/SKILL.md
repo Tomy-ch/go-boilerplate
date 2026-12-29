@@ -43,12 +43,13 @@ reading harder.
 feels recallable and each is decided in a file that changed since. An answer stated in a confident
 register is acted on; being approximately right is worse than saying you have not checked.
 
-**The second is reading the wrong copy.** The search space here is actively misleading: of roughly
-1,000 tracked `*.md`, over 40% are `*.ja.md` translations that `AGENTS.md` forbids reading, and
+**The second is reading the wrong copy.** The search space here is actively misleading: much of the
+Markdown is `*.ja.md` translations that `AGENTS.md` forbids reading, and
 `docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` / `docs/coverage/**` are
-generated copies that lag their sources. They are *tracked*, so `.gitignore`-aware search does not
-exclude them, and they rank as well as the original. Locating the governing file is therefore a
-separate step from reading it — and it is the step that decides whether the answer is right.
+where generated copies that lag their sources land. Most of them are not ignored, so `.gitignore`-aware
+search does not exclude them once they are generated, and they rank as well as the original. Locating
+the governing file is therefore a separate step from reading it — and it is the step that decides
+whether the answer is right.
 
 That is why this skill's output separates Evidence from Interpretation. The point is not politeness
 about uncertainty; it is that a reader can only overturn a claim whose basis is visible.
@@ -65,8 +66,8 @@ letting this skill infer it:
 | `--depth=full` | Read the owning indexes in full, which is what earns the right to report 未定義 |
 | `--kind=<kind>` | Skip the Step 1 classification; the caller already knows which corpus governs |
 
-`--depth` is the real dial, and it is deliberately the cost of an authoritative absence: reading 110
-ADR entries and a README chain is expensive, and nobody should pay it for a question that only needs
+`--depth` is the real dial, and it is deliberately the cost of an authoritative absence: reading every
+ADR entry and a README chain is expensive, and nobody should pay it for a question that only needs
 a pointer. Escalate to `full` on your own when the answer turns out to hinge on something not
 existing — and say that you did.
 
@@ -119,8 +120,8 @@ Rationale question, and they resolve in different corpora.
 This is the step the skill exists for, and the one that decides whether the answer is trustworthy.
 
 **You cannot conclude anything from a file you never opened, and this corpus is too large to have
-opened it by accident.** 518 canonical Markdown files (after excluding 495 `*.ja.md` mirrors and 144
-generated copies), 110 ADRs, 150 package READMEs, 52 `.mk` files — plus the code. Whatever you read,
+opened it by accident.** The canonical Markdown alone, ADRs and package READMEs included, runs to
+hundreds of files — plus the `.mk` files and the code. Whatever you read,
 most of it stayed unread, so *absence of a hit is not absence of an answer*.
 
 Grep does not rescue this, and `AGENTS.md` says why in as many words: **a document is named for the
@@ -133,10 +134,10 @@ Read the indexes and pick entries by *what concern they own*, not by keyword mat
 
 | Index | Covers |
 | --- | --- |
-| `docs/adr/README.md` | why a decision was made — 110 records |
+| `docs/adr/README.md` | why a decision was made |
 | `docs/design/README.md` | how a subsystem or cross-cutting concern works |
 | `.makefiles/README.md` | every make target, grouped by area |
-| the README chain from the path in question up to its layer root | responsibilities, prohibitions, design intent — 150 of them, but only the chain matters |
+| the README chain from the path in question up to its layer root | responsibilities, prohibitions, design intent — only the chain matters |
 | `docs/spec/glossary.md`, `docs/spec/{domain,usecase}/` | business vocabulary and per-feature behavior |
 
 `.claude/skills/repo-ops/SKILL.md` section 0, *Finding the authoritative source*, is the canonical

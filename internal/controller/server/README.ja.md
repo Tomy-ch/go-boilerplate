@@ -9,7 +9,7 @@ Echo インスタンスと、それを配信する `ServerConfig` のタイム�
 - Echo インスタンスの生成（`NewAppServer`）
 - HTTP サーバーの生成（`NewHTTPServer`）—— Echo を配信し、`ServerConfig` のタイムアウトを適用
 - HTTP リクエストのログ入力の組み立て（`BuildHTTPRequestLogInput`）—— エラー／リカバリのログ経路の共通生成点
-- Echo コンテキストからのパラメータ抽出ユーティリティ（`ExtractPathParams` / `ExtractQueryParams`）、レスポンス取得（`ResponseOf`）、1 リクエスト 1 回の記録の時点（`RecordOnCompletion`）
+- Echo コンテキストからのパラメータ抽出ユーティリティ（`ExtractPathParams`）、レスポンス取得（`ResponseOf`）、1 リクエスト 1 回の記録の時点（`RecordOnCompletion`）
 
 このパッケージでは **ミドルウェアを直接定義しません**。ミドルウェアの適用は `internal/controller/httpstack` と `internal/di/server/extension` が担います。サーバーの起動・停止処理の DI ライフサイクル（`lifecycle.Registrar`）への登録は、本パッケージではなく `internal/di/server/hook` が担います。
 
@@ -19,7 +19,7 @@ Echo インスタンスと、それを配信する `ServerConfig` のタイム�
 
 ### Echo コンテキストのユーティリティ
 
-`BuildHTTPRequestLogInput` / `ExtractPathParams` / `ExtractQueryParams` / `ResponseOf` は実体のコンテキスト（`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`）に対して駆動する —— モックにする対象は無い。
+`BuildHTTPRequestLogInput` / `ExtractPathParams` / `extractQueryParams` / `ResponseOf` は実体のコンテキスト（`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`）に対して駆動する —— モックにする対象は無い。
 
 - **空と非空** — パス値やクエリが無い場合は nil ではなく **非 nil の空マップ**を返すこと（呼び出し側は無条件に range する）。値がある場合は全件抽出され、同名クエリキーは全ての値を保持すること。
 - **フィールドの写像** — `BuildHTTPRequestLogInput` が、指定イベント種別に対しリクエストの各属性を対応するログ入力フィールドへ写すこと。フィールド単位で検証する。`EventAt` は時刻由来のため、リテラル固定ではなくゼロ値でないことを検証する。

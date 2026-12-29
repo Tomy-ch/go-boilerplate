@@ -172,36 +172,78 @@ func TestEvaluation_AvailableQuantity(t *testing.T) {
 	})
 }
 
-func TestEvaluation_hasNoIssue(t *testing.T) {
+func TestEvaluation_BlocksPurchase(t *testing.T) {
 	t.Parallel()
+
+	seen := newEvalPrice(t, "10.00")
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("issue が立っていなければ true を返す", func(t *testing.T) {
+		t.Run("issue が立っていなければ妨げない", func(t *testing.T) {
 			t.Parallel()
 
 			actual := newEvalItem(t, "eval_no_issue", 1, nil).Evaluate(newEvalSnapshot(t, "10.00", 5, true))
 
-			assert.True(t, actual.hasNoIssue())
+			assert.False(t, actual.BlocksPurchase())
 		})
 
-		t.Run("issue が 1 つでも立っていれば false を返す", func(t *testing.T) {
+		t.Run("値上がりだけなら妨げない", func(t *testing.T) {
 			t.Parallel()
 
-			actual := newEvalItem(t, "eval_has_issue", 1, nil).Evaluate(newEvalSnapshot(t, "10.00", 0, true))
+			actual := newEvalItem(t, "eval_block_up", 1, &seen).Evaluate(newEvalSnapshot(t, "12.00", 5, true))
 
-			assert.False(t, actual.hasNoIssue())
+			require.Equal(t, []Issue{IssuePriceIncreased}, actual.Issues())
+			assert.False(t, actual.BlocksPurchase())
+		})
+
+		t.Run("値下がりだけなら妨げない", func(t *testing.T) {
+			t.Parallel()
+
+			actual := newEvalItem(t, "eval_block_down", 1, &seen).Evaluate(newEvalSnapshot(t, "9.00", 5, true))
+
+			require.Equal(t, []Issue{IssuePriceDecreased}, actual.Issues())
+			assert.False(t, actual.BlocksPurchase())
+		})
+
+		t.Run("値上がりと在庫不足が同時に立てば妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			actual := newEvalItem(t, "eval_block_both", 3, &seen).Evaluate(newEvalSnapshot(t, "12.00", 1, true))
+
+			require.Equal(t, []Issue{IssueInsufficientStock, IssuePriceIncreased}, actual.Issues())
+			assert.True(t, actual.BlocksPurchase())
+		})
+
+		t.Run("値下がりと在庫不足が同時に立てば妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			actual := newEvalItem(t, "eval_block_both_down", 3, &seen).Evaluate(newEvalSnapshot(t, "9.00", 1, true))
+
+			require.Equal(t, []Issue{IssueInsufficientStock, IssuePriceDecreased}, actual.Issues())
+			assert.True(t, actual.BlocksPurchase())
+		})
+
+		t.Run("商品を引けなければ妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, newEvalItem(t, "eval_block_missing", 1, nil).Evaluate(nil).BlocksPurchase())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("突き合わせていないゼロ値は false を返す", func(t *testing.T) {
+		t.Run("突き合わせていないゼロ値は妨げる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, Evaluation{}.hasNoIssue())
+			assert.True(t, Evaluation{}.BlocksPurchase())
+		})
+
+		t.Run("価格の変化と一緒に知らない issue が立てば妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Evaluation{issues: []Issue{IssuePriceIncreased, "unknown"}}.BlocksPurchase())
 		})
 	})
 }
@@ -327,6 +369,41 @@ func TestCartItem_Evaluate(t *testing.T) {
 			actual := newEvalItem(t, "ev_first", 1, nil).Evaluate(newEvalSnapshot(t, "999.00", 5, true))
 
 			assert.Empty(t, actual.Issues())
+		})
+	})
+}
+
+func TestIssue_blocksPurchase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("価格の変化は妨げない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, IssuePriceIncreased.blocksPurchase())
+			assert.False(t, IssuePriceDecreased.blocksPurchase())
+		})
+
+		t.Run("商品の不在と公開状態と在庫の issue は妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, IssueNotFound.blocksPurchase())
+			assert.True(t, IssueUnpublished.blocksPurchase())
+			assert.True(t, IssueDiscontinued.blocksPurchase())
+			assert.True(t, IssueOutOfStock.blocksPurchase())
+			assert.True(t, IssueInsufficientStock.blocksPurchase())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない issue は妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Issue("unknown").blocksPurchase())
 		})
 	})
 }

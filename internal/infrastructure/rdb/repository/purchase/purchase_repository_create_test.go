@@ -80,7 +80,11 @@ func newPurchaseToCreate(t *testing.T, code string, productID uuid.UUID, stock i
 		code,
 		mustParse(t, seedUserID),
 		[]domainpurchase.DetailInput{{ID: detailID, ProductID: productID, Quantity: 2}},
-		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, price, stock, false)},
+		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{
+			Price:     price,
+			Quantity:  stock,
+			Published: true,
+		})},
 	)
 	require.NoError(t, err)
 
@@ -108,7 +112,11 @@ func newPurchaseWithManyDetails(ctx context.Context, t *testing.T, db driver.Dat
 		price, err := money.NewPrice(decimaltestkit.MustParse(t, fmt.Sprintf("%d.25", i+1)))
 		require.NoError(t, err)
 		inputs[i] = domainpurchase.DetailInput{ID: detailID, ProductID: productID, Quantity: i%9 + 1}
-		locked[i] = domainpurchase.NewLockedProduct(productID, price, 9, false)
+		locked[i] = domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{
+			Price:     price,
+			Quantity:  9,
+			Published: true,
+		})
 	}
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "purchase_test.insert_products")).

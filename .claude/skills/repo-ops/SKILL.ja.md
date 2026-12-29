@@ -69,7 +69,7 @@
 
 ## 0. 正本の見つけ方
 
-このツリーの Markdown の大半は、読んではいけない日本語ミラーか、コードに遅れて追随する生成物のどちらかである。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。追跡されている `*.md` はおよそ 1,000 件あり、その **4 割超が `*.ja.md` 対訳**、**72 件が README を写した生成物 `docs/portal/guides/**`**。さらに `docs/godoc/**` が約 1,800 件、`docs/db-schema/**` が約 400 件ある。
+このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。
 
 ### 正本の所在
 
@@ -98,7 +98,7 @@ rg "<pattern>" \
   -g '!docs/godoc/**' -g '!docs/db-schema/**' -g '!docs/openapi/**' -g '!docs/coverage/**'
 ```
 
-典型的な効果: ヒット数は半分以下に減る（例: `gen-query`、`NormalizeError`）。`rg` は `.gitignore` を尊重するため `vendor/` と `node_modules/` は既に除外されるが、生成された `docs/` 配下は*追跡されている*ので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。
+`rg` は `.gitignore` を尊重するため `vendor/` と `node_modules/` は既に除外されるが、生成された `docs/` 配下は無視の対象ではなく、手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。
 
 ### 情報源が食い違うとき
 
@@ -152,8 +152,8 @@ git add database/gen internal/infrastructure/rdb/sqlc/gen
 対処: コンテナ経由で所有権を返す（ホストの `sudo` より優先）:
 
 ```bash
-docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
-docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
 ```
 
 罠: root 所有を掃除するための `git restore docs/portal` は、`docs/portal` 配下に**手で入れた編集も巻き戻す**。chown 後に別コミットで再適用すること。

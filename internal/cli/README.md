@@ -79,9 +79,12 @@ pushed out to `cmd/`. The package boundary equals the test boundary.
   its own README — see [`dbslot/`](dbslot/README.md).
 - **The thin `cmd/` shells are excluded** from the coverage gate (`gen|cmd|mock|apperror|scripts`).
   Their runtime correctness is covered by CI boot checks: `entrypoint-boot-check` (serve → `/ready`,
-  job dispatch, worker dispatch, relay start and drain), `migration-check` (up/down round-trip),
-  `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres service. DB access behaviour is covered by
-  repository tests against a real Postgres (`internal/infrastructure/rdb/testkit`).
+  job dispatch, worker dispatch, relay start and drain) and `gen-db-artifacts-check` (codegen
+  dogfooding; applies every migration, then rolls back and reapplies the ones a pull request adds,
+  at least the newest one) run against a real Postgres service. The other `gen-*-artifacts-check` workflows (codegen
+  dogfooding) and `migration-check` (duplicate and missing version numbers) use no database. DB access
+  behaviour is covered by repository tests against a real Postgres
+  (`internal/infrastructure/rdb/testkit`).
 
 ### When adding a command
 

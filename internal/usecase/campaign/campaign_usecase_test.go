@@ -416,6 +416,21 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			require.ErrorIs(t, err, coupon.ErrInvalidDiscountKind)
 		})
 
+		t.Run("定額の値引きが0.01未満の場合、受け取りを待たずに定義時点で弾く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			params.DiscountKind = "flat"
+			params.DiscountValue = newDecimal(t, "0.009")
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, coupon.ErrInvalidDiscountValue)
+		})
+
 		t.Run("配るクーポンの有効期限が配布期間の終了より前の場合、永続化しない", func(t *testing.T) {
 			t.Parallel()
 
@@ -658,6 +673,23 @@ func Test_usecase_ListCampaigns(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, got.Campaigns, 1)
 			assert.Equal(t, 7, got.Total)
+		})
+
+		t.Run("一覧が空でも総件数があれば、補正もエラーもせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.campaignRepo.EXPECT().
+				FindList(gomock.Any(), gomock.Any()).
+				Return(domaincampaign.Campaigns{}, nil)
+			deps.campaignRepo.EXPECT().CountAll(gomock.Any()).Return(1, nil)
+
+			got, err := u.ListCampaigns(t.Context(), &auth.Authn{}, newPage(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Campaigns)
+			assert.Equal(t, 1, got.Total)
 		})
 
 		t.Run("1件も無い場合は空の一覧と0件を返す", func(t *testing.T) {

@@ -19,8 +19,8 @@ const (
 	// attachOverlayFile は、app 層の override です。db-slot env が撒く値の 2 つの消費者のうち compose 側。
 	attachOverlayFile = "docker-compose.attach.yaml"
 
-	// resolverSourceFile は、db-slot env が撒く値を組み立てる RenderEnv の定義元です。
-	resolverSourceFile = "internal/cli/dbslot/resolve.go"
+	// renderSourceFile は、db-slot env が撒く値を組み立てる RenderEnv の定義元です。
+	renderSourceFile = "internal/cli/dbslot/render.go"
 
 	// renderEnvFuncDecl は、RenderEnv の本体を走査する範囲の開始行です。
 	renderEnvFuncDecl = "func RenderEnv("
@@ -95,7 +95,7 @@ func TestAttachOverlayRequiresResolvedEnv(t *testing.T) {
 
 	root := moduleRoot(t)
 
-	produced := renderEnvKeys(readRepoFile(t, root, resolverSourceFile))
+	produced := renderEnvKeys(readRepoFile(t, root, renderSourceFile))
 	require.NotEmpty(t, produced, "db-slot env が値を 1 つも出していない")
 
 	declared, err := overlayEnv(readRepoFile(t, root, attachOverlayFile))

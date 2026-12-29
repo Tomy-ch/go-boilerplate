@@ -21,8 +21,9 @@ isolation.
 
 The coverage gate ([ADR-0090](0090-coverage-hard-gate.md), 90%+ branch coverage) must apply to command logic, but `cmd/` shell files
 that import Cobra, `internal/di`, and OS signals cannot be unit-tested cheaply; their runtime
-correctness is instead verified by CI boot checks (`entrypoint-boot-check`, `migration-check`,
-and `gen-*-artifacts-check`) against a real Postgres service.
+correctness is instead verified by CI checks that run the commands: `entrypoint-boot-check` and
+`gen-db-artifacts-check` against a real Postgres service, and the other `gen-*-artifacts-check`
+workflows without a database.
 
 ## Decision
 

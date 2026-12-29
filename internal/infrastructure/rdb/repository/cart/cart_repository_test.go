@@ -202,7 +202,7 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, ferr)
 				assert.Equal(t, ownerID, *got.OwnerID())
 				assert.Nil(t, got.SessionToken())
-				assert.True(t, got.IsEmpty())
+				assert.Empty(t, got.Items())
 			})
 		})
 
@@ -1158,7 +1158,7 @@ func Test_repository_Update(t *testing.T) {
 
 				got, err := repo.FindBySessionToken(ctx, *c.SessionToken())
 				require.NoError(t, err)
-				assert.True(t, got.IsEmpty())
+				assert.Empty(t, got.Items())
 			})
 		})
 
@@ -1829,7 +1829,7 @@ func Test_repository_reconstruct(t *testing.T) {
 				require.NoError(t, eerr)
 
 				require.Len(t, gotWithItems.Items(), 1)
-				assert.True(t, gotEmpty.IsEmpty())
+				assert.Empty(t, gotEmpty.Items())
 				assert.Equal(t, gotWithItems.ExpiresAt().UTC(), gotEmpty.ExpiresAt().UTC())
 				assert.Nil(t, gotWithItems.OwnerID())
 				assert.NotNil(t, gotWithItems.SessionToken())

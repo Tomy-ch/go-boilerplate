@@ -235,17 +235,19 @@ func levelsOf(row query.PurchaseItemSummaryReadModel, groupBy []GroupKind) []gro
 // accumulate は、1 行の金額を levels がたどる各階層のノードへ加算し、更新後のマップを返します。
 // どの階層のノードもその配下の総和を持つため、内訳の合計は常に親と一致します。
 func accumulate(groups map[string]GroupNodeView, levels []groupLevel, amount decimal.Decimal) map[string]GroupNodeView {
-	if len(levels) == 0 {
-		return groups
-	}
-	if groups == nil {
+	if groups == nil && len(levels) > 0 {
 		groups = make(map[string]GroupNodeView, 1)
 	}
-	level := levels[0]
-	node := groups[level.key]
-	node.Name = level.name
-	node.ItemsTotal = node.ItemsTotal.Add(amount)
-	node.Groups = accumulate(node.Groups, levels[1:], amount)
-	groups[level.key] = node
+	siblings := groups
+	for i, level := range levels {
+		node := siblings[level.key]
+		node.Name = level.name
+		node.ItemsTotal = node.ItemsTotal.Add(amount)
+		if node.Groups == nil && i < len(levels)-1 {
+			node.Groups = make(map[string]GroupNodeView, 1)
+		}
+		siblings[level.key] = node
+		siblings = node.Groups
+	}
 	return groups
 }

@@ -75,7 +75,7 @@ func Test_usecase_RemoveItem(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			require.NotNil(t, saved)
+			require.Same(t, locked, saved)
 			items := saved.Items()
 			require.Len(t, items, 1)
 			assert.Equal(t, otherProduct, items[0].ProductID())
@@ -211,21 +211,39 @@ func Test_usecase_RemoveItem(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("処理はトランザクションの内側で行う", func(t *testing.T) {
+		t.Run("解決とロックと保存を順にトランザクションの内側で行う", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).
+			resolved := newOwnerCart(t, userID, now.Add(time.Hour))
+			locked := newOwnerCart(t, userID, now.Add(time.Hour), newTestCartItem(t, "remove_tx", productID, 1, nil))
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			gomock.InOrder(
+				cartRepo.EXPECT().FindByOwnerID(inMarkedTx(), userID).Return(resolved, nil),
+				cartRepo.EXPECT().LockByID(inMarkedTx(), resolved.ID()).Return(locked, nil),
+				cartRepo.EXPECT().Update(inMarkedTx(), gomock.Any()).Return(nil),
+			)
+
+			u := newRemoveItemUsecase(t, newMarkingTx(t), cartRepo, now)
+
+			err := u.RemoveItem(context.Background(), RemoveItemParams{
+				Subject:   Subject{UserID: &userID},
+				ProductID: productID,
+			})
+
+			require.NoError(t, err)
+		})
+
+		t.Run("解決とロックの間にカートが消えていても保存せず成功する", func(t *testing.T) {
+			t.Parallel()
+
+			found := newOwnerCart(t, userID, now.Add(time.Hour))
+
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(found, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), found.ID()).
 				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
 
-			// 素通しではなく回数を固定する。tx を経由しない実装への退行はここでしか捕まらない。
-			txm := mock_tx.NewMockManager(ctrl)
-			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
-			).Times(1)
-
-			u := newRemoveItemUsecase(t, txm, cartRepo, now)
+			u := newRemoveItemUsecase(t, newPassthroughTx(t), cartRepo, now)
 
 			err := u.RemoveItem(context.Background(), RemoveItemParams{
 				Subject:   Subject{UserID: &userID},
@@ -254,26 +272,6 @@ func Test_usecase_RemoveItem(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, expected)
-		})
-
-		t.Run("解決とロックの間にカートが消えていても保存せず成功する", func(t *testing.T) {
-			t.Parallel()
-
-			found := newOwnerCart(t, userID, now.Add(time.Hour))
-
-			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(found, nil)
-			cartRepo.EXPECT().LockByID(gomock.Any(), found.ID()).
-				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
-
-			u := newRemoveItemUsecase(t, newPassthroughTx(t), cartRepo, now)
-
-			err := u.RemoveItem(context.Background(), RemoveItemParams{
-				Subject:   Subject{UserID: &userID},
-				ProductID: productID,
-			})
-
-			require.NoError(t, err)
 		})
 
 		t.Run("ロックに失敗した場合は保存しない", func(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 
 const (
 	ssotFile = ".github/egress.toml"
-	filePerm = 0o644
+	filePerm = 0o600
 	// policyAudit は許可リストを持たない唯一の egress-policy。
 	policyAudit = "audit"
 	policyBlock = "block"
@@ -212,7 +212,8 @@ func parseSSOT(data string) (*ssot, error) {
 			return nil, xerrors.Wrap(err, fmt.Sprintf("%d 行目", i+1))
 		}
 	}
-	return s, s.validate()
+	err := s.validate()
+	return s, err
 }
 
 // enterSection は見出しのセクションを登録し、続く代入の宛先を返す。

@@ -146,10 +146,10 @@ When Phase 4 completes, the Phase-5+ preconditions hold and the flow continues i
 
 ### Phase 5. Verify Specs (auto-chain)
 
-Invoke the `verify-spec` skill with the two package paths collected in Phase 0. If `verify-spec` reports `violations > 0`, abort the chain:
+Invoke `verify-spec` with `domainPkg` and `usecasePkg` from Phase 0. Continue only when it reports both requested specs validated and `violations = 0`. Abort on a missing spec, an incomplete validation, or a reported violation:
 
 ```text
-scaffold can not safely proceed: verify-spec で <N> 件の違反が検出されました。
+scaffold-endpoint を中断しました。verify-spec の未検証項目または違反を確認してください。
 spec を修正してから再度 /scaffold-endpoint を実行してください。
 ```
 

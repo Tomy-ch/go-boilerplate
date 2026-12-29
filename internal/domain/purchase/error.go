@@ -9,11 +9,13 @@ var (
 	errInvalid = xerrors.Wrap(apperror.ErrValidation, "invalid purchase")
 	// ErrEmptyDetails は、明細が空の場合のエラーです（422）。
 	ErrEmptyDetails = xerrors.Wrap(errInvalid, "details must not be empty")
+	// ErrTooManyDetails は、明細の数が上限を超える場合のエラーです（422）。
+	ErrTooManyDetails = xerrors.Wrap(errInvalid, "too many details")
 	// ErrDuplicateProductID は、明細に同一 productID が重複した場合のエラーです（422）。
 	ErrDuplicateProductID = xerrors.Wrap(errInvalid, "duplicate product id in details")
 	// ErrInvalidQuantity は、購入数量が最小値未満の場合のエラーです（422）。
 	ErrInvalidQuantity = xerrors.Wrap(errInvalid, "quantity must be positive")
-	// ErrProductNotFound は、明細の productID に対応する（ロック済みの）商品が存在しない場合のエラーです（422）。
+	// ErrProductNotFound は、明細の productID に対応する（ロック済みの）商品が存在しないか、廃番ではなく非公開の場合のエラーです（422）。
 	ErrProductNotFound = xerrors.Wrap(errInvalid, "product not found for detail")
 	// ErrInvalidID は、購入 ID の検証に失敗した場合のエラーです。
 	ErrInvalidID = xerrors.Wrap(errInvalid, "id failed")

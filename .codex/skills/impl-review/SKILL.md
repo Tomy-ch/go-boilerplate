@@ -1,7 +1,7 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial code review of the current change, with difficulty-based independent finders and separate finding verifiers, plus a runtime (curl + o11y) stage that mocked tests cannot cover. Lenses: correctness, security, architecture, runtime-gap, DDD modeling, and type design. Scope (changed files / branch-vs-base diff / specific paths) is confirmed at the start; source remains read-only, and surviving findings are posted to the branch's PR as inline review comments (`--no-comment` to skip). Step 0 also asks — default yes — whether to delegate the test viewpoint to `test-review`, which suppresses this skill's own `test-gap` lens so the two never double-report. Use before commit / PR or when asked to review the implementation. Do not use it for source comments, which `settle-comments` owns as the unconditional final implementation step.
+  Local adversarial code review of the current change, with difficulty-based independent finders and separate finding verifiers, plus a runtime (curl + o11y) stage that mocked tests cannot cover. Lenses: correctness, security, architecture, runtime-gap, DDD modeling, and type design. Scope (changed files / branch-vs-base diff / specific paths) is confirmed at the start; source remains read-only, and surviving findings are posted to the branch's PR as inline review comments (`--no-comment` to skip). Use before commit / PR or when asked to review the implementation. Test quality belongs to the separately invoked `test-review`. Do not use it for source comments, which `settle-comments` owns as the unconditional final implementation step.
 ---
 
 # Impl Review
@@ -55,7 +55,6 @@ called it "high". The tiers in the Step 2 table are that ranking:
 | 1 | `architecture`, `ddd-modeling` | what the code should *be* |
 | 2 | `security`, `correctness` | whether what it is, works |
 | 3 | `runtime-gap`, type design | whether it holds up in the real system and in its types |
-| 4 | `test-gap` | whether it is pinned down |
 
 **A change at a higher tier propagates downward; a lower tier does not, as a rule, act on a higher
 one.** Rewriting an aggregate boundary invalidates the tests written against it. Four consequences follow, and
@@ -73,7 +72,7 @@ each of them is a rule, not a suggestion:
    is strong evidence — say so.
 
 **The exception is criticality, and it is yours to notice, not to resolve.** A lower-tier finding
-can be the more urgent one — an exploitable hole surfaced by the `test-gap` lens does not wait for an
+can be the more urgent one — an urgent security finding does not wait for an
 architecture debate. When a lower-tier finding looks critical enough to outrank the tier above it,
 **do not silently reorder: present both and ask the user.** The ranking exists so that ordinary
 disagreements resolve without a human; a finding that breaks the ranking is exactly the case a human
@@ -107,26 +106,6 @@ may pass the difficulty, signal, and resolved profiles; in that case do not ask 
 If the user specifies a different difficulty, record the override. Do not infer review
 difficulty from finding severity after the review.
 
-### Test-viewpoint delegation
-
-In the same `ask the user explicitly` call (a second question), ask whether to delegate the test
-viewpoint to `/test-review`. Ask it **unconditionally** — the file-set predicate that decides
-whether the delegation actually has anything to audit is resolved in Step 1, which runs after
-the scope this question is asked alongside:
-
-```text
-質問: テスト観点を /test-review へ委譲しますか？（既定: 委譲する）
-選択肢:
-  - 委譲する（/test-review を Step 5 で実行。test-gap lens は停止）  ← 既定
-  - 委譲しない（test-gap lens のみ。変更シンボルの高シグナル・サブセット）
-```
-
-The default is *delegate*: the `test-gap` lens is by its own definition a subset that defers to
-`/test-review`, so leaving the delegation off by default means the deferral never happens and
-the gap is only visible to whoever remembers to run the other skill. Declining is a real choice
-— the full audit roughly doubles the review's cost — which is why it stays a question rather
-than becoming unconditional. Whichever way it goes, Step 6 records it on the `テスト観点:` line.
-
 ### Flags
 
 - `--no-comment` — suppress the PR-posting step; produce the local report only. **Default is opt-out**: when an open PR exists for the current branch, surviving findings are posted as inline review comments unless this flag is given.
@@ -144,14 +123,6 @@ it to separate time spent reviewing from time spent implementing:
 - Detect which layers/areas are touched (`internal/controller/**`, `usecase`, `domain`, `infrastructure`, `pkg`, `openapi/**`, `database/**`).
 - Note whether any **endpoint** is touched (controller handler or `openapi/**`) — this decides whether Step 4 runs.
 - Note whether any **shared** OpenAPI component is edited (a `components/*` referenced by more than one operation) — this widens Step 4 to every consumer.
-- Note whether any **non-generated production `.go`** under `internal/**` / `pkg/**` is touched (exclude `*_test.go`, `*.gen.go`, `*.sql.go`, `*_mock.go`) — this gives the code-origin test analysis its changed-symbol list.
-- Note whether any **`*_test.go`** is touched. Together with the previous bullet this resolves the **test-viewpoint predicate**: `production .go touched OR *_test.go touched`. A test-only change satisfies it through the second disjunct alone, which is the case `test-gap` cannot see (it reads production source) and the one `/test-review` exists for.
-  - Predicate true **and** the user chose to delegate in Step 0 → Step 5 runs and the `test-gap` lens does **not**.
-  - Predicate true **and** the user declined **and** production `.go` was touched → `test-gap` runs as the subset, Step 5 does not.
-  - Predicate true **and** the user declined **and** only `*_test.go` was touched → neither runs. `test-gap` reads changed production source, so on a test-only diff it has no symbol to enumerate; spawning it would return an empty result that reads as a clean audit. This is the one state where declining leaves the test viewpoint entirely unexamined — say so on the `テスト観点:` line rather than letting an empty lens stand in for it.
-  - Predicate false → neither runs; there is no test viewpoint to audit.
-
-  Record which of the four applies — Step 6 reports it on the `テスト観点:` line (the last two both map to `未実施`, with the reason distinguishing them).
 
 ## Step 2 — Fan-out Finders (independent contexts)
 
@@ -171,14 +142,9 @@ actual model and effort through the delegation controls, and record them in the 
 | `correctness` | 2 | adversarial-reviewer | always |
 | `security` | 2 | adversarial-reviewer | always (especially when a handler / auth / DTO / `openapi/**` is touched) |
 | `runtime-gap` | 3 | adversarial-reviewer | when a controller / DI / `openapi/**` / `database/**` is touched |
-| `test-gap` | 4 | adversarial-reviewer | when the diff touches non-generated production `.go` under `internal/**` / `pkg/**` **and** the Step 0 test-viewpoint delegation was declined — suppressed while Step 5 runs |
 | type design | 3 | **type-design-reviewer** | when the diff touches domain types (`internal/domain/**/*.go`) |
 
 Each `adversarial-reviewer` prompt MUST include: the lens name + its definition, the base ref + changed-file list + the diff, and pointers to `AGENTS.md` / the relevant `README.md` / OpenAPI spec / migrations.
-
-**`test-gap` lens definition** (this lens is *code-origin* — it reads the changed production source, not the test files): for each production symbol added or changed in the diff, enumerate its logical branches / error sentinels / boundary conditions / zero-value defenses, then check the paired `*_test.go` reaches each and *distinctly* asserts it (specific sentinel via `require.ErrorIs`, the distinguishing value/state — not just `require.Error` / `NoError`). Report two shapes: a production symbol changed in the diff with **no test at all**, and a reachable branch of a changed symbol left **untested or vacuously asserted**. This is a **high-signal subset** — impl-review flags the reachable gaps a test-file-first read misses on the *changed* code; it does NOT do exhaustive per-symbol enumeration across the package. The full two-axis matrix (Lens 4 branch×meaning + Lens 5 symbol completeness) over all subjects belongs to `/test-review`, and Step 5 is where this skill actually hands it over. Findings are read-only suggestions (never auto-fixed) and anchor to the subject line in the diff, so they post inline like the other code lenses.
-
-**Single owner.** This lens and `/test-review` audit overlapping ground, so exactly one of them runs. When Step 5 delegates, do **not** spawn `test-gap`: `/test-review` Lens 5 owns "the symbol has no test at all" and Lens 4 owns branch × meaning, and adding this lens on top would report the same gap twice under two severity vocabularies. `test-gap` is what remains when the user declines the delegation — the subset that still catches the worst gaps on changed code at a fraction of the cost, not a redundant second opinion.
 
 ## Step 3 — Adversarial Verify
 
@@ -209,39 +175,7 @@ trace retrieval, app diagnostics, and shutdown. Use the endpoint-specific reques
 
 Fold any runtime-confirmed defect into the report as CONFIRMED with the curl/o11y evidence.
 
-## Step 5 — Delegate the Test Viewpoint to `/test-review`
-
-Run this when the Step 1 test-viewpoint predicate is true **and** the user chose to delegate in
-Step 0. Skip it otherwise and let the `test-gap` lens (or nothing) stand — either way Step 6 says
-which happened.
-
-Invoke the `test-review` skill via the Skill tool with:
-
-- `scope`: the resolved file list — **both** the changed non-generated production `.go` and the
-  changed `*_test.go`. Passing production files whose paired test does not exist is the point, not
-  an error: that pair is Lens 5's finding.
-- `base_ref`: the base resolved in Step 1, when the scope is a branch-vs-base diff.
-- `review_difficulty`, `difficulty_signal`, `finder_profiles`, and `verifier_profile`:
-  the same resolved review allocation, so the test viewpoint uses equivalent finders
-  and a separate Sol-medium verifier.
-- `skip_verifier`: `false`. This skill verifies every finding before reporting it; buying speed by
-  dropping the verify stage would let unverified findings into a report whose other half is
-  verified, which is worse than not running the audit.
-
-The chain is **sequential and inline** — the orchestrator loads `test-review` and executes its
-steps in this session, the same shape every other chain in this repo uses. `/test-review` is
-read-only, and the delegated run raises no question of its own (the `scope` payload skips its First
-Step). It runs
-after Step 3 / Step 4 rather than alongside Step 2's fan-out: merging the two fan-outs would mean
-hoisting `/test-review`'s own context-reading step into this skill's, which duplicates a procedure
-that already has an owner.
-
-Keep the returned report's structure and severities as they are (修正必須 / 補完推奨 / 再考 /
-追加検討, plus criticality). Step 6 embeds it as a section — do not remap it onto CONFIRMED /
-PLAUSIBLE × 重大度, which would collapse "the convention is violated" and "this branch is
-unverified" into one axis.
-
-## Step 6 — Synthesize Report (Japanese)
+## Step 5 — Synthesize Report (Japanese)
 
 Produce one Japanese report:
 
@@ -253,7 +187,6 @@ Produce one Japanese report:
 finder: <実際のモデルと effort、high の両系統の実施状況>
 verifier: <実際のモデルと effort>
 ランタイム検証: 実施（curl/o11y）/ 対象外（エンドポイント変更なし）
-テスト観点: <下記 3 状態のいずれか>
 
 ### CONFIRMED（要対応）
 - [重大度] タイトル — path:行
@@ -263,33 +196,16 @@ verifier: <実際のモデルと effort>
 ### PLAUSIBLE（要確認・判断保留）
 - ...
 
-### テスト観点（/test-review 委譲結果）
-- <委譲したときのみ。/test-review の Step 4 レポートをそのまま埋め込む>
-
 ### 補足
 - REFUTED: <n> 件（finder が挙げたが verifier が否定）
 - ランタイム検証でカバーした経路 / スキップした経路
 ```
 
-The `lens:` line lists only the lenses that actually ran — when Step 5 delegated, `test-gap` is absent from it (it was suppressed) and `/test-review 委譲` takes its place.
+Order the findings by tier, then severity within each tier. Present CONFIRMED before PLAUSIBLE, mark findings waiting for a higher-tier decision as `保留`, and state the runtime coverage.
 
-The **`テスト観点:` line is mandatory** and takes exactly one of three values:
+## Step 6 — Post Findings as Inline PR Comments (default; opt out with `--no-comment`)
 
-- `委譲実施（/test-review Lens 1-5 / CONFIRMED <n>・PLAUSIBLE <m>）`
-- `test-gap レンズのみ（変更シンボルの高シグナル・サブセット。全シンボル網羅は未実施）`
-- `未実施（テスト関連の変更なし / テストのみの変更で委譲を辞退したため test-gap にも対象が無い）`
-
-It exists for the same reason the runtime line does: without it, a `lens:` list containing `test-gap` reads as "the tests were audited" when only a subset of the changed symbols was looked at, and a run with no test analysis at all leaves no trace. State the weaker case plainly rather than letting the omission pass for coverage.
-
-Order by **tier first, then severity within the tier**, CONFIRMED before PLAUSIBLE (Precedence rule 1). Mark every finding that is waiting on a higher-tier decision as `保留` and name what it waits on (rule 2). Always state what runtime checks ran and what was skipped — silent omission reads as "covered everything" when it was not. Keep delegated test findings in their own section with their own severity vocabulary; omit the section entirely when Step 5 did not run (the `テスト観点:` line already carries that fact).
-
-## Step 7 — Post Findings as Inline PR Comments (default; opt out with `--no-comment`)
-
-By default, post the surviving **CONFIRMED + PLAUSIBLE** findings from the code lenses to the branch's PR as **inline review comments** — one per finding, anchored to its `path:line`, instead of a single wall-of-text comment. **Never post REFUTED.** The Step 6 local report is still produced regardless; this step is additive.
-
-**Delegated test findings (Step 5)** join this post under one restriction: **only those whose anchor line falls inside a PR diff hunk**. All four severities qualify (修正必須 / 補完推奨 / 再考 / 追加検討) — narrowing to 修正必須 would drop the branch-gap findings the suppressed `test-gap` lens used to post, i.e. a regression in what the PR shows. Prefix them `🔎 [test-review · <severity>]` so they read apart from the code lenses, and keep the severity word as-is. Append `· crit <n>` only to the findings that actually carry a criticality — `/test-review` assigns it to Lens 4 Axis A and Lens 5 findings and explicitly withholds it from structural-compliance ones, so it is a per-finding attribute, not a per-severity one. Never invent a score to fill the slot.
-
-Off-diff test findings — typically Lens 5 symbols in files this PR never touched — stay in the **local report only**. Do not fold them into the review summary `body` the way an off-diff code finding is folded: an off-diff code finding is still a defect this change causes, whereas an untested pre-existing symbol is standing coverage debt that this PR neither introduced nor is the place to argue about. Say in the local report how many were withheld and why, so the omission is visible.
+By default, post the surviving **CONFIRMED + PLAUSIBLE** findings to the branch's PR as **inline review comments**, one per finding anchored to its `path:line`. **Never post REFUTED.** The Step 5 local report is always produced.
 
 Skip this step entirely when:
 
@@ -351,15 +267,11 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - ✅ Run all applicable finders concurrently.
 - ✅ Independently verify every finding before reporting; drop REFUTED.
 - ✅ Run the runtime stage for touched endpoints; widen to all consumers on a shared-schema edit.
-- ✅ Ask about the test-viewpoint delegation in Step 0 (default: delegate) and, when it is taken, run Step 5 with `test-gap` suppressed.
-- ✅ State the test viewpoint's state on the `テスト観点:` line of every report — including the runs where nothing was audited.
 - ✅ Confirm with the user before any destructive curl whose only restore path is `make db-init`.
-- ✅ By default, post the code lenses' CONFIRMED + PLAUSIBLE findings to the branch's PR as inline review comments (Step 7); suppress with `--no-comment` or when no open PR exists.
-- ✅ Confirm once before posting to the PR (outward action); anchor each comment to its `path:line`, fold off-diff **code-lens** findings into the review summary (off-diff *test* findings are excluded — they stay local, per Step 7).
+- ✅ By default, post the code lenses' CONFIRMED + PLAUSIBLE findings to the branch's PR as inline review comments (Step 6); suppress with `--no-comment` or when no open PR exists.
+- ✅ Confirm once before posting to the PR, anchor each comment to its `path:line`, and include off-diff findings in the review summary.
 - ❌ Post REFUTED findings, or use `REQUEST_CHANGES` / `APPROVE` — the posted review is advisory `COMMENT` only.
 - ❌ Auto-fix findings — this skill is read-only on source.
-- ❌ Run `test-gap` and `/test-review` on the same review — one owner per gap, never two reports of it.
-- ❌ Remap the delegated findings' severities onto CONFIRMED / PLAUSIBLE × 重大度, or post an off-diff test finding to the PR.
 - ❌ Order the report by severity alone, report one fact as two findings from two tiers, let a lower-tier lens raise a higher finding's severity, or silently reorder the tiers when a lower finding looks critical — present both and ask.
 - ❌ Treat a same-model self-review in the implementer's context as an independent finder.
 - ❌ Report speculative style nits as findings, or pad the list to look thorough.
@@ -368,12 +280,9 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 
 - [ ] Scope confirmed via `ask the user explicitly`; base ref resolved.
 - [ ] Review difficulty and signal recorded; finder and verifier profiles resolved at dispatch.
-- [ ] Test-viewpoint delegation asked in Step 0; predicate resolved in Step 1; the resulting state recorded.
-- [ ] Applicable finders ran in separate contexts; high difficulty used both finder families; `test-gap` among them only when delegation was declined **and** production `.go` was touched.
+- [ ] Applicable finders ran in separate contexts, with both finder families at high difficulty.
 - [ ] Duplicate facts folded into the higher tier; report ordered by tier then severity; lower-tier findings waiting on a higher one marked `保留`.
 - [ ] Every finding independently verified; REFUTED dropped (count kept).
 - [ ] Runtime curl + o11y done for touched endpoints (shared-schema → all consumers); destructive curls confirmed.
-- [ ] Step 5 ran when delegated, with `scope` / `base_ref` / review difficulty and profiles / `skip_verifier: false` passed and `test-gap` not spawned.
-- [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, runtime coverage stated, `テスト観点:` line present with one of the three states.
+- [ ] Japanese report states the runtime coverage.
 - [ ] Unless `--no-comment` / no PR: confirmed once, then posted the code lenses' CONFIRMED + PLAUSIBLE as inline PR comments (off-diff → summary body); REFUTED excluded; `event: COMMENT`.
-- [ ] Delegated test findings posted only when their anchor is inside a diff hunk (all 4 severities); off-diff ones kept local with the withheld count stated.

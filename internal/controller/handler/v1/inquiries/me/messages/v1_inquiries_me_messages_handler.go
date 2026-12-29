@@ -66,11 +66,7 @@ func (s *server) GetInquiriesMeMessages(
 func (s *server) PostInquiriesMeMessages(
 	ctx context.Context, request gen.PostInquiriesMeMessagesRequestObject,
 ) (gen.PostInquiriesMeMessagesResponseObject, error) {
-	authn, err := ctxhelper.RequireAuthn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	userID, err := authn.UserID()
+	userID, err := ctxhelper.RequireUserID(ctx)
 	if err != nil {
 		return nil, err
 	}

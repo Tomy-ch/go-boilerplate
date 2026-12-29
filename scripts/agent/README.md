@@ -39,7 +39,8 @@ It stops the same way when a `##` heading in the answer has no `sources:` line, 
 given, or has more than one `sources:` or `kinds:` line; the error names the heading by its position. Run the command again to get a new answer.
 It also stops when a proposed title or description cannot be published: the error names the concern by
 its position in the answer and its source issues, and says whether the text looks like a secret, is
-empty, or becomes empty once made publishable. The text itself is not shown. Run the command again to
+empty, or becomes empty once made publishable. The text itself is not shown. The secret check goes by shape, so text
+without a secret can be refused too. Run the command again to
 get a new answer; if it stops at the same place, edit the sections of those source issues. A saved plan is checked the
 same way when it resumes: if any destination still marked `pending` cannot be published, neither GitHub
 nor the plan is changed; edit its `concern` in `consolidation-v1.json`.

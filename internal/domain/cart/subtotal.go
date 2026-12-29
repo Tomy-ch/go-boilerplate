@@ -6,20 +6,15 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Subtotal は、購入可能な明細だけを合算して決済スケールの整数へ落とします。
-// 丸めは合算の後に一度だけ行い、明細ごとの丸め誤差が積み上がらないようにします。
-//
-// snapshots は商品 ID ごとの観測値で、引けなかった商品は含みません。含まれない明細と、
-// 突き合わせで issue が立った明細は合算に入りません。
-//
-// 幅を超えるのは明細が積み上がった結果に限られます（単価 1 件が決済スケールへ落とせることは
-// money.Price の構築時に保証されるため）。合計を偽らずに返す術が無いため、エラーを返します。
+// Subtotal は、snapshots に商品 ID ごとの観測値があり、購入を妨げる issue が立っていない明細を合算します。
+// 各明細は観測した単価で計算し、合算の後に一度だけ丸めて決済スケールの整数へ落とします。
+// 合計が決済スケールに収まらない場合は ErrSubtotalOutOfRange を返します。
 func (c *Cart) Subtotal(snapshots map[uuid.UUID]ProductSnapshot) (int64, error) {
 	sum := decimal.FromInt(0)
 
 	for _, item := range c.items {
 		snapshot, ok := snapshots[item.ProductID()]
-		if !ok || !item.Evaluate(&snapshot).hasNoIssue() {
+		if !ok || item.Evaluate(&snapshot).BlocksPurchase() {
 			continue
 		}
 		sum = sum.Add(snapshot.Price().Decimal().Mul(decimal.FromInt(int64(item.Quantity()))))

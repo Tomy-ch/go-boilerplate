@@ -33,7 +33,7 @@ Each sub-package is split into small responsibilities and combined during applic
 |`timeout`|`Middleware`|Per-request deadline budget (entry point of deadline propagation)|
 |`observability`|`Middleware` / `StrictMiddleware`|OpenTelemetry tracing integration: the server span (`Middleware`), and the Controller span of each generated operation (`StrictMiddleware`, in the oapi-codegen StrictMiddleware slot)|
 |`redmetrics`|`Middleware`|HTTP RED metrics (request count / duration / status); labels limited to method / route / status_code / status_class|
-|`idempotency`|`Middleware` / `StrictMiddleware`|`Idempotency-Key`-based request dedup entry point (oapi-codegen StrictMiddleware slot, not `e.Use`)|
+|`idempotency`|`StrictMiddleware`|`Idempotency-Key`-based request dedup entry point (oapi-codegen StrictMiddleware slot, not `e.Use`)|
 
 ### Error Handling
 

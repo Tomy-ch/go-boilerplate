@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/gen"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
@@ -67,7 +68,7 @@ func Test_server_PostProducts(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PostProducts(authnContext(t), newPostProductsRequest(t))
+			resp, err := s.PostProducts(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newPostProductsRequest(t))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProducts201JSONResponse)
@@ -98,7 +99,7 @@ func Test_server_PostProducts(t *testing.T) {
 				CreateProduct(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			resp, err := s.PostProducts(authnContext(t), newPostProductsRequest(t))
+			resp, err := s.PostProducts(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newPostProductsRequest(t))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})

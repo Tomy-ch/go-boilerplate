@@ -1,7 +1,7 @@
 ---
 name: test-review
 description: >-
-  Independent quality review of Go test files (`*_test.go`) in this repository — structural compliance, coverage of the viewpoints the layer README's Test Strategy declares, semantic quality (weak assertions, brittle internals coupling, over-mocking), branch x meaning completeness read from the subject source, and public symbols with no test at all. Defaults to the changed test files (`git diff` HEAD-vs-working tree); branch-vs-base or specific paths are selectable at the start. Read-only — it never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Use it after writing or changing tests, before a PR, or whenever someone asks 「テストをレビューして」「このテストで十分か」「テスト観点が足りているか」. Standalone-callable, and also the delegation target of `impl-review`, whose Step 5 chains here for the exhaustive audit while suppressing its own `test-gap` lens. Do NOT use it to review implementation code (`impl-review` / `arch-check`), to judge comment content — whether a comment is true, already guarded, or belongs there (`settle-comments`; this skill checks only that a case's intent sits in its `t.Run` name rather than a comment), or to write tests (`scaffold-test`).
+  Independent quality review of Go test files (`*_test.go`) in this repository — structural compliance, coverage of the viewpoints the layer README's Test Strategy declares, semantic quality (weak assertions, brittle internals coupling, over-mocking), branch x meaning completeness read from the subject source, and public symbols with no test at all. Defaults to the changed test files (`git diff` HEAD-vs-working tree); branch-vs-base or specific paths are selectable at the start. Read-only — it never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Use it after writing or changing tests, before a PR, or whenever someone asks 「テストをレビューして」「このテストで十分か」「テスト観点が足りているか」. Invoke on its own or through an orchestrator after its separate review decision. Do NOT use it to review implementation code (`impl-review` / `arch-check`), to judge comment content — whether a comment is true, already guarded, or belongs there (`settle-comments`; this skill checks only that a case's intent sits in its `t.Run` name rather than a comment), or to write tests (`scaffold-test`).
 ---
 
 # Test Review
@@ -273,9 +273,7 @@ End the report with a single concrete suggestion:
 
 ## Chainability
 
-`impl-review` is this skill's caller: its Step 5 delegates the test viewpoint here instead of auditing it itself, which is what that skill's `test-gap` lens means when it says it defers to `/test-review`. While the delegation runs, `impl-review` suppresses `test-gap`, so the single-owner rule this skill already applies between Lens 4 and Lens 5 extends across the skill boundary — Lens 5 owns "the symbol has no test at all", Lens 4 owns branch × meaning, and no third reporter exists for either.
-
-This skill still does not chain *into* anything: the user reads the report and decides whether to invoke `scaffold-test` (regenerate) or hand-edit. It also does not call back into `impl-review` — the review flow's entry point is always the caller.
+An orchestrator can invoke this skill after the user selects the test review. This skill owns test quality review. The implementation review has its own invocation.
 
 A caller passes a context payload with:
 
@@ -304,7 +302,7 @@ Under a payload, two behaviors differ from a standalone run — everything else 
 - ✅ Final report in Japanese, grouped by lens with severity tags.
 - ✅ Surface `pkg/` as an intentional "no Test Strategy" layer, never as a documentation gap.
 - ✅ criticality (1-10) は Lens 4 Axis A（追加検討）と Lens 5（補完推奨・シンボル未カバー）の finding に付す本番影響のソート鍵で、レンズ由来 severity（修正必須 / 補完推奨 / 再考 / 追加検討）を置換しない。構造準拠（修正必須）には付けない。
-- ✅ コード起点は2レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが1つも無いシンボル」は Lens 5 が所管し、Lens 1 reverse / Lens 4 とは二重報告しない。`impl-review` から chain されている間は同スキルの `test-gap` lens が停止しているので、所管はスキル境界を跨いでも 1 つのまま。
+- ✅ コード起点は2レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが1つも無いシンボル」は Lens 5 が所管し、Lens 1 reverse / Lens 4 とは二重報告しない。
 - ✅ payload 受領時は First Step の質問を出さず、ペアテスト不在の production ファイルもスコープに残し（Lens 5 の対象）、レポートは呼び手が埋め込む前提で自分の severity 語彙のまま返す。
 
 ## Checklist
