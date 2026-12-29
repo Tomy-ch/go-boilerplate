@@ -77,6 +77,29 @@ func TestDBTimeoutsEffectiveOnConnection(t *testing.T) {
 			assert.Equal(t, "3257", lock)
 		})
 
+		t.Run("設定したタイムゾーンは接続の直後とトランザクションの中で効く", func(t *testing.T) {
+			t.Parallel()
+
+			const timeZone = "Pacific/Kiritimati"
+			db := openDB(t, config.MockConfigForTest(t, func(in *config.Loader) {
+				in.OS.Timezone = timeZone
+				in.Database.Host = "localhost"
+				in.DBConnection.MaxConns = 1
+				in.DBConnection.MinConns = 0
+			}))
+
+			setting, source := readSetting(t, db, "TimeZone")
+			assert.Equal(t, timeZone, setting)
+			assert.Equal(t, "client", source)
+
+			tx, err := db.Begin(t.Context())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback(t.Context())) }()
+
+			setting, _ = readSetting(t, tx, "TimeZone")
+			assert.Equal(t, timeZone, setting)
+		})
+
 		t.Run("0 は上限を指定しない接続と同じ値と設定元になる", func(t *testing.T) {
 			t.Parallel()
 

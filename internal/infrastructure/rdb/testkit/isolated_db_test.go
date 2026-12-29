@@ -116,6 +116,19 @@ func TestNewIsolatedSchema(t *testing.T) {
 
 			assert.False(t, schemaExists(t, name))
 		})
+
+		t.Run("テストが終わっても、ほかの専用スキーマは消えない", func(t *testing.T) {
+			t.Parallel()
+
+			other := NewIsolatedSchema(t, "outbox").name
+			var name string
+			t.Run("作る", func(t *testing.T) { //nolint:paralleltest // 後始末が終わった後を、外側で確かめるため。
+				name = NewIsolatedSchema(t, "outbox").name
+			})
+
+			assert.False(t, schemaExists(t, name))
+			assert.True(t, schemaExists(t, other))
+		})
 	})
 }
 
