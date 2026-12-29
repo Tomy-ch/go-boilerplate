@@ -193,8 +193,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
 - To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
-  `column.Sum().As(name)`, and end the query with `Scan` into a struct whose field for that name is an `int64`. Count
-  the primary key to count rows. `Sum` takes a `smallint` or `integer` column that does not allow `NULL` and is not
+  `column.Sum().As(name)`, and end the query with `Scan` into a struct whose field for that name, tagged
+  `gorm:"column:<name>"`, is an `int64`. Count the primary key to count rows. `Sum` takes a `smallint` or `integer` column that does not allow `NULL` and is not
   from a `LeftJoin`, and needs a `Group`, since the sum of no rows is `NULL`. For any other sum, name `SumBigint` or
   `SumProduct` of [daoexpr](#daoexpr) in the same way, which give 0 in place of `NULL` and so need no `Group`. Do not
   use these in a subquery or in a condition. A `Join` that repeats a row repeats it in the result; the tool does not
@@ -226,8 +226,8 @@ Use it before you write fixed SQL.
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
 |`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
-|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64`. No rows give 0; a sum outside `int64` is an error|
-|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal`. No rows give 0|
+|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
+|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
 |`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
