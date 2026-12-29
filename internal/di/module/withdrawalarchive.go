@@ -15,6 +15,8 @@ import (
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/withdrawal"
 	"go-boilerplate/pkg/xerrors"
+
+	"go.uber.org/fx"
 )
 
 // withdrawalArchiveAdapter は、退会証跡 worker が使う broker adapter の種別です（metric ラベル）。
@@ -28,6 +30,17 @@ var ErrInvalidConsumerQueue = xerrors.Wrap(apperror.ErrInvalidArgument, "invalid
 type withdrawalArchiveQueue struct {
 	api sqs.API
 	cfg sqs.Config
+}
+
+// withdrawalArchiveRegistration は、退会証跡 worker を [WorkerModule] へ登録するための結線をまとめて返します。
+// RealtimeRevocationModule は、退会の usecase が購読の権利を失効させるために要ります。
+func withdrawalArchiveRegistration() fx.Option {
+	return fx.Options(
+		fx.Provide(provideWithdrawalArchiveQueue),
+		provideWorkers(provideWithdrawalArchiveWorker),
+		provideQueueStatsTargets(provideWithdrawalArchiveQueueStats),
+		RealtimeRevocationModule(),
+	)
 }
 
 // provideWithdrawalArchiveQueue は、config から consume 側の SQS クライアントと adapter 設定を解決します。

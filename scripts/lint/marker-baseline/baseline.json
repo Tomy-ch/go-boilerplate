@@ -149,7 +149,7 @@
   "internal/di/module/usecase_test.go": 34,
   "internal/di/module/webapi.go": 14,
   "internal/di/module/webapi_test.go": 10,
-  "internal/di/module/worker.go": 4,
+  "internal/di/module/worker.go": 1,
   "internal/di/server.go": 1,
   "internal/domain/README.ja.md": 19,
   "internal/domain/README.md": 21,

@@ -23,20 +23,12 @@ type queueStatsTargetsIn struct {
 func WorkerModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("worker",
 		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
-		provideWorkers(
-			provideWithdrawalArchiveWorker, // sample-api:line
-		),
-		provideQueueStatsTargets(
-			// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
-			provideWithdrawalArchiveQueueStats, // sample-api:line
-		),
-		RealtimeRevocationModule(), // sample-api:line
+		withdrawalArchiveRegistration(), // sample-api:line
 		fx.Provide(
 			otelmetrics.NewWorkerMetrics,
 			diworker.ProvideEngine,
 			workercontroller.NewState,
 			provideQueueStatsCollector,
-			provideWithdrawalArchiveQueue, // sample-api:line
 		),
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
