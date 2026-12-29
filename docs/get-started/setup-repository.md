@@ -171,11 +171,11 @@ make setup-verify
 ```
 
 `setup-verify` checks that every file `replace-module` claims to cover is free of the
-boilerplate name, and that LICENSE, CODEOWNERS, README and the OpenAPI spec carry the values you
-passed. Only once it passes does it delete `scripts/setup/replace-*` and itself — re-applying
-them to an already-localized repository is wrong, since `replace-codeowners` rewrites *every*
-rule's owner to a single value. `scripts/setup/lib` goes with the last setup tool
-that uses it.
+boilerplate name, and that LICENSE, CODEOWNERS, README, the OpenAPI spec, the env files and the
+Copilot instructions carry the values you passed. Only once it passes does it delete
+`scripts/setup/replace-*` and itself — re-applying them to an already-localized repository is
+wrong, since `replace-codeowners` rewrites *every* rule's owner to a single value.
+`scripts/setup/lib` goes with the last setup tool that uses it.
 
 Then install Graphify, unless you declined the AI-assist layer in Phase 3:
 
@@ -488,7 +488,7 @@ If you use AI-driven development, keeping sample APIs helps AI understand code s
 
 ### Removal Procedure
 
-Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
+Use the automated command. It deletes the samples registered in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
 
 > **The DB container must be running** before you run this — the command rebuilds DBs and dumps a schema with `pg_dump`, so it fails while the DB is stopped.
 >
