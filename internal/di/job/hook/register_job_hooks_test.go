@@ -129,8 +129,10 @@ func Test_runSelectedJob(t *testing.T) {
 			osCfg := config.NewOperatingSystemConfig(config.MockConfigForTest(t))
 			runSelectedJob(context.Background(), runner, logger, osCfg, state)
 
-			require.NoError(t, <-doneCh)
-			_, ok := <-doneCh
+			err, ok := <-doneCh
+			require.True(t, ok)
+			require.NoError(t, err)
+			_, ok = <-doneCh
 			require.False(t, ok)
 		})
 	})
