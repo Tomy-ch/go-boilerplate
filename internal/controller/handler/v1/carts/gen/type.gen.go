@@ -100,7 +100,7 @@ type CartItemResponse struct {
 	UnitPrice *string `json:"unitPrice"`
 }
 
-// CartResponse カートのレスポンススキーマ。カート参照・投入・削除の各操作で共有します。
+// CartResponse カートのレスポンススキーマ。カート参照・投入の各操作で共有します。
 // カートは在庫を押さえず、確定単価も持ちません。買うつもりの控えであって、
 // 売り越しの禁止も請求額の確定も購入成立時の関心です。
 type CartResponse struct {
