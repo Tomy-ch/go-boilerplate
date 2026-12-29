@@ -96,7 +96,7 @@ func Test_usecase_ClaimCoupon(t *testing.T) {
 			assert.Equal(t, testNow, got.IssuedAt)
 		})
 
-		t.Run("終了の直前に始めた受け取りは、ロック待ちと再試行の間に終了を過ぎても、始めた時刻で成立する", func(t *testing.T) {
+		t.Run("終了の直前に始めた受け取りは、トランザクションに入った時に終了を過ぎていて1回やり直しても、始めた時刻で成立する", func(t *testing.T) {
 			t.Parallel()
 
 			u, deps := newTestUsecase(t)
@@ -269,7 +269,7 @@ func Test_usecase_ClaimCoupon(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
 
-		t.Run("開始の直前に始めた受け取りは、ロック待ちと再試行の間に開始を迎えても、検証エラーを返し発行しない", func(t *testing.T) {
+		t.Run("開始の直前に始めた受け取りは、トランザクションに入った時に開始を迎えていて1回やり直しても、検証エラーを返し発行しない", func(t *testing.T) {
 			t.Parallel()
 
 			u, deps := newTestUsecase(t)

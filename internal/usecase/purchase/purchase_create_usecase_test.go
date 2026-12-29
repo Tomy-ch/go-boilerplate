@@ -161,7 +161,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			assert.True(t, reread.Details()[0].UnitPrice().Decimal().Equal(view.Details[0].UnitPrice))
 		})
 
-		t.Run("クーポンの期限の直前に始めた購入は、ロック待ちと再試行の間に期限を過ぎても、始めた時刻で使える", func(t *testing.T) {
+		t.Run("クーポンの期限の直前に始めた購入は、トランザクションに入った時に期限を過ぎていて1回やり直しても、始めた時刻で使える", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -194,7 +194,14 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productA, 20), nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
 			repo := mock_purchase.NewMockRepository(ctrl)
-			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, p *domainpurchase.Purchase) error {
+					require.NotNil(t, p.CouponID())
+					assert.Equal(t, c.ID(), *p.CouponID())
+					assert.Positive(t, p.DiscountAmount())
+
+					return nil
+				})
 			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(rereadPurchase(t), nil)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
