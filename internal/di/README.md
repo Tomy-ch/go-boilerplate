@@ -125,17 +125,20 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
   `system` → `infrastructure` / `usecase` / `controller` → server
   (`MiddlewareModule` / `Module` / `HookModule`). `fx.WithLogger` routes fx
   events through the structured logger (`NewFxEventLogger`).
-- **Job** (`NewJobCore`) — `shutdowner` + `lifecycle` + the common substrate
-  (`config` / `logging` / `observability` / `db` / `system`) +
-  `infrastructure` + `usecase` + `JobModule`. `RunJob` populates `job.State`,
+- **Job** (`NewJobCore`) — `shutdowner` + the common options + `JobModule` +
+  `RealtimeCleanupModule`. `RunJob` populates `job.State`,
   starts the app (which runs the selected job via its hook), and shuts down.
-- **Worker** (`NewWorkerCore`) — same common substrate + `infrastructure` +
-  `usecase` + `WorkerModule`. `RunWorker` populates `worker.State` and runs the
+- **Worker** (`NewWorkerCore`) — `shutdowner` + the common options +
+  `WorkerModule`. `RunWorker` populates `worker.State` and runs the
   worker engine as a detached background runner.
-- **Outbox Relay** (`NewOutboxRelayCore`) — the common substrate +
-  `infrastructure` + `usecase` + `OutboxRelayModule` (which additionally wires
+- **Outbox Relay** (`NewOutboxRelayCore`) — the common options +
+  `OutboxRelayModule` (which additionally wires
   the outbox `publisher` and relay engine). `RunOutboxReplay` reuses the same
-  common substrate for a one-shot "reset dead rows to pending" run.
+  common options for a one-shot "reset dead rows to pending" run.
+
+The common options are `commonOptions(cfg)` in `common.go`: `lifecycle` → `config` → `logging` →
+`observability` → `db` → `system` → `infrastructure` → `usecase`. They register no job and no worker.
+Server lists its modules itself, because the core HTTP modules sit between `config` and `logging`.
 
 The `grace` argument these functions take is the stop grace the command shares with the graph
 ([`internal/cli/stopgrace`](../cli/stopgrace/README.md)). `RunOutboxReplay` creates its own.
@@ -144,6 +147,18 @@ Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOU
 length of the whole stop grace. The command stops the app with what is left of that grace, so fx's
 default 15s is never the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app,
 within a grace of the same length.
+
+### Dropping the Job or Worker profile
+
+Start from the command and follow the profile inward. Nothing else in the graph depends on either profile.
+
+|Profile|Start|Then|Stays, because others use it|
+|---|---|---|---|
+|Job|`newJobCommand` in `cmd/commands.go`, `cmd/job.go`|`internal/di/job.go`, `internal/di/job/`, `module/job.go`, and `module/realtimecleanup.go`, which registers its job through `provideJobs`|`common.go` (Worker and Outbox Relay)|
+|Worker|`newWorkerCommand` in `cmd/commands.go`, `cmd/worker.go`|`internal/di/worker.go`, `internal/di/worker/`, `module/worker.go`, and each worker's registration file in `module/`|`common.go` (Job and Outbox Relay), `internal/infrastructure/queue/sqs` (the outbox publisher)|
+
+Dropping the Job profile also stops the garbage collection of the idempotency and outbox tables, which
+runs as jobs. Provide another way to run it.
 
 ## 3. Environment-Based Dependency Switching
 
@@ -168,8 +183,8 @@ This allows handling differences between:
 ## Structure of the DI Layer
 
 One file per **run profile** — server, job, worker, outbox relay — each exposing that profile's
-entrypoint. A profile whose wiring is more than a constructor gets a directory of the same name
-beside its file. `module/` holds the per-layer `fx.Module` building blocks every profile draws from.
+entrypoint. What the profiles share, server aside, is in `common.go`. A profile whose wiring is more
+than a constructor gets a directory of the same name beside its file. `module/` holds the per-layer `fx.Module` building blocks every profile draws from.
 
 ## Core / Optional / Adapter Modules
 
@@ -200,7 +215,7 @@ outer module and several expose explicit seams for adding constructors.
 |Module|Wired in|Notes|
 |---|---|---|
 |`module.JobModule(grace)`|Job|`group:"jobs"` registration + Runner + State + hook|
-|`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector; registers **zero workers by default** (`provideWorkers` / `provideQueueStatsTargets` are the seams); `ValidateShutdownGrace` fails startup unless `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT`|
+|`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector; registers **zero workers by default** (each worker adds one registration function, built on `provideWorkers` / `provideQueueStatsTargets`); `ValidateShutdownGrace` fails startup unless `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT`|
 |`module.OutboxRelayModule(channel, grace)`|Outbox Relay|Relay usecase + engine + hook for one delivery channel; pulls in the publisher module that channel needs (`outboxPublisherModule()` for `http`, `realtimePublisherModule()` for `realtime`) and refuses to build (`fx.Error`) for a channel no publisher module serves|
 |`shutdowner.Module()`|Job, Worker|Self-stop for one-shot / signalled drives (not needed by Server / Relay)|
 
