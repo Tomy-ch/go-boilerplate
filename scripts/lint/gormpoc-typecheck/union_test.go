@@ -137,7 +137,7 @@ func Test_checker_finishUnion(t *testing.T) {
 		t.Run("渡す問い合わせで、NULL になり得る列を選ぶ", produces("var got []struct{ PublishedAt time.Time `gorm:\"column:created_at\"` }\n"+outbox(
 			"Select(q.Outbox.CreatedAt)."+filter+".Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.PublishedAt)."+filter+")).Scan(&got)",
 		), "nil"))
-		t.Run("Where を、空になり得る部品の関数で作る", selects(
+		t.Run("Where を、空になり得る部品の関数で作る", producesPart(
 			readRows+"o.ID.Eq(1)).Select(o.AggregateID).Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(p(q, id)...))).Find()",
 			"union,union,empty",
 		))
