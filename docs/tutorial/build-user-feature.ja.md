@@ -29,7 +29,7 @@ User サンプルの中心の部分: 不変条件を持つ集約、キーワー�
 アプリケーションサービス、Step 2a の HTTP エンドポイント、CLI ジョブ、そして HTTP 境界の結合テスト ——
 さらにコードの生成元となる OpenAPI とマイグレーションの **契約**。
 
-実物の User 機能は、ほかのサンプルとも関わる。ウェルカムクーポンを発行し、外部の認証と結び付け、退会の前に進行中の購入を確かめ、
+実物の User 機能は、ほかのサンプルとも関わる。ウェルカムクーポンを発行し、外部の ID と対応付け、退会の前に進行中の購入を確かめ、
 ロールを持つ。リセットはそれらのサンプルも削除するので、本チュートリアルではこれらの部分を省く。どこを省くかは各ステップに書く。
 
 ## 憲法: lean A
@@ -109,7 +109,7 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 > 1 回だけ。
 
 残るマイグレーションは、`000001` から欠番なく番号を付け直される。そのため、参照用の worktree の番号は使えない。元の番号の
-ままのファイルは付け直した番号と重なり、`migrate-up` が `duplicate migration file` で止まる。
+ままのファイルは、付け直した番号と重なって `migrate-up` が `duplicate migration file` で止まるか、欠番を作って CI で落ちる。
 
 このターゲットは、開発用とテスト用の DB もこのブランチの migration から作り直し、コードも再生成する。そのため、
 削除済みの `users` テーブルはどちらにも残らない。
@@ -132,8 +132,11 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 - `docs/spec/usecase/user/search.md` —— 読み取り専用のキーワード検索サービス（クエリ側の別ユース
   ケースなので独自の spec を持つ）。
 
-削除されたサンプルが要る物は、usecase の spec から省く: ウェルカムクーポン、認証との結び付け、進行中の購入の確認、
+削除されたサンプルが要る物は、usecase の spec から省く: ウェルカムクーポン、外部の ID との対応付け、進行中の購入の確認、
 退会したユーザーの物理削除。
+
+domain の spec からも同じ部分を省く: ロールと、物理削除だけが使う Repository のメソッド（`FindDeletedBefore`・
+`PurgeByIDs`）。以降のステップでも、参照用の worktree にあるファイルのうち、これらのためだけのものと、そのテストは書かない。
 
 **なぜ最初か:** lean A では domain と usecase の実装はこれらの spec に対して検証され（`/verify-spec`）、
 spec の Entity フィールド表は SQL マイグレーションに対して照合されるソフト契約である。これらを最初に
@@ -163,6 +166,10 @@ provider に委譲され、トークンの `(issuer, subject)` から内部ユ�
 - `openapi/openapi.yaml` —— 上記を `$ref` するルート文書。ここのサンプルエントリは `paths`・
   `components.parameters`・`components.schemas` の下で `# sample-api:begin … # sample-api:end`
   マーカーブロックに収められている。
+- 同じファイルの `components.securitySchemes` の下の `BearerAuth` と `BearerAuthRegistration`。リセットはこの項目だけを
+  削除し、参照先のファイルは残している。
+
+ロールや登録状態など、作らないエンドポイントの断片は戻さない。
 
 **なぜ:** **OpenAPI-first は譲れない**（`rules.md`）。ハンドラーのインターフェース、リクエスト、
 レスポンス型はここから *生成* される。契約のないエンドポイントにハンドラーを手書きしてはならない。
@@ -195,11 +202,13 @@ cp "$ref/000003_create_prefectures.down.sql" database/migrations/000005_create_p
 作ったデータベースから生成する。ここではクエリを書かない。クエリは Step 5 の Go のコードであり、変更もそこで行い、
 再生成は要らない。
 
-**検証:** マイグレーションを開発/テスト DB へ適用する:
+**検証:** マイグレーションと seed を開発/テスト DB へ適用する:
 
 ```bash
 make db-local-migrate-up
 make db-test-migrate-up
+make db-local-seed
+make db-test-seed
 ```
 
 ---
@@ -209,6 +218,11 @@ make db-test-migrate-up
 **目的:** 契約を Go へ変換する。これが「自分が書くもの」と「決して手で編集してはならないもの」の境界で
 ある。
 
+`make gen-api` は、handler パッケージの `//go:generate` の行から handler のコードを生成するが、その行もリセットで消えている。
+先に、`users/` に `v1_users_handler.go` を、`detail/`・`feed/`・`search/` にも handler のファイルを 1 つずつ、実物の
+ファイルの `//go:generate` 2 行と `package` 句だけで作る。`me.yaml` には専用のパッケージがなく、そのコードは
+`detail/gen` に出る。
+
 ```bash
 make gen-api     # OpenAPI をバンドル → openapi.gen.yaml、oapi-codegen + mockgen を実行
 make gen-query   # マイグレーション → スキーマダンプ・スキーマのページ・model + DAO → fmt
@@ -217,7 +231,7 @@ make gen-query   # マイグレーション → スキーマダンプ・スキ�
 **何が現れるか（生成物 —— 編集禁止）:**
 
 - `internal/controller/handler/v1/users/gen/server.gen.go` + `type.gen.go`（および `detail/gen`・
-  `search/gen` 下の同種）—— `ServerInterface` とリクエスト/レスポンス型。
+  `feed/gen`・`search/gen` 下の同種）—— `ServerInterface` とリクエスト/レスポンス型。
 - `internal/infrastructure/rdb/dao/gen/app/model/users.gen.go` と `query/users.gen.go` —— `users` テーブルの行の
   model と、型付きの DAO。
 - `//go:generate mockgen` ディレクティブを持つインターフェースの `*_mock.go`（次のステップで宣言する。
@@ -242,6 +256,7 @@ sentinel エラー、定数、そして Repository インターフェース。
   （`NewEmail` / `NewPostalCode`）で検証し `Value()` で公開するため、不正な形式は決して構築できない。
 - `user_repository.go` —— Repository インターフェース。`//go:generate mockgen` ディレクティブを持つ
   （→ `mock/`）。
+- `lock_repository.go` —— `DeleteUser` のために、行ロックを取ってユーザーを読むインターフェース。
 - `*_test.go` —— 不変条件、振る舞いメソッド、VO 境界。
 
 user の usecase は都道府県も読む。このパッケージは書かずに写す:
@@ -297,6 +312,7 @@ go test ./internal/domain/user/...
 - `internal/infrastructure/rdb/repository/user/user_repository.go` —— domain の `user.Repository`
   を実装（Create / FindByID / Update / アクティブ一覧 / キーワード検索 / 件数）。User は QueryService を
   分離せず Repository にキーワード検索も持たせており、読み取り側も別の射影ではなくエンティティを返す。
+- `internal/infrastructure/rdb/repository/user/user_lock_repository.go` —— `user.LockRepository` の実装。
 - `*_test.go` —— トランザクションロールバックを伴う **実 DB** に対する結合テスト（rdb の `testkit`
   経由）。
 
@@ -342,6 +358,8 @@ func (r *repository) Create(ctx context.Context, u *user.User) error {
 go test ./internal/infrastructure/rdb/repository/user/...
 ```
 
+`git worktree` では、代わりに `make go-test` を使う。素の `go test` には、自分のスロットのデータベース名が渡らない。
+
 ---
 
 ## Step 6 —— usecase レイヤー
@@ -354,6 +372,8 @@ go test ./internal/infrastructure/rdb/repository/user/...
 
 - `user_usecase.go` —— `Usecase` インターフェース + `usecase` 構造体 + `New` コンストラクタ。実物のファイルは、
   purchase・coupon・identity の依存も受け取る。それらと、`CreateUser` と `DeleteUser` でそれらを使う行は省く。
+  その場合、`CreateUser` はユーザーを作成した後に `return nil` で終わる。
+- `event/withdrawn.go` —— `DeleteUser` が outbox に書くイベントの payload。
 - `prefectures/prefectures.go` —— ユーザーの一覧の都道府県名を解決する。
 - `search/user_search_usecase.go` —— キーワード検索サービス。domain の `user.Repository` を通して読む。
 - `mock/…gen.go` —— usecase インターフェースの生成モック（controller/結合テスト用）。
@@ -401,10 +421,14 @@ go test ./internal/usecase/user/...
 - `internal/controller/handler/v1/users/v1_users_handler.go`（+ URL 構造をミラーする `detail/`・
   `feed/`・`search/` サブパッケージ）—— `server` 構造体、`BindHandler` コンストラクタ、ハンドラーメソッド、
   そして presenter 関数（`toUserResponse` …）。実物の `detail` ハンドラーは、リセットで消えた
-  `internal/usecase/withdrawal` を通して退会させる。代わりに user の usecase の `DeleteUser` を呼ぶ。
+  `internal/usecase/withdrawal` を通して退会させる。その依存を、`server` と `BindHandler`、テストからも外し、代わりに
+  user の usecase の `DeleteUser` を呼ぶ。
 - `internal/controller/job/usercount/user_count_job.go` —— CLI バッチジョブ（HTTP ではない）:
   フラグを解析し、usecase を呼び、ログ出力する。`os.Exit` なし（プロセス終了は runner が所有）。
 - `*_test.go` —— usecase はモック。
+
+`GET /v1/users/me` には内部のユーザー ID が要り、それは外部の ID との対応付けが解決する。その対応付けがないと、本物の
+トークンではエラーを返す。テストは自分で ID を設定するので、そのまま通る。
 
 **それを正しくする規約**（`internal/controller/handler/README.md`）:
 
@@ -445,8 +469,10 @@ go test ./internal/controller/handler/v1/users/...
 
 - `internal/di/module/controller.go` —— `fx.Invoke(users.BindHandler, detail.BindHandler,
   feed.BindHandler, search.BindHandler)`。
-- `internal/di/module/usecase.go` —— usecase コンストラクタを `fx.Provide`。
-- `internal/di/module/persistence.go` —— user の repository と prefecture の repository を `fx.Provide`。
+- `internal/di/module/usecase.go` —— usecase コンストラクタを `fx.Provide`。`user.New` は `Deps` 構造体を
+  受け取るので、`provideUserUsecase` と同じように包み、省いた依存は入れない。
+- `internal/di/module/persistence.go` —— `user.New`・`user.NewLockRepository`・`prefecture.New` を
+  `fx.Provide`。`user.NewRoleRepository` は入れない。
 - `internal/di/module/job.go` —— `usercount` ジョブを登録。
 
 ```go
@@ -476,6 +502,9 @@ Handler → Presenter。
 **ファイル:** `internal/integration/v1_users_test.go`、
 `v1_users_detail_test.go`、`v1_users_me_test.go`、`v1_users_search_test.go`、`v1_users_feed_test.go`。
 
+`v1_users_detail_test.go` では、`TestV1UsersDetail_WithdrawalClosesStreams_Integration` を省く。削除された問い合わせと
+worker のサンプルをテストするものだからである。
+
 **Step 5 のテストとどう違うか:** これらは `httptest` 経由で実際の Echo サーバーを起動するが、
 **usecase はモックする**（`internal/integration/README.md`）。DB テストではない —— HTTP 配線
 （ステータスコード、JSON 形状、path/param 解析、認証ヘッダー処理）を証明するものであり、ハンドラーの
@@ -495,6 +524,9 @@ go test ./internal/integration/...
 退会はドメインイベントも emit し、それを **worker** が消費する。
 
 リセットはこの worker も削除するので、このステップは参照用の worktree で読み、動かして確かめるならそこで動かす。
+参照用の worktree で動かすには、先にそこで DB のスロットを取り（`make slot-acquire`）、worktree を消す前に
+`make slot-free` で返す。
+
 そこの退会の usecase は `user.withdrawn.v1` を削除と**同一
 トランザクション**で outbox へ書いているため、イベントが失われることも、ロールバックした退会に
 対して emit されることもない。そこから先は次のとおり。
@@ -540,7 +572,7 @@ make go-test   # 全テスト、キャッシュなし。テスト DB のマイ�
 ```
 
 **カバレッジ:** `make go-test` はカバレッジを下げてはならない。新規/変更したパッケージは **90%** を超える
-こと（`make cover-gate` が CI でフロアを強制する）。生成パッケージ（`gen`、`cmd`、`mock`、`apperror`、
+こと（`make cover-gate` は CI で全体の 90% を強制する）。生成パッケージ（`gen`、`cmd`、`mock`、`apperror`、
 `scripts`）は計算から除外される。
 
 パッケージが 90% に届かない場合は、先へ進む前に不足している分岐テストを追加すること —— これは Definition
