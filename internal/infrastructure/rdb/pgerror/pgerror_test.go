@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"io"
 	"strings"
 	"testing"
 
@@ -76,6 +77,56 @@ func TestIsUnavailable(t *testing.T) {
 			assert.True(t, got)
 		})
 
+		t.Run("管理者による停止(57P01)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(&pgconn.PgError{Code: "57P01"}))
+		})
+
+		t.Run("サーバの異常終了(57P02)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(&pgconn.PgError{Code: "57P02"}))
+		})
+
+		t.Run("起動中・停止中(57P03)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(&pgconn.PgError{Code: "57P03"}))
+		})
+
+		t.Run("接続数の上限(53300)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(&pgconn.PgError{Code: "53300"}))
+		})
+
+		t.Run("サーバが閉じた接続の読み取り(io.ErrUnexpectedEOF)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(xerrors.Wrap(io.ErrUnexpectedEOF, "failed to receive message")))
+		})
+
+		t.Run("閉じた接続の利用(pgconn.ErrConnClosed)は接続不可", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsUnavailable(xerrors.Wrap(pgconn.ErrConnClosed, "wrapped")))
+		})
+
+		t.Run("認証の失敗(28P01)は接続不可ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsUnavailable(&pgconn.PgError{Code: "28P01"}))
+		})
+
+		t.Run("接続ロールの権限不足(42501)は接続不可ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsUnavailable(&pgconn.PgError{Code: "42501"}))
+		})
+
+		t.Run("クエリの取り消し(57014)は接続不可ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsUnavailable(&pgconn.PgError{Code: "57014"}))
+		})
+
+		t.Run("同じクラスのほかのコード(53200)は接続不可ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsUnavailable(&pgconn.PgError{Code: "53200"}))
+		})
+
 		t.Run("Postgres非接続エラー", func(t *testing.T) {
 			t.Parallel()
 			got := IsUnavailable(&pgconn.PgError{Code: "23505"})
@@ -99,6 +150,26 @@ func Test_isPgConnectionError(t *testing.T) {
 			t.Parallel()
 			got := isPgConnectionError(&pgconn.PgError{Code: "08006"})
 			assert.True(t, got)
+		})
+
+		t.Run("管理者による停止(57P01)は接続エラー", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isPgConnectionError(&pgconn.PgError{Code: "57P01"}))
+		})
+
+		t.Run("サーバの異常終了(57P02)は接続エラー", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isPgConnectionError(&pgconn.PgError{Code: "57P02"}))
+		})
+
+		t.Run("起動中・停止中(57P03)は接続エラー", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isPgConnectionError(&pgconn.PgError{Code: "57P03"}))
+		})
+
+		t.Run("接続数の上限(53300)は接続エラー", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isPgConnectionError(&pgconn.PgError{Code: "53300"}))
 		})
 
 		t.Run("Postgres非接続エラー", func(t *testing.T) {
@@ -195,6 +266,26 @@ func TestIsRetryableTxError(t *testing.T) {
 		t.Run("別のSQLSTATEはfalse", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, IsRetryableTxError(&pgconn.PgError{Code: "23505"}))
+		})
+
+		t.Run("管理者による停止(57P01)はfalse", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsRetryableTxError(&pgconn.PgError{Code: "57P01"}))
+		})
+
+		t.Run("サーバの異常終了(57P02)はfalse", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsRetryableTxError(&pgconn.PgError{Code: "57P02"}))
+		})
+
+		t.Run("起動中・停止中(57P03)はfalse", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsRetryableTxError(&pgconn.PgError{Code: "57P03"}))
+		})
+
+		t.Run("接続数の上限(53300)はfalse", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsRetryableTxError(&pgconn.PgError{Code: "53300"}))
 		})
 
 		t.Run("PgError以外はfalse", func(t *testing.T) {
@@ -395,11 +486,6 @@ func TestNormalizeError(t *testing.T) {
 				require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "22P02"}), apperror.ErrInvalidArgument)
 			})
 
-			t.Run("権限不足(42501)はErrPermissionDeniedへ写像する", func(t *testing.T) {
-				t.Parallel()
-				require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "42501"}), apperror.ErrPermissionDenied)
-			})
-
 			t.Run("直列化失敗(40001)はErrUnavailableへ写像する", func(t *testing.T) {
 				t.Parallel()
 				require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "40001"}), apperror.ErrUnavailable)
@@ -424,6 +510,67 @@ func TestNormalizeError(t *testing.T) {
 		t.Run("SQLSTATEマップに無い接続例外クラス(08006)はErrUnavailableへ写像する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "08006"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("管理者による停止(57P01)はErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "57P01"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("サーバの異常終了(57P02)はErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "57P02"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("起動中・停止中(57P03)はErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "57P03"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("接続数の上限(53300)はErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "53300"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("接続の確立中に返された接続数の上限(53300)もErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			err := newConnectError(t, &pgconn.PgError{Severity: "FATAL", Code: "53300"})
+			require.ErrorIs(t, NormalizeError(err), apperror.ErrUnavailable)
+		})
+
+		t.Run("サーバが閉じた接続の読み取り(io.ErrUnexpectedEOF)はErrUnavailableへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(io.ErrUnexpectedEOF)
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.ErrorIs(t, got, io.ErrUnexpectedEOF)
+		})
+
+		t.Run("閉じた接続の利用(pgconn.ErrConnClosed)はErrUnavailableへ写像し元エラーもチェーンに残す", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(pgconn.ErrConnClosed)
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.ErrorIs(t, got, pgconn.ErrConnClosed)
+		})
+
+		t.Run("取り消しと重なったio.ErrUnexpectedEOFはErrCanceledへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(xerrors.Join(context.Canceled, io.ErrUnexpectedEOF))
+			require.ErrorIs(t, got, apperror.ErrCanceled)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("接続ロールの権限不足(42501)は利用者の権限不足にせずErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(&pgconn.PgError{Code: "42501"})
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrPermissionDenied)
+		})
+
+		t.Run("接続の認証の失敗(28P01)はErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, &pgconn.PgError{Severity: "FATAL", Code: "28P01"}))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
 		})
 
 		t.Run("SQLSTATEマップに無く接続例外でもないPgError(99999)はErrInternalへ写像する", func(t *testing.T) {

@@ -74,11 +74,15 @@ func NormalizeReconstructError(err error) error
 |22001|string too long|InvalidArgument|
 |22021|符号化できない文字（`text` 引数の NUL バイト等）|InvalidArgument|
 |22P02|invalid text representation|InvalidArgument|
-|42501|insufficient privilege|PermissionDenied|
+|42501|insufficient privilege（アプリケーションが接続に使うロールの権限不足）|Internal|
 |40001|serialization failure|Unavailable|
 |40P01|deadlock detected|Unavailable|
 |55P03|lock not available（`lock_timeout` 失効）|Unavailable|
 |57014|query canceled|Unavailable|
+|57P01|admin shutdown|Unavailable|
+|57P02|crash shutdown|Unavailable|
+|57P03|cannot connect now（起動中または停止中）|Unavailable|
+|53300|too many connections|Unavailable|
 
 これらに該当しない PostgreSQL エラーは `Internal` エラーへ変換されます。
 
@@ -118,7 +122,8 @@ func IsUnavailable(err error) bool
 - context.DeadlineExceeded
 - driver.ErrBadConn（`database/sql/driver`: その接続はもう使えない）
 - net.Error（タイムアウト・接続拒否・DNS 失敗など）
-- PostgreSQL SQLSTATE 08XXX（接続例外）
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed（サーバが接続を閉じた）
+- PostgreSQL SQLSTATE 08XXX（接続例外）・57P01・57P02・57P03・53300
 
 なお context.Canceled（クライアントのキャンセル/切断）は接続不可ではなく、クライアント起因エラー（`apperror.ErrCanceled`、HTTP 499 Client Closed Request）として分類されます。
 
