@@ -23,7 +23,8 @@ type valueFrom struct {
 func ValueFrom(column field.IColumnName, rows interface {
 	gen.SubQuery
 	UnderlyingDB() *gorm.DB
-}) clause.Expression {
+},
+) clause.Expression {
 	return valueFrom{column: column.ColumnName().String(), rows: rows.UnderlyingDB()}
 }
 

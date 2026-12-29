@@ -29,7 +29,10 @@ func Test_checker_valueFrom(t *testing.T) {
 		t.Parallel()
 
 		t.Run("別の表の列に入れる", produces(inserting("ValueFrom(q.Outbox.AggregateID", "ValueFrom(q.RealtimeStreamSequence.StreamID"), "table"))
-		t.Run("型の違う列を選ぶ", produces(inserting("Select(q.RealtimeStreamSequence.StreamID)", "Select(q.RealtimeStreamSequence.LastSequence)"), "col-type"))
+		t.Run(
+			"型の違う列を選ぶ",
+			produces(inserting("Select(q.RealtimeStreamSequence.StreamID)", "Select(q.RealtimeStreamSequence.LastSequence)"), "col-type"),
+		)
 		t.Run("すべての列を選ぶ", produces(inserting("Select(q.RealtimeStreamSequence.StreamID)", "Select(q.RealtimeStreamSequence.ALL)"), "scan"))
 		t.Run("Where が無い", produces(inserting(".Where(q.RealtimeStreamSequence.StreamID.Eq(name))", ""), "empty"))
 		t.Run("問い合わせを変数で渡す", produces("sub := "+streamID+"\n"+inserting(streamID, "sub"), "query-name,unfinished,position"))

@@ -44,5 +44,5 @@ func (u union) ModifyStatement(s *gorm.Statement) {
 // Build は、UNION の後に rows の文を書きます。
 func (u union) Build(b clause.Builder) {
 	_, _ = b.WriteString("UNION ")
-	b.AddVar(b, subquery{rows: u.rows})
+	b.AddVar(b, subquery(u))
 }
