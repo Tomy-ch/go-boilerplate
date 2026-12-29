@@ -44,14 +44,15 @@ func (byColumn) build(c clause.Clause, b clause.Builder) {
 		_ = b.AddError(errByColumn)
 		return
 	}
-	_, _ = b.WriteString("(")
+	b.WriteQuoted(values.Columns)
+	_, _ = b.WriteString(" SELECT ")
 	for i, column := range values.Columns {
 		if i > 0 {
 			_, _ = b.WriteString(",")
 		}
 		b.WriteQuoted(column)
 	}
-	_, _ = b.WriteString(") SELECT * FROM UNNEST(")
+	_, _ = b.WriteString(" FROM UNNEST(")
 	for i, column := range values.Columns {
 		if i > 0 {
 			_, _ = b.WriteString(",")
@@ -81,5 +82,6 @@ func (byColumn) build(c clause.Clause, b clause.Builder) {
 			return
 		}
 	}
-	_, _ = b.WriteString(")")
+	_, _ = b.WriteString(") AS i ")
+	b.WriteQuoted(values.Columns)
 }

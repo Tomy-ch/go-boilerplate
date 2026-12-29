@@ -20,7 +20,7 @@ var clauseParts = map[string]*clausePart{
 	},
 	"byColumn": {
 		texts: []string{
-			"INSERT BY COLUMN", "(", ",", ") SELECT * FROM UNNEST(", ")",
+			"INSERT BY COLUMN", " SELECT ", ",", " FROM UNNEST(", ") AS i ",
 			"uuid", "smallint", "bigint", "numeric", "timestamp with time zone",
 			"::uuid[]", "::smallint[]", "::bigint[]", "::numeric[]", "::timestamptz[]",
 		},

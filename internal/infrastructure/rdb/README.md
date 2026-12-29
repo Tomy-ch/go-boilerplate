@@ -240,7 +240,7 @@ Use it before you write fixed SQL.
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
-|`InsertByColumn()`|In `Clauses` before a `Create`, `SELECT * FROM UNNEST(...)` in place of `VALUES`, with one array for each column. The columns are `uuid`, `smallint`, `bigint`, `numeric` or `timestamp with time zone`; another type is an error|
+|`InsertByColumn()`|In `Clauses` before a `Create`, `SELECT ... FROM UNNEST(...)` in place of `VALUES`, with one array for each column. The columns are `uuid`, `smallint`, `bigint`, `numeric` or `timestamp with time zone`; another type is an error|
 |`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
 |`Union(rows)`|In `Clauses`, `UNION rows` after the `WHERE`. Equal rows become one, those of one side too|
 |`ValueFrom(column, rows)`|In `Clauses` before a `Create`, `(rows)` as the value of `column` in `VALUES`. No row gives `NULL`; two or more rows are an error|

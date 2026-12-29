@@ -223,7 +223,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`NotEqAll(column, values)`|`column <> ALL(values)`。一覧の送り方は `EqAny` と同じ。空なら、`NULL` の行も含めてすべての行に当たる。nil なら、どの行にも当たらない。値が 1 つでもあれば、列が `NULL` の行には当たらない|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` の項目で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` の項目で受け取る。行が無ければ 0|
-|`InsertByColumn()`|`Create` の前の `Clauses` の中で、`VALUES` の代わりに `SELECT * FROM UNNEST(...)` を書き、列ごとに 1 つの配列を渡す。列の型は `uuid`・`smallint`・`bigint`・`numeric`・`timestamp with time zone` で、ほかの型はエラーになる|
+|`InsertByColumn()`|`Create` の前の `Clauses` の中で、`VALUES` の代わりに `SELECT ... FROM UNNEST(...)` を書き、列ごとに 1 つの配列を渡す。列の型は `uuid`・`smallint`・`bigint`・`numeric`・`timestamp with time zone` で、ほかの型はエラーになる|
 |`JoinLateral(rows, alias)`|`Clauses` の中の `INNER JOIN LATERAL (rows) AS alias ON TRUE`。`rows` が何も返さない行は消える|
 |`Union(rows)`|`Clauses` の中の、`WHERE` の後の `UNION rows`。同じ行は、片側の中の重なりも含めて 1 つになる|
 |`ValueFrom(column, rows)`|`Create` の前の `Clauses` の中で、`VALUES` の `column` の値を `(rows)` にする。行が無ければ `NULL`。2 行以上ならエラーになる|

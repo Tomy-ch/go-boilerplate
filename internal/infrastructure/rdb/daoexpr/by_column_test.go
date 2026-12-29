@@ -109,7 +109,7 @@ func Test_byColumn_build(t *testing.T) {
 
 			sql, vars, err := sample.WriteValues(t.Context(), testDB, byColumn{}.build, []string{"id", "amount"}, [][]any{{1, 10}, {2, 20}, {3, 30}})
 			require.NoError(t, err)
-			assert.Equal(t, `("id","amount") SELECT * FROM UNNEST($1::bigint[],$2::bigint[])`, sql)
+			assert.Equal(t, `("id","amount") SELECT "id","amount" FROM UNNEST($1::bigint[],$2::bigint[]) AS i ("id","amount")`, sql)
 			assert.Equal(t, []any{array[any]{1, 2, 3}, array[any]{10, 20, 30}}, vars)
 		})
 	})

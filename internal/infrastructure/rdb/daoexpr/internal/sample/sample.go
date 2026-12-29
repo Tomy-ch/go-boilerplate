@@ -214,7 +214,7 @@ func WriteValues(
 		values.Columns[i].Name = name
 	}
 	write(clause.Clause{Expression: values}, insert.Statement)
-	return insert.Statement.SQL.String(), insert.Statement.Vars, insert.Statement.DB.Error
+	return insert.Statement.SQL.String(), insert.Statement.Vars, insert.Statement.Error
 }
 
 // Named は、Name が name の行だけにする条件の句を返します。

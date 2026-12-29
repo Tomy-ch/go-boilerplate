@@ -29,7 +29,17 @@ func TestValueFrom(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a", Amount: &seven})
 				quantity := int32(3)
-				require.NoError(t, sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"a"}), sample.Row{ID: 2, Name: "b", Quantity: &quantity}))
+				require.NoError(
+					t,
+					sample.InsertFrom(
+						ctx,
+						t,
+						testDB,
+						ValueFrom,
+						EqAny(sample.Name, []string{"a"}),
+						sample.Row{ID: 2, Name: "b", Quantity: &quantity},
+					),
+				)
 				assert.Equal(t, []sample.Row{
 					{ID: 1, Name: "a", Amount: &seven},
 					{ID: 2, Name: "b", Amount: &seven, Quantity: &quantity},
@@ -42,7 +52,10 @@ func TestValueFrom(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a", Amount: &seven})
-				require.NoError(t, sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"none"}), sample.Row{ID: 2, Name: "b", Amount: &seven}))
+				require.NoError(
+					t,
+					sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"none"}), sample.Row{ID: 2, Name: "b", Amount: &seven}),
+				)
 				assert.Equal(t, []sample.Row{{ID: 1, Name: "a", Amount: &seven}, {ID: 2, Name: "b"}}, sample.Rows(ctx, t, testDB))
 			})
 		})
@@ -57,7 +70,11 @@ func TestValueFrom(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a"}, sample.Row{ID: 2, Name: "a"})
 				var pgErr *pgconn.PgError
-				require.ErrorAs(t, sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"a"}), sample.Row{ID: 3, Name: "b"}), &pgErr)
+				require.ErrorAs(
+					t,
+					sample.InsertFrom(ctx, t, testDB, ValueFrom, EqAny(sample.Name, []string{"a"}), sample.Row{ID: 3, Name: "b"}),
+					&pgErr,
+				)
 				assert.Equal(t, pgerrcode.CardinalityViolation, pgErr.Code)
 			})
 		})
