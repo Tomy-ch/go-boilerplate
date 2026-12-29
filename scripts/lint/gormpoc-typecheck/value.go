@@ -33,7 +33,7 @@ func (c *checker) finishValueFrom(name *ast.Ident) {
 		return
 	}
 	if !c.op.insertsWith(name) || !v.sub.plain(0) || len(v.sub.open) > 0 {
-		c.report(name.Pos(), ruleValueFrom, "ValueFrom を、Create のほかか、Omit のほかのメソッドか句と一緒に使っているか、値を選ぶ問い合わせが、1 回の Select と Where だけでないか、外側の列を使わない Exists で絞っている")
+		c.report(name.Pos(), ruleValueFrom, "ValueFrom を、Create と Omit のほかと一緒に使っているか、値を選ぶ問い合わせが、1 回の Select と Where だけでないか、外側の列を使わない Exists で絞っている")
 	}
 }
 
