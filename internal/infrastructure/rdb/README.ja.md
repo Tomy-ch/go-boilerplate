@@ -231,6 +231,57 @@ GORM は、ふつうのスライスを要素ごとの引数に開くので、一
 このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`、結合なら `sample.Next`、2 つの問い合わせを合わせるなら `sample.Unite`、登録する値を選ぶなら `sample.InsertFrom`、列ごとに送るなら `sample.InsertColumns`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
+### PostgreSQL の構文を DAO で書き換える
+
+固定の SQL は最後の手段です。まず、書きたい構文を次の表で探します。次に、書き換えても、行・重なり・順序・すべてのロックが
+変わらないことを確かめます。それぞれの形の決まりは [dao](#dao) に在ります。
+
+|構文|書き換え|
+|---|---|
+|どの行が当たるかを決めるだけの `WITH`|`Columns(key).In(...)` の副問い合わせか、外側の行と結ぶ条件を持つ `gen.Exists` の副問い合わせ。副問い合わせの順序は、結果の順序にならない|
+|列や、重なった行が要る `WITH`|外側の行ごとに当たる行の数が前と同じなら、結合にする。当たる行の無い外側の行を残すときは `LeftJoin` を使い、結合する表の条件は結合の中に書く|
+|更新や削除をする行を選ぶ `WITH`|`UpdateSimple` か `Delete` の `Where` に書く、同じ `In`。元の順序・件数の上限・行のロックは、外側の行の列を使わない副問い合わせの中に書く。その順序が決めるのは、どの行を選んで先にロックするかで、書き込みの順序ではない。元に無いロックは足さない|
+|`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`。読むときだけ、行のロックなしで使う。当たる行の無い外側の行は消えるので、`LEFT JOIN LATERAL` の代わりにはならない|
+|組ごとに最初の行を読む `DISTINCT ON`|組ごとに 1 行を持つ表から、同じ条件と、同順位も決まる `Order` と、`Limit(1)` を付けた `daoexpr.JoinLateral` を使う。結果の順序は外側の問い合わせで付ける。`DISTINCT ON` は `NULL` のキーを 1 つの組にまとめるが、`=` の結合はどれにも当たらない|
+|最初の行を数えるか選ぶ `DISTINCT ON`|同じ組のより前の行を探す副問い合わせを付けた `.Not(gen.Exists(...))`。両側に同じ条件を書き、組と順序の中の同順位と `NULL` を確かめる。数えるときは、主キーの `Select(id.Count().As(name))` と `Scan` を使う。組のキーを数えると `NULL` が抜けるため。`Count()` で終わる問い合わせのあるファイルと、条件や順序を組み立てる関数を持つか使うファイルでは、道具が `Not` を断る|
+|`= ANY(list)`|`daoexpr.EqAny`。一覧が空か nil なら、どの行にも当たらない|
+|`<> ALL(list)`|`daoexpr.NotEqAll`。一覧が空なら、`NULL` の行も含めてすべての行に当たるので、書き込みには使わない。道具はこれを確かめない。nil なら、どの行にも当たらない|
+|`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|
+|ほかの条件の `COUNT(*) FILTER`|その条件を `Where` に書いた別の問い合わせ。当たる行の無い組は結果に出ないので、件数を使う絞り込み・順序・件数の上限より前に、Go で 0 を補う。2 つの問い合わせは、違う行を見ることがある|
+|1 つの列の `UNION`|データベースの型が同じ列を 1 つずつ選ぶ 2 つの問い合わせの `daoexpr.Union`。順序は決まらない|
+|`INSERT` の 1 つの列の値にする副問い合わせ|1 行の `Create` に使う `daoexpr.ValueFrom`。行が無ければ `NULL`、2 行以上ならエラーになる|
+|`UNNEST` からの `INSERT ... SELECT`|`SELECT` が返すはずの行を Go で作り、全部を 1 回の `Create` に `daoexpr.InsertByColumn` と一緒に渡す。使えるのは、それが対応する列の型だけ。`ON CONFLICT` や `RETURNING` とは使えない|
+|`SET LOCAL lock_timeout`|トランザクションの中で使う、[`driver`](#driver) の `SetLocalLockTimeout` と `ResetLocalLockTimeout`。接続を設定する文は `driver` に書き、ほかには書かない|
+
+次の構文は、書き換えではなく判断が要ります。
+
+- `WITH RECURSIVE` と、データを変える `WITH` は、置き換える前に相談する。1 つのトランザクションの中の複数の文とは同じにならない。
+  後の文は前の文が書いた物を見るし、`READ COMMITTED` では、その間にほかがコミットした物も見る。
+- `MATERIALIZED` と、何度も使う集計は、速さに関わることがある。親ごとに最初の N 行を読む方法も同じ。ある部分を 1 回だけ評価することに
+  結果が依存しないなら、まずそれらを使わずに書き、現実に近い量のデータで測る。PostgreSQL は、`column = (subquery)` の結合の副問い合わせを、
+  1 行につき 2 回以上実行することがある。
+- GORM Gen と `daoexpr` に、ウィンドウ関数は無い。
+- GORM Gen の行のロックは `FOR UPDATE` と `FOR SHARE` だけ。`FOR NO KEY UPDATE` と `FOR KEY SHARE` は断る。
+
+表に答えが無ければ、次の順に進みます。
+
+1. 同じ結果を返すように、標準の GORM Gen で問い合わせを書き換える。
+2. `daoexpr` に在る関数を使う。
+3. GORM か GORM Gen が公開している拡張の口を使って、小さな汎用の関数を `daoexpr` に足す。
+4. 最後の手段として、[固定の SQL](#固定の-sql) を書く。
+
+調べる所は、生成した DAO の公開された型、GORM Gen が断る句とその `WithClauseChecker`、GORM の `clause` パッケージと `StatementModifier`、
+GORM と GORM Gen の公式の文書と issue です。ほかの人が `WITH` をどう書いているかは、ライブラリ `gorm-extra-clause-plugin` を見ます。
+SQL を文字列で受け取るので、このリポジトリでは使いません。細かい所はバージョンで変わるので、`go.mod` のバージョンを確かめます。
+
+書き換えると、次の所で結果が変わることがあります。それを含むデータで、両方の問い合わせを比べます。
+
+- 空の一覧と nil の一覧
+- 行を重ねる結合
+- 問い合わせ全体に効いていたのに、外側の行ごとに効くようになる件数の上限・組・`DISTINCT`
+- 2 つに分けた問い合わせの片方だけに要る条件
+- 行が無い場合と、`NULL` を持つ行がある場合
+
 ### 固定の SQL
 
 SQL を手で書くのは、上の形の DAO で書けない文と、DAO にすると保ちたいもの（使う索引など）が変わる文だけです。`driver.Gorm` から始め、

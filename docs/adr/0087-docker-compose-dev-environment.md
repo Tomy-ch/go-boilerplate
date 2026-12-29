@@ -56,7 +56,7 @@ per `make` target invocation, not kept running.
 
 | Service | Dockerfile target | Description |
 | --- | --- | --- |
-| `go_tool_runner` | `go_tools` | oapi-codegen, mockgen, sqlc, migrate, trivy, hadolint, and others |
+| `go_tool_runner` | `go_tools` | oapi-codegen, mockgen, migrate, trivy, hadolint, and others |
 | `node_tool_runner` | `node_tools` | redocly-cli, markdownlint-cli2, commitlint (+ script deps such as js-yaml) |
 | `python_tool_runner` | `python_tools` | sqlfluff |
 
