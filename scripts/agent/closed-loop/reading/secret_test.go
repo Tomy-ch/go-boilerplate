@@ -148,6 +148,8 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret(`-u "`+`alice:12345"`))
 			assert.True(t, LooksSecret(`["-u", "`+`alice:123456"]`))
 			assert.False(t, LooksSecret(`["-u", "`+`alice:12345"]`))
+			assert.True(t, LooksSecret(`'-u' '`+`alice:abc\de'`))
+			assert.False(t, LooksSecret(`'-u' '`+`alice:ab\de' 'memo'`))
 		})
 
 		t.Run("鍵らしい名前の引数に渡した値を、大文字と小文字を問わず見つける", func(t *testing.T) {
