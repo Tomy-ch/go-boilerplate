@@ -2258,11 +2258,12 @@ func Test_repository_LockByID(t *testing.T) {
 
 // lockedTables は、fetch が行をロックするときに現れるべき表の名前です。ownCases は、fetch だけの正常系の場面です。
 func assertBatchProductFetchContract(
-	t *testing.T, testDB driver.DatabaseDriver, txm testkit.TransactionRunner,
+	t *testing.T, testDB driver.DatabaseDriver,
 	idPrefix, nameTag string, lockedTables []string, fetch batchProductFetch, ownCases ...func(*testing.T),
 ) {
 	t.Helper()
 
+	txm := testkit.NewTestTransactionRunner(t)
 	lowID := idPrefix + "000000000001"
 	highID := idPrefix + "000000000002"
 	base := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -2389,7 +2390,7 @@ func Test_repository_LockByIDs(t *testing.T) {
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
 	assertBatchProductFetchContract(
-		t, testDB, testkit.NewTestTransactionRunner(t),
+		t, testDB,
 		"cccccccc-0000-4000-8001-", "LOCKS", []string{"products"}, repo.LockByIDs,
 		func(t *testing.T) {
 			t.Helper()
@@ -2999,7 +3000,7 @@ func Test_repository_FindByIDs(t *testing.T) {
 
 	// 他の tx のロックを待たないことは、Test_findByIDsDoesNotWaitForRowLocks が検証する。
 	assertBatchProductFetchContract(
-		t, testDB, testkit.NewTestTransactionRunner(t),
+		t, testDB,
 		"cccccccc-0000-4000-8002-", "FINDS", []string{}, repo.FindByIDs,
 	)
 }
