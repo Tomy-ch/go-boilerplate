@@ -48,11 +48,11 @@ func New(
 	// sample-api:replace-end
 	switch cfg.Publisher() {
 	case KindHTTP:
-		endpoint, err := NewEndpoint(epCfg)
+		endpoint, err := newEndpoint(epCfg)
 		if err != nil {
 			return nil, err
 		}
-		return NewHTTP(endpoint, client, tf), nil
+		return newHTTP(endpoint, client, tf), nil
 	// sample-api:begin
 	case KindSQS:
 		queueCfg, err := newQueueConfig(cfg)

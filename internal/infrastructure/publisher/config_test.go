@@ -22,7 +22,7 @@ func Test_parseEndpoint(t *testing.T) {
 			got, err := parseEndpoint(raw)
 
 			require.NoError(t, err)
-			assert.Equal(t, Endpoint(raw), got)
+			assert.Equal(t, endpoint(raw), got)
 		})
 
 		t.Run("https スキームの URL を受理する", func(t *testing.T) {
@@ -32,7 +32,7 @@ func Test_parseEndpoint(t *testing.T) {
 			got, err := parseEndpoint(raw)
 
 			require.NoError(t, err)
-			assert.Equal(t, Endpoint(raw), got)
+			assert.Equal(t, endpoint(raw), got)
 		})
 
 		t.Run("ホストのみの URL を受理する", func(t *testing.T) {
@@ -42,7 +42,7 @@ func Test_parseEndpoint(t *testing.T) {
 			got, err := parseEndpoint(raw)
 
 			require.NoError(t, err)
-			assert.Equal(t, Endpoint(raw), got)
+			assert.Equal(t, endpoint(raw), got)
 		})
 	})
 
@@ -105,7 +105,7 @@ func Test_parseEndpoint(t *testing.T) {
 	})
 }
 
-func TestNewEndpoint(t *testing.T) {
+func Test_newEndpoint(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -117,10 +117,10 @@ func TestNewEndpoint(t *testing.T) {
 			const raw = "http://localhost:8080/events"
 			epCfg := config.NewEndpointConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Endpoint.Outbox = raw }))
 
-			got, err := NewEndpoint(epCfg)
+			got, err := newEndpoint(epCfg)
 
 			require.NoError(t, err)
-			assert.Equal(t, Endpoint(raw), got)
+			assert.Equal(t, endpoint(raw), got)
 		})
 	})
 
@@ -132,7 +132,7 @@ func TestNewEndpoint(t *testing.T) {
 
 			epCfg := config.NewEndpointConfig(config.MockConfigForTest(t))
 
-			got, err := NewEndpoint(epCfg)
+			got, err := newEndpoint(epCfg)
 
 			require.ErrorIs(t, err, ErrInvalidEndpoint)
 			assert.Empty(t, got)

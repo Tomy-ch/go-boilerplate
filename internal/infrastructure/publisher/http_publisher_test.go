@@ -1,4 +1,4 @@
-package publisher_test
+package publisher
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	mock_httpclient "go-boilerplate/internal/infrastructure/httpclient/mock"
-	"go-boilerplate/internal/infrastructure/publisher"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
@@ -30,19 +29,19 @@ const spacedAuthorization = " Authorization"
 
 const testEndpoint = "https://receiver.example.com/events"
 
-func TestNewHTTP(t *testing.T) {
+func Test_newHTTP(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Endpoint_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
+		t.Run("endpoint_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			client := mock_httpclient.NewMockClient(ctrl)
 
-			p := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t))
+			p := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t))
 
 			assert.NotNil(t, p)
 		})
@@ -74,7 +73,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				},
 			)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: msgID,
 					EventType: "e.v1",
@@ -113,7 +112,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 			}
 			headers[spacedAuthorization] = "Bearer secret"
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: msgID,
 					EventType: "e.v1",
@@ -136,7 +135,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -154,7 +153,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 400}, apperror.ErrInvalidArgument)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -172,7 +171,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 503}, apperror.ErrUnavailable)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -185,7 +184,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 		t.Run("接続先の検査が拒否した配送は一時失敗として分類して返す", func(t *testing.T) {
 			t.Parallel()
 
-			profile := publisher.NewDownstreamProfile()
+			profile := NewDownstreamProfile()
 			client := httpclient.New(
 				otelhttpclient.NewGuardedHTTPClientTransport(t),
 				clocktestkit.NewNoopSleeper(t),
@@ -194,7 +193,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 
-			err := publisher.NewHTTP(publisher.Endpoint("http://127.0.0.1:1/events"), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint("http://127.0.0.1:1/events"), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -226,7 +225,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\ntoo long body"))
 				_, _ = conn.Read(make([]byte, 1))
 			}()
-			profile := publisher.NewDownstreamProfile()
+			profile := NewDownstreamProfile()
 			profile.Profile.MaxResponseBytes = 1
 			client := httpclient.New(
 				otelhttpclient.NewNoopHTTPClientTransport(t),
@@ -236,7 +235,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 
-			err = publisher.NewHTTP(publisher.Endpoint("http://"+ln.Addr().String()), client, observability.NewNoopTracerFactory(t)).
+			err = newHTTP(endpoint("http://"+ln.Addr().String()), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -253,7 +252,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 func TestNewDownstreamProfile(t *testing.T) {
 	t.Parallel()
 
-	p := publisher.NewDownstreamProfile()
+	p := NewDownstreamProfile()
 
 	// relay の poll ループが retry 本体のため transport retry は無効（MaxAttempts=1）。
 	assert.Equal(t, 1, p.Profile.MaxAttempts)
@@ -272,12 +271,12 @@ func TestRequiredDownstream(t *testing.T) {
 
 		t.Run("outbox downstream を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, httpclient.Downstream("outbox"), publisher.RequiredDownstream())
+			assert.Equal(t, httpclient.Downstream("outbox"), RequiredDownstream())
 		})
 
 		t.Run("NewDownstreamProfile が登録する profile 名と一致する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, publisher.NewDownstreamProfile().Name, publisher.RequiredDownstream())
+			assert.Equal(t, NewDownstreamProfile().Name, RequiredDownstream())
 		})
 	})
 }
