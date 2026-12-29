@@ -55,7 +55,6 @@ hosts = [
   "dl.google.com",
   "go.dev",
   "golang.org",
-  "downloads.sqlc.dev",
   "nodejs.org",
   "registry.npmjs.org",
   "get.pnpm.io",

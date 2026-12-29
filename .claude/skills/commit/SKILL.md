@@ -103,10 +103,10 @@ git diff --name-only
 
 Treat the following as **rider files** — they never form their own commit, but ride along with the source change that produced them:
 
-- Generated files: `**/*.gen.go`, `**/*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under the portal guide output directory
+- Generated files: `**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under the portal guide output directory
 - Vendored content: `vendor/**`
 
-Example: an `openapi/**/*.yaml` change brings its `*.gen.go` outputs with it in the same commit. A `database/dml/**/*.sql` change brings its `internal/infrastructure/rdb/sqlc/gen/*.gen.go` outputs in the same commit.
+Example: an `openapi/**/*.yaml` change brings its `*.gen.go` outputs with it in the same commit. A `database/migrations/*.sql` change brings `database/gen/schema.gen.sql` and its `internal/infrastructure/rdb/dao/gen/**` outputs in the same commit.
 
 ## Step 3. Prefix Reference
 
@@ -136,7 +136,6 @@ Do not invent prefixes outside this list. When ambiguous, choose the closest mat
 | `**/*_test.go` | `Test` |
 | `openapi/**/*.yaml` | `Feat` (API change) |
 | `database/migrations/**/*.sql` | `Feat` (schema change) |
-| `database/dml/**/*.sql` | `Feat` / `Refactor` (new query vs. cleanup) |
 | `docs/**/*.md`, `README*.md`, `*.ja.md` | `Docs` |
 | `Dockerfile`, `docker/**`, `go.mod`, `go.sum`, `makefile`, `.makefiles/**`, `mise.toml` | `Build` |
 | `.github/workflows/**`, `.lefthook.yaml` | `CI` |

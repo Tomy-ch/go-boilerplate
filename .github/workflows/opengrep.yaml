@@ -124,7 +124,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -165,7 +164,6 @@ jobs:
             --config p/owasp-top-ten \
             --taint-intrafile \
             --exclude '*.gen.go' \
-            --exclude '*.sql.go' \
             --exclude '*_mock.go' \
             --exclude 'openapi.gen.yaml' \
             --exclude 'node_modules' \
@@ -258,7 +256,6 @@ jobs:
             --config p/owasp-top-ten \
             --taint-intrafile \
             --exclude '*.gen.go' \
-            --exclude '*.sql.go' \
             --exclude '*_mock.go' \
             --exclude 'openapi.gen.yaml' \
             --exclude 'node_modules' \

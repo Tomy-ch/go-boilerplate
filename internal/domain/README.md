@@ -868,8 +868,9 @@ The domain's claim on a read path is the vocabulary of the question, not the sha
 > error is what the response status is derived from
 > ([ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.md)); a composed `isSatisfiedBy`
 > collapses that to "not satisfied", and recovering which part failed rebuilds the error return.
-> Queries stay static SQL, generated and type-checked against the real schema — a criterion-to-SQL
-> translator would end that.
+> Infrastructure writes each condition on the generated columns, so the compiler checks the column and the
+> value type, and a checker limits the form — a general criterion-to-SQL translator would have to be
+> built and kept inside those limits.
 >
 > Reification earns its place when a criterion has to move: when callers assemble filters the API
 > surface does not enumerate, when a rule varies by tenant or contract and has to be carried as data,
@@ -898,7 +899,7 @@ Implementation:
 internal/infrastructure/rdb/repository/<aggregate>/
 ```
 
-Mapping to Domain is done by `sqlc`.
+The Repository implementation maps each row to the Domain entity.
 
 ### Methods allowed in Repository
 
@@ -1188,7 +1189,7 @@ Forbidden:
 
 - http.*
 - echo.*
-- sqlc types
+- GORM Gen models and DAO types
 - json tags
 - setter
 - DB-driven design

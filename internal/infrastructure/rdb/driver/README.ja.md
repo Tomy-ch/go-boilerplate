@@ -303,7 +303,7 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 - span とログに出す前に、エラーの文を [`pgerror.SafeError`](../pgerror/README.ja.md) で組み直す（SQL の引数は入らない）
 - `DB_SLOW_QUERY_WARN_THRESHOLD` 超過時の**スロークエリ Warn ログ**
 - `OBS_MASKED_DB_QUERY_ARGS` による、クエリログの引数の数の省略（引数の値は常に出さない）
-- `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、sqlc と GORM で同じ数に
+- `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、その文の引数の数に
   なります
 - `TraceQueryEnd` ごとに、注入された `QueryRecorder`（実装は `metrics` パッケージ）で**クエリメトリクス**を記録
 
@@ -317,18 +317,18 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 |---|---|
 |`QueryRecorder`|クエリ終了ごとに、組み立てた `QueryAttrs` を 1 回受け取る interface|
 |`QueryAttrs`|低カーディナリティな観測属性（query name / operation / status / error class / duration）。SQL 本文・bind 値は持たない。`QueryName` は渡された名前をそのまま持つため、秘匿情報や実行時の値を入れないことは名前を付ける側の責務|
-|`WithQueryName(ctx, name)`|`query_name` ラベルを明示する（例: `"user.find_by_id"`）。sqlc を通らない SQL と、自動の名前の上書きに使う|
+|`WithQueryName(ctx, name)`|`query_name` ラベルを明示する（例: `"user.find_by_id"`）。付けないと `unknown` になる|
 
 属性の導出方法：
 
-- `query_name`: `WithQueryName` の名前 → sqlc が生成 SQL の 1 行目に書くクエリ名（`-- name: ListActiveUsers :many` → `ListActiveUsers`）→ `unknown` の順に決める。1 行目を使うのは、行全体がこの形で、名前が 64 文字以内の英数字とアンダースコアのときだけ。`WithQueryName` の空文字は未設定として扱う。`BEGIN` / `COMMIT` など、この行が無い文は、context に明示名が無ければ `unknown` のまま
+- `query_name`: `WithQueryName` の名前 → `unknown` の順に決める。空文字は未設定として扱う。SQL の文字列から名前を読むことはない。`BEGIN` / `COMMIT` などの文は、context に名前が無ければ `unknown` のまま
 - `operation`: SQL の先頭トークンのみから分類 → `select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`（先頭コメントは読み飛ばし、`WITH` は `select` とする）
 - `status`: `success` / `error`。`pgx.ErrNoRows` は `success` 扱いで error には数えない
 - `error_class`: `pgerror` を用いて導出 → `constraint` / `timeout` / `retryable` / `connection` / `unknown`（`retryable` は `serialization_failure` (40001) / `deadlock_detected` (40P01)、すなわちリトライ可能なトランザクション競合）。`pgx.ErrNoRows` は `success` 扱いのため、ここには現れない
 
 Prometheus メトリクス定義（`rdb_query_duration_seconds` / `rdb_query_errors_total`）は
-`internal/infrastructure/rdb/metrics` にあります。sqlc の生成クエリには名前が自動で付くため、呼び出し側の設定は
-要りません。sqlc を通らない SQL には `driver.WithQueryName(ctx, "...")` で名前を付けます。渡すのは固定の文字列
-だけです。名前はそのままラベルになるため、この名前にも `-- name:` の行にも、実行時の値を入れません。batch と copy は、このメトリクスには記録されません。
+`internal/infrastructure/rdb/metrics` にあります。すべての問い合わせに
+`driver.WithQueryName(ctx, "...")` で名前を付けます。渡すのは固定の文字列だけです。名前はそのままラベルになるため、
+実行時の値を入れません。batch と copy は、このメトリクスには記録されません。
 
 名前の決め方は単体テストで、Prometheus まで届くことは生成クエリを流す実 DB のテストで確かめます。

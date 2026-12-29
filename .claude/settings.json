@@ -197,7 +197,6 @@
       "Bash(make fix-collation*)",
       "Bash(make go-update*)",
       "Bash(make gh-login*)",
-      "Bash(make remove-generated-sqlc*)",
 
       "Bash(make ai-apply-branch-protection*)",
       "Bash(make ai-create-default-labels*)",
@@ -222,7 +221,6 @@
       "Bash(make ai-fix-collation*)",
       "Bash(make ai-go-update*)",
       "Bash(make ai-gh-login*)",
-      "Bash(make ai-remove-generated-sqlc*)",
 
       "Bash(make serve *)",
       "Bash(make ai-serve *)",
@@ -266,7 +264,6 @@
       "Edit(.makefiles/app/env.mk)",
 
       "Edit(**/*.gen.go)",
-      "Edit(**/*.sql.go)",
       "Edit(**/openapi.gen.yaml)",
       "Edit(docs/openapi/**)",
       "Edit(docs/coverage/**)",

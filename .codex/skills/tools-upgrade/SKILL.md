@@ -55,7 +55,7 @@ Per the "Exception: Skill Execution" clause in `AGENTS.md`, the following paths 
 The following remain protected even during skill execution:
 
 - `AGENTS.md`
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 - Any file unrelated to the version bump
 
 ## Execution Steps
@@ -107,7 +107,7 @@ Print a Japanese-language summary grouped by class. Example:
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - gofumpt（mise.tool.toml）: 0.11.0 → 0.12.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）

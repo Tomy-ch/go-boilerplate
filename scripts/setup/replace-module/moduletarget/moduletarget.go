@@ -23,7 +23,7 @@ var (
 	gormDAODirs = []string{"internal/infrastructure/rdb/dao/gen/"}
 
 	excludedDirectories = []string{"vendor", "tmp", "node_modules", ".git"}
-	generatedSuffixes   = []string{".gen.go", ".sql.go", "_mock.go", "/openapi.gen.yaml"}
+	generatedSuffixes   = []string{".gen.go", "_mock.go", "/openapi.gen.yaml"}
 
 	// 模擬の認証サーバの `aud` と対になる `AUTH_AUDIENCE` を持つもの。デプロイ先の env は利用者が書く。
 	pairedEnvs = []string{"env/.env", "env/.env.dast"}

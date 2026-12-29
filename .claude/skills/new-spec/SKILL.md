@@ -25,7 +25,7 @@ Do NOT use this skill for:
 
 ## Why only 2 specs (lean A)
 
-controller / infra layers are not spec-driven — they are derived at scaffold time from OpenAPI gen and sqlc gen, and the convention is enforced by `arch-check`. Full rationale: `.claude/scaffold-spec/lifecycle.md`.
+controller / infra layers are not spec-driven — they are derived at scaffold time from OpenAPI gen and the generated DAO, and the convention is enforced by `arch-check`. Full rationale: `.claude/scaffold-spec/lifecycle.md`.
 
 ## What This Skill Reads / Writes
 
@@ -103,7 +103,7 @@ new-spec 完了（feature: <feature>）。
   - editor で TODO を埋める
   - 2 spec 揃ったら verify-spec で format / 派生元 / cross-layer 参照を検証
   - 検証通過後に scaffold-endpoint で実装一括生成
-    (controller / infra は OpenAPI / sqlc gen から自動導出される)
+    (controller / infra は OpenAPI / 生成した DAO から自動導出される)
 ```
 
 Adjust marks per actual result:

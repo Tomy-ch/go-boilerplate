@@ -45,7 +45,7 @@
 ただし以下は引き続き保護対象（スキル実行中でも変更不可）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
 
 ## 実行ステップ
 

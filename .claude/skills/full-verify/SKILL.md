@@ -92,7 +92,7 @@ convention compliance use `arch-check`; for spec verification use `verify-spec`.
 The analysis root is always the repository root, language is always auto-detected, and the
 verification tools are fixed to `Read Grep Glob` (read-only guarantee).
 
-`file` granularity is one file = one unit. Generated artifacts (`*.gen.*` / `*.sql.go` / `*_mock.go`),
+`file` granularity is one file = one unit. Generated artifacts (`*.gen.*` / `*_mock.go`),
 generated-artifact directories (`docs/portal` `docs/openapi` `docs/coverage` `docs/db-schema`), and
 valueless files (LICENSE/lock/images/dotfiles) are always excluded. A unit with zero findings gets a
 single line `問題なし` in `mod_<id>.md`, which is skipped on resume = a completion marker.
