@@ -130,7 +130,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	return true
 }
 
-// selectStep は、選ぶ列、除く列、まとめ方、左の結合、受け取る先を決めるメソッドの引数を調べます。ほかのメソッドなら偽を返します。
+// selectStep は、列の選択と除外、重複の除外、集計の単位、左の結合、受け取る先を指定するメソッドを調べます。ほかのメソッドなら偽を返します。
 func (c *checker) selectStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	switch name.Name {
 	case "Select":

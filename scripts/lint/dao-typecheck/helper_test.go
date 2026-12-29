@@ -27,7 +27,6 @@ const (
 	queryPath   = "go-boilerplate/scripts/lint/dao-typecheck/testdata/dao/pg/query"
 )
 
-// named は、断片の操作の、固定の名前を付けた始まりです。
 const named = `WithContext(rdb.WithQueryName(ctx, "f"))`
 
 // snippetHead は、断片の前に置く宣言です。o と p は、別の表の別名です。

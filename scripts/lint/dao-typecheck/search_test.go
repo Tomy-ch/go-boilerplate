@@ -569,6 +569,7 @@ WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull())
 		t.Run("Offset の後の Take", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
 		t.Run("Offset の後の Delete", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
 		t.Run("Offset の後の Count", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Count()", "count offset"))
+		t.Run("Order と Limit の無い Offset の後の Count", searched(check, "p."+named+".Offset(1).Count()", "count offset"))
 		t.Run("Count の前の Select", searched(check, "p."+named+".Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
