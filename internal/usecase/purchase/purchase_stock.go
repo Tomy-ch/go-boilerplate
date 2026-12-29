@@ -10,6 +10,9 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// ErrStockNotRestorable は、キャンセルした明細ぶんを戻すと在庫の上限を超える場合のエラーです（409）。
+var ErrStockNotRestorable = xerrors.Wrap(apperror.ErrConflict, "stock cannot be restored")
+
 // detailProductIDs は、明細が参照する商品 ID を重複なく返します。
 func detailProductIDs(details []purchase.PurchaseDetail) []uuid.UUID {
 	seen := make(map[uuid.UUID]struct{}, len(details))
@@ -26,15 +29,22 @@ func detailProductIDs(details []purchase.PurchaseDetail) []uuid.UUID {
 }
 
 // restoreStock は、キャンセルした明細ぶんの在庫を対象商品へ戻します。
-// 対象商品をロックしてからドメインで適用します。順序（id 昇順）は LockByIDs が担保します
-// （ADR-0036 (ordered-pessimistic-row-locks)）。
+// 戻すと在庫の上限を超える場合は ErrStockNotRestorable を返します。
 func (u *usecase) restoreStock(ctx context.Context, details []purchase.PurchaseDetail) error {
 	products, err := u.productRepo.LockByIDs(ctx, detailProductIDs(details))
 	if err != nil {
 		return err
 	}
 
-	return u.applyStockDelta(ctx, products, details, 1)
+	if aerr := u.applyStockDelta(ctx, products, details, 1); aerr != nil {
+		if xerrors.Is(aerr, product.ErrInvalidQuantity) {
+			return xerrors.Wrap(ErrStockNotRestorable, aerr.Error())
+		}
+
+		return aerr
+	}
+
+	return nil
 }
 
 // applyStockDelta は、明細の数量 × sign を対象商品の在庫へ適用して永続化します。

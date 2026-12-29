@@ -27,6 +27,9 @@ const (
 	// minQuantity は、明細 1 件あたりの最小購入数量です。
 	minQuantity = 1
 
+	// maxDetails は、購入 1 件あたりの明細数の上限です。
+	maxDetails = 50
+
 	// maxSubtotalCents は、税と送料を加えても決済スケールの整数幅に収まる小計の上限です。
 	// 税額の算出が小計に taxRatePercent を掛けるため、その積が幅に収まる範囲がそのまま上限になります。
 	maxSubtotalCents = math.MaxInt64 / taxRatePercent

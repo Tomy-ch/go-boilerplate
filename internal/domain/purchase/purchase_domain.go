@@ -34,6 +34,15 @@ type LockedProduct struct {
 	price        money.Price
 	quantity     int
 	discontinued bool
+	published    bool
+}
+
+// LockedProductAttributes は、ロック済み商品スナップショットの生成に必要な属性一式です。
+type LockedProductAttributes struct {
+	Price        money.Price
+	Quantity     int
+	Discontinued bool
+	Published    bool
 }
 
 // PurchaseDetail は、購入明細を表す値オブジェクトです。UnitPrice は購入時点の単価スナップショット（価格スケール）です。
@@ -109,9 +118,15 @@ type settlementBasis struct {
 	Discount int
 }
 
-// NewLockedProduct は、ロック済み商品スナップショットを生成します。price は価格スケール（ドル decimal）です。
-func NewLockedProduct(id uuid.UUID, price money.Price, quantity int, discontinued bool) LockedProduct {
-	return LockedProduct{id: id, price: price, quantity: quantity, discontinued: discontinued}
+// NewLockedProduct は、ロック済み商品スナップショットを生成します。attrs.Price は価格スケール（ドル decimal）です。
+func NewLockedProduct(id uuid.UUID, attrs LockedProductAttributes) LockedProduct {
+	return LockedProduct{
+		id:           id,
+		price:        attrs.Price,
+		quantity:     attrs.Quantity,
+		discontinued: attrs.Discontinued,
+		published:    attrs.Published,
+	}
 }
 
 // NewPurchaseDetail は、永続化済みの明細を組み立てます（Repository の読み出しで使用）。
@@ -127,10 +142,12 @@ func NewPurchaseDetail(id uuid.UUID, attrs PurchaseDetailAttributes) PurchaseDet
 }
 
 // validateDetails は、購入集約が保持する明細の集合が満たすべき不変条件を検証します。
-// 明細 ID / 商品 ID が未設定、数量が最小値未満の場合はそれぞれ ErrInvalidID / ErrInvalidQuantity を、
-// 同一商品 ID が重複する場合は ErrDuplicateProductID を返します。
 // 空の集合は呼び出し元が ErrEmptyDetails で扱うため、ここでは許容します。
 func validateDetails(details []PurchaseDetail) error {
+	if err := validateDetailCount(len(details)); err != nil {
+		return err
+	}
+
 	seen := make(map[uuid.UUID]struct{}, len(details))
 	for _, d := range details {
 		if d.id.IsNil() {
@@ -181,6 +198,24 @@ func buildDetails(inputs []DetailInput, locked []LockedProduct) ([]PurchaseDetai
 	return details, subtotalDollars, nil
 }
 
+// EnsureDetailCount は、明細の数が上限を超えないことを検証します。
+// 超えていれば ErrTooManyDetails（422）を返します。空かどうかは見ません。
+func EnsureDetailCount(count int) error {
+	if err := validateDetailCount(count); err != nil {
+		return apperror.WithDetails(err, FieldDetails)
+	}
+
+	return nil
+}
+
+func validateDetailCount(count int) error {
+	if count > maxDetails {
+		return xerrors.Wrap(ErrTooManyDetails, fmt.Sprintf("details must be %d or fewer, got %d", maxDetails, count))
+	}
+
+	return nil
+}
+
 // EnsureDistinctProducts は、明細の商品 ID が重複していないことを検証します。
 // 重複していれば ErrDuplicateProductID（422）を返します。
 func EnsureDistinctProducts(inputs []DetailInput) error {
@@ -214,6 +249,9 @@ func resolveLocked(in DetailInput, lockedByID map[uuid.UUID]LockedProduct) (Lock
 	if l.discontinued {
 		return LockedProduct{}, xerrors.Wrap(ErrProductDiscontinued, fmt.Sprintf("product %s", in.ProductID))
 	}
+	if !l.published {
+		return LockedProduct{}, xerrors.Wrap(ErrProductNotFound, fmt.Sprintf("product %s is not published", in.ProductID))
+	}
 	if in.Quantity > l.quantity {
 		return LockedProduct{}, xerrors.Wrap(
 			ErrInsufficientStock,
@@ -225,9 +263,10 @@ func resolveLocked(in DetailInput, lockedByID map[uuid.UUID]LockedProduct) (Lock
 }
 
 // New は、購入明細の入力とロック済み在庫から購入集約を生成します。
-// 明細が空、同一 productID が重複、数量が最小値未満、明細に対応するロック済み商品が無い場合はそれぞれ
-// 検証エラー（422）を返し、要求数量がロック済み在庫を超える場合は ErrInsufficientStock（409）、
-// 廃番の商品を含む場合は ErrProductDiscontinued（409）を返します。
+// 明細が空、明細の数が上限を超える、同一 productID が重複、数量が最小値未満、明細に対応する
+// ロック済み商品が無いか非公開の場合はそれぞれ検証エラー（422）を返し、要求数量がロック済み在庫を
+// 超える場合は ErrInsufficientStock（409）、廃番の商品を含む場合は ErrProductDiscontinued（409）を返します。
+// 廃番は非公開より先に判定するため、非公開でもある廃番の商品は ErrProductDiscontinued になります。
 // 単価は対応するロック済み商品の価格スナップショットとし、金額（小計・税・送料・合計）を整数で計算します
 // （小計と税の端数は切り捨て、送料は固定額です）。ステータスは「未処理」で生成します。
 func New(
@@ -248,6 +287,9 @@ func New(
 	}
 	if len(inputs) == 0 {
 		return nil, apperror.WithDetails(ErrEmptyDetails, FieldDetails)
+	}
+	if err := EnsureDetailCount(len(inputs)); err != nil {
+		return nil, err
 	}
 	if err := EnsureDistinctProducts(inputs); err != nil {
 		return nil, err
@@ -305,7 +347,7 @@ func settle(basis settlementBasis) (int, int, int) {
 // は各イベントの発生日時（未発生は nil）です。ID / Code / UserID / StatusID が nil、StatusCode が不正、
 // 金額が負、明細が空の場合は検証エラーを返します。StatusCode と timestamps の組み合わせが状態遷移では
 // 到達し得ないもの（発送後のキャンセル、発送を伴わない配達 等）の場合も ErrInvalidStatusID を返します。
-// 明細は New と同じ不変条件（ID / 商品 ID が設定済み、数量が最小値以上、同一商品 ID が重複しない）を課します。
+// 明細は New と同じ不変条件（数が上限以下、ID / 商品 ID が設定済み、数量が最小値以上、同一商品 ID が重複しない）を課します。
 func Reconstruct(id uuid.UUID, attrs Attributes) (*Purchase, error) {
 	if id.IsNil() {
 		return nil, xerrors.Wrap(ErrInvalidID, "id is required")

@@ -1,3 +1,4 @@
+//nolint:dupl // 支払い/キャンセルの HTTP 統合テストは状態遷移が対称で構造の重複は不可避
 package integration
 
 import (
@@ -23,7 +24,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-//nolint:dupl // 支払い/キャンセルの HTTP 統合テストは状態遷移が対称で構造の重複は不可避
 func TestV1PurchasesPay_Integration(t *testing.T) {
 	t.Parallel()
 

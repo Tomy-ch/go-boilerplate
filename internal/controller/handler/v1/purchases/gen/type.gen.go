@@ -372,7 +372,7 @@ type PurchaseSummaryResponse struct {
 }
 
 // PurchasesPostRequest 購入作成リクエスト。明細（商品IDと数量）の配列を受け取ります。
-// 明細は 1 件以上必須で、同一 productId の重複は許可しません（いずれも 422）。
+// 明細は 1 件以上 50 件以下で、同一 productId の重複は許可しません（いずれも 422）。
 // クーポンを 1 枚まで適用できます。併用はできません。
 type PurchasesPostRequest struct {
 	// CouponId 適用するクーポンのID。省略すると値引きを行いません。1 回の購入に適用できるのは高々 1 枚です。
@@ -385,8 +385,8 @@ type PurchasesPostRequest struct {
 	// Example: 0193a1c0-0001-7000-8000-000000000002
 	CouponId *openapi_types.UUID `json:"couponId,omitempty"`
 
-	// Details 購入明細の配列。1 件以上必須で、同一 productId の重複は不可です。
-	// 空配列・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
+	// Details 購入明細の配列。1 件以上 50 件以下で、同一 productId の重複は不可です。
+	// 空配列・上限の超過・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
 	Details []PurchaseDetailInput `json:"details"`
 }
 
