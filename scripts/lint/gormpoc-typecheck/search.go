@@ -323,7 +323,7 @@ func (c *checker) finish(name *ast.Ident) {
 	if name.Name == countMethod && slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(countable, s) }) {
 		c.report(name.Pos(), ruleCount, "Count の前に、件数を変え得るメソッドがある")
 	}
-	if slices.Contains(c.op.steps, "Offset") && (name.Name != "Find" && name.Name != scanMethod ||
+	if slices.Contains(c.op.steps, "Offset") && (!slices.Contains([]string{"Find", scanMethod}, name.Name) ||
 		!slices.Contains(c.op.steps, "Order") || !slices.Contains(c.op.steps, "Limit")) {
 		c.report(name.Pos(), ruleOffset, "Offset を、Order と Limit のある Find か Scan のほかで使っている")
 	}
