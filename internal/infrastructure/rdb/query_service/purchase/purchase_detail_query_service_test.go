@@ -250,11 +250,11 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				userA := mustParse(t, seedUserA)
-				target := mustParse(t, seedCategory)
+				target := uuidtestkit.NewTestFromSalt(t, "qs_all_product")
 				couponID := mustParse(t, "e6000000-0000-4000-8000-0000000000c1")
 				createCoupon(ctx, t, testDB, &model.Coupon{
 					ID: couponID, UserID: userA, DiscountKind: 2, DiscountValue: decimaltestkit.MustParse(t, "0.75"), DiscountMaxAmount: ptr.To(int64(2005)),
-					ScopeKind: 2, ScopeTargetID: &target,
+					ScopeKind: 3, ScopeTargetID: &target,
 				})
 				orderedAt := time.Date(2026, time.July, 1, 1, 0, 0, 0, time.UTC)
 				paidAt := orderedAt.Add(time.Hour)
@@ -293,7 +293,7 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				assert.Equal(t, 2, got.AppliedCoupon.DiscountKind)
 				assert.Equal(t, "0.75", got.AppliedCoupon.DiscountValue.String())
 				assert.Equal(t, ptr.To(int64(2005)), got.AppliedCoupon.DiscountMaxAmount)
-				assert.Equal(t, 2, got.AppliedCoupon.ScopeKind)
+				assert.Equal(t, 3, got.AppliedCoupon.ScopeKind)
 				require.NotNil(t, got.AppliedCoupon.ScopeTargetID)
 				assert.Equal(t, target, *got.AppliedCoupon.ScopeTargetID)
 				assert.NotNil(t, got.Items)

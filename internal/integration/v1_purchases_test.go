@@ -423,7 +423,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var createdBody gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(created.Body).Decode(&createdBody))
 			require.NotNil(t, createdBody.AppliedCoupon)
-			require.Equal(t, ptr.To(int64(2000)), createdBody.AppliedCoupon.Discount.MaxAmount)
+			assert.Equal(t, ptr.To(int64(2000)), createdBody.AppliedCoupon.Discount.MaxAmount)
 
 			replayed := purchaseViewWithKey(t, store, owner, nil, "/v1/purchases")
 			require.Equal(t, http.StatusCreated, replayed.StatusCode)

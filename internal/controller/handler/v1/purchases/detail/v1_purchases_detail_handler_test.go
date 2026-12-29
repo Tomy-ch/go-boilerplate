@@ -204,10 +204,11 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 			view := detailViewFixture(t)
 			view.DiscountAmount = 16000
 			view.AppliedCoupon = &purchaseuc.AppliedCouponView{
-				ID:            couponID,
-				DiscountKind:  "rate",
-				DiscountValue: decimaltestkit.MustParse(t, "0.10"),
-				ScopeKind:     "all",
+				ID:                couponID,
+				DiscountKind:      "rate",
+				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+				DiscountMaxAmount: ptr.To(int64(17000)),
+				ScopeKind:         "all",
 			}
 
 			r, err := toPurchaseGetDetailResponse(view)
@@ -217,6 +218,7 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 			require.NotNil(t, r.AppliedCoupon)
 			assert.Equal(t, couponID.ToPrimitive(), r.AppliedCoupon.Id)
 			assert.Equal(t, gen.CouponDiscountKind("rate"), r.AppliedCoupon.Discount.Kind)
+			assert.Equal(t, ptr.To(int64(17000)), r.AppliedCoupon.Discount.MaxAmount)
 			assert.Equal(t, gen.CouponScopeKind("all"), r.AppliedCoupon.Scope.Kind)
 		})
 

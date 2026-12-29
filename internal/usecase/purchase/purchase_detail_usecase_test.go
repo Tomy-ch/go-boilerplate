@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/usecase/purchase/query"
 	mock_query "go-boilerplate/internal/usecase/purchase/query/mock"
 	"go-boilerplate/pkg/decimal"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -211,10 +212,11 @@ func Test_toPurchaseGetDetailView(t *testing.T) {
 				SubtotalAmount: 160000,
 				DiscountAmount: 16000,
 				AppliedCoupon: &query.AppliedCouponReadModel{
-					ID:            couponID,
-					DiscountKind:  domaincoupon.DiscountKindRate.Code(),
-					DiscountValue: value,
-					ScopeKind:     domaincoupon.ScopeKindAll.Code(),
+					ID:                couponID,
+					DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+					DiscountValue:     value,
+					DiscountMaxAmount: ptr.To(int64(17000)),
+					ScopeKind:         domaincoupon.ScopeKindAll.Code(),
 				},
 				TaxAmount:   14400,
 				ShippingFee: 500,
@@ -231,7 +233,7 @@ func Test_toPurchaseGetDetailView(t *testing.T) {
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, couponID, view.AppliedCoupon.ID)
 			assert.Equal(t, "rate", view.AppliedCoupon.DiscountKind)
-			assert.Nil(t, view.AppliedCoupon.DiscountMaxAmount)
+			assert.Equal(t, ptr.To(int64(17000)), view.AppliedCoupon.DiscountMaxAmount)
 			assert.Equal(t, "all", view.AppliedCoupon.ScopeKind)
 		})
 
@@ -300,6 +302,20 @@ func Test_toAppliedCouponViewFromReadModel(t *testing.T) {
 			t.Parallel()
 
 			assert.Nil(t, toAppliedCouponViewFromReadModel(nil))
+		})
+
+		t.Run("上限の無い値引きは上限をnilで返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := toAppliedCouponViewFromReadModel(&query.AppliedCouponReadModel{
+				ID:            uuidtestkit.NewTestFromSalt(t, "rm_uncapped"),
+				DiscountKind:  domaincoupon.DiscountKindRate.Code(),
+				DiscountValue: decimaltestkit.MustParse(t, "0.10"),
+				ScopeKind:     domaincoupon.ScopeKindAll.Code(),
+			})
+
+			require.NotNil(t, got)
+			assert.Nil(t, got.DiscountMaxAmount)
 		})
 
 		t.Run("ドメインが知らないコードは名前を空のまま返す", func(t *testing.T) {
