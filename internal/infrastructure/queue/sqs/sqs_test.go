@@ -500,6 +500,44 @@ func Test_consumer_Extend(t *testing.T) {
 
 			require.NoError(t, err)
 		})
+
+		t.Run("サブ秒の延長は切り上げて可視性を1秒にする", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, int32(1), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+
+			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 500*time.Millisecond)
+
+			require.NoError(t, err)
+		})
+
+		t.Run("延長が0以下でも可視性を1秒にする", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, int32(1), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+
+			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 0)
+
+			require.NoError(t, err)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -529,6 +567,70 @@ func Test_consumer_Extend(t *testing.T) {
 			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
 				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
 			}, 30*time.Second)
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+func Test_consumer_changeVisibility(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("設定のキューのメッセージへ、渡した秒数をそのまま送る", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, "q", aws.ToString(in.QueueUrl))
+					assert.Equal(t, "rh1", aws.ToString(in.ReceiptHandle))
+					assert.Equal(t, int32(7), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
+
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("API エラーは ErrUnavailable に正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("context.Canceled は ErrCanceled に正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).Return(nil, context.Canceled)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
