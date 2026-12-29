@@ -54,7 +54,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `daogen/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/gen/` for generated code, `dao/generator/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -138,7 +138,7 @@ The two are separate so that removing every application table leaves `dao/gen/sy
 generation leaves the previous output as it was. If the command is killed while it swaps the directories, restore
 `dao/gen/` with `git restore` and delete any `dao/tmp-*` that is left. Keep hand-written files out of `dao/gen/`.
 
-The command fails on a column whose type `daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes`
+The command fails on a column whose type `dao/generator/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes`
 when the generator's own choice would lose the value. It also fails on two tables that would get the same Go name, such
 as `item` and `items`.
 

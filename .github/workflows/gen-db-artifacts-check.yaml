@@ -27,7 +27,6 @@ on:
       - 'docs/db-schema/**'
       - 'internal/infrastructure/rdb/sqlc/gen/**'
       - 'internal/infrastructure/rdb/dao/**'
-      - 'internal/infrastructure/rdb/daogen/**'
       - 'scripts/app/dao-gen/**'
       - 'env/.env'
       - 'env/.env.ci'
@@ -266,7 +265,7 @@ jobs:
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/|internal/infrastructure/rdb/daogen/|scripts/app/dao-gen/)' <<< "$changed"; then
+          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/|internal/infrastructure/rdb/dao/generator/|scripts/app/dao-gen/)' <<< "$changed"; then
             echo "generator_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "generator_modified=false" >> "$GITHUB_OUTPUT"

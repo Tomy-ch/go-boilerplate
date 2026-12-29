@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/infrastructure/rdb/daogen"
+	"go-boilerplate/internal/infrastructure/rdb/dao/generator"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -25,7 +25,7 @@ const (
 var errConfig = xerrors.New("failed to load database config")
 
 func main() {
-	os.Exit(run(os.Stderr, outDir, config.SetUpConfig, daogen.Run))
+	os.Exit(run(os.Stderr, outDir, config.SetUpConfig, generator.Run))
 }
 
 func run(

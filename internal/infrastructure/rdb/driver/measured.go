@@ -25,9 +25,9 @@ var (
 	ErrStatementLogDisabled     = xerrors.New("statement log settings are not effective")
 )
 
-var measurementSchemaPattern = regexp.MustCompile(`^txpoc_[a-z0-9_]+$`)
+var measurementSchemaPattern = regexp.MustCompile(`^isolated_[a-z0-9_]+$`)
 
-// MeasurementOptions は、測定用の DB 接続の構成です。Schema は txpoc_ で始まる英小文字・数字・下線で 63 バイト以下に限り、
+// MeasurementOptions は、測定用の DB 接続の構成です。Schema は isolated_ で始まる英小文字・数字・下線で 63 バイト以下に限り、
 // 接続の実効の検索経路はこの 1 要素に固定されます。RelayAddr が空でなければ接続先のホストとポートをそれに置き換えます。
 type MeasurementOptions struct {
 	Schema          string

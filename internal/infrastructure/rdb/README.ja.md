@@ -54,7 +54,7 @@ flowchart TB
 無い区分（またはその逆）は、誰も決めていない区分だからである。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/` は生成コード、`daogen/` は後者の生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`sqlc/` と `dao/gen/` は生成コード、`dao/generator/` は後者の生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -136,7 +136,7 @@ pattern := like.WrapContainsLikePattern(escaped)
 入れ替えの途中で強制終了したときは、`git restore` で `dao/gen/` を戻し、残った `dao/tmp-*` を消してください。
 `dao/gen/` に、手で書いたファイルを置かないでください。
 
-`daogen/` がまだ対応付けていない型の列があると失敗します。その型を `checkTypes` に足し、生成器に任せると値が落ちる型なら `pgDataTypes` にも足して
+`dao/generator/` がまだ対応付けていない型の列があると失敗します。その型を `checkTypes` に足し、生成器に任せると値が落ちる型なら `pgDataTypes` にも足して
 ください。`item` と `items` のように、Go の名前が同じになる表があるときも失敗します。
 
 書き込みで気を付ける性質が 2 つあります。

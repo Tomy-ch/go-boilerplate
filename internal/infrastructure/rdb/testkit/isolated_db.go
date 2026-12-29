@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	isolatedSchemaPrefix  = "txpoc_"
+	isolatedSchemaPrefix  = "isolated_"
 	isolatedSchemaTimeout = 2 * time.Minute
 	searchPathCheckSQL    = "SELECT current_schemas(false)"
 )

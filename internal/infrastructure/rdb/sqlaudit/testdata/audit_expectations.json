@@ -1,0 +1,404 @@
+{
+  "baseCommit": "e39b69866ba8",
+  "fixedVersions": {
+    "go": "1.27.5",
+    "pgx": "v5.13.0",
+    "otelpgx": "v0.14.0",
+    "postgresql": "18.4",
+    "gorm": "v1.31.2",
+    "gen": "v0.3.29"
+  },
+  "requiredObservers": ["driverTracer", "statementLog", "spanRecorder"],
+  "libraryFacts": [
+    {
+      "id": "batch-end-twice",
+      "version": "pgx v5.13.0",
+      "status": "confirmed",
+      "statement": "準備で失敗した Batch を閉じると、終わりの通知が 2 回来る。正しい動きではなく、この版の事実。操作は 1 件と数え、通知の回数を別に残す"
+    },
+    {
+      "id": "copy-end-missing",
+      "version": "pgx v5.13.0",
+      "status": "confirmed",
+      "statement": "準備で失敗した COPY には、終わりの通知が来ない。正しい動きではなく、この版の事実。結果は準備の失敗から決め、通知の回数 0 を別に残す"
+    },
+    {
+      "id": "batch-error-metric-twice",
+      "version": "pgx v5.13.0, otelpgx v0.14.0",
+      "status": "confirmed",
+      "statement": "準備で失敗した Batch を閉じると、otelpgx のエラー数と時間の記録が 2 件になる。正しい動きではなく、この版の事実。M-12 で測った"
+    },
+    {
+      "id": "copy-span-unfinished",
+      "version": "pgx v5.13.0, otelpgx v0.14.0",
+      "status": "confirmed",
+      "statement": "準備で失敗した COPY の span は終了せず、時間の記録も 0 件になる。正しい動きではなく、この版の事実。M-13 で測った"
+    }
+  ],
+  "limits": [
+    "文の記録は同じ接続の NOTICE で届く。経路は独立していない。書込みは別の接続の SELECT で確かめるが、読み取りだけの文に独立の証拠は無い",
+    "取り消した文の記録が届いたのは 1 回の結果であり、必ず届くとは言えない。届いても届かなくても合格とし、実行中だったことは別の接続で確かめる",
+    "構文の誤り、Bind で拒否された文、準備だけの場合は、届いていても文の記録に出ない。サーバーが重さ ERROR で返した SQLSTATE を届いた証拠にする",
+    "重さ FATAL と PANIC は接続全体の異常で、その文が届く前にも返る。届いた証拠にも、その文の結果にも使わず、SQLSTATE と重さを connectionErrors に分けて残す",
+    "Batch の中の準備は tracer に来ない。観測していないものとして扱い、数を出さない",
+    "準備で失敗した Batch の各文を notExecuted とするのは、前の応答が ERROR だったことによる。送ったかどうかは示さない",
+    "往復の数は A14 の経路だけで、準備の回数と実行の回数の和として近似する。通信を直接数えた値ではない"
+  ],
+  "shapes": {
+    "begin": "begin",
+    "commit": "commit",
+    "rollback": "rollback",
+    "gormOutboxInsert": "INSERT INTO \"outbox\" (\"aggregate_type\",\"aggregate_id\",\"event_type\",\"payload\",\"headers\",\"status\",\"attempts\",\"last_error\",\"published_at\",\"delivery_channel\",\"ordering_key\",\"ordering_sequence\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING \"id\",\"message_id\",\"created_at\",\"next_attempt_at\"",
+    "outboxRead": "SELECT aggregate_id FROM outbox WHERE aggregate_id = $1",
+    "outboxInsert": "INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload, delivery_channel) VALUES ('sqlaudit', $1, 'sqlaudit.v1', '{}', 'http')",
+    "keyInsert": "INSERT INTO idempotency_keys (scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)\n\t\t VALUES ('sqlaudit', $1, 'POST', '/sqlaudit', '\\x00', 'claimed', now() + interval '1 hour')",
+    "raise40001": "DO $$ BEGIN RAISE EXCEPTION 'sqlaudit injected' USING ERRCODE = '40001'; END $$",
+    "raise23505": "DO $$ BEGIN RAISE EXCEPTION 'sqlaudit injected' USING ERRCODE = '23505'; END $$",
+    "commitProbeInsert": "INSERT INTO commit_probe VALUES (1)",
+    "intParam": "SELECT $1::int4",
+    "textParam": "SELECT $1::text",
+    "divideParam": "SELECT 1 / $1::int4",
+    "syntaxError": "SELEC $1::int4",
+    "notSentProbe": "SELECT 'sqlaudit-probe'",
+    "sleepShort": "SELECT pg_sleep(0.3)",
+    "sleepLong": "SELECT pg_sleep(30)",
+    "outboxLock": "SELECT aggregate_id FROM outbox WHERE aggregate_id = $1 FOR UPDATE",
+    "outboxUpdate": "UPDATE outbox SET attempts = attempts + 1 WHERE aggregate_id = $1",
+    "outboxReadTwo": "SELECT aggregate_id FROM outbox WHERE aggregate_id = $1 LIMIT 2",
+    "outboxCopy": "copy \"outbox\" ( \"aggregate_type\", \"aggregate_id\", \"event_type\", \"payload\", \"delivery_channel\" ) from stdin binary;",
+    "outboxCopyDescribe": "select \"aggregate_type\", \"aggregate_id\", \"event_type\", \"payload\", \"delivery_channel\" from \"outbox\"",
+    "badCopy": "copy \"outbox\" ( \"no_such_column\" ) from stdin binary;",
+    "badCopyDescribe": "select \"no_such_column\" from \"outbox\""
+  },
+  "cases": [
+    {
+      "id": "A01", "note": "Gen の書込みと Raw の読み取りを 1 つの tx で確定する", "p1": ["B-01", "B-04"],
+      "subCases": [{"id": "main", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "gormOutboxInsert", "bind": 12, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxRead", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsReturned": 1},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+      ]}]
+    },
+    {
+      "id": "A02", "note": "準備を終えた文に int4 を超える整数を渡し、送信の前に失敗させる。直後の決まった文が中継に届くことで、送っていないことを示す",
+      "subCases": [{"id": "main", "decision": "none", "facts": {"safeToRetry": false, "executesOnWire": 0, "probeOnWire": true}, "ops": [
+        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "intParam", "bind": 1, "outcome": "notSent"},
+        {"opSeq": 2, "attempt": 1, "connSeq": 1, "op": "query", "shape": "notSentProbe", "evidence": ["statementLog"], "outcome": "ok"}
+      ]}]
+    },
+    {
+      "id": "A03", "note": "Bind でサーバーが拒否する",
+      "subCases": [{"id": "main", "decision": "failed", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "intParam", "bind": 1, "prepare": "ok", "evidence": ["serverError"], "outcome": "error", "sqlState": "22P02"},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A04", "note": "構文の誤りを準備でサーバーが拒否する",
+      "subCases": [{"id": "main", "decision": "failed", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "syntaxError", "bind": 1, "prepare": "error", "evidence": ["serverError"], "outcome": "error", "sqlState": "42601"},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A05", "note": "同じ冪等性キーを 2 回書き、2 回目が一意制約で失敗する", "p1": ["R-05c"],
+      "subCases": [{"id": "main", "decision": "failed", "rows": {"idempotencyKeys": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "keyInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "keyInsert", "bind": 1, "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "23505"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A06", "note": "SQL は成功し、業務エラーで取り消す", "p1": ["B-05"],
+      "subCases": [{"id": "main", "decision": "failed", "rows": {"outbox": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A07a", "note": "中継が COMMIT を捨てて切断する。届いた証拠は無く、確定も分からない", "p1": ["C-3b"],
+      "subCases": [{"id": "main", "decision": "unknown", "rows": {"outbox": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown"}
+      ]}]
+    },
+    {
+      "id": "A07b", "note": "COMMIT に 23505 が返る。文の結果は失敗、確定の判断は不明",
+      "subCases": [{"id": "main", "decision": "unknown", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "commitProbeInsert", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "23505"}
+      ]}]
+    },
+    {
+      "id": "A07c", "note": "失敗済みの tx に COMMIT を送り、サーバーが ROLLBACK の札を返す", "p1": ["R-07"],
+      "subCases": [{"id": "main", "decision": "rollbackConfirmed", "rows": {"outbox": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "raise23505", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "23505"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A08a", "note": "COMMIT の応答だけを止めて期限を過ぎさせる。文の記録も応答と一緒に止まる", "p1": ["C-3a2"],
+      "subCases": [{"id": "main", "decision": "unknown", "rows": {"outbox": 1}, "facts": {"visibleWhileHeld": true}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown"}
+      ]}]
+    },
+    {
+      "id": "A08b", "note": "業務エラーの後、ROLLBACK の応答を失う", "p1": ["C-4a"],
+      "subCases": [{"id": "main", "decision": "failed", "rows": {"outbox": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "outcome": "unknown"}
+      ]}]
+    },
+    {
+      "id": "A09", "note": "1 回目は 40001 で取り消し、2 回目で確定する。接続は 1 本なので 2 回目に準備は無い", "p1": ["R-01"],
+      "subCases": [{"id": "main", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "raise40001", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "40001"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"},
+        {"opSeq": 5, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 6, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 7, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+      ]}]
+    },
+    {
+      "id": "A10", "note": "実行中に取り消す。接続が閉じるので、続く ROLLBACK は送られない", "p1": ["C-1"],
+      "subCases": [{"id": "main", "decision": "failed", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "sleepLong", "evidence": ["activity"], "optionalEvidence": ["statementLog"], "outcome": "unknown"},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "outcome": "notSent"}
+      ]}]
+    },
+    {
+      "id": "A11a", "note": "Do の前に取り消す。呼び出しは無い",
+      "subCases": [{"id": "main", "decision": "failed", "ops": []}]
+    },
+    {
+      "id": "A11b", "note": "接続を待つ間に取り消す。呼び出しは無い",
+      "subCases": [{"id": "main", "decision": "failed", "ops": []}]
+    },
+    {
+      "id": "A11c", "note": "tx を開いた後、SQL を呼ぶ前に取り消す。業務の文の呼び出しは無い",
+      "subCases": [{"id": "main", "decision": "failed", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A12", "note": "サーバー側の遅延",
+      "subCases": [{"id": "main", "decision": "committed", "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "sleepShort", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+      ]}]
+    },
+    {
+      "id": "A13", "note": "ロック待ち。待つ側と塞ぐ側の組を、別の接続の pg_blocking_pids で確かめる",
+      "subCases": [
+        {"id": "blocker", "decision": "committed", "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxLock", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsReturned": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "waiter", "decision": "committed", "facts": {"blockedByPeer": true}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxLock", "bind": 1, "prepare": "ok", "evidence": ["statementLog", "activity"], "outcome": "ok", "rowsReturned": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]}
+      ]
+    },
+    {
+      "id": "A14", "note": "同じ文を 1 本の接続で 2 回実行する。準備は 1 回目だけ",
+      "subCases": [{"id": "main", "decision": "none", "facts": {"approxRoundTrips": 3}, "ops": [
+        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "intParam", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 2, "attempt": 1, "connSeq": 1, "op": "query", "shape": "intParam", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"}
+      ]}]
+    },
+    {
+      "id": "A15", "note": "Batch。tx の外で pgx を直接使う",
+      "subCases": [
+        {"id": "ok", "decision": "none", "facts": {"statementsWhileClosing": 0}, "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "outcome": "ok", "batch": [
+            {"batchSeq": 1, "shape": "textParam", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"},
+            {"batchSeq": 2, "shape": "textParam", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"},
+            {"batchSeq": 3, "shape": "intParam", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"}
+          ]}
+        ]},
+        {"id": "rejected", "decision": "none", "facts": {"statementsWhileClosing": 0}, "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "outcome": "error", "sqlState": "22012", "batch": [
+            {"batchSeq": 1, "shape": "intParam", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"},
+            {"batchSeq": 2, "shape": "divideParam", "bind": 1, "evidence": ["serverError"], "outcome": "error", "sqlState": "22012"},
+            {"batchSeq": 3, "shape": "intParam", "bind": 1, "outcome": "notExecuted", "noSpan": true}
+          ]}
+        ]},
+        {"id": "readFailed", "decision": "none", "facts": {"statementsWhileClosing": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "outcome": "unknown", "batch": [
+            {"batchSeq": 1, "shape": "textParam", "bind": 1, "evidence": ["statementLog"], "outcome": "unknown"},
+            {"batchSeq": 2, "shape": "textParam", "bind": 1, "outcome": "unknown", "noSpan": true}
+          ]}
+        ]},
+        {"id": "prepareFailed", "libraryFact": "batch-end-twice", "decision": "none", "facts": {"statementsWhileClosing": 0}, "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "batch", "evidence": ["serverError"], "outcome": "error", "sqlState": "42601", "endNotices": 2, "batch": [
+            {"batchSeq": 1, "shape": "intParam", "bind": 1, "outcome": "notExecuted", "noSpan": true},
+            {"batchSeq": 2, "shape": "syntaxError", "bind": 1, "outcome": "notExecuted", "noSpan": true}
+          ]}
+        ]}
+      ]
+    },
+    {
+      "id": "A16", "note": "COPY。tx の外で pgx を直接使う",
+      "subCases": [
+        {"id": "ok", "decision": "none", "rows": {"outbox": 2}, "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "copy", "shape": "outboxCopy", "prepare": "ok", "prepareShape": "outboxCopyDescribe", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 2}
+        ]},
+        {"id": "prepareFailed", "libraryFact": "copy-end-missing", "decision": "none", "ops": [
+          {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "copy", "shape": "badCopy", "prepare": "error", "prepareShape": "badCopyDescribe", "evidence": ["serverError"], "outcome": "error", "sqlState": "42703", "endNotices": 0, "spanUnfinished": true}
+        ]}
+      ]
+    },
+    {
+      "id": "A17", "note": "同時の要求 8 本。r1 と r2 は 1 回再試行する。使う接続は決まらないので、接続の番号と準備の有無は照合しない", "p1": ["B-09"],
+      "subCases": [
+        {"id": "r1", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "query", "shape": "raise40001", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "40001"},
+          {"opSeq": 4, "attempt": 1, "txSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"},
+          {"opSeq": 5, "attempt": 2, "txSeq": 2, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 6, "attempt": 2, "txSeq": 2, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 7, "attempt": 2, "txSeq": 2, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r2", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "query", "shape": "raise40001", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "40001"},
+          {"opSeq": 4, "attempt": 1, "txSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"},
+          {"opSeq": 5, "attempt": 2, "txSeq": 2, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 6, "attempt": 2, "txSeq": 2, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 7, "attempt": 2, "txSeq": 2, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r3", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r4", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r5", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r6", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r7", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "r8", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "any", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "summary", "decision": "none", "facts": {"openTogether": 8, "prepareOncePerConnection": true}, "ops": []}
+      ]
+    },
+    {
+      "id": "A18", "note": "3 行の更新、2 行の読み取り、業務 1 件を、別々の文で数える",
+      "subCases": [{"id": "main", "decision": "committed", "rows": {"outbox": 3, "idempotencyKeys": 1}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxUpdate", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 3},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxReadTwo", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsReturned": 2},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "keyInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1, "businessCount": 1},
+        {"opSeq": 5, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+      ]}]
+    },
+    {
+      "id": "A19", "note": "検査用の値を引数とエラー文に載せる。値を直接書いた Raw は一覧に無い文として拒む",
+      "subCases": [{"id": "main", "decision": "failed", "facts": {"rawLiteralRejected": true, "explainShowsValue": true, "leaks": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "textParam", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsReturned": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "intParam", "bind": 1, "prepare": "ok", "evidence": ["serverError"], "outcome": "error", "sqlState": "22P02"},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+      ]}]
+    },
+    {
+      "id": "A20", "note": "同じシナリオを 7 通りの観測の条件で実行する。監査に渡すのは全部を付けた回で、ほかの 6 通りは結果の比較と、監査が落ちた理由を残す",
+      "subCases": [
+        {"id": "success", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "retry", "decision": "committed", "rows": {"outbox": 1}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "raise40001", "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "40001"},
+          {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"},
+          {"opSeq": 5, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 6, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 7, "attempt": 2, "txSeq": 2, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+        ]},
+        {"id": "constraint", "decision": "failed", "rows": {"idempotencyKeys": 0}, "ops": [
+          {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+          {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "keyInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+          {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "keyInsert", "bind": 1, "evidence": ["statementLog", "serverError"], "outcome": "error", "sqlState": "23505"},
+          {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "rollback", "shape": "rollback", "evidence": ["statementLog"], "outcome": "ok", "tx": "txRollback"}
+        ]},
+        {"id": "comparison", "decision": "none", "ops": [], "facts": {
+          "sameBusinessResult": true,
+          "audit": {
+            "all": "passed", "parentNotSampled": "spanMissing", "noParent": "spanMissing", "productionOff": "notObserved",
+            "noTracer": "notObserved", "collectorStopped": "eventMissing", "providerStopped": "spanMissing"
+          }
+        }}
+      ]
+    },
+    {
+      "id": "A21", "note": "文ごとに渡した固定の名前がメトリクスに載る。tx の制御は unknown のまま",
+      "subCases": [{"id": "main", "decision": "committed", "rows": {"outbox": 1}, "facts": {"queryNames": ["unknown", "sqlaudit.outbox.create", "sqlaudit.outbox.read", "unknown"]}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "gormOutboxInsert", "bind": 12, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxRead", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsReturned": 1},
+        {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
+      ]}]
+    },
+    {
+      "id": "N11", "note": "COMMIT を中継で止めたままサーバーの接続を切り、重さ FATAL を返させる。届いたとも、その文の結果とも扱わない", "p1": ["C-3c2"],
+      "subCases": [{"id": "main", "decision": "unknown", "rows": {"outbox": 0}, "ops": [
+        {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "outboxInsert", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "outcome": "unknown", "connectionError": {"sqlState": "57P01", "severity": "FATAL"}}
+      ]}]
+    }
+  ],
+  "corrections": [
+    {
+      "id": "A07b",
+      "reason": "製品の Manager は、COMMIT に返った 40001 を確定していないと判断して再試行する。文の失敗と確定の不明を分けて残す目的を保つため、返すエラーを、確定の判断が不明になる 23505 に替える。COMMIT の 40001 を結果不明とする R-06 との対応は、製品が再試行する（#2398 の決定）ので外す"
+    },
+    {
+      "id": "N11",
+      "reason": "実測の前の追加。FATAL の SQLSTATE と重さを捨てると、結果が unknown になった理由を追えないため、文の結果とは別の項目で確かめる"
+    }
+  ]
+}
