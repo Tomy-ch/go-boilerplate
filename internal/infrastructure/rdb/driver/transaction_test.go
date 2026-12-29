@@ -1101,7 +1101,7 @@ func requirePanicTypeLogged(t *testing.T, value any, text string) {
 
 	failed := r.logged()
 	require.Len(t, failed, 1)
-	require.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
+	assert.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
 	assert.Equal(t, text, failed[0][logging.PanicKey])
 	r.requireConnReturned(t)
 }
