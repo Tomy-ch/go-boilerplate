@@ -172,6 +172,6 @@ jobs:
     if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.report.result) }}
     uses: ./.github/workflows/notify.yaml
     with:
-      failed-job: tool-outdated-report
+      failed-job: report
     secrets:
       slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
