@@ -96,7 +96,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0038](0038-two-scale-quantity-model.md) | Hold a quantity in two scales — exact decimal for precision, integer minor unit for settlement | accepted |
 | [0039](0039-domain-lexicon.md) | Cross-aggregate value objects live in a curated domain lexicon (`internal/domain/lexicon`) | accepted |
 | [0040](0040-uber-fx-di.md) | Adopt Uber Fx for dependency injection and lifecycle | accepted |
-| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar / Shutdowner) | accepted |
+| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar) | accepted |
 | [0042](0042-env-gated-wiring.md) | Swap implementations per environment via DI (env-gated wiring) | accepted |
 | [0043](0043-subsystem-typed-config-loaders.md) | Subsystem-scoped envPrefix typed config loaders | accepted |
 | [0044](0044-config-default-vs-required-governance.md) | Governance: default-in-code (immutable) vs required-in-file (variable) | accepted |
@@ -104,10 +104,10 @@ can enumerate them. The tag has no reader once setup is done.
 | [0046](0046-embedded-self-contained-binary.md) | go:embed bundles config (.env) and migrations for a self-contained binary | accepted |
 | [0047](0047-apperror-protocol-agnostic-errors.md) | Protocol-agnostic aggregated error classification (apperror) | accepted |
 | [0048](0048-error-metadata-code-message-details.md) | Protocol-neutral error metadata (code / message / details) on top of apperror | accepted |
-| [0049](0049-error-details-opt-in-gate.md) | Opt-in gate for error-response details via schema split (refines 0043) | accepted |
+| [0049](0049-error-details-opt-in-gate.md) | Opt-in gate for error-response details via schema split (refines 0048) | accepted |
 | [0050](0050-broker-agnostic-worker-scaffold.md) | Broker-agnostic pull-ack worker scaffold | accepted |
 | [0051](0051-out-of-scope-push-streaming-brokers.md) | Push-type brokers and streaming-log platforms are out of scope for the worker port | accepted (exclusion) |
-| [0052](0052-sqs-adapter-opt-in.md) | SQS adapter is opt-in and not linked into the default binary | superseded by [0052](0053-broker-sdk-isolation-measured-as-coupling.md) |
+| [0052](0052-sqs-adapter-opt-in.md) | SQS adapter is opt-in and not linked into the default binary | superseded by [0053](0053-broker-sdk-isolation-measured-as-coupling.md) |
 | [0053](0053-broker-sdk-isolation-measured-as-coupling.md) | Measure broker-SDK isolation as coupling, not as linkage | accepted |
 | [0054](0054-transactional-outbox.md) | Transactional outbox: emit events within the business transaction | accepted |
 | [0055](0055-at-least-once-outbox-poll.md) | At-least-once delivery via polling (transport-level retry disabled) | accepted |
