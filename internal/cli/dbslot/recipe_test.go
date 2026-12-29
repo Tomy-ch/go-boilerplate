@@ -54,7 +54,7 @@ func (r recipeResult) writes() []string {
 			strings.Contains(call, "[db-slot][acquire]"), strings.Contains(call, "[db-slot][stop]"),
 			strings.Contains(call, "[db-slot][release]"), strings.Contains(call, "[db-slot][heartbeat]"),
 			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"),
-			strings.Contains(call, "[fix-collation]"), strings.Contains(call, "[./scripts/app/gormgen]"):
+			strings.Contains(call, "[fix-collation]"):
 			got = append(got, call)
 		}
 	}

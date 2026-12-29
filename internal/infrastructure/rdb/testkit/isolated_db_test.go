@@ -10,9 +10,18 @@ import (
 	"go-boilerplate/internal/logging"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+)
+
+// システムカタログには DAO が無いため、SQL で読みます。
+const (
+	serialSequenceSchemaQuery = "SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass"
+	idDefaultQuery            = `SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
+		INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = $1::regclass AND a.attname = 'id'`
 )
 
 type stubTracer struct {
@@ -88,6 +97,24 @@ func TestNewIsolatedSchema(t *testing.T) {
 				"SELECT id::text FROM "+pgx.Identifier{s.name, "outbox"}.Sanitize()))
 		})
 
+		t.Run("ID を採番するシーケンスも専用スキーマに作り、UUID の既定値も写す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+
+			s := NewIsolatedSchema(t, "idempotency_keys", "outbox")
+
+			db := NewTestDB(t)
+			outbox := pgx.Identifier{s.name, "outbox"}.Sanitize()
+			assert.Equal(t, []string{s.name}, queryStrings(ctx, t, db, serialSequenceSchemaQuery, outbox))
+			assert.Equal(t, []string{"1"}, queryStrings(ctx, t, db, "INSERT INTO "+outbox+
+				" (aggregate_type, aggregate_id, event_type, payload, delivery_channel)"+
+				" VALUES ('isolated', 'isolated', 'isolated.v1', '{}', 'http') RETURNING id::text"))
+
+			want := queryStrings(ctx, t, db, idDefaultQuery, "public.idempotency_keys")
+			require.NotEmpty(t, want)
+			assert.Equal(t, want, queryStrings(ctx, t, db, idDefaultQuery, pgx.Identifier{s.name, "idempotency_keys"}.Sanitize()))
+		})
+
 		t.Run("テストが終わると、スキーマが消える", func(t *testing.T) {
 			t.Parallel()
 
@@ -98,6 +125,19 @@ func TestNewIsolatedSchema(t *testing.T) {
 			})
 
 			assert.False(t, schemaExists(t, name))
+		})
+
+		t.Run("テストが終わっても、ほかの専用スキーマは消えない", func(t *testing.T) {
+			t.Parallel()
+
+			other := NewIsolatedSchema(t, "outbox").name
+			var name string
+			t.Run("作る", func(t *testing.T) { //nolint:paralleltest // 後始末が終わった後を、外側で確かめるため。
+				name = NewIsolatedSchema(t, "outbox").name
+			})
+
+			assert.False(t, schemaExists(t, name))
+			assert.True(t, schemaExists(t, other))
 		})
 	})
 }
@@ -240,6 +280,18 @@ func Test_createIsolatedSchema(t *testing.T) {
 
 			require.ErrorContains(t, err, "failed to copy table no_such_table")
 			assert.False(t, schemaExists(t, name))
+		})
+
+		t.Run("同じ名前のスキーマが既にあれば失敗し、そのスキーマを残す", func(t *testing.T) {
+			t.Parallel()
+			existing := NewIsolatedSchema(t).Name()
+
+			err := createIsolatedSchema(context.Background(), NewTestDB(t), existing, nil)
+
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "42P06", pgErr.Code)
+			assert.True(t, schemaExists(t, existing))
 		})
 	})
 }

@@ -9,7 +9,6 @@ list) echo pkg/a; exit 0 ;;
 clean | tool | fmt) exit 0 ;;
 env) (: >&9) 2>/dev/null && log "go with descriptor 9" "$@"; exit 0 ;;
 esac
-[ "$2" != ./scripts/app/gormgen ] || { log "go GORMPOC=$GORMPOC_DB_TEST/$GORMPOC_DB_NAME_TEST" "$@"; exit 0; }
 [ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
 if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
 [ "$1" = run ] || exit 97

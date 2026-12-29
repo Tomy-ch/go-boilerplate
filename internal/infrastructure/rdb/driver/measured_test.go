@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
@@ -115,6 +116,44 @@ func TestNewMeasuredDB(t *testing.T) {
 			var appName string
 			require.NoError(t, db.QueryRow(ctx, "SHOW application_name").Scan(&appName))
 			assert.Equal(t, schema+"_app", appName)
+		})
+
+		t.Run("設定したタイムゾーンと期限は、接続の直後と database/sql のトランザクションの中で効く", func(t *testing.T) {
+			t.Parallel()
+
+			const timeZone = "Pacific/Kiritimati"
+			schema := randomSchemaName(t)
+			createSchema(t, schema)
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) {
+				in.OS.Timezone = timeZone
+				in.Database.StatementTimeout, in.Database.LockTimeout = 7501*time.Millisecond, 3257*time.Millisecond
+			})
+
+			db, err := NewMeasuredDB(dbCfg, osCfg, dbConnCfg, MeasurementOptions{Schema: schema})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			var setting, source string
+			require.NoError(t, db.QueryRow(t.Context(), "SELECT setting, source FROM pg_settings WHERE name = 'TimeZone'").
+				Scan(&setting, &source))
+			assert.Equal(t, timeZone, setting)
+			assert.Equal(t, "client", source)
+
+			const wantTimeouts = "lock_timeout=3257 client,statement_timeout=7501 client"
+			var timeouts string
+			require.NoError(t, db.QueryRow(t.Context(), timeoutSettingsSQL).Scan(&timeouts))
+			assert.Equal(t, wantTimeouts, timeouts)
+
+			sqlDB, err := OpenSharedSQLDB(db)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+			tx, err := sqlDB.BeginTx(t.Context(), nil)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback()) }()
+			require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW TimeZone").Scan(&setting))
+			assert.Equal(t, timeZone, setting)
+			require.NoError(t, tx.QueryRowContext(t.Context(), timeoutSettingsSQL).Scan(&timeouts))
+			assert.Equal(t, wantTimeouts, timeouts)
 		})
 
 		t.Run("StatementLog を渡すと実行した文の記録が接続に届く", func(t *testing.T) {

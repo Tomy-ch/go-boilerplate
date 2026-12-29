@@ -1168,6 +1168,24 @@ func Test_txManager_commit(t *testing.T) {
 			assert.False(t, isRetryableAttempt(err))
 		})
 
+		t.Run("接続が使えないというエラーは、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			lost := sqldriver.ErrBadConn
+			err := commit(lost)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, lost)
+			assert.False(t, isRetryableAttempt(err))
+		})
+
+		t.Run("応答を読めない通信のエラーは、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			lost := &net.OpError{Op: "read", Net: "tcp", Err: net.ErrClosed}
+			err := commit(lost)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, lost)
+			assert.False(t, isRetryableAttempt(err))
+		})
+
 		t.Run("送る前に自分の期限で止めたら、取り消しではなく期限切れにする", func(t *testing.T) {
 			t.Parallel()
 			txCtx, cancelTx := context.WithCancelCause(context.Background())

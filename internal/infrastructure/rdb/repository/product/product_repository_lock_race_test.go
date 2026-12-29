@@ -211,6 +211,61 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	require.ErrorIs(t, secondErr, errRollbackHolderTx)
 }
 
+// tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
+func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	// 検証用商品の作成から 2 本の tx の完了までを、他パッケージの CASCADE TRUNCATE から守る。
+	testkit.HoldSuiteSerialization(t, testDB)
+
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	txManager := driver.NewTransactionManager(
+		testDB,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	lockedID := mustParse(t, "cccccccc-0000-4000-8007-000000000001")
+	otherID := mustParse(t, "cccccccc-0000-4000-8007-000000000002")
+	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
+		q := query.Use(driver.Gorm(cleanupCtx, testDB))
+		_, cleanupErr := q.Product.WithContext(driver.WithQueryName(cleanupCtx, "product.test_delete_race_product")).
+			Where(q.Product.ID.In(lockedID, otherID)).Delete()
+		require.NoError(t, cleanupErr)
+	})
+	for _, id := range []uuid.UUID{lockedID, otherID} {
+		productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+			ID: id, Name: probeKeyword + "-LOCKS-OTHER", Price: decimal.FromInt(1999), Quantity: 10, PublishedAt: &published,
+		})
+	}
+
+	var others domainproduct.Products
+	require.NoError(t, txManager.Do(ctx, func(txCtx context.Context) error {
+		if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{lockedID}); lockErr != nil {
+			return lockErr
+		}
+
+		// txCtx ではなく ctx を渡し、別の tx でロックを取る。
+		return txManager.Do(ctx, func(otherCtx context.Context) error {
+			var lockErr error
+			others, lockErr = repo.LockByIDs(otherCtx, []uuid.UUID{otherID})
+
+			return lockErr
+		})
+	}))
+	require.Len(t, others, 1)
+	assert.Equal(t, otherID, others[0].ID())
+}
+
 // 廃番の更新と商品行の取得を別々の tx で重ねるため、tx を 1 本だけ開く testkit.WithinTx は使えません。
 func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	t.Parallel()

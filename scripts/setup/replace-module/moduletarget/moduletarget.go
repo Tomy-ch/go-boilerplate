@@ -20,7 +20,7 @@ var (
 		".go", ".yaml", ".yml", ".mod", ".md", ".js", ".json", ".cjs", ".mjs", ".html", ".mk", ".sh", ".ts",
 	}
 	// 作り直しに DB が要り、置換の直後には作り直せないもの。
-	gormDAODirs = []string{"internal/infrastructure/rdb/gormpoc/gen/", "internal/infrastructure/rdb/dao/gen/"}
+	gormDAODirs = []string{"internal/infrastructure/rdb/dao/gen/"}
 
 	excludedDirectories = []string{"vendor", "tmp", "node_modules", ".git"}
 	generatedSuffixes   = []string{".gen.go", ".sql.go", "_mock.go", "/openapi.gen.yaml"}
