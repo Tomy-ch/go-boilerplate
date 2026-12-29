@@ -58,6 +58,15 @@ func lockedProducts(t *testing.T, id uuid.UUID, quantity int) domainproduct.Prod
 	return domainproduct.Products{p}
 }
 
+// unpublish は、商品 p を、ほかの属性を変えずに非公開へ戻すテストヘルパーです。
+func unpublish(t *testing.T, p *domainproduct.Product) {
+	t.Helper()
+	require.NoError(t, p.Update(domainproduct.Attributes{
+		Name: p.Name(), Price: p.Price(), Quantity: p.Quantity(), Status: p.Status(), Category: p.Category(),
+	}))
+	require.False(t, p.IsPublished())
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 

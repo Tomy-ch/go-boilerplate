@@ -153,5 +153,23 @@ func TestV1PurchasesCancel_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, purchasePath, nil, headers)
 			AssertErrorResponse(t, actual, http.StatusConflict)
 		})
+
+		t.Run("在庫を戻せない場合に409を返す", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			ctrl := gomock.NewController(t)
+			tf := observability.NewNoopTracerFactory(t)
+
+			uc := mock_purchaseuc.NewMockUsecase(ctrl)
+			uc.EXPECT().CancelPurchase(gomock.Any(), gomock.Any()).Return(purchaseuc.CancelPurchaseView{}, purchaseuc.ErrStockNotRestorable)
+
+			purchasescancel.BindHandler(e, tf, uc)
+
+			headers := availablePurchaseUser(t, e)
+			actual := StartServer(t, e).DoJSON(http.MethodPatch, purchasePath, nil, headers)
+			AssertErrorResponse(t, actual, http.StatusConflict)
+		})
 	})
 }

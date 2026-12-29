@@ -95,6 +95,18 @@ func numberedInputs(t *testing.T, n int) []DetailInput {
 	return inputs
 }
 
+// numberedDetails は、商品がすべて異なる明細を n 件返します。
+func numberedDetails(t *testing.T, n int) []PurchaseDetail {
+	t.Helper()
+	details := make([]PurchaseDetail, 0, n)
+	for _, in := range numberedInputs(t, n) {
+		details = append(details, NewPurchaseDetail(in.ID, PurchaseDetailAttributes{
+			ProductID: in.ProductID, Quantity: in.Quantity, UnitPrice: mustPrice(t, "1"),
+		}))
+	}
+	return details
+}
+
 func TestEnsureDetailCount(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +133,34 @@ func TestEnsureDetailCount(t *testing.T) {
 			meta, ok := apperror.MetaFrom(err)
 			require.True(t, ok)
 			assert.Equal(t, []string{FieldDetails}, meta.Details())
+		})
+	})
+}
+
+func Test_validateDetailCount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("明細が50件の場合、エラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, validateDetailCount(50))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("明細が51件の場合、識別子を付けないErrTooManyDetailsを返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := validateDetailCount(51)
+
+			require.ErrorIs(t, err, ErrTooManyDetails)
+			_, ok := apperror.MetaFrom(err)
+			assert.False(t, ok)
 		})
 	})
 }
@@ -201,6 +241,17 @@ func Test_resolveLocked(t *testing.T) {
 
 			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{locked[0].ID(): locked[0]})
 			require.ErrorIs(t, err, ErrInvalidQuantity)
+		})
+
+		t.Run("数量が0で対応するロック済み商品も無い場合、ErrInvalidQuantityを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, _ := validNewArgs(t)
+			inputs[0].Quantity = 0
+
+			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{})
+			require.ErrorIs(t, err, ErrInvalidQuantity)
+			require.NotErrorIs(t, err, ErrProductNotFound)
 		})
 
 		t.Run("対応するロック済み商品が無い場合、ErrProductNotFoundを返す", func(t *testing.T) {
@@ -695,6 +746,26 @@ func TestReconstruct(t *testing.T) {
 			assert.True(t, details[0].UnitPrice().Decimal().Equal(actual.Details()[0].UnitPrice().Decimal()))
 		})
 
+		t.Run("明細が50件の購入を再構築する", func(t *testing.T) {
+			t.Parallel()
+			id, code, userID, statusID, _, orderedAt := valid(t)
+
+			actual, err := Reconstruct(id, Attributes{
+				Code:           code,
+				UserID:         userID,
+				StatusID:       statusID,
+				StatusCode:     StatusUnprocessed.Code(),
+				SubtotalAmount: 5000,
+				TaxAmount:      500,
+				ShippingFee:    500,
+				TotalAmount:    6000,
+				Details:        numberedDetails(t, 50),
+				OrderedAt:      orderedAt,
+			})
+			require.NoError(t, err)
+			assert.Len(t, actual.Details(), 50)
+		})
+
 		t.Run("クーポン適用済みの購入を再構築する", func(t *testing.T) {
 			t.Parallel()
 			id, code, userID, statusID, details, orderedAt := valid(t)
@@ -919,13 +990,7 @@ func TestReconstruct(t *testing.T) {
 
 		t.Run("明細が51件の場合、ErrTooManyDetailsを返す", func(t *testing.T) {
 			t.Parallel()
-			details := make([]PurchaseDetail, 0, 51)
-			for _, in := range numberedInputs(t, 51) {
-				details = append(details, NewPurchaseDetail(in.ID, PurchaseDetailAttributes{
-					ProductID: in.ProductID, Quantity: in.Quantity, UnitPrice: mustPrice(t, "1"),
-				}))
-			}
-			actual, err := reconstructWithDetails(t, details)
+			actual, err := reconstructWithDetails(t, numberedDetails(t, 51))
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrTooManyDetails)
 		})

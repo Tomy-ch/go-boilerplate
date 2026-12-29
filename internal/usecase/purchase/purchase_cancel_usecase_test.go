@@ -207,6 +207,24 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
+		t.Run("戻すと在庫の上限を超える場合、検証エラーではなく競合として伝播する", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			repo := mock_purchase.NewMockRepository(ctrl)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockable(t, userID, domainpurchase.StatusUnprocessed), nil)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
+				Return(lockedProducts(t, uuidtestkit.NewTestFromSalt(t, "cancel_uc_p1"), math.MaxInt32), nil)
+
+			_, err := newUC(t, repo, productRepo, mock_outbox.NewMockEmitUsecase(ctrl)).
+				CancelPurchase(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
+
+			require.ErrorIs(t, err, ErrStockNotRestorable)
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			require.NotErrorIs(t, err, apperror.ErrValidation)
+		})
+
 		t.Run("CancelPurchase書き込みが失敗した場合はエラーを伝播する", func(t *testing.T) {
 			t.Parallel()
 

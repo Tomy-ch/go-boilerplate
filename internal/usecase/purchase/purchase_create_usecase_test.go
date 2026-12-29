@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	mock_coupon "go-boilerplate/internal/domain/coupon/mock"
-	domainproduct "go-boilerplate/internal/domain/product"
 	mock_product "go-boilerplate/internal/domain/product/mock"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
@@ -248,10 +247,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			products := lockedProducts(t, productA, 20)
-			p := products[0]
-			require.NoError(t, p.Update(domainproduct.Attributes{
-				Name: p.Name(), Price: p.Price(), Quantity: p.Quantity(), Status: p.Status(), Category: p.Category(),
-			}))
+			unpublish(t, products[0])
 			productRepo := mock_product.NewMockRepository(ctrl)
 			productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productA}).Return(products, nil)
 

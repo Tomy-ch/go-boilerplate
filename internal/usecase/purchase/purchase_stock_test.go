@@ -175,6 +175,20 @@ func Test_usecase_restoreStock(t *testing.T) {
 			assert.Equal(t, 13, products[0].Quantity())
 		})
 
+		t.Run("購入の後に非公開になった商品へも在庫を戻す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			products := lockedProducts(t, productID, 10)
+			unpublish(t, products[0])
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(products, nil)
+			productRepo.EXPECT().UpdateStock(gomock.Any(), products[0]).Return(2, nil)
+
+			require.NoError(t, newUC(t, productRepo).restoreStock(context.Background(), details))
+			assert.Equal(t, 13, products[0].Quantity())
+		})
+
 		t.Run("戻した結果がちょうど在庫の上限になる場合は成功する", func(t *testing.T) {
 			t.Parallel()
 
