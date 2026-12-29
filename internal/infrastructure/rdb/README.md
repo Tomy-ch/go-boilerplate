@@ -212,6 +212,10 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Read the rows of a `JoinLateral` through `alias`, in the joins after it too. With a `Group`, also put in the `Group` each
   column of `alias` that you select or order by outside a count or a sum: its primary key does not cover the others. Do
   not use `JoinLateral` with a row lock or before a write.
+- To read the values of one column from two queries, each value once, pass `daoexpr.Union(rows)` to `Clauses` after the
+  `Where`. Each side has only a `Select` of one column, of the same database type, and a `Where` that a function which builds
+  conditions does not fill. `rows` uses no column of the outer table and selects a column that does not allow `NULL`. Use one `Union`
+  in a query, not in a subquery, and end the query with `Scan` into a slice. The order is not set.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -229,6 +233,7 @@ Use it before you write fixed SQL.
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
 |`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
+|`Union(rows)`|In `Clauses`, `UNION rows` after the `WHERE`. Equal rows become one, those of one side too|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
@@ -239,7 +244,7 @@ or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, whe
 that it accepts for one. A function that returns a clause returns a type of the package; the tool lists that type, the strings it may write and the
 GORM methods it may call. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, or of `sample.Next` for a join; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, or of `sample.Next` for a join, `sample.Unite` for a union; test the query that uses it on the real table.
 
 ### Fixed SQL
 

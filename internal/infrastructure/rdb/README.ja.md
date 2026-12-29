@@ -196,6 +196,10 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   条件を作る関数も展開しない。
 - `JoinLateral` の行は、後の結合の中でも `alias` を通して読む。`Group` があるときは、件数と合計の外で選ぶか並べる `alias` の列も、
   それぞれ `Group` に書く。主キーだけでは、ほかの列は決まらない。行のロックとは使わず、書き込みの前にも使わない。
+- 2 つの問い合わせの 1 つの列の値を、重なりを除いて読むには、`Where` の後の `Clauses` に `daoexpr.Union(rows)` を渡す。
+  どちらの側も、DB の型が同じ列 1 つの `Select` と `Where` だけにし、その `Where` には条件を作る関数を展開しない。
+  `rows` では外側の表の列を使わず、`NULL` を許さない列を選ぶ。`Union` は 1 つの問い合わせで 1 回だけ、副問い合わせの外で使い、
+  スライスへの `Scan` で終える。並び順は決まらない。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -213,6 +217,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` の項目で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` の項目で受け取る。行が無ければ 0|
 |`JoinLateral(rows, alias)`|`Clauses` の中の `INNER JOIN LATERAL (rows) AS alias ON TRUE`。`rows` が何も返さない行は消える|
+|`Union(rows)`|`Clauses` の中の、`WHERE` の後の `UNION rows`。同じ行は、片側の中の重なりも含めて 1 つになる|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
@@ -223,7 +228,7 @@ SQL の中の文字列は、`'pending'` のような、英小文字と `_` だ�
 合計の関数は `field.Field` を返します。合計に使える SQL と列の型は、道具の中に並べてあります。
 句を返す関数は、このパッケージの型を返します。その型と、中に書ける文字列、呼べる GORM のメソッドも、道具の中に並べてあります。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
-このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`、結合なら `sample.Next`）の引数に関数をそのまま書いて、
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`、結合なら `sample.Next`、2 つの問い合わせを合わせるなら `sample.Unite`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL

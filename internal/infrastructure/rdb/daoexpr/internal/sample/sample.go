@@ -58,6 +58,9 @@ type Row struct {
 // Join は、rows の行を as の別名で結合する句を返す関数です。
 type Join = func(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias() string }) clause.Expression
 
+// Union は、rows の行を合わせる句を返す関数です。
+type Union = func(rows interface{ UnderlyingDB() *gorm.DB }) clause.Expression
+
 // written は、句が書いた SQL を溜めます。引数は ? で書きます。
 type written struct{ strings.Builder }
 
@@ -140,6 +143,36 @@ func Next(ctx context.Context, t *testing.T, db driver.DatabaseDriver, join Join
 		got[i] = [2]int64{p.ID, p.NextID}
 	}
 	return got
+}
+
+// Unite は、first に合う行と second に合う行の Name を union で合わせて読み、返された順に返します。
+func Unite(ctx context.Context, t *testing.T, db driver.DatabaseDriver, union Union, first, second field.Expr) []string {
+	t.Helper()
+	rows, ok := do(ctx, t, db, second).Select(Name).(*gen.DO)
+	require.True(t, ok)
+	var found []struct{ Name string }
+	require.NoError(t, do(ctx, t, db, first).Select(Name).Clauses(union(rows)).Scan(&found))
+	names := make([]string, len(found))
+	for i, row := range found {
+		names[i] = row.Name
+	}
+	return names
+}
+
+// WhereSQL は、条件 before の後に parts を足し、最後に条件 after を足した WHERE の中身と、足す間のエラーを返します。before が空なら、最初の条件を付けません。
+func WhereSQL(before, after string, parts ...clause.Interface) (string, error) {
+	s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}, Clauses: map[string]clause.Clause{}}
+	add := func(sql string) { s.AddClause(clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: sql}}}) }
+	if before != "" {
+		add(before)
+	}
+	for _, part := range parts {
+		s.AddClause(part)
+	}
+	add(after)
+	var w written
+	s.Clauses["WHERE"].Build(&w)
+	return w.String(), s.Error
 }
 
 // JoinSQL は、結合が 1 つある同じ FROM に joins を別々に足し、できた FROM の中身をそれぞれ返します。clause.Interface でない句は足しません。

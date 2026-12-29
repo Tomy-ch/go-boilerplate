@@ -2,6 +2,8 @@ package inquiry
 
 import (
 	"context"
+	"math"
+	"slices"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -116,10 +118,27 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				createInquiry(ctx, t, repo, testDB, 0)
 
-				got, err := repo.FindUserIDsWithInquiries(ctx, nil)
+				for _, none := range [][]uuid.UUID{nil, {}} {
+					got, err := repo.FindUserIDsWithInquiries(ctx, none)
+					require.NoError(t, err)
+
+					assert.NotNil(t, got)
+					assert.Empty(t, got)
+				}
+			})
+		})
+
+		t.Run("対象が、1つの文で送れる引数の数より多くても読める", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				ids := slices.Repeat([]uuid.UUID{mustNewUUID(t)}, math.MaxUint16)
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, append(ids, i.UserID()))
 				require.NoError(t, err)
 
-				assert.Empty(t, got)
+				assert.Equal(t, []uuid.UUID{i.UserID()}, got)
 			})
 		})
 	})

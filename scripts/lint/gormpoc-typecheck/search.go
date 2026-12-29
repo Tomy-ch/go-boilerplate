@@ -68,6 +68,8 @@ type (
 		partOrder  bool
 		locked     bool
 		lateral    []string
+		clauses    int
+		union      *united
 		nested     bool       // 中の副問い合わせに、部品の関数か行のロックがある
 		open       []ast.Expr // 書き込みで断る副問い合わせ。入れ子の中のものも含む
 	}
@@ -327,6 +329,7 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishDistinct(name)
 	c.finishAggregate(name)
 	c.finishLeftJoin(name)
+	c.finishUnion(name)
 	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
 	if !reads {

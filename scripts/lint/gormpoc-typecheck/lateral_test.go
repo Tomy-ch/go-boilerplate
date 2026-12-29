@@ -222,7 +222,7 @@ func Test_checker_clauseDecl(t *testing.T) {
 			"同じ名前の、自分のメソッドを呼ぶ",
 			declared(lateralType+"func (l lateral) WriteQuoted(string) {}\nfunc (l lateral) Build(clause.Builder) { l.WriteQuoted(l.name) }", "expr"),
 		)
-		t.Run("決めていないメソッドを呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { _ = s.AddError(nil) }", "expr"))
+		t.Run("決めていないメソッドを呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { _ = s.Parse(nil) }", "expr"))
 		t.Run("変数に入れた関数を呼ぶ", declared(lateralType+"func (l lateral) Build(b clause.Builder) { w := b.WriteString; _, _ = w(\") AS \") }", "expr"))
 	})
 }

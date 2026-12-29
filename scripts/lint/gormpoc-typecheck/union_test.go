@@ -1,0 +1,120 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+const (
+	unionType = "type union struct{ rows *gorm.DB }\n"
+	unionRows = "q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.Eq(name))"
+)
+
+// unites は、Outbox の集約の ID と rows の行を合わせて読む文の、from を to に替えたものです。from が空なら、替えません。
+func unites(rows, from, to string) string {
+	body := "var got []struct{ AggregateID string `gorm:\"column:aggregate_id\"` }\n" +
+		outbox("Select(q.Outbox.AggregateID).Where(q.Outbox.ID.Eq(1)).Clauses(daoexpr.Union("+rows+")).Scan(&got)")
+	if from == "" {
+		return body
+	}
+	return strings.Replace(body, from, to, 1)
+}
+
+func Test_checker_exprPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("daoexpr の関数を、名前で見分ける", produces(unites(unionRows, "", ""), ""))
+	})
+}
+
+func Test_checker_union(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("別の表の、同じ型の列を合わせる", produces(unites(unionRows, "", ""), ""))
+		t.Run("同じ表の、別の行を合わせる", produces(unites("q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(q.Outbox.ID.Eq(2))", "", ""), ""))
+		t.Run("渡す問い合わせの中で、独立した Exists を使う", produces("o := q.Outbox.As(\"o\")\n"+unites(
+			unionRows+".Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID))))", "", "",
+		), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Where より前に書く", produces(unites(unionRows, "Where(q.Outbox.ID.Eq(1)).", ""), "union"))
+		t.Run("DAO の操作でないものを渡す", produces(unites("nil", "", ""), "position"))
+		t.Run("渡す問い合わせで、外側の表を使う", produces(unites(unionRows+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))", "", ""), "union"))
+		t.Run("副問い合わせの中に書く", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
+			"Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.Eq(name)).Clauses(daoexpr.Union("+
+			"q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(q.Outbox.ID.Eq(1)))))).Find()"), "union"))
+	})
+}
+
+func Test_checker_finishUnion(t *testing.T) {
+	t.Parallel()
+
+	const (
+		filter = "Where(q.Outbox.ID.Eq(1))"
+		scan   = "Scan(&got)"
+	)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 回使う", produces(unites(unionRows, scan, "Clauses(daoexpr.Union("+unionRows+"))."+scan), "union"))
+		t.Run("行のロックと一緒に使う", produces(unites(unionRows, scan, `Clauses(clause.Locking{Strength: "UPDATE"}).`+scan), "union"))
+		t.Run("Order と一緒に使う", produces(unites(unionRows, scan, "Order(q.Outbox.AggregateID)."+scan), "union"))
+		t.Run("Limit と一緒に使う", produces(unites(unionRows, scan, "Limit(1)."+scan), "union"))
+		t.Run("Join と一緒に使う", produces(unites(
+			unionRows, filter, "Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))."+filter,
+		), "union"))
+		t.Run("Distinct で列を選ぶ", produces(unites(unionRows, "Select(", "Distinct("), "distinct,union"))
+		t.Run("Find で終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Find()"), "union"))
+		t.Run("件数で終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Count()"), "count,union"))
+		t.Run("書き込みで終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Delete()"), "union"))
+		t.Run("1 行だけ受け取る", produces(unites(unionRows, "var got []struct", "var got struct"), "scan"))
+		t.Run("渡す問い合わせに Limit がある", produces(unites(unionRows+".Order(q.RealtimeStreamSequence.StreamID).Limit(1)", "", ""), "union"))
+		t.Run("渡す問い合わせに行のロックがある", produces(unites(unionRows+`.Clauses(clause.Locking{Strength: "UPDATE"})`, "", ""), "union"))
+		t.Run("渡す問い合わせに Where が無い", produces(unites(
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID)", "", "",
+		), "empty"))
+		t.Run("渡す問い合わせで、すべての列を選ぶ", produces(unites(
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.ALL).Where(q.RealtimeStreamSequence.StreamID.Eq(name))", "", "",
+		), "scan"))
+		t.Run("渡す問い合わせで、型の違う列を選ぶ", produces(unites(
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.LastSequence).Where(q.RealtimeStreamSequence.StreamID.Eq(name))", "", "",
+		), "col-type"))
+		t.Run("件数と一緒に使う", produces("var got []struct{ N int64 `gorm:\"column:n\"` }\n"+outbox(
+			"Select(q.Outbox.ID.Count().As(\"n\"))."+filter+".Clauses(daoexpr.Union("+unionRows+")).Scan(&got)",
+		), "union"))
+		t.Run("渡す問い合わせで、NULL になり得る列を選ぶ", produces("var got []struct{ PublishedAt time.Time `gorm:\"column:created_at\"` }\n"+outbox(
+			"Select(q.Outbox.CreatedAt)."+filter+".Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.PublishedAt)."+filter+")).Scan(&got)",
+		), "nil"))
+		t.Run("Where を、空になり得る部品の関数で作る", selects(
+			readRows+"o.ID.Eq(1)).Select(o.AggregateID).Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(p(q, id)...))).Find()",
+			"union,empty",
+		))
+	})
+}
+
+func Test_checker_clauseDecl_union(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めた文字列と、エラーを足す操作だけを使う", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION \"); b.AddVar(b, u.rows) }\n"+
+			"func (union) ModifyStatement(s *gorm.Statement) { _ = s.AddError(nil) }", ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めていない文字列を書く", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION ALL \") }", "expr"))
+	})
+}

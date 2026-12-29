@@ -122,6 +122,51 @@ func TestNext(t *testing.T) {
 	})
 }
 
+func TestUnite(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("unionが合わせた、両方の条件の行のNameを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"}, Row{ID: 3, Name: "c"})
+				got := Unite(ctx, t, testDB, daoexpr.Union, Name.Eq("a"), Name.Eq("b"))
+				assert.ElementsMatch(t, []string{"a", "b"}, got)
+			})
+		})
+	})
+}
+
+func TestWhereSQL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した条件を、前から順に足す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := WhereSQL("a", "c", clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "b"}}})
+			require.NoError(t, err)
+			assert.Equal(t, "WHERE a AND b AND c", got)
+		})
+
+		t.Run("前の条件が空なら、付けない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := WhereSQL("", "c")
+			require.NoError(t, err)
+			assert.Equal(t, "WHERE c", got)
+		})
+	})
+}
+
 func TestJoinSQL(t *testing.T) {
 	t.Parallel()
 

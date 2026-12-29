@@ -12,8 +12,9 @@ const joinLateral = "JoinLateral"
 var (
 	clauseParts = map[string][]string{
 		"lateral": {"JOIN LATERAL", "INNER JOIN LATERAL (", ") AS ", " ON TRUE"},
+		"union":   {"UNION", "UNION "},
 	}
-	clauseCalls = []string{"Alias", "Name", "UnderlyingDB", "AddClause", "WriteString", "WriteQuoted", "AddVar"}
+	clauseCalls = []string{"Alias", "Name", "UnderlyingDB", "AddClause", "AddError", "WriteString", "WriteQuoted", "AddVar"}
 )
 
 func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
@@ -79,13 +80,21 @@ func (c *checker) clauseCall(call *ast.CallExpr) bool {
 	return true
 }
 
-func (c *checker) lateral(e ast.Expr) bool {
+// exprPart は、e が daoexpr の name の呼び出しなら、その呼び出しを返します。
+func (c *checker) exprPart(e ast.Expr, name string) *ast.CallExpr {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
-		return false
+		return nil
 	}
-	fn := c.function(call)
-	if fn == nil || !c.isExpr(fn.Pkg()) || fn.Name() != joinLateral {
+	if fn := c.function(call); fn == nil || !c.isExpr(fn.Pkg()) || fn.Name() != name {
+		return nil
+	}
+	return call
+}
+
+func (c *checker) lateral(e ast.Expr) bool {
+	call := c.exprPart(e, joinLateral)
+	if call == nil {
 		return false
 	}
 	from := len(c.op.used)
