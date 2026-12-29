@@ -42,7 +42,6 @@ const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
 
-// insertRecipientUser は、deleted が true のとき、退会済みのユーザーを挿入します。
 func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
 	u := userfixture.User{ID: id}
@@ -73,7 +72,8 @@ func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	require.Equal(t, int64(1), result.RowsAffected)
 }
 
-// deleteCommittedRows は、本体の期限が切れていても削除できるよう、期限を独立に取ります。
+// deleteCommittedRows は、コミット済みの検証用の行を、deletes の順に削除します。
+// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
 func deleteCommittedRows(ctx context.Context, t *testing.T, deletes ...func(ctx context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -208,6 +208,17 @@ func findScopedCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriv
 	return rows
 }
 
+func findCouponsOfUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userIDs ...uuid.UUID) []*model.Coupon {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_find_of_users")).
+		Where(q.Coupon.UserID.In(userIDs...)).
+		Find()
+	require.NoError(t, err)
+
+	return rows
+}
+
 func takeCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Coupon {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -292,13 +303,8 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 	// findOutsideTx は、試験のトランザクションの外から見えるクーポンを返します。
 	findOutsideTx := func(t *testing.T, userIDs ...uuid.UUID) []*model.Coupon {
 		t.Helper()
-		q := query.Use(driver.Gorm(t.Context(), testDB))
-		rows, err := q.Coupon.WithContext(driver.WithQueryName(t.Context(), "coupon.test_find_outside_tx")).
-			Where(q.Coupon.UserID.In(userIDs...)).
-			Find()
-		require.NoError(t, err)
 
-		return rows
+		return findCouponsOfUsers(t.Context(), t, testDB, userIDs...)
 	}
 
 	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
@@ -547,8 +553,10 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 				require.NoError(t, err)
 
+				issued := findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID())
+				assert.ElementsMatch(t, []uuid.UUID{userA, userB}, ownersOf(issued))
 				distinct := map[uuid.UUID]bool{}
-				for _, c := range findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID()) {
+				for _, c := range issued {
 					distinct[c.ID] = true
 				}
 				assert.Len(t, distinct, 2)
@@ -750,7 +758,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			assert.Equal(t, testkit.ObservedQuery{
 				Name: "coupon.list_discontinue_affected_carts", Status: "success",
 			}, queries[0])
-			assert.Empty(t, findOutsideTx(t, userID))
+			assert.Empty(t, findCouponsOfUsers(setupCtx, t, testDB, userID))
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {

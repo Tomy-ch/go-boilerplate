@@ -433,6 +433,8 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 			assert.Equal(t, "先の更新", afterFirst.product.Name)
 			require.Len(t, afterFirst.images, 1)
 			assert.Equal(t, firstImage.ID(), afterFirst.images[0].ID)
+			assert.Equal(t, firstImage.ImagePath(), afterFirst.images[0].ImagePath)
+			assert.EqualValues(t, firstImage.DisplaySort(), afterFirst.images[0].DisplaySort)
 			assert.Equal(t, afterFirst, afterSecond)
 		})
 	})
