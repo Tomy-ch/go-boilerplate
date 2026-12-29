@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/purchase/query"
@@ -62,6 +63,12 @@ var detailSeq int
 
 var conditionBase = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
+type feedPurchase struct {
+	id, userID, statusID string
+	total                int64
+	orderedAt            time.Time
+}
+
 // insertFeedUser は、購入の FK 制約（user_id → users.id）を満たすためのユーザーを挿入するヘルパーです。
 func insertFeedUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string) {
 	t.Helper()
@@ -104,26 +111,21 @@ func insertPurchaseDetail(ctx context.Context, t *testing.T, db driver.DatabaseD
 }
 
 // insertPurchase は、既定の商品の明細 1 件を伴う購入を挿入します。
-func insertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64, orderedAt time.Time) {
+func insertPurchase(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p feedPurchase) {
 	t.Helper()
-	insertPurchaseWithoutDetail(ctx, t, db, id, userID, statusID, total, orderedAt)
+	insertPurchaseWithoutDetail(ctx, t, db, p)
 	insertFeedProduct(ctx, t, db, defaultProductID, defaultProductName)
 	detailSeq++
-	insertPurchaseDetail(ctx, t, db, id, defaultProductID, detailSeq)
+	insertPurchaseDetail(ctx, t, db, p.id, defaultProductID, detailSeq)
 }
 
 // insertPurchaseWithoutDetail は、購入集約を通さず、購入の行だけを挿入します。
-func insertPurchaseWithoutDetail(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64, orderedAt time.Time,
-) {
+func insertPurchaseWithoutDetail(ctx context.Context, t *testing.T, db driver.DatabaseDriver, p feedPurchase) {
 	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.Purchase.WithContext(driver.WithQueryName(ctx, "test.create_purchase")).
-		Omit(q.Purchase.CreatedAt, q.Purchase.UpdatedAt).
-		Create(&model.Purchase{
-			ID: mustParseUUID(t, id), Code: "code-" + id, UserID: mustParseUUID(t, userID), StatusID: mustParseUUID(t, statusID),
-			SubtotalAmount: total, TotalAmount: total, DiscountAmount: 0, OrderedAt: orderedAt,
-		}))
+	purchasefixture.InsertPurchase(ctx, t, db, purchasefixture.Purchase{
+		ID: mustParseUUID(t, p.id), UserID: mustParseUUID(t, p.userID), StatusID: mustParseUUID(t, p.statusID),
+		SubtotalAmount: p.total, TotalAmount: p.total, OrderedAt: p.orderedAt,
+	})
 }
 
 // mustWindow は、境界の指定から検証済みの対象期間を組み立てます。
@@ -171,10 +173,10 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, tieLow, owner, statusCompletedID, 200, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 300, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 400, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{tieLow, owner, statusCompletedID, 200, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 300, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 400, base.Add(-2 * time.Hour)})
 
 				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 2})
 				require.NoError(t, err)
@@ -202,8 +204,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, tieLow, owner, statusCompletedID, 200, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{tieLow, owner, statusCompletedID, 200, base})
 
 				orderedAt := base
 				id := mustParse(tieHigh)
@@ -224,7 +226,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
 				insertFeedUser(ctx, t, testDB, other)
-				insertPurchase(ctx, t, testDB, tieHigh, other, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, other, statusCompletedID, 100, base})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
 				require.NoError(t, err)
@@ -238,8 +240,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
 				insertFeedUser(ctx, t, testDB, other)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 100, base.Add(-2*time.Hour))
-				insertPurchase(ctx, t, testDB, old, other, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 100, base.Add(-2 * time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, other, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				cursorAt := base
 				cursorID := mustParse(tieHigh)
@@ -257,8 +259,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 300, base.Add(-24*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 300, base.Add(-24 * time.Hour)})
 
 				// 半開区間 [base-1h, base+1h) は base の 1 件だけを含む。
 				after := base.Add(-time.Hour)
@@ -278,9 +280,9 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 300, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 400, base.Add(-24*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 300, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 400, base.Add(-24 * time.Hour)})
 
 				// keyset 境界は tieHigh。期間を [base-2h, base+1h) に絞ると old は範囲外で mid だけが残る。
 				orderedAt := base
@@ -304,12 +306,12 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 400, base.Add(-24*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 400, base.Add(-24 * time.Hour)})
 
 				// 下限ちょうどの行を置くことで >= が > に化けた場合もここが赤くなる。
 				after := base.Add(-time.Hour)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, after)
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, after})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
 					Limit:  10,
@@ -327,12 +329,12 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 400, base.Add(-24*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 400, base.Add(-24 * time.Hour)})
 
 				// 上限ちょうどの行を置くことで < が <= に化けた場合もここが赤くなる。
 				before := base.Add(-time.Hour)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, before)
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, before})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
 					Limit:  10,
@@ -349,8 +351,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour)})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
 					Limit:       10,
@@ -367,8 +369,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour)})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
 				require.NoError(t, err)
@@ -381,7 +383,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
 					Limit:       10,
@@ -397,8 +399,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 176500, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusUnprocessedID, 500, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 176500, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusUnprocessedID, 500, base.Add(-time.Hour)})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
 				require.NoError(t, err)
@@ -420,7 +422,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
 				// insertPurchase が既定商品の明細を 1 件だけ伴わせる。
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 176500, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 176500, base})
 
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10})
 				require.NoError(t, err)
@@ -435,7 +437,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 176500, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 176500, base})
 
 				// 既定明細（先頭）の後ろへ 2 件足す。先頭商品名は既定商品のままで、点数だけが 3 になる。
 				secondProduct := "ffffffff-3333-4000-8000-000000000002"
@@ -460,8 +462,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 300, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 300, base.Add(-time.Hour)})
 
 				extraProduct := "ffffffff-3333-4000-8000-000000000004"
 				insertFeedProduct(ctx, t, testDB, extraProduct, "スマホスタンド")
@@ -495,9 +497,9 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 				wanted := "ffffffff-3333-4000-8000-000000000009"
 				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
 				detailSeq += 4
@@ -528,8 +530,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour)})
 
 				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, StatusCodes: []int16{}})
 				require.NoError(t, err)
@@ -558,9 +560,9 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusUnprocessedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 
 				orderedAt, id := base, mustParse(tieHigh)
 				got, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
@@ -577,8 +579,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 0})
 				require.NoError(t, err)
@@ -596,8 +598,8 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				orderedAt, id := base, mustParse(tieHigh)
 				onlyTime, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, AfterOrderedAt: &orderedAt})
@@ -615,9 +617,9 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, mid, owner, statusCompletedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, old, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{mid, owner, statusCompletedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{old, owner, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 
 				cursorAt := base.Add(time.Hour)
 				cursorID := mustParse(tieHigh)
@@ -639,7 +641,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, tieHigh, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{tieHigh, owner, statusCompletedID, 100, base})
 
 				// 既定の明細より小さい ID の明細を、後から足す。
 				firstProduct := "ffffffff-3333-4000-8000-000000000009"
@@ -730,8 +732,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: isolate(t)})
 				require.NoError(t, err)
@@ -747,8 +749,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				orderedAt := base
 				id := mustParse(newer)
@@ -770,8 +772,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, oldest, userB, statusCompletedID, 300, base.Add(-24*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, userB, statusCompletedID, 300, base.Add(-24 * time.Hour)})
 
 				// 半開区間 [base-1h, base+1h) は base の 1 件だけを含む。
 				after := base.Add(-time.Hour)
@@ -792,8 +794,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, newer, userA, statusUnprocessedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusUnprocessedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{
 					Limit:       10,
@@ -812,8 +814,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			// 境界は (ordered_at, id) の対で意味を持つため、片方だけでは keyset を進められない。
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				orderedAt := base
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{
@@ -834,7 +836,7 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 176500, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 176500, base})
 
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: isolate(t)})
 				require.NoError(t, err)
@@ -854,9 +856,9 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusCompletedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, userA, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 				wanted := "ffffffff-3333-4000-8000-000000000009"
 				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
 				detailSeq += 4
@@ -887,8 +889,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusUnprocessedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusUnprocessedID, 200, base.Add(-time.Hour)})
 
 				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, StatusCodes: []int16{}, Window: isolate(t)})
 				require.NoError(t, err)
@@ -913,9 +915,9 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusUnprocessedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusUnprocessedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, userA, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 
 				orderedAt, id := base, mustParse(newer)
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{
@@ -932,8 +934,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 0, Window: isolate(t)})
 				require.NoError(t, err)
@@ -951,7 +953,7 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
 
 				// 既定の明細より小さい ID の明細を、後から足す。
 				firstProduct := "ffffffff-3333-4000-8000-000000000009"
@@ -972,8 +974,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
 
 				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, Window: isolate(t)})
 				require.NoError(t, err)
@@ -998,8 +1000,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
 
 				cursorAt := base.Add(time.Hour)
 				cursorID := mustParse(oldest)
@@ -1019,9 +1021,9 @@ func Test_service_FindFeedAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
 				insertFeedUser(ctx, t, testDB, userB)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userB, statusCompletedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, oldest, userA, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userB, statusCompletedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, userA, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 
 				after, before := base.Add(-time.Hour), base
 				window := mustWindow(t, timewindow.Bounds{After: &after, Before: &before})
@@ -1046,8 +1048,8 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, userA)
-				insertPurchase(ctx, t, testDB, newer, userA, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, older, userA, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newer, userA, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{older, userA, statusCompletedID, 200, base.Add(-time.Hour)})
 
 				id := mustParse(newer)
 				got, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, AfterID: &id, Window: isolate(t)})
@@ -1114,9 +1116,9 @@ func Test_service_find(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
-				insertPurchaseWithoutDetail(ctx, t, testDB, middle, owner, statusCompletedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, oldest, owner, statusCompletedID, 300, base.Add(-2*time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newest, owner, statusCompletedID, 100, base})
+				insertPurchaseWithoutDetail(ctx, t, testDB, feedPurchase{middle, owner, statusCompletedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, owner, statusCompletedID, 300, base.Add(-2 * time.Hour)})
 
 				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 2})
 				require.NoError(t, err)
@@ -1131,7 +1133,7 @@ func Test_service_find(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
 				for _, id := range []string{middle, newest, oldest} {
-					insertPurchase(ctx, t, testDB, id, owner, statusCompletedID, 100, base)
+					insertPurchase(ctx, t, testDB, feedPurchase{id, owner, statusCompletedID, 100, base})
 				}
 
 				ids := make([]string, 0, 3)
@@ -1163,11 +1165,11 @@ func Test_service_find(t *testing.T) {
 				insertFeedUser(ctx, t, testDB, owner)
 				insertFeedUser(ctx, t, testDB, other)
 				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
-				insertPurchase(ctx, t, testDB, cursor, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, otherOwner, other, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, otherStatus, owner, statusUnprocessedID, 100, base)
-				insertPurchase(ctx, t, testDB, otherItem, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, matched, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{cursor, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{otherOwner, other, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{otherStatus, owner, statusUnprocessedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{otherItem, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{matched, owner, statusCompletedID, 100, base})
 				for _, id := range []string{cursor, otherOwner, otherStatus, matched} {
 					detailSeq++
 					insertPurchaseDetail(ctx, t, testDB, id, wanted, detailSeq)
@@ -1188,8 +1190,8 @@ func Test_service_find(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
-				insertPurchase(ctx, t, testDB, oldest, owner, statusCompletedID, 200, base.Add(-time.Hour))
+				insertPurchase(ctx, t, testDB, feedPurchase{newest, owner, statusCompletedID, 100, base})
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, owner, statusCompletedID, 200, base.Add(-time.Hour)})
 				detailSeq++
 				insertPurchaseDetail(ctx, t, testDB, newest, defaultProductID, detailSeq)
 
@@ -1207,8 +1209,8 @@ func Test_service_find(t *testing.T) {
 				const other = "ffffffff-1111-4000-8000-000000000002"
 				insertFeedUser(ctx, t, testDB, owner)
 				insertFeedUser(ctx, t, testDB, other)
-				insertPurchase(ctx, t, testDB, oldest, other, statusUnprocessedID, 200, base.Add(-time.Hour))
-				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{oldest, other, statusUnprocessedID, 200, base.Add(-time.Hour)})
+				insertPurchase(ctx, t, testDB, feedPurchase{newest, owner, statusCompletedID, 100, base})
 
 				got, err := svc.find(ctx, nil, query.ListFeedParams{Limit: 2})
 				require.NoError(t, err)
@@ -1224,7 +1226,7 @@ func Test_service_find(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				const wanted = "ffffffff-3333-4000-8000-000000000009"
 				insertFeedUser(ctx, t, testDB, owner)
-				insertPurchase(ctx, t, testDB, newest, owner, statusCompletedID, 100, base)
+				insertPurchase(ctx, t, testDB, feedPurchase{newest, owner, statusCompletedID, 100, base})
 				insertFeedProduct(ctx, t, testDB, wanted, "絞り込む商品")
 				detailSeq++
 				insertPurchaseDetail(ctx, t, testDB, newest, wanted, detailSeq)
@@ -1262,9 +1264,9 @@ func insertConditionPurchases(ctx context.Context, t *testing.T, db driver.Datab
 	t.Helper()
 	insertFeedUser(ctx, t, db, conditionOwner)
 	insertFeedUser(ctx, t, db, conditionOther)
-	insertPurchase(ctx, t, db, conditionLow, conditionOwner, statusCompletedID, 100, conditionBase)
-	insertPurchase(ctx, t, db, conditionHigh, conditionOwner, statusCompletedID, 200, conditionBase)
-	insertPurchase(ctx, t, db, conditionOld, conditionOther, statusUnprocessedID, 300, conditionBase.Add(-time.Hour))
+	insertPurchase(ctx, t, db, feedPurchase{conditionLow, conditionOwner, statusCompletedID, 100, conditionBase})
+	insertPurchase(ctx, t, db, feedPurchase{conditionHigh, conditionOwner, statusCompletedID, 200, conditionBase})
+	insertPurchase(ctx, t, db, feedPurchase{conditionOld, conditionOther, statusUnprocessedID, 300, conditionBase.Add(-time.Hour)})
 	insertFeedProduct(ctx, t, db, conditionExtra, "絞り込む商品")
 	detailSeq += 2
 	insertPurchaseDetail(ctx, t, db, conditionOld, conditionExtra, detailSeq-1)
