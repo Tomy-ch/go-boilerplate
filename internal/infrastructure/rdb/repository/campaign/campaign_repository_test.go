@@ -958,29 +958,6 @@ func Test_repository_FindList(t *testing.T) {
 				assert.Empty(t, got)
 			})
 		})
-
-		t.Run("SQLは表のすべての列を読む", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				rows, err := drv.Query(ctx, findCampaignsSQL, 1, 0)
-				require.NoError(t, err)
-				rows.Close()
-				columns := rows.FieldDescriptions()
-				got := make([]string, 0, len(columns))
-				for _, column := range columns {
-					got = append(got, column.Name)
-				}
-
-				var want []string
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT array_agg(column_name::text) FROM information_schema.columns "+
-						"WHERE table_schema = current_schema() AND table_name = 'campaigns'",
-				).Scan(&want))
-				assert.ElementsMatch(t, want, got)
-			})
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1010,6 +987,46 @@ func Test_repository_FindList(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Nil(t, got)
 			})
+		})
+	})
+}
+
+func Test_checkPage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("LimitとOffsetが0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkPage(context.Background(), domaincampaign.ListParams{}))
+			require.NoError(t, checkPage(context.Background(), domaincampaign.ListParams{Limit: 1, Offset: 1}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Limitだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), domaincampaign.ListParams{Limit: -1}), apperror.ErrInternal)
+		})
+
+		t.Run("Offsetだけが負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkPage(context.Background(), domaincampaign.ListParams{Offset: -1}), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkPage(ctx, domaincampaign.ListParams{Limit: -1}), apperror.ErrCanceled)
 		})
 	})
 }

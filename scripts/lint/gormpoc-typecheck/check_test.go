@@ -191,6 +191,9 @@ func Test_unit_belongs(t *testing.T) {
 			pair := types.NewTuple(types.NewVar(0, nil, "", types.Typ[types.Int]), types.NewVar(0, nil, "", c.typeOf(es[0])))
 			assert.True(t, c.belongs(pair, []string{clausePath}))
 			assert.False(t, c.belongs(types.NewTuple(), []string{clausePath}))
+			embedding := types.NewInterfaceType(nil, []types.Type{c.typeOf(es[2])})
+			assert.True(t, c.belongs(embedding, []string{clausePath}))
+			assert.False(t, c.belongs(types.NewInterfaceType(nil, nil), []string{clausePath}))
 		})
 	})
 }

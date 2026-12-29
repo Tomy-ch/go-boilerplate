@@ -4,9 +4,3 @@
   owner: purchase
   purpose: 状態の ID を、業務のコードから同じ文の中で引いて入れる。DAO は値の位置に副問い合わせを書けない
   test: Test_repository_Create
-- name: purchase.find_user_ids_with_purchases
-  sql: findUserIDsWithPurchasesSQL
-  function: repository.FindUserIDsWithPurchases
-  owner: purchase
-  purpose: 件数に上限の無い利用者の ID を、配列 1 つで送り、重複を除いて返す。DAO は DISTINCT を書けず、ID ごとに引数を使う
-  test: Test_repository_FindUserIDsWithPurchases

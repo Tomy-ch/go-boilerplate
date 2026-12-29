@@ -3,6 +3,7 @@ package idempotency
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -26,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // errHolderRollback は、ロック競合テストで保持側 tx を最後にロールバックさせるための sentinel です。
@@ -330,6 +333,12 @@ func Test_store_Claim(t *testing.T) {
 			assertClaimedWithSQLC(t, s)
 		})
 
+		t.Run("claim を確定した後、同じ接続の次の tx に claim の待ち時間が残らない", func(t *testing.T) {
+			t.Parallel()
+
+			assertClaimLockTimeoutNotCarriedOver(t)
+		})
+
 		t.Run("claim後の業務クエリは復元済みlock_timeoutで動き3s超のロック待ちでも55P03にならない", func(t *testing.T) {
 			t.Parallel()
 
@@ -462,6 +471,56 @@ func Test_store_Claim(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
+}
+
+func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
+	t.Helper()
+
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	var sent []string
+	db := testkit.NewIsolatedSchema(t, "idempotency_keys").Open(t, logging.NewTestLogger(t),
+		func(r testkit.StatementRecord) { sent = append(sent, r.Name) },
+		func(in *config.Loader) { in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0 })
+	s := &store{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+	var lent []*sql.Conn
+	lender := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	lender.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
+		conn, err := db.Conn(ctx)
+		if conn != nil {
+			lent = append(lent, conn)
+		}
+		return conn, err
+	}).AnyTimes()
+	// 返し忘れた接続が残ると、db を閉じる所で止まる。
+	t.Cleanup(func() {
+		for _, conn := range lent {
+			_ = conn.Close()
+		}
+	})
+	txm := driver.NewTransactionManager(lender, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var before, after session
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		if before, err = readSession(ctx, db); err != nil {
+			return err
+		}
+		claimed, err := s.Claim(ctx, newClaimParams("test-scope-claim-carried-over", newFingerprint(0xD1)))
+		assert.True(t, claimed)
+		return err
+	}))
+	require.NoError(t, txm.Do(ctx, func(ctx context.Context) error {
+		var err error
+		after, err = readSession(ctx, db)
+		return err
+	}))
+
+	assert.Subset(t, sent, []string{"SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout"})
+	assert.NotEqual(t, claimLockTimeout, before.LockTimeout)
+	assert.Equal(t, before, after)
+	assert.Zero(t, db.Stats().AcquiredConns())
 }
 
 // assertClaimLockTimeoutRestored は、claim 時の SET LOCAL lock_timeout(3s) が業務フェーズへ
