@@ -193,10 +193,9 @@ func Test_repository_SearchByKeyword(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				literalID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000011", nil)
-				percentID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000012", nil)
-				underscoreID := insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000013", nil)
+				literalID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000011", nil)
+				percentID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000012", nil)
+				underscoreID := insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000013", nil)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				setStreet := func(id uuid.UUID, street string) {
 					_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_street")).
@@ -331,10 +330,9 @@ func Test_repository_CountByKeyword(t *testing.T) {
 			t.Parallel()
 
 			withinHeldTx(t, testDB, func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000021", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000022", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000023", new(time.Now()))
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000021", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000022", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000023", new(time.Now()))
 				keywords := []string{"purge-eeeeeeee-8888-4000-8000-00000000002"}
 
 				all, err := repo.CountByKeyword(ctx, keywords, nil)

@@ -7,12 +7,15 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -64,14 +67,22 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	targetID := uuidtestkit.NewTestFromSalt(t, "race-restore-coupon")
 
 	// 共有シードを使うと他テストへ波及するため、この検証専用の使用済みクーポンを立てて後始末で物理削除する。
-	_, insertErr := driver.New(ctx, testDB).Exec(ctx,
-		`INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, used_at, issued_at)
-		 VALUES ($1, $2, 2, '0.10', 1, $3, $4, $5)`,
-		targetID, mustParse(t, seedBobUserID), now.Add(30*24*time.Hour), now, now.Add(-24*time.Hour))
-	require.NoError(t, insertErr)
+	couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{
+		ID:            targetID,
+		UserID:        mustParse(t, seedBobUserID),
+		DiscountKind:  2,
+		DiscountValue: decimaltestkit.MustParse(t, "0.10"),
+		ScopeKind:     1,
+		ExpiresAt:     now.Add(30 * 24 * time.Hour),
+		UsedAt:        &now,
+		IssuedAt:      now.Add(-24 * time.Hour),
+	})
 	t.Cleanup(func() {
-		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM coupons WHERE id = $1", targetID)
-		require.NoError(t, cleanupErr)
+		q := query.Use(driver.Gorm(ctx, testDB))
+		_, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.delete_coupon")).
+			Where(q.Coupon.ID.Eq(targetID)).
+			Delete()
+		require.NoError(t, err)
 	})
 
 	restoreLocked := make(chan struct{})
