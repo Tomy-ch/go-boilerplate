@@ -220,7 +220,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
 - To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
   `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
-  inserted table. Write the one row as a literal in `Create`, and neither
+  inserted table. Write the one row as a literal with field names in `Create`, and neither
   write nor omit `column`, so it cannot be a column with a default. Use no other clause and no method but `Omit`. If the `NOT NULL`
   constraint must catch a missing row, `column` has one: no row gives `NULL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.

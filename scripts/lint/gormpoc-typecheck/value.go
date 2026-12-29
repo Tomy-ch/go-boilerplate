@@ -37,7 +37,6 @@ func (c *checker) finishValueFrom(name *ast.Ident) {
 	}
 }
 
-// insertsWith は、o が、句 1 つと Omit だけを付けて、Create の name で終わるかを返します。
 func (o *operation) insertsWith(name *ast.Ident) bool {
 	return name.Name == "Create" && o.clauses == 1 && !slices.ContainsFunc(o.steps, func(s string) bool { return s != "Clauses" && s != "Omit" })
 }
@@ -49,7 +48,7 @@ func (c *checker) createdFrom(call *ast.CallExpr, t *table) {
 		return
 	}
 	lit, ok := pointee(call.Args[0]).(*ast.CompositeLit)
-	if ok && len(call.Args) == 1 && !slices.Contains(c.op.omitted, v.col) {
+	if ok && len(call.Args) == 1 && !call.Ellipsis.IsValid() && !slices.Contains(c.op.omitted, v.col) {
 		written := c.writtenFields(lit, t)
 		if len(written) == len(lit.Elts) && !slices.Contains(written, v.col.field) {
 			return
