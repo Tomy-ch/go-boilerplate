@@ -130,19 +130,19 @@ type Usecase interface {
 	// CountUsers は、ユーザーの総件数を返します。認可を要求しません。
 	CountUsers(ctx context.Context, active *bool) (int64, error)
 	// GetUser は、認可を確認したうえで ID から単一ユーザーを取得します。
-	// 認可が拒否された場合は authz.ErrForbiddenを返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	GetUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) (UserView, error)
 	// UpdateUser は、認可を確認したうえでユーザーのプロフィールを全更新します。
-	// 認可が拒否された場合は authz.ErrForbiddenを返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	UpdateUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *UpdateProfileParams) (UserView, error)
 	// UpdateUserPartially は、認可を確認したうえでユーザーを部分更新します。指定されたフィールドのみを
 	// 反映し、未指定 / null は据え置きます（値のクリアは非対応で、クリアには全更新の UpdateUser を使います）。
-	// 認可が拒否された場合は authz.ErrForbiddenを返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	UpdateUserPartially(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *PatchParamsDTO) (UserView, error)
 	// DeleteUser は、認可を確認したうえでユーザーを退会させます。ユーザーを論理削除し、
 	// 同一トランザクションで退会イベントを発行します（配信は非同期・結果整合。ADR-0054 (transactional-outbox)）。
 	// 進行中の購入が残っている場合は apperror.ErrConflict を返し、退会させません。
-	// 認可が拒否された場合は authz.ErrForbiddenを返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) error
 }
 
