@@ -55,7 +55,9 @@ func confineRawSQL(foundByFile map[string][]string) (violations, unused []string
 	used := map[string]bool{}
 	for file, found := range foundByFile {
 		if subject := rawSQLSubject(file); subject != "" {
-			used[subject] = used[subject] || len(found) > 0
+			if len(found) > 0 {
+				used[subject] = true
+			}
 			continue
 		}
 		violations = append(violations, found...)

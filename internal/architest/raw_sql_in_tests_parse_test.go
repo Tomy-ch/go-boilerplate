@@ -11,7 +11,7 @@ import (
 
 var (
 	createTableRe = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?(\w+)"?`)
-	tableAccessRe = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|INTO|UPDATE|COPY)\b`)
+	tableAccessRe = regexp.MustCompile(`(?i)\b(?:FROM|USING|JOIN|INTO|UPDATE|COPY)\b`)
 	sqlNoiseRe    = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\$\$.*?\$\$`)
 	sqlTokenRe    = regexp.MustCompile(`"[^"]*"|\w+|[^\s\w]`)
 	systemColumns = map[string]bool{
@@ -51,7 +51,7 @@ func accessedTable(text string, tables map[string]bool) string {
 	}
 	for statement := range strings.SplitSeq(sqlNoiseRe.ReplaceAllString(text, " "), ";") {
 		tokens := sqlTokenRe.FindAllString(statement, -1)
-		if selectsSystemColumn(tokens) {
+		if startsWith(tokens, "ALTER") || selectsSystemColumn(tokens) {
 			continue
 		}
 		for i := range tokens {
@@ -66,7 +66,7 @@ func accessedTable(text string, tables map[string]bool) string {
 }
 
 func selectsSystemColumn(tokens []string) bool {
-	if len(tokens) == 0 || !strings.EqualFold(tokens[0], "SELECT") {
+	if !startsWith(tokens, "SELECT") {
 		return false
 	}
 	reads := false
@@ -77,6 +77,10 @@ func selectsSystemColumn(tokens []string) bool {
 		reads = reads || systemColumns[identifier(token)] && !strings.EqualFold(tokens[i], "AS")
 	}
 	return reads
+}
+
+func startsWith(tokens []string, keyword string) bool {
+	return len(tokens) > 0 && strings.EqualFold(tokens[0], keyword)
 }
 
 func tablesAfter(tokens []string) []string {
@@ -341,6 +345,12 @@ func Test_accessedTable(t *testing.T) {
 			assert.Equal(t, "fixture_samples", accessedTable("UPDATE fixture_samples SET updated_at = NOW()", tables))
 		})
 
+		t.Run("USING から始まる文字列が触れる表を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "fixture_samples", accessedTable("USING fixture_samples WHERE copied.id = fixture_samples.id", tables))
+		})
+
 		t.Run("文の途中から始まる文字列が触れる表を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -427,6 +437,12 @@ func Test_accessedTable(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, accessedTable("CREATE TEMP TABLE fixture_samples (LIKE public.fixture_samples INCLUDING ALL)", tables))
+		})
+
+		t.Run("列の型を変える文では何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, accessedTable("ALTER TABLE copied ALTER COLUMN fixture_samples TYPE text USING fixture_samples::text", tables))
 		})
 
 		t.Run("トリガーを作る文では何も返さない", func(t *testing.T) {
@@ -552,7 +568,7 @@ func Test_accessedTable(t *testing.T) {
 		t.Run("名前の一部が同じ表では何も返さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, accessedTable("SELECT id FROM samples_archive", tables))
+			assert.Empty(t, accessedTable("SELECT id FROM fixture_samples_archive", tables))
 		})
 
 		t.Run("表の名前だけの文字列では何も返さない", func(t *testing.T) {
