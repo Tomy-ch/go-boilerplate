@@ -20,11 +20,15 @@ func InsertByColumn() clause.Expression {
 // Name は、Gen の句の検査に渡る名前を返します。Gen は VALUES を断ります。
 func (byColumn) Name() string { return "INSERT BY COLUMN" }
 
-// MergeClause は、何もしません。値の書き方を替えるのは ModifyStatement です。
-func (byColumn) MergeClause(*clause.Clause) {}
+// MergeClause は、何もしません。
+func (byColumn) MergeClause(*clause.Clause) {
+	// 値の書き方を替えるのは ModifyStatement。
+}
 
-// Build は、何も書きません。値の書き方を替えるのは ModifyStatement です。
-func (byColumn) Build(clause.Builder) {}
+// Build は、何も書きません。
+func (byColumn) Build(clause.Builder) {
+	// 値の書き方を替えるのは ModifyStatement。
+}
 
 // ModifyStatement は、VALUES の書き方を替えます。GORM は、後で VALUES に行を入れるときに、書き方を残します。
 func (i byColumn) ModifyStatement(s *gorm.Statement) {
