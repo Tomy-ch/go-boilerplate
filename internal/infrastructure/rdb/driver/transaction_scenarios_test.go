@@ -74,11 +74,15 @@ type borrow func(ctx context.Context) (*sql.Conn, error)
 
 type openDB func(edits ...func(*config.Loader)) driver.DatabaseDriver
 
-// lockingSide は、最初の試行だけ、相手が自分の行をロックしたという通知を待ってから、相手の行をロックします。
+// lockingSide は、最初の試行では、相手が自分の行をロックしたという通知を待ってから、相手の行をロックします。
+// やり直しでは、相手が両方の行をロックしたという通知を待ってから始めます。待たないと、取り消しで空いた行を
+// 相手より先にロックし直し、もう一度デッドロックになることがあります。
 type lockingSide struct {
 	own, peer, written string
 	locked             chan struct{}
 	peerLocked         <-chan struct{}
+	lockedBoth         chan struct{}
+	peerLockedBoth     <-chan struct{}
 	attempts           atomic.Int32
 	deadlocks          atomic.Int32
 }
@@ -387,6 +391,11 @@ func requirePolled(t *testing.T, check func(ctx context.Context) (bool, error)) 
 
 func (l *lockingSide) run(ctx context.Context, s *txScenario) error {
 	first := l.attempts.Add(1) == 1
+	if !first {
+		if err := await(ctx, l.peerLockedBoth); err != nil {
+			return err
+		}
+	}
 	if err := s.exec(ctx, insertOutboxSQL, l.written); err != nil {
 		return err
 	}
@@ -402,6 +411,9 @@ func (l *lockingSide) run(ctx context.Context, s *txScenario) error {
 	err := s.lockKey(ctx, l.peer)
 	if sqlState(err) == "40P01" {
 		l.deadlocks.Add(1)
+	}
+	if err == nil {
+		close(l.lockedBoth)
 	}
 	return err
 }
@@ -605,8 +617,13 @@ func deadlockVictimRetries(t *testing.T) {
 	}))
 	before := s.relay.Counts()
 	aLocked, bLocked := make(chan struct{}), make(chan struct{})
-	left := &lockingSide{own: "a", peer: "b", written: "left", locked: aLocked, peerLocked: bLocked}
-	right := &lockingSide{own: "b", peer: "a", written: "right", locked: bLocked, peerLocked: aLocked}
+	leftBoth, rightBoth := make(chan struct{}), make(chan struct{})
+	left := &lockingSide{
+		own: "a", peer: "b", written: "left", locked: aLocked, peerLocked: bLocked, lockedBoth: leftBoth, peerLockedBoth: rightBoth,
+	}
+	right := &lockingSide{
+		own: "b", peer: "a", written: "right", locked: bLocked, peerLocked: aLocked, lockedBoth: rightBoth, peerLockedBoth: leftBoth,
+	}
 	run := func(side *lockingSide) <-chan error {
 		return s.start(func() error {
 			err := m.Do(ctx, func(ctx context.Context) error { return side.run(ctx, s) })
