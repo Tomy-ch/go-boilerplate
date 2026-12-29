@@ -35,7 +35,7 @@ import (
 
 const (
 	lockFile     = ".github/actions-pin.toml"
-	filePerm     = 0o644
+	filePerm     = 0o600
 	repoSegments = 2 // owner/repo
 	// dockerScheme は uses: が取りうる 3 種の記法のうち、GitHub リポジトリを指さない唯一のもの。
 	dockerScheme    = "docker://"

@@ -58,7 +58,7 @@ const (
 	gitTimeout   = 30 * time.Second
 	fetchWorkers = 4 // GitHub API のレート制限に配慮して go-cooldown より絞る
 	hoursPerDay  = 24
-	summaryPerm  = 0o644
+	summaryPerm  = 0o600
 	outputPerm   = 0o600
 
 	githubAPI   = "https://api.github.com/repos/"

@@ -47,7 +47,7 @@ const (
 	gitTimeout   = 30 * time.Second
 	fetchWorkers = 8
 	hoursPerDay  = 24
-	summaryPerm  = 0o644
+	summaryPerm  = 0o600
 )
 
 var (

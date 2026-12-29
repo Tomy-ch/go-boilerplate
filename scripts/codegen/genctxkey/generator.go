@@ -131,7 +131,7 @@ func writeFile(path, tpl string, p Param) error {
 		}
 	}
 
-	if err := os.WriteFile(path, src, filePerm); err != nil {
+	if err := os.WriteFile(path, src, filePerm); err != nil { //nolint:gosec // root で作ったソースも、ほかの利用者がビルドで読む
 		return xerrors.Wrap(err, "write "+path)
 	}
 	return nil
