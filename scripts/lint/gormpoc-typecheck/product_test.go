@@ -99,7 +99,6 @@ func producesAt(body string, want ...string) func(*testing.T) {
 	}
 }
 
-// misses は、q を使う文 body の 1 つの操作を、調べた上で違反にしないことを確かめる試験を返します。
 func misses(body string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()

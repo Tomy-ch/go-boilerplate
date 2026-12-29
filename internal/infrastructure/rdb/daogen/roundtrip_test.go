@@ -75,7 +75,7 @@ func generateRoundTrip(t *testing.T, ddl string, calls map[string]string) string
 	return overlay
 }
 
-// Output は、失敗したコマンドの標準出力を捨てる。go が落ちても出力を読めるよう、その終了コードを出力の最後の行で受け取る。
+// Output は、失敗したコマンドの標準出力を捨てる。go が失敗しても診断を読めるよう、シェルを介す。
 func runGo(t *testing.T, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), roundTripLimit)
