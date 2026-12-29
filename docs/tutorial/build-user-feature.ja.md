@@ -25,9 +25,12 @@
 
 ## 何を作るか
 
-フルスタックの User サンプル: 不変条件を持つ集約、キーワード検索も担うリポジトリ、
-アプリケーションサービス、4 つの HTTP エンドポイント、CLI ジョブ、そして HTTP 境界の結合テスト ——
+User サンプルの中心の部分: 不変条件を持つ集約、キーワード検索も担うリポジトリ、
+アプリケーションサービス、Step 2a の HTTP エンドポイント、CLI ジョブ、そして HTTP 境界の結合テスト ——
 さらにコードの生成元となる OpenAPI とマイグレーションの **契約**。
+
+実物の User 機能は、ほかのサンプルとも関わる。ウェルカムクーポンを発行し、外部の認証と結び付け、退会の前に進行中の購入を確かめ、
+ロールを持つ。リセットはそれらのサンプルも削除するので、本チュートリアルではこれらの部分を省く。どこを省くかは各ステップに書く。
 
 ## 憲法: lean A
 
@@ -68,11 +71,16 @@ spec (domain + usecase)
   このブランチの migration から作ってスキーマをダンプし、infra のテストは実 DB を必要とする。
 - `git worktree` では、DB のスロット（`make slot-acquire`）があること。Step 0 は、先にサンプルを削除し、続けて開発用と
   テスト用の DB を作り直して中身を消すので、専用のスロットが要る。
-- 参照実装を `git restore` 一発で戻せるよう、**作業用ブランチ** で行うこと:
+- **作業用ブランチ** で行い、参照実装は 2 つ目の worktree で開いておくこと。リセットは、User のコード、その spec、
+  この手順書を手元の checkout から削除するので、Step 0 からはそちらで読む:
 
 ```bash
 git switch -c tutorial/build-user
+git worktree add --detach ../user-reference HEAD
 ```
+
+以下で「実物のファイル」と書くのは、`../user-reference` の中のファイルのこと。終わったら
+`git worktree remove ../user-reference` で消す。
 
 ---
 
@@ -91,14 +99,17 @@ DRY_RUN=1 make setup-remove-sample-api
 make setup-remove-sample-api
 ```
 
-**何を削除するか**（このマニフェストが本チュートリアル残り全体の目次になる）:
+**何を削除するか**（参照用の worktree にあるマニフェストが、本チュートリアル残り全体の目次になる）:
 `internal/domain/user`、`internal/usecase/user`、`repository/user` 配下の infra パッケージ、`internal/controller/handler/v1/users`、`internal/controller/job/usercount`、
-3 つの `internal/integration/v1_users*_test.go`、User の OpenAPI paths/components、User の
+`internal/integration/v1_users*_test.go`、User の OpenAPI paths/components、User の
 migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 
-> **注意:** このスクリプトは `product` / `order` の DB スタブも削除する（同じ「サンプル」マニフェスト
-> を共有しているため）。User のみの再構築ではこれで問題ない —— それらは未使用のマイグレーションである
-> —— が、リセットは「全サンプル」であって「user のみ」ではない点に注意。
+> **注意:** リセットは「全サンプル」であって「user のみ」ではない。`users` が参照する `prefecture`（Step 2b・4・5 で
+> 戻す）と、商品や購入など、ほかのサンプルもすべて削除する。コマンドとそのマニフェストも消えるので、実行できるのは
+> 1 回だけ。
+
+残るマイグレーションは、`000001` から欠番なく番号を付け直される。そのため、参照用の worktree の番号は使えない。元の番号の
+ままのファイルは付け直した番号と重なり、`migrate-up` が `duplicate migration file` で止まる。
 
 このターゲットは、開発用とテスト用の DB もこのブランチの migration から作り直し、コードも再生成する。そのため、
 削除済みの `users` テーブルはどちらにも残らない。
@@ -120,6 +131,9 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 - `docs/spec/usecase/user.md` —— Overview / Interface / DTOs / Dependencies / Workflow。
 - `docs/spec/usecase/user/search.md` —— 読み取り専用のキーワード検索サービス（クエリ側の別ユース
   ケースなので独自の spec を持つ）。
+
+削除されたサンプルが要る物は、usecase の spec から省く: ウェルカムクーポン、認証との結び付け、進行中の購入の確認、
+退会したユーザーの物理削除。
 
 **なぜ最初か:** lean A では domain と usecase の実装はこれらの spec に対して検証され（`/verify-spec`）、
 spec の Entity フィールド表は SQL マイグレーションに対して照合されるソフト契約である。これらを最初に
@@ -159,12 +173,22 @@ provider に委譲され、トークンの `(issuer, subject)` から内部ユ�
 
 **ファイル:**
 
-- `database/migrations/000004_create_users.up.sql` / `.down.sql` —— `users` テーブル
+番号は、残った最後のマイグレーションの次から付ける。4 組残っているなら、次のとおり:
+
+- `database/migrations/000005_create_prefectures.up.sql` / `.down.sql` —— `prefectures` テーブルとその行。`users` が
+  参照する。この練習の対象ではないので、参照用の worktree から、新しい番号で 1 組を写す。
+- `database/migrations/000006_create_users.up.sql` / `.down.sql` —— `users` テーブル
   （`id` UUID PK、`email` UNIQUE、`prefecture_id` FK、住所カラム、論理削除用の `created_at` /
   `updated_at` / `deleted_at`）。
-- `database/migrations/000017_add_users_table_search_text_column.up.sql` / `.down.sql` ——
+- `database/migrations/000007_add_users_table_search_text_column.up.sql` / `.down.sql` ——
   `GENERATED ALWAYS` の `search_text` カラム + キーワード検索用の GIN トライグラム索引。
 - `database/seed/000001_users.sql` —— サンプル行（論理削除済みの 1 件を含む）。
+
+```bash
+ref=../user-reference/database/migrations
+cp "$ref/000003_create_prefectures.up.sql" database/migrations/000005_create_prefectures.up.sql
+cp "$ref/000003_create_prefectures.down.sql" database/migrations/000005_create_prefectures.down.sql
+```
 
 **なぜ:** **マイグレーションは追記専用** —— 既存のマイグレーションを編集してはならない。新しい連番の
 `NNNNNN_name.up.sql` / `.down.sql` のペアを追加する。model と DAO は、これらのマイグレーションで
@@ -220,6 +244,12 @@ sentinel エラー、定数、そして Repository インターフェース。
   （→ `mock/`）。
 - `*_test.go` —— 不変条件、振る舞いメソッド、VO 境界。
 
+user の usecase は都道府県も読む。このパッケージは書かずに写す:
+
+```bash
+cp -R ../user-reference/internal/domain/prefecture internal/domain/
+```
+
 **それを正しくする規約**（`internal/domain/README.md`）:
 
 - **フィールドは非公開、getter で公開する。** 外部コードが不変条件を迂回できない。
@@ -270,11 +300,18 @@ go test ./internal/domain/user/...
 - `*_test.go` —— トランザクションロールバックを伴う **実 DB** に対する結合テスト（rdb の `testkit`
   経由）。
 
+prefecture の repository も写す。写したマイグレーションから Step 3 で生成した DAO を使う:
+
+```bash
+cp -R ../user-reference/internal/infrastructure/rdb/repository/prefecture internal/infrastructure/rdb/repository/
+```
+
 **それを正しくする規約**（`internal/infrastructure/rdb/README.md`、`pgerror/README.md`）:
 
 - **DAO が返すすべてのエラーは `pgerror` で正規化する**（`NormalizeError`、更新では `NormalizeExecResult`）ので、PostgreSQL の SQLSTATE は
   `apperror` 値になる（`gorm.ErrRecordNotFound → ErrNotFound`、unique 違反 → `ErrConflict`）。外側のレイヤーは
-  ドライバー固有のエラーを決して見ない。
+  `apperror` の値で判断する。PostgreSQL のエラーはチェーンに残り、トランザクションマネージャーがそのコードを読んで、
+  リトライするかを決める。
 - **各メソッドは tracer span を開く**（`r.tracer.Start(ctx)` / `defer endSpan()`）。
 - **生成した model は決して漏らさない。** 返す前に行をドメインエンティティ（repository）または DTO
   （query service）へ変換する。query service は domain を飛ばして DTO へ直接投影してよい。
@@ -315,7 +352,9 @@ go test ./internal/infrastructure/rdb/repository/user/...
 
 **ファイル（`internal/usecase/user/` 内）:**
 
-- `user_usecase.go` —— `Usecase` インターフェース + `usecase` 構造体 + `New` コンストラクタ。
+- `user_usecase.go` —— `Usecase` インターフェース + `usecase` 構造体 + `New` コンストラクタ。実物のファイルは、
+  purchase・coupon・identity の依存も受け取る。それらと、`CreateUser` と `DeleteUser` でそれらを使う行は省く。
+- `prefectures/prefectures.go` —— ユーザーの一覧の都道府県名を解決する。
 - `search/user_search_usecase.go` —— キーワード検索サービス。domain の `user.Repository` を通して読む。
 - `mock/…gen.go` —— usecase インターフェースの生成モック（controller/結合テスト用）。
 - `*_test.go` —— テーブル駆動、domain リポジトリはモック。
@@ -360,8 +399,9 @@ go test ./internal/usecase/user/...
 **ファイル:**
 
 - `internal/controller/handler/v1/users/v1_users_handler.go`（+ URL 構造をミラーする `detail/`・
-  `search/` サブパッケージ）—— `server` 構造体、`BindHandler` コンストラクタ、ハンドラーメソッド、
-  そして presenter 関数（`toUserResponse` …）。
+  `feed/`・`search/` サブパッケージ）—— `server` 構造体、`BindHandler` コンストラクタ、ハンドラーメソッド、
+  そして presenter 関数（`toUserResponse` …）。実物の `detail` ハンドラーは、リセットで消えた
+  `internal/usecase/withdrawal` を通して退会させる。代わりに user の usecase の `DeleteUser` を呼ぶ。
 - `internal/controller/job/usercount/user_count_job.go` —— CLI バッチジョブ（HTTP ではない）:
   フラグを解析し、usecase を呼び、ログ出力する。`os.Exit` なし（プロセス終了は runner が所有）。
 - `*_test.go` —— usecase はモック。
@@ -404,9 +444,9 @@ go test ./internal/controller/handler/v1/users/...
 **ファイル（各編集は `// sample-api:begin … // sample-api:end` 内に置く）:**
 
 - `internal/di/module/controller.go` —— `fx.Invoke(users.BindHandler, detail.BindHandler,
-  search.BindHandler)`。
+  feed.BindHandler, search.BindHandler)`。
 - `internal/di/module/usecase.go` —— usecase コンストラクタを `fx.Provide`。
-- `internal/di/module/persistence.go` —— repository を `fx.Provide`。
+- `internal/di/module/persistence.go` —— user の repository と prefecture の repository を `fx.Provide`。
 - `internal/di/module/job.go` —— `usercount` ジョブを登録。
 
 ```go
@@ -417,13 +457,14 @@ fx.Invoke(
  // sample-api:begin
  users.BindHandler,
  detail.BindHandler,
+ feed.BindHandler,
  search.BindHandler,
  // sample-api:end
 ),
 ```
 
 **なぜ:** DI はこれらのレイヤーが出会う唯一の場所であり、**ここに業務ロジックはない**。マーカー
-コメントこそが `make setup-remove-sample-api` にサンプルをきれいに再切除させるものである。
+コメントこそが、元のリポジトリで `make setup-remove-sample-api` にサンプルをきれいに切除させるものである。
 
 ---
 
@@ -433,7 +474,7 @@ fx.Invoke(
 Handler → Presenter。
 
 **ファイル:** `internal/integration/v1_users_test.go`、
-`v1_users_detail_test.go`、`v1_users_search_test.go`。
+`v1_users_detail_test.go`、`v1_users_me_test.go`、`v1_users_search_test.go`、`v1_users_feed_test.go`。
 
 **Step 5 のテストとどう違うか:** これらは `httptest` 経由で実際の Echo サーバーを起動するが、
 **usecase はモックする**（`internal/integration/README.md`）。DB テストではない —— HTTP 配線
@@ -453,7 +494,8 @@ go test ./internal/integration/...
 **目的:** usecase 層へのもう 1 つの入口を見る。ここまではすべて HTTP リクエストが駆動していたが、
 退会はドメインイベントも emit し、それを **worker** が消費する。
 
-Step 1〜9 で作ったものは何も変わらない。退会の usecase は既に `user.withdrawn.v1` を削除と**同一
+リセットはこの worker も削除するので、このステップは参照用の worktree で読み、動かして確かめるならそこで動かす。
+そこの退会の usecase は `user.withdrawn.v1` を削除と**同一
 トランザクション**で outbox へ書いているため、イベントが失われることも、ロールバックした退会に
 対して emit されることもない。そこから先は次のとおり。
 
@@ -520,8 +562,8 @@ of Done の一部であり、任意の仕上げではない。
 |7|controller|`internal/controller/handler/v1/users/**`、`job/usercount/**`|operationId ごとに 1 メソッド。ハンドラーは純粋テンプレート|`go test ./…/users/...`|
 |8|DI|`internal/di/module/*.go`|レイヤーが出会う唯一の場所。マーカーブロックで削除可能に保つ|`make go-lint`|
 |9|integration|`internal/integration/v1_users*_test.go`|usecase をモックした HTTP 境界|`go test ./internal/integration/...`|
-|9.5|worker|`internal/controller/worker/withdrawalarchive/**`|usecase 層へのもう 1 つの入口。操作自体が冪等|`make worker NAME=withdrawal-archive`|
-|10|verify|`make go-fix` / `make go-lint` / `make go-test`|90% フロアは Done の一部|`make cover-gate`|
+|10|worker|`internal/controller/worker/withdrawalarchive/**`|usecase 層へのもう 1 つの入口。操作自体が冪等|`make worker NAME=withdrawal-archive`|
+|11|verify|`make go-fix` / `make go-lint` / `make go-test`|90% フロアは Done の一部|`make cover-gate`|
 
 ---
 
@@ -533,8 +575,8 @@ of Done の一部であり、任意の仕上げではない。
   符号化している手作業の正典である —— 一度読んだら、あとはスキルにタイピングを任せればよい。
 - **ドリフトを確認する。** 複数レイヤーの変更後は、`/back-prop` と `/arch-check` が README とコードが
   まだ一致していることを確認する。
-- **2 つめの機能を追加する。** `product` と `order` は DB のみのスタブとして既に同梱されている
-  （`manifest.go` マニフェスト参照）。どちらかをフルスタックへ昇格させるのが自然な次の練習である。
+- **2 つめの機能を追加する。** `prefecture` のドメインと repository は既に写してある。その usecase と一覧の
+  エンドポイント（`GET /v1/prefectures`）を書くのが、自然な次の練習である。
 
 ## メンテナンスノート
 

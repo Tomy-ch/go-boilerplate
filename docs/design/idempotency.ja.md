@@ -147,7 +147,7 @@ flowchart TD
         DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
+        MIG["migrations: idempotency_keys (UNIQUE(scope,idempotency_key), expires_at idx)"]
     end
     subgraph crossL["横断"]
         APPERR["apperror: ErrConflict / ErrValidation / ErrInvalidArgument / ErrInternal"]
@@ -175,7 +175,7 @@ flowchart TD
     class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam と `tx.Manager` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
+> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam・`tx.Manager`・`clock.Clock` と、任意の `Metrics` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
 
 ### 3.2 リクエスト 1 件の作用シーケンス（冪等性を採用した `POST`）
 
