@@ -103,9 +103,9 @@ git diff --name-only --diff-filter=U
 作り直す。** 両側から正本を取り —— マイグレーション集合、`openapi/openapi.yaml`、
 `mise.toml` —— *そちら*が衝突していれば解決し、そのうえで生成器を回して生成物を作らせる。
 
-DAO だけは、先に 1 つ手順が要る。`make gen-query` は生成の前に Repository をコンパイルするので、衝突した DAO や、
-一部を消した DAO からは始められない。`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
-片側の一式を置いてから実行する。結果はフォルダごと置き換わる。もう片側にしか無い列を使うコードは、生成の間だけスタブにし、後で戻す。
+DAO だけは、先に 2 つ手順が要る。`make gen-query` は生成の前にアプリケーションをコンパイルするので、衝突した DAO や
+一部を消した DAO、衝突した API のコードからは始められない。API のコードを作り直す必要があれば先に `make gen-api` を回し、`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
+片側の一式を置いてから実行する。結果はフォルダごと置き換わる。もう片側にしか無い列・表・model の型を使うコードは、型の宣言も含めて、生成の間だけスタブにし、後で戻す。
 
 pin lockfile はエントリを突き合わせるのではなく resolver を回す。lockfile は tag → SHA のキャッシュであり、
 手でマージすると、その tag に一度も対応したことのない SHA を持つエントリが残りうる。以後のすべての検査は
@@ -116,8 +116,8 @@ pin lockfile はエントリを突き合わせるのではなく resolver を回
 Step 2 が何も見つけなかったかどうかに関わらずこれを回し、回したと述べる:
 
 ```bash
-make gen-query                      # スキーマのダンプ・DAO・スキーマの頁。どれかが衝突したか、migration か生成器が変わったとき
 make gen-api                        # OpenAPI 由来のコードと mock
+make gen-query                      # スキーマのダンプ・DAO・スキーマの頁。どれかが衝突したか、migration か生成器が変わったとき
 make sync-versions                  # mise.toml → go.mod / Dockerfile / README
 ```
 

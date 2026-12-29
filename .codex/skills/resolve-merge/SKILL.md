@@ -111,11 +111,13 @@ Resolve authored sources before their projections: `mise.toml` before `sync-vers
 before `gen-query`, and the OpenAPI source before API generation.
 
 For a generated class, remove the artifact-level conflict and rebuild the entire artifact from its
-resolved source. Do not merge generated lines or choose ours/theirs. The DAO needs one step first:
-`make gen-query` compiles the Repositories before it generates, so it cannot start from a conflicted or
-half-deleted DAO. Put one side's whole set there with
+resolved source. Do not merge generated lines or choose ours/theirs. The DAO needs two steps first:
+`make gen-query` compiles the application before it generates, so it cannot start from a conflicted or
+half-deleted DAO, nor from conflicted API code. Run `make gen-api` when the API code needs rebuilding,
+and put one side's whole DAO there with
 `git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen`, then run it; the result replaces
-the directory. Code that uses a column only the other side has is stubbed for the duration of the
+the directory. Code that uses a column, a table or a model type only the other side has,
+type declarations included, is stubbed for the duration of the
 generation, then restored. For pin lockfiles, rerun the
 resolver: a hand-combined tag-to-SHA cache can assert a mapping that never existed upstream.
 
@@ -129,8 +131,8 @@ state explicitly which commands ran. Run `make gen-query` only when one of its o
 conflicted, or a migration or the generator changed:
 
 ```bash
-make gen-query
 make gen-api
+make gen-query
 make sync-versions
 ```
 

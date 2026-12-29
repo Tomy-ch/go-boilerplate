@@ -95,9 +95,9 @@ git diff --name-only --diff-filter=U
 OpenAPI 正本 → API 生成の順です。
 
 生成物では生成物レベルの衝突を除き、解決済みの正本から全体を作り直します。生成行を統合したり片側を
-選んだりしません。DAO だけは、先に 1 つ手順が要ります。`make gen-query` は生成の前に Repository をコンパイルするので、衝突した DAO や、
-一部を消した DAO からは始められません。`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
-片側の一式を置いてから実行します。結果はフォルダごと置き換わります。もう片側にしか無い列を使うコードは、生成の間だけスタブにし、後で戻します。pin lockfile は resolver を再実行します。手で統合した tag-to-SHA cache は、上流に
+選んだりしません。DAO だけは、先に 2 つ手順が要ります。`make gen-query` は生成の前にアプリケーションをコンパイルするので、衝突した DAO や
+一部を消した DAO、衝突した API のコードからは始められません。API のコードを作り直す必要があれば先に `make gen-api` を回し、`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
+片側の一式を置いてから実行します。結果はフォルダごと置き換わります。もう片側にしか無い列・表・model の型を使うコードは、型の宣言も含めて、生成の間だけスタブにし、後で戻します。pin lockfile は resolver を再実行します。手で統合した tag-to-SHA cache は、上流に
 存在しなかった対応を正しいものとして表せてしまいます。
 
 `--class` では除外クラスに触れず、結果に列挙します。除外された未解決クラスは Step 6 の残件です。
@@ -108,8 +108,8 @@ Step 2 が 0 件でも、毎回該当する再構築を実行し、実行コマ�
 その出力のどれかが衝突したか、migration か生成器が変わったときだけ実行します。
 
 ```bash
-make gen-query
 make gen-api
+make gen-query
 make sync-versions
 ```
 

@@ -116,10 +116,10 @@ file, delete the conflict and rebuild it.** Take the source of truth from both s
 set, `openapi/openapi.yaml`, `mise.toml` — resolve *that* if it conflicted, then run
 the generator and let it produce the artifact.
 
-The DAO needs one step first: `make gen-query` compiles the Repositories before it generates, so it cannot start from a
-conflicted or half-deleted DAO. Put one side's whole set there with
+The DAO needs two steps first: `make gen-query` compiles the application before it generates, so it cannot start from a
+conflicted or half-deleted DAO, nor from conflicted API code. Run `make gen-api` when the API code needs rebuilding, and put one side's whole DAO there with
 `git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen`, then run it; the result replaces the directory. Code that
-uses a column only the other side has is stubbed for the duration of the generation, then restored.
+uses a column, a table or a model type only the other side has, type declarations included, is stubbed for the duration of the generation, then restored.
 
 For a pin lockfile, run the resolver rather than reconciling entries. The lockfile is a cache of
 tag → SHA; hand-merging it can leave an entry whose SHA never corresponded to its tag, which every
@@ -130,8 +130,8 @@ check downstream then treats as authoritative.
 Run this whether or not Step 2 found anything, and say that you did:
 
 ```bash
-make gen-query                      # schema dump, DAO, schema page; when one of them conflicted, or a migration or the generator changed
 make gen-api                        # OpenAPI-derived code and mocks
+make gen-query                      # schema dump, DAO, schema page; when one of them conflicted, or a migration or the generator changed
 make sync-versions                  # mise.toml → go.mod / Dockerfile / README
 ```
 
