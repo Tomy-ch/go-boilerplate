@@ -100,7 +100,7 @@ func (t tool) loadCopyEntries() ([]copyEntry, error) {
 // copyDocument は、entry の複製元の中身 body を、published の下の複製先へ書く。
 func (t tool) copyDocument(entry copyEntry, body []byte, published string) error {
 	destination := filepath.Join(published, strings.TrimPrefix(path.Clean(entry.dst), guidesRoot))
-	if err := os.MkdirAll(t.path(filepath.Dir(destination)), dirPerm); err != nil {
+	if err := os.MkdirAll(t.path(filepath.Dir(destination)), dirPerm); err != nil { //nolint:gosec // Pages が配るファイルなので、誰でも読める権限が要る
 		return xerrors.Wrap(err, "create the directory of "+destination)
 	}
 	if err := t.write(destination, body); err != nil {
