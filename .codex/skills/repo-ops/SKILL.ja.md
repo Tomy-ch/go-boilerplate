@@ -150,8 +150,8 @@ git add database/gen internal/infrastructure/rdb/sqlc/gen
 対処: コンテナ経由で所有権を返す（ホストの `sudo` より優先）:
 
 ```bash
-docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
-docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
 ```
 
 罠: root 所有を掃除するための `git restore docs/portal` は、`docs/portal` 配下に**手で入れた編集も巻き戻す**。chown 後に別コミットで再適用すること。
