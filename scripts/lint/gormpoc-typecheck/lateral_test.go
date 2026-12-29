@@ -131,9 +131,13 @@ func Test_operation_outputs(t *testing.T) {
 		), "empty"))
 		t.Run("Exists の並びの部品の関数だけで、書き込む表の列を使う", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "empty", productRules(t, "func by(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.ID)\nreturn out\n}\n"+
-				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
-				outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(by(q)...))).Delete()")+"\n}\n"))
+			assert.Equal(
+				t,
+				"empty",
+				productRules(t, "func by(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.ID)\nreturn out\n}\n"+
+					"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
+					outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(by(q)...))).Delete()")+"\n}\n"),
+			)
 		})
 	})
 }
@@ -144,8 +148,8 @@ func Test_checker_keepOpen(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読み取りの行を、部品の関数で選ぶ In", selects(readRows+chosenRows+").Find()", ""))
-		t.Run("読み取りの行を、部品の関数で選ぶ Exists", selects(readRows+foundRows+").Find()", ""))
+		t.Run("読み取りの行を、部品の関数で選ぶ In", producesPart(readRows+chosenRows+").Find()", ""))
+		t.Run("読み取りの行を、部品の関数で選ぶ Exists", producesPart(readRows+foundRows+").Find()", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -154,13 +158,13 @@ func Test_checker_keepOpen(t *testing.T) {
 		t.Run("外側の列を使わない Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Delete()",
 		), "empty"))
-		t.Run("書き込みの行を、部品の関数で選ぶ In", selects(readRows+chosenRows+").Delete()", "empty"))
-		t.Run("書き込みの行を、部品の関数で選ぶ Exists", selects(readRows+foundRows+").Delete()", "empty"))
-		t.Run("書き込みの行を選ぶ副問い合わせの中の、部品の関数で選ぶ Exists", selects(
+		t.Run("書き込みの行を、部品の関数で選ぶ In", producesPart(readRows+chosenRows+").Delete()", "empty"))
+		t.Run("書き込みの行を、部品の関数で選ぶ Exists", producesPart(readRows+foundRows+").Delete()", "empty"))
+		t.Run("書き込みの行を選ぶ副問い合わせの中の、部品の関数で選ぶ Exists", producesPart(
 			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+foundRows+"))).Delete()",
 			"empty",
 		))
-		t.Run("書き込みの行を選ぶ Exists の中の、部品の関数で選ぶ In", selects(
+		t.Run("書き込みの行を選ぶ Exists の中の、部品の関数で選ぶ In", producesPart(
 			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+chosenRows+"))).Delete()",
 			"empty",
 		))
@@ -191,7 +195,10 @@ func Test_checker_clauseCall(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("slices の、決めていない関数を呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(*gorm.Statement) { slices.Sort([]string{l.name}) }", "expr"))
+		t.Run(
+			"slices の、決めていない関数を呼ぶ",
+			declared(lateralType+"func (l lateral) ModifyStatement(*gorm.Statement) { slices.Sort([]string{l.name}) }", "expr"),
+		)
 		t.Run("メソッドでない関数を呼ぶ", declared(lateralType+"func AddVar() {}\nfunc (l lateral) Build(clause.Builder) { AddVar() }", "expr"))
 	})
 }
