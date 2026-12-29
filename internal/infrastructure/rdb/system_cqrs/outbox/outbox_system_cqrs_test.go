@@ -31,9 +31,8 @@ import (
 
 const (
 	// 同じ名前の一時テーブルが先に見つかるので、共有のテーブルには触れない。
-	shadowOutboxSQL  = "CREATE TEMP TABLE outbox (LIKE public.outbox INCLUDING ALL) ON COMMIT DROP"
-	createSkipRowSQL = `CREATE FUNCTION pg_temp.skip_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`
-	skipOutboxRowSQL = "CREATE TRIGGER skip_row BEFORE INSERT ON pg_temp.outbox FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_row()"
+	shadowOutboxSQL     = "CREATE TEMP TABLE outbox (LIKE public.outbox INCLUDING ALL) ON COMMIT DROP"
+	discardOutboxRowSQL = "CREATE RULE discard_row AS ON INSERT TO pg_temp.outbox DO INSTEAD DELETE FROM pg_temp.outbox WHERE false RETURNING *"
 
 	rowsWrittenInTxSQL = `SELECT
 		(SELECT count(*) FROM outbox WHERE ordering_key = $1 AND xmin = pg_current_xact_id()::xid)
@@ -344,9 +343,8 @@ func Test_store_Insert(t *testing.T) {
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
 				// 同じ名前の一時テーブルが先に見つかるので、共有のテーブルには触れない。
-				require.NoError(t, driver.Gorm(ctx, s.db).Exec(shadowOutboxSQL).Error)
-				require.NoError(t, driver.Gorm(ctx, s.db).Exec(createSkipRowSQL).Error)
-				require.NoError(t, driver.Gorm(ctx, s.db).Exec(skipOutboxRowSQL).Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.shadow_outbox"), s.db).Exec(shadowOutboxSQL).Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.discard_outbox_row"), s.db).Exec(discardOutboxRowSQL).Error)
 
 				id, err := s.Insert(ctx, emitParams())
 				require.ErrorIs(t, err, apperror.ErrInternal)
@@ -536,7 +534,8 @@ func Test_store_Insert_withSequence(t *testing.T) {
 			}
 			// savepoint の中で書いた行の xmin は、tx の番号と一致しない。
 			var inTx int
-			require.NoError(t, driver.Gorm(ctx, testDB).Raw(rowsWrittenInTxSQL, streamID).Scan(&inTx).Error)
+			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.count_rows_written_in_tx"), testDB).
+				Raw(rowsWrittenInTxSQL, streamID).Scan(&inTx).Error)
 			assert.Equal(t, 2, inTx)
 			return outcome
 		})

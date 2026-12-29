@@ -103,8 +103,8 @@ func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 // rowLockedTables は、この接続が RowShareLock を持つ表の名前を返します。
 func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []string {
 	t.Helper()
-	var tables []string
-	require.NoError(t, driver.Gorm(ctx, db).Raw(rowLockedTablesSQL).Scan(&tables).Error)
+	tables := []string{}
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_row_locked_tables"), db).Raw(rowLockedTablesSQL).Scan(&tables).Error)
 	return tables
 }
 
@@ -322,7 +322,7 @@ func assertCountJoins(
 		_, err := count(ctx, filter)
 		require.NoError(t, err)
 		var tables int
-		require.NoError(t, driver.Gorm(ctx, db).Raw(readMasterTablesSQL).Scan(&tables).Error)
+		require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_read_master_tables"), db).Raw(readMasterTablesSQL).Scan(&tables).Error)
 		return tables
 	}
 
@@ -878,7 +878,7 @@ func Test_repository_CountPublished(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				var required int
-				require.NoError(t, driver.Gorm(ctx, testDB).Raw(requiredMastersSQL).Scan(&required).Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_required_masters"), testDB).Raw(requiredMastersSQL).Scan(&required).Error)
 				assert.Equal(t, 2, required)
 			})
 		})
