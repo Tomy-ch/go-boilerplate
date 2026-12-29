@@ -38,7 +38,7 @@ func randomSchemaName(t *testing.T) string {
 	b := make([]byte, 6)
 	_, err := rand.Read(b)
 	require.NoError(t, err)
-	return "txpoc_drv_" + hex.EncodeToString(b)
+	return "isolated_drv_" + hex.EncodeToString(b)
 }
 
 func createSchema(t *testing.T, name string) {
@@ -220,11 +220,11 @@ func Test_measuredPoolConfig(t *testing.T) {
 			dbCfg, osCfg, _ := newMeasurementConfigs(t)
 
 			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{
-				Schema: "txpoc_cfg", ApplicationName: "txpoc_cfg_app", RelayAddr: "127.0.0.1:65000",
+				Schema: "isolated_cfg", ApplicationName: "isolated_cfg_app", RelayAddr: "127.0.0.1:65000",
 			})
 			require.NoError(t, err)
-			assert.Equal(t, "txpoc_cfg", poolCfg.ConnConfig.RuntimeParams["search_path"])
-			assert.Equal(t, "txpoc_cfg_app", poolCfg.ConnConfig.RuntimeParams["application_name"])
+			assert.Equal(t, "isolated_cfg", poolCfg.ConnConfig.RuntimeParams["search_path"])
+			assert.Equal(t, "isolated_cfg_app", poolCfg.ConnConfig.RuntimeParams["application_name"])
 			assert.Equal(t, "127.0.0.1", poolCfg.ConnConfig.Host)
 			assert.Equal(t, uint16(65000), poolCfg.ConnConfig.Port)
 			assert.Equal(t, dbCfg.DBName(), poolCfg.ConnConfig.Database)
@@ -236,7 +236,7 @@ func Test_measuredPoolConfig(t *testing.T) {
 
 			dbCfg, osCfg, _ := newMeasurementConfigs(t)
 
-			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_cfg"})
+			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "isolated_cfg"})
 			require.NoError(t, err)
 			assert.Equal(t, dbCfg.Host(), poolCfg.ConnConfig.Host)
 			assert.Equal(t, dbCfg.Port(), int(poolCfg.ConnConfig.Port))
@@ -251,10 +251,10 @@ func Test_measuredPoolConfig(t *testing.T) {
 			dbCfg, osCfg, _ := newMeasurementConfigs(t)
 
 			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{
-				Schema: "txpoc_cfg", StatementLog: func(*pgconn.PgConn, *pgconn.Notice) {},
+				Schema: "isolated_cfg", StatementLog: func(*pgconn.PgConn, *pgconn.Notice) {},
 			})
 			require.NoError(t, err)
-			assert.Equal(t, "txpoc_cfg", poolCfg.ConnConfig.RuntimeParams["search_path"])
+			assert.Equal(t, "isolated_cfg", poolCfg.ConnConfig.RuntimeParams["search_path"])
 			assert.Equal(t, "all", poolCfg.ConnConfig.RuntimeParams["log_statement"])
 			assert.NotNil(t, poolCfg.ConnConfig.OnNotice)
 		})
@@ -278,7 +278,7 @@ func Test_measuredPoolConfig(t *testing.T) {
 
 			dbCfg, osCfg, _ := newMeasurementConfigs(t)
 
-			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_cfg", RelayAddr: "127.0.0.1:notaport"})
+			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "isolated_cfg", RelayAddr: "127.0.0.1:notaport"})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "failed to parse DB config")
 			assert.Nil(t, poolCfg)
@@ -292,14 +292,14 @@ func Test_validateMeasurementSchema(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("txpoc_ で始まる英小文字・数字・下線の名前を受け付ける", func(t *testing.T) {
+		t.Run("isolated_ で始まる英小文字・数字・下線の名前を受け付ける", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, validateMeasurementSchema("txpoc_ab12_c"))
+			require.NoError(t, validateMeasurementSchema("isolated_ab12_c"))
 		})
 
 		t.Run("63 バイトちょうどの名前を受け付ける", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, validateMeasurementSchema("txpoc_"+strings.Repeat("a", maxIdentifierBytes-len("txpoc_"))))
+			require.NoError(t, validateMeasurementSchema("isolated_"+strings.Repeat("a", maxIdentifierBytes-len("isolated_"))))
 		})
 	})
 
@@ -309,11 +309,11 @@ func Test_validateMeasurementSchema(t *testing.T) {
 		for name, schema := range map[string]string{
 			"空":           "",
 			"public":      "public",
-			"接頭辞がない":      "poc_ab",
-			"大文字を含む":      "txpoc_AB",
-			"区切りの記号を含む":   "txpoc_a,public",
-			"64 バイト以上":    "txpoc_" + strings.Repeat("a", maxIdentifierBytes-len("txpoc_")+1),
-			"接頭辞だけで中身がない": "txpoc_",
+			"接頭辞がない":      "schema_ab",
+			"大文字を含む":      "isolated_AB",
+			"区切りの記号を含む":   "isolated_a,public",
+			"64 バイト以上":    "isolated_" + strings.Repeat("a", maxIdentifierBytes-len("isolated_")+1),
+			"接頭辞だけで中身がない": "isolated_",
 		} {
 			t.Run(name+"の名前を拒む", func(t *testing.T) {
 				t.Parallel()
@@ -350,7 +350,7 @@ func Test_verifySearchPath(t *testing.T) {
 
 		t.Run("実効の検索経路が指定と違えば拒む", func(t *testing.T) {
 			t.Parallel()
-			err := verifySearchPath("txpoc_missing")(context.Background(), acquireConn(t))
+			err := verifySearchPath("isolated_missing")(context.Background(), acquireConn(t))
 			assert.True(t, xerrors.Is(err, ErrUnexpectedSearchPath))
 		})
 
@@ -375,7 +375,7 @@ func Test_openPool(t *testing.T) {
 			t.Parallel()
 
 			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t)
-			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_unused"})
+			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "isolated_unused"})
 			require.NoError(t, err)
 			poolCfg.AfterConnect = nil
 
@@ -395,7 +395,7 @@ func Test_openPool(t *testing.T) {
 			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) {
 				in.Database.Name = "nonexistentdb"
 			})
-			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_unused"})
+			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "isolated_unused"})
 			require.NoError(t, err)
 
 			db, err := openPool(poolCfg, dbCfg, dbConnCfg, nil)
@@ -418,7 +418,7 @@ func newStatementLogPoolConfig(t *testing.T, schema string) *pgxpool.Config {
 
 func connectStatementLog(t *testing.T, params map[string]string) *pgx.Conn {
 	t.Helper()
-	connCfg := newStatementLogPoolConfig(t, "txpoc_unused").ConnConfig
+	connCfg := newStatementLogPoolConfig(t, "isolated_unused").ConnConfig
 	maps.Copy(connCfg.RuntimeParams, params)
 	conn, err := pgx.ConnectConfig(context.Background(), connCfg)
 	require.NoError(t, err)
@@ -454,7 +454,7 @@ func Test_enableStatementLog(t *testing.T) {
 
 		t.Run("元の接続後の検査も文の記録の検査も通れば受け入れる", func(t *testing.T) {
 			t.Parallel()
-			poolCfg := newStatementLogPoolConfig(t, "txpoc_unused")
+			poolCfg := newStatementLogPoolConfig(t, "isolated_unused")
 			called := false
 			poolCfg.AfterConnect = func(context.Context, *pgx.Conn) error {
 				called = true
@@ -472,7 +472,7 @@ func Test_enableStatementLog(t *testing.T) {
 
 		t.Run("元の接続後の検査が拒んだ接続は受け入れない", func(t *testing.T) {
 			t.Parallel()
-			poolCfg := newStatementLogPoolConfig(t, "txpoc_unused")
+			poolCfg := newStatementLogPoolConfig(t, "isolated_unused")
 			errRefused := xerrors.New("refused")
 			poolCfg.AfterConnect = func(context.Context, *pgx.Conn) error { return errRefused }
 			enableStatementLog(poolCfg, func(*pgconn.PgConn, *pgconn.Notice) {})

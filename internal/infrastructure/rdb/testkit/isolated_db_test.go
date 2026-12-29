@@ -274,7 +274,7 @@ func Test_createIsolatedSchema(t *testing.T) {
 
 		t.Run("途中で失敗すると、スキーマも残らない", func(t *testing.T) {
 			t.Parallel()
-			const name = "txpoc_create_failure"
+			const name = "isolated_create_failure"
 
 			err := createIsolatedSchema(context.Background(), NewTestDB(t), name, []string{"outbox", "no_such_table"})
 
@@ -340,12 +340,12 @@ func Test_dropIsolatedSchema(t *testing.T) {
 		t.Run("無いスキーマを渡しても、エラーにならない", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, dropIsolatedSchema(context.Background(), NewTestDB(t), "txpoc_drop_missing"))
+			require.NoError(t, dropIsolatedSchema(context.Background(), NewTestDB(t), "isolated_drop_missing"))
 		})
 
 		t.Run("まだ commit していない作成を待ってから消す", func(t *testing.T) {
 			t.Parallel()
-			const name = "txpoc_drop_waits"
+			const name = "isolated_drop_waits"
 			ctx := context.Background()
 			db := NewTestDB(t)
 			creating, err := beginSchemaChange(ctx, db)
@@ -374,18 +374,18 @@ func Test_copyTable(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			tx := beginForTest(t)
-			execForTest(ctx, t, tx, "CREATE SCHEMA txpoc_copy_table")
+			execForTest(ctx, t, tx, "CREATE SCHEMA isolated_copy_table")
 			execForTest(ctx, t, tx, `CREATE TABLE public.testkit_copy_source (
 				a INT, b INT, CONSTRAINT testkit_copy_source_b_key UNIQUE (a),
 				CONSTRAINT testkit_copy_source_a_key UNIQUE (b), CONSTRAINT both_columns UNIQUE (b, a))`)
 
-			require.NoError(t, copyTable(ctx, tx, "txpoc_copy_table", "testkit_copy_source"))
+			require.NoError(t, copyTable(ctx, tx, "isolated_copy_table", "testkit_copy_source"))
 
 			assert.Equal(t, []string{
 				"both_columns: UNIQUE (b, a)", "testkit_copy_source_a_key: UNIQUE (b)", "testkit_copy_source_b_key: UNIQUE (a)",
 			}, queryStrings(ctx, t, tx,
 				`SELECT conname || ': ' || pg_get_constraintdef(oid) FROM pg_constraint
-				WHERE conrelid = 'txpoc_copy_table.testkit_copy_source'::regclass ORDER BY conname`))
+				WHERE conrelid = 'isolated_copy_table.testkit_copy_source'::regclass ORDER BY conname`))
 		})
 	})
 }
@@ -419,24 +419,24 @@ func Test_copyForeignKeys(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			tx := beginForTest(t)
-			execForTest(ctx, t, tx, "CREATE SCHEMA txpoc_copy_fk")
+			execForTest(ctx, t, tx, "CREATE SCHEMA isolated_copy_fk")
 			execForTest(ctx, t, tx, "CREATE TABLE public.testkit_fk_parent (id INT PRIMARY KEY)")
 			execForTest(ctx, t, tx, "CREATE TABLE public.testkit_fk_outside (id INT PRIMARY KEY)")
 			execForTest(ctx, t, tx, `CREATE TABLE public.testkit_fk_child (
 				parent_id INT CONSTRAINT inside_key REFERENCES public.testkit_fk_parent (id) ON DELETE CASCADE,
 				outside_id INT CONSTRAINT outside_key REFERENCES public.testkit_fk_outside (id))`)
 			tables := []string{"testkit_fk_parent", "testkit_fk_child"}
-			require.NoError(t, copyTable(ctx, tx, "txpoc_copy_fk", tables[0]))
-			require.NoError(t, copyTable(ctx, tx, "txpoc_copy_fk", tables[1]))
+			require.NoError(t, copyTable(ctx, tx, "isolated_copy_fk", tables[0]))
+			require.NoError(t, copyTable(ctx, tx, "isolated_copy_fk", tables[1]))
 
-			require.NoError(t, copyForeignKeys(ctx, tx, "txpoc_copy_fk", tables))
+			require.NoError(t, copyForeignKeys(ctx, tx, "isolated_copy_fk", tables))
 
-			assert.Equal(t, []string{"inside_key|txpoc_copy_fk|testkit_fk_parent|c"}, queryStrings(ctx, t, tx,
+			assert.Equal(t, []string{"inside_key|isolated_copy_fk|testkit_fk_parent|c"}, queryStrings(ctx, t, tx,
 				`SELECT concat_ws('|', k.conname, n.nspname, r.relname, k.confdeltype)
 				FROM pg_constraint k
 				JOIN pg_class r ON r.oid = k.confrelid
 				JOIN pg_namespace n ON n.oid = r.relnamespace
-				WHERE k.contype = 'f' AND k.conrelid = 'txpoc_copy_fk.testkit_fk_child'::regclass`))
+				WHERE k.contype = 'f' AND k.conrelid = 'isolated_copy_fk.testkit_fk_child'::regclass`))
 		})
 	})
 }

@@ -86,7 +86,7 @@ linters:
             - pkg: gorm.io/
               desc: "GORM は internal/infrastructure/rdb の外で使用しないでください。
                 DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
-            - pkg: go-boilerplate/internal/infrastructure/rdb/dao/
+            - pkg: go-boilerplate/internal/infrastructure/rdb/dao/gen/
               desc: "生成された DAO は internal/infrastructure/rdb の外で使用しないでください。
                 DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
         independent_apperror: # apperrorパッケージが責務の実装層にも依存しないことを保証します
