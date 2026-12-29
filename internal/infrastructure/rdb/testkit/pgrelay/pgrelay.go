@@ -54,7 +54,7 @@ type Command int
 // Action は、中継が指示を受けた文をどう扱うかです。
 type Action int
 
-// Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Held はサーバーの応答を受け取って
+// Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Held はサーバーの応答が届き始めて
 // 保留したときに閉じられます。nil のチャネルは閉じません。
 type Directive struct {
 	Action  Action
