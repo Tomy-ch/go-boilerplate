@@ -161,11 +161,14 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	}
 	b.WriteString("}\nfunc use(...any) {}\n")
 	u := snippetUnit(t, b.String())
-	cat, err := newCatalog(u.pkg, queryPath)
-	require.NoError(t, err)
 	c := &checker{
-		unit: u, file: u.files[0], catalog: cat, dao: []string{queryPath}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
-		op: &operation{},
+		unit:    u,
+		file:    u.files[0],
+		catalog: importedCatalog(t, u.pkg),
+		dao:     []string{queryPath},
+		queries: map[types.Object]bool{},
+		aliases: map[types.Object]alias{},
+		op:      &operation{},
 	}
 	body := functionBody(t, u.files[0], "snippet")
 	var out []ast.Expr
@@ -180,6 +183,20 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 		}
 	}
 	return c, out
+}
+
+// importedCatalog は、pkg が import した見本の DAO の表と列を読みます。
+func importedCatalog(t *testing.T, pkg *types.Package) *catalog {
+	t.Helper()
+	for _, p := range pkg.Imports() {
+		if p.Path() == queryPath {
+			cat, err := readCatalog(p)
+			require.NoError(t, err)
+			return cat
+		}
+	}
+	require.FailNow(t, "the sample DAO is not imported")
+	return nil
 }
 
 func verdicts(es []ast.Expr, f func(ast.Expr) bool) []bool {

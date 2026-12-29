@@ -27,10 +27,8 @@ func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 func newPart(t *testing.T, decl string) (*checker, *ast.FuncDecl) {
 	t.Helper()
 	u := snippetUnit(t, snippetHead+"}\n"+decl)
-	cat, err := newCatalog(u.pkg, queryPath)
-	require.NoError(t, err)
 	c := &checker{
-		unit: u, catalog: cat, dao: []string{queryPath}, search: true, op: &operation{},
+		unit: u, catalog: importedCatalog(t, u.pkg), dao: []string{queryPath}, search: true, op: &operation{},
 		queries: map[types.Object]bool{}, aliases: map[types.Object]alias{}, parts: map[types.Object]*part{},
 	}
 	fn, ok := u.files[0].Decls[len(u.files[0].Decls)-1].(*ast.FuncDecl)

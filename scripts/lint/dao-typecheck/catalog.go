@@ -51,15 +51,6 @@ type (
 	}
 )
 
-func newCatalog(target *types.Package, query string) (*catalog, error) {
-	for _, p := range target.Imports() {
-		if p.Path() == query {
-			return readCatalog(p)
-		}
-	}
-	return nil, errNoQuery
-}
-
 func readCatalog(query *types.Package) (*catalog, error) {
 	root := structOf(query.Scope().Lookup("Query"))
 	if root == nil {

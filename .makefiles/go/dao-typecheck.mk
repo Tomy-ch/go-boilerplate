@@ -14,7 +14,7 @@ DAO_TYPECHECK_COVERAGE ?= tmp/dao-typecheck/coverage.out
 go-dao-typecheck-ci: SHELL := /bin/bash
 go-dao-typecheck-ci:
 	@set -o pipefail; go list -export -deps -test -json ./... \
-		| go run ./scripts/lint/dao-typecheck -all -list /dev/stdin -rdb $(DAO_TYPECHECK_RDB) \
+		| go run ./scripts/lint/dao-typecheck -list /dev/stdin -rdb $(DAO_TYPECHECK_RDB) \
 			-schema database/gen/schema.gen.sql -skip $(DAO_TYPECHECK_SKIP) -out /dev/null $(DAO_TYPECHECK_FLAGS)
 
 # scripts 全体の合計では、この検査だけの低下が隠れる。

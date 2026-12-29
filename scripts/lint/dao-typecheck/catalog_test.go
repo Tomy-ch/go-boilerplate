@@ -57,7 +57,7 @@ func productField(t *testing.T, pkg *types.Package) *types.Var {
 	return v
 }
 
-func Test_newCatalog(t *testing.T) {
+func Test_readCatalog(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -66,31 +66,12 @@ func Test_newCatalog(t *testing.T) {
 		t.Run("import した query の、すべての表と列を読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newChecker(t)
-			cat, err := newCatalog(c.pkg, queryPath)
-			require.NoError(t, err)
+			cat := importedCatalog(t, c.pkg)
 			assert.Len(t, cat.tables, 7)
 			o := outboxOf(t, c)
 			assert.Len(t, o.columns, 16)
 			assert.Equal(t, "jsonb", o.columns["payload"].db)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("query を import していなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			_, err := newCatalog(miniPackage(t, "", ""), queryPath)
-			require.ErrorIs(t, err, errNoQuery)
-		})
-	})
-}
-
-func Test_readCatalog(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("公開している表だけを読む", func(t *testing.T) {
 			t.Parallel()

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/types"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,13 +49,35 @@ var daoPaths = []string{rdbPath + systemQuery, rdbPath + appQuery}
 // productOptions は、product の見本だけを、製品として調べる引数の値です。
 func productOptions(t *testing.T) options {
 	t.Helper()
-	o := fixtureOptions(t, "good")
-	o.all, o.rdb, o.schema = true, rdbPath, schemaPath
-	o.skip = []string{
+	dir := t.TempDir()
+	list, err := os.Create(filepath.Join(dir, "list.json")) //nolint:gosec // テストの一時ファイル
+	require.NoError(t, err)
+	defer func() { require.NoError(t, list.Close()) }()
+	enc := json.NewEncoder(list)
+	for _, l := range fixtureList(t) {
+		require.NoError(t, enc.Encode(l))
+	}
+	return options{list: list.Name(), out: filepath.Join(dir, "out.json"), rdb: rdbPath, schema: schemaPath, skip: []string{
 		rdbPath + "/dao/gen", rdbPath + "/driver", rdbPath + "/pgerror",
 		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside", fixtureRoot + "implicit", fixtureRoot + "dao",
+	}}
+}
+
+// sampleViolations は、見本の name を製品のファイルとして調べ、違反を返します。見本の表には、既定値のある列が無いものとします。
+func sampleViolations(t *testing.T, name string) []violation {
+	t.Helper()
+	u := fixtureUnits(t, name)[0]
+	columns := schema{}
+	for _, tb := range importedCatalog(t, u.pkg).tables {
+		columns[tb.db] = map[string]bool{}
+		for column := range tb.columns {
+			columns[tb.db][column] = false
+		}
 	}
-	return o
+	c, err := checkUnit(u, rdbPath, []string{queryPath, rdbPath + appQuery}, columns)
+	require.NoError(t, err)
+	require.NotZero(t, c.operations)
+	return c.violations
 }
 
 // productChecker は、source を製品のファイルとして調べた checker と、source の前に置いた行の数を返します。
@@ -228,6 +253,11 @@ func Test_checkUnit(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("正しい書き方の見本では、違反が無い", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, sampleViolations(t, "good"))
+		})
+
 		t.Run("常に真になる条件は、見逃す", misses("_, "+outbox("Where(q.Outbox.ID.IsNotNull()).Delete()")))
 		t.Run("型の同じ別の列との比較は、見逃す", misses("_, "+outbox("Where(q.Outbox.Status.EqCol(q.Outbox.EventType)).Take()")))
 		t.Run("更新する列の書き忘れは、見逃す", misses("_, "+outbox(`Where(q.Outbox.Attempts.Eq(1)).UpdateSimple(q.Outbox.Status.Value("x"))`)))
@@ -235,6 +265,11 @@ func Test_checkUnit(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("誤った書き方の見本では、期待した違反だけを返す", func(t *testing.T) {
+			t.Parallel()
+			requireWanted(t, "testdata/bad/bad.go", sampleViolations(t, "bad"))
+		})
 
 		t.Run("Update に別の型の値を渡す", produces("_, "+outbox(`Where(q.Outbox.ID.Eq(1)).Update(q.Outbox.Attempts, "x")`), "method"))
 		t.Run("メソッドを変数に入れて呼ぶ", producesAt("eq := q.Outbox.Status.Eq\n_, "+outbox(`Where(eq("x")).Take()`), "1:position", "2:position"))

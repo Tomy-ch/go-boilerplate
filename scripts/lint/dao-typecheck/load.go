@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"go/types"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +26,6 @@ var (
 	errTwice     = xerrors.New("a package appears twice in the list")
 	errCgo       = xerrors.New("a checked package uses cgo")
 	errNoExport  = xerrors.New("no export data")
-	errImported  = xerrors.New("the DAO is imported outside the target package")
 )
 
 // listed は、go list -json の出力のうち、この検査が使う項目です。
@@ -155,23 +153,4 @@ func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
 	}
 	u.pkg = pkg
 	return u, nil
-}
-
-// checkImports は、targets とそのテストのほかに、query を import するパッケージが無いことを確かめます。
-func checkImports(pkgs map[string]listed, query string, targets ...string) error {
-	allowed := make([]string, 0, len(targets))
-	for _, target := range targets {
-		if _, ok := pkgs[target]; !ok {
-			return xerrors.Wrap(errNotListed, target)
-		}
-		internal, external := testPaths(target)
-		allowed = append(allowed, target, internal, external)
-	}
-	for _, path := range slices.Sorted(maps.Keys(pkgs)) {
-		p := pkgs[path]
-		if !slices.Contains(allowed, path) && slices.Contains(slices.Concat(p.Imports, p.TestImports, p.XTestImports), query) {
-			return xerrors.Wrap(errImported, path)
-		}
-	}
-	return nil
 }

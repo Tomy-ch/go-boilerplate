@@ -11,18 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// importedBy は、go list の key の項目にある、path からの import を断るかを確かめる試験を返します。
-func importedBy(path, key string) func(*testing.T) {
-	return func(t *testing.T) {
-		t.Parallel()
-		pkgs, err := decodeList(strings.NewReader(`{"ImportPath":"a"}{"ImportPath":"` + path + `","` + key + `":["q"]}`))
-		require.NoError(t, err)
-		err = checkImports(pkgs, "q", "a")
-		require.ErrorIs(t, err, errImported)
-		require.ErrorContains(t, err, path)
-	}
-}
-
 // missing は、一覧の path の files 個目より後のファイルが別の 1 つに替わるか、0 で path そのものが無ければ、target を読まないことを確かめる試験を返します。
 func missing(target, path string, files int) func(*testing.T) {
 	return func(t *testing.T) {
@@ -175,35 +163,6 @@ func Test_loadUnit(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "broken.go"), "package")
 			_, err := loadUnit(nil, listed{Dir: dir, GoFiles: []string{"broken.go"}})
 			require.ErrorContains(t, err, "failed to parse source")
-		})
-	})
-}
-
-func Test_checkImports(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("調べる対象とそのテストからの import を許す", func(t *testing.T) {
-			t.Parallel()
-			used := listed{Imports: []string{"q"}}
-			require.NoError(t, checkImports(map[string]listed{"a": used, "a [a.test]": used, "a_test [a.test]": used}, "q", "a"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ほかのパッケージからの import", importedBy("b", "Imports"))
-		t.Run("一覧にテストの形が無い、内部のテストからの import", importedBy("b", "TestImports"))
-		t.Run("一覧にテストの形が無い、外部のテストからの import", importedBy("b", "XTestImports"))
-		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test", "Imports"))
-		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]", "Imports"))
-
-		t.Run("調べる対象が一覧に無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			require.ErrorIs(t, checkImports(map[string]listed{}, "q", "a"), errNotListed)
 		})
 	})
 }

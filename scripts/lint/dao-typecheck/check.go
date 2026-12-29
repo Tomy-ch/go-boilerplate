@@ -1,16 +1,12 @@
 package main
 
 import (
-	"cmp"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
 	"path/filepath"
 	"slices"
-	"strings"
-
-	"go-boilerplate/pkg/xerrors"
 )
 
 const (
@@ -33,15 +29,8 @@ const (
 	ruleColumn    = "column"
 )
 
-var (
-	// valuePaths は、DAO のほかに、値を決まった位置でだけ使ってよいパッケージです。
-	valuePaths = []string{genPath, fieldPath, clausePath}
-
-	errFileCount   = xerrors.New("a checked file must appear exactly once")
-	errNoOperation = xerrors.New("a checked file has no DAO operation")
-	errOutside     = xerrors.New("a file outside the check uses the DAO")
-	errNoFiles     = xerrors.New("no files to check")
-)
+// valuePaths は、DAO のほかに、値を決まった位置でだけ使ってよいパッケージです。
+var valuePaths = []string{genPath, fieldPath, clausePath}
 
 type (
 	// violation は、許した形に当てはまらない 1 か所です。
@@ -82,40 +71,6 @@ type (
 	}
 )
 
-// checkUnits は、names のファイルを調べ、ほかのファイルが query の値を使っていないことを確かめます。
-func checkUnits(units []*unit, query string, names []string) ([]violation, error) {
-	if len(names) == 0 {
-		return nil, errNoFiles
-	}
-	var found []string
-	var out []violation
-	for _, u := range units {
-		for _, f := range u.files {
-			name := filepath.Base(u.fset.Position(f.Pos()).Filename)
-			if !slices.Contains(names, name) {
-				if usesQuery(u, f, query) {
-					return nil, xerrors.Wrap(errOutside, name)
-				}
-				continue
-			}
-			found = append(found, name)
-			vs, err := checkFile(u, f, query)
-			if err != nil {
-				return nil, xerrors.Wrap(err, name)
-			}
-			out = append(out, vs...)
-		}
-	}
-	slices.Sort(found)
-	if !slices.Equal(found, slices.Sorted(slices.Values(names))) {
-		return nil, xerrors.Wrap(errFileCount, strings.Join(names, ","))
-	}
-	slices.SortFunc(out, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
-	})
-	return out, nil
-}
-
 func usesQuery(u *unit, f *ast.File, query string) bool {
 	used := false
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -125,22 +80,6 @@ func usesQuery(u *unit, f *ast.File, query string) bool {
 		return !used
 	})
 	return used
-}
-
-func checkFile(u *unit, f *ast.File, query string) ([]violation, error) {
-	cat, err := newCatalog(u.pkg, query)
-	if err != nil {
-		return nil, err
-	}
-	c := &checker{
-		unit: u, catalog: cat, dao: []string{query}, queries: map[types.Object]bool{}, aliases: map[types.Object]alias{},
-		parts: map[types.Object]*part{},
-	}
-	c.walk(f)
-	if c.operations == 0 {
-		return nil, errNoOperation
-	}
-	return c.violations, nil
 }
 
 // touches は、e の型か、e が指すものが、paths のパッケージに属すかを返します。
