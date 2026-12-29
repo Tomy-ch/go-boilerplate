@@ -10,6 +10,12 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	// VALUES で始めるのは、計測の operation を、戻す文と同じ other にするため。
+	setLockTimeoutSQL   = "VALUES (set_config('lock_timeout', ?, true))"
+	resetLockTimeoutSQL = "SET LOCAL lock_timeout TO DEFAULT"
+)
+
 var (
 	errLockTimeoutRange     = xerrors.New("lock_timeout must be whole milliseconds between 1 and 2147483647")
 	errLockTimeoutOutsideTx = xerrors.New("lock_timeout can be set only inside a transaction")
@@ -22,13 +28,13 @@ func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error {
 	if ms < 1 || ms > math.MaxInt32 || d%time.Millisecond != 0 {
 		return xerrors.Wrap(errLockTimeoutRange, d.String())
 	}
-	return execLockTimeout(db, "SELECT set_config('lock_timeout', ?, true)", strconv.FormatInt(ms, 10))
+	return execLockTimeout(db, setLockTimeoutSQL, strconv.FormatInt(ms, 10))
 }
 
 // ResetLocalLockTimeout は、ロックを待つ時間の上限を、接続を開いたときの値に戻します。
 // トランザクションの外では、文を送らずにエラーを返します。
 func ResetLocalLockTimeout(db *gorm.DB) error {
-	return execLockTimeout(db, "SET LOCAL lock_timeout TO DEFAULT")
+	return execLockTimeout(db, resetLockTimeoutSQL)
 }
 
 func execLockTimeout(db *gorm.DB, statement string, args ...any) error {
