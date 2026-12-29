@@ -799,18 +799,16 @@ func Test_repository_purgeDependents(t *testing.T) {
 	deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 	assertBlockedBy := func(
-		t *testing.T, constraint, identityID string, block func(ctx context.Context, userID uuid.UUID) (int64, error),
+		t *testing.T, constraint, identityID string, block func(ctx context.Context, userID uuid.UUID) int64,
 	) {
 		t.Helper()
 
 		txm.WithinTx(func(ctx context.Context) {
 			targetID := insertPurgeUser(ctx, t, testDB, targetUser, &deletedAt)
 			insertPurgeUserDependents(ctx, t, testDB, targetID, identityID)
-			refs, err := block(ctx, targetID)
-			require.NoError(t, err)
-			require.Equal(t, int64(1), refs)
+			require.Equal(t, int64(1), block(ctx, targetID))
 
-			err = repo.purgeDependents(ctx, []uuid.UUID{targetID})
+			err := repo.purgeDependents(ctx, []uuid.UUID{targetID})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assertPgError(t, err, "23503", constraint)
@@ -855,21 +853,18 @@ func Test_repository_purgeDependents(t *testing.T) {
 
 			assertBlockedBy(t, "purge_test_claim_fk", "eeeeeeee-2222-4000-8000-000000000031", func(
 				ctx context.Context, userID uuid.UUID,
-			) (int64, error) {
-				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_claim_refs"), testDB).
-					Exec(createClaimRefsSQL).Error; err != nil {
-					return 0, err
-				}
+			) int64 {
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_create_claim_refs"), testDB).
+					Exec(createClaimRefsSQL).Error)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				claim, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_take_claim")).
 					Where(q.CampaignClaim.UserID.Eq(userID)).
 					Take()
-				if err != nil {
-					return 0, err
-				}
+				require.NoError(t, err)
 				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_claim_ref"), testDB).
 					Exec(insertClaimRefSQL, claim.ID)
-				return res.RowsAffected, res.Error
+				require.NoError(t, res.Error)
+				return res.RowsAffected
 			})
 		})
 
@@ -878,21 +873,18 @@ func Test_repository_purgeDependents(t *testing.T) {
 
 			assertBlockedBy(t, "purge_test_coupon_fk", "eeeeeeee-2222-4000-8000-000000000032", func(
 				ctx context.Context, userID uuid.UUID,
-			) (int64, error) {
-				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_coupon_refs"), testDB).
-					Exec(createCouponRefsSQL).Error; err != nil {
-					return 0, err
-				}
+			) int64 {
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_create_coupon_refs"), testDB).
+					Exec(createCouponRefsSQL).Error)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				coupon, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.test_take_coupon")).
 					Where(q.Coupon.UserID.Eq(userID)).
 					Take()
-				if err != nil {
-					return 0, err
-				}
+				require.NoError(t, err)
 				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_coupon_ref"), testDB).
 					Exec(insertCouponRefSQL, coupon.ID)
-				return res.RowsAffected, res.Error
+				require.NoError(t, res.Error)
+				return res.RowsAffected
 			})
 		})
 
@@ -901,21 +893,18 @@ func Test_repository_purgeDependents(t *testing.T) {
 
 			assertBlockedBy(t, "purge_test_identity_fk", "eeeeeeee-2222-4000-8000-000000000033", func(
 				ctx context.Context, userID uuid.UUID,
-			) (int64, error) {
-				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_identity_refs"), testDB).
-					Exec(createIdentityRefsSQL).Error; err != nil {
-					return 0, err
-				}
+			) int64 {
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_create_identity_refs"), testDB).
+					Exec(createIdentityRefsSQL).Error)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				identity, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user.test_take_identity")).
 					Where(q.UserIdentity.UserID.Eq(userID)).
 					Take()
-				if err != nil {
-					return 0, err
-				}
+				require.NoError(t, err)
 				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_identity_ref"), testDB).
 					Exec(insertIdentityRefSQL, identity.ID)
-				return res.RowsAffected, res.Error
+				require.NoError(t, res.Error)
+				return res.RowsAffected
 			})
 		})
 
@@ -924,21 +913,18 @@ func Test_repository_purgeDependents(t *testing.T) {
 
 			assertBlockedBy(t, "purge_test_role_fk", "eeeeeeee-2222-4000-8000-000000000034", func(
 				ctx context.Context, userID uuid.UUID,
-			) (int64, error) {
-				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_role_refs"), testDB).
-					Exec(createRoleRefsSQL).Error; err != nil {
-					return 0, err
-				}
+			) int64 {
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_create_role_refs"), testDB).
+					Exec(createRoleRefsSQL).Error)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				role, err := q.UserRole.WithContext(driver.WithQueryName(ctx, "user.test_take_role")).
 					Where(q.UserRole.UserID.Eq(userID)).
 					Take()
-				if err != nil {
-					return 0, err
-				}
+				require.NoError(t, err)
 				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_role_ref"), testDB).
 					Exec(insertRoleRefSQL, role.UserID, role.RoleID)
-				return res.RowsAffected, res.Error
+				require.NoError(t, res.Error)
+				return res.RowsAffected
 			})
 		})
 	})

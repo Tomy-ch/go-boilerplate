@@ -51,7 +51,8 @@ func TestRawSQLIsConfinedInTests(t *testing.T) {
 	assert.Empty(t, unused, "除いた場所に生の SQL が無い。rawSQLSubjects から外すこと。")
 }
 
-func confineRawSQL(foundByFile map[string][]string) (violations, unused []string) {
+func confineRawSQL(foundByFile map[string][]string) ([]string, []string) {
+	var violations, unused []string
 	used := map[string]bool{}
 	for file, found := range foundByFile {
 		if subject := rawSQLSubject(file); subject != "" {

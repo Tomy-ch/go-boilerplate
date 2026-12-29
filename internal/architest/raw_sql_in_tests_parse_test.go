@@ -20,8 +20,9 @@ var (
 )
 
 func collectMigrationTables(sql string) []string {
-	var tables []string
-	for _, m := range createTableRe.FindAllStringSubmatch(sqlNoiseRe.ReplaceAllString(sql, " "), -1) {
+	matches := createTableRe.FindAllStringSubmatch(sqlNoiseRe.ReplaceAllString(sql, " "), -1)
+	tables := make([]string, 0, len(matches))
+	for _, m := range matches {
 		tables = append(tables, strings.ToLower(m[1]))
 	}
 	return tables
@@ -366,7 +367,9 @@ func Test_accessedTable(t *testing.T) {
 		t.Run("システムの列を返す CTE の中の削除が触れる表を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "fixture_samples", accessedTable("WITH gone AS (DELETE FROM fixture_samples RETURNING ctid) SELECT ctid FROM gone", tables))
+			assert.Equal(t, "fixture_samples", accessedTable(
+				"WITH gone AS (DELETE FROM fixture_samples RETURNING ctid) SELECT ctid FROM gone", tables,
+			))
 		})
 
 		t.Run("システムの列を読む文の次の文が触れる表を返す", func(t *testing.T) {
