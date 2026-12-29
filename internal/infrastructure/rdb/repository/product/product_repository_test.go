@@ -2764,9 +2764,8 @@ func Test_repository_Count(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTxE(func(ctx context.Context) error {
-				// TRUNCATE は DAO で書けない。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE products CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "products"); err != nil {
+					return err
 				}
 
 				got, err := repo.Count(ctx)

@@ -307,7 +307,11 @@ func TestSumBigint(t *testing.T) {
 		t.Run("int64に収まらない合計は、エラーになる", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)}, sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](1)})
+			_, err := sum(
+				t,
+				sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)},
+				sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](1)},
+			)
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, err, &pgErr)
 			assert.Equal(t, "22003", pgErr.Code)
@@ -338,8 +342,16 @@ func TestSumProduct(t *testing.T) {
 		t.Run("行ごとの積を、丸めずに合計する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "5.025", sum(t,
-				sample.Row{ID: 1, Name: "a", Price: &price, Quantity: ptr.To[int32](2)}, sample.Row{ID: 2, Name: "b", Price: &price, Quantity: ptr.To[int32](3)}))
+			assert.Equal(t, "5.025", sum(
+				t,
+				sample.Row{
+					ID:       1,
+					Name:     "a",
+					Price:    &price,
+					Quantity: ptr.To[int32](2),
+				},
+				sample.Row{ID: 2, Name: "b", Price: &price, Quantity: ptr.To[int32](3)},
+			))
 		})
 
 		t.Run("NULLの行だけなら、0を返す", func(t *testing.T) {

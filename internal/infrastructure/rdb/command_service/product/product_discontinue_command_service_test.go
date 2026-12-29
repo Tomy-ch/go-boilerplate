@@ -80,7 +80,6 @@ func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, car
 		Create(row))
 }
 
-// insertCartItem は、カートへ商品の明細を 1 件挿入します。試験は止めず、エラーを返します。
 func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
 	q := daoquery.Use(driver.Gorm(ctx, db))
 	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
@@ -290,7 +289,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	svc := &commandService{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
+	requireOnePerRecipient := func(ctx, outside context.Context, t *testing.T, productID uuid.UUID, count int) {
 		t.Helper()
 		insertDiscontinuedProduct(ctx, t, testDB, productID)
 		recipients := insertRecipientsWithItem(ctx, t, testDB, productID, count)
@@ -323,8 +322,8 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			owners = append(owners, row.UserID)
 		}
 		assert.ElementsMatch(t, recipients, owners)
-		// トランザクションを持たないコンテキストで読むので、ほかの接続から見える行だけが返る。
-		assert.Empty(t, findCouponsOf(t.Context(), t, testDB, recipients...))
+		// outside はトランザクションを持たないので、ほかの接続から見える行だけが返る。
+		assert.Empty(t, findCouponsOf(outside, t, testDB, recipients...))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -334,7 +333,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_three_product"), 3)
+				requireOnePerRecipient(ctx, t.Context(), t, uuidtestkit.NewTestFromSalt(t, "cs_three_product"), 3)
 			})
 		})
 
@@ -342,7 +341,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_many_product"), 8192)
+				requireOnePerRecipient(ctx, t.Context(), t, uuidtestkit.NewTestFromSalt(t, "cs_many_product"), 8192)
 			})
 		})
 
