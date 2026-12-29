@@ -35,7 +35,7 @@ func Test_newHTTP(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("endpoint_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
+		t.Run("送信先の URL_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)

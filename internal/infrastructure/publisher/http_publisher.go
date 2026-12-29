@@ -44,12 +44,12 @@ func RequiredDownstream() httpclient.Downstream {
 
 // newHTTP は、publish 境界の HTTP 実装を生成します。
 func newHTTP(
-	endpoint endpoint,
+	target endpoint,
 	client httpclient.Client,
 	tf observability.TracerFactory,
 ) boundary.Publisher {
 	return &httpPublisher{
-		endpoint: endpoint,
+		endpoint: target,
 		client:   client,
 		tracer:   tf.Infra(),
 	}

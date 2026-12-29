@@ -111,7 +111,7 @@ func Test_newEndpoint(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("config の endpoint が有効なら Endpoint を返す", func(t *testing.T) {
+		t.Run("config の endpoint が有効なら送信先の URL を返す", func(t *testing.T) {
 			t.Parallel()
 
 			const raw = "http://localhost:8080/events"
