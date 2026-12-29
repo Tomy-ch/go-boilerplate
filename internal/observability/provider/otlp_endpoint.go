@@ -112,7 +112,7 @@ func (s otlpSignal) endpoint(obsCfg config.ObservabilityConfig, epCfg config.End
 		return "", errOTLPEndpointHasSignalPath
 	}
 
-	return base.JoinPath(s.path).String(), nil //nolint:gosec // path に入るのは、このファイルの定数だけ
+	return base.JoinPath(s.path).String(), nil //nolint:gosec // 足す path は、このファイルの定数だけ
 }
 
 func isHTTPBase(u *url.URL) bool {

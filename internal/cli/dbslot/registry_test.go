@@ -58,7 +58,7 @@ func lockUndeletable(t *testing.T, r *Registry, slot int) {
 	t.Cleanup(func() {
 		leftovers, _ := filepath.Glob(filepath.Join(r.dir, "*", "sub"))
 		for _, dir := range leftovers {
-			_ = os.Chmod(dir, dirPerm) //nolint:gosec // ディレクトリに入るには実行の権限が要る
+			_ = os.Chmod(dir, dirPerm) //nolint:gosec // 後片付けで中を消せるように戻す
 		}
 	})
 }
@@ -68,7 +68,7 @@ func freezeDir(t *testing.T, dir string) {
 	t.Helper()
 
 	require.NoError(t, os.Chmod(dir, 0o500))         //nolint:gosec // 書き込みを塞ぐための権限
-	t.Cleanup(func() { _ = os.Chmod(dir, dirPerm) }) //nolint:gosec // ディレクトリに入るには実行の権限が要る
+	t.Cleanup(func() { _ = os.Chmod(dir, dirPerm) }) //nolint:gosec // 後片付けで中を消せるように戻す
 }
 
 func TestRegistry_TryAcquireFresh(t *testing.T) {
