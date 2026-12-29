@@ -126,7 +126,7 @@ With an `Idempotency-Key`, `businessFn` runs inside the transaction of `Run`. An
 ```mermaid
 flowchart TD
     subgraph ctrlL["internal/controller"]
-        MW["httpstack/idempotency: Middleware / StrictMiddleware<br/>key validate + fingerprint + WithRequest"]
+        MW["httpstack/idempotency: StrictMiddleware<br/>key validate + fingerprint + WithRequest"]
         JOB["job/idempotencygc: SweepExpired CLI job"]
     end
     subgraph ucL["internal/usecase/idempotency"]

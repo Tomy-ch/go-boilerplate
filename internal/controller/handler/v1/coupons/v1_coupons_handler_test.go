@@ -148,7 +148,6 @@ func Test_server_PostCoupons(t *testing.T) {
 			t.Parallel()
 
 			s, _ := newServer(t)
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
 			_, err := s.PostCoupons(context.Background(), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
 
@@ -162,7 +161,6 @@ func Test_server_PostCoupons(t *testing.T) {
 
 			body := newRequestBody(t)
 			body.Discount.Value = "not-a-number"
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
 			_, err := s.PostCoupons(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
@@ -209,6 +207,21 @@ func Test_toIssueCouponParams(t *testing.T) {
 			assert.Nil(t, got.ScopeTargetID)
 			assert.Equal(t, testExpiresAt, got.ExpiresAt)
 		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "params_scope_target")
+			primitive := targetID.ToPrimitive()
+			body := newRequestBody(t)
+			body.Scope = gen.CouponScopeInput{Kind: gen.CouponScopeInputKindProduct, TargetId: &primitive}
+
+			got, err := toIssueCouponParams(body)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.ScopeTargetID)
+			assert.Equal(t, targetID, *got.ScopeTargetID)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -223,57 +236,6 @@ func Test_toIssueCouponParams(t *testing.T) {
 			_, err := toIssueCouponParams(body)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-		})
-	})
-}
-
-func Test_fromPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, fromPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合はドメイン語彙の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "from_primitive_ptr")
-			primitive := id.ToPrimitive()
-
-			got := fromPrimitivePtr(&primitive)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id, *got)
-		})
-	})
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
 		})
 	})
 }

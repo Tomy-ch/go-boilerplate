@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/coupons/bulkissue/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
@@ -17,10 +18,8 @@ import (
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	"go-boilerplate/internal/usecase/idempotency"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/xerrors"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/labstack/echo/v5"
 )
@@ -83,19 +82,9 @@ func toIssuePromotionalCouponsParams(
 		DiscountKind:  string(body.Discount.Kind),
 		DiscountValue: value,
 		ScopeKind:     string(body.Scope.Kind),
-		ScopeTargetID: fromPrimitivePtr(body.Scope.TargetId),
+		ScopeTargetID: ptr.Map(body.Scope.TargetId, conv.UUID),
 		ExpiresAt:     body.ExpiresAt,
 	}, nil
-}
-
-// fromPrimitivePtr は、OpenAPI 生成型の任意 UUID をドメイン語彙のポインタへ写します。nil はそのまま nil です。
-func fromPrimitivePtr(id *openapi_types.UUID) *uuid.UUID {
-	if id == nil {
-		return nil
-	}
-	converted := uuid.FromPrimitive(*id)
-
-	return &converted
 }
 
 // toBulkIssueResponse は、ユースケース出力を応答の語彙へ写します。

@@ -126,7 +126,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph ctrlL["internal/controller"]
-        MW["httpstack/idempotency: Middleware / StrictMiddleware<br/>key 検証 ＋ fingerprint ＋ WithRequest"]
+        MW["httpstack/idempotency: StrictMiddleware<br/>key 検証 ＋ fingerprint ＋ WithRequest"]
         JOB["job/idempotencygc: SweepExpired CLI ジョブ"]
     end
     subgraph ucL["internal/usecase/idempotency"]

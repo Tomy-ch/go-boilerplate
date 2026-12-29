@@ -32,7 +32,7 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestNewIPExtractor(t *testing.T) {
+func Test_newIPExtractor(t *testing.T) {
 	t.Parallel()
 
 	const cidr = "198.51.100.0/24"
@@ -50,7 +50,7 @@ func TestNewIPExtractor(t *testing.T) {
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 
-			actual := NewIPExtractor(appCfg, secCfg)
+			actual := newIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
@@ -67,7 +67,7 @@ func TestNewIPExtractor(t *testing.T) {
 				in.Security.CIDR = cidr
 			})
 
-			actual := NewIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
+			actual := newIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
 			require.NotNil(t, actual)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
@@ -86,7 +86,7 @@ func TestNewIPExtractor(t *testing.T) {
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 
-			actual := NewIPExtractor(appCfg, secCfg)
+			actual := newIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
@@ -103,7 +103,7 @@ func TestNewIPExtractor(t *testing.T) {
 				in.Security.CIDR = cidr
 			})
 
-			actual := NewIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
+			actual := newIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
 			require.NotNil(t, actual)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)

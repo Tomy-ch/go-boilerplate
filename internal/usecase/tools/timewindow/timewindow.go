@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -34,20 +35,11 @@ func New(bounds Bounds) (Window, error) {
 		return Window{}, xerrors.Wrap(apperror.ErrInvalidArgument, "orderedBefore must be after orderedAfter")
 	}
 
-	return Window{after: copyTime(bounds.After), before: copyTime(bounds.Before)}, nil
+	return Window{after: ptr.Copy(bounds.After), before: ptr.Copy(bounds.Before)}, nil
 }
 
 // After は、対象期間の下限（この瞬時を含む）を返します。下限を設けない場合は nil です。
-func (w Window) After() *time.Time { return copyTime(w.after) }
+func (w Window) After() *time.Time { return ptr.Copy(w.after) }
 
 // Before は、対象期間の上限（この瞬時を含まない）を返します。上限を設けない場合は nil です。
-func (w Window) Before() *time.Time { return copyTime(w.before) }
-
-// copyTime は、境界の複製を返します。呼び出し元と Window が同じ時刻を共有しないようにするためです。
-func copyTime(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	copied := *t
-	return &copied
-}
+func (w Window) Before() *time.Time { return ptr.Copy(w.before) }

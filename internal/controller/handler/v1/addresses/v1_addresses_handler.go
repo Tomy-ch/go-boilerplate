@@ -12,10 +12,10 @@ import (
 	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	addressuc "go-boilerplate/internal/usecase/address"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/labstack/echo/v5"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type server struct {
@@ -53,20 +53,11 @@ func toAddressCandidates(views []*addressuc.CandidateView) []gen.AddressCandidat
 	candidates := make([]gen.AddressCandidate, len(views))
 	for i, v := range views {
 		candidates[i] = gen.AddressCandidate{
-			PrefectureId:   toNullableUUID(v.PrefectureID),
+			PrefectureId:   ptr.Map(v.PrefectureID, uuid.UUID.ToPrimitive),
 			PrefectureName: v.PrefectureName,
 			City:           v.City,
 			Town:           v.Town,
 		}
 	}
 	return candidates
-}
-
-// toNullableUUID は、県名解決不能時に nil となる prefecture_id を nullable なレスポンス型へ変換します。
-func toNullableUUID(id *uuid.UUID) *openapi_types.UUID {
-	if id == nil {
-		return nil
-	}
-	primitive := id.ToPrimitive()
-	return &primitive
 }

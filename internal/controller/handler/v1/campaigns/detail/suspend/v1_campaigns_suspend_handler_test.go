@@ -157,9 +157,25 @@ func Test_toCampaignResponse(t *testing.T) {
 			assert.Equal(t, "WELCOME-2026", got.Code)
 			assert.Equal(t, gen.Rate, got.Discount.Kind)
 			assert.Equal(t, gen.All, got.Scope.Kind)
+			assert.Nil(t, got.Scope.TargetId)
 			assert.Equal(t, int32(42), got.IssuedCount)
 			require.NotNil(t, got.SuspendedAt)
 			assert.Equal(t, testSuspendedAt, *got.SuspendedAt)
+		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "suspend_scope_target")
+			view := newSuspendedView(t, uuidtestkit.NewTestFromSalt(t, "campaign"))
+			view.ScopeKind = "category"
+			view.ScopeTargetID = &targetID
+
+			got, err := toCampaignResponse(view)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.Scope.TargetId)
+			assert.Equal(t, targetID.ToPrimitive(), *got.Scope.TargetId)
 		})
 	})
 }
@@ -175,29 +191,4 @@ func TestBindHandler(t *testing.T) {
 
 	testassert.AssertEchoRouterPath(t, "/v1/campaigns/:campaignId/suspend", e.Router().Routes())
 	testassert.AssertEchoRouterMethods(t, []string{http.MethodPost}, e.Router().Routes())
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "suspend_to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
 }

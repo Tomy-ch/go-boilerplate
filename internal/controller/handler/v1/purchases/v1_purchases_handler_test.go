@@ -93,6 +93,7 @@ func Test_server_PostPurchases(t *testing.T) {
 					assert.Equal(t, productID, params.Details[0].ProductID)
 					assert.Equal(t, 2, params.Details[0].Quantity)
 					assert.Nil(t, params.DisplayCurrency)
+					assert.Nil(t, params.CouponID)
 					return view, nil
 				})
 
@@ -152,6 +153,32 @@ func Test_server_PostPurchases(t *testing.T) {
 			require.True(t, ok)
 			require.NotNil(t, r.ReferenceAmount)
 			assert.Equal(t, int64(26475), r.ReferenceAmount.Amount)
+		})
+
+		t.Run("couponId指定時はUsecaseへ渡す", func(t *testing.T) {
+			t.Parallel()
+
+			checkout := mock_checkoutuc.NewMockUsecase(gomock.NewController(t))
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
+
+			userID := uuidtestkit.NewTestFromSalt(t, "h_user_coupon")
+			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_coupon")
+			couponID := uuidtestkit.NewTestFromSalt(t, "h_coupon")
+			primitive := couponID.ToPrimitive()
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					require.NotNil(t, params.CouponID)
+					assert.Equal(t, couponID, *params.CouponID)
+					return checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}, nil
+				})
+
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
+				Body: &gen.PurchasesPostRequest{
+					Details:  []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
+					CouponId: &primitive,
+				},
+			})
+			require.NoError(t, err)
 		})
 
 		t.Run("Usecaseへ渡す実行関数は、Idempotency-Keyのclaimと201の保存で処理を挟む", func(t *testing.T) {
@@ -222,7 +249,6 @@ func Test_server_PostPurchases(t *testing.T) {
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
-			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
 			require.NoError(t, err)
@@ -378,7 +404,7 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 				Code:          "summary-code",
 				TotalAmount:   176500,
 				StatusID:      statusID,
-				StatusCode:    7, // 支払い済みの業務キー（値そのものは infra の統合テストがドメイン定数と突き合わせる）
+				StatusCode:    7,
 				StatusName:    "支払い済み",
 				FirstItemName: "ワイヤレスイヤホン",
 				ItemCount:     3,
@@ -389,7 +415,7 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 			assert.Equal(t, int64(176500), actual.TotalAmount)
 			assert.Equal(t, statusID.ToPrimitive(), actual.Status.Id)
 			assert.Equal(t, "支払い済み", actual.Status.Name)
-			assert.EqualValues(t, 7, actual.Status.Code) // 支払い済みの業務キー
+			assert.EqualValues(t, 7, actual.Status.Code)
 			assert.Equal(t, "ワイヤレスイヤホン", actual.FirstItemName)
 			assert.EqualValues(t, 3, actual.ItemCount)
 			assert.Equal(t, orderedAt, actual.OrderedAt)

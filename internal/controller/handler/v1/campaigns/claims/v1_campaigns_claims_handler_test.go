@@ -87,7 +87,6 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 		t.Run("コードは正規化せずそのままユースケースへ渡す", func(t *testing.T) {
 			t.Parallel()
 
-			// 正規化はドメインの責務であり、ハンドラは要求と応答だけを扱う。
 			s, uc := newServer(t)
 			uc.EXPECT().
 				ClaimCoupon(gomock.Any(), gomock.Any(), "  WELCOME-2026  ").
@@ -190,29 +189,4 @@ func TestBindHandler(t *testing.T) {
 
 	testassert.AssertEchoRouterPath(t, "/v1/campaigns/claims", e.Router().Routes())
 	testassert.AssertEchoRouterMethods(t, []string{http.MethodPost}, e.Router().Routes())
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "claims_to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
 }

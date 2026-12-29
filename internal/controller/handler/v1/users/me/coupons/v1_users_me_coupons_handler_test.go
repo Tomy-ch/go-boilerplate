@@ -200,30 +200,15 @@ func Test_toCouponResponse(t *testing.T) {
 			require.NotNil(t, got.UsedAt)
 			assert.Equal(t, usedAt, *got.UsedAt)
 		})
-	})
-}
 
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("値がある場合は生成型のポインタへ写す", func(t *testing.T) {
+		t.Run("適用範囲の対象が無ければ対象IDはnilになる", func(t *testing.T) {
 			t.Parallel()
 
-			id := uuidtestkit.NewTestFromSalt(t, "primitive")
+			view := newCouponView(t, "all_scope")
+			view.ScopeKind = "all"
+			view.ScopeTargetID = nil
 
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-
-		t.Run("nilはnilのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
+			assert.Nil(t, toCouponResponse(view).Scope.TargetId)
 		})
 	})
 }

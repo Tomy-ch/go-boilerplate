@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
@@ -18,11 +19,10 @@ import (
 	"go-boilerplate/internal/usecase/idempotency"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/labstack/echo/v5"
 )
@@ -131,7 +131,7 @@ func toDefineCampaignParams(body *gen.CampaignsPostRequest) (campaignuc.DefineCa
 		DiscountValue:     value,
 		MaxAmount:         body.Discount.MaxAmount,
 		ScopeKind:         string(body.Scope.Kind),
-		ScopeTargetID:     fromPrimitivePtr(body.Scope.TargetId),
+		ScopeTargetID:     ptr.Map(body.Scope.TargetId, conv.UUID),
 		MinPurchaseAmount: body.MinPurchaseAmount,
 		UsableFrom:        body.UsableFrom,
 		CouponExpiresAt:   body.CouponExpiresAt,
@@ -167,7 +167,7 @@ func toCampaignResponse(v campaignuc.CampaignView) (gen.CampaignResponse, error)
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: toPrimitivePtr(v.ScopeTargetID),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 		MinPurchaseAmount: v.MinPurchaseAmount,
 		UsableFrom:        v.UsableFrom,
@@ -179,24 +179,4 @@ func toCampaignResponse(v campaignuc.CampaignView) (gen.CampaignResponse, error)
 		IssuedCount:       issuedCount,
 		SuspendedAt:       v.SuspendedAt,
 	}, nil
-}
-
-// fromPrimitivePtr は、OpenAPI 生成型の任意 UUID をドメイン語彙のポインタへ写します。nil はそのまま nil です。
-func fromPrimitivePtr(id *openapi_types.UUID) *uuid.UUID {
-	if id == nil {
-		return nil
-	}
-	converted := uuid.FromPrimitive(*id)
-
-	return &converted
-}
-
-// toPrimitivePtr は、任意の UUID を OpenAPI 生成型のポインタへ写します。nil はそのまま nil です。
-func toPrimitivePtr(id *uuid.UUID) *openapi_types.UUID {
-	if id == nil {
-		return nil
-	}
-	p := id.ToPrimitive()
-
-	return &p
 }

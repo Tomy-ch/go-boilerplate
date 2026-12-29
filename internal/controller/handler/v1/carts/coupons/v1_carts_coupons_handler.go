@@ -12,9 +12,8 @@ import (
 	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	couponuc "go-boilerplate/internal/usecase/coupon"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/labstack/echo/v5"
 )
@@ -64,16 +63,6 @@ func toCartCouponResponses(views []couponuc.CartCouponView) []gen.CartCouponResp
 	return responses
 }
 
-// toPrimitivePtr は、任意の UUID を OpenAPI 生成型のポインタへ写します。nil はそのまま nil です。
-func toPrimitivePtr(id *uuid.UUID) *openapi_types.UUID {
-	if id == nil {
-		return nil
-	}
-	p := id.ToPrimitive()
-
-	return &p
-}
-
 // toCouponResponse は、クーポン 1 枚を応答の語彙へ写します。
 func toCouponResponse(v couponuc.CouponView) gen.CouponResponse {
 	return gen.CouponResponse{
@@ -85,7 +74,7 @@ func toCouponResponse(v couponuc.CouponView) gen.CouponResponse {
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: toPrimitivePtr(v.ScopeTargetID),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 		MinPurchaseAmount: v.MinPurchaseAmount,
 		UsableFrom:        v.UsableFrom,

@@ -116,7 +116,7 @@ func TestExtractPathParams(t *testing.T) {
 	})
 }
 
-func TestExtractQueryParams(t *testing.T) {
+func Test_extractQueryParams(t *testing.T) {
 	t.Parallel()
 
 	e := echo.New()
@@ -131,7 +131,7 @@ func TestExtractQueryParams(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c := e.NewContext(req, rec)
 
-			got := ExtractQueryParams(c)
+			got := extractQueryParams(c)
 			require.NotNil(t, got)
 			assert.Empty(t, got)
 		})
@@ -143,7 +143,7 @@ func TestExtractQueryParams(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c := e.NewContext(req, rec)
 
-			got := ExtractQueryParams(c)
+			got := extractQueryParams(c)
 			require.NotNil(t, got)
 			assert.Equal(t, []string{"1", "2"}, got["foo"])
 			assert.Equal(t, []string{"x"}, got["bar"])
