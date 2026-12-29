@@ -335,10 +335,8 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishUnion(name)
 	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
-	if !reads {
-		for _, e := range c.op.open {
-			c.report(e.Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
-		}
+	if !reads && len(c.op.open) > 0 {
+		c.report(c.op.open[0].Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
 	}
 	if c.product && !reads && (slices.Contains(c.op.steps, "Join") || len(c.op.lateral) > 0) {
 		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join か JoinLateral がある")
