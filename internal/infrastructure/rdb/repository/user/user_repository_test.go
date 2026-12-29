@@ -46,7 +46,6 @@ func takeUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id
 	return *row
 }
 
-// clearLastName は、利用者の苗字を、ドメインの不変条件に反する空にします。
 func clearLastName(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
@@ -81,7 +80,7 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
-// insertFilledUser は、すべての列に別々の値を持つ退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
+// insertFilledUser は、退会済みの利用者を、作成日時の降順で先頭に来るように入れます。
 func insertFilledUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver) *user.User {
 	t.Helper()
 
@@ -509,6 +508,13 @@ func Test_repository_Create(t *testing.T) {
 					CreatedAt:    time.Date(2020, time.January, 2, 3, 4, 5, 123456000, time.UTC),
 					UpdatedAt:    time.Date(2021, time.February, 3, 4, 5, 6, 0, time.UTC),
 				}, takeUserRow(ctx, t, testDB, userID))
+				// NULL を許す列が増えても構造体の比較は通るので、列の一覧も固定する。
+				columns, err := testkit.ColumnNames(ctx, testDB, model.TableNameUser)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{
+					"id", "first_name", "last_name", "email", "phone", "prefecture_id", "city", "street", "building",
+					"postal_code", "deleted_at", "created_at", "updated_at", "search_text",
+				}, columns)
 			})
 		})
 

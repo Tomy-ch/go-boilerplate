@@ -65,7 +65,6 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 	return candidate
 }
 
-// createRaceInquiry は、検証用の問い合わせを確定させます。
 func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 

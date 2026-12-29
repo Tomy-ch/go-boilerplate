@@ -29,7 +29,6 @@ func insertFeedUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 }
 
 // insertInvalidFeedUser は、last_name が空（ドメイン不変条件違反）のユーザーを挿入するヘルパーです。
-// FindFeed が行→エンティティ変換でエラーになる経路を検証するために使用します。
 func insertInvalidFeedUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string, createdAt time.Time) {
 	t.Helper()
 	insertFeedUser(ctx, t, db, id, createdAt)
@@ -180,10 +179,11 @@ func Test_repository_FindFeed(t *testing.T) {
 				insertFeedUser(ctx, t, testDB, oldest, base)
 				// oldestAt は time.Time のゼロ値なので、部品に渡すと別の時刻で埋められる。
 				q := query.Use(driver.Gorm(ctx, testDB))
-				_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_oldest")).
+				result, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_oldest")).
 					Where(q.User.ID.Eq(mustParse(oldest))).
-					UpdateSimple(q.User.CreatedAt.Value(oldestAt))
+					UpdateSimple(q.User.CreatedAt.Value(oldestAt), q.User.UpdatedAt.Value(oldestAt))
 				require.NoError(t, err)
+				require.Equal(t, int64(1), result.RowsAffected)
 
 				afterCursor := user.NewFeedCursor(oldestAt, mustParse(oldest))
 				page, err := repo.FindFeed(ctx, &afterCursor, 10)

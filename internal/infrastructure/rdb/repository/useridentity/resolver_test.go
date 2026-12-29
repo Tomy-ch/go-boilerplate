@@ -26,11 +26,6 @@ const (
 	zeroUserSubject = "user-zero-uuid"
 )
 
-// seed が投入する JWT identity の issuer は環境の AUTH_ISSUER で、worktree の DB スロットでポートがずれる。
-// テスト用 DB を seed するのも値を渡すのも make のため、DB を使う本テストは make go-test / make go-test-cached
-// 経由で実行する（素の go test は make の渡す値を受け取らない）。
-
-// insertIdentity は、利用者に、issuer と subject の外部 ID を 1 件結び付けます。
 func insertIdentity(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID, issuer, subject string) {
 	t.Helper()
 
@@ -41,6 +36,10 @@ func insertIdentity(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 		Omit(q.UserIdentity.CreatedAt, q.UserIdentity.UpdatedAt).
 		Create(&model.UserIdentity{ID: id, UserID: userID, Issuer: issuer, Subject: subject}))
 }
+
+// seed が投入する JWT identity の issuer は環境の AUTH_ISSUER で、worktree の DB スロットでポートがずれる。
+// テスト用 DB を seed するのも値を渡すのも make のため、DB を使う本テストは make go-test / make go-test-cached
+// 経由で実行する（素の go test は make の渡す値を受け取らない）。
 
 func TestNew(t *testing.T) {
 	t.Parallel()

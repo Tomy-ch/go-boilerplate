@@ -23,10 +23,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-// takeSeedUser は、問い合わせにもメッセージにも出てこない seed 済みの利用者を、ID 順で index 番目に選びます。
-//
-// seed の SQL から ID を書き写すと、その利用者が実際に投入されているかは環境によって変わり、
-// 外部キー違反で落ちます。並び順で取ることで、どの環境でも実在する利用者だけを使います。
+// takeSeedUser は、問い合わせにもメッセージにも出てこない利用者を、ID 順で index 番目に選びます。
 // 選んだ人が問い合わせに出てくると、次からは数えません。2 人以上を使うときは、書き込む前に選びます。
 func takeSeedUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, index int) uuid.UUID {
 	t.Helper()
@@ -193,6 +190,10 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, model.Inquiry{ID: id, UserID: userID, CreatedAt: now.UTC(), UpdatedAt: now.UTC()},
 					takeInquiryRow(ctx, t, testDB, id))
+				// NULL を許す列が増えても構造体の比較は通るので、列の一覧も固定する。
+				columns, err := testkit.ColumnNames(ctx, testDB, model.TableNameInquiry)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{"id", "user_id", "created_at", "updated_at"}, columns)
 				assert.Equal(t, id, created.ID())
 				assert.Equal(t, userID, created.UserID())
 				assert.True(t, now.Equal(created.CreatedAt()))

@@ -52,11 +52,8 @@ func newIdentityRace(t *testing.T, testDB driver.DatabaseDriver, salt string) id
 		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cancel()
 		q := query.Use(driver.Gorm(ctx, testDB))
-		_, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_by_user")).
+		_, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_identities")).
 			Where(q.UserIdentity.UserID.In(r.first, r.second)).Delete()
-		require.NoError(t, err)
-		_, err = q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_by_subject")).
-			Where(q.UserIdentity.Issuer.Eq(r.issuer), q.UserIdentity.Subject.Eq(r.subject)).Delete()
 		require.NoError(t, err)
 		_, err = q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_delete_users")).
 			Where(q.User.ID.In(r.first, r.second)).Delete()

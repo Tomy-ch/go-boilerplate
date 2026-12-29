@@ -106,6 +106,14 @@ func findImageRows(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	return out
 }
 
+func requireSameImageRow(t *testing.T, before, after map[uuid.UUID]model.ProductImage, id uuid.UUID) {
+	t.Helper()
+
+	require.Contains(t, before, id)
+	require.Contains(t, after, id)
+	assert.Equal(t, before[id], after[id])
+}
+
 func displaySorts(images []domainproduct.Image) []int {
 	out := make([]int, len(images))
 	for i, img := range images {
@@ -378,9 +386,9 @@ func Test_repository_syncImages(t *testing.T) {
 
 				after := findImageRows(ctx, t, testDB, id, otherID)
 				require.Len(t, after, 5)
-				assert.Equal(t, before[kept.ID()], after[kept.ID()])
-				assert.Equal(t, before[past.ID()], after[past.ID()])
-				assert.Equal(t, before[other.ID()], after[other.ID()])
+				requireSameImageRow(t, before, after, kept.ID())
+				requireSameImageRow(t, before, after, past.ID())
+				requireSameImageRow(t, before, after, other.ID())
 
 				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
@@ -667,7 +675,7 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 				liveCount, deletedCount = countProductImages(ctx, t, drv, otherID)
 				assert.Equal(t, 1, liveCount)
 				assert.Equal(t, 0, deletedCount)
-				assert.Equal(t, before[past.ID()], findImageRows(ctx, t, testDB, id)[past.ID()])
+				requireSameImageRow(t, before, findImageRows(ctx, t, testDB, id), past.ID())
 			})
 		})
 	})
