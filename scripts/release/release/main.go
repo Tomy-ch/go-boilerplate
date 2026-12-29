@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/ghtarget"
 )
 
 const (
@@ -501,11 +502,23 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	}
 }
 
+func inspectTarget(r runner) error {
+	if err := ghtarget.InspectSettings(r.output); err != nil {
+		return err
+	}
+
+	return ghtarget.Inspect(r.output)
+}
+
 func runTag(r runner, args []string) error {
 	fs := flag.NewFlagSet("tag", flag.ContinueOnError)
 	bumpKind := fs.String("bump", "", "patch / minor / major")
 
 	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+
+	if err := inspectTarget(r); err != nil {
 		return err
 	}
 
@@ -564,6 +577,10 @@ func runBranch(r runner, args []string) error {
 	base := fs.String("base", "production", "分岐元ブランチ")
 
 	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+
+	if err := inspectTarget(r); err != nil {
 		return err
 	}
 
