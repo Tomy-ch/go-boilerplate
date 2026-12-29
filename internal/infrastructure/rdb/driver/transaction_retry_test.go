@@ -132,7 +132,7 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("使っている間に接続を切られても、次の要求は新しい接続で成功する", nextRequestAfterTermination)
 		t.Run("試行のたびに取り出した *gorm.DB には、前の試行の条件が残らない", conditionsDoNotAccumulate)
 		t.Run("fn が文の途中の panic を回収して nil を返すと、panic の前に書いた行が確定する", recoveredPanicCommits)
-		t.Run("受け取った値を変換できなくても、同じ tx で続けて書ける", continuesAfterConversionError)
+		t.Run("引数か受け取った値を変換できなくても、同じ tx で続けて読み書きできる", continuesAfterConversionError)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -493,7 +493,14 @@ func Test_txManager_Do(t *testing.T) {
 			t.Parallel()
 			requireRolledBackAfterInterrupt(t, runtime.Goexit, nil)
 		})
-		t.Run("結果を読む途中で接続を切られたら、読めた行だけで成功にせず、接続を返す", terminatedWhileReading)
+		t.Run("結果を読む途中で接続を切られたら、読めた行だけで成功にせず、接続を返す", func(t *testing.T) {
+			t.Parallel()
+			requireFailedWhileReading(t, "pg_terminate_backend(pg_backend_pid())::text", "57P01")
+		})
+		t.Run("結果を読む途中で文が失敗したら、読めた行だけで成功にせず、接続を返す", func(t *testing.T) {
+			t.Parallel()
+			requireFailedWhileReading(t, "(1 / (g - 2))::text", "22012")
+		})
 		t.Run("書いた後に要求が取り消されたら、fn が nil を返しても COMMIT を送らず、行を残さない", func(t *testing.T) {
 			t.Parallel()
 			requireNotCommittedAfterRequestEnd(t, context.Canceled, apperror.ErrCanceled)

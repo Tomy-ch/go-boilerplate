@@ -156,7 +156,6 @@ func Test_allocator_Allocate(t *testing.T) {
 	})
 }
 
-// assertAllocatedWithOtherWrites は、採番と冪等性キーの行の書き込みが、1 つの tx に入ることを確かめます。
 // savepoint の中で書いた行の xmin は、tx の番号と一致しません。
 func assertAllocatedWithOtherWrites(t *testing.T) {
 	t.Helper()

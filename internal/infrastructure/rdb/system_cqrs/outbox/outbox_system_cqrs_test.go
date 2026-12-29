@@ -342,7 +342,6 @@ func Test_store_Insert(t *testing.T) {
 			t.Parallel()
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
-				// 同じ名前の一時テーブルが先に見つかるので、共有のテーブルには触れない。
 				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.shadow_outbox"), s.db).Exec(shadowOutboxSQL).Error)
 				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.discard_outbox_row"), s.db).Exec(discardOutboxRowSQL).Error)
 

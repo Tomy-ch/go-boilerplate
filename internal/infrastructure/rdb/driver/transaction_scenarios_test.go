@@ -90,6 +90,9 @@ type lockingSide struct {
 // interruptingArg は、文の引数に変換されるときに interrupt を実行します。
 type interruptingArg struct{ interrupt func() }
 
+// failingArg は、文の引数に変換できない値です。
+type failingArg struct{}
+
 type backendTx struct {
 	PID int32
 	XID string
@@ -99,6 +102,8 @@ func (a interruptingArg) Value() (sqldriver.Value, error) {
 	a.interrupt()
 	return "", nil
 }
+
+func (failingArg) Value() (sqldriver.Value, error) { return nil, errScenario }
 
 func newTxScenario(t *testing.T, open openDB, edits ...func(*config.Loader)) *txScenario {
 	t.Helper()
@@ -884,16 +889,25 @@ func continuesAfterConversionError(t *testing.T) {
 	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
 	ctx, _ := scenarioContext(t)
 
-	var converted error
+	var (
+		rejected, converted error
+		text                string
+	)
 	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		rejected = s.exec(ctx, "SELECT ?::text", failingArg{})
 		var n int
 		converted = driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&n).Error
+		if err := driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&text).Error; err != nil {
+			return err
+		}
 		return s.exec(ctx, insertOutboxSQL, "a")
 	})
 
+	require.ErrorIs(t, rejected, errScenario)
 	require.Error(t, converted)
 	assert.Empty(t, sqlState(converted))
 	require.NoError(t, err)
+	assert.Equal(t, "x", text)
 	assert.Equal(t, 1, s.outboxRows(t, "a"))
 }
 
@@ -907,18 +921,23 @@ func requireRolledBackAfterInterrupt(t *testing.T, interrupt func(), want any) {
 	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 
 	var (
-		written   error
-		recovered any
+		written     error
+		interrupted bool
+		recovered   any
 	)
 	_ = s.finish(t, s.start(func() error {
 		defer func() { recovered = recover() }()
 		return m.Do(ctx, func(ctx context.Context) error {
 			written = s.exec(ctx, insertOutboxSQL, "a")
-			return s.exec(ctx, "SELECT ?::text", interruptingArg{interrupt})
+			return s.exec(ctx, "SELECT ?::text", interruptingArg{func() {
+				interrupted = true
+				interrupt()
+			}})
 		})
 	}))
 
 	require.NoError(t, written)
+	require.True(t, interrupted)
 	assert.Equal(t, want, recovered)
 	assert.Zero(t, s.relay.Counts().Commit)
 	assert.Equal(t, 1, s.relay.Counts().Rollback)
@@ -926,22 +945,24 @@ func requireRolledBackAfterInterrupt(t *testing.T, interrupt func(), want any) {
 	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
 }
 
-func terminatedWhileReading(t *testing.T) {
-	t.Parallel()
+// requireFailedWhileReading は、2 行目を作る式 second が失敗すると、受け取れた行だけで成功にせず、SQLSTATE が code のエラーを返し、
+// 1 本しかない接続で次の tx が動くことを確かめます。
+func requireFailedWhileReading(t *testing.T, second, code string) {
+	t.Helper()
 
 	s := newTxScenario(t, onSharedSchema(t), singleConnection)
 	ctx, _ := scenarioContext(t)
 	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 
-	// 1 行目を大きくして、接続が切れる前にサーバーから送らせる。
+	// 1 行目を大きくして、失敗する前にサーバーから送らせる。
 	var rows []struct{ G int }
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
 		return driver.Gorm(ctx, s.db).Raw(`SELECT g, repeat('x', 100000) AS filler,
-			CASE WHEN g = 2 THEN pg_terminate_backend(pg_backend_pid()) END AS terminated
+			CASE WHEN g = 2 THEN ` + second + ` END AS failed
 			FROM generate_series(1, 3) AS g`).Scan(&rows).Error
 	})
 
-	assert.Equal(t, "57P01", sqlState(err))
+	assert.Equal(t, code, sqlState(err))
 	assert.NotEmpty(t, rows)
 	assert.Zero(t, s.relay.Counts().Commit)
 	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
