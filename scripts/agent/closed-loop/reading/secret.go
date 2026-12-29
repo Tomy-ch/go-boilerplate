@@ -14,6 +14,9 @@ const (
 	maxArgument = 1024
 )
 
+var keyName = `(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("credential") + `|` +
+	foldASCII("password") + `|` + foldASCII("passwd") + `|` + foldASCII("api") + `[_-]?` + foldASCII("key") + `)`
+
 // secretPatterns は、秘密情報らしき形です（docs/design/security.md「Secrets」）。
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}`),
@@ -25,14 +28,11 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://` + credential + `:` + credential + `@`),
-	// 前に単語の境界を置くと、SONAR_TOKEN= のような環境変数の名前に当たらない。
-	regexp.MustCompile(`(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("credential") + `|` +
-		foldASCII("password") + `|` + foldASCII("passwd") + `|` + foldASCII("api") + `[_-]?` + foldASCII("key") + `)` +
-		assigned + `[A-Za-z0-9_\-.+/]{12,}`),
-	regexp.MustCompile(`--(?:[A-Za-z0-9]+-)*(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("password") + `|` +
-		foldASCII("passwd") + `|` + foldASCII("api") + `-?` + foldASCII("key") + `)["']?[,` + spaces + `]+["']?[A-Za-z0-9_\-.+/]{12,}`),
-	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+["'][^"':/]+:[^"']{6}`),
-	// 短い語なので、cwd のような無関係な語に当たらないよう前を区切る。
+	regexp.MustCompile(keyName + assigned + `[A-Za-z0-9_\-.+/]{12,}`),
+	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?[A-Za-z0-9_\-.+/]{12,}`),
+	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
+		`(?:"[^":/]+:(?:[^"\\]|\\.){6}|'[^':/]+:(?:[^'\\]|\\.){6})`),
+	// 別の名前の終わりにある pass や pwd に当たらないよう、前を区切る。
 	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + `[A-Za-z0-9_\-.+/]{8,}`),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),

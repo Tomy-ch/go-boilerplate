@@ -106,6 +106,15 @@ func TestLooksSecret(t *testing.T) {
 			assert.True(t, LooksSecret("curl --user="+"alice@example.com:hunter2secret"))
 			assert.True(t, LooksSecret("curl -u"+"alice:hunter2secret"))
 			assert.True(t, LooksSecret("curl --proxy-user "+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("curl --proxy-user="+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("curl --proxy-user\u3000"+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("curl --proxy-user\\\n  "+"alice:hunter2secret"))
+			assert.True(t, LooksSecret(`curl "--proxy-user"=`+`alice:hunter2secret`))
+			assert.True(t, LooksSecret(`["--user", "`+`alice@example.com:a!b@/#"]`))
+			assert.True(t, LooksSecret(`["--user", "`+`alice:abc'defgh"]`))
+			assert.True(t, LooksSecret(`['--user', '`+`alice:abc"defgh']`))
+			assert.True(t, LooksSecret(`["--user", "`+`alice:ab\"cdefgh"]`))
+			assert.True(t, LooksSecret("\"--user\"\u3000\""+"alice:hunter2secret\""))
 			assert.True(t, LooksSecret(`["curl", "-u", "`+`alice:hunter2secret"]`))
 			assert.True(t, LooksSecret(`['curl','--user','`+`alice:hunter2secret']`))
 			assert.True(t, LooksSecret(`["--proxy-user", "`+`alice:hunter2secret"]`))
@@ -145,12 +154,17 @@ func TestLooksSecret(t *testing.T) {
 			t.Parallel()
 
 			for _, name := range []string{
-				"--token", "--secret", "--password", "--passwd", "--api-key", "--apikey", "--db-password", "--PASSWORD",
+				"--token", "--secret", "--credential", "--password", "--passwd", "--api-key", "--api_key", "--apikey",
+				"--db-replica-password", "--db2_password", "--PASSWORD",
 			} {
 				assert.True(t, LooksSecret(name+" "+"hunter2secret"), name)
+				assert.True(t, LooksSecret(name+"\u3000"+"hunter2secret"), name)
 				assert.True(t, LooksSecret(name+` "`+`hunter2secret"`), name)
-				assert.True(t, LooksSecret(`["`+name+`", "`+`hunter2secret"]`), name)
+				assert.True(t, LooksSecret(`["`+name+`","`+`hunter2secret"]`), name)
+				assert.True(t, LooksSecret(`['`+name+`', '`+`hunter2secret']`), name)
 			}
+
+			assert.True(t, LooksSecret("--token "+"a1_-.+/bc2de"))
 		})
 
 		t.Run("鍵らしい名前の引数に渡した値は、12文字から見つける", func(t *testing.T) {
@@ -200,6 +214,10 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("docker run -u 1000:1000"))
 			assert.False(t, LooksSecret(`["docker", "run", "-u", "1000:1000"]`))
 			assert.False(t, LooksSecret(`["-u", "src/app:hunter2secret"]`))
+			assert.False(t, LooksSecret(`['-u', 'src/app:hunter2secret']`))
+			assert.False(t, LooksSecret(`["-u", "names.txt", "memo:hunter2secret"]`))
+			assert.False(t, LooksSecret(`['-u', 'names.txt', 'memo:hunter2secret']`))
+			assert.False(t, LooksSecret("x_--proxy-user alice:hunter2secret"))
 			assert.False(t, LooksSecret(`["sort", "-u", "names.txt"]`))
 			assert.False(t, LooksSecret(`"sort -u", "note: 重複を除いた"`))
 			assert.False(t, LooksSecret(`["--user-agent", "alice:hunter2secret"]`))
@@ -213,6 +231,8 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("--token-file configuration.yaml"))
 			assert.False(t, LooksSecret("--password $DB_PASSWORD_FROM_ENV"))
 			assert.False(t, LooksSecret("--secret id=npmrc,src=.npmrc"))
+			assert.False(t, LooksSecret("config--token documentation を直した"))
+			assert.False(t, LooksSecret("--token abcdefあghijkl"))
 		})
 
 		t.Run("短い識別子と短い値には当たらない", func(t *testing.T) {
