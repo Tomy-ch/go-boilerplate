@@ -33,6 +33,8 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+var errDenied = xerrors.Wrap(authz.ErrForbidden, "denied")
+
 type txMarkKey struct{}
 
 // newAllowAuthorizer は、Authorize が常に許可（nil）を返す Authorizer モックを返します。
@@ -41,8 +43,6 @@ func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	a.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 	return a
 }
-
-var errDenied = xerrors.Wrap(authz.ErrForbidden, "denied")
 
 // newDenyAuthorizer は、authn による利用者 id への action を errDenied で拒否する Authorizer モックを返します。
 func newDenyAuthorizer(
