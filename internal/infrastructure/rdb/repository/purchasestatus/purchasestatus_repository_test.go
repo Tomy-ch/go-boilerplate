@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// insertStatus は、購入ステータスを 1 行入れます。作成日時と更新日時は DB の既定値になります。
+// insertStatus で入れる行の作成日時と更新日時は、DB の既定値になります。
 func insertStatus(ctx context.Context, t *testing.T, db driver.DatabaseDriver, row *model.PurchaseStatus) {
 	t.Helper()
 

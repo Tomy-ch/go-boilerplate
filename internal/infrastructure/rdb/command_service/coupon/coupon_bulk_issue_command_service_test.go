@@ -82,14 +82,11 @@ func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcou
 	scopeKind, err := safecast.IntToInt16(scope.Kind().Code())
 	require.NoError(t, err)
 	q := query.Use(driver.Gorm(ctx, e.outside))
-	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.list_issued_coupons")).
+	var recipients []struct{ UserID uuid.UUID }
+	require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "test.list_recipients")).
+		Distinct(q.Coupon.UserID).
 		Where(q.Coupon.ScopeKind.Eq(scopeKind), q.Coupon.ScopeTargetID.Eq(*scope.TargetID())).
-		Find()
-	require.NoError(t, err)
-	recipients := make(map[uuid.UUID]struct{}, users)
-	for _, row := range rows {
-		recipients[row.UserID] = struct{}{}
-	}
+		Scan(&recipients))
 	assert.Len(t, recipients, users)
 	assert.Equal(t, users, countCoupons(ctx, t, e.outside))
 }

@@ -1061,7 +1061,9 @@ func Test_repository_CountAll(t *testing.T) {
 				require.NoError(t, repo.Create(ctx, c))
 				require.NoError(t, repo.UpdateSuspended(ctx, c.ID(), time.Now().UTC()))
 				q := query.Use(driver.Gorm(ctx, testDB))
-				rows, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.list_campaigns")).Find()
+				rows, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.list_campaigns")).
+					Select(q.Campaign.ID).
+					Find()
 				require.NoError(t, err)
 
 				got, err := repo.CountAll(ctx)
@@ -1285,7 +1287,6 @@ func mustDecimal(t *testing.T, s string) decimal.Decimal {
 	return d
 }
 
-// campaignRow は、campaigns の行を、日時を UTC にそろえて返します。
 func campaignRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) *model.Campaign {
 	t.Helper()
 
@@ -1306,7 +1307,6 @@ func campaignRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver
 	return row
 }
 
-// transactionTime は、トランザクションの開始日時を UTC で返します。
 func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) time.Time {
 	t.Helper()
 

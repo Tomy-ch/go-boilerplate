@@ -877,7 +877,6 @@ func Test_rowToCoupon(t *testing.T) {
 	})
 }
 
-// couponRow は、coupons の行を、日時を UTC にそろえて返します。
 func couponRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) *model.Coupon {
 	t.Helper()
 
@@ -897,7 +896,6 @@ func couponRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, 
 	return row
 }
 
-// transactionTime は、トランザクションの開始日時を UTC で返します。
 func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) time.Time {
 	t.Helper()
 
@@ -907,7 +905,6 @@ func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDr
 	return now.UTC()
 }
 
-// markUsed は、クーポンの使用日時を、ドメインを通さずにトランザクションの開始日時にします。
 func markUsed(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 

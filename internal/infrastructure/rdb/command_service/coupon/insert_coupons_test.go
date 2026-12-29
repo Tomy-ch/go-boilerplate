@@ -34,7 +34,7 @@ const (
 	usersPerInsert   = 1_000
 	isolatedDeadline = 30 * time.Second
 
-	// countStatementsSQL は、行の数と、行を入れた文の数を返します。DAO は、システムの列の cmin を読めません。
+	// 生成したモデルには、システムの列の cmin が無い。
 	countStatementsSQL = "SELECT COUNT(*) AS coupons, COUNT(DISTINCT cmin::text) AS statements FROM coupons WHERE id = ANY($1)"
 )
 
@@ -95,7 +95,7 @@ func newIsolatedCoupons(
 	return e
 }
 
-// countCoupons は、db から見えるクーポンの枚数を返します。
+// countCoupons は、クーポンの枚数を返します。ctx に db のトランザクションがあれば、その中から数えます。
 func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int {
 	t.Helper()
 

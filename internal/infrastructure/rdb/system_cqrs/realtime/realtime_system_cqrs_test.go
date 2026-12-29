@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countOwnRowsSQL は、いまのトランザクションが直に書いた行を数えます。DAO は、システムの列の xmin を読めません。
+// 生成したモデルには、システムの列の xmin が無い。
 const countOwnRowsSQL = `SELECT
 	(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)
 	+ (SELECT count(*) FROM idempotency_keys WHERE scope = $2 AND xmin = pg_current_xact_id()::xid)`
