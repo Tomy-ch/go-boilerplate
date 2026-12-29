@@ -2614,9 +2614,9 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	productID := mustParse(t, "9a592000-0000-4000-8000-000000000001")
 
 	t.Cleanup(func() {
-		_ = txm.Do(context.Background(), func(ctx context.Context) error {
+		assert.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
 			return deleteProduct(ctx, testDB, productID)
-		})
+		}))
 	})
 
 	// 両 tx から見える commit 済みの在庫 10・バージョン 1 の行を用意する。
