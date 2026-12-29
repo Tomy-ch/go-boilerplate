@@ -1478,6 +1478,28 @@ func Test_repository_Delete(t *testing.T) {
 			})
 		})
 
+		t.Run("ほかのカートと、その明細は残す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				productID := insertProduct(ctx, t, testDB, "c6000000-0000-4000-8000-000000000002")
+				target, other := newGuestCart(t, "del2"), newGuestCart(t, "del3")
+				for _, c := range []*domaincart.Cart{target, other} {
+					require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+					require.NoError(t, repo.Create(ctx, c))
+				}
+				before, err := repo.FindBySessionToken(ctx, *other.SessionToken())
+				require.NoError(t, err)
+				require.Len(t, before.Items(), 1)
+
+				require.NoError(t, repo.Delete(ctx, target.ID()))
+
+				after, err := repo.FindBySessionToken(ctx, *other.SessionToken())
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+			})
+		})
+
 		t.Run("存在しないカートでもエラーにしない", func(t *testing.T) {
 			t.Parallel()
 

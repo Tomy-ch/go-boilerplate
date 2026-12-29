@@ -88,6 +88,23 @@ func TestNewIsolatedSchema(t *testing.T) {
 				"SELECT id::text FROM "+pgx.Identifier{s.name, "outbox"}.Sanitize()))
 		})
 
+		t.Run("ID を採番するシーケンスも専用スキーマに作り、UUID の既定値も写す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+
+			s := NewIsolatedSchema(t, "idempotency_keys", "outbox")
+
+			db := NewTestDB(t)
+			assert.Equal(t, []string{s.name}, queryStrings(ctx, t, db,
+				"SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass",
+				pgx.Identifier{s.name, "outbox"}.Sanitize()))
+			assert.Equal(t, []string{"gen_random_uuid()"}, queryStrings(ctx, t, db,
+				`SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
+				INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+				WHERE d.adrelid = $1::regclass AND a.attname = 'id'`,
+				pgx.Identifier{s.name, "idempotency_keys"}.Sanitize()))
+		})
+
 		t.Run("テストが終わると、スキーマが消える", func(t *testing.T) {
 			t.Parallel()
 

@@ -326,6 +326,25 @@ func Test_repository_syncImages(t *testing.T) {
 			})
 		})
 
+		t.Run("既にある画像のIDを違うパスと表示順で渡しても、その行は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id := uuidtestkit.NewTestFromSalt(t, "sync_images_existing_product")
+				existing := newImage(t, "sync_existing", "products/existing.png", 1)
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{existing})))
+				before := findImageRows(ctx, t, testDB, id)
+
+				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
+					newImage(t, "sync_existing", "products/changed.png", 2),
+				})))
+
+				after := findImageRows(ctx, t, testDB, id)
+				require.Len(t, after, 1)
+				requireSameImageRow(t, before, after, existing.ID())
+			})
+		})
+
 		t.Run("集合から外れた画像を論理削除し、複数の新しい画像をまとめて登録する", func(t *testing.T) {
 			t.Parallel()
 
