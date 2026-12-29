@@ -192,6 +192,7 @@ output:
   calls:
     - authz.Authorizer.Authorize          # ActionCouponIssue（admin のみ）
     - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
     - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
@@ -236,8 +237,9 @@ output:
   tx_required: true
   calls:
     - authz.Authorizer.Authorize          # ActionCouponBulkIssue（admin のみ）
-    - coupon.NewFlatDiscount / NewRateDiscount
-    - coupon.NewAllScope / NewCategoryScope / NewProductScope
+    - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
+    - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
     - product.Repository.FindByID         # 適用範囲が商品のときだけ（トランザクション内）
@@ -254,7 +256,7 @@ output:
     カテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にしたクーポンは誰にも使えず、
     発行してから気づくことになるため。
 
-    受給者は述語（退会の除外）でしか決まらず件数に上限も無いため、usecase が集約を組み立てて
+    受給者は述語（退会の除外）でしか決まらないため、usecase が集約を組み立てて
     Repository へ渡す形に分解できない。判定は [ADR-0114](../../adr/0114-predicate-defined-set-writes-on-commandservice.md)
     の branch 3b で、原子性ではなく「行を名指しできない」ことが理由。書くのは coupons だけで、
     集約境界は広がらない。
