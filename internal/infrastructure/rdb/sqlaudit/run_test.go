@@ -173,7 +173,10 @@ func TestRun(t *testing.T) {
 			sum := sha256.Sum256([]byte(fixtureSpec))
 			assert.Equal(t, hex.EncodeToString(sum[:]), v.ExpectationsSHA256)
 			assert.Equal(t, wantSource(), v.Source)
-			assert.Len(t, v.Records, 4)
+			require.Len(t, v.Records, 4)
+			for _, r := range v.Records {
+				assert.Equal(t, fixtureCommit, r.Commit)
+			}
 		})
 	})
 
@@ -186,8 +189,6 @@ func TestRun(t *testing.T) {
 		connected, connectedLong := txRecord(), txRecord()
 		connected.Events[0].SQLShape = "postgres://user@host/db"
 		connectedLong.Events[0].SQLShape = "postgresql://user@host/db"
-		otherCommit, noCommit := txRecord(), txRecord()
-		otherCommit.Commit, noCommit.Commit = fixtureTree, ""
 		intact, err := json.Marshal(txRecord())
 		require.NoError(t, err)
 		rest := allRecords()[1:]
@@ -203,8 +204,6 @@ func TestRun(t *testing.T) {
 			"N06 値の混入":          {rawDir(t, append([]Record{leaked}, rest...)), ExitSecret},
 			"接続文字列の混入":          {rawDir(t, append([]Record{connected}, rest...)), ExitSecret},
 			"長い形の接続文字列の混入":      {rawDir(t, append([]Record{connectedLong}, rest...)), ExitSecret},
-			"別の commit の記録の混入":  {rawDir(t, append([]Record{otherCommit}, rest...)), ExitViolation},
-			"commit の無い記録の混入":   {rawDir(t, append([]Record{noCommit}, rest...)), ExitViolation},
 			"記録の後ろに別の JSON が続く": {fstest.MapFS{"T1-main.json": {Data: append(intact, "{}"...)}}, ExitFailure},
 			"記録のフォルダが無い":        {missingFS{}, ExitFailure},
 			"記録が JSON でない":      {fstest.MapFS{"T1-main.json": {Data: []byte("{")}}, ExitFailure},
@@ -221,6 +220,30 @@ func TestRun(t *testing.T) {
 				assert.NotContains(t, stderr, "INSERT")
 			})
 		}
+
+		t.Run("最後の 1 件だけが別の commit の記録でも、出力を書かず、その commit も出さない", func(t *testing.T) {
+			t.Parallel()
+			records := allRecords()
+			records[len(records)-1].Commit = fixtureHead
+			files := newMemFiles()
+			code, stderr := run(files, rawDir(t, records))
+			assert.Equal(t, ExitViolation, code)
+			assert.Equal(t, "commitMismatch case=T3/main op=0 batch=0 \n", stderr)
+			assert.NotContains(t, files.files, verifiedPath)
+		})
+
+		t.Run("commit の項目が無い記録があれば、出力を書かない", func(t *testing.T) {
+			t.Parallel()
+			raw := rawDir(t, allRecords())
+			const field = `"commit":"` + fixtureCommit + `",`
+			require.Contains(t, string(raw["T1-main.json"].Data), field)
+			raw["T1-main.json"].Data = bytes.Replace(raw["T1-main.json"].Data, []byte(field), nil, 1)
+			files := newMemFiles()
+			code, stderr := run(files, raw)
+			assert.Equal(t, ExitViolation, code)
+			assert.Equal(t, "commitMismatch case=T1/main op=0 batch=0 \n", stderr)
+			assert.NotContains(t, files.files, verifiedPath)
+		})
 
 		t.Run("引数の数が違えば使い方を示す", func(t *testing.T) {
 			t.Parallel()
@@ -285,7 +308,8 @@ func TestEnv_writeVerified(t *testing.T) {
 		t.Run("書き出す内容に秘密の文字列があれば、書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			files := newMemFiles()
-			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, Verified{Source: Source{Commit: "secret"}}, []string{"secret"})
+			leaked := Verified{Source: Source{Commit: "secret"}}
+			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, leaked, []string{"secret"})
 			assert.Equal(t, ExitSecret, code)
 			assert.NotContains(t, files.files, verifiedPath)
 		})

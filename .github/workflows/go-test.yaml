@@ -279,7 +279,11 @@ jobs:
             failed=1
           fi
           log="$RUNNER_TEMP/database.log"
-          docker logs "$DB_CONTAINER" > "$log" 2>&1 || true
+          # What was read before the failure is still searched, but it cannot stand in for the whole log.
+          if ! docker logs "$DB_CONTAINER" > "$log" 2>&1; then
+            echo "SQL audit: reading the database log failed part way"
+            failed=1
+          fi
           if ! grep -q 'database system is ready to accept connections' "$log"; then
             echo "SQL audit: the database log could not be read"
             exit 1

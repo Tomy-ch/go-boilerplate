@@ -23,7 +23,7 @@ var (
 	objectIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// Source は、監査を走らせたコードと run です。RunID と RunAttempt は、GitHub Actions の外では空です。
+// Source は、監査を走らせたコードと run です。RunID と RunAttempt は、環境に無ければ空です。
 type Source struct {
 	Commit     string   `json:"commit"`
 	Tree       string   `json:"tree"`
@@ -48,11 +48,19 @@ func sourceOf(getenv func(string) string) (Source, error) {
 	return s, nil
 }
 
-func verifySource(source Source, records []Record) []Violation {
+func verifySource(spec Spec, source Source, records []Record) []Violation {
+	known := map[string]Violation{}
+	for _, c := range spec.Cases {
+		for _, sub := range c.SubCases {
+			known[recordID(c.ID, sub.ID)] = Violation{CaseID: c.ID, SubCaseID: sub.ID}
+		}
+	}
 	var found []Violation
 	for _, r := range records {
 		if r.Commit != source.Commit {
-			found = append(found, Violation{Reason: ReasonCommit})
+			v := known[recordID(r.CaseID, r.SubCaseID)]
+			v.Reason = ReasonCommit
+			found = append(found, v)
 		}
 	}
 	return found

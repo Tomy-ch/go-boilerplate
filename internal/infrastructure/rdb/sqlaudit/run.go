@@ -118,7 +118,7 @@ func Run(args []string, env Env) int {
 		}
 		records = append(records, r)
 	}
-	if found := append(Verify(spec, records), verifySource(source, records)...); len(found) > 0 {
+	if found := append(Verify(spec, records), verifySource(spec, source, records)...); len(found) > 0 {
 		for _, v := range found {
 			_, _ = fmt.Fprintf(env.Stderr, "%s case=%s/%s op=%d batch=%d %s\n",
 				v.Reason, v.CaseID, v.SubCaseID, v.OpSeq, v.BatchSeq, v.Detail)
