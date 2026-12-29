@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -23,6 +24,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// 生成したモデルには、システムの列の xmin が無い。
+const countOwnRowsSQL = `SELECT
+	(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)
+	+ (SELECT count(*) FROM idempotency_keys WHERE scope = $2 AND xmin = pg_current_xact_id()::xid)`
 
 // errHolderRollback は、採番した tx を取り消すための sentinel です。
 var errHolderRollback = xerrors.New("rollback holder tx for test")
@@ -158,37 +164,44 @@ func assertAllocatedWithSQLC(t *testing.T) {
 	const id = "stream-allocate-with-sqlc"
 	a, txm := newConcurrentAllocator(t, id)
 	t.Cleanup(func() {
-		_, err := a.db.Exec(context.Background(), "DELETE FROM idempotency_keys WHERE scope = $1", id)
+		ctx := context.Background()
+		q := query.Use(driver.Gorm(ctx, a.db))
+		_, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.delete_idempotency_keys")).
+			Where(q.IdempotencyKey.Scope.Eq(id)).
+			Delete()
 		require.NoError(t, err)
 	})
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
-			db := driver.New(ctx, a.db)
 			if _, err := a.Allocate(ctx, id); err != nil {
 				return err
 			}
-			if _, err := gen.New(db).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
+			if _, err := gen.New(driver.New(ctx, a.db)).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
 				Scope: id, IdempotencyKey: "key-1", RequestMethod: "POST", RequestPath: "/",
 				RequestFingerprint: []byte("fingerprint"), ExpiresAt: time.Now().Add(time.Hour),
 			}); err != nil {
 				return err
 			}
 			var ownRows int
-			if err := db.QueryRow(ctx, `SELECT
-				(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)
-				+ (SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)`, id,
-			).Scan(&ownRows); err != nil {
+			if err := driver.Gorm(driver.WithQueryName(ctx, "test.count_own_rows"), a.db).
+				Raw(countOwnRowsSQL, id, id).Scan(&ownRows).Error; err != nil {
 				return err
 			}
 			assert.Equal(t, 2, ownRows)
 			return outcome
 		})
 	}
-	count := func() (int, int) {
-		var streams, keys int
-		require.NoError(t, a.db.QueryRow(context.Background(), `SELECT
-			(SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1),
-			(SELECT count(*) FROM idempotency_keys WHERE scope = $1)`, id).Scan(&streams, &keys))
+	count := func() (int64, int64) {
+		ctx := context.Background()
+		q := query.Use(driver.Gorm(ctx, a.db))
+		streams, err := q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "test.count_sequences")).
+			Where(q.RealtimeStreamSequence.StreamID.Eq(id)).
+			Count()
+		require.NoError(t, err)
+		keys, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.count_idempotency_keys")).
+			Where(q.IdempotencyKey.Scope.Eq(id)).
+			Count()
+		require.NoError(t, err)
 		return streams, keys
 	}
 
@@ -199,8 +212,8 @@ func assertAllocatedWithSQLC(t *testing.T) {
 
 	require.NoError(t, write(nil))
 	streams, keys = count()
-	assert.Equal(t, 1, streams)
-	assert.Equal(t, 1, keys)
+	assert.Equal(t, int64(1), streams)
+	assert.Equal(t, int64(1), keys)
 }
 
 // observeAllocator は、取り消す tx の中で call を呼び、送った文を返します。
@@ -335,10 +348,17 @@ func newConcurrentAllocator(t *testing.T, streamIDs ...string) (*allocator, tx.M
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 	txm := driver.NewTransactionManager(testDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	t.Cleanup(func() {
-		_, err := testDB.Exec(context.Background(), "DELETE FROM realtime_stream_sequences WHERE stream_id = ANY($1)", streamIDs)
-		require.NoError(t, err)
+		require.NoError(t, deleteSequences(context.Background(), testDB, streamIDs...))
 	})
 	return &allocator{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}, txm
+}
+
+func deleteSequences(ctx context.Context, db driver.DatabaseDriver, streamIDs ...string) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "test.delete_sequences")).
+		Where(q.RealtimeStreamSequence.StreamID.In(streamIDs...)).
+		Delete()
+	return err
 }
 
 // allocateWhileHeld は、採番した tx を、同じストリームの採番が待ち始めるまで保ってから outcome で終え、
@@ -407,9 +427,7 @@ func Test_allocator_Current_excludesUncommittedAllocation(t *testing.T) {
 
 	t.Cleanup(func() {
 		_ = txm.Do(context.Background(), func(ctx context.Context) error {
-			_, err := driver.New(ctx, testDB).
-				Exec(ctx, "DELETE FROM realtime_stream_sequences WHERE stream_id = $1", streamID.String())
-			return err
+			return deleteSequences(ctx, testDB, streamID.String())
 		})
 	})
 
