@@ -9,8 +9,10 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/cart/cartfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -58,7 +60,9 @@ func createRaceUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDri
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
-		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM users WHERE id = $1", id)
+		q := query.Use(driver.Gorm(cleanupCtx, testDB))
+		_, cleanupErr := q.User.WithContext(driver.WithQueryName(cleanupCtx, "user.test_delete_race_user")).
+			Where(q.User.ID.Eq(id)).Delete()
 		require.NoError(t, cleanupErr)
 	})
 	require.NoError(t, repo.Create(ctx, target))
@@ -219,12 +223,14 @@ func Test_updateDoesNotRestoreUserWithdrawnWhileWaiting(t *testing.T) {
 			stale, err := repo.FindByID(ctx, id)
 			require.NoError(t, err)
 
-			readRow := func(txCtx context.Context, row *string) error {
-				return driver.New(txCtx, testDB).QueryRow(txCtx, "SELECT to_jsonb(u)::text FROM users AS u WHERE id = $1", id).Scan(row)
+			readRow := func(txCtx context.Context, row *model.User) error {
+				var err error
+				*row, err = findUserRow(txCtx, testDB, id)
+				return err
 			}
 
 			var (
-				withdrawn, afterEdit           string
+				withdrawn, afterEdit           model.User
 				withdrawAttempts, editAttempts int
 				updateErr                      error
 			)
@@ -253,7 +259,7 @@ func Test_updateDoesNotRestoreUserWithdrawnWhileWaiting(t *testing.T) {
 			require.ErrorIs(t, waiterErr, errRollbackWaiterTx)
 			assert.Equal(t, 1, withdrawAttempts)
 			assert.Equal(t, 1, editAttempts)
-			assert.JSONEq(t, withdrawn, afterEdit)
+			assert.Equal(t, withdrawn, afterEdit)
 		})
 	})
 }
@@ -375,18 +381,15 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	const (
-		smallestCartID = "eeeeeeee-4444-4000-8000-0000000000f1"
-		middleCartID   = "eeeeeeee-4444-4000-8000-0000000000f2"
-		largestCartID  = "eeeeeeee-4444-4000-8000-0000000000f3"
-	)
+	smallestCartID := parseUUID(t, "eeeeeeee-4444-4000-8000-0000000000f1")
+	middleCartID := parseUUID(t, "eeeeeeee-4444-4000-8000-0000000000f2")
+	largestCartID := parseUUID(t, "eeeeeeee-4444-4000-8000-0000000000f3")
 
-	assertLocksInOrder := func(t *testing.T, heldCartID string, notYetLockedCartIDs ...string) {
+	assertLocksInOrder := func(t *testing.T, heldCartID uuid.UUID, notYetLockedCartIDs ...uuid.UUID) {
 		t.Helper()
 		testkit.HoldSuiteSerialization(t, testDB)
 		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cancel()
-		db := driver.New(ctx, testDB)
 
 		firstID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-1", "race.purge1@example.com")
 		secondID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-2", "race.purge2@example.com")
@@ -395,33 +398,38 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 		t.Cleanup(func() {
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 			defer cleanupCancel()
-			_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = ANY($1)", ids)
+			q := query.Use(driver.Gorm(cleanupCtx, testDB))
+			_, err := q.Cart.WithContext(driver.WithQueryName(cleanupCtx, "user.test_delete_race_carts")).
+				Where(q.Cart.UserID.In(ids...)).Delete()
 			require.NoError(t, err)
 		})
-		_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
+		q := query.Use(driver.Gorm(ctx, testDB))
+		_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_withdraw_race_users")).
+			Where(q.User.ID.In(ids...)).
+			UpdateSimple(q.User.DeletedAt.Value(time.Now()))
 		require.NoError(t, err)
 		// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
-		_, err = db.Exec(ctx,
-			"INSERT INTO carts (id, user_id, expires_at) VALUES "+
-				"($1, $2, NOW() + INTERVAL '30 days'), "+
-				"($3, $4, NOW() + INTERVAL '30 days'), "+
-				"($5, $6, NOW() + INTERVAL '30 days')",
-			middleCartID, firstID, smallestCartID, secondID, largestCartID, thirdID,
-		)
-		require.NoError(t, err)
+		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: middleCartID, UserID: &firstID})
+		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: smallestCartID, UserID: &secondID})
+		cartfixture.InsertCart(ctx, t, testDB, cartfixture.Cart{ID: largestCartID, UserID: &thirdID})
 
-		lockCart := func(txCtx context.Context, query, cartID string) error {
-			var locked uuid.UUID
-			return driver.New(txCtx, testDB).QueryRow(txCtx, query, cartID).Scan(&locked)
-		}
 		var purged int64
 		holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,
 			func(txCtx context.Context) error {
-				return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", heldCartID)
+				q := query.Use(driver.Gorm(txCtx, testDB))
+				_, err := q.Cart.WithContext(driver.WithQueryName(txCtx, "user.test_lock_cart")).
+					Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+					Where(q.Cart.ID.Eq(heldCartID)).
+					Take()
+				return err
 			},
 			func(txCtx context.Context) error {
+				q := query.Use(driver.Gorm(txCtx, testDB))
 				for _, cartID := range notYetLockedCartIDs {
-					if err := lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", cartID); err != nil {
+					if _, err := q.Cart.WithContext(driver.WithQueryName(txCtx, "user.test_lock_cart_nowait")).
+						Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate, Options: clause.LockingOptionsNoWait}).
+						Where(q.Cart.ID.Eq(cartID)).
+						Take(); err != nil {
 						return err
 					}
 				}
@@ -432,8 +440,8 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 				for _, name := range []string{
 					"enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan", "enable_mergejoin",
 				} {
-					if _, setErr := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL "+name+" = off"); setErr != nil {
-						return setErr
+					if err := testkit.SetLocal(txCtx, testDB, testkit.LocalSetting{Name: name, Value: "off"}); err != nil {
+						return err
 					}
 				}
 				var purgeByIDsErr error

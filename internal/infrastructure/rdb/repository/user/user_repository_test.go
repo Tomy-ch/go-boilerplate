@@ -30,20 +30,30 @@ const (
 
 var conditionProbeAt = time.Date(2099, time.April, 1, 0, 0, 0, 0, time.UTC)
 
-// takeUserRow は、利用者の行を、日時を UTC にそろえて返します。DB が値を決める search_text は空にします。
-func takeUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.User {
-	t.Helper()
-
+// findUserRow は、利用者の行を、日時を UTC にそろえて返します。
+func findUserRow(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) (model.User, error) {
 	q := query.Use(driver.Gorm(ctx, db))
 	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_take_row")).Where(q.User.ID.Eq(id)).Take()
-	require.NoError(t, err)
+	if err != nil {
+		return model.User{}, err
+	}
 	row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
 	if row.DeletedAt != nil {
 		row.DeletedAt = new(row.DeletedAt.UTC())
 	}
+
+	return *row, nil
+}
+
+// takeUserRow は、findUserRow の行から、DB が値を決める search_text を空にして返します。
+func takeUserRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.User {
+	t.Helper()
+
+	row, err := findUserRow(ctx, db, id)
+	require.NoError(t, err)
 	row.SearchText = nil
 
-	return *row
+	return row
 }
 
 func clearLastName(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
@@ -646,10 +656,9 @@ func Test_repository_CountByActive(t *testing.T) {
 		t.Run("同じトランザクションの確定前の在籍中と退会済みの行を件数に反映する", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000001", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000002", nil)
-				insertPurgeUser(ctx, t, drv, "eeeeeeee-8888-4000-8000-000000000003", new(time.Now()))
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000001", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000002", nil)
+				insertPurgeUser(ctx, t, testDB, "eeeeeeee-8888-4000-8000-000000000003", new(time.Now()))
 
 				active, err := repo.CountByActive(ctx, new(true))
 				require.NoError(t, err)
@@ -857,11 +866,10 @@ func Test_checkPage(t *testing.T) {
 func insertConditionProbes(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []uuid.UUID {
 	t.Helper()
 
-	drv := driver.New(ctx, db)
 	probes := []uuid.UUID{
-		insertPurgeUser(ctx, t, drv, conditionProbeSmall, nil),
-		insertPurgeUser(ctx, t, drv, conditionProbeMiddle, &conditionProbeAt),
-		insertPurgeUser(ctx, t, drv, conditionProbeLarge, nil),
+		insertPurgeUser(ctx, t, db, conditionProbeSmall, nil),
+		insertPurgeUser(ctx, t, db, conditionProbeMiddle, &conditionProbeAt),
+		insertPurgeUser(ctx, t, db, conditionProbeLarge, nil),
 	}
 	q := query.Use(driver.Gorm(ctx, db))
 	_, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_created_at")).
@@ -934,7 +942,7 @@ func Test_keywordConditions(t *testing.T) {
 		var ids []string
 		txm.WithinTx(func(ctx context.Context) {
 			probes := insertConditionProbes(ctx, t, testDB)
-			insertPurgeUser(ctx, t, driver.New(ctx, testDB), conditionOutsider, nil)
+			insertPurgeUser(ctx, t, testDB, conditionOutsider, nil)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_conditions")).
 				Where(q.User.ID.In(probes...)).
