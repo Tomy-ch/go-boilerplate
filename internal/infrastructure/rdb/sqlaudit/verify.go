@@ -295,7 +295,7 @@ func kindOf(e Event) string {
 
 func eventItem(e Event) item {
 	return item{key: itemKey{groupEvent, e.OpSeq, e.BatchSeq, kindOf(e)}, fields: map[string]any{
-		"attempt": e.Attempt, "txSeq": e.TxSeq, "connSeq": e.ConnSeq, "sqlShape": e.SQLShape, "bindCount": e.BindCount,
+		"kind": e.Kind, "attempt": e.Attempt, "txSeq": e.TxSeq, "connSeq": e.ConnSeq, "sqlShape": e.SQLShape, "bindCount": e.BindCount,
 		"queryName":    e.QueryName,
 		"rowsAffected": countText(e.RowsAffected), "rowsReturned": countText(e.RowsReturned),
 		"businessCount": countText(e.BusinessCount), "sqlState": e.SQLState, "outcome": e.Outcome,

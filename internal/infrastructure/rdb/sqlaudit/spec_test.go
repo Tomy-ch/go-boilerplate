@@ -2,6 +2,8 @@ package sqlaudit
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,7 +27,8 @@ func TestLoadSpec(t *testing.T) {
 			}
 			assert.Equal(t, []string{"Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08", "Q09", "Q10", "Q11", "Q12"}, product)
 			assert.Len(t, spec.Cases, 27+len(product))
-			assert.NotEmpty(t, spec.FixedVersions)
+			assert.ElementsMatch(t, []string{"go", "pgx", "otelpgx", "postgresql", "gorm", "gen"}, slices.Collect(maps.Keys(spec.FixedVersions)))
+			assert.NotContains(t, slices.Collect(maps.Values(spec.FixedVersions)), "")
 			assert.NotEmpty(t, spec.RequiredObservers)
 			assert.NotEmpty(t, spec.Limits)
 			for _, f := range spec.LibraryFacts {
@@ -72,16 +75,25 @@ func TestSpec_checkCases(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, cases := range map[string][]CaseSpec{
-			"ケースが無い":      nil,
-			"区間の無いケースがある": {{ID: "A"}},
-			"同じ区間が 2 つある": {{ID: "A", SubCases: []SubCaseSpec{{ID: "m"}, {ID: "m"}}}},
-		} {
-			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
-				t.Parallel()
-				require.ErrorIs(t, Spec{Cases: cases}.checkCases(), ErrInvalidSpec)
-			})
-		}
+		t.Run("ケースが無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, Spec{Cases: nil}.checkCases(), ErrInvalidSpec)
+		})
+
+		t.Run("区間の無いケースがあるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, Spec{Cases: []CaseSpec{{ID: "A"}}}.checkCases(), ErrInvalidSpec)
+		})
+
+		t.Run("同じ区間が 2 つあるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, Spec{Cases: []CaseSpec{{ID: "A", SubCases: []SubCaseSpec{{ID: "m"}, {ID: "m"}}}}}.checkCases(), ErrInvalidSpec)
+		})
+
+		t.Run("製品の区間に操作が無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, Spec{Cases: []CaseSpec{{ID: "A", Product: true, SubCases: []SubCaseSpec{{ID: "m"}}}}}.checkCases(), ErrInvalidSpec)
+		})
 	})
 }
 
@@ -102,15 +114,15 @@ func TestSpec_checkOperations(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, op := range map[string]OpSpec{
-			"文が一覧に無い":         {Shape: "none"},
-			"製品でない操作に親の名前がある": {Shape: "s", ParentName: "p"},
-		} {
-			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
-				t.Parallel()
-				require.ErrorIs(t, spec.checkOperations([]OpSpec{{Shape: "s"}, op}, false), ErrInvalidSpec)
-			})
-		}
+		t.Run("文が一覧に無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, spec.checkOperations([]OpSpec{{Shape: "s"}, {Shape: "none"}}, false), ErrInvalidSpec)
+		})
+
+		t.Run("製品でない操作に親の名前があるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, spec.checkOperations([]OpSpec{{Shape: "s"}, {Shape: "s", ParentName: "p"}}, false), ErrInvalidSpec)
+		})
 	})
 }
 
@@ -156,25 +168,26 @@ func TestOpSpec_namedFor(t *testing.T) {
 			assert.True(t, OpSpec{Shape: "commit", ParentName: "p"}.namedFor(true))
 			assert.True(t, OpSpec{Shape: "s"}.namedFor(false))
 		})
-	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+		t.Run("製品の文に query_name が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, OpSpec{Shape: "s", ParentName: "p"}.namedFor(true))
+		})
 
-		for name, tc := range map[string]struct {
-			op      OpSpec
-			product bool
-		}{
-			"製品の文に query_name が無い":   {OpSpec{Shape: "s", ParentName: "p"}, true},
-			"製品の文に親の名前が無い":           {OpSpec{Shape: "s", QueryName: "q"}, true},
-			"tx の制御に query_name がある": {OpSpec{Shape: "begin", QueryName: "q", ParentName: "p"}, true},
-			"製品でない文に query_name がある": {OpSpec{Shape: "s", QueryName: "q"}, false},
-		} {
-			t.Run(name+"なら偽", func(t *testing.T) {
-				t.Parallel()
-				assert.False(t, tc.op.namedFor(tc.product))
-			})
-		}
+		t.Run("製品の文に親の名前が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, OpSpec{Shape: "s", QueryName: "q"}.namedFor(true))
+		})
+
+		t.Run("tx の制御に query_name があるなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, OpSpec{Shape: "begin", QueryName: "q", ParentName: "p"}.namedFor(true))
+		})
+
+		t.Run("製品でない文に query_name があるなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, OpSpec{Shape: "s", QueryName: "q"}.namedFor(false))
+		})
 	})
 }
 

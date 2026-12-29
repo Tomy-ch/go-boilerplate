@@ -1,7 +1,6 @@
 package sqlaudit
 
 import (
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -57,9 +56,10 @@ func TestSpec_checkConditions(t *testing.T) {
 				for _, ref := range c.Tests {
 					b, err := pkgfs.OS{}.ReadFile(filepath.Join(moduleRoot, ref.File))
 					require.NoError(t, err, c.ID)
-					_, body, found := strings.Cut(string(b), "func "+ref.Func+"(t *testing.T)")
+					_, rest, found := strings.Cut(string(b), "\nfunc "+ref.Func+"(t *testing.T) {\n")
 					require.True(t, found, c.ID)
-					assert.Contains(t, body, strconv.Quote(ref.Name), c.ID)
+					body, _, _ := strings.Cut(rest, "\n}\n")
+					assert.Regexp(t, `(?m)^\s*t\.Run\(`+regexp.QuoteMeta(strconv.Quote(ref.Name)), body, c.ID)
 				}
 			}
 		})
@@ -73,19 +73,35 @@ func TestSpec_checkConditions(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, conditions := range map[string][]Condition{
-			"同じ条件が 2 つある":       {audited, audited},
-			"見ている場所も理由も無い":      {audited, {ID: "C-2", Status: ConditionPartial}},
-			"ケースの側が挙げていない":      {audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"Q"}}},
-			"在りもしないケースを挙げる":     {audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"none"}}},
-			"ケースが挙げた条件が表に無い":    {},
-			"ケースが挙げた条件に監査の印が無い": {{ID: "C-1", Status: ConditionCovered, Tests: []TestRef{{File: "f"}}}},
-		} {
-			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
-				t.Parallel()
-				require.ErrorIs(t, specWithTables(conditions, nil).checkConditions(), ErrInvalidSpec)
-			})
-		}
+		t.Run("同じ条件が 2 つあるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables([]Condition{audited, audited}, nil).checkConditions(), ErrInvalidSpec)
+		})
+
+		t.Run("見ている場所も理由も無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables([]Condition{audited, {ID: "C-2", Status: ConditionPartial}}, nil).checkConditions(), ErrInvalidSpec)
+		})
+
+		t.Run("ケースの側が挙げていないなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables([]Condition{audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"Q"}}}, nil).checkConditions(), ErrInvalidSpec)
+		})
+
+		t.Run("在りもしないケースを挙げるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables([]Condition{audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"none"}}}, nil).checkConditions(), ErrInvalidSpec)
+		})
+
+		t.Run("ケースが挙げた条件が表に無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, nil).checkConditions(), ErrInvalidSpec)
+		})
+
+		t.Run("ケースが挙げた条件に監査の印が無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables([]Condition{{ID: "C-1", Status: ConditionCovered, Tests: []TestRef{{File: "f"}}}}, nil).checkConditions(), ErrInvalidSpec)
+		})
 	})
 }
 
@@ -104,17 +120,30 @@ func TestSpec_checkQueryNames(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, excluded := range map[string]ExcludedQueries{
-			"理由が無い":        {Names: []string{"a"}},
-			"名前が空":         {Reason: "r", Names: []string{""}},
-			"同じ名前が 2 つある":  {Reason: "r", Names: []string{"a", "a"}},
-			"流す名前が対象外にもある": {Reason: "r", Names: []string{"run"}},
-		} {
-			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
-				t.Parallel()
-				require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{excluded}).checkQueryNames(), ErrInvalidSpec)
-			})
-		}
+		t.Run("理由が無いなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Names: []string{"a"}}}).checkQueryNames(), ErrInvalidSpec)
+		})
+
+		t.Run("名前が空なら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Reason: "r", Names: []string{""}}}).checkQueryNames(), ErrInvalidSpec)
+		})
+
+		t.Run("同じ名前が 2 つあるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Reason: "r", Names: []string{"a", "a"}}}).checkQueryNames(), ErrInvalidSpec)
+		})
+
+		t.Run("別の理由にも同じ名前があるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Reason: "r", Names: []string{"a"}}, {Reason: "s", Names: []string{"a"}}}).checkQueryNames(), ErrInvalidSpec)
+		})
+
+		t.Run("流す名前が対象外にもあるなら ErrInvalidSpec を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, specWithTables(nil, []ExcludedQueries{{Reason: "r", Names: []string{"run"}}}).checkQueryNames(), ErrInvalidSpec)
+		})
 	})
 }
 
@@ -138,91 +167,74 @@ func TestCondition_explained(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, c := range map[string]Condition{
-			"監査が見ている":            {Status: ConditionCovered, Audit: []string{"Q"}},
-			"試験が見ている":            {Status: ConditionCovered, Tests: refs},
-			"一部だけ見ていて、残りを書いてある":  {Status: ConditionPartial, Tests: refs, Gap: "g"},
-			"決定が変わり、変わった事を書いてある": {Status: ConditionChanged, Tests: refs, Gap: "g"},
-			"対象外で、理由を書いてある":      {Status: ConditionExcluded, Gap: "g"},
-		} {
-			t.Run(name+"なら真", func(t *testing.T) {
-				t.Parallel()
-				assert.True(t, c.explained())
-			})
-		}
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]Condition{
-			"見ているのに場所が無い":      {Status: ConditionCovered},
-			"見ているのに残りがある":      {Status: ConditionCovered, Tests: refs, Gap: "g"},
-			"一部だけなのに残りを書いていない": {Status: ConditionPartial, Tests: refs},
-			"変わった事を書いていない":     {Status: ConditionChanged, Tests: refs},
-			"対象外なのに理由が無い":      {Status: ConditionExcluded},
-			"対象外なのに見ている場所がある":  {Status: ConditionExcluded, Tests: refs, Gap: "g"},
-			"知らない扱い":           {Status: "other", Tests: refs, Gap: "g"},
-		} {
-			t.Run(name+"なら偽", func(t *testing.T) {
-				t.Parallel()
-				assert.False(t, c.explained())
-			})
-		}
-	})
-}
-
-// sample-api:begin
-func sourceQueryNames(t *testing.T) map[string]bool {
-	t.Helper()
-	calls, literals := regexp.MustCompile(`\.WithQueryName\(`), regexp.MustCompile(`\.WithQueryName\(\s*[^,()]+,\s*"([^"\\]+)"`)
-	names := map[string]bool{}
-	root := filepath.Join(moduleRoot, "internal")
-	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && (strings.HasSuffix(d.Name(), "fixture") || strings.HasSuffix(filepath.ToSlash(path), "daoexpr/internal/sample")) {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		source, err := pkgfs.OS{}.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		found := literals.FindAllSubmatch(source, -1)
-		assert.Len(t, calls.FindAll(source, -1), len(found), path)
-		for _, m := range found {
-			names[string(m[1])] = true
-		}
-		return nil
-	}))
-	return names
-}
-
-func Test_queryNames(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("製品が付ける query_name は、監査で流すか、対象外の理由がある", func(t *testing.T) {
+		t.Run("監査が見ているなら真", func(t *testing.T) {
 			t.Parallel()
-			spec := loadExpectations(t)
-			listed := map[string]bool{}
-			for _, name := range spec.observedQueryNames() {
-				listed[name] = true
-			}
-			for _, e := range spec.ExcludedQueries {
-				for _, name := range e.Names {
-					listed[name] = true
-				}
-			}
-			assert.Equal(t, sourceQueryNames(t), listed)
+			assert.True(t, Condition{Status: ConditionCovered, Audit: []string{"Q"}}.explained())
+		})
+
+		t.Run("試験が見ているなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, Condition{Status: ConditionCovered, Tests: refs}.explained())
+		})
+
+		t.Run("一部だけ見ていて、残りを書いてあるなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, Condition{Status: ConditionPartial, Tests: refs, Gap: "g"}.explained())
+		})
+
+		t.Run("決定が変わり、変わった事を書いてあるなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, Condition{Status: ConditionChanged, Tests: refs, Gap: "g"}.explained())
+		})
+
+		t.Run("対象外で、理由を書いてあるなら真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, Condition{Status: ConditionExcluded, Gap: "g"}.explained())
+		})
+
+		t.Run("見ているのに場所が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionCovered}.explained())
+		})
+
+		t.Run("見ているのに残りがあるなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionCovered, Tests: refs, Gap: "g"}.explained())
+		})
+
+		t.Run("一部だけなのに残りを書いていないなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionPartial, Tests: refs}.explained())
+		})
+
+		t.Run("一部だけなのに見ている場所が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionPartial, Gap: "g"}.explained())
+		})
+
+		t.Run("変わった事を書いていないなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionChanged, Tests: refs}.explained())
+		})
+
+		t.Run("決定が変わったのに見ている場所が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionChanged, Gap: "g"}.explained())
+		})
+
+		t.Run("対象外なのに理由が無いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionExcluded}.explained())
+		})
+
+		t.Run("対象外なのに見ている場所があるなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: ConditionExcluded, Tests: refs, Gap: "g"}.explained())
+		})
+
+		t.Run("知らない扱いなら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Condition{Status: "other", Tests: refs, Gap: "g"}.explained())
 		})
 	})
 }
-
-// sample-api:end

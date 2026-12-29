@@ -68,22 +68,32 @@ func Test_newVerifiedEvent(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tc := range map[string]struct {
-			event           Event
-			shape, queryRun string
-		}{
-			"呼び出しには、文と query_name の名前を付ける": {Event{Kind: KindCall, SQLShape: "SELECT 1"}, "s", "q"},
-			"Batch の中の文には、その文の名前を付ける":      {Event{Kind: KindCall, BatchSeq: 1}, "b", ""},
-			"準備には、準備した文の名前を付ける":            {Event{Kind: KindPrepare}, "p", ""},
-			"結果には、文の名前を付けない":               {Event{Kind: KindResult}, "", ""},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				v := newVerifiedEvent(op, tc.event)
-				assert.Equal(t, tc.shape, v.Shape)
-				assert.Equal(t, tc.queryRun, v.QueryName)
-				assert.Equal(t, 1, v.ConnSeq)
+		t.Run("呼び出しには、期待値の文と query_name の名前を付ける", func(t *testing.T) {
+			t.Parallel()
+			v := newVerifiedEvent(op, Event{Kind: KindCall, SQLShape: "SELECT 1", QueryName: "observed"})
+			assert.Equal(t, VerifiedEvent{ConnSeq: 1, Kind: KindCall, Shape: "s", QueryName: "q"}, v)
+		})
+
+		t.Run("Batch の中の文には、その文の名前を付ける", func(t *testing.T) {
+			t.Parallel()
+			v := newVerifiedEvent(op, Event{Kind: KindCall, BatchSeq: 1})
+			assert.Equal(t, VerifiedEvent{ConnSeq: 1, BatchSeq: 1, Kind: KindCall, Shape: "b"}, v)
+		})
+
+		t.Run("準備には、準備した文の名前だけを付ける", func(t *testing.T) {
+			t.Parallel()
+			v := newVerifiedEvent(op, Event{Kind: KindPrepare, QueryName: "observed"})
+			assert.Equal(t, VerifiedEvent{ConnSeq: 1, Kind: KindPrepare, Shape: "p"}, v)
+		})
+
+		t.Run("結果には、文の名前を付けず、0 を含む件数を写す", func(t *testing.T) {
+			t.Parallel()
+			v := newVerifiedEvent(op, Event{
+				Kind: KindResult, RowsAffected: new(int64(0)), RowsReturned: new(int64(1)), BusinessCount: new(int64(2)),
 			})
-		}
+			assert.Equal(t, VerifiedEvent{
+				ConnSeq: 1, Kind: KindResult, RowsAffected: new(int64(0)), RowsReturned: new(int64(1)), BusinessCount: new(int64(2)),
+			}, v)
+		})
 	})
 }

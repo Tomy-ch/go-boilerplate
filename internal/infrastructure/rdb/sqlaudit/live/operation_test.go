@@ -14,10 +14,14 @@ import (
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	realtimebndry "go-boilerplate/internal/usecase/boundary/realtime"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/require"
 )
 
 const fingerprintSize = 32
+
+var errClaimed = xerrors.New("unexpected number of claimed messages")
 
 type productOperation struct {
 	subCaseID string
@@ -119,7 +123,9 @@ func auditOutbox(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				received = len(claimed)
+				if received = len(claimed); received != 2 {
+					return errClaimed
+				}
 				if err := store.MarkPublished(ctx, claimed[0].ID); err != nil {
 					return err
 				}

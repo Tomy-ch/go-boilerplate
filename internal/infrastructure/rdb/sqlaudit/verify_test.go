@@ -200,6 +200,22 @@ func negativeCases() []negativeCase {
 			{Reason: ReasonNoticeMissing, OpSeq: 3, Detail: "endNotice"},
 			{Reason: ReasonSpanMissing, OpSeq: 3, Detail: SpanOp},
 		}},
+		{"呼び出しの SQL が違えば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindCall)].SQLShape = "SELECT $1::int4"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindCall + ".sqlShape"}}},
+		{"準備の SQL が違えば、その操作を示す", 3, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 1, 0, KindPrepare)].SQLShape = "SELECT $1::int4"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 1, Detail: KindPrepare + ".sqlShape"}}},
+		{"種類の名前に証拠をつなげた値を、届いた証拠と見なさない", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindReached)].Kind = reachedByLog
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".kind"}}},
+		{"製品の tx の制御に文の名前が付けば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 1, 0, KindCall)].QueryName = "thing.read"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 1, Detail: KindCall + ".queryName"}}},
 		{"製品の文の名前が違えば、その操作を示す", 4, func(t *testing.T, r *Record) {
 			t.Helper()
 			r.Events[eventAt(t, *r, 2, 0, KindCall)].QueryName = "thing.write"

@@ -566,7 +566,7 @@
       ]}]
     },
     {
-      "id": "Q08", "note": "クーポンの一括発行。人数が変わっても、文と引数の数は同じ", "product": true,
+      "id": "Q08", "note": "クーポンの一括発行。配る相手がいなければ、挿入の文を送らない", "product": true,
       "subCases": [{"id": "nobody", "decision": "committed", "rows": {"coupons": 0}, "facts": {"received": 0, "business": 0}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "couponRecipients", "queryName": "coupon.find_bulk_issue_recipients", "parentName": "infrastructure.coupon.IssuePromotionalCoupons", "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
@@ -847,11 +847,11 @@
     },
     {
       "id": "Q07",
-      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。絞り込みの無い件数の文の初めの 1 回に、準備を足す"
+      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx の既定の方式が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。絞り込みの無い件数の文の初めの 1 回に、準備を足す"
     },
     {
       "id": "Q08",
-      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。配る相手を読む文の初めの 1 回に、準備を足す"
+      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx の既定の方式が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。配る相手を読む文の初めの 1 回に、準備を足す"
     }
   ]
 }

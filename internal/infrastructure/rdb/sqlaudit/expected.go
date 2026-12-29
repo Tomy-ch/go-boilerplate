@@ -2,11 +2,17 @@ package sqlaudit
 
 import "cmp"
 
-const statementItems = 2
+const (
+	statementItems = 2
+	unnamedQuery   = "unknown"
+)
 
 func expectedItems(shapes map[string]string, sub SubCaseSpec) []item {
 	var items []item
 	for _, op := range sub.Ops {
+		if op.ParentName != "" {
+			op.QueryName = cmp.Or(op.QueryName, unnamedQuery)
+		}
 		base := Event{Attempt: op.Attempt, TxSeq: op.TxSeq, ConnSeq: op.ConnSeq, OpSeq: op.OpSeq}
 		items = append(items, expectedStatement(shapes, base, op.StatementSpec)...)
 		items = append(items, expectedPrepare(shapes, base, op)...)

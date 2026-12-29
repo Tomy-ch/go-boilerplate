@@ -65,20 +65,27 @@ func Test_expectedSpan(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tc := range map[string]struct {
-			parentName, parent string
-			wantName           any
-		}{
-			"親の名前が無ければ、要求の直下とし、名前は照合しない": {"", ParentRequest, anyValue},
-			"親が要求なら、要求の直下とする":            {ParentRequest, ParentRequest, ParentRequest},
-			"親が要求の中の層なら、要求の子孫とする":        {"layer", ParentInRequest, "layer"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, map[string]any{"parent": tc.parent, "parentName": tc.wantName, "ended": true},
-					expectedSpan(OpSpec{ParentName: tc.parentName}).fields)
-			})
-		}
+		fields := func(parentName string) map[string]any { return expectedSpan(OpSpec{ParentName: parentName}).fields }
+
+		t.Run("親の名前が無ければ、要求の直下とし、名前は照合しない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, map[string]any{"parent": ParentRequest, "parentName": anyValue, "ended": true}, fields(""))
+		})
+
+		t.Run("親が要求なら、要求の直下とする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, map[string]any{"parent": ParentRequest, "parentName": ParentRequest, "ended": true}, fields(ParentRequest))
+		})
+
+		t.Run("親が要求の中の層なら、要求の子孫とする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, map[string]any{"parent": ParentInRequest, "parentName": "layer", "ended": true}, fields("layer"))
+		})
+
+		t.Run("終わらない span は、終わっていないことを期待する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, false, expectedSpan(OpSpec{SpanUnfinished: true}).fields["ended"])
+		})
 	})
 }
 

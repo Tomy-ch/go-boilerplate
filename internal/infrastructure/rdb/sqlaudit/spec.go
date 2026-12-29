@@ -110,7 +110,7 @@ type BatchSpec struct {
 	NoSpan   bool `json:"noSpan"`
 }
 
-// LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が無いか重なる、文の名前が一覧に無い、query_name と親の名前の有無が
+// LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が無いか重なる、製品の区間に操作が無い、文の名前が一覧に無い、query_name と親の名前の有無が
 // ケースの種類に合わない、または P1 か query_name の表に不備があるかケースと食い違えば、ErrInvalidSpec を返します。
 func LoadSpec(b []byte) (Spec, error) {
 	var s Spec
@@ -144,6 +144,9 @@ func (s Spec) checkCases() error {
 				return xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
 			}
 			seen[id] = true
+			if c.Product && len(sub.Ops) == 0 {
+				return xerrors.Wrap(ErrInvalidSpec, "no operations in "+id)
+			}
 			if err := s.checkOperations(sub.Ops, c.Product); err != nil {
 				return xerrors.Wrap(err, id)
 			}

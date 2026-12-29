@@ -233,9 +233,14 @@ func raise(ctx context.Context, sqlTx *sql.Tx, sqlstate string) error {
 
 func uniqueKey(t *testing.T) string {
 	t.Helper()
+	return newID(t).String()
+}
+
+func newID(t *testing.T) uuid.UUID {
+	t.Helper()
 	id, err := uuid.New()
 	require.NoError(t, err)
-	return id.String()
+	return id
 }
 
 func recordEvidence(t *testing.T, caseID string, observed map[string]any) {

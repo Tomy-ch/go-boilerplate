@@ -278,7 +278,8 @@ func (e *auditEnv) requireTelemetry(t *testing.T, r sqlaudit.Record) {
 		}
 		at := r.CaseID + "/" + r.SubCaseID + " op=" + strconv.Itoa(event.OpSeq)
 		seen := e.names.of(r.SubCaseID, event.OpSeq)
-		require.Len(t, seen, 1, at)
+		notices := len(seen)
+		require.Equal(t, 1, notices, at)
 		result, status, allowed := outcomes[event.OpSeq], "error", []string{"DB query failed"}
 		if result.Outcome == sqlaudit.OutcomeOK {
 			status, allowed = "success", []string{"DB query completed", "DB slow query"}
@@ -319,6 +320,7 @@ func (e *auditEnv) versions(t *testing.T) map[string]string {
 	versions := map[string]string{"go": strings.TrimPrefix(info.GoVersion, "go"), "postgresql": server}
 	for _, dep := range info.Deps {
 		if name, ok := modules[dep.Path]; ok {
+			require.True(t, dep.Replace == nil, name)
 			versions[name] = dep.Version
 		}
 	}

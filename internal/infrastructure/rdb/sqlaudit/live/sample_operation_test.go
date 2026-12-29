@@ -110,13 +110,6 @@ func (s faultyStore) Complete(ctx context.Context, p idempotencybndry.CompletePa
 	return s.Store.Complete(ctx, p)
 }
 
-func newID(t *testing.T) uuid.UUID {
-	t.Helper()
-	id, err := uuid.New()
-	require.NoError(t, err)
-	return id
-}
-
 func newPrice(t *testing.T, amount int64) money.Price {
 	t.Helper()
 	price, err := money.NewPrice(decimal.FromInt(amount))

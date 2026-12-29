@@ -37,14 +37,13 @@ type VerifiedRecord struct {
 	Counts           Counts            `json:"counts"`
 }
 
-// VerifiedEvent は、Event のうち公開する項目です。Shape は、SQL の本文の代わりに、期待値に登録した名前です。
+// VerifiedEvent は、Event のうち公開する項目です。起きた順に並びます。Shape は、SQL の本文の代わりに、期待値に登録した名前です。
 type VerifiedEvent struct {
 	Attempt       int    `json:"attempt"`
 	TxSeq         int    `json:"txSeq,omitempty"`
 	ConnSeq       int    `json:"connSeq,omitempty"`
 	OpSeq         int    `json:"opSeq"`
 	BatchSeq      int    `json:"batchSeq,omitempty"`
-	EventSeq      int    `json:"eventSeq"`
 	Kind          string `json:"kind"`
 	Shape         string `json:"shape,omitempty"`
 	QueryName     string `json:"queryName,omitempty"`
@@ -109,7 +108,7 @@ func newVerifiedRecord(sub SubCaseSpec, r Record) VerifiedRecord {
 
 func newVerifiedEvent(op OpSpec, e Event) VerifiedEvent {
 	v := VerifiedEvent{
-		Attempt: e.Attempt, TxSeq: e.TxSeq, ConnSeq: op.ConnSeq, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq, EventSeq: e.EventSeq,
+		Attempt: e.Attempt, TxSeq: e.TxSeq, ConnSeq: op.ConnSeq, OpSeq: e.OpSeq, BatchSeq: e.BatchSeq,
 		Kind: e.Kind, BindCount: e.BindCount, RowsAffected: e.RowsAffected, RowsReturned: e.RowsReturned,
 		BusinessCount: e.BusinessCount, SQLState: e.SQLState, Outcome: e.Outcome, Evidence: e.Evidence,
 	}

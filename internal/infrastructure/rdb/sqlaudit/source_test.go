@@ -102,13 +102,17 @@ func Test_sourceOf(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidSource)
 		})
 
-		for _, name := range []string{"GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"} {
-			t.Run(name+" が数字でなければ ErrInvalidSource を返す", func(t *testing.T) {
-				t.Parallel()
-				_, err := readSource(map[string]string{name: "1 a"})
-				require.ErrorIs(t, err, ErrInvalidSource)
-			})
-		}
+		t.Run("run の番号が数字でなければ ErrInvalidSource を返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := readSource(map[string]string{"GITHUB_RUN_ID": "1 a"})
+			require.ErrorIs(t, err, ErrInvalidSource)
+		})
+
+		t.Run("run の回数が数字でなければ ErrInvalidSource を返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := readSource(map[string]string{"GITHUB_RUN_ATTEMPT": "1 a"})
+			require.ErrorIs(t, err, ErrInvalidSource)
+		})
 
 		t.Run("checkout した物が run の対象と違えば ErrInvalidSource を返す", func(t *testing.T) {
 			t.Parallel()
@@ -143,17 +147,27 @@ func Test_verifySource(t *testing.T) {
 			}, verifySource(loadFixture(t), wantSource(), records))
 		})
 
-		for name, versions := range map[string]map[string]string{
-			"違う版": {"go": "1.1"}, "版の無い記録": nil, "決めていない物の版": {"go": "1.0", "other": "1"},
-		} {
-			t.Run(name+"は、区間を示して食い違いにする", func(t *testing.T) {
-				t.Parallel()
-				r := txRecord()
-				r.Versions = versions
-				assert.Equal(t, []Violation{{Reason: ReasonVersions, CaseID: "T1", SubCaseID: "main"}},
-					verifySource(loadFixture(t), wantSource(), []Record{r}))
-			})
+		versionsOfLast := func(versions map[string]string) []Violation {
+			records := allRecords()
+			records[len(records)-1].Versions = versions
+			return verifySource(loadFixture(t), wantSource(), records)
 		}
+		mismatched := []Violation{{Reason: ReasonVersions, CaseID: "T4", SubCaseID: "main"}}
+
+		t.Run("最後の 1 件だけが違う版でも、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(map[string]string{"go": "1.1"}))
+		})
+
+		t.Run("版の無い記録は、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(nil))
+		})
+
+		t.Run("決めていない物の版がある記録は、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(map[string]string{"go": "1.0", "other": "1"}))
+		})
 
 		t.Run("期待値に無い区間の ID は、食い違いに載せない", func(t *testing.T) {
 			t.Parallel()
