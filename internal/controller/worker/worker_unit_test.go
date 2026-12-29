@@ -1906,7 +1906,7 @@ func Test_run_safeHandle(t *testing.T) {
 		t.Run("Handle が panic した場合は retryable へ変換し、panic の値を伝播もログもせず、型とスタックを残す", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
+			logger, observed := logging.NewObservedTestLoggerWithCaller(t)
 			f := testkit.NewFake()
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
 				return panicInHandler()
@@ -1921,6 +1921,7 @@ func Test_run_safeHandle(t *testing.T) {
 			assert.NotContains(t, gotErr.Error(), "secret boom")
 			entries := observed.FilterMessage("panic recovered in handler").All()
 			require.Len(t, entries, 1)
+			assert.Contains(t, entries[0].Caller.Function, "safeHandle")
 			assertPanicFields(t, entries[0].ContextMap(), "panicInHandler")
 		})
 	})
@@ -2017,7 +2018,7 @@ func Test_run_safeFail(t *testing.T) {
 		t.Run("FailureHandler が panic した場合は error を返し、panic の値を伝播もログもせず、型とスタックを残す", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
+			logger, observed := logging.NewObservedTestLoggerWithCaller(t)
 			r := newFailingRun(t, logger, panicInFailureHandler)
 
 			gotErr := r.safeFail(context.Background(), message, cause)
@@ -2026,6 +2027,7 @@ func Test_run_safeFail(t *testing.T) {
 			assert.NotContains(t, gotErr.Error(), "secret boom")
 			entries := observed.FilterMessage("panic recovered in failure handler").All()
 			require.Len(t, entries, 1)
+			assert.Contains(t, entries[0].Caller.Function, "safeFail")
 			assertPanicFields(t, entries[0].ContextMap(), "panicInFailureHandler")
 		})
 	})

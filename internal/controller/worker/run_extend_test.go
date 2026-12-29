@@ -315,10 +315,7 @@ func runLoopStopsExtendingWhenDeadLetterFails(t *testing.T) {
 func runLoopSurvivesFailureHandlerPanic(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h := newDrainTest(t, func(set *Settings) {
-			extendEvery10s(set)
-			singleSlot(set)
-		}, "a", "b", "c")
+		h := newDrainTest(t, extendEvery10s, "a", "b", "c")
 		h.onFail = func() error { panic("secret boom") }
 		h.start(context.Background())
 		defer h.close()
