@@ -91,7 +91,7 @@ stateDiagram-v2
     Received --> AwaitRedelivery: 先に DrainTimeout を過ぎた、または Nack に失敗した
     Received --> Handling: concurrency セマフォ取得 → Handle
     Handling --> Acked: 成功(nil) → Ack / circuit.onSuccess
-    Handling --> Nacked: Retryable / panic recover → NackWithBackoff / circuit.onFailure
+    Handling --> Nacked: Retryable / Handle の panic recover → NackWithBackoff / circuit.onFailure
     Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent の退避先未設定 / circuit.onSuccess
     Handling --> AwaitRedelivery: FailureHandler 失敗または panic recover / circuit.onFailure
@@ -205,7 +205,7 @@ sequenceDiagram
     E->>H: Handle(ctx, m)  // span 継続
     alt 成功(nil)
         E->>C: Ack（=DeleteMessage）
-    else Retryable / panic
+    else Retryable / Handle の panic
         E->>C: NackWithBackoff（=可視性 d, 再配送）
     else Permanent で FailureHandler が設定済み
         E->>F: Fail（=DLQ SendMessage）

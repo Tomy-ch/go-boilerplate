@@ -91,7 +91,7 @@ stateDiagram-v2
     Received --> AwaitRedelivery: DrainTimeout elapsed first, or the Nack failed
     Received --> Handling: acquire concurrency semaphore → Handle
     Handling --> Acked: success(nil) → Ack / circuit.onSuccess
-    Handling --> Nacked: Retryable / recovered panic → NackWithBackoff / circuit.onFailure
+    Handling --> Nacked: Retryable / recovered panic in Handle → NackWithBackoff / circuit.onFailure
     Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent without FailureHandler / circuit.onSuccess
     Handling --> AwaitRedelivery: FailureHandler failure or recovered panic / circuit.onFailure
@@ -204,7 +204,7 @@ sequenceDiagram
     E->>H: Handle(ctx, m)  // span continued
     alt success(nil)
         E->>C: Ack (= DeleteMessage)
-    else Retryable / panic
+    else Retryable / panic in Handle
         E->>C: NackWithBackoff (= visibility d, redeliver)
     else Permanent with FailureHandler
         E->>F: Fail (= DLQ SendMessage)
