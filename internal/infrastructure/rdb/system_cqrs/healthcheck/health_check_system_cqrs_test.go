@@ -112,6 +112,7 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 
 			requireTimedOut(t, relayed)
 			requireClosed(t, reached)
+			assert.NotEmpty(t, pingConns(relay))
 		})
 
 		t.Run("返事を待つ間に取り消されればErrCanceledへ正規化され、次は新しい接続で成功する", func(t *testing.T) {
@@ -121,20 +122,29 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			reached, release := holdPing(t, relay)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// ctx を無視する実装でも、試験が止まり続けないようにする。
+			defer time.AfterFunc(10*time.Second, release).Stop()
 			go func() {
-				<-reached
-				cancel()
+				select {
+				case <-reached:
+					cancel()
+				case <-ctx.Done():
+				}
 			}()
 
 			res, err := relayed.CheckDBHealth(ctx)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Equal(t, query.DBHealth{}, res)
 
-			// pool は、取り消した文の返事を受け取ってから、その接続を閉じて次をつなぐ。
+			canceled := pingConns(relay)
+			require.NotEmpty(t, canceled)
+
+			// 止めたままだと、取り消した接続が閉じるのを、次の確認が待つ。
 			release()
 			res, err = relayed.CheckDBHealth(t.Context())
 			require.NoError(t, err)
 			assert.True(t, res.Ready)
+			assert.NotContains(t, canceled, pingConns(relay)[len(canceled)])
 		})
 
 		t.Run("poolに空きが無ければ、期限でErrUnavailableへ正規化される", func(t *testing.T) {
@@ -143,6 +153,7 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			busy, _ := newRelayedQuery(t)
 			conn, err := busy.db.Conn(t.Context())
 			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
 			canceled := busy.db.Stats().CanceledAcquireCount()
 
 			requireTimedOut(t, busy)
@@ -174,7 +185,7 @@ func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
 	return &systemQuery{tracer: observability.NewMockInfraLayerTracer(t), db: db}, relay
 }
 
-// holdPing は、relay を通る次の Ping を止め、届いたら閉じるチャネルと、止めた Ping を流す関数を返します。
+// holdPing は、relay を通る次の文を止め、届いたら閉じるチャネルと、止めた文を流す関数を返します。
 func holdPing(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
 	t.Helper()
 
@@ -183,6 +194,17 @@ func holdPing(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
 	t.Cleanup(release)
 	relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Reached: reached, Release: held})
 	return reached, release
+}
+
+// pingConns は、relay を通った Ping の接続の番号を、届いた順に返します。
+func pingConns(relay *txpoc.Relay) []int {
+	var conns []int
+	for _, e := range relay.Events() {
+		if e.SQL == "-- ping" {
+			conns = append(conns, e.Conn)
+		}
+	}
+	return conns
 }
 
 func requireClosed(t *testing.T, reached <-chan struct{}) {

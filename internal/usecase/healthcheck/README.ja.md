@@ -36,8 +36,7 @@
 `query` サブパッケージは薄い leaf 境界です。`DBSystemCqrs` は単一の
 `CheckDBHealth(ctx) (DBHealth, error)` を持ち、`DBHealth` は `Ready`・
 `RespondedAt`・`Latency` を報告します。具体的な実装は
-`internal/infrastructure/rdb/system_cqrs/healthcheck/` にあり、軽量な
-DB に Ping を送ります。
+`internal/infrastructure/rdb/system_cqrs/healthcheck/` にあり、DB に軽量な Ping を送ります。
 
 ## レイアウト
 
