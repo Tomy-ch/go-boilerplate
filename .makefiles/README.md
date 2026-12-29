@@ -743,7 +743,7 @@ This is the initial setup command when launching a new repository.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release/release branch`, which aborts when the branch already exists on `origin` or the worktree is dirty. |
+| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release/release branch`, which resumes after a failure partway, and aborts when the branch on `origin` points at another commit or the worktree is dirty. |
 | `make branch-patch` | Creates a patch release branch from `production` and sets it as the default branch. | Advances patch version based on the latest tag. Runs `scripts/release/release branch`. |
 | `make branch-minor` | Creates a minor release branch from `production` and sets it as the default branch. | Advances minor version based on the latest tag. Runs `scripts/release/release branch`. |
 | `make branch-major` | Creates a major release branch from `production` and sets it as the default branch. | Advances major version based on the latest tag. Runs `scripts/release/release branch`. |
