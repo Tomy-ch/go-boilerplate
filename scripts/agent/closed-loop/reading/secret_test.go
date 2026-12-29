@@ -180,33 +180,37 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("--password "+"abcdefghijk"))
 		})
 
-		t.Run("鍵らしい名前の値は、引数でも代入でも、記号を含めて見つける", func(t *testing.T) {
+		t.Run("引数に渡した鍵は、記号と大文字と数字を含めて、12文字から見つける", func(t *testing.T) {
 			t.Parallel()
 
-			for _, symbol := range "!#%&()*+,-./:;<=>?@[\\]^_{|}~" {
-				value := string(symbol) + "hunt" + string(symbol) + "er2secret"
-
-				assert.True(t, LooksSecret("--password "+value), value)
-				assert.True(t, LooksSecret(`["--password", "`+value+`"]`), value)
-				assert.True(t, LooksSecret("password="+value), value)
-				assert.True(t, LooksSecret("password: '"+value+"'"), value)
-				assert.True(t, LooksSecret("DB_PASS="+value), value)
-			}
-
-			assert.True(t, LooksSecret("--password "+"hunt$er2secret"))
-			assert.True(t, LooksSecret("password="+"hunt$er2secret"))
-			assert.True(t, LooksSecret("DB_PASS="+"hunt$er2secret"))
+			assert.True(t, LooksSecret("cmd --token "+"!bcdeF@hijk9"))
+			assert.False(t, LooksSecret("cmd --token "+"!bcdeF@hijk"))
+			assert.True(t, LooksSecret(`["--token", "`+`!bcde'@hijk9"]`))
+			assert.False(t, LooksSecret(`["--token", "`+`!bcde'@hijk"]`))
+			assert.True(t, LooksSecret(`['--token', '`+`!bcde"@hijk9']`))
+			assert.False(t, LooksSecret(`['--token', '`+`!bcde"@hijk']`))
 		})
 
-		t.Run("記号を含む値も、長さの下限から見つける", func(t *testing.T) {
+		t.Run("代入した鍵は、記号と大文字と数字を含めて、12文字から見つける", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, LooksSecret("--password "+"a!cdefghijkl"))
-			assert.False(t, LooksSecret("--password "+"a!cdefghijk"))
-			assert.True(t, LooksSecret("password="+"a!cdefghijkl"))
-			assert.False(t, LooksSecret("password="+"a!cdefghijk"))
-			assert.True(t, LooksSecret("pass="+"a!cdefgh"))
-			assert.False(t, LooksSecret("pass="+"a!cdefg"))
+			assert.True(t, LooksSecret("token="+"9bcdeF@hijk!"))
+			assert.False(t, LooksSecret("token="+"9bcdeF@hijk"))
+			assert.True(t, LooksSecret(`{"token" : "`+`9bcde'@hijk!"}`))
+			assert.False(t, LooksSecret(`{"token" : "`+`9bcde'@hijk"}`))
+			assert.True(t, LooksSecret(`'token' = '`+`9bcde"@hijk!'`))
+			assert.False(t, LooksSecret(`'token' = '`+`9bcde"@hijk'`))
+		})
+
+		t.Run("passとpwdへの代入は、記号を含めて、8文字から見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret("db-pass="+"a!cdefgh"))
+			assert.False(t, LooksSecret("db-pass="+"a!cdefg"))
+			assert.True(t, LooksSecret("db.PwD="+"a!cdefgh"))
+			assert.False(t, LooksSecret("db.PwD="+"a!cdefg"))
+			assert.True(t, LooksSecret(`{'pwd':'`+`a!cdefgh'}`))
+			assert.False(t, LooksSecret(`{'pwd':'`+`a!cdefg'}`))
 		})
 
 		t.Run("引用符の中に逃がしの記号があって値を読み取れない引数も拒む", func(t *testing.T) {
@@ -281,6 +285,10 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("password=$DB_PASSWORD_FROM_ENV"))
 			assert.False(t, LooksSecret("DB_PASS=${DB_PASSWORD_FROM_ENV}"))
 			assert.False(t, LooksSecret("config--token documentation を直した"))
+			assert.False(t, LooksSecret("item2--token documentation"))
+			assert.False(t, LooksSecret("item_--token documentation"))
+			assert.False(t, LooksSecret("item---token documentation"))
+			assert.False(t, LooksSecret("token, documentation を直した"))
 			assert.False(t, LooksSecret("--token abcdefあghijkl"))
 		})
 
@@ -298,6 +306,8 @@ func TestLooksSecret(t *testing.T) {
 
 			assert.False(t, LooksSecret("テストが passing になった"))
 			assert.False(t, LooksSecret("cwd=/work/src/app で実行した"))
+			assert.False(t, LooksSecret("bypass=authentication"))
+			assert.False(t, LooksSecret("tmpwd=/work/src/app"))
 			assert.False(t, LooksSecret(`{"cwd": "/work/src/app"}`))
 		})
 	})
@@ -530,11 +540,38 @@ func Test_keyValue(t *testing.T) {
 
 			pattern := regexp.MustCompile("^" + keyValue(3) + "$")
 
-			assert.True(t, pattern.MatchString("a!b"))
-			assert.True(t, pattern.MatchString("a!bc"))
-			assert.False(t, pattern.MatchString("a!"))
-			assert.False(t, pattern.MatchString("$ab"))
+			assert.True(t, pattern.MatchString("9Ab"))
+			assert.True(t, pattern.MatchString("Ab9!"))
+			assert.False(t, pattern.MatchString("9A"))
 			assert.False(t, pattern.MatchString("a b"))
+			assert.False(t, pattern.MatchString("$Ab"))
+			assert.False(t, pattern.MatchString(`"$Ab`))
+			assert.False(t, pattern.MatchString("'$Ab"))
+		})
+
+		t.Run("先頭の記号を値に数える", func(t *testing.T) {
+			t.Parallel()
+
+			pattern := regexp.MustCompile(keyValue(2))
+			plain := "!a #a %a &a (a )a *a +a ,a -a .a /a :a ;a <a =a >a ?a @a [a \\a ]a ^a _a {a |a }a ~a"
+			double := "\"!a \"#a \"%a \"&a \"'a \"(a \")a \"*a \"+a \",a \"-a \".a \"/a \":a \";a \"<a \"=a \">a \"?a \"@a " +
+				"\"[a \"\\a \"]a \"^a \"_a \"`a \"{a \"|a \"}a \"~a"
+			single := "'!a '\"a '#a '%a '&a '(a ')a '*a '+a ',a '-a '.a '/a ':a ';a '<a '=a '>a '?a '@a " +
+				"'[a '\\a ']a '^a '_a '`a '{a '|a '}a '~a"
+
+			assert.Equal(t, strings.Fields(plain), pattern.FindAllString(plain, -1))
+			assert.Equal(t, strings.Fields(double), pattern.FindAllString(double, -1))
+			assert.Equal(t, strings.Fields(single), pattern.FindAllString(single, -1))
+		})
+
+		t.Run("途中の記号を、囲みの引用符を除いて値に数える", func(t *testing.T) {
+			t.Parallel()
+
+			pattern := regexp.MustCompile(keyValue(2))
+
+			assert.Equal(t, "a!#$%&()*+,-./:;<=>?@[\\]^_{|}~", pattern.FindString("a!#$%&()*+,-./:;<=>?@[\\]^_{|}~`"))
+			assert.Equal(t, "\"a!#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", pattern.FindString("\"a!#$%&'()*+,-./:;<=>?@[\\]^_`{|}~\""))
+			assert.Equal(t, "'a!\"#$%&()*+,-./:;<=>?@[\\]^_`{|}~", pattern.FindString("'a!\"#$%&()*+,-./:;<=>?@[\\]^_`{|}~'"))
 		})
 	})
 }

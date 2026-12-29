@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	assigned   = `["']?[` + spaces + `]*[:=][` + spaces + `]*["']?`
+	assigned   = `["']?[` + spaces + `]*[:=][` + spaces + `]*`
 	credential = `[^` + spaces + `:@/]+`
 	// maxArgument は、引用符の無い 1 つの引数として読むバイト数です。
 	maxArgument = 1024
@@ -33,7 +33,7 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://` + credential + `:` + credential + `@`),
 	regexp.MustCompile(keyName + assigned + keyValue(minKey)),
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?` + keyValue(minKey)),
+	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+` + keyValue(minKey)),
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
 		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
 	regexp.MustCompile(`(?:^|["'` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
@@ -48,9 +48,11 @@ var (
 	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
 )
 
-// keyValue は、鍵とみなす、atLeast 文字以上の値の形を返します。
+// keyValue は、鍵とみなす、atLeast 文字以上の値の形を返します。引用符で囲んだ値は、始まりの引用符も含みます。
 func keyValue(atLeast int) string {
-	return "[!#%&(-_a-~][!#-&(-_a-~]{" + strconv.Itoa(atLeast-1) + ",}"
+	rest := "{" + strconv.Itoa(atLeast-1) + ",}"
+
+	return `(?:"[!#%-~][!#-~]` + rest + `|'[!"#%&(-~][!-&(-~]` + rest + "|[!#%&(-_a-~][!#-&(-_a-~]" + rest + ")"
 }
 
 // LooksSecret は、秘密情報らしき形を含むかどうかを返します。
