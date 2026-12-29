@@ -82,7 +82,7 @@ func TestMapByUsers(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取得のエラーをそのまま返す", func(t *testing.T) {
+		t.Run("取得のエラーを伝播する", func(t *testing.T) {
 			t.Parallel()
 
 			expected := testkit.ExpectedDBError()

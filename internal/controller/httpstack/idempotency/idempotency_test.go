@@ -89,16 +89,16 @@ func TestStrictMiddleware(t *testing.T) {
 
 		t.Run("捕捉した next と operationID を handle へ渡す", func(t *testing.T) {
 			t.Parallel()
-			called := false
-			next := strictHandlerFunc(func(*echo.Context, any) (any, error) {
-				called = true
+			var handlerCtx context.Context
+			next := strictHandlerFunc(func(ec *echo.Context, _ any) (any, error) {
+				handlerCtx = ec.Request().Context()
 				return sentinel, nil
 			})
 			ec := newEcho(t, "key-mw", true, testSubject)
 
 			res, err := StrictMiddleware[strictHandlerFunc]()(next, testOperationID)(ec, spyRequest{Name: "alice"})
 			require.NoError(t, err)
-			assert.True(t, called)
+			require.NotNil(t, handlerCtx)
 			assert.Equal(t, sentinel, res)
 
 			// operationID は ctx に stash された Request 経由でしか観測できないため、Run に渡して
@@ -120,7 +120,7 @@ func TestStrictMiddleware(t *testing.T) {
 			)
 
 			deps := idempotencyuc.Deps{Txm: txm, Store: store, Clock: clk, Metrics: metrics}
-			_, _, runErr := idempotencyuc.Run(ec.Request().Context(), deps, 201,
+			_, _, runErr := idempotencyuc.Run(handlerCtx, deps, 201,
 				func(context.Context) (string, error) { return "ok", nil })
 			require.NoError(t, runErr)
 
