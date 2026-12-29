@@ -134,6 +134,22 @@ func TestNew(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidEndpoint)
 		})
 
+		t.Run("http なのに送信先の URL が http(s) でなければ起動エラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			mock := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Outbox.Publisher = KindHTTP
+				in.Endpoint.Outbox = "ftp://example.com/ingest"
+			})
+			cfg := config.NewOutboxConfig(mock)
+			epCfg := config.NewEndpointConfig(mock)
+
+			got, err := newTestPublisher(t, cfg, epCfg)
+
+			require.ErrorIs(t, err, ErrInvalidEndpoint)
+			assert.Nil(t, got)
+		})
+
 		// sample-api:begin
 		t.Run("sqs なのに queue URL が未設定なら起動エラーにする", func(t *testing.T) {
 			t.Parallel()
