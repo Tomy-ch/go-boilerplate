@@ -21,8 +21,10 @@ func JoinLateral(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias(
 // Name は、Gen の句の検査に渡る名前を返します。Gen は FROM を断ります。
 func (lateral) Name() string { return "JOIN LATERAL" }
 
-// MergeClause は、何もしません。句を足すのは ModifyStatement です。
-func (lateral) MergeClause(*clause.Clause) {}
+// MergeClause は、何もしません。
+func (lateral) MergeClause(*clause.Clause) {
+	// 句を足すのは ModifyStatement。
+}
 
 // ModifyStatement は、前からある結合を残して、結合を 1 つ足します。
 func (l lateral) ModifyStatement(s *gorm.Statement) {

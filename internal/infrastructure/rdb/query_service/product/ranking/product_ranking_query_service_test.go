@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/product/ranking/query"
@@ -104,22 +105,20 @@ func insertPurchase(
 // insertDetail は、購入明細を数量指定で挿入します。
 func insertDetail(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, purchaseID, productID uuid.UUID, quantity int32) {
 	t.Helper()
-	insertDetailPriced(ctx, t, db, id, purchaseID, productID, quantity, "10")
+	purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+		ID: id, PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, "10"),
+	})
 }
 
 // insertDetailPriced は、単価を指定して明細を投入します。金額軸の集計はサブセントの桁で結果が変わるため、
 // 数量軸のテストが使う固定単価とは別に単価を差し替えられる形が要ります。
 func insertDetailPriced(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
-	id, purchaseID, productID uuid.UUID, quantity int32, unitPrice string,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID, productID uuid.UUID, quantity int32, unitPrice string,
 ) {
 	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "test.create_purchase_detail")).
-		Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
-		Create(&model.PurchaseDetail{
-			ID: id, PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, unitPrice),
-		}))
+	purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+		PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, unitPrice),
+	})
 }
 
 // mustWindow は、境界の指定から検証済みの集計対象期間を組み立てます。
@@ -520,8 +519,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				pur := mustParse(t, "ab100000-0000-4000-8000-0000000000f1")
 				insertPurchase(ctx, t, testDB, pur, now, nil)
 				// 数量は安い商品が多いが、金額では高い商品が上位に来る（軸が違えば順位が変わる）。
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab100000-0000-4000-8000-0000000000d1"), pur, cheapMany, 50, "1.005")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab100000-0000-4000-8000-0000000000d2"), pur, pricyFew, 2, "100.5")
+				insertDetailPriced(ctx, t, testDB, pur, cheapMany, 50, "1.005")
+				insertDetailPriced(ctx, t, testDB, pur, pricyFew, 2, "100.5")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
@@ -550,8 +549,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				dead := mustParse(t, "ab200000-0000-4000-8000-0000000000f2")
 				insertPurchase(ctx, t, testDB, live, now, nil)
 				insertPurchase(ctx, t, testDB, dead, now, &canceledAt)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab200000-0000-4000-8000-0000000000d1"), live, product, 2, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab200000-0000-4000-8000-0000000000d2"), dead, product, 90, "10")
+				insertDetailPriced(ctx, t, testDB, live, product, 2, "10")
+				insertDetailPriced(ctx, t, testDB, dead, product, 90, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
@@ -574,8 +573,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				outside := mustParse(t, "ab300000-0000-4000-8000-0000000000f2")
 				insertPurchase(ctx, t, testDB, inside, boundary, nil)
 				insertPurchase(ctx, t, testDB, outside, boundary.Add(-time.Second), nil)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab300000-0000-4000-8000-0000000000d1"), inside, product, 3, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab300000-0000-4000-8000-0000000000d2"), outside, product, 70, "10")
+				insertDetailPriced(ctx, t, testDB, inside, product, 3, "10")
+				insertDetailPriced(ctx, t, testDB, outside, product, 70, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{
 					Window: mustWindow(t, timewindow.Bounds{After: &boundary}),
@@ -600,8 +599,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 
 				pur := mustParse(t, "ab400000-0000-4000-8000-0000000000f1")
 				insertPurchase(ctx, t, testDB, pur, now, nil)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab400000-0000-4000-8000-0000000000d1"), pur, published, 1, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab400000-0000-4000-8000-0000000000d2"), pur, unpublished, 99, "10")
+				insertDetailPriced(ctx, t, testDB, pur, published, 1, "10")
+				insertDetailPriced(ctx, t, testDB, pur, unpublished, 99, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
@@ -623,8 +622,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				onBoundary := mustParse(t, "ab500000-0000-4000-8000-0000000000f2")
 				insertPurchase(ctx, t, testDB, inside, boundary.Add(-time.Second), nil)
 				insertPurchase(ctx, t, testDB, onBoundary, boundary, nil)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab500000-0000-4000-8000-0000000000d1"), inside, product, 2, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab500000-0000-4000-8000-0000000000d2"), onBoundary, product, 90, "10")
+				insertDetailPriced(ctx, t, testDB, inside, product, 2, "10")
+				insertDetailPriced(ctx, t, testDB, onBoundary, product, 90, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{
 					Window: mustWindow(t, timewindow.Bounds{Before: &boundary}),
@@ -654,9 +653,9 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				insertPurchase(ctx, t, testDB, beforeRange, after.Add(-time.Second), nil)
 				insertPurchase(ctx, t, testDB, inRange, after, nil)
 				insertPurchase(ctx, t, testDB, afterRange, before, nil)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab600000-0000-4000-8000-0000000000d1"), beforeRange, product, 70, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab600000-0000-4000-8000-0000000000d2"), inRange, product, 4, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab600000-0000-4000-8000-0000000000d3"), afterRange, product, 80, "10")
+				insertDetailPriced(ctx, t, testDB, beforeRange, product, 70, "10")
+				insertDetailPriced(ctx, t, testDB, inRange, product, 4, "10")
+				insertDetailPriced(ctx, t, testDB, afterRange, product, 80, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{
 					Window: mustWindow(t, timewindow.Bounds{After: &after, Before: &before}),
@@ -682,8 +681,8 @@ func Test_service_ListAmountRanking(t *testing.T) {
 				pur := mustParse(t, "ab700000-0000-4000-8000-0000000000f1")
 				insertPurchase(ctx, t, testDB, pur, now, nil)
 				// 単価と数量の組は違うが積は等しい。金額が同じときの並びだけを見る。
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab700000-0000-4000-8000-0000000000d1"), pur, lowerID, 4, "5")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab700000-0000-4000-8000-0000000000d2"), pur, higherID, 2, "10")
+				insertDetailPriced(ctx, t, testDB, pur, lowerID, 4, "5")
+				insertDetailPriced(ctx, t, testDB, pur, higherID, 2, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
@@ -709,9 +708,9 @@ func Test_service_ListAmountRanking(t *testing.T) {
 
 				pur := mustParse(t, "ab800000-0000-4000-8000-0000000000f1")
 				insertPurchase(ctx, t, testDB, pur, now, nil)
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab800000-0000-4000-8000-0000000000d1"), pur, top, 9, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab800000-0000-4000-8000-0000000000d2"), pur, mid, 5, "10")
-				insertDetailPriced(ctx, t, testDB, mustParse(t, "ab800000-0000-4000-8000-0000000000d3"), pur, low, 1, "10")
+				insertDetailPriced(ctx, t, testDB, pur, top, 9, "10")
+				insertDetailPriced(ctx, t, testDB, pur, mid, 5, "10")
+				insertDetailPriced(ctx, t, testDB, pur, low, 1, "10")
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 2})
 				require.NoError(t, err)
