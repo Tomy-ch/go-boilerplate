@@ -201,8 +201,8 @@ func (u *usecase) ListApplicableToMyCart(ctx context.Context, authn *auth.Authn)
 // カートを持たない場合と期限切れの場合は、いずれも空を返します。
 //
 // Repository は期限切れのカートも返し、期限の判定は Cart.IsExpired が持ちます
-// （internal/domain/cart/cart_repository.go）。期限切れのカートは購入へ進めないため、
-// カート表示（internal/usecase/cart）と同じく「表示するカートが無い」に畳みます。
+// （internal/domain/cart/cart_repository.go）。期限切れのカートは、カート表示（internal/usecase/cart）と
+// 同じく「表示するカートが無い」に畳みます。
 func (u *usecase) buildLines(
 	ctx context.Context, userID uuid.UUID, now time.Time,
 ) ([]coupon.Line, error) {
