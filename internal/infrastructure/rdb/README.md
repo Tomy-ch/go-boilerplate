@@ -224,7 +224,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   write nor omit `column`, so it cannot be a column with a default. Use no other clause and no method but `Omit`. If the `NOT NULL`
   constraint must catch a missing row, `column` has one: no row gives `NULL`.
 - To insert a number of rows without a limit in one statement, pass `daoexpr.InsertByColumn()` to `Clauses` and all the rows to one
-  `Create`. Without it, a statement takes one parameter for each value and fails above 65,535. Use no other clause.
+  `Create`. Without it, a statement takes one parameter for each value and fails above 65,535. Use no other clause and no method but `Omit`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
