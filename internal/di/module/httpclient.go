@@ -43,7 +43,7 @@ func httpClientModule() fx.Option {
 }
 
 // provideHTTPClientProfiles は、各 Downstream の Profile コンストラクタを httpclient_profiles
-// グループへ登録します（producer 側）。各コンストラクタへの fx.Annotate 重複を排するヘルパーです。
+// グループへ登録します（producer 側）。
 func provideHTTPClientProfiles(constructors ...any) fx.Option {
 	return provideGroup("httpclient_profiles", constructors...)
 }

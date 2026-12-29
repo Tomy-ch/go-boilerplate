@@ -32,8 +32,7 @@ type withdrawalArchiveQueue struct {
 	cfg sqs.Config
 }
 
-// withdrawalArchiveRegistration は、退会証跡 worker を [WorkerModule] へ登録するための結線をまとめて返します。
-// RealtimeRevocationModule は、退会の usecase が購読の権利を失効させるために要ります。
+// withdrawalArchiveRegistration が RealtimeRevocationModule を含むのは、退会の usecase が購読の権利を失効させるためです。
 func withdrawalArchiveRegistration() fx.Option {
 	return fx.Options(
 		fx.Provide(provideWithdrawalArchiveQueue),

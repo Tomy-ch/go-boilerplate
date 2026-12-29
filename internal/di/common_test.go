@@ -57,8 +57,12 @@ func Test_commonOptions(t *testing.T) {
 				worker *workerengine.Engine
 			)
 
-			require.Error(t, fx.ValidateApp(append(commonOptions(config.Config{}), fx.Populate(&runner), fx.NopLogger)...))
-			require.Error(t, fx.ValidateApp(append(commonOptions(config.Config{}), fx.Populate(&worker), fx.NopLogger)...))
+			require.ErrorContains(t,
+				fx.ValidateApp(append(commonOptions(config.Config{}), fx.Populate(&runner), fx.NopLogger)...),
+				"missing type: job.Runner")
+			require.ErrorContains(t,
+				fx.ValidateApp(append(commonOptions(config.Config{}), fx.Populate(&worker), fx.NopLogger)...),
+				"missing type: *worker.Engine")
 		})
 	})
 }

@@ -154,13 +154,19 @@ shutdown / drain の上限になることはありません。`RunOutboxReplay` 
 ### Job または Worker のプロファイルを外す
 
 コマンドから始めて、プロファイルの内側へたどります。グラフのほかの部分は、どちらのプロファイルにも依存しません。
+`cmd/job_worker_test.go` と、`scripts/app/entrypoint-boot-check` およびそのワークフローは、両方のコマンドを
+起動するので、合わせて直してください。
 
 |プロファイル|始める所|次に外す物|ほかも使うので残す物|
 |---|---|---|---|
-|Job|`cmd/commands.go` の `newJobCommand`、`cmd/job.go`|`internal/di/job.go`、`internal/di/job/`、`module/job.go`、`provideJobs` で自分のジョブを登録する `module/realtimecleanup.go`|`common.go`（Worker と Outbox Relay）|
-|Worker|`cmd/commands.go` の `newWorkerCommand`、`cmd/worker.go`|`internal/di/worker.go`、`internal/di/worker/`、`module/worker.go`、`module/` にある各 worker の登録のファイル|`common.go`（Job と Outbox Relay）、`internal/infrastructure/queue/sqs`（outbox の publisher）|
+|Job|`cmd/commands.go` の `newJobCommand`、`cmd/job.go`|`internal/cli/job/`、`internal/di/job.go`、`internal/di/job/`、`module/job.go`、`provideJobs` で自分のジョブを登録する `module/realtimecleanup.go`|`common.go`（Worker と Outbox Relay）|
+|Worker|`cmd/commands.go` の `newWorkerCommand`、`cmd/worker.go`|`internal/cli/worker/`、`internal/di/worker.go`、`internal/di/worker/`、`module/worker.go`、`module/` にある各 worker の登録のファイル|`common.go`（Job と Outbox Relay）、`internal/infrastructure/queue/sqs`（outbox の publisher）|
 
-Job のプロファイルを外すと、ジョブとして動く、冪等性と outbox のテーブルの掃除も止まります。別の動かし方を用意してください。
+プロファイルを外すと、そこで動く処理も止まります。まだ要る処理には、別の動かし方を用意してください。
+
+- **Job** — 冪等性と outbox のテーブルの掃除。Realtime の runtime を使う間は、異常終了した instance が残した物
+  （キュー、購読、lease）の掃除も含みます。
+- **Worker** — 登録した worker が、消費したイベントに対して行う処理のすべて。
 
 ## 3. 環境ごとの依存関係切り替え
 

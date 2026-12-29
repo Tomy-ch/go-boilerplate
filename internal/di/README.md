@@ -151,14 +151,19 @@ within a grace of the same length.
 ### Dropping the Job or Worker profile
 
 Start from the command and follow the profile inward. Nothing else in the graph depends on either profile.
+`cmd/job_worker_test.go`, `scripts/app/entrypoint-boot-check` and its workflow start both commands, so
+update them too.
 
 |Profile|Start|Then|Stays, because others use it|
 |---|---|---|---|
-|Job|`newJobCommand` in `cmd/commands.go`, `cmd/job.go`|`internal/di/job.go`, `internal/di/job/`, `module/job.go`, and `module/realtimecleanup.go`, which registers its job through `provideJobs`|`common.go` (Worker and Outbox Relay)|
-|Worker|`newWorkerCommand` in `cmd/commands.go`, `cmd/worker.go`|`internal/di/worker.go`, `internal/di/worker/`, `module/worker.go`, and each worker's registration file in `module/`|`common.go` (Job and Outbox Relay), `internal/infrastructure/queue/sqs` (the outbox publisher)|
+|Job|`newJobCommand` in `cmd/commands.go`, `cmd/job.go`|`internal/cli/job/`, `internal/di/job.go`, `internal/di/job/`, `module/job.go`, and `module/realtimecleanup.go`, which registers its job through `provideJobs`|`common.go` (Worker and Outbox Relay)|
+|Worker|`newWorkerCommand` in `cmd/commands.go`, `cmd/worker.go`|`internal/cli/worker/`, `internal/di/worker.go`, `internal/di/worker/`, `module/worker.go`, and each worker's registration file in `module/`|`common.go` (Job and Outbox Relay), `internal/infrastructure/queue/sqs` (the outbox publisher)|
 
-Dropping the Job profile also stops the garbage collection of the idempotency and outbox tables, which
-runs as jobs. Provide another way to run it.
+What a profile runs stops with it, so provide another way to run what you still need:
+
+- **Job** — the garbage collection of the idempotency and outbox tables, and, while the Realtime runtime is
+  in use, the cleanup of what a crashed instance leaves behind (its queue, subscription and lease).
+- **Worker** — everything the registered workers do with the events they consume.
 
 ## 3. Environment-Based Dependency Switching
 
