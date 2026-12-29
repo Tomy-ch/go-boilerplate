@@ -23,7 +23,7 @@ func TestModule(t *testing.T) {
 	)
 
 	require.NoError(t, app.Start(context.Background()))
-	defer func() { _ = app.Stop(context.Background()) }()
+	t.Cleanup(func() { _ = app.Stop(context.Background()) })
 
 	require.NotNil(t, sd)
 	require.NoError(t, sd.Shutdown())

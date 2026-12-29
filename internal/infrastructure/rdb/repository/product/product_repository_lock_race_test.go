@@ -59,8 +59,6 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 		system.NewSleeper(),
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	targetUUID := mustParse(t, "cccccccc-0000-4000-8003-000000000001")
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
@@ -72,6 +70,9 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 			Where(q.Product.ID.Eq(targetUUID)).Delete()
 		require.NoError(t, cleanupErr)
 	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
 		ID: targetUUID, Name: probeKeyword + "-FINDS-RACE", Price: decimal.FromInt(1999), Quantity: 10, PublishedAt: &published,
 	})
@@ -143,8 +144,6 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 		system.NewSleeper(),
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	targetUUID := mustParse(t, "cccccccc-0000-4000-8004-000000000001")
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
@@ -156,6 +155,9 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 			Where(q.Product.ID.Eq(targetUUID)).Delete()
 		require.NoError(t, cleanupErr)
 	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
 		ID: targetUUID, Name: probeKeyword + "-LOCKS-RACE", Price: decimal.FromInt(1999), Quantity: 10, PublishedAt: &published,
 	})
@@ -228,8 +230,6 @@ func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
 		system.NewSleeper(),
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	lockedID := mustParse(t, "cccccccc-0000-4000-8007-000000000001")
 	otherID := mustParse(t, "cccccccc-0000-4000-8007-000000000002")
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -242,6 +242,9 @@ func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
 			Where(q.Product.ID.In(lockedID, otherID)).Delete()
 		require.NoError(t, cleanupErr)
 	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	for _, id := range []uuid.UUID{lockedID, otherID} {
 		productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
 			ID: id, Name: probeKeyword + "-LOCKS-OTHER", Price: decimal.FromInt(1999), Quantity: 10, PublishedAt: &published,
@@ -283,8 +286,6 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		system.NewSleeper(),
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	targetUUID := mustParse(t, "cccccccc-0000-4000-8005-000000000001")
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 	discontinuedAt := published.Add(time.Hour)
@@ -297,6 +298,9 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 			Where(q.Product.ID.Eq(targetUUID)).Delete()
 		require.NoError(t, cleanupErr)
 	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
 		ID: targetUUID, Name: probeKeyword + "-DISCONTINUE-RACE", Price: decimal.FromInt(1999), Quantity: 10, PublishedAt: &published,
 	})

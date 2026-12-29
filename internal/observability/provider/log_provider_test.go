@@ -59,7 +59,7 @@ func (verboseError) Error() string { return "要約" }
 func (verboseError) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, "要約\n詳細") }
 
 func logTime() time.Time {
-	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
+	return time.Date(2026, time.January, 2, 3, 4, 5, 678900000, time.FixedZone("JST", 9*60*60))
 }
 
 // sourcePosition は、これを呼び出した位置を、記録の位置の属性と同じキーと表記で返します。

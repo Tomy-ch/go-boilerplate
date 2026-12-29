@@ -184,8 +184,8 @@ func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 
 	testkit.HoldSuiteSerialization(t, testDB)
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	id := createRaceUser(ctx, t, testDB, repo, "race-withdrawal-user", "race.target@example.com")
+	t.Cleanup(cancel)
 
 	var purchaser *user.User
 	withdrawalErr, purchaseErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,

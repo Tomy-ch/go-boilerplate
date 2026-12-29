@@ -292,8 +292,8 @@ func Test_dbDriver_Query(t *testing.T) {
 		t.Run("実行に失敗した場合はPostgreSQLのエラーを正規化せずそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			//nolint:sqlclosecheck // 失敗時は rows が nil で返るため close 対象が存在しない
-			_, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
+			rows, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
+			t.Cleanup(rows.Close)
 
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, err, &pgErr)

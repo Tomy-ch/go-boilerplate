@@ -139,7 +139,7 @@ func TestTime(t *testing.T) {
 		t.Run("時刻をナノ秒までのRFC3339の文字列で書く", func(t *testing.T) {
 			t.Parallel()
 
-			v := time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.UTC)
+			v := time.Date(2026, time.January, 2, 3, 4, 5, 678900000, time.UTC)
 
 			assert.Equal(t, zap.String(testKey, "2026-01-02T03:04:05.6789Z"), writtenField(t, Time(testKey, v)))
 		})
