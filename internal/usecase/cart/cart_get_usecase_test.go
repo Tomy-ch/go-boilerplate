@@ -83,7 +83,7 @@ func Test_usecase_GetCart(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("再評価した明細と購入可能分の小計を返す", func(t *testing.T) {
+		t.Run("再評価した明細と、値上がりした明細を含む小計を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -106,8 +106,7 @@ func Test_usecase_GetCart(t *testing.T) {
 
 			require.Len(t, actual.Items, 1)
 			assert.Equal(t, []ItemIssue{ItemIssuePriceIncreased}, actual.Items[0].Issues)
-			// 値上がりした明細は購入可能ではないため小計に入らない。
-			assert.Zero(t, actual.SubtotalAmount)
+			assert.Equal(t, int64(2500), actual.SubtotalAmount)
 			require.NotNil(t, actual.ExpiresAt)
 			assert.Equal(t, now.Add(cartTTL), *actual.ExpiresAt)
 			// GET はカートを作らないため、セッショントークンを新規発行することがない。
