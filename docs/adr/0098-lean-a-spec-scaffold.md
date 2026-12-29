@@ -81,7 +81,7 @@ which serves as the safety net when a naming-convention template is violated.
   derived. Naming mismatches require manual resolution before scaffold can proceed.
 - `arch-check` audits the layer rules and the DAO checker limits the forms of a query, but neither
   shows that a query returns what the domain interface promises. Tests on a real database have to.
-- A method the scaffold cannot derive becomes a TODO stub rather than an early error. The endpoint
+- A method `scaffold-infra-db` cannot derive becomes a TODO stub rather than an early error. The endpoint
   is not finished until its query is written.
 - The lean-A constitution requires the OpenAPI YAML, the SQL migrations and the code generated
   from them to exist before scaffold runs.
