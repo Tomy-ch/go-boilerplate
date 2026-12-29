@@ -1,4 +1,4 @@
-// Package audit は、SQL の実行の記録を、手で固定した期待値と照合します。
+// Package sqlaudit は、SQL の実行の記録を、手で固定した期待値と照合します。
 package sqlaudit
 
 // イベントの種類です。

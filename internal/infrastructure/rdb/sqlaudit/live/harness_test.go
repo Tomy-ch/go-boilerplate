@@ -189,9 +189,11 @@ func (e *liveEnv) insertOutboxInTx(ctx context.Context, aggregateID string) erro
 	if err != nil {
 		return err
 	}
-	_, err = sqlTx.ExecContext(ctx,
+	_, err = sqlTx.ExecContext(
+		ctx,
 		`INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload, delivery_channel) VALUES ('sqlaudit', $1, 'sqlaudit.v1', '{}', 'http')`,
-		aggregateID)
+		aggregateID,
+	)
 	return err
 }
 
