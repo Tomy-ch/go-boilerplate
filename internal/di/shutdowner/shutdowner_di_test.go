@@ -12,8 +12,6 @@ import (
 func TestModule(t *testing.T) {
 	t.Parallel()
 
-	// Module() が提供する Shutdowner が実 fx.Shutdowner に結線されており、
-	// Shutdown() がアプリへ伝播して app.Wait() にシャットダウンシグナルが届くことを検証する。
 	var sd Shutdowner
 
 	app := fx.New(
@@ -23,14 +21,13 @@ func TestModule(t *testing.T) {
 	)
 
 	require.NoError(t, app.Start(context.Background()))
-	t.Cleanup(func() { _ = app.Stop(context.Background()) })
+	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
 
 	require.NotNil(t, sd)
 	require.NoError(t, sd.Shutdown())
 
 	select {
 	case <-app.Wait():
-		// Shutdown 要求がアプリへ伝播した
 	case <-time.After(2 * time.Second):
 		t.Fatal("Shutdown が app.Wait() に伝播しなかった")
 	}

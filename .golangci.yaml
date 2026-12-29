@@ -167,7 +167,7 @@ linters:
     ineffassign:
       check-escaping-errors: true # 外へ逃げる err への無駄な代入も検出します
     paralleltest:
-      check-cleanup: true # 並列の試験で、子より先に片付ける defer を検出します
+      check-cleanup: true # t.Parallel を呼ぶ試験の直下の defer を検出します。並列の子より先に片付けるためです
     usetesting:
       context-todo: true # 試験の中の context.TODO を検出します
       # context-background: true # 追加しない: t.Cleanup の中でも t.Context() を勧め、取り消し済みの context で片付けさせます

@@ -293,7 +293,7 @@ func Test_dbDriver_Query(t *testing.T) {
 			t.Parallel()
 
 			rows, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
-			t.Cleanup(rows.Close)
+			defer rows.Close()
 
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, err, &pgErr)
