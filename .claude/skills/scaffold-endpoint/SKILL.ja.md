@@ -183,7 +183,7 @@ layer ごとにユーザー確認を挟むので、判断を要する箇所で h
 前提:
 
 - `make dev-up` で起動中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
-- この checkout の 2 つのデータベースに、この変更の migration **と seed** が入っている。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したら、アプリを起動する前（`scaffold-controller` の起動確認も含む）に `make db-init` を実行する（`db-*-migrate-up` だけでは seed が入らない）。2 つのデータベースを作り直すので、入っていたデータは消える。
+- この checkout の 2 つのデータベースに、この変更の migration **と seed** が入っている。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、アプリを起動する前（`scaffold-controller` の起動確認も含む）に `make db-init` を実行する（`db-*-migrate-up` だけでは seed が入らない）。2 つのデータベースを作り直すので、入っていたデータは消える。
 
 手順:
 

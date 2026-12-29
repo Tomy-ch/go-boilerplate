@@ -189,7 +189,7 @@ After all 4 child skills succeed, run the **runtime verification (curl + o11y)**
 Preconditions:
 
 - `make dev-up` is running and the `api_server` log reached `[Fx] RUNNING` (the DI boot check from `scaffold-controller`).
-- Both databases of this checkout carry this change's migrations **and the seed**. `make slot-acquire` leaves them so for the migrations that existed when it ran. After adding a migration later, run `make db-init` before the app starts, the boot check in `scaffold-controller` included (a bare `db-*-migrate-up` leaves out the seed). It rebuilds both databases, and the data they held is lost.
+- Both databases of this checkout carry this change's migrations **and the seed**. `make slot-acquire` leaves them so for the migrations that existed when it ran. After adding a migration later, or in the main checkout, run `make db-init` before the app starts, the boot check in `scaffold-controller` included (a bare `db-*-migrate-up` leaves out the seed). It rebuilds both databases, and the data they held is lost.
 
 Steps:
 
