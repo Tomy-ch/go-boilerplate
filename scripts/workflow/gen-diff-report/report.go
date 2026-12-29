@@ -12,7 +12,9 @@ const (
 	causeSource
 	causeGenerator
 	causeArtifact
+)
 
+const (
 	// 閉じるフェンスまで投稿の上限に収まる長さ。.github/workflows/README.md の PR comment fencing を参照。
 	listLimit = 40000
 	minFence  = 3

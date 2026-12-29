@@ -21,9 +21,9 @@ var errWrite = xerrors.New("write failed")
 
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
-
 type repository struct{ dir string }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (r repository) Output(ctx context.Context, _ string, extra []string, name string, args []string) ([]byte, error) {
 	env := append([]string{

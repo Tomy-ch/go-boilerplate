@@ -26,9 +26,9 @@ var errWrite = xerrors.New("write failed")
 
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
-
 type isolatedGit struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (isolatedGit) Output(ctx context.Context, dir string, _ []string, name string, args []string) ([]byte, error) {
 	env := []string{
