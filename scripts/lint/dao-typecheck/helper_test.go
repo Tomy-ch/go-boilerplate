@@ -185,7 +185,6 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	return c, out
 }
 
-// importedCatalog は、pkg が import した見本の DAO の表と列を読みます。
 func importedCatalog(t *testing.T, pkg *types.Package) *catalog {
 	t.Helper()
 	for _, p := range pkg.Imports() {

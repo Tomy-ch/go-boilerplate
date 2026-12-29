@@ -37,9 +37,6 @@ type listed struct {
 	CgoFiles     []string          `json:"cgoFiles"`
 	TestGoFiles  []string          `json:"testGoFiles"`
 	XTestGoFiles []string          `json:"xTestGoFiles"`
-	Imports      []string          `json:"imports"`
-	TestImports  []string          `json:"testImports"`
-	XTestImports []string          `json:"xTestImports"`
 	ImportMap    map[string]string `json:"importMap"`
 	Deps         []string          `json:"deps"`
 	ForTest      string            `json:"forTest"`

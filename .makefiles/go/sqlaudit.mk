@@ -6,7 +6,7 @@ SQLAUDIT_RAW_DIR ?= tmp/sqlaudit/raw
 SQLAUDIT_RECORDS_DIR ?= tmp/sqlaudit/records
 # 検査用の文字列。漏れを探すための目印で、秘密ではない。
 SQLAUDIT_CANARY := sqlaudit-canary
-# audit/live/secret_test.go の auditCanaryNumber と同じ値。
+# sqlaudit/live/secret_test.go の auditCanaryNumber と同じ値。
 SQLAUDIT_CANARY_NUMBER := 1831000719
 SQLAUDIT_VERIFIED ?= tmp/sqlaudit/verified.json
 SQLAUDIT_EXPECTATIONS := internal/infrastructure/rdb/sqlaudit/testdata/audit_expectations.json

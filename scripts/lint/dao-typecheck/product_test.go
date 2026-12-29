@@ -63,8 +63,8 @@ func productOptions(t *testing.T) options {
 	}}
 }
 
-// sampleViolations は、見本の name を製品のファイルとして調べ、違反を返します。見本の表には、既定値のある列が無いものとします。
-func sampleViolations(t *testing.T, name string) []violation {
+// checkSample は、見本の表に、既定値のある列が無いものとして調べます。
+func checkSample(t *testing.T, name string) *checker {
 	t.Helper()
 	u := fixtureUnits(t, name)[0]
 	columns := schema{}
@@ -76,8 +76,7 @@ func sampleViolations(t *testing.T, name string) []violation {
 	}
 	c, err := checkUnit(u, rdbPath, []string{queryPath, rdbPath + appQuery}, columns)
 	require.NoError(t, err)
-	require.NotZero(t, c.operations)
-	return c.violations
+	return c
 }
 
 // productChecker は、source を製品のファイルとして調べた checker と、source の前に置いた行の数を返します。
@@ -168,17 +167,21 @@ func Test_checkProduct(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("見本の違反だけを、パッケージからの場所で返す", func(t *testing.T) {
+		t.Run("外部のテストも含めて、見本の違反だけを、パッケージからの場所で返す", func(t *testing.T) {
 			t.Parallel()
 			got, err := checkProduct(fixtureList(t), productOptions(t))
 			require.NoError(t, err)
 			assert.False(t, got.Passed)
-			for i := range got.Violations {
-				name, ok := strings.CutPrefix(got.Violations[i].File, fixtureRoot+"product/bad/")
-				require.True(t, ok, got.Violations[i])
-				got.Violations[i].File = name
+			files := map[string][]violation{}
+			for _, v := range got.Violations {
+				name, ok := strings.CutPrefix(v.File, fixtureRoot+"product/bad/")
+				require.True(t, ok, v)
+				v.File = name
+				files[name] = append(files[name], v)
 			}
-			requireWanted(t, "testdata/product/bad/bad.go", got.Violations)
+			require.Len(t, files, 2)
+			requireWanted(t, "testdata/product/bad/bad.go", files["bad.go"])
+			requireWanted(t, "testdata/product/bad/external_test.go", files["external_test.go"])
 		})
 
 		t.Run("操作が無くてもよいと指定すれば合格する", func(t *testing.T) {
@@ -255,7 +258,9 @@ func Test_checkUnit(t *testing.T) {
 
 		t.Run("正しい書き方の見本では、違反が無い", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, sampleViolations(t, "good"))
+			c := checkSample(t, "good")
+			assert.Equal(t, 7, c.operations)
+			assert.Empty(t, c.violations)
 		})
 
 		t.Run("常に真になる条件は、見逃す", misses("_, "+outbox("Where(q.Outbox.ID.IsNotNull()).Delete()")))
@@ -268,7 +273,9 @@ func Test_checkUnit(t *testing.T) {
 
 		t.Run("誤った書き方の見本では、期待した違反だけを返す", func(t *testing.T) {
 			t.Parallel()
-			requireWanted(t, "testdata/bad/bad.go", sampleViolations(t, "bad"))
+			c := checkSample(t, "bad")
+			assert.Equal(t, 12, c.operations)
+			requireWanted(t, "testdata/bad/bad.go", c.violations)
 		})
 
 		t.Run("Update に別の型の値を渡す", produces("_, "+outbox(`Where(q.Outbox.ID.Eq(1)).Update(q.Outbox.Attempts, "x")`), "method"))

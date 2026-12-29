@@ -36,7 +36,6 @@ type (
 		allowEmpty             bool
 	}
 
-	// result は、書き出す結果です。ScopeError があるときは、違反が無くても合格ではありません。
 	result struct {
 		Passed     bool        `json:"passed"`
 		Files      int         `json:"files"`

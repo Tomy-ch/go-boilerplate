@@ -54,7 +54,7 @@ The data-access directories mirror the DML categories under `database/dml/`, one
 exists in SQL and not in Go (or the reverse) is a category nobody decided on.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/` for generated code, `dao/generator/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`sqlc/` and `dao/gen/` for generated code, `dao/generator/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
