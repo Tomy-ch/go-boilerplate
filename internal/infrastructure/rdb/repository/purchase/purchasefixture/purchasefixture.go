@@ -3,7 +3,6 @@ package purchasefixture
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
-	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,8 +20,6 @@ const (
 	seedUserID              = "550e8400-e29b-41d4-a716-446655440000"
 	seedUnprocessedStatusID = "a66c996c-86b2-41d8-9bdd-9b685fb7c47d"
 )
-
-var errOutsideTransaction = xerrors.New("ctx にトランザクションがありません")
 
 type (
 	// Purchase は、作る購入の列の値です。省いた項目の値は InsertPurchase を参照してください。
@@ -120,12 +116,12 @@ func ClearPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver)
 }
 
 func clearPurchases(ctx context.Context, db driver.DatabaseDriver) error {
-	g := driver.Gorm(ctx, db)
-	if _, ok := g.Statement.ConnPool.(*sql.Tx); !ok {
-		return errOutsideTransaction
+	// Savepoint は、トランザクションが無ければ、文を送らずにエラーを返す。
+	if _, err := testkit.Savepoint(ctx, db); err != nil {
+		return err
 	}
 
-	q := query.Use(g)
+	q := query.Use(driver.Gorm(ctx, db))
 	// GORM は条件の無い削除を断るので、全部の行に当たる条件を付ける。
 	if _, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.clear_purchase_details")).
 		Where(q.PurchaseDetail.ID.IsNotNull()).

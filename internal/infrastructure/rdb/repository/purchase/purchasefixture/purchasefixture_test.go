@@ -267,15 +267,22 @@ func TestInsertPurchaseDetail(t *testing.T) {
 	})
 }
 
-func countPurchaseRows(ctx context.Context, t *testing.T, db driver.DatabaseDriver) (purchases, details int64) {
+func countPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int64 {
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, db))
-	purchases, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_purchases")).Count()
+	count, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_purchases")).Count()
 	require.NoError(t, err)
-	details, err = q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_details")).Count()
+	return count
+}
+
+func countDetails(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int64 {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	count, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchasefixture.test_count_details")).Count()
 	require.NoError(t, err)
-	return purchases, details
+	return count
 }
 
 func TestClearPurchases(t *testing.T) {
@@ -298,12 +305,11 @@ func TestClearPurchases(t *testing.T) {
 
 				ClearPurchases(ctx, t, testDB)
 
-				purchases, details := countPurchaseRows(ctx, t, testDB)
-				assert.Zero(t, purchases)
-				assert.Zero(t, details)
-				committed, _ := countPurchaseRows(t.Context(), t, testDB)
-				assert.NotZero(t, committed, "渡したトランザクションの外で行を消している")
+				assert.Zero(t, countPurchases(ctx, t, testDB))
+				assert.Zero(t, countDetails(ctx, t, testDB))
 			})
+			assert.NotZero(t, countPurchases(t.Context(), t, testDB), "渡したトランザクションの外で購入を消している")
+			assert.NotZero(t, countDetails(t.Context(), t, testDB), "渡したトランザクションの外で明細を消している")
 		})
 	})
 }
@@ -322,7 +328,10 @@ func Test_clearPurchases(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 
-			require.ErrorIs(t, clearPurchases(ctx, testDB), errOutsideTransaction)
+			err := clearPurchases(ctx, testDB)
+
+			require.Error(t, err)
+			require.NotErrorIs(t, err, context.Canceled)
 		})
 	})
 }
