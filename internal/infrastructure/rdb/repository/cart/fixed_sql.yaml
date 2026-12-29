@@ -1,6 +1,0 @@
-- name: cart.delete_expired
-  sql: deleteExpiredCartsSQL
-  function: repository.DeleteExpired
-  owner: cart
-  purpose: 件数を限って選んだ行を、同じ文で消す。DAO は副問い合わせの LIMIT を書けず、2 文に分けると、間に期限を延ばしたカートを消し得る
-  test: Test_repository_DeleteExpired

@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
@@ -250,17 +251,41 @@ func (r *repository) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 // DeleteExpired は、有効期限を過ぎたカートを最大 limit 件削除し、削除件数を返します。
+// 期限の条件は、cart.Cart の IsExpired と同じ意味に保ちます。
 func (r *repository) DeleteExpired(ctx context.Context, now time.Time, limit int32) (int, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	result := driver.Gorm(driver.WithQueryName(ctx, "cart.delete_expired"), r.db).Exec(deleteExpiredCartsSQL, now, limit)
-	if result.Error != nil {
-		return 0, pgerror.NormalizeError(result.Error)
+	if err := checkLimit(ctx, limit); err != nil {
+		return 0, err
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	c := q.Cart.As("c")
+	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.delete_expired")).
+		Where(q.Cart.Columns(q.Cart.ID).In(c.WithContext(ctx).
+			Select(c.ID).
+			Where(c.ExpiresAt.Lt(now)).
+			Order(c.ExpiresAt, c.ID).
+			Limit(int(limit)))).
+		Delete()
+	if err != nil {
+		return 0, pgerror.NormalizeError(err)
 	}
 
 	// 削除件数は limit（int32）を超えないため、int への変換で失われる桁はない。
 	return int(result.RowsAffected), nil
+}
+
+// checkLimit は、負の件数を断ります。GORM は、負の件数では LIMIT を書かないため、期限切れの行をすべて消します。
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }
 
 // reconstruct は、カート行と明細行から集約を再構築します。

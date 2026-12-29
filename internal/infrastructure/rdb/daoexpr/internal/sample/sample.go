@@ -17,6 +17,7 @@ import (
 const (
 	tableName = "samples"
 
+	// 表を作る文は DAO で書けないので、SQL で書きます。
 	createSQL = `CREATE TEMPORARY TABLE samples (
     id BIGINT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -57,6 +58,22 @@ func Find(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition
 	return ids
 }
 
+// Rows は、すべての行を、ID の小さい順に返します。
+func Rows(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []Row {
+	t.Helper()
+	var rows []Row
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "sample.rows"), db).Order("id").Find(&rows).Error)
+	return rows
+}
+
+// Update は、すべての行を assignment で更新します。
+func Update(ctx context.Context, t *testing.T, db driver.DatabaseDriver, assignment field.AssignExpr) {
+	t.Helper()
+	filtered := do(ctx, t, db, Name.IsNotNull())
+	_, err := filtered.UpdateSimple(assignment)
+	require.NoError(t, err)
+}
+
 // Bind は、condition で読む文を送らずに組み立て、その引数を返します。
 func Bind(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition field.Expr) []any {
 	t.Helper()
@@ -67,10 +84,15 @@ func Bind(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition
 
 func where(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition field.Expr) *gorm.DB {
 	t.Helper()
-	var do gen.DO
-	do.UseDB(driver.Gorm(driver.WithQueryName(ctx, "sample.find"), db))
-	do.UseModel(&Row{})
-	filtered, ok := do.Where(condition).(*gen.DO)
+	return do(ctx, t, db, condition).UnderlyingDB()
+}
+
+func do(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition field.Expr) *gen.DO {
+	t.Helper()
+	var base gen.DO
+	base.UseDB(driver.Gorm(driver.WithQueryName(ctx, "sample.query"), db))
+	base.UseModel(&Row{})
+	filtered, ok := base.Where(condition).(*gen.DO)
 	require.True(t, ok)
-	return filtered.UnderlyingDB()
+	return filtered
 }

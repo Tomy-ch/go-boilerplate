@@ -11,6 +11,7 @@ import (
 	domaincart "go-boilerplate/internal/domain/cart"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -1557,9 +1558,9 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	// exists は、カートが残っているかを返します。
 	exists := func(ctx context.Context, t *testing.T, id uuid.UUID) bool {
 		t.Helper()
-		var count int
-		row := driver.New(ctx, testDB).QueryRow(ctx, "SELECT COUNT(*) FROM carts WHERE id = $1", id)
-		require.NoError(t, row.Scan(&count))
+		q := query.Use(driver.Gorm(ctx, testDB))
+		count, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.count_carts")).Where(q.Cart.ID.Eq(id)).Count()
+		require.NoError(t, err)
 		return count > 0
 	}
 
@@ -1627,20 +1628,26 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				productID := insertProduct(ctx, t, drv, "c7000000-0000-4000-8000-000000000001")
+				q := query.Use(driver.Gorm(ctx, testDB))
+				product, err := q.Product.WithContext(driver.WithQueryName(ctx, "test.take_product")).Order(q.Product.ID).Take()
+				require.NoError(t, err)
 				c, err := domaincart.NewForGuest(mustNewUUID(t), newTestToken(t, "di1"), baseTime)
 				require.NoError(t, err)
-				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: product.ID, Quantity: 1}, baseTime))
 				require.NoError(t, repo.Create(ctx, c))
+
+				countItems := func() int64 {
+					count, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "test.count_cart_items")).
+						Where(q.CartItem.CartID.Eq(c.ID())).
+						Count()
+					require.NoError(t, err)
+					return count
+				}
+				require.Equal(t, int64(1), countItems())
 
 				_, derr := repo.DeleteExpired(ctx, baseTime.Add(time.Hour), 10)
 				require.NoError(t, derr)
-
-				var remaining int
-				row := drv.QueryRow(ctx, "SELECT COUNT(*) FROM cart_items WHERE cart_id = $1", c.ID())
-				require.NoError(t, row.Scan(&remaining))
-				assert.Equal(t, 0, remaining)
+				assert.Zero(t, countItems())
 			})
 		})
 
@@ -1699,17 +1706,17 @@ func Test_repository_DeleteExpired(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("上限が負の場合はErrInternalを返す", func(t *testing.T) {
+		t.Run("上限が負の場合は、期限切れのカートを残してErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				// 対象の行が無いと、実行計画によっては上限が評価されない。
-				insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
+				id := insertCartExpiringAt(ctx, t, "ng1", baseTime.Add(-time.Hour))
 
 				deleted, err := repo.DeleteExpired(ctx, baseTime, -1)
 
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				assert.Equal(t, 0, deleted)
+				assert.True(t, exists(ctx, t, id))
 			})
 		})
 	})
@@ -2027,6 +2034,40 @@ func Test_lastSeenPriceValue(t *testing.T) {
 
 			require.NotNil(t, got)
 			assert.Equal(t, "500", got.String())
+		})
+	})
+}
+
+func Test_checkLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以上ならエラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkLimit(context.Background(), 0))
+			require.NoError(t, checkLimit(context.Background(), 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負数ならErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkLimit(context.Background(), -1), apperror.ErrInternal)
+		})
+
+		t.Run("負数でもコンテキストがキャンセル済みならErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, checkLimit(ctx, -1), apperror.ErrCanceled)
 		})
 	})
 }
