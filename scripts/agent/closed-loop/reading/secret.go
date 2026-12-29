@@ -13,7 +13,7 @@ const (
 	credential = `[^` + spaces + `:@/]+`
 	// maxArgument は、引用符の無い 1 つの引数として読むバイト数です。
 	maxArgument = 1024
-	// minKey と minPass は、鍵とみなす値の長さの下限です。pass と pwd に渡す値は、短くても拒みます。
+
 	minKey  = 12
 	minPass = 8
 )
@@ -36,7 +36,6 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?` + keyValue(minKey)),
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
 		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
-	// 別の名前の終わりにある pass や pwd に当たらないよう、前を区切る。
 	regexp.MustCompile(`(?:^|["'` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + keyValue(minPass)),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
@@ -49,7 +48,7 @@ var (
 	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
 )
 
-// keyValue は、鍵とみなす、atLeast 文字以上の値の形を返します。変数の参照には当たりません。
+// keyValue は、鍵とみなす、atLeast 文字以上の値の形を返します。
 func keyValue(atLeast int) string {
 	return "[!#%&(-_a-~][!#-&(-_a-~]{" + strconv.Itoa(atLeast-1) + ",}"
 }
