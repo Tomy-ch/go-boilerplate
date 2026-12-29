@@ -113,6 +113,13 @@ func Test_checkUnits(t *testing.T) {
 			_, err := checkUnits(fixtureUnits(t, "outside"), queryPath, []string{"dao.go"})
 			require.ErrorIs(t, err, errOutside)
 		})
+
+		t.Run("対象の外の、DAO を import しないファイルが DAO の値を使っていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkUnits(fixtureUnits(t, "implicit"), queryPath, []string{"dao.go"})
+			require.ErrorIs(t, err, errOutside)
+			require.ErrorContains(t, err, "other.go")
+		})
 	})
 }
 

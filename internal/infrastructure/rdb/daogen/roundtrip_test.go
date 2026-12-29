@@ -75,7 +75,6 @@ func generateRoundTrip(t *testing.T, ddl string, calls map[string]string) string
 	return overlay
 }
 
-// runGo は、go を args で動かし、標準出力と標準エラー出力に、終了コードの行を足して返します。
 // Output は、失敗したコマンドの標準出力を捨てる。go が落ちても出力を読めるよう、その終了コードを出力の最後の行で受け取る。
 func runGo(t *testing.T, args ...string) string {
 	t.Helper()
@@ -95,6 +94,7 @@ func requireCompileError(t *testing.T, out, want string) {
 	t.Helper()
 	got := compileError.FindAllStringSubmatch(out, -1)
 	require.Len(t, got, 1, out)
+	assert.Contains(t, got[0][0], "/call.go:")
 	assert.Contains(t, got[0][1], want)
 	assert.True(t, strings.HasSuffix(out, "\nexit=1\n"), out)
 }
