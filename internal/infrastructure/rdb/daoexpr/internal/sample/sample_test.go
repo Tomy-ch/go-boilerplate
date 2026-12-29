@@ -4,11 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/clause"
 )
 
 func TestRow_TableName(t *testing.T) {
@@ -95,6 +97,90 @@ func TestRows(t *testing.T) {
 				Create(ctx, t, testDB, Row{ID: 2, Name: "b", Ref: &ref}, Row{ID: 1, Name: "a"})
 				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Name: "b", Ref: &ref}}, Rows(ctx, t, testDB))
 			})
+		})
+	})
+}
+
+func TestNext(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("joinが結合した行のIDを、元の行のIDの小さい順に組にする", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"}, Row{ID: 3, Name: "c"})
+				got := Next(ctx, t, testDB, daoexpr.JoinLateral)
+				assert.Equal(t, [][2]int64{{1, 2}, {2, 3}}, got)
+			})
+		})
+	})
+}
+
+func TestJoinSQL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句ごとに、できたFROMの中身を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := JoinSQL(clause.From{Tables: []clause.Table{{Name: "a"}}}, clause.From{Tables: []clause.Table{{Name: "b"}}})
+			assert.Equal(t, []string{`"a"`, `"b"`}, got)
+		})
+	})
+}
+
+func Test_written_WriteQuoted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表の名前と文字列を、引用符で囲む", func(t *testing.T) {
+			t.Parallel()
+
+			var w written
+			w.WriteQuoted(clause.Table{Name: "a"})
+			w.WriteQuoted("b")
+			assert.Equal(t, `"a""b"`, w.String())
+		})
+	})
+}
+
+func Test_written_AddVar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値の代わりに疑問符を書く", func(t *testing.T) {
+			t.Parallel()
+
+			var w written
+			w.AddVar(&w, 1)
+			assert.Equal(t, "?", w.String())
+		})
+	})
+}
+
+func Test_written_AddError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var w written
+			require.ErrorIs(t, w.AddError(assert.AnError), assert.AnError)
 		})
 	})
 }

@@ -165,7 +165,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   the columns set by `UpdateSimple` take only columns of the operation's own table.
 - Do not use one table name twice in a query, or in a subquery and the queries around it. The name is the alias, or the
   database table name without one. If the inner table has the column too, PostgreSQL reads it without an error. An alias
-  is up to 63 letters, digits and `_`. Do not alias tables in a file with a search.
+  is up to 63 letters, digits and `_`.
 - Set a column to `NULL` only if it allows one: with `Null()`, or with `daoexpr.ValueOrNull` when the value may be nil. Write each
   assignment in the `UpdateSimple` call itself. To set a column from another table, pass a subquery to
   `Columns(column).Set(...)`. It selects one column of the same database type and has a `Where` whose conditions are written
@@ -173,10 +173,11 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To match a column against a subquery, write `Columns(column).In(...)` with a subquery that selects one column of the
   same database type and has a `Where` written there. Outside its `Where` and `Join`, the subquery uses only columns
   of its own tables. The selected column must not allow `NULL`. The subquery may have an `Order`, a row lock, and a
-  `Limit` if it has an `Order`, so one `Delete` can lock its rows in order or remove at most a given number. Expand no
-  part function in it. Alias the inner table if it is the outer one.
-- Do not alias the table of an `UpdateSimple`. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. The tool does
-  not check this.
+  `Limit` if it has an `Order`, so one `Delete` can lock its rows in order or remove at most a given number. A function
+  that builds conditions may be expanded in the subquery only when the outer query reads, because without conditions it
+  selects every row; the same holds for `gen.Exists`. Before a write, a `gen.Exists` must use a column of the outer table in a condition of its `Where` or `Join`. Do not build its order with a function. Alias the inner table if it is the outer one.
+- Do not alias the table of an `UpdateSimple`, whatever it sets. GORM Gen writes the alias in `SET`, which PostgreSQL rejects. If the query, or a
+  subquery, starts from an aliased table and joins another, write its `Select` or `Distinct`, except before `Count`: without one, GORM reads the columns by the table name, which PostgreSQL rejects.
 - Pass a list to `NotIn` only inside `if len(list) > 0`, as a local variable that nothing else can change. A
   function literal needs its own `if` inside it, and a list it takes from outside must not be reassigned anywhere. With
   an empty or nil list, GORM Gen writes `IS NOT NULL`, which matches every row that has a value.
@@ -204,6 +205,13 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - With `LeftJoin`, receive the joined table's columns in pointer fields, and a `Count` of one in an `int64`; end the query with `Scan`, and write that
   table's conditions in the `LeftJoin` itself. The tool rejects its columns in a `Where`, a `Not` or a later `Join`,
   because such a condition can drop the rows that have no match. Do not use it in a subquery or with a row lock.
+- To join, for each outer row, the rows of a subquery that depends on it, such as the first of its children, pass
+  `daoexpr.JoinLateral(rows, alias)` to `Clauses`. `rows` selects only `ALL` of the table that `alias` names again, and has an
+  `Order` if it has a `Limit`. Write `Limit(1)` to get at most one row. In its conditions it may also use the outer tables joined
+  before it, except one from a `LeftJoin`. Neither `rows` nor a subquery inside it has a row lock or a function that builds conditions.
+- Read the rows of a `JoinLateral` through `alias`, in the joins after it too. With a `Group`, also put in the `Group` each
+  column of `alias` that you select or order by outside a count or a sum: its primary key does not cover the others. Do
+  not use `JoinLateral` with a row lock or before a write.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -220,6 +228,7 @@ Use it before you write fixed SQL.
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
+|`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
@@ -227,9 +236,10 @@ Add a function together with the first query that uses it. A function that retur
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`,
 or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, where `T` is a type parameter that also types the values. The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
 `_`, such as `'pending'`. A function for a sum returns `field.Field`. The tool lists the SQL and the column types
-that it accepts for one. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
+that it accepts for one. A function that returns a clause returns a type of the package; the tool lists that type, the strings it may write and the
+GORM methods it may call. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, of `sample.Pick` for a sum, or of `sample.Update` for an assignment; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, or of `sample.Next` for a join; test the query that uses it on the real table.
 
 ### Fixed SQL
 
