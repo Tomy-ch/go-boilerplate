@@ -71,8 +71,6 @@ var (
 		"その worktree で別のブランチに切り替えてから、もう一度実行してください")
 	errBranchNotCreatable = xerrors.New("を作れません。" +
 		"名前がぶつかるブランチか、壊れた参照を直してから、もう一度実行してください")
-	errConfigOverridden = xerrors.New("❌ 環境変数 GIT_CONFIG が在ると、git の実際の設定を確かめられません。何も変えずに止めました。" +
-		"GIT_CONFIG を外してから、もう一度実行してください")
 	errHostUnreadable = xerrors.New("❌ origin の在るホストを確かめられません。何も変えずに止めました。" +
 		"gh repo view と git remote -v と git config --show-origin --get-regexp '^(remote\\.origin|url)\\.' で" +
 		"原因を確かめてください。初期化できるのは、github.com に在るリポジトリだけです")
@@ -523,7 +521,7 @@ func inspectViewedHost(r runner) error {
 func inspectOriginConfig(r runner) error {
 	// GIT_CONFIG が在ると、git config だけがそのファイルを読み、git push は実際の設定を使う。
 	if os.Getenv("GIT_CONFIG") != "" {
-		return errConfigOverridden
+		return ghtarget.ErrConfigOverridden
 	}
 
 	settings, err := r.output("git", "config", "--null", "--list")

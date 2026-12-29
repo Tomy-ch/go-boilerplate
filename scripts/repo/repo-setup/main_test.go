@@ -2335,7 +2335,7 @@ func Test_execute(t *testing.T) {
 
 			f := bootstrappableRunner()
 
-			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), errConfigOverridden)
+			require.ErrorIs(t, execute(f.runner(), []string{"bootstrap"}), ghtarget.ErrConfigOverridden)
 			assert.Equal(t, []string{hostCall}, f.calls)
 		})
 
