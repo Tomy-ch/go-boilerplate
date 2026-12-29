@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	tableName = "samples"
+	tableName  = "samples"
+	insertName = "sample.insert"
 
 	// 表を作る文は DAO で書けないので、SQL で書きます。
 	createSQL = `CREATE TEMPORARY TABLE samples (
@@ -183,7 +184,7 @@ func values(ctx context.Context, t *testing.T, db driver.DatabaseDriver, conditi
 
 // Insert は、clauses を前から順に付けて rows を登録します。
 func Insert(ctx context.Context, db driver.DatabaseDriver, rows []Row, clauses ...clause.Expression) error {
-	insert := driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db)
+	insert := driver.Gorm(driver.WithQueryName(ctx, insertName), db)
 	for _, c := range clauses {
 		insert = insert.Clauses(c)
 	}
@@ -198,14 +199,14 @@ func InsertFrom(ctx context.Context, t *testing.T, db driver.DatabaseDriver, fro
 
 // InsertColumns は、clause を付けて、rows の columns だけを登録します。
 func InsertColumns(ctx context.Context, db driver.DatabaseDriver, clause clause.Expression, rows []Row, columns ...string) error {
-	return driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db).Clauses(clause).Select(columns).Create(&rows).Error
+	return driver.Gorm(driver.WithQueryName(ctx, insertName), db).Clauses(clause).Select(columns).Create(&rows).Error
 }
 
 // WriteValues は、columns と rows の VALUES を write に渡し、書かれた SQL と引数と、エラーを返します。
 func WriteValues(
 	ctx context.Context, db driver.DatabaseDriver, write func(clause.Clause, clause.Builder), columns []string, rows [][]any,
 ) (string, []any, error) {
-	insert := driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db).Model(&Row{})
+	insert := driver.Gorm(driver.WithQueryName(ctx, insertName), db).Model(&Row{})
 	if err := insert.Statement.Parse(&Row{}); err != nil {
 		return "", nil, err
 	}
