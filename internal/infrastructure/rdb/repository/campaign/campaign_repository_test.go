@@ -552,11 +552,37 @@ func Test_repository_RecordClaim(t *testing.T) {
 				couponID := insertTestCoupon(ctx, t, testDB)
 
 				params := newClaimParams(t, couponID, 0)
-				params.UserID = newID(t) // 存在しない利用者
+				params.UserID = newID(t)
 				record, err := c.Claim(params)
 				require.NoError(t, err)
 
 				require.ErrorIs(t, repo.RecordClaim(ctx, record), apperror.ErrInvalidArgument)
+			})
+		})
+
+		t.Run("受け取り記録の挿入に失敗したとき、先に加算した枚数も呼び出し元のトランザクションで戻せる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				c := newTestCampaign(t, "CLAIM-ROLLBACK", nil)
+				require.NoError(t, repo.Create(ctx, c))
+				setIssuedCount(ctx, t, testDB, c.ID(), 3)
+				ageCampaign(ctx, t, testDB, c.ID())
+				before := campaignRow(ctx, t, testDB, c.ID())
+				params := newClaimParams(t, insertTestCoupon(ctx, t, testDB), 0)
+				params.UserID = newID(t)
+				record, err := c.Claim(params)
+				require.NoError(t, err)
+
+				rollback, err := testkit.Savepoint(ctx, testDB)
+				require.NoError(t, err)
+				err = repo.RecordClaim(ctx, record)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "campaign_claims_user_id_foreign", pgErr.ConstraintName)
+				require.NoError(t, rollback())
+
+				assert.Equal(t, before, campaignRow(ctx, t, testDB, c.ID()))
 			})
 		})
 

@@ -76,8 +76,15 @@ func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 
 	i = completeCartItem(ctx, t, db, i)
 
+	require.NoError(t, CreateCartItem(ctx, db, i))
+
+	return i.ID
+}
+
+// CreateCartItem は、i の値をそのまま 1 行入れ、失敗をエラーで返します。省いた項目は補いません。
+func CreateCartItem(ctx context.Context, db driver.DatabaseDriver, i CartItem) error {
 	q := query.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart_item")).
+	return q.CartItem.WithContext(driver.WithQueryName(ctx, "cartfixture.insert_cart_item")).
 		Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
 		Create(&model.CartItem{
 			ID:        i.ID,
@@ -85,9 +92,7 @@ func InsertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver,
 			ProductID: i.ProductID,
 			Quantity:  i.Quantity,
 			AddedAt:   i.AddedAt,
-		}))
-
-	return i.ID
+		})
 }
 
 func completeCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, c Cart) Cart {

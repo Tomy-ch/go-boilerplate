@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -270,6 +271,59 @@ func TestInsertCartItem(t *testing.T) {
 				row := takeItem(ctx, t, testDB, got)
 				assert.Equal(t, int32(1), row.Quantity)
 				assert.True(t, now.Equal(row.AddedAt))
+			})
+		})
+	})
+}
+
+func TestCreateCartItem(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した値をそのまま書く", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				want := CartItem{
+					ID: newID(t), CartID: InsertCart(ctx, t, testDB, Cart{}), ProductID: seededProductID(ctx, t, testDB),
+					Quantity: 7, AddedAt: now.Add(-time.Hour),
+				}
+
+				require.NoError(t, CreateCartItem(ctx, testDB, want))
+
+				row := takeItem(ctx, t, testDB, want.ID)
+				assert.Equal(t, want.CartID, row.CartID)
+				assert.Equal(t, want.ProductID, row.ProductID)
+				assert.Equal(t, want.Quantity, row.Quantity)
+				assert.True(t, want.AddedAt.Equal(row.AddedAt))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("数量が0なら、補わずに制約違反のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+
+				err = CreateCartItem(ctx, testDB, CartItem{
+					ID: newID(t), CartID: InsertCart(ctx, t, testDB, Cart{}), ProductID: seededProductID(ctx, t, testDB), AddedAt: now,
+				})
+
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, "cart_items_quantity_positive", pgErr.ConstraintName)
 			})
 		})
 	})
