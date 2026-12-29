@@ -121,9 +121,9 @@ Usecase layer.
 
 Remove this directory together with `scripts/app/gormgen/` and its row in the README of `scripts/app/`, everything in
 `txpoc/` except `txpoc/audit/`, the entry of `txpoc/` in `scripts/lint/marker-baseline/baseline.json`, the
-`txpoc_*_test.go` files, `gormpoc.mk` and its rows in `.makefiles/README.md`, the PoC steps of `go-test.yaml`, the
+`txpoc_*_test.go` files, `gormpoc.mk` with its `include` in `makefile` and its rows in `.makefiles/README.md`, the PoC steps of `go-test.yaml`, the
 `gen-gormpoc` case in `internal/cli/dbslot/slot_use_recipe_test.go`, the paths that no longer exist in
-`DAO_TYPECHECK_SKIP`, and the `gormpoc/gen/` entry of `gormDAODirs` in `scripts/setup/replace-module` when the adopted
+`DAO_TYPECHECK_SKIP`, and the `gormpoc/gen/` entry of `gormDAODirs` in `scripts/setup/replace-module` with the test cases that expect it, when the adopted
 wiring replaces the PoC.
 
 These stay:

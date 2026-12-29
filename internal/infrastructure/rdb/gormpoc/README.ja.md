@@ -121,9 +121,9 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 
 採用した結線がこの PoC を置き換えるときは、このディレクトリを、次の物と一緒に削除します: `scripts/app/gormgen/` と
 `scripts/app/` の README のその行、`txpoc/` のうち `txpoc/audit/` を除く全部、`scripts/lint/marker-baseline/baseline.json` の
-`txpoc/` の項目、`txpoc_*_test.go`、`gormpoc.mk` と `.makefiles/README.md` のその行、`go-test.yaml` の PoC のステップ、
+`txpoc/` の項目、`txpoc_*_test.go`、`gormpoc.mk` と `makefile` のその `include`、`.makefiles/README.md` のその行、`go-test.yaml` の PoC のステップ、
 `internal/cli/dbslot/slot_use_recipe_test.go` の `gen-gormpoc` の場面、`DAO_TYPECHECK_SKIP` のうち無くなるパス、
-`scripts/setup/replace-module` の `gormDAODirs` のうち `gormpoc/gen/` の項目。
+`scripts/setup/replace-module` の `gormDAODirs` のうち `gormpoc/gen/` の項目と、それを期待する試験の場面。
 
 次の物は残します。
 

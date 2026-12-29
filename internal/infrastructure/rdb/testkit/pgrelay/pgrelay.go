@@ -368,6 +368,8 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 			case <-d.Release:
 			case <-gone:
 				return false
+			case <-p.relay.done:
+				return false
 			}
 		case ActionHoldResponse:
 			select {

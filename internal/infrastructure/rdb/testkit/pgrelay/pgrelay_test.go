@@ -480,10 +480,23 @@ func newTestPump(t *testing.T) (*pump, net.Conn, net.Conn) {
 		}
 	})
 	p := &pump{
-		relay:  &Relay{directives: map[Command][]*Directive{}},
+		relay:  &Relay{directives: map[Command][]*Directive{}, done: make(chan struct{})},
 		connID: 1, client: relayClient, server: relayServer, hold: make(chan *Directive, 1),
 	}
 	return p, clientSide, serverSide
+}
+
+func forwardWithin(t *testing.T, p *pump, msg []byte) bool {
+	t.Helper()
+	result := make(chan bool, 1)
+	go func() { result <- p.forward(clientFrame{typ: msg[0], msg: msg}, make(chan struct{})) }()
+	select {
+	case ok := <-result:
+		return ok
+	case <-time.After(5 * time.Second):
+		t.Fatal("中継が閉じ始めても終わらなかった")
+		return false
+	}
 }
 
 func Test_pump_clientToServer(t *testing.T) {
@@ -605,6 +618,25 @@ func Test_pump_forward(t *testing.T) {
 			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("rollback")}, gone))
 		})
 
+		t.Run("止めている文は、中継が閉じ始めたら、クライアントが切れる前でも送らずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.relay.Expect(CommandCommit, &Directive{Action: ActionHoldRequest, Release: make(chan struct{})})
+			close(p.relay.done)
+
+			assert.False(t, forwardWithin(t, p, queryMessage("commit")))
+		})
+
+		t.Run("応答を止める指示の空きを待っている文は、中継が閉じ始めたら、送らずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.hold <- &Directive{}
+			p.relay.Expect(CommandCommit, &Directive{Action: ActionHoldResponse, Release: make(chan struct{})})
+			close(p.relay.done)
+
+			assert.False(t, forwardWithin(t, p, queryMessage("commit")))
+		})
+
 		t.Run("上流に書けなければ終える", func(t *testing.T) {
 			t.Parallel()
 			p, _, server := newTestPump(t)
@@ -637,6 +669,30 @@ func Test_pump_serverToClient(t *testing.T) {
 			require.NoError(t, client.SetReadDeadline(time.Time{}))
 			assert.Equal(t, "Z", string(readN(t, client, 1)))
 			<-d.Delivered
+		})
+
+		t.Run("Delivered は、応答をクライアントが読み終えるまで知らせない", func(t *testing.T) {
+			t.Parallel()
+			p, client, server := newTestPump(t)
+			d := &Directive{Action: ActionHoldResponse, Release: make(chan struct{}), Delivered: make(chan struct{})}
+			close(d.Release)
+			p.hold <- d
+			go p.serverToClient()
+			_, err := server.Write([]byte("ok"))
+			require.NoError(t, err)
+
+			readN(t, client, 1)
+			select {
+			case <-d.Delivered:
+				t.Fatal("応答を渡し終える前に知らせた")
+			default:
+			}
+			readN(t, client, 1)
+			select {
+			case <-d.Delivered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("応答を渡し終えても知らせなかった")
+			}
 		})
 	})
 }
