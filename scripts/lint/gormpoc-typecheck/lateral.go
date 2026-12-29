@@ -70,11 +70,8 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.String && !slices.Contains(known.texts, constant.StringVal(v)) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品に書けない文字列")
 		}
-		if c.isExprSQL(e) {
-			c.report(e.Pos(), ruleExpr, "句を返す部品で、clause.Expr の SQL を、作った後に使っている")
-		}
-		if lit, ok := e.(*ast.CompositeLit); ok && isNamed(c.typeOf(lit), clausePath, "Expr") && !c.fixedText(lit) {
-			c.report(e.Pos(), ruleExpr, "句を返す部品の clause.Expr の SQL が、決めた文字列でない")
+		if c.isExprSQL(e) || c.isLooseExpr(e) {
+			c.report(e.Pos(), ruleExpr, "句を返す部品の clause.Expr の SQL が、決めた文字列でないか、作った後に使っている")
 		}
 		call, ok := e.(*ast.CallExpr)
 		if !ok || c.info.Types[call.Fun].IsBuiltin() || c.info.Types[call.Fun].IsType() && c.isPart(c.typeOf(call.Fun)) {
@@ -102,8 +99,9 @@ func (c *checker) isExprSQL(e ast.Expr) bool {
 	return ok && field.IsField() && field.Name() == "SQL" && field.Pkg() != nil && field.Pkg().Path() == clausePath
 }
 
-func (c *checker) fixedText(lit *ast.CompositeLit) bool {
-	return !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+func (c *checker) isLooseExpr(e ast.Expr) bool {
+	lit, ok := e.(*ast.CompositeLit)
+	return ok && isNamed(c.typeOf(lit), clausePath, "Expr") && slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
 		kv, ok := e.(*ast.KeyValueExpr)
 		return !ok || types.ExprString(kv.Key) == "SQL" && c.info.Types[kv.Value].Value == nil
 	})
