@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	dirPerm  = 0o755
+	dirPerm  = 0o750
 	filePerm = 0o644
 )
 
