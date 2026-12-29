@@ -7,7 +7,7 @@
 This directory has the following responsibilities.
 
 - Connection management to PostgreSQL
-- SQL execution (sqlc, GORM Gen DAO)
+- SQL execution (GORM Gen DAO)
 - Repository / QueryService implementation
 - SQL execution logging and tracing (Observability)
 - PostgreSQL error normalization
@@ -38,7 +38,6 @@ The following exist as supporting components.
 
 |Component|Role|
 |---|---|
-|sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
 |daoexpr|PostgreSQL expressions that the DAO does not have|
 |like|Escaping and patterns for LIKE / ILIKE searches|
@@ -49,12 +48,13 @@ The following exist as supporting components.
 
 ## Directory Structure
 
-The data-access directories mirror the DML categories under `database/dml/`, one for one —
-`repository/`, `query_service/`, `command_service/`, `system_cqrs/` — because a category that
-exists in SQL and not in Go (or the reverse) is a category nobody decided on.
+The data-access directories are a closed set of four — `repository/`, `query_service/`,
+`command_service/`, `system_cqrs/` — one for each construct in
+[data-access-pattern](../../../docs/design/data-access-pattern.md#2-the-four-constructs). A fifth is a design
+decision, and it starts there.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/gen/` for generated code, `dao/generator/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`dao/gen/` for generated code, `dao/generator/` for its generator, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -63,7 +63,7 @@ Repository is the layer that **implements the Domain Repository Interface**.
 
 Main responsibilities
 
-- sqlc and DAO query execution
+- DAO query execution
 - Row → Domain entity conversion
 - DB error normalization
 
@@ -92,18 +92,6 @@ See details below.
 
 [query_service directory README](query_service/README.md)
 
-## sqlc
-
-`sqlc` is a tool that generates Go code from SQL.
-
-Generated code is placed at:
-
-`internal/infrastructure/rdb/sqlc/gen`
-
-See details below.
-
-[sqlc directory README](sqlc/README.md)
-
 ## like
 
 `like` builds the patterns for `LIKE` / `ILIKE` searches. Escape the keyword first, then build the pattern:
@@ -123,8 +111,8 @@ pattern := like.WrapContainsLikePattern(escaped)
 
 ## dao
 
-`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Data accesses move over one at
-a time: one that has not been migrated goes through `sqlc`.
+`dao/gen/` holds the GORM Gen models and DAOs that Repository, QueryService,
+CommandService and `system_cqrs` write their queries with.
 
 |Directory|Tables|
 |---|---|
@@ -259,6 +247,58 @@ GORM methods it may call. GORM opens a plain slice into one argument per element
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
 it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, of `sample.Next` for a join, of `sample.Unite` for a union, of `sample.InsertFrom` for a value to insert, or of `sample.InsertColumns` for rows sent by column; test the query that uses it on the real table.
 
+### Rewriting PostgreSQL syntax with the DAO
+
+Fixed SQL is the last resort. Find the syntax here first. Then check that the rewrite keeps the rows, the duplicates, the
+order and every lock. The rules for each form are in [dao](#dao).
+
+|Syntax|Rewrite|
+|---|---|
+|A `WITH` that only decides which rows match|A subquery in `Columns(key).In(...)`, or in `gen.Exists` with a condition that ties it to the outer row. Its order does not order the result|
+|A `WITH` whose columns or repeated rows you need|A join, if each outer row matches as many rows as before. To keep an outer row with no match, use `LeftJoin`, with the conditions of the joined table in the join itself|
+|A `WITH` that chooses the rows to update or delete|The same `In`, in the `Where` of the `UpdateSimple` or `Delete`, with the order, the limit and the row lock of the original inside the subquery, which uses no column of the outer row. That order decides which rows are chosen and locked first, not the order of the writes. Add no lock that the original does not have|
+|`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`. Only to read, and without a row lock. An outer row with no match is dropped, so it does not replace a `LEFT JOIN LATERAL`|
+|`DISTINCT ON`, to read the first row of each group|From a table that has one row for each group, `daoexpr.JoinLateral` with the same conditions, an `Order` that also settles ties, and `Limit(1)`. Order the result in the outer query. `DISTINCT ON` puts `NULL` keys in one group; a join with `=` matches none of them|
+|`DISTINCT ON`, to count or choose the first rows|`.Not(gen.Exists(...))` with a subquery that looks for an earlier row of the same group. Put the same conditions on both sides, and check ties and `NULL` in the group and the order. To count them, use `Select(id.Count().As(name))` on the primary key with `Scan`, since a count of the group key leaves out `NULL`. The tool refuses `Not` in a file that ends a query with `Count()`, or that has or uses a function that builds conditions or an order|
+|`= ANY(list)`|`daoexpr.EqAny`. An empty or nil list matches no row|
+|`<> ALL(list)`|`daoexpr.NotEqAll`. An empty list matches every row, `NULL` included, so do not use it in a write; the tool does not check that. A nil list matches none|
+|`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|
+|`COUNT(*) FILTER` with another condition|A separate query with the condition in its `Where`. A group that has no such row is then missing: fill in the 0 in Go, before any filter, order or limit that uses the count. The two queries can see different rows|
+|`UNION` of one column|`daoexpr.Union` of two queries that each select one column of the same database type. The order is not set|
+|A subquery as the value of one column of an `INSERT`|`daoexpr.ValueFrom`, for a `Create` of one row. No row gives `NULL`; two or more are an error|
+|`INSERT ... SELECT` from `UNNEST`|Build in Go the rows that the `SELECT` would return, and pass them all to one `Create` with `daoexpr.InsertByColumn`, for the column types it supports. Not with `ON CONFLICT` or `RETURNING`|
+|`SET LOCAL lock_timeout`|`SetLocalLockTimeout` and `ResetLocalLockTimeout` of [`driver`](#driver), inside a transaction. A statement that configures the connection is written there and nowhere else|
+
+Some syntax needs a decision, not a rewrite:
+
+- Raise a `WITH RECURSIVE` or a `WITH` that changes data before you replace it. Several statements in one transaction are
+  not the same: a later one sees what an earlier one wrote and, under `READ COMMITTED`, what others have committed since.
+- `MATERIALIZED` and an aggregate used several times can matter for speed, as can how you read the first N rows per
+  parent. If the result does not depend on evaluating a part only once, write the query without them first, and measure it on a realistic amount of data. PostgreSQL may run the subquery of a
+  `column = (subquery)` join more than once for a row.
+- GORM Gen and `daoexpr` have no window functions.
+- GORM Gen locks rows only with `FOR UPDATE` and `FOR SHARE`. It refuses `FOR NO KEY UPDATE` and `FOR KEY SHARE`.
+
+If the table does not answer it, go in this order:
+
+1. Rewrite the query with standard GORM Gen so that it returns the same result.
+2. Use a function that `daoexpr` has.
+3. Add a small general function to `daoexpr`, through an extension point that GORM or GORM Gen exports.
+4. Write [fixed SQL](#fixed-sql), as the last resort.
+
+Where to look: the exported types of the generated DAO; the clauses that GORM Gen refuses, and its `WithClauseChecker`;
+GORM's `clause` package and `StatementModifier`; and the official documentation and issues of GORM and GORM Gen. To see how
+others write a `WITH`, look at the library `gorm-extra-clause-plugin`. This repository does not use it, because it accepts SQL as
+strings. Check the version in `go.mod`, since these details change between versions.
+
+A rewrite can change the result in these places. Compare both queries on data that has them:
+
+- an empty list and a nil list
+- a join that repeats a row
+- a limit, a group or a `DISTINCT` that applied to the whole query, and now applies for each outer row
+- a condition that only one of two split queries needs
+- no rows, compared with a row that holds `NULL`
+
 ### Fixed SQL
 
 Write SQL by hand only when the DAO cannot express the statement in the forms above, or would change what the statement must
@@ -314,7 +354,7 @@ Main functions
 - DatabaseDriver abstraction
 - DB connection pool management
 - Transaction management (tx.Manager)
-- DBTX interface for sqlc
+- DBTX, the minimal pgx interface for running SQL
 - SQL logging / tracing via a pgx query tracer (see below)
 
 Important: **Transaction boundaries are managed by the Usecase layer**
@@ -327,7 +367,7 @@ See details below.
 
 SQL logging and tracing are wired at the **pgx connection level** (`ConnConfig.Tracer`) by
 `driver.NewQueryTracer`, not in a separate wrapper layer. Repository / QueryService talk to the
-driver directly via `driver.New(ctx, db)`, or `driver.Gorm(ctx, db)` for the DAO; instrumentation is transparent and also covers
+driver directly via `driver.Gorm(ctx, db)`; instrumentation is transparent and also covers
 transaction-bound queries.
 
 ```mermaid
@@ -362,7 +402,7 @@ Main conversions
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] -->|→| B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] -->|→| B["ErrNotFound"]
     C["unique violation"] -->|→| D["ErrConflict"]
     E["connection error"] -->|→| F["ErrUnavailable"]
     G["others"] -->|→| H["ErrInternal"]
@@ -440,7 +480,7 @@ do not grow with the number of coupons.
 A CommandService executes writes on the transaction supplied via the `ctx` (it never opens its own —
 the Usecase owns the boundary, nested under `idempotency.Run`) and does **not** emit outbox events
 (that is a Usecase responsibility, `system_cqrs` category). Its methods take the decided Domain
-aggregate and normalize every sqlc error with `pgerror.NormalizeError`.
+aggregate and normalize every database error with `pgerror.NormalizeError`.
 
 **One exception to "take the decided aggregate", and only this one.** When the rows to write are
 defined by a predicate with no upper bound, the aggregates cannot exist before the write reads which
@@ -509,8 +549,7 @@ PostgreSQL-specific errors are converted into application-wide errors by `pgerro
 
 ### 5. SQL Type Safety
 
-A data access that has been moved to GORM uses the DAO, or [fixed SQL](#fixed-sql) that the check compares with its list. Every other SQL
-execution is performed through `sqlc`.
+Every data access uses the DAO, or [fixed SQL](#fixed-sql) that the check compares with its list.
 
 ### 6. Observability
 
@@ -529,7 +568,7 @@ This is safely implemented using `testkit`.
 Each Repository / QueryService test verifies:
 
 - SQL execution paths — every query / branch the method dispatches
-- `pgerror.NormalizeError` application on every error that sqlc or the DAO returns (raw `pg` / connection errors → `apperror`)
+- `pgerror.NormalizeError` application on every error that the DAO returns (raw `pg` / connection errors → `apperror`)
 - row → entity conversion (column → field mapping, NULL handling)
 
 A CommandService test additionally verifies:
@@ -550,7 +589,7 @@ Concurrency / lock contention cannot be reproduced with the default `testkit` he
 
 #### Coverage exceptions (infallible defensive branches)
 
-Domain values are narrowed to the sqlc column width through `pkg/safecast`, so each write site
+Domain values are narrowed to the width of the column in the generated model through `pkg/safecast`, so each write site
 carries an `if err != nil` that a caller cannot reach once the domain guarantees the range. The
 range check itself lives in `pkg/safecast` and is fully branch-tested there; what remains at the
 call site is error plumbing, and per

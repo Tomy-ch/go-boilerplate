@@ -92,11 +92,12 @@ Infrastructure 層では以下を行ってはいけません。
 
 ## 実装ルール
 
-- SQL 実行は sqlc を使用する
+- クエリは生成した DAO で書く。固定の SQL を書くのは、DAO と `daoexpr` でその文を表せないとき、または使う
+  インデックスのように保つべきものが変わってしまうときだけ（[固定の SQL](rdb/README.ja.md#固定の-sql)）
 - Repository と QueryService の分割は「検索かどうか」ではなく、その読み取りが何を対象にするかで決める。
   集約の system-of-record（完全な集約を再構成できる）は Repository、派生した射影 / リードモデルは
   QueryService。[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md) を参照
-- DBTX は `driver.New(ctx, db)` で取得する（ログ / トレースは driver の接続層で付与される）
+- クエリはすべて `driver.Gorm(ctx, db)` から始める（ログ / トレースは driver の接続層で付与される）
 - context を必ず伝搬する
 - 外部エラーは必ず正規化する
 
@@ -181,7 +182,7 @@ flowchart TB
 |`objectstorage/`|オブジェクトストレージ adapter（`boundary.Storage` 実装。endpoint / 資格情報の差し替えで Garage / MinIO / 本番 S3 に接続）|Usecase boundary|[README](objectstorage/README.md)|
 |`publisher/`|transactional outbox の publish 先（`boundary.Publisher` の HTTP 実装）|Usecase boundary|[README](publisher/README.ja.md)|
 |`queue/`|メッセージキューの worker seam 実装（AWS SQS による `worker.Consumer` / `FailureHandler` 実装）|Usecase boundary（worker seam）|[README](queue/sqs/README.ja.md)|
-|`rdb/`|RDB サブシステム（Repository / QueryService / driver / sqlc 等）|Domain / Usecase|[README](rdb/README.ja.md)|
+|`rdb/`|RDB サブシステム（Repository / QueryService / driver / DAO 等）|Domain / Usecase|[README](rdb/README.ja.md)|
 |`system/`|システム依存処理（時刻取得等）|Usecase boundary|[README](system/README.ja.md)|
 |`token/`|OS の乱数源による不透明なトークン生成（`boundary/token.Generator` の実装）|Usecase boundary|[README](token/README.ja.md)<!-- sample-api:line -->|
 |`webapi/`|外部 Web API gateway（`boundary.Gateway` の実装）|Usecase boundary|[README](webapi/README.ja.md)|

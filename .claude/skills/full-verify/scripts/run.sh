@@ -260,7 +260,7 @@ code_exts() { # LANG → 対象拡張子（スペース区切り）
   esac
 }
 
-# ファイル粒度: 生成物（*.gen.* / *.sql.go / *_mock.go）を除外。テストは INCLUDE_TESTS で制御。
+# ファイル粒度: 生成物（*.gen.* / *_mock.go）を除外。テストは INCLUDE_TESTS で制御。
 # 並び順は「プロダクションコード → テストコード」。プロダクションに指摘が出るとテストは
 # 書き換わり得るため、実装を先に検証し終え、テストは最後に回す（手戻りを抑える）。
 is_test_file() { # $1=path
@@ -273,7 +273,7 @@ is_generated_path() { # $1=path（REPO_ROOT 相対 or 絶対）
   local path=$1
   local rel="${path#"$REPO_ROOT"/}" d
   for d in "${GEN_DIRS[@]}"; do case "$rel" in "$d"/*|"$d") return 0 ;; *) ;; esac; done
-  case "$path" in *.gen.*|*.sql.go|*_mock.go) return 0 ;; *) ;; esac
+  case "$path" in *.gen.*|*_mock.go) return 0 ;; *) ;; esac
   return 1
 }
 is_junk_file() { # レビュー価値の無いメタ/ロック/バイナリ
@@ -393,11 +393,11 @@ sig_pattern() {
   if have rg; then
     rg -n --no-heading -e "$PAT" "$SRC" 2>/dev/null \
       | grep -Ev '/(node_modules|vendor|target|dist|build|reviews|\.git)/' \
-      | grep -Ev '\.gen\.(go|ts)|\.sql\.go|_mock\.go|_test\.|\.test\.' | head -4000
+      | grep -Ev '\.gen\.(go|ts)|_mock\.go|_test\.|\.test\.' | head -4000
   else
     grep -rnE "$PAT" "$SRC" 2>/dev/null \
       | grep -Ev '/(node_modules|vendor|target|dist|build|reviews|\.git)/' \
-      | grep -Ev '\.gen\.(go|ts)|\.sql\.go|_mock\.go|_test\.|\.test\.' | head -4000
+      | grep -Ev '\.gen\.(go|ts)|_mock\.go|_test\.|\.test\.' | head -4000
   fi
 } > "$STRUCT/signatures.txt"
 

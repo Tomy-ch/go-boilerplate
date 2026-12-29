@@ -67,7 +67,7 @@ also accepts a bare JSON number, so an external payload that emits one is ingest
 loss.
 
 **At the persistence boundary the same container carries itself.** It implements `sql.Scanner` /
-`driver.Valuer` and the sqlc override maps `NUMERIC` columns to it, so generated infrastructure code
+`driver.Valuer` and the DAO generator maps `NUMERIC` columns to it, so generated infrastructure code
 never names the underlying vendor type either. That the vendor sits behind a `pkg/` seam at all is
 the lock-in-avoidance pattern recorded in [ADR-0001](0001-avoid-lock-in.md); what is specific here is
 that the seam must also cover the DB and wire boundaries, or the vendor type reappears in generated

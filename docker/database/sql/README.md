@@ -38,7 +38,7 @@ script or tool has to repeat it. See `env/README.md` (Changing the Timezone).
 ## What Does NOT Belong Here
 
 - **DDL (table definitions, schema changes)** → `database/migrations/`
-- **DML (data manipulation, queries)** → `database/dml/`
+- **Queries (data manipulation)** → `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where neither the DAO nor `daoexpr` can express them, or where they would change them in a way that matters
 - **Seed data (test/dev initial data)** → `database/seed/`
 
 ## Rules

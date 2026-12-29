@@ -34,7 +34,7 @@ to sync a branch nobody asked to sync.
 ## Why this exists
 
 **Most conflict markers in this repository land in files nobody should be editing.** `*.gen.go`,
-`*.sql.go`, `*_mock.go`, `openapi.gen.yaml`, `database/gen/*.gen.sql`, the `docs/` generated trees,
+`*_mock.go`, `openapi.gen.yaml`, `database/gen/schema.gen.sql`, the `docs/` generated trees,
 the pin lockfiles, the version lines in `go.mod` and the Dockerfiles — every one of them has a
 generator or a resolver, and none of them has a correct "side".
 
@@ -42,9 +42,9 @@ Picking a side there produces the worst available outcome: a file with no marker
 clean, and that no longer reproduces from its source. The `gen-*-artifacts-check` workflows catch it
 later, on someone else's pull request, as a failure in code they never touched.
 
-The second reason is quieter. **A clean merge is not a finished merge.** `database/gen/*.gen.sql` is a
-concatenation of the DML files; two branches can each add a file, conflict on nothing, and leave the
-concatenation stale. The same holds for anything derived rather than authored. A skill named for
+The second reason is quieter. **A clean merge is not a finished merge.** The schema dump and the
+DAO are generated from the whole migration set; two branches can each add a migration, conflict on
+nothing, and leave both stale. The same holds for anything derived rather than authored. A skill named for
 conflicts would be skipped in exactly that case, which is why this one is named for the merge.
 
 ## Arguments
@@ -89,8 +89,8 @@ git diff --name-only --diff-filter=U
 
 | Class | Paths | Resolution |
 | --- | --- | --- |
-| Generated — Go / API | `**/*.gen.go`, `**/*.sql.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Discard both sides; `make gen-api` / `make gen-query` |
-| Generated — DML concatenation | `database/gen/*.gen.sql` | `make merge-dml` then `make gen-sqlc`. **Also runs when it did not conflict** |
+| Generated — Go / API | `**/*.gen.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Discard both sides; `make gen-api` / `make gen-query` |
+| Generated — DB | `database/gen/schema.gen.sql`, `internal/infrastructure/rdb/dao/gen/**`, `docs/db-schema/**` | `make gen-query`, with the shared database running and, in a worktree, a slot held (`make slot-acquire`). **When either side changed a migration or the generator, also runs without a conflict** |
 | Generated — docs | `docs/openapi/**` | The release-push workflow regenerates the OpenAPI HTML. |
 | Untracked generated docs | Pages artifacts and local previews | Pages builds the DB report and portal outputs. Godoc and coverage HTML are local outputs. Do not merge these outputs into the branch. |
 | Pin lockfile | `.github/actions-pin.toml`, `docker/images-pin.toml` | Never pick lines. `make pin-actions-resolve` + `make pin-actions-apply`, `make pin-images-resolve` + `make pin-images-apply` |
@@ -109,13 +109,17 @@ mechanically "resolving" a semantic one is a silent wrong merge.
 ## Step 3 — Apply, class by class
 
 Resolve in dependency order, because several classes feed each other: `mise.toml` before
-`sync-versions`, migrations before `merge-dml`, DML before `gen-sqlc`, the OpenAPI source before
-`gen-api`.
+`sync-versions`, migrations before `gen-query`, the OpenAPI source before `gen-api`.
 
 For every generated class the move is the same and it is worth stating plainly: **do not merge the
 file, delete the conflict and rebuild it.** Take the source of truth from both sides — the migration
-set, the DML files, `openapi/openapi.yaml`, `mise.toml` — resolve *that* if it conflicted, then run
+set, `openapi/openapi.yaml`, `mise.toml` — resolve *that* if it conflicted, then run
 the generator and let it produce the artifact.
+
+The DAO needs two steps first: `make gen-query` compiles the application before it generates, so it cannot start from a
+conflicted or half-deleted DAO, nor from conflicted API code. Run `make gen-api` when the API code needs rebuilding, and put one side's whole DAO there with
+`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen`, then run it; the result replaces the directory. Code that
+uses a column, a table or a model type only the other side has, type declarations included, is stubbed for the duration of the generation, then restored.
 
 For a pin lockfile, run the resolver rather than reconciling entries. The lockfile is a cache of
 tag → SHA; hand-merging it can leave an entry whose SHA never corresponded to its tag, which every
@@ -126,8 +130,8 @@ check downstream then treats as authoritative.
 Run this whether or not Step 2 found anything, and say that you did:
 
 ```bash
-make merge-dml && make gen-sqlc     # database/gen/*.gen.sql is a concatenation
 make gen-api                        # OpenAPI-derived code and mocks
+make gen-query                      # schema dump, DAO, schema page; when one of them conflicted, or a migration or the generator changed
 make sync-versions                  # mise.toml → go.mod / Dockerfile / README
 ```
 

@@ -23,20 +23,12 @@ type queueStatsTargetsIn struct {
 func WorkerModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("worker",
 		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
-		provideWorkers(
-			provideWithdrawalArchiveWorker, // sample-api:line
-		),
-		provideQueueStatsTargets(
-			// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
-			provideWithdrawalArchiveQueueStats, // sample-api:line
-		),
-		RealtimeRevocationModule(), // sample-api:line
+		withdrawalArchiveRegistration(), // sample-api:line
 		fx.Provide(
 			otelmetrics.NewWorkerMetrics,
 			diworker.ProvideEngine,
 			workercontroller.NewState,
 			provideQueueStatsCollector,
-			provideWithdrawalArchiveQueue, // sample-api:line
 		),
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
@@ -52,29 +44,12 @@ func provideQueueStatsCollector(in queueStatsTargetsIn) *queuemetrics.StatsColle
 }
 
 // provideQueueStatsTargets は、QueueStatsTarget のコンストラクタ群を group へ登録します。
+// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
 func provideQueueStatsTargets(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"worker.queue_stats_targets"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("worker.queue_stats_targets", constructors...)
 }
 
 // provideWorkers は、worker のコンストラクタ群を worker グループへ登録します。
 func provideWorkers(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"workers"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("workers", constructors...)
 }

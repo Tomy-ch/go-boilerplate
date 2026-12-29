@@ -1,6 +1,5 @@
 [tools]
 oapi-codegen = "2.9.0"
-sqlc = "1.31.1"
 actionlint = "1.7.12"
 air = "1.67.6"
 golines = "0.13.0"

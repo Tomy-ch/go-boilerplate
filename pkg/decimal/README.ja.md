@@ -16,6 +16,6 @@
 
 - ワイヤ表現は **JSON 文字列**（`"19.99"`）です。JSON number は IEEE754 double として復元され精度を失うためです。`UnmarshalJSON` は JSON number も受理し、素の数値を出す外部ペイロードを桁落ちなく取り込みます。
 - `ToScaledInt64(n)` は n 桁で 0 から遠い方向へ丸め、`10^n` を掛けて最小単位整数を返します。`int64` を超える場合は `ErrOverflow` を返します。これは汎用機構であり、*どの* `n`（最小単位の桁数）かは呼び出し側が所有する policy です。
-- `NUMERIC` 境界のため `sql.Scanner` / `driver.Valuer` を実装します。sqlc override が `NUMERIC` 列を本型へ整合させます。
+- `NUMERIC` 境界のため `sql.Scanner` / `driver.Valuer` を実装します。DAO の生成器が `NUMERIC` 列を本型へ対応付けます。
 - `MustParse` はテスト専用です。production では使用しないでください。
 - エラーラップのため `pkg/xerrors` に依存します — これは `pkg/` → `pkg/` 依存で唯一許可された例外です（depguard `independent_pkg` で強制）。

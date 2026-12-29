@@ -30,6 +30,7 @@ import (
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -240,11 +241,27 @@ func rememberingStore(t *testing.T) *mock_idempotency.MockStore {
 func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uuid.UUID, code, path string) *http.Response {
 	t.Helper()
 
+	if code == "" {
+		return purchaseViewWithKey(t, store, userID, nil, path)
+	}
+	purchase := purchaseViewFixture(t)
+	purchase.Code = code
+	return purchaseViewWithKey(t, store, userID, &purchase, path)
+}
+
+// purchaseViewWithKey は、[purchaseWithKey] と同じ要求を送ります。購入が実行されれば、purchase を返します。purchase が nil なら、購入が実行された時点で失敗します。
+func purchaseViewWithKey(
+	t *testing.T, store *mock_idempotency.MockStore, userID uuid.UUID, purchase *purchaseuc.PurchaseView, path string,
+) *http.Response {
+	t.Helper()
+
 	e := echo.New()
 	UseAppErrorHandler(t, e)
 	ctrl := gomock.NewController(t)
-	view := checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}
-	view.Purchase.Code = code
+	var view checkoutuc.PurchaseView
+	if purchase != nil {
+		view.Purchase = *purchase
+	}
 	checkout := mock_checkoutuc.NewMockUsecase(ctrl)
 	checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, params checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
@@ -257,7 +274,7 @@ func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uui
 				}
 			}
 			return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
-				assert.NotEmpty(t, code, "再送で購入を実行してはならない")
+				assert.NotNil(t, purchase, "再送で購入を実行してはならない")
 				return view, nil
 			})
 		},
@@ -385,6 +402,34 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var replayedBody gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(replayed.Body).Decode(&replayedBody))
 			assert.Equal(t, firstBody, replayedBody)
+		})
+
+		t.Run("上限のあるクーポンを適用した購入の再送には、上限を含む初回の応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			store := rememberingStore(t)
+			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
+			first := purchaseViewFixture(t)
+			first.AppliedCoupon = &purchaseuc.AppliedCouponView{
+				ID:                uuidtestkit.NewTestFromSalt(t, "purchase_capped_coupon"),
+				DiscountKind:      "rate",
+				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+				DiscountMaxAmount: ptr.To(int64(2000)),
+				ScopeKind:         "all",
+			}
+
+			created := purchaseViewWithKey(t, store, owner, &first, "/v1/purchases")
+			require.Equal(t, http.StatusCreated, created.StatusCode)
+			var createdBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(created.Body).Decode(&createdBody))
+			require.NotNil(t, createdBody.AppliedCoupon)
+			assert.Equal(t, ptr.To(int64(2000)), createdBody.AppliedCoupon.Discount.MaxAmount)
+
+			replayed := purchaseViewWithKey(t, store, owner, nil, "/v1/purchases")
+			require.Equal(t, http.StatusCreated, replayed.StatusCode)
+			var replayedBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(replayed.Body).Decode(&replayedBody))
+			assert.Equal(t, createdBody, replayedBody)
 		})
 
 		t.Run("displayCurrency指定時はreferenceAmountを含める", func(t *testing.T) {

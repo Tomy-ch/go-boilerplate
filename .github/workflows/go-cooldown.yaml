@@ -77,7 +77,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -146,3 +145,13 @@ jobs:
 
           cat go-cooldown-summary.md >> "${GITHUB_STEP_SUMMARY}"
           exit "${status}"
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: go-cooldown
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.go-cooldown.result) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: go-cooldown
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

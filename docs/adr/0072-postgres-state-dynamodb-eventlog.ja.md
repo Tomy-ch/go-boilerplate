@@ -200,7 +200,7 @@ allocator の現在位置）。却下。idle な stream への一斉再接続が
 - sequence 採番と claim 述語は親 issue の別フェーズ（feature adapter と outbox routing）で入る。各フェーズ
   の test が chain の自分の半分を固定する。
 
-[ADR-0033]: 0033-system-cqrs-dml-category.ja.md
+[ADR-0033]: 0033-system-cqrs-category.ja.md
 [ADR-0037]: 0037-uuidv7-identifiers.ja.md
 [ADR-0054]: 0054-transactional-outbox.ja.md
 [ADR-0056]: 0056-skip-locked-outbox-relay.ja.md

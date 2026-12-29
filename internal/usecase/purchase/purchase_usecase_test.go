@@ -149,3 +149,23 @@ func newRedemptionCoupon(t *testing.T, salt string, userID uuid.UUID, scope doma
 
 	return c
 }
+
+// newCappedRedemptionCoupon は、[newRedemptionCoupon] のクーポンに値引きの上限を付けて組み立てます。
+func newCappedRedemptionCoupon(t *testing.T, salt string, userID uuid.UUID, maxAmount int64) *domaincoupon.Coupon {
+	t.Helper()
+
+	base := newRedemptionCoupon(t, salt, userID, domaincoupon.NewAllScope())
+	discount, err := base.Discount().WithMaxAmount(maxAmount)
+	require.NoError(t, err)
+
+	c, err := domaincoupon.New(base.ID(), domaincoupon.Attributes{
+		UserID:    base.UserID(),
+		Discount:  discount,
+		Scope:     base.Scope(),
+		ExpiresAt: base.ExpiresAt(),
+		IssuedAt:  base.IssuedAt(),
+	})
+	require.NoError(t, err)
+
+	return c
+}

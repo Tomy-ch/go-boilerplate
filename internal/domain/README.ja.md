@@ -816,8 +816,9 @@ QueryService か CommandService か——は
 > bool ではなく型付きのエラーを返し、そのエラーの identity から応答ステータスが導かれる
 > （[ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.ja.md)）。合成された
 > `isSatisfiedBy` はそれを「満たさない」へ潰してしまい、どこが落ちたかを取り戻そうとすれば
-> エラー返却を作り直すことになる。クエリは静的な SQL のままで、実スキーマに対して型検査された
-> 生成物であり続ける——基準から SQL への変換器はそれを終わらせる。
+> エラー返却を作り直すことになる。インフラ層は条件を生成された列の上に
+> 書くので、列と値の型はコンパイラが確かめ、書き方は検査が制限する——基準から SQL への汎用の変換器は、
+> その制限の中で作り、保守し続けなければならない。
 >
 > 具象化が値打ちを持つのは基準が動かなければならないときである。API の面が列挙していない絞り込みを
 > 呼び出し側が組み立てるとき、規則がテナントや契約で変わりデータとして運ばれる必要があるとき、
@@ -845,7 +846,7 @@ type Repository interface {
 internal/infrastructure/rdb/repository/<aggregate>/
 ```
 
-`sqlc` でドメインへマッピング。
+Repository の実装が、各行を Domain エンティティへ詰め替える。
 
 ### Repository に許容するメソッド
 
@@ -1127,7 +1128,7 @@ require.ErrorIs(t, err, ErrInvalidUpdatedAt)
 
 - http.*
 - echo.*
-- sqlc型
+- GORM Gen のモデルと DAO の型
 - jsonタグ
 - setter
 - DB主導設計

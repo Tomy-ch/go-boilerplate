@@ -152,9 +152,8 @@ func (u *usecase) resolveGuestCart(
 	return c, nil, nil
 }
 
-// createOwnerCart は、一意索引に単一文で裁定させて空のカートを確保し、競合しても勝ったほうを
-// 返します。返った行はその文がロックを取っているので、ここで LockByID を足してはなりません
-// （database/dml/repository/cart/insert_owner_cart_if_absent.sql）。
+// createOwnerCart は、所有者の空のカートを確保し、競合したときは既に在るカートを返します。
+// 返った行はロック済みなので、ここで LockByID を足してはなりません。
 func (u *usecase) createOwnerCart(
 	ctx context.Context, userID uuid.UUID, now time.Time,
 ) (*cart.Cart, *string, error) {

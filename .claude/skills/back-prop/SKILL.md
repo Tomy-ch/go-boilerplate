@@ -80,7 +80,7 @@ For "changed files" mode:
 ```sh
 BASE=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || make -s base-branch)
 test -n "$BASE" || { echo "ベースブランチを解決できませんでした"; exit 1; }
-git diff --name-only "origin/${BASE}...HEAD" -- '*.go' | grep -vE '\.gen\.go$|\.sql\.go$|_mock\.go$|_test\.go$'
+git diff --name-only "origin/${BASE}...HEAD" -- '*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\.go$'
 ```
 
 An existing pull request's `baseRefName` stays the authority — the drift you report has to sit in the

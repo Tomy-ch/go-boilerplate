@@ -112,7 +112,7 @@ func Test_isGenerated(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, isGenerated("docs/godoc/a.md"))
-			assert.True(t, isGenerated("internal/a.sql.go"))
+			assert.True(t, isGenerated("internal/a.gen.go"))
 		})
 	})
 

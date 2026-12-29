@@ -32,10 +32,6 @@ var (
 				"internal/integration/v1_users_search_test.go",
 				"internal/integration/v1_users_feed_test.go",
 
-				// サンプル専用の生成物は再生成で復活しないため明示削除する
-				"internal/infrastructure/rdb/sqlc/gen/user_repository.gen.sql.go",
-				"database/gen/user_repository.gen.sql",
-
 				"openapi/paths/v1/users.yaml",
 				"openapi/paths/v1/users",
 				"openapi/components/parameters/user",
@@ -46,7 +42,6 @@ var (
 				"openapi/components/schemas/UserBaseInputRequest.yaml",
 				"openapi/components/schemas/UserResponse.yaml",
 
-				"database/dml/repository/user",
 				"database/migrations/000004_create_users.up.sql",
 				"database/migrations/000004_create_users.down.sql",
 				"database/migrations/000017_add_users_table_search_text_column.up.sql",
@@ -82,10 +77,9 @@ var (
 				"database/seed/000003_user_roles.sql",
 				"database/seed/000004_user_roles_additional.sql",
 
-				// domain(role.go 等) / infra repository(user_role_repository.go) / dml(select_roles_by_user_id.sql)
+				// domain(role.go 等) / infra repository(user_role_repository.go)
 				// は user ドメインのディレクトリ配下にあり、user エントリの削除で同時に消えるため個別指定は不要。
-				// roles / user_roles を含む共有生成物（schema.gen.sql / models.gen.go / user_repository.gen.*）は
-				// 削除後の再生成（db-init → gen-query）で最新化される。
+				// 共有の schema.gen.sql は、削除後の再生成（db-init → gen-query）で最新化される。
 			},
 		},
 		{
@@ -97,14 +91,10 @@ var (
 				"internal/infrastructure/rdb/repository/useridentity",
 				"internal/di/module/identity.go",
 				"internal/di/module/identity_test.go",
-				"database/dml/repository/user_identity",
 				"database/migrations/000007_create_user_identities.up.sql",
 				"database/migrations/000007_create_user_identities.down.sql",
 				"database/seed/000005_user_identities.sql",
 				"database/seed/000006_user_identities_additional.sql",
-
-				"internal/infrastructure/rdb/sqlc/gen/user_identity_repository.gen.sql.go",
-				"database/gen/user_identity_repository.gen.sql",
 			},
 		},
 		{
@@ -116,10 +106,6 @@ var (
 				"internal/infrastructure/rdb/repository/prefecture",
 				"internal/controller/handler/v1/prefectures",
 				"internal/integration/v1_prefectures_test.go",
-				"database/dml/repository/prefecture",
-
-				"internal/infrastructure/rdb/sqlc/gen/prefecture_repository.gen.sql.go",
-				"database/gen/prefecture_repository.gen.sql",
 
 				"openapi/paths/v1/prefectures.yaml",
 				"openapi/components/responses/prefecture",
@@ -151,10 +137,6 @@ var (
 				"internal/infrastructure/rdb/repository/productstatus",
 				"internal/controller/handler/v1/products/statuses",
 				"internal/integration/v1_products_statuses_test.go",
-				"database/dml/repository/product_status",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_status_repository.gen.sql.go",
-				"database/gen/product_status_repository.gen.sql",
 
 				"openapi/paths/v1/products/statuses.yaml",
 				"openapi/components/responses/products/status",
@@ -169,10 +151,6 @@ var (
 				"internal/infrastructure/rdb/repository/product_category",
 				"internal/controller/handler/v1/products/categories",
 				"internal/integration/v1_products_categories_test.go",
-				"database/dml/repository/product_category",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_category_repository.gen.sql.go",
-				"database/gen/product_category_repository.gen.sql",
 
 				"openapi/paths/v1/products/categories.yaml",
 				"openapi/components/responses/products/category",
@@ -197,13 +175,6 @@ var (
 				"internal/integration/v1_products_discontinue_test.go",
 				"internal/integration/v1_products_ranking_test.go",
 				"internal/integration/v1_products_low_stock_test.go",
-				"database/dml/repository/product",
-				"database/dml/query_service/product",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_repository.gen.sql.go",
-				"database/gen/product_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/product_query_service.gen.sql.go",
-				"database/gen/product_query_service.gen.sql",
 
 				"openapi/paths/v1/products.yaml",
 				"openapi/paths/v1/products/count.yaml",
@@ -252,11 +223,6 @@ var (
 				"internal/usecase/product/query/mock/mock_discontinue_impact_query_service.go.gen.go",
 				"internal/infrastructure/rdb/command_service/product",
 				"internal/infrastructure/rdb/query_service/product/discontinue_impact_query_service.go",
-				"database/dml/command_service/product",
-				"database/dml/query_service/product/count_discontinue_impact_carts_and_users.sql",
-				"database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql",
-				"database/gen/product_command_service.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/product_command_service.gen.sql.go",
 				"database/migrations/000019_add_products_created_at_id_index.up.sql",
 				"database/migrations/000019_add_products_created_at_id_index.down.sql",
 				"database/seed/000007_products_electronic_equipment_01.sql",
@@ -333,16 +299,6 @@ var (
 				"internal/integration/v1_purchases_statuses_test.go",
 				"internal/integration/v1_purchases_code_contract_test.go",
 				"internal/integration/v1_users_me_purchases_summary_test.go",
-				"database/dml/repository/purchase",
-				"database/dml/repository/purchase_status",
-				"database/dml/query_service/purchase",
-				// 生成物（sqlc。openapi.yaml / DI 各ファイルの登録はマーカーで除去される）
-				"internal/infrastructure/rdb/sqlc/gen/purchase_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/purchase_status_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/purchase_query_service.gen.sql.go",
-				"database/gen/purchase_repository.gen.sql",
-				"database/gen/purchase_status_repository.gen.sql",
-				"database/gen/purchase_query_service.gen.sql",
 				"openapi/paths/v1/purchases.yaml",
 				"openapi/paths/v1/purchases",
 				"openapi/components/requests/purchases",
@@ -387,9 +343,6 @@ var (
 				// cart / product を直接参照する。カートのレスポンス片も同様なので、両者と生死を共にする。
 				"internal/usecase/coupon",
 				"internal/infrastructure/rdb/repository/coupon",
-				"database/dml/repository/coupon",
-				"database/gen/coupon_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/coupon_repository.gen.sql.go",
 				"database/migrations/000025_add_purchases_coupon_columns.up.sql",
 				"database/migrations/000025_add_purchases_coupon_columns.down.sql",
 				// coupons を ALTER するため、クーポン集約と運命を共にする（残すと撤去後の
@@ -414,9 +367,6 @@ var (
 				// 販促クーポンの一括発行。受給者を識別子で名指しできない書き込みの実例なので、
 				// クーポン集約と生死を共にする（ADR-0114 の branch 3b）。
 				"internal/infrastructure/rdb/command_service/coupon",
-				"database/dml/command_service/coupon",
-				"database/gen/coupon_command_service.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/coupon_command_service.gen.sql.go",
 				"internal/controller/handler/v1/coupons",
 				"internal/integration/v1_coupons_bulk_issue_test.go",
 				"openapi/paths/v1/coupons",
@@ -441,9 +391,6 @@ var (
 				"internal/domain/campaign",
 				"internal/usecase/campaign",
 				"internal/infrastructure/rdb/repository/campaign",
-				"database/dml/repository/campaign",
-				"database/gen/campaign_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/campaign_repository.gen.sql.go",
 
 				"internal/controller/handler/v1/campaigns",
 				"internal/integration/v1_campaigns_test.go",
@@ -472,9 +419,6 @@ var (
 
 				"internal/domain/cart",
 				"internal/infrastructure/rdb/repository/cart",
-				"database/dml/repository/cart",
-				"database/gen/cart_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/cart_repository.gen.sql.go",
 
 				// token 境界はカートのセッション追跡のためだけに存在するため、カートと生死を共にする。
 				// 2 人目の利用者が現れた時点でここから外す。
@@ -514,12 +458,6 @@ var (
 
 				"internal/domain/inquiry",
 				"internal/infrastructure/rdb/repository/inquiry",
-				"database/dml/repository/inquiry",
-				"database/dml/repository/inquiry_message",
-				"database/gen/inquiry_repository.gen.sql",
-				"database/gen/inquiry_message_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/inquiry_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/inquiry_message_repository.gen.sql.go",
 
 				// OpenAPI（components/ 直下は個別列挙。理由は userRole エントリの RoleRef.yaml 注記を参照）
 				"openapi/paths/v1/inquiries.yaml",
@@ -599,10 +537,6 @@ var (
 				"internal/infrastructure/rdb/query_service/dashboard",
 				"internal/controller/handler/v1/dashboard",
 				"internal/integration/v1_dashboard_summary_test.go",
-				"database/dml/query_service/dashboard",
-				// 生成物（sqlc。詳細は order エントリ参照）
-				"internal/infrastructure/rdb/sqlc/gen/dashboard_query_service.gen.sql.go",
-				"database/gen/dashboard_query_service.gen.sql",
 				"openapi/paths/v1/dashboard",
 				"openapi/components/responses/dashboard",
 				"openapi/components/schemas/dashboard",

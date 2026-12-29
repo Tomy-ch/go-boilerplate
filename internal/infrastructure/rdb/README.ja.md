@@ -7,7 +7,7 @@
 このディレクトリは次の責務を持ちます。
 
 - PostgreSQL への接続管理
-- SQL 実行（sqlc、GORM Gen の DAO）
+- SQL 実行（GORM Gen の DAO）
 - Repository / QueryService 実装
 - SQL 実行ログとトレース（Observability）
 - PostgreSQL エラーの正規化
@@ -38,7 +38,6 @@ flowchart TB
 
 |Component|役割|
 |---|---|
-|sqlc|SQL から生成された型安全なクエリ実行コード|
 |dao|表から生成した GORM Gen の model と DAO|
 |daoexpr|DAO に無い PostgreSQL の式|
 |like|LIKE / ILIKE 検索のエスケープとパターン|
@@ -49,12 +48,12 @@ flowchart TB
 
 ## ディレクトリ構成
 
-データアクセスのディレクトリは `database/dml/` の DML 区分と 1 対 1 で対応する
-（`repository/` / `query_service/` / `command_service/` / `system_cqrs/`）。SQL 側にあって Go 側に
-無い区分（またはその逆）は、誰も決めていない区分だからである。
+データアクセスのディレクトリは 4 つで閉じた集合（`repository/` / `query_service/` / `command_service/` /
+`system_cqrs/`）で、[data-access-pattern](../../../docs/design/data-access-pattern.ja.md#2-4-つの構築物) の構築物
+1 つにつき 1 つある。5 つ目を足すのは設計の決定であり、その文書から始める。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/gen/` は生成コード、`dao/generator/` は後者の生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`dao/gen/` は生成コード、`dao/generator/` はその生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -63,7 +62,7 @@ Repository は **Domain の Repository Interface を実装する層**です。
 
 主な責務
 
-- sqlc と DAO のクエリ実行
+- DAO のクエリ実行
 - Row → Domain エンティティ変換
 - DB エラー正規化
 
@@ -92,16 +91,6 @@ QueryService は検索用途に特化します。
 
 [query_service ディレクトリの README](query_service/README.ja.md)
 
-## sqlc
-
-`sqlc` は SQL から Go コードを生成するツールです。
-
-`internal/infrastructure/rdb/sqlc/gen` に生成コードが配置されます。
-
-詳細は以下を参照してください。
-
-[sqlc ディレクトリの README](sqlc/README.ja.md)
-
 ## like
 
 `like` は `LIKE` / `ILIKE` 検索のパターンを作ります。先にキーワードをエスケープし、その後にパターンを作ります。
@@ -121,8 +110,8 @@ pattern := like.WrapContainsLikePattern(escaped)
 
 ## dao
 
-`dao/gen/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。データアクセスは
-1 つずつ移します。まだ移していないものは `sqlc` を通します。
+`dao/gen/` には、Repository・QueryService・CommandService・`system_cqrs` がクエリを書くのに使う GORM Gen の model と DAO が
+あります。
 
 |ディレクトリ|表|
 |---|---|
@@ -242,6 +231,57 @@ GORM は、ふつうのスライスを要素ごとの引数に開くので、一
 このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`、結合なら `sample.Next`、2 つの問い合わせを合わせるなら `sample.Unite`、登録する値を選ぶなら `sample.InsertFrom`、列ごとに送るなら `sample.InsertColumns`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
+### PostgreSQL の構文を DAO で書き換える
+
+固定の SQL は最後の手段です。まず、書きたい構文を次の表で探します。次に、書き換えても、行・重なり・順序・すべてのロックが
+変わらないことを確かめます。それぞれの形の決まりは [dao](#dao) に在ります。
+
+|構文|書き換え|
+|---|---|
+|どの行が当たるかを決めるだけの `WITH`|`Columns(key).In(...)` の副問い合わせか、外側の行と結ぶ条件を持つ `gen.Exists` の副問い合わせ。副問い合わせの順序は、結果の順序にならない|
+|列や、重なった行が要る `WITH`|外側の行ごとに当たる行の数が前と同じなら、結合にする。当たる行の無い外側の行を残すときは `LeftJoin` を使い、結合する表の条件は結合の中に書く|
+|更新や削除をする行を選ぶ `WITH`|`UpdateSimple` か `Delete` の `Where` に書く、同じ `In`。元の順序・件数の上限・行のロックは、外側の行の列を使わない副問い合わせの中に書く。その順序が決めるのは、どの行を選んで先にロックするかで、書き込みの順序ではない。元に無いロックは足さない|
+|`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`。読むときだけ、行のロックなしで使う。当たる行の無い外側の行は消えるので、`LEFT JOIN LATERAL` の代わりにはならない|
+|組ごとに最初の行を読む `DISTINCT ON`|組ごとに 1 行を持つ表から、同じ条件と、同順位も決まる `Order` と、`Limit(1)` を付けた `daoexpr.JoinLateral` を使う。結果の順序は外側の問い合わせで付ける。`DISTINCT ON` は `NULL` のキーを 1 つの組にまとめるが、`=` の結合はどれにも当たらない|
+|最初の行を数えるか選ぶ `DISTINCT ON`|同じ組のより前の行を探す副問い合わせを付けた `.Not(gen.Exists(...))`。両側に同じ条件を書き、組と順序の中の同順位と `NULL` を確かめる。数えるときは、主キーの `Select(id.Count().As(name))` と `Scan` を使う。組のキーを数えると `NULL` が抜けるため。`Count()` で終わる問い合わせのあるファイルと、条件や順序を組み立てる関数を持つか使うファイルでは、道具が `Not` を断る|
+|`= ANY(list)`|`daoexpr.EqAny`。一覧が空か nil なら、どの行にも当たらない|
+|`<> ALL(list)`|`daoexpr.NotEqAll`。一覧が空なら、`NULL` の行も含めてすべての行に当たるので、書き込みには使わない。道具はこれを確かめない。nil なら、どの行にも当たらない|
+|`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|
+|ほかの条件の `COUNT(*) FILTER`|その条件を `Where` に書いた別の問い合わせ。当たる行の無い組は結果に出ないので、件数を使う絞り込み・順序・件数の上限より前に、Go で 0 を補う。2 つの問い合わせは、違う行を見ることがある|
+|1 つの列の `UNION`|データベースの型が同じ列を 1 つずつ選ぶ 2 つの問い合わせの `daoexpr.Union`。順序は決まらない|
+|`INSERT` の 1 つの列の値にする副問い合わせ|1 行の `Create` に使う `daoexpr.ValueFrom`。行が無ければ `NULL`、2 行以上ならエラーになる|
+|`UNNEST` からの `INSERT ... SELECT`|`SELECT` が返すはずの行を Go で作り、全部を 1 回の `Create` に `daoexpr.InsertByColumn` と一緒に渡す。使えるのは、それが対応する列の型だけ。`ON CONFLICT` や `RETURNING` とは使えない|
+|`SET LOCAL lock_timeout`|トランザクションの中で使う、[`driver`](#driver) の `SetLocalLockTimeout` と `ResetLocalLockTimeout`。接続を設定する文は `driver` に書き、ほかには書かない|
+
+次の構文は、書き換えではなく判断が要ります。
+
+- `WITH RECURSIVE` と、データを変える `WITH` は、置き換える前に相談する。1 つのトランザクションの中の複数の文とは同じにならない。
+  後の文は前の文が書いた物を見るし、`READ COMMITTED` では、その間にほかがコミットした物も見る。
+- `MATERIALIZED` と、何度も使う集計は、速さに関わることがある。親ごとに最初の N 行を読む方法も同じ。ある部分を 1 回だけ評価することに
+  結果が依存しないなら、まずそれらを使わずに書き、現実に近い量のデータで測る。PostgreSQL は、`column = (subquery)` の結合の副問い合わせを、
+  1 行につき 2 回以上実行することがある。
+- GORM Gen と `daoexpr` に、ウィンドウ関数は無い。
+- GORM Gen の行のロックは `FOR UPDATE` と `FOR SHARE` だけ。`FOR NO KEY UPDATE` と `FOR KEY SHARE` は断る。
+
+表に答えが無ければ、次の順に進みます。
+
+1. 同じ結果を返すように、標準の GORM Gen で問い合わせを書き換える。
+2. `daoexpr` に在る関数を使う。
+3. GORM か GORM Gen が公開している拡張の口を使って、小さな汎用の関数を `daoexpr` に足す。
+4. 最後の手段として、[固定の SQL](#固定の-sql) を書く。
+
+調べる所は、生成した DAO の公開された型、GORM Gen が断る句とその `WithClauseChecker`、GORM の `clause` パッケージと `StatementModifier`、
+GORM と GORM Gen の公式の文書と issue です。ほかの人が `WITH` をどう書いているかは、ライブラリ `gorm-extra-clause-plugin` を見ます。
+SQL を文字列で受け取るので、このリポジトリでは使いません。細かい所はバージョンで変わるので、`go.mod` のバージョンを確かめます。
+
+書き換えると、次の所で結果が変わることがあります。それを含むデータで、両方の問い合わせを比べます。
+
+- 空の一覧と nil の一覧
+- 行を重ねる結合
+- 問い合わせ全体に効いていたのに、外側の行ごとに効くようになる件数の上限・組・`DISTINCT`
+- 2 つに分けた問い合わせの片方だけに要る条件
+- 行が無い場合と、`NULL` を持つ行がある場合
+
 ### 固定の SQL
 
 SQL を手で書くのは、上の形の DAO で書けない文と、DAO にすると保ちたいもの（使う索引など）が変わる文だけです。`driver.Gorm` から始め、
@@ -292,7 +332,7 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 - DatabaseDriver 抽象
 - DB 接続プール管理
 - トランザクション管理（tx.Manager）
-- sqlc 用 DBTX インターフェース
+- pgx で SQL を実行するための最小のインターフェース（DBTX）
 - pgx クエリトレーサーによる SQL ログ / トレース（後述）
 
 重要: **トランザクション境界は Usecase 層が管理する**
@@ -304,7 +344,7 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 ## SQL ログ / トレース（pgx クエリトレーサー）
 
 SQL のログとトレースは、専用のラッパー層ではなく **pgx の接続レベル**（`ConnConfig.Tracer`）で
-`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.New(ctx, db)`（DAO は `driver.Gorm(ctx, db)`）で
+`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.Gorm(ctx, db)` で
 driver を直接利用し、計装は透過的で、トランザクション内のクエリも対象になります。
 
 ```mermaid
@@ -339,7 +379,7 @@ pgerror.NormalizeError(err)
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] -->|→| B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] -->|→| B["ErrNotFound"]
     C["unique violation"] -->|→| D["ErrConflict"]
     E["connection error"] -->|→| F["ErrUnavailable"]
     G["others"] -->|→| H["ErrInternal"]
@@ -415,7 +455,7 @@ Domain のコンストラクタ経由で組み立てるため、集約の不変�
 
 CommandService は `ctx` で渡されたトランザクション上で書き込みを実行し（自前では開かない。境界は
 Usecase が所有し、`idempotency.Run` の内側に入る）、outbox イベントは発行しません（Usecase の責務で
-`system_cqrs` カテゴリ）。メソッドは決定済みの Domain 集約を受け取り、sqlc のエラーは
+`system_cqrs` カテゴリ）。メソッドは決定済みの Domain 集約を受け取り、DB のエラーは
 `pgerror.NormalizeError` で正規化します。
 
 **ここに置いてよいもの。** 集約を読み込んで保存する形では表現できない書き込みだけです。相対更新、
@@ -477,7 +517,7 @@ PostgreSQL 固有エラーは`pgerror`でアプリケーション共通エラー
 
 ### 5. SQL 型安全
 
-GORM へ移したデータアクセスは、DAO か、台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。それ以外の SQL は、すべて `sqlc` を通して実行します。
+データアクセスはすべて、DAO か、検査が台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。
 
 ### 6. 可観測性
 
@@ -497,7 +537,7 @@ Repository / QueryService / CommandService テストは
 各 Repository / QueryService テストが検証する観点:
 
 - SQL 実行経路 — メソッドが dispatch する各クエリ / 分岐
-- sqlc と DAO が返すすべてのエラーへの `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
+- DAO が返すすべてのエラーへの `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
 - row → entity 変換（カラム → フィールド対応、NULL 処理）
 
 CommandService テストは加えて次を検証します:
@@ -518,7 +558,7 @@ CommandService テストは加えて次を検証します:
 
 #### カバレッジ例外（到達不能な防御分岐）
 
-ドメインの値は `pkg/safecast` を通して sqlc のカラム幅へ絞り込むため、各書き込み箇所には
+ドメインの値は `pkg/safecast` を通して、生成したモデルの列の幅へ絞り込むため、各書き込み箇所には
 `if err != nil` が付きます。ドメインが範囲を保証している以上、呼び出し側からこの分岐へは到達
 できません。範囲チェック本体は `pkg/safecast` にあり全分岐がテスト済みで、呼び出し側に残るのは
 エラープラミングだけなので、[`testing-conventions.md` §9](../../../docs/testing-conventions.md)
@@ -534,6 +574,13 @@ CommandService テストは加えて次を検証します:
 |`repository/product/product_repository.go`|`UpdateStock`|`safecast.IntToInt32(p.Quantity())` のエラー|同上|
 |`repository/product/product_repository.go`|`insertImages`|`safecast.IntToInt16(img.DisplaySort())` のエラー|`product` が `displaySort` を `[1, math.MaxInt16]` に検証済み|
 |`repository/product/product_repository.go`|`syncImages`|`safecast.IntToInt16(img.DisplaySort())` のエラー|同上|
+|`repository/cart/cart_repository.go`|`Create`|`safecast.IntToInt32(item.Quantity())` のエラー|`cart` が各明細の `quantity` を `[1, 99]` に検証済み|
+|`repository/cart/cart_repository.go`|`Update`|`safecast.IntToInt32(item.Quantity())` のエラー|同上|
+|`repository/campaign/campaign_repository.go`|`Create`|`c.PerUserLimit()` / `c.IssuedCount()` の `safecast.IntToInt32` のエラー|`campaign` がどちらも `totalLimit` 以下に保ち、`totalLimit` の変換が先に失敗する|
+|`repository/coupon/coupon_repository.go`|`Create`|`safecast.IntToInt16(...Kind().Code())` のエラー|`DiscountKind` / `ScopeKind` は決まった値だけの集合で、コードは 1 桁|
+|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`uuid.New()` のエラー|`crypto/rand` が失敗したときだけ|
+|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`uuid.New()` のエラー|`crypto/rand` が失敗したときだけ|
+|`command_service/coupon/insert_coupons.go`|`InsertCoupons`|`safecast.IntToInt16(...Kind().Code())` のエラー|`DiscountKind` / `ScopeKind` は決まった値だけの集合で、コードは 1 桁|
 <!-- sample-api:replace-with -->
 <!-- = |ファイル|関数|未被覆の分岐|到達不能な理由| -->
 <!-- = |---|---|---|---| -->

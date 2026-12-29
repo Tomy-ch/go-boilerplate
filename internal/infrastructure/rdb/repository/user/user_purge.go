@@ -30,7 +30,7 @@ func (r *repository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, er
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	result, err := q.User.WithContext(driver.WithQueryName(ctx, "user.purge")).
-		Where(q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()).
+		Where(daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()).
 		Delete()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
@@ -46,14 +46,14 @@ func (r *repository) purgeDependents(ctx context.Context, ids []uuid.UUID) error
 	if _, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.purge_campaign_claims")).
 		Where(gen.Exists(q.User.WithContext(ctx).
 			Select(q.User.ID).
-			Where(q.User.ID.EqCol(q.CampaignClaim.UserID), q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()))).
+			Where(q.User.ID.EqCol(q.CampaignClaim.UserID), daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()))).
 		Delete(); err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	if _, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.purge_coupons")).
 		Where(gen.Exists(q.User.WithContext(ctx).
 			Select(q.User.ID).
-			Where(q.User.ID.EqCol(q.Coupon.UserID), q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()))).
+			Where(q.User.ID.EqCol(q.Coupon.UserID), daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()))).
 		Delete(); err != nil {
 		return pgerror.NormalizeError(err)
 	}
@@ -63,14 +63,14 @@ func (r *repository) purgeDependents(ctx context.Context, ids []uuid.UUID) error
 	if _, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user.purge_identities")).
 		Where(gen.Exists(q.User.WithContext(ctx).
 			Select(q.User.ID).
-			Where(q.User.ID.EqCol(q.UserIdentity.UserID), q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()))).
+			Where(q.User.ID.EqCol(q.UserIdentity.UserID), daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()))).
 		Delete(); err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	if _, err := q.UserRole.WithContext(driver.WithQueryName(ctx, "user.purge_roles")).
 		Where(gen.Exists(q.User.WithContext(ctx).
 			Select(q.User.ID).
-			Where(q.User.ID.EqCol(q.UserRole.UserID), q.User.ID.In(ids...), q.User.DeletedAt.IsNotNull()))).
+			Where(q.User.ID.EqCol(q.UserRole.UserID), daoexpr.EqAny(q.User.ID, ids), q.User.DeletedAt.IsNotNull()))).
 		Delete(); err != nil {
 		return pgerror.NormalizeError(err)
 	}
