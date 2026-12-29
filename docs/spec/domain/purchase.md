@@ -105,7 +105,7 @@ fields:
   `total = subtotal − discount + tax + shipping`。値引いた分にまで課税しないためで、規則の所在は
   `settle` 1 箇所。`subtotalAmount` は値引き前のまま据え置く。
 
-- 明細は 1 件以上 50 件以下（空は `ErrEmptyDetails` → 422、超過は `ErrTooManyDetails` → 422）。上限はカートの明細数と同じ値で、カートの中身を 1 回で購入できる。上限は `Reconstruct` でも課す。
+- 明細は 1 件以上 50 件以下（空は `ErrEmptyDetails` → 422、超過は `ErrTooManyDetails` → 422）。上限はカートの明細数と同じ値で、カートに入る数の明細を 1 回の購入で送れる。上限は `Reconstruct` でも課す。
 - 明細内の `productID` は一意（重複は `ErrDuplicateProductID` → 422。在庫行のロック順序固定の前提を守る）。
 - 各明細の `quantity >= 1`（違反は `ErrInvalidQuantity` → 422）。
 - 各明細の `productID` に対応するロック済み商品が存在すること（欠落は `ErrProductNotFound` → 422）。
