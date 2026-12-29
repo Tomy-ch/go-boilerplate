@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,9 +63,13 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			var queries []testkit.ObservedQuery
 			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
 
-			_, err := (&systemQuery{tracer: lt, db: db}).CheckDBHealth(t.Context())
+			_, err := db.Exec(t.Context(), "SELECT 1")
 			require.NoError(t, err)
-			assert.Empty(t, queries)
+			require.Len(t, queries, 1)
+
+			_, err = (&systemQuery{tracer: lt, db: db}).CheckDBHealth(t.Context())
+			require.NoError(t, err)
+			assert.Len(t, queries, 1)
 		})
 	})
 
@@ -103,11 +108,33 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			t.Parallel()
 
 			relayed, relay := newRelayedQuery(t)
-			release := make(chan struct{})
-			t.Cleanup(func() { close(release) })
-			relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Release: release})
+			reached, _ := holdPing(t, relay)
 
 			requireTimedOut(t, relayed)
+			requireClosed(t, reached)
+		})
+
+		t.Run("返事を待つ間に取り消されればErrCanceledへ正規化され、次は新しい接続で成功する", func(t *testing.T) {
+			t.Parallel()
+
+			relayed, relay := newRelayedQuery(t)
+			reached, release := holdPing(t, relay)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				<-reached
+				cancel()
+			}()
+
+			res, err := relayed.CheckDBHealth(ctx)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, query.DBHealth{}, res)
+
+			// pool は、取り消した文の返事を受け取ってから、その接続を閉じて次をつなぐ。
+			release()
+			res, err = relayed.CheckDBHealth(t.Context())
+			require.NoError(t, err)
+			assert.True(t, res.Ready)
 		})
 
 		t.Run("poolに空きが無ければ、期限でErrUnavailableへ正規化される", func(t *testing.T) {
@@ -116,14 +143,19 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 			busy, _ := newRelayedQuery(t)
 			conn, err := busy.db.Conn(t.Context())
 			require.NoError(t, err)
-			defer func() { require.NoError(t, conn.Close()) }()
+			canceled := busy.db.Stats().CanceledAcquireCount()
 
 			requireTimedOut(t, busy)
+			assert.Equal(t, canceled+1, busy.db.Stats().CanceledAcquireCount())
+
+			require.NoError(t, conn.Close())
+			res, err := busy.CheckDBHealth(t.Context())
+			require.NoError(t, err)
+			assert.True(t, res.Ready)
 		})
 	})
 }
 
-// newRelayedQuery は、中継を通る接続を 1 本だけ持つ systemQuery と、その中継を返します。
 func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
 	t.Helper()
 
@@ -140,6 +172,27 @@ func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
 		in.DBConnection.MaxConns, in.DBConnection.MinConns = 1, 0
 	})
 	return &systemQuery{tracer: observability.NewMockInfraLayerTracer(t), db: db}, relay
+}
+
+// holdPing は、relay を通る次の Ping を止め、届いたら閉じるチャネルと、止めた Ping を流す関数を返します。
+func holdPing(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
+	t.Helper()
+
+	reached, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Reached: reached, Release: held})
+	return reached, release
+}
+
+func requireClosed(t *testing.T, reached <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-reached:
+	default:
+		require.Fail(t, "Ping が中継に届いていない")
+	}
 }
 
 func requireTimedOut(t *testing.T, s *systemQuery) {

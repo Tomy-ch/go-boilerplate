@@ -9,7 +9,7 @@ system_cqrs は Repository や QueryService とは異なる **DB アクセスカ
 ```mermaid
 flowchart TB
     subgraph "Usecase 層"
-        SQIF["DBSystemQuery interface"]
+        SQIF["DBSystemCqrs interface"]
     end
     subgraph "Infrastructure 層"
         SQImpl["system_cqrs 実装"]
@@ -33,7 +33,7 @@ SystemQuery は **ビジネスドメインに属さない運用・監視目的�
 DB の疎通確認を行い、応答時間を計測します。
 
 ```go
-func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemQuery
+func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemCqrs
 ```
 
 |メソッド|説明|

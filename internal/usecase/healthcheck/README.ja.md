@@ -37,7 +37,7 @@
 `CheckDBHealth(ctx) (DBHealth, error)` を持ち、`DBHealth` は `Ready`・
 `RespondedAt`・`Latency` を報告します。具体的な実装は
 `internal/infrastructure/rdb/system_cqrs/healthcheck/` にあり、軽量な
-`SELECT 1` による liveness probe を実行します。
+DB に Ping を送ります。
 
 ## レイアウト
 

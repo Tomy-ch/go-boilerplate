@@ -27,7 +27,7 @@ func New(
 	}
 }
 
-// CheckDBHealth は、DB が応答すれば、Ready=true と、応答時刻・往復のレイテンシを返します。
+// CheckDBHealth は、DB が応答すれば、Ready=true と、応答時刻・確認にかかった時間を返します。時間には、pool の接続を待つ時間も入ります。
 // ctx のトランザクションは使わず、pool の別の接続で確かめます。
 func (s *systemQuery) CheckDBHealth(ctx context.Context) (query.DBHealth, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
