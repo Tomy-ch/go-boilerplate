@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -84,22 +85,23 @@ func countProductImages(ctx context.Context, t *testing.T, db driver.DBTX, id uu
 	return live, deleted
 }
 
-// imageRowsJSON は、指定した商品の画像の行を、論理削除されたものも含めて、ID ごとに全部の列の JSON で返します。
-func imageRowsJSON(ctx context.Context, t *testing.T, db driver.DBTX, productIDs ...uuid.UUID) map[uuid.UUID]string {
+// findImageRows は、指定した商品の画像の行を、論理削除されたものも含めて、ID ごとに返します。日時は UTC にそろえます。
+func findImageRows(ctx context.Context, t *testing.T, db driver.DatabaseDriver, productIDs ...uuid.UUID) map[uuid.UUID]model.ProductImage {
 	t.Helper()
 
-	rows, err := db.Query(ctx, "SELECT id, to_jsonb(i)::text FROM product_images AS i WHERE product_id = ANY($1)", productIDs)
+	q := query.Use(driver.Gorm(ctx, db))
+	rows, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_find_images")).
+		Where(q.ProductImage.ProductID.In(productIDs...)).Find()
 	require.NoError(t, err)
-	defer rows.Close()
 
-	out := map[uuid.UUID]string{}
-	for rows.Next() {
-		var id uuid.UUID
-		var row string
-		require.NoError(t, rows.Scan(&id, &row))
-		out[id] = row
+	out := make(map[uuid.UUID]model.ProductImage, len(rows))
+	for _, row := range rows {
+		row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
+		if row.DeletedAt != nil {
+			row.DeletedAt = new(row.DeletedAt.UTC())
+		}
+		out[row.ID] = *row
 	}
-	require.NoError(t, rows.Err())
 
 	return out
 }
@@ -170,17 +172,17 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				idA := uuidtestkit.NewTestFromSalt(t, "find_images_order_a")
 				idB := uuidtestkit.NewTestFromSalt(t, "find_images_order_b")
-				drv := driver.New(ctx, testDB)
+				q := query.Use(driver.Gorm(ctx, testDB))
 				for _, id := range []uuid.UUID{idA, idB} {
 					require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, nil)))
 				}
-				for _, displaySort := range []int{3, 1, 2} {
+				for _, displaySort := range []int16{3, 1, 2} {
 					for _, id := range []uuid.UUID{idA, idB} {
-						_, err := drv.Exec(ctx,
-							"INSERT INTO product_images (id, product_id, image_path, display_sort) "+
-								"VALUES (gen_random_uuid(), $1, 'products/a.png', $2)",
-							id, displaySort)
+						imageID, err := uuid.New()
 						require.NoError(t, err)
+						require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_image")).
+							Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+							Create(&model.ProductImage{ID: imageID, ProductID: id, ImagePath: "products/a.png", DisplaySort: displaySort}))
 					}
 				}
 
@@ -349,7 +351,6 @@ func Test_repository_syncImages(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id := uuidtestkit.NewTestFromSalt(t, "sync_images_untouched_product")
 				otherID := uuidtestkit.NewTestFromSalt(t, "sync_images_untouched_other")
 				kept := newImage(t, "sync_untouched_kept", "products/kept.png", 1)
@@ -360,32 +361,33 @@ func Test_repository_syncImages(t *testing.T) {
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, otherID, []domainproduct.Image{other})))
 				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{kept, removed})))
 				// tx の中では NOW() が変わらないので、書き込みを見分けられるように日時を過去へ動かす。
-				_, err := drv.Exec(ctx,
-					"UPDATE product_images SET created_at = $1, updated_at = $1, "+
-						"deleted_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz END "+
-						"WHERE product_id = $2 OR product_id = $3",
-					testCreatedAt, id, otherID)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_set_image_times")).
+					Where(q.ProductImage.ProductID.In(id, otherID)).
+					UpdateSimple(q.ProductImage.CreatedAt.Value(testCreatedAt), q.ProductImage.UpdatedAt.Value(testCreatedAt))
 				require.NoError(t, err)
-				before := imageRowsJSON(ctx, t, drv, id, otherID)
+				_, err = q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_set_image_deleted_at")).
+					Where(q.ProductImage.ProductID.In(id, otherID), q.ProductImage.DeletedAt.IsNotNull()).
+					UpdateSimple(q.ProductImage.DeletedAt.Value(testCreatedAt))
+				require.NoError(t, err)
+				before := findImageRows(ctx, t, testDB, id, otherID)
 
 				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
 					kept, newImage(t, "sync_untouched_new", "products/new.png", 2),
 				})))
 
-				after := imageRowsJSON(ctx, t, drv, id, otherID)
+				after := findImageRows(ctx, t, testDB, id, otherID)
 				require.Len(t, after, 5)
-				assert.JSONEq(t, before[kept.ID()], after[kept.ID()])
-				assert.JSONEq(t, before[past.ID()], after[past.ID()])
-				assert.JSONEq(t, before[other.ID()], after[other.ID()])
+				assert.Equal(t, before[kept.ID()], after[kept.ID()])
+				assert.Equal(t, before[past.ID()], after[past.ID()])
+				assert.Equal(t, before[other.ID()], after[other.ID()])
 
-				var sameTime, restKept bool
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT deleted_at = NOW() AND updated_at = NOW(), "+
-						"created_at = $2 AND product_id = $3 AND image_path = 'products/removed.png' AND display_sort = 2 "+
-						"FROM product_images WHERE id = $1",
-					removed.ID(), testCreatedAt, id).Scan(&sameTime, &restKept))
-				assert.True(t, sameTime)
-				assert.True(t, restKept)
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				assert.Equal(t, model.ProductImage{
+					ID: removed.ID(), ProductID: id, ImagePath: "products/removed.png", DisplaySort: 2,
+					DeletedAt: new(now.UTC()), CreatedAt: testCreatedAt, UpdatedAt: now.UTC(),
+				}, after[removed.ID()])
 			})
 		})
 
@@ -650,9 +652,12 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 				})))
 
 				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "UPDATE product_images SET deleted_at = $1, updated_at = $1 WHERE id = $2", testCreatedAt, past.ID())
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_delete_image")).
+					Where(q.ProductImage.ID.Eq(past.ID())).
+					UpdateSimple(q.ProductImage.DeletedAt.Value(testCreatedAt), q.ProductImage.UpdatedAt.Value(testCreatedAt))
 				require.NoError(t, err)
-				before := imageRowsJSON(ctx, t, drv, id, otherID)
+				before := findImageRows(ctx, t, testDB, id, otherID)
 
 				require.NoError(t, repo.removeImagesExcept(ctx, id, nil))
 
@@ -662,7 +667,7 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 				liveCount, deletedCount = countProductImages(ctx, t, drv, otherID)
 				assert.Equal(t, 1, liveCount)
 				assert.Equal(t, 0, deletedCount)
-				assert.JSONEq(t, before[past.ID()], imageRowsJSON(ctx, t, drv, id)[past.ID()])
+				assert.Equal(t, before[past.ID()], findImageRows(ctx, t, testDB, id)[past.ID()])
 			})
 		})
 	})

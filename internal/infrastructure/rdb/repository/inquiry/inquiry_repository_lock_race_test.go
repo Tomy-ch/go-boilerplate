@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -46,18 +47,6 @@ func beginRace(t *testing.T, testDB driver.DatabaseDriver) context.Context {
 	return ctx
 }
 
-// takeUserWithoutInquiry は、問い合わせを持たない seed 済みの利用者を選びます。
-func takeUserWithoutInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
-	t.Helper()
-
-	var id uuid.UUID
-	err := driver.New(ctx, testDB).QueryRow(ctx,
-		"SELECT u.id FROM users AS u WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) ORDER BY u.id LIMIT 1",
-	).Scan(&id)
-	require.NoError(t, err)
-	return id
-}
-
 // newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりにその ID の行を消します。
 // 先に beginRace を呼んでおきます。
 func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, userID uuid.UUID) *domaininquiry.Inquiry {
@@ -68,8 +57,9 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
-		_, cleanupErr := driver.New(cleanupCtx, testDB).
-			Exec(cleanupCtx, "DELETE FROM inquiries WHERE id = $1", candidate.ID())
+		q := query.Use(driver.Gorm(cleanupCtx, testDB))
+		_, cleanupErr := q.Inquiry.WithContext(driver.WithQueryName(cleanupCtx, "inquiry.test_delete_candidate")).
+			Where(q.Inquiry.ID.Eq(candidate.ID())).Delete()
 		require.NoError(t, cleanupErr)
 	})
 	return candidate
@@ -79,7 +69,7 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 
-	candidate := newRaceCandidate(ctx, t, testDB, takeUserWithoutInquiry(ctx, t, testDB))
+	candidate := newRaceCandidate(ctx, t, testDB, takeSeedUser(ctx, t, testDB, 0))
 	created, err := repo.CreateIfAbsent(ctx, candidate)
 	require.NoError(t, err)
 	require.Equal(t, candidate.ID(), created.ID())
@@ -280,7 +270,7 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 		t.Run("最初の投稿が競合した場合、後の作成は待たされ、先に確定した更新日時から後退しない", func(t *testing.T) {
 			t.Parallel()
 			ctx := beginRace(t, testDB)
-			userID := takeUserWithoutInquiry(ctx, t, testDB)
+			userID := takeSeedUser(ctx, t, testDB, 0)
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
@@ -327,7 +317,7 @@ func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
 		t.Run("先の作成が取り消されると、待っていた作成が自分の問い合わせを1件だけ登録する", func(t *testing.T) {
 			t.Parallel()
 			ctx := beginRace(t, testDB)
-			userID := takeUserWithoutInquiry(ctx, t, testDB)
+			userID := takeSeedUser(ctx, t, testDB, 0)
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
@@ -348,10 +338,12 @@ func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
 			require.NoError(t, secondErr)
 
 			assert.Equal(t, second.ID(), created.ID())
-			var stored []string
-			require.NoError(t, driver.New(ctx, testDB).
-				QueryRow(ctx, "SELECT ARRAY_AGG(id::text) FROM inquiries WHERE user_id = $1", userID).Scan(&stored))
-			assert.Equal(t, []string{second.ID().String()}, stored)
+			q := query.Use(driver.Gorm(ctx, testDB))
+			stored, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_by_user")).
+				Where(q.Inquiry.UserID.Eq(userID)).Find()
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			assert.Equal(t, second.ID(), stored[0].ID)
 		})
 	})
 }

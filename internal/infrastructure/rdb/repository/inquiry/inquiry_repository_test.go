@@ -30,15 +30,24 @@ import (
 // 選んだ人が問い合わせに出てくると、次からは数えません。2 人以上を使うときは、書き込む前に選びます。
 func takeSeedUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, index int) uuid.UUID {
 	t.Helper()
-	var id uuid.UUID
-	err := driver.New(ctx, testDB).
-		QueryRow(ctx, "SELECT u.id FROM users AS u "+
-			"WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) "+
-			"AND NOT EXISTS (SELECT 1 FROM inquiry_messages AS m WHERE m.author_subject_id = u.id) "+
-			"ORDER BY u.id LIMIT 1 OFFSET $1", index).
-		Scan(&id)
-	require.NoError(t, err, "seed 済みの利用者が %d 人未満です", index+1)
-	return id
+	q := query.Use(driver.Gorm(ctx, testDB))
+	inquiries, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_inquiries")).Find()
+	require.NoError(t, err)
+	messages, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_messages")).Find()
+	require.NoError(t, err)
+	users, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_users")).Order(q.User.ID).Find()
+	require.NoError(t, err)
+
+	appeared := map[uuid.UUID]bool{}
+	for _, i := range inquiries {
+		appeared[i.UserID] = true
+	}
+	for _, m := range messages {
+		appeared[m.AuthorSubjectID] = true
+	}
+	users = slices.DeleteFunc(users, func(u *model.User) bool { return appeared[u.ID] })
+	require.Greater(t, len(users), index, "seed 済みの利用者が %d 人未満です", index+1)
+	return users[index].ID
 }
 
 func mustNewUUID(t *testing.T) uuid.UUID {
@@ -59,15 +68,29 @@ func createInquiry(ctx context.Context, t *testing.T, repo *repository, testDB d
 	return created
 }
 
-func inquiryRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+// takeInquiryRow は、問い合わせの行を、日時を UTC にそろえて返します。
+func takeInquiryRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Inquiry {
 	t.Helper()
 
-	_, err := db.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_take_row")).Where(q.Inquiry.ID.Eq(id)).Take()
 	require.NoError(t, err)
-	var row string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT (to_jsonb(i) - COALESCE($2::text[], '{}'))::text FROM inquiries AS i WHERE id = $1", id, except).Scan(&row))
-	return row
+	row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
+	return *row
+}
+
+// setPastTimes は、書き込みを見分けられるように、問い合わせの作成日時と更新日時を過去の別々の時刻へ動かします。
+func setPastTimes(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	_, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_set_past_times")).
+		Where(q.Inquiry.ID.Eq(id)).
+		UpdateSimple(
+			q.Inquiry.CreatedAt.Value(time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)),
+			q.Inquiry.UpdatedAt.Value(time.Date(2021, time.February, 3, 4, 5, 6, 0, time.UTC)),
+		)
+	require.NoError(t, err)
 }
 
 // updateUpdatedAt は、更新日時だけを差し替えて永続化します。
@@ -89,8 +112,7 @@ func updateUpdatedAt(
 // setReadOnly は、tx を読み取り専用にします。以後、行をロックする SQL は失敗します。
 func setReadOnly(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) {
 	t.Helper()
-	_, err := driver.New(ctx, testDB).Exec(ctx, "SET TRANSACTION READ ONLY")
-	require.NoError(t, err)
+	require.NoError(t, testkit.SetLocal(ctx, testDB, testkit.LocalSetting{Name: "transaction_read_only", Value: "on"}))
 }
 
 func canceledContext(t *testing.T) context.Context {
@@ -160,7 +182,6 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id, userID := mustNewUUID(t), takeSeedUser(ctx, t, testDB, 1)
 				candidate, err := domaininquiry.New(id, domaininquiry.Attributes{UserID: userID})
 				require.NoError(t, err)
@@ -168,13 +189,10 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				created, err := repo.CreateIfAbsent(ctx, candidate)
 
 				require.NoError(t, err)
-				assert.JSONEq(t, `{"id": "`+id.String()+`", "user_id": "`+userID.String()+`"}`,
-					inquiryRowJSON(ctx, t, drv, id, "created_at", "updated_at"))
-				var now, createdAt, updatedAt time.Time
-				require.NoError(t, drv.QueryRow(ctx, "SELECT NOW(), created_at, updated_at FROM inquiries WHERE id = $1", id).
-					Scan(&now, &createdAt, &updatedAt))
-				assert.True(t, now.Equal(createdAt))
-				assert.True(t, now.Equal(updatedAt))
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				assert.Equal(t, model.Inquiry{ID: id, UserID: userID, CreatedAt: now.UTC(), UpdatedAt: now.UTC()},
+					takeInquiryRow(ctx, t, testDB, id))
 				assert.Equal(t, id, created.ID())
 				assert.Equal(t, userID, created.UserID())
 				assert.True(t, now.Equal(created.CreatedAt()))
@@ -211,21 +229,20 @@ func Test_repository_CreateIfAbsent(t *testing.T) {
 				)
 				require.NoError(t, err)
 
-				drv := driver.New(ctx, testDB)
-				_, err = drv.Exec(ctx,
-					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", first.ID())
-				require.NoError(t, err)
+				setPastTimes(ctx, t, testDB, first.ID())
 				want, ferr := repo.FindByID(ctx, first.ID())
 				require.NoError(t, ferr)
-				before := inquiryRowJSON(ctx, t, drv, first.ID())
+				before := takeInquiryRow(ctx, t, testDB, first.ID())
 
 				got, cerr := repo.CreateIfAbsent(ctx, candidate)
 
 				require.NoError(t, cerr)
-				assert.JSONEq(t, before, inquiryRowJSON(ctx, t, drv, first.ID()))
-				var count int
-				require.NoError(t, drv.QueryRow(ctx, "SELECT COUNT(*) FROM inquiries WHERE user_id = $1", first.UserID()).Scan(&count))
-				assert.Equal(t, 1, count)
+				assert.Equal(t, before, takeInquiryRow(ctx, t, testDB, first.ID()))
+				q := query.Use(driver.Gorm(ctx, testDB))
+				rows, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_by_user")).
+					Where(q.Inquiry.UserID.Eq(first.UserID())).Find()
+				require.NoError(t, err)
+				assert.Len(t, rows, 1)
 				assert.Equal(t, first.ID(), got.ID())
 				assert.Equal(t, want, got)
 			})
@@ -431,11 +448,8 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				i := createInquiry(ctx, t, repo, testDB, 5)
-				_, err := drv.Exec(ctx,
-					"UPDATE inquiries SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", i.ID())
-				require.NoError(t, err)
+				setPastTimes(ctx, t, testDB, i.ID())
 
 				// 利用者は書かない列なので、行と違う利用者を渡して確かめる。
 				updated, err := domaininquiry.Reconstruct(i.ID(), domaininquiry.Attributes{
@@ -446,12 +460,12 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, updated))
 
-				assert.JSONEq(t, `{
-					"id": "`+i.ID().String()+`",
-					"user_id": "`+i.UserID().String()+`",
-					"created_at": "2020-01-02T03:04:05+00:00",
-					"updated_at": "2022-03-04T05:06:07.123456+00:00"
-				}`, inquiryRowJSON(ctx, t, drv, i.ID()))
+				assert.Equal(t, model.Inquiry{
+					ID:        i.ID(),
+					UserID:    i.UserID(),
+					CreatedAt: time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC),
+					UpdatedAt: time.Date(2022, time.March, 4, 5, 6, 7, 123456000, time.UTC),
+				}, takeInquiryRow(ctx, t, testDB, i.ID()))
 			})
 		})
 
@@ -459,13 +473,12 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				target, other := createInquiry(ctx, t, repo, testDB, 0), createInquiry(ctx, t, repo, testDB, 1)
-				before := inquiryRowJSON(ctx, t, drv, other.ID())
+				before := takeInquiryRow(ctx, t, testDB, other.ID())
 
 				updateUpdatedAt(ctx, t, repo, target, target.UpdatedAt().Add(time.Hour))
 
-				assert.JSONEq(t, before, inquiryRowJSON(ctx, t, drv, other.ID()))
+				assert.Equal(t, before, takeInquiryRow(ctx, t, testDB, other.ID()))
 			})
 		})
 

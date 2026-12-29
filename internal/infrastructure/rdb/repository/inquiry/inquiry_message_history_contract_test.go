@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	realtimesq "go-boilerplate/internal/infrastructure/rdb/system_cqrs/realtime"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -207,7 +208,9 @@ func TestListCursorContract(t *testing.T) {
 
 func clearInquiries(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) {
 	t.Helper()
-	_, err := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM inquiries")
+	q := query.Use(driver.Gorm(ctx, testDB))
+	// 条件の無い削除は DAO が断るので、必ず成り立つ条件を付ける。
+	_, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_clear")).Where(q.Inquiry.ID.IsNotNull()).Delete()
 	require.NoError(t, err)
 }
 

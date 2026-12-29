@@ -361,12 +361,13 @@ func Test_categoryCodeConditions(t *testing.T) {
 		t.Helper()
 		var actual []int16
 		txm.WithinTx(func(ctx context.Context) {
-			_, err := driver.New(ctx, testDB).Exec(ctx,
-				"INSERT INTO product_categories (id, code, name, sort_key) VALUES ($1,$2,$3,$4)",
-				probeIDs[0], unsortedCode, "コードと表示順が違う", unsortedSortKey)
-			require.NoError(t, err)
-
 			q := query.Use(driver.Gorm(ctx, testDB))
+			require.NoError(t, q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_insert_category")).
+				Omit(q.ProductCategory.CreatedAt, q.ProductCategory.UpdatedAt).
+				Create(&model.ProductCategory{
+					ID: mustParse(t, probeIDs[0]), Code: unsortedCode, Name: "コードと表示順が違う", SortKey: unsortedSortKey,
+				}))
+
 			rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
 				Where(categoryCodeConditions(q, codes)...).
 				Find()
