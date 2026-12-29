@@ -75,6 +75,8 @@ func TestLooksSecret(t *testing.T) {
 			} {
 				assert.True(t, LooksSecret(name+"=abcdefghijklmnop"), name)
 				assert.True(t, LooksSecret(name+`: "abcdefghijklmnop"`), name)
+				assert.True(t, LooksSecret(`{"`+name+`": "abcdefghijklmnop"}`), name)
+				assert.True(t, LooksSecret(`{'`+name+`':'abcdefghijklmnop'}`), name)
 			}
 		})
 
@@ -83,6 +85,8 @@ func TestLooksSecret(t *testing.T) {
 
 			assert.True(t, LooksSecret("DB_PASS=hunter2secret で繋いだ"))
 			assert.True(t, LooksSecret("pwd: hunter2secret を渡している"))
+			assert.True(t, LooksSecret(`{"pass":"`+`hunter2secret"}`))
+			assert.True(t, LooksSecret(`{'db_pwd': '`+`hunter2secret'}`))
 		})
 
 		t.Run("代入の記号の前後が全角の空白でも見つける", func(t *testing.T) {
@@ -286,6 +290,7 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("sk-abc の話"))
 			assert.False(t, LooksSecret("pass: short"))
 			assert.False(t, LooksSecret("token=short"))
+			assert.False(t, LooksSecret(`{"token": "short", "description": "abcdefghijklmnop"}`))
 		})
 
 		t.Run("passやpwdに似た語には当たらない", func(t *testing.T) {
@@ -293,6 +298,7 @@ func TestLooksSecret(t *testing.T) {
 
 			assert.False(t, LooksSecret("テストが passing になった"))
 			assert.False(t, LooksSecret("cwd=/work/src/app で実行した"))
+			assert.False(t, LooksSecret(`{"cwd": "/work/src/app"}`))
 		})
 	})
 }

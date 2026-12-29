@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	assigned   = `[` + spaces + `]*[:=][` + spaces + `]*["']?`
+	assigned   = `["']?[` + spaces + `]*[:=][` + spaces + `]*["']?`
 	credential = `[^` + spaces + `:@/]+`
 	// maxArgument は、引用符の無い 1 つの引数として読むバイト数です。
 	maxArgument = 1024
@@ -37,7 +37,7 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
 		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
 	// 別の名前の終わりにある pass や pwd に当たらないよう、前を区切る。
-	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
+	regexp.MustCompile(`(?:^|["'` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + keyValue(minPass)),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
 }
