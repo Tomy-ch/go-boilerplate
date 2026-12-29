@@ -109,7 +109,7 @@ flowchart TD
         %% sample-api:begin
         UC["usercount/: サンプル Job (sample-api)"]
         %% sample-api:end
-        GC["idempotencygc/: サンプル Job (冪等性 GC)"]
+        GC["idempotencygc/: Job (冪等性 GC)"]
     end
     subgraph seamL["internal/usecase/boundary/job  ＝ seam"]
         PORT["job.go: Job / Runner / State (port)"]

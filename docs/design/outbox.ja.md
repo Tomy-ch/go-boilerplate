@@ -32,7 +32,7 @@ transactional outbox は **dual-write 異常の排除** のために存在しま
 設計上の不変条件:
 
 - **dual-write 回避**: `Emit` はドメイン変更と同じ `tx.Manager.Do` の **中で** 呼ばれるため、業務 tx が巻き戻れば outbox 行も破棄される — lost も phantom も起きない。
-- **at-least-once / retry-by-poll**: publish 失敗は巻き戻さない。恒久失敗でなければ、行は `pending` のまま `next_attempt_at` が先へ進み、*その時刻以降の poll が retry 本体*。よって transport 層 retry は二重化を避けるため無効（`MaxAttempts=1`、D10）。
+- **at-least-once / retry-by-poll**: publish 失敗は巻き戻さない。恒久失敗でなければ、行は `pending` のまま `next_attempt_at` が先へ進み、*その時刻以降の poll が retry 本体*。よって transport 層 retry は二重化を避けるため無効（`MaxAttempts=1`）。
 - **dead は回数でなく種別で決まる**: 行が `dead` になるのは publisher が失敗を恒久的と分類したときだけ（[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）。一時失敗は上限 60 秒の指数バックオフで再試行し続け、dead にはならない。下流障害の代償は遅延であって、手作業で replay する滞留ではない。egress ガードが拒否した宛先も、ここでは一時失敗とする。DNS の答えや設定は、行に触らずに直せるからである。そのため宛先が直るまで行は待ち続け、`outbox.lag_seconds` で気づく。
 - **チャネル隔離**: 各行は `delivery_channel` を持ち、relay プロセスはちょうど 1 チャネルを捌く。claim も失敗時の進行もチャネルをまたがないため、あるチャネルの停止が別のチャネルを止めない。
 - **ストリーム内の順序**: 行は `ordering_key`（ストリーム）と `ordering_sequence`（位置）を持てる。claim 述語は同一キーの先行 sequence が未 publish の間その行を選ばないため、consumer から見える範囲は穴の無い連続 prefix になる（[ADR-0072](../adr/0072-postgres-state-dynamodb-eventlog.md)）。順序キーを持たない行は影響を受けない。
@@ -296,7 +296,7 @@ flowchart LR
 | **message_id** | 行ごとの安定 UUID（INSERT 時採番）。受信側 dedup 用に HTTP `Idempotency-Key` として伝搬。 |
 | **traceparent** | W3C trace context。emit 時に `headers` へ capture し publisher が再生するため、受信側が起点 trace に繋がる。 |
 | **FOR UPDATE SKIP LOCKED** | 多インスタンス relay を安全にする claim 機構 — ロック中の行は保持 tx が確定するまで他インスタンスがスキップする。 |
-| **retry-by-poll** | relay の at-least-once 機構: 一時的な publish 失敗は `pending` のまま残し、`next_attempt_at` 以降の最初の poll で再送する。二重化回避のため transport retry は無効（`MaxAttempts=1`、D10）。 |
+| **retry-by-poll** | relay の at-least-once 機構: 一時的な publish 失敗は `pending` のまま残し、`next_attempt_at` 以降の最初の poll で再送する。二重化回避のため transport retry は無効（`MaxAttempts=1`）。 |
 | **PollInterval / ErrorBackoff** | 進捗なし poll の後の待機（`OUTBOX_POLL_INTERVAL = 1s`）/ DB レベルの `RelayBatch` エラー後の待機（`OUTBOX_ERROR_BACKOFF = 5s`）。満杯だが publish 0 件のバッチは必ず待機させる。 |
 | **BatchSize** | 1 poll で claim する行数（`OUTBOX_BATCH_SIZE = 100`。≤ 0 なら `DefaultBatchSize = 100` へ clamp）。 |
 | **outbox.lag_seconds / outbox.dead / outbox.blocked_streams** | サブシステム固有 SLI（meter `<module>/outbox`（`<module>` は Go のモジュール名）、いずれも `channel` 属性を持つ）: 最古 pending 行の経過秒数 / dead 化した行数 / 先頭が dead で停止しているストリーム数。publish の latency/error は `httpclient` downstream=`outbox` 計装が賄う。 |

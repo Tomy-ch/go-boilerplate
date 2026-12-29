@@ -82,10 +82,18 @@ Federation continues through the existing browser redirect and callback.
 The stand-alone contract uses a configured authenticator app code as its representative challenge.
 The BFF starts a fresh attempt after an expired continuation or an upstream failure with an unknown
 outcome. After a 429, it waits before starting a fresh attempt. Late responses affect only the
-attempt to which they belong. Case A01 is immediate completion, A02 completion after a challenge,
-A03 an initial or repeated challenge, A04 malformed input, A05 caller or user rejection, A06 an invalid
-or consumed continuation, A07 throttling, A08 a provider outage or missing configuration, A09 an
-unsupported provider result, and A10 an internal failure.
+attempt to which they belong. The cases are:
+
+- immediate completion
+- completion after a challenge
+- an initial or repeated challenge
+- malformed input
+- caller or user rejection
+- an invalid or consumed continuation
+- throttling
+- a provider outage or missing configuration
+- an unsupported provider result
+- an internal failure
 
 The opt-in local adapter is wired only for an API built and run as local in development mode.
 The dedicated HTTPS listener serves the two sign-in operations. The HTTP listener denies BFF

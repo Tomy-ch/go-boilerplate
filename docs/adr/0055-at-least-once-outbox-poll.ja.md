@@ -18,11 +18,11 @@ accepted
 1. **トランスポートレベルのリトライ** — 同じポールサイクル内で HTTP 呼び出しをリトライする（例: 諦める前に 3 回試みる）。
 2. **ポールループリトライ** — 行を `pending` のままにし、次のポールサイクルでピックアップさせる。
 
-両方を同時に有効にするとダブルリトライ増幅が起きる。トランスポートリトライを使い果たした行でも `pending` のまま残り、以降のポールごとにリトライ予算を全額再度受け取る。これにより `attempts` カウンターが意図より大幅に早く増加し、問題が一時的か永続的かを判断しにくくなる。設計ドキュメントはこの制約を D10 と呼ぶ。
+両方を同時に有効にするとダブルリトライ増幅が起きる。トランスポートリトライを使い果たした行でも `pending` のまま残り、以降のポールごとにリトライ予算を全額再度受け取る。これにより `attempts` カウンターが意図より大幅に早く増加し、問題が一時的か永続的かを判断しにくくなる。
 
 ## 決定
 
-**ポールループリトライ**を唯一の少なくとも1回のメカニズムとして使用する。`Publish` が失敗した場合、リレーはトランザクションをロールバックしない。`attempts` がインクリメントされ、`last_error` が更新される。恒久的な失敗（[ADR-0058](0058-outbox-dead-on-permanent-error.ja.md)）でなければ、行は `pending` のままで、バックオフの後の最初のポールがそれを再取得してリトライする。トランスポートレベルのリトライは無効化: `NewDownstreamProfile` で `MaxAttempts = 1`（D10）。
+**ポールループリトライ**を唯一の少なくとも1回のメカニズムとして使用する。`Publish` が失敗した場合、リレーはトランザクションをロールバックしない。`attempts` がインクリメントされ、`last_error` が更新される。恒久的な失敗（[ADR-0058](0058-outbox-dead-on-permanent-error.ja.md)）でなければ、行は `pending` のままで、バックオフの後の最初のポールがそれを再取得してリトライする。トランスポートレベルのリトライは無効化: `NewDownstreamProfile` で `MaxAttempts = 1`。
 
 ## 影響
 
@@ -50,6 +50,6 @@ accepted
 
 ## 補足
 
-- 少なくとも1回と D10 は `docs/design/outbox.md`（§「Design invariants」、用語集エントリ「retry-by-poll」）に記述されている。
+- 少なくとも1回と、トランスポートリトライの無効化は `docs/design/outbox.md`（§「Design invariants」、用語集エントリ「retry-by-poll」）に記述されている。
 - トランスポートリトライは `internal/infrastructure/publisher/http_publisher.go` の `NewDownstreamProfile`（`MaxAttempts = 1`）で無効化されている。
 - 関連 ADR: [ADR-0054](0054-transactional-outbox.ja.md)、[ADR-0056](0056-skip-locked-outbox-relay.ja.md)、[ADR-0058](0058-outbox-dead-on-permanent-error.ja.md)。
