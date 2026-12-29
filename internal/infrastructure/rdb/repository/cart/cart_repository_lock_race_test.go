@@ -7,12 +7,15 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaincart "go-boilerplate/internal/domain/cart"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
@@ -68,7 +71,8 @@ func deleteCartAtEnd(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_, err := driver.New(ctx, db).Exec(ctx, "DELETE FROM carts WHERE id = $1", id)
+		q := query.Use(driver.Gorm(ctx, db))
+		_, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.delete_cart")).Where(q.Cart.ID.Eq(id)).Delete()
 		require.NoError(t, err)
 	})
 }
@@ -77,12 +81,13 @@ func deleteCartAtEnd(t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 func insertCommittedProduct(t *testing.T, db driver.DatabaseDriver, seed string) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
-	drv := driver.New(ctx, db)
+	id := mustParse(t, seed)
 	t.Cleanup(func() {
-		_, err := drv.Exec(ctx, "DELETE FROM products WHERE id = $1", mustParse(t, seed))
+		q := query.Use(driver.Gorm(ctx, db))
+		_, err := q.Product.WithContext(driver.WithQueryName(ctx, "cart_test.delete_product")).Where(q.Product.ID.Eq(id)).Delete()
 		require.NoError(t, err)
 	})
-	return insertProduct(ctx, t, drv, seed)
+	return productfixture.InsertProduct(ctx, t, db, productfixture.Product{ID: id, Price: decimal.FromInt(1000), Quantity: 20})
 }
 
 // tryLockCart は、ctx の tx の外の接続で、lockSQL の強さの行ロックを待たずに取ります。
@@ -207,12 +212,13 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 			return
 		}
 		waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
-			drv := driver.New(txCtx, db)
 			if err := testkit.SendBackendPID(txCtx, db, waiterPID); err != nil {
 				return err
 			}
-			tag, err := drv.Exec(txCtx, "UPDATE carts SET expires_at = $2 WHERE user_id = $1", ownerID, extended)
-			updated = tag.RowsAffected()
+			q := query.Use(driver.Gorm(txCtx, db))
+			res, err := q.Cart.WithContext(driver.WithQueryName(txCtx, "cart_test.extend_cart")).
+				Where(q.Cart.UserID.Eq(ownerID)).UpdateSimple(q.Cart.ExpiresAt.Value(extended))
+			updated = res.RowsAffected
 			return err
 		})
 	}()
