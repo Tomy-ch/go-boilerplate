@@ -31,5 +31,4 @@ Realtime Delivery の table を `cmd/` のサブコマンドとして作り（[`
 |`entrypoint-boot-check/`|`job` か `worker` の入口を存在しない名前で起動し、その名前を拒否する所まで進むことを確かめる|`entrypoint-boot-check.yaml`|
 |`bounded-run/`|コマンドを時間の上限つきで走らせ、終わったときも上限を過ぎたときも、そのプロセスグループを残さない|`entrypoint-boot-check.yaml`|
 |`relay-boot-check/`|1 つのチャネルで outbox relay を起動し、起動を終えるのを待って SIGTERM を送り、fx のライフサイクルを経て終了コード 0 で止まることを確かめる|`entrypoint-boot-check.yaml`|
-|`gormgen/`|DB の設定を読み込み、`GORMPOC_DB_TEST` と `GORMPOC_DB_NAME_TEST` が指す test データベースから、GORM Gen の PoC（[`gormpoc`](../../internal/infrastructure/rdb/gormpoc/README.md)）の model と DAO を生成し直す|`make gen-gormpoc` / `make gen-gormpoc-ci`|
 |`dao-gen/`|DB の設定を読み込み、すべての表の GORM Gen の model と DAO（[`rdb`](../../internal/infrastructure/rdb/README.ja.md#dao)）を作り直す。生成物がビルドできないときも動くように、入口を分けている|`make gen-dao` / `make gen-dao-ci`|

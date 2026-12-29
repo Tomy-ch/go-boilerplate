@@ -91,10 +91,8 @@ func Test_Is(t *testing.T) {
 		t.Run("生成物のうち GORM の DAO だけは対象にする", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, Is("internal/infrastructure/rdb/gormpoc/gen/query/outbox.gen.go"))
 			assert.True(t, Is("internal/infrastructure/rdb/dao/gen/system/query/outbox.gen.go"))
 			assert.False(t, Is("internal/infrastructure/rdb/sqlc/gen/models.gen.go"))
-			assert.False(t, Is("internal/infrastructure/rdb/gormpoc/genx/outbox.gen.go"))
 			assert.False(t, Is("internal/infrastructure/rdb/dao/genx/outbox.gen.go"))
 		})
 	})
@@ -163,7 +161,6 @@ func Test_isGenerated(t *testing.T) {
 		t.Run("GORM の DAO は、作り直す生成物として扱わない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, isGenerated("internal/infrastructure/rdb/gormpoc/gen/model/outbox.gen.go"))
 			assert.False(t, isGenerated("internal/infrastructure/rdb/dao/gen/system/model/outbox.gen.go"))
 		})
 

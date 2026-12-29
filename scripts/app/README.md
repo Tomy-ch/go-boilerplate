@@ -33,5 +33,4 @@ and leave `validateEndpoint` as the only thing between a mistyped flag and a pro
 |`entrypoint-boot-check/`|Start the `job` or `worker` entrypoint with a name that does not exist, and check that it gets as far as rejecting the name|`entrypoint-boot-check.yaml`|
 |`bounded-run/`|Run a command with a time limit and leave nothing of its process group running, whether it finishes or times out|`entrypoint-boot-check.yaml`|
 |`relay-boot-check/`|Start the outbox relay on one channel, wait until it has started, send SIGTERM, and check that it stops through the fx lifecycle with exit code 0|`entrypoint-boot-check.yaml`|
-|`gormgen/`|Load the database configuration and regenerate the GORM Gen PoC's models and DAOs ([`gormpoc`](../../internal/infrastructure/rdb/gormpoc/README.md)) from the test database named by `GORMPOC_DB_TEST` and `GORMPOC_DB_NAME_TEST`|`make gen-gormpoc` / `make gen-gormpoc-ci`|
 |`dao-gen/`|Load the database configuration and regenerate the GORM Gen models and DAOs of every table ([`rdb`](../../internal/infrastructure/rdb/README.md#dao)). A separate entry point, so it still builds when the generated code does not|`make gen-dao` / `make gen-dao-ci`|

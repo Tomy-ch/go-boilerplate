@@ -12,7 +12,6 @@ import (
 )
 
 var rawSQLSubjects = []string{
-	"internal/di/module/txpoc_adapter_test.go",
 	"internal/infrastructure/rdb/driver/",
 	"internal/infrastructure/rdb/fixed_sql_test.go",
 	"internal/infrastructure/rdb/testkit/",

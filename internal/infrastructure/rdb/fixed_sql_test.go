@@ -109,8 +109,6 @@ func ledgerFiles(t *testing.T, root string) []string {
 		switch {
 		case err != nil:
 			return err
-		case d.IsDir() && (d.Name() == "gormpoc" || d.Name() == "txpoc"):
-			return filepath.SkipDir
 		case d.Name() == ledgerFile:
 			files = append(files, file)
 		}

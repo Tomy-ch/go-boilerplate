@@ -194,15 +194,6 @@ func TestSlotUseRecipes(t *testing.T) {
 			run(t, "realtime-reset")
 		})
 
-		t.Run("試作の DAO の生成は、接続先を決める所から生成の終わりまでロックを持つ", func(t *testing.T) {
-			t.Parallel()
-
-			got := runRecipe(t, withSlotUse(t, slotWorld(GitLinkedWorktree), 3), "gen-gormpoc")
-
-			requireHeldThroughout(t, got, 3)
-			assert.Equal(t, []string{"go GORMPOC=wt3_test/wt3_test[run][./scripts/app/gormgen]"}, got.writes())
-		})
-
 		t.Run("スロットの取得は、取得した番号のロックを、heartbeat まで放さない", func(t *testing.T) {
 			t.Parallel()
 
