@@ -136,7 +136,7 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				res, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "test.shift_sort_keys")).
-					Where(q.PurchaseStatus.SortKey.Gt(0)).
+					Where(q.PurchaseStatus.ID.IsNotNull()).
 					UpdateSimple(q.PurchaseStatus.SortKey.Add(100))
 				require.NoError(t, err)
 				require.Equal(t, int64(9), res.RowsAffected)

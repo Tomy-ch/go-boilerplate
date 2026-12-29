@@ -183,7 +183,8 @@ func assertAllocatedWithSQLC(t *testing.T) {
 				return err
 			}
 			var ownRows int
-			if err := driver.Gorm(ctx, a.db).Raw(countOwnRowsSQL, id, id).Scan(&ownRows).Error; err != nil {
+			if err := driver.Gorm(driver.WithQueryName(ctx, "test.count_own_rows"), a.db).
+				Raw(countOwnRowsSQL, id, id).Scan(&ownRows).Error; err != nil {
 				return err
 			}
 			assert.Equal(t, 2, ownRows)

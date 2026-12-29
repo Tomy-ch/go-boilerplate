@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/coupon/command"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -78,13 +79,18 @@ func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcou
 	assert.NotContains(t, pids, uint32(0))
 	assert.Len(t, slices.Compact(pids), 1)
 	assert.Equal(t, counts, gotCounts)
-	q := query.Use(driver.Gorm(ctx, e.outside))
-	recipients, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.count_recipients")).
-		Distinct(q.Coupon.UserID).
-		Where(q.Coupon.ScopeKind.Eq(int16(domaincoupon.ScopeKindProduct.Code())), q.Coupon.ScopeTargetID.Eq(*scope.TargetID())).
-		Count()
+	scopeKind, err := safecast.IntToInt16(scope.Kind().Code())
 	require.NoError(t, err)
-	assert.Equal(t, int64(users), recipients)
+	q := query.Use(driver.Gorm(ctx, e.outside))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.list_issued_coupons")).
+		Where(q.Coupon.ScopeKind.Eq(scopeKind), q.Coupon.ScopeTargetID.Eq(*scope.TargetID())).
+		Find()
+	require.NoError(t, err)
+	recipients := make(map[uuid.UUID]struct{}, users)
+	for _, row := range rows {
+		recipients[row.UserID] = struct{}{}
+	}
+	assert.Len(t, recipients, users)
 	assert.Equal(t, users, countCoupons(ctx, t, e.outside))
 }
 
@@ -237,7 +243,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 					assert.Equal(t, couponRow{
 						UserID:        userID,
 						DiscountKind:  params.Discount.Kind().Code(),
-						DiscountValue: params.Discount.Value().String(),
+						DiscountValue: params.Discount.Value(),
 						ScopeKind:     params.Scope.Kind().Code(),
 						ExpiresAt:     params.ExpiresAt.UTC(),
 						IssuedAt:      params.IssuedAt.UTC(),

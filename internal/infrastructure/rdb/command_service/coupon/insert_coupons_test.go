@@ -2,6 +2,7 @@ package coupon
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
@@ -29,17 +31,18 @@ const (
 	seedCategoryID  = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
 
 	manyUsers        = 10_000
+	usersPerInsert   = 1_000
 	isolatedDeadline = 30 * time.Second
 
 	// countStatementsSQL は、行の数と、行を入れた文の数を返します。DAO は、システムの列の cmin を読めません。
-	countStatementsSQL = "SELECT COUNT(*), COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)"
+	countStatementsSQL = "SELECT COUNT(*) AS coupons, COUNT(DISTINCT cmin::text) AS statements FROM coupons WHERE id = ANY($1)"
 )
 
 // couponRow は、coupons の行のうち、発行のときに書く列です。
 type couponRow struct {
 	UserID            uuid.UUID
 	DiscountKind      int
-	DiscountValue     string
+	DiscountValue     decimal.Decimal
 	DiscountMaxAmount *int64
 	ScopeKind         int
 	ScopeTargetID     *uuid.UUID
@@ -83,9 +86,11 @@ func newIsolatedCoupons(
 	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
 	defer cancel()
 	q := query.Use(driver.Gorm(ctx, e.outside))
-	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.insert_users")).
-		Omit(q.User.CreatedAt, q.User.UpdatedAt).
-		CreateInBatches(rows, 1000))
+	for chunk := range slices.Chunk(rows, usersPerInsert) {
+		require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.insert_users")).
+			Omit(q.User.CreatedAt, q.User.UpdatedAt).
+			Create(chunk...))
+	}
 
 	return e
 }
@@ -188,7 +193,7 @@ func toCouponRow(c *domaincoupon.Coupon) couponRow {
 	return couponRow{
 		UserID:            c.UserID(),
 		DiscountKind:      c.Discount().Kind().Code(),
-		DiscountValue:     c.Discount().Value().String(),
+		DiscountValue:     c.Discount().Value(),
 		DiscountMaxAmount: c.Discount().MaxAmount(),
 		ScopeKind:         c.Scope().Kind().Code(),
 		ScopeTargetID:     c.Scope().TargetID(),
@@ -208,7 +213,7 @@ func readCouponRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	return couponRow{
 		UserID:            row.UserID,
 		DiscountKind:      int(row.DiscountKind),
-		DiscountValue:     row.DiscountValue.String(),
+		DiscountValue:     row.DiscountValue,
 		DiscountMaxAmount: row.DiscountMaxAmount,
 		ScopeKind:         int(row.ScopeKind),
 		ScopeTargetID:     row.ScopeTargetID,
@@ -302,10 +307,11 @@ func TestInsertCoupons(t *testing.T) {
 				assert.Equal(t, int64(count), got)
 				// cmin は、同じトランザクションの中で行を入れた文の番号なので、2 つ以上の文に分けると値も分かれる。
 				// 利用者はまだ確定していないため、別のトランザクションからは登録できない。
-				var rows, statements int
-				require.NoError(t, driver.Gorm(ctx, testDB).Raw(countStatementsSQL, ids).Row().Scan(&rows, &statements))
-				assert.Equal(t, count, rows)
-				assert.Equal(t, 1, statements)
+				var inserted struct{ Coupons, Statements int }
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.count_statements"), testDB).
+					Raw(countStatementsSQL, ids).Scan(&inserted).Error)
+				assert.Equal(t, count, inserted.Coupons)
+				assert.Equal(t, 1, inserted.Statements)
 			})
 		})
 

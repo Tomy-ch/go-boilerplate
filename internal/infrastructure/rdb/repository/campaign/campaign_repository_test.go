@@ -1061,13 +1061,13 @@ func Test_repository_CountAll(t *testing.T) {
 				require.NoError(t, repo.Create(ctx, c))
 				require.NoError(t, repo.UpdateSuspended(ctx, c.ID(), time.Now().UTC()))
 				q := query.Use(driver.Gorm(ctx, testDB))
-				want, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.count_campaigns")).Count()
+				rows, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.list_campaigns")).Find()
 				require.NoError(t, err)
 
 				got, err := repo.CountAll(ctx)
 
 				require.NoError(t, err)
-				assert.Equal(t, int(want), got)
+				assert.Len(t, rows, got)
 			})
 		})
 	})

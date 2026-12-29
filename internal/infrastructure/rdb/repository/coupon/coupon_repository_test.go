@@ -22,7 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gen/field"
 	"gorm.io/gorm/clause"
 )
 
@@ -390,7 +389,7 @@ func Test_repository_FindByUserID(t *testing.T) {
 					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000001"), IssuedAt: issuedAt},
 					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000002"), IssuedAt: issuedAt},
 				} {
-					c.UserID, c.ExpiresAt = userID, issuedAt.Add(24*time.Hour)
+					c.UserID, c.DiscountValue, c.ExpiresAt = userID, decimal.FromInt(5), issuedAt.Add(24*time.Hour)
 					couponfixture.InsertCoupon(ctx, t, testDB, c)
 				}
 
@@ -431,8 +430,7 @@ func Test_repository_FindByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				q := query.Use(driver.Gorm(ctx, testDB))
-				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.UsedAt.Value(transactionTime(ctx, t, testDB)))
+				markUsed(ctx, t, testDB, mustParse(t, seedBobFlatAll))
 
 				got, ferr := repo.FindByUserID(ctx, mustParse(t, seedBobUserID))
 
@@ -473,7 +471,11 @@ func Test_repository_FindByUserID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				q := query.Use(driver.Gorm(ctx, testDB))
-				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.DiscountKind.Value(99))
+				res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.set_unknown_kind")).
+					Where(q.Coupon.ID.Eq(mustParse(t, seedBobFlatAll))).
+					UpdateSimple(q.Coupon.DiscountKind.Value(99))
+				require.NoError(t, err)
+				require.Equal(t, int64(1), res.RowsAffected)
 
 				got, ferr := repo.FindByUserID(ctx, mustParse(t, seedBobUserID))
 
@@ -522,8 +524,7 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				q := query.Use(driver.Gorm(ctx, testDB))
-				updateCoupon(ctx, t, q, mustParse(t, seedBobRateAll), q.Coupon.UsedAt.Value(transactionTime(ctx, t, testDB)))
+				markUsed(ctx, t, testDB, mustParse(t, seedBobRateAll))
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
 
@@ -809,7 +810,11 @@ func Test_rowToCoupon(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				q := query.Use(driver.Gorm(ctx, testDB))
-				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.ScopeKind.Value(99))
+				res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.set_unknown_kind")).
+					Where(q.Coupon.ID.Eq(mustParse(t, seedBobFlatAll))).
+					UpdateSimple(q.Coupon.ScopeKind.Value(99))
+				require.NoError(t, err)
+				require.Equal(t, int64(1), res.RowsAffected)
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobFlatAll))
 
@@ -823,7 +828,11 @@ func Test_rowToCoupon(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				q := query.Use(driver.Gorm(ctx, testDB))
-				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.ScopeTargetID.Value(mustParse(t, seedCategoryID)))
+				res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.set_scope_target")).
+					Where(q.Coupon.ID.Eq(mustParse(t, seedBobFlatAll))).
+					UpdateSimple(q.Coupon.ScopeTargetID.Value(mustParse(t, seedCategoryID)))
+				require.NoError(t, err)
+				require.Equal(t, int64(1), res.RowsAffected)
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobFlatAll))
 
@@ -898,13 +907,14 @@ func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDr
 	return now.UTC()
 }
 
-// updateCoupon は、クーポンの列を、ドメインを通さずに書き換えます。
-func updateCoupon(ctx context.Context, t *testing.T, q *query.Query, id uuid.UUID, assigns ...field.AssignExpr) {
+// markUsed は、クーポンの使用日時を、ドメインを通さずにトランザクションの開始日時にします。
+func markUsed(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
-	res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.update_coupon")).
+	q := query.Use(driver.Gorm(ctx, testDB))
+	res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.mark_used")).
 		Where(q.Coupon.ID.Eq(id)).
-		UpdateSimple(assigns...)
+		UpdateSimple(q.Coupon.UsedAt.Value(transactionTime(ctx, t, testDB)))
 	require.NoError(t, err)
 	require.Equal(t, int64(1), res.RowsAffected)
 }
@@ -915,7 +925,11 @@ func ageCoupon(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, 
 	t.Helper()
 
 	q := query.Use(driver.Gorm(ctx, testDB))
-	updateCoupon(ctx, t, q, id, q.Coupon.UpdatedAt.Value(transactionTime(ctx, t, testDB).Add(-24*time.Hour)))
+	res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.age_coupon")).
+		Where(q.Coupon.ID.Eq(id)).
+		UpdateSimple(q.Coupon.UpdatedAt.Value(transactionTime(ctx, t, testDB).Add(-24 * time.Hour)))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 }
 
 // requireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
