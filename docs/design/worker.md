@@ -137,9 +137,9 @@ flowchart TD
         DIC["module/config.go: NewWorkerConfig"]
     end
     subgraph ctrlL["internal/controller/worker  = engine"]
-        ENG["runner.go/run.go: Engine, poll, dispatch, drain, Healthy"]
+        ENG["runner.go/run.go: Engine, Healthy, poll, drain<br/>process.go: dispatch, handle<br/>extend.go: visibility extension<br/>result.go: Ack / Nack / dead-letter"]
         CIR["circuit.go / classify.go / settings.go / dispatch.go / state.go / errors.go"]
-        OBS["metrics.go / telemetry.go (D2/D1/D3)"]
+        OBS["telemetry.go (D2/D1/D3)"]
     end
     subgraph seamL["internal/usecase/boundary/worker  = seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]

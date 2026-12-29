@@ -43,7 +43,8 @@ The engine is **completed against the in-memory fake** (`internal/usecase/bounda
 
 ## Files
 
-- `runner.go` — `Engine` (registry, `Run`, `Healthy`), `run.go` — per-run poll loop / dispatch / drain.
+- `runner.go` — `Engine` (registry, `Run`, `Healthy`), `run.go` — per-run poll loop / drain.
+- `process.go` — dispatch and handling of one message. `extend.go` — visibility extension while a message is held. `result.go` — `Ack` / `Nack` / dead-letter routing from the handling result.
 - `circuit.go` — 3-state breaker (cooldown via `pkg/backoff`). `classify.go` — error → category. `settings.go` — engine-core `Settings`. `dispatch.go` — `PartitionKey` keyed serialization. `state.go` — `worker.State` impl. `errors.go` — registry sentinels. `telemetry.go` — O11Y (traceparent continuation / structured-log fields; the engine-owned metrics themselves live in `otelmetrics.WorkerMetrics`).
 
 A broker adapter may be wired as part of the **removable sample set**. Broker-SDK isolation is measured as **coupling** rather than as linkage — a concrete broker is named only by its adapter package and the wiring that selects it — see E3 in [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md).
