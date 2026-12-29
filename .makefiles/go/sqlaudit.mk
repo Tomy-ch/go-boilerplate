@@ -11,9 +11,9 @@ SQLAUDIT_CANARY_NUMBER := 1831000719
 SQLAUDIT_VERIFIED ?= tmp/sqlaudit/verified.json
 SQLAUDIT_EXPECTATIONS := internal/infrastructure/rdb/sqlaudit/testdata/audit_expectations.json
 # 親は git log では取らない。浅い checkout では、親が無いことになるため。
-override SQLAUDIT_SOURCE_ENV = object="$$(git cat-file commit HEAD)" || { echo "❌ HEAD の commit を読めません"; exit 1; }; \
-	SQLAUDIT_COMMIT="$$(git rev-parse HEAD)" SQLAUDIT_TREE="$$(git rev-parse 'HEAD^{tree}')" \
-	SQLAUDIT_PARENTS="$$(printf '%s\n' "$$object" | sed -n -e '/^$$/q' -e 's/^parent //p' | tr '\n' ' ')"
+override SQLAUDIT_SOURCE_ENV = object="$$(git cat-file commit HEAD)" && \
+	parents="$$(printf '%s\n' "$$object" | sed -n -e '/^$$/q' -e 's/^parent //p')" || { echo "❌ HEAD の commit を読めません"; exit 1; }; \
+	SQLAUDIT_COMMIT="$$(git rev-parse HEAD)" SQLAUDIT_TREE="$$(git rev-parse 'HEAD^{tree}')" SQLAUDIT_PARENTS="$$parents"
 
 go-test-sqlaudit-ci:
 	@rm -rf $(SQLAUDIT_RAW_DIR) $(SQLAUDIT_RECORDS_DIR) && mkdir -p $(SQLAUDIT_RAW_DIR) $(SQLAUDIT_RECORDS_DIR)

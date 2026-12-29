@@ -17,7 +17,7 @@ const (
 
 func sourceEnv() map[string]string {
 	return map[string]string{
-		"SQLAUDIT_COMMIT": fixtureCommit, "SQLAUDIT_TREE": fixtureTree, "SQLAUDIT_PARENTS": fixtureBase + " " + fixtureHead + " ",
+		"SQLAUDIT_COMMIT": fixtureCommit, "SQLAUDIT_TREE": fixtureTree, "SQLAUDIT_PARENTS": fixtureBase + "\n" + fixtureHead,
 		"GITHUB_SHA": fixtureCommit, "GITHUB_RUN_ID": "10", "GITHUB_RUN_ATTEMPT": "2",
 	}
 }

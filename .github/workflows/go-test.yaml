@@ -285,8 +285,8 @@ jobs:
             failed=1
           fi
           if ! grep -q 'database system is ready to accept connections' "$log"; then
-            echo "SQL audit: the database log could not be read"
-            exit 1
+            echo "SQL audit: the database log has no readiness line, so it was not read whole"
+            failed=1
           fi
           code=0
           hits="$(grep -cE 'sqlaudit-(marker|canary)|1831000719' "$log")" || code=$?
@@ -298,7 +298,7 @@ jobs:
             echo "SQL audit: the database log could not be searched (exit $code)"
             exit 1
           fi
-          echo "SQL audit: the marker is absent from the database log"
+          echo "SQL audit: the marker is absent from what was read of the database log"
           exit "$failed"
 
       # Last of the audit steps: a record leaves the runner only after every check on it has passed.
