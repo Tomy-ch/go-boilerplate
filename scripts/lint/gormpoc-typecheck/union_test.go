@@ -199,7 +199,7 @@ func Test_checker_isExprSQL(t *testing.T) {
 	})
 }
 
-func Test_checker_fixedText(t *testing.T) {
+func Test_checker_isLooseExpr(t *testing.T) {
 	t.Parallel()
 
 	const add = unionType + "func (u union) Build(b clause.Builder) { b.AddVar(b, clause.Expr{"
