@@ -77,6 +77,14 @@ func produces(body, want string) func(*testing.T) {
 	}
 }
 
+// producesPart は、部品の関数 p のあるファイルで、別名 o の操作 body に残る違反の規則が want だけかを確かめる試験を返します。
+func producesPart(body, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, want, productRules(t, partOfID+partCaller+"o := q.Outbox.As(\"o\")\n_, _ = "+body+"\n}\n"))
+	}
+}
+
 // outbox は、名前を付けた ctx で始まる Outbox の操作です。
 func outbox(rest string) string {
 	return `_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).` + rest
@@ -208,12 +216,12 @@ func Test_checker_searches(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Count を使うファイルでは、別名を使えない", produces("o := q.Outbox.As(\"o\")\n_ = o\n_, "+outbox("Count()"), "position,method,position"))
-		t.Run("部品の関数を使うファイルでは、別名を使えない", func(t *testing.T) {
+		t.Run("Count を使うファイルでは、Not を使えない", produces("_, "+outbox("Not(q.Outbox.ID.Eq(1)).Count()"), "method"))
+		t.Run("部品の関数を使うファイルでは、Not を使えない", func(t *testing.T) {
 			t.Parallel()
 			got := productRules(t, "func p(q *query.Query) []gen.Condition {\nvar out []gen.Condition\nreturn out\n}\n"+
-				"func f(q *query.Query) {\no := q.Outbox.As(\"o\")\n_ = o\n}")
-			assert.Equal(t, "position,position,method,position", got)
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+outbox("Where(p(q)...).Not(q.Outbox.ID.Eq(1)).Find()")+"\n}")
+			assert.Equal(t, "method", got)
 		})
 	})
 }

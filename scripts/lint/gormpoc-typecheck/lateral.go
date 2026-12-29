@@ -1,0 +1,120 @@
+package main
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/types"
+	"slices"
+)
+
+const joinLateral = "JoinLateral"
+
+var (
+	clauseParts = map[string][]string{
+		"lateral": {"JOIN LATERAL", "INNER JOIN LATERAL (", ") AS ", " ON TRUE"},
+	}
+	clauseCalls = []string{"Alias", "Name", "UnderlyingDB", "AddClause", "WriteString", "WriteQuoted", "AddVar"}
+)
+
+func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
+	def, ok := c.info.Defs[fn.Name].(*types.Func)
+	if !ok || !c.isExpr(c.pkg) || fn.Body == nil {
+		return nil
+	}
+	var part types.Type
+	if recv := def.Signature().Recv(); recv != nil {
+		part = deref(recv.Type())
+	} else if len(fn.Body.List) == 1 && isNamed(resultOf(def.Signature()), clausePath, "Expression") {
+		if r, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(r.Results) == 1 {
+			part = c.typeOf(r.Results[0])
+		}
+	}
+	n, ok := part.(*types.Named)
+	if !ok {
+		return nil
+	}
+	return clauseParts[n.Obj().Name()]
+}
+
+func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
+	texts := c.clauseTexts(fn)
+	if texts == nil {
+		return false
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		if !ok {
+			return true
+		}
+		if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.String && !slices.Contains(texts, constant.StringVal(v)) {
+			c.report(e.Pos(), ruleExpr, "句を返す部品に書けない文字列")
+		}
+		call, ok := e.(*ast.CallExpr)
+		if !ok || c.info.Types[call.Fun].IsBuiltin() {
+			return true
+		}
+		if !c.clauseCall(call) {
+			c.report(e.Pos(), ruleExpr, "句を返す部品で呼べないもの: "+types.ExprString(call.Fun))
+		}
+		return true
+	})
+	return true
+}
+
+// clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数だけを渡せます。
+func (c *checker) clauseCall(call *ast.CallExpr) bool {
+	called := c.function(call)
+	if isIn(called, "slices") && called.Name() == "Clip" {
+		return true
+	}
+	if called == nil || called.Signature().Recv() == nil || !slices.Contains(clauseCalls, called.Name()) {
+		return false
+	}
+	if n, ok := deref(called.Signature().Recv().Type()).(*types.Named); ok && n.Obj().Pkg() == c.pkg {
+		return false
+	}
+	switch called.Name() {
+	case "WriteString":
+		return c.info.Types[call.Args[0]].Value != nil
+	case "AddClause":
+		return isClause(c.typeOf(call.Args[0]), "From")
+	}
+	return true
+}
+
+func (c *checker) lateral(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn := c.function(call)
+	if fn == nil || !c.isExpr(fn.Pkg()) || fn.Name() != joinLateral {
+		return false
+	}
+	from := len(c.op.used)
+	sub := c.subquery(call.Args[0])
+	c.ownColumns(call.Args[0], sub)
+	if sub != nil && (sub.hasPart || sub.locked || sub.nested) {
+		c.report(e.Pos(), ruleClause, "JoinLateral の副問い合わせに、部品の関数か行のロックがある")
+	}
+	for _, u := range c.op.used[from:] {
+		if slices.Contains(c.op.left, u.name) {
+			c.report(u.at, ruleLeftJoin, "LeftJoin した表の列を JoinLateral で使うと、右に行の無い左の行が消える: "+u.name)
+		}
+	}
+	c.checkJoined(from)
+	t := c.tableRef(call.Args[1])
+	if t == nil || c.usageOf(call.Args[1], t).name == t.db {
+		c.refuse(call.Args[1], rulePosition)
+		return true
+	}
+	if sub != nil && (len(sub.selected) != 1 || sub.selected[0].col != nil || sub.selected[0].table != t) {
+		c.report(e.Pos(), ruleScan, "JoinLateral の副問い合わせが、行を受ける表の ALL だけを選んでいない")
+	}
+	if c.op.locked {
+		c.report(e.Pos(), ruleClause, "JoinLateral を、行のロックと一緒に使っている")
+	}
+	c.joined(call.Args[1], t)
+	c.op.lateral = append(c.op.lateral, c.usageOf(call.Args[1], t).name)
+	return true
+}

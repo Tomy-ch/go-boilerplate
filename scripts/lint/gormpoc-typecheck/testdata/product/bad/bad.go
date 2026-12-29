@@ -41,7 +41,7 @@ var each = func(ctx context.Context, d driver.DatabaseDriver, db *gorm.DB, rows 
 		Select(o.ALL, s.LastSequence.As("last")).
 		Scan(&joined) // want scan
 	_, _ = o.WithContext(driver.WithQueryName(ctx, "bad")).
-		Join(s).Find() // want empty
+		Join(s).Select(o.ID).Find() // want empty
 	_ = q.Transaction(nil)                                // want position method
 	_ = q.Begin()                                         // want position method
 	_ = db.Begin()                                        // want gorm
