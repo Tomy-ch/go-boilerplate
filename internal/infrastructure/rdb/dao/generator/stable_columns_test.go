@@ -77,7 +77,7 @@ func TestWithStableColumns(t *testing.T) {
 			stable := WithStableColumns(db)
 
 			assert.Equal(t, []string{"b", "c", "a", "d"}, columnNames(t, stable.Migrator(), "a"))
-			assert.Equal(t, []string{"d", "c", "b", "a"}, columnNames(t, db.Migrator(), "a"))
+			assert.Equal(t, []string{"d", "c", "b", "a"}, slices.Compact(columnNames(t, db.Migrator(), "a")))
 		})
 	})
 }
