@@ -19,7 +19,7 @@ const (
 
 const (
 	pattern = `(?:\\.|[^\\` + space.Chars + `])+`
-	owner   = `(?:@[^#` + space.Chars + `]+|[^@#` + space.Chars + `]+@[^#` + space.Chars + `]+)`
+	owner   = `(?:@[^` + space.Chars + `]+|[^@#` + space.Chars + `][^@` + space.Chars + `]*@[^` + space.Chars + `]+)`
 	comment = `#[^\n\r\x{2028}\x{2029}]*`
 )
 

@@ -207,7 +207,10 @@ func Test_codeownersFailures(t *testing.T) {
 		t.Run("名前の一部だけが同じ所有者、コメントの中にだけ在る所有者、余分な所有者を拒む", func(t *testing.T) {
 			t.Parallel()
 
-			for _, line := range []string{"* @org/team-old", "* @org/old # @org/team", "* @org/old @org/team", "* former@example.org @org/team"} {
+			for _, line := range []string{
+				"* @org/team-old", "* @org/team#old", "* @org/old # @org/team",
+				"* @org/old @org/team", "* former@example.org @org/team",
+			} {
 				assert.Equal(t, []string{"CODEOWNERS に所有者が @org/team でないルールがあります: " + line}, codeownersFailures(line+"\n", "@org/team"))
 			}
 		})

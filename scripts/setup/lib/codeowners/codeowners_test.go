@@ -30,6 +30,14 @@ func Test_Parse(t *testing.T) {
 			}
 		})
 
+		t.Run("空白に続かない # は、所有者の一部として読む", func(t *testing.T) {
+			t.Parallel()
+
+			rule, kind := Parse("* foo#bar@example.com @a#b #c@d")
+			assert.Equal(t, Owned, kind)
+			assert.Equal(t, Rule{Head: "* ", Owners: []string{"foo#bar@example.com", "@a#b"}, Tail: " #c@d"}, rule)
+		})
+
 		t.Run("空行、コメント、所有者を持たないパターンは、所有者の無い行とする", func(t *testing.T) {
 			t.Parallel()
 
@@ -50,7 +58,7 @@ func Test_Parse(t *testing.T) {
 		t.Run("所有者の形をしていない語がある行は、読み取れない行とする", func(t *testing.T) {
 			t.Parallel()
 
-			for _, line := range []string{"* team", "* @a team", "* @a#b", "* team @a", "[My Team]", `foo\\ bar @a`, "/a#b c", "*\u00a0@a"} {
+			for _, line := range []string{"* team", "* @a team", "* team @a", "[My Team]", `foo\\ bar @a`, "/a#b c", "*\u00a0@a"} {
 				rule, kind := Parse(line)
 				assert.Equal(t, Unreadable, kind, line)
 				assert.Equal(t, Rule{}, rule, line)

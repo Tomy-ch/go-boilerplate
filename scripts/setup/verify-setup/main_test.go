@@ -249,6 +249,39 @@ func Test_verify(t *testing.T) {
 			}
 		})
 
+		t.Run("タイトルのどちらかの行が無ければ、その欄を挙げて、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			for rel, content := range map[string]string{
+				"openapi/openapi.yaml":            "# example-org/example-api\n",
+				".github/copilot-instructions.md": "本文\n",
+			} {
+				root := newTree(t)
+				write(t, root, rel, content)
+
+				_, want := localized()
+
+				_, err := verify(root, want, false)
+				require.ErrorIs(t, err, errIncomplete, rel)
+				require.ErrorContains(t, err, "\n  - "+rel+" に ")
+				assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+			}
+		})
+
+		t.Run("2 つのタイトルが入れ替わっていれば、両方の欄を挙げて、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			_, want := localized()
+			want.metadata.OpenAPITitle, want.metadata.CopilotTitle = want.metadata.CopilotTitle, want.metadata.OpenAPITitle
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, errIncomplete)
+			require.ErrorContains(t, err, "openapi/openapi.yaml の info.title が違います")
+			require.ErrorContains(t, err, ".github/copilot-instructions.md の 先頭の見出し が違います")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+		})
+
 		t.Run("アプリ名を書くファイルが 1 つも無ければ、道具を残す", func(t *testing.T) {
 			t.Parallel()
 
