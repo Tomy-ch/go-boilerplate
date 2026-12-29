@@ -22,7 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm/clause"
 )
 
 // 既存 seed のクーポンと受給者（database/seed/000041_coupons.sql）と、適用範囲の対象にするカテゴリと商品。
@@ -934,12 +933,7 @@ func ageCoupon(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, 
 func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
-	// 生成した query の Clauses は KEY SHARE を受け付けないため、model を直に読む。
-	err := driver.Gorm(driver.WithQueryName(t.Context(), "test.try_lock_coupon"), testDB).
-		Clauses(clause.Locking{Strength: "KEY SHARE", Options: "NOWAIT"}).
-		Take(&model.Coupon{ID: id}).Error
-
 	var pgErr *pgconn.PgError
-	require.ErrorAs(t, err, &pgErr)
+	require.ErrorAs(t, testkit.TryKeyShareLock(t.Context(), testDB, "coupons", id), &pgErr)
 	require.Equal(t, "55P03", pgErr.Code)
 }
