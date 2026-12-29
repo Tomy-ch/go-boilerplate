@@ -76,7 +76,10 @@ func (r *repository) Create(ctx context.Context, p *purchase.Purchase) error {
 		Clauses(daoexpr.ValueFrom(q.Purchase.StatusID, q.PurchaseStatus.WithContext(ctx).
 			Select(q.PurchaseStatus.ID).
 			Where(q.PurchaseStatus.Code.Eq(statusCode)))).
-		Omit(q.Purchase.OrderedAt, q.Purchase.CreatedAt, q.Purchase.UpdatedAt).
+		Omit(
+			q.Purchase.OrderedAt, q.Purchase.PaidAt, q.Purchase.CanceledAt, q.Purchase.ShippedAt, q.Purchase.DeliveredAt,
+			q.Purchase.CreatedAt, q.Purchase.UpdatedAt,
+		).
 		Create(&model.Purchase{
 			ID:             p.ID(),
 			Code:           p.Code(),

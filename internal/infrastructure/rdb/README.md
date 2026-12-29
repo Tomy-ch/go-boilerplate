@@ -220,7 +220,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
 - To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
   `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
-  inserted table. Pass one row literal to `Create`, and neither write nor omit `column`. Use no other clause. If the `NOT NULL`
+  inserted table. Write the one row as a literal in `Create`, and neither
+  write nor omit `column`, so it cannot be a column with a default. Use no other clause and no method but `Omit`. If the `NOT NULL`
   constraint must catch a missing row, `column` has one: no row gives `NULL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
@@ -251,7 +252,7 @@ or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, whe
 that it accepts for one. A function that returns a clause returns a type of the package; the tool lists that type, the strings it may write and the
 GORM methods it may call. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, or of `sample.Next` for a join, `sample.Unite` for a union; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, of `sample.Next` for a join, of `sample.Unite` for a union, or of `sample.InsertFrom` for a value to insert; test the query that uses it on the real table.
 
 ### Fixed SQL
 
