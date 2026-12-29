@@ -46,25 +46,17 @@ const (
 	insertCartRefSQL  = "INSERT INTO purge_test_cart_refs (cart_id) VALUES ($1)"
 
 	createClaimRefsSQL = "CREATE TABLE purge_test_claim_refs (ref_id UUID CONSTRAINT purge_test_claim_fk REFERENCES campaign_claims (id))"
-	insertClaimRefSQL  = `WITH inserted AS (
-		INSERT INTO purge_test_claim_refs SELECT id FROM campaign_claims WHERE user_id = $1 RETURNING 1
-	) SELECT count(*) FROM inserted`
+	insertClaimRefSQL  = "INSERT INTO purge_test_claim_refs (ref_id) VALUES ($1)"
 
 	createCouponRefsSQL = "CREATE TABLE purge_test_coupon_refs (ref_id UUID CONSTRAINT purge_test_coupon_fk REFERENCES coupons (id))"
-	insertCouponRefSQL  = `WITH inserted AS (
-		INSERT INTO purge_test_coupon_refs SELECT id FROM coupons WHERE user_id = $1 RETURNING 1
-	) SELECT count(*) FROM inserted`
+	insertCouponRefSQL  = "INSERT INTO purge_test_coupon_refs (ref_id) VALUES ($1)"
 
 	createIdentityRefsSQL = "CREATE TABLE purge_test_identity_refs (ref_id UUID CONSTRAINT purge_test_identity_fk REFERENCES user_identities (id))"
-	insertIdentityRefSQL  = `WITH inserted AS (
-		INSERT INTO purge_test_identity_refs SELECT id FROM user_identities WHERE user_id = $1 RETURNING 1
-	) SELECT count(*) FROM inserted`
+	insertIdentityRefSQL  = "INSERT INTO purge_test_identity_refs (ref_id) VALUES ($1)"
 
 	createRoleRefsSQL = `CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID,
 		CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))`
-	insertRoleRefSQL = `WITH inserted AS (
-		INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1 RETURNING 1
-	) SELECT count(*) FROM inserted`
+	insertRoleRefSQL = "INSERT INTO purge_test_role_refs (user_id, role_id) VALUES ($1, $2)"
 )
 
 // purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
@@ -868,10 +860,16 @@ func Test_repository_purgeDependents(t *testing.T) {
 					Exec(createClaimRefsSQL).Error; err != nil {
 					return 0, err
 				}
-				var refs int64
-				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_claim_ref"), testDB).
-					Raw(insertClaimRefSQL, userID).Scan(&refs).Error
-				return refs, err
+				q := query.Use(driver.Gorm(ctx, testDB))
+				claim, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_take_claim")).
+					Where(q.CampaignClaim.UserID.Eq(userID)).
+					Take()
+				if err != nil {
+					return 0, err
+				}
+				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_claim_ref"), testDB).
+					Exec(insertClaimRefSQL, claim.ID)
+				return res.RowsAffected, res.Error
 			})
 		})
 
@@ -885,10 +883,16 @@ func Test_repository_purgeDependents(t *testing.T) {
 					Exec(createCouponRefsSQL).Error; err != nil {
 					return 0, err
 				}
-				var refs int64
-				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_coupon_ref"), testDB).
-					Raw(insertCouponRefSQL, userID).Scan(&refs).Error
-				return refs, err
+				q := query.Use(driver.Gorm(ctx, testDB))
+				coupon, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.test_take_coupon")).
+					Where(q.Coupon.UserID.Eq(userID)).
+					Take()
+				if err != nil {
+					return 0, err
+				}
+				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_coupon_ref"), testDB).
+					Exec(insertCouponRefSQL, coupon.ID)
+				return res.RowsAffected, res.Error
 			})
 		})
 
@@ -902,10 +906,16 @@ func Test_repository_purgeDependents(t *testing.T) {
 					Exec(createIdentityRefsSQL).Error; err != nil {
 					return 0, err
 				}
-				var refs int64
-				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_identity_ref"), testDB).
-					Raw(insertIdentityRefSQL, userID).Scan(&refs).Error
-				return refs, err
+				q := query.Use(driver.Gorm(ctx, testDB))
+				identity, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user.test_take_identity")).
+					Where(q.UserIdentity.UserID.Eq(userID)).
+					Take()
+				if err != nil {
+					return 0, err
+				}
+				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_identity_ref"), testDB).
+					Exec(insertIdentityRefSQL, identity.ID)
+				return res.RowsAffected, res.Error
 			})
 		})
 
@@ -919,10 +929,16 @@ func Test_repository_purgeDependents(t *testing.T) {
 					Exec(createRoleRefsSQL).Error; err != nil {
 					return 0, err
 				}
-				var refs int64
-				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_role_ref"), testDB).
-					Raw(insertRoleRefSQL, userID).Scan(&refs).Error
-				return refs, err
+				q := query.Use(driver.Gorm(ctx, testDB))
+				role, err := q.UserRole.WithContext(driver.WithQueryName(ctx, "user.test_take_role")).
+					Where(q.UserRole.UserID.Eq(userID)).
+					Take()
+				if err != nil {
+					return 0, err
+				}
+				res := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_role_ref"), testDB).
+					Exec(insertRoleRefSQL, role.UserID, role.RoleID)
+				return res.RowsAffected, res.Error
 			})
 		})
 	})
