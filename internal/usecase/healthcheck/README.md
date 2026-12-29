@@ -38,7 +38,7 @@ The `query` subpackage is a thin leaf boundary: `DBSystemCqrs` with a single
 `CheckDBHealth(ctx) (DBHealth, error)`, where `DBHealth` reports `Ready`,
 `RespondedAt`, and `Latency`. The concrete implementation lives in
 `internal/infrastructure/rdb/system_cqrs/healthcheck/` and runs a lightweight
-`SELECT 1` liveness probe.
+ping of the DB.
 
 ## Layout
 

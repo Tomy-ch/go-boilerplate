@@ -116,6 +116,16 @@ func Test_classifyOperation(t *testing.T) {
 			assert.Equal(t, operationOther, classifyOperation("EXPLAIN ANALYZE SELECT 1"))
 		})
 
+		t.Run("ロックを待つ時間の上限を設定する文はotherにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, operationOther, classifyOperation(setLockTimeoutSQL))
+		})
+
+		t.Run("ロックを待つ時間の上限を戻す文はotherにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, operationOther, classifyOperation(resetLockTimeoutSQL))
+		})
+
 		t.Run("空文字はotherに丸める", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, operationOther, classifyOperation(""))

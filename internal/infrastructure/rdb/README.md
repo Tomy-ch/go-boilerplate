@@ -212,6 +212,19 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - Read the rows of a `JoinLateral` through `alias`, in the joins after it too. With a `Group`, also put in the `Group` each
   column of `alias` that you select or order by outside a count or a sum: its primary key does not cover the others. Do
   not use `JoinLateral` with a row lock or before a write.
+- To read the values of one column from two queries, each value once, pass `daoexpr.Union(rows)` to `Clauses` after the
+  `Where`. Each side has only a `Select` of one column, of the same database type, and a `Where` that a function which builds
+  conditions does not fill. No subquery inside either side locks rows. `rows` uses no column of the outer table and selects a
+  column that does not allow `NULL`. Use one `Union` in a query, not in a subquery or in a file that ends a query with `Count`
+  or has or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field
+  is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
+- To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
+  `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
+  inserted table. Write the one row as a literal with field names in `Create`, and neither
+  write nor omit `column`, so it cannot be a column with a default. Use no other clause and no method but `Omit`. If the `NOT NULL`
+  constraint must catch a missing row, `column` has one: no row gives `NULL`.
+- To insert rows whose number is not bounded in one statement, pass `daoexpr.InsertByColumn()` to `Clauses` and all the rows to one
+  `Create`. The statement then takes one parameter for each column. Without it, it takes one for each value and fails above 65,535. Use no other clause and no method but `Omit`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -229,7 +242,10 @@ Use it before you write fixed SQL.
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
+|`InsertByColumn()`|In `Clauses` before a `Create`, `SELECT ... FROM UNNEST(...)` in place of `VALUES`, with one array for each column. The columns are `uuid`, `smallint`, `bigint`, `numeric` or `timestamp with time zone`; another type is an error|
 |`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
+|`Union(rows)`|In `Clauses`, `UNION rows` after the `WHERE`. Equal rows become one, those of one side too|
+|`ValueFrom(column, rows)`|In `Clauses` before a `Create`, `(rows)` as the value of `column` in `VALUES`. No row gives `NULL`; two or more rows are an error|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
@@ -241,7 +257,7 @@ A function for a sum returns `field.Field`. The tool lists the SQL and the colum
 that it accepts for one. A function that returns a clause returns a type of the package; the tool lists that type, the strings it may write and the
 GORM methods it may call. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, or of `sample.Next` for a join; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, of `sample.Next` for a join, of `sample.Unite` for a union, of `sample.InsertFrom` for a value to insert, or of `sample.InsertColumns` for rows sent by column; test the query that uses it on the real table.
 
 ### Fixed SQL
 

@@ -176,6 +176,21 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   generated DAO. For SQL written by hand, name it in the context given to `Gorm`. Product DAOs call `Raw` and `Exec` only
   in the forms of [*Fixed SQL*](../README.md#fixed-sql), and the DAO check rejects every other use.
 
+### Lock wait limit
+
+```go
+func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error
+func ResetLocalLockTimeout(db *gorm.DB) error
+```
+
+- `SetLocalLockTimeout` limits how long a statement waits for a lock, until the transaction ends. `ResetLocalLockTimeout` goes back
+  earlier, to the value the connection was opened with: `DB_LOCK_TIMEOUT`, or the default of the server when that is 0.
+- Pass the result of `Gorm`. Outside a transaction both return an error and send nothing, because the setting would have no effect there.
+- `d` is a whole number of milliseconds from 1 to 2147483647. 0 is refused, because PostgreSQL reads it as no limit.
+- `SET` takes no parameter, so the number is sent as an argument of `set_config`, whose third argument `true` means the same as
+  `SET LOCAL`. Keep statements that change a connection setting in this package, and add a function for each setting
+  instead of one that takes a name.
+
 ## Bridge (migration only)
 
 `Bridge` lets the sqlc-generated DAOs run inside a transaction that was opened on a `*sql.Conn`, so that they share one

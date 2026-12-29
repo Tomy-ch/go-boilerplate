@@ -325,18 +325,27 @@ func Test_checker_scan(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("何も選ばない", produces(scans("", ""), ruleEmpty))
+		t.Run("アドレスでない受け取る先", produces("var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
+		t.Run("Select が無い", produces("var r []struct{}\n"+outbox("Scan(&r)"), ruleScan))
+		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
+		t.Run("受け取る項目が足りない", produces(scans("", "q.Outbox.ID"), ruleScan))
+	})
+}
+
+func Test_checker_fits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
 		t.Run("型が違う", produces(scans("N string `gorm:\"column:id\"`", "q.Outbox.ID"), ruleScan))
 		t.Run("名前が違う", produces(scans("N int64 `gorm:\"column:n\"`", "q.Outbox.ID"), ruleScan))
 		t.Run("読み込まない指定のある項目", produces(scans("N int64 `gorm:\"column:id;-\"`", "q.Outbox.ID"), ruleScan))
 		t.Run("モデルと同じ形の別の型", produces("type Copy model.Outbox\nvar r []struct{ Copy }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
 		t.Run("タグを区切る文字のある名前", produces(scans("N int64 `gorm:\"column:id;-\"`", `q.Outbox.ID.As("id;-")`), "scan,scan"))
 		t.Run("外から見えない埋め込み", produces("type outbox = model.Outbox\nvar r []struct{ outbox }\n"+outbox("Select(q.Outbox.ALL).Scan(&r)"), ruleScan))
-		t.Run("何も選ばない", produces(scans("", ""), ruleEmpty))
-		t.Run("アドレスでない受け取る先", produces("var r []struct{\nN int64 `gorm:\"column:id\"`\n}\n"+outbox("Select(q.Outbox.ID).Scan(r)"), ruleScan))
-		t.Run("Select が無い", produces("var r []struct{}\n"+outbox("Scan(&r)"), ruleScan))
 		t.Run("外から見えない項目", produces(scans("n int64 `gorm:\"column:id\"`", "q.Outbox.ID"), ruleScan))
-		t.Run("Find で受け取る", produces("_, "+outbox("Select(q.Outbox.ALL).Find()"), ruleScan))
-		t.Run("受け取る項目が足りない", produces(scans("", "q.Outbox.ID"), ruleScan))
 	})
 }
 

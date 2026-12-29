@@ -40,12 +40,8 @@ func (c *checker) wantNullable(e ast.Expr, col *column) {
 
 // valueOrNull は、e が daoexpr.ValueOrNull の呼び出しなら真を返し、列と値を調べます。
 func (c *checker) valueOrNull(e ast.Expr, t *table) bool {
-	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	fn := c.function(call)
-	if fn == nil || !c.isExpr(fn.Pkg()) || fn.Name() != nullSetter {
+	call := c.exprPart(e, nullSetter)
+	if call == nil {
 		return false
 	}
 	if col := c.assigned(call.Args[0], t, false); col != nil {

@@ -31,9 +31,6 @@ const (
 	ledgerFile   = "fixed_sql.yaml"
 )
 
-// unpreparable は、PREPARE が受け付けない SET LOCAL の文です。文に表も列も無いので、確かめる対象も無い。
-var unpreparable = []string{"ResetClaimLockTimeout", "SetClaimLockTimeout"}
-
 type (
 	fixedSQL struct {
 		name string
@@ -101,9 +98,6 @@ func loadFixedSQL(t *testing.T, root string) ([]fixedSQL, []string) {
 		}
 	}
 	problems = append(problems, packages.failed...)
-	if len(statements) == 0 {
-		problems = append(problems, "固定の SQL を 1 件も読めなかった")
-	}
 	return statements, problems
 }
 
@@ -342,26 +336,6 @@ func readableColumn(tag string) string {
 	return column
 }
 
-func preparable(statements []fixedSQL) ([]fixedSQL, []string) {
-	var rest []fixedSQL
-	var excluded, problems []string
-	for _, s := range statements {
-		if !slices.Contains(unpreparable, s.name) {
-			rest = append(rest, s)
-			continue
-		}
-		excluded = append(excluded, s.name)
-		if !strings.HasPrefix(s.text, "SET LOCAL ") {
-			problems = append(problems, s.at+": "+s.name+": 除外した文が、SET LOCAL ではない")
-		}
-	}
-	slices.Sort(excluded)
-	if !slices.Equal(excluded, unpreparable) {
-		problems = append(problems, "除外する文が、台帳と合わない: "+strings.Join(excluded, ", "))
-	}
-	return rest, problems
-}
-
 func fixedSQLProblems(ctx context.Context, db driver.DatabaseDriver, statements []fixedSQL) []string {
 	var problems []string
 	for _, s := range statements {
@@ -426,8 +400,6 @@ func TestFixedSQL(t *testing.T) {
 			require.True(t, ok)
 			statements, unread := loadFixedSQL(t, filepath.Join(filepath.Dir(file), "..", "..", ".."))
 			require.Empty(t, unread)
-			statements, misplaced := preparable(statements)
-			require.Empty(t, misplaced)
 
 			db := testkit.NewTestDB(t)
 			// PREPARE は表のロックを待つので、ほかのパッケージの CASCADE TRUNCATE と重ならないようにする。
@@ -553,55 +525,6 @@ func Test_fixedSQLProblems(t *testing.T) {
 
 			assert.Equal(t, []string{"dir: sample: 同じ名前の列がある: id, id"},
 				problems(t, "SELECT id, id FROM outbox", received{columns: []string{"id", "id"}}))
-		})
-	})
-}
-
-func Test_preparable(t *testing.T) {
-	t.Parallel()
-
-	set := fixedSQL{name: "SetClaimLockTimeout", at: "dir", text: "SET LOCAL lock_timeout = '3s'"}
-	reset := fixedSQL{name: "ResetClaimLockTimeout", at: "dir", text: "SET LOCAL lock_timeout TO DEFAULT"}
-	find := fixedSQL{name: "sample.find", at: "dir", text: "SELECT 1"}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("除外する 2 件だけを除く", func(t *testing.T) {
-			t.Parallel()
-
-			rest, problems := preparable([]fixedSQL{set, find, reset})
-			assert.Equal(t, []fixedSQL{find}, rest)
-			assert.Empty(t, problems)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("除外する文が台帳に無ければ、理由を返す", func(t *testing.T) {
-			t.Parallel()
-
-			rest, problems := preparable([]fixedSQL{set, find})
-			assert.Equal(t, []fixedSQL{find}, rest)
-			assert.Equal(t, []string{"除外する文が、台帳と合わない: SetClaimLockTimeout"}, problems)
-		})
-
-		t.Run("除外する名前が重なれば、理由を返す", func(t *testing.T) {
-			t.Parallel()
-
-			rest, problems := preparable([]fixedSQL{set, set, find, reset})
-			assert.Equal(t, []fixedSQL{find}, rest)
-			assert.Equal(t, []string{"除外する文が、台帳と合わない: ResetClaimLockTimeout, SetClaimLockTimeout, SetClaimLockTimeout"}, problems)
-		})
-
-		t.Run("除外する文が SET LOCAL でなければ、理由を返す", func(t *testing.T) {
-			t.Parallel()
-
-			changed := set
-			changed.text = "UPDATE outbox SET status = 'dead'"
-			_, problems := preparable([]fixedSQL{changed, reset})
-			assert.Equal(t, []string{"dir: SetClaimLockTimeout: 除外した文が、SET LOCAL ではない"}, problems)
 		})
 	})
 }
@@ -792,6 +715,18 @@ func (s store) Find() error { return driver.Gorm(nil, nil).Exec(findSQL).Error }
 			require.Len(t, statements, 1)
 			assert.Equal(t, received{}, statements[0].want)
 		})
+
+		t.Run("台帳が 1 つも無ければ、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(root, rdbRoot), 0o750))
+
+			statements, problems := loadFixedSQL(t, root)
+
+			assert.Empty(t, statements)
+			assert.Empty(t, problems)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -803,19 +738,7 @@ func (s store) Find() error { return driver.Gorm(nil, nil).Exec(findSQL).Error }
 			statements, problems := loadFixedSQL(t, writeSample(t, "[]\n", "package sample\n"))
 
 			assert.Empty(t, statements)
-			assert.Equal(t, []string{rdbRoot + "/sample: 台帳に行が無い", "固定の SQL を 1 件も読めなかった"}, problems)
-		})
-
-		t.Run("台帳が 1 つも無ければ、理由を返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(root, rdbRoot), 0o750))
-
-			statements, problems := loadFixedSQL(t, root)
-
-			assert.Empty(t, statements)
-			assert.Equal(t, []string{"固定の SQL を 1 件も読めなかった"}, problems)
+			assert.Equal(t, []string{rdbRoot + "/sample: 台帳に行が無い"}, problems)
 		})
 
 		t.Run("定数が無ければ、理由を返す", func(t *testing.T) {

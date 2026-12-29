@@ -10,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
+	"gorm.io/gen/field"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -118,6 +121,299 @@ func TestNext(t *testing.T) {
 				got := Next(ctx, t, testDB, daoexpr.JoinLateral)
 				assert.Equal(t, [][2]int64{{1, 2}, {2, 3}}, got)
 			})
+		})
+	})
+}
+
+func TestUnite(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("unionが合わせた、両方の条件の行のNameを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"}, Row{ID: 3, Name: "c"})
+				got := Unite(ctx, t, testDB, daoexpr.Union, Name.Eq("a"), Name.Eq("b"))
+				assert.ElementsMatch(t, []string{"a", "b"}, got)
+			})
+		})
+	})
+}
+
+func Test_values(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件に合う行の、渡した列だけを選ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			sql, vars, err := Text(values(t.Context(), t, testDB, Name.Eq("a"), Amount).UnderlyingDB())
+			require.NoError(t, err)
+			assert.Equal(t, `SELECT "samples"."amount" FROM "samples" WHERE "samples"."name" = $1`, sql)
+			assert.Equal(t, []any{"a"}, vars)
+		})
+	})
+}
+
+func TestInsert(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した行を登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"})
+				require.NoError(t, Insert(ctx, testDB, []Row{{ID: 2, Name: "b"}, {ID: 3, Name: "c"}}))
+				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Name: "b"}, {ID: 3, Name: "c"}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, Insert(t.Context(), testDB, []Row{{ID: 1, Name: "a"}}, FailsOnAdd()), ErrClause)
+		})
+	})
+}
+
+func TestInsertColumns(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	seven := int64(7)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した列だけを登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"})
+				require.NoError(t, InsertColumns(ctx, testDB, clause.Insert{}, []Row{{ID: 2, Name: "b", Amount: &seven}}, "id", "amount"))
+				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Amount: &seven}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, InsertColumns(t.Context(), testDB, FailsOnAdd(), []Row{{ID: 1}}, "id"), ErrClause)
+		})
+	})
+}
+
+func TestWriteValues(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した列と行を渡し、書いたSQLと引数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			write := func(c clause.Clause, b clause.Builder) { c.Expression.Build(b) }
+			sql, vars, err := WriteValues(t.Context(), testDB, write, []string{"id", "name"}, [][]any{{1, "a"}})
+			require.NoError(t, err)
+			assert.Equal(t, `("id","name") VALUES ($1,$2)`, sql)
+			assert.Equal(t, []any{1, "a"}, vars)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書くときのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			write := func(_ clause.Clause, b clause.Builder) { failing{}.Build(b) }
+			_, _, err := WriteValues(t.Context(), testDB, write, []string{"id"}, [][]any{{1}})
+			require.ErrorIs(t, err, ErrClause)
+		})
+	})
+}
+
+func TestInsertFrom(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Amountと、条件に合う行のAmountを選ぶ問い合わせを渡す", func(t *testing.T) {
+			t.Parallel()
+
+			var column, sql string
+			var vars []any
+			from := func(c field.IColumnName, rows interface {
+				gen.SubQuery
+				UnderlyingDB() *gorm.DB
+			},
+			) clause.Expression {
+				column = c.ColumnName().String()
+				var err error
+				sql, vars, err = Text(rows.UnderlyingDB())
+				require.NoError(t, err)
+				return FailsOnAdd()
+			}
+			require.ErrorIs(t, InsertFrom(t.Context(), t, testDB, from, Name.Eq("a"), Row{ID: 1}), ErrClause)
+			assert.Equal(t, "amount", column)
+			assert.Contains(t, sql, `SELECT "samples"."amount" FROM`)
+			assert.Equal(t, []any{"a"}, vars)
+		})
+	})
+}
+
+func TestNamed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Nameの条件を1つ持つ句を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, clause.Where{Exprs: []clause.Expression{Name.Eq("a")}}, Named("a"))
+		})
+	})
+}
+
+func TestRead(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("句を付けただけで、文にはしない", func(t *testing.T) {
+			t.Parallel()
+
+			read := Read(t.Context(), testDB, Named("a"))
+			require.NoError(t, read.Error)
+			assert.Contains(t, read.Statement.Clauses, "WHERE")
+			assert.Empty(t, read.Statement.SQL.String())
+		})
+	})
+}
+
+func TestIDs(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("問い合わせを送り、行のIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"})
+				got, err := IDs(Read(ctx, testDB, Named("b")))
+				require.NoError(t, err)
+				assert.Equal(t, []int64{2}, got)
+			})
+		})
+	})
+}
+
+func TestBuilt(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("問い合わせを文にする", func(t *testing.T) {
+			t.Parallel()
+
+			built := Built(Read(t.Context(), testDB, Named("a")))
+			require.NoError(t, built.Error)
+			assert.NotEmpty(t, built.Statement.SQL.String())
+		})
+	})
+}
+
+func TestText(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句を前から順に付けた、SQLと引数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			sql, vars, err := Text(Read(t.Context(), testDB, Named("a"), Named("b")))
+			require.NoError(t, err)
+			assert.Contains(t, sql, ` WHERE "samples"."name" = $1 AND "samples"."name" = $2`)
+			assert.Equal(t, []any{"a", "b"}, vars)
+		})
+	})
+}
+
+func TestFailsOnAdd(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("問い合わせに付けた時点でエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, Read(t.Context(), testDB, FailsOnAdd()).Error, ErrClause)
+		})
+	})
+}
+
+func TestFailsOnBuild(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("付けた時点ではエラーにならず、文にするとエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			read := Read(t.Context(), testDB, FailsOnBuild())
+			require.NoError(t, read.Error)
+			require.ErrorIs(t, Built(read).Error, ErrClause)
 		})
 	})
 }
@@ -290,6 +586,50 @@ func Test_do(t *testing.T) {
 			got := do(t.Context(), t, testDB, Name.Eq("a"))
 			assert.Equal(t, tableName, got.TableName())
 			assert.Contains(t, got.UnderlyingDB().Statement.Clauses, "WHERE")
+		})
+	})
+}
+
+func Test_failing_ModifyStatement(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("onAddでなければ、エラーを足さない", func(t *testing.T) {
+			t.Parallel()
+
+			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
+			failing{}.ModifyStatement(s)
+			require.NoError(t, s.Error)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("onAddなら、エラーを足す", func(t *testing.T) {
+			t.Parallel()
+
+			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
+			failing{onAdd: true}.ModifyStatement(s)
+			require.ErrorIs(t, s.Error, ErrClause)
+		})
+	})
+}
+
+func Test_failing_Build(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エラーを足す", func(t *testing.T) {
+			t.Parallel()
+
+			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
+			failing{}.Build(s)
+			require.ErrorIs(t, s.Error, ErrClause)
 		})
 	})
 }

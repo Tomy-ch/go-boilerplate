@@ -56,7 +56,7 @@ The `ctx` the handler passes to the usecase already carries that span.
 | --- | --- |
 | `Status` | usecase status (`ok` / `degraded` / `unhealthy`) |
 | `ApplicationTime` | `clock.Now()` at check time |
-| `DbLatencyMs` | DB health-check round-trip latency (ms) |
+| `DbLatencyMs` | Time the DB health check took, including the wait for a connection (ms) |
 | `DbRespondedAt` | time the DB last responded successfully |
 | `Dependencies` | one entry per degradable dependency the usecase probed; omitted entirely when none is wired |
 

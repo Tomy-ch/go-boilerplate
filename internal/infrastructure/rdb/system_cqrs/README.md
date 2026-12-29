@@ -9,7 +9,7 @@ system_cqrs is a **DB access category**, distinct from Repository and QueryServi
 ```mermaid
 flowchart TB
     subgraph "Usecase Layer"
-        SQIF["DBSystemQuery interface"]
+        SQIF["DBSystemCqrs interface"]
     end
     subgraph "Infrastructure Layer"
         SQImpl["system_cqrs impl"]
@@ -33,12 +33,12 @@ SystemQuery handles **queries for operational and monitoring purposes that do no
 Verifies DB connectivity and measures response time.
 
 ```go
-func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemQuery
+func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemCqrs
 ```
 
 |Method|Description|
 |---|---|
-|`CheckDBHealth(ctx)`|Execute `SELECT 1` against DB, return `DBHealth` (Ready / RespondedAt / Latency)|
+|`CheckDBHealth(ctx)`|Ping the DB on a connection of the pool, return `DBHealth` (Ready / RespondedAt / Latency)|
 
 Return type:
 

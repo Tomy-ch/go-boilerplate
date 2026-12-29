@@ -19,12 +19,7 @@ import (
 )
 
 // claimLockTimeout は、claim 時に並行リクエストを待つロックタイムアウト上限です。
-const claimLockTimeout = "3s"
-
-const (
-	setClaimLockTimeoutSQL   = "SET LOCAL lock_timeout = '" + claimLockTimeout + "'"
-	resetClaimLockTimeoutSQL = "SET LOCAL lock_timeout TO DEFAULT"
-)
+const claimLockTimeout = 3 * time.Second
 
 type store struct {
 	db     driver.DatabaseDriver
@@ -50,7 +45,7 @@ func (s *store) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	err := driver.Gorm(driver.WithQueryName(ctx, "SetClaimLockTimeout"), s.db).Exec(setClaimLockTimeoutSQL).Error
+	err := driver.SetLocalLockTimeout(driver.Gorm(driver.WithQueryName(ctx, "SetClaimLockTimeout"), s.db), claimLockTimeout)
 	if err != nil {
 		return false, pgerror.NormalizeError(err)
 	}
@@ -80,7 +75,7 @@ func (s *store) Claim(ctx context.Context, p idempotencybndry.ClaimParams) (bool
 	}
 
 	// claim が失敗したときは戻さず、呼び出し側の rollback に任せる（PostgreSQL が拒んだ tx は後続の文を受け付けない）。
-	err = driver.Gorm(driver.WithQueryName(ctx, "ResetClaimLockTimeout"), s.db).Exec(resetClaimLockTimeoutSQL).Error
+	err = driver.ResetLocalLockTimeout(driver.Gorm(driver.WithQueryName(ctx, "ResetClaimLockTimeout"), s.db))
 	if err != nil {
 		return false, pgerror.NormalizeError(err)
 	}
