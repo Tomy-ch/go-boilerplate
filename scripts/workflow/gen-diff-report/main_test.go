@@ -25,14 +25,14 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 type repository struct{ dir string }
 
-func (r repository) Output(ctx context.Context, _ string, _ []string, name string, args []string) ([]byte, error) {
-	env := []string{
+func (r repository) Output(ctx context.Context, _ string, extra []string, name string, args []string) ([]byte, error) {
+	env := append([]string{
 		"GIT_DIR=" + filepath.Join(r.dir, ".git"),
 		"GIT_WORK_TREE=" + r.dir,
 		"GIT_INDEX_FILE=" + filepath.Join(r.dir, ".git", "index"),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-	}
+	}, extra...)
 
 	return exec.OS{}.Output(ctx, r.dir, env, name, args)
 }

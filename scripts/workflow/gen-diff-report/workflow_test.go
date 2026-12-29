@@ -51,28 +51,51 @@ func workflowRules(t *testing.T, kind string) rules {
 	return want
 }
 
-func requireVerdictApart(t *testing.T, kind string) {
+func namedStep(t *testing.T, kind, name string) workflow.Step {
 	t.Helper()
 
-	assert.Equal(t, "true", reportStep(t, kind).Field("continue-on-error").Text())
-
-	detected := false
-
 	for _, step := range checkSteps(t, kind) {
-		if step.Field("id").Text() == "gen_diff" {
-			detected = strings.Contains(step.Field("run").Text(), `echo "has_diff=true" >> "$GITHUB_OUTPUT"`)
-		}
-
-		if step.Field("name").Text() == "Fail if diff exists" {
-			assert.True(t, detected, "差分を検出するステップが、合否のステップより前に無い")
-			assert.Equal(t, "steps.gen_diff.outputs.has_diff == 'true'", step.Field("if").Text())
-			assert.Equal(t, "exit 1", step.Field("run").Text())
-
-			return
+		if step.Field("name").Text() == name {
+			return step
 		}
 	}
 
-	require.Fail(t, "合否を決めるステップが見つからない", kind)
+	require.Fail(t, "ステップが見つからない", "%s: %s", kind, name)
+
+	return workflow.Step{}
+}
+
+func detect(t *testing.T, step workflow.Step, repo repository) string {
+	t.Helper()
+
+	output := filepath.Join(t.TempDir(), "output")
+	_, err := repo.Output(t.Context(), "", []string{"GITHUB_OUTPUT=" + output}, "bash", []string{"-c", step.Field("run").Text()})
+	require.NoError(t, err)
+
+	return readText(t, output)
+}
+
+func requireVerdictApart(t *testing.T, kind string) {
+	t.Helper()
+
+	detection := namedStep(t, kind, "Detect generated changes (file list)")
+	assert.Equal(t, "gen_diff", detection.Field("id").Text())
+	assert.False(t, detection.Field("if").Exists())
+
+	repo := newRepository(t)
+	assert.Equal(t, "has_diff=false\n", detect(t, detection, repo))
+	repo.write(t, "src/new", "new\n")
+	assert.Equal(t, "has_diff=true\n", detect(t, detection, repo))
+
+	report := reportStep(t, kind)
+	assert.Equal(t, "true", report.Field("continue-on-error").Text())
+	assert.False(t, report.Field("if").Exists())
+	assert.Contains(t, report.Field("run").Text(), `>> "$GITHUB_STEP_SUMMARY"`)
+
+	verdict := namedStep(t, kind, "Fail if diff exists")
+	assert.Equal(t, "steps.gen_diff.outputs.has_diff == 'true'", verdict.Field("if").Text())
+	assert.Equal(t, "exit 1", verdict.Field("run").Text())
+	assert.Greater(t, verdict.Line, detection.Line)
 }
 
 func TestWorkflowRules(t *testing.T) {
@@ -122,6 +145,16 @@ func TestWorkflowRules(t *testing.T) {
 
 			assert.Equal(t, causeGenerator, classify(
 				workflowRules(t, "go"), []string{"scripts/codegen/genctxkey/generator.go"}, []drift{{status: "M", path: generated}},
+			))
+		})
+
+		t.Run("Go: 生成器の文書は、生成器とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			generated := "internal/controller/ctxhelper/recovered_ctx.gen.go"
+
+			assert.Equal(t, causeArtifact, classify(
+				workflowRules(t, "go"), []string{"scripts/codegen/genctxkey/README.md", generated}, []drift{{status: "M", path: generated}},
 			))
 		})
 

@@ -138,7 +138,7 @@ jobs:
           COMMAND: make gen-go-code
           SOURCE: '\.go$|^openapi/.+\.yaml$'
           GENERATED: '\.gen\.go$|/mock/.+\.go$|^internal/controller/ctxhelper/.+_ctx(_test)?\.go$'
-          GENERATOR: '^scripts/codegen/genctxkey/|\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
+          GENERATOR: '^scripts/codegen/genctxkey/.+\.go$|\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
         run: |
           go run ./scripts/workflow/gen-diff-report -out /tmp/gen-go-comment.md
           cat /tmp/gen-go-comment.md >> "$GITHUB_STEP_SUMMARY"
