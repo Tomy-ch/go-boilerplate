@@ -124,7 +124,7 @@ linters:
 
   settings:
     # ここに書いた規則は、既定では動かない物のうち有効にした物です。
-    # 「保留」は GORM への移行が終わった後に有効にする物、「追加しない」は件数と中身を見て採らなかった物です。
+    # 「追加しない」は、件数と中身を見て採らなかった物です。
     govet:
       enable:
         # - atomicalign # 追加しない: 32 bit の環境だけの検査で、ここでは働きません
@@ -152,7 +152,7 @@ linters:
         - returnAfterHttpError # http.Error の後に処理が続く誤りを検出します
         - sortSlice # sort.Slice の比較関数の誤りを検出します
         # - sprintfQuotedString # 追加しない: Markdown の「`」を %#q に替えると出力が変わり得ます
-        # - sqlQuery # 保留: Query の結果を捨てる誤りを検出します
+        - sqlQuery # Query の結果を捨てる誤りを検出します
         - syncMapLoadAndDelete # sync.Map の Load と Delete の間の競合を検出します
         - truncateCmp # 桁を落としてから比べる誤りを検出します
         - uncheckedInlineErr # if の中で受けて見ていないエラーを検出します
@@ -166,11 +166,11 @@ linters:
         - ".*"
     ineffassign:
       check-escaping-errors: true # 外へ逃げる err への無駄な代入も検出します
-    # paralleltest:
-    #   check-cleanup: true # 保留: 並列の試験で、子より先に片付ける defer を検出します
+    paralleltest:
+      check-cleanup: true # 並列の試験で、子より先に片付ける defer を検出します
     usetesting:
       context-todo: true # 試験の中の context.TODO を検出します
-      # context-background: true # 保留: t.Cleanup の中では従えないため、逃がし方を決めてから有効にします
+      # context-background: true # 追加しない: t.Cleanup の中でも t.Context() を勧め、取り消し済みの context で片付けさせます
       # os-temp-dir: true # 追加しない: os.TempDir を期待値に使う試験を誤検知します
     embeddedstructfieldcheck:
       forbid-mutex: true # 埋め込みで外から呼べるロックを検出します
@@ -629,7 +629,7 @@ linters:
       default-signifies-exhaustive: true
       check:
         - switch
-        # - typeswitch # 保留: 型の分岐の抜けを検出します
+        - typeswitch # 型の分岐の抜けを検出します
         # - mapliteral # 追加しない: 空の集計用の map に当たります
     forbidigo:
       forbid:
@@ -703,7 +703,7 @@ linters:
         - name: identical-switch-branches # 中身が同じ case を検出します
         - name: marshal-receiver # 値では呼ばれない Marshal などのレシーバーを検出します
         - name: modifies-value-receiver # 呼び出し元に残らないレシーバーへの代入を検出します
-        # - name: time-date # 保留: 正しくない日時を検出します
+        - name: time-date # 数で書いた正しくない日時を検出します
         - name: time-equal # time.Time の == での比較を検出します
         - name: unsecure-url-scheme # 暗号化しない URL を検出します
     usestdlibvars:
