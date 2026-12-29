@@ -478,6 +478,10 @@ func Test_checker_assignment(t *testing.T) {
 		t.Run("型の違う列", ruled(check, `o.CreatedAt.SetCol(o.Status)`, "col-type"))
 		t.Run("NULL を入れられない列の NULL", ruled(check, `o.Status.Null()`, "nil"))
 		t.Run("ゼロ値", ruled(check, `o.Status.Zero()`, "method"))
+		t.Run("日付の列に入れる DB の時刻", ruled(func(t *testing.T, c *checker, e ast.Expr) {
+			t.Helper()
+			c.assignment(e, c.columnRef(selectorOf(t, e).X).table)
+		}, `t.OccurredOn.SetCol(field.NewTime("", "").Now())`, "col-type"))
 	})
 }
 

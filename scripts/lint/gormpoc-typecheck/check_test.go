@@ -130,6 +130,15 @@ func Test_usesQuery(t *testing.T) {
 				assert.False(t, usesQuery(u, f, "no/such"))
 			}
 		})
+
+		t.Run("DAO を import しないファイルも、DAO の値を使っていれば真にする", func(t *testing.T) {
+			t.Parallel()
+			u := fixtureUnits(t, "implicit")[0]
+			require.Len(t, u.files, 2)
+			other := u.files[1]
+			require.Empty(t, other.Imports)
+			assert.True(t, usesQuery(u, other, queryPath))
+		})
 	})
 }
 

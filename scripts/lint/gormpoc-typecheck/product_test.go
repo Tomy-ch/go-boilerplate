@@ -47,7 +47,7 @@ func productOptions(t *testing.T) options {
 	o.all, o.rdb, o.schema = true, rdbPath, schemaPath
 	o.skip = []string{
 		rdbPath + "/dao/gen", rdbPath + "/driver", rdbPath + "/pgerror",
-		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside", fixtureRoot + "dao",
+		fixtureRoot + "good", fixtureRoot + "bad", fixtureRoot + "idle", fixtureRoot + "outside", fixtureRoot + "implicit", fixtureRoot + "dao",
 	}
 	return o
 }
@@ -88,6 +88,11 @@ func producesPart(body, want string) func(*testing.T) {
 // outbox は、名前を付けた ctx で始まる Outbox の操作です。
 func outbox(rest string) string {
 	return `_ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).` + rest
+}
+
+func onConflictSet(values string) string {
+	return outbox("Clauses(clause.OnConflict{Columns: []clause.Column{{Name: \"id\"}}, DoUpdates: clause.Assignments(map[string]any{" +
+		values + "})}).Create(&" + row + ")")
 }
 
 func refuses(change func(map[string]listed, *options), want error) func(*testing.T) {
@@ -189,8 +194,28 @@ func Test_productPackages(t *testing.T) {
 func Test_checkUnit(t *testing.T) {
 	t.Parallel()
 
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("常に真になる条件は、見逃す", produces("_, "+outbox("Where(q.Outbox.ID.IsNotNull()).Delete()"), ""))
+		t.Run("型の同じ別の列との比較は、見逃す", produces("_, "+outbox("Where(q.Outbox.Status.EqCol(q.Outbox.EventType)).Take()"), ""))
+		t.Run("更新する列の書き忘れは、見逃す", produces("_, "+outbox(`Where(q.Outbox.Attempts.Eq(1)).UpdateSimple(q.Outbox.Status.Value("x"))`), ""))
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("Update に別の型の値を渡す", produces("_, "+outbox(`Where(q.Outbox.ID.Eq(1)).Update(q.Outbox.Attempts, "x")`), "method"))
+		t.Run("メソッドを変数に入れて呼ぶ", produces("eq := q.Outbox.Status.Eq\n_, "+outbox(`Where(eq("x")).Take()`), "position,position"))
+		t.Run("列を変数に入れて比べる", produces("status := q.Outbox.Status\n_, "+outbox("Where(status.EqCol(q.Outbox.EventType)).Take()"), "position,position"))
+		t.Run("列を補助の関数に渡す", produces("filter := func(c field.String) gen.Condition { return c.Eq(\"x\") }\n_, "+
+			outbox("Where(filter(q.Outbox.Status)).Take()"), "position,position,position,position"))
+		t.Run("独自のインターフェースに入れて呼ぶ", produces("type taker interface{ Take() (*model.Outbox, error) }\n"+
+			"var x taker = q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\"))\n_, _ = x.Take()", "unfinished"))
+		t.Run("DO を別の表のものに差し替える", produces("do := q.Outbox.WithContext(driver.WithQueryName(ctx, \"f\"))\n"+
+			"do.DO = q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, \"f\")).DO\n_, _ = do.Take()", "unfinished,position,position,position"))
+		t.Run("別の表の列の値を、衝突したときの更新に使う", produces(onConflictSet(`"id": q.RealtimeStreamSequence.LastSequence`), "table"))
+		t.Run("NULL を許す列に、衝突したときの更新で型の無い nil を入れる", produces(onConflictSet(`"last_error": nil`), "nil"))
 
 		t.Run("DAO の表が schema に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
