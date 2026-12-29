@@ -44,11 +44,30 @@ func git(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err, string(out))
 }
 
+// isolateGit は、このテストが起動する git を、外から渡された環境変数と設定から切り離します。
+// GIT_DIR などが残ると、作業ディレクトリに関わらず、別のリポジトリを変えます。
+func isolateGit(t *testing.T) {
+	t.Helper()
+
+	names, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
+	require.NoError(t, err)
+
+	for name := range strings.FieldsSeq(string(names)) {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_NAMESPACE", "")
+	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
+}
+
 func initRepo(t *testing.T) string {
 	t.Helper()
 	t.Setenv("GH_REPO", "")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	isolateGit(t)
 
 	dir := t.TempDir()
 
@@ -65,6 +84,7 @@ func addRemotes(t *testing.T, dir string, names ...string) {
 	}
 }
 
+//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func TestInspect(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("remote が origin だけで、gh の既定が決まっていなければ通す", func(t *testing.T) {
@@ -182,6 +202,7 @@ func TestInspect(t *testing.T) {
 
 		t.Run("git リポジトリでなければ止まる", func(t *testing.T) {
 			t.Setenv("GH_REPO", "")
+			isolateGit(t)
 			t.Chdir(t.TempDir())
 
 			require.Error(t, Inspect(output))
@@ -210,6 +231,7 @@ func TestInspect(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_inspectOriginURLs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("push 先を別に決めていなければ通す", func(t *testing.T) {
@@ -297,6 +319,17 @@ func Test_inspectOriginURLs(t *testing.T) {
 			require.ErrorIs(t, inspectOriginURLs(output), ErrOriginSplit)
 		})
 
+		t.Run("読み取り先を読めなければ、その失敗を返し、push 先を見ない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			addRemotes(t, dir, "origin")
+
+			failing, calls := failingAt("git remote get-url origin")
+
+			require.ErrorIs(t, inspectOriginURLs(failing), errFakeCommand)
+			assert.Equal(t, []string{"git remote get-url origin"}, *calls)
+		})
+
 		t.Run("push 先を読めなければ、その失敗を返して止める", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -316,6 +349,7 @@ func Test_inspectOriginURLs(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_originURLs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("何も指定しなければ、読み取り先を返す", func(t *testing.T) {

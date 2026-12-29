@@ -21,6 +21,9 @@ import (
 const (
 	tagListCall       = "git ls-remote --tags --refs origin"
 	remotesCall       = "git remote"
+	markCall          = "git config --default  --get remote.origin.gh-resolved"
+	readURLCall       = "git remote get-url origin"
+	pushURLCall       = "git remote get-url --push --all origin"
 	statusCall        = "git status --porcelain --untracked-files=normal"
 	localTagCall      = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
 	headCall          = "git rev-parse HEAD"
@@ -96,6 +99,15 @@ func taggableRunner() *fakeRunner {
 }
 
 // branchableRunner は、v1.2.3 を最新タグ、tip を production の先端として返す実行器を用意します。
+// splitRunner は、f の origin の push 先を、読み取り先と違うリポジトリにします。
+func splitRunner(f *fakeRunner) *fakeRunner {
+	f.outputs[remotesCall] = "origin\n"
+	f.outputs[readURLCall] = "https://example.com/example-org/example-api.git\n"
+	f.outputs[pushURLCall] = "https://example.com/fork/example-api.git\n"
+
+	return f
+}
+
 func branchableRunner() *fakeRunner {
 	f := taggableRunner()
 	f.outputs[tipCall] = "tip\n"
@@ -1499,6 +1511,14 @@ func Test_runTag(t *testing.T) {
 			assert.Equal(t, []string{remotesCall}, f.calls)
 		})
 
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("相手を確かめ終えるまで、ほかのコマンドを 1 つも実行しない", func(t *testing.T) {
+			f := splitRunner(taggableRunner())
+
+			require.ErrorIs(t, runTag(f.runner(), []string{"-bump", "patch"}), ghtarget.ErrOriginSplit)
+			assert.Equal(t, []string{remotesCall, markCall, readURLCall, pushURLCall}, f.calls)
+		})
+
 		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
 			dir, origin := staleClone(t)
 			t.Chdir(dir)
@@ -1851,6 +1871,15 @@ func Test_runBranch(t *testing.T) {
 
 			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), errFakeCommand)
 			assert.Equal(t, []string{remotesCall}, f.calls)
+		})
+
+		t.Run("相手を確かめ終えるまで、ほかのコマンドを 1 つも実行しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := splitRunner(branchableRunner())
+
+			require.ErrorIs(t, runBranch(f.runner(), []string{"-bump", "minor"}), ghtarget.ErrOriginSplit)
+			assert.Equal(t, []string{remotesCall, markCall, readURLCall, pushURLCall}, f.calls)
 		})
 
 		t.Run("origin のほかに remote が在れば、何も変えずに止まる", func(t *testing.T) {
