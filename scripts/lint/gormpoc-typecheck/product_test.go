@@ -238,7 +238,10 @@ func Test_checkUnit(t *testing.T) {
 
 		t.Run("Update に別の型の値を渡す", produces("_, "+outbox(`Where(q.Outbox.ID.Eq(1)).Update(q.Outbox.Attempts, "x")`), "method"))
 		t.Run("メソッドを変数に入れて呼ぶ", producesAt("eq := q.Outbox.Status.Eq\n_, "+outbox(`Where(eq("x")).Take()`), "1:position", "2:position"))
-		t.Run("列を変数に入れて比べる", producesAt("status := q.Outbox.Status\n_, "+outbox("Where(status.EqCol(q.Outbox.EventType)).Take()"), "1:position", "2:position"))
+		t.Run(
+			"列を変数に入れて比べる",
+			producesAt("status := q.Outbox.Status\n_, "+outbox("Where(status.EqCol(q.Outbox.EventType)).Take()"), "1:position", "2:position"),
+		)
 		t.Run("列を補助の関数に渡す", producesAt("filter := func(c field.String) gen.Condition { return c.Eq(\"x\") }\n_, "+
 			outbox("Where(filter(q.Outbox.Status)).Take()"), "1:position", "1:position", "1:position", "2:position"))
 		t.Run("独自のインターフェースに入れて呼ぶ", produces("type taker interface{ Take() (*model.Outbox, error) }\n"+
