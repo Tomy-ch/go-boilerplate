@@ -15,6 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// システムカタログには DAO が無いため、SQL で読みます。
+const (
+	serialSequenceSchemaQuery = "SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass"
+	idDefaultQuery            = `SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
+		INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = $1::regclass AND a.attname = 'id'`
+)
+
 type stubTracer struct {
 	started []string
 	ended   int
@@ -64,14 +72,6 @@ func execForTest(ctx context.Context, t *testing.T, q driver.DBTX, sql string) {
 	_, err := q.Exec(ctx, sql)
 	require.NoError(t, err)
 }
-
-// システムカタログには DAO が無いため、SQL で読みます。
-const (
-	serialSequenceSchemaQuery = "SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass"
-	idDefaultQuery            = `SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
-		INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
-		WHERE d.adrelid = $1::regclass AND a.attname = 'id'`
-)
 
 func TestNewIsolatedSchema(t *testing.T) {
 	t.Parallel()
