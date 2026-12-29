@@ -8,7 +8,6 @@ import (
 	"go-boilerplate/internal/config"
 
 	"go-boilerplate/internal/di/lifecycle"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/job"
 )
@@ -25,7 +24,6 @@ type StopGrace interface {
 // 停止の猶予の範囲で完了を待つフックを登録します。開始の直前に停止を求められていれば、ジョブを開始せず、その理由を返します。
 func RegisterJobHooks(
 	reg lifecycle.Registrar,
-	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
 	osCfg config.OperatingSystemConfig,
@@ -34,13 +32,12 @@ func RegisterJobHooks(
 ) {
 	lifecycle.SupervisedRunner{
 		OnStartAux: func(context.Context) error { return grace.StopRequested() },
-		Body:       func(ctx context.Context) { runJobAndShutdown(ctx, sd, runner, logger, osCfg, state) },
+		Body:       func(ctx context.Context) { runSelectedJob(ctx, runner, logger, osCfg, state) },
 	}.Register(reg)
 }
 
-func runJobAndShutdown(
+func runSelectedJob(
 	jobCtx context.Context,
-	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
 	osCfg config.OperatingSystemConfig,
@@ -57,24 +54,10 @@ func runJobAndShutdown(
 			logging.String(logging.JobNameKey, name),
 			logging.Strings(logging.JobArgsKey, args),
 		)
-		shutdown(jobCtx, sd, logger)
 		return
 	}
 
 	defer close(done)
 
 	done <- runner.Run(jobCtx, name, args)
-
-	shutdown(jobCtx, sd, logger)
-}
-
-// shutdown は、アプリ停止を要求し、失敗時はジョブ系のログ様式に合わせて記録します。
-func shutdown(ctx context.Context, sd shutdowner.Shutdowner, logger logging.Logger) {
-	if err := sd.Shutdown(); err != nil {
-		logger.Named(loggerName).Error(
-			ctx,
-			"failed to shutdown",
-			logging.Error(logging.JobErrorKey, err),
-		)
-	}
 }

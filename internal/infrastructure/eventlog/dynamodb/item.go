@@ -69,21 +69,40 @@ func fromItem(item map[string]types.AttributeValue) (realtime.DeliveryEvent, err
 		return realtime.DeliveryEvent{}, xerrors.Wrap(apperror.ErrInternal, "event log item: occurred_at is not a timestamp")
 	}
 
+	eventID, err := requiredStringAttr(item, attrEventID)
+	if err != nil {
+		return realtime.DeliveryEvent{}, err
+	}
+
+	eventType, err := requiredStringAttr(item, attrType)
+	if err != nil {
+		return realtime.DeliveryEvent{}, err
+	}
+
 	var payload json.RawMessage
 	if b, ok := item[attrPayload].(*types.AttributeValueMemberB); ok {
 		payload = json.RawMessage(b.Value)
 	}
 
 	return realtime.DeliveryEvent{
-		EventID:       dynamodbclient.StringAttr(item, attrEventID),
+		EventID:       eventID,
 		StreamID:      realtime.StreamID(dynamodbclient.StringAttr(item, attrStreamID)),
 		Sequence:      realtime.Sequence(seq),
-		Type:          dynamodbclient.StringAttr(item, attrType),
+		Type:          eventType,
 		OccurredAt:    occurredAt,
 		SchemaVersion: int(version),
 		Payload:       payload,
 		Origin:        originAttr(item),
 	}, nil
+}
+
+func requiredStringAttr(item map[string]types.AttributeValue, name string) (string, error) {
+	v := dynamodbclient.StringAttr(item, name)
+	if v == "" {
+		return "", xerrors.Wrap(apperror.ErrInternal, itemKind+" item: "+name+" is not a non-empty string")
+	}
+
+	return v, nil
 }
 
 // originAttr は、起点 trace の carrier を item から復元します。無ければ nil です。文字列でない要素は

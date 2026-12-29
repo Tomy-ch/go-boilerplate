@@ -166,6 +166,20 @@ func Test_store_ReadAfter(t *testing.T) {
 			_, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
+
+		t.Run("途中の item の event_id が欠けていれば、ErrInternal を返し、読めた分も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStore(t)
+			seed(t, s, "s", 1)
+			item := toItem(event("s", 2, "evt-2"))
+			delete(item, attrEventID)
+			putRaw(t, s, item)
+
+			got, err := s.ReadAfter(t.Context(), realtime.ReadAfterQuery{StreamID: "s"})
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Empty(t, got)
+		})
 	})
 }
 
