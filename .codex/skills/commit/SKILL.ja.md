@@ -33,7 +33,7 @@
 承認された各グループについて:
 
 1. 列挙されたパスだけを stage する。`git add .` / `git add -A` / `git commit -a` は決して使わない。
-2. `git commit --no-verify` で、`<Prefix>: <タイトル>` を件名とする日本語メッセージでコミットする。Codex 用の `Co-Authored-By` フッタを含める。記録されたレビュー findings を適用した変更なら、その `Refs:` フッタも足す。
+2. `git commit --no-verify` で、`<Prefix>: <タイトル>` を件名とする日本語メッセージでコミットする。記録されたレビューの指摘を適用した変更なら、`Refs:` フッタを足す。[Codex の共同著者表記](https://github.com/openai/codex/blob/main/codex-rs/ext/git-attribution/src/world_state.rs)に従い、フッタの前に空行を 1 行置く。ほかのフッタを保持し、メッセージ末尾に `Co-authored-by: Codex <noreply@openai.com>` を 1 回だけ記載する。
 3. amend・force push・署名の無効化・破壊的な reset は行わない。
 
 グループごとに、`git add` の前に現在の HEAD を `GROUP_HEAD` として記録し、`git diff --cached --raw --no-abbrev` でステージ済みのパス、モード、オブジェクト ID を控える。`git add` か `git commit` が失敗したらグループの処理を中断し、[失敗時の状態確認](#失敗時の状態確認)を行う。
