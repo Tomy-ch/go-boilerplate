@@ -113,6 +113,7 @@ type pump struct {
 	client net.Conn
 	server net.Conn
 	hold   chan *Directive
+	batch  []byte
 }
 
 // StartRelay は、ループバックの空きポートで待ち受け、upstream へ中継する Relay を起動します。
@@ -359,6 +360,9 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 		d = p.relay.record(p.connID, cmd, sql)
 	}
 	if d != nil {
+		if !p.flush() {
+			return false
+		}
 		signal(d.Reached)
 		switch d.Action {
 		case ActionDrop:
@@ -380,8 +384,33 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 		case ActionForward:
 		}
 	}
-	_, err := p.server.Write(f.msg)
+	p.batch = append(p.batch, f.msg...)
+	if d == nil && continuesBatch(f.typ) {
+		return true
+	}
+	return p.flush()
+}
+
+// flush は、溜めたメッセージを 1 回で書きます。
+// Execute と Sync を分けて書くと、サーバーが Sync を読む前に接続を終わらせたとき、接続がリセットされ、
+// 送り切れていない行とエラーの応答が失われます。
+func (p *pump) flush() bool {
+	if len(p.batch) == 0 {
+		return true
+	}
+	_, err := p.server.Write(p.batch)
+	p.batch = nil
 	return err == nil
+}
+
+// continuesBatch は、typ が、後に Sync か Flush が続く拡張問合せのメッセージかを返します。
+func continuesBatch(typ byte) bool {
+	switch typ {
+	case 'P', 'B', 'D', 'E', 'C':
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *pump) serverToClient() {

@@ -597,6 +597,46 @@ func Test_pump_forward(t *testing.T) {
 			assert.Equal(t, msg, readN(t, server, len(msg)))
 			assert.True(t, <-ok)
 		})
+
+		t.Run("拡張問合せのメッセージは、Sync までまとめて 1 回で書く", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			var want []byte
+			for _, typ := range []byte{'B', 'D', 'E'} {
+				msg := frontendMessage(typ, []byte{0})
+				want = append(want, msg...)
+				require.True(t, forwardWithin(t, p, msg))
+			}
+			syncMsg := frontendMessage('S', nil)
+			want = append(want, syncMsg...)
+			go p.forward(clientFrame{typ: 'S', msg: syncMsg}, make(chan struct{}))
+
+			require.NoError(t, server.SetReadDeadline(time.Now().Add(5*time.Second)))
+			buf := make([]byte, 2*len(want))
+			n, err := server.Read(buf)
+			require.NoError(t, err)
+			assert.Equal(t, want, buf[:n])
+		})
+
+		t.Run("指示のある文に来たら、溜めたメッセージを先に書き、その文は止める", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			release := make(chan struct{})
+			p.relay.Expect(CommandExecute, &Directive{Action: ActionHoldRequest, Release: release})
+			bind, execute := frontendMessage('B', []byte{0}), frontendMessage('E', []byte{0})
+			require.True(t, forwardWithin(t, p, bind))
+			go p.forward(clientFrame{typ: 'E', msg: execute}, make(chan struct{}))
+
+			assert.Equal(t, bind, readN(t, server, len(bind)))
+			require.NoError(t, server.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+			_, err := server.Read(make([]byte, 1))
+			var netErr net.Error
+			require.ErrorAs(t, err, &netErr)
+			assert.True(t, netErr.Timeout(), "止めた文が、解放の前に届いた")
+
+			close(release)
+			assert.Equal(t, execute, readN(t, server, len(execute)))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -642,6 +682,53 @@ func Test_pump_forward(t *testing.T) {
 			p, _, server := newTestPump(t)
 			require.NoError(t, server.Close())
 			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("select 1")}, make(chan struct{})))
+		})
+	})
+}
+
+func Test_pump_flush(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("溜めたメッセージが無ければ、何も書かずに続ける", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			require.NoError(t, server.Close())
+
+			assert.True(t, p.flush())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上流に書けなければ終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			p.batch = []byte("x")
+			require.NoError(t, server.Close())
+
+			assert.False(t, p.flush())
+		})
+	})
+}
+
+func Test_continuesBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("後に Sync か Flush が続くメッセージだけを溜める", func(t *testing.T) {
+			t.Parallel()
+			for _, typ := range []byte("PBDEC") {
+				assert.True(t, continuesBatch(typ), string(typ))
+			}
+			for _, typ := range []byte("SHQXdcfp") {
+				assert.False(t, continuesBatch(typ), string(typ))
+			}
 		})
 	})
 }
