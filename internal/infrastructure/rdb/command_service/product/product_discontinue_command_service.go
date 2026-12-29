@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/domain/coupon"
 	couponcs "go-boilerplate/internal/infrastructure/rdb/command_service/coupon"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -49,9 +50,14 @@ func (s *commandService) IssueDiscontinuationCoupons(
 	defer endSpan()
 
 	var groups []affectedCartRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "coupon.list_discontinue_affected_carts"), s.db).
-		Raw(listAffectedCartsSQL, params.ProductID, params.IssuedAt).
-		Scan(&groups).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.CartItem.WithContext(driver.WithQueryName(ctx, "coupon.list_discontinue_affected_carts")).
+		Select(q.User.ID.As("recipient_user_id"), q.CartItem.ID.Count().As("cart_count")).
+		Join(q.Cart, q.CartItem.CartID.EqCol(q.Cart.ID)).
+		LeftJoin(q.User, q.Cart.UserID.EqCol(q.User.ID), q.User.DeletedAt.IsNull()).
+		Where(q.CartItem.ProductID.Eq(params.ProductID), q.Cart.ExpiresAt.Gte(params.IssuedAt)).
+		Group(q.User.ID).
+		Scan(&groups)
 	if err != nil {
 		return command.IssueDiscontinuationCouponsResult{}, pgerror.NormalizeError(err)
 	}

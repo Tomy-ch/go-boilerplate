@@ -54,12 +54,23 @@ type (
 		steps    []string
 		selected []selected
 		ordered  []ast.Expr
-		omitted  []*column
-		hasPart  bool
-		loose    bool // Where に、空になり得る部品の関数を展開した
-		inPart   bool
+		filters  []ast.Expr
+
+		aggregates []ast.Expr
+		sums       []ast.Expr
+		groups     []ast.Expr
+		left       []string
+		omitted    []*column
+		hasPart    bool
+		loose      bool // Where に、空になり得る部品の関数を展開した
+		inPart     bool
+		partOrder  bool
 	}
 )
+
+func within(at token.Pos, e ast.Expr) bool {
+	return e.Pos() <= at && at < e.End()
+}
 
 func (o *operation) use(u usage) {
 	if !slices.Contains(o.used, u) {
@@ -69,7 +80,7 @@ func (o *operation) use(u usage) {
 
 // forget は、e の中の列を、結合した表との照合から外します。SQL に表の名前が出ない列と、別の違反にする列に使います。
 func (o *operation) forget(e ast.Expr) {
-	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return e.Pos() <= u.at && u.at < e.End() })
+	o.used = slices.DeleteFunc(o.used, func(u usage) bool { return within(u.at, e) })
 }
 
 func (o *operation) has(u usage) bool {
@@ -253,6 +264,7 @@ func (c *checker) searchStep(call *ast.CallExpr, name string) (bool, bool) {
 	case (name == "Where" || name == "Order") && call.Ellipsis.IsValid():
 		c.expand(call.Args[0])
 		c.op.loose = c.op.loose || name == "Where"
+		c.op.partOrder = c.op.partOrder || name == "Order"
 		return true, true
 	}
 	return false, false
@@ -296,6 +308,8 @@ func (c *checker) finish(name *ast.Ident) {
 		c.report(name.Pos(), ruleOffset, "Offset を、Order と Limit のある Find か Scan のほかで使っている")
 	}
 	c.finishDistinct(name)
+	c.finishAggregate(name)
+	c.finishLeftJoin(name)
 	reads := slices.Contains(readers, name.Name)
 	if c.product && !reads && slices.Contains(c.op.steps, "Join") {
 		c.report(name.Pos(), ruleMethod, name.Name+" の前に Join がある")

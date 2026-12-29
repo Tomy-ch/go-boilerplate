@@ -1,6 +1,0 @@
-- name: purchase_detail.find_by_user_and_code
-  sql: findPurchaseDetailSQL
-  function: service.FindDetailByUserAndCode
-  owner: purchase
-  purpose: クーポンの無い購入も返すため、LEFT JOIN で読む。DAO は LEFT JOIN を許さない
-  test: Test_service_FindDetailByUserAndCode

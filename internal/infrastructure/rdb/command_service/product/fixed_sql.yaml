@@ -1,6 +1,0 @@
-- name: coupon.list_discontinue_affected_carts
-  sql: listAffectedCartsSQL
-  function: commandService.IssueDiscontinuationCoupons
-  owner: coupon
-  purpose: 廃番の影響を受けるカートの件数と受給者を 1 文で求める。DAO は LEFT JOIN と集計を書けず、2 文に分けると、間に増えた明細で受給者の数がカートの件数を上回る
-  test: Test_commandService_IssueDiscontinuationCoupons

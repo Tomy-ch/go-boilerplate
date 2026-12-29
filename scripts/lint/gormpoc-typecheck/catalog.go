@@ -41,6 +41,7 @@ type (
 		model      types.Type
 		hasDefault bool
 		readOnly   bool
+		isKey      bool
 	}
 
 	// catalog は、生成された query のパッケージから読んだ、すべての表と列です。
@@ -119,6 +120,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 		}
 		col := &column{table: t, name: name, field: f.Name(), db: db, model: types.Unalias(f.Type())}
 		col.readOnly = strings.Contains(t.model.Tag(i), `;->"`)
+		col.isKey = isKeyTag(t.model.Tag(i))
 		t.columns[name], c.columns[v] = col, col
 	}
 	if len(vars) != len(t.columns) {

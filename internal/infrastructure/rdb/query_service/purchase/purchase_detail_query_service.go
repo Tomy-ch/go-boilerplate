@@ -13,6 +13,8 @@ import (
 	"go-boilerplate/internal/usecase/purchase/query"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gorm"
 )
 
 type (
@@ -68,15 +70,30 @@ func (s *service) FindDetailByUserAndCode(ctx context.Context, userID uuid.UUID,
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	var row purchaseDetailRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_detail.find_by_user_and_code"), s.db).
-		Raw(findPurchaseDetailSQL, code, userID).
-		Take(&row).Error
+	var rows []purchaseDetailRow
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_detail.find_by_user_and_code")).
+		Select(
+			q.Purchase.ID, q.Purchase.Code, q.Purchase.UserID,
+			q.PurchaseStatus.ID.As("status_id"), q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name"),
+			q.Purchase.SubtotalAmount, q.Purchase.TaxAmount, q.Purchase.ShippingFee, q.Purchase.TotalAmount,
+			q.Purchase.OrderedAt, q.Purchase.PaidAt, q.Purchase.CanceledAt, q.Purchase.DiscountAmount,
+			q.Coupon.ID.As("coupon_id"), q.Coupon.DiscountKind.As("coupon_discount_kind"), q.Coupon.DiscountValue.As("coupon_discount_value"),
+			q.Coupon.ScopeKind.As("coupon_scope_kind"), q.Coupon.ScopeTargetID.As("coupon_scope_target_id"),
+		).
+		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
+		LeftJoin(q.Coupon, q.Purchase.CouponID.EqCol(q.Coupon.ID)).
+		Where(q.Purchase.Code.Eq(code), q.Purchase.UserID.Eq(userID)).
+		Limit(1).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
+	if len(rows) == 0 {
+		return nil, pgerror.NormalizeError(gorm.ErrRecordNotFound)
+	}
+	row := rows[0]
 
-	q := daoquery.Use(driver.Gorm(ctx, s.db))
 	var itemRows []purchaseDetailItemRow
 	err = q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_detail.find_items")).
 		Select(q.PurchaseDetail.ProductID, q.Product.Name.As("product_name"), q.PurchaseDetail.Quantity, q.PurchaseDetail.UnitPrice).

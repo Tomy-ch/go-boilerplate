@@ -65,10 +65,10 @@ func insertPricedPurchase(
 	return purchaseID, productID
 }
 
-// insertPurchaseWithStatus は、ステータス集約系の検証用に status_id と ordered_at を明示した購入を挿入します。
+// insertPurchaseWithStatus は、ステータス集約系の検証用に status_id を明示した購入を挿入します。
 // 検証対象が購入本体の列だけなので明細は伴いません。
 func insertPurchaseWithStatus(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64, orderedAt time.Time,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, userID, statusID string, total int64,
 ) {
 	t.Helper()
 	purchasefixture.InsertPurchase(ctx, t, db, purchasefixture.Purchase{
@@ -77,7 +77,7 @@ func insertPurchaseWithStatus(
 		StatusID:       mustParse(t, statusID),
 		SubtotalAmount: total,
 		TotalAmount:    total,
-		OrderedAt:      orderedAt,
+		OrderedAt:      time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC),
 	})
 }
 
@@ -1165,8 +1165,6 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{tracer: lt, db: testDB}
 
-	orderedAt := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -1176,8 +1174,8 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				userID := "fa000000-0000-4000-8000-000000000001"
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000001", userID, seedUnprocessedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000002", userID, seedShippedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000001", userID, seedUnprocessedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000002", userID, seedShippedSID, 200)
 
 				statuses, err := repo.FindStatusesByUserID(ctx, mustParse(t, userID))
 				require.NoError(t, err)
@@ -1195,9 +1193,9 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				userID := "fa000000-0000-4000-8000-000000000003"
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000003", userID, seedCompletedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000004", userID, seedCompletedSID, 200, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000005", userID, seedCanceledSID, 300, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000003", userID, seedCompletedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000004", userID, seedCompletedSID, 200)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000005", userID, seedCanceledSID, 300)
 
 				statuses, err := repo.FindStatusesByUserID(ctx, mustParse(t, userID))
 				require.NoError(t, err)
@@ -1230,8 +1228,8 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 				other := "fa000000-0000-4000-8000-000000000006"
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, subject)})
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, other)})
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000006", subject, seedDeliveredSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000007", other, seedUnprocessedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000006", subject, seedDeliveredSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000007", other, seedUnprocessedSID, 200)
 
 				statuses, err := repo.FindStatusesByUserID(ctx, mustParse(t, subject))
 				require.NoError(t, err)
@@ -1250,7 +1248,7 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 				userID, unknownStatusID := "fa000000-0000-4000-8000-000000000007", "fb000000-0000-4000-8000-0000000000ef"
 				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
 				insertUnknownStatus(ctx, t, testDB, unknownStatusID)
-				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000008", userID, unknownStatusID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, "fb000000-0000-4000-8000-000000000008", userID, unknownStatusID, 100)
 
 				statuses, err := repo.FindStatusesByUserID(ctx, mustParse(t, userID))
 

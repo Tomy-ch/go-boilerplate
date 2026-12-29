@@ -99,6 +99,42 @@ func TestRows(t *testing.T) {
 	})
 }
 
+func TestPick(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての行から求めた値を読む", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"})
+				var got int64
+				require.NoError(t, Pick(ctx, t, testDB, Name.Count(), &got))
+				assert.Equal(t, int64(2), got)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めなければ、エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"})
+				var got int64
+				require.Error(t, Pick(ctx, t, testDB, Name.Sum(), &got))
+			})
+		})
+	})
+}
+
 func TestUpdate(t *testing.T) {
 	t.Parallel()
 
