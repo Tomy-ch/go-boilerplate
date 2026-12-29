@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/infrastructure/authz/userrole"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
-	systemquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	couponrepo "go-boilerplate/internal/infrastructure/rdb/repository/coupon"
 	prefecturerepo "go-boilerplate/internal/infrastructure/rdb/repository/prefecture"
@@ -111,17 +110,6 @@ func (e accessEnv) readTarget(ctx context.Context, t *testing.T) *model.User {
 	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.test_read_target")).Where(q.User.ID.Eq(e.target)).Take()
 	require.NoError(t, err)
 	return row
-}
-
-func (e accessEnv) countEvents(ctx context.Context, t *testing.T) int64 {
-	t.Helper()
-
-	q := systemquery.Use(driver.Gorm(ctx, e.db))
-	n, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "user.test_count_events")).
-		Where(q.Outbox.AggregateID.Eq(e.target.String())).
-		Count()
-	require.NoError(t, err)
-	return n
 }
 
 func (e accessEnv) countCoupons(ctx context.Context, t *testing.T) int64 {
