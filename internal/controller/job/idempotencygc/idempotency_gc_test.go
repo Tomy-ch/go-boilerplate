@@ -87,7 +87,17 @@ func Test_jobImpl_Execute(t *testing.T) {
 			gc := mock_idempotency.NewMockGCUsecase(ctrl)
 
 			job := &jobImpl{logging: log, tracer: tf.Controller(), gc: gc}
-			require.Error(t, job.Execute(t.Context(), []string{"--bad"}))
+			require.EqualError(t, job.Execute(t.Context(), []string{"--bad"}), "--bad: unknown flag")
+		})
+
+		t.Run("フラグの重複は掃除せずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			gc := mock_idempotency.NewMockGCUsecase(ctrl)
+
+			job := &jobImpl{logging: log, tracer: tf.Controller(), gc: gc}
+			err := job.Execute(t.Context(), []string{"--batch-size=1", "--batch-size=2"})
+			require.EqualError(t, err, "--batch-size=: duplicate flag")
 		})
 
 		t.Run("掃除の失敗はエラーを伝播する", func(t *testing.T) {
