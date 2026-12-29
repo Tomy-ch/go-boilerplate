@@ -43,9 +43,12 @@ func newDenyAuthorizer(ctrl *gomock.Controller, authn *authbd.Authn) *mock_authz
 // newTestAuthn は、テスト用の認証主体（Authn）を返します。
 func newTestAuthn(t *testing.T) *authbd.Authn {
 	t.Helper()
-	authn, err := authbd.New(uuidtestkit.NewTestFromSalt(t, "caller").String(), authbd.IssuerMock, nil, nil)
+	callerID := uuidtestkit.NewTestFromSalt(t, "caller")
+	authn, err := authbd.New(callerID.String(), authbd.IssuerMock, nil, nil)
 	require.NoError(t, err)
-	return authn
+	resolved, err := authn.WithUserID(callerID)
+	require.NoError(t, err)
+	return resolved
 }
 
 // newSearchTestUser は、検索テスト用のユーザーエンティティを生成するヘルパーです。

@@ -3,6 +3,7 @@ package idempotencygc
 import (
 	"testing"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
@@ -119,11 +120,11 @@ func Test_jobImpl_Execute(t *testing.T) {
 			gc := mock_idempotency.NewMockGCUsecase(ctrl)
 			gc.EXPECT().
 				SweepExpired(gomock.Any(), int32(0)).
-				Return(int64(5), idempotencybndry.ErrLockTimeout)
+				Return(int64(5), apperror.ErrCanceled)
 
 			observedLog, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: observedLog, tracer: tf.Controller(), gc: gc}
-			require.ErrorIs(t, job.Execute(t.Context(), nil), idempotencybndry.ErrLockTimeout)
+			require.ErrorIs(t, job.Execute(t.Context(), nil), apperror.ErrCanceled)
 
 			entries := logs.All()
 			require.Len(t, entries, 1)

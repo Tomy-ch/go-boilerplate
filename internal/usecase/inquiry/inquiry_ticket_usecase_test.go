@@ -154,7 +154,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 		t.Run("認可が拒否された場合は発行しない", func(t *testing.T) {
 			t.Parallel()
 
-			authn := newTestAuthn(t)
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
 			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 

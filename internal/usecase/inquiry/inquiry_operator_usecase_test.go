@@ -217,7 +217,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
 
-			authn := newTestAuthn(t)
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
 			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
@@ -244,7 +244,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
-		t.Run("管理者でなければ、カーソルがnilでも認可の拒否を返す", func(t *testing.T) {
+		t.Run("認可が拒否された場合、カーソルがnilでも認可のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 
@@ -256,7 +256,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
 
-		t.Run("管理者でなければ、カーソルが壊れていても認可の拒否を返す", func(t *testing.T) {
+		t.Run("認可が拒否された場合、カーソルが壊れていても認可のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 
@@ -363,7 +363,7 @@ func Test_usecase_GetInquiryHistory(t *testing.T) {
 		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
 
-			authn := newTestAuthn(t)
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
 			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
