@@ -66,8 +66,14 @@ func Test_checker_created(t *testing.T) {
 
 		t.Run("Select と一緒に使う", produces(outbox("Select(q.Outbox.ID).Create(&"+row+")"), ruleDefault))
 		t.Run("Omit を分ける", produces(outbox("Omit(q.Outbox.ID).Omit(q.Outbox.LastError).Create(&"+row+")"), ruleDefault))
-		t.Run("副問い合わせの Omit", produces("i := q.Outbox.As(\"i\")\n"+outbox("Where(gen.Exists(i.WithContext(ctx).Omit(i.MessageID).Where(i.ID.EqCol(q.Outbox.ID)))).Create(&"+
-			strings.Replace(row, "MessageID: uuid.UUID{}, ", "", 1)+")"), ruleDefault))
+		t.Run(
+			"副問い合わせの Omit",
+			produces(
+				"i := q.Outbox.As(\"i\")\n"+outbox("Where(gen.Exists(i.WithContext(ctx).Omit(i.MessageID).Where(i.ID.EqCol(q.Outbox.ID)))).Create(&"+
+					strings.Replace(row, "MessageID: uuid.UUID{}, ", "", 1)+")"),
+				ruleDefault,
+			),
+		)
 		t.Run("列でないものを外す", produces(outbox("Omit(nil).Create(&"+row+")"), rulePosition))
 		t.Run("別の表の列を外す", produces(outbox("Omit(q.RealtimeStreamSequence.StreamID).Create(&"+row+")"), ruleTable))
 	})

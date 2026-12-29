@@ -1,6 +1,8 @@
 package daoexpr
 
 import (
+	"slices"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,7 +27,7 @@ func (lateral) MergeClause(*clause.Clause) {}
 // ModifyStatement は、前からある結合を残して、結合を 1 つ足します。
 func (l lateral) ModifyStatement(s *gorm.Statement) {
 	from, _ := s.Clauses[clause.From{}.Name()].Expression.(clause.From)
-	from.Joins = append(from.Joins[:len(from.Joins):len(from.Joins)], clause.Join{Expression: l})
+	from.Joins = append(slices.Clip(from.Joins), clause.Join{Expression: l})
 	s.AddClause(from)
 }
 

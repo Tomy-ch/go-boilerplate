@@ -47,11 +47,20 @@ const (
 	statusCompletedCode int16 = 5
 	// unknownStatusCode は、購入ステータスマスタに存在しないコードです。既知でない指定の扱いの検証に用います。
 	unknownStatusCode int16 = 99
+
+	conditionOwner = "ffffffff-1111-4000-8000-000000000001"
+	conditionOther = "ffffffff-1111-4000-8000-000000000002"
+	conditionLow   = "ffffffff-2222-4000-8000-000000000001"
+	conditionHigh  = "ffffffff-2222-4000-8000-000000000002"
+	conditionOld   = "ffffffff-2222-4000-8000-000000000003"
+	conditionExtra = "ffffffff-3333-4000-8000-000000000009"
 )
 
 // detailSeq は、insertPurchaseDetail が採番する明細 ID を一意に保つための連番です。
 // テストは WithinTx で直列化されるため、単純な加算で足ります。
 var detailSeq int
+
+var conditionBase = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // insertFeedUser は、購入の FK 制約（user_id → users.id）を満たすためのユーザーを挿入するヘルパーです。
 func insertFeedUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string) {
@@ -1125,7 +1134,7 @@ func Test_service_find(t *testing.T) {
 					insertPurchase(ctx, t, testDB, id, owner, statusCompletedID, 100, base)
 				}
 
-				var ids []string
+				ids := make([]string, 0, 3)
 				params := query.ListFeedParams{Limit: 1}
 				for range 3 {
 					got, err := svc.find(ctx, &ownerID, params)
@@ -1249,17 +1258,6 @@ func canceledContext(t *testing.T) context.Context {
 	return ctx
 }
 
-const (
-	conditionOwner = "ffffffff-1111-4000-8000-000000000001"
-	conditionOther = "ffffffff-1111-4000-8000-000000000002"
-	conditionLow   = "ffffffff-2222-4000-8000-000000000001"
-	conditionHigh  = "ffffffff-2222-4000-8000-000000000002"
-	conditionOld   = "ffffffff-2222-4000-8000-000000000003"
-	conditionExtra = "ffffffff-3333-4000-8000-000000000009"
-)
-
-var conditionBase = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
-
 func insertConditionPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 	t.Helper()
 	insertFeedUser(ctx, t, db, conditionOwner)
@@ -1326,7 +1324,11 @@ func Test_selected(t *testing.T) {
 		t.Run("ステータスを複数指定すると、どちらかに合う購入を残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, nil, []int16{statusCompletedCode, statusUnprocessedCode}, nil))
+			assert.Equal(
+				t,
+				[]string{conditionLow, conditionHigh, conditionOld},
+				matched(t, nil, []int16{statusCompletedCode, statusUnprocessedCode}, nil),
+			)
 		})
 
 		t.Run("空のステータスの並びなら1件も残さない", func(t *testing.T) {

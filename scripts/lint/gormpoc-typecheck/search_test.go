@@ -479,7 +479,9 @@ func Test_checker_expand(t *testing.T) {
 			assert.Equal(t, ruleAlias, productRules(t, "func p(q *query.Query, ctx context.Context) []gen.Condition {\nvar out []gen.Condition\n"+
 				"out = append(out, gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))))\nreturn out\n}\n"+
 				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
-				outbox("Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID)).Where(p(q, ctx)...).Find()")+"\n}\n"))
+				outbox(
+					"Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID)).Where(p(q, ctx)...).Find()",
+				)+"\n}\n"))
 		})
 		t.Run("その場に書いた並び", expands("[]gen.Condition{nil}", "position"))
 		t.Run("関数の値の戻り値", expands("other(q, 1)", "position"))
