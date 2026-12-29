@@ -71,12 +71,26 @@ func (r *repository) Create(ctx context.Context, p *purchase.Purchase) error {
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	err = driver.Gorm(driver.WithQueryName(ctx, "purchase.create"), r.db).Exec(
-		createPurchaseSQL,
-		p.ID(), p.Code(), p.UserID(), statusCode,
-		int64(p.SubtotalAmount()), int64(p.TaxAmount()), int64(p.ShippingFee()), int64(p.TotalAmount()),
-		p.CouponID(), int64(p.DiscountAmount()),
-	).Error
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.create")).
+		Clauses(daoexpr.ValueFrom(q.Purchase.StatusID, q.PurchaseStatus.WithContext(ctx).
+			Select(q.PurchaseStatus.ID).
+			Where(q.PurchaseStatus.Code.Eq(statusCode)))).
+		Omit(
+			q.Purchase.OrderedAt, q.Purchase.PaidAt, q.Purchase.CanceledAt, q.Purchase.ShippedAt, q.Purchase.DeliveredAt,
+			q.Purchase.CreatedAt, q.Purchase.UpdatedAt,
+		).
+		Create(&model.Purchase{
+			ID:             p.ID(),
+			Code:           p.Code(),
+			UserID:         p.UserID(),
+			SubtotalAmount: int64(p.SubtotalAmount()),
+			TaxAmount:      int64(p.TaxAmount()),
+			ShippingFee:    int64(p.ShippingFee()),
+			TotalAmount:    int64(p.TotalAmount()),
+			CouponID:       p.CouponID(),
+			DiscountAmount: int64(p.DiscountAmount()),
+		})
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}

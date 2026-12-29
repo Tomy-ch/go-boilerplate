@@ -325,7 +325,18 @@ func Test_store_Claim(t *testing.T) {
 		t.Run("待ち時間の上限を 3 秒に設定する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "SET LOCAL lock_timeout = '3s'", setClaimLockTimeoutSQL)
+			ctx := t.Context()
+			isolated, txm := newIsolatedStore(t, "idempotency_keys")
+			initial, err := readSession(ctx, isolated.db)
+			require.NoError(t, err)
+			require.NotEqual(t, "3s", initial.LockTimeout)
+			_, err = isolated.db.Exec(ctx, "ALTER TABLE idempotency_keys ADD CHECK (current_setting('lock_timeout') = '3s')")
+			require.NoError(t, err)
+
+			claimed, err := claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-timeout", newFingerprint(0xB6)))
+
+			require.NoError(t, err)
+			assert.True(t, claimed)
 		})
 
 		t.Run("先の claim が確定すると、待っていた claim は false を返し、保存済みの結果を変えない", func(t *testing.T) {
@@ -475,6 +486,16 @@ func Test_store_Claim(t *testing.T) {
 			assert.Equal(t, "test-scope-claim-first-id", rows[0].Scope)
 		})
 
+		t.Run("トランザクションの外では、行を作らずに内部エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			o := newObservedStore(t)
+			claimed, err := o.Claim(t.Context(), newClaimParams("test-scope-claim-outside", newFingerprint(0xD4)))
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.False(t, claimed)
+			assert.Empty(t, o.queries)
+		})
+
 		t.Run("DB のエラーは、既存キーにせず、内部エラーとして返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -544,7 +565,7 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 	}))
 
 	assert.Subset(t, sent, []string{"SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout"})
-	assert.NotEqual(t, claimLockTimeout, before.LockTimeout)
+	assert.NotEqual(t, claimLockTimeout.String(), before.LockTimeout)
 	assert.Equal(t, before, after)
 	assert.Zero(t, db.Stats().AcquiredConns())
 }
@@ -553,8 +574,6 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 func assertClaimLockTimeoutRestored(t *testing.T, s *store) {
 	t.Helper()
 
-	claimTimeout, err := time.ParseDuration(claimLockTimeout)
-	require.NoError(t, err)
 	// 再試行すると、待つ側の goroutine と、その終わりを知らせるチャネルを、2 度使ってしまう。
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 }))
 	txm := driver.NewTransactionManager(s.db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
@@ -591,7 +610,7 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store) {
 		if err := testkit.WaitUntilBlocked(ctx, s.db, pid, ended); err != nil {
 			return err
 		}
-		time.Sleep(claimTimeout + time.Second)
+		time.Sleep(claimLockTimeout + time.Second)
 		return errHolderRollback
 	})
 	if started {
