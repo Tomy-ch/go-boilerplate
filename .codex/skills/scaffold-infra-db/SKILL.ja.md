@@ -54,7 +54,7 @@ skill が書き込み前に検証:
 
 前提未充足時は明示メッセージで中断（`/scaffold-domain`、`make gen-query`、手動 cleanup 等の案内付き）。
 
-> **環境に関する注記:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、先に DB が起動している必要がある。準備は**生 `docker compose` ではなく専用 make ターゲット**で行うこと: `make infra-start`（共有インフラを起動。`database` サービス含む）→ **`make db-init`** → `make gen-query`。`make db-init` は local/test 両 DB を一括で migrate **かつ seed** する。本 skill が書く integration テスト（`make go-test`）も稼働中かつ **seed 済み**の test DB を要するため、`db-*-migrate-up` 単体ではなく `db-init` が正しい準備手順。
+> **環境に関する注記:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直すので、要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。本 skill が書く integration テスト（`make go-test`）を走らせるときは、migrate と **seed** の済んだ test DB が要る。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、`db-*-migrate-up` だけでなく `make db-init` を実行する。この checkout の 2 つのデータベースを作り直すので、入っていたデータは消える。
 >
 > **ツールチェーンに関する注記:** 最終の `make go-fix` / `make go-test`（または `make go-lint`）がツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` でローカルのツールを揃えてから再実行する（`mise.toml` を変更した場合は先に `make sync-versions`）。
 

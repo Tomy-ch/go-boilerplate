@@ -8,7 +8,6 @@ import (
 
 	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/outboxrelay/hook"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
@@ -26,24 +25,10 @@ var (
 	)
 )
 
-// outboxRelayCommonOptions は、relay / replay が共有する共通モジュール群を返します。
-func outboxRelayCommonOptions(cfg config.Config) []fx.Option {
-	return []fx.Option{
-		lifecycle.Module(),
-		module.ConfigModule(cfg),
-		module.LoggingModule(),
-		module.ObservabilityModule(),
-		module.DatabaseModule(),
-		module.SystemModule(),
-		module.InfrastructureModule(),
-		module.UsecaseModule(),
-	}
-}
-
 // NewOutboxRelayCore は、channel を担う relay 常駐プロセス用の fx.App を構成する fx.Option を返します。
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 func NewOutboxRelayCore(cfg config.Config, channel outboxbndry.Channel, grace hook.StopGrace) fx.Option {
-	return fx.Options(append(outboxRelayCommonOptions(cfg), module.OutboxRelayModule(channel, grace))...)
+	return fx.Options(append(commonOptions(cfg), module.OutboxRelayModule(channel, grace))...)
 }
 
 // NewOutboxRelayApp は、channel を担う relay 常駐プロセス用の fx.App を生成します。
@@ -66,7 +51,7 @@ func NewOutboxRelayApp(cfg config.Config, channel outboxbndry.Channel, grace hoo
 func RunOutboxReplay(ctx context.Context, cfg config.Config, messageID *uuid.UUID) (int64, error) {
 	var replay outboxuc.ReplayUsecase
 
-	opts := append(outboxRelayCommonOptions(cfg),
+	opts := append(commonOptions(cfg),
 		fx.Populate(&replay), fx.WithLogger(NewFxEventLogger))
 	app := fx.New(opts...)
 

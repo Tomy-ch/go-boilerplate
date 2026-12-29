@@ -83,6 +83,7 @@ func toIssuePromotionalCouponsParams(
 		DiscountValue: value,
 		ScopeKind:     string(body.Scope.Kind),
 		ScopeTargetID: ptr.Map(body.Scope.TargetId, conv.UUID),
+		MaxAmount:     body.Discount.MaxAmount,
 		ExpiresAt:     body.ExpiresAt,
 	}, nil
 }

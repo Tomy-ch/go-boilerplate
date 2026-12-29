@@ -18,8 +18,10 @@ type AppliedCouponView struct {
 	ID            uuid.UUID
 	DiscountKind  string
 	DiscountValue decimal.Decimal
-	ScopeKind     string
-	ScopeTargetID *uuid.UUID
+	// DiscountMaxAmount は、1 回に引ける額の上限（USD セント）です。上限が無い場合は nil です。
+	DiscountMaxAmount *int64
+	ScopeKind         string
+	ScopeTargetID     *uuid.UUID
 }
 
 func toPurchaseDetailViews(details []purchase.PurchaseDetail) []PurchaseDetailView {

@@ -113,7 +113,7 @@ func selected(q *daoquery.Query, ctx context.Context, userID *uuid.UUID, statusC
 	if userID != nil {
 		out = append(out, q.Purchase.UserID.Eq(*userID))
 	}
-	if statusCodes != nil {
+	if len(statusCodes) > 0 {
 		out = append(out, gen.Exists(q.PurchaseStatus.WithContext(ctx).
 			Where(q.PurchaseStatus.ID.EqCol(q.Purchase.StatusID), daoexpr.EqAny(q.PurchaseStatus.Code, statusCodes))))
 	}
