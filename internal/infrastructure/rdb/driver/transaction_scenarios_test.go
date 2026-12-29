@@ -964,10 +964,11 @@ func requireFailedWhileReading(t *testing.T, second, code string) {
 	ctx, _ := scenarioContext(t)
 	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
 
-	// 1 行目を大きくして、失敗する前にサーバーから送らせる。
+	// 1 行目だけを大きくして、失敗する前にサーバーから送らせる。
+	// 2 行目も大きいと、その送信が詰まったときに、切断の理由が届かないことがある。
 	var rows []struct{ G int }
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
-		return driver.Gorm(ctx, s.db).Raw(`SELECT g, repeat('x', 100000) AS filler,
+		return driver.Gorm(ctx, s.db).Raw(`SELECT g, CASE WHEN g = 1 THEN repeat('x', 100000) END AS filler,
 			CASE WHEN g = 2 THEN ` + second + ` END AS failed
 			FROM generate_series(1, 3) AS g`).Scan(&rows).Error
 	})
