@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -363,10 +362,10 @@ func Test_store_Claim(t *testing.T) {
 			}, rec)
 		})
 
-		t.Run("sqlc の書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
+		t.Run("ほかの書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
 			t.Parallel()
 
-			assertClaimedWithSQLC(t, s)
+			assertClaimedWithOtherWrites(t, s)
 		})
 
 		t.Run("claim を確定した後、同じ接続の次の tx に claim の待ち時間が残らない", func(t *testing.T) {
@@ -759,10 +758,10 @@ func claimWhileHeld(
 
 // savepoint の中で書いた行の xmin は、tx の番号と一致しません。Complete は冪等性キーの行の xmin を
 // 置き換えるため、Claim の分は Complete の前に数えます。
-func assertClaimedWithSQLC(t *testing.T, s *store) {
+func assertClaimedWithOtherWrites(t *testing.T, s *store) {
 	t.Helper()
 
-	const id = "test-scope-claim-with-sqlc"
+	const id = "test-scope-claim-with-other-writes"
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 	txm := driver.NewTransactionManager(s.db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	deleteKeysAfterTest(t, s.db, id)
@@ -778,8 +777,10 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
 			_, err := s.Claim(ctx, newClaimParams(id, newFingerprint(0xB6)))
 			require.NoError(t, err)
-			_, err = gen.New(driver.New(ctx, s.db)).AllocateStreamSequence(ctx, id)
-			require.NoError(t, err)
+			q := query.Use(driver.Gorm(ctx, s.db))
+			require.NoError(t, q.RealtimeStreamSequence.
+				WithContext(driver.WithQueryName(ctx, "test.insert_stream")).
+				Create(&model.RealtimeStreamSequence{StreamID: id, LastSequence: 1}))
 			var ownRows int
 			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.count_own_rows"), s.db).Raw(countOwnRowsSQL, id).Scan(&ownRows).Error)
 			assert.Equal(t, 2, ownRows)

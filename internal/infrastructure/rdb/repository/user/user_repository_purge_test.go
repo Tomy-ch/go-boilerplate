@@ -19,7 +19,6 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +36,35 @@ const (
 	purgeExcluded
 	// purgeCascaded は、参照する行を ON DELETE CASCADE が消す扱いです。
 	purgeCascaded
+)
+
+const (
+	listForeignKeysSQL = `SELECT conrelid::regclass::text AS child, conname::text AS name, confrelid::regclass::text AS parent,
+		confdeltype = 'c' AS cascades FROM pg_constraint WHERE contype = 'f' ORDER BY 1, 2`
+
+	createCartRefsSQL = "CREATE TABLE purge_test_cart_refs (cart_id UUID CONSTRAINT purge_test_cart_fk REFERENCES carts (id))"
+	insertCartRefSQL  = "INSERT INTO purge_test_cart_refs (cart_id) VALUES ($1)"
+
+	createClaimRefsSQL = "CREATE TABLE purge_test_claim_refs (ref_id UUID CONSTRAINT purge_test_claim_fk REFERENCES campaign_claims (id))"
+	insertClaimRefSQL  = `WITH inserted AS (
+		INSERT INTO purge_test_claim_refs SELECT id FROM campaign_claims WHERE user_id = $1 RETURNING 1
+	) SELECT count(*) FROM inserted`
+
+	createCouponRefsSQL = "CREATE TABLE purge_test_coupon_refs (ref_id UUID CONSTRAINT purge_test_coupon_fk REFERENCES coupons (id))"
+	insertCouponRefSQL  = `WITH inserted AS (
+		INSERT INTO purge_test_coupon_refs SELECT id FROM coupons WHERE user_id = $1 RETURNING 1
+	) SELECT count(*) FROM inserted`
+
+	createIdentityRefsSQL = "CREATE TABLE purge_test_identity_refs (ref_id UUID CONSTRAINT purge_test_identity_fk REFERENCES user_identities (id))"
+	insertIdentityRefSQL  = `WITH inserted AS (
+		INSERT INTO purge_test_identity_refs SELECT id FROM user_identities WHERE user_id = $1 RETURNING 1
+	) SELECT count(*) FROM inserted`
+
+	createRoleRefsSQL = `CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID,
+		CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))`
+	insertRoleRefSQL = `WITH inserted AS (
+		INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1 RETURNING 1
+	) SELECT count(*) FROM inserted`
 )
 
 // purgeCutoff は、シード済みの論理削除ユーザーを候補に含めないよう、その削除日時より前に置いています。
@@ -402,15 +430,20 @@ func Test_repository_FindDeletedBefore(t *testing.T) {
 }
 
 // listForeignKeys は、スキーマにあるすべての外部キーを返します。
-func listForeignKeys(ctx context.Context, t *testing.T, db driver.DBTX) []purgeForeignKey {
+func listForeignKeys(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []purgeForeignKey {
 	t.Helper()
-	rows, err := db.Query(ctx,
-		"SELECT conrelid::regclass::text, conname::text, confrelid::regclass::text, confdeltype = 'c' "+
-			"FROM pg_constraint WHERE contype = 'f' ORDER BY 1, 2",
-	)
-	require.NoError(t, err)
-	keys, err := pgx.CollectRows(rows, pgx.RowToStructByPos[purgeForeignKey])
-	require.NoError(t, err)
+	var rows []struct {
+		Child, Name, Parent string
+		Cascades            bool
+	}
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_list_foreign_keys"), db).
+		Raw(listForeignKeysSQL).Scan(&rows).Error)
+	keys := make([]purgeForeignKey, len(rows))
+	for i, r := range rows {
+		keys[i] = purgeForeignKey{
+			Child: r.Child, Name: r.Name, Parent: r.Parent, Cascades: r.Cascades,
+		}
+	}
 	return keys
 }
 
@@ -653,7 +686,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				keys := listForeignKeys(ctx, t, driver.New(ctx, testDB))
+				keys := listForeignKeys(ctx, t, testDB)
 				assert.Empty(t, purgeForeignKeyProblems(keys, purgeHandlings),
 					"PurgeByIDs か PurgeUsecase を直し、purgeHandlings に扱いを足す")
 			})
@@ -699,13 +732,12 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				targetID := insertPurgeUser(ctx, t, testDB, target, &deletedAt)
 				cartID := insertPurgeUserDependents(ctx, t, testDB, targetID, "eeeeeeee-2222-4000-8000-000000000010")
-				_, err := drv.Exec(ctx, "CREATE TABLE purge_test_cart_refs (cart_id UUID CONSTRAINT purge_test_cart_fk REFERENCES carts (id))")
-				require.NoError(t, err)
-				_, err = drv.Exec(ctx, "INSERT INTO purge_test_cart_refs (cart_id) VALUES ($1)", cartID)
-				require.NoError(t, err)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_create_cart_refs"), testDB).
+					Exec(createCartRefsSQL).Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_cart_ref"), testDB).
+					Exec(insertCartRefSQL, cartID).Error)
 
 				got, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 
@@ -774,18 +806,17 @@ func Test_repository_purgeDependents(t *testing.T) {
 	}
 	deletedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	assertBlockedBy := func(t *testing.T, createRefs, insertRef, constraint, identityID string) {
+	assertBlockedBy := func(
+		t *testing.T, constraint, identityID string, block func(ctx context.Context, userID uuid.UUID) (int64, error),
+	) {
 		t.Helper()
 
 		txm.WithinTx(func(ctx context.Context) {
-			drv := driver.New(ctx, testDB)
 			targetID := insertPurgeUser(ctx, t, testDB, targetUser, &deletedAt)
 			insertPurgeUserDependents(ctx, t, testDB, targetID, identityID)
-			_, err := drv.Exec(ctx, createRefs)
+			refs, err := block(ctx, targetID)
 			require.NoError(t, err)
-			tag, err := drv.Exec(ctx, insertRef, targetID)
-			require.NoError(t, err)
-			require.Equal(t, int64(1), tag.RowsAffected())
+			require.Equal(t, int64(1), refs)
 
 			err = repo.purgeDependents(ctx, []uuid.UUID{targetID})
 
@@ -830,41 +861,69 @@ func Test_repository_purgeDependents(t *testing.T) {
 		t.Run("受け取り記録を削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
 
-			assertBlockedBy(t,
-				"CREATE TABLE purge_test_claim_refs (ref_id UUID CONSTRAINT purge_test_claim_fk REFERENCES campaign_claims (id))",
-				"INSERT INTO purge_test_claim_refs SELECT id FROM campaign_claims WHERE user_id = $1",
-				"purge_test_claim_fk", "eeeeeeee-2222-4000-8000-000000000031")
+			assertBlockedBy(t, "purge_test_claim_fk", "eeeeeeee-2222-4000-8000-000000000031", func(
+				ctx context.Context, userID uuid.UUID,
+			) (int64, error) {
+				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_claim_refs"), testDB).
+					Exec(createClaimRefsSQL).Error; err != nil {
+					return 0, err
+				}
+				var refs int64
+				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_claim_ref"), testDB).
+					Raw(insertClaimRefSQL, userID).Scan(&refs).Error
+				return refs, err
+			})
 		})
 
 		t.Run("クーポンを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
 
-			assertBlockedBy(t,
-				"CREATE TABLE purge_test_coupon_refs (ref_id UUID CONSTRAINT purge_test_coupon_fk REFERENCES coupons (id))",
-				"INSERT INTO purge_test_coupon_refs SELECT id FROM coupons WHERE user_id = $1",
-				"purge_test_coupon_fk", "eeeeeeee-2222-4000-8000-000000000032")
+			assertBlockedBy(t, "purge_test_coupon_fk", "eeeeeeee-2222-4000-8000-000000000032", func(
+				ctx context.Context, userID uuid.UUID,
+			) (int64, error) {
+				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_coupon_refs"), testDB).
+					Exec(createCouponRefsSQL).Error; err != nil {
+					return 0, err
+				}
+				var refs int64
+				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_coupon_ref"), testDB).
+					Raw(insertCouponRefSQL, userID).Scan(&refs).Error
+				return refs, err
+			})
 		})
 
 		t.Run("認証の結び付けを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
 
-			assertBlockedBy(t,
-				"CREATE TABLE purge_test_identity_refs (ref_id UUID CONSTRAINT purge_test_identity_fk REFERENCES user_identities (id))",
-				"INSERT INTO purge_test_identity_refs SELECT id FROM user_identities WHERE user_id = $1",
-				"purge_test_identity_fk", "eeeeeeee-2222-4000-8000-000000000033")
+			assertBlockedBy(t, "purge_test_identity_fk", "eeeeeeee-2222-4000-8000-000000000033", func(
+				ctx context.Context, userID uuid.UUID,
+			) (int64, error) {
+				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_identity_refs"), testDB).
+					Exec(createIdentityRefsSQL).Error; err != nil {
+					return 0, err
+				}
+				var refs int64
+				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_identity_ref"), testDB).
+					Raw(insertIdentityRefSQL, userID).Scan(&refs).Error
+				return refs, err
+			})
 		})
 
 		t.Run("ロールを削除できなければ、外部キー違反をErrInvalidArgumentへ正規化して返す", func(t *testing.T) {
 			t.Parallel()
 
-			assertBlockedBy(
-				t,
-				"CREATE TABLE purge_test_role_refs (user_id UUID, role_id UUID, "+
-					"CONSTRAINT purge_test_role_fk FOREIGN KEY (user_id, role_id) REFERENCES user_roles (user_id, role_id))",
-				"INSERT INTO purge_test_role_refs SELECT user_id, role_id FROM user_roles WHERE user_id = $1",
-				"purge_test_role_fk",
-				"eeeeeeee-2222-4000-8000-000000000034",
-			)
+			assertBlockedBy(t, "purge_test_role_fk", "eeeeeeee-2222-4000-8000-000000000034", func(
+				ctx context.Context, userID uuid.UUID,
+			) (int64, error) {
+				if err := driver.Gorm(driver.WithQueryName(ctx, "user.test_create_role_refs"), testDB).
+					Exec(createRoleRefsSQL).Error; err != nil {
+					return 0, err
+				}
+				var refs int64
+				err := driver.Gorm(driver.WithQueryName(ctx, "user.test_insert_role_ref"), testDB).
+					Raw(insertRoleRefSQL, userID).Scan(&refs).Error
+				return refs, err
+			})
 		})
 	})
 }

@@ -1,6 +1,6 @@
 # driver
 
-Overview: **Base driver layer for RDB (PostgreSQL / pgx) connections. Provides connection management, transaction boundaries, and sqlc execution adapters.**
+Overview: **Base driver layer for RDB (PostgreSQL / pgx) connections. Provides connection management, transaction boundaries, and a `*gorm.DB` that follows the transaction.**
 
 This package is the **lowest-level DB access foundation in the Infrastructure layer**.
 
@@ -21,17 +21,11 @@ This directory provides the following functionalities:
 
 - **DatabaseDriver abstraction** wrapping `pgxpool.Pool`
 - **Transaction management (`tx.Manager`)**
-- **Provision of pgx-based DBTX interface (sqlc compatible)**
+- **A `*gorm.DB` that follows the transaction in the context (`Gorm`)**
 - **Connection pool configuration**
 - **Connectivity check at DB startup (fail fast)**
 
-With this, the Repository layer can execute the same query code with either:
-
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["Transaction (through Bridge)"]
-```
+With this, the Repository layer runs the same query code inside and outside a transaction.
 
 ## DB Initialization
 
@@ -106,7 +100,8 @@ it out (see *GORM*).
 
 ## DBTX
 
-`DBTX` is the **minimal interface required by sqlc**.
+`DBTX` is the minimal pgx interface for running SQL. `DatabaseDriver` implements it on the pool, so its statements never join the
+transaction in `ctx`. A DAO uses `Gorm(ctx, db)` instead.
 
 ```go
  type DBTX interface {
@@ -116,42 +111,16 @@ it out (see *GORM*).
  }
 ```
 
-With this interface, sqlc can execute the same query code with either:
-
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["Transaction (through Bridge)"]
-```
-
-## Transaction Transparent Layer
-
-`New()` in `connection.go` is a **transaction-transparent adapter**.
-
-```go
-func New(ctx context.Context, db DatabaseDriver) DBTX
-```
-
-Behavior:
-
-```mermaid
-flowchart TB
-    HasTx["Bridge exists in context"] --> ReturnBridge["Return Bridge (migration only)"]
-    NoTx["No Bridge"] --> ReturnDB["Return pgxpool.Pool (DatabaseDriver)"]
-```
-
-With this, the Repository layer can execute queries without being aware of the difference between `DB` and `Tx`.
-
 ## GORM
 
-`Gorm()` in `gorm.go` is what `New()` is for sqlc: it gives the GORM DAOs a connection that follows the transaction in `ctx`.
+`Gorm()` in `gorm.go` gives the DAOs a connection that follows the transaction in `ctx`.
 
 ```go
 func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 ```
 
-- Inside `tx.Manager.Do`, the statements run on the `*sql.Tx` of the current attempt, the same connection and transaction as the
-  sqlc DAOs that use the bridge. Outside, each statement borrows a connection of the pool and returns it when it ends.
+- Inside `tx.Manager.Do`, the statements run on the `*sql.Tx` of the current attempt, so all of them share one
+  connection and one transaction. Outside, each statement borrows a connection of the pool and returns it when it ends.
 - After the transaction has ended, a statement fails with `sql.ErrTxDone`, or with the error of `ctx` if `ctx` has ended too. It
   never falls back to the pool.
 - Call it in every DAO method, and do not keep the result. It is bound to the transaction and the context it was made with.
@@ -191,37 +160,6 @@ func ResetLocalLockTimeout(db *gorm.DB) error
   `SET LOCAL`. Keep statements that change a connection setting in this package, and add a function for each setting
   instead of one that takes a name.
 
-## Bridge (migration only)
-
-`Bridge` lets the sqlc-generated DAOs run inside a transaction that was opened on a `*sql.Conn`, so that they share one
-connection and one transaction with the GORM DAOs. It exists only while the DAOs are being moved to GORM, and it is deleted when
-no sqlc DAO is left. Do not build anything new on it. The transaction manager creates one for each attempt.
-
-```go
-b := driver.NewBridge(conn, cancelTx) // cancelTx cancels the ctx given to this transaction's BeginTx
-err := func() error {
-    defer b.End() // waits for running calls, as COMMIT and ROLLBACK do
-    return fn(driver.WithBridge(ctx, b))
-}()
-// COMMIT / ROLLBACK
-```
-
-- It returns an error without sending SQL when the transaction has ended, when the connection has been returned, and when the
-  same connection has open rows. It never falls back to the pool.
-- Create one bridge per transaction, and share it between goroutines. Calls on it run one at a time, and `End` waits for the
-  running call; calls that are waiting for their turn are refused. `COMMIT` and `ROLLBACK` wait for the same statement
-  anyway. If a statement is still running when `fn` returns, the transaction stays open until it ends. Without the wait, a write that finishes after `fn` has returned could
-  be committed.
-- `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.
-- An open `*sql.Rows` whose result was empty is not counted as open rows. If another statement runs before its `Columns()` is read,
-  `Columns()` returns the columns of that later statement. This comes from pgx, which reuses the storage of the column
-  descriptions, and it happens on a plain `*sql.Tx` without the bridge too. Close the rows, or read the columns, first.
-- `Rows.Conn()` returns nil.
-- A row is converted after the statement has finished, so a conversion error is not recorded in the SQL trace or the query
-  metrics, and it does not invalidate the statement and description caches of pgx.
-- **While a statement runs, the bridge holds its own lock and the lock of the connection.** Using the same transaction, or calling `End`,
-  from an argument's `driver.Valuer` or from a query tracer waits forever.
-
 ## Transaction Management
 
 `tx.Manager` provides transaction boundaries in the Usecase layer.
@@ -244,6 +182,9 @@ Internally, it performs the following:
 - The transaction is a `*sql.Tx`, opened on one connection that is borrowed for each attempt and returned at its end.
 - Use one transaction from one goroutine at a time, close the rows before the next statement, and finish every statement before
   `fn` returns.
+- Do not recover a panic inside `fn`. When a panic leaves `fn`, `Do` rolls back. If `fn` recovers it and returns nil, `Do` sends
+  `COMMIT`, and the writes made before the panic can be committed. If a query panics
+  before it returns rows, `COMMIT` and `ROLLBACK` both wait forever (see *GORM*).
 
 This enables **safe handling of nested transactions**.
 
@@ -313,15 +254,13 @@ Therefore, they are intentionally kept as constants inside the driver and not ex
 
 Transactions are stored in `context.Context`. Therefore, always propagate `ctx` to lower layers.
 
-### Repository must use driver.New()
+### Repository must use driver.Gorm()
 
 In the Repository layer:
 
 ```go
-driver.New(ctx, db)
+driver.Gorm(ctx, db)
 ```
-
-Use this to obtain `DBTX`. A DAO that uses GORM calls `driver.Gorm(ctx, db)` instead.
 
 This allows transparent switching between `Tx` and `DB`.
 

@@ -101,6 +101,8 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			go func() {
 				done <- env.mgr.Do(ctx, func(ctx context.Context) error {
 					reached.Add(1)
+					// 取り消しが届く前に業務の文と COMMIT が終わると、何も取り消されない。
+					<-ctx.Done()
 					err := insertOutboxInTx(ctx, key)
 					if err != nil {
 						stmtErr.Store(err)

@@ -434,7 +434,7 @@ func (s samples) inTx(t *testing.T, id uuid.UUID, expr string, fn func(context.C
 		if err := fn(ctx); err != nil {
 			return err
 		}
-		return driver.New(ctx, s.db).QueryRow(ctx, "SELECT "+expr+" FROM type_samples WHERE id = $1", id.String()).Scan(&got)
+		return driver.Gorm(ctx, s.db).Raw("SELECT "+expr+" FROM type_samples WHERE id = $1", id.String()).Scan(&got).Error
 	}))
 	return got
 }
@@ -523,10 +523,10 @@ func TestDBTime(t *testing.T) {
 					Create(&model.NullableTimeSample{ID: omitted}); err != nil {
 					return err
 				}
-				return driver.New(ctx, s.db).QueryRow(ctx, `SELECT
+				return driver.Gorm(ctx, s.db).Raw(`SELECT
 bool_and(created_at IS NULL AND updated_at IS NULL) FILTER (WHERE id = $1) || ' ' ||
 bool_and(created_at = now() AND updated_at = now()) FILTER (WHERE id = $2)
-FROM nullable_time_samples`, null.String(), omitted.String()).Scan(&got)
+FROM nullable_time_samples`, null.String(), omitted.String()).Scan(&got).Error
 			}))
 			assert.Equal(t, "true true", got)
 			sent := s.statements(`INSERT INTO "nullable_time_samples"`)
