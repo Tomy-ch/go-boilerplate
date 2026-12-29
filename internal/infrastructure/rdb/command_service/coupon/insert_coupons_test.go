@@ -8,6 +8,8 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -28,6 +30,9 @@ const (
 
 	manyUsers        = 10_000
 	isolatedDeadline = 30 * time.Second
+
+	// countStatementsSQL は、行の数と、行を入れた文の数を返します。DAO は、システムの列の cmin を読めません。
+	countStatementsSQL = "SELECT COUNT(*), COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)"
 )
 
 // couponRow は、coupons の行のうち、発行のときに書く列です。
@@ -65,34 +70,43 @@ func newIsolatedCoupons(
 	e.txm = driver.NewTransactionManager(
 		e.db, config.NewDatabaseConfig(config.MockConfigForTest(t)), logger, system.NewSleeper(),
 	)
-	for range users {
+	rows := make([]*model.User, users)
+	for i := range rows {
 		id, err := uuid.New()
 		require.NoError(t, err)
 		e.userIDs = append(e.userIDs, id)
+		rows[i] = &model.User{
+			ID: id, FirstName: "Bulk", LastName: "Recipient", Email: "bulk-" + id.String() + "@example.com",
+			Phone: "0000000000", PrefectureID: parseID(t, seedPrefecture), City: "City", Street: "Street", PostalCode: "000-0000",
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), isolatedDeadline)
 	defer cancel()
-	_, err := e.outside.Exec(ctx, "INSERT INTO users "+
-		"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-		"SELECT id, 'Bulk', 'Recipient', 'bulk-' || id || '@example.com', '0000000000', $2, 'City', 'Street', '000-0000' "+
-		"FROM UNNEST($1::uuid[]) AS u (id)", e.userIDs, seedPrefecture)
-	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, e.outside))
+	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.insert_users")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		CreateInBatches(rows, 1000))
 
 	return e
 }
 
-func (e isolatedCoupons) countCoupons(ctx context.Context, t *testing.T, db driver.DBTX) int {
+// countCoupons は、db から見えるクーポンの枚数を返します。
+func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int {
 	t.Helper()
-	var count int
-	require.NoError(t, db.QueryRow(ctx, "SELECT COUNT(*) FROM coupons").Scan(&count))
 
-	return count
+	q := query.Use(driver.Gorm(ctx, db))
+	count, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.count_coupons")).Count()
+	require.NoError(t, err)
+
+	return int(count)
 }
 
-func (e isolatedCoupons) couponJSON(ctx context.Context, t *testing.T, id uuid.UUID) string {
+func readCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) *model.Coupon {
 	t.Helper()
-	var row string
-	require.NoError(t, e.outside.QueryRow(ctx, "SELECT to_jsonb(c)::text FROM coupons AS c WHERE id = $1", id).Scan(&row))
+
+	q := query.Use(driver.Gorm(ctx, db))
+	row, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.read_coupon")).Where(q.Coupon.ID.Eq(id)).Take()
+	require.NoError(t, err)
 
 	return row
 }
@@ -106,29 +120,34 @@ func requireInsertedPerUser(t *testing.T, users int) {
 	existing := newCoupon(t, flatAttributes(t, e.userIDs[0]))
 	_, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{existing})
 	require.NoError(t, err)
-	before := e.couponJSON(ctx, t, existing.ID())
+	before := readCoupon(ctx, t, e.outside, existing.ID())
 
-	coupons, ids := make(domaincoupon.Coupons, users), make([]uuid.UUID, users)
+	coupons, owners := make(domaincoupon.Coupons, users), make(map[uuid.UUID]uuid.UUID, users)
 	for i, userID := range e.userIDs {
 		coupons[i] = newCoupon(t, flatAttributes(t, userID))
-		ids[i] = coupons[i].ID()
+		owners[coupons[i].ID()] = userID
 	}
 	require.NoError(t, e.txm.Do(ctx, func(txCtx context.Context) error {
 		got, err := InsertCoupons(txCtx, e.db, coupons)
 		require.NoError(t, err)
 		assert.Equal(t, int64(users), got)
-		assert.Equal(t, users+1, e.countCoupons(txCtx, t, driver.New(txCtx, e.db)))
-		assert.Equal(t, 1, e.countCoupons(ctx, t, e.outside))
+		assert.Equal(t, users+1, countCoupons(txCtx, t, e.db))
+		assert.Equal(t, 1, countCoupons(ctx, t, e.outside))
 		return nil
 	}))
 
-	var paired int
-	require.NoError(t, e.outside.QueryRow(ctx,
-		"SELECT COUNT(*) FROM coupons JOIN UNNEST($1::uuid[], $2::uuid[]) AS w (id, user_id) USING (id, user_id)", ids, e.userIDs,
-	).Scan(&paired))
+	q := query.Use(driver.Gorm(ctx, e.outside))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.list_coupons")).Find()
+	require.NoError(t, err)
+	paired := 0
+	for _, row := range rows {
+		if owner, ok := owners[row.ID]; ok && owner == row.UserID {
+			paired++
+		}
+	}
 	assert.Equal(t, users, paired)
-	assert.Equal(t, users+1, e.countCoupons(ctx, t, e.outside))
-	assert.Equal(t, before, e.couponJSON(ctx, t, existing.ID()))
+	assert.Equal(t, users+1, countCoupons(ctx, t, e.outside))
+	assert.Equal(t, before, readCoupon(ctx, t, e.outside, existing.ID()))
 }
 
 func parseID(t *testing.T, s string) uuid.UUID {
@@ -180,20 +199,24 @@ func toCouponRow(c *domaincoupon.Coupon) couponRow {
 	}
 }
 
-func readCouponRow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) couponRow {
+func readCouponRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) couponRow {
 	t.Helper()
-	var r couponRow
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT user_id, discount_kind, discount_value::text, discount_max_amount, scope_kind, scope_target_id, "+
-			"min_purchase_amount, usable_from, expires_at, issued_at FROM coupons WHERE id = $1 AND used_at IS NULL", id,
-	).Scan(
-		&r.UserID, &r.DiscountKind, &r.DiscountValue, &r.DiscountMaxAmount, &r.ScopeKind, &r.ScopeTargetID,
-		&r.MinPurchaseAmount, &r.UsableFrom, &r.ExpiresAt, &r.IssuedAt,
-	))
-	r.UsableFrom = ptr.Map(r.UsableFrom, time.Time.UTC)
-	r.ExpiresAt, r.IssuedAt = r.ExpiresAt.UTC(), r.IssuedAt.UTC()
 
-	return r
+	row := readCoupon(ctx, t, db, id)
+	require.Nil(t, row.UsedAt)
+
+	return couponRow{
+		UserID:            row.UserID,
+		DiscountKind:      int(row.DiscountKind),
+		DiscountValue:     row.DiscountValue.String(),
+		DiscountMaxAmount: row.DiscountMaxAmount,
+		ScopeKind:         int(row.ScopeKind),
+		ScopeTargetID:     row.ScopeTargetID,
+		MinPurchaseAmount: row.MinPurchaseAmount,
+		UsableFrom:        ptr.Map(row.UsableFrom, time.Time.UTC),
+		ExpiresAt:         row.ExpiresAt.UTC(),
+		IssuedAt:          row.IssuedAt.UTC(),
+	}
 }
 
 func TestInsertCoupons(t *testing.T) {
@@ -234,7 +257,7 @@ func TestInsertCoupons(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, int64(3), got)
 				for _, c := range coupons {
-					assert.Equal(t, toCouponRow(c), readCouponRow(ctx, t, driver.New(ctx, testDB), c.ID()))
+					assert.Equal(t, toCouponRow(c), readCouponRow(ctx, t, testDB, c.ID()))
 				}
 			})
 		})
@@ -243,17 +266,16 @@ func TestInsertCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID, err := uuid.New()
 				require.NoError(t, err)
-				insertUser(ctx, t, drv, userID, false)
+				insertUser(ctx, t, testDB, userID, false)
 				want := newCoupon(t, flatAttributes(t, userID))
 
 				got, err := InsertCoupons(ctx, testDB, domaincoupon.Coupons{want})
 
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), got)
-				assert.Equal(t, toCouponRow(want), readCouponRow(ctx, t, drv, want.ID()))
+				assert.Equal(t, toCouponRow(want), readCouponRow(ctx, t, testDB, want.ID()))
 			})
 		})
 
@@ -263,10 +285,9 @@ func TestInsertCoupons(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// 11 列 × 6,000 行は、1 文で送れる引数の上限（65,535 個）を超える。
 				const count = 6000
-				drv := driver.New(ctx, testDB)
 				userID, err := uuid.New()
 				require.NoError(t, err)
-				insertUser(ctx, t, drv, userID, false)
+				insertUser(ctx, t, testDB, userID, false)
 				attrs := flatAttributes(t, userID)
 				coupons := make(domaincoupon.Coupons, count)
 				ids := make([]uuid.UUID, count)
@@ -282,8 +303,7 @@ func TestInsertCoupons(t *testing.T) {
 				// cmin は、同じトランザクションの中で行を入れた文の番号なので、2 つ以上の文に分けると値も分かれる。
 				// 利用者はまだ確定していないため、別のトランザクションからは登録できない。
 				var rows, statements int
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT COUNT(*), COUNT(DISTINCT cmin::text) FROM coupons WHERE id = ANY($1)", ids).Scan(&rows, &statements))
+				require.NoError(t, driver.Gorm(ctx, testDB).Raw(countStatementsSQL, ids).Row().Scan(&rows, &statements))
 				assert.Equal(t, count, rows)
 				assert.Equal(t, 1, statements)
 			})
@@ -341,15 +361,15 @@ func TestInsertCoupons(t *testing.T) {
 			existing := newCoupon(t, flatAttributes(t, e.userIDs[0]))
 			_, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{existing})
 			require.NoError(t, err)
-			before := e.couponJSON(ctx, t, existing.ID())
+			before := readCoupon(ctx, t, e.outside, existing.ID())
 			again, err := domaincoupon.New(existing.ID(), flatAttributes(t, e.userIDs[1]))
 			require.NoError(t, err)
 
 			_, err = InsertCoupons(ctx, e.db, domaincoupon.Coupons{again})
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
-			assert.Equal(t, before, e.couponJSON(ctx, t, existing.ID()))
-			assert.Equal(t, 1, e.countCoupons(ctx, t, e.outside))
+			assert.Equal(t, before, readCoupon(ctx, t, e.outside, existing.ID()))
+			assert.Equal(t, 1, countCoupons(ctx, t, e.outside))
 		})
 
 		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化して返す", func(t *testing.T) {

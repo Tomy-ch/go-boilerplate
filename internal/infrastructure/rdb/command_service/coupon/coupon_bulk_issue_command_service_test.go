@@ -9,7 +9,10 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/internal/observability"
@@ -59,7 +62,7 @@ func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcou
 			assert.Equal(t, command.IssuePromotionalCouponsResult{
 				RecipientCount: int64(users), IssuedCouponCount: int64(users),
 			}, got)
-			assert.Zero(t, e.countCoupons(ctx, t, e.outside))
+			assert.Zero(t, countCoupons(ctx, t, e.outside))
 			return result
 		})
 	}
@@ -75,40 +78,40 @@ func requireBulkIssue(t *testing.T, users int, statements []string, counts pgcou
 	assert.NotContains(t, pids, uint32(0))
 	assert.Len(t, slices.Compact(pids), 1)
 	assert.Equal(t, counts, gotCounts)
-	var recipients int
-	require.NoError(t, e.outside.QueryRow(ctx,
-		"SELECT COUNT(DISTINCT user_id) FROM coupons WHERE scope_kind = $1 AND scope_target_id = $2",
-		scope.Kind().Code(), scope.TargetID(),
-	).Scan(&recipients))
-	assert.Equal(t, users, recipients)
-	assert.Equal(t, users, e.countCoupons(ctx, t, e.outside))
+	q := query.Use(driver.Gorm(ctx, e.outside))
+	recipients, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.count_recipients")).
+		Distinct(q.Coupon.UserID).
+		Where(q.Coupon.ScopeKind.Eq(int16(domaincoupon.ScopeKindProduct.Code())), q.Coupon.ScopeTargetID.Eq(*scope.TargetID())).
+		Count()
+	require.NoError(t, err)
+	assert.Equal(t, int64(users), recipients)
+	assert.Equal(t, users, countCoupons(ctx, t, e.outside))
 }
 
 // insertUser は、受給者となるユーザーを挿入します。
 // deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
-func insertUser(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, deleted bool) {
+func insertUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
-	deletedAt := "NULL"
+
+	user := userfixture.User{ID: id}
 	if deleted {
-		deletedAt = "NOW()"
+		now, err := testkit.TransactionTime(ctx, db)
+		require.NoError(t, err)
+		user.DeletedAt = &now
 	}
-	_, err := db.Exec(ctx,
-		"INSERT INTO users "+
-			"(id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code, deleted_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,"+deletedAt+")",
-		id, "Bulk", "Recipient", "bulk-"+id.String()+"@example.com", "0000000000",
-		seedPrefecture, "City", "Street", "000-0000",
-	)
-	require.NoError(t, err)
+	userfixture.InsertUser(ctx, t, db, user)
 }
 
 // countActiveUsers は、退会していない利用者の数を返します。seed を含む母集団なので、
 // 発行結果は必ずこの値との相対で確かめます。
-func countActiveUsers(ctx context.Context, t *testing.T, db driver.DBTX) int64 {
+func countActiveUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver) int64 {
 	t.Helper()
-	var count int64
-	row := db.QueryRow(ctx, "SELECT COUNT(*) FROM users WHERE deleted_at IS NULL")
-	require.NoError(t, row.Scan(&count))
+
+	q := query.Use(driver.Gorm(ctx, db))
+	count, err := q.User.WithContext(driver.WithQueryName(ctx, "test.count_active_users")).
+		Where(q.User.DeletedAt.IsNull()).
+		Count()
+	require.NoError(t, err)
 
 	return count
 }
@@ -156,22 +159,16 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	svc := &commandService{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-	countCoupons := func(ctx context.Context, t *testing.T, db driver.DBTX) int {
+	couponsOf := func(ctx context.Context, t *testing.T, userID uuid.UUID) []*model.Coupon {
 		t.Helper()
-		var count int
-		row := db.QueryRow(ctx, "SELECT COUNT(*) FROM coupons")
-		require.NoError(t, row.Scan(&count))
 
-		return count
-	}
+		q := query.Use(driver.Gorm(ctx, testDB))
+		rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.list_coupons_of_user")).
+			Where(q.Coupon.UserID.Eq(userID)).
+			Find()
+		require.NoError(t, err)
 
-	countCouponsOf := func(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID) int {
-		t.Helper()
-		var count int
-		row := db.QueryRow(ctx, "SELECT COUNT(*) FROM coupons WHERE user_id = $1", userID)
-		require.NoError(t, row.Scan(&count))
-
-		return count
+		return rows
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -181,21 +178,20 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := uuidtestkit.NewTestFromSalt(t, "bulk_cs_user_a")
 				userB := uuidtestkit.NewTestFromSalt(t, "bulk_cs_user_b")
-				insertUser(ctx, t, drv, userA, false)
-				insertUser(ctx, t, drv, userB, false)
+				insertUser(ctx, t, testDB, userA, false)
+				insertUser(ctx, t, testDB, userB, false)
 
-				want := countActiveUsers(ctx, t, drv)
+				want := countActiveUsers(ctx, t, testDB)
 
 				got, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
 
 				require.NoError(t, err)
 				assert.Equal(t, want, got.RecipientCount)
 				assert.Equal(t, want, got.IssuedCouponCount)
-				assert.Equal(t, 1, countCouponsOf(ctx, t, drv, userA))
-				assert.Equal(t, 1, countCouponsOf(ctx, t, drv, userB))
+				assert.Len(t, couponsOf(ctx, t, userA), 1)
+				assert.Len(t, couponsOf(ctx, t, userB), 1)
 			})
 		})
 
@@ -203,20 +199,19 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				active := uuidtestkit.NewTestFromSalt(t, "bulk_cs_active")
 				withdrawn := uuidtestkit.NewTestFromSalt(t, "bulk_cs_withdrawn")
-				insertUser(ctx, t, drv, active, false)
-				insertUser(ctx, t, drv, withdrawn, true)
+				insertUser(ctx, t, testDB, active, false)
+				insertUser(ctx, t, testDB, withdrawn, true)
 
-				want := countActiveUsers(ctx, t, drv)
+				want := countActiveUsers(ctx, t, testDB)
 
 				got, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
 
 				require.NoError(t, err)
 				assert.Equal(t, want, got.RecipientCount)
-				assert.Equal(t, 1, countCouponsOf(ctx, t, drv, active))
-				assert.Equal(t, 0, countCouponsOf(ctx, t, drv, withdrawn))
+				assert.Len(t, couponsOf(ctx, t, active), 1)
+				assert.Empty(t, couponsOf(ctx, t, withdrawn))
 			})
 		})
 
@@ -224,11 +219,10 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := uuidtestkit.NewTestFromSalt(t, "bulk_cs_shape_a")
 				userB := uuidtestkit.NewTestFromSalt(t, "bulk_cs_shape_b")
-				insertUser(ctx, t, drv, userA, false)
-				insertUser(ctx, t, drv, userB, false)
+				insertUser(ctx, t, testDB, userA, false)
+				insertUser(ctx, t, testDB, userB, false)
 
 				params := newBulkIssueParams(t)
 				_, err := svc.IssuePromotionalCoupons(ctx, params)
@@ -236,8 +230,9 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 
 				ids := make(map[uuid.UUID]struct{})
 				for _, userID := range []uuid.UUID{userA, userB} {
-					var id uuid.UUID
-					require.NoError(t, drv.QueryRow(ctx, "SELECT id FROM coupons WHERE user_id = $1", userID).Scan(&id))
+					coupons := couponsOf(ctx, t, userID)
+					require.Len(t, coupons, 1)
+					id := coupons[0].ID
 					ids[id] = struct{}{}
 					assert.Equal(t, couponRow{
 						UserID:        userID,
@@ -246,7 +241,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 						ScopeKind:     params.Scope.Kind().Code(),
 						ExpiresAt:     params.ExpiresAt.UTC(),
 						IssuedAt:      params.IssuedAt.UTC(),
-					}, readCouponRow(ctx, t, drv, id))
+					}, readCouponRow(ctx, t, testDB, id))
 				}
 				assert.Len(t, ids, 2)
 			})
@@ -256,9 +251,8 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				user := uuidtestkit.NewTestFromSalt(t, "bulk_cs_category_user")
-				insertUser(ctx, t, drv, user, false)
+				insertUser(ctx, t, testDB, user, false)
 
 				categoryID, err := uuid.Parse("5dd52d84-78eb-4a52-ba0b-2e11c95c2af2")
 				require.NoError(t, err)
@@ -271,10 +265,9 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				_, err = svc.IssuePromotionalCoupons(ctx, params)
 				require.NoError(t, err)
 
-				var got uuid.UUID
-				row := drv.QueryRow(ctx, "SELECT scope_target_id FROM coupons WHERE user_id = $1", user)
-				require.NoError(t, row.Scan(&got))
-				assert.Equal(t, categoryID, got)
+				coupons := couponsOf(ctx, t, user)
+				require.Len(t, coupons, 1)
+				assert.Equal(t, &categoryID, coupons[0].ScopeTargetID)
 			})
 		})
 
@@ -306,19 +299,23 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				// seed が確定済みユーザーを持つため、母集団を 0 にするには全員を退会させる必要がある。
-				_, err := drv.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE deleted_at IS NULL")
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err = q.User.WithContext(driver.WithQueryName(ctx, "test.withdraw_all_users")).
+					Where(q.User.DeletedAt.IsNull()).
+					UpdateSimple(q.User.DeletedAt.Value(now))
 				require.NoError(t, err)
 
-				before := countCoupons(ctx, t, drv)
+				before := countCoupons(ctx, t, testDB)
 
 				got, err := svc.IssuePromotionalCoupons(ctx, newBulkIssueParams(t))
 
 				require.NoError(t, err)
 				assert.Zero(t, got.RecipientCount)
 				assert.Zero(t, got.IssuedCouponCount)
-				assert.Equal(t, before, countCoupons(ctx, t, drv))
+				assert.Equal(t, before, countCoupons(ctx, t, testDB))
 			})
 		})
 	})
@@ -362,9 +359,8 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				user := uuidtestkit.NewTestFromSalt(t, "bulk_cs_invalid_discount")
-				insertUser(ctx, t, drv, user, false)
+				insertUser(ctx, t, testDB, user, false)
 
 				params := newBulkIssueParams(t)
 				params.Discount = domaincoupon.Discount{}
@@ -372,7 +368,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				_, err := svc.IssuePromotionalCoupons(ctx, params)
 
 				require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscount)
-				assert.Equal(t, 0, countCouponsOf(ctx, t, drv, user))
+				assert.Empty(t, couponsOf(ctx, t, user))
 			})
 		})
 
@@ -380,9 +376,8 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				user := uuidtestkit.NewTestFromSalt(t, "bulk_cs_invalid_expires")
-				insertUser(ctx, t, drv, user, false)
+				insertUser(ctx, t, testDB, user, false)
 
 				params := newBulkIssueParams(t)
 				params.ExpiresAt = params.IssuedAt
@@ -390,7 +385,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 				_, err := svc.IssuePromotionalCoupons(ctx, params)
 
 				require.ErrorIs(t, err, domaincoupon.ErrInvalidExpiresAt)
-				assert.Equal(t, 0, countCouponsOf(ctx, t, drv, user))
+				assert.Empty(t, couponsOf(ctx, t, user))
 			})
 		})
 	})

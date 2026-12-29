@@ -46,7 +46,7 @@ func requireMissingColumnRejected(t *testing.T, column string, idCount, userIDCo
 	require.ErrorAs(t, result.Error, &pgErr)
 	assert.Equal(t, "23502", pgErr.Code)
 	assert.Equal(t, column, pgErr.ColumnName)
-	assert.Zero(t, e.countCoupons(ctx, t, e.outside))
+	assert.Zero(t, countCoupons(ctx, t, e.outside))
 }
 
 func Test_insertCouponsSQL(t *testing.T) {

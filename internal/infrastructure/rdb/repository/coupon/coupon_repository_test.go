@@ -8,10 +8,13 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -19,6 +22,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
 // 既存 seed のクーポンと受給者（database/seed/000041_coupons.sql）と、適用範囲の対象にするカテゴリと商品。
@@ -170,9 +175,6 @@ func Test_repository_Create(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
-				require.NoError(t, err)
 				minPurchase, usableFrom := int64(5000), time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
 				want, err := domaincoupon.New(newID(t), domaincoupon.Attributes{
 					UserID:            mustParse(t, seedAliceUserID),
@@ -187,20 +189,22 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, want))
 
-				assert.JSONEq(t, `{
-					"id": "`+want.ID().String()+`",
-					"user_id": "0b393ac1-b8a2-4f69-8972-de680aeb0a95",
-					"discount_kind": 2,
-					"discount_value": 0.15,
-					"discount_max_amount": 2000,
-					"scope_kind": 3,
-					"scope_target_id": "4f29a84e-7197-51df-bcb8-cf4e63c42dd6",
-					"min_purchase_amount": 5000,
-					"usable_from": "2099-02-02T00:00:00+00:00",
-					"expires_at": "2099-03-03T00:00:00+00:00",
-					"used_at": null,
-					"issued_at": "2099-01-01T00:00:00.123456+00:00"
-				}`, couponRowJSON(ctx, t, drv, want.ID(), "created_at", "updated_at"))
+				row := couponRow(ctx, t, testDB, want.ID())
+				assert.Equal(t, &model.Coupon{
+					ID:                want.ID(),
+					UserID:            mustParse(t, seedAliceUserID),
+					DiscountKind:      2,
+					DiscountValue:     value,
+					DiscountMaxAmount: ptr.To(int64(2000)),
+					ScopeKind:         3,
+					ScopeTargetID:     &targetID,
+					MinPurchaseAmount: &minPurchase,
+					UsableFrom:        &usableFrom,
+					ExpiresAt:         time.Date(2099, time.March, 3, 0, 0, 0, 0, time.UTC),
+					IssuedAt:          time.Date(2099, time.January, 1, 0, 0, 0, 123456000, time.UTC),
+					CreatedAt:         row.CreatedAt,
+					UpdatedAt:         row.UpdatedAt,
+				}, row)
 			})
 		})
 
@@ -218,18 +222,19 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, want))
 
-				assert.JSONEq(t, `{
-					"id": "`+want.ID().String()+`",
-					"user_id": "0b393ac1-b8a2-4f69-8972-de680aeb0a95",
-					"discount_kind": 1,
-					"discount_value": 500,
-					"discount_max_amount": null,
-					"scope_kind": 2,
-					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
-					"min_purchase_amount": null,
-					"usable_from": null,
-					"used_at": null
-				}`, couponRowJSON(ctx, t, driver.New(ctx, testDB), want.ID(), "expires_at", "issued_at", "created_at", "updated_at"))
+				row := couponRow(ctx, t, testDB, want.ID())
+				assert.Equal(t, &model.Coupon{
+					ID:            want.ID(),
+					UserID:        mustParse(t, seedAliceUserID),
+					DiscountKind:  1,
+					DiscountValue: decimal.FromInt(500),
+					ScopeKind:     2,
+					ScopeTargetID: &targetID,
+					ExpiresAt:     row.ExpiresAt,
+					IssuedAt:      row.IssuedAt,
+					CreatedAt:     row.CreatedAt,
+					UpdatedAt:     row.UpdatedAt,
+				}, row)
 			})
 		})
 
@@ -295,10 +300,9 @@ func Test_repository_Create(t *testing.T) {
 				require.NotNil(t, got.UsableFrom())
 				assert.WithinDuration(t, usableFrom, *got.UsableFrom(), 0)
 				assert.Nil(t, got.UsedAt())
-				var stamped bool
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT created_at = NOW() AND updated_at = NOW() FROM coupons WHERE id = $1", want.ID()).Scan(&stamped))
-				assert.True(t, stamped)
+				row, now := couponRow(ctx, t, testDB, want.ID()), transactionTime(ctx, t, testDB)
+				assert.Equal(t, now, row.CreatedAt)
+				assert.Equal(t, now, row.UpdatedAt)
 			})
 		})
 	})
@@ -373,19 +377,22 @@ func Test_repository_FindByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID := mustParse(t, seedBobUserID)
-				_, err := drv.Exec(ctx, "DELETE FROM coupons WHERE user_id = $1", userID)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.delete_coupons")).
+					Where(q.Coupon.UserID.Eq(userID)).
+					Delete()
 				require.NoError(t, err)
 				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
 				// 発行日時の順と ID の順が逆になるように並べる。
-				_, err = drv.Exec(ctx,
-					"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at) VALUES "+
-						"('0193a1c0-0009-7000-8000-000000000003', $1, 1, '5.00', 1, $2, $3), "+
-						"('0193a1c0-0009-7000-8000-000000000001', $1, 1, '5.00', 1, $2, $4), "+
-						"('0193a1c0-0009-7000-8000-000000000002', $1, 1, '5.00', 1, $2, $4)",
-					userID, issuedAt.Add(24*time.Hour), issuedAt.Add(-2*time.Hour), issuedAt)
-				require.NoError(t, err)
+				for _, c := range []couponfixture.Coupon{
+					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000003"), IssuedAt: issuedAt.Add(-2 * time.Hour)},
+					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000001"), IssuedAt: issuedAt},
+					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000002"), IssuedAt: issuedAt},
+				} {
+					c.UserID, c.ExpiresAt = userID, issuedAt.Add(24*time.Hour)
+					couponfixture.InsertCoupon(ctx, t, testDB, c)
+				}
 
 				got, err := repo.FindByUserID(ctx, userID)
 
@@ -424,9 +431,8 @@ func Test_repository_FindByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "UPDATE coupons SET used_at = NOW() WHERE id = $1", seedBobFlatAll)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.UsedAt.Value(transactionTime(ctx, t, testDB)))
 
 				got, ferr := repo.FindByUserID(ctx, mustParse(t, seedBobUserID))
 
@@ -466,9 +472,8 @@ func Test_repository_FindByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "UPDATE coupons SET discount_kind = 99 WHERE id = $1", seedBobFlatAll)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.DiscountKind.Value(99))
 
 				got, ferr := repo.FindByUserID(ctx, mustParse(t, seedBobUserID))
 
@@ -509,7 +514,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
 
 				require.NoError(t, err)
-				requireRowLocked(ctx, t, testDB, mustParse(t, seedBobRateAll))
+				requireRowLocked(t, testDB, mustParse(t, seedBobRateAll))
 			})
 		})
 
@@ -517,9 +522,8 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "UPDATE coupons SET used_at = NOW() WHERE id = $1", seedBobRateAll)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updateCoupon(ctx, t, q, mustParse(t, seedBobRateAll), q.Coupon.UsedAt.Value(transactionTime(ctx, t, testDB)))
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
 
@@ -599,17 +603,18 @@ func Test_repository_UpdateUsed(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id, other := mustParse(t, seedBobFlatAll), mustParse(t, seedBobRateAll)
-				ageCoupon(ctx, t, drv, id)
-				before := couponRowJSON(ctx, t, drv, id, "used_at", "updated_at")
-				otherBefore := couponRowJSON(ctx, t, drv, other)
+				ageCoupon(ctx, t, testDB, id)
+				before := couponRow(ctx, t, testDB, id)
+				otherBefore := couponRow(ctx, t, testDB, other)
 
 				require.NoError(t, repo.UpdateUsed(ctx, id, usedAt))
 
-				assert.True(t, couponUpdatedNow(ctx, t, drv, id))
-				assert.JSONEq(t, before, couponRowJSON(ctx, t, drv, id, "used_at", "updated_at"))
-				assert.JSONEq(t, otherBefore, couponRowJSON(ctx, t, drv, other))
+				after := couponRow(ctx, t, testDB, id)
+				assert.Equal(t, transactionTime(ctx, t, testDB), after.UpdatedAt)
+				before.UsedAt, before.UpdatedAt = after.UsedAt, after.UpdatedAt
+				assert.Equal(t, before, after)
+				assert.Equal(t, otherBefore, couponRow(ctx, t, testDB, other))
 			})
 		})
 	})
@@ -710,19 +715,20 @@ func Test_repository_UpdateUnused(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				id, other := mustParse(t, seedBobFlatAll), mustParse(t, seedBobRateAll)
 				require.NoError(t, repo.UpdateUsed(ctx, id, usedAt))
 				require.NoError(t, repo.UpdateUsed(ctx, other, usedAt))
-				ageCoupon(ctx, t, drv, id)
-				before := couponRowJSON(ctx, t, drv, id, "used_at", "updated_at")
-				otherBefore := couponRowJSON(ctx, t, drv, other)
+				ageCoupon(ctx, t, testDB, id)
+				before := couponRow(ctx, t, testDB, id)
+				otherBefore := couponRow(ctx, t, testDB, other)
 
 				require.NoError(t, repo.UpdateUnused(ctx, id))
 
-				assert.True(t, couponUpdatedNow(ctx, t, drv, id))
-				assert.JSONEq(t, before, couponRowJSON(ctx, t, drv, id, "used_at", "updated_at"))
-				assert.JSONEq(t, otherBefore, couponRowJSON(ctx, t, drv, other))
+				after := couponRow(ctx, t, testDB, id)
+				assert.Equal(t, transactionTime(ctx, t, testDB), after.UpdatedAt)
+				before.UsedAt, before.UpdatedAt = after.UsedAt, after.UpdatedAt
+				assert.Equal(t, before, after)
+				assert.Equal(t, otherBefore, couponRow(ctx, t, testDB, other))
 			})
 		})
 	})
@@ -802,9 +808,8 @@ func Test_rowToCoupon(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "UPDATE coupons SET scope_kind = 99 WHERE id = $1", seedBobFlatAll)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.ScopeKind.Value(99))
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobFlatAll))
 
@@ -817,10 +822,8 @@ func Test_rowToCoupon(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx,
-					"UPDATE coupons SET scope_target_id = $1 WHERE id = $2", seedCategoryID, seedBobFlatAll)
-				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updateCoupon(ctx, t, q, mustParse(t, seedBobFlatAll), q.Coupon.ScopeTargetID.Value(mustParse(t, seedCategoryID)))
 
 				got, lerr := repo.LockByID(ctx, mustParse(t, seedBobFlatAll))
 
@@ -865,43 +868,65 @@ func Test_rowToCoupon(t *testing.T) {
 	})
 }
 
-// couponRowJSON は、coupons の行を、除く列を外した JSON で返します。
-func couponRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+// couponRow は、coupons の行を、日時を UTC にそろえて返します。
+func couponRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) *model.Coupon {
 	t.Helper()
 
-	var row string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT (to_jsonb(r) - COALESCE($2::text[], '{}'))::text FROM coupons AS r WHERE id = $1", id, except).Scan(&row))
+	q := query.Use(driver.Gorm(ctx, testDB))
+	row, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.read_coupon")).
+		Where(q.Coupon.ID.Eq(id)).
+		Take()
+	require.NoError(t, err)
+	for _, at := range []*time.Time{
+		row.UsableFrom, &row.ExpiresAt, row.UsedAt, &row.IssuedAt, &row.CreatedAt, &row.UpdatedAt,
+	} {
+		if at != nil {
+			*at = at.UTC()
+		}
+	}
 
 	return row
 }
 
-// ageCoupon は、行の更新日時を過去に戻します。
-// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
-func ageCoupon(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+// transactionTime は、トランザクションの開始日時を UTC で返します。
+func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) time.Time {
 	t.Helper()
 
-	_, err := db.Exec(ctx, "UPDATE coupons SET updated_at = NOW() - INTERVAL '1 day' WHERE id = $1", id)
+	now, err := testkit.TransactionTime(ctx, testDB)
 	require.NoError(t, err)
+
+	return now.UTC()
 }
 
-// couponUpdatedNow は、行の更新日時がトランザクションの開始日時と一致するかを返します。
-func couponUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) bool {
+// updateCoupon は、クーポンの列を、ドメインを通さずに書き換えます。
+func updateCoupon(ctx context.Context, t *testing.T, q *query.Query, id uuid.UUID, assigns ...field.AssignExpr) {
 	t.Helper()
 
-	var updated bool
-	require.NoError(t, db.QueryRow(ctx, "SELECT updated_at = NOW() FROM coupons WHERE id = $1", id).Scan(&updated))
+	res, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.update_coupon")).
+		Where(q.Coupon.ID.Eq(id)).
+		UpdateSimple(assigns...)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
+}
 
-	return updated
+// ageCoupon は、行の更新日時を過去に戻します。
+// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
+func ageCoupon(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, testDB))
+	updateCoupon(ctx, t, q, id, q.Coupon.UpdatedAt.Value(transactionTime(ctx, t, testDB).Add(-24*time.Hour)))
 }
 
 // requireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
 // FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
-	var locked uuid.UUID
-	err := testDB.QueryRow(ctx, "SELECT id FROM coupons WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
+	// 生成した query の Clauses は KEY SHARE を受け付けないため、model を直に読む。
+	err := driver.Gorm(driver.WithQueryName(t.Context(), "test.try_lock_coupon"), testDB).
+		Clauses(clause.Locking{Strength: "KEY SHARE", Options: "NOWAIT"}).
+		Take(&model.Coupon{ID: id}).Error
 
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
