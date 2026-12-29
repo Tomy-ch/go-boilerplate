@@ -152,9 +152,9 @@ steps:
   - 明細の productID を集めて product.Repository.FindByIDs で現在値を取得する（ロックしない）
   - 商品から ProductSnapshot を切り出し、明細ごとに CartItem.Evaluate へ渡して結果を受け取る
       （引けなかった明細には nil を渡す。判定の中身はドメインが持つ）
-  - MarkSeen で提示価格を更新し、Touch で有効期限を延長して Update
   - 商品の観測値を Cart.Subtotal へ渡し、返った値を SubtotalAmount として CartView に添える
       （合算も丸めもドメインが持つ。求まらない場合はカートの状態を進めないため、提示価格を書き換える前に呼ぶ）
+  - MarkSeen で提示価格を更新し、Touch で有効期限を延長して Update
 calls:
   - cart_repository.FindByOwnerID
   - cart_repository.FindBySessionToken
