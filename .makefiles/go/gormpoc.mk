@@ -14,10 +14,10 @@ AUDITPOC_RAW_DIR ?= tmp/auditpoc/raw
 AUDITPOC_RECORDS_DIR ?= tmp/auditpoc/records
 # 検査用の文字列。漏れを探すための目印で、秘密ではない。
 AUDITPOC_CANARY := auditpoc-canary
-# audit_secret_test.go の auditCanaryNumber と同じ値。
+# audit/live/secret_test.go の auditCanaryNumber と同じ値。
 AUDITPOC_CANARY_NUMBER := 1831000719
 AUDITPOC_VERIFIED ?= tmp/auditpoc/verified.json
-AUDITPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/audit_expectations.json
+AUDITPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/audit/testdata/audit_expectations.json
 AUDITPOC_TRACED_DIR ?= tmp/auditpoc/traced
 TXPOC_RAW_DIR ?= tmp/txpoc/raw
 TXPOC_VERIFIED ?= tmp/txpoc/verified.json
@@ -128,8 +128,8 @@ pgpoc-verify-ci:
 
 go-test-auditpoc-ci:
 	@rm -rf $(AUDITPOC_RAW_DIR) $(AUDITPOC_RECORDS_DIR) && mkdir -p $(AUDITPOC_RAW_DIR) $(AUDITPOC_RECORDS_DIR)
-	@go test -race -count=1 -json -run '^TestAuditPoC' ./internal/infrastructure/rdb/txpoc/ \
-		-args -txpoc.evidence-dir=$(abspath $(AUDITPOC_RAW_DIR)) -auditpoc.records-dir=$(abspath $(AUDITPOC_RECORDS_DIR)) \
+	@go test -race -count=1 -json -run '^TestAuditPoC' ./internal/infrastructure/rdb/txpoc/audit/live/ \
+		-args -auditpoc.evidence-dir=$(abspath $(AUDITPOC_RAW_DIR)) -auditpoc.records-dir=$(abspath $(AUDITPOC_RECORDS_DIR)) \
 		-auditpoc.canary=$(AUDITPOC_CANARY) \
 		> $(AUDITPOC_RAW_DIR)/../go-test.json 2> $(AUDITPOC_RAW_DIR)/../go-test.err
 

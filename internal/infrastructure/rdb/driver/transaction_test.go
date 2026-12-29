@@ -24,7 +24,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -57,7 +57,7 @@ type stubDriver struct {
 // relayedTx は、tx の制御の文を中継で数え、止められる接続と、それを使う txManager です。
 type relayedTx struct {
 	db    DatabaseDriver
-	relay *txpoc.Relay
+	relay *pgrelay.Relay
 	m     *txManager
 	// logged は、txManager が残したログのフィールドに、文を "msg" として足して返します。
 	logged func() []map[string]any
@@ -196,7 +196,7 @@ func newRelayedTx(t *testing.T) *relayedTx {
 	t.Helper()
 
 	direct := config.NewDatabaseConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" }))
-	relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+	relay, err := pgrelay.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	host, port, err := net.SplitHostPort(relay.Addr())
@@ -244,7 +244,7 @@ func newRelayedTx(t *testing.T) *relayedTx {
 }
 
 // hold は、次の cmd の応答を release まで止めます。返した held は、サーバーの応答を止めると閉じます。
-func (r *relayedTx) hold(t *testing.T, cmd txpoc.Command) (<-chan struct{}, func()) {
+func (r *relayedTx) hold(t *testing.T, cmd pgrelay.Command) (<-chan struct{}, func()) {
 	t.Helper()
 
 	held, gate := make(chan struct{}), make(chan struct{})
@@ -253,7 +253,7 @@ func (r *relayedTx) hold(t *testing.T, cmd txpoc.Command) (<-chan struct{}, func
 	r.mu.Lock()
 	r.releases = append(r.releases, release)
 	r.mu.Unlock()
-	r.relay.Expect(cmd, &txpoc.Directive{Action: txpoc.ActionHoldResponse, Held: held, Release: gate})
+	r.relay.Expect(cmd, &pgrelay.Directive{Action: pgrelay.ActionHoldResponse, Held: held, Release: gate})
 	return held, release
 }
 
@@ -565,7 +565,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			held, release := r.hold(t, txpoc.CommandCommit)
+			held, release := r.hold(t, pgrelay.CommandCommit)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
@@ -590,7 +590,7 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			r := newRelayedTx(t)
 			r.m.commitTimeout = time.Minute
-			held, release := r.hold(t, txpoc.CommandCommit)
+			held, release := r.hold(t, pgrelay.CommandCommit)
 			ctx := expiringContext{done: make(chan struct{})}
 
 			var xid string
@@ -634,7 +634,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			held, _ := r.hold(t, txpoc.CommandBegin)
+			held, _ := r.hold(t, pgrelay.CommandBegin)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			after(t, held, cancel)
@@ -657,7 +657,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			held, _ := r.hold(t, txpoc.CommandBegin)
+			held, _ := r.hold(t, pgrelay.CommandBegin)
 			ctx, cancel := context.WithTimeout(context.Background(), beginDeadline)
 			defer cancel()
 
@@ -681,7 +681,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.relay.Expect(txpoc.CommandBegin, &txpoc.Directive{Action: txpoc.ActionDrop})
+			r.relay.Expect(pgrelay.CommandBegin, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 
 			called := false
 			err := r.m.doOnce(context.Background(), func(context.Context) error {
@@ -757,7 +757,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
@@ -816,7 +816,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			held, _ := r.hold(t, txpoc.CommandCommit)
+			held, _ := r.hold(t, pgrelay.CommandCommit)
 
 			var (
 				xid      string
@@ -857,7 +857,7 @@ func Test_txManager_doOnce(t *testing.T) {
 					if len(xids) == 1 {
 						return FailCommitWith(ctx, r.db, "40001")
 					}
-					held, _ = r.hold(t, txpoc.CommandCommit)
+					held, _ = r.hold(t, pgrelay.CommandCommit)
 					return nil
 				})
 			})
@@ -876,7 +876,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.relay.Expect(txpoc.CommandCommit, &txpoc.Directive{Action: txpoc.ActionDrop})
+			r.relay.Expect(pgrelay.CommandCommit, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 
 			var xid string
 			attempts := 0
@@ -897,7 +897,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			held, _ := r.hold(t, txpoc.CommandRollback)
+			held, _ := r.hold(t, pgrelay.CommandRollback)
 			fnErr := xerrors.New("fn failed")
 
 			err := r.bounded(t, func() error {
@@ -918,7 +918,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 			fnErr := newDetailedPgError()
 
 			err := r.m.doOnce(context.Background(), func(context.Context) error { return fnErr })
@@ -934,7 +934,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
-			r.relay.Expect(txpoc.CommandRollback, &txpoc.Directive{Action: txpoc.ActionDrop})
+			r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 			value := newDetailedPgError()
 
 			assert.PanicsWithValue(t, value, func() {

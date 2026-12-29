@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -7,14 +7,12 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-const auditPatientTimeout = 15 * time.Second
 
 var waitingAcquire = regexp.MustCompile(`(?m)^\S+ "pool\.acquire" [^\n]* unfinished$`)
 
@@ -25,7 +23,7 @@ func TestAuditPoCOutcome(t *testing.T) {
 		t.Parallel()
 
 		t.Run("A07a 届く前に切断された COMMIT を、送ったか不明として残す", auditCommitDropped)
-		t.Run("A07b COMMIT に返った 40001 を、文の失敗と確定の不明に分けて残す", auditCommitRejected)
+		t.Run("A07b COMMIT に返った 23505 を、文の失敗と確定の不明に分けて残す", auditCommitRejected)
 		t.Run("A07c COMMIT に返った取り消しの札を、tx の取り消しとして残す", auditCommitRolledBack)
 		t.Run("A08a 応答が遅れた COMMIT を、行が見えていても不明として残す", auditCommitResponseLate)
 		t.Run("A08b 応答を失った ROLLBACK を、取り消しの確認が無いまま残す", auditRollbackResponseLost)
@@ -42,11 +40,11 @@ func auditCommitDropped(t *testing.T) {
 	env := newAuditEnv(t, "A07a", envOptions{})
 	key := uniqueKey(t)
 	d := newDirective()
-	d.Action = actionDrop
-	env.relay.Expect(commandCommit, d)
+	d.Action = pgrelay.ActionDrop
+	env.relay.Expect(pgrelay.CommandCommit, d)
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
-	err := env.mgr.Do(ctx, func(ctx context.Context) error { return insertOutboxInTx(ctx, key) })
+	err := env.mgr.Do(ctx, func(ctx context.Context) error { return env.insertOutboxInTx(ctx, key) })
 
 	require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	env.shutdown(t)
@@ -56,13 +54,17 @@ func auditCommitDropped(t *testing.T) {
 func auditCommitRejected(t *testing.T) {
 	t.Parallel()
 	env := newAuditEnv(t, "A07b", envOptions{})
-	env.installDeferredFailure(t, "40001")
+	env.installDeferredFailure(t, "23505")
+	attempts := 0
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
-	err := env.mgr.Do(ctx, func(ctx context.Context) error { return execInTx(ctx, "INSERT INTO commit_probe VALUES (1)") })
+	err := env.mgr.Do(ctx, func(ctx context.Context) error {
+		attempts++
+		return env.execInTx(ctx, "INSERT INTO commit_probe VALUES (1)")
+	})
 
 	require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
-	assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
+	assert.Equal(t, 1, attempts)
 	var kept int
 	require.NoError(t, env.admin.QueryRow(context.Background(), "SELECT count(*) FROM "+env.table("commit_probe")).Scan(&kept))
 	assert.Zero(t, kept)
@@ -77,10 +79,10 @@ func auditCommitRolledBack(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertOutboxInTx(ctx, key); err != nil {
+		if err := env.insertOutboxInTx(ctx, key); err != nil {
 			return err
 		}
-		_ = raise(ctx, txOf(t, ctx), "23505")
+		_ = raise(ctx, env.txOf(t, ctx), "23505")
 		return nil
 	})
 
@@ -94,13 +96,13 @@ func auditCommitResponseLate(t *testing.T) {
 	env := newAuditEnv(t, "A08a", envOptions{})
 	key := uniqueKey(t)
 	d := newDirective()
-	env.relay.Expect(commandCommit, d)
+	env.relay.Expect(pgrelay.CommandCommit, d)
 	t.Cleanup(func() { closeOnce(d.Release) })
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return insertOutboxInTx(ctx, key) })
+		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return env.insertOutboxInTx(ctx, key) })
 	}()
 	waitClosed(t, d.Reached, "COMMIT")
 	visibleWhileHeld := assert.Eventually(t, func() bool { return env.outboxRows(t, key) == 1 }, 5*time.Second, 20*time.Millisecond)
@@ -117,13 +119,13 @@ func auditRollbackResponseLost(t *testing.T) {
 	env := newAuditEnv(t, "A08b", envOptions{})
 	key := uniqueKey(t)
 	d := newDirective()
-	env.relay.Expect(commandRollback, d)
+	env.relay.Expect(pgrelay.CommandRollback, d)
 	t.Cleanup(func() { closeOnce(d.Release) })
 	errBusiness := xerrors.New("business")
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertOutboxInTx(ctx, key); err != nil {
+		if err := env.insertOutboxInTx(ctx, key); err != nil {
 			return err
 		}
 		return errBusiness
@@ -145,11 +147,10 @@ func auditCanceledWhileRunning(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return execInTx(ctx, "SELECT pg_sleep(30)") })
+		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return env.execInTx(ctx, "SELECT pg_sleep(30)") })
 	}()
 	require.Eventually(t, func() bool {
-		_, sleeping := env.sleepingBackend(t)
-		return sleeping
+		return env.sleepingBackend(t)
 	}, 10*time.Second, 20*time.Millisecond)
 	sec.ConfirmActivity()
 	cancel()
@@ -217,17 +218,17 @@ func auditCanceledBeforeSQL(t *testing.T) {
 
 func auditConnectionKilled(t *testing.T) {
 	t.Parallel()
-	env := newAuditEnv(t, "N11", envOptions{commitTimeout: auditPatientTimeout})
+	env := newAuditEnv(t, "N11", envOptions{})
 	key := uniqueKey(t)
 	d := newDirective()
-	d.Action = txpoc.ActionHoldRequest
-	env.relay.Expect(commandCommit, d)
+	d.Action = pgrelay.ActionHoldRequest
+	env.relay.Expect(pgrelay.CommandCommit, d)
 	t.Cleanup(func() { closeOnce(d.Release) })
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return insertOutboxInTx(ctx, key) })
+		done <- env.mgr.Do(ctx, func(ctx context.Context) error { return env.insertOutboxInTx(ctx, key) })
 	}()
 	waitClosed(t, d.Reached, "COMMIT")
 	var terminated bool

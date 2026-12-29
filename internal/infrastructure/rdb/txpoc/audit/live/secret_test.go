@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func TestAuditPoCSecret(t *testing.T) {
 }
 
 // canaries は、サーバーのログへ文とエラーを出さない接続からだけ、検査用の値を渡します。
-func (e *pocEnv) canaries(t *testing.T, prefix string) canaries {
+func (e *liveEnv) canaries(t *testing.T, prefix string) canaries {
 	t.Helper()
 	require.True(t, e.quiet, "検査用の値は、サーバーのログを抑えた接続だけに流す")
 	return canaries{bind: prefix + "-bind", raw: prefix + "-raw", failure: prefix + "-failure"}
@@ -102,8 +102,8 @@ func sendCanaries(ctx context.Context, t *testing.T, e *auditEnv) string {
 	return plan.String()
 }
 
-func readBoundValue(ctx context.Context, l logger.Interface, value string) (int64, error) {
-	db, err := gormTx(ctx)
+func (e *auditEnv) readBoundValue(ctx context.Context, l logger.Interface, value string) (int64, error) {
+	db, err := e.gormTx(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -155,12 +155,12 @@ func auditSecrets(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 	gormLogger := &countingGormLogger{}
 	err = env.mgr.Do(ctx, func(ctx context.Context) error {
-		n, err := readBoundValue(ctx, gormLogger, values.bind)
+		n, err := env.readBoundValue(ctx, gormLogger, values.bind)
 		if err != nil {
 			return err
 		}
 		sec.SetRowsReturned(n)
-		_, err = txOf(t, ctx).ExecContext(ctx, auditIntParam, values.failure)
+		_, err = env.txOf(t, ctx).ExecContext(ctx, auditIntParam, values.failure)
 		return err
 	})
 	require.Error(t, err)

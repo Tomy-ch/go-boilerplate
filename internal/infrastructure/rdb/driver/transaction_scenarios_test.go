@@ -26,7 +26,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/clock"
@@ -58,7 +58,7 @@ var (
 // txScenario は、中継を通る db と、通らない direct の組です。
 // Manager に貸した接続と start で始めた処理を覚え、どこで失敗しても db を閉じられるようにします。
 type txScenario struct {
-	relay  *txpoc.Relay
+	relay  *pgrelay.Relay
 	db     driver.DatabaseDriver
 	direct driver.DatabaseDriver
 
@@ -109,7 +109,7 @@ func newTxScenario(t *testing.T, open openDB, edits ...func(*config.Loader)) *tx
 	t.Helper()
 
 	upstream := config.NewDatabaseConfig(config.MockConfigForTest(t))
-	relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(upstream.Host(), strconv.Itoa(upstream.Port())))
+	relay, err := pgrelay.StartRelay(context.Background(), net.JoinHostPort(upstream.Host(), strconv.Itoa(upstream.Port())))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	host, portText, err := net.SplitHostPort(relay.Addr())
@@ -280,10 +280,10 @@ func (s *txScenario) do(ctx context.Context, t *testing.T, m tx.Manager, fn func
 	return s.finish(t, s.start(func() error { return m.Do(ctx, fn) }))
 }
 
-func (s *txScenario) holdRequest(cmd txpoc.Command) (<-chan struct{}, func()) {
+func (s *txScenario) holdRequest(cmd pgrelay.Command) (<-chan struct{}, func()) {
 	reached := make(chan struct{})
 	gate, release := s.gate()
-	s.relay.Expect(cmd, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Reached: reached, Release: gate})
+	s.relay.Expect(cmd, &pgrelay.Directive{Action: pgrelay.ActionHoldRequest, Reached: reached, Release: gate})
 	return reached, release
 }
 
@@ -1056,7 +1056,7 @@ func terminatedBeforeCommit(t *testing.T) {
 	sleeper, slept := newCountingSleeper(t)
 	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
-	reached, release := s.holdRequest(txpoc.CommandCommit)
+	reached, release := s.holdRequest(pgrelay.CommandCommit)
 	started := make(chan backendTx, 1)
 	done := s.start(func() error {
 		return m.Do(ctx, func(ctx context.Context) error {
@@ -1089,7 +1089,7 @@ func rollbackNeverArrives(t *testing.T) {
 	sleeper, slept := newCountingSleeper(t)
 	m := s.manager(t, sleeper)
 	ctx, _ := scenarioContext(t)
-	reached, _ := s.holdRequest(txpoc.CommandRollback)
+	reached, _ := s.holdRequest(pgrelay.CommandRollback)
 	started := make(chan backendTx, 1)
 	returned := make(chan time.Time, 1)
 	done := s.start(func() error {
@@ -1132,7 +1132,7 @@ func statementAfterBadConn(t *testing.T) {
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
-	var before, after []txpoc.RelayEvent
+	var before, after []pgrelay.RelayEvent
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
 		attempts++
 		b, err := s.identify(ctx)
@@ -1143,7 +1143,7 @@ func statementAfterBadConn(t *testing.T) {
 			return err
 		}
 		recorded := make(chan struct{})
-		s.relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionForward, Reached: recorded})
+		s.relay.Expect(pgrelay.CommandOther, &pgrelay.Directive{Action: pgrelay.ActionForward, Reached: recorded})
 		if err := s.exec(ctx, "SELECT 1"); err == nil {
 			return xerrors.New("the statement succeeded on a terminated connection")
 		}

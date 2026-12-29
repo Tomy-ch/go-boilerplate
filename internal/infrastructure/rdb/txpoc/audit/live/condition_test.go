@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -33,13 +33,13 @@ type auditCondition struct {
 
 type auditScenario struct {
 	id  string
-	run func(context.Context, *testing.T, string, int) error
+	run func(context.Context, *testing.T, *auditEnv, string, int) error
 }
 
 type businessResult struct {
 	Decision string
 	Class    string
-	Attempts int64
+	Attempts int
 	Outbox   int
 	Keys     int
 }
@@ -101,23 +101,25 @@ func auditConditionList() []auditCondition {
 
 func auditScenarios() []auditScenario {
 	return []auditScenario{
-		{"success", func(ctx context.Context, _ *testing.T, key string, _ int) error { return insertOutboxInTx(ctx, key) }},
-		{"retry", func(ctx context.Context, t *testing.T, key string, attempt int) error {
+		{"success", func(ctx context.Context, _ *testing.T, env *auditEnv, key string, _ int) error {
+			return env.insertOutboxInTx(ctx, key)
+		}},
+		{"retry", func(ctx context.Context, t *testing.T, env *auditEnv, key string, attempt int) error {
 			t.Helper()
-			if err := insertOutboxInTx(ctx, key); err != nil {
+			if err := env.insertOutboxInTx(ctx, key); err != nil {
 				return err
 			}
 			if attempt == 1 {
-				return raise(ctx, txOf(t, ctx), "40001")
+				return raise(ctx, env.txOf(t, ctx), "40001")
 			}
 			return nil
 		}},
-		{"constraint", func(ctx context.Context, t *testing.T, key string, _ int) error {
+		{"constraint", func(ctx context.Context, t *testing.T, env *auditEnv, key string, _ int) error {
 			t.Helper()
-			if err := insertIdempotencyKey(ctx, txOf(t, ctx), key); err != nil {
+			if err := insertIdempotencyKey(ctx, env.txOf(t, ctx), key); err != nil {
 				return err
 			}
-			return insertIdempotencyKey(ctx, txOf(t, ctx), key)
+			return insertIdempotencyKey(ctx, env.txOf(t, ctx), key)
 		}},
 	}
 }
@@ -145,7 +147,7 @@ func scenarioRows(id string, result businessResult) map[string]int {
 
 func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []businessResult, []audit.Record, int) {
 	t.Helper()
-	env := newObservedEnv(t, "A20", envOptions{commitTimeout: auditPatientTimeout}, condition.observation)
+	env := newObservedEnv(t, "A20", envOptions{}, condition.observation)
 	scenarios := auditScenarios()
 	results := make([]businessResult, 0, len(scenarios))
 	sections := make([]*audit.Section, 0, len(scenarios))
@@ -159,10 +161,10 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 		key := uniqueKey(t)
 		parentCtx, end := condition.parent(context.Background(), env)
 		ctx, sec := env.collector.WithCase(parentCtx, env.caseID, scenario.id)
-		before, attempt := env.mgr.Counters().Attempts, 0
+		attempt := 0
 		err := env.mgr.Do(ctx, func(ctx context.Context) error {
 			attempt++
-			return scenario.run(ctx, t, key, attempt)
+			return scenario.run(ctx, t, env, key, attempt)
 		})
 		end()
 		if decisionOf(err) == decisionUnknown {
@@ -170,7 +172,7 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 		}
 		sections = append(sections, sec)
 		results = append(results, businessResult{
-			Decision: decisionOf(err), Class: classOf(err), Attempts: env.mgr.Counters().Attempts - before,
+			Decision: decisionOf(err), Class: classOf(err), Attempts: attempt,
 			Outbox: env.outboxRows(t, key), Keys: env.idempotencyRows(t, key),
 		})
 	}
@@ -266,7 +268,7 @@ func businessErrorRecord(t *testing.T, nested bool) (*auditEnv, audit.Record) {
 		t.Cleanup(end)
 	}
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if err := insertOutboxInTx(ctx, key); err != nil {
+		if err := env.insertOutboxInTx(ctx, key); err != nil {
 			return err
 		}
 		return errBusiness

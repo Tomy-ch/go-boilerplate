@@ -2,7 +2,6 @@ package driver_test
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"runtime"
@@ -21,7 +20,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
@@ -145,12 +144,8 @@ func Test_txManager_Do(t *testing.T) {
 			sleeper := mock_clock.NewMockSleeper(ctrl)
 			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
-			schema, err := txpoc.NewSchemaName(rand.Reader)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), db, schema)) })
-			require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), db, schema, nil))
-			table := pgx.Identifier{schema, "writes"}.Sanitize()
-			_, err = db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
+			table := pgx.Identifier{testkit.NewIsolatedSchema(t).Name(), "writes"}.Sanitize()
+			_, err := db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
 			require.NoError(t, err)
 
 			var (
@@ -524,12 +519,8 @@ func assertCommitConflictWritesOnce(t *testing.T, db driver.DatabaseDriver) {
 	sleeper := mock_clock.NewMockSleeper(ctrl)
 	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	m := driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), sleeper)
-	schema, err := txpoc.NewSchemaName(rand.Reader)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), db, schema)) })
-	require.NoError(t, txpoc.CreateIsolatedSchema(context.Background(), db, schema, nil))
-	table := pgx.Identifier{schema, "writes"}.Sanitize()
-	_, err = db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
+	table := pgx.Identifier{testkit.NewIsolatedSchema(t).Name(), "writes"}.Sanitize()
+	_, err := db.Exec(context.Background(), "CREATE TABLE "+table+" (attempt int)")
 	require.NoError(t, err)
 
 	attempts := 0

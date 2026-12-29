@@ -11,7 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
-	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/healthcheck/query"
 
@@ -174,11 +174,11 @@ func Test_systemQuery_CheckDBHealth(t *testing.T) {
 	})
 }
 
-func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
+func newRelayedQuery(t *testing.T) (*systemQuery, *pgrelay.Relay) {
 	t.Helper()
 
 	direct := config.NewDatabaseConfig(config.MockConfigForTest(t))
-	relay, err := txpoc.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
+	relay, err := pgrelay.StartRelay(context.Background(), net.JoinHostPort(direct.Host(), strconv.Itoa(direct.Port())))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	host, port, err := net.SplitHostPort(relay.Addr())
@@ -193,18 +193,18 @@ func newRelayedQuery(t *testing.T) (*systemQuery, *txpoc.Relay) {
 }
 
 // holdNextOther は、届いたら閉じるチャネルと、止めた文を流す関数を返します。
-func holdNextOther(t *testing.T, relay *txpoc.Relay) (<-chan struct{}, func()) {
+func holdNextOther(t *testing.T, relay *pgrelay.Relay) (<-chan struct{}, func()) {
 	t.Helper()
 
 	reached, held := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	t.Cleanup(release)
-	relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionHoldRequest, Reached: reached, Release: held})
+	relay.Expect(pgrelay.CommandOther, &pgrelay.Directive{Action: pgrelay.ActionHoldRequest, Reached: reached, Release: held})
 	return reached, release
 }
 
 // pingConns は、relay を通った from 番目から後の文のうち、Ping の接続の番号を返します。
-func pingConns(relay *txpoc.Relay, from int) []int {
+func pingConns(relay *pgrelay.Relay, from int) []int {
 	var conns []int
 	for _, e := range relay.Events()[from:] {
 		if e.SQL == "-- ping" {

@@ -403,7 +403,7 @@ jobs:
       # Both `go test` streams stay on the runner: a failure message can carry a statement or its values.
       - name: Run SQL audit PoC tests
         id: auditpoc-test
-        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
+        if: always() && steps.cover-test.outputs.exit_code != ''
         shell: bash
         run: |
           set +e
@@ -456,6 +456,17 @@ jobs:
           fi
           exit 0
 
+      - name: Fail if the tx ownership PoC rerun failed
+        if: always()
+        shell: bash
+        env:
+          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
+        run: |
+          if [ "${TRACED_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
+            exit 1
+          fi
+
       # The tests send these markers only over connections that keep statements out of the server log.
       # The readiness line proves the log was readable, so an empty log cannot pass.
       - name: Check the database log for the audit PoC marker
@@ -465,7 +476,6 @@ jobs:
           TEST_CODE: ${{ steps.auditpoc-test.outputs.exit_code }}
           VERIFY_CODE: ${{ steps.auditpoc-verify.outputs.exit_code }}
           UPLOAD_OUTCOME: ${{ steps.auditpoc-upload.outcome }}
-          TRACED_CODE: ${{ steps.txpoc-traced.outputs.exit_code }}
           DB_CONTAINER: ${{ job.services.database.id }}
         run: |
           set -euo pipefail
@@ -479,10 +489,6 @@ jobs:
           fi
           if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
             echo "SQL audit PoC records: not stored (outcome '${UPLOAD_OUTCOME-}')"
-            exit 1
-          fi
-          if [ "${TRACED_CODE-}" != "0" ]; then
-            echo "tx ownership PoC tests with the production tracer: failed (exit '${TRACED_CODE-}')"
             exit 1
           fi
           log="$RUNNER_TEMP/database.log"

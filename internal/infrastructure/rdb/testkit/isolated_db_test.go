@@ -102,6 +102,24 @@ func TestNewIsolatedSchema(t *testing.T) {
 	})
 }
 
+func TestIsolatedSchema_Name(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作ったスキーマの名前を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := NewIsolatedSchema(t, "outbox")
+
+			assert.True(t, schemaExists(t, s.Name()))
+			assert.Equal(t, []string{"outbox"}, queryStrings(context.Background(), t, NewTestDB(t),
+				"SELECT tablename::text FROM pg_tables WHERE schemaname = $1", s.Name()))
+		})
+	})
+}
+
 func TestIsolatedSchema_Open(t *testing.T) {
 	t.Parallel()
 

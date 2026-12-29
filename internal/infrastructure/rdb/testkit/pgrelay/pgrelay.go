@@ -1,4 +1,8 @@
-package txpoc
+// Package pgrelay は、テストの接続と PostgreSQL の間に入り、選んだ文を止めるか、接続ごと切る中継です。
+//
+// COMMIT の応答だけが届かない、のような、サーバーの側からは作れない失敗を作るために使います。driver の内部のテストからも
+// 使えるよう、driver を import しません。
+package pgrelay
 
 import (
 	"context"

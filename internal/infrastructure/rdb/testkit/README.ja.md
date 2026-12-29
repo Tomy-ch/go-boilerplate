@@ -158,12 +158,14 @@ func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(
 
 ```go
 func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Name() string
 func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
 ```
 
 commit が要る試験のためのものです。`NewIsolatedSchema` は、渡した `public` の表の空の複製を持つスキーマを作り、試験が終わると
 消します。commit した行は、共有の表に届きません。`Open` は、そのスキーマだけが見える専用の接続を持つ `DatabaseDriver` を
-返します。もう一度呼ぶと、確定した行を確かめるための別の接続になります。
+返します。もう一度呼ぶと、確定した行を確かめるための別の接続になります。`Name` はスキーマの名前を返します。試験が自分の表を
+足すときと、`driver.NewMeasuredDB` で接続を作るときに使います。
 
 - 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
   トリガーは複製しません。

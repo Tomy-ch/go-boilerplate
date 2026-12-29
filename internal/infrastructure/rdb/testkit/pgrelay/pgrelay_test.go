@@ -1,4 +1,4 @@
-package txpoc
+package pgrelay
 
 import (
 	"context"
