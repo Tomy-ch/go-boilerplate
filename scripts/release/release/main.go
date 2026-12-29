@@ -34,9 +34,12 @@ const (
 	// ネットワーク越しのため、対話が無い前提で余裕を持たせる。
 	commandTimeout = 120 * time.Second
 	tagsPrefix     = "refs/tags/"
+	headsPrefix    = "refs/heads/"
+	remotePrefix   = "refs/remotes/origin/"
 	tagLabel       = "❌ タグ【 "
+	branchLabel    = "❌ ブランチ【 "
 	// productionTip は、同じ名前のタグが在っても取り違えないように、省略しない名前にする。
-	productionTip = "refs/remotes/origin/production"
+	productionTip = remotePrefix + "production"
 	lsRemote      = "ls-remote"
 )
 
@@ -50,12 +53,14 @@ var (
 		"➡️ 先に make tag-patch などで初期タグを作成してから再実行してください")
 	// errUnknownBump は、-bump に未知の粒度が渡されたことを表す。
 	errUnknownBump = xerrors.New("unknown -bump (patch / minor / major)")
-	// errHelpRequested は、-h でヘルプを求められたことを表す。失敗ではないため 0 で終える。
+	// errHelpRequested は、-h でヘルプを求められたことを表す。
 	errHelpRequested = xerrors.New("help requested")
 	// errNoReleaseNote は、タグ本文にするリリースノートが production に無いことを表す。
 	errNoReleaseNote = xerrors.New("が存在しません。タグとリリースをスキップしました")
-	// errBranchExists は、作成しようとしたブランチが origin に既に在ることを表す。
-	errBranchExists = xerrors.New("は既に存在します。処理を中止します")
+	// errBranchExists は、作成しようとしたブランチが origin に既に在り、分岐元の先端と違うコミットを指していることを表す。
+	errBranchExists = xerrors.New("は origin に既に在り、分岐元の先端と違うコミットを指しています。何も変えずに止めました")
+	// errBranchElsewhere は、手元の同名のブランチが、分岐元の先端と違うコミットを指していることを表す。
+	errBranchElsewhere = xerrors.New("は手元にだけ在り、分岐元の先端と違うコミットを指しています。何も公開せずに止めました")
 	// errDirtyWorktree は、作業ツリーに未コミットの変更が残っていることを表す。
 	errDirtyWorktree = xerrors.New("❌ 作業ツリーに未コミットの変更があります。変更をコミットまたは退避してから再実行してください")
 	// errTagElsewhere は、手元の次の版のタグが、HEAD と違うコミットを指していることを表す。
@@ -73,30 +78,24 @@ var (
 	errUnknownSubcommand = xerrors.New("❌ unknown subcommand (tag / branch)")
 )
 
-// version は、リリースタグの意味的なバージョン。
 type version struct {
 	major, minor, patch int
 }
 
-// step は、実行する 1 コマンド。
 type step struct {
 	name string
 	args []string
 }
 
-// runner は、手順を実際に走らせる実行層。中止条件と手順の順序を実リポジトリへ触れずに
-// 検証するための seam（scripts/README.md の Test Strategy「An irreversible step…」）。
+// runner は、コマンドの実行と標準出力の取得を差し替えるための実行層。
+// 公開の操作の試験方針は scripts/README.md の Test Strategy を参照。
 type runner struct {
 	// run は、手順を 1 つ実行する。
 	run func(s step) error
 	// output は、コマンドの標準出力を取り出す。
 	output func(name string, args ...string) (string, error)
-	// remoteBranchExists は、origin に同名ブランチがあるかを返す。
-	remoteBranchExists func(branch string) bool
 }
 
-// main は 1:1 テスト規約の対象外で分岐を検査できないため、判断は execute に置きます
-// （run は 1 手順を実行する関数として既に在るため名前を譲る）。
 func main() {
 	log.SetFlags(0)
 
@@ -214,7 +213,7 @@ func bump(v version, kind string) (version, error) {
 func (s step) String() string { return s.name + " " + strings.Join(s.args, " ") }
 
 // syncProductionSteps は、手元の production を、取得済みの origin の先端へ合わせる手順を返します。
-// post-checkout のフックは切り替えた時点の go.mod に合わせて vendor を作るので、切り替えと同時に先端を合わせます。
+// post-checkout のフックが最新の go.mod を読むように、切り替えと同時に先端を合わせます。
 func syncProductionSteps() []step {
 	return []step{
 		{name: "git", args: []string{"switch", "-C", "production", productionTip}},
@@ -227,18 +226,17 @@ func tagStep(next, notePath string) step {
 	return step{name: "git", args: []string{"tag", "-a", next, "-F", notePath}}
 }
 
-// fetchProductionStep は、origin の production の先端を origin/production に取得する手順を返します。
-func fetchProductionStep() step {
-	// 宛先を省くと、remote.origin.fetch の設定しだいで origin/production が古いまま残る。
+// fetchTipStep は、origin の branch の先端を origin/<branch> に取得する手順を返します。
+func fetchTipStep(branch string) step {
+	// 宛先を省くと、remote.origin.fetch の設定しだいで origin/<branch> が古いまま残る。
 	return step{name: "git", args: []string{
-		"fetch", "--no-tags", "origin", "+refs/heads/production:" + productionTip,
+		"fetch", "--no-tags", "origin", "+" + headsPrefix + branch + ":" + remotePrefix + branch,
 	}}
 }
 
-func tagPushStep(next string) step {
+// pushStep は、手元の ref を origin の同じ名前へ push する手順を返します。ref は省略しない名前で渡します。
+func pushStep(ref string) step {
 	// 宛先を省くと、remote.origin.push の設定で別の名前へ公開されることがある。
-	ref := tagsPrefix + next
-
 	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", ref + ":" + ref}}
 }
 
@@ -247,14 +245,26 @@ func releaseStep(next, notePath string) step {
 	return step{name: "gh", args: []string{"release", "create", next, "--verify-tag", "--title", next, "--notes-file", notePath}}
 }
 
-// branchSteps は、base からブランチを切って push し、デフォルトブランチに設定する手順を返します。
-func branchSteps(base, branch string) []step {
-	return []step{
-		{name: "git", args: []string{"fetch", "origin", base}},
-		{name: "git", args: []string{"switch", "-c", branch, "origin/" + base}},
-		{name: "git", args: []string{"push", "origin", branch}},
-		{name: "gh", args: []string{"repo", "edit", "--default-branch", branch}},
+// createBranchStep は、取得済みの origin の base の先端から branch を切る手順を返します。
+func createBranchStep(base, branch string) step {
+	return step{name: "git", args: []string{"switch", "-c", branch, remotePrefix + base}}
+}
+
+// defaultBranchStep は、branch をデフォルトブランチに設定する手順を返します。
+func defaultBranchStep(branch string) step {
+	return step{name: "gh", args: []string{"repo", "edit", "--default-branch", branch}}
+}
+
+// findObject は、`git ls-remote` の出力から、名前の全体が ref と同じ行のオブジェクト ID を返します。無ければ空です。
+func findObject(refs, ref string) string {
+	// ls-remote の引数は ref の末尾にも一致するので、名前の全体で選ぶ。
+	for line := range strings.Lines(refs) {
+		if object, name, _ := strings.Cut(strings.TrimSpace(line), "\t"); name == ref {
+			return object
+		}
 	}
+
+	return ""
 }
 
 // notePath は、指定バージョンのリリースノートのパスを返します。
@@ -301,7 +311,7 @@ func ensureCleanWorktree(r runner) error {
 // syncProduction は、production へ切り替えて origin の最新へ合わせます。手元にだけ在るコミットを捨てることになるなら、
 // 切り替える前に失敗します。
 func syncProduction(r runner) error {
-	if err := r.run(fetchProductionStep()); err != nil {
+	if err := r.run(fetchTipStep("production")); err != nil {
 		return err
 	}
 
@@ -346,7 +356,7 @@ func ensureTag(r runner, next, notePath string) error {
 
 // publishTag は、手元の next のタグを push します。push が失敗を返しても、同じタグが origin に在れば成功とします。
 func publishTag(r runner, next string) error {
-	pushErr := r.run(tagPushStep(next))
+	pushErr := r.run(pushStep(tagsPrefix + next))
 	if pushErr == nil {
 		return nil
 	}
@@ -380,14 +390,76 @@ func tagObjects(r runner, next string) (string, string, error) {
 		return "", "", err
 	}
 
-	// ls-remote の引数は ref の末尾にも一致するので、名前の全体で選ぶ。
-	for line := range strings.Lines(refs) {
-		if object, name, _ := strings.Cut(strings.TrimSpace(line), "\t"); name == tagsPrefix+next {
-			return strings.TrimSpace(local), object, nil
-		}
+	return strings.TrimSpace(local), findObject(refs, tagsPrefix+next), nil
+}
+
+// remoteBranchCommit は、origin の branch が指すコミットを返します。origin に無ければ空です。
+func remoteBranchCommit(r runner, branch string) (string, error) {
+	refs, err := r.output("git", lsRemote, "--heads", "origin", headsPrefix+branch)
+	if err != nil {
+		return "", err
 	}
 
-	return strings.TrimSpace(local), "", nil
+	return findObject(refs, headsPrefix+branch), nil
+}
+
+// ensureBranch は、手元で branch に切り替えます。無ければ base の先端 tip から切り、在って tip と違うコミットを
+// 指していれば失敗します。
+func ensureBranch(r runner, base, branch, tip string) error {
+	local, err := r.output("git", "for-each-ref", "--format=%(objectname)", headsPrefix+branch)
+	if err != nil {
+		return err
+	}
+
+	switch strings.TrimSpace(local) {
+	case "":
+		return r.run(createBranchStep(base, branch))
+	case tip:
+		return r.run(step{name: "git", args: []string{"switch", branch}})
+	default:
+		log.Printf("🔎 手元のブランチの中身を確かめ、要らなければ、ほかのブランチへ切り替えて次のコマンドで消してから、もう一度実行してください\ngit branch -d %s", branch)
+
+		return xerrors.Wrap(errBranchElsewhere, branchLabel+branch+" 】")
+	}
+}
+
+// publishBranch は、base の最新の先端から切った branch を origin に置きます。
+// origin の branch が同じコミットを指していれば成功し、違うコミットを指していれば、branch を作らず push もせずに失敗します。
+func publishBranch(r runner, base, branch string) error {
+	remote, err := remoteBranchCommit(r, branch)
+	if err != nil {
+		return err
+	}
+
+	if err := r.run(fetchTipStep(base)); err != nil {
+		return err
+	}
+
+	head, err := r.output("git", "rev-parse", remotePrefix+base)
+	if err != nil {
+		return err
+	}
+
+	switch tip := strings.TrimSpace(head); remote {
+	case "":
+		if err := ensureCleanWorktree(r); err != nil {
+			return err
+		}
+
+		if err := ensureBranch(r, base, branch, tip); err != nil {
+			return err
+		}
+
+		return r.run(pushStep(headsPrefix + branch))
+	case tip:
+		log.Printf("⏩ ブランチ【 %s 】は origin に在るので、デフォルトブランチの切り替えから続けます", branch)
+
+		return nil
+	default:
+		log.Printf("🔎 デフォルトブランチの切り替えだけが残っているなら、次のコマンドを実行してください\n%s", defaultBranchStep(branch))
+
+		return xerrors.Wrap(errBranchExists, branchLabel+branch+" 】")
+	}
 }
 
 // parseFlags は、サブコマンドのフラグを解釈します。ヘルプ要求は失敗ではないため、通常のエラーと
@@ -489,35 +561,25 @@ func runBranch(r runner, args []string) error {
 	log.Printf("➡️ 次のリリースバージョンを作成: 【 %s 】", next)
 	log.Printf("🌱 ブランチを作成: %s → 【 %s 】", *base, branch)
 
-	if r.remoteBranchExists(branch) {
-		return xerrors.Wrap(errBranchExists, "❌ ブランチ【 "+branch+" 】")
-	}
-
-	if err := ensureCleanWorktree(r); err != nil {
+	if err := publishBranch(r, *base, branch); err != nil {
 		return err
 	}
 
-	if err := r.runAll(branchSteps(*base, branch)); err != nil {
+	setDefault := defaultBranchStep(branch)
+	if err := r.run(setDefault); err != nil {
+		log.Printf("❌ ブランチは origin に在ります。もう一度実行するか、次のコマンドを実行してください\n%s", setDefault)
+
 		return err
 	}
 
-	log.Printf("✅ デフォルトブランチを %s に切り替えて、プッシュしました。", branch)
+	log.Printf("✅ デフォルトブランチを %s に切り替えました。", branch)
 
 	return nil
 }
 
 // hostRunner は、ホストの git / gh を実際に起動する実行器を返します。
 func hostRunner() runner {
-	return runner{run: run, output: output, remoteBranchExists: remoteBranchExists}
-}
-
-// remoteBranchExists は、origin に同名ブランチが既にあるかを返します。
-func remoteBranchExists(branch string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-
-	//nolint:gosec // branch はタグ由来のバージョン文字列
-	return exec.CommandContext(ctx, "git", lsRemote, "--exit-code", "--heads", "origin", branch).Run() == nil
+	return runner{run: run, output: output}
 }
 
 func run(s step) error {
