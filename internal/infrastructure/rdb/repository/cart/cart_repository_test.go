@@ -1494,6 +1494,8 @@ func Test_repository_Delete(t *testing.T) {
 
 				require.NoError(t, repo.Delete(ctx, target.ID()))
 
+				_, err = repo.FindBySessionToken(ctx, *target.SessionToken())
+				require.ErrorIs(t, err, apperror.ErrNotFound)
 				after, err := repo.FindBySessionToken(ctx, *other.SessionToken())
 				require.NoError(t, err)
 				assert.Equal(t, before, after)

@@ -117,6 +117,34 @@ func TestNewMeasuredDB(t *testing.T) {
 			assert.Equal(t, schema+"_app", appName)
 		})
 
+		t.Run("設定したタイムゾーンは、接続の直後と database/sql のトランザクションの中で効く", func(t *testing.T) {
+			t.Parallel()
+
+			const timeZone = "Pacific/Kiritimati"
+			schema := randomSchemaName(t)
+			createSchema(t, schema)
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) { in.OS.Timezone = timeZone })
+
+			db, err := NewMeasuredDB(dbCfg, osCfg, dbConnCfg, MeasurementOptions{Schema: schema})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			var setting, source string
+			require.NoError(t, db.QueryRow(t.Context(), "SELECT setting, source FROM pg_settings WHERE name = 'TimeZone'").
+				Scan(&setting, &source))
+			assert.Equal(t, timeZone, setting)
+			assert.Equal(t, "client", source)
+
+			sqlDB, err := OpenSharedSQLDB(db)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+			tx, err := sqlDB.BeginTx(t.Context(), nil)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback()) }()
+			require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW TimeZone").Scan(&setting))
+			assert.Equal(t, timeZone, setting)
+		})
+
 		t.Run("StatementLog を渡すと実行した文の記録が接続に届く", func(t *testing.T) {
 			t.Parallel()
 

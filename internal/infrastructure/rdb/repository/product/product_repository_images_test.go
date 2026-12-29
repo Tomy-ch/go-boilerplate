@@ -333,6 +333,12 @@ func Test_repository_syncImages(t *testing.T) {
 				id := uuidtestkit.NewTestFromSalt(t, "sync_images_existing_product")
 				existing := newImage(t, "sync_existing", "products/existing.png", 1)
 				require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, []domainproduct.Image{existing})))
+				// tx の中では NOW() が変わらないので、書き込みを見分けられるように日時を過去へ動かす。
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_set_existing_image_times")).
+					Where(q.ProductImage.ProductID.Eq(id)).
+					UpdateSimple(q.ProductImage.CreatedAt.Value(testCreatedAt), q.ProductImage.UpdatedAt.Value(testCreatedAt))
+				require.NoError(t, err)
 				before := findImageRows(ctx, t, testDB, id)
 
 				require.NoError(t, repo.syncImages(ctx, newProductWithImages(t, id, []domainproduct.Image{
@@ -340,7 +346,7 @@ func Test_repository_syncImages(t *testing.T) {
 				})))
 
 				after := findImageRows(ctx, t, testDB, id)
-				require.Len(t, after, 1)
+				assert.Len(t, after, 1)
 				requireSameImageRow(t, before, after, existing.ID())
 			})
 		})

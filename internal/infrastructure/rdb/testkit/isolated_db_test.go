@@ -65,6 +65,14 @@ func execForTest(ctx context.Context, t *testing.T, q driver.DBTX, sql string) {
 	require.NoError(t, err)
 }
 
+// システムカタログには DAO が無いため、SQL で読みます。
+const (
+	serialSequenceSchemaQuery = "SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass"
+	idDefaultQuery            = `SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
+		INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = $1::regclass AND a.attname = 'id'`
+)
+
 func TestNewIsolatedSchema(t *testing.T) {
 	t.Parallel()
 
@@ -95,14 +103,15 @@ func TestNewIsolatedSchema(t *testing.T) {
 			s := NewIsolatedSchema(t, "idempotency_keys", "outbox")
 
 			db := NewTestDB(t)
-			assert.Equal(t, []string{s.name}, queryStrings(ctx, t, db,
-				"SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = pg_get_serial_sequence($1, 'id')::regclass",
-				pgx.Identifier{s.name, "outbox"}.Sanitize()))
-			assert.Equal(t, []string{"gen_random_uuid()"}, queryStrings(ctx, t, db,
-				`SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef AS d
-				INNER JOIN pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
-				WHERE d.adrelid = $1::regclass AND a.attname = 'id'`,
-				pgx.Identifier{s.name, "idempotency_keys"}.Sanitize()))
+			outbox := pgx.Identifier{s.name, "outbox"}.Sanitize()
+			assert.Equal(t, []string{s.name}, queryStrings(ctx, t, db, serialSequenceSchemaQuery, outbox))
+			assert.Equal(t, []string{"1"}, queryStrings(ctx, t, db, "INSERT INTO "+outbox+
+				" (aggregate_type, aggregate_id, event_type, payload, delivery_channel)"+
+				" VALUES ('isolated', 'isolated', 'isolated.v1', '{}', 'http') RETURNING id::text"))
+
+			want := queryStrings(ctx, t, db, idDefaultQuery, "public.idempotency_keys")
+			require.NotEmpty(t, want)
+			assert.Equal(t, want, queryStrings(ctx, t, db, idDefaultQuery, pgx.Identifier{s.name, "idempotency_keys"}.Sanitize()))
 		})
 
 		t.Run("テストが終わると、スキーマが消える", func(t *testing.T) {

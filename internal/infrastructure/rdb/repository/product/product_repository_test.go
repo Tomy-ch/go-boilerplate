@@ -2256,10 +2256,10 @@ func Test_repository_LockByID(t *testing.T) {
 	})
 }
 
-// lockedTables は、fetch が行をロックするときに現れるべき表の名前です。
+// lockedTables は、fetch が行をロックするときに現れるべき表の名前です。ownCases は、fetch だけの正常系の場面です。
 func assertBatchProductFetchContract(
 	t *testing.T, testDB driver.DatabaseDriver, txm testkit.TransactionRunner,
-	idPrefix, nameTag string, lockedTables []string, fetch batchProductFetch,
+	idPrefix, nameTag string, lockedTables []string, fetch batchProductFetch, ownCases ...func(*testing.T),
 ) {
 	t.Helper()
 
@@ -2344,6 +2344,10 @@ func assertBatchProductFetchContract(
 				assert.Equal(t, "19.995", got[0].Price().String())
 			})
 		})
+
+		for _, ownCase := range ownCases {
+			ownCase(t)
+		}
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -2387,31 +2391,28 @@ func Test_repository_LockByIDs(t *testing.T) {
 	assertBatchProductFetchContract(
 		t, testDB, testkit.NewTestTransactionRunner(t),
 		"cccccccc-0000-4000-8001-", "LOCKS", []string{"products"}, repo.LockByIDs,
+		func(t *testing.T) {
+			t.Helper()
+
+			t.Run("商品の行を、IDの昇順に並べる指定を付けてロックする", func(t *testing.T) {
+				t.Parallel()
+
+				logger, observed := logging.NewObservedTestLogger(t)
+				db := testkit.NewIsolatedSchema(t, "products", "product_statuses", "product_categories").
+					Open(t, logger, func(testkit.StatementRecord) {}, func(l *config.Loader) { l.Database.SlowQueryWarnThreshold = 0 })
+				isolated := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+
+				_, err := isolated.LockByIDs(t.Context(), []uuid.UUID{
+					uuidtestkit.NewTestFromSalt(t, "lock_by_ids_order_1"), uuidtestkit.NewTestFromSalt(t, "lock_by_ids_order_2"),
+				})
+				require.NoError(t, err)
+
+				entries := observed.FilterMessage("DB query completed").All()
+				require.Len(t, entries, 1)
+				assert.Contains(t, entries[0].ContextMap()[logging.RawQueryKey], `ORDER BY "products"."id" FOR UPDATE`)
+			})
+		},
 	)
-}
-
-func Test_repository_LockByIDs_lockOrder(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("商品の行を、IDの昇順に並べる指定を付けてロックする", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			db := testkit.NewIsolatedSchema(t, "products", "product_statuses", "product_categories").
-				Open(t, logger, func(testkit.StatementRecord) {}, func(l *config.Loader) { l.Database.SlowQueryWarnThreshold = 0 })
-			isolated := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
-
-			_, err := isolated.LockByIDs(t.Context(), []uuid.UUID{uuidtestkit.NewTestFromSalt(t, "lock_by_ids_order")})
-			require.NoError(t, err)
-
-			entries := observed.FilterMessage("DB query completed").All()
-			require.Len(t, entries, 1)
-			assert.Contains(t, entries[0].ContextMap()[logging.RawQueryKey], `ORDER BY "products"."id" FOR UPDATE`)
-		})
-	})
 }
 
 func Test_repository_UpdateStock(t *testing.T) {
