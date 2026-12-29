@@ -43,31 +43,13 @@ func httpClientModule() fx.Option {
 }
 
 // provideHTTPClientProfiles は、各 Downstream の Profile コンストラクタを httpclient_profiles
-// グループへ登録します（producer 側）。各コンストラクタへの fx.Annotate 重複を排するヘルパーです。
+// グループへ登録します（producer 側）。
 func provideHTTPClientProfiles(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"httpclient_profiles"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("httpclient_profiles", constructors...)
 }
 
 // provideRequiredDownstreams は、各 constructors が返す Downstream を required_downstreams グループへ
 // 登録します。ここへ登録された Downstream は、対応 profile が未登録のまま起動すると loud な失敗になります。
 func provideRequiredDownstreams(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"required_downstreams"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("required_downstreams", constructors...)
 }

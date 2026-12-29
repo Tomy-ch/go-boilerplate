@@ -8,7 +8,6 @@ import (
 	"go-boilerplate/internal/cli/stopgrace"
 	cliworker "go-boilerplate/internal/cli/worker"
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/di/worker/hook"
@@ -21,14 +20,7 @@ import (
 func NewWorkerCore(cfg config.Config, grace hook.StopGrace) fx.Option {
 	return fx.Options(
 		shutdowner.Module(),
-		lifecycle.Module(),
-		module.ConfigModule(cfg),
-		module.LoggingModule(),
-		module.ObservabilityModule(),
-		module.DatabaseModule(),
-		module.SystemModule(),
-		module.InfrastructureModule(),
-		module.UsecaseModule(),
+		fx.Options(commonOptions(cfg)...),
 		module.WorkerModule(grace),
 	)
 }

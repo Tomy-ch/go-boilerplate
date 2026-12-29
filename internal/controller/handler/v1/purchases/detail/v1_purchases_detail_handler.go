@@ -42,8 +42,9 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 	return &gen.AppliedCouponResponse{
 		Id: v.ID.ToPrimitive(),
 		Discount: gen.CouponDiscount{
-			Kind:  gen.CouponDiscountKind(v.DiscountKind),
-			Value: v.DiscountValue.String(),
+			Kind:      gen.CouponDiscountKind(v.DiscountKind),
+			Value:     v.DiscountValue.String(),
+			MaxAmount: v.DiscountMaxAmount,
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),

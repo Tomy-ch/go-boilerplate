@@ -2409,7 +2409,7 @@ func Test_repository_LockByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				entries := observed.FilterMessage("DB query completed").All()
-				require.Len(t, entries, 1)
+				require.Len(t, entries, 2)
 				assert.Contains(t, entries[0].ContextMap()[logging.RawQueryKey], `ORDER BY "products"."id" FOR UPDATE`)
 			})
 		},

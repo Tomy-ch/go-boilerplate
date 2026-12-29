@@ -6,7 +6,7 @@ outbox 経路の**消費側**を一通り動かして見せる実例です。ユ
 `withdrawal.Usecase.CompleteWithdrawal` の 1 回の呼び出しで行います。
 
 削除可能なサンプル一式の一部です。`make setup-remove-sample-api` はこのパッケージと、
-この worker のためだけの結線を削除し、`provideWorkers()` を再び空へ戻します。
+この worker のためだけの結線を削除し、`WorkerModule()` に worker が 1 つも登録されていない状態にします。
 
 ## なぜ配送のたびに失効させるのか
 
@@ -125,6 +125,6 @@ curl -X DELETE "http://localhost:${API_HOST_PORT:-8080}/v1/users/<userId>" \
 | `withdrawal_archive_worker.go` | `worker.Worker` — 名前 / consumer / handler / failure handler を束ねる |
 | `withdrawal_archive_handler.go` | `worker.Handler` — 選別・復元・エラー分類 |
 
-broker adapter 自体はここではなく `internal/di/module/withdrawalarchive.go` で組み立てられます。
+broker adapter 自体はここではなく `internal/di/module/withdrawalarchive.go` で組み立て、登録します。
 controller 層は infrastructure を import できないため、このパッケージはどの broker から消費して
 いるかを最後まで知りません。
