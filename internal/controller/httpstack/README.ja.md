@@ -33,7 +33,7 @@ Echo サーバ起動時に登録する **HTTP 周りの共通ミドルウェア�
 |`timeout`|`Middleware`|per-request deadline budget（deadline 伝播の入口）|
 |`observability`|`Middleware` / `StrictMiddleware`|OpenTelemetry トレーシング統合。サーバーの span（`Middleware`）と、生成された各操作の Controller の span（`StrictMiddleware`。oapi-codegen StrictMiddleware スロット）|
 |`redmetrics`|`Middleware`|HTTP RED メトリクス（request count / duration / status）。label は method / route / status_code / status_class のみ|
-|`idempotency`|`Middleware` / `StrictMiddleware`|`Idempotency-Key` によるリクエスト冪等化の入口（oapi-codegen StrictMiddleware スロット。`e.Use` 登録ではない）|
+|`idempotency`|`StrictMiddleware`|`Idempotency-Key` によるリクエスト冪等化の入口（oapi-codegen StrictMiddleware スロット。`e.Use` 登録ではない）|
 
 ### エラーハンドリング
 

@@ -507,12 +507,10 @@ func classifySQL(sql string) Command {
 		return CommandBegin
 	case strings.HasPrefix(s, "commit"), s == "end":
 		return CommandCommit
-	case strings.HasPrefix(s, "rollback to"):
+	case strings.HasPrefix(s, "rollback to"), strings.HasPrefix(s, "savepoint"), strings.HasPrefix(s, "release"):
 		return CommandSavepoint
 	case strings.HasPrefix(s, "rollback"), s == "abort":
 		return CommandRollback
-	case strings.HasPrefix(s, "savepoint"), strings.HasPrefix(s, "release"):
-		return CommandSavepoint
 	default:
 		return CommandOther
 	}

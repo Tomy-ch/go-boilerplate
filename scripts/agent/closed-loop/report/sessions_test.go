@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/scripts/agent/closed-loop/event"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +21,18 @@ func writeLog(t *testing.T, dir, name string, rows ...string) string {
 	file := filepath.Join(dir, name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
 	require.NoError(t, os.WriteFile(file, []byte(strings.Join(rows, "\n")+"\n"), 0o600))
+
+	return file
+}
+
+func writeCompressedLog(t *testing.T, dir, name string, rows ...string) string {
+	t.Helper()
+
+	w, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+
+	file := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(file, w.EncodeAll([]byte(strings.Join(rows, "\n")+"\n"), nil), 0o600))
 
 	return file
 }
@@ -81,6 +94,20 @@ func TestReadSessions(t *testing.T) {
 			assert.Nil(t, got.UncalledSkills)
 		})
 
+		t.Run("圧縮されたCodexの記録だけがあれば、その活動を数えて未使用を決めない", func(t *testing.T) {
+			t.Parallel()
+
+			claude, codex := t.TempDir(), t.TempDir()
+			writeLog(t, claude, "prompt.jsonl", claudePrompt(t, 150, "s1"))
+			writeCompressedLog(t, codex, "session.jsonl.zst", codexRow(t, 150, "event_msg", object{"type": "user_message"}))
+
+			got := ReadSessions(&claude, &codex, testPeriod, declared)
+
+			assert.Equal(t, Coverage{Status: Complete, FilesRead: 1}, got.Inputs.Codex)
+			assert.Equal(t, map[event.Client]int{event.Claude: 1, event.Codex: 1}, got.Summary.ByClient)
+			assert.Nil(t, got.UncalledSkills)
+		})
+
 		t.Run("期間に活動が無ければ、未使用を決めない", func(t *testing.T) {
 			t.Parallel()
 
@@ -108,6 +135,32 @@ func TestReadSessions(t *testing.T) {
 
 			assert.Equal(t, Coverage{Status: Partial, FilesRead: 1, FilesIncomplete: 1}, got.Inputs.Claude)
 			assert.Equal(t, event.SkillCalls{{Name: "used", Count: 1}}, got.Summary.SkillCalls)
+			assert.Nil(t, got.UncalledSkills)
+		})
+
+		t.Run("圧縮されたCodexの記録を展開できなければ、欠けに数えて未使用を決めない", func(t *testing.T) {
+			t.Parallel()
+
+			claude, codex := t.TempDir(), t.TempDir()
+			writeLog(t, claude, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
+			writeLog(t, codex, "broken.jsonl.zst", "圧縮されていない中身")
+
+			got := ReadSessions(&claude, &codex, testPeriod, declared)
+
+			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, got.Inputs.Codex)
+			assert.Nil(t, got.UncalledSkills)
+		})
+
+		t.Run("Codexの圧縮ファイルが空なら、欠けに数えて未使用を決めない", func(t *testing.T) {
+			t.Parallel()
+
+			claude, codex := t.TempDir(), t.TempDir()
+			writeLog(t, claude, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
+			require.NoError(t, os.WriteFile(filepath.Join(codex, "empty.jsonl.zst"), nil, 0o600))
+
+			got := ReadSessions(&claude, &codex, testPeriod, declared)
+
+			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, got.Inputs.Codex)
 			assert.Nil(t, got.UncalledSkills)
 		})
 
@@ -228,6 +281,29 @@ func TestCoverage_walk(t *testing.T) {
 			assert.Equal(t, []string{a, b, c}, got)
 			assert.Equal(t, Coverage{}, coverage)
 		})
+
+		t.Run("圧縮された記録は、圧縮前の記録が同じ場所に無いときだけ渡す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			both := writeLog(t, dir, "both.jsonl")
+			writeLog(t, dir, "both.jsonl-other")
+			writeLog(t, dir, "both.jsonl.zst")
+			only := writeLog(t, dir, "only.jsonl.zst")
+			writeLog(t, dir, "other.txt.zst")
+			inner := writeLog(t, dir, "z.jsonl/inner.jsonl")
+			beside := writeLog(t, dir, "z.jsonl.zst")
+
+			var (
+				coverage Coverage
+				got      []string
+			)
+
+			coverage.walk(dir, func(file string) { got = append(got, file) })
+
+			assert.Equal(t, []string{both, only, inner, beside}, got)
+			assert.Equal(t, Coverage{}, coverage)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -263,6 +339,46 @@ func TestCoverage_walk(t *testing.T) {
 	})
 }
 
+func Test_hasFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeLog(t, dir, "a.jsonl")
+	writeLog(t, dir, "b.jsonl/inner.jsonl")
+	require.NoError(t, os.Symlink("a.jsonl", filepath.Join(dir, "d.jsonl")))
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("その名前のファイルがあれば真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasFile(entries, "a.jsonl"))
+		})
+
+		t.Run("その名前がディレクトリなら偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasFile(entries, "b.jsonl"))
+		})
+
+		t.Run("その名前がリンクなら偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasFile(entries, "d.jsonl"))
+		})
+
+		t.Run("その名前が無ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasFile(entries, "c.jsonl"))
+		})
+	})
+}
+
 func Test_readLog(t *testing.T) {
 	t.Parallel()
 
@@ -273,6 +389,15 @@ func Test_readLog(t *testing.T) {
 			t.Parallel()
 
 			got, err := readLog(writeLog(t, t.TempDir(), "a.jsonl", "x"))
+
+			require.NoError(t, err)
+			assert.Equal(t, "x\n", got)
+		})
+
+		t.Run("圧縮された記録を展開して返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readLog(writeCompressedLog(t, t.TempDir(), "a.jsonl.zst", "x"))
 
 			require.NoError(t, err)
 			assert.Equal(t, "x\n", got)

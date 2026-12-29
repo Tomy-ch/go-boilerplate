@@ -32,9 +32,9 @@
 以下のコマンドでタグを発行します：
 
 ```bash
-make release-major-tag
-make release-minor-tag
-make release-patch-tag
+make tag-major
+make tag-minor
+make tag-patch
 ```
 
 タグの手動作成は禁止です。
@@ -42,19 +42,19 @@ make release-patch-tag
 ### 次リリースブランチの作成
 
 ```bash
-make release-major-branch
-make release-minor-branch
-make release-patch-branch
+make branch-major
+make branch-minor
+make branch-patch
 ```
 
 ### Hotfix手順
 
 緊急修正が必要な場合：
 
-- `production` ブランチから `make hotfix-patch-branch` で `hotfix/*` ブランチを作成
+- `production` ブランチから `make hotfix-patch` で `hotfix/*` ブランチを作成
 - `hotfix/*` ブランチで修正を適用し、`production` へ取り込む
-- 修正が取り込まれた `production` から `make release-patch-branch` で次の `release/*` ブランチを作成し、`develop` / `staging` / `production` へはその `release/*` ブランチ経由でマージ
-- `release/*` ブランチが `production` にマージされたタイミングで PATCH バージョンのタグを発行（`make release-patch-tag`）
+- 修正が取り込まれた `production` から `make branch-patch` で次の `release/*` ブランチを作成し、`develop` / `staging` / `production` へはその `release/*` ブランチ経由でマージ
+- `release/*` ブランチが `production` にマージされたタイミングで PATCH バージョンのタグを発行（`make tag-patch`）
 
 ## 破壊的変更に関するルール
 

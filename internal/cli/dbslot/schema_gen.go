@@ -75,14 +75,14 @@ func NewSchemaGen(
 
 // Lock は、name のロックを取れるまで待ちます。待つ必要があれば、先に onWait を 1 度だけ呼びます。
 // 戻り値を閉じるとロックを放します。
-func (l *SchemaGenLocks) Lock(name string, onWait func()) (*os.File, error) {
-	f, ok, err := l.TryLock(name)
+func (l *SchemaGenLocks) Lock(name string, onWait func()) (*heldLock, error) {
+	lock, ok, err := l.TryLock(name)
 	if err != nil || ok {
-		return f, err
+		return lock, err
 	}
 
 	onWait()
-	f, err = l.open(name)
+	f, err := l.open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -92,12 +92,12 @@ func (l *SchemaGenLocks) Lock(name string, onWait func()) (*os.File, error) {
 		return nil, xerrors.Wrap(err, "failed to acquire the schema-generation lock")
 	}
 
-	return f, nil
+	return &heldLock{File: f}, nil
 }
 
 // TryLock は、name のロックを待たずに取ります。ほかが持っていれば ok=false を返します。
 // 戻り値を閉じるとロックを放します。
-func (l *SchemaGenLocks) TryLock(name string) (*os.File, bool, error) {
+func (l *SchemaGenLocks) TryLock(name string) (*heldLock, bool, error) {
 	f, err := l.open(name)
 	if err != nil {
 		return nil, false, err
@@ -120,7 +120,7 @@ func (l *SchemaGenLocks) Verify(name string, fd int) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = want.Close() }()
+	defer func() { _ = (&heldLock{File: want}).Close() }()
 
 	wantInfo, err := want.Stat()
 	if err != nil {
@@ -247,58 +247,6 @@ func (g *SchemaGen) ownedDB(ctx context.Context) (string, error) {
 	}
 
 	return values.SchemaGenDB, nil
-}
-
-// dupCloseOnExec は、fd の複製を返します。複製は、このプロセスの起動するコマンドへ引き継がれません。
-func dupCloseOnExec(fd int) (int, error) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-
-	dup, err := syscall.Dup(fd)
-	if err != nil {
-		return 0, err
-	}
-	syscall.CloseOnExec(dup)
-
-	return dup, nil
-}
-
-// openLockFile は、dir の下の name のロックのファイルを、無ければ作って開きます。what は、エラーに出すロックの呼び名です。
-func openLockFile(dir, name, what string) (*os.File, error) {
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return nil, xerrors.Wrap(err, "failed to create the "+what+" dir")
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to open the "+what+" dir")
-	}
-	defer func() { _ = root.Close() }()
-
-	f, err := root.OpenFile(name+".lock", os.O_CREATE|os.O_RDWR, filePerm)
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to open the "+what)
-	}
-
-	return f, nil
-}
-
-// lockOrClose は、f の排他ロックを待たずに取ります。取れなければ f を閉じ、ほかが持っていれば ok=false を返します。
-func lockOrClose(f *os.File, what string) (*os.File, bool, error) {
-	err := tryFlock(f)
-	if err == nil {
-		return f, true, nil
-	}
-	_ = f.Close()
-	if xerrors.Is(err, syscall.EWOULDBLOCK) {
-		return nil, false, nil
-	}
-
-	return nil, false, xerrors.Wrap(err, "failed to acquire the "+what)
-}
-
-// tryFlock は、f のロックを待たずに取ります。ほかが持っていれば EWOULDBLOCK を返します。
-func tryFlock(f *os.File) error {
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
 // inheritableFD は、fd と同じロックを指し、exec の後も開いたままの記述子を返します。

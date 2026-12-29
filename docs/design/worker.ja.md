@@ -1,6 +1,6 @@
 # Worker サブシステム設計リファレンス
 
-本書は worker scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、採用判断は worker ADR（[ADR-0050](../adr/0050-broker-agnostic-worker-scaffold.ja.md) 以降）を参照。
+本書は worker scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・守りごと・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、採用判断は worker ADR（[ADR-0050](../adr/0050-broker-agnostic-worker-scaffold.ja.md) 以降）を参照。
 
 ---
 
@@ -39,7 +39,7 @@ stateDiagram-v2
     Stopped --> [*]: Run が結果を返す（nil / Fatal / unknown）
 
     note right of Running
-      poll loop が markProgress を更新（C2 readiness の基準）
+      poll loop が markProgress を更新（readiness の基準）
       未登録 name の場合は即 ErrUnknownWorker で Stopped
     end note
     note right of Draining
@@ -49,7 +49,9 @@ stateDiagram-v2
     end note
 ```
 
-### 2.2 サーキットブレーカ（`circuit.go`、B4）
+### 2.2 サーキットブレーカ（`circuit.go`）
+
+失敗が続いたときに受信を止める仕組み（[B4](#5-worker-の守りごと)）。
 
 ```mermaid
 stateDiagram-v2
@@ -78,7 +80,9 @@ stateDiagram-v2
   - エラーでサーキットが Open になった回は、この待機を飛ばして cooldown だけを待つ。
   - ctx の終了（停止または Fatal）で待機はすぐに終わる。進捗は毎周記録するため、`ProgressStaleAfter` が 1s 程度以下でない限り、この待機だけで readiness が stale になることはない。
 
-### 2.3 メッセージ処理（`run.process` / `run.handleResult`、A1/A2/A5/A6）
+### 2.3 メッセージ処理（`run.process` / `run.handleResult`）
+
+`Ack` してよい条件（[A1](#5-worker-の守りごと)）、遅延をつけた再配送（[A2](#5-worker-の守りごと)）、永久失敗と致命的な失敗（[A5](#5-worker-の守りごと)）、panic の回復（[A6](#5-worker-の守りごと)）を扱う。
 
 ```mermaid
 stateDiagram-v2
@@ -86,11 +90,11 @@ stateDiagram-v2
     Received --> Returned: Handle を始める前に engine が停止 → Nack（すぐ再配送の対象になる）
     Received --> AwaitRedelivery: 先に DrainTimeout を過ぎた、または Nack に失敗した
     Received --> Handling: concurrency セマフォ取得 → Handle
-    Handling --> Acked: 成功(nil) → Ack（A1） / circuit.onSuccess
-    Handling --> Nacked: Retryable / panic recover → NackWithBackoff（A2/A6） / circuit.onFailure
+    Handling --> Acked: 成功(nil) → Ack / circuit.onSuccess
+    Handling --> Nacked: Retryable / Handle の panic recover → NackWithBackoff / circuit.onFailure
     Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent の退避先未設定 / circuit.onSuccess
-    Handling --> AwaitRedelivery: FailureHandler 失敗 / circuit.onFailure
+    Handling --> AwaitRedelivery: FailureHandler 失敗または panic recover / circuit.onFailure
     Handling --> AwaitRedelivery: 確定の前に DrainTimeout を過ぎた（Fail が成功してから Ack するまでの間も含む）
     Handling --> EngineStop: Fatal → triggerFatal（engine 停止、当該は Ack しない）
     Acked --> [*]
@@ -137,9 +141,9 @@ flowchart TD
         DIC["module/config.go: NewWorkerConfig"]
     end
     subgraph ctrlL["internal/controller/worker  ＝ engine"]
-        ENG["runner.go/run.go: Engine, poll, dispatch, drain, Healthy"]
+        ENG["runner.go/run.go: Engine, Healthy, poll, drain<br/>process.go: dispatch, handle<br/>extend.go: visibility extension<br/>result.go: Ack / Nack / dead-letter"]
         CIR["circuit.go / classify.go / settings.go / dispatch.go / state.go / errors.go"]
-        OBS["metrics.go / telemetry.go (D2/D1/D3)"]
+        OBS["telemetry.go: trace continuation, log fields"]
     end
     subgraph seamL["internal/usecase/boundary/worker  ＝ seam"]
         PORT["consumer/handler/failure/worker/state.go + message.go (port + Message)"]
@@ -201,7 +205,7 @@ sequenceDiagram
     E->>H: Handle(ctx, m)  // span 継続
     alt 成功(nil)
         E->>C: Ack（=DeleteMessage）
-    else Retryable / panic
+    else Retryable / Handle の panic
         E->>C: NackWithBackoff（=可視性 d, 再配送）
     else Permanent で FailureHandler が設定済み
         E->>F: Fail（=DLQ SendMessage）
@@ -252,11 +256,38 @@ flowchart LR
 > ①〜⑥ すべての実例が、削除可能なサンプル群の一部として同梱されている。`internal/controller/worker/withdrawalarchive` が outbox の emit する退会イベントを消費し、オブジェクトストレージへ証跡を書き出す。`make setup-remove-sample-api` はそれを削除し、`provideWorkers()` を再び空へ戻す。
 <!-- sample-api:end -->
 
-> ブローカー adapter を配線すると、その SDK はバイナリに入る。`serve` / `worker` / `outbox-relay` は同一バイナリのため、リンクをキューを消費する役割へ絞ることはできない。したがって分離は**結合**で定義する。具体的なブローカーを名指すのは、その adapter のパッケージと、それを選ぶ配線だけである（E3、[ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。
+> ブローカー adapter を配線すると、その SDK はバイナリに入る。`serve` / `worker` / `outbox-relay` は同一バイナリのため、リンクをキューを消費する役割へ絞ることはできない。したがって分離は**結合**で定義する。具体的なブローカーを名指すのは、その adapter のパッケージと、それを選ぶ配線だけである（[E3](#5-worker-の守りごと)、具体的なブローカーの分離。[ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。
 
 ---
 
-## 5. 用語集
+## 5. Worker の守りごと
+
+engine とその境界が守ること。各番号の正本はこの表とし、コードのコメントやほかの文書は、番号で参照する。
+
+| 番号 | 守ること | 実体 |
+| --- | --- | --- |
+| **A1** | `Handle` が成功したときだけ `Ack` する。ほかに `Ack` するのは、永久失敗を退避できたとき（[A5](#5-worker-の守りごと)）だけ。 | [`result.go`](../../internal/controller/worker/result.go) |
+| **A2** | やり直せる失敗は、ランダムな遅延をブローカーに求めて再配送へ戻す。求める遅延の上限は `ReceiveCount` とともに、`NackBackoffMax` まで延びる。 | [`result.go`](../../internal/controller/worker/result.go) |
+| **A3** | メッセージを保持する間、`ExtendInterval` ごとに可視性の延長を試みる。0 以下で無効。止まる条件は [2.3](#23-メッセージ処理runprocess--runhandleresult) を参照。 | [`extend.go`](../../internal/controller/worker/extend.go) |
+| **A5** | 永久失敗は、`FailureHandler` が成功してからだけ `Ack` する。`FailureHandler` が無ければ `Ack` せず、ブローカーの redrive の設定に任せる。致命的な失敗では、`Ack` せずに engine を止める。 | [`result.go`](../../internal/controller/worker/result.go)、[`process.go`](../../internal/controller/worker/process.go) |
+| **A6** | `Handle` と `FailureHandler` の panic は回復し、engine を止めない。`Handle` の panic は、やり直せる失敗として扱う。`FailureHandler` の panic は、退避の失敗として扱い、`Ack` せずに再配送へ任せる。 | [`process.go`](../../internal/controller/worker/process.go)、[`result.go`](../../internal/controller/worker/result.go) |
+| **A7** | `ReceiveCount` が `ReceiveCountWarnThreshold` 以上なら、`Handle` の前に警告する。0 以下で無効。警告しても、メッセージの退避はしない。 | [`process.go`](../../internal/controller/worker/process.go) |
+| **B1** | 同時に動く `Handle` は、`Concurrency` 件まで。 | [`process.go`](../../internal/controller/worker/process.go) |
+| **B2** | 受信から処理の終わりまで保持するメッセージは、`MaxInFlight` 件まで。poll loop は、空きより多くを求めない。 | [`run.go`](../../internal/controller/worker/run.go) |
+| **B3** | 空でない同じ `PartitionKey` のメッセージは、受け取った順に 1 件ずつ処理する。 | [`dispatch.go`](../../internal/controller/worker/dispatch.go) |
+| **B4** | 失敗が続いたら受信を止め、試行の結果で再開を決める。失敗の閾値が 0 以下で無効。[2.2](#22-サーキットブレーカcircuitgo) を参照。 | [`circuit.go`](../../internal/controller/worker/circuit.go)、[`run.go`](../../internal/controller/worker/run.go) |
+| **C1** | 停止するとき、poll loop が終わってから、保持しているメッセージがすべて終わるか `DrainTimeout` が過ぎるまで待つ。 | [`run.go`](../../internal/controller/worker/run.go) |
+| **C2** | readiness が真になるのは、`Run` の実行中で、`Run` の開始か poll loop の最後の進みの、遅いほうからの時間が `ProgressStaleAfter` 未満のときだけ。 | [`runner.go`](../../internal/controller/worker/runner.go) |
+| **D1** | `Message.Attributes` に有効な `traceparent` があれば、その trace を継続する。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **D2** | engine が自分のメトリクスを持ち、どれもブローカーに依存しない。 | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
+| **D3** | メッセージの処理結果のログには、worker の名前・メッセージ ID・受信回数を付ける。`Ack` / `Nack` / `Fail` の呼び出し自体のエラーログには、この 3 つを付けない。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **E1** | engine は infrastructure を import しない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| **E2** | engine は、in-memory の fake だけで green になる。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| **E3** | 具体的なブローカーの知識は、その adapter のパッケージと、それを選ぶ配線だけに閉じ込める。core の `*.go` も core のドキュメントも、ブローカー adapter を名指さない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
+
+---
+
+## 6. 用語集
 
 | 用語 | 意味 |
 | --- | --- |
@@ -264,15 +295,15 @@ flowchart LR
 | **port** | seam を構成する interface：`Consumer` / `Handler` / `FailureHandler` / `Worker` / `State`。 |
 | **Message** | broker 非依存のメッセージ封筒（`ID`/`Body`/`Attributes`/`ReceiveCount`/`PartitionKey`）。 |
 | **PartitionKey** | 同一 key を直列化する正規化キー（空＝並列）。adapter が broker 値（SQS の MessageGroupId 等）を詰める。 |
-| **ReceiveCount** | 再配送回数。poison 検出（A7）に使用。 |
+| **ReceiveCount** | 再配送回数。再配送が続くメッセージの警告（[A7](#5-worker-の守りごと)）に使用。 |
 | **予約キー（`_receipt_handle`）** | broker 固有の handle/lease を `Attributes` に隔離する `_` 接頭辞のキー。engine は解釈せず素通し。 |
 | **`event_type` 属性** | adapter がイベント種別を載せる `Attributes` のキー。`Handler` が本文を復元する前に、そのメッセージが自分宛かを判断できるようにする。サンプル固有ではなく seam の恒久的な語彙 — 1 つのキューに複数種別が流れるのは pull-ack モデルの性質であって同梱例の都合ではないため、seam の他の要素と同じく `make setup-remove-sample-api` の後も残る。 |
 | **engine** | 選択された worker を pull-ack で実行する driving adapter（`controller/worker.Engine`）。 |
 | **poll loop** | `Receive` を回す単一 goroutine。circuit と prefetch の二段ゲートを持つ。 |
 | **dispatch** | 受信メッセージを処理単位へ振り分ける。空 key＝並列、非空＝per-key 直列。 |
-| **in-flight / prefetch（`MaxInFlight`）** | 受信済み・未確定（Ack/Nack 前）の上限。捌ける以上に Receive しない（B2）。 |
-| **concurrency（`Concurrency`）** | 同時に `Handle` を実行する上限（B1）。 |
-| **circuit breaker** | 下流失敗継続時に intake を止める 3 状態機械（Closed/Open/HalfOpen、B4）。 |
+| **in-flight / prefetch（`MaxInFlight`）** | 受信済み・未確定（Ack/Nack 前）の上限。捌ける以上に Receive しない（[B2](#5-worker-の守りごと)、in-flight の上限）。 |
+| **concurrency（`Concurrency`）** | 同時に `Handle` を実行する上限（[B1](#5-worker-の守りごと)）。 |
+| **circuit breaker** | 下流失敗継続時に intake を止める 3 状態機械（Closed/Open/HalfOpen、[B4](#5-worker-の守りごと)）。 |
 | **cooldown** | Open でいる時間。`pkg/backoff` の指数バックオフで trip ごとに伸長。 |
 | **Ack / Nack / Extend** | 確定削除 / 再配送へ戻す / lease（可視性）延長。Consumer port のメソッド。 |
 | **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
@@ -282,5 +313,4 @@ flowchart LR
 | **readiness / liveness / health listener** | `/readyz`（`Healthy()`＝進捗が `ProgressStaleAfter` 内）/ `/healthz` を出す plain net/http。アドレスは engine の開始より先に確保し、確保できなければ worker は起動に失敗して、受信を始めない。 |
 | **Settings** | engine-core の挙動設定（engine-local struct）。`config.WorkerConfig` から DI でマッピング。 |
 | **WorkerConfig** | engine-core 設定（broker 非依存、`WORKER_*`・`default` タグ付き）。broker 固有は adapter `Config`。 |
-| **traceparent / 継続** | W3C trace context。`Message.Attributes` から `Extract` して span を継続（D1）。 |
-| **E1/E2/E3** | engine が infra を import しない / fake のみで engine green / 具体的なブローカーの知識が、その adapter のパッケージとそれを選ぶ配線だけに閉じている（core の `*.go` も core のドキュメントも broker adapter を名指さない。[ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。 |
+| **traceparent / 継続** | W3C trace context。`Message.Attributes` から `Extract` して span を継続（[D1](#5-worker-の守りごと)、trace の継続）。 |

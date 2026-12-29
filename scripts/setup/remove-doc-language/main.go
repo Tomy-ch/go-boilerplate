@@ -25,7 +25,7 @@ import (
 	"go-boilerplate/scripts/setup/lib/workflowdecl"
 )
 
-const filePerm = 0o644
+const filePerm = 0o600
 
 type folder struct {
 	root   string

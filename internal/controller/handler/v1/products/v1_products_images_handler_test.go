@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/gen"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
@@ -33,16 +33,6 @@ func newImageMultipartReader(t *testing.T, fieldName string, data []byte) *multi
 	return multipart.NewReader(&buf, w.Boundary())
 }
 
-// authnContext は、認証済みスロットを仕込んだ context を返します。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	a, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *a))
-	return ctx
-}
-
 func Test_server_PostProductsImages(t *testing.T) {
 	t.Parallel()
 
@@ -61,7 +51,7 @@ func Test_server_PostProductsImages(t *testing.T) {
 					return productuc.ProductImageView{Path: "products/abc.png"}, nil
 				})
 
-			resp, err := s.PostProductsImages(authnContext(t), gen.PostProductsImagesRequestObject{
+			resp, err := s.PostProductsImages(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), gen.PostProductsImagesRequestObject{
 				Body: newImageMultipartReader(t, formFieldImage, pngBytes),
 			})
 			require.NoError(t, err)
@@ -90,7 +80,7 @@ func Test_server_PostProductsImages(t *testing.T) {
 			t.Parallel()
 			s, _ := newServer(t)
 
-			resp, err := s.PostProductsImages(authnContext(t), gen.PostProductsImagesRequestObject{
+			resp, err := s.PostProductsImages(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), gen.PostProductsImagesRequestObject{
 				Body: newImageMultipartReader(t, "other", pngBytes),
 			})
 			assert.Nil(t, resp)
@@ -105,7 +95,7 @@ func Test_server_PostProductsImages(t *testing.T) {
 				UploadProductImage(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductImageView{}, apperror.ErrUnsupportedMediaType)
 
-			resp, err := s.PostProductsImages(authnContext(t), gen.PostProductsImagesRequestObject{
+			resp, err := s.PostProductsImages(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), gen.PostProductsImagesRequestObject{
 				Body: newImageMultipartReader(t, formFieldImage, pngBytes),
 			})
 			assert.Nil(t, resp)

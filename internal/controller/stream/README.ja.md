@@ -153,7 +153,7 @@ client へ書き出す 1 件ごとに short span を開き、親はこの接続�
   対して panic し、それ以外のあらゆる失敗を握り潰すので、Echo 経由では `commit` がエラーを返すことはなく、本物の
   `ResponseWriter` は必ず flush できる。この振る舞いは `Stream` 越しに到達して確かめるのではなく、1 段下の
   `sseWriter.commit` を素の flush できない writer に対して当てて固定している。
-- `sse_test.go`・`registry_test.go`・`connection_test.go` は確定後の半分を覆う。これらを形づくる規則が 2 つある。
+- `sse_test.go`・`registry_test.go`・`connection_test.go`・`fetcher_test.go`・`pump_test.go`・`control_test.go` は確定後の半分を覆う。これらを形づくる規則が 2 つある。
   **どのテストも実時間を待たない**: heartbeat も寿命も catch-up もすべて `clock.Sleeper` を通し、テストは「どの tick を
   解放するか」をテスト側が指名するまでブロックする Sleeper を渡す。時間を測るのではなくスケジュールの判断を検証する
   ため。`context` で区切る待ち（初回 replay の枠）と catch-up の遅れの計測は、時計が仮想の `testing/synctest` の中で
@@ -165,6 +165,6 @@ client へ書き出す 1 件ごとに short span を開き、親はこの接続�
   テスト専用で、出荷する SDK ではない — であり、client 側の契約を固定するのはこれ: control event は `Last-Event-ID` を
   動かさないこと、`STOP` / `REAUTHENTICATE` / `RESYNC` では server の EOF より先に client 側が閉じること。
 - 受け入れ基準 9 は意図的に 2 つに分けている。飽和した接続が**閉じる**ことはバッファを決定的に満たせる
-  `connection_test.go` で、**event が失われない**ことは再接続して最初の接続が読めなかった分を受け取る
+  `fetcher_test.go` で、**event が失われない**ことは再接続して最初の接続が読めなかった分を受け取る
   `internal/integration` で固定する。loopback 越しに実ソケットのバッファを満たそうとすると、前者がタイミング頼みの
   テストになるため。

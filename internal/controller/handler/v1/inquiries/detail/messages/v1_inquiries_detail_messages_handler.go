@@ -71,17 +71,16 @@ func (s *server) PostInquiriesDetailMessages(
 	if err != nil {
 		return nil, err
 	}
-	operatorID, err := authn.UserID()
-	if err != nil {
-		return nil, err
+	// 未解決の主体へ保存済みの応答を再生しないよう、冪等処理の前に断ります。
+	if _, uerr := authn.UserID(); uerr != nil {
+		return nil, uerr
 	}
 
 	result, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated,
 		func(ctx context.Context) (inquiryuc.MessageView, error) {
 			return s.uc.Reply(ctx, &authn, inquiryuc.ReplyParams{
-				InquiryID:  uuid.FromPrimitive(request.InquiryId),
-				OperatorID: operatorID,
-				Body:       request.Body.Body,
+				InquiryID: uuid.FromPrimitive(request.InquiryId),
+				Body:      request.Body.Body,
 			})
 		})
 	if err != nil {

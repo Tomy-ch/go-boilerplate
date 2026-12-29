@@ -42,7 +42,7 @@ someone. It cannot conclude "no procedure exists", and teaching it to would make
 indistinguishable from an answer.
 
 This skill is **goal-driven**: you know what you want to achieve and not how it is done here. That
-question has no index. There are 44 skills, 52 `.mk` files, a hook config, a workflow directory, and
+question has no index. There are the skills, the `.mk` files, a hook config, a workflow directory, and
 `docs/maintenance/` — and nothing enumerates "the sanctioned way to do X" across them. `tool-map`
 inventories skills, `make help` lists targets, and neither answers a goal.
 

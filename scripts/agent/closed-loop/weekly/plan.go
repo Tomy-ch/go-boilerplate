@@ -100,7 +100,9 @@ func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, err
 		p.Sources = append(p.Sources, &planSource{Issue: number, Marker: marker.String(), Stage: stagePending})
 	}
 
-	return p, p.validate()
+	err := p.validate()
+
+	return p, err
 }
 
 // loadPlan は、repository の保存した計画を読みます。計画が無ければ nil, nil を返し、別のリポジトリの計画は拒みます。

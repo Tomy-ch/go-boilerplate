@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -189,47 +188,6 @@ func Test_verify(t *testing.T) {
 			require.NoError(t, f.Close())
 
 			require.ErrorIs(t, verify(f, file), os.ErrClosed)
-		})
-	})
-}
-
-func Test_expand(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("上限ちょうどの大きさまで展開する", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := expand(strings.NewReader(compressed(t, "12345")), 5)
-
-			require.NoError(t, err)
-			assert.Equal(t, "12345", got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("上限を超えれば、途中までの中身を返さずに失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := expand(strings.NewReader(compressed(t, "123456")), 5)
-
-			require.ErrorIs(t, err, errTooLarge)
-			assert.Empty(t, got)
-		})
-
-		t.Run("末尾が欠けていれば、途中までの中身を返さずに失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			whole := compressed(t, strings.Repeat("記録", 100))
-
-			got, err := expand(strings.NewReader(whole[:len(whole)-4]), expandedLimit)
-
-			require.Error(t, err)
-			assert.Empty(t, got)
 		})
 	})
 }

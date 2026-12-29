@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -17,7 +18,6 @@ import (
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -25,19 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // detailViewFixture は、購入詳細ビューを生成するテストヘルパーです。
 func detailViewFixture(t *testing.T) purchaseuc.PurchaseGetDetailView {
@@ -102,9 +89,12 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: purchaseCode,
-			})
+			resp, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: purchaseCode,
+				},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetPurchasesDetail200JSONResponse)
@@ -143,9 +133,12 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 				Return(purchaseuc.PurchaseGetDetailView{}, apperror.ErrNotFound)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user_err")
-			_, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: "hd-code-err",
-			})
+			_, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: "hd-code-err",
+				},
+			)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
@@ -161,9 +154,12 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user_overflow")
-			_, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: "hd-code-overflow",
-			})
+			_, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: "hd-code-overflow",
+				},
+			)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
 	})

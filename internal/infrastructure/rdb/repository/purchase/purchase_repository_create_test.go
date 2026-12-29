@@ -80,7 +80,11 @@ func newPurchaseToCreate(t *testing.T, code string, productID uuid.UUID, stock i
 		code,
 		mustParse(t, seedUserID),
 		[]domainpurchase.DetailInput{{ID: detailID, ProductID: productID, Quantity: 2}},
-		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, price, stock, false)},
+		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{
+			Price:     price,
+			Quantity:  stock,
+			Published: true,
+		})},
 	)
 	require.NoError(t, err)
 
@@ -108,7 +112,11 @@ func newPurchaseWithManyDetails(ctx context.Context, t *testing.T, db driver.Dat
 		price, err := money.NewPrice(decimaltestkit.MustParse(t, fmt.Sprintf("%d.25", i+1)))
 		require.NoError(t, err)
 		inputs[i] = domainpurchase.DetailInput{ID: detailID, ProductID: productID, Quantity: i%9 + 1}
-		locked[i] = domainpurchase.NewLockedProduct(productID, price, 9, false)
+		locked[i] = domainpurchase.NewLockedProduct(productID, domainpurchase.LockedProductAttributes{
+			Price:     price,
+			Quantity:  9,
+			Published: true,
+		})
 	}
 	q := query.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "purchase_test.insert_products")).
@@ -217,7 +225,7 @@ func Test_repository_Create(t *testing.T) {
 			})
 		})
 
-		t.Run("明細の途中で失敗すると購入も先の明細も残らない", func(t *testing.T) {
+		t.Run("明細の登録に失敗すると購入もほかの明細も残らない", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
@@ -228,12 +236,12 @@ func Test_repository_Create(t *testing.T) {
 			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
 
 			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
-				entity := newPurchaseWithManyDetails(ctx, t, observed, 1001)
+				entity := newPurchaseWithManyDetails(ctx, t, observed, 2)
 				purchaseID = entity.ID()
-				// 明細の 2 つ目の INSERT だけを、外部キー違反で失敗させる。
+				// 2 件目の明細だけを、外部キー違反にする。
 				q := query.Use(driver.Gorm(ctx, observed))
 				_, derr := q.Product.WithContext(driver.WithQueryName(ctx, "purchase_test.delete_product")).
-					Where(q.Product.ID.Eq(entity.Details()[1000].ProductID())).Delete()
+					Where(q.Product.ID.Eq(entity.Details()[1].ProductID())).Delete()
 				require.NoError(t, derr)
 				queries = nil
 
@@ -246,7 +254,6 @@ func Test_repository_Create(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Equal(t, []testkit.ObservedQuery{
 				{Name: "purchase.create", Status: "success"},
-				{Name: "purchase.create_details", Status: "success"},
 				{Name: "purchase.create_details", Status: "error", ErrorClass: "constraint"},
 			}, queries)
 			q := query.Use(driver.Gorm(t.Context(), testDB))
@@ -336,7 +343,7 @@ func Test_repository_insertDetails(t *testing.T) {
 			})
 		})
 
-		t.Run("明細を1000件ごとに1つの文で登録し、明細が無ければ文を送らない", func(t *testing.T) {
+		t.Run("上限の50件の明細を1つの文で登録し、明細が無ければ文を送らない", func(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
@@ -347,7 +354,7 @@ func Test_repository_insertDetails(t *testing.T) {
 			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
 
 			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
-				entity := newPurchaseWithManyDetails(ctx, t, observed, 2001)
+				entity := newPurchaseWithManyDetails(ctx, t, observed, 50)
 				insertPurchaseOnly(ctx, t, observed, entity)
 				queries = nil
 				counter.Reset()
@@ -356,15 +363,11 @@ func Test_repository_insertDetails(t *testing.T) {
 				assert.Empty(t, queries)
 				require.NoError(t, observedRepo.insertDetails(ctx, entity))
 
-				assert.Equal(t, []testkit.ObservedQuery{
-					{Name: "purchase.create_details", Status: "success"},
-					{Name: "purchase.create_details", Status: "success"},
-					{Name: "purchase.create_details", Status: "success"},
-				}, queries)
-				assert.Equal(t, []int{5000, 5000, 5}, counter.Snapshot().Binds)
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.create_details", Status: "success"}}, queries)
+				assert.Equal(t, []int{250}, counter.Snapshot().Binds)
 				got, err := observedRepo.findDetails(ctx, entity.ID())
 				require.NoError(t, err)
-				require.Len(t, got, 2001)
+				require.Len(t, got, 50)
 				for i, want := range entity.Details() {
 					assert.Equal(t, want.ID(), got[i].ID())
 					assert.Equal(t, want.ProductID(), got[i].ProductID())

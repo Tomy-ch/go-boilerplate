@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
 
 	"github.com/stretchr/testify/assert"
@@ -177,62 +178,55 @@ func Test_readLock(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("コメント行と空行は読み飛ばして repo@tag→SHA を読み込む", func(t *testing.T) {
+		t.Run("repo@tag→SHA を読み込む", func(t *testing.T) {
 			t.Parallel()
-			body := "# comment\n" +
-				"\n" +
-				"\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"\"actions/setup-go@v6\" = \"" + shaSetupGo + "\"\n"
 
-			lock, err := readLock(writeLockFile(t, body))
+			lock, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+shaCheckout+"\"\n"))
 
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{
-				"actions/checkout@v7.0.0": shaCheckout,
-				"actions/setup-go@v6":     shaSetupGo,
-			}, lock)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
+		})
+
+		t.Run("値の後ろの余計な文字は無視する", func(t *testing.T) {
+			t.Parallel()
+
+			lock, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+shaCheckout+"\" 余分\n"))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ファイルが存在しなければエラーを返す", func(t *testing.T) {
+		t.Run("sha256 の digest は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := readLock(filepath.Join(t.TempDir(), "absent.toml"))
-			require.Error(t, err)
+
+			_, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \"sha256:"+strings.Repeat("a", 64)+"\"\n"))
+
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 
-		t.Run("代入として解釈できない行があれば行番号付きでエラーを返す", func(t *testing.T) {
+		t.Run("桁の足りない SHA は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			body := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"invalid line\n"
 
-			_, err := readLock(writeLockFile(t, body))
+			_, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+strings.Repeat("a", 39)+"\"\n"))
 
-			require.ErrorIs(t, err, errLockInvalidLine)
-			require.ErrorContains(t, err, "2 行目")
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 
-		t.Run("先頭行がいきなり不正でも行番号を 1 と報告する", func(t *testing.T) {
+		t.Run("キーが重複していれば、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readLock(writeLockFile(t, "invalid line\n"))
+			line := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n"
 
-			require.ErrorIs(t, err, errLockInvalidLine)
-			require.ErrorContains(t, err, "1 行目")
-		})
+			_, err := readLock(writeLockFile(t, line+line))
 
-		t.Run("キーが重複していれば後勝ちにせずエラーを返す", func(t *testing.T) {
-			t.Parallel()
-			body := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"\"actions/checkout@v7.0.0\" = \"" + shaSetupGo + "\"\n"
-
-			_, err := readLock(writeLockFile(t, body))
-
-			require.ErrorIs(t, err, errLockDuplicateKey)
-			require.ErrorContains(t, err, "2 行目")
-			require.ErrorContains(t, err, "actions/checkout@v7.0.0")
+			require.ErrorIs(t, err, pinlock.ErrDuplicateKey)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 	})
 }
@@ -400,35 +394,6 @@ func Test_selectSHA(t *testing.T) {
 			out := headSHA + "\trefs/heads/main\n"
 			_, err := selectSHA(out, tag)
 			require.ErrorIs(t, err, errRefNotFound)
-		})
-	})
-}
-
-func Test_isIgnorableLockErr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil は無視可能", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isIgnorableLockErr(nil))
-		})
-
-		t.Run("ファイル不在は無視可能", func(t *testing.T) {
-			t.Parallel()
-			_, err := os.Open(filepath.Join(t.TempDir(), "absent.toml"))
-			require.Error(t, err)
-			assert.True(t, isIgnorableLockErr(err))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("不在以外のエラーは無視不可（fail-close）", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isIgnorableLockErr(errAge))
 		})
 	})
 }

@@ -43,8 +43,9 @@ properties:
   issues:
     type: array
     description: |
-      この明細の再評価結果。空配列なら現時点で購入可能です。
-      subtotalAmount の合算対象になるのは、この配列が空の明細だけです。
+      この明細の再評価結果。空配列なら問題は見つかっていません。
+      priceIncreased と priceDecreased は価格が変わったことの知らせで、購入を妨げません。
+      この 2 つ以外が 1 つでも立った明細は、今は購入できず、subtotalAmount にも入りません。
     items:
       $ref: './CartItemIssue.yaml'
   availableQuantity:

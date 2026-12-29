@@ -7,12 +7,12 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/users/me/roles/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	roleuc "go-boilerplate/internal/usecase/user/role"
 	mock_roleuc "go-boilerplate/internal/usecase/user/role/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -20,19 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // rolesViewFixture は、ロール一覧ビューを生成するテストヘルパーです。
 func rolesViewFixture() roleuc.RolesView {
@@ -81,7 +68,7 @@ func Test_server_GetUsersMeRoles(t *testing.T) {
 					return rolesViewFixture(), nil
 				})
 
-			resp, err := s.GetUsersMeRoles(authnContext(t, userID), gen.GetUsersMeRolesRequestObject{})
+			resp, err := s.GetUsersMeRoles(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.GetUsersMeRolesRequestObject{})
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetUsersMeRoles200JSONResponse)
@@ -118,7 +105,7 @@ func Test_server_GetUsersMeRoles(t *testing.T) {
 			uc.EXPECT().GetMyRoles(gomock.Any(), gomock.Any()).
 				Return(roleuc.RolesView{}, apperror.ErrInternal)
 
-			_, err := s.GetUsersMeRoles(authnContext(t, uuidtestkit.NewTestFromSalt(t, "hr_user_err")),
+			_, err := s.GetUsersMeRoles(testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hr_user_err")),
 				gen.GetUsersMeRolesRequestObject{})
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})

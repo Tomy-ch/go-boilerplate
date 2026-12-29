@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -34,6 +35,17 @@ func newSubtotalItem(t *testing.T, salt string, productID uuid.UUID, quantity in
 		ProductID: productID,
 		Quantity:  quantity,
 		AddedAt:   time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+	})
+}
+
+func newSeenSubtotalItem(t *testing.T, salt string, productID uuid.UUID, quantity int, seen money.Price) CartItem {
+	t.Helper()
+
+	return NewCartItem(uuidtestkit.NewTestFromSalt(t, salt), CartItemAttributes{
+		ProductID:     productID,
+		Quantity:      quantity,
+		AddedAt:       time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+		LastSeenPrice: &seen,
 	})
 }
 
@@ -81,7 +93,61 @@ func TestCart_Subtotal(t *testing.T) {
 			assert.Equal(t, int64(1), actual)
 		})
 
-		t.Run("issue が立った明細は合算に入らない", func(t *testing.T) {
+		t.Run("価格が変わっただけの明細は現在の価格で合算に入る", func(t *testing.T) {
+			t.Parallel()
+
+			seen := newEvalPrice(t, "10.00")
+			c := newSubtotalCart(t,
+				newSeenSubtotalItem(t, "sub_up", productA, 2, seen),
+				newSeenSubtotalItem(t, "sub_down", productB, 1, seen),
+			)
+
+			actual, err := c.Subtotal(map[uuid.UUID]ProductSnapshot{
+				productA: *newEvalSnapshot(t, "12.00", 5, true),
+				productB: *newEvalSnapshot(t, "9.00", 5, true),
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(3300), actual)
+		})
+
+		t.Run("値上がりと在庫不足が同時に立った明細は合算に入らない", func(t *testing.T) {
+			t.Parallel()
+
+			seen := newEvalPrice(t, "10.00")
+			c := newSubtotalCart(t,
+				newSeenSubtotalItem(t, "sub_up_only", productA, 1, seen),
+				newSeenSubtotalItem(t, "sub_up_short", productB, 3, seen),
+			)
+
+			actual, err := c.Subtotal(map[uuid.UUID]ProductSnapshot{
+				productA: *newEvalSnapshot(t, "12.00", 5, true),
+				productB: *newEvalSnapshot(t, "12.00", 1, true),
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(1200), actual)
+		})
+
+		t.Run("価格が変わった明細でも、非公開の商品は在庫が有っても合算に入らない", func(t *testing.T) {
+			t.Parallel()
+
+			seen := newEvalPrice(t, "10.00")
+			c := newSubtotalCart(t,
+				newSeenSubtotalItem(t, "sub_up_published", productA, 1, seen),
+				newSeenSubtotalItem(t, "sub_up_unpublished", productB, 1, seen),
+			)
+
+			actual, err := c.Subtotal(map[uuid.UUID]ProductSnapshot{
+				productA: *newEvalSnapshot(t, "12.00", 5, true),
+				productB: *newEvalSnapshot(t, "12.00", 5, false),
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(1200), actual)
+		})
+
+		t.Run("購入を妨げる issue が立った明細は合算に入らない", func(t *testing.T) {
 			t.Parallel()
 
 			c := newSubtotalCart(t,

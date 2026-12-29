@@ -620,7 +620,10 @@ Controller テストでは次を扱いません。
 
 |関数|説明|
 |---|---|
-|`MakeAvailableAuthn`|テスト用コンテキストに認証情報（subject）を設定|
+|`MakeAvailableAuthn`|テスト用コンテキストに認証情報を設定。内部 UserID は subject から決まる|
+|`MakeResolvedAuthn`|内部 UserID を明示して認証情報を設定|
+
+選び方は [testauth](testkit/testauth/README.ja.md) を参照してください。
 
 ### testecho
 

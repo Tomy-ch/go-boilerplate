@@ -15,6 +15,7 @@ import (
 	authzbd "go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/internal/usecase/tools/search"
+	"go-boilerplate/internal/usecase/user/prefectures"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -115,10 +116,8 @@ func (u *usecase) ListUsersByKeywordWithTotal(
 	return &UserSearchListView{Items: items, Total: total}, nil
 }
 
-// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します。
-// 所有者を持たないリソース（ownerID = nil）として問い合わせるため所有者フォールバックが成立せず、
-// admin ロールを持つ主体だけが許可されます。
-// authn が nil の場合は、認可判定以前に呼出元を特定できないため apperror.ErrUnauthenticated を返します。
+// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します（admin のみ許可）。
+// authn が nil の場合は apperror.ErrUnauthenticated を返します。
 func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Authn) error {
 	if authn == nil {
 		return apperror.ErrUnauthenticated
@@ -129,26 +128,7 @@ func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Aut
 // toSearchResults は、ユーザーエンティティ列を UserSearchResult の DTO 列へ変換します。
 // いずれかのユーザーが参照する都道府県を解決できない場合は参照整合性破れ（errOrphanPrefecture）を返します。
 func (u *usecase) toSearchResults(ctx context.Context, us user.Users) (UserSearchResults, error) {
-	_, prefectureMap, err := observability.RunWithSpan(
-		ctx, u.tracer, "usecase", "user", "prefectureMap", func(ctx context.Context) (map[uuid.UUID]*prefecture.Prefecture, error) {
-			pids := make([]uuid.UUID, len(us))
-			for i, ue := range us {
-				pids[i] = ue.PrefectureID()
-			}
-
-			ps, pftErr := u.pftRepo.FindByIDs(ctx, pids)
-			if pftErr != nil {
-				return nil, pftErr
-			}
-
-			prefectureMap := make(map[uuid.UUID]*prefecture.Prefecture, len(ps))
-			for _, p := range ps {
-				prefectureMap[p.ID()] = p
-			}
-
-			return prefectureMap, nil
-		},
-	)
+	prefectureMap, err := prefectures.MapByUsers(ctx, u.tracer, u.pftRepo, us)
 	if err != nil {
 		return nil, err
 	}

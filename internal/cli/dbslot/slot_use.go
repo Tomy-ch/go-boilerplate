@@ -48,7 +48,7 @@ func NewSlotUse(resolver *Resolver, locks *SlotUseLocks) *SlotUse {
 
 // TryExclusive は、slot を取るか手放すためのロックを取ります。ほかが持っていれば ok=false を返します。
 // 戻り値を閉じるとロックを放します。
-func (l *SlotUseLocks) TryExclusive(slot int) (*os.File, bool, error) {
+func (l *SlotUseLocks) TryExclusive(slot int) (*heldLock, bool, error) {
 	f, err := l.open(slot)
 	if err != nil {
 		return nil, false, err
@@ -116,7 +116,7 @@ func (u *SlotUse) SwitchSlot(ctx context.Context, switchSlot func(context.Contex
 // requireHeld は、ロックの付いた held が、いま使うスロットのロックのファイルを指すことと、check の所有を確かめます。
 func (u *SlotUse) requireHeld(ctx context.Context, held *os.File, check OwnerCheck) error {
 	// 番号は所有より先に読む。held がその番号のロックなら、所有を確かめる間に番号は替わらない。
-	slot, leased, err := u.resolver.heldSlot()
+	slot, leased, err := u.resolver.ownedSlot()
 	if err != nil {
 		return err
 	}

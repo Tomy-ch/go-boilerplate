@@ -19,6 +19,7 @@ import (
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -46,14 +47,24 @@ func lockedProducts(t *testing.T, id uuid.UUID, quantity int) domainproduct.Prod
 	category, err := domainproduct.NewCategoryRef(uuidtestkit.NewTestFromSalt(t, "locked_category"), "電子機器")
 	require.NoError(t, err)
 	p, err := domainproduct.New(id, domainproduct.Attributes{
-		Name:     "ロック対象商品",
-		Price:    mustPrice(t, "800"),
-		Quantity: quantity,
-		Status:   status,
-		Category: category,
+		Name:        "ロック対象商品",
+		Price:       mustPrice(t, "800"),
+		Quantity:    quantity,
+		Status:      status,
+		Category:    category,
+		PublishedAt: ptr.To(testCreatedAt.Add(time.Minute)),
 	}, testCreatedAt)
 	require.NoError(t, err)
 	return domainproduct.Products{p}
+}
+
+// unpublish は、商品 p を、ほかの属性を変えずに非公開へ戻すテストヘルパーです。
+func unpublish(t *testing.T, p *domainproduct.Product) {
+	t.Helper()
+	require.NoError(t, p.Update(domainproduct.Attributes{
+		Name: p.Name(), Price: p.Price(), Quantity: p.Quantity(), Status: p.Status(), Category: p.Category(),
+	}))
+	require.False(t, p.IsPublished())
 }
 
 func TestNew(t *testing.T) {

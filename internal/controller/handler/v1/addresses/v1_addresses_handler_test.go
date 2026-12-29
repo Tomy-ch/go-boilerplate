@@ -50,7 +50,6 @@ func Test_server_GetAddresses(t *testing.T) {
 			t.Parallel()
 
 			s, mockUC := newServer(t)
-			// ハイフンが除去された 7 桁が usecase へ渡ることを検証する。
 			mockUC.EXPECT().
 				LookupByPostalCode(gomock.Any(), "1000001").
 				Return(&addressuc.Result{Candidates: []*addressuc.CandidateView{}, IsFallback: false}, nil)
@@ -165,32 +164,6 @@ func Test_toAddressCandidates(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, toAddressCandidates([]*addressuc.CandidateView{}))
-		})
-	})
-}
-
-func Test_toNullableUUID(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("非nilのIDをプリミティブ型へ変換する", func(t *testing.T) {
-			t.Parallel()
-
-			id, err := uuid.New()
-			require.NoError(t, err)
-
-			actual := toNullableUUID(id.ToPtr())
-
-			require.NotNil(t, actual)
-			assert.Equal(t, id.ToPrimitive(), *actual)
-		})
-
-		t.Run("nilならnilを返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toNullableUUID(nil))
 		})
 	})
 }

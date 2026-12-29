@@ -929,21 +929,14 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("ログの文は決まった項目だけになり、再送出する値は変わらない", func(t *testing.T) {
+		t.Run("panic の値がエラーなら、ログの文は値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
 			t.Parallel()
+			requirePanicTypeLogged(t, newDetailedPgError(), "panic: *pgconn.PgError")
+		})
 
-			r := newRelayedTx(t)
-			r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
-			value := newDetailedPgError()
-
-			assert.PanicsWithValue(t, value, func() {
-				_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
-			})
-
-			failed := r.logged()
-			require.Len(t, failed, 1)
-			requireFixedText(t, failed[0], "panic")
-			r.requireConnReturned(t)
+		t.Run("panic の値が文字列なら、ログの文は値の型だけになり、再送出する値は変わらない", func(t *testing.T) {
+			t.Parallel()
+			requirePanicTypeLogged(t, "valuemark", "panic: string")
 		})
 
 		t.Run("終わった tx の ctx からは SQL を送らない", func(t *testing.T) {
@@ -1094,6 +1087,23 @@ func requireFixedText(t *testing.T, fields map[string]any, key string) {
 
 	require.Zero(t, strings.Count(fmt.Sprintf("%+v", fields), "valuemark"), "説明の文がログに出た")
 	require.Equal(t, "ERROR (SQLSTATE 23505)", fields[key])
+}
+
+func requirePanicTypeLogged(t *testing.T, value any, text string) {
+	t.Helper()
+
+	r := newRelayedTx(t)
+	r.relay.Expect(pgrelay.CommandRollback, &pgrelay.Directive{Action: pgrelay.ActionDrop})
+
+	assert.PanicsWithValue(t, value, func() {
+		_ = r.m.doOnce(context.Background(), func(context.Context) error { panic(value) })
+	})
+
+	failed := r.logged()
+	require.Len(t, failed, 1)
+	assert.NotContains(t, fmt.Sprintf("%+v", failed[0]), "valuemark")
+	assert.Equal(t, text, failed[0][logging.PanicKey])
+	r.requireConnReturned(t)
 }
 
 func Test_txManager_commit(t *testing.T) {
@@ -1353,45 +1363,6 @@ func Test_txManager_rollback(t *testing.T) {
 			ctxMap := entries[0].ContextMap()
 			assert.Contains(t, ctxMap, string(logging.ErrorKey))
 			assert.Equal(t, "commit", ctxMap["phase"])
-		})
-	})
-}
-
-func Test_panicField(t *testing.T) {
-	t.Parallel()
-
-	logged := func(t *testing.T, p any) map[string]any {
-		t.Helper()
-
-		logger, observed := logging.NewObservedTestLogger(t)
-		logger.Error(context.Background(), "panicked", panicField(p))
-		require.Len(t, observed.All(), 1)
-		return observed.All()[0].ContextMap()
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("エラーの文は、決まった項目だけになる", func(t *testing.T) {
-			t.Parallel()
-			requireFixedText(t, logged(t, newDetailedPgError()), "panic")
-		})
-
-		t.Run("実行時エラーの文は変えない", func(t *testing.T) {
-			t.Parallel()
-
-			var p any
-			func(divisor int) {
-				defer func() { p = recover() }()
-				_ = 1 / divisor
-			}(0)
-
-			assert.Equal(t, "runtime error: integer divide by zero", logged(t, p)["panic"])
-		})
-
-		t.Run("エラーでない値は変えない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "boom", logged(t, "boom")["panic"])
 		})
 	})
 }

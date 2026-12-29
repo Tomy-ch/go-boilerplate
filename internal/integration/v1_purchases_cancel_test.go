@@ -1,3 +1,4 @@
+//nolint:dupl // 支払い/キャンセルの HTTP 統合テストは状態遷移が対称で構造の重複は不可避
 package integration
 
 import (
@@ -23,7 +24,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-//nolint:dupl // 支払い/キャンセルの HTTP 統合テストは状態遷移が対称で構造の重複は不可避
 func TestV1PurchasesCancel_Integration(t *testing.T) {
 	t.Parallel()
 
@@ -146,6 +146,24 @@ func TestV1PurchasesCancel_Integration(t *testing.T) {
 
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
 			uc.EXPECT().CancelPurchase(gomock.Any(), gomock.Any()).Return(purchaseuc.CancelPurchaseView{}, domainpurchase.ErrCancelNotAllowed)
+
+			purchasescancel.BindHandler(e, tf, uc)
+
+			headers := availablePurchaseUser(t, e)
+			actual := StartServer(t, e).DoJSON(http.MethodPatch, purchasePath, nil, headers)
+			AssertErrorResponse(t, actual, http.StatusConflict)
+		})
+
+		t.Run("在庫を戻せない場合に409を返す", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			ctrl := gomock.NewController(t)
+			tf := observability.NewNoopTracerFactory(t)
+
+			uc := mock_purchaseuc.NewMockUsecase(ctrl)
+			uc.EXPECT().CancelPurchase(gomock.Any(), gomock.Any()).Return(purchaseuc.CancelPurchaseView{}, purchaseuc.ErrStockNotRestorable)
 
 			purchasescancel.BindHandler(e, tf, uc)
 

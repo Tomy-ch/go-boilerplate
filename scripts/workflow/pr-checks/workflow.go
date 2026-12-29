@@ -208,8 +208,9 @@ func (w workflow) cancelsStaleRuns() bool {
 }
 
 func (w workflow) rewrite(check *prCheck, trigger span) workflow {
-	w.lines = slices.Concat(w.lines[:trigger.start], check.render(), w.lines[trigger.end:])
-	return w.titled()
+	rewritten := w
+	rewritten.lines = slices.Concat(w.lines[:trigger.start], check.render(), w.lines[trigger.end:])
+	return rewritten.titled()
 }
 
 func (w workflow) titled() workflow {

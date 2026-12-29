@@ -259,11 +259,9 @@ severity マッピング:
 
 ## Chainability
 
-本スキルの呼び手は `impl-review`。 同スキルの Step 5 が、自分で監査せずテスト観点をここへ委譲する — 同スキルの `test-gap` lens が「`/test-review` に委ねる」と言っているのはこのこと。 委譲が走っている間 `impl-review` は `test-gap` を停止するので、 本スキルが既に Lens 4 と Lens 5 の間で適用している「所管は1つ」の原則がスキル境界を跨いで伸びる — Lens 5 が「テストが1つも無いシンボル」、 Lens 4 が分岐 × 意味を所管し、 どちらにも3人目の報告者はいない。
+呼び出し側は、ユーザーがテストレビューの実施を選んだ後に本スキルを起動できる。本スキルがテスト品質を担当し、実装レビューは独立して起動する。
 
-本スキルが他スキルを *chain in* する経路は依然として持たない — user がレポートを読んで `scaffold-test`（再生成）or 手編集を判断する。 `impl-review` へ呼び返すこともしない（レビューフローの入口は常に呼び手側）。
-
-呼び手は以下を渡す:
+呼び出し側は次の情報を渡す。
 
 - `scope` — 解決済みファイルリスト（First Step の `ask the user explicitly` をスキップ）。
 - `base_ref` — branch-vs-base モード時の base ref。
@@ -289,7 +287,7 @@ payload 下で standalone と挙動が変わるのは次の2点だけ:
 - ✅ 最終レポートは日本語、 lens 別グルーピング、 severity tag。
 - ✅ `pkg/` は意図的に「Test Strategy 節なし」層として扱い、 documentation gap として警告しない。
 - ✅ criticality (1-10) は Lens 4 軸A（追加検討）と Lens 5（補完推奨・シンボル未カバー）の finding に付す本番影響のソート鍵で、レンズ由来 severity（修正必須 / 補完推奨 / 再考 / 追加検討）を置換しない。構造準拠（修正必須）には付けない。
-- ✅ コード起点は 2 レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが 1 つも無いシンボル」は Lens 5 が所管し、Lens 1 逆方向 / Lens 4 とは二重報告しない。`impl-review` から chain されている間は同スキルの `test-gap` lens が停止しているため、所管はスキル境界を跨いでも 1 つのまま。
+- ✅ コード起点は 2 レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが 1 つも無いシンボル」は Lens 5 が所管し、Lens 1 逆方向 / Lens 4 とは二重報告しない。
 - ✅ payload 受領時は First Step の質問を出さず、ペアテスト不在の production ファイルもスコープに残し（Lens 5 の対象）、レポートは呼び手が埋め込む前提で自分の severity 語彙のまま返す。
 
 ## チェックリスト

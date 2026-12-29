@@ -67,15 +67,22 @@ func run(args []string, out io.Writer) error {
 
 // parseArgs は、引数から版と繰り上げの単位を取り出します。両方に誤りがあれば、版の不足を先に報告します。
 func parseArgs(args []string) (string, string, error) {
-	if len(args) == 0 || args[0] == "" {
-		return "", "", errVersionRequired
+	var raw, bump string
+	if len(args) > 0 {
+		raw = args[0]
+	}
+	if len(args) > 1 {
+		bump = args[1]
 	}
 
-	if len(args) == 1 || !isBumpType(args[1]) {
+	if raw == "" {
+		return "", "", errVersionRequired
+	}
+	if !isBumpType(bump) {
 		return "", "", errBumpType
 	}
 
-	return args[0], args[1], nil
+	return raw, bump, nil
 }
 
 // isBumpType は、value が繰り上げの単位かを返します。

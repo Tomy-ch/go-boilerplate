@@ -2,6 +2,7 @@ package purchase
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -173,6 +174,34 @@ func Test_usecase_restoreStock(t *testing.T) {
 			require.NoError(t, newUC(t, productRepo).restoreStock(context.Background(), details))
 			assert.Equal(t, 13, products[0].Quantity())
 		})
+
+		t.Run("購入の後に非公開になった商品へも在庫を戻す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			products := lockedProducts(t, productID, 10)
+			unpublish(t, products[0])
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(products, nil)
+			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Cond(func(p *domainproduct.Product) bool {
+				return p.ID() == productID && p.Quantity() == 13
+			})).Return(2, nil)
+
+			require.NoError(t, newUC(t, productRepo).restoreStock(context.Background(), details))
+		})
+
+		t.Run("戻した結果がちょうど在庫の上限になる場合は成功する", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			products := lockedProducts(t, productID, math.MaxInt32-3)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(products, nil)
+			productRepo.EXPECT().UpdateStock(gomock.Any(), products[0]).Return(2, nil)
+
+			require.NoError(t, newUC(t, productRepo).restoreStock(context.Background(), details))
+			assert.Equal(t, math.MaxInt32, products[0].Quantity())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -188,6 +217,35 @@ func Test_usecase_restoreStock(t *testing.T) {
 			err := newUC(t, productRepo).restoreStock(context.Background(), details)
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("戻すと在庫の上限を超える場合、入力の不正ではなく状態の衝突として返し永続化しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			products := lockedProducts(t, productID, math.MaxInt32-2)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(products, nil)
+
+			err := newUC(t, productRepo).restoreStock(context.Background(), details)
+
+			require.ErrorIs(t, err, ErrStockNotRestorable)
+			require.ErrorIs(t, err, apperror.ErrConflict)
+			require.NotErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("在庫の永続化が失敗した場合、そのエラーを読み替えずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productID, 10), nil)
+			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(0, apperror.ErrUnavailable)
+
+			err := newUC(t, productRepo).restoreStock(context.Background(), details)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, ErrStockNotRestorable)
 		})
 	})
 }

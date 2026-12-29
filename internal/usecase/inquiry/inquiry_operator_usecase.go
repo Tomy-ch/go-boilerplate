@@ -115,7 +115,11 @@ func (u *usecase) Reply(
 		return MessageView{}, err
 	}
 
-	author, err := inquiry.NewAuthor(inquiry.AuthorKindOperator, params.OperatorID)
+	operatorID, err := authn.UserID()
+	if err != nil {
+		return MessageView{}, err
+	}
+	author, err := inquiry.NewAuthor(inquiry.AuthorKindOperator, operatorID)
 	if err != nil {
 		return MessageView{}, err
 	}

@@ -27,6 +27,14 @@ func newTestAuthn(t *testing.T) *authbd.Authn {
 	return authn
 }
 
+// newResolvedAuthn は、内部ユーザー ID を解決済みの認証結果を組み立てます。
+func newResolvedAuthn(t *testing.T, userID uuid.UUID) *authbd.Authn {
+	t.Helper()
+	authn, err := newTestAuthn(t).WithUserID(userID)
+	require.NoError(t, err)
+	return authn
+}
+
 func Test_usecase_IssueStreamTicket(t *testing.T) {
 	t.Parallel()
 
@@ -117,8 +125,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			userID := uuidtestkit.NewTestFromSalt(t, "operator")
-			authn, err := newTestAuthn(t).WithUserID(userID)
-			require.NoError(t, err)
+			authn := newResolvedAuthn(t, userID)
 
 			var captured ucrealtime.IssueTicketInput
 			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, gomock.Any()).Return(nil)

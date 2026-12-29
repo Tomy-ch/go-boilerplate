@@ -138,7 +138,8 @@ func TestRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)
 			want := payload{V: "created"}
-			wantJSON, _ := json.Marshal(want)
+			wantJSON, err := json.Marshal(want)
+			require.NoError(t, err)
 
 			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
 			store.EXPECT().Complete(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -161,7 +162,8 @@ func TestRun(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)
-			stored, _ := json.Marshal(payload{V: "replayed"})
+			stored, err := json.Marshal(payload{V: "replayed"})
+			require.NoError(t, err)
 			fp := []byte("fingerprint")
 
 			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(false, nil)
@@ -225,7 +227,8 @@ func TestRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)
 			metrics := mock_idempotencyuc.NewMockMetrics(ctrl)
-			stored, _ := json.Marshal(payload{V: "replayed"})
+			stored, err := json.Marshal(payload{V: "replayed"})
+			require.NoError(t, err)
 			fp := []byte("fp")
 
 			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(false, nil)

@@ -96,7 +96,7 @@ HTTP ステータス列は [`internal/apperror/README.ja.md`](../../../apperror/
 |`ACCESS_DENIED`|この操作を行う権限がありません。|
 |`NOT_FOUND`|お探しの情報が見つかりませんでした。|
 |`METHOD_NOT_ALLOWED`|許可されていないリクエスト方法です。|
-|`RESOURCE_CONFLICT`|既に同じ情報が登録されています。|
+|`RESOURCE_CONFLICT`|現在の状態では、この操作を完了できません。最新の状態を確認してください。|
 |`PAYLOAD_TOO_LARGE`|ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。|
 |`UNSUPPORTED_MEDIA_TYPE`|サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。|
 |`VALIDATION_FAILED`|入力内容の検証に失敗しました。修正して再度お試しください。|

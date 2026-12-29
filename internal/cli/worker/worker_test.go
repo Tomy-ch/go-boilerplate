@@ -328,7 +328,7 @@ func TestRunWorkerWith(t *testing.T) {
 			start := func(context.Context, string) <-chan error { return done }
 			grace := stopgrace.New(testGrace)
 			want := grace.Begin()
-			stop := func(ctx context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
+			stop := func(ctx context.Context) error {
 				deadline, _ := ctx.Deadline()
 				assert.Equal(t, want, deadline)
 				stopped.Store(true)

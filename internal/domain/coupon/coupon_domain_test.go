@@ -789,6 +789,23 @@ func TestCoupon_Redeem(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrAlreadyUsed)
 		})
+
+		t.Run("使用済みかつ利用開始日時より前の場合は使用済みを先に返し使用日時を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			from := testIssuedAt.Add(24 * time.Hour)
+			usedAt := from.Add(time.Hour)
+			attrs := validCouponArgs(t)
+			attrs.UsableFrom = &from
+			c, err := Reconstruct(newTestUUID(t), attrs, &usedAt)
+			require.NoError(t, err)
+
+			err = c.Redeem(from.Add(-time.Nanosecond))
+
+			require.ErrorIs(t, err, ErrAlreadyUsed)
+			require.NotNil(t, c.UsedAt())
+			assert.Equal(t, usedAt, *c.UsedAt())
+		})
 	})
 }
 
@@ -1144,6 +1161,106 @@ func Test_validateConditions(t *testing.T) {
 			attrs.UsableFrom = &from
 
 			require.ErrorIs(t, validateConditions(attrs), ErrInvalidUsableFrom)
+		})
+	})
+}
+
+func TestCoupon_IsRedeemable(t *testing.T) {
+	t.Parallel()
+
+	from := testIssuedAt.Add(24 * time.Hour)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("未使用で利用開始日時を持たず有効期限内なら使用日時を変えずtrueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestCoupon(t)
+
+			assert.True(t, c.IsRedeemable(testIssuedAt))
+			assert.Nil(t, c.UsedAt())
+		})
+
+		t.Run("利用開始日時より前の場合はfalseを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, newConditionedCoupon(t, nil, &from).IsRedeemable(from.Add(-time.Nanosecond)))
+		})
+
+		t.Run("利用開始日時ちょうどの場合はtrueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, newConditionedCoupon(t, nil, &from).IsRedeemable(from))
+		})
+
+		t.Run("最低購入金額を持つ場合も有効期限の直前ならtrueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			minPurchase := int64(5000)
+
+			assert.True(t, newConditionedCoupon(t, &minPurchase, nil).IsRedeemable(testExpiresAt.Add(-time.Nanosecond)))
+		})
+
+		t.Run("有効期限ちょうどの場合はfalseを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, newTestCoupon(t).IsRedeemable(testExpiresAt))
+		})
+
+		t.Run("使用済みの場合は有効期限内でもfalseを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newConditionedCoupon(t, nil, &from)
+			require.NoError(t, c.Redeem(from))
+
+			assert.False(t, c.IsRedeemable(from.Add(time.Minute)))
+		})
+	})
+}
+
+func TestCoupon_checkRedeemable(t *testing.T) {
+	t.Parallel()
+
+	from := testIssuedAt.Add(24 * time.Hour)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("未使用で利用開始日時ちょうどならエラーにせず使用日時を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newConditionedCoupon(t, nil, &from)
+
+			require.NoError(t, c.checkRedeemable(from))
+			assert.Nil(t, c.UsedAt())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("使用済みの場合はErrAlreadyUsedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newConditionedCoupon(t, nil, &from)
+			require.NoError(t, c.Redeem(from))
+
+			require.ErrorIs(t, c.checkRedeemable(from.Add(time.Minute)), ErrAlreadyUsed)
+		})
+
+		t.Run("有効期限ちょうどの場合はErrExpiredを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newTestCoupon(t).checkRedeemable(testExpiresAt), ErrExpired)
+		})
+
+		t.Run("利用開始日時より前の場合はErrNotYetUsableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newConditionedCoupon(t, nil, &from)
+
+			require.ErrorIs(t, c.checkRedeemable(from.Add(-time.Nanosecond)), ErrNotYetUsable)
 		})
 	})
 }

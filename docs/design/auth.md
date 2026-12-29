@@ -43,9 +43,10 @@ Two consequences worth stating:
 - **The handler cannot use `RequireUserID`** — there is no internal user yet. It reads `Issuer()` and
   `Subject()` from `Authn` and hands them to the usecase, which mints the internal ID itself.
 - **Re-registration is refused by the database, not by a pre-check.** The usecase writes the user and
-  the identity link in one transaction, so a second attempt by the same subject violates the
-  `(issuer, subject)` unique constraint and rolls the whole registration back. A read-then-write guard
-  would be both redundant and racy.
+  the identity link in one transaction, so a second registration that reaches the usecase
+  for the same subject violates a unique constraint (`email` or `(issuer, subject)`) and rolls the whole
+  registration back. A retry replayed under the same `Idempotency-Key` returns the stored result and
+  never gets that far. A read-then-write guard would be both redundant and racy.
 
 `POST /v1/users` is the sole use of `BearerAuthRegistration`. The read-only
 `GET /v1/users/me/registration-status` declares `BearerAuthRegistrationStatus`. It verifies the same JWT
@@ -81,10 +82,18 @@ Federation continues through the existing browser redirect and callback.
 The stand-alone contract uses a configured authenticator app code as its representative challenge.
 The BFF starts a fresh attempt after an expired continuation or an upstream failure with an unknown
 outcome. After a 429, it waits before starting a fresh attempt. Late responses affect only the
-attempt to which they belong. Case A01 is immediate completion, A02 completion after a challenge,
-A03 an initial or repeated challenge, A04 malformed input, A05 caller or user rejection, A06 an invalid
-or consumed continuation, A07 throttling, A08 a provider outage or missing configuration, A09 an
-unsupported provider result, and A10 an internal failure.
+attempt to which they belong. The cases are:
+
+- immediate completion
+- completion after a challenge
+- an initial or repeated challenge
+- malformed input
+- caller or user rejection
+- an invalid or consumed continuation
+- throttling
+- a provider outage or missing configuration
+- an unsupported provider result
+- an internal failure
 
 The opt-in local adapter is wired only for an API built and run as local in development mode.
 The dedicated HTTPS listener serves the two sign-in operations. The HTTP listener denies BFF
@@ -315,7 +324,7 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 
 ## 5. What an integrator implements
 
-1. **Point the RS at an IdP via config.** `AUTH_ISSUER` (must equal the token's `iss`), `AUTH_AUDIENCE`, and `ENDPOINT_JWKS` (the IdP's `jwks_uri` — optional; leave it empty to derive `jwks_uri` from the issuer via OIDC discovery, see the note below). Locally, `env/.env` sets `ENDPOINT_JWKS` explicitly at the container-internal host per split-horizon. Optional knobs: `AUTH_ALLOWED_ALGORITHMS` (default `RS256`), `AUTH_CLOCK_SKEW` (`60s`), `AUTH_JWKS_CACHE_TTL` (`1h`).
+1. **Point the RS at an IdP via config.** `AUTH_ISSUER` (must equal the token's `iss`), `AUTH_AUDIENCE`, and `ENDPOINT_JWKS` (the IdP's `jwks_uri` — the variable must be defined, but its value may be empty; leave it empty to derive `jwks_uri` from the issuer via OIDC discovery, see the note below). Locally, `env/.env` sets `ENDPOINT_JWKS` explicitly at the container-internal host per split-horizon. Optional knobs: `AUTH_ALLOWED_ALGORITHMS` (default `RS256`), `AUTH_CLOCK_SKEW` (`60s`), `AUTH_JWKS_CACHE_TTL` (`1h`).
 2. **Swap the mock for a real IdP** by changing only those env values — the JWKS + claim contract is what the RS depends on, so no Go change is required. Keep `iss` host-resolvable and `ENDPOINT_JWKS` reachable from the API container.
 3. **Add IdP dialects** when your IdP deviates from the standard core — Cognito `token_use` / `aud`→`client_id`, Azure `scp` / `roles`, EC keys, opaque tokens — at the extension points listed in the [jwt README](../../internal/infrastructure/auth/jwt/README.md).
 4. **Identity resolution** maps `(issuer, subject)` to an internal user; provide an `IdentityResolver` implementation for your user store. Without one the DI wires the passthrough default, which leaves the internal UserID unresolved — so no unknown or deactivated subject is rejected here.

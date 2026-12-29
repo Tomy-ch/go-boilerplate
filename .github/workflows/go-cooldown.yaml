@@ -23,11 +23,13 @@ on:
     paths:
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/lib/cooldown/**'
       - 'scripts/toolchain/go-cooldown/**'
       - '.github/go-cooldown-bypass.toml'
       - '.github/workflows/go-cooldown.yaml'
   schedule:
-    - cron: '15 2 * * 1'
+    # Daily, because this run also leaves the setup-go cache entry. README.md, Cache safety.
+    - cron: '15 2 * * *'
   workflow_dispatch:
 
 permissions:

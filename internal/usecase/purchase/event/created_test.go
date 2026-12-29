@@ -70,7 +70,11 @@ func TestBuildCreated(t *testing.T) {
 				"bp-code",
 				uuidtestkit.NewTestFromSalt(t, "bp_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bp_d"), ProductID: productA, Quantity: 2}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 
@@ -119,7 +123,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpc-code",
 				uuidtestkit.NewTestFromSalt(t, "bpc_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpc_d"), ProductID: productA, Quantity: 2}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 			couponID := uuidtestkit.NewTestFromSalt(t, "bpc_coupon")
@@ -164,7 +172,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpn-code",
 				uuidtestkit.NewTestFromSalt(t, "bpn_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpn_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 
@@ -195,7 +207,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpz-code",
 				uuidtestkit.NewTestFromSalt(t, "bpz_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpz_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20, false)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 			require.True(t, entity.OrderedAt().IsZero())

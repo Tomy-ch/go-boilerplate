@@ -9,7 +9,9 @@ Implements the `worker.Consumer` and `worker.FailureHandler` ports (consuming si
 This is a **reference implementation** that demonstrates the seam works with a second
 implementation (besides the in-memory fake) — proving the abstraction is not fake-shaped.
 
-## Wiring and dependency isolation (E3)
+## Wiring and dependency isolation
+
+This is how the package keeps knowledge of a concrete broker confined (worker invariant [E3](../../../../docs/design/worker.md#5-worker-invariants)).
 
 Wiring this package links `aws-sdk-go-v2/service/sqs` into the binary. Because `serve` /
 `worker` / `outbox-relay` are subcommands of a **single** binary, linkage cannot be scoped to
@@ -101,7 +103,7 @@ message id into metric labels.
 The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` handler here, which
 `SendMessage`s to a DLQ). Alternatively, rely on the SQS **redrive policy**
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
-the app only monitor `ReceiveCount` (see worker invariant A7). Redrive policy is infrastructure
+the app only monitor `ReceiveCount` and warn at or above the threshold (worker invariant [A7](../../../../docs/design/worker.md#5-worker-invariants)). Redrive policy is infrastructure
 configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
 Configure one even when `NewDeadLetter` is wired: the body, the forwarded attributes and the added
 `failure_reason` count toward the message size limit together. When they exceed it, the DLQ refuses the

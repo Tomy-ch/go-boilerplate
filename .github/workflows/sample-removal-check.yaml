@@ -146,7 +146,8 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          # Why a manual run goes without it: README.md, Cache safety.
+          cache: ${{ github.event_name == 'pull_request' }}
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -308,3 +309,21 @@ jobs:
             fi
           done
           echo "verification tool self-destruct: OK"
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
+          fi

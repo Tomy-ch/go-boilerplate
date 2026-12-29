@@ -3,14 +3,22 @@ get:
   tags:
     - ready
   summary: サーバー全体のレディネスチェック
-  description: サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+  description: |
+    サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+    データベースの応答を確認できないときは、200 ではなくエラーを返します。
+
+    ロードバランサーの振り分けと再起動の判断には、DB を見ない /health か /healthz を使います。/ready は、起動やデプロイの確認と監視に使います。DB は全台で共有するため、振り分けに使うと DB の切り替え中に全台が外れることがあります。
   security: []
   responses:
     '200':
-      description: サーバーはリクエストを受け付ける準備ができています。
+      description: データベースが応答しています。任意の依存が落ちていても 200 を返し、`status` が `degraded` になります。
       content:
         application/json:
           schema:
             $ref: '../components/responses/health-check/ReadyResponse.yaml'
     '405':
       $ref: '../components/schemas/errors/MethodNotAllowed405.yaml'
+    '500':
+      $ref: '../components/schemas/errors/InternalServerError500.yaml'
+    '503':
+      $ref: '../components/schemas/errors/ServiceUnavailable503.yaml'

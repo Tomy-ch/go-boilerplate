@@ -314,6 +314,7 @@
       "paths": [
         "go.mod",
         "go.sum",
+        "scripts/lib/cooldown/**",
         "scripts/toolchain/go-cooldown/**",
         ".github/go-cooldown-bypass.toml",
         ".github/workflows/go-cooldown.yaml"
@@ -549,6 +550,13 @@
         "docker-compose*.yaml",
         "docker/images-pin.toml",
         "scripts/toolchain/pin-images/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/pinlock/**",
+        "scripts/lib/pinselection/**",
+        "scripts/lib/yamlblock/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
         ".makefiles/docker/pin.mk",
         ".github/workflows/pin-images-check.yaml"
       ]
@@ -624,6 +632,7 @@
         "scripts/**/*.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",
+        ".makefiles/README*.md",
         ".codex/scripts/gh-pr-merge.sh",
         ".codex/scripts/make-ai.sh",
         ".agents/closed-loop/marks.sh",
@@ -731,6 +740,7 @@
         "mise.tool.toml",
         "python/*.in",
         "python/*.txt",
+        "scripts/lib/cooldown/**",
         "scripts/toolchain/tool-cooldown/**",
         ".github/tool-cooldown-bypass.toml",
         ".github/workflows/tool-cooldown.yaml"
@@ -831,6 +841,8 @@
         "scripts/workflow/egress/**",
         "scripts/toolchain/pin-actions/**",
         "scripts/lib/ghfiles/**",
+        "scripts/lib/pinlock/**",
+        "scripts/lib/pinselection/**",
         "scripts/lib/workflow/**",
         "scripts/lib/yamlblock/**",
         "go.mod",

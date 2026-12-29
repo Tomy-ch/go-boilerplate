@@ -32,8 +32,8 @@ concurrency:
 jobs:
   go-lint:
     runs-on: ubuntu-latest
-    # The only cutoff for this job: golangci-lint itself runs with its timeout disabled.
-    # Measured setup ~2-4m + lint ~2.5m, so 30m leaves room for the repository to grow.
+    # The only cutoff for this job: golangci-lint itself runs with its timeout disabled. The value:
+    # README.md § Job Cut-off.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -154,9 +154,10 @@ jobs:
           EXIT_CODE: ${{ steps.golangci.outputs.exit_code }}
         run: |
           code="${EXIT_CODE-}"
-          # Empty means the run never reached its own exit: the job was cut off.
+          # Empty means the run never reached its own exit: the job was cut off, or a step before
+          # it failed outright.
           if [ -z "$code" ]; then
-            echo "golangci-lint did not finish; the job was cut off (see timeout-minutes)"
+            echo "golangci-lint produced no exit code: the job was cut off (see timeout-minutes) or an earlier step failed; see the steps above"
             exit 1
           fi
           if [ "$code" != "0" ]; then

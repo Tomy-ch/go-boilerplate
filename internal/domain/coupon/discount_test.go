@@ -137,10 +137,41 @@ func TestNewFlatDiscount(t *testing.T) {
 			assert.Equal(t, DiscountKindFlat, actual.Kind())
 			assert.True(t, amount.Equal(actual.Value()))
 		})
+
+		t.Run("下限のちょうど0.01の場合、生成する", func(t *testing.T) {
+			t.Parallel()
+
+			amount := newTestDecimal(t, "0.01")
+
+			actual, err := NewFlatDiscount(amount)
+
+			require.NoError(t, err)
+			assert.True(t, amount.Equal(actual.Value()))
+		})
+
+		t.Run("0.01以上でセント未満の桁を持つ場合、桁を落とさず生成する", func(t *testing.T) {
+			t.Parallel()
+
+			amount := newTestDecimal(t, "0.019")
+
+			actual, err := NewFlatDiscount(amount)
+
+			require.NoError(t, err)
+			assert.True(t, amount.Equal(actual.Value()))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("0より大きく0.01未満の場合、ErrInvalidDiscountValueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := NewFlatDiscount(newTestDecimal(t, "0.009"))
+
+			require.ErrorIs(t, err, ErrInvalidDiscountValue)
+			assert.True(t, actual.IsZero())
+		})
 
 		t.Run("0の場合、ErrInvalidDiscountValueを返す", func(t *testing.T) {
 			t.Parallel()

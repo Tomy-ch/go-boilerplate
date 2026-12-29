@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -18,7 +19,6 @@ import (
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -29,19 +29,6 @@ import (
 
 // testSessionToken は、ヘッダで受け取るゲストセッショントークンのサンプル値。
 const testSessionToken = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE"
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func TestBindHandler(t *testing.T) {
 	t.Parallel()
@@ -79,7 +66,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 					return cartuc.CartView{Items: []cartuc.CartItemView{}, SubtotalAmount: 1200}, nil
 				})
 
-			resp, err := s.GetCartsMe(authnContext(t, userID), gen.GetCartsMeRequestObject{})
+			resp, err := s.GetCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.GetCartsMeRequestObject{})
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetCartsMe200JSONResponse)
@@ -125,7 +112,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 					return cartuc.CartView{Items: []cartuc.CartItemView{}}, nil
 				})
 
-			_, err := s.GetCartsMe(authnContext(t, userID), gen.GetCartsMeRequestObject{
+			_, err := s.GetCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.GetCartsMeRequestObject{
 				Params: gen.GetCartsMeParams{XCartSession: ptr.To(testSessionToken)},
 			})
 			require.NoError(t, err)
@@ -221,7 +208,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 					return nil
 				})
 
-			resp, err := s.DeleteCartsMe(authnContext(t, userID), gen.DeleteCartsMeRequestObject{})
+			resp, err := s.DeleteCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.DeleteCartsMeRequestObject{})
 			require.NoError(t, err)
 
 			assert.IsType(t, gen.DeleteCartsMe204Response{}, resp)
@@ -299,7 +286,7 @@ func Test_toSubject(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "sub_user")
 
-			actual, err := toSubject(authnContext(t, userID), nil)
+			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), nil)
 			require.NoError(t, err)
 
 			require.NotNil(t, actual.UserID)

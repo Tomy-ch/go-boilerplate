@@ -13,13 +13,13 @@ import (
 )
 
 // useSlot は、make のターゲットと同じ共有のロックを slot に付けます。戻り値を閉じると外れます。
-func useSlot(t *testing.T, locks *SlotUseLocks, slot int) *os.File {
+func useSlot(t *testing.T, locks *SlotUseLocks, slot int) *heldLock {
 	t.Helper()
 
 	f := openSlot(t, locks, slot)
 	require.NoError(t, syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB))
 
-	return f
+	return &heldLock{File: f}
 }
 
 // openSlot は、slot のロックのファイルを、ロックを付けずに開きます。

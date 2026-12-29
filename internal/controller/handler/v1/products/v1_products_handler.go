@@ -55,8 +55,8 @@ func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequest
 	}
 
 	list, err := s.uc.ListProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.ListProductsParams{
-		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
-		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryID:         ptr.Map(request.Params.CategoryId, conv.UUID),
+		StatusID:           ptr.Map(request.Params.StatusId, conv.UUID),
 		CategoryCodes:      categoryCodes,
 		StatusCodes:        statusCodes,
 		Keyword:            request.Params.Keyword,

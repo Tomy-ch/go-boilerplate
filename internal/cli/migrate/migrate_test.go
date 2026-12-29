@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"math"
+	"os"
 	"testing"
 
 	mock_migrate "go-boilerplate/internal/cli/migrate/mock"
@@ -76,18 +77,6 @@ func TestMigrateUpRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("段数指定Upで無変更ならErrNoChangeを握りつぶし成功扱いとする", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Steps(1).Return(migrate.ErrNoChange)
-
-			err := MigrateUpRun(1, "", logging.NewTestLogger(t), factoryReturning(m))
-			require.NoError(t, err)
-		})
-
 		t.Run("Upが成功しCloseが失敗したらその失敗をErrorログに1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -156,6 +145,18 @@ func TestMigrateUpRun(t *testing.T) {
 
 			err := MigrateUpRun(3, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
+		})
+
+		t.Run("段数指定Upで1段も進めなければErrNotExistを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Close().Return(nil, nil)
+			m.EXPECT().Steps(1).Return(os.ErrNotExist)
+
+			err := MigrateUpRun(1, "", logging.NewTestLogger(t), factoryReturning(m))
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
 		t.Run("Upが失敗しCloseも失敗した場合はUpのエラーを返す", func(t *testing.T) {
@@ -237,18 +238,6 @@ func TestMigrateDownRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("段数指定Downで無変更ならErrNoChangeを握りつぶし成功扱いとする", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Close().Return(nil, nil)
-			m.EXPECT().Steps(-1).Return(migrate.ErrNoChange)
-
-			err := MigrateDownRun(1, "", logging.NewTestLogger(t), factoryReturning(m))
-			require.NoError(t, err)
-		})
-
 		t.Run("段数指定Downが成功しCloseが失敗したらその失敗をErrorログに1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -318,6 +307,18 @@ func TestMigrateDownRun(t *testing.T) {
 
 			err := MigrateDownRun(3, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
+		})
+
+		t.Run("段数指定Downで1段も戻せなければErrNotExistを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Close().Return(nil, nil)
+			m.EXPECT().Steps(-1).Return(os.ErrNotExist)
+
+			err := MigrateDownRun(1, "", logging.NewTestLogger(t), factoryReturning(m))
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
 		t.Run("全件Downが失敗しCloseも失敗した場合はDownのエラーを返す", func(t *testing.T) {
@@ -408,16 +409,6 @@ func Test_executeMigrateUp(t *testing.T) {
 
 			require.NoError(t, executeMigrateUp(m, 2))
 		})
-
-		t.Run("段数指定Upで無変更ならErrNoChangeを握りつぶし成功扱いとする", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Steps(1).Return(migrate.ErrNoChange)
-
-			require.NoError(t, executeMigrateUp(m, 1))
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -442,6 +433,16 @@ func Test_executeMigrateUp(t *testing.T) {
 
 			require.ErrorIs(t, executeMigrateUp(m, 3), errBoom)
 		})
+
+		t.Run("段数指定Upで1段も進めなければErrNotExistを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Steps(1).Return(os.ErrNotExist)
+
+			require.ErrorIs(t, executeMigrateUp(m, 1), os.ErrNotExist)
+		})
 	})
 }
 
@@ -460,16 +461,6 @@ func Test_executeMigrateDownSteps(t *testing.T) {
 
 			require.NoError(t, executeMigrateDownSteps(m, 2))
 		})
-
-		t.Run("無変更ならErrNoChangeを握りつぶし成功扱いとする", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Steps(-1).Return(migrate.ErrNoChange)
-
-			require.NoError(t, executeMigrateDownSteps(m, 1))
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -483,6 +474,16 @@ func Test_executeMigrateDownSteps(t *testing.T) {
 			m.EXPECT().Steps(-3).Return(errBoom)
 
 			require.ErrorIs(t, executeMigrateDownSteps(m, 3), errBoom)
+		})
+
+		t.Run("1段も戻せなければErrNotExistを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			m := mock_migrate.NewMockMigrator(ctrl)
+			m.EXPECT().Steps(-1).Return(os.ErrNotExist)
+
+			require.ErrorIs(t, executeMigrateDownSteps(m, 1), os.ErrNotExist)
 		})
 	})
 }

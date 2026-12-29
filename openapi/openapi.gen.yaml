@@ -191,17 +191,25 @@ paths:
       tags:
         - ready
       summary: サーバー全体のレディネスチェック
-      description: サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+      description: |
+        サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+        データベースの応答を確認できないときは、200 ではなくエラーを返します。
+
+        ロードバランサーの振り分けと再起動の判断には、DB を見ない /health か /healthz を使います。/ready は、起動やデプロイの確認と監視に使います。DB は全台で共有するため、振り分けに使うと DB の切り替え中に全台が外れることがあります。
       security: []
       responses:
         '200':
-          description: サーバーはリクエストを受け付ける準備ができています。
+          description: データベースが応答しています。任意の依存が落ちていても 200 を返し、`status` が `degraded` になります。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadyResponse'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /version:
     get:
       operationId: GetVersion
@@ -1601,6 +1609,7 @@ paths:
           description: 換算元の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: USD
         - name: quote
           in: query
@@ -1608,6 +1617,7 @@ paths:
           description: 換算先の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: JPY
         - name: original
           in: query
@@ -1734,7 +1744,8 @@ paths:
       description: |
         明細（商品IDと数量）の配列から購入を作成します。認証必須です。
         在庫減算・購入作成・明細作成を単一トランザクションで原子的に行い、在庫不足（売り越し）は 409 で
-        購入を成立させません。廃番の商品が 1 つでもあれば購入全体を拒否します。明細の検証で最初に見つかった違反が廃番なら 409 です。明細の空配列・同一 productId の重複は 422 です。
+        購入を成立させません。廃番の商品が 1 つでもあれば購入全体を拒否します。明細の検証で最初に見つかった違反が廃番なら 409 です。明細の空配列・51 件以上の明細・同一 productId の重複は 422 です。
+        存在しない商品と非公開の商品は、区別せず 422 を返します。
         退会が確定済みのユーザーは認証の時点で 401 です。受付から成立までの間に退会が確定した場合のみ 409 になります。
         Idempotency-Key により二重 POST を冪等化します。同じ Idempotency-Key の再送では displayCurrency も比べます。初回と指定の有無が違えば 422 です。金額はすべて USD セント単位の整数です。
         displayCurrency 指定時は合計金額の参考換算額（referenceAmount）を返します（非永続・レート障害時は null）。
@@ -1882,6 +1893,7 @@ paths:
         status を「キャンセル」へ更新し canceledAt をセットします。完了・キャンセル済み、および
         発送済み（shippedAt）・配達済み（deliveredAt）の購入は 409 で拒否します。
         キャンセル時に購入明細分の在庫を復元します（作成時の在庫減算と対称・同一トランザクションで強整合）。
+        在庫を戻すと上限を超える場合も 409 で拒否します。
         他ユーザーの購入は 404 で存在を秘匿します。金額はすべて USD セント単位の整数です。
       security:
         - BearerAuth: []
@@ -2159,8 +2171,8 @@ paths:
       summary: 自分のカートへの明細の設定（数量の upsert）
       description: |
         呼び出し主体のカートに、指定した商品の数量を設定します。加算ではなく設定なので、
-        同じ要求を何回送っても結果は変わりません。**冪等性は明細の自然キー (cart_id, product_id) から
-        来るため、Idempotency-Key を必要としません**（自然キーを持たない POST /v1/purchases との対比）。
+        同じカートに対しては、同じ要求を何回送っても数量は変わりません。
+        **冪等性は明細の自然キー (cart_id, product_id) から来るため、Idempotency-Key を必要としません**（自然キーを持たない POST /v1/purchases との対比）。
         主体は認証済みユーザー（Bearer トークンの内部 UserID）か、ゲスト（X-Cart-Session ヘッダ）の
         いずれかで、両方が提示された場合は認証済みユーザーが優先されます。
         認証は任意ですが、**提示された資格情報が無効な場合は匿名として通さず 401 を返します**
@@ -2169,6 +2181,9 @@ paths:
         発行して sessionToken に載せて返すので、以降のリクエストで X-Cart-Session に載せてください。
         提示されたトークンでカートを引けなかった場合、その値では作らず新しい値を発行します
         （トークンの秘匿だけがゲストカートへの到達を守っているため、値をクライアントに選ばせません）。
+        **ゲストのトークンが未提示・未知・期限切れの場合、成功した要求ごとに新しいカートとトークンを作ります**。
+        最初の応答を受け取れずに同じ要求を送り直すと別のカートになり、先のカートのトークンは取り戻せません。
+        応答の sessionToken に値があるときは保存し、以降のリクエストの X-Cart-Session に使ってください。
         **有効期限を過ぎたカートは空から始まります**。所有者が確定したカートは行を保ったまま明細を捨て、
         ゲストは新しいカートを作ります。いずれも取得（GET）が期限切れを空のカートとして見せる契約と一致します。
         設定後、応答はカート全体を明細ごとの再評価つきで返します（GET と同じ内容です）。
@@ -2272,7 +2287,8 @@ paths:
         **Idempotency-Key を受け付けます**。同一キーの再送は初回の結果をそのまま返し、報告が失われません。
         同一キーを内容の異なる要求で使い回した場合は 422 で拒否します（冪等性の一般的な扱いであり、
         引き継ぎそのものの失敗ではありません）。
-        カートの 5 つの操作でこれを採るのはここだけで、他は明細の自然キーが冪等性を供給します。
+        カートの 5 つの操作でこれを採るのはここだけで、
+        他は、同じカートに対してなら明細の自然キーが冪等性を供給します。
         本 op 自体は DB の SELECT / UPDATE / DELETE のみで外部依存を持ちませんが、認証段
         （外部 IdP の JWKS 参照）の一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
       security:
@@ -2316,9 +2332,11 @@ paths:
 
         母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
         いまのカートでは値引きが 0 になるクーポンは並びません。値引き額は購入確定時と同じ規則で決まります。
+        対象はいま購入できる明細だけで、価格が変わっただけの明細は現在の価格で入ります。
 
-        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定までの間にカートの中身や
-        クーポンの状態が変われば確定時の値引き額は変わり得るので、値引きが 0 になる確定は購入側が 422 で拒みます。
+        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+        購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直します。カートは読みません。
+        この一覧と違う額になり得るので、値引きが 0 になる確定は購入側が 422 で拒みます。
 
         カートを持たない場合と、使えるクーポンが 1 枚も無い場合は、いずれもエラーではなく空配列を返します。
         ゲストはクーポンの受給者になれないため、認証を必須とします。
@@ -2667,6 +2685,9 @@ paths:
         問い合わせを更新日時の新しい順に 1 ページ取得します。**管理者ロールが必要です**。
         本文は含めません。一覧は問い合わせの行だけで組み立て、最新メッセージの内容は履歴で受け取ります。
         ページングは keyset で、応答の nextCursor をそのまま after に渡して続きを取得します。
+        この一覧は最新順の閲覧用で、更新の途中で全件を 1 度ずつ返すことは保証しません。
+        ページの取得の間に更新された問い合わせは先頭側へ移るため、続きのページには現れないことがあります。
+        購読を使わずに最新の状態を得るには、after を付けずに最初のページから取得し直してください。
         一覧画面を購読で更新する場合は POST /v1/inquiries/feed/stream-ticket を使います。
         **最初のページの streamCursor を購読の開始位置に渡してください**。一覧の取得と購読の開始の間に
         確定した更新を取りこぼしません。2 ページ目以降の値を使うと、ページの取得の間の更新が抜けることがあります。
@@ -3166,6 +3187,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-07-01T00:00:00+09:00'
     OrderedBeforeParam:
       name: orderedBefore
@@ -3179,6 +3201,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-08-01T00:00:00+09:00'
     PurchaseGroupByParam:
       name: groupBy
@@ -3394,6 +3417,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f
     ShippableLimitParam:
       name: limit
@@ -3499,6 +3523,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: 0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60
   securitySchemes:
     BffServiceAuth:
@@ -4776,8 +4801,9 @@ components:
         issues:
           type: array
           description: |
-            この明細の再評価結果。空配列なら現時点で購入可能です。
-            subtotalAmount の合算対象になるのは、この配列が空の明細だけです。
+            この明細の再評価結果。空配列なら問題は見つかっていません。
+            priceIncreased と priceDecreased は価格が変わったことの知らせで、購入を妨げません。
+            この 2 つ以外が 1 つでも立った明細は、今は購入できず、subtotalAmount にも入りません。
           items:
             $ref: '#/components/schemas/CartItemIssue'
         availableQuantity:
@@ -4790,7 +4816,7 @@ components:
           example: 1
     CartResponse:
       description: |
-        カートのレスポンススキーマ。カート参照・投入・削除の各操作で共有します。
+        カートのレスポンススキーマ。カート参照・投入の各操作で共有します。
         カートは在庫を押さえず、確定単価も持ちません。買うつもりの控えであって、
         売り越しの禁止も請求額の確定も購入成立時の関心です。
       type: object
@@ -4817,8 +4843,9 @@ components:
           type: integer
           format: int64
           description: |
-            小計。issues が空の明細（現時点で購入可能なもの）だけを単価×数量で合算した参考値で、
+            小計。いま購入できる明細だけを単価×数量で合算した参考値で、
             USD セント単位の整数です。請求額ではありません。
+            issues が空の明細と、issues が priceIncreased か priceDecreased だけの明細が入ります。
             合算は decimal のまま行い、最後に一度だけ最小単位へ丸めます。
             合算対象が 1 件も無い場合は 0 です。
           example: 3998
@@ -4855,8 +4882,7 @@ components:
           enum:
             - ok
             - degraded
-            - unhealthy
-          description: サーバーのレディネス状態
+          description: サーバーのレディネス状態です。ok はデータベースも任意の依存も応答している状態、 degraded はデータベースは応答しているが、任意の依存が 1 つ以上落ちている状態です。
           example: ok
         applicationTime:
           type: string
@@ -4866,7 +4892,7 @@ components:
         dbRespondedAt:
           type: string
           format: date-time
-          description: データベースが最後に正常に応答した日時
+          description: 今回の確認にデータベースが応答した日時
           example: '2024-06-01T12:00:00Z'
         dbLatencyMs:
           type: integer
@@ -5064,7 +5090,9 @@ components:
         total:
           type: integer
           format: int64
-          description: 全件数
+          description: |
+            条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+            同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
           example: 100
         limit:
           type: integer
@@ -5779,7 +5807,7 @@ components:
       type: object
       description: |
         購入作成リクエスト。明細（商品IDと数量）の配列を受け取ります。
-        明細は 1 件以上必須で、同一 productId の重複は許可しません（いずれも 422）。
+        明細は 1 件以上 50 件以下で、同一 productId の重複は許可しません（いずれも 422）。
         クーポンを 1 枚まで適用できます。併用はできません。
       additionalProperties: false
       required:
@@ -5788,8 +5816,8 @@ components:
         details:
           type: array
           description: |
-            購入明細の配列。1 件以上必須で、同一 productId の重複は不可です。
-            空配列・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
+            購入明細の配列。1 件以上 50 件以下で、同一 productId の重複は不可です。
+            空配列・上限の超過・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
           items:
             $ref: '#/components/schemas/PurchaseDetailInput'
         couponId:
@@ -6149,8 +6177,9 @@ components:
       description: |
         いまのカートに対して使えるクーポンの一覧。
 
-        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定までの間にカートの中身や
-        クーポンの状態が変われば、確定時の値引き額は変わり得ます。値引きが 0 になる確定は 422 で拒みます。
+        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+        購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直すため、この一覧と
+        違う額になり得ます。値引きが 0 になる確定は 422 で拒みます。
 
         母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
         いまのカートでは値引きが 0 になるクーポンは並びません。
@@ -6183,7 +6212,7 @@ components:
         value:
           type: string
           pattern: ^\d+(\.\d+)?$
-          description: 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 ドメインの検証に落ちる値（定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
+          description: 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 定額は 0.01 以上である必要があります（それ未満は値引き額が必ず 0 になるため）。 ドメインの検証に落ちる値（定額で 0.01 未満、定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
           example: '0.15'
         maxAmount:
           type: integer
@@ -6413,7 +6442,9 @@ components:
         total:
           type: integer
           format: int32
-          description: キャンペーンの総件数
+          description: |
+            キャンペーンの総件数の目安です。一覧を読んだ後に数えるため、その間にキャンペーンが増えると、
+            同じ応答の一覧と合わないことがあります。
           example: 12
     CampaignsPostRequest:
       type: object
@@ -6671,6 +6702,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError500:
+      description: サーバーエラーが発生しました。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable503:
+      description: サービスが一時的に利用できません。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     BadRequest400:
       description: リクエストが不正です。
       content:
@@ -6685,18 +6728,6 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     Gone410:
       description: 要求した位置の情報は既に利用できません。正本を取得し直してから接続し直してください。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    InternalServerError500:
-      description: サーバーエラーが発生しました。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    ServiceUnavailable503:
-      description: サービスが一時的に利用できません。
       content:
         application/json:
           schema:

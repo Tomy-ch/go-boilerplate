@@ -1,4 +1,4 @@
-1 "POST /v1/sign-ins" kind=server status=Error:"internal error" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none
+1 "POST /v1/sign-ins" kind=server status=Error:"panic: *withstack.withStack" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none
   client.address=STRING:"127.0.0.1"
   error.type=STRING:"*withstack.withStack"
   http.request.body.size=INT64:"<request>"

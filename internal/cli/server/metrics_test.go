@@ -232,7 +232,7 @@ func TestNewMetricsServer(t *testing.T) {
 
 			end(t.Context())
 
-			_, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+			_, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(t.Context(), "tcp", addr)
 			require.Error(t, err)
 		})
 

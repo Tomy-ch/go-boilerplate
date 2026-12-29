@@ -167,7 +167,7 @@ ticket を失効の記録と照合する。直後に 1 回、90 秒後にもう 
 | 条件 | 新規 SSE 接続への影響 | 既存接続への影響 | `/ready` への影響 |
 | --- | --- | --- | --- |
 | 起動時に EventLog または fan-out へ到達不能 | runtime は起動しない。起動は fail-fast | — | not ready |
-| 稼働中に EventLog または fan-out へ到達不能 | `503` + `Retry-After` | 維持する。依存が戻れば periodic catch-up が配送を再開する（一斉 `RETRY_LATER` は回復を reconnect storm に変えるため送らない） | REST は healthy のまま。realtime は degraded として報告。これだけを理由に instance を load balancer から外さ**ない** |
+| 稼働中に EventLog または fan-out へ到達不能 | `503` + `Retry-After` | 維持する。依存が戻れば periodic catch-up が配送を再開する（一斉 `RETRY_LATER` は回復を reconnect storm に変えるため送らない） | REST は healthy のまま。realtime は degraded として報告。`/ready` は `200` を返すので、これだけでは起動やデプロイの確認は失敗しない |
 | instance の connection 上限到達 | `503` + `Retry-After` | 影響なし | 変わらない |
 | replay の並行数が飽和 | 初回 replay は有界時間待ってから `503` | catch-up は順番を待つ（cancellation を尊重） | 変わらない |
 

@@ -86,31 +86,172 @@ func Test_edits_apply(t *testing.T) {
 	})
 }
 
-func Test_applyAll(t *testing.T) {
+func Test_edits_removals(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("前の宣言の結果に、次の宣言を当てる", func(t *testing.T) {
+		t.Run("節、行、語句の順に、宣言 1 つにつき 1 つを返す", func(t *testing.T) {
 			t.Parallel()
 
-			result, err := applyAll("a-x-b", []edits{{fragments: []string{"-x"}}, {fragments: []string{"a-b"}}})
+			content := "行\n残る、語\n## B\nb\n## C\n"
+			removals := edits{headings: []string{"## B"}, blocks: []string{"行\n"}, fragments: []string{"、語"}}.removals()
+			results := make([]string, 0, len(removals))
+
+			for _, remove := range removals {
+				next, err := remove(content)
+				require.NoError(t, err)
+
+				content = next
+				results = append(results, content)
+			}
+
+			assert.Equal(t, []string{"行\n残る、語\n## C\n", "残る、語\n## C\n", "残る\n## C\n"}, results)
+		})
+	})
+}
+
+func Test_edits_try(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在る宣言だけを取り除き、無かった数と最初の 1 つを返す", func(t *testing.T) {
+			t.Parallel()
+
+			result, err := edits{file: "a.md", blocks: []string{"無い 1\n", "行\n", "無い 2\n"}}.try("行\n残る\n")
 
 			require.NoError(t, err)
-			assert.Empty(t, result)
+			assert.Equal(t, "残る\n", result.content)
+			assert.Equal(t, 3, result.declared)
+			assert.Equal(t, 2, result.missed)
+			require.ErrorContains(t, result.firstMissing, "無い 1")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("後の宣言が本文に無くても失敗する", func(t *testing.T) {
+		t.Run("宣言が見出しの形でなければ、無い宣言として数えずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := applyAll("a", []edits{{fragments: []string{"a"}}, {fragments: []string{"b"}}})
+			_, err := edits{file: "a.md", headings: []string{"本文"}}.try("本文\n")
+
+			require.ErrorIs(t, err, errMalformedHeading)
+		})
+	})
+}
+
+func Test_edits_applyUnlessRemoved(t *testing.T) {
+	t.Parallel()
+
+	declared := edits{file: "a.md", blocks: []string{"行 1\n", "行 2\n"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべて在れば取り除く", func(t *testing.T) {
+			t.Parallel()
+
+			result, err := declared.applyUnlessRemoved("行 1\n行 2\n残る\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, "残る\n", result)
+		})
+
+		t.Run("どれも無ければ、本文を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			result, err := declared.applyUnlessRemoved("残る\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, "残る\n", result)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一部だけが無ければ、無い宣言を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := declared.applyUnlessRemoved("行 1\n残る\n")
 
 			require.ErrorIs(t, err, errMissingDeclaration)
+			require.ErrorContains(t, err, "行 2")
+		})
+
+		t.Run("宣言が見出しの形でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := edits{file: "a.md", headings: []string{"本文"}}.applyUnlessRemoved("本文\n")
+
+			require.ErrorIs(t, err, errMalformedHeading)
+		})
+	})
+}
+
+func Test_withoutDeclared(t *testing.T) {
+	t.Parallel()
+
+	declared := []edits{{file: "a.md", blocks: []string{"行 a\n"}}, {file: "b.md", blocks: []string{"行 b\n"}}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての文書から取り除き、渡した本文は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			docs := map[string]string{"a.md": "行 a\n残る\n", "b.md": "行 b\n", "c.md": "行 a\n"}
+
+			result, err := withoutDeclared(docs, declared)
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"a.md": "残る\n", "b.md": "", "c.md": "行 a\n"}, result)
+			assert.Equal(t, "行 a\n残る\n", docs["a.md"])
+		})
+
+		t.Run("どの文書にも宣言が無ければ、本文を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			docs := map[string]string{"a.md": "残る\n", "b.md": "残る\n"}
+
+			result, err := withoutDeclared(docs, declared)
+
+			require.NoError(t, err)
+			assert.Equal(t, docs, result)
+		})
+
+		t.Run("無い文書への宣言は数えない", func(t *testing.T) {
+			t.Parallel()
+
+			result, err := withoutDeclared(map[string]string{"a.md": "行 a\n"}, declared)
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"a.md": ""}, result)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 つの文書だけから宣言が消えていれば、無い宣言を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := withoutDeclared(map[string]string{"a.md": "行 a\n", "b.md": "残る\n"}, declared)
+
+			require.ErrorIs(t, err, errMissingDeclaration)
+			require.ErrorContains(t, err, "b.md: 宣言した行が")
+		})
+
+		t.Run("宣言が見出しの形でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := withoutDeclared(map[string]string{"a.md": "本文\n"}, []edits{{file: "a.md", headings: []string{"本文"}}})
+
+			require.ErrorIs(t, err, errMalformedHeading)
 		})
 	})
 }

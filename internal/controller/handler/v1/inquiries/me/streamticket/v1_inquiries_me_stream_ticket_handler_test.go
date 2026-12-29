@@ -14,27 +14,14 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/me/streamticket/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("user-john-doe", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func TestBindHandler(t *testing.T) {
 	t.Parallel()
@@ -75,7 +62,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			s := &server{uc: uc}
 
 			actual, err := s.PostInquiriesMeStreamTicket(
-				authnContext(t, userID), gen.PostInquiriesMeStreamTicketRequestObject{},
+				testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", userID), gen.PostInquiriesMeStreamTicketRequestObject{},
 			)
 
 			require.NoError(t, err)
@@ -126,7 +113,7 @@ func Test_server_PostInquiriesMeStreamTicket(t *testing.T) {
 			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesMeStreamTicket(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "user-john-doe", uuidtestkit.NewTestFromSalt(t, "user")),
 				gen.PostInquiriesMeStreamTicketRequestObject{},
 			)
 

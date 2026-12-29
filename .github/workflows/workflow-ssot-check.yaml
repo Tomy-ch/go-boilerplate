@@ -12,6 +12,8 @@ on:
       - 'scripts/workflow/egress/**'
       - 'scripts/toolchain/pin-actions/**'
       - 'scripts/lib/ghfiles/**'
+      - 'scripts/lib/pinlock/**'
+      - 'scripts/lib/pinselection/**'
       - 'scripts/lib/workflow/**'
       - 'scripts/lib/yamlblock/**'
       - 'go.mod'
@@ -31,7 +33,7 @@ concurrency:
 jobs:
   workflow-ssot-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: write
@@ -132,7 +134,7 @@ jobs:
           body-file: /tmp/egress.log
           details-summary: 'egress log'
 
-      # Keep this check runnable after the egress check fails or times out.
+      # Keep the checks below runnable after an earlier one fails or times out.
       - name: Check actions are pinned
         id: pin
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -168,18 +170,55 @@ jobs:
           body-file: /tmp/pin-actions.log
           details-summary: 'pin-actions log'
 
-      - name: Fail unless both checks passed
+      - name: Check workflow images are pinned
+        id: pin-images
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set +e
+
+          make pin-images-check 2>&1 | tee /tmp/workflow-pin-images.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Workflow images: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Workflow images: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment workflow image pin result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- workflow-pin-images-result -->'
+          status: ${{ steps.pin-images.outputs.status }}
+          title: "${{ steps.pin-images.outputs.title || '## ⚠️ Workflow Image Pin Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/workflow-pin-images.log
+          details-summary: 'pin-images log'
+
+      - name: Fail unless every check passed
         if: always()
         shell: bash
         env:
           EGRESS: ${{ steps.egress.outputs.status || 'no result' }}
           PIN_ACTIONS: ${{ steps.pin.outputs.status || 'no result' }}
+          PIN_IMAGES: ${{ steps.pin-images.outputs.status || 'no result' }}
         run: |
           {
             echo '| Check | Result |'
             echo '| --- | --- |'
             echo "| egress | ${EGRESS} |"
             echo "| pin-actions | ${PIN_ACTIONS} |"
+            echo "| pin-images | ${PIN_IMAGES} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          [ "${EGRESS}" = success ] && [ "${PIN_ACTIONS}" = success ]
+          [ "${EGRESS}" = success ] && [ "${PIN_ACTIONS}" = success ] && [ "${PIN_IMAGES}" = success ]

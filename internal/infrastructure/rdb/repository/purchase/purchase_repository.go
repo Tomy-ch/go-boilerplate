@@ -3,7 +3,6 @@ package purchase
 
 import (
 	"context"
-	"slices"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
@@ -23,12 +22,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const (
-	purchaseNotFoundMessage = "purchase not found"
-
-	// 1 つの文の引数（明細の件数 × 書く列の数）は、PostgreSQL の上限の 65,535 個までです。
-	detailInsertBatchSize = 1000
-)
+const purchaseNotFoundMessage = "purchase not found"
 
 type (
 	repository struct {
@@ -452,13 +446,11 @@ func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) er
 	}
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	for batch := range slices.Chunk(rows, detailInsertBatchSize) {
-		err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_details")).
-			Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
-			Create(batch...)
-		if err != nil {
-			return pgerror.NormalizeError(err)
-		}
+	err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_details")).
+		Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
+		Create(rows...)
+	if err != nil {
+		return pgerror.NormalizeError(err)
 	}
 
 	return nil

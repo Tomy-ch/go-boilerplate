@@ -18,20 +18,17 @@ const (
 	Degraded = "degraded"
 	// Ok は、すべて正常な状態を表します。
 	Ok = "ok"
-	// Unhealthy は、サービスが正常に応答できない状態を表します。
-	Unhealthy = "unhealthy"
 )
 
-// probeTimeout は、依存 1 つの検査に与える上限です。load balancer の probe timeout
-// （ALB 既定 5 秒、Kubernetes readinessProbe 既定 1 秒）より短く取ります — 縮退を 200 で返しても、
-// これを超えて黙れば instance は応答時間の側で結局 load balancer から外れ、Probe の前提が崩れます。
-const probeTimeout = 1 * time.Second
+// checkTimeout は、DB と、[Probe] の 1 つずつに与える検査の上限です。応答しない依存を待ち続けると、
+// 見に来た側は、エラーも縮退も受け取れないまま自分の待ち時間を使い切ります。
+const checkTimeout = 1 * time.Second
 
 // Probe は、readiness に加わる依存 1 つ分の到達性検査です。
 // 名前は /ready の応答にそのまま載るので、subsystem の名前（realtime 等）を与えます。
 //
 // ここに並ぶのは、落ちていても通常の HTTP 応答を続けられる依存だけで、その失敗は degraded であって
-// エラー（503）ではありません — 503 は instance を load balancer から外し、健全な HTTP まで止めます。
+// エラーではありません — エラーにすると、応答を続けられる instance の起動やデプロイまで失敗と判定されます。
 // 不可欠な依存は起動時の fail-fast が受け持ちます（README「Degradable dependencies」、
 // docs/design/realtime-delivery.md §2.6）。
 type Probe struct {
@@ -87,7 +84,7 @@ func (u *usecase) CheckHealth(ctx context.Context) (*DTO, error) {
 	defer endSpan()
 
 	applTime := u.clock.Now()
-	dbHealth, err := u.dbSystemCqrs.CheckDBHealth(ctx)
+	dbHealth, err := u.checkDB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +97,14 @@ func (u *usecase) CheckHealth(ctx context.Context) (*DTO, error) {
 		DBHealthCheck:   dbHealth,
 		Dependencies:    deps,
 	}, nil
+}
+
+// checkDB は、DB の応答を checkTimeout を上限に確かめます。
+func (u *usecase) checkDB(ctx context.Context) (query.DBHealth, error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	return u.dbSystemCqrs.CheckDBHealth(ctx)
 }
 
 // checkDependencies は、各 probe を検査して状態の一覧と総合ステータスを返します。
@@ -124,10 +129,9 @@ func (u *usecase) checkDependencies(ctx context.Context) ([]DependencyStatus, st
 	return deps, status
 }
 
-// checkProbe は、1 つの probe を probeTimeout で有界に検査します。超過は degraded として扱います
-// （上限の根拠は probeTimeout を参照）。
+// checkProbe は、1 つの probe を checkTimeout を上限に検査します。
 func (u *usecase) checkProbe(ctx context.Context, p Probe) error {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 
 	return p.Check(ctx)
