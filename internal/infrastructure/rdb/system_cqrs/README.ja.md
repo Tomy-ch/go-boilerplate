@@ -38,7 +38,7 @@ func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.D
 
 |メソッド|説明|
 |---|---|
-|`CheckDBHealth(ctx)`|DB に `SELECT 1` を実行し、`DBHealth`（Ready / RespondedAt / Latency）を返す|
+|`CheckDBHealth(ctx)`|pool の接続で DB に Ping を送り、`DBHealth`（Ready / RespondedAt / Latency）を返す|
 
 返却型：
 

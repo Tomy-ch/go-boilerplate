@@ -11,8 +11,6 @@ import (
 	"go-boilerplate/internal/usecase/healthcheck/query"
 )
 
-const healthCheckSQL = `SELECT 1 AS health_check`
-
 type systemQuery struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
@@ -29,16 +27,14 @@ func New(
 	}
 }
 
-// CheckDBHealth は、軽量クエリを 1 本発行して往復レイテンシを計測し、応答があれば Ready=true と
-// 応答時刻・レイテンシを返します。
+// CheckDBHealth は、DB が応答すれば、Ready=true と、応答時刻・往復のレイテンシを返します。
+// ctx のトランザクションは使わず、pool の別の接続で確かめます。
 func (s *systemQuery) CheckDBHealth(ctx context.Context) (query.DBHealth, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	start := time.Now()
-	var healthCheck int32
-	err := driver.Gorm(driver.WithQueryName(ctx, "GetDBHealthCheck"), s.db).Raw(healthCheckSQL).Take(&healthCheck).Error
-	if err != nil {
+	if err := s.db.Ping(ctx); err != nil {
 		return query.DBHealth{}, pgerror.NormalizeError(err)
 	}
 	respondedAt := time.Now()

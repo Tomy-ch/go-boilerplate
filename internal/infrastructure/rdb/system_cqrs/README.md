@@ -38,7 +38,7 @@ func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.D
 
 |Method|Description|
 |---|---|
-|`CheckDBHealth(ctx)`|Execute `SELECT 1` against DB, return `DBHealth` (Ready / RespondedAt / Latency)|
+|`CheckDBHealth(ctx)`|Ping the DB on a connection of the pool, return `DBHealth` (Ready / RespondedAt / Latency)|
 
 Return type:
 

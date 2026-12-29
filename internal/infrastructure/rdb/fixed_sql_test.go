@@ -98,9 +98,6 @@ func loadFixedSQL(t *testing.T, root string) ([]fixedSQL, []string) {
 		}
 	}
 	problems = append(problems, packages.failed...)
-	if len(statements) == 0 {
-		problems = append(problems, "固定の SQL を 1 件も読めなかった")
-	}
 	return statements, problems
 }
 
@@ -718,6 +715,18 @@ func (s store) Find() error { return driver.Gorm(nil, nil).Exec(findSQL).Error }
 			require.Len(t, statements, 1)
 			assert.Equal(t, received{}, statements[0].want)
 		})
+
+		t.Run("台帳が 1 つも無ければ、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(root, rdbRoot), 0o750))
+
+			statements, problems := loadFixedSQL(t, root)
+
+			assert.Empty(t, statements)
+			assert.Empty(t, problems)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -729,19 +738,7 @@ func (s store) Find() error { return driver.Gorm(nil, nil).Exec(findSQL).Error }
 			statements, problems := loadFixedSQL(t, writeSample(t, "[]\n", "package sample\n"))
 
 			assert.Empty(t, statements)
-			assert.Equal(t, []string{rdbRoot + "/sample: 台帳に行が無い", "固定の SQL を 1 件も読めなかった"}, problems)
-		})
-
-		t.Run("台帳が 1 つも無ければ、理由を返す", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(root, rdbRoot), 0o750))
-
-			statements, problems := loadFixedSQL(t, root)
-
-			assert.Empty(t, statements)
-			assert.Equal(t, []string{"固定の SQL を 1 件も読めなかった"}, problems)
+			assert.Equal(t, []string{rdbRoot + "/sample: 台帳に行が無い"}, problems)
 		})
 
 		t.Run("定数が無ければ、理由を返す", func(t *testing.T) {

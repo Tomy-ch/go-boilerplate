@@ -1,6 +1,0 @@
-- name: GetDBHealthCheck
-  sql: healthCheckSQL
-  function: systemQuery.CheckDBHealth
-  owner: healthcheck
-  purpose: 表の無い文で、DAO は表からしか始められない
-  test: Test_systemQuery_CheckDBHealth
