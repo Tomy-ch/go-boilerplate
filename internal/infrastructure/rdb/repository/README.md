@@ -571,6 +571,24 @@ This ensures:
 - DB state is not polluted
 - Test independence is maintained
 
+### Rows a test needs
+
+A test creates the rows it depends on through the generated DAO, not through SQL text. When tests of two or more packages create
+rows of the same table, the function lives in `repository/<aggregate>/<aggregate>fixture`:
+
+```go
+id := <aggregate>fixture.Insert<Aggregate>(ctx, t, testDB, <aggregate>fixture.<Aggregate>{Name: "the value this test is about"})
+```
+
+- Set only the fields the test is about. The function fills the others with values that satisfy the constraints, and
+  `created_at` and `updated_at` with the time of the transaction.
+- A field for which zero is a valid value, such as an amount, stays zero.
+- Each function has a test that gives every column a different value and compares the row with literals. The fixture and the
+  repository share the generated model, so a mix-up of two columns in the fixture would otherwise go unnoticed.
+- A row that is invalid on purpose is the subject of its test. Create it there, through the DAO.
+
+For what the DAO cannot express, such as a setting or a savepoint, use [testkit](../testkit/README.md).
+
 ### Parallel execution
 
 Repository tests can use `t.Parallel()` to execute tests in parallel.

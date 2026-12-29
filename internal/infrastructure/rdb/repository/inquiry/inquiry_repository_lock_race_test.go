@@ -137,7 +137,7 @@ func runWhileHolderHolds(
 		<-lockHeld
 		waiterErr = waiterTx.Do(ctx, func(txCtx context.Context) error {
 			waiterAttempts++
-			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); err != nil {
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
 				return err
 			}
 			return waiter(txCtx)
@@ -150,7 +150,7 @@ func runWhileHolderHolds(
 			return err
 		}
 		signalLockHeld()
-		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
 			return err
 		}
 		return write(txCtx)
