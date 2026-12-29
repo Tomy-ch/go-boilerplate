@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -120,21 +121,9 @@ func insertDetail(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID, productID uuid.UUID, quantity int32, unitPrice string,
 ) {
 	t.Helper()
-	detailID, err := uuid.New()
-	require.NoError(t, err)
-	createDetail(ctx, t, db, detailID, purchaseID, productID, quantity, unitPrice)
-}
-
-func createDetail(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, purchaseID, productID uuid.UUID, quantity int32, unitPrice string,
-) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	require.NoError(t, q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "test.create_purchase_detail")).
-		Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
-		Create(&model.PurchaseDetail{
-			ID: id, PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, unitPrice),
-		}))
+	purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+		PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, unitPrice),
+	})
 }
 
 func Test_service_FindDetailByUserAndCode(t *testing.T) {
@@ -319,7 +308,10 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				const purchaseCode = "qs-code-order"
 				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
 				insertDetail(ctx, t, testDB, purchaseID, productA, 1, "800")
-				createDetail(ctx, t, testDB, mustParse(t, "00000000-0000-4000-8000-0000000000ea"), purchaseID, productB, 1, "1200")
+				purchasefixture.InsertPurchaseDetail(ctx, t, testDB, purchasefixture.PurchaseDetail{
+					ID: mustParse(t, "00000000-0000-4000-8000-0000000000ea"), PurchaseID: purchaseID, ProductID: productB, Quantity: 1,
+					UnitPrice: decimaltestkit.MustParse(t, "1200"),
+				})
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 				require.NoError(t, err)

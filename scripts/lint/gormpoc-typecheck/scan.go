@@ -82,15 +82,16 @@ func (c *checker) scan(dest ast.Expr) {
 	if name := repeated(c.op.selected); name != "" {
 		c.report(dest.Pos(), ruleScan, "同じ名前の列を 2 つ選んでいる: "+name)
 	}
+	fits := func(field *types.Var, tag string, s selected) bool {
+		if s.col == nil {
+			return field.Embedded() && field.Exported() && tag == "" && !c.fromLeft(s.at) && types.Identical(field.Type(), s.table.row)
+		}
+		return !field.Embedded() && field.Exported() && tag == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), c.received(s))
+	}
 	rest := slices.Clone(c.op.selected)
 	for i := range row.NumFields() {
 		field := row.Field(i)
-		at := slices.IndexFunc(rest, func(s selected) bool {
-			if s.col == nil {
-				return field.Embedded() && field.Exported() && row.Tag(i) == "" && !c.fromLeft(s.at) && types.Identical(field.Type(), s.table.row)
-			}
-			return !field.Embedded() && field.Exported() && row.Tag(i) == `gorm:"column:`+s.name+`"` && types.Identical(field.Type(), c.received(s))
-		})
+		at := slices.IndexFunc(rest, func(s selected) bool { return fits(field, row.Tag(i), s) })
 		if at < 0 {
 			c.report(dest.Pos(), ruleScan, "選んだ列に、名前と型の合うものが無い: "+field.Name())
 			return
