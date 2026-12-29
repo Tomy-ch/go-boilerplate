@@ -333,7 +333,11 @@ func (p *pump) clientToServer() {
 	}()
 	for {
 		f, ok := nextFrame(frames, gone)
-		if !ok || !p.forward(f, gone) {
+		if !ok {
+			p.flush()
+			return
+		}
+		if !p.forward(f, gone) {
 			return
 		}
 	}
@@ -360,10 +364,10 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 		d = p.relay.record(p.connID, cmd, sql)
 	}
 	if d != nil {
+		signal(d.Reached)
 		if !p.flush() {
 			return false
 		}
-		signal(d.Reached)
 		switch d.Action {
 		case ActionDrop:
 			return false

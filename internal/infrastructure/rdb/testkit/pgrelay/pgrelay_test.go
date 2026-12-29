@@ -516,6 +516,18 @@ func Test_pump_clientToServer(t *testing.T) {
 			assert.Equal(t, 1, p.relay.Counts().Begin)
 		})
 
+		t.Run("クライアントが Sync を送らずに切れても、受け取り終えたメッセージは転送する", func(t *testing.T) {
+			t.Parallel()
+			p, client, server := newTestPump(t)
+			go p.clientToServer()
+			msg := frontendMessage('B', []byte{0})
+
+			_, err := client.Write(msg)
+			require.NoError(t, err)
+			require.NoError(t, client.Close())
+			assert.Equal(t, msg, readN(t, server, len(msg)))
+		})
+
 		t.Run("HoldRequest は解放されるまで転送しない", func(t *testing.T) {
 			t.Parallel()
 			p, client, server := newTestPump(t)
@@ -682,6 +694,22 @@ func Test_pump_forward(t *testing.T) {
 			p, _, server := newTestPump(t)
 			require.NoError(t, server.Close())
 			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("select 1")}, make(chan struct{})))
+		})
+
+		t.Run("溜めたメッセージを書けなくても、指示のある文を受け取ったことは知らせて終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			reached := make(chan struct{})
+			p.relay.Expect(CommandExecute, &Directive{Action: ActionForward, Reached: reached})
+			require.True(t, forwardWithin(t, p, frontendMessage('B', []byte{0})))
+			require.NoError(t, server.Close())
+
+			assert.False(t, forwardWithin(t, p, frontendMessage('E', []byte{0})))
+			select {
+			case <-reached:
+			default:
+				t.Fatal("受け取ったことを知らせなかった")
+			}
 		})
 	})
 }
