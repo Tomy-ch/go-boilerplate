@@ -2614,7 +2614,7 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	productID := mustParse(t, "9a592000-0000-4000-8000-000000000001")
 
 	t.Cleanup(func() {
-		assert.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
+		require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
 			return deleteProduct(ctx, testDB, productID)
 		}))
 	})

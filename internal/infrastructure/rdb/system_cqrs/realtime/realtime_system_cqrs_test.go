@@ -428,7 +428,7 @@ func Test_allocator_Current_excludesUncommittedAllocation(t *testing.T) {
 	const streamID = realtimebndry.StreamID("stream-current-uncommitted")
 
 	t.Cleanup(func() {
-		assert.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
+		require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
 			return deleteSequences(ctx, testDB, streamID.String())
 		}))
 	})

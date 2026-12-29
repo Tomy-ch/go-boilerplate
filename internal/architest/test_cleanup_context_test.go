@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCleanupDoesNotUseCanceledContext は、Cleanup へ渡す式が t.Context() を取り消されたまま使わないことを機械検証する。
+// TestCleanupDoesNotUseCanceledContext は、t.Cleanup へ渡す式が、同じ t の Context() を取り消されたまま使わないことを機械検証する。
 // Cleanup の外で作った変数と、呼び出した先の関数の中は見ない。
 func TestCleanupDoesNotUseCanceledContext(t *testing.T) {
 	t.Parallel()
@@ -47,7 +47,7 @@ func collectCanceledCleanups(content []byte, file string) (int, []string) {
 		cleanups++
 		rest := tokens[i+2:]
 		args := rest[:len(rest)-len(skipGroup(rest, "(", ")"))]
-		for _, tok := range canceledContexts(args) {
+		for _, tok := range canceledContexts(args, tokenText(tokens, i-1)) {
 			violations = append(violations, describe(file, tok.line-1, lines[tok.line-1], "Cleanup の中の t.Context()"))
 		}
 		i += 1 + len(args)
@@ -55,24 +55,27 @@ func collectCanceledCleanups(content []byte, file string) (int, []string) {
 	return cleanups, violations
 }
 
-func canceledContexts(tokens []goToken) []goToken {
+func canceledContexts(tokens []goToken, testVar string) []goToken {
 	var found []goToken
-	for len(tokens) > 0 {
-		if tokens[0].text == "WithoutCancel" && tokenText(tokens, 1) == "(" {
-			tokens = skipGroup(tokens[1:], "(", ")")
+	for i := range tokens {
+		if !matchTokens(tokens[i:], testVar, ".", "Context", "(", ")") {
 			continue
 		}
-		if isTestVariable(tokens[0].text) && tokenText(tokens, 1) == "." &&
-			tokenText(tokens, 2) == "Context" && tokenText(tokens, 3) == "(" {
-			found = append(found, tokens[0])
+		if i >= 2 && matchTokens(tokens[i-2:], "WithoutCancel", "(") && tokenText(tokens, i+5) == ")" {
+			continue
 		}
-		tokens = tokens[1:]
+		found = append(found, tokens[i])
 	}
 	return found
 }
 
-func isTestVariable(name string) bool {
-	return name == "t" || name == "b" || name == "f" || name == "tb"
+func matchTokens(tokens []goToken, want ...string) bool {
+	for i, text := range want {
+		if tokenText(tokens, i) != text {
+			return false
+		}
+	}
+	return true
 }
 
 func Test_collectCanceledCleanups(t *testing.T) {
@@ -93,25 +96,34 @@ func Test_collectCanceledCleanups(t *testing.T) {
 				"})",
 				"s.t.Cleanup(func() { stop(s.t.Context()) })",
 				"t.Cleanup(stopper(t.Context()))",
+				"test.Cleanup(func() { stop(test.Context()) })",
 			), "a_test.go")
 
-			assert.Equal(t, 4, cleanups)
+			assert.Equal(t, 5, cleanups)
 			assert.Equal(t, []string{
 				"a_test.go:1: Cleanup の中の t.Context(): t.Cleanup(func() { stop(t.Context()) })",
 				"a_test.go:3: Cleanup の中の t.Context(): ctx, cancel := context.WithTimeout(tb.Context(), time.Second)",
 				"a_test.go:7: Cleanup の中の t.Context(): s.t.Cleanup(func() { stop(s.t.Context()) })",
 				"a_test.go:8: Cleanup の中の t.Context(): t.Cleanup(stopper(t.Context()))",
+				"a_test.go:9: Cleanup の中の t.Context(): test.Cleanup(func() { stop(test.Context()) })",
 			}, got)
 		})
 
-		t.Run("WithoutCancel で包んだ後の t.Context() も挙げる", func(t *testing.T) {
+		t.Run("WithoutCancel が直接包まない t.Context() は挙げる", func(t *testing.T) {
 			t.Parallel()
 
 			_, got := collectCanceledCleanups(goSource(
-				"t.Cleanup(func() { stop(context.WithoutCancel(t.Context()), t.Context()) })",
+				"t.Cleanup(func() {",
+				"\tstop(context.WithoutCancel(t.Context()))",
+				"\tstop(t.Context())",
+				"\tstop(context.WithoutCancel(derive(t.Context())))",
+				"})",
 			), "a_test.go")
 
-			assert.Len(t, got, 1)
+			assert.Equal(t, []string{
+				"a_test.go:3: Cleanup の中の t.Context(): stop(t.Context())",
+				"a_test.go:4: Cleanup の中の t.Context(): stop(context.WithoutCancel(derive(t.Context())))",
+			}, got)
 		})
 
 		t.Run("Cleanup の中の Cleanup は、1 度だけ挙げる", func(t *testing.T) {
@@ -123,10 +135,6 @@ func Test_collectCanceledCleanups(t *testing.T) {
 
 			assert.Len(t, got, 1)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("取り消されない context と、Cleanup の外の t.Context() は挙げない", func(t *testing.T) {
 			t.Parallel()
@@ -135,12 +143,13 @@ func Test_collectCanceledCleanups(t *testing.T) {
 				"t.Cleanup(func() { stop(context.WithoutCancel(t.Context())) })",
 				"t.Cleanup(func() { stop(context.Background()) })",
 				"t.Cleanup(func() { stop(req.Context()) })",
-				"start(t.Context())",
-				"t.Cleanup(stop)",
+				"child.Cleanup(func() { stop(t.Context()) })",
+				"ctx := t.Context()",
+				"t.Cleanup(func() { stop(ctx) })",
 				"start(t.Context())",
 			), "a_test.go")
 
-			assert.Equal(t, 4, cleanups)
+			assert.Equal(t, 5, cleanups)
 			assert.Empty(t, got)
 		})
 
