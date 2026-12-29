@@ -25,7 +25,7 @@ transactional outbox は **dual-write 異常の排除** のために存在しま
 | **outbox-gc job**（`controller/job/outboxgc`） | controller | 外部スケジューラ向けの one-shot GC 入口 | ループ自体（daemon ではなく cron） |
 | **httpPublisher**（`infrastructure/publisher`） | infrastructure | `Publisher` の HTTP 実装: POST + `Idempotency-Key` + 非標準 client profile | retry（poll ループが retry 本体） |
 | **realtime publisher**（`infrastructure/realtime`） | infrastructure | `realtime` チャネル向けの `Publisher` 実装: EventLog への append（`eventId` で冪等）→ SNS への wakeup publish。読めない・不正な・大きすぎるイベント、`eventId` の不一致、sequence の衝突、組み立てられない wakeup なら恒久、基盤の障害なら一時と分類する（[Realtime Delivery](realtime-delivery.ja.md)） | retry・Streamer |
-| **outbox store**（`infrastructure/rdb/system_cqrs/outbox`） | infrastructure | sqlc gen + `pgerror.NormalizeError` 上の `Store` 実装 | 業務判断 |
+| **outbox store**（`infrastructure/rdb/system_cqrs/outbox`） | infrastructure | 生成した DAO + `pgerror.NormalizeError` 上の `Store` 実装 | 業務判断 |
 | **DI / cli / cmd** | di / cli / cmd(main) | relay プロセスの合成 / サブコマンド / ライフサイクル | 業務ロジック |
 | **OutboxConfig** | config | relay チューニング（`OUTBOX_*`） | broker/endpoint の内部 |
 
@@ -135,7 +135,7 @@ flowchart TD
         CLK["clock.Clock / Sleeper"]
     end
     subgraph infraL["internal/infrastructure"]
-        SQ["rdb/system_cqrs/outbox: Store 実装（sqlc gen + pgerror）"]
+        SQ["rdb/system_cqrs/outbox: Store 実装（生成した DAO + pgerror）"]
         HTTP["publisher/http_publisher.go: httpPublisher（POST, Idempotency-Key）"]
     end
     subgraph crossL["cross-cutting"]
@@ -281,7 +281,7 @@ flowchart LR
 | **transactional outbox** | 「publish する意図」をドメイン変更と同一 tx の DB 行として記録し、非同期に送出するパターン。dual-write 異常を回避する。 |
 | **emit** | 同期側の半身: `EmitUsecase.Emit` が呼び出し側の業務 tx 内で 1 行 INSERT する（`internal/usecase/outbox/emit.go`）。 |
 | **relay** | 非同期側の半身: pending 行を claim・publish・mark する常駐 `Engine` poll ループ（`controller/outbox` + `usecase/outbox/relay.go`）。 |
-| **Store** | outbox テーブルの永続化ポート（`usecase/boundary/outbox`）。`infrastructure/rdb/system_cqrs/outbox` で sqlc gen 上に実装。 |
+| **Store** | outbox テーブルの永続化ポート（`usecase/boundary/outbox`）。`infrastructure/rdb/system_cqrs/outbox` で、生成した DAO の上に実装。 |
 | **Publisher** | 送出ポート（`usecase/boundary/publisher`）。HTTP 実装が `ENDPOINT_OUTBOX` へ POST する。 |
 | **status** | 行のライフサイクル列 — 厳密に `pending` / `published` / `dead`（CHECK 制約）。`failed` という status は無く、一時的な理由で失敗した publish は `pending` のまま。 |
 | **attempts / last_error** | publish 試行回数と直近失敗理由。`MarkFailed` が両方を進める。`attempts` は次のバックオフの長さを決め、診断のためにも残る。行を `dead` にする判定には使わない。 |

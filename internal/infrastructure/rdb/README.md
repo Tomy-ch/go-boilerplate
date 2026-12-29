@@ -247,6 +247,58 @@ GORM methods it may call. GORM opens a plain slice into one argument per element
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
 it as an argument of `sample.Find`, of `sample.Pick` for a sum, of `sample.Update` for an assignment, of `sample.Next` for a join, of `sample.Unite` for a union, of `sample.InsertFrom` for a value to insert, or of `sample.InsertColumns` for rows sent by column; test the query that uses it on the real table.
 
+### Rewriting PostgreSQL syntax with the DAO
+
+Fixed SQL is the last resort. Find the syntax here first. Then check that the rewrite keeps the rows, the duplicates, the
+order and every lock. The rules for each form are in [dao](#dao).
+
+|Syntax|Rewrite|
+|---|---|
+|A `WITH` that only decides which rows match|A subquery in `Columns(key).In(...)`, or in `gen.Exists` with a condition that ties it to the outer row. Its order does not order the result|
+|A `WITH` whose columns or repeated rows you need|A join, if each outer row matches as many rows as before. To keep an outer row with no match, use `LeftJoin`, with the conditions of the joined table in the join itself|
+|A `WITH` that chooses the rows to update or delete|The same `In`, in the `Where` of the `UpdateSimple` or `Delete`, with the order, the limit and the row lock of the original inside the subquery, which uses no column of the outer row. That order decides which rows are chosen and locked first, not the order of the writes. Add no lock that the original does not have|
+|`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`. Only to read, and without a row lock. An outer row with no match is dropped, so it does not replace a `LEFT JOIN LATERAL`|
+|`DISTINCT ON`, to read the first row of each group|From a table that has one row for each group, `daoexpr.JoinLateral` with the same conditions, an `Order` that also settles ties, and `Limit(1)`. Order the result in the outer query. `DISTINCT ON` puts `NULL` keys in one group; a join with `=` matches none of them|
+|`DISTINCT ON`, to count or choose the first rows|`.Not(gen.Exists(...))` with a subquery that looks for an earlier row of the same group. Put the same conditions on both sides, and check ties and `NULL` in the group and the order. To count them, use `Select(id.Count().As(name))` on the primary key with `Scan`, since a count of the group key leaves out `NULL`. The tool refuses `Not` in a file that ends a query with `Count()`, or that has or uses a function that builds conditions or an order|
+|`= ANY(list)`|`daoexpr.EqAny`. An empty or nil list matches no row|
+|`<> ALL(list)`|`daoexpr.NotEqAll`. An empty list matches every row, `NULL` included, so do not use it in a write; the tool does not check that. A nil list matches none|
+|`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|
+|`COUNT(*) FILTER` with another condition|A separate query with the condition in its `Where`. A group that has no such row is then missing: fill in the 0 in Go, before any filter, order or limit that uses the count. The two queries can see different rows|
+|`UNION` of one column|`daoexpr.Union` of two queries that each select one column of the same database type. The order is not set|
+|A subquery as the value of one column of an `INSERT`|`daoexpr.ValueFrom`, for a `Create` of one row. No row gives `NULL`; two or more are an error|
+|`INSERT ... SELECT` from `UNNEST`|Build in Go the rows that the `SELECT` would return, and pass them all to one `Create` with `daoexpr.InsertByColumn`, for the column types it supports. Not with `ON CONFLICT` or `RETURNING`|
+|`SET LOCAL lock_timeout`|`SetLocalLockTimeout` and `ResetLocalLockTimeout` of [`driver`](#driver), inside a transaction. A statement that configures the connection is written there and nowhere else|
+
+Some syntax needs a decision, not a rewrite:
+
+- Raise a `WITH RECURSIVE` or a `WITH` that changes data before you replace it. Several statements in one transaction are
+  not the same: a later one sees what an earlier one wrote and, under `READ COMMITTED`, what others have committed since.
+- `MATERIALIZED` and an aggregate used several times can matter for speed, as can how you read the first N rows per
+  parent. If the result does not depend on evaluating a part only once, write the query without them first, and measure it on a realistic amount of data. PostgreSQL may run the subquery of a
+  `column = (subquery)` join more than once for a row.
+- GORM Gen and `daoexpr` have no window functions.
+- GORM Gen locks rows only with `FOR UPDATE` and `FOR SHARE`. It refuses `FOR NO KEY UPDATE` and `FOR KEY SHARE`.
+
+If the table does not answer it, go in this order:
+
+1. Rewrite the query with standard GORM Gen so that it returns the same result.
+2. Use a function that `daoexpr` has.
+3. Add a small general function to `daoexpr`, through an extension point that GORM or GORM Gen exports.
+4. Write [fixed SQL](#fixed-sql), as the last resort.
+
+Where to look: the exported types of the generated DAO; the clauses that GORM Gen refuses, and its `WithClauseChecker`;
+GORM's `clause` package and `StatementModifier`; and the official documentation and issues of GORM and GORM Gen. To see how
+others write a `WITH`, look at the library `gorm-extra-clause-plugin`. This repository does not use it, because it accepts SQL as
+strings. Check the version in `go.mod`, since these details change between versions.
+
+A rewrite can change the result in these places. Compare both queries on data that has them:
+
+- an empty list and a nil list
+- a join that repeats a row
+- a limit, a group or a `DISTINCT` that applied to the whole query, and now applies for each outer row
+- a condition that only one of two split queries needs
+- no rows, compared with a row that holds `NULL`
+
 ### Fixed SQL
 
 Write SQL by hand only when the DAO cannot express the statement in the forms above, or would change what the statement must

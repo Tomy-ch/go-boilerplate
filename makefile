@@ -44,7 +44,6 @@ include .makefiles/github/workflows.mk
 # Go言語関連
 include .makefiles/go/fmt.mk
 include .makefiles/go/gen.mk
-include .makefiles/go/sqlaudit.mk
 include .makefiles/go/golangci-lint.mk
 include .makefiles/go/dao-typecheck.mk
 include .makefiles/go/installer.mk

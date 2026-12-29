@@ -25,9 +25,9 @@
 
 ## 何を作るか
 
-フルスタックの User サンプル: 不変条件を持つ集約、リポジトリ + 読み取り最適化されたクエリサービス、
+フルスタックの User サンプル: 不変条件を持つ集約、キーワード検索も担うリポジトリ、
 アプリケーションサービス、4 つの HTTP エンドポイント、CLI ジョブ、そして HTTP 境界の結合テスト ——
-さらにそれらが生成元とする OpenAPI と SQL の **契約**。
+さらにコードの生成元となる OpenAPI とマイグレーションの **契約**。
 
 ## 憲法: lean A
 
@@ -37,7 +37,7 @@
 |---|---|
 |domain|`docs/spec/domain/<パッケージパス>.md`|
 |usecase|`docs/spec/usecase/<パッケージパス>.md`|
-|infrastructure|domain の Repository インターフェース + sqlc gen から **導出**（spec ファイルなし）|
+|infrastructure|domain の Repository インターフェース + 生成した DAO から **導出**（spec ファイルなし）|
 |controller|OpenAPI 生成の `ServerInterface` + usecase インターフェースから **導出**（spec ファイルなし）|
 
 つまり *内側* の 2 レイヤーには spec を書き、*外側* の 2 レイヤーは生成された契約から従わせる。これを
@@ -49,9 +49,9 @@
 
 ```text
 spec (domain + usecase)
-   └─ contracts:  OpenAPI  +  DB migration  +  DML SQL
+   └─ contracts:  OpenAPI  +  DB migration
         └─ generate:  make gen-api   make gen-query
-             └─ domain  →  infrastructure  →  usecase  →  controller
+             └─ domain  →  infrastructure（Go で書くクエリ）  →  usecase  →  controller
                   └─ DI 配線  →  結合テスト  →  検証
 ```
 
@@ -93,7 +93,7 @@ make setup-remove-sample-api
 
 **何を削除するか**（このマニフェストが本チュートリアル残り全体の目次になる）:
 `internal/domain/user`、`internal/usecase/user`、`repository/user` 配下の infra パッケージ、`internal/controller/handler/v1/users`、`internal/controller/job/usercount`、
-3 つの `internal/integration/v1_users*_test.go`、User の OpenAPI paths/components、User の DML +
+3 つの `internal/integration/v1_users*_test.go`、User の OpenAPI paths/components、User の
 migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 
 > **注意:** このスクリプトは `product` / `order` の DB スタブも削除する（同じ「サンプル」マニフェスト
@@ -164,16 +164,12 @@ provider に委譲され、トークンの `(issuer, subject)` から内部ユ�
   `updated_at` / `deleted_at`）。
 - `database/migrations/000017_add_users_table_search_text_column.up.sql` / `.down.sql` ——
   `GENERATED ALWAYS` の `search_text` カラム + キーワード検索用の GIN トライグラム索引。
-- `database/dml/repository/user/*.sql` —— 集約の CRUD クエリ
-  （`insert_user`、`select_user_by_id`、`select_users`、`update_user`、`count_user`）と
-  キーワード検索（`select_users_by_keyword`、`count_users_by_keyword`）。User は QueryService を
-  分離せず Repository に両方を持たせており、読み取り側も射影ではなくエンティティを返す。
 - `database/seed/000001_users.sql` —— サンプル行（論理削除済みの 1 件を含む）。
 
 **なぜ:** **マイグレーションは追記専用** —— 既存のマイグレーションを編集してはならない。新しい連番の
-`NNNNNN_name.up.sql` / `.down.sql` のペアを追加する。DML ファイルは sqlc の入力であり、責務で分割
-される（repository = 集約の永続化、query_service = 読み取り/投影）。この分割はスタックの上まで一貫して
-反映される。
+`NNNNNN_name.up.sql` / `.down.sql` のペアを追加する。model と DAO は、これらのマイグレーションで
+作ったデータベースから生成する。ここではクエリを書かない。クエリは Step 5 の Go のコードであり、変更もそこで行い、
+再生成は要らない。
 
 **検証:** マイグレーションを開発/テスト DB へ適用する:
 
@@ -191,18 +187,19 @@ make db-test-migrate-up
 
 ```bash
 make gen-api     # OpenAPI をバンドル → openapi.gen.yaml、oapi-codegen + mockgen を実行
-make gen-query   # スキーマをダンプ → DML をマージ → sqlc generate → fmt
+make gen-query   # マイグレーション → スキーマダンプ・スキーマのページ・model + DAO → fmt
 ```
 
 **何が現れるか（生成物 —— 編集禁止）:**
 
 - `internal/controller/handler/v1/users/gen/server.gen.go` + `type.gen.go`（および `detail/gen`・
   `search/gen` 下の同種）—— `ServerInterface` とリクエスト/レスポンス型。
-- `internal/infrastructure/rdb/sqlc/gen/user_repository.gen.sql.go` —— 型安全なクエリメソッド。
+- `internal/infrastructure/rdb/dao/gen/app/model/users.gen.go` と `query/users.gen.go` —— `users` テーブルの行の
+  model と、型付きの DAO。
 - `//go:generate mockgen` ディレクティブを持つインターフェースの `*_mock.go`（次のステップで宣言する。
   宣言後に `make gen-api` を再実行する）。
 
-**なぜ:** `**/*.gen.go`・`*.sql.go`・`*_mock.go`・`openapi.gen.yaml` は生成物であり **保護対象** である。
+**なぜ:** `**/*.gen.go`・`*_mock.go`・`openapi.gen.yaml` は生成物であり **保護対象** である。
 挙動は *契約* を変えて再生成することで変える。出力を編集することでは変えない。
 
 ---
@@ -262,42 +259,44 @@ go test ./internal/domain/user/...
 
 ## Step 5 —— infrastructure レイヤー
 
-**目的:** sqlc 生成関数をラップして、domain の Repository インターフェース（および usecase の
-QueryService インターフェース）を実装する。**spec ファイルなし** —— このレイヤーはインターフェース +
-sqlc gen から導出される。
+**目的:** 生成した DAO でクエリを書いて、domain の Repository インターフェースを実装する。**spec ファイルなし** ——
+このレイヤーはインターフェース + 生成した DAO から導出される。
 
 **ファイル:**
 
 - `internal/infrastructure/rdb/repository/user/user_repository.go` —— domain の `user.Repository`
-  を実装（Create / FindByID / Update / アクティブ一覧 / 件数）。
+  を実装（Create / FindByID / Update / アクティブ一覧 / キーワード検索 / 件数）。User は QueryService を
+  分離せず Repository にキーワード検索も持たせており、読み取り側も別の射影ではなくエンティティを返す。
 - `*_test.go` —— トランザクションロールバックを伴う **実 DB** に対する結合テスト（rdb の `testkit`
   経由）。
 
 **それを正しくする規約**（`internal/infrastructure/rdb/README.md`、`pgerror/README.md`）:
 
-- **すべての sqlc の返り値は `pgerror.NormalizeError` で正規化する** ので、PostgreSQL の SQLSTATE は
-  `apperror` 値になる（`pgx.ErrNoRows → ErrNotFound`、unique 違反 → `ErrConflict`）。外側のレイヤーは
+- **DAO が返すすべてのエラーは `pgerror` で正規化する**（`NormalizeError`、更新では `NormalizeExecResult`）ので、PostgreSQL の SQLSTATE は
+  `apperror` 値になる（`gorm.ErrRecordNotFound → ErrNotFound`、unique 違反 → `ErrConflict`）。外側のレイヤーは
   ドライバー固有のエラーを決して見ない。
 - **各メソッドは tracer span を開く**（`r.tracer.Start(ctx)` / `defer endSpan()`）。
-- **sqlc 型は決して漏らさない。** 返す前に行をドメインエンティティ（repository）または DTO
+- **生成した model は決して漏らさない。** 返す前に行をドメインエンティティ（repository）または DTO
   （query service）へ変換する。query service は domain を飛ばして DTO へ直接投影してよい。
 
-repository メソッドの形 —— span、sqlc 呼び出し、正規化、変換:
+repository メソッドの形 —— span、DAO の操作、正規化、変換:
 
 ```go
 // 形のみ —— 実本体は user_repository.go を参照
 func (r *repository) Create(ctx context.Context, u *user.User) error {
  ctx, endSpan := r.tracer.Start(ctx)
  defer endSpan()
- db := gen.New(driver.New(ctx, r.db))
- if err := db.CreateUser(ctx, toCreateParams(u)); err != nil {
-  return pgerror.NormalizeError(err)
- }
- return nil
+ q := query.Use(driver.Gorm(ctx, r.db))
+ return pgerror.NormalizeError(q.User.WithContext(driver.WithQueryName(ctx, "user.create")).
+  Omit(q.User.DeletedAt).
+  Create(&model.User{
+   ID: u.ID(), FirstName: u.FirstName(), /* … ほかのすべての列 … */
+   CreatedAt: u.CreatedAt(), UpdatedAt: u.UpdatedAt(), // DB のデフォルト値がある列: 設定するか Omit する
+  }))
 }
 ```
 
-実装は `internal/di/module/infrastructure.go` の `fx.Provide` で登録する（`sample-api` マーカー
+実装は `internal/di/module/persistence.go` の `fx.Provide` で登録する（`sample-api` マーカー
 ブロック —— Step 8）。
 
 **検証:** テスト DB のマイグレーションが必要（Step 2b）:
@@ -317,8 +316,7 @@ go test ./internal/infrastructure/rdb/repository/user/...
 **ファイル（`internal/usecase/user/` 内）:**
 
 - `user_usecase.go` —— `Usecase` インターフェース + `usecase` 構造体 + `New` コンストラクタ。
-- `search/user_search_usecase.go` + `search/query/…` —— キーワード検索サービスとその QueryService
-  インターフェース。
+- `search/user_search_usecase.go` —— キーワード検索サービス。domain の `user.Repository` を通して読む。
 - `mock/…gen.go` —— usecase インターフェースの生成モック（controller/結合テスト用）。
 - `*_test.go` —— テーブル駆動、domain リポジトリはモック。
 
@@ -408,7 +406,7 @@ go test ./internal/controller/handler/v1/users/...
 - `internal/di/module/controller.go` —— `fx.Invoke(users.BindHandler, detail.BindHandler,
   search.BindHandler)`。
 - `internal/di/module/usecase.go` —— usecase コンストラクタを `fx.Provide`。
-- `internal/di/module/infrastructure.go` —— repository + query service を `fx.Provide`。
+- `internal/di/module/persistence.go` —— repository を `fx.Provide`。
 - `internal/di/module/job.go` —— `usercount` ジョブを登録。
 
 ```go
@@ -514,7 +512,7 @@ of Done の一部であり、任意の仕上げではない。
 |---|---|---|---|---|
 |0|reset|`make setup-remove-sample-api`|マニフェストが機能の目次|User なしでツリーがコンパイル|
 |1|spec|`docs/spec/{domain,usecase}/user.md`|lean A: 内側の 2 レイヤーのみ spec 駆動|`/verify-spec user`|
-|2|contracts|`openapi/**`、`database/migrations/**`、`database/dml/**`|OpenAPI-first + 追記専用マイグレーション|`make db-*-migrate-up`|
+|2|contracts|`openapi/**`、`database/migrations/**`|OpenAPI-first + 追記専用マイグレーション|`make db-*-migrate-up`|
 |3|generate|`make gen-api` / `make gen-query`|契約を変え、生成物は変えない|`gen/` 下にファイルが現れる|
 |4|domain|`internal/domain/user/**`|非公開フィールド + `ptr.Copy` + sentinel エラー + 純粋性|`go test ./internal/domain/user/...`|
 |5|infra|`internal/infrastructure/rdb/repository/user/**`|`pgerror.NormalizeError` + tracer span + 型漏洩なし|`go test ./…/user/...`（DB）|
