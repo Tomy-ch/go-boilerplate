@@ -50,7 +50,6 @@ func Test_server_GetAddresses(t *testing.T) {
 			t.Parallel()
 
 			s, mockUC := newServer(t)
-			// ハイフンが除去された 7 桁が usecase へ渡ることを検証する。
 			mockUC.EXPECT().
 				LookupByPostalCode(gomock.Any(), "1000001").
 				Return(&addressuc.Result{Candidates: []*addressuc.CandidateView{}, IsFallback: false}, nil)

@@ -205,8 +205,6 @@ func Test_server_GetPurchases(t *testing.T) {
 		t.Run("内部UserIDが未解決でもハンドラは認証主体をそのままユースケースへ渡す", func(t *testing.T) {
 			t.Parallel()
 
-			// 母集団の決定はユースケースが行い、他ユーザーを含める指定では認証主体の内部 UserID を
-			// 必要としない。ハンドラが手前で弾かないことを固定する。
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
 			s := &server{uc: uc, idem: idempotency.Deps{}}
@@ -220,7 +218,6 @@ func Test_server_GetPurchases(t *testing.T) {
 					return &purchaseuc.PurchaseListView{Items: []purchaseuc.PurchaseSummaryView{}}, nil
 				})
 
-			// WithUserID を呼ばず内部 UserID を未解決のまま Authn を載せる（JWT 検証済みだが DB ユーザー未解決の状態）。
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
 			require.NoError(t, err)
@@ -263,7 +260,6 @@ func Test_server_GetPurchases(t *testing.T) {
 
 			uc.EXPECT().GetPurchases(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-			// 認証情報を仕込まない context のため GetAuthn が false を返す。
 			resp, err := s.GetPurchases(context.Background(), gen.GetPurchasesRequestObject{Params: gen.GetPurchasesParams{}})
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
@@ -272,8 +268,7 @@ func Test_server_GetPurchases(t *testing.T) {
 		t.Run("statusCodesがint16の範囲を超えるときErrOverflowを返しUsecaseを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
-			// OpenAPI の maximum が int16 の上限と一致するため通常のリクエストでは到達しないが、
-			// 契約側の上限が動いたときに黙って切り捨てへ倒れないことを固定する防御的な分岐である。
+			// OpenAPI の maximum が int16 の上限と一致するため通常のリクエストでは到達しない。
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
 			s := &server{uc: uc, idem: idempotency.Deps{}}

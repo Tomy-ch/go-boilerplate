@@ -42,14 +42,12 @@ func handle(
 	r := ec.Request()
 	key := strings.TrimSpace(r.Header.Get(headerName))
 	if key == "" {
-		// ヘッダ無し = 非冪等（既存挙動のまま素通し）。
 		return next(ec, request)
 	}
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
 
-	// 未認証なら安全側で素通しする。
 	authn, ok := ctxhelper.GetAuthn(r.Context())
 	if !ok {
 		return next(ec, request)

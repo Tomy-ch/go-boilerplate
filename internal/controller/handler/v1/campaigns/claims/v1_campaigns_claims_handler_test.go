@@ -87,7 +87,6 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 		t.Run("コードは正規化せずそのままユースケースへ渡す", func(t *testing.T) {
 			t.Parallel()
 
-			// 正規化はドメインの責務であり、ハンドラは要求と応答だけを扱う。
 			s, uc := newServer(t)
 			uc.EXPECT().
 				ClaimCoupon(gomock.Any(), gomock.Any(), "  WELCOME-2026  ").

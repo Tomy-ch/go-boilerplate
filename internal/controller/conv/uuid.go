@@ -10,7 +10,6 @@ import (
 )
 
 // UUID は、OpenAPI 生成の UUID（path / query パラメータ）をドメインの uuid.UUID へ変換します。
-// openapi_types.UUID は検証済みの 16 バイト UUID 値型であり、変換は無条件に成功します。
 func UUID(p openapi_types.UUID) uuid.UUID {
 	return uuid.FromPrimitive(p)
 }

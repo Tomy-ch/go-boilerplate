@@ -249,7 +249,6 @@ func Test_server_PostPurchases(t *testing.T) {
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
 			s := &server{uc: uc, idem: idempotency.Deps{}}
 
-			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
 			require.NoError(t, err)
@@ -405,7 +404,7 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 				Code:          "summary-code",
 				TotalAmount:   176500,
 				StatusID:      statusID,
-				StatusCode:    7, // 支払い済みの業務キー（値そのものは infra の統合テストがドメイン定数と突き合わせる）
+				StatusCode:    7,
 				StatusName:    "支払い済み",
 				FirstItemName: "ワイヤレスイヤホン",
 				ItemCount:     3,
@@ -416,7 +415,7 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 			assert.Equal(t, int64(176500), actual.TotalAmount)
 			assert.Equal(t, statusID.ToPrimitive(), actual.Status.Id)
 			assert.Equal(t, "支払い済み", actual.Status.Name)
-			assert.EqualValues(t, 7, actual.Status.Code) // 支払い済みの業務キー
+			assert.EqualValues(t, 7, actual.Status.Code)
 			assert.Equal(t, "ワイヤレスイヤホン", actual.FirstItemName)
 			assert.EqualValues(t, 3, actual.ItemCount)
 			assert.Equal(t, orderedAt, actual.OrderedAt)

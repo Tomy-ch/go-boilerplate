@@ -127,23 +127,22 @@ type Usecase interface {
 	// 結び付け・ウェルカムクーポンの発行を単一トランザクションで行います。
 	// 既に登録済みの主体からの呼び出しは apperror.ErrConflict を返し、何も残しません。
 	CreateUser(ctx context.Context, dto *CreateParamsDTO) (UserView, error)
-	// CountUsers は、ユーザーの総件数を返します。件数のみを返し個々のユーザーを開示しないため、
-	// 認可を要求しません。
+	// CountUsers は、ユーザーの総件数を返します。認可を要求しません。
 	CountUsers(ctx context.Context, active *bool) (int64, error)
 	// GetUser は、認可を確認したうえで ID から単一ユーザーを取得します。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbiddenを返します。
 	GetUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) (UserView, error)
 	// UpdateUser は、認可を確認したうえでユーザーのプロフィールを全更新します。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbiddenを返します。
 	UpdateUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *UpdateProfileParams) (UserView, error)
 	// UpdateUserPartially は、認可を確認したうえでユーザーを部分更新します。指定されたフィールドのみを
 	// 反映し、未指定 / null は据え置きます（値のクリアは非対応で、クリアには全更新の UpdateUser を使います）。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbiddenを返します。
 	UpdateUserPartially(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *PatchParamsDTO) (UserView, error)
 	// DeleteUser は、認可を確認したうえでユーザーを退会させます。ユーザーを論理削除し、
 	// 同一トランザクションで退会イベントを発行します（配信は非同期・結果整合。ADR-0054 (transactional-outbox)）。
 	// 進行中の購入が残っている場合は apperror.ErrConflict を返し、退会させません。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbiddenを返します。
 	DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) error
 }
 
@@ -506,10 +505,8 @@ func (u *usecase) authorizeUserAccess(ctx context.Context, authn *authbd.Authn, 
 	return u.authorizer.Authorize(ctx, authn, action, authz.NewResource("user", &id))
 }
 
-// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します。
-// 所有者を持たないリソース（ownerID = nil）として問い合わせるため所有者フォールバックが成立せず、
-// admin ロールを持つ主体だけが許可されます。
-// authn が nil の場合は、認可判定以前に呼出元を特定できないため apperror.ErrUnauthenticated を返します。
+// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します（admin のみ許可）。
+// authn が nil の場合は apperror.ErrUnauthenticated を返します。
 func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Authn) error {
 	if authn == nil {
 		return apperror.ErrUnauthenticated

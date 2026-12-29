@@ -272,8 +272,7 @@ func Test_server_GetProducts(t *testing.T) {
 			t.Parallel()
 			s, mockApp := newServer(t)
 
-			// spec の maximum が先に弾くため通常は到達しないが、spec を迂回した呼び出しでは
-			// 切り捨てずに落ちることがこの経路の契約。
+			// spec の maximum が先に弾くため通常は到達しない。
 			mockApp.EXPECT().ListProducts(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			codes := gen.CategoryCodesParam{math.MaxInt16 + 1}
 

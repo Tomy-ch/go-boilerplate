@@ -116,8 +116,7 @@ func Test_server_GetProductsCount(t *testing.T) {
 		t.Run("categoryCodesがint16の範囲を超える場合、ErrOverflowを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// spec の maximum が先に弾くため通常は到達しないが、spec を迂回した呼び出しでは
-			// 切り捨てずに落ちることがこの経路の契約。
+			// spec の maximum が先に弾くため通常は到達しない。
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().CountProducts(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			s := &server{uc: mockUC}

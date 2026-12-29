@@ -116,10 +116,8 @@ func (u *usecase) ListUsersByKeywordWithTotal(
 	return &UserSearchListView{Items: items, Total: total}, nil
 }
 
-// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します。
-// 所有者を持たないリソース（ownerID = nil）として問い合わせるため所有者フォールバックが成立せず、
-// admin ロールを持つ主体だけが許可されます。
-// authn が nil の場合は、認可判定以前に呼出元を特定できないため apperror.ErrUnauthenticated を返します。
+// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します（admin のみ許可）。
+// authn が nil の場合は apperror.ErrUnauthenticated を返します。
 func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Authn) error {
 	if authn == nil {
 		return apperror.ErrUnauthenticated

@@ -89,7 +89,6 @@ func Test_server_PostCampaigns(t *testing.T) {
 			uc.EXPECT().
 				DefineCampaign(gomock.Any(), gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_, _ any, params campaignuc.DefineCampaignParams) (campaignuc.CampaignView, error) {
-					// 正規化はドメインの責務なので、受け取った値をそのまま渡す。
 					assert.Equal(t, "welcome-2026", params.Code)
 					assert.Equal(t, "rate", params.DiscountKind)
 					assert.Equal(t, 1000, params.TotalLimit)

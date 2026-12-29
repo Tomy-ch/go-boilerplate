@@ -46,8 +46,7 @@ type spyRequest struct {
 type strictHandlerFunc func(ec *echo.Context, request any) (any, error)
 
 // newEcho は、テスト用の *echo.Context（POST testPath）を生成します。key 非空ならヘッダを付与し、
-// withAuthn なら subject を持つ Authn を ctx に仕込みます。内部 UserID は解決しません
-// （冪等性スコープは認証主体そのもので、内部ユーザーへの解決を要求しないため）。
+// withAuthn なら subject を持つ Authn を ctx に仕込みます。内部 UserID は解決しません。
 func newEcho(t *testing.T, key string, withAuthn bool, subject string) *echo.Context {
 	t.Helper()
 
@@ -199,8 +198,6 @@ func Test_handle(t *testing.T) {
 				called = true
 				return sentinel, nil
 			}
-			// 空白のみのキーは handle 内の TrimSpace で空になり、ヘッダ無し相当として素通しされる
-			// （validateKey は呼ばれない）。
 			ec := newEcho(t, "   ", true, "user-1")
 
 			res, err := handle(ec, spyRequest{}, "PostUsers", next)
@@ -280,7 +277,6 @@ func Test_handle(t *testing.T) {
 			assert.True(t, called)
 			assert.Equal(t, sentinel, res, "後段の戻り値がそのまま透過されること")
 
-			// middleware は ec.SetRequest で stash 済み。その ctx を Run に渡し Claim の引数を検証する。
 			gotCtx := ec.Request().Context()
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)
@@ -408,7 +404,7 @@ func Test_handle(t *testing.T) {
 			}
 			ec := newEcho(t, "key-1", true, testSubject)
 
-			// chan は json.Marshal できず、弱い指紋を作らずエラーになる。
+			// chan は json.Marshal できない。
 			_, err := handle(ec, make(chan int), "PostUsers", next)
 
 			require.ErrorIs(t, err, apperror.ErrInternal)
@@ -429,7 +425,6 @@ func Test_validateKey(t *testing.T) {
 
 		t.Run("255文字ちょうどは通る", func(t *testing.T) {
 			t.Parallel()
-			// 上限 maxKeyLength=255 ちょうどは通過する（256 文字の異常系と対の境界）。
 			require.NoError(t, validateKey(strings.Repeat("a", 255)))
 		})
 	})

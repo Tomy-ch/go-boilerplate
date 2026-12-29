@@ -25,12 +25,11 @@ type Policies struct {
 }
 
 // NewPolicies は、エラーハンドラが request ごとに参照するポリシーをまとめます。
-// 3 つを一度に要求するのは、呼び出し側が秘匿（redact）だけを渡し忘れないようにするためです。
 func NewPolicies(detail DetailPolicy, allow AllowPolicy, redact redaction.Redactor) Policies {
 	return Policies{detail: detail, allow: allow, redact: redact}
 }
 
-// New は、newHTTPErrorHandler で生成したハンドラを Echo の HTTPErrorHandler として登録します。
+// New は、HTTP エラーハンドラを Echo の HTTPErrorHandler として登録します。
 func New(
 	e *echo.Echo,
 	policies Policies,
@@ -69,8 +68,6 @@ func handleHTTPError(
 
 	resp := normalizeHTTPError(err, requestid.GetRequestIDFromResponse(c))
 
-	// details を持つレスポンスは、エンドポイントが OpenAPI で opt-in している場合のみクライアントへ返す。
-	// resp 本体(とログ)には details を残し、クライアント wire だけを落とす(fail-closed)。
 	exposeDetails := resp.Details == nil || policies.detail.Allows(c.Request())
 
 	if !responseCommitted(c) {

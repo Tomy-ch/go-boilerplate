@@ -148,7 +148,6 @@ func Test_server_PostCoupons(t *testing.T) {
 			t.Parallel()
 
 			s, _ := newServer(t)
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
 			_, err := s.PostCoupons(context.Background(), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
 
@@ -162,7 +161,6 @@ func Test_server_PostCoupons(t *testing.T) {
 
 			body := newRequestBody(t)
 			body.Discount.Value = "not-a-number"
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
 			_, err := s.PostCoupons(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
