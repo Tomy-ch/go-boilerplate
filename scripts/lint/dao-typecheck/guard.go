@@ -118,7 +118,7 @@ func (c *checker) filledList(call *ast.CallExpr) {
 
 // queryName は、製品の操作の ctx に、計装で使う固定の名前を付けているかを調べます。
 func (c *checker) queryName(args []ast.Expr) {
-	if c.product && c.op.outer == nil && c.nameOf(args[0]) == "" {
+	if c.op.outer == nil && c.nameOf(args[0]) == "" {
 		c.report(args[0].Pos(), ruleName, "WithContext に、driver.WithQueryName で固定の名前を付けた ctx を渡していない")
 	}
 }

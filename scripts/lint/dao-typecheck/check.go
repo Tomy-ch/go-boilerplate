@@ -48,7 +48,6 @@ type (
 	}
 
 	// checker は、許した形を先に読み取り、残った DAO の値をすべて違反にします。
-	// product は、製品だけの規則も当てることを表します。
 	checker struct {
 		*unit
 		*catalog
@@ -57,7 +56,6 @@ type (
 		driver     string
 		expr       string
 		search     bool
-		product    bool
 		queries    map[types.Object]bool
 		aliases    map[types.Object]alias
 		parts      map[types.Object]*part
@@ -290,7 +288,7 @@ func (c *checker) source(e ast.Expr) (alias, bool) {
 	case "As":
 		_, again := ast.Unparen(s.X).(*ast.Ident)
 		a.table = c.tableRef(s.X)
-		if a.name, _ = c.text(call.Args[0]); c.search && !c.product || again || a.table == nil || a.name == "" || c.product && !isPlainName(a.name) {
+		if a.name, _ = c.text(call.Args[0]); again || a.table == nil || !isPlainName(a.name) {
 			return alias{}, false
 		}
 	default:
@@ -318,7 +316,7 @@ func (c *checker) columnRef(e ast.Expr) *column {
 		return nil
 	}
 	col := c.columns[c.info.Uses[s.Sel]]
-	if (c.search || c.product) && col != nil {
+	if col != nil {
 		c.op.use(c.usageOf(s.X, col.table))
 	}
 	return col

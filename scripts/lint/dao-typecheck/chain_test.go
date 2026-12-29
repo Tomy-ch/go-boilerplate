@@ -8,6 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// start は、WithContext の次のメソッドの呼び出し e の、始まりの表を操作に足します。
+func start(t *testing.T, c *checker, e ast.Expr) {
+	t.Helper()
+	from := selectorOf(t, selectorOf(t, e).X).X
+	c.joined(from, c.tableRef(from))
+}
+
 func Test_checker_isChain(t *testing.T) {
 	t.Parallel()
 
@@ -33,7 +40,7 @@ func Test_checker_chain(t *testing.T) {
 
 		t.Run("終わりのメソッドまで続く操作の表を返し、操作として数える", func(t *testing.T) {
 			t.Parallel()
-			c, es := newChecker(t, "o.WithContext(ctx).Limit(1).Find")
+			c, es := newChecker(t, "o."+named+".Limit(1).Find")
 			s, ok := es[0].(*ast.SelectorExpr)
 			require.True(t, ok)
 			got, finished := c.chain(&ast.CallExpr{Fun: s})
@@ -55,10 +62,10 @@ func Test_checker_chain(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表を作り替えた始まり", ruled(check, `q.Outbox.Table("x").WithContext(ctx)`, "position"))
+		t.Run("表を作り替えた始まり", ruled(check, `q.Outbox.Table("x").`+named, "position"))
 		t.Run("別の DAO の表から始まる操作", ruled(check, `old.Outbox.WithContext(ctx).UpdateSimple(o.Status.Value("x"))`, "position"))
 		t.Run("WithContext を通らない始まり", ruled(check, `o.Columns(o.ID)`, "position method"))
-		t.Run("許していないメソッド", ruled(check, `o.WithContext(ctx).Debug()`, "method"))
+		t.Run("許していないメソッド", ruled(check, "o."+named+".Debug()", "method"))
 
 		t.Run("表を決められない操作は、数えない", func(t *testing.T) {
 			t.Parallel()
@@ -97,6 +104,7 @@ func Test_checker_step(t *testing.T) {
 
 	check := func(t *testing.T, c *checker, e ast.Expr) {
 		t.Helper()
+		start(t, c, e)
 		assert.True(t, c.step(callOf(t, e), selectorOf(t, e).Sel, outboxOf(t, c)))
 	}
 
@@ -208,7 +216,11 @@ func Test_checker_order(t *testing.T) {
 func Test_checker_join(t *testing.T) {
 	t.Parallel()
 
-	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.join(callOf(t, e).Args, true) }
+	check := func(t *testing.T, c *checker, e ast.Expr) {
+		t.Helper()
+		start(t, c, e)
+		c.join(callOf(t, e).Args, true)
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -219,7 +231,7 @@ func Test_checker_join(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表でないものと、型の違う条件", ruled(check, `o.WithContext(ctx).Join(row, p.ID.EqCol(p.Price))`, "position col-type"))
+		t.Run("表でないものと、型の違う条件", ruled(check, `p.WithContext(ctx).Join(row, p.ID.EqCol(p.Price))`, "position col-type"))
 	})
 }
 

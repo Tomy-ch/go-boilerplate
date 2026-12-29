@@ -85,12 +85,10 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 			return ok
 		}
 	}
-	if c.product && c.productStep(call, name, t) {
+	if c.selectStep(call, name, t) {
 		return true
 	}
 	switch name.Name {
-	case "Select", "Omit":
-		each(func(e ast.Expr) { c.wantColumn(e) })
 	case "Order":
 		c.notEmpty(call, name)
 		each(c.order)
@@ -106,6 +104,7 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		c.notEmpty(call, name)
 		each(func(e ast.Expr) { c.assignment(e, t) })
 	case "Create":
+		c.created(call, name, t)
 		c.notEmpty(call, name)
 		c.walkAll(call.Args)
 	case "Offset":
@@ -116,7 +115,14 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 			c.report(name.Pos(), ruleOffset, "Offset を副問い合わせに書いている")
 		}
 		c.walkAll(call.Args)
-	case "Find", "Take", "Delete", "Limit":
+	case "Find", "Take":
+		for _, s := range c.op.selected {
+			if s.named {
+				c.refuse(s.at, ruleScan)
+			}
+		}
+		c.walkAll(call.Args)
+	case "Delete", "Limit":
 		c.walkAll(call.Args)
 	default:
 		return false
@@ -124,8 +130,8 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	return true
 }
 
-// productStep は、製品を調べるときだけの規則を当てます。引数をすべて調べ終えたら真を返します。
-func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
+// selectStep は、読む列を決めるメソッドの引数を調べます。ほかのメソッドなら偽を返します。
+func (c *checker) selectStep(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	switch name.Name {
 	case "Select":
 		c.notEmpty(call, name)
@@ -152,14 +158,6 @@ func (c *checker) productStep(call *ast.CallExpr, name *ast.Ident, t *table) boo
 	case scanMethod:
 		c.scan(call.Args[0])
 		return true
-	case "Create":
-		c.created(call, name, t)
-	case "Find", "Take":
-		for _, s := range c.op.selected {
-			if s.named {
-				c.refuse(s.at, ruleScan)
-			}
-		}
 	}
 	return false
 }
@@ -225,10 +223,8 @@ func (c *checker) order(e ast.Expr) {
 	if call, s := c.columnCall(e); call != nil && (s.Sel.Name == "Desc" || s.Sel.Name == "Asc") {
 		e = s.X
 	}
-	if c.product {
-		if _, result := c.aggregate(e); result != nil {
-			return
-		}
+	if _, result := c.aggregate(e); result != nil {
+		return
 	}
 	c.wantColumn(e)
 }
@@ -269,7 +265,7 @@ func (c *checker) columnCall(e ast.Expr) (*ast.CallExpr, *ast.SelectorExpr) {
 }
 
 func (c *checker) condition(e ast.Expr) {
-	if c.exprCall(e) || c.search && c.searchCondition(e) || (c.product || !c.search) && c.exists(e) || c.product && !c.op.inPart && c.inSubquery(e) {
+	if c.exprCall(e) || c.search && c.searchCondition(e) || c.exists(e) || !c.op.inPart && c.inSubquery(e) {
 		return
 	}
 	call, s := c.columnCall(e)
@@ -288,7 +284,7 @@ func (c *checker) condition(e ast.Expr) {
 		c.values(call, col)
 	case slices.Contains(lists, name):
 		c.notEmpty(call, s.Sel)
-		if c.product && name == "NotIn" {
+		if name == "NotIn" {
 			c.filledList(call)
 		}
 		c.values(call, col)
@@ -310,7 +306,7 @@ func (c *checker) exists(e ast.Expr) bool {
 	from := len(c.op.used)
 	sub := c.subquery(call.Args[0])
 	c.keepOpen(call.Args[0], sub)
-	if sub != nil && c.product && !slices.ContainsFunc(c.op.used[from:], func(u usage) bool { return !u.output }) {
+	if sub != nil && !slices.ContainsFunc(c.op.used[from:], func(u usage) bool { return !u.output }) {
 		c.op.open = append(c.op.open, call.Args[0])
 	}
 	return true
@@ -327,9 +323,7 @@ func (c *checker) subquery(e ast.Expr) *operation {
 	inner := &operation{outer: outer, inPart: outer.inPart}
 	c.op = inner
 	c.chain(call)
-	if c.product {
-		c.finishAlias(e.Pos(), "")
-	}
+	c.finishAlias(e.Pos(), "")
 	c.closeOperation()
 	c.op = outer
 	return inner
