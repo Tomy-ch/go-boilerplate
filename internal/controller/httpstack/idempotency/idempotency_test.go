@@ -87,6 +87,86 @@ func TestStrictMiddleware(t *testing.T) {
 			assert.True(t, called)
 			assert.Equal(t, sentinel, res)
 		})
+
+		t.Run("捕捉した next と operationID を handle へ渡す", func(t *testing.T) {
+			t.Parallel()
+			called := false
+			next := strictHandlerFunc(func(*echo.Context, any) (any, error) {
+				called = true
+				return sentinel, nil
+			})
+			ec := newEcho(t, "key-mw", true, testSubject)
+
+			res, err := StrictMiddleware[strictHandlerFunc]()(next, testOperationID)(ec, spyRequest{Name: "alice"})
+			require.NoError(t, err)
+			assert.True(t, called)
+			assert.Equal(t, sentinel, res)
+
+			// operationID は ctx に stash された Request 経由でしか観測できないため、Run に渡して
+			// o11y カウンタへ届いたラベルを見る。
+			ctrl := gomock.NewController(t)
+			store := mock_idempotency.NewMockStore(ctrl)
+			txm := mock_tx.NewMockManager(ctrl)
+			clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+			metrics := mock_idempotencyuc.NewMockMetrics(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+			)
+			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
+			store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil)
+
+			var gotOperationID string
+			metrics.EXPECT().IncMiss(gomock.Any(), gomock.Any()).Do(
+				func(_ context.Context, operationID string) { gotOperationID = operationID },
+			)
+
+			deps := idempotencyuc.Deps{Txm: txm, Store: store, Clock: clk, Metrics: metrics}
+			_, _, runErr := idempotencyuc.Run(ec.Request().Context(), deps, 201,
+				func(context.Context) (string, error) { return "ok", nil })
+			require.NoError(t, runErr)
+
+			assert.Equal(t, testOperationID, gotOperationID)
+		})
+
+		t.Run("同一factoryから生成したwrapperはそれぞれの後段を呼び分ける", func(t *testing.T) {
+			t.Parallel()
+
+			mw := StrictMiddleware[strictHandlerFunc]()
+			firstCalled, secondCalled := false, false
+			first := mw(strictHandlerFunc(func(*echo.Context, any) (any, error) {
+				firstCalled = true
+				return "FIRST", nil
+			}), "PostResources")
+			second := mw(strictHandlerFunc(func(*echo.Context, any) (any, error) {
+				secondCalled = true
+				return "SECOND", nil
+			}), "PutResources")
+
+			gotFirst, err := first(newEcho(t, "key-1", true, testSubject), spyRequest{})
+			require.NoError(t, err)
+			gotSecond, err := second(newEcho(t, "key-2", true, testSubject), spyRequest{})
+			require.NoError(t, err)
+
+			assert.Equal(t, "FIRST", gotFirst)
+			assert.Equal(t, "SECOND", gotSecond)
+			assert.True(t, firstCalled)
+			assert.True(t, secondCalled)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("後段が返したerrorをそのまま透過する", func(t *testing.T) {
+			t.Parallel()
+
+			boom := xerrors.New("handler boom")
+			next := strictHandlerFunc(func(*echo.Context, any) (any, error) { return nil, boom })
+
+			_, err := StrictMiddleware[strictHandlerFunc]()(next, "PostResources")(newEcho(t, "key-1", true, testSubject), spyRequest{})
+
+			require.ErrorIs(t, err, boom)
+		})
 	})
 }
 
@@ -99,13 +179,13 @@ func Test_handle(t *testing.T) {
 		t.Run("ヘッダ無しは素通しし後段をそのまま呼ぶ", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, "", true, "user-1")
 
-			res, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			res, err := handle(ec, spyRequest{}, "PostUsers", next)
 
 			require.NoError(t, err)
 			assert.True(t, called)
@@ -115,15 +195,15 @@ func Test_handle(t *testing.T) {
 		t.Run("空白のみのキーは素通しし後段をそのまま呼ぶ", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			// 空白のみのキーは handle 内の TrimSpace で空になり、ヘッダ無し相当として素通しされる
 			// （validateKey は呼ばれない）。
 			ec := newEcho(t, "   ", true, "user-1")
 
-			res, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			res, err := handle(ec, spyRequest{}, "PostUsers", next)
 
 			require.NoError(t, err)
 			assert.True(t, called)
@@ -133,13 +213,13 @@ func Test_handle(t *testing.T) {
 		t.Run("認証が無ければ冪等性は発動せず素通しする", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, "key-1", false, "")
 
-			res, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			res, err := handle(ec, spyRequest{}, "PostUsers", next)
 
 			require.NoError(t, err)
 			assert.True(t, called)
@@ -149,14 +229,14 @@ func Test_handle(t *testing.T) {
 		t.Run("内部UserIDが未解決でも認証済みなら冪等性が発動する", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			const unresolved = "user-not-yet-registered"
 			ec := newEcho(t, "key-unresolved", true, unresolved)
 
-			res, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			res, err := handle(ec, spyRequest{}, "PostUsers", next)
 			require.NoError(t, err)
 			assert.True(t, called)
 			assert.Equal(t, sentinel, res, "後段の戻り値がそのまま透過されること")
@@ -189,13 +269,13 @@ func Test_handle(t *testing.T) {
 		t.Run("有効キーと認証があれば Request を ctx に載せて後段へ渡す", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, "key-abc", true, testSubject)
 
-			res, err := Middleware()(next, "PostUsers")(ec, spyRequest{Name: "alice"})
+			res, err := handle(ec, spyRequest{Name: "alice"}, "PostUsers", next)
 			require.NoError(t, err)
 			assert.True(t, called)
 			assert.Equal(t, sentinel, res, "後段の戻り値がそのまま透過されること")
@@ -233,13 +313,13 @@ func Test_handle(t *testing.T) {
 
 		t.Run("型付きの要求に無いクエリとヘッダーを足しても指紋は同じになる", func(t *testing.T) {
 			t.Parallel()
-			next := NextFunc(func(*echo.Context, any) (any, error) { return sentinel, nil })
+			next := func(*echo.Context, any) (any, error) { return sentinel, nil }
 			fingerprintOf := func(query string, header http.Header) []byte {
 				ec := newEcho(t, "key-abc", true, testSubject)
 				ec.Request().URL.RawQuery = query
 				ec.Request().RequestURI = ec.Request().URL.RequestURI()
 				maps.Copy(ec.Request().Header, header)
-				_, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
+				_, err := handle(ec, spyRequest{Name: "alice"}, testOperationID, next)
 				require.NoError(t, err)
 
 				ctrl := gomock.NewController(t)
@@ -277,13 +357,13 @@ func Test_handle(t *testing.T) {
 		t.Run("255文字超のキーは400で後段を呼ばない", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, strings.Repeat("a", 256), true, "user-1")
 
-			_, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			_, err := handle(ec, spyRequest{}, "PostUsers", next)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.False(t, called)
@@ -292,13 +372,13 @@ func Test_handle(t *testing.T) {
 		t.Run("非印字ASCIIを含むキーは400で後段を呼ばない", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, "key with space", true, "user-1")
 
-			_, err := Middleware()(next, "PostUsers")(ec, spyRequest{})
+			_, err := handle(ec, spyRequest{}, "PostUsers", next)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.False(t, called)
@@ -306,12 +386,12 @@ func Test_handle(t *testing.T) {
 
 		t.Run("後段が返した冪等性キー処理中のエラーに専用コードを付けて返す", func(t *testing.T) {
 			t.Parallel()
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				return nil, idempotencyuc.ErrKeyInProgress
-			})
+			}
 			ec := newEcho(t, "key-abc", true, testSubject)
 
-			_, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
+			_, err := handle(ec, spyRequest{Name: "alice"}, testOperationID, next)
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
 			meta, ok := apperror.MetaFrom(err)
@@ -322,14 +402,14 @@ func Test_handle(t *testing.T) {
 		t.Run("指紋生成に失敗するリクエストは500で後段を呼ばない(fail-closed)", func(t *testing.T) {
 			t.Parallel()
 			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
+			next := func(*echo.Context, any) (any, error) {
 				called = true
 				return sentinel, nil
-			})
+			}
 			ec := newEcho(t, "key-1", true, testSubject)
 
 			// chan は json.Marshal できず、弱い指紋を作らずエラーになる。
-			_, err := Middleware()(next, "PostUsers")(ec, make(chan int))
+			_, err := handle(ec, make(chan int), "PostUsers", next)
 
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			assert.False(t, called)
@@ -431,94 +511,6 @@ func Test_fingerprint(t *testing.T) {
 			t.Parallel()
 			_, err := fingerprint(http.MethodPost, testPath, make(chan int))
 			require.Error(t, err)
-		})
-	})
-}
-
-func TestMiddleware(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("捕捉した next と operationID を handle へ渡す", func(t *testing.T) {
-			t.Parallel()
-			called := false
-			next := NextFunc(func(*echo.Context, any) (any, error) {
-				called = true
-				return sentinel, nil
-			})
-			ec := newEcho(t, "key-mw", true, testSubject)
-
-			res, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
-			require.NoError(t, err)
-			assert.True(t, called)
-			assert.Equal(t, sentinel, res)
-
-			// operationID は ctx に stash された Request 経由でしか観測できないため、Run に渡して
-			// o11y カウンタへ届いたラベルを見る。
-			ctrl := gomock.NewController(t)
-			store := mock_idempotency.NewMockStore(ctrl)
-			txm := mock_tx.NewMockManager(ctrl)
-			clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
-			metrics := mock_idempotencyuc.NewMockMetrics(ctrl)
-			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
-			)
-			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
-			store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil)
-
-			var gotOperationID string
-			metrics.EXPECT().IncMiss(gomock.Any(), gomock.Any()).Do(
-				func(_ context.Context, operationID string) { gotOperationID = operationID },
-			)
-
-			deps := idempotencyuc.Deps{Txm: txm, Store: store, Clock: clk, Metrics: metrics}
-			_, _, runErr := idempotencyuc.Run(ec.Request().Context(), deps, 201,
-				func(context.Context) (string, error) { return "ok", nil })
-			require.NoError(t, runErr)
-
-			assert.Equal(t, testOperationID, gotOperationID)
-		})
-
-		t.Run("同一factoryから生成したwrapperはそれぞれの後段を呼び分ける", func(t *testing.T) {
-			t.Parallel()
-
-			mw := Middleware()
-			firstCalled, secondCalled := false, false
-			first := mw(NextFunc(func(*echo.Context, any) (any, error) {
-				firstCalled = true
-				return "FIRST", nil
-			}), "PostResources")
-			second := mw(NextFunc(func(*echo.Context, any) (any, error) {
-				secondCalled = true
-				return "SECOND", nil
-			}), "PutResources")
-
-			gotFirst, err := first(newEcho(t, "key-1", true, testSubject), spyRequest{})
-			require.NoError(t, err)
-			gotSecond, err := second(newEcho(t, "key-2", true, testSubject), spyRequest{})
-			require.NoError(t, err)
-
-			assert.Equal(t, "FIRST", gotFirst)
-			assert.Equal(t, "SECOND", gotSecond)
-			assert.True(t, firstCalled)
-			assert.True(t, secondCalled)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("後段が返したerrorをそのまま透過する", func(t *testing.T) {
-			t.Parallel()
-
-			boom := xerrors.New("handler boom")
-			next := NextFunc(func(*echo.Context, any) (any, error) { return nil, boom })
-
-			_, err := Middleware()(next, "PostResources")(newEcho(t, "key-1", true, testSubject), spyRequest{})
-
-			require.ErrorIs(t, err, boom)
 		})
 	})
 }

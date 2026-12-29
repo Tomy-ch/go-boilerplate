@@ -8,7 +8,7 @@ Safe retries require the server to recognize when a client resends the same muta
 
 ## Notes
 
-- `Middleware()` returns the entry point in the StrictMiddleware structural signature `func(next NextFunc, operationID string) NextFunc`, where `NextFunc` is `func(ctx *echo.Context, request any) (any, error)`. `StrictMiddleware[H]()` adapts it to a package-specific oapi-codegen `StrictMiddlewareFunc` type (e.g. `gen.StrictHandlerFunc`), so it is registered in the generated strict-handler middleware slot — not via `e.Use`.
+- `StrictMiddleware[H]()` returns the entry point in the shape of a package-specific oapi-codegen `StrictMiddlewareFunc`, where `H` is the generated handler type (e.g. `gen.StrictHandlerFunc`), so it is registered in the generated strict-handler middleware slot — not via `e.Use`.
 - When the `Idempotency-Key` header is absent, the request passes through unchanged (treated as non-idempotent).
 - Idempotency activates only when an authentication principal is present: the principal's subject is used as the scope key — not the internal `UserID` (ADR-0063) — so an unauthenticated request passes through unchanged.
 - An absent or blank `Idempotency-Key` passes through unchanged. A present key is validated and a violating one is rejected with `400` (`apperror.ErrInvalidArgument`): it must be at most 255 bytes and contain only printable ASCII characters.
