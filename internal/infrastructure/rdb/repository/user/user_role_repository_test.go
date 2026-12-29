@@ -7,6 +7,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -69,7 +70,10 @@ func Test_roleRepository_FindRolesByUserID(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
-				_, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE roles SET sort_key = 998 WHERE code = $1", user.RoleCodeAdmin)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Role.WithContext(driver.WithQueryName(ctx, "user.test_set_role_sort_key")).
+					Where(q.Role.Code.Eq(int16(user.RoleCodeAdmin))).
+					UpdateSimple(q.Role.SortKey.Value(998))
 				require.NoError(t, err)
 
 				actual, err := repo.FindRolesByUserID(ctx, adminUserID)
@@ -133,7 +137,7 @@ func Test_roleRepository_FindRolesByUserID(t *testing.T) {
 			require.NoError(t, err)
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertInvalidRole(ctx, t, driver.New(ctx, testDB), generalUserID, uuidtestkit.NewTestFromSalt(t, "invalid_role"))
+				insertInvalidRole(ctx, t, testDB, generalUserID, uuidtestkit.NewTestFromSalt(t, "invalid_role"))
 
 				actual, err := repo.FindRolesByUserID(ctx, generalUserID)
 				require.Nil(t, actual)
@@ -144,20 +148,16 @@ func Test_roleRepository_FindRolesByUserID(t *testing.T) {
 }
 
 // insertInvalidRole は、既知ロール外の code(99) を持つロールを対象ユーザーへ割り当てるヘルパーです。
-func insertInvalidRole(ctx context.Context, t *testing.T, db driver.DBTX, userID, roleID uuid.UUID) {
+func insertInvalidRole(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID, roleID uuid.UUID) {
 	t.Helper()
 
-	_, err := db.Exec(ctx,
-		"INSERT INTO roles (id, name, code, sort_key) VALUES ($1, $2, $3, $4)",
-		roleID, "invalid-role", int16(99), int16(99),
-	)
-	require.NoError(t, err)
-
-	_, err = db.Exec(ctx,
-		"INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)",
-		userID, roleID,
-	)
-	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Role.WithContext(driver.WithQueryName(ctx, "user.test_insert_role")).
+		Omit(q.Role.CreatedAt, q.Role.UpdatedAt).
+		Create(&model.Role{ID: roleID, Name: "invalid-role", Code: 99, SortKey: 99}))
+	require.NoError(t, q.UserRole.WithContext(driver.WithQueryName(ctx, "user.test_insert_user_role")).
+		Omit(q.UserRole.CreatedAt, q.UserRole.UpdatedAt).
+		Create(&model.UserRole{UserID: userID, RoleID: roleID}))
 }
 
 func Test_rowToRole(t *testing.T) {
