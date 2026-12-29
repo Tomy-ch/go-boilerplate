@@ -18,7 +18,7 @@ profile:
 
 1. **`MaxAttempts = 1`** — transport-level retry must be disabled because the relay poll
    loop is the at-least-once retry mechanism (see [ADR-0055](0055-at-least-once-outbox-poll.md)).
-   Enabling both would cause double-retry amplification (decision D10).
+   Enabling both would cause double-retry amplification.
 
 2. **`PropagateTrace = false`** — the W3C `traceparent` header is captured at emit time
    and stored verbatim in the `headers` column. The publisher replays that stored value so
