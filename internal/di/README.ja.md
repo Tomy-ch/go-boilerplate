@@ -154,8 +154,8 @@ shutdown / drain の上限になることはありません。`RunOutboxReplay` 
 ### Job または Worker のプロファイルを外す
 
 コマンドから始めて、プロファイルの内側へたどります。グラフのほかの部分は、どちらのプロファイルにも依存しません。
-`cmd/job_worker_test.go` と、`scripts/app/entrypoint-boot-check` およびそのワークフローは、両方のコマンドを
-起動するので、合わせて直してください。
+各ファイルは、その試験と一緒に外します。`cmd/job_worker_test.go`、`.makefiles/app/job.mk`、
+`.makefiles/app/worker.mk`、`scripts/app/entrypoint-boot-check`、どちらかのコマンドを動かすワークフローも、直す必要があります。
 
 |プロファイル|始める所|次に外す物|ほかも使うので残す物|
 |---|---|---|---|
@@ -164,8 +164,8 @@ shutdown / drain の上限になることはありません。`RunOutboxReplay` 
 
 プロファイルを外すと、そこで動く処理も止まります。まだ要る処理には、別の動かし方を用意してください。
 
-- **Job** — 冪等性と outbox のテーブルの掃除。Realtime の runtime を使う間は、異常終了した instance が残した物
-  （キュー、購読、lease）の掃除も含みます。
+- **Job** — 登録したジョブのすべて。冪等性と outbox のテーブルの掃除と、Realtime の runtime を使う間は、
+  異常終了した instance が残した物（キュー、購読、lease）の掃除を含みます。
 - **Worker** — 登録した worker が、消費したイベントに対して行う処理のすべて。
 
 ## 3. 環境ごとの依存関係切り替え

@@ -151,8 +151,8 @@ within a grace of the same length.
 ### Dropping the Job or Worker profile
 
 Start from the command and follow the profile inward. Nothing else in the graph depends on either profile.
-`cmd/job_worker_test.go`, `scripts/app/entrypoint-boot-check` and its workflow start both commands, so
-update them too.
+Remove each file with its tests. `cmd/job_worker_test.go`, `.makefiles/app/job.mk`, `.makefiles/app/worker.mk`,
+`scripts/app/entrypoint-boot-check` and the workflows that run either command need an update too.
 
 |Profile|Start|Then|Stays, because others use it|
 |---|---|---|---|
@@ -161,7 +161,7 @@ update them too.
 
 What a profile runs stops with it, so provide another way to run what you still need:
 
-- **Job** — the garbage collection of the idempotency and outbox tables, and, while the Realtime runtime is
+- **Job** — every registered job. That includes the garbage collection of the idempotency and outbox tables and, while the Realtime runtime is
   in use, the cleanup of what a crashed instance leaves behind (its queue, subscription and lease).
 - **Worker** — everything the registered workers do with the events they consume.
 
