@@ -10,7 +10,9 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaincampaign "go-boilerplate/internal/domain/campaign"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
@@ -20,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/clause"
 )
 
 // 既存 seed の利用者・カテゴリ・キャンペーン（database/seed）。
@@ -173,9 +176,6 @@ func Test_repository_Create(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				_, err := drv.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'")
-				require.NoError(t, err)
 				maxAmount, minPurchase, targetID := int64(2000), int64(5000), mustParse(t, seedCategoryID)
 				usableFrom := time.Date(2099, time.February, 2, 0, 0, 0, 0, time.UTC)
 				base := newTestCampaign(t, "CREATE-COLUMNS", func(a *domaincampaign.TemplateAttributes) {
@@ -198,24 +198,26 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, want))
 
-				assert.JSONEq(t, `{
-					"id": "`+want.ID().String()+`",
-					"code": "CREATE-COLUMNS",
-					"discount_kind": "rate",
-					"discount_value": 0.1,
-					"discount_max_amount": 2000,
-					"scope_kind": "category",
-					"scope_target_id": "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2",
-					"coupon_min_purchase_amount": 5000,
-					"coupon_usable_from": "2099-02-02T00:00:00+00:00",
-					"coupon_expires_at": "2099-05-05T00:00:00.123456+00:00",
-					"starts_at": "2099-01-01T00:00:00+00:00",
-					"ends_at": "2099-03-03T00:00:00+00:00",
-					"total_limit": 10,
-					"per_user_limit": 2,
-					"issued_count": 3,
-					"suspended_at": null
-				}`, campaignRowJSON(ctx, t, drv, want.ID(), "created_at", "updated_at"))
+				row := campaignRow(ctx, t, testDB, want.ID())
+				assert.Equal(t, &model.Campaign{
+					ID:                      want.ID(),
+					Code:                    "CREATE-COLUMNS",
+					DiscountKind:            "rate",
+					DiscountValue:           mustDecimal(t, "0.1"),
+					DiscountMaxAmount:       &maxAmount,
+					ScopeKind:               "category",
+					ScopeTargetID:           &targetID,
+					CouponMinPurchaseAmount: &minPurchase,
+					CouponUsableFrom:        &usableFrom,
+					CouponExpiresAt:         time.Date(2099, time.May, 5, 0, 0, 0, 123456000, time.UTC),
+					StartsAt:                time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC),
+					EndsAt:                  time.Date(2099, time.March, 3, 0, 0, 0, 0, time.UTC),
+					TotalLimit:              10,
+					PerUserLimit:            2,
+					IssuedCount:             3,
+					CreatedAt:               row.CreatedAt,
+					UpdatedAt:               row.UpdatedAt,
+				}, row)
 			})
 		})
 
@@ -230,22 +232,22 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, want))
 
-				assert.JSONEq(t, `{
-					"id": "`+want.ID().String()+`",
-					"code": "CREATE-FLAT",
-					"discount_kind": "flat",
-					"discount_value": 500,
-					"discount_max_amount": null,
-					"scope_kind": "all",
-					"scope_target_id": null,
-					"coupon_min_purchase_amount": null,
-					"coupon_usable_from": null,
-					"total_limit": 10,
-					"per_user_limit": 2,
-					"issued_count": 0,
-					"suspended_at": null
-				}`, campaignRowJSON(ctx, t, driver.New(ctx, testDB), want.ID(),
-					"coupon_expires_at", "starts_at", "ends_at", "created_at", "updated_at"))
+				row := campaignRow(ctx, t, testDB, want.ID())
+				assert.Equal(t, &model.Campaign{
+					ID:              want.ID(),
+					Code:            "CREATE-FLAT",
+					DiscountKind:    "flat",
+					DiscountValue:   decimal.FromInt(500),
+					ScopeKind:       "all",
+					CouponExpiresAt: row.CouponExpiresAt,
+					StartsAt:        row.StartsAt,
+					EndsAt:          row.EndsAt,
+					TotalLimit:      10,
+					PerUserLimit:    2,
+					IssuedCount:     0,
+					CreatedAt:       row.CreatedAt,
+					UpdatedAt:       row.UpdatedAt,
+				}, row)
 			})
 		})
 
@@ -266,17 +268,11 @@ func Test_repository_Create(t *testing.T) {
 
 				require.NoError(t, repo.Create(ctx, want))
 
-				var (
-					issuedCount int
-					suspendedAt *time.Time
-					stamped     bool
-				)
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT issued_count, suspended_at, created_at = NOW() AND updated_at = NOW() FROM campaigns WHERE id = $1", want.ID(),
-				).Scan(&issuedCount, &suspendedAt, &stamped))
-				assert.Equal(t, 3, issuedCount)
-				assert.Nil(t, suspendedAt)
-				assert.True(t, stamped)
+				row, now := campaignRow(ctx, t, testDB, want.ID()), transactionTime(ctx, t, testDB)
+				assert.Equal(t, int32(3), row.IssuedCount)
+				assert.Nil(t, row.SuspendedAt)
+				assert.Equal(t, now, row.CreatedAt)
+				assert.Equal(t, now, row.UpdatedAt)
 			})
 		})
 	})
@@ -376,7 +372,7 @@ func Test_repository_LockByCode(t *testing.T) {
 				_, err = repo.LockByCode(ctx, code)
 
 				require.NoError(t, err)
-				requireRowLocked(ctx, t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -430,7 +426,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedCampaignID))
 
 				require.NoError(t, err)
-				requireRowLocked(ctx, t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -490,15 +486,14 @@ func Test_repository_RecordClaim(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				c := newTestCampaign(t, "CLAIM-VALUES", nil)
 				other := newTestCampaign(t, "CLAIM-OTHER", nil)
 				require.NoError(t, repo.Create(ctx, c))
 				require.NoError(t, repo.Create(ctx, other))
 				setIssuedCount(ctx, t, testDB, c.ID(), 3)
-				ageCampaign(ctx, t, drv, c.ID())
-				before := campaignRowJSON(ctx, t, drv, c.ID(), "issued_count", "updated_at")
-				otherBefore := campaignRowJSON(ctx, t, drv, other.ID())
+				ageCampaign(ctx, t, testDB, c.ID())
+				before := campaignRow(ctx, t, testDB, c.ID())
+				otherBefore := campaignRow(ctx, t, testDB, other.ID())
 				params := newClaimParams(t, insertTestCoupon(ctx, t, testDB), 0)
 				params.ClaimedAt = c.StartsAt().Add(time.Hour)
 				record, err := c.Claim(params)
@@ -506,26 +501,26 @@ func Test_repository_RecordClaim(t *testing.T) {
 
 				require.NoError(t, repo.RecordClaim(ctx, record))
 
-				var (
-					campaignID, userID, couponID uuid.UUID
-					claimedAt                    time.Time
-					stamped                      bool
-				)
-				require.NoError(t, drv.QueryRow(ctx,
-					"SELECT campaign_id, user_id, coupon_id, claimed_at, created_at = NOW() AND updated_at = NOW() "+
-						"FROM campaign_claims WHERE id = $1", record.ID(),
-				).Scan(&campaignID, &userID, &couponID, &claimedAt, &stamped))
-				assert.True(t, stamped)
-				assert.Equal(t, c.ID(), campaignID)
-				assert.Equal(t, params.UserID, userID)
-				assert.Equal(t, params.CouponID, couponID)
-				assert.WithinDuration(t, params.ClaimedAt, claimedAt, 0)
-				assert.True(t, campaignUpdatedNow(ctx, t, drv, c.ID()))
-				assert.JSONEq(t, before, campaignRowJSON(ctx, t, drv, c.ID(), "issued_count", "updated_at"))
+				now := transactionTime(ctx, t, testDB)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				claim, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "test.read_claim")).
+					Where(q.CampaignClaim.ID.Eq(record.ID())).
+					Take()
+				require.NoError(t, err)
+				assert.WithinDuration(t, now, claim.CreatedAt, 0)
+				assert.WithinDuration(t, now, claim.UpdatedAt, 0)
+				assert.Equal(t, c.ID(), claim.CampaignID)
+				assert.Equal(t, params.UserID, claim.UserID)
+				assert.Equal(t, params.CouponID, claim.CouponID)
+				assert.WithinDuration(t, params.ClaimedAt, claim.ClaimedAt, 0)
+				after := campaignRow(ctx, t, testDB, c.ID())
+				assert.Equal(t, now, after.UpdatedAt)
+				before.IssuedCount, before.UpdatedAt = after.IssuedCount, after.UpdatedAt
+				assert.Equal(t, before, after)
 				got, err := repo.LockByID(ctx, c.ID())
 				require.NoError(t, err)
 				assert.Equal(t, 4, got.IssuedCount())
-				assert.JSONEq(t, otherBefore, campaignRowJSON(ctx, t, drv, other.ID()))
+				assert.Equal(t, otherBefore, campaignRow(ctx, t, testDB, other.ID()))
 			})
 		})
 	})
@@ -593,12 +588,13 @@ func Test_repository_RecordClaim(t *testing.T) {
 
 				require.ErrorIs(t, repo.RecordClaim(ctx, record), domaincampaign.ErrIssuedConcurrently)
 
-				const query = "SELECT (SELECT COUNT(*) FROM campaign_claims WHERE campaign_id = c.id), c.issued_count " +
-					"FROM campaigns AS c WHERE c.id = $1"
-				var claims, issuedCount int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, query, c.ID()).Scan(&claims, &issuedCount))
+				q := query.Use(driver.Gorm(ctx, testDB))
+				claims, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "test.count_claims")).
+					Where(q.CampaignClaim.CampaignID.Eq(c.ID())).
+					Count()
+				require.NoError(t, err)
 				assert.Zero(t, claims)
-				assert.Equal(t, c.TotalLimit(), issuedCount)
+				assert.Equal(t, c.TotalLimit(), int(campaignRow(ctx, t, testDB, c.ID()).IssuedCount))
 			})
 		})
 	})
@@ -712,20 +708,21 @@ func Test_repository_UpdateSuspended(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				c := newTestCampaign(t, "SUSPEND-ONLY", nil)
 				other := newTestCampaign(t, "SUSPEND-OTHER", nil)
 				require.NoError(t, repo.Create(ctx, c))
 				require.NoError(t, repo.Create(ctx, other))
-				ageCampaign(ctx, t, drv, c.ID())
-				before := campaignRowJSON(ctx, t, drv, c.ID(), "suspended_at", "updated_at")
-				otherBefore := campaignRowJSON(ctx, t, drv, other.ID())
+				ageCampaign(ctx, t, testDB, c.ID())
+				before := campaignRow(ctx, t, testDB, c.ID())
+				otherBefore := campaignRow(ctx, t, testDB, other.ID())
 
 				require.NoError(t, repo.UpdateSuspended(ctx, c.ID(), time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)))
 
-				assert.True(t, campaignUpdatedNow(ctx, t, drv, c.ID()))
-				assert.JSONEq(t, before, campaignRowJSON(ctx, t, drv, c.ID(), "suspended_at", "updated_at"))
-				assert.JSONEq(t, otherBefore, campaignRowJSON(ctx, t, drv, other.ID()))
+				after := campaignRow(ctx, t, testDB, c.ID())
+				assert.Equal(t, transactionTime(ctx, t, testDB), after.UpdatedAt)
+				before.SuspendedAt, before.UpdatedAt = after.SuspendedAt, after.UpdatedAt
+				assert.Equal(t, before, after)
+				assert.Equal(t, otherBefore, campaignRow(ctx, t, testDB, other.ID()))
 			})
 		})
 	})
@@ -1063,13 +1060,14 @@ func Test_repository_CountAll(t *testing.T) {
 				c := newTestCampaign(t, "COUNT-SUSPENDED", nil)
 				require.NoError(t, repo.Create(ctx, c))
 				require.NoError(t, repo.UpdateSuspended(ctx, c.ID(), time.Now().UTC()))
-				var want int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, "SELECT COUNT(*) FROM campaigns").Scan(&want))
+				q := query.Use(driver.Gorm(ctx, testDB))
+				want, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.count_campaigns")).Count()
+				require.NoError(t, err)
 
 				got, err := repo.CountAll(ctx)
 
 				require.NoError(t, err)
-				assert.Equal(t, want, got)
+				assert.Equal(t, int(want), got)
 			})
 		})
 	})
@@ -1140,15 +1138,12 @@ func newClaimParams(t *testing.T, couponID uuid.UUID, claimedByUser int) domainc
 func insertTestCoupon(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
 	t.Helper()
 
-	id := newID(t)
-	now := time.Now().UTC()
-	_, err := driver.New(ctx, testDB).Exec(ctx,
-		`INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, issued_at)
-		 VALUES ($1, $2, 2, '0.10', 1, $3, $4)`,
-		id, mustParse(t, seedAliceUserID), now.Add(30*24*time.Hour), now)
-	require.NoError(t, err)
-
-	return id
+	return couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{
+		UserID:        mustParse(t, seedAliceUserID),
+		DiscountKind:  2,
+		DiscountValue: mustDecimal(t, "0.10"),
+		ScopeKind:     1,
+	})
 }
 
 // setIssuedCount は、発行済み枚数を、ドメインを通さずに書き換えます。
@@ -1157,9 +1152,14 @@ func setIssuedCount(
 ) {
 	t.Helper()
 
-	_, err := driver.New(ctx, testDB).Exec(ctx,
-		"UPDATE campaigns SET issued_count = $2 WHERE id = $1", campaignID, issuedCount)
+	count, err := safecast.IntToInt32(issuedCount)
 	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	res, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.set_issued_count")).
+		Where(q.Campaign.ID.Eq(campaignID)).
+		UpdateSimple(q.Campaign.IssuedCount.Value(count))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 }
 
 func Test_rowToCampaign(t *testing.T) {
@@ -1285,43 +1285,59 @@ func mustDecimal(t *testing.T, s string) decimal.Decimal {
 	return d
 }
 
-// campaignRowJSON は、campaigns の行を、除く列を外した JSON で返します。
-func campaignRowJSON(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, except ...string) string {
+// campaignRow は、campaigns の行を、日時を UTC にそろえて返します。
+func campaignRow(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) *model.Campaign {
 	t.Helper()
 
-	var row string
-	require.NoError(t, db.QueryRow(ctx,
-		"SELECT (to_jsonb(r) - COALESCE($2::text[], '{}'))::text FROM campaigns AS r WHERE id = $1", id, except).Scan(&row))
+	q := query.Use(driver.Gorm(ctx, testDB))
+	row, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.read_campaign")).
+		Where(q.Campaign.ID.Eq(id)).
+		Take()
+	require.NoError(t, err)
+	for _, at := range []*time.Time{
+		row.CouponUsableFrom, &row.CouponExpiresAt, &row.StartsAt, &row.EndsAt,
+		row.SuspendedAt, &row.CreatedAt, &row.UpdatedAt,
+	} {
+		if at != nil {
+			*at = at.UTC()
+		}
+	}
 
 	return row
 }
 
-// ageCampaign は、行の更新日時を過去に戻します。
-// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
-func ageCampaign(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) {
+// transactionTime は、トランザクションの開始日時を UTC で返します。
+func transactionTime(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) time.Time {
 	t.Helper()
 
-	_, err := db.Exec(ctx, "UPDATE campaigns SET updated_at = NOW() - INTERVAL '1 day' WHERE id = $1", id)
+	now, err := testkit.TransactionTime(ctx, testDB)
 	require.NoError(t, err)
+
+	return now.UTC()
 }
 
-// campaignUpdatedNow は、行の更新日時がトランザクションの開始日時と一致するかを返します。
-func campaignUpdatedNow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) bool {
+// ageCampaign は、行の更新日時を過去に戻します。
+// 更新日時の既定値もトランザクションの開始日時なので、戻さないと更新が書いたことを確かめられません。
+func ageCampaign(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
-	var updated bool
-	require.NoError(t, db.QueryRow(ctx, "SELECT updated_at = NOW() FROM campaigns WHERE id = $1", id).Scan(&updated))
-
-	return updated
+	q := query.Use(driver.Gorm(ctx, testDB))
+	res, err := q.Campaign.WithContext(driver.WithQueryName(ctx, "test.age_campaign")).
+		Where(q.Campaign.ID.Eq(id)).
+		UpdateSimple(q.Campaign.UpdatedAt.Value(transactionTime(ctx, t, testDB).Add(-24 * time.Hour)))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), res.RowsAffected)
 }
 
 // requireRowLocked は、campaigns の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
 // FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 
-	var locked uuid.UUID
-	err := testDB.QueryRow(ctx, "SELECT id FROM campaigns WHERE id = $1 FOR KEY SHARE NOWAIT", id).Scan(&locked)
+	// 生成した query の Clauses は KEY SHARE を受け付けないため、model を直に読む。
+	err := driver.Gorm(driver.WithQueryName(t.Context(), "test.try_lock_campaign"), testDB).
+		Clauses(clause.Locking{Strength: "KEY SHARE", Options: "NOWAIT"}).
+		Take(&model.Campaign{ID: id}).Error
 
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
