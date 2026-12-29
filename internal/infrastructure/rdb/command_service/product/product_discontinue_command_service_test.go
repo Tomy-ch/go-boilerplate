@@ -648,7 +648,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				if len(queries) == 1 {
 					// ここで試験を止めると接続が返らず、後片付けが終わらない。
 					addErr = cartfixture.CreateCartItem(ctx, testDB, cartfixture.CartItem{
-						ID: lateItem, CartID: lateCart, ProductID: productID, Quantity: 1, AddedAt: params.IssuedAt,
+						ID: lateItem, CartID: lateCart, ProductID: productID, Quantity: 1, AddedAt: params.IssuedAt.Add(time.Microsecond),
 					})
 				}
 			})

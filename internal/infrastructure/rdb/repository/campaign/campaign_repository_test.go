@@ -552,7 +552,7 @@ func Test_repository_RecordClaim(t *testing.T) {
 				couponID := insertTestCoupon(ctx, t, testDB)
 
 				params := newClaimParams(t, couponID, 0)
-				params.UserID = newID(t) // 存在しない利用者
+				params.UserID = newID(t)
 				record, err := c.Claim(params)
 				require.NoError(t, err)
 
@@ -570,7 +570,7 @@ func Test_repository_RecordClaim(t *testing.T) {
 				ageCampaign(ctx, t, testDB, c.ID())
 				before := campaignRow(ctx, t, testDB, c.ID())
 				params := newClaimParams(t, insertTestCoupon(ctx, t, testDB), 0)
-				params.UserID = newID(t) // 存在しない利用者
+				params.UserID = newID(t)
 				record, err := c.Claim(params)
 				require.NoError(t, err)
 

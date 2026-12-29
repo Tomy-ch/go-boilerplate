@@ -395,7 +395,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			addItem := sync.OnceFunc(func() {
 				added = true
 				addErr = cartfixture.CreateCartItem(ctx, testDB, cartfixture.CartItem{
-					ID: itemID, CartID: cartID, ProductID: productID, Quantity: 1, AddedAt: now,
+					ID: itemID, CartID: cartID, ProductID: productID, Quantity: 1, AddedAt: now.Add(time.Microsecond),
 				})
 			})
 			addItemAfterCartQuery := func(executed []string) {
