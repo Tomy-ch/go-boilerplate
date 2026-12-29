@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/internal/usecase/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
 	"go-boilerplate/internal/usecase/testkit"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -669,6 +670,29 @@ func Test_toAppliedCouponView(t *testing.T) {
 			assert.Equal(t, "category", got.ScopeKind)
 			require.NotNil(t, got.ScopeTargetID)
 			assert.Equal(t, categoryID, *got.ScopeTargetID)
+			assert.Nil(t, got.DiscountMaxAmount)
+		})
+
+		t.Run("値引きに上限があれば上限も写す", func(t *testing.T) {
+			t.Parallel()
+
+			discount, err := domaincoupon.NewRateDiscount(decimaltestkit.MustParse(t, "0.10"))
+			require.NoError(t, err)
+			discount, err = discount.WithMaxAmount(2000)
+			require.NoError(t, err)
+			c, err := domaincoupon.New(uuidtestkit.NewTestFromSalt(t, "view_capped_coupon"), domaincoupon.Attributes{
+				UserID:    uuidtestkit.NewTestFromSalt(t, "view_capped_user"),
+				Discount:  discount,
+				Scope:     domaincoupon.NewAllScope(),
+				ExpiresAt: time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC),
+				IssuedAt:  time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC),
+			})
+			require.NoError(t, err)
+
+			got := toAppliedCouponView(c)
+
+			require.NotNil(t, got)
+			assert.Equal(t, ptr.To(int64(2000)), got.DiscountMaxAmount)
 		})
 
 		t.Run("未適用の場合はnilを返す", func(t *testing.T) {

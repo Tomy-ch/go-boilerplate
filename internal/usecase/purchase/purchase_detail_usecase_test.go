@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/usecase/purchase/query"
 	mock_query "go-boilerplate/internal/usecase/purchase/query/mock"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -230,6 +231,7 @@ func Test_toPurchaseGetDetailView(t *testing.T) {
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, couponID, view.AppliedCoupon.ID)
 			assert.Equal(t, "rate", view.AppliedCoupon.DiscountKind)
+			assert.Nil(t, view.AppliedCoupon.DiscountMaxAmount)
 			assert.Equal(t, "all", view.AppliedCoupon.ScopeKind)
 		})
 
@@ -278,15 +280,17 @@ func Test_toAppliedCouponViewFromReadModel(t *testing.T) {
 			target := uuidtestkit.NewTestFromSalt(t, "rm_category")
 
 			got := toAppliedCouponViewFromReadModel(&query.AppliedCouponReadModel{
-				ID:            uuidtestkit.NewTestFromSalt(t, "rm_coupon"),
-				DiscountKind:  domaincoupon.DiscountKindRate.Code(),
-				DiscountValue: value,
-				ScopeKind:     domaincoupon.ScopeKindCategory.Code(),
-				ScopeTargetID: &target,
+				ID:                uuidtestkit.NewTestFromSalt(t, "rm_coupon"),
+				DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+				DiscountValue:     value,
+				DiscountMaxAmount: ptr.To(int64(2000)),
+				ScopeKind:         domaincoupon.ScopeKindCategory.Code(),
+				ScopeTargetID:     &target,
 			})
 
 			require.NotNil(t, got)
 			assert.Equal(t, "rate", got.DiscountKind)
+			assert.Equal(t, ptr.To(int64(2000)), got.DiscountMaxAmount)
 			assert.Equal(t, "category", got.ScopeKind)
 			require.NotNil(t, got.ScopeTargetID)
 			assert.Equal(t, target, *got.ScopeTargetID)
