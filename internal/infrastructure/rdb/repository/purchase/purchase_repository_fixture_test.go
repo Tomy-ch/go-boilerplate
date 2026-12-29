@@ -312,7 +312,7 @@ func callWhileLocked(t *testing.T, db driver.DatabaseDriver, lockSQL string, fn 
 		}
 		// holder を渡すと、ロックしている tx の中で動いて待たないため、親の ctx から始める。
 		require.ErrorIs(t, txm.Do(parent, func(ctx context.Context) error {
-			if _, err := driver.New(ctx, db).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
+			if err := driver.SetLocalLockTimeout(driver.Gorm(ctx, db), 50*time.Millisecond); err != nil {
 				return err
 			}
 			got = fn(ctx)

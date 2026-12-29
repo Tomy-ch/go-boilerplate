@@ -175,6 +175,20 @@ func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
   `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
   付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。
 
+### ロックを待つ時間の上限
+
+```go
+func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error
+func ResetLocalLockTimeout(db *gorm.DB) error
+```
+
+- `SetLocalLockTimeout` は、文がロックを待つ時間の上限を、トランザクションが終わるまで変えます。`ResetLocalLockTimeout` は、それより前に、
+  接続を開いたときの値へ戻します。`DB_LOCK_TIMEOUT` の値で、0 ならサーバーの既定値です。
+- `Gorm` の結果を渡します。トランザクションの外では `SET LOCAL` が効かないので、どちらも文を送らずにエラーを返します。
+- `d` は 1 以上の整数のミリ秒です。0 は、PostgreSQL では上限なしの意味になるので断ります。
+- `SET` は引数を受け取れないので、数から文を組み立てます。接続の設定を変える文はこのパッケージにだけ置き、設定の名前を受け取る関数ではなく、
+  設定ごとの関数を足してください。
+
 ## Bridge（移行の間だけ）
 
 `Bridge` は、`*sql.Conn` で開いたトランザクションの中で、sqlc が生成した DAO を動かすための橋渡しです。GORM の DAO と同じ接続・同じ

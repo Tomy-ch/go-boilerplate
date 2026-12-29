@@ -301,7 +301,15 @@ func Test_store_Claim(t *testing.T) {
 		t.Run("待ち時間の上限を 3 秒に設定する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "SET LOCAL lock_timeout = '3s'", setClaimLockTimeoutSQL)
+			ctx := t.Context()
+			isolated, txm := newIsolatedStore(t, "idempotency_keys")
+			_, err := isolated.db.Exec(ctx, "ALTER TABLE idempotency_keys ADD CHECK (current_setting('lock_timeout') = '3s')")
+			require.NoError(t, err)
+
+			claimed, err := claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-timeout", newFingerprint(0xB6)))
+
+			require.NoError(t, err)
+			assert.True(t, claimed)
 		})
 
 		t.Run("先の claim が確定すると、待っていた claim は false を返し、保存済みの結果を変えない", func(t *testing.T) {
@@ -518,7 +526,7 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 	}))
 
 	assert.Subset(t, sent, []string{"SetClaimLockTimeout", "ClaimIdempotencyKey", "ResetClaimLockTimeout"})
-	assert.NotEqual(t, claimLockTimeout, before.LockTimeout)
+	assert.NotEqual(t, claimLockTimeout.String(), before.LockTimeout)
 	assert.Equal(t, before, after)
 	assert.Zero(t, db.Stats().AcquiredConns())
 }
@@ -530,9 +538,6 @@ func assertClaimLockTimeoutNotCarriedOver(t *testing.T) {
 // （Do ごとに別コネクションの tx を張る）。
 func assertClaimLockTimeoutRestored(t *testing.T, s *store, testDB driver.DatabaseDriver) {
 	t.Helper()
-
-	claimTimeout, err := time.ParseDuration(claimLockTimeout)
-	require.NoError(t, err)
 
 	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
 	txm := driver.NewTransactionManager(testDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
@@ -595,7 +600,7 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store, testDB driver.Databa
 
 	// ロック待ちを確認できたので、claim の 3s 上限を確実に超える時間だけ保持してから解放する。
 	// lock_timeout が未復元なら業務側は待機中に 3s で 55P03 になっている。
-	time.Sleep(claimTimeout + time.Second)
+	time.Sleep(claimLockTimeout + time.Second)
 	release()
 
 	<-subjectDone
