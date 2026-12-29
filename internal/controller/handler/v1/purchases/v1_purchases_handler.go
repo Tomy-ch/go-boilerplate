@@ -21,10 +21,10 @@ import (
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type server struct {
@@ -33,7 +33,7 @@ type server struct {
 	idem     idempotency.Deps
 }
 
-// BindHandler は、購入の一覧取得・作成のハンドラを Echo に登録します。作成には冪等ミドルウェアを併用します。
+// BindHandler は、購入の一覧取得・作成のハンドラを Echo に登録します。
 func BindHandler(
 	e *echo.Echo,
 	tf observability.TracerFactory,
@@ -164,12 +164,6 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 		return nil
 	}
 
-	var targetID *openapi_types.UUID
-	if v.ScopeTargetID != nil {
-		p := v.ScopeTargetID.ToPrimitive()
-		targetID = &p
-	}
-
 	return &gen.AppliedCouponResponse{
 		Id: v.ID.ToPrimitive(),
 		Discount: gen.CouponDiscount{
@@ -178,7 +172,7 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: targetID,
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 	}
 }
