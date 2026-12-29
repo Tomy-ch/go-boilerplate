@@ -19,7 +19,7 @@ func newDumpSchemaCommand() *cobra.Command {
 		Use:   "dump-schema",
 		Short: "databaseに接続してスキーマをダンプして読み込みやすい形に整形します。",
 		Long: "ファイルで定義されたdumpコマンドを実行してDBスキーマをダンプし、\n" +
-			"メタコマンドの行を除去してsqlcで読み込みやすい形に整形します。\n" +
+			"メタコマンドの行を除去して読み込みやすい形に整形します。\n" +
 			"dumpコマンドを変更したい場合は、dumpschema パッケージの dumpCommand/dumpSubArgs を修正してください。",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runDumpSchema(cmd.Context(), workDir)
