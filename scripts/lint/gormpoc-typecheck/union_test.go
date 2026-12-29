@@ -193,6 +193,8 @@ func Test_checker_isExprSQL(t *testing.T) {
 		t.Parallel()
 
 		t.Run("式の SQL を後から替える", declared(build+"e := clause.Expr{SQL: \"UNION\"}; e.SQL = u.rows.Statement.Table; b.AddVar(b, e) }", "expr"))
+		t.Run("SQL のアドレスを取る", declared(build+"e := clause.Expr{SQL: \"UNION\"}; p := &e.SQL; *p = u.rows.Statement.Table; b.AddVar(b, e) }", "expr"))
+		t.Run("埋め込んだ式の SQL を替える", declared(build+"var e struct{ clause.Expr }; e.SQL = u.rows.Statement.Table; b.AddVar(b, e.Expr) }", "expr"))
 		t.Run("ポインタの先の SQL を替える", declared(build+"e := &clause.Expr{SQL: \"UNION\"}; e.SQL = u.rows.Statement.Table; b.AddVar(b, *e) }", "expr"))
 	})
 }

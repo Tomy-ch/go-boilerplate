@@ -3,12 +3,13 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 const (
 	columnwise = "Clauses(daoexpr.InsertByColumn())."
-	// sendable は、InsertByColumn で送れない型の列を外します。
-	sendable = "Omit(q.Outbox.AggregateType, q.Outbox.AggregateID, q.Outbox.EventType, q.Outbox.Payload, q.Outbox.Headers, " +
+	sendable   = "Omit(q.Outbox.AggregateType, q.Outbox.AggregateID, q.Outbox.EventType, q.Outbox.Payload, q.Outbox.Headers, " +
 		"q.Outbox.Status, q.Outbox.Attempts, q.Outbox.LastError, q.Outbox.DeliveryChannel, q.Outbox.OrderingKey)."
 )
 
@@ -55,8 +56,29 @@ func Test_checker_sentByColumn(t *testing.T) {
 		t.Parallel()
 
 		t.Run("送れない型の列を外さない", produces(outbox(columnwise+createOne), "by-column"))
-		t.Run("送れない型の列を 1 つだけ外し忘れる", produces(
-			outbox(columnwise+strings.Replace(sendable, "q.Outbox.Attempts, ", "", 1)+createOne), "by-column",
-		))
+		t.Run("全部の列を外す", produces(outbox(
+			columnwise+strings.TrimSuffix(sendable, ").")+", q.Outbox.ID, q.Outbox.MessageID, q.Outbox.CreatedAt, "+
+				"q.Outbox.PublishedAt, q.Outbox.OrderingSequence, q.Outbox.NextAttemptAt)."+createOne,
+		), "by-column"))
+	})
+}
+
+func Test_table_sent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("外した列と DB が値を決める列を除いて数え、送れない型の列の名前を順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			omitted := &column{db: "jsonb"}
+			sent, unknown := (&table{columns: map[string]*column{
+				"id": {db: "bigint"}, "note": {db: "text"}, "count": {db: "integer"}, "payload": omitted, "search": {db: "text", readOnly: true},
+			}}).sent([]*column{omitted})
+
+			assert.Equal(t, 3, sent)
+			assert.Equal(t, []string{"count", "note"}, unknown)
+		})
 	})
 }
