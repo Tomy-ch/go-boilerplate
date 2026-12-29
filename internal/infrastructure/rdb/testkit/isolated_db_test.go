@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/logging"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -283,16 +284,14 @@ func Test_createIsolatedSchema(t *testing.T) {
 
 		t.Run("同じ名前のスキーマが既にあれば失敗し、そのスキーマを残す", func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
-			db := NewTestDB(t)
-			const name = "txpoc_create_twice"
-			t.Cleanup(func() { require.NoError(t, dropIsolatedSchema(ctx, db, name)) })
-			require.NoError(t, createIsolatedSchema(ctx, db, name, nil))
+			existing := NewIsolatedSchema(t).Name()
 
-			err := createIsolatedSchema(ctx, db, name, nil)
+			err := createIsolatedSchema(context.Background(), NewTestDB(t), existing, nil)
 
-			require.ErrorContains(t, err, "failed to create schema")
-			assert.True(t, schemaExists(t, name))
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, "42P06", pgErr.Code)
+			assert.True(t, schemaExists(t, existing))
 		})
 	})
 }

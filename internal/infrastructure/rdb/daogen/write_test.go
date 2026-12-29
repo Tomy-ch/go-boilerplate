@@ -37,6 +37,9 @@ func TestWrite(t *testing.T) {
 			db := newSchema(t, "CREATE TABLE a (id uuid PRIMARY KEY)")
 			dir := newOutputModule(t)
 			require.NoError(t, Write(db, dir, []string{"a"}))
+			before := outputs(t, dir)
+			require.Contains(t, before, "model/a.gen.go")
+			require.Contains(t, before, "query/a.gen.go")
 			require.NoError(t, db.Exec("ALTER TABLE a ADD COLUMN added int").Error)
 
 			require.NoError(t, Write(db, dir, []string{"a"}))

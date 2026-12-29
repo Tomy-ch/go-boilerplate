@@ -248,6 +248,7 @@ func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
 		})
 	}
 
+	var others domainproduct.Products
 	require.NoError(t, txManager.Do(ctx, func(txCtx context.Context) error {
 		if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{lockedID}); lockErr != nil {
 			return lockErr
@@ -255,14 +256,14 @@ func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
 
 		// txCtx ではなく ctx を渡し、別の tx でロックを取る。
 		return txManager.Do(ctx, func(otherCtx context.Context) error {
-			others, lockErr := repo.LockByIDs(otherCtx, []uuid.UUID{otherID})
-			if assert.Len(t, others, 1) {
-				assert.Equal(t, otherID, others[0].ID())
-			}
+			var lockErr error
+			others, lockErr = repo.LockByIDs(otherCtx, []uuid.UUID{otherID})
 
 			return lockErr
 		})
 	}))
+	require.Len(t, others, 1)
+	assert.Equal(t, otherID, others[0].ID())
 }
 
 // 廃番の更新と商品行の取得を別々の tx で重ねるため、tx を 1 本だけ開く testkit.WithinTx は使えません。
