@@ -164,7 +164,7 @@
       ]}]
     },
     {
-      "id": "A07b", "note": "COMMIT に 23505 が返る。文の結果は失敗、確定の判断は不明",
+      "id": "A07b", "note": "COMMIT に 23505 が返る。文の結果は失敗、確定の判断は不明", "p1": ["U-05"],
       "subCases": [{"id": "main", "decision": "unknown", "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "commitProbeInsert", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
@@ -699,7 +699,7 @@
     {"id": "C-6", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "実行中の文は、取り消しの要求がサーバーへ届かなくても、呼び出し側へ取り消しを返す"}], "gap": "時間の上限と、応答の直前・直後の同期点、停止した時刻"},
     {"id": "P-01", "status": "covered", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "接続が 1 本でも、入れ子の Do は外側の tx を使い、接続を待っていた別の要求も成功する"}]},
     {"id": "P-02", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "使っている間に接続を切られても、次の要求は新しい接続で成功する"}], "gap": "1 つの場面でまとめて見ること"},
-    {"id": "P-03", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "接続が 1 本でも、入れ子の Do は外側の tx を使い、接続を待っていた別の要求も成功する"}], "gap": "業務の接続を持ったまま別の接続から監視でき、占有が 1 のまま、終わると 0 になること"},
+    {"id": "P-03", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "接続が 1 本でも、入れ子の Do は外側の tx を使い、接続を待っていた別の要求も成功する"}], "gap": "業務の接続を持ったままの、別の接続からの監視。終わると占有が 0 になることは、同じ試験の後始末の finalize が見ている"},
     {"id": "P-04", "status": "covered", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_test.go", "func": "Test_txManager_doOnce", "name": "借りた接続が使えなければ database/sql が借り直し、Conn も fn も 1 回だけ呼んで確定する"}]},
     {"id": "P-05", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/transaction_retry_test.go", "func": "Test_txManager_Do", "name": "切れた接続に続けて送った文は、サーバーへ送られず、別の接続でもやり直されない"}], "gap": "1 つの場面でまとめて見ること"},
     {"id": "P-06", "status": "partial", "tests": [{"file": "internal/infrastructure/rdb/driver/measured_test.go", "func": "TestNewMeasuredDB", "name": "設定したタイムゾーンと期限は、接続の直後と database/sql のトランザクションの中で効く"}], "gap": "1 つの場面でまとめて見ること"},

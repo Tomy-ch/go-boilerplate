@@ -1,6 +1,7 @@
 package sqlaudit
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 
@@ -21,6 +22,7 @@ var (
 	ErrInvalidSource = xerrors.New("invalid audit source")
 
 	objectIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	runPattern      = regexp.MustCompile(`^[0-9]*$`)
 )
 
 // Source は、監査を走らせたコードと run です。RunID と RunAttempt は、環境に無ければ空です。
@@ -42,6 +44,9 @@ func sourceOf(getenv func(string) string) (Source, error) {
 			return Source{}, xerrors.Wrap(ErrInvalidSource, "malformed object id")
 		}
 	}
+	if !runPattern.MatchString(s.RunID) || !runPattern.MatchString(s.RunAttempt) {
+		return Source{}, xerrors.Wrap(ErrInvalidSource, "malformed run")
+	}
 	if sha := getenv(envGitHubSHA); sha != "" && sha != s.Commit {
 		return Source{}, xerrors.Wrap(ErrInvalidSource, "checked out commit differs from "+envGitHubSHA)
 	}
@@ -57,9 +62,13 @@ func verifySource(spec Spec, source Source, records []Record) []Violation {
 	}
 	var found []Violation
 	for _, r := range records {
+		v := known[recordID(r.CaseID, r.SubCaseID)]
 		if r.Commit != source.Commit {
-			v := known[recordID(r.CaseID, r.SubCaseID)]
 			v.Reason = ReasonCommit
+			found = append(found, v)
+		}
+		if !maps.Equal(r.Versions, spec.FixedVersions) {
+			v.Reason = ReasonVersions
 			found = append(found, v)
 		}
 	}

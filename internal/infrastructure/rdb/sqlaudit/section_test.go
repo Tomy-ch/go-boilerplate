@@ -386,6 +386,13 @@ func Test_tracedSpan_toSpan(t *testing.T) {
 			assert.Equal(t, Span{OpSeq: 1, Kind: SpanOp, Parent: ParentOther}, s.toSpan(1, SpanOp, "root", ParentRequest))
 			assert.Equal(t, ParentRequest, s.toSpan(1, SpanOp, "x", ParentRequest).Parent)
 		})
+
+		t.Run("親が要求の中の層なら、要求の子孫とし、親の名前を添える", func(t *testing.T) {
+			t.Parallel()
+			s := &tracedSpan{id: "a", parent: "x", parentName: "layer", inRequest: true, recording: func() bool { return false }}
+			assert.Equal(t, Span{OpSeq: 1, Kind: SpanOp, Parent: ParentInRequest, ParentName: "layer", Ended: true},
+				s.toSpan(1, SpanOp, "root", ParentRequest))
+		})
 	})
 }
 

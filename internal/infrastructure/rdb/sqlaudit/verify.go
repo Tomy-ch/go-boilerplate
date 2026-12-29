@@ -38,6 +38,7 @@ const (
 	ReasonRows                      = "rowsMismatch"
 	ReasonFacts                     = "factsMismatch"
 	ReasonCommit                    = "commitMismatch"
+	ReasonVersions                  = "versionsMismatch"
 )
 
 const (
@@ -295,6 +296,7 @@ func kindOf(e Event) string {
 func eventItem(e Event) item {
 	return item{key: itemKey{groupEvent, e.OpSeq, e.BatchSeq, kindOf(e)}, fields: map[string]any{
 		"attempt": e.Attempt, "txSeq": e.TxSeq, "connSeq": e.ConnSeq, "sqlShape": e.SQLShape, "bindCount": e.BindCount,
+		"queryName":    e.QueryName,
 		"rowsAffected": countText(e.RowsAffected), "rowsReturned": countText(e.RowsReturned),
 		"businessCount": countText(e.BusinessCount), "sqlState": e.SQLState, "outcome": e.Outcome,
 		"evidence": e.Evidence,
@@ -310,6 +312,6 @@ func countText(n *int64) string {
 
 func spanItem(s Span) item {
 	return item{
-		key: itemKey{groupSpan, s.OpSeq, s.BatchSeq, s.Kind}, fields: map[string]any{"parent": s.Parent, "ended": s.Ended},
+		key: itemKey{groupSpan, s.OpSeq, s.BatchSeq, s.Kind}, fields: map[string]any{"parent": s.Parent, "parentName": s.ParentName, "ended": s.Ended},
 	}
 }

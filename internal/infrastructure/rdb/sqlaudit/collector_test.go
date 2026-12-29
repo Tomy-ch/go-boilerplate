@@ -784,6 +784,19 @@ func TestCollector_attach(t *testing.T) {
 			assert.True(t, ok)
 			assert.Nil(t, op)
 		})
+
+		t.Run("区間の親の span を渡して、直接の親の名前と、要求の中かを操作に残す", func(t *testing.T) {
+			t.Parallel()
+			probe := fakeProbe()
+			probe.Lineage = func(_ context.Context, rootID string) (string, bool) { return "layer.pkg.Func", rootID == "request" }
+			c := NewCollector(&fakeTracer{}, Options{Probe: probe, Shapes: []string{listedSQL}, Observers: allObservers})
+			ctx, sec := c.WithCase(requestContext(), "T1", "main")
+			op := sec.start(nil, listedSQL, listedSQL, 0)
+			c.attach(context.WithValue(ctx, spanKey{}, &fakeSpan{id: "query", parent: "usecase", open: true}), op, "usecase")
+			require.NotNil(t, op.span)
+			assert.Equal(t, "layer.pkg.Func", op.span.parentName)
+			assert.True(t, op.span.inRequest)
+		})
 	})
 }
 

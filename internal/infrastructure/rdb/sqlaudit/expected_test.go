@@ -32,7 +32,7 @@ func Test_expectedItems(t *testing.T) {
 			assert.Contains(t, items, item{
 				key: itemKey{group: groupNotice, op: 1, kind: "endNotice"}, fields: map[string]any{"count": 0},
 			})
-			assert.Contains(t, items, spanItem(Span{OpSeq: 1, Kind: SpanOp, Parent: ParentRequest}))
+			assert.Contains(t, items, expectedSpan(OpSpec{OpSeq: 1, SpanUnfinished: true}))
 		})
 	})
 }
@@ -56,6 +56,29 @@ func Test_expectedStatement(t *testing.T) {
 				KindReached + ":" + EvidenceActivity: false, KindReached + ":" + EvidenceStatementLog: true,
 			}, optional)
 		})
+	})
+}
+
+func Test_expectedSpan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			parentName, parent string
+			wantName           any
+		}{
+			"親の名前が無ければ、要求の直下とし、名前は照合しない": {"", ParentRequest, anyValue},
+			"親が要求なら、要求の直下とする":            {ParentRequest, ParentRequest, ParentRequest},
+			"親が要求の中の層なら、要求の子孫とする":        {"layer", ParentInRequest, "layer"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, map[string]any{"parent": tc.parent, "parentName": tc.wantName, "ended": true},
+					expectedSpan(OpSpec{ParentName: tc.parentName}).fields)
+			})
+		}
 	})
 }
 
@@ -111,6 +134,12 @@ func Test_expectedEvent(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, anyValue, expectedEvent(Event{Kind: KindCall}).fields["connSeq"])
 			assert.Equal(t, 2, expectedEvent(Event{Kind: KindCall, ConnSeq: 2}).fields["connSeq"])
+		})
+
+		t.Run("query_name を省いたときだけ照合から外す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, anyValue, expectedEvent(Event{Kind: KindCall}).fields["queryName"])
+			assert.Equal(t, "q", expectedEvent(Event{Kind: KindCall, QueryName: "q"}).fields["queryName"])
 		})
 	})
 }

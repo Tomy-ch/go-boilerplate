@@ -17,7 +17,15 @@ func TestLoadSpec(t *testing.T) {
 		t.Run("固定した期待値を読める", func(t *testing.T) {
 			t.Parallel()
 			spec := loadExpectations(t)
-			assert.Len(t, spec.Cases, 27)
+			var product []string
+			for _, c := range spec.Cases {
+				if c.Product {
+					product = append(product, c.ID)
+				}
+			}
+			assert.Equal(t, []string{"Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08", "Q09", "Q10", "Q11", "Q12"}, product)
+			assert.Len(t, spec.Cases, 27+len(product))
+			assert.NotEmpty(t, spec.FixedVersions)
 			assert.NotEmpty(t, spec.RequiredObservers)
 			assert.NotEmpty(t, spec.Limits)
 			for _, f := range spec.LibraryFacts {
@@ -31,11 +39,16 @@ func TestLoadSpec(t *testing.T) {
 		t.Parallel()
 
 		for name, in := range map[string]string{
-			"JSON でない":    `{`,
-			"ケースが無い":      `{"cases": []}`,
-			"知らない項目がある":   `{"cases": [{"id": "A", "subCases": [{"id": "m", "decisionTypo": "none"}]}]}`,
-			"同じ区間が 2 つある": `{"cases": [{"id": "A", "subCases": [{"id": "m"}, {"id": "m"}]}]}`,
-			"文の名前が一覧に無い":  `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
+			"JSON でない":        `{`,
+			"ケースが無い":          `{"cases": []}`,
+			"知らない項目がある":       `{"cases": [{"id": "A", "subCases": [{"id": "m", "decisionTypo": "none"}]}]}`,
+			"区間の無いケースがある":     `{"cases": [{"id": "A"}]}`,
+			"製品でない操作に親の名前がある": `{"shapes": {"s": "x"}, "cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"shape": "s", "parentName": "p"}]}]}]}`,
+			"製品の文に名前が無い":      `{"shapes": {"s": "x"}, "cases": [{"id": "A", "product": true, "subCases": [{"id": "m", "ops": [{"shape": "s", "parentName": "p"}]}]}]}`,
+			"表に無い条件を挙げる":      `{"cases": [{"id": "A", "p1": ["C"], "subCases": [{"id": "m"}]}]}`,
+			"対象外の理由が無い":       `{"cases": [{"id": "A", "subCases": [{"id": "m"}]}], "excludedQueryNames": [{"names": ["a"]}]}`,
+			"同じ区間が 2 つある":     `{"cases": [{"id": "A", "subCases": [{"id": "m"}, {"id": "m"}]}]}`,
+			"文の名前が一覧に無い":      `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -71,6 +84,40 @@ func TestSpec_knowsShapes(t *testing.T) {
 			t.Run(name+"が一覧に無ければ偽", func(t *testing.T) {
 				t.Parallel()
 				assert.False(t, spec.knowsShapes(op))
+			})
+		}
+	})
+}
+
+func TestOpSpec_namedFor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("製品の文には query_name と親の名前を、tx の制御には親の名前だけを求める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, OpSpec{Shape: "s", QueryName: "q", ParentName: "p"}.namedFor(true))
+			assert.True(t, OpSpec{Shape: "commit", ParentName: "p"}.namedFor(true))
+			assert.True(t, OpSpec{Shape: "s"}.namedFor(false))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			op      OpSpec
+			product bool
+		}{
+			"製品の文に query_name が無い":   {OpSpec{Shape: "s", ParentName: "p"}, true},
+			"製品の文に親の名前が無い":           {OpSpec{Shape: "s", QueryName: "q"}, true},
+			"tx の制御に query_name がある": {OpSpec{Shape: "begin", QueryName: "q", ParentName: "p"}, true},
+			"製品でない文に query_name がある": {OpSpec{Shape: "s", QueryName: "q"}, false},
+		} {
+			t.Run(name+"なら偽", func(t *testing.T) {
+				t.Parallel()
+				assert.False(t, tc.op.namedFor(tc.product))
 			})
 		}
 	})

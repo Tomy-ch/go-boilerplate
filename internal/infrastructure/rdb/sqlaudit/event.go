@@ -28,19 +28,20 @@ const (
 	EvidenceActivity     = "activity"
 )
 
-// span の種類と、直接の親です。
+// span の種類と、直接の親です。ParentInRequest は、要求の span そのものではなく、その子孫が親であることを示します。
 const (
-	SpanOp         = "op"
-	SpanPrepare    = "prepare"
-	SpanBatchQuery = "batchQuery"
-	ParentRequest  = "request"
-	ParentOp       = "op"
-	ParentOther    = "other"
+	SpanOp          = "op"
+	SpanPrepare     = "prepare"
+	SpanBatchQuery  = "batchQuery"
+	ParentRequest   = "request"
+	ParentInRequest = "inRequest"
+	ParentOp        = "op"
+	ParentOther     = "other"
 )
 
 var txControl = map[string]bool{"begin": true, "commit": true, "rollback": true}
 
-// Event は、1 つの操作について観測した 1 つの事実です。取れなかった件数は nil です。
+// Event は、1 つの操作について観測した 1 つの事実です。取れなかった件数は nil です。QueryName は、呼び出しにだけ入ります。
 type Event struct {
 	CaseID        string `json:"caseId"`
 	SubCaseID     string `json:"subCaseId"`
@@ -52,6 +53,7 @@ type Event struct {
 	EventSeq      int    `json:"eventSeq"`
 	Kind          string `json:"kind"`
 	SQLShape      string `json:"sqlShape,omitempty"`
+	QueryName     string `json:"queryName,omitempty"`
 	BindCount     int    `json:"bindCount,omitempty"`
 	RowsAffected  *int64 `json:"rowsAffected,omitempty"`
 	RowsReturned  *int64 `json:"rowsReturned,omitempty"`
@@ -61,13 +63,14 @@ type Event struct {
 	Evidence      string `json:"evidence,omitempty"`
 }
 
-// Span は、操作に対応する span です。
+// Span は、操作に対応する span です。ParentName は、操作の直接の親の span の名前です。
 type Span struct {
-	OpSeq    int    `json:"opSeq"`
-	BatchSeq int    `json:"batchSeq,omitempty"`
-	Kind     string `json:"kind"`
-	Parent   string `json:"parent"`
-	Ended    bool   `json:"ended"`
+	OpSeq      int    `json:"opSeq"`
+	BatchSeq   int    `json:"batchSeq,omitempty"`
+	Kind       string `json:"kind"`
+	Parent     string `json:"parent"`
+	ParentName string `json:"parentName,omitempty"`
+	Ended      bool   `json:"ended"`
 }
 
 // EndNotice は、ドライバーが 1 つの操作の終わりを通知した回数です。操作の数には使いません。
@@ -83,9 +86,10 @@ type ConnectionError struct {
 	Severity string `json:"severity"`
 }
 
-// Record は、1 つの区間で観測したものです。Commit は、記録を書いた試験の commit です。
+// Record は、1 つの区間で観測したものです。Commit と Versions は、記録を書いた試験の commit と、使った物の版です。
 type Record struct {
 	Commit           string            `json:"commit"`
+	Versions         map[string]string `json:"versions"`
 	CaseID           string            `json:"caseId"`
 	SubCaseID        string            `json:"subCaseId"`
 	Observers        []string          `json:"observers"`

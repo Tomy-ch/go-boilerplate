@@ -27,11 +27,13 @@ var _ retry.Sleeper = AttemptSleeper{}
 
 // SpanProbe は、ctx の span を読む口です。ID は span が無ければ空文字を返します。Parent は、ctx の span に実際に記録された親の ID です。
 // BatchQueries は、ctx の span を直接の親とする Batch の文の span を開始順に並べ、それぞれが終了したかを返します。
+// Lineage は、ctx の span の直接の親の名前と、rootID の span の子孫かを返します。nil なら、どちらも記録しません。
 type SpanProbe struct {
 	ID           func(context.Context) string
 	Parent       func(context.Context) string
 	Recording    func(context.Context) bool
 	BatchQueries func(context.Context) []bool
+	Lineage      func(ctx context.Context, rootID string) (parentName string, descends bool)
 }
 
 // Section は、1 つの要求の区間で観測したものを集めます。並行する要求ごとに分け、ctx に載せて渡します。
@@ -85,9 +87,11 @@ type batchStatement struct {
 }
 
 type tracedSpan struct {
-	id        string
-	parent    string
-	recording func() bool
+	id         string
+	parent     string
+	parentName string
+	inRequest  bool
+	recording  func() bool
 }
 
 // OperationOf は、ctx が持つ操作の区間の ID と番号を返します。操作が無ければ ok は false です。
@@ -382,10 +386,14 @@ func (s *Section) add(e Event) *Event {
 }
 
 func (t *tracedSpan) toSpan(opSeq int, kind, expectedParentID, parent string) Span {
-	if t.parent != expectedParentID {
+	switch {
+	case t.parent == expectedParentID:
+	case t.inRequest:
+		parent = ParentInRequest
+	default:
 		parent = ParentOther
 	}
-	return Span{OpSeq: opSeq, Kind: kind, Parent: parent, Ended: !t.recording()}
+	return Span{OpSeq: opSeq, Kind: kind, Parent: parent, ParentName: t.parentName, Ended: !t.recording()}
 }
 
 func sectionOf(ctx context.Context) *Section {

@@ -41,6 +41,7 @@ var (
 )
 
 type envOptions struct {
+	tables       []string
 	maxConns     int32
 	tracer       pgx.QueryTracer
 	statementLog pgconn.NoticeHandler
@@ -56,6 +57,7 @@ type liveEnv struct {
 	quiet    bool
 	admin    driver.DatabaseDriver
 	schema   string
+	isolated rdbtestkit.IsolatedSchema
 	relay    *pgrelay.Relay
 	measured driver.DatabaseDriver
 	sqlDB    *sql.DB
@@ -71,7 +73,11 @@ func (s *countingSleeper) Sleep(ctx context.Context, d time.Duration) error {
 func newLiveEnv(t *testing.T, opts envOptions) *liveEnv {
 	t.Helper()
 
-	schema := rdbtestkit.NewIsolatedSchema(t, "idempotency_keys", "outbox").Name()
+	if len(opts.tables) == 0 {
+		opts.tables = []string{"idempotency_keys", "outbox"}
+	}
+	isolated := rdbtestkit.NewIsolatedSchema(t, opts.tables...)
+	schema := isolated.Name()
 	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
 		if opts.maxConns > 0 {
 			in.DBConnection.MaxConns = opts.maxConns
@@ -100,7 +106,8 @@ func newLiveEnv(t *testing.T, opts envOptions) *liveEnv {
 
 	waits := &countingSleeper{inner: system.NewSleeper()}
 	return &liveEnv{
-		quiet: opts.quiet, admin: rdbtestkit.NewTestDB(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, sleeper: waits,
+		quiet: opts.quiet, admin: rdbtestkit.NewTestDB(t), schema: schema, isolated: isolated, relay: relay,
+		measured: measured, sqlDB: sqlDB, sleeper: waits,
 		mgr: driver.NewTransactionManager(
 			measured, dbCfg, logging.NewTestLogger(t), sqlaudit.AttemptSleeper{Inner: waits},
 		),

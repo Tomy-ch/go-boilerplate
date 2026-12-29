@@ -200,6 +200,16 @@ func negativeCases() []negativeCase {
 			{Reason: ReasonNoticeMissing, OpSeq: 3, Detail: "endNotice"},
 			{Reason: ReasonSpanMissing, OpSeq: 3, Detail: SpanOp},
 		}},
+		{"製品の文の名前が違えば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindCall)].QueryName = "thing.write"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindCall + ".queryName"}}},
+		{"製品の文の親の span の名前が違えば、その操作を示す", 4, func(_ *testing.T, r *Record) {
+			r.Spans[1].ParentName = "infrastructure.thing.Write"
+		}, []Violation{{Reason: ReasonSpanMismatch, OpSeq: 2, Detail: SpanOp + ".parentName"}}},
+		{"製品の文の span が要求の外にあれば、その操作を示す", 4, func(_ *testing.T, r *Record) {
+			r.Spans[1].Parent = ParentOther
+		}, []Violation{{Reason: ReasonSpanMismatch, OpSeq: 2, Detail: SpanOp + ".parent"}}},
 	}
 }
 
@@ -449,7 +459,7 @@ func Test_spanItem(t *testing.T) {
 		t.Run("親と終了を照合の対象にする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t,
-				map[string]any{"parent": ParentOp, "ended": false},
+				map[string]any{"parent": ParentOp, "parentName": "", "ended": false},
 				spanItem(Span{OpSeq: 1, Kind: SpanPrepare, Parent: ParentOp}).fields)
 		})
 	})

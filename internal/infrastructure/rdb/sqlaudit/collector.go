@@ -304,6 +304,9 @@ func (c *Collector) attach(ctx context.Context, op *operation, before string) co
 	if op != nil {
 		op.section.mu.Lock()
 		op.span = c.spanOf(ctx, before)
+		if op.span != nil && c.probe.Lineage != nil {
+			op.span.parentName, op.span.inRequest = c.probe.Lineage(ctx, op.section.rootSpanID)
+		}
 		op.section.mu.Unlock()
 	}
 	return context.WithValue(ctx, operationKey{}, op)

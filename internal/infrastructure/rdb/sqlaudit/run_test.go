@@ -173,16 +173,20 @@ func TestRun(t *testing.T) {
 			sum := sha256.Sum256([]byte(fixtureSpec))
 			assert.Equal(t, hex.EncodeToString(sum[:]), v.ExpectationsSHA256)
 			assert.Equal(t, wantSource(), v.Source)
-			require.Len(t, v.Records, 4)
-			for _, r := range v.Records {
-				assert.Equal(t, fixtureCommit, r.Commit)
-			}
+			assert.Equal(t, fixtureVersions(), v.FixedVersions)
+			require.Len(t, v.Records, len(allRecords()))
+			assert.NotContains(t, string(files.files[verifiedPath]), "INSERT")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		missingEvent, repeatedEvent, leaked := txRecord(), txRecord(), txRecord()
+		renamed, unnamed, otherVersion := productRecord(), productRecord(), txRecord()
+		renamed.Events[3].QueryName, unnamed.Events[3].QueryName = "observed.name", ""
+		otherVersion.Versions = map[string]string{"go": "observed.version"}
+		unread := productRecord()
+		unread.Events = unread.Events[:3]
 		dropEvent(t, &missingEvent, 2, 0, KindReached)
 		repeatEvent(t, &repeatedEvent, 2, 0)
 		leaked.Events[0].SQLShape = "SELECT 'sqlaudit-password'"
@@ -192,6 +196,7 @@ func TestRun(t *testing.T) {
 		intact, err := json.Marshal(txRecord())
 		require.NoError(t, err)
 		rest := allRecords()[1:]
+		others := allRecords()[:4]
 
 		for name, tc := range map[string]struct {
 			raw  fs.FS
@@ -204,6 +209,10 @@ func TestRun(t *testing.T) {
 			"N06 値の混入":          {rawDir(t, append([]Record{leaked}, rest...)), ExitSecret},
 			"接続文字列の混入":          {rawDir(t, append([]Record{connected}, rest...)), ExitSecret},
 			"長い形の接続文字列の混入":      {rawDir(t, append([]Record{connectedLong}, rest...)), ExitSecret},
+			"表に無い query_name":   {rawDir(t, append([]Record{renamed}, others...)), ExitViolation},
+			"query_name の無い文":   {rawDir(t, append([]Record{unnamed}, others...)), ExitViolation},
+			"流すと書いた文の記録の欠落":     {rawDir(t, append([]Record{unread}, others...)), ExitViolation},
+			"固定した版と違う版の記録":      {rawDir(t, append([]Record{otherVersion}, rest...)), ExitViolation},
 			"記録の後ろに別の JSON が続く": {fstest.MapFS{"T1-main.json": {Data: append(intact, "{}"...)}}, ExitFailure},
 			"記録のフォルダが無い":        {missingFS{}, ExitFailure},
 			"記録が JSON でない":      {fstest.MapFS{"T1-main.json": {Data: []byte("{")}}, ExitFailure},
@@ -218,6 +227,7 @@ func TestRun(t *testing.T) {
 				assert.NotEmpty(t, stderr)
 				assert.NotContains(t, stderr, "sqlaudit-password")
 				assert.NotContains(t, stderr, "INSERT")
+				assert.NotContains(t, stderr, "observed.")
 			})
 		}
 
@@ -228,7 +238,7 @@ func TestRun(t *testing.T) {
 			files := newMemFiles()
 			code, stderr := run(files, rawDir(t, records))
 			assert.Equal(t, ExitViolation, code)
-			assert.Equal(t, "commitMismatch case=T3/main op=0 batch=0 \n", stderr)
+			assert.Equal(t, "commitMismatch case=T4/main op=0 batch=0 \n", stderr)
 			assert.NotContains(t, files.files, verifiedPath)
 		})
 
@@ -357,25 +367,6 @@ func Test_containsAny(t *testing.T) {
 		t.Run("空の文字列は、どの記録にも一致させない", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, containsAny([][]byte{[]byte("a")}, []string{""}))
-		})
-	})
-}
-
-func Test_newVerified(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("版の事実と限界を写し、区間ごとに件数を付ける", func(t *testing.T) {
-			t.Parallel()
-			spec := loadExpectations(t)
-			v := newVerified(spec, nil, wantSource(), []Record{batchRecord()})
-			assert.Equal(t, spec.LibraryFacts, v.LibraryFacts)
-			assert.Equal(t, spec.Limits, v.Limits)
-			assert.Equal(t, wantSource(), v.Source)
-			require.Len(t, v.Records, 1)
-			assert.Equal(t, CountOf(batchRecord().Events), v.Records[0].Counts)
 		})
 	})
 }
