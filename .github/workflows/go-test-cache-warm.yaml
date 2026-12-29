@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   go-test-cache-warm:
+    # Deleting a branch is a push too, and that run would check out the default branch.
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -76,12 +78,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # The date makes the first push of the day save a new entry and the rest find it.
+      # The date limits saving to once a day. The branch is part of the key because a lookup also
+      # finds entries of the default branch, which would stop every other branch from saving.
       - name: Resolve the cache key
         id: key
         env:
-          PREFIX: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
-        run: echo "key=${PREFIX}-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          PREFIX: go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ hashFiles('go.mod', 'go.sum') }}-
+        run: |
+          echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+          echo "key=${PREFIX}$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
       - name: Look for today's entry
         id: today
@@ -100,17 +105,22 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Only an entry with the same dependencies: an older one would carry its modules along forever.
       - name: Restore the previous entry
+        id: previous
         if: steps.today.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
           key: ${{ steps.key.outputs.key }}
-          restore-keys: |
-            go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-test-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: ${{ steps.key.outputs.prefix }}
+
+      - name: Discard an incomplete restore
+        if: steps.today.outputs.cache-hit != 'true' && steps.previous.outputs.cache-matched-key == ''
+        run: go clean -cache -modcache
 
       # go-test embeds the same file, so without this step the packages above it would not match.
       - name: Materialize ci env for embedding

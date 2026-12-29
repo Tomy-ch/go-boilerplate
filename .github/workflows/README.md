@@ -644,7 +644,7 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to release/* or epic/* branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. See [Cache safety](#cache-safety)|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. See [Cache safety](#cache-safety)|
 
 ### Documentation (Push)
 
@@ -759,8 +759,9 @@ The action installs the caller's optional `tools` input after the binary passes 
 
 **Cache safety.** Caches are branch-scoped — a run restores only its own ref's cache, the default branch's and, for a pull request, its base branch's — so a pull-request run cannot write a cache that a later `release/*` push restores. Caching stays enabled on ordinary CI workflows. The `generate-docs`, `deploy-app` build, `graphify-sync`, and `govulncheck` jobs produce published output or hold a token that can write PR comments, so they disable `setup-go` caching. `graphify-sync` and `govulncheck` also pass `cache-enabled: false` to `setup-mise`; the other two jobs do not call it. The `deploy-app` build disables Buildx binary caching and omits BuildKit's GitHub Actions cache inputs. Their dependencies and build layers are fetched or rebuilt on each run. Poisoning becomes possible when untrusted PR code executes in a trusted scope while a cache is saved: `pull_request_target` and `workflow_run` run in the base ref's scope, so a workflow that checks out the PR head there would leave its cache exactly where privileged runs read it. Never combine those two; a workflow that must handle untrusted code keeps caching off. Where mise caching stays enabled, the binary is verified against its pinned SHA256 before it executes, so a lower-privileged workflow cannot turn a restored binary into executable input for a job that holds `security-events: write`.
 
-**The Go Test cache is saved on the base branch only.** `go-test-cache-warm.yaml` runs on a push to `release/*` or `epic/*` and saves the compiled packages. `go-test.yaml` restores that entry and never saves one. The entry has its own key, apart from the one `setup-go` uses: every workflow shares the `setup-go` key, so whichever job ends first decides its contents, and that is usually a job that compiles little.
+**The Go Test cache is saved on the base branch only.** `go-test-cache-warm.yaml` runs on a push to `release/*` or `epic/*` and saves the compiled packages. `go-test.yaml` restores that entry and never saves one. The entry has its own key, apart from the one `setup-go` uses: jobs with `setup-go` caching on share one key as long as their dependencies are the same, so whichever ends first decides its contents, and that is usually a job that compiles little.
 
-- **When it saves.** The key ends with the date (UTC), so the first push of the day saves and later pushes find the entry and stop. A change to `go.mod` or `go.sum` changes the key, and the next push saves again.
+- **When it saves.** The key holds the branch, the hash of `go.mod` and `go.sum`, and the UTC date of the run. A run saves only when that key does not exist yet, so a branch saves about once a day and again when its dependencies change.
+- **What Go Test restores.** The newest entry of the pull request's base branch, or else one of the default branch.
 - **What makes an entry usable.** Go reuses a compiled package only when the arguments are the same. Both targets, `make go-test-cover-ci` and `make go-test-warm-ci`, therefore take their command from one variable in `.makefiles/go/test.mk`.
-- **When there is no entry.** Go Test compiles from scratch. The verdict does not change; the run only takes longer. A failed warm run blocks no pull request.
+- **When there is no entry.** Go Test compiles from scratch, and it does the same when a restore fails: files left half way are discarded first. The verdict does not change; the run only takes longer. A failed warm run blocks no pull request.
