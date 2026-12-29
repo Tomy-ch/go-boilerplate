@@ -184,6 +184,19 @@ func Test_checker_isPart(t *testing.T) {
 	})
 }
 
+func Test_checker_isExprSQL(t *testing.T) {
+	t.Parallel()
+
+	const build = unionType + "func (u union) Build(b clause.Builder) { "
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("式の SQL を後から替える", declared(build+"e := clause.Expr{SQL: \"UNION\"}; e.SQL = u.rows.Statement.Table; b.AddVar(b, e) }", "expr"))
+		t.Run("ポインタの先の SQL を替える", declared(build+"e := &clause.Expr{SQL: \"UNION\"}; e.SQL = u.rows.Statement.Table; b.AddVar(b, *e) }", "expr"))
+	})
+}
+
 func Test_checker_fixedText(t *testing.T) {
 	t.Parallel()
 

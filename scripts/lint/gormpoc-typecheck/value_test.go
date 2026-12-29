@@ -93,6 +93,7 @@ func Test_checker_createdFrom(t *testing.T) {
 		t.Run("行の並びを渡す", produces(
 			"rows := make([]*model.Outbox, 1)\nfor i := range ids { rows[i] = &"+row+" }\n"+inserting(createOne, "Create(rows...)"), "value-from",
 		))
+		t.Run("空の並びを展開して渡す", produces(inserting(createOne, "Create([]*model.Outbox{}...)"), "value-from,default"))
 		t.Run("中身の分からない行を渡す", produces("x := &"+row+"\n*x = model.Outbox{}\n"+inserting(createOne, "Create(x)"), "value-from,default"))
 	})
 }
