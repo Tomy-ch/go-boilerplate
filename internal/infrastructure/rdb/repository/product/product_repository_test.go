@@ -2684,7 +2684,7 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	}
 
 	timeoutErr := txm.Do(context.Background(), func(ctx context.Context) error {
-		if err := driver.SetLocalLockTimeout(driver.Gorm(ctx, testDB), 50*time.Millisecond); err != nil {
+		if _, err := driver.New(ctx, testDB).Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
 			return err
 		}
 		_, err := repo.LockByID(ctx, productID)
