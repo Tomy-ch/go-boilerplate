@@ -55,6 +55,7 @@ linters:
     - gocyclo # 関数単位での複雑度を計算します
     - godoclint # godocの記法・作法をチェックします
     # - godot # Goのコメント末尾に必ずピリオドをつけるスタイルをチェックする静的解析ツール
+    # - godox # 引き継ぎのために残したコメントを検出します。欠陥ではないので、ここでは有効にしません（ADR-0088）
     # - goheader # Goファイルのヘッダーコメントをチェックします
     # - gomoddirectives # go.modファイルのディレクティブをチェックします
     # - gomodguard_v2 # go.modの直接依存に対する許可・禁止リストをチェックします
@@ -658,6 +659,7 @@ issues:
 
 formatters:
   enable:
+    # - gci # import の並びとまとまりを、独自の区分まで含めて揃えます
     - goimports
     - gofumpt
     - gofmt
