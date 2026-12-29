@@ -130,7 +130,8 @@ func Test_execLockTimeout(t *testing.T) {
 	t.Parallel()
 
 	db, m := newLockTimeoutDB(t)
-	ended := endedTxContext(t.Context(), t, m)
+	ctx := t.Context()
+	ended := endedTxContext(ctx, t, m)
 	calls := map[string]func(*gorm.DB) error{
 		"設定": func(g *gorm.DB) error { return SetLocalLockTimeout(g, time.Second) },
 		"復元": ResetLocalLockTimeout,
@@ -143,7 +144,7 @@ func Test_execLockTimeout(t *testing.T) {
 			t.Run("tx の外での"+name+"は、エラーになる", func(t *testing.T) {
 				t.Parallel()
 
-				require.ErrorIs(t, call(Gorm(t.Context(), db)), errLockTimeoutOutsideTx)
+				require.ErrorIs(t, call(Gorm(ctx, db)), errLockTimeoutOutsideTx)
 			})
 
 			t.Run("終わった tx での"+name+"は、エラーになる", func(t *testing.T) {
@@ -155,9 +156,9 @@ func Test_execLockTimeout(t *testing.T) {
 			t.Run("ctx が取り消された後の"+name+"は、取り消しのエラーをそのまま返す", func(t *testing.T) {
 				t.Parallel()
 
-				ctx, cancel := context.WithCancel(ended)
+				canceled, cancel := context.WithCancel(ended)
 				cancel()
-				assert.Equal(t, context.Canceled, call(Gorm(ctx, db)))
+				assert.Equal(t, context.Canceled, call(Gorm(canceled, db)))
 			})
 		}
 	})
