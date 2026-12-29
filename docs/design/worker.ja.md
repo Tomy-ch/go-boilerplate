@@ -270,7 +270,7 @@ engine とその境界が守ること。各番号の正本はこの表とし、�
 | **A2** | やり直せる失敗は、ランダムな遅延をブローカーに求めて再配送へ戻す。求める遅延の上限は `ReceiveCount` とともに、`NackBackoffMax` まで延びる。 | [`result.go`](../../internal/controller/worker/result.go) |
 | **A3** | メッセージを保持する間、`ExtendInterval` ごとに可視性の延長を試みる。0 以下で無効。止まる条件は [2.3](#23-メッセージ処理runprocess--runhandleresult) を参照。 | [`extend.go`](../../internal/controller/worker/extend.go) |
 | **A5** | 永久失敗は、`FailureHandler` が成功してからだけ `Ack` する。`FailureHandler` が無ければ `Ack` せず、ブローカーの redrive の設定に任せる。致命的な失敗では、`Ack` せずに engine を止める。 | [`result.go`](../../internal/controller/worker/result.go)、[`process.go`](../../internal/controller/worker/process.go) |
-| **A6** | `Handle` と `FailureHandler` の panic は回復し、engine を止めない。`Handle` の panic は、やり直せる失敗として扱う。`FailureHandler` の panic は、退避の失敗として扱い、`Ack` せずに再配送へ任せる。 | [`process.go`](../../internal/controller/worker/process.go), [`result.go`](../../internal/controller/worker/result.go) |
+| **A6** | `Handle` と `FailureHandler` の panic は回復し、engine を止めない。`Handle` の panic は、やり直せる失敗として扱う。`FailureHandler` の panic は、退避の失敗として扱い、`Ack` せずに再配送へ任せる。 | [`process.go`](../../internal/controller/worker/process.go)、[`result.go`](../../internal/controller/worker/result.go) |
 | **A7** | `ReceiveCount` が `ReceiveCountWarnThreshold` 以上なら、`Handle` の前に警告する。0 以下で無効。警告しても、メッセージの退避はしない。 | [`process.go`](../../internal/controller/worker/process.go) |
 | **B1** | 同時に動く `Handle` は、`Concurrency` 件まで。 | [`process.go`](../../internal/controller/worker/process.go) |
 | **B2** | 受信から処理の終わりまで保持するメッセージは、`MaxInFlight` 件まで。poll loop は、空きより多くを求めない。 | [`run.go`](../../internal/controller/worker/run.go) |
