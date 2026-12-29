@@ -308,7 +308,7 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | OWASP ZAP (DAST) | when `zap-api-scan.yaml` or `.github/zap/**` changes | `develop` / `staging` / `production` / `release/*` | weekly |
 | trustabl (agent config) | — | — | weekly |
 
-Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown, `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates.
+Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown (every day, not only Monday), `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates.
 
 The step is 15 minutes rather than an hour because the set has grown to 21: at hourly spacing the last one would not start until the following evening, which puts a scanner's findings a day away from the ones it should be read beside. A new scheduled workflow takes the next free slot; two sharing one is a defect, not a preference. The order encodes intent, so a new entry goes where it belongs rather than at the end.
 
@@ -567,7 +567,7 @@ The window is **7 days**, and the number comes from this repository rather than 
 
 Urgent overrides live in [`go-cooldown-bypass.toml`](../go-cooldown-bypass.toml), and every entry carries a deadline. An expired deadline, one reaching further than three months out, or an entry matching nothing in `go.mod` fails the check — and an invalid entry also stops working, so a lapsed bypass cannot quietly keep letting its module through. A deadline arrives without `go.mod` changing, which is why the schedule exists: the pull-request trigger alone would never see one expire.
 
-The scheduled run is the other half: it audits every requirement, never fails on the window, and exists to collect the bypass deadlines the pull-request trigger would never see arrive.
+The scheduled run is the other half: it audits every requirement, never fails on the window, and exists to collect the bypass deadlines the pull-request trigger would never see arrive. It runs daily because it also leaves the cache entry described in [Cache safety](#cache-safety).
 
 All three packages resolve with pnpm, whose `minimumReleaseAge` refuses a too-new version at resolution time instead of recording it and warning later (`minimumReleaseAgeStrict` makes that a hard failure rather than a silently widened window). There is no audit tool for it because there is nothing to audit after the fact — which puts the whole weight on review of `pnpm-workspace.yaml` itself, hence its [`CODEOWNERS`](../CODEOWNERS) entry.
 
@@ -644,7 +644,7 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. A second job saves the entry that jobs with `setup-go` caching on share. See [Cache safety](#cache-safety)|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. See [Cache safety](#cache-safety)|
 
 ### Documentation (Push)
 
@@ -766,9 +766,9 @@ The action installs the caller's optional `tools` input after the binary passes 
 - **What makes an entry usable.** Go reuses a compiled package only when the arguments are the same. Both targets, `make go-test-cover-ci` and `make go-test-warm-ci`, therefore take their command from one variable in `.makefiles/go/test.mk`.
 - **When there is no entry.** Go Test compiles from scratch, and it does the same when a restore fails or takes more than three minutes: files left half way are discarded first. The verdict does not change; the run only takes longer. A failed warm run blocks no pull request.
 
-**The base branch also holds the entry that `setup-go` shares.** The `setup-go-cache-warm` job of the same workflow saves one that holds the downloaded modules. The key follows `go.mod`, and a successful job with `setup-go` caching on saves when it could restore no entry for its key. An entry on the default branch therefore serves as well, and the job then saves nothing. With neither, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use.
+**The daily Go Cooldown run leaves the entry that `setup-go` shares.** The key follows `go.mod`, and a successful job with `setup-go` caching on saves when it could restore no entry for its key. Without one on the base or the default branch, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use. The scheduled run saves that one entry on the default branch.
 
-- **What it does not cover.** A pull request that changes `go.mod` usually has a new key, and then still saves its own entry.
-- **What the entry can hold instead.** Another job with `setup-go` caching on that runs on the same branch first, such as a scheduled Go Cooldown, decides the contents, and they can lack some modules. Pull requests still save nothing of their own; they download what is missing.
-- **What it costs.** The entry holds few compiled packages or none, so a later run of the same pull request compiles again what its own entry would have held.
+- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing.
+- **A base branch with another `go.mod`.** The schedule runs on the default branch only. Start Go Cooldown by hand on that base after its `go.mod` changes.
+- **What it costs.** The entry holds only what that job downloads and compiles. Other jobs download the missing modules, and a later run of the same pull request compiles again what its own entry would have held.
 - **Manual runs of Sample Removal Check neither restore nor save a `setup-go` cache.** Theirs would be about 800 MB, and one on a working branch would serve hardly any run but the later ones on that branch. <!-- sample-api:line -->
