@@ -215,7 +215,7 @@ jobs:
           if [ -n "${AUTO_PR_APP_ID}" ] && [ -n "${AUTO_PR_APP_PRIVATE_KEY}" ]; then
             echo 'configured=true' >> "${GITHUB_OUTPUT}"
           else
-            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, whose events start no workflow, so its required checks never report and the merge stays blocked.'
+            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, so its checks wait until someone with write access selects "Approve workflows to run" on the pull request.'
             echo 'configured=false' >> "${GITHUB_OUTPUT}"
           fi
 
@@ -236,8 +236,8 @@ jobs:
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           # Falls back to GITHUB_TOKEN when the app is not configured: the pull request still opens,
-          # it just carries no checks. A skipped step leaves an empty output, which is falsy, so the
-          # fallback is reached exactly when the token was not minted.
+          # but its checks wait for approval. A skipped step leaves an empty output, which is falsy,
+          # so the fallback is reached exactly when the token was not minted.
           token: ${{ steps.app-token.outputs.token || github.token }}
           commit-message: "Chore: auto update docs"
           branch: auto/docs-update/${{ github.ref_name }}

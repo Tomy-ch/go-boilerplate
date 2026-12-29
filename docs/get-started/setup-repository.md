@@ -248,15 +248,18 @@ that step has not run, and the required check would protect nothing.
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) opens a pull request of its
 own. [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) does
-too, but through a separate app that this step does not cover. GitHub does not start a workflow run
-for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a workflow from
-triggering itself. A pull request opened with that token therefore reports no check at
-all, and a required context that never reports is the case the warning above describes: the merge
-waits with nothing to wait for, and re-running fixes nothing. An app token is a separate identity, so
-the events it raises are ordinary ones.
+too, but through a separate app that this step does not cover. When a workflow opens or updates a
+pull request with its own `GITHUB_TOKEN`, GitHub creates the workflow runs but
+[holds them until someone with write access approves them](https://docs.github.com/en/actions/concepts/security/github_token).
+Until then the required checks do not report and the merge waits. An app token is a separate
+identity, so the runs start on their own.
 
-Skip this whole step if you require no status checks. Otherwise do it **before** `make setup-repo`
-applies the ruleset, so the first auto-PR is mergeable rather than the first one to get stuck.
+On GitHub Enterprise Server, check that page for your version: where it does not list `pull_request`
+as an exception, no run is created, and the app is the way to get checks on these pull requests.
+
+Skip this whole step if you require no status checks, or if approving each update by hand is
+acceptable. Otherwise do it **before** `make setup-repo` applies the ruleset, so the first auto-PR
+needs no approval.
 
 #### Create the app (by hand)
 
@@ -301,11 +304,14 @@ in a directory nothing protects.
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are listed
 ```
 
+The fallback needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull
+requests**, which is off by default in a new personal repository.
+
 Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`, so the
-pull request still opens — it just carries no checks, which means it cannot be merged while any check
-is required. A pull request already opened that way cannot be rescued by registering the app
-afterwards: an event is raised for a head commit, and none was. Close it and let the workflow open a
-fresh one.
+pull request still opens, and its checks wait for approval. To run them, review the changes, then
+select **Approve workflows to run** in the merge box of the pull request. Each later update by the
+workflow needs approval again. Registering the app does not start runs that are already waiting:
+approve those once.
 
 ### Decide whether documents may be sent to the model provider
 

@@ -244,15 +244,17 @@ context を GitHub が待ち続けるとマージが止まります。
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。
 [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) も開くが、
-使うのは別の App で、この手順の対象ではない。workflow が自分の
-`GITHUB_TOKEN` で起こしたイベントに対して GitHub は run を作らない。workflow が自分自身を呼び続ける
-のを止めるための仕組みで、無効化できない。そのトークンで開いた pull request は check を 1 件も報告
-せず、報告されない required context は上の警告そのものになる。待つ対象が無いままマージが止まり、
-実行し直しても解消しない。App のトークンは別の identity なので、それが起こすイベントはただの
-イベントとして扱われる。
+使うのは別の App で、この手順の対象ではない。workflow が自分の `GITHUB_TOKEN` で pull request を開くか
+更新すると、GitHub は run を作るが、
+[書き込み権限のある人が承認するまで止めておく](https://docs.github.com/en/actions/concepts/security/github_token)。
+それまで required の check は報告されず、マージは待つ。App のトークンは別の identity なので、run は
+自動で始まる。
 
-status check を required にしないなら、この手順ごと省略できる。入れるなら `make setup-repo` が
-ruleset を適用する**前**に済ませる。そうしないと最初の auto-PR がそのまま最初の詰まりになる。
+GitHub Enterprise Server では、そのページを自分の版で確かめる。`pull_request` が例外に載っていない版では
+run が作られず、こうした pull request に check を付けるには App を使う。
+
+status check を required にしないか、更新のたびに手で承認してよければ、この手順ごと省略できる。
+そうでなければ `make setup-repo` が ruleset を適用する**前**に済ませる。最初の auto-PR から承認が要らない。
 
 #### App を作る（人手）
 
@@ -296,10 +298,13 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
+このフォールバックには **Settings → Actions → General → Allow GitHub Actions to create and approve pull
+requests** が要る。個人の新しいリポジトリでは既定で無効になっている。
+
 App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
-request は開く。ただし check が付かないため、required がある限りマージできない。その状態で開いて
-しまった pull request は、後から App を登録しても救済できない。イベントは head コミットに対して
-起こるもので、それが起きなかったという事実は変わらないからである。close して workflow に開き直させる。
+request は開き、check は承認を待つ。動かすには、変更を確認してから、pull request のマージ欄で
+**Approve workflows to run** を選ぶ。その後も、workflow が更新するたびに承認が要る。App を登録しても、
+すでに待っている run は始まらないので、それは 1 回承認する。
 
 ### 文書をモデルの提供元へ送ってよいかを決める
 
