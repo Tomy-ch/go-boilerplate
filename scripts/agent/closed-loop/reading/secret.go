@@ -31,7 +31,7 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(keyName + assigned + `[A-Za-z0-9_\-.+/]{12,}`),
 	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?[A-Za-z0-9_\-.+/]{12,}`),
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
-		`(?:"[^":/]+:(?:[^"\\]|\\.){6}|'[^':/]+:[^']{6})`),
+		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
 	// 別の名前の終わりにある pass や pwd に当たらないよう、前を区切る。
 	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + `[A-Za-z0-9_\-.+/]{8,}`),

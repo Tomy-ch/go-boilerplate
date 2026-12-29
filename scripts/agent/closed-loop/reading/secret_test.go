@@ -148,8 +148,7 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret(`-u "`+`alice:12345"`))
 			assert.True(t, LooksSecret(`["-u", "`+`alice:123456"]`))
 			assert.False(t, LooksSecret(`["-u", "`+`alice:12345"]`))
-			assert.True(t, LooksSecret(`'-u' '`+`alice:abc\de'`))
-			assert.False(t, LooksSecret(`'-u' '`+`alice:ab\de' 'memo'`))
+			assert.False(t, LooksSecret(`['-u', '`+`alice:12345']`))
 		})
 
 		t.Run("鍵らしい名前の引数に渡した値を、大文字と小文字を問わず見つける", func(t *testing.T) {
@@ -174,6 +173,15 @@ func TestLooksSecret(t *testing.T) {
 
 			assert.True(t, LooksSecret("--password "+"abcdefghijkl"))
 			assert.False(t, LooksSecret("--password "+"abcdefghijk"))
+		})
+
+		t.Run("引用符の中に逃がしの記号があって値を読み取れない引数も拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret(`'-u' '`+`alice:abc\de'`))
+			assert.True(t, LooksSecret(`['-u', '`+`alice:ab\'cd"']`))
+			assert.True(t, LooksSecret(`["-u", "`+`alice:\"abcde"]`))
+			assert.False(t, LooksSecret(`["-u", "`+`alice:12345", "C:\\work"]`))
 		})
 
 		t.Run("値と見分けられない長い語が引数の名前に続く文も拒む", func(t *testing.T) {
