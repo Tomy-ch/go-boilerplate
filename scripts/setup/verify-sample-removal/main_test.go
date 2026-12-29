@@ -277,6 +277,7 @@ func Test_run(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tool.Close()) })
 			require.NoError(t, tool.Chmod("locked", 0o500))
+			t.Cleanup(func() { _ = tool.Chmod("locked", 0o700) })
 
 			require.ErrorIs(t, run(t.Context(), root, output, nil, io.Discard), os.ErrPermission)
 			require.NoError(t, tool.Chmod("locked", 0o700))
@@ -769,7 +770,8 @@ func Test_withoutInherited(t *testing.T) {
 				t,
 				[]string{"PATH=/bin", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1"},
 				withoutInherited([]string{
-					"GIT_DIR=/x", "PATH=/bin", "MAKEFLAGS=n", "GIT_INDEX_FILE=y", "MAKELEVEL=1", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1",
+					"GIT_DIR=/x", "PATH=/bin", "MAKEFILES=/m", "MAKEFLAGS=n", "GIT_INDEX_FILE=y",
+					"MAKELEVEL=1", "GIT_CONFIG_GLOBAL=/g", "GIT_DIRTY=1",
 				}),
 			)
 		})
@@ -942,6 +944,35 @@ func Test_readMakeHelp(t *testing.T) {
 	})
 }
 
+func Test_readModule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("go.mod のモジュール名を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readModule(removedTree(t))
+
+			require.NoError(t, err)
+			assert.Equal(t, "example", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("go.mod が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readModule(t.TempDir())
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
+}
+
 func Test_searchResidues(t *testing.T) {
 	t.Parallel()
 
@@ -955,10 +986,22 @@ func Test_searchResidues(t *testing.T) {
 			writeFile(t, root, "internal/a/a.go", "package a\n\n// usercount\n")
 			writeFile(t, root, "cmd/b.go", "// usercount\n")
 
-			got, err := searchResidues(root, []string{"usercount"})
+			got, err := searchResidues(root, "example", []string{"usercount"})
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"internal/a/a.go:3:// usercount", "cmd/b.go:1:// usercount"}, got)
+		})
+
+		t.Run("モジュール名が探す語を含んでも、自分の import のモジュール名には当てない", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/a.go", "\"example.org/cart-api/pkg/a\"\n\"example.org/cart-api/internal/usecase/cart\"\n")
+
+			got, err := searchResidues(root, "example.org/cart-api", []string{"cart"})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{`internal/a.go:2:"internal/usecase/cart"`}, got)
 		})
 
 		t.Run("生成物と、テストと、Go でないファイルと、リンクと、走査の外は拾わない", func(t *testing.T) {
@@ -971,7 +1014,7 @@ func Test_searchResidues(t *testing.T) {
 			writeFile(t, root, "pkg/a.go", "// usercount\n")
 			require.NoError(t, os.Symlink("../pkg/a.go", filepath.Join(root, "internal/link.go")))
 
-			got, err := searchResidues(root, []string{"usercount"})
+			got, err := searchResidues(root, "example", []string{"usercount"})
 
 			require.NoError(t, err)
 			assert.Empty(t, got)
@@ -984,7 +1027,7 @@ func Test_searchResidues(t *testing.T) {
 		t.Run("探す置き場が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := searchResidues(t.TempDir(), []string{"usercount"})
+			_, err := searchResidues(t.TempDir(), "example", []string{"usercount"})
 
 			require.ErrorIs(t, err, os.ErrNotExist)
 			require.ErrorContains(t, err, "残留を探せません")
@@ -1000,14 +1043,14 @@ func Test_searchResidues(t *testing.T) {
 			file := removedTree(t)
 			require.NoError(t, os.Chmod(filepath.Join(file, "internal/app.go"), 0))
 
-			_, err := searchResidues(file, []string{"usercount"})
+			_, err := searchResidues(file, "example", []string{"usercount"})
 			require.ErrorIs(t, err, os.ErrPermission)
 
 			dir := removedTree(t)
 			writeFile(t, dir, "internal/a/a.go", "package a\n")
 			lock(t, filepath.Join(dir, "internal/a"), 0o000)
 
-			_, err = searchResidues(dir, []string{"usercount"})
+			_, err = searchResidues(dir, "example", []string{"usercount"})
 			require.ErrorIs(t, err, os.ErrPermission)
 		})
 	})
@@ -1075,7 +1118,7 @@ func Test_selfDestruct(t *testing.T) {
 			err = selfDestruct(root)
 
 			require.ErrorIs(t, err, os.ErrPermission)
-			require.ErrorContains(t, err, "Git で戻すと、検証を走らせ直せます")
+			require.ErrorContains(t, err, "検証を走らせ直せます")
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
 			assert.DirExists(t, filepath.Join(root, selfDir))
 			assert.NoDirExists(t, filepath.Join(root, selfDir+retiredSuffix))

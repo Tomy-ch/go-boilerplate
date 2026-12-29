@@ -55,6 +55,7 @@ func removedTree(t *testing.T) string {
 
 	root := t.TempDir()
 	writeFile(t, root, "internal/domain/user/user.go", "package user\n")
+	writeFile(t, root, "go.mod", "module example\n")
 	writeFile(t, root, "internal/app.go", "package app\n")
 	writeFile(t, root, "cmd/root.go", "package cmd\n")
 	writeFile(t, root, "makefile", "help:\n\t@echo 'make serve'\n")

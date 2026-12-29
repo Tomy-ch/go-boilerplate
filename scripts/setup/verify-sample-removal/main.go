@@ -43,7 +43,7 @@ var (
 	inheritedVariables = []string{
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
 		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
-		"MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL",
+		"MAKEFILES", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL",
 	}
 )
 
@@ -132,7 +132,12 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		return evidence{}, err
 	}
 
-	dangling, err := searchResidues(root, snapshot.Residues)
+	module, err := readModule(root)
+	if err != nil {
+		return evidence{}, err
+	}
+
+	dangling, err := searchResidues(root, module, snapshot.Residues)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -253,7 +258,16 @@ func readMakeHelp(ctx context.Context, root string, start command) (string, erro
 	return help, nil
 }
 
-func searchResidues(root string, residues []string) ([]string, error) {
+func readModule(root string) (string, error) {
+	content, err := fs.ReadFile(os.DirFS(root), "go.mod")
+	if err != nil {
+		return "", xerrors.Wrap(err, "go.mod"+unreadable)
+	}
+
+	return parseModule(string(content))
+}
+
+func searchResidues(root, module string, residues []string) ([]string, error) {
 	var hits []string
 
 	for _, dir := range searchedDirs {
@@ -271,7 +285,7 @@ func searchResidues(root string, residues []string) ([]string, error) {
 				return err
 			}
 
-			hits = append(hits, matchResidues(rel, string(content), residues)...)
+			hits = append(hits, matchResidues(rel, withoutModule(string(content), module), residues)...)
 
 			return nil
 		})
@@ -355,7 +369,7 @@ func selfDestruct(root string) error {
 	}
 
 	if err := os.RemoveAll(retired); err != nil {
-		return xerrors.Wrap(xerrors.Join(err, os.Rename(retired, tool)), selfDir+" を消せません（Git で戻すと、検証を走らせ直せます）")
+		return xerrors.Wrap(xerrors.Join(err, os.Rename(retired, tool)), selfDir+" を消せません（直した後に、検証を走らせ直せます。ファイルが欠けていれば Git で戻してください）")
 	}
 
 	err := os.Remove(filepath.Join(root, filepath.FromSlash(snapshotFile)))

@@ -11,6 +11,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// step は、レシピの 1 行が走らせるコマンドを返す。definitions は、変数を定義する makefile の本文。
+func step(t *testing.T, definitions, line string) string {
+	t.Helper()
+
+	matched := regexp.MustCompile(`^\t\t\$\((MAKE|SETUP_\w+)\)(.*) && \\$`).FindStringSubmatch(line)
+	require.NotNil(t, matched, line)
+
+	if matched[1] == "MAKE" {
+		return "make" + matched[2]
+	}
+
+	_, definition, found := strings.Cut("\n"+definitions, "\n"+matched[1]+" = ")
+	require.True(t, found, matched[1])
+
+	command, _, _ := strings.Cut(definition, "\n")
+
+	return command + matched[2]
+}
+
 func Test_remainingSteps(t *testing.T) {
 	t.Parallel()
 
@@ -25,21 +44,17 @@ func Test_remainingSteps(t *testing.T) {
 
 			_, recipe, found := strings.Cut(read(t, root, ".makefiles/github/operation/setup-repository.mk"), "\n"+removeTarget+":\n")
 			require.True(t, found)
-			recipe, _, found = strings.Cut(recipe, "\n# ")
+			_, recipe, found = strings.Cut(recipe, "\telse \\\n")
+			require.True(t, found)
+			recipe, _, found = strings.Cut(recipe, "\n\tfi\n")
 			require.True(t, found)
 
 			var steps []string
 
-			for _, matched := range regexp.MustCompile(`\$\((MAKE|SETUP_\w+)\)([^&\n]*) &&`).FindAllStringSubmatch(recipe, -1) {
-				command := "make"
-
-				if matched[1] != "MAKE" {
-					_, definition, found := strings.Cut("\n"+definitions, "\n"+matched[1]+" = ")
-					require.True(t, found, matched[1])
-					command, _, _ = strings.Cut(definition, "\n")
+			for line := range strings.SplitSeq(recipe, "\n") {
+				if !strings.HasPrefix(line, "\t\techo ") {
+					steps = append(steps, step(t, definitions, line))
 				}
-
-				steps = append(steps, command+matched[2])
 			}
 
 			assert.Equal(t, steps, remainingSteps)

@@ -366,6 +366,51 @@ func Test_isSearched(t *testing.T) {
 	})
 }
 
+func Test_parseModule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("module の行の名前だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, line := range []string{"module example.org/a", "module\t\"example.org/a\"", "module example.org/a // 説明"} {
+				got, err := parseModule("// module x\r\n" + line + "\r\n\r\ngo 1.26\r\n")
+
+				require.NoError(t, err, line)
+				assert.Equal(t, "example.org/a", got, line)
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("module の行が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseModule("go 1.26\n")
+
+			require.ErrorIs(t, err, errModule)
+		})
+	})
+}
+
+func Test_withoutModule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("import の先頭のモジュール名だけを落とす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, `"internal/usecase/cart/x" "cartel/a"`, withoutModule(`"cart/internal/usecase/cart/x" "cartel/a"`, "cart"))
+		})
+	})
+}
+
 func Test_matchResidues(t *testing.T) {
 	t.Parallel()
 

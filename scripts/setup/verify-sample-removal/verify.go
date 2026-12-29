@@ -22,12 +22,15 @@ const (
 
 var (
 	errBaseCommit = xerrors.New("撤去の記録に、撤去の前の commit がありません")
+	errModule     = xerrors.New("go.mod に module の行がありません")
 	errRenumbered = xerrors.New("撤去の記録の renumbered に、欠けた項目があります")
 	errResidues   = xerrors.New("撤去の記録の residues が空か、空の語を含みます")
 	errSnapshot   = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
 
 	commitHash    = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 	migrationFile = regexp.MustCompile(`^([0-9]+)_.+\.(up|down)\.sql$`)
+
+	moduleLine = regexp.MustCompile(`(?m)^module[ \t]+"?([^"\s]+)`)
 
 	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
 
@@ -218,6 +221,20 @@ func findDanglingReferences(dangling []string) []string {
 // isSearched は、rel が残留を探す Go のソースかを返す。CI は撤去した後にすべてを作り直すわけではないので、生成物とテストは除く。
 func isSearched(rel string) bool {
 	return strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go")
+}
+
+func parseModule(goMod string) (string, error) {
+	matched := moduleLine.FindStringSubmatch(goMod)
+	if matched == nil {
+		return "", errModule
+	}
+
+	return matched[1], nil
+}
+
+// withoutModule は、自分のパッケージの import からモジュール名を落とす。モジュール名が探す語を含むと、残した import が全部当たる。
+func withoutModule(content, module string) string {
+	return strings.ReplaceAll(content, `"`+module+`/`, `"`)
 }
 
 func matchResidues(rel, content string, residues []string) []string {

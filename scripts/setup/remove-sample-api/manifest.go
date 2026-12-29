@@ -9,7 +9,7 @@ var (
 			description: "サンプル User API（フルスタック）",
 			residues: []string{
 				"usercount", "userpurge", "withdrawalarchive",
-				"domain/user", "usecase/user", "usecase/withdrawal", "repository/user", "handler/v1/users",
+				"domain/user", "usecase/user", "usecase/withdrawal", "dao/gen/app", "repository/user", "handler/v1/users",
 			},
 			paths: []string{
 				"internal/domain/user",
