@@ -6,10 +6,15 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -26,26 +31,26 @@ const (
 // insertProductWithImage は、画像を持つ商品を挿入するヘルパーです。imagePath=nil で画像なしになります。
 // deletedAt に値を渡すと、その画像は論理削除済みとして挿入されます。
 func insertProductWithImage(
-	ctx context.Context, t *testing.T, db driver.DBTX, id, name string, imagePath *string, deletedAt *time.Time,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, name string, imagePath *string, deletedAt *time.Time,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products "+
-			"(id, name, description, price, quantity, stock_warning_threshold, status_id, category_id) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-		id, name, nil, 100, 10, nil, seedStatusInStock, seedCategory,
-	)
+	productID, err := uuid.Parse(id)
 	require.NoError(t, err)
+	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+		ID: productID, Name: name, Price: decimal.FromInt(100), Quantity: 10,
+	})
 
 	if imagePath == nil {
 		return
 	}
 
-	_, err = db.Exec(ctx,
-		"INSERT INTO product_images (id, product_id, image_path, display_sort, deleted_at) VALUES ($1,$2,$3,$4,$5)",
-		uuidtestkit.NewTestFromSalt(t, "image_of_"+id), id, *imagePath, 1, deletedAt,
-	)
-	require.NoError(t, err)
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_image")).
+		Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+		Create(&model.ProductImage{
+			ID: uuidtestkit.NewTestFromSalt(t, "image_of_"+id), ProductID: productID, ImagePath: *imagePath, DisplaySort: 1,
+			DeletedAt: deletedAt,
+		}))
 }
 
 func TestNew(t *testing.T) {
@@ -84,8 +89,7 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000001", "画像あり商品", &referenced, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000001", "画像あり商品", &referenced, nil)
 
 				got, err := svc.FilterExistingImagePaths(ctx, []string{referenced, orphan})
 
@@ -109,9 +113,8 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000002", "同一画像A", &referenced, nil)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000003", "同一画像B", &referenced, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000002", "同一画像A", &referenced, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000003", "同一画像B", &referenced, nil)
 
 				got, err := svc.FilterExistingImagePaths(ctx, []string{referenced})
 
@@ -124,11 +127,10 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000006", "画像1-A", &referenced, nil)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000007", "画像2-A", &orphan, nil)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000008", "画像1-B", &referenced, nil)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000009", "画像2-B", &orphan, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000006", "画像1-A", &referenced, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000007", "画像2-A", &orphan, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000008", "画像1-B", &referenced, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000009", "画像2-B", &orphan, nil)
 
 				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan, referenced})
 
@@ -141,8 +143,7 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				insertProductWithImage(ctx, t, drv, "f1000000-0000-4000-8000-000000000004", "画像なし商品", nil, nil)
+				insertProductWithImage(ctx, t, testDB, "f1000000-0000-4000-8000-000000000004", "画像なし商品", nil, nil)
 
 				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan})
 
@@ -155,10 +156,9 @@ func Test_service_FilterExistingImagePaths(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				deletedAt := time.Now()
 				insertProductWithImage(
-					ctx, t, drv, "f1000000-0000-4000-8000-000000000005", "差し替え済み商品", &orphan, &deletedAt,
+					ctx, t, testDB, "f1000000-0000-4000-8000-000000000005", "差し替え済み商品", &orphan, &deletedAt,
 				)
 
 				got, err := svc.FilterExistingImagePaths(ctx, []string{orphan})
